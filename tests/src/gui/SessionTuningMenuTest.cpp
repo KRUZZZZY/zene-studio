@@ -31,7 +31,13 @@
  *  unattended (isUnattendedRun(), offscreen) no message box could say why. The refusal is now said
  *  in the main window's status bar, where it can be read, as ControlCommandsShell says its own
  *  refusals. Held here: the reason the registry gives is the reason the window shows, the scale
- *  that was active stays active, and a load that works still says nothing. */
+ *  that was active stays active, and a load that works still says nothing.
+ *
+ *  cluster gui-1201: the status bar was the ONLY place a refusal was said, so the warning dialog the
+ *  use describes never appeared (and a status bar elides a long reason). Every refusal now also raises
+ *  the window's warning box - shown, never exec()'ed, so an agent instance cannot wait on a click - and
+ *  a load that works still raises nothing. Held here: the box carries the registry's own reason, it is
+ *  the active window an agent's screenshot names, and the sibling entry raises its own. */
 
 
 #include <QtTest>
@@ -41,6 +47,8 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QPixmap>
 #include <QStatusBar>
 #include <QTemporaryDir>
 
@@ -106,6 +114,38 @@ QString written(const QTemporaryDir& home, const QString& name, const QByteArray
 	if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) { return QString(); }
 	file.write(text);
 	return path;
+}
+
+//! The menu entry @a label with @a path picked, triggered - the way a person opening the submenu and
+//! choosing the file runs it. False when the build has no such entry.
+bool triggerLoad(QMenu* menu, const QString& label, const QString& path)
+{
+	setSessionTuningPicker([path](const QString&) { return path; });
+	QAction* entry = item(menu, label);
+	if (entry == nullptr) { return false; }
+	entry->trigger();
+	return true;
+}
+
+//! The warning box the product raised for a refusal whose reason is @a reason, or nullptr. Found by the
+//! name the product gives it, so a box another case left open cannot stand in for this one.
+QMessageBox* refusalBox(MainWindow* window, const QString& reason)
+{
+	const QList<QMessageBox*> boxes = window->findChildren<QMessageBox*>();
+	for (QMessageBox* box : boxes)
+	{
+		if (box->objectName() == QStringLiteral("sessionTuningRefusal") && box->text() == reason) { return box; }
+	}
+	return nullptr;
+}
+
+//! Close @a box and let Qt delete it (Qt::WA_DeleteOnClose deletes through the event loop), so the next
+//! case starts from the window it expects.
+void dismiss(QMessageBox* box)
+{
+	if (box == nullptr) { return; }
+	box->close();
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 } // namespace
@@ -239,7 +279,131 @@ private slots:
 		QCOMPARE(menu->actions().first()->text(), QStringLiteral("Scale: 3-note just scale"));
 	}
 
+	//! gui-1201: the refusal is also a warning DIALOG, the box the use describes - not only a status bar
+	//! that elides a long reason - and nothing waits on it: Qt::NonModal and shown, never exec(), so an
+	//! agent instance keeps answering while it is up.
+	void aRefusedScaleLoadRaisesANonModalWarning()
+	{
+		QMenu* menu = sessionTuningMenu();
+		QVERIFY2(menu != nullptr, "no Edit > Session Tuning menu in this build");
+		const QString broken = written(m_home, QStringLiteral("warn.scl"),
+			"! warn.scl\n!\nan invalid scale: the count says 5 but there are 2 lines\n 5\n!\n 100.0\n not-a-number\n");
+		QVERIFY(!broken.isEmpty());
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("mts.load_scale"), {{QStringLiteral("path"), broken}});
+		QVERIFY2(!refused.ok, "the fixture loaded, so this test would hold nothing");
+
+		QVERIFY(triggerLoad(menu, QStringLiteral("Load Scala Scale..."), broken));
+		QMessageBox* box = refusalBox(getGUI()->mainWindow(), refused.errorMessage);
+		QVERIFY2(box != nullptr, "no warning box: the reason is only in the status bar");
+		QVERIFY2(box->isVisible(), "the warning box was built but never shown");
+		QVERIFY2(!box->isModal(), "a modal refusal is a wait on a click that never comes");
+		// QVERIFY on the enum, as MissingDevicesPreserveTest does: no Qt 5 QCOMPARE overload for it.
+		QVERIFY2(box->windowModality() == Qt::NonModal, "a modal refusal is a wait on a click that never comes");
+		dismiss(box);
+	}
+
+	//! The sibling entry, the same run(): Load Keymap... raises its own box, with its own reason.
+	void aRefusedKeymapLoadRaisesItsOwnWarning()
+	{
+		QMenu* menu = sessionTuningMenu();
+		QVERIFY2(menu != nullptr, "no Edit > Session Tuning menu in this build");
+		const QString broken = written(m_home, QStringLiteral("warn.kbm"), "! warn.kbm\n0\n");
+		QVERIFY(!broken.isEmpty());
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("mts.load_keymap"), {{QStringLiteral("path"), broken}});
+		QVERIFY2(!refused.ok, "the fixture loaded, so this test would hold nothing");
+
+		QVERIFY(triggerLoad(menu, QStringLiteral("Load Keymap..."), broken));
+		QMessageBox* box = refusalBox(getGUI()->mainWindow(), refused.errorMessage);
+		QVERIFY2(box != nullptr, "the keymap refusal raised no warning box");
+		QVERIFY2(!box->isModal(), "a modal refusal is a wait on a click that never comes");
+		dismiss(box);
+	}
+
+	//! Exhaustion: a second refusal while the first box is still up raises its own box, and the window
+	//! keeps answering - nothing is parked in a dialog's nested loop.
+	void repeatedRefusalsLeaveTheWindowAnswering()
+	{
+		QMenu* menu = sessionTuningMenu();
+		QVERIFY2(menu != nullptr, "no Edit > Session Tuning menu in this build");
+		MainWindow* window = getGUI()->mainWindow();
+		const int before = window->findChildren<QMessageBox*>().size();
+		QVERIFY(refuseThrough(menu, QStringLiteral("twice-a.scl")));
+		QVERIFY(refuseThrough(menu, QStringLiteral("twice-b.scl")));
+		QCOMPARE(window->findChildren<QMessageBox*>().size(), before + 2);
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("mts.get_state"), QJsonObject{}).ok,
+			"the window stopped answering while the boxes were up");
+		dismissAll(window);
+	}
+
+	//! The path that works raises nothing: no failure is claimed over a load that loaded.
+	void aLoadThatWorksRaisesNoWarning()
+	{
+		QMenu* menu = sessionTuningMenu();
+		QVERIFY2(menu != nullptr, "no Edit > Session Tuning menu in this build");
+		MainWindow* window = getGUI()->mainWindow();
+		const int before = window->findChildren<QMessageBox*>().size();
+		const QString just = written(m_home, QStringLiteral("quiet.scl"),
+			"! quiet.scl\n3-note just scale\n3\n1/1\n5/4\n3/2\n");
+		QVERIFY(!just.isEmpty());
+		QVERIFY(triggerLoad(menu, QStringLiteral("Load Scala Scale..."), just));
+		QVERIFY(tuning().value(QStringLiteral("active")).toBool());
+		QCOMPARE(window->findChildren<QMessageBox*>().size(), before);
+	}
+
+	//! The evidence a review reads: the box the refusal raised, rendered as the window it is - a dialog
+	//! that paints, not an object nobody sees. Writes the PNG when SESSION_TUNING_NOTICE_SHOT names a path.
+	void theRefusalBoxIsARenderedWindow()
+	{
+		QMenu* menu = sessionTuningMenu();
+		QVERIFY2(menu != nullptr, "no Edit > Session Tuning menu in this build");
+		MainWindow* window = getGUI()->mainWindow();
+		window->show();
+		const QString broken = written(m_home, QStringLiteral("shot.scl"),
+			"! shot.scl\n!\nan invalid scale: the count says 5 but there is 1 line\n 5\n!\n 100.0\n");
+		QVERIFY(!broken.isEmpty());
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("mts.load_scale"), {{QStringLiteral("path"), broken}});
+		QVERIFY2(!refused.ok, "the fixture loaded, so this test would hold nothing");
+
+		QVERIFY(triggerLoad(menu, QStringLiteral("Load Scala Scale..."), broken));
+		QMessageBox* box = refusalBox(window, refused.errorMessage);
+		QVERIFY2(box != nullptr, "the refusal raised no warning box");
+		QVERIFY2(captureNotice(box), "the refusal box could not be rendered");
+		dismiss(box);
+	}
+
 private:
+	//! A load of a file that is not a .scl, named @a name and driven through the menu: true when a box
+	//! carrying the registry's own reason for that file is up.
+	bool refuseThrough(QMenu* menu, const QString& name)
+	{
+		const QString path = written(m_home, name, "! not a scale\n!\nan invalid scale\n 5\n!\n 100.0\n");
+		if (path.isEmpty()) { return false; }
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("mts.load_scale"), {{QStringLiteral("path"), path}});
+		if (refused.ok || !triggerLoad(menu, QStringLiteral("Load Scala Scale..."), path)) { return false; }
+		return refusalBox(getGUI()->mainWindow(), refused.errorMessage) != nullptr;
+	}
+
+	//! Close every box the window holds and let Qt delete them, so the next case starts clean.
+	void dismissAll(MainWindow* window)
+	{
+		for (QMessageBox* box : window->findChildren<QMessageBox*>()) { box->close(); }
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	}
+
+	//! Save @a box as the PNG SESSION_TUNING_NOTICE_SHOT names - the rendering a review reads - and hold it
+	//! to a painted image of the box's own size. No variable named, nothing to write: true, nothing done.
+	bool captureNotice(QMessageBox* box)
+	{
+		const QString path = QString::fromLocal8Bit(qgetenv("SESSION_TUNING_NOTICE_SHOT"));
+		if (path.isEmpty()) { return true; }
+		const QPixmap image = box->grab();
+		return !image.isNull() && image.width() == box->width() && image.save(path, "PNG");
+	}
+
 	//! Load Scala Scale... with @a path picked; true when the session table took the scale.
 	bool loadThrough(QMenu* menu, const QString& path)
 	{
