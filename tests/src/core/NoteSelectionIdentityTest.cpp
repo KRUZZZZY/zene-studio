@@ -166,6 +166,63 @@ private slots:
 		QCOMPARE(selected.size(), 1);
 		QCOMPARE(selected.first().toString(), firstId);
 	}
+
+	/*! Cluster new-p21-45: note.select takes a LIST of note ids and the same id may appear in
+	 *  it more than once. The store keeps the notes' own ids and collapses them
+	 *  (src/core/ControlEditSupport.cpp:270-284), and the reply walks selectedNoteIndices
+	 *  (src/core/ControlCommandsNoteSelect.cpp:133-140), which names each note once - so a
+	 *  repeated id reaches neither the store nor the reply twice. Pinned here because the
+	 *  claimed symptom (a selection holding duplicates) is exactly what a reply built from the
+	 *  raw requested positions, or a store that kept positions unsorted, would produce.
+	 */
+	void selectingTheSameNoteTwiceReportsItOnce()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const ControlResult addedTrack = registry->invoke(QStringLiteral("track.add"),
+			QJsonObject{{QStringLiteral("type"), QStringLiteral("instrument")}});
+		QVERIFY2(addedTrack.ok, qPrintable(addedTrack.errorMessage));
+		const ControlResult addedClip = registry->invoke(QStringLiteral("clip.add"),
+			{{QStringLiteral("track"), addedTrack.result.value(QStringLiteral("track")).toString()},
+				{QStringLiteral("position"), 0}, {QStringLiteral("length"), 192}});
+		QVERIFY2(addedClip.ok, qPrintable(addedClip.errorMessage));
+		const QString clip = addedClip.result.value(QStringLiteral("clip")).toString();
+
+		QStringList ids;
+		for (int i = 0; i < 3; ++i)
+		{
+			const ControlResult added = registry->invoke(QStringLiteral("note.add"),
+				QJsonObject{{QStringLiteral("clip"), clip}, {QStringLiteral("key"), 60 + i},
+					{QStringLiteral("position"), i * 24}, {QStringLiteral("length"), 12}});
+			QVERIFY2(added.ok, qPrintable(added.errorMessage));
+			ids.append(added.result.value(QStringLiteral("note")).toString());
+		}
+
+		// The same two ids twice each; the third note is left out.
+		const ControlResult selected = registry->invoke(QStringLiteral("note.select"),
+			{{QStringLiteral("clip"), clip},
+				{QStringLiteral("notes"), QJsonArray{ids.at(0), ids.at(0), ids.at(1), ids.at(1)}}});
+		QVERIFY2(selected.ok, qPrintable(selected.errorMessage));
+		const QJsonArray reported = selected.result.value(QStringLiteral("selected_notes")).toArray();
+		QCOMPARE(reported.size(), 2);
+		QVERIFY(reported.contains(QJsonValue(ids.at(0))));
+		QVERIFY(reported.contains(QJsonValue(ids.at(1))));
+		QCOMPARE(selected.result.value(QStringLiteral("previous_notes")).toArray().size(), 0);
+
+		// The store roll.get_state reads, and the notes' own flags, agree: two notes, once each.
+		const ControlResult state = registry->invoke(QStringLiteral("roll.get_state"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY2(state.ok, qPrintable(state.errorMessage));
+		const QJsonArray stored = state.result.value(QStringLiteral("selected_notes")).toArray();
+		QCOMPARE(stored.size(), 2);
+		QVERIFY(stored.contains(QJsonValue(ids.at(0))));
+		QVERIFY(stored.contains(QJsonValue(ids.at(1))));
+		QVERIFY(!stored.contains(QJsonValue(ids.at(2))));
+		const QJsonArray notes = state.result.value(QStringLiteral("notes")).toArray();
+		QCOMPARE(notes.size(), 3);
+		QVERIFY(notes.at(0).toObject().value(QStringLiteral("selected")).toBool());
+		QVERIFY(notes.at(1).toObject().value(QStringLiteral("selected")).toBool());
+		QVERIFY(!notes.at(2).toObject().value(QStringLiteral("selected")).toBool());
+	}
 };
 
 QTEST_MAIN(NoteSelectionIdentityTest)
