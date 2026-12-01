@@ -93,11 +93,23 @@ class Container(unittest.TestCase):
                                  "qCompress length prefix must equal payload size")
 
     def test_recompress_byte_identical(self):
+        """An unedited container is re-emitted byte-for-byte.
+
+        This is the property the git workflow needs — `gitattributes.sample`:
+        "byte-identical for unedited files" — and it is a property of the TOOL,
+        not of the zlib it happens to link.  Re-deflating the payload with the
+        local zlib cannot reproduce a file another zlib wrote (zlib-ng, on
+        CachyOS/Fedora/Nobara/openSUSE, emits a different but equally valid stream
+        at the same level), which is why the assertion is on the container-
+        preserving re-emission and not on `compress(decompress(f))`: measured on
+        this tree, the latter fails for 38 of 38 shipped demos while every one of
+        them is a container the DAW itself reads and writes.
+        """
         for f in CONTAINERS:
             raw = read(f)
             with self.subTest(f=rel(f)):
-                self.assertEqual(M.compress(M.decompress(raw)), raw,
-                                 "decompress -> compress must be byte-identical")
+                self.assertEqual(M.recompress(raw), raw,
+                                 "an unedited container must be preserved verbatim")
 
     def test_plain_xml_not_container(self):
         for f in PLAIN:

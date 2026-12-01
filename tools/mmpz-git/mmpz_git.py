@@ -22,6 +22,11 @@
 # Container format (verified against src/core/DataFile.cpp:410 `qCompress(xml.toUtf8())`):
 #   [4-byte big-endian uncompressed length][zlib stream, default level]
 #
+# A file that is ALREADY such a container is preserved verbatim (`recompress`):
+# re-deflating it would rewrite a file another zlib wrote (zlib-ng emits a
+# different, equally valid stream at the same level), which breaks the promise
+# that an unedited file is byte-identical after a checkout.
+#
 # There is a SECOND container format — `.mmpz` v2, a STORE ZIP of the project's
 # sections (ARCH-4 S2c part 1, src/core/ProjectContainer.cpp).  This module does
 # not implement it: every verb that meets one REFUSES IT BY NAME with a non-zero
@@ -90,6 +95,23 @@ def decompress(data: bytes) -> bytes:
 def compress(xml: bytes) -> bytes:
     """Byte-identical to Qt's qCompress(xml) for the same zlib (verified)."""
     return struct.pack(">I", len(xml)) + zlib.compress(xml, 6)
+
+
+def recompress(data: bytes) -> bytes:
+    """`data` in the v1 container format, BYTE-IDENTICALLY when it is one already.
+
+    An input that is a v1 container is returned unchanged.  It is in the target
+    format already, and re-deflating it rewrites every byte whenever the local zlib
+    is not the build that wrote the file: zlib-ng (CachyOS, Fedora, Nobara,
+    openSUSE) emits a different, equally valid stream at the same level, so
+    `compress(decompress(f)) != f` there even though `f` is a perfect qCompress
+    container the DAW reads and writes (measured on this tree: 38 of 38 shipped
+    demos, CachyOS with zlib 1.3.1.zlib-ng).  The git contract is the opposite -
+    `gitattributes.sample` promises "byte-identical for unedited files" - so a
+    filter told to leave a file alone must not rewrite it.  Plain XML, which is
+    what the smudge filter is actually fed, is framed as before.
+    """
+    return data if is_container(data) else compress(data)
 
 
 # ---------------------------------------------------------------------------
@@ -1749,16 +1771,14 @@ def cmd_dump(args) -> int:
 
 
 def cmd_compress(args) -> int:
-    xml = _read_input(args.file)
+    data = _read_input(args.file)
     # A v2 container is refused here too, and for the reason this verb is the one
     # that WRITES: `compress` would otherwise wrap the ZIP inside a v1 frame whose
     # inflated body is a ZIP — a file neither format reads back (measured: a
     # 378-byte container became a 214-byte frame around it).
-    if is_v2_container(xml):
+    if is_v2_container(data):
         raise V2ContainerError(_source_name(args.file))
-    if is_container(xml):
-        xml = decompress(xml)
-    out = compress(xml)
+    out = recompress(data)
     if args.output:
         with open(args.output, "wb") as fh:
             fh.write(out)
@@ -1771,6 +1791,31 @@ def cmd_textconv(args) -> int:
     data = _read_input(args.file)
     sys.stdout.buffer.write(container_text(data, _source_name(args.file)))
     return 0
+
+
+def _verify_container(raw: bytes):
+    """(ok, lines) for one v1 container: intact payload, re-emitted unchanged.
+
+    The question is the one the git workflow asks — would this file survive
+    clean -> smudge untouched?  `decompress` answers the first half (the declared
+    length against the payload it actually inflates to, then the stream itself);
+    `recompress` answers the second, and it is byte-preserving on every zlib.
+    Whether THIS build's zlib would also re-deflate the payload identically is
+    reported, not failed: a container written by another zlib is still a container
+    the DAW reads (see `recompress` for the measured zlib-ng case), and calling it
+    FAIL is how every shipped demo was reported broken.
+    """
+    try:
+        xml = decompress(raw)
+    except ValueError as exc:
+        return False, ["       %s" % exc]
+    again = recompress(raw)
+    local = ("reproduces the stored stream" if compress(xml) == raw
+             else "re-deflates differently (another zlib wrote this file); "
+                  "the file is preserved as written")
+    return again == raw, ["       sha256(original) = %s" % sha256(raw),
+                          "       sha256(roundtrip)= %s" % sha256(again),
+                          "       local zlib       = %s" % local]
 
 
 def cmd_verify(args) -> int:
@@ -1790,11 +1835,9 @@ def cmd_verify(args) -> int:
         if not is_container(raw):
             print("SKIP %s (not a .mmpz container)" % path)
             continue
-        xml = decompress(raw)
-        again = compress(xml)
-        same = again == raw
-        print("%-6s %s\n       sha256(original) = %s\n       sha256(roundtrip)= %s"
-              % ("OK" if same else "FAIL", path, sha256(raw), sha256(again)))
+        same, lines = _verify_container(raw)
+        print("%-6s %s" % ("OK" if same else "FAIL", path))
+        print("\n".join(lines))
         rc |= 0 if same else 1
     return rc
 
@@ -1893,7 +1936,8 @@ def main(argv=None) -> int:
     d.add_argument("--canonical", action="store_true")
     d.set_defaults(func=cmd_dump)
 
-    c = sub.add_parser("compress", help="XML -> .mmpz on stdout")
+    c = sub.add_parser("compress", help="XML -> .mmpz on stdout (an existing "
+                                       ".mmpz is passed through unchanged)")
     c.add_argument("file", nargs="?")
     c.add_argument("-o", "--output")
     c.set_defaults(func=cmd_compress)

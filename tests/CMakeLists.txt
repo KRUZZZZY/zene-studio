@@ -9739,6 +9739,26 @@ if(PYTHON3_EXECUTABLE AND TARGET zene)
 endif()
 
 # ---------------------------------------------------------------------------
+# MmpzContainersPreserved (cluster testfix-MmpzGitDepthTest): the smudge writer
+# returns an unchanged `.mmpz` BYTE-FOR-BYTE, as `gitattributes.sample` promises
+# ("byte-identical for unedited files"). It did not: `compress` re-deflated the
+# payload with the local zlib, and zlib-ng - the compressor on CachyOS, Fedora,
+# Nobara and openSUSE - emits a different, equally valid stream at the same
+# level. Measured on this tree before the fix: 38 of 38 shipped demos came back
+# changed and `verify` exited 1 on every one of them, reporting valid containers
+# the DAW itself reads as broken. The test needs no binary and no engine - it
+# drives the tool's own CLI - so it registers wherever python3 exists.
+# ---------------------------------------------------------------------------
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME MmpzContainersPreserved
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/mmpz-containers-preserved.py
+			${CMAKE_SOURCE_DIR}/tools/mmpz-git/mmpz_git.py
+	)
+	set_tests_properties(MmpzContainersPreserved PROPERTIES TIMEOUT 180)
+endif()
+
+# ---------------------------------------------------------------------------
 # The zene::api boundary's proof (ARCH-2, board card #672). The boundary target
 # (src/CMakeLists.txt: zene_api) makes a widget include in the registry a compile
 # error; this test re-measures the same property on the artifacts the build just
