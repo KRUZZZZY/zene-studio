@@ -4267,3 +4267,4 @@ include/SafeStartPrompt.h
 src/gui/SafeStartPrompt.cpp
 tests/src/gui/SafeStartPromptTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f.md
+tests/src/gui/NewProjectPromptTest.cpp

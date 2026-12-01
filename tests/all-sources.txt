@@ -3565,6 +3565,7 @@ tests/src/gui/ModularSynthViewTest.cpp
 tests/src/gui/ModulatorPanelTest.cpp
 tests/src/gui/MpeInputActionTest.cpp
 tests/src/gui/NStateButtonActivationTest.cpp
+tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/NoteBackgroundAudioTest.cpp
 tests/src/gui/NoteEditorFlTest.cpp
 tests/src/gui/NoteEditorStepInputTest.cpp

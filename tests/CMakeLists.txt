@@ -1434,6 +1434,8 @@ set(LMMS_TESTS
 	src/gui/AccessibilityHelperTest.cpp
 	# R8.5: every surface built on its own, walked - no unnamed focusable widget (a ratchet).
 	src/gui/AccessibilityWalkTest.cpp
+	# gui-1129 B17: the header's New / Open buttons, clicked on an untouched new project, open no unsaved-work question.
+	src/gui/NewProjectPromptTest.cpp
 	# R8.5: a knob takes Tab focus, answers the arrow/page/Home/End keys and is named.
 	src/gui/KnobKeyboardTest.cpp
 	# LFO info text's backing rectangle follows the font rendered by the graph.
@@ -4438,6 +4440,7 @@ set_tests_properties(StepRecorderWidgetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 # none: QColor loads no platform plugin.
 set_tests_properties(AccessibilityHelperTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AccessibilityWalkTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(NewProjectPromptTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(KnobKeyboardTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME KnobAccessibleTargetSizingTest COMMAND KnobKeyboardTest accessibleTargetSurvivesKnobSizingReset)
 set_tests_properties(KnobAccessibleTargetSizingTest PROPERTIES
@@ -8151,6 +8154,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			${CMAKE_CURRENT_SOURCE_DIR}/control-devices.py
 			$<TARGET_FILE:zene>)
 	set_tests_properties(ControlDevices PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+	# gui-1129 B17: a project.new nobody has edited must not read as modified (the File > New /
+	# Open "modified since last saving" prompt keys on Song::isModified), driven on the real
+	# windowed binary because the dirtying signal comes from a GUI widget.
+	add_test(NAME ControlNewProjectClean
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-new-project-clean.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlNewProjectClean PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
