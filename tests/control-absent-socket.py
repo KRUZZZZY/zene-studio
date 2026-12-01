@@ -89,13 +89,33 @@ EXIT_TIMEOUT = 30.0
 STDERR_DUMP_LIMIT = 4000
 
 
+# Qt writes qDebug/qWarning to stderr only while it believes stderr is a console.
+# Where it does not - Qt 6.12 here, with the harness's stderr FILE - the messages
+# go to the system log, or nowhere at all when the host has no journald, so the
+# app's own "Shutting down..." line cannot be read back out of the file and a
+# CORRECT shutdown looks exactly like a missing one. These two variables are Qt's
+# own, non-deprecated way of saying "stderr is where the messages belong"
+# (QT_LOGGING_TO_CONSOLE, which Qt 6.12 warns is deprecated, is their predecessor);
+# a host whose Qt already logs to stderr ignores them. The repo's own CI sets
+# QT_FORCE_STDERR_LOGGING job-wide for exactly this reason
+# (.github/workflows/build.yml:1223-1229).
+STDERR_LOGGING_ENV = {"QT_FORCE_STDERR_LOGGING": "1", "QT_ASSUME_STDERR_HAS_CONSOLE": "1"}
+
+
 class NoSocketInstance(Instance):
     """An instance started WITHOUT `--control-socket`.
 
     The shared harness always passes the flag (it is the harness's whole point), so
     this subclass removes exactly that one argument and changes nothing else about
-    the launch recipe: same config file, same temp HOME/XDG_*, same cwd.
+    the launch recipe: same config file, same temp HOME/XDG_*, same cwd. It adds
+    STDERR_LOGGING_ENV, which is about READING this instance's diagnostics, not
+    about how it runs: without it the SIGINT notice below is unobservable on a host
+    where Qt does not route messages to a redirected stderr, and the assertion that
+    the shutdown was asked for would fail on a product that is behaving.
     """
+
+    def __init__(self, binary):
+        super().__init__(binary, extra_env=STDERR_LOGGING_ENV)
 
     def spawn(self):
         self._stderr = open(self.stderr_path, "wb")
