@@ -67,7 +67,9 @@ built and run instead.
 | `build-2.log` | `cmake --build <worktree>/build --target HybridTrackInstrumentRoleTest -- -j4` | 0 |
 | `test-2.log` | `cd <worktree>/build/tests && ctest -R HybridTrackInstrumentRoleTest --output-on-failure` -> `1/1 Test #338: HybridTrackInstrumentRoleTest ... Passed` | 0 |
 | `test-3.log` | `cd <worktree>/build/tests && ctest -R '^ControlHybridTrackRoleTranscript$' --output-on-failure` -> `1/1 Test #1023: ControlHybridTrackRoleTranscript ... Passed` | 0 |
-| `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> eight rows PASS, `RESULT: PASS` | 0 |
+| `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> eight rows PASS, `RESULT: PASS` (0 changed files at that point) | 0 |
+| `feature-check-2.log` | the same gate command after this report was committed (`1 changed files`) -> eight rows PASS, `RESULT: PASS` | 0 |
+| `submit-check-1.log` | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181` -> five rows PASS, five ASK items (answered below), `RESULT: PASS - submit` | 0 |
 
 ## Self-check
 
