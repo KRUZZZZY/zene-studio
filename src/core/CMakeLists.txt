@@ -492,6 +492,11 @@ set(LMMS_SRCS
 	core/ControlCommandsProject.cpp
 	core/ControlRenderStaging.cpp
 	core/ControlCommandsProjectFiles.cpp
+	# Cluster 1175: the session half of a revision restore. The ledger records which session state a restore that
+	# undoes a project.save puts back; the steps file holds project.restore_revision's recorded undo/redo and its
+	# transaction (split out so the handler stays inside the complexity and file-length gates).
+	core/ControlSessionLedger.cpp
+	core/ControlRestoreSteps.cpp
 	# M3.2: the File menu / toolbar verbs the registry lacked (project.new, ...).
 	core/ControlCommandsProjectLifecycle.cpp
 	# The in-app revision timeline (feature-list row 76, OWNER-31 item 30): the

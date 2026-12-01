@@ -30,6 +30,8 @@
 #include "ControlRegistry.h"
 
 #include "ControlReversibility.h"
+#include "ControlRestoreSteps.h"
+#include "ControlSessionLedger.h"
 #include "SessionCheckpoint.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
@@ -68,37 +70,8 @@ QString sha256OfFile(const QString& path)
 }
 
 //! The recorded UNDO half of project.restore_revision when the restore CREATED
-//! the project file: a file that never existed cannot be restored from revision
-//! 0, so undo removes it. The same shape as revisions.restore's undo
-//! (ControlCommandsRevisions.cpp, undoRestoreStep).
-void removeRestoreCreatedFile(const QString& target)
-{
-	const bool removed = QFile::remove(target);
-	const QFileInfo remaining(target);
-	if (!removed && (remaining.exists() || remaining.isSymLink()))
-	{
-		control::recordActionRestoreFailure(
-			QStringLiteral("the project file %1, created by project.restore_revision, could NOT be "
-				"removed during undo - the path still exists").arg(target));
-	}
-}
-
-//! The revision of \a projectPath whose bytes hash to \a sha256, or -1 when the
-//! retained set holds no such revision.
-int revisionHoldingBytes(const QString& projectPath, const QString& sha256)
-{
-	if (sha256.isEmpty()) { return -1; }
-	for (const QJsonValue& value
-		: control::projectRevisionState(projectPath).value(QStringLiteral("revisions")).toArray())
-	{
-		const QJsonObject entry = value.toObject();
-		if (entry.value(QStringLiteral("sha256")).toString() == sha256)
-		{
-			return entry.value(QStringLiteral("revision")).toInt();
-		}
-	}
-	return -1;
-}
+//! the project file, and the revision holding a set of bytes, live in
+//! ControlRestoreSteps.cpp beside the steps that use them.
 
 //! The `__transaction` project.save records, honest PER CALL (BUG-CTL-6).
 //! `revisionKept` is true only when the rotation actually retained a revision.
@@ -121,6 +94,12 @@ QJsonObject saveTransaction(const QString& target, bool refused, bool revisionKe
 		// instead of unwinding the model's undo stack (see
 		// docs/A16-REVERSIBILITY.md for why a file write stays off the GUI
 		// stack).
+		//
+		// The save also moved the SESSION (file name, modified flag, container
+		// format) and this restore, by its description, does not reload the
+		// session. It puts it back all the same when it recognises itself as
+		// the undo of this save (ControlSessionLedger.h), so applying this
+		// inverse by hand and control.undo agree.
 		transaction.insert(QStringLiteral("inverse"),
 			QJsonObject{{QStringLiteral("op"), QStringLiteral("project.restore_revision")},
 				{QStringLiteral("applies"), QStringLiteral("command")},
@@ -284,6 +263,8 @@ void registerProjectSave(ControlRegistry& registry)
 
 		// WF-033: a real save - the undo history goes with it when the project opted in.
 		const UndoHistory::SaveScope historyScope;
+		// The session as it stands BEFORE the save rewrites it: the undo restores it.
+		const control::SessionState sessionBefore = control::currentSessionState(song);
 		// Luna cluster 5736: a write that fails AFTER the rotation takes the
 		// rotation back, so a save that did not happen keeps the whole set.
 		const bool written = song->saveProjectFile(target, false, format);
@@ -296,6 +277,11 @@ void registerProjectSave(ControlRegistry& registry)
 		// and control.quit {save:true} then refused (BUG-SAVE-01).
 		song->noteProjectSaved(target);
 		song->setContainerV2Project(song->lastSavedFormat() == Song::SaveFormat::V2Container);
+
+		// Cluster 1175: the restore that is this save's inverse also puts the session back, and the ledger is how it
+		// recognises itself (ControlSessionLedger.h). A save with no inverse forgets any older entry.
+		control::noteSaveForRestore(target, revisionKept && !refused, sessionBefore,
+			control::currentSessionState(song));
 
 		QJsonObject result;
 		result.insert(QStringLiteral("file"), target);
@@ -374,6 +360,10 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		//
 		// Read BEFORE the restore replaces the file: it decides what the undo is.
 		const bool liveExisted = QFileInfo::exists(target);
+		// Cluster 1175: a revision-0 restore over the bytes a project.save wrote undoes that save, session included.
+		// Decided from the ledger BEFORE the restore moves the files.
+		const std::optional<control::SessionRestore> sessionRestore =
+			control::planRestoredSession(target, revision, liveExisted);
 		if (!control::restoreProjectRevision(target, revision, &error))
 		{
 			return ControlResult::failure(ControlErrorKind::NotFound, error);
@@ -385,45 +375,11 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		// ran, revision N held a different file and the redo wrote THAT over the
 		// live one, undoing nothing the caller could see.
 		const QString restoredSha = sha256OfFile(target);
-		// The recorded halves REPORT their file operation, they do not swallow
-		// it: a journal action's closure is `void`, so a restore that could not
-		// put the file back has no other way to reach the caller - and the
-		// sibling command (`revisions.restore`) reports the same failure the
-		// same way, through the same channel.
-		control::addUndoStep(
-			[target, liveExisted]() {
-				if (!liveExisted) { removeRestoreCreatedFile(target); return; }
-				QString reason;
-				if (control::restoreProjectRevision(target, 0, &reason)) { return; }
-				control::recordActionRestoreFailure(
-					QStringLiteral("the project file %1 was NOT put back from the revision this "
-						"restore rotated in (revision 0) - %2. The live file still holds what it "
-						"held when the undo ran; project.get_state reports the retained set and "
-						"project.restore_revision restores what it still holds").arg(target, reason));
-			},
-			[target, restoredSha]() {
-				QString reason;
-				// -1: the undo's own rotation left the set in a shape where these
-				// bytes are no longer retained. Restoring some other revision
-				// instead would be a wrong-bytes overwrite, so the redo leaves the
-				// file as the undo left it - and says that it did.
-				const int current = revisionHoldingBytes(target, restoredSha);
-				if (current < 0)
-				{
-					control::recordActionRestoreFailure(
-						QStringLiteral("the project file %1 was NOT re-restored: the bytes this "
-							"restore brought in (sha256 %2) are no longer retained in the "
-							"keep-3 set, so redo leaves the live file exactly as the undo left "
-							"it. project.get_state reports the retained set").arg(target, restoredSha));
-					return;
-				}
-				if (control::restoreProjectRevision(target, current, &reason)) { return; }
-				control::recordActionRestoreFailure(
-					QStringLiteral("the project file %1 was NOT re-restored from revision %2 - %3. "
-						"The live file still holds what it held when the redo ran; "
-						"project.get_state reports the retained set and restores what it still "
-						"holds").arg(target).arg(current).arg(reason));
-			});
+		control::enterRestoredSession(target, sessionRestore);
+		// The recorded halves carry the session the same way the restore did, and
+		// they REPORT their file operation instead of swallowing it
+		// (ControlRestoreSteps.cpp).
+		control::recordRestoreSteps(target, liveExisted, restoredSha, sessionRestore);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("file"), target);
@@ -431,27 +387,7 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		result.insert(QStringLiteral("restored"), true);
 		result.insert(QStringLiteral("sha256"), restoredSha);
 		result.insert(QStringLiteral("revisions"), control::projectRevisionState(target));
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("file"), target},
-				{QStringLiteral("revision"), revision}});
-		// A restore that CREATED the file is inverted by control.undo, the recorded step that
-		// removes it (the same shape as revisions.restore's created-file case); otherwise the
-		// inverse is the revision-0 restore that step performs.
-		transaction.insert(QStringLiteral("inverse"), liveExisted
-			? QJsonObject{{QStringLiteral("op"), QStringLiteral("project.restore_revision")},
-				{QStringLiteral("args"), QJsonObject{{QStringLiteral("path"), target},
-					{QStringLiteral("revision"), 0}}}}
-			: QJsonObject{{QStringLiteral("op"), QStringLiteral("control.undo")},
-				{QStringLiteral("args"), QJsonObject()}});
-		transaction.insert(QStringLiteral("mechanism"), liveExisted
-			? QStringLiteral("action checkpoint: the live file was rotated in as revision 0 before "
-				"the restore, so the recorded undo step restores it")
-			: QStringLiteral("action checkpoint: the project file did not exist before this call, so "
-				"the recorded undo step REMOVES the file the restore created - a file that never "
-				"existed cannot be restored from revision 0"));
-		transaction.insert(QStringLiteral("reversible"), true);
-		result.insert(QStringLiteral("__transaction"), transaction);
+		result.insert(QStringLiteral("__transaction"), control::restoreTransaction(target, revision, liveExisted));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

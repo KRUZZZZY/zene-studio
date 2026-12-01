@@ -352,12 +352,14 @@ include/ControlRecordingSupport.h
 include/ControlRegistry.h
 include/ControlRegistryGroups.h
 include/ControlRenderStaging.h
+include/ControlRestoreSteps.h
 include/ControlResultCheck.h
 include/ControlReversibility.h
 include/ControlRoom.h
 include/ControlSampleArray.h
 include/ControlScaleShared.h
 include/ControlServer.h
+include/ControlSessionLedger.h
 include/ControlStemSource.h
 include/ControlStemSupport.h
 include/ControlStepInput.h
@@ -1982,6 +1984,7 @@ src/core/ControlRegistryRecords.cpp
 src/core/ControlRegistryRegistrations.cpp
 src/core/ControlRegistryShutdown.cpp
 src/core/ControlRenderStaging.cpp
+src/core/ControlRestoreSteps.cpp
 src/core/ControlReversibility.cpp
 src/core/ControlReversibilityTable.cpp
 src/core/ControlReversibilityTableAction.cpp
@@ -2044,6 +2047,7 @@ src/core/ControlServerEvents.cpp
 src/core/ControlServerSocket.cpp
 src/core/ControlServerWin32.cpp
 src/core/ControlSession.cpp
+src/core/ControlSessionLedger.cpp
 src/core/ControlStemModel.cpp
 src/core/ControlStemSource.cpp
 src/core/ControlStemSupport.cpp
