@@ -196,11 +196,34 @@ only variable is the fix: step 6 fails on `problems.isEmpty()` naming every wire
   ctest entry lives in `tests/CMakeLists.txt`, which the upstream-divergence gate admits as a file under
   `tests/`. `feature_check.py` passes all 8 gates (see below).
 
+## GUI evidence for the changed entry point
+
+- `shots/selected-load-form-2.png`, sha256 `a43513dbe7fa9f15cdd385b532ae6a7994f4b6c29ae960097246be641be33dbb` -
+  the form the real `Selected Track > Load a Plug-in...` QAction leaves on screen, captured inside the
+  regression run (step 12, EXIT=0) after `action->trigger()`, i.e. the driven interaction and the state it
+  leaves. It is a `QWidget::grab()` rather than the socket's `window.screenshot` because that command refuses
+  without a main window: its handler asks `mainWindow()` and returns `noInterface` when it is null
+  (`src/gui/ControlCommandsShell.cpp:406-407`), and a widget test has no `MainWindow`.
+- `shots/zene-selected-track-load.png`, sha256
+  `9420d1d3f53e229911ec53edd55ed6ee42efd0546e732a812197ed453571b5a5` - the real `zene`, driven over the control
+  socket by `gui-drive.py` (step 13, EXIT=0, 5/5 checks), captured by the socket's own `window.screenshot`: a
+  track added and selected, then the command this entry runs (`plugin.selected_load`) loading a device onto it.
+  No socket command clicks a menu, and adding one for a bug fix is forbidden, so the two pictures are the
+  entry's own rendering and the app it lives in; the assertion that the form no longer speaks the control API
+  is the regression itself.
+
 ## Gates and completion check
 
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` - `gates-4.log`.
-- The mechanical negative control (`qwen/negctl.py`, re-run with the control's own inputs) - `negctl-repro-2.log`.
-- `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-b-selected-track-load-plugin-t03-005dcb217181` - `submit-5.log`.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` - `gates-4.log`,
+  `GATE_EXIT=0`, `RESULT: PASS` (8 PASS, 0 FAIL: fork-sources, all-sources-reproduce, no-upstream-regression,
+  check-namespace, no-tautology, doc-figures, complexity, file-length).
+- The mechanical negative control (`qwen/negctl.py` `prove()`, run with the check's own inputs at
+  `7f208d09`) - `negctl-repro-2.log`: `ok: true`,
+  `"ControlCommandsSnapshot, SelectedTrackLoadFormTest: they fail without it (rc 8) and pass with it"`,
+  `status` clean before and after. The same driver on the state this session inherited returned `ok: false`
+  because it could only see the python snapshot test (`negctl-repro-1.log`).
+- `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-b-selected-track-load-plugin-t03-005dcb217181`
+  - `submit-5.log`, `SUBMIT_EXIT=0`, `RESULT: PASS - submit` (5 PASS, 0 FAIL).
 
 ## Other findings
 
