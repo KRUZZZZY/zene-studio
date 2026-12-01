@@ -102,6 +102,39 @@ std::shared_ptr<const SampleBuffer> makeSineMix(int seconds)
 	return std::make_shared<const SampleBuffer>(std::move(data), sampleRate);
 }
 
+//! Restores one environment variable on scope exit: a test that points
+//! LMMS_STEM_CLI at a directory returns early on a failed QVERIFY and must still
+//! not leak the directory into the next test.
+class EnvironmentGuard
+{
+public:
+	explicit EnvironmentGuard(const char* name) :
+		m_name(QByteArray(name)),
+		m_value(qgetenv(name))
+	{
+	}
+
+	~EnvironmentGuard()
+	{
+		if (m_value.isNull()) { qunsetenv(m_name.constData()); }
+		else { qputenv(m_name.constData(), m_value); }
+	}
+
+	EnvironmentGuard(const EnvironmentGuard&) = delete;
+	EnvironmentGuard& operator=(const EnvironmentGuard&) = delete;
+
+private:
+	QByteArray m_name;
+	QByteArray m_value;
+};
+
+//! Never executed: availability only needs a configured interpreter, and an
+//! instance carrying one skips the (blocking) interpreter discovery.
+QString configuredInterpreter()
+{
+	return QStringLiteral("/usr/bin/python3");
+}
+
 //! How many `stem.tracks_create` transactions the registry has recorded.
 int stemTracksCreateRecords()
 {
@@ -185,6 +218,58 @@ private slots:
 			QVERIFY2(!missingModel.isAvailable(&error) && !error.isEmpty(),
 				"configured model absent: availability must report unavailable");
 		}
+	}
+
+	/* Bug (cluster new-p16-70): locateCli() accepted any existing path, so
+	 *  LMMS_STEM_CLI pointing at a DIRECTORY passed availability although Python
+	 *  cannot run a directory as a script. The CLI must be a readable regular
+	 *  file, and availability must not report the backend usable for one. */
+	void testCliPathMustBeAReadableRegularFile()
+	{
+		EnvironmentGuard guard("LMMS_STEM_CLI");
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		qputenv("LMMS_STEM_CLI", QFile::encodeName(directory.path()));
+
+		QString error;
+		QVERIFY2(ExternalProcessStemSeparator::locateCli(&error).isEmpty(),
+			"a directory must not be accepted as the stem CLI");
+		QVERIFY2(error.contains(directory.path()), qPrintable(error));
+
+		// Availability decides from the same discovery: with the interpreter and
+		// the model configured, only the CLI is wrong, so it must say so.
+		ExternalProcessStemSeparator separator(configuredInterpreter(), QString(), stubModelPath());
+		error.clear();
+		QVERIFY2(!separator.isAvailable(&error),
+			"a directory must not make the backend available");
+		QVERIFY2(error.contains(directory.path()), qPrintable(error));
+	}
+
+	/* The normal path is untouched: the configured script is a readable regular
+	 *  file, so discovery returns exactly it and availability stays true. */
+	void testCliPathAcceptsAReadableRegularFile()
+	{
+		EnvironmentGuard guard("LMMS_STEM_CLI");
+		qputenv("LMMS_STEM_CLI", QFile::encodeName(cliPath()));
+
+		QString error;
+		QCOMPARE(ExternalProcessStemSeparator::locateCli(&error), cliPath());
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+
+		ExternalProcessStemSeparator separator(configuredInterpreter(), QString(), stubModelPath());
+		QVERIFY2(separator.isAvailable(&error), qPrintable(error));
+	}
+
+	/* A path that holds no file at all stays refused, and the reason names it. */
+	void testCliPathRefusesAMissingFile()
+	{
+		EnvironmentGuard guard("LMMS_STEM_CLI");
+		qputenv("LMMS_STEM_CLI", QByteArrayLiteral("/nonexistent/stem_split_cli.py"));
+
+		QString error;
+		QVERIFY(ExternalProcessStemSeparator::locateCli(&error).isEmpty());
+		QVERIFY2(error.contains(QStringLiteral("/nonexistent/stem_split_cli.py")),
+			qPrintable(error));
 	}
 
 	void testSeparatorProducesFourStemsWithProgress()

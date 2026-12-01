@@ -61,6 +61,16 @@ void setError(QString* error, const QString& text)
 	}
 }
 
+//! True only for a path Python can run as a script: a readable regular file.
+//! QFileInfo::exists() alone accepts a directory (and a node), so an
+//! LMMS_STEM_CLI pointing at one passed availability and only failed once the
+//! child could not start the script.
+bool isReadableFile(const QString& path)
+{
+	const QFileInfo info(path);
+	return info.exists() && info.isFile() && info.isReadable();
+}
+
 bool writeMixFile(const QString& path, const SampleBuffer& mix)
 {
 	std::vector<float> interleaved(mix.size() * 2);
@@ -154,11 +164,11 @@ QString ExternalProcessStemSeparator::locateCli(QString* error)
 	const auto env = qEnvironmentVariable("LMMS_STEM_CLI");
 	if (!env.isEmpty())
 	{
-		if (QFileInfo::exists(env))
+		if (isReadableFile(env))
 		{
 			return env;
 		}
-		setError(error, QStringLiteral("LMMS_STEM_CLI does not exist: %1").arg(env));
+		setError(error, QStringLiteral("LMMS_STEM_CLI is not a readable file: %1").arg(env));
 		return QString();
 	}
 
@@ -172,7 +182,7 @@ QString ExternalProcessStemSeparator::locateCli(QString* error)
 
 	for (const auto& candidate : candidates)
 	{
-		if (QFileInfo::exists(candidate))
+		if (isReadableFile(candidate))
 		{
 			return QDir::cleanPath(candidate);
 		}
