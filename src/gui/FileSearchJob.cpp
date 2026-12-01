@@ -37,21 +37,21 @@ FileSearchJob::FileSearchJob(QObject* parent)
 
 FileSearchJob::~FileSearchJob()
 {
-	if (m_task.valid())
-	{
-		m_stop.test_and_set(std::memory_order_acquire);
-		m_task.get();
-	}
+	cancel();
+}
+
+void FileSearchJob::cancel()
+{
+	if (!m_task.valid()) { return; }
+
+	m_stop.test_and_set(std::memory_order_acquire);
+	m_task.get();
+	m_stop.clear(std::memory_order_release);
 }
 
 void FileSearchJob::search(Task task, quint64 generation)
 {
-	if (m_task.valid())
-	{
-		m_stop.test_and_set(std::memory_order_acquire);
-		m_task.get();
-		m_stop.clear(std::memory_order_release);
-	}
+	cancel();
 
 	const auto fn = [this, task = std::move(task), generation] { runSearch(std::move(task), generation); };
 	m_task = ThreadPool::instance().enqueue(std::move(fn));

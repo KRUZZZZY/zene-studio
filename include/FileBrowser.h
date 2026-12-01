@@ -80,6 +80,12 @@ public:
 	static QDir::Filters dirFilters() { return QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden; }
 	static QDir::SortFlags sortFlags() { return QDir::LocaleAware | QDir::DirsFirst | QDir::Name | QDir::IgnoreCase; }
 
+#ifdef LMMS_TESTING
+	//! Test seam: whether the search field's scan is still held (see FileSearchJob).
+	//! Compiled out of the shipped build.
+	bool hasActiveSearchForTesting() const { return m_searchJob.hasActiveSearchForTesting(); }
+#endif
+
 private slots:
 	void reloadTree();
 	void expandItems(const QList<QString>& expandedDirs, QTreeWidgetItem* item = nullptr);
