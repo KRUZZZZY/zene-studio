@@ -116,7 +116,7 @@ session.
 ## Other findings
 
 - Unverified, not part of this finding, not changed: slicing a REVERSED clip looks unsound.
-  `clipTransientFrames` (`src/core/ClipTransients.cpp:36-50`) returns frames of
+  `clipTransientFrames` (`src/core/ClipTransients.cpp:33-50`, mirror at `:39`) returns frames of
   `SampleClip::audibleWindow()`, which for a reversed sample is the mirrored window
   (`src/core/SampleClip.cpp:960-968`), while `slicerState`
   (`src/core/ControlCommandsAudioSlice.cpp:186-189`) divides those frames by the whole buffer and
