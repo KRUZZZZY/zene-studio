@@ -153,8 +153,8 @@ both images: the notice is there, at the lower left, in an agent run with a visi
 ## Self-check
 
 `submit_check.py` for this unit: commits on the branch PASS, working tree clean PASS, report PASS, tests
-added or changed PASS, gates PASS, `RESULT: PASS - submit` (`submit-28-check.log`, `SUBMIT_EXIT=0`). Its
-five items, answered:
+added or changed PASS, gates PASS, `RESULT: PASS - submit` (`submit-28-check.log` `SUBMIT_EXIT=0`, and again after this report's last edit
+in `submit-31-final.log` `SUBMIT_EXIT=0`). Its five items, answered:
 
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Without
   the product change: `test-14-red2.log`, `CTEST_EXIT=8`, `FAIL! …
