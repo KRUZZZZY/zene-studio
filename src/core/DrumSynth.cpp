@@ -27,8 +27,10 @@
 
 #include <QFile>
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -359,15 +361,21 @@ std::size_t DrumSynth::GetPrivateProfileString(const char* sec,
 int DrumSynth::GetPrivateProfileInt(const char* sec, const char* key, int def, QString file)
 {
 	char tmp[16];
-	int i = 0;
 
 	GetPrivateProfileString(sec, key, "", tmp, sizeof(tmp), file);
-	if (sscanf(tmp, "%d", &i) != 1)
+	// The conversion count of sscanf says nothing about a value that does not fit in
+	// an int: that conversion overflows and its result is undefined. The value is
+	// parsed with strtol, and a value outside the int range takes the default.
+	char* end = nullptr;
+	errno = 0;
+	const long parsed = std::strtol(tmp, &end, 10);
+	if (end == tmp || errno == ERANGE
+		|| parsed < numeric_limits<int>::min() || parsed > numeric_limits<int>::max())
 	{
-		i = def;
+		return def;
 	}
 
-	return i;
+	return static_cast<int>(parsed);
 }
 
 float DrumSynth::GetPrivateProfileFloat(const char* sec, const char* key, float def, QString file)
