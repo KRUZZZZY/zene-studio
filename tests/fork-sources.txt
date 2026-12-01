@@ -3076,6 +3076,10 @@ tests/src/core/ScriptCommandBridgeTest.cpp
 tests/src/core/ScriptDawBindingTest.cpp
 tests/src/core/ScriptDawEffectsTest.cpp
 tests/src/core/ScriptDawModelRegistrationTest.cpp
+# cluster new-p14-284: a Lua model write is one honest undo step - the checkpoint
+# is taken where the write is applied, so the extra checkpoint the finding asks
+# for would push a second, empty step for the same write.
+tests/src/core/ScriptDawModelUndoStepTest.cpp
 # cluster new-p14-285 (round 2): the two-command reservation regression - a
 # model edit's checkpoint and write must be reserved as a whole.
 tests/src/core/ScriptDawPairReservationTest.cpp
