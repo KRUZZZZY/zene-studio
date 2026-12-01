@@ -237,23 +237,23 @@ private slots:
 		QMenu* workspace = entry->menu();
 		// This process's config says touch before any menu exists, and the submenu was built then:
 		// opening it says what is in force now, not what was in force when the window was made.
-		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("touch")});
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("Touch")});
 		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
 
 		QAction* standard = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"),
-			QStringLiteral("standard")});
+			QStringLiteral("Standard")});
 		QVERIFY2(standard != nullptr, "the standard choice is missing");
 		QVERIFY2(standard->isCheckable(), "a workspace entry has to be able to show that it is the one in force");
 		standard->trigger();
 		QCOMPARE(appearance::options().workspace, QStringLiteral("standard"));
 		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
-		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("standard")});
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("Standard")});
 
 		// Set elsewhere - here by undo - the tick still follows the preference, not the last click.
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(appearance::options().workspace, QStringLiteral("touch"));
 		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
-		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("touch")});
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("Touch")});
 	}
 
 	//! 'touch' the density value keeps meaning accessible mode; it does not silently become the workspace.
