@@ -92,6 +92,18 @@ double phaseDistance(double a, double b, double period)
 
 } // namespace
 
+/*! Every discovery test below starts with this. Qt's QSKIP ends in a plain
+ *  `return` (qtestcase.h: QTEST_SKIP_ACTION), which leaves only the function the
+ *  macro is written in - so a shared join helper cannot skip on its caller's
+ *  behalf: written there, it left the TEST running with no participants yet, and
+ *  the next line dereferenced one (SIGSEGV in lmms::AbletonLinkSession::numPeers()
+ *  at base 050). Expanded in the test body, that `return` ends the test. */
+#define JOIN_BOTH_OR_SKIP()                                                          \
+	do {                                                                             \
+		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }   \
+		joinBoth();                                                                  \
+	} while (false)
+
 class AbletonLinkSessionTest : public QObject
 {
 	Q_OBJECT
@@ -102,11 +114,14 @@ private slots:
 		std::unique_ptr<LinkPeerTransport> probe(createLinkUdpTransport(nullptr));
 		probe->start();
 		const LinkPeerTransport::LoopbackProbe measured = probe->loopbackProbe();
+		// Read BEFORE stop(): stop() replaces the reason with its own idle text
+		// ("not started"), and the skip below has to name what was measured here.
+		const QString measuredReason = probe->reason();
 		probe->stop();
 		m_multicastReason = measured.delivered ? QString()
 			: QStringLiteral("this host did not deliver a multicast datagram on 224.76.78.75:20808 "
 				"between two sockets (attempted=%1, elapsed_ms=%2, bound_ms=%3): %4")
-				.arg(measured.attempted).arg(measured.elapsedMs).arg(measured.boundMs).arg(probe->reason());
+				.arg(measured.attempted).arg(measured.elapsedMs).arg(measured.boundMs).arg(measuredReason);
 	}
 
 	//! The pin is the one README.lmms records, and the library is in this build.
@@ -121,7 +136,7 @@ private slots:
 	//! Two participants discover each other and form ONE session.
 	void twoParticipantsFormOneSession()
 	{
-		joinBoth();
+		JOIN_BOTH_OR_SKIP();
 		// At least one: a Link application elsewhere on the network is a legitimate
 		// member of the same session, so the count is a lower bound, never exact.
 		QVERIFY(m_a->numPeers() >= 1);
@@ -132,7 +147,7 @@ private slots:
 	//! one way, the audio-thread commit the other.
 	void tempoTravelsBothWays()
 	{
-		joinBoth();
+		JOIN_BOTH_OR_SKIP();
 		m_a->appSetTempo(133.5);
 		QVERIFY2(waitFor([this] { return sameTempo(m_b->appCapture(Quantum).tempo, 133.5); }, PropagationTimeoutMs),
 			qPrintable(QStringLiteral("B still reads %1 BPM").arg(m_b->appCapture(Quantum).tempo)));
@@ -147,7 +162,7 @@ private slots:
 	//! Both sides read the same phase at the same host time: the shared beat grid.
 	void phaseIsSharedAtTheSameHostTime()
 	{
-		joinBoth();
+		JOIN_BOTH_OR_SKIP();
 		// Let the clock offset estimate settle after the tempo changes above.
 		QTest::qWait(300);
 		const std::int64_t at = m_a->clockMicros() + 50000;
@@ -163,7 +178,7 @@ private slots:
 	//! of one reaches the other, and so does the stop.
 	void startStopTravelsWhenShared()
 	{
-		joinBoth();
+		JOIN_BOTH_OR_SKIP();
 		m_a->enableStartStopSync(true);
 		m_b->enableStartStopSync(true);
 		LinkAudioChange start;
@@ -183,7 +198,7 @@ private slots:
 	 *  eighth period, allocate nothing on this thread. */
 	void audioPeriodDoesNotAllocate()
 	{
-		joinBoth();
+		JOIN_BOTH_OR_SKIP();
 		m_b->resetHostTimeFilter();
 		const std::int64_t base = m_b->clockMicros();
 		double beats = 0.0;
@@ -208,11 +223,13 @@ private slots:
 	}
 
 private:
-	//! Both participants enabled and in one session, or a skip that names the
-	//! measurement that made discovery impossible on this host.
+	//! Both participants enabled and in ONE session. Reached only through
+	//! JOIN_BOTH_OR_SKIP(), which has already ended the test when this host
+	//! measured that discovery cannot run here.
 	void joinBoth()
 	{
-		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
+		QVERIFY2(m_multicastReason.isEmpty(),
+			"joinBoth() called directly: the skip that ends the test lives in JOIN_BOTH_OR_SKIP()");
 		if (!m_a)
 		{
 			m_a = std::make_unique<AbletonLinkSession>(120.0);
