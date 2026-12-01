@@ -116,8 +116,10 @@ NoteCanvas::NoteCanvas(NoteEditor* editor)
 			"Ctrl+B copy, cut, paste and duplicate; Delete removes the selection; the arrow keys move it. Alt+wheel "
 			"over a note changes its velocity (Ctrl+Alt finely, Shift+Alt nudges it). The wheel scrolls; with Ctrl it "
 			"zooms, with Shift it scrolls sideways; the middle button drags the view. Without a mouse: Alt+Left and "
-			"Alt+Right go to the previous and next note (Shift adds it), Alt+Up and Alt+Down to the chord's note above "
-			"and below, Home and End to the first and last; Ctrl+Left and Ctrl+Right shorten and lengthen the selection, "
+			"Alt+Right go to the previous and next note, Alt+Up and Alt+Down to the chord's note above "
+			"and below, Home and End to the first and last; Shift adds the note the walk reaches, with Alt and with "
+			"Shift+Left and Shift+Right (Shift+Up and Shift+Down nudge an octave); "
+			"Ctrl+Left and Ctrl+Right shorten and lengthen the selection, "
 			"Ctrl+Up and Ctrl+Down change its velocity; Insert adds a note after the cursor, Enter opens its properties, "
 			"Ctrl+Shift+L the editable note list."));
 	installKeyboardAccess();  // theme 10 (NoteCanvasAccess.cpp)

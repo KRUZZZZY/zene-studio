@@ -24,9 +24,11 @@
  */
 
 // 0.5.0 UX decision, theme 10: every edit the mouse makes on the note area has a key, each one registered command
-// and one undo step. The arrow keys move the selection (NoteCanvasKeys.cpp, unchanged); here:
-// - Alt+Left / Alt+Right: the previous / next note (Shift adds it to the selection); Alt+Up / Alt+Down: the note
-//   above / below in the chord; Home / End: the first / last note - note.select;
+// and one undo step. The arrows alone move the selection (NoteCanvasKeys.cpp); here:
+// - Alt+Left / Alt+Right: the previous / next note; Alt+Up / Alt+Down: the note above / below in the chord;
+//   Home / End: the first / last note - note.select. Shift adds the note the walk reaches: with Alt and, since
+//   gui-1129, with plain Shift+Left / Shift+Right too. Shift+Up / Shift+Down stay the octave nudge (that has no
+//   other key and plain Left / Right already nudge the selection a grid step);
 // - Ctrl+Left / Ctrl+Right: the selection a grid step shorter / longer; Ctrl+Up / Ctrl+Down: its velocity 5 up /
 //   down (Ctrl+Shift: 1, as Ctrl+Alt+wheel) - note.edit;
 // - Insert: a note after the cursor's (same key, the last length and velocity), or at the view's left edge on the
@@ -79,6 +81,13 @@ bool only(Qt::KeyboardModifiers mods, Qt::KeyboardModifier wanted)
 	return mods.testFlag(wanted) && !mods.testFlag(other) && !mods.testFlag(Qt::MetaModifier);
 }
 
+//! Shift alone on Left / Right: the walk extends the selection (gui-1129 - the report pressed Shift+Right after
+//! Alt+Right and Alt+Up). The vertical Shift+Up / Shift+Down stay the octave nudge, which only Shift has.
+bool shiftsTheWalk(int key, Qt::KeyboardModifiers mods)
+{
+	return (key == Qt::Key_Left || key == Qt::Key_Right) && mods == Qt::ShiftModifier;
+}
+
 notekeys::Step stepFor(int key)
 {
 	switch (key)
@@ -107,7 +116,7 @@ bool NoteCanvas::isEditKey(const QKeyEvent* event)
 	static const QSet<int> plainKeys{Qt::Key_Home, Qt::Key_End, Qt::Key_Insert, Qt::Key_Return, Qt::Key_Enter};
 	const Qt::KeyboardModifiers mods = modsOf(event);
 	const int key = event->key();
-	if (isArrow(key)) { return only(mods, Qt::AltModifier) || only(mods, Qt::ControlModifier); }
+	if (isArrow(key)) { return only(mods, Qt::AltModifier) || only(mods, Qt::ControlModifier) || shiftsTheWalk(key, mods); }
 	if (mods == Qt::NoModifier) { return plainKeys.contains(key); }
 	return key == Qt::Key_L && mods == (Qt::ControlModifier | Qt::ShiftModifier);
 }
@@ -130,7 +139,7 @@ bool NoteCanvas::moveKey(const QKeyEvent* event)
 {
 	const Qt::KeyboardModifiers mods = modsOf(event);
 	const int key = event->key();
-	if (isArrow(key) && only(mods, Qt::AltModifier))
+	if (isArrow(key) && (only(mods, Qt::AltModifier) || shiftsTheWalk(key, mods)))
 	{
 		moveCursor(static_cast<int>(stepFor(key)), mods.testFlag(Qt::ShiftModifier));
 		return true;
