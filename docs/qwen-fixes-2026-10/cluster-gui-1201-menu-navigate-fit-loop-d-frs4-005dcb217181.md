@@ -89,6 +89,11 @@ The queue kept the `real:true` copies, which is why it arrived here.
 | 2 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` | 0 | `gates-1.log`: `RESULT: PASS`, all eight rows PASS, `complexity`/`file-length`: "no new item in your files" |
 | 3 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-menu-navigate-fit-loop-d-frs4-005dcb217181 > logs/submit-0.log 2>&1; echo EXIT=$?` (before the report commit) | 1 | `submit-0.log`: four FAILs — no commit, report missing, no `Self-check`, no test — the last flips to the claim-only closure once the report exists (see `submit-1.log`) |
 | 4 | `git status --porcelain > logs/git-status.log 2>&1; echo EXIT=$? >> logs/git-status.log` (after the commit) | 0 | `git-status.log`: empty tree state |
+| 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-2.log 2>&1; echo EXIT=$? >> logs/gates-2.log` (after the commit: 1 changed file) | 0 | `gates-2.log`: `RESULT: PASS`, eight rows PASS, `complexity`/`file-length` "no new item in your files" |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-menu-navigate-fit-loop-d-frs4-005dcb217181 > logs/submit-1.log 2>&1; echo EXIT=$?` (after the commit) | 0 | `submit-1.log`: `RESULT: PASS - submit`, every row PASS including "tests added or changed - claim-only closure" |
+
+Row 5 is the post-commit gates run: the only changed file on the branch is this report, and it trips neither
+`file-length` nor `complexity`.
 
 No product file was edited, so procedure steps 3, 4 and 4b (write a failing test, fix, prove red/green) do not
 apply: for a not-real verdict there is no product change to revert, and a regression test would pin behaviour that
