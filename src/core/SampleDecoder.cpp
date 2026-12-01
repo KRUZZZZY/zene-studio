@@ -59,6 +59,9 @@ using Decoder = std::optional<SampleDecoder::Result> (*)(const QString&);
 
 auto decodeSampleSF(const QString& audioFile) -> std::optional<SampleDecoder::Result>;
 auto decodeSampleDS(const QString& audioFile) -> std::optional<SampleDecoder::Result>;
+auto boundedFrameCount(double maxSeconds, double sampleRate) -> std::optional<std::int64_t>;
+auto renderDrumSynth(const QString& audioFile, double maxSeconds, std::int64_t& totalFrames)
+	-> std::optional<SampleDecoder::Result>;
 #ifdef LMMS_HAVE_OGGVORBIS
 auto decodeSampleOggVorbis(const QString& audioFile) -> std::optional<SampleDecoder::Result>;
 #endif
@@ -176,6 +179,15 @@ auto decodeSampleSF(const QString& audioFile) -> std::optional<SampleDecoder::Re
 
 auto decodeSampleDS(const QString& audioFile) -> std::optional<SampleDecoder::Result>
 {
+	auto totalFrames = std::int64_t{0};
+	return renderDrumSynth(audioFile, 0.0, totalFrames);
+}
+
+//! Renders a DrumSynth file. With maxSeconds > 0 only that leading window is rendered and allocated (the
+//! synthesiser stops after the covering blocks); totalFrames receives the file's full length either way.
+auto renderDrumSynth(const QString& audioFile, double maxSeconds, std::int64_t& totalFrames)
+	-> std::optional<SampleDecoder::Result>
+{
 	// Populated by DrumSynth::GetDSFileSamples
 	int_sample_t* dataPtr = nullptr;
 
@@ -190,13 +202,24 @@ auto decodeSampleDS(const QString& audioFile) -> std::optional<SampleDecoder::Re
 
 	auto ds = DrumSynth{};
 	const auto engineRate = engine->outputSampleRate();
-	const auto frames = ds.GetDSFileSamples(audioFile, dataPtr, DEFAULT_CHANNELS, engineRate);
+	auto maxFrames = std::int64_t{0}; // 0: the whole file
+	if (maxSeconds > 0.0)
+	{
+		const auto window = boundedFrameCount(maxSeconds, static_cast<double>(engineRate));
+		if (!window) { return std::nullopt; }
+		maxFrames = *window;
+	}
+	const auto frames = ds.GetDSFileSamples(audioFile, dataPtr, DEFAULT_CHANNELS, engineRate, maxFrames);
 	const auto data = std::unique_ptr<int_sample_t[]>{dataPtr}; // NOLINT, we have to use a C-style array here
 
 	if (frames <= 0 || !data) { return std::nullopt; }
+	totalFrames = frames;
 
-	auto result = std::vector<SampleFrame>(frames);
-	src_short_to_float_array(data.get(), &result[0][0], frames * DEFAULT_CHANNELS);
+	// The buffer holds whole synthesiser blocks; keep exactly the window (or everything when unbounded).
+	const auto stored = static_cast<std::int64_t>(DrumSynth::renderedFrameCount(frames, maxFrames));
+	const auto kept = static_cast<std::size_t>(maxFrames > 0 ? std::min(stored, maxFrames) : stored);
+	auto result = std::vector<SampleFrame>(kept);
+	src_short_to_float_array(data.get(), &result[0][0], kept * DEFAULT_CHANNELS);
 
 	return SampleDecoder::Result{std::move(result), static_cast<int>(engineRate)};
 }
@@ -417,18 +440,11 @@ auto SampleDecoder::decodeLimited(const QString& audioFile, double maxSeconds) -
 #ifdef LMMS_HAVE_OGGVORBIS
 	if (auto r = boundedOggVorbis(audioFile, maxSeconds)) { return r; }
 #endif
-	// DrumSynth renders the whole file; cut it to the window.
-	auto whole = decodeSampleDS(audioFile);
-	if (!whole) { return std::nullopt; }
-	const auto total = static_cast<std::int64_t>(whole->data.size());
-	const auto maxFrames = boundedFrameCount(maxSeconds, static_cast<double>(whole->sampleRate));
-	if (!maxFrames) { return std::nullopt; }
-	if (total > *maxFrames)
-	{
-		whole->data.resize(static_cast<std::size_t>(*maxFrames));
-		whole->data.shrink_to_fit();
-	}
-	return BoundedResult{std::move(*whole), total};
+	// DrumSynth is synthesised: it renders and allocates only the window, and reports the full length.
+	auto total = std::int64_t{0};
+	auto window = renderDrumSynth(audioFile, maxSeconds, total);
+	if (!window) { return std::nullopt; }
+	return BoundedResult{std::move(*window), total};
 }
 
 #ifdef LMMS_TESTING
