@@ -29,6 +29,7 @@
 #include <vector>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -65,6 +66,21 @@ bool writeSilence(const QString& path)
 	return sf_close(wav) == 0;
 }
 
+//! Wait until @a path exists: how a case releases a child on a signal of its own instead of guessing a
+//! duration, so nothing here races the case's cancellation. Bounded (ten minutes) only so that a case which
+//! dies before releasing the child cannot leave that child behind for ever; the bound is never a schedule.
+bool waitForRelease(const QString& path)
+{
+	QElapsedTimer waited;
+	waited.start();
+	while (!QFileInfo::exists(path))
+	{
+		if (waited.elapsed() > 600000) { return false; }
+		QThread::msleep(5);
+	}
+	return true;
+}
+
 //! The render child: this binary again (RenderQueue starts the application with "render"). It waits as long as the
 //! test asks, then writes what the queue expects as a bounce's output, so nothing here renders for real.
 int fakeRender(int argc, char** argv)
@@ -77,6 +93,8 @@ int fakeRender(int argc, char** argv)
 		if (!pidFile.open(QIODevice::WriteOnly)) { return 6; }
 		pidFile.write(QByteArray::number(QCoreApplication::applicationPid()));
 	}
+	const QString holdPath = qEnvironmentVariable("ZENE_FAKE_RENDER_HOLD_PATH");
+	if (!holdPath.isEmpty() && !waitForRelease(holdPath)) { return 7; }
 	const int delay = qEnvironmentVariableIntValue("ZENE_FAKE_RENDER_DELAY_MS");
 	if (delay > 0) { QThread::msleep(static_cast<unsigned long>(delay)); }
 	for (int i = 3; i + 1 < argc; ++i)
@@ -167,7 +185,9 @@ private slots:
 	{
 		qunsetenv("ZENE_FAKE_RENDER_DELAY_MS");
 		qunsetenv("ZENE_FAKE_RENDER_PID_PATH");
+		qunsetenv("ZENE_FAKE_RENDER_HOLD_PATH");
 		qunsetenv("ZENE_FAKE_RENDER_FAIL");
+		QFile::remove(out(QStringLiteral("cancelled-release")));  // never written by a case; a stale one would release the child
 		Engine::getSong()->clearProject();
 	}
 
@@ -222,8 +242,9 @@ private slots:
 	//! Cluster new-p17-147 (bug 5): a render the queue kills while it runs reports the status its process
 	//! really had. endJob() recorded that status only through conclude(), which it called for a job still
 	//! Running, and cancel() changes the state before the killed child reports - so a cancelled render kept
-	//! RenderJob's default 0, the code a process reports when it succeeded. The wait is on the queue going
-	//! idle again: finish() records the status, and the releaseCurrent() inside it frees the queue slot.
+	//! RenderJob's default 0, the code a process reports when it succeeded. The child is held on a release file
+	//! this case never writes, so it cannot finish on its own however long the case takes; the wait is on the
+	//! queue going idle again, because finish() records the status and its releaseCurrent() frees the slot.
 	void aCancelledRenderReportsTheKilledProcessExitCode()
 	{
 		QTRY_VERIFY_WITH_TIMEOUT(!RenderQueue::instance().isRunning(), 10000);  // no previous case's job here
@@ -231,12 +252,12 @@ private slots:
 		QVERIFY(!project.isEmpty());
 		const QString pidPath = out(QStringLiteral("cancelled-render.pid"));
 		qputenv("ZENE_FAKE_RENDER_PID_PATH", pidPath.toLocal8Bit());
-		qputenv("ZENE_FAKE_RENDER_DELAY_MS", "5000");
+		qputenv("ZENE_FAKE_RENDER_HOLD_PATH", out(QStringLiteral("cancelled-release")).toLocal8Bit());
 		const ControlResult accepted = queueProjectRender(project, out(QStringLiteral("cancelled.wav")), true);
 		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
 		const int id = accepted.result.value(QStringLiteral("job")).toInt();
 		QVERIFY(id > 0);
-		QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(pidPath), 15000);  // the child is up and sleeping
+		QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(pidPath), 15000);  // the child is up and waiting for its release
 		QVERIFY(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("job"), id}}).ok);
 		QTRY_VERIFY_WITH_TIMEOUT(!RenderQueue::instance().isRunning(), 15000);
 		const QJsonObject report = jobReport(id);
