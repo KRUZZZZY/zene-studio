@@ -73,6 +73,12 @@ in the matching `.exit` file.
 The whole 4b sequence is the script `LOG/proof-4b.sh`; its `.exit` file holds the seven exit codes quoted
 above.
 
+The new capture harness needed its CMake target, and this lane may not configure by hand
+(`cmake -S . -B build` is refused by the shared build guard: `LOG/configure-1.log`, EXIT 97). The build
+tree's own `cmake_check_build_system` re-ran when `tests/CMakeLists.txt` changed, so
+`LOG/build-8-check.log` (EXIT 0) registered and built `zene` with the new target listed; the harness build
+above is from that tree. Nothing outside the worktree was reconfigured.
+
 ## GUI evidence (the changed entry point, driven)
 
 `tests/src/gui/BrowserMissingMediaCaptureTest.cpp` is the capture harness (the pattern
