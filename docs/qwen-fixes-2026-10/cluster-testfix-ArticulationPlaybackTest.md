@@ -99,7 +99,7 @@ by this fix and stays green; the attack it detects is the one that file's
 
 | Path | Where |
 | --- | --- |
-| normal (in-order log, one delivery at a time) | the 17 existing slots of `MpePlaybackTest` and the 16 of `ArticulationPlaybackTest`, all still green |
+| normal (in-order log, one delivery at a time) | every other slot of both binaries, still green: `MpePlaybackTest` 13 passed, `ArticulationPlaybackTest` 17 passed (`logs/green2-mpe-1.log`, `logs/green2-art-1.log`) |
 | failure (two deliveries of one instrument overlap) | `twoDeliveriesThatOverlapAreBothLogged` — FAILED before, PASSES after |
 | exhaustion (a reservation past the fixed array) | `recordedEvents()` cuts the count at `kLogCapacity` (`:372-375`); with the pre-check in `logEvent` a single-threaded stream never reserves past it, so this bound is defensive and has no deterministic test that reaches it (a test seam cannot force two threads past the pre-check) |
 | reconfiguration (log reset between renders) | `clearLog()` in the new test and `loadSettings`' `clearlog` path, both `store(0)` |
@@ -136,8 +136,8 @@ that: it failed the fix's absence every time it ran (`test-11-prove-red.log` `EX
 * Only test files changed: the fixture, its probe header, the fixture's test. No `src/` change, so no
   product behaviour, project format, undo step or control command moves.
 * The log's content contract is unchanged: the same event types consume slots, and for a single-threaded
-  stream the same `events`/`offsets`/`held` come out (both fixture-loading tests pass, including the 16
-  articulation slots driven through `saveState`).
+  stream the same `events`/`offsets`/`held` come out (both fixture-loading tests pass, including every
+  articulation slot driven through `saveState`).
 * The one new bound is a readback clamp at `kLogCapacity` (`:372-375`); `kLogCapacity` is unchanged (64)
   and the array is the only storage, so no caller that could read data before loses any.
 * Registration: all three files are already in `tests/fork-sources.txt` (2776, 3245, 3246); no new file.
@@ -178,7 +178,7 @@ so it is listed under Other findings rather than changed here (out of scope).
 control command moves; the fixture is test-only and never installed (`tests/CMakeLists.txt` builds it from
 `tests/`, not `plugins/`). The log's contract is unchanged — same event types consume slots (`default:
 return`, `:363`), and a stream that never overlaps produces byte-identical `events`/`offsets`/`held`, which
-is what `ArticulationPlaybackTest`'s 16 slots and `MpePlaybackTest`'s 17 assert. The readback clamp
+is what all 17 `ArticulationPlaybackTest` slots and the rest of `MpePlaybackTest` assert (logs/green2-art-1.log, logs/green2-mpe-1.log). The readback clamp
 (`recordedEvents`, `:372-375`) only shortens a count that could not exceed the array it indexes.
 
 **ALREADY-FIXED / FALSE-POSITIVE:** not this verdict; the defect was real and is now fixed, with the
