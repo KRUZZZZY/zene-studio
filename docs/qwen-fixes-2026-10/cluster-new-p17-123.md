@@ -56,6 +56,16 @@ Callers and siblings checked:
 - `pressStopAll`, `toggleTransport`, `stepTempo`, `stepSong` are untouched; none of them advances the selection
   on a failure.
 
+## Round 2: the reviewer's send-back
+
+Round 1 was sent back for one reason: the GUI artifact captured the perform window without pressing Enter, so it
+did not show the changed interaction or its resulting state. Round 2 adds the capture to the GUI test itself
+(`tests/src/gui/PerformViewTest.cpp:105-119`, called at `:334`), so the image is taken from the same real
+`PerformView` that has just received the Return key, and replaces the artifact with
+`cluster-new-p17-123-refused-enter.png` (see "GUI proof" below). Nothing else changed: the product diff is the one
+from round 1 (`fix.patch`), and the regression, red/green, family and gate results below are re-run on the final
+test.
+
 ## Regression test
 
 `tests/src/gui/PerformViewTest.cpp:294-324` (`aRefusedLaunchKeepsTheSelection`), with the helper that moves the
@@ -96,6 +106,17 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-123.r1/logs/`.
 | 4b GREEN test | `ctest -R '^PerformViewTest$' --output-on-failure` (`build/tests`) | 0 | `test-green-8.log` |
 | final GREEN | same test with the final test file | 0 | `test-green-7.log` |
 | final family | same family selection, final tree | 0 (3/3) | `test-family-3.log` |
+| R2 green (full case) | `ctest -R '^PerformViewTest$' --output-on-failure` (final test, `build/tests`) | 0 | `test-green-1.log` |
+| R2 family | `ctest -R '^(PerformViewTest|PanelShortcutsTest|SessionGridViewTest)$' --output-on-failure` | 0 (3/3) | `test-family-1.log` |
+| R2 4b patch | `git diff 34b5e30a24..HEAD -- src/gui/PerformView.cpp include/PerformView.h > fix.patch` | 0 | `reverse-1.log` |
+| R2 4b reverse | `git apply -R …/fix.patch` | 0 | `reverse-1.log` |
+| R2 4b RED build | `cmake --build build --target zene PerformViewTest -j4` | 0 | `build-red-1.log` |
+| R2 4b RED test | `ctest -R '^PerformViewTest$' --output-on-failure` (`build/tests`) | 8 | `test-red-1.log` |
+| R2 4b restore | `git apply …/fix.patch` | 0 | `reverse-2.log` |
+| R2 4b GREEN build | `cmake --build build --target zene PerformViewTest -j4` | 0 | `build-green-2.log` |
+| R2 4b GREEN test | `ctest -R '^PerformViewTest$' --output-on-failure` (`build/tests`) | 0 | `test-green-2.log` |
+| R2 GUI capture | `PERFORM_SCREENSHOT=…/cluster-new-p17-123-refused-enter.png QT_QPA_PLATFORM=offscreen ./PerformViewTest aRefusedLaunchKeepsTheSelection` (`build/tests`) | 0 | `gui-capture-2.log` |
+| R2 gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (8/8 PASS) | `gates-1.log` |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (8/8 PASS) | `gates-1.log` |
 | GUI harness | `QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<worktree>/tests python3 <logs>/capture_perform.py build/zene <logs>/cluster-new-p17-123-perform.png` | 0 | `gui-screenshot-3.log` |
 
@@ -104,26 +125,45 @@ The RED runs fail where the bug is: `Actual (view->selectedScene()): 2 / Expecte
 (`test-red-1.log`, `test-red-7.log`). The GREEN runs: `100% tests passed out of 1`, `Totals` shows no failure
 (`test-green-8.log`).
 
-## GUI proof
+## GUI proof: the Enter press and the state it leaves
 
-`window.toggle {"editor": "perform"}` — the verb View > Perform Mode dispatches — opens the window in the shipped
-`build/zene` binary over the real control socket, after `session.set_grid`/`session.set_scene`/`session.set_slot`
-gave the launcher three named scenes; the driver's checks all held (`PASS: perform window driver`, EXIT 0,
-`gui-screenshot-3.log`) and `window.screenshot {"window": "active"}` rendered that top-level window to
-`cluster-new-p17-123-perform.png` (1024x720, 52744 bytes, sha256
-`447418257887c2f8d1448b61e0aa19c6393dba7eb053585eff7e626eb6e3d47d`). I looked at the image: it is the perform
-window with "1 ▷ Intro ◀", "2 ▷ Drop", "3 ▷ Outro", "Playing: nothing", "Next: Intro" and the key legend.
+`tests/src/gui/PerformViewTest.cpp:105-119` (`captureWindow`) asks the product's own command,
+`window.screenshot {"window": "active"}`, for the perform window from inside the test, right after
+`QTest::keyClick(view, Qt::Key_Return)` came back refused (`:330-333`, the press at `:327`). The run names the file:
 
-**Limitation, stated plainly:** the socket cannot press a key. The command inventory
-(`tools/mcp-zene-control/zene_control/commands_snapshot.json`, 935 ids) has no key/input/event-injection command,
-and `docs/specs/SPEC-lua-api-v0.md:26` rules out GUI scripting, so the Enter press that this fix changes cannot be
-delivered to an out-of-process `zene`. The press itself is therefore driven in-process on the real widget by
-`PerformViewTest::aRefusedLaunchKeepsTheSelection` (`QTest::keyClick(view, Qt::Key_Return)`), which is the same
-`PerformView::performKey` path the shipped window uses. I tried to have that test take a `window.screenshot` of the
-state after the press as well; under the offscreen platform `raise()` is unsupported ("This plugin does not support
-raise()") so the perform window never became `QApplication::activeWindow()` and `window: "active"` rendered the
-main window instead. The assertion I put on the shot's size caught that, and I removed the capture rather than ship
-a screenshot of the wrong window (`test-green-6.log`, `build-green-6.log`).
+```
+cd <worktree>/build/tests && PERFORM_SCREENSHOT=<logs>/cluster-new-p17-123-refused-enter.png \
+    QT_QPA_PLATFORM=offscreen ./PerformViewTest aRefusedLaunchKeepsTheSelection
+```
+
+EXIT 0 (`gui-capture-2.log`: `Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted`). The PNG is 1024x720 - the
+perform window's size, not the main window's 1600x1000, and the helper fails the test when the two differ - 48249
+bytes, sha256 `cc57fab6a083973c41f7349d74991888ea38ae28acc4aa61f1411d0ce128ccaa`, byte-identical over four runs.
+
+I looked at the image. It is the perform window **after the refused Enter**: `2 ▷ Drop ◀` is still the selected scene
+(the bug would have left `3 ▷ Scene 3 ◀`), `Next: Drop` still names Drop, `Playing: nothing` says nothing launched, and
+the status line at the bottom reads `injected session.launch_scene failure` - the refusal notice. That is exactly
+the state the finding says the window must not skip away from, captured with the fix in place; with the product
+change reversed the test fails before it reaches the capture (the RED runs below), so this command produces no
+artifact from a buggy build.
+
+The window has to be active for `window: "active"`, so the helper calls `view->show(); view->raise();
+view->activateWindow()` before the shot: the offscreen platform has no window manager, and in a full-suite run an
+earlier test leaves the main window active, where the size oracle fails loudly (`test-probe-2.log`: `active=0x0`,
+`1600x1000`). The artifact therefore comes from the single-case run above, which is deterministic - four runs, one
+sha256.
+
+Why this is the GUI's own path and not the command's: the press is a real `QTest::keyClick` on the real
+`PerformView` widget and travels `eventFilter`/`keyPressEvent` -> `performKey` -> `launchSelected`
+(`src/gui/PerformView.cpp:531-554` for the key table, `:483-492` for the fix); the refusal is the registered `session.launch_scene` handler's
+reply; the image is written by the product's `window.screenshot` handler. The control socket cannot press a key -
+the 935 command ids in `tools/mcp-zene-control/zene_control/commands_snapshot.json` include none for keys, and
+`docs/specs/SPEC-lua-api-v0.md:26` rules out GUI scripting - so an out-of-process `zene` cannot be made to receive
+Enter; the in-process GUI test is the harness that drives it.
+
+The round-1 socket driver (`capture_perform.py`, EXIT 0, `gui-screenshot-3.log`) is kept for what it does show -
+the same window as the shipped binary renders it - but it opens the window and captures it without pressing Enter,
+which is why round 1 was sent back. It is not the artifact for this fix.
 
 ## Test matrix
 
@@ -143,12 +183,14 @@ a screenshot of the wrong window (`test-green-6.log`, `build-green-6.log`).
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted with
-  `git apply -R fix.patch` (EXIT 0, `reverse-1.log`), rebuilt (EXIT 0, `build-red-7.log`), ran: EXIT 8 with
-  `Actual (view->selectedScene()): 2 / Expected (1): 1` at `PerformViewTest.cpp(313)` (`test-red-7.log`).
-  Restored with `git apply fix.patch` (EXIT 0, `reverse-2.log`), rebuilt (EXIT 0, `build-green-8.log`), ran: EXIT 0
-  (`test-green-8.log`). Both runs used the final test file; the earlier pair (`test-red-1.log`, `test-green-1.log`)
-  is the same result with the identical test file (the same 41 added lines).
+- **The regression test FAILS with the product change reverted and PASSES with it.** Round 2, on the final test
+  (`new-p17-123.r2/logs/`): reverted with `git diff 34b5e30a24..HEAD -- src/gui/PerformView.cpp
+  include/PerformView.h > fix.patch` then `git apply -R fix.patch` (both EXIT 0, `reverse-1.log`), rebuilt
+  (EXIT 0, `build-red-1.log`), ctest EXIT 8 with `Actual (view->selectedScene()): 2 / Expected (1): 1` at
+  `PerformViewTest.cpp(330)` (`test-red-1.log`); restored with `git apply fix.patch` (EXIT 0, `reverse-2.log`),
+  rebuilt (EXIT 0, `build-green-2.log`), ctest EXIT 0 (`test-green-2.log`). Round 1
+  (`new-p17-123.r1/logs/`) reached the same result on the test before the capture helper existed: `test-red-7.log`
+  EXIT 8 at `PerformViewTest.cpp(313)`, `test-green-8.log` EXIT 0.
 - **Deterministic.** The refusal is injected through the registry's registered handler
   (`CommandHandlerOverride`, `PerformViewTest.cpp:141-157`) — a value, not a clock. No sleep, no wall-clock
   assertion, no race: the two `QTRY_COMPARE_WITH_TIMEOUT` calls are the bounded polls of engine state that the

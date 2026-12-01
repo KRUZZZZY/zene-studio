@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -99,6 +100,22 @@ void selectScene(PerformView* view, int scene)
 {
 	while (view->selectedScene() > scene) { view->performKey(Qt::Key_Up); }
 	while (view->selectedScene() < scene) { view->performKey(Qt::Key_Down); }
+}
+
+//! window.screenshot of the perform window when the run asks for one (PERFORM_SCREENSHOT names the file), so the
+//! state a pressed key leaves can be looked at; true when the run wanted none or the window was rendered - and the
+//! rendered window is this one, which its size tells apart from the main window's.
+bool captureWindow(PerformView* view)
+{
+	const QString path = qEnvironmentVariable("PERFORM_SCREENSHOT");
+	if (path.isEmpty()) { return true; }
+	view->show();
+	view->raise();
+	view->activateWindow();
+	const ControlResult shot = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+	return shot.ok && shot.result.value(QStringLiteral("width")).toInt() == view->width()
+		&& shot.result.value(QStringLiteral("height")).toInt() == view->height();
 }
 
 //! Open the setlist's song @a to (an index) at @a path, edit it (unsaved) and play it; false when that did not happen.
@@ -314,6 +331,7 @@ private slots:
 		QCOMPARE(view->nextSceneText(), QStringLiteral("Next: Drop"));
 		QVERIFY2(view->statusLine().contains(failureMessage), qPrintable(view->statusLine()));
 		QCOMPARE(playingScene(0), -1);  // and the refused press launched nothing
+		QVERIFY2(captureWindow(view), "window.screenshot did not render the perform window");
 		// The real command is back: Enter launches the scene the refusal left selected, and only then moves on.
 		QTest::keyClick(view, Qt::Key_Return);
 		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 1, 3000);
