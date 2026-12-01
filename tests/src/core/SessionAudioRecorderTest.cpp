@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -233,6 +234,24 @@ private slots:
 			QVERIFY(open.state() == State::Done);
 			QCOMPARE(open.targetFrames(), std::uint64_t{0});
 			QCOMPARE(open.takeFinished()->size(), static_cast<std::size_t>(Period));
+		}
+	}
+
+	//! A zero-tick stop is known even at an unusable rate; a positive, representable
+	//! span that rounds to zero frames is known as well. Neither retains captured audio.
+	void zeroFramesAreKnownApartFromAnUnusablePositiveSpan()
+	{
+		for (const float rate : {std::numeric_limits<float>::quiet_NaN(), 0.001f})
+		{
+			SessionAudioRecorder recorder;
+			QVERIFY(recorder.arm(0, 0, 0, 48000, 0));
+			QCOMPARE(recorder.slotStarted(0, 0, 96, rate), tick_t{0});
+			Feeder feeder;
+			feeder.push(recorder);
+			recorder.slotStopped(0, 0, std::isfinite(rate) ? 97 : 96);
+			QVERIFY(recorder.state() == State::Done);
+			QCOMPARE(recorder.targetFrames(), std::uint64_t{0});
+			QVERIFY(recorder.takeFinished() == nullptr);
 		}
 	}
 

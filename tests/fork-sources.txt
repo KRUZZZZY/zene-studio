@@ -2287,6 +2287,9 @@ src/core/ScriptPackage.cpp
 src/core/SessionAudioBake.cpp
 src/core/SessionAudioCells.cpp
 src/core/SessionAudioRecorder.cpp
+# Train 58 recorder regression and evidence for unknown versus zero frame targets.
+tests/src/core/SessionAudioRecorderTest.cpp
+docs/qwen-fixes-2026-10/sol-train-58-session-audio-recorder.md
 src/core/SessionClip.cpp
 src/core/SessionFollow.cpp
 src/core/SessionModel.cpp
