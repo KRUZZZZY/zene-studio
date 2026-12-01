@@ -87,8 +87,12 @@ Passed`, `100% tests passed out of 1`.
 
 ## Gates
 
+Run before the report (`logs/feature-check-1.log`, 0 changed files) and again on the
+committed state (`logs/feature-check-2.log`, 1 changed file - this report):
+
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> >
-<logs>/feature-check-1.log 2>&1; echo EXIT=$? >> <logs>/feature-check-1.log` — `EXIT=0`.
+<logs>/feature-check-1.log 2>&1; echo EXIT=$? >> <logs>/feature-check-1.log` — `EXIT=0`;
+the same command into `logs/feature-check-2.log` — `EXIT=0`.
 
 ```
   PASS  fork-sources            exit 0
