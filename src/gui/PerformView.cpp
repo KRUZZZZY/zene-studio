@@ -484,8 +484,11 @@ void PerformView::launchSelected()
 {
 	if (m_scenes <= 0) { return; }
 	const int scene = m_selected;
-	report(run(QStringLiteral("session.launch_scene"), {{QStringLiteral("scene"), scene}}));
-	moveSelection(1);
+	const ControlResult launched = run(QStringLiteral("session.launch_scene"), {{QStringLiteral("scene"), scene}});
+	report(launched);
+	// Only a launch that went through moves the window on. A refused one leaves its scene selected, so the next
+	// Enter asks for the scene the performer meant instead of skipping on to one that was never started.
+	if (launched.ok) { moveSelection(1); }
 }
 
 

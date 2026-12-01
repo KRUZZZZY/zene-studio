@@ -94,6 +94,13 @@ bool transportPlaying()
 	return run(QStringLiteral("transport.get_state")).result.value(QStringLiteral("playing")).toBool();
 }
 
+//! Move perform's selection to @a scene the way its keys do (the window keeps the selection itself; no setter).
+void selectScene(PerformView* view, int scene)
+{
+	while (view->selectedScene() > scene) { view->performKey(Qt::Key_Up); }
+	while (view->selectedScene() < scene) { view->performKey(Qt::Key_Down); }
+}
+
 //! Open the setlist's song @a to (an index) at @a path, edit it (unsaved) and play it; false when that did not happen.
 bool openUnsavedAndPlaying(int to, const QString& path)
 {
@@ -279,6 +286,40 @@ private slots:
 		view->refresh();
 		QTest::keyClick(view, Qt::Key_Space);
 		QTRY_VERIFY_WITH_TIMEOUT(!transportPlaying(), 3000);
+		view->hide();
+	}
+
+	//! A REFUSED launch is reported and the selection stays where it was, so the window does not move on to a scene
+	//! that never started; the next Enter launches the scene the refusal left selected, and then selects the next.
+	void aRefusedLaunchKeepsTheSelection()
+	{
+		PerformView* view = PerformView::instance(true);
+		view->show();
+		QVERIFY(QTest::qWaitForWindowExposed(view));
+		view->performKey(Qt::Key_Escape);  // nothing playing, whatever the test before left
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+		selectScene(view, 1);
+		view->refresh();
+		QCOMPARE(view->nextSceneText(), QStringLiteral("Next: Drop"));
+
+		const QString failureMessage = QStringLiteral("injected session.launch_scene failure");
+		{
+			CommandHandlerOverride failure(QStringLiteral("session.launch_scene"), [failureMessage](const QJsonObject&) {
+				return ControlResult::failure(ControlErrorKind::Refused, failureMessage);
+			});
+			QTest::keyClick(view, Qt::Key_Return);
+		}
+
+		QCOMPARE(view->selectedScene(), 1);
+		QCOMPARE(view->nextSceneText(), QStringLiteral("Next: Drop"));
+		QVERIFY2(view->statusLine().contains(failureMessage), qPrintable(view->statusLine()));
+		QCOMPARE(playingScene(0), -1);  // and the refused press launched nothing
+		// The real command is back: Enter launches the scene the refusal left selected, and only then moves on.
+		QTest::keyClick(view, Qt::Key_Return);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 1, 3000);
+		QCOMPARE(view->selectedScene(), 2);
+		view->performKey(Qt::Key_Escape);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
 		view->hide();
 	}
 
