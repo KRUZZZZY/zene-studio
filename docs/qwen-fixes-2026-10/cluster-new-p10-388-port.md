@@ -250,16 +250,17 @@ The procedure's ASK items, answered with the evidence above.
    `ScenesUpconvertTest`, `SessionModelTest` pass in `test-7-family.log`).
    Behaviour for every value <= 1<<30 is identical: the playback guard only
    triggers when `start > INT_MAX - position`.
-5. **Realtime / undo / commands?** Nothing new runs on the audio thread except
-   two integer comparisons and a subtraction in `playbackForColumn`; no
-   allocation, free, lock, wait, log or signal was added. No undo step was
-   touched (the setter keeps the same single checkpoint the caller already
-   takes). No control command was added or changed, so the
-   ControlCommandsSnapshot canary does not move.
-6. **Verdict evidence (for a non-FIXED claim)**: not applicable — the verdict is
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line)
+   or the intended contract that shows it."** Not applicable — the verdict is
    FIXED. The pre-fix code is cited above at the line numbers this branch had
    before the change, and the original fix `cfdb70ee75` is not an ancestor of
    this branch (`git merge-base --is-ancestor cfdb70ee75 HEAD`, exit 1).
+6. **Realtime / undo / commands (extra, from the definition of done).** Nothing
+   new runs on the audio thread except two integer comparisons and a subtraction
+   in `playbackForColumn`; no allocation, free, lock, wait, log or signal was
+   added. No undo step was touched (the setter keeps the same single checkpoint
+   the caller already takes). No control command was added or changed, so the
+   ControlCommandsSnapshot canary does not move.
 
 ## Other findings
 
