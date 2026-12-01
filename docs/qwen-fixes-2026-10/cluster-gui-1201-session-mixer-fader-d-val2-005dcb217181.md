@@ -16,7 +16,7 @@ The finding's own repro, read off this tree before any change (`test-1-red.log`)
              returned FALSE. (Reset (-600%) |  | Copy value (-600%) | ...)
 
 - `src/gui/widgets/Fader.cpp:556` (`modelValueChanged`) sets the tooltip to
-  `getModelValueAsDbString()` -> `tr("Volume: %1 dB")` (`:559-561`); the accessible reading (`:566`) and the
+  `getModelValueAsDbString()` -> `tr("Volume: %1 dB")` (`:559-562`); the accessible reading (`:566`) and the
   drag readout (`:544`) print the same dB text.
 - `src/gui/widgets/Fader.cpp:98` (constructor) set `setHintText(tr("Volume:"), "%")` with
   `m_conversionFactor = 100.0` (`:100`), and `src/gui/AutomatableModelView.cpp:57-95` (`addDefaultActions`)
@@ -30,13 +30,13 @@ The finding's own repro, read off this tree before any change (`test-1-red.log`)
 
 The fader answers its right-click menu in dB, the unit every other surface of it uses:
 
-- `include/AutomatableModelView.h:82-91`: one protected virtual `menuValueNumber(float)` documented as "the
+- `include/AutomatableModelView.h:83-92`: one protected virtual `menuValueNumber(float)` documented as "the
   number a right-click menu writes", so a control whose value is shown in another form can override it.
 - `src/gui/AutomatableModelView.cpp:57-62`: the default implementation is
   `QStringLiteral("%1").arg(value)` - the exact text `QString::arg(float)` wrote at the three call sites
   (`:72`, `:79`, `:87`), so every other control's labels are byte-identical.
 - `src/gui/widgets/Fader.cpp:582-593` (`dbTextFor`) is the dB number the tooltip already used (`dbValueText`
-  is now `dbTextFor(model()->value())`, `:579`), and `:595-600` (`menuValueNumber`) answers it for the menu,
+  is now `dbTextFor(model()->value())`, `:579`), and `:595-601` (`menuValueNumber`) answers it for the menu,
   taking the menu's own scale (`value / m_conversionFactor`) so the clipboard entry stays symmetric with
   `copyToClipboard`/`pasteFromClipboard`.
 - `src/gui/widgets/Fader.cpp:98`: the hint unit is `" dB"`. Faders that set their own unit (EqFader dBFS/dBv,
@@ -53,7 +53,7 @@ persisted, so old projects load exactly as before.
 |---|---|---|
 | normal, mixer master fader (linear amplitude model) | `MixerStripFeaturesTest::theMasterFadersMenuWritesTheGainInTheUnitItsTooltipUses` (`tests/src/gui/MixerStripFeaturesTest.cpp:495`) | Reset (init value = unity -> "0.00 dB"), Copy (current -6.00 dB), tooltip carries the same number, no `%` in any label |
 | normal, dB model (the EqFader / CrossoverEQ shape) | `MixerStripFeaturesTest::aFaderWhoseModelIsInDbWritesDbInItsMenuToo` (`:536`) | the other branch of `dbTextFor` (`modelIsLinear() == false`) |
-| clipboard / reconfiguration | first test, after triggering the menu's own Copy entry (`:518-523`) | Paste label reads the gain the clipboard holds, same dB number, same scale |
+| clipboard / reconfiguration | first test, after triggering the menu's own Copy entry (`:518-524`) | Paste label reads the gain the clipboard holds, same dB number, same scale |
 | exhaustion | first test, `setValue(0.f)` (`:529-531`) | `value <= 0` -> "-inf dB" in the menu, no NaN or stray unit |
 | the finding's repro (unity) | first test, `setValue(1.f)` (`:526-528`) | the exact "0.00 dB versus 100%" pair |
 | audio thread | none | `addDefaultActions`/`contextMenuEvent` run on the GUI thread only; the diff adds no audio-path code |
