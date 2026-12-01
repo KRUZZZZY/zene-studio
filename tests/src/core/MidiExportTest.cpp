@@ -49,6 +49,7 @@
 
 #include "ControlProjectAssets.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "ExportFilter.h"
 #include "InstrumentTrack.h"
@@ -638,6 +639,49 @@ private slots:
 		int ons = 0;
 		for (const SmfEvent& e : file.tracks[1].events) { if ((e.status & 0xF0) == 0x90) { ++ons; } }
 		QCOMPARE(ons, 1); // one note at tick 0 in a one-bar pattern
+	}
+
+	//! A store clip whose pattern the song has no PatternTrack for. The export walks ONE
+	//! per-pattern clip list entry per store clip, but the store's clip list is its own (a
+	//! restored <patternstore> is not cross-checked against the song's track list), so the two
+	//! can disagree. A clip with no pattern has no placement in the song and so contributes no
+	//! notes - and finding that out must never read past the end of the per-pattern list. Here
+	//! the list is EMPTY (the song has no pattern track at all), which the unguarded `*itr`
+	//! dereferences: the whole export process died before the guard.
+	void aStoreClipWithoutAPatternTrackIsSkippedNotReadPastTheEnd()
+	{
+		auto* pattern = dynamic_cast<PatternTrack*>(Track::create(Track::Type::Pattern, Engine::getSong()));
+		QVERIFY(pattern != nullptr);
+		// The pattern track goes in first: the store track then gets its clip for pattern 0.
+		auto* store = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::patternStore()));
+		QVERIFY(store != nullptr);
+		store->setName(QStringLiteral("Store"));
+		store->midiPort()->setOutputChannel(1);
+		// A second pattern's clip, as a store whose patterns outnumber the song's pattern tracks
+		// has: the clip list follows the patterns the store was given, not the song's tracks.
+		Engine::patternStore()->createClipsForPattern(1);
+		for (int i = 0; i < 2; ++i)
+		{
+			auto* clip = dynamic_cast<MidiClip*>(store->getClip(i));
+			QVERIFY2(clip != nullptr, qPrintable(QStringLiteral("store clip %1").arg(i)));
+			clip->addNote(Note(TimePos(24), TimePos(0), 60 + i, 100), false);
+			clip->rearrangeAllNotes();
+		}
+		// The song's only pattern track goes, the way File > Delete does it: the store keeps its
+		// last clip, so the export meets a store clip with no pattern to place it in - and an
+		// empty per-pattern list, because no pattern track is left.
+		QVERIFY(run(QStringLiteral("track.remove"),
+			{{QStringLiteral("track"), control::trackIdOf(pattern)}}).ok);
+		QCOMPARE(Engine::patternStore()->numOfPatterns(), 0);
+		QCOMPARE(store->numOfClips(), 1);
+
+		SmfFile file;
+		QVERIFY(exportAndParse(&file));
+		QCOMPARE(file.format, 1);
+		QCOMPARE(int(file.tracks.size()), 2); // conductor + the pattern-store instrument
+		int ons = 0;
+		for (const SmfEvent& e : file.tracks[1].events) { if ((e.status & 0xF0) == 0x90) { ++ons; } }
+		QCOMPARE(ons, 0); // the clip's pattern is not in the song, so no note is placed
 	}
 
 	//! A zero tempo is not a tempo: the encoder divides 60000000 by it, and the quotient (+inf)

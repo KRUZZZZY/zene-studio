@@ -221,6 +221,11 @@ ExportOutcome MidiExport::tryExport(const TrackContainer::TrackList &tracks,
 
 			if (n.nodeName() == "midiclip")
 			{
+				// ONE plist per song PatternTrack, but the store's clip list is its own: a clip
+				// for a pattern that has no pattern track (a restored <patternstore> is not
+				// cross-checked against the song's tracks) has no placement in the song and so
+				// contributes no notes. It must never be read past the end of `plists`.
+				if (itr == plists.end()) { continue; }
 				std::vector<std::pair<int,int>> &plist = *itr;
 
 				MidiNoteVector nv, midiClip;
