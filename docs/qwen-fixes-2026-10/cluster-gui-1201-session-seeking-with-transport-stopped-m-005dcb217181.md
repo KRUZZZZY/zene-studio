@@ -109,8 +109,8 @@ Builds ran from the worktree, tests from `build/tests`.
 | gates | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gates-1.log | **0** |
 
 The review's log-directory point is settled: this run's folder is writable and every command above logged into
-it. The worktree has no untracked `Testing/` directory (`git status --porcelain` prints nothing before the
-commit below).
+it. The worktree had no untracked path - in particular no `Testing/` directory - at any point in this round:
+`git status --porcelain` listed only the six tracked files this change touches, before and after the commit.
 
 ## Step 4b in this round
 
@@ -194,7 +194,8 @@ RESULT: PASS
 ```
 
 (`FEATURE_CHECK_LOG_DIR` moves only the gate log directory; the installed script otherwise creates
-`<worktree>-feature-check` next to the worktree.)
+`<worktree>-feature-check` next to the worktree.) The same script ran again inside `submit_check.py` on the
+committed tree and passed there too (`submit-check-1.log`, EXIT 0).
 
 ## Self-check
 
