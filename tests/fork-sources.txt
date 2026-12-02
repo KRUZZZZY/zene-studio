@@ -4304,10 +4304,3 @@ src/core/ControlCommandsProjectNotes.cpp
 src/core/ControlCommandsNoteAudition.cpp
 # 2026-12-02 (Rune engine lane): pattern.get_state / track_add / track_remove (fork-NEW).
 src/core/ControlCommandsPattern.cpp
-# 2026-12-02 (Rune engine lane): project.notes_get / notes_set, and the notes kept without the interface (fork-NEW).
-include/ProjectNotesText.h
-src/core/ControlCommandsProjectNotes.cpp
-# 2026-12-02 (Rune engine lane): note.audition_start / audition_stop (fork-NEW).
-src/core/ControlCommandsNoteAudition.cpp
-# 2026-12-02 (Rune engine lane): pattern.get_state / track_add / track_remove (fork-NEW).
-src/core/ControlCommandsPattern.cpp

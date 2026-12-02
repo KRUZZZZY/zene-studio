@@ -6305,11 +6305,3 @@ src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommands
 src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommandsPattern.cpp.
 README.md	Rune engine gaps (2026-12-02): canary 955 ids / 79 groups (project.notes_*, note.audition_*, pattern.*).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-02): A16 histogram re-taken for the seven new rows (964 in the reference configuration).
-plugins/CarlaRack/CarlaRack.cpp	Rune engine gaps (2026-12-02): lmms_plugin_main returns no instrument (a warning) when the Carla library has no native rack plug-in - the weak stand-in library - instead of constructing one over a null descriptor (the engine died on track.add, exit -11).
-plugins/CarlaPatchbay/CarlaPatchbay.cpp	Rune engine gaps (2026-12-02): lmms_plugin_main returns no instrument (a warning) when the Carla library has no native patchbay plug-in, as CarlaRack does.
-src/core/Song.cpp	Rune engine gaps (2026-12-02): the project notes without the interface - clear() empties the kept text, saveState writes it as <projectnotes>, and a headless load claims that element (projectnotes::, ProjectNotesText.h); with the interface the notes window saves and loads as before.
-src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommandsProjectNotes.cpp.
-src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommandsNoteAudition.cpp.
-src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommandsPattern.cpp.
-README.md	Rune engine gaps (2026-12-02): canary 955 ids / 79 groups (project.notes_*, note.audition_*, pattern.*).
-docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-02): A16 histogram re-taken for the seven new rows (964 in the reference configuration).
