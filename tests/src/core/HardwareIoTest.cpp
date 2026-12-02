@@ -242,6 +242,12 @@ private slots:
 
 	void nonFiniteCueSettingsSanitizeToDefaults();
 
+	/*! The other half of that rule, at the command (cluster new-p22-19): 'level < 0 || level > 2' is
+	 *  false for NaN, so a NaN level or pan passed mixer.cue_send / cue_master's guard and landed in
+	 *  the cue mix the project saves, where it contaminates the cue's output. A value that is not a
+	 *  finite number inside its range is refused, never stored or clamped. */
+	void nonFiniteCueFieldsAreRefused();
+
 	/*! A saved route that does not parse leaves the default in force (cluster new-p14-120-port):
 	 *  a hand-edited project can carry output="3/5" (a pair that is not two consecutive channels),
 	 *  and the master must not be silenced by it - it keeps its default route, the outputs 1/2.
