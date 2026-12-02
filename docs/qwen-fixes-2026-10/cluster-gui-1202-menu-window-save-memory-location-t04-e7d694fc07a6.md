@@ -143,36 +143,46 @@ same seam gui-1129 and gui-1201 used for their menu entries.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** `test-5-reverted.log`
-  EXIT=8 (`FAIL!` `CommandFormTest::theSaveMemoryLocationFormLeavesOutTheRawCommandId() ...
-  (Command ID: location.save)`, `Loc: [../../tests/src/gui/CommandFormTest.cpp(1081)]`, and the seven-entry slot;
-  `Totals: 39 passed, 2 failed`); `test-6-reapplied.log` EXIT=0 (`100% tests passed out of 1`). The RED-first run
-  before any product edit (`test-1-red.log`) shows the same two failures.
-- **The test is deterministic.** No clock, sleep, timer or thread: `QAction::trigger()` runs the connected slot
-  synchronously and `runCommand` creates and `show()`s the `CommandForm` inside that call
-  (`src/gui/CommandRun.cpp:139-142`), so `formOpenedBy` sees it without spinning an event loop. The only values
-  are literals (`"verse"`) and the truth table of the entries. The picture is behind an env var and is not an
-  assertion. (The socket *driver* sleeps 0.3 s before its grab to let the paint settle; it is evidence tooling,
-  not the test, and no assertion depends on the sleep.)
-- **The fix is at the cause and complete.** The cause is the helper leaving `showCommandId` at `true`, so the
-  helper sets it false; nothing downstream changed. Every other producer of `CommandCall` was enumerated (table
-  above): the palette and the Command Lists dialog show ids on purpose, three menu producers were already fixed
-  by gui-1129/gui-1201, and the four producers inside this file never open a form. `location.save` has two routes
-  into a form; the second (the list dialog's "Save Here...") is a command surface and is left, with evidence.
-- **No collateral damage.** Only the footer flag of the calls this helper builds changes. The flag is interface
-  state, not project state: no saved file, no project format, no config value is read or written differently.
-  No limit or check was added. The forms that keep their id still show it in this session's family run -
-  `CommandFormTest` EXIT=0 (it includes a default `session.set_grid` form and `formtest.units`),
-  `GrooveMenuTest` / `TouchLayoutTest` / `TouchWorkspaceTest` / `TrackGripContrastTest` /
-  `UpdateCheckHiddenTest` / `TrackManagerCpuColumnCaptureTest` / `ToolMenuAtPointerTest` EXIT=0.
-- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED and the RED logs above are
-  the reproduction on this branch.
-- **Realtime, undo, commands:** nothing new on the audio thread (no render, process or play code touched; the diff
-  is a UI-thread menu lambda and a test); no undo step is involved or added; no control command was added or
-  changed, so `ControlCommandsSnapshot` does not move.
-- **Registration:** `src/gui/WorkspaceMenus.cpp` is a fork-new file (`tests/fork-sources.txt`); the changed test
-  file is inherited and now has its reason line at the end of `tests/upstream-modifications.txt` (file still ends
-  with a newline). `feature_check.py` passes all 8 gates (`gates-1.log`, EXIT=0).
+Answered against the pre-submit check (`submit_check.py <wt> gui-1202-... > <L>/submit-1.log`, EXIT=0,
+`RESULT: PASS - submit`, every mechanical item PASS, the five ASK items below).
+
+- **ASK: the regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  `test-5-reverted.log` EXIT=8 (`FAIL!` `CommandFormTest::theSaveMemoryLocationFormLeavesOutTheRawCommandId()`
+  `'footnoteOf(form).isEmpty()' returned FALSE. (Command ID: location.save)`,
+  `Loc: [../../tests/src/gui/CommandFormTest.cpp(1081)]`, and the seven-entry slot; `Totals: 39 passed, 2 failed`);
+  `test-6-reapplied.log` EXIT=0 (`100% tests passed out of 1`). The RED-first run before any product edit
+  (`test-1-red.log`, EXIT=8) shows the same two failures, so the test was red before the fix existed at all.
+- **ASK: the test is deterministic - no wall-clock timing, sleeps or races (name the seam or injected values).**
+  No clock, sleep, timer or thread: `QAction::trigger()` runs the connected slot synchronously and `runCommand`
+  creates and `show()`s the `CommandForm` inside that call (`src/gui/CommandRun.cpp:139-142`), so `formOpenedBy`
+  sees the form without spinning an event loop; the seam is the product's own `installWorkspaceMenus` /
+  `populateCustomiseExtras` over a local `QMenuBar`. The only values are literals (`"verse"`) and the entries'
+  declarations. The picture is behind an env var and is not an assertion. (The socket *driver* sleeps 0.3 s
+  before its grab to let the paint settle; it is evidence tooling, not the test, and no assertion depends on it.)
+- **ASK: the fix is at the cause and complete - every caller and sibling checked and consistent.**
+  The cause is the helper leaving `showCommandId` at `true`, so the helper sets it false; nothing downstream
+  changed. Every other producer of `CommandCall` was enumerated (table above): the palette and the Command Lists
+  dialog show ids on purpose, three menu producers were already fixed by gui-1129/gui-1201, and the four
+  producers inside this file (`report`, `list`, `choices`, `replaceMenu`) never open a form. `location.save` has
+  two routes into a form; the second (the list dialog's "Save Here...") is a command surface whose rows are ids
+  and is left, with evidence under Other findings.
+- **ASK: no collateral damage - old projects and saved data load as before, and any limit or check added does
+  not hit other callers.** Only the footer flag of the calls this helper builds changes, and a flag is interface
+  state, not project state: no saved file, project format or config value is read or written differently, and no
+  limit or check was added. The forms that keep their id still show it in this session's runs: `CommandFormTest`
+  EXIT=0 (it includes a default `session.set_grid` form at `:997` and the `formtest.units` form),
+  `GrooveMenuTest`, `TouchLayoutTest`, `TouchWorkspaceTest`, `TrackGripContrastTest`, `UpdateCheckHiddenTest`,
+  `TrackManagerCpuColumnCaptureTest`, `ToolMenuAtPointerTest` - `test-4-family.log` EXIT=0, 8/8.
+- **ASK: if the verdict is ALREADY-FIXED or FALSE-POSITIVE, the code (file:line) or the intended contract.**
+  Not applicable - the verdict is FIXED and the RED logs above are the reproduction on this branch; the positive
+  evidence for the fix is `src/gui/WorkspaceMenus.cpp:68-72` (`call.showCommandId = false;`) against the
+  contract at `include/CommandForm.h:62-66` and the footer at `src/gui/CommandForm.cpp:206-209`.
+- **Realtime, undo, commands:** nothing new on the audio thread (no render, process or play code touched; the
+  diff is a UI-thread menu lambda and a test); no undo step is involved or added; no control command was added
+  or changed, so `ControlCommandsSnapshot` does not move.
+- **Registration and gates:** `src/gui/WorkspaceMenus.cpp` is a fork-new file (`tests/fork-sources.txt`); the
+  changed test file is inherited and now has its reason line at the end of `tests/upstream-modifications.txt`
+  (the file still ends with a newline). `feature_check.py` passes all 8 gates (`gates-1.log`, EXIT=0).
 
 ## Other findings
 
