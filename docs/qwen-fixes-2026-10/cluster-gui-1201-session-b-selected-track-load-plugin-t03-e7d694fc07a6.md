@@ -111,7 +111,11 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-b-sele
 
 Steps 6 and 9 are the same ctest command on the same rebuilt binary with and without the product diff, so
 the only variable is the fix. Both builds are logged (steps 5 and 8, each EXIT=0), so step 6 is a test
-failure, not a build failure.
+failure, not a build failure. Step 3 takes the patch from the fix commit rather than from
+`git diff -- <product files>` because this unit's tree carries no product change of its own — the fix
+already landed in the base — so reversing the fix commit's two product hunks restores exactly the state
+Luna's sweep saw. `git apply -R` and `git apply` both returned 0, and the tree was left as found
+(`git status` empty, `git diff HEAD` empty after the restore).
 
 ## The dialog as the entry leaves it
 
