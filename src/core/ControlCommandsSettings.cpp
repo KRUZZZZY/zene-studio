@@ -71,9 +71,51 @@ bool splitKey(const QString& key, QString* cls, QString* attribute, ControlResul
 	return true;
 }
 
-//! The config value, and whether the key is present at all.
+/*! One `paths/<attribute>` key. These live in ConfigManager's own fields, not in its key map: saveConfigFile()
+ *  writes the fields OVER the map, so a value put only into the map was replaced by the old field on the very save
+ *  that reported it persisted, and nothing read it (Rune W12). `read` and `write` are the field's accessors - the
+ *  ones the settings dialog uses. */
+struct PathSetting
+{
+	const char* attribute;
+	QString (*read)();
+	void (*write)(const QString&);
+};
+
+const PathSetting* pathSetting(const QString& cls, const QString& attribute)
+{
+	static const PathSetting table[] = {
+		{"workingdir", [] { return ConfigManager::inst()->workingDir(); }, [](const QString& v) { ConfigManager::inst()->setWorkingDir(v); }},
+		{"vstdir", [] { return ConfigManager::inst()->vstDir(); }, [](const QString& v) { ConfigManager::inst()->setVSTDir(v); }},
+		{"ladspadir", [] { return ConfigManager::inst()->ladspaDir(); }, [](const QString& v) { ConfigManager::inst()->setLADSPADir(v); }},
+		{"gigdir", [] { return ConfigManager::inst()->gigDir(); }, [](const QString& v) { ConfigManager::inst()->setGIGDir(v); }},
+		{"sf2dir", [] { return ConfigManager::inst()->sf2Dir(); }, [](const QString& v) { ConfigManager::inst()->setSF2Dir(v); }},
+#ifdef LMMS_HAVE_STK
+		{"stkdir", [] { return ConfigManager::inst()->stkDir(); }, [](const QString& v) { ConfigManager::inst()->setSTKDir(v); }},
+#endif
+#ifdef LMMS_HAVE_FLUIDSYNTH
+		{"defaultsf2", [] { return ConfigManager::inst()->sf2File(); }, [](const QString& v) { ConfigManager::inst()->setSF2File(v); }},
+#endif
+		{"theme", [] { return ConfigManager::inst()->themeDir(); }, [](const QString& v) { ConfigManager::inst()->setThemeDir(v); }},
+		{"backgroundtheme", [] { return ConfigManager::inst()->backgroundPicFile(); },
+			[](const QString& v) { ConfigManager::inst()->setBackgroundPicFile(v); }},
+	};
+	if (cls != QLatin1String("paths")) { return nullptr; }
+	for (const PathSetting& entry : table)
+	{
+		if (attribute == QLatin1String(entry.attribute)) { return &entry; }
+	}
+	return nullptr;
+}
+
+//! The config value, and whether the key is present at all. A path field always has a value: the manager's own.
 QString configValue(const QString& cls, const QString& attribute, bool* present)
 {
+	if (const PathSetting* path = pathSetting(cls, attribute))
+	{
+		*present = true;
+		return path->read();
+	}
 	const QString value = ConfigManager::inst()->value(cls, attribute, UnsetSentinel);
 	*present = value != UnsetSentinel;
 	return *present ? value : QString();
@@ -100,7 +142,10 @@ QJsonObject settingJson(const QString& key)
  *  config cannot fall behind the config itself (Luna cluster 4937). */
 void writeSetting(const QString& cls, const QString& attribute, const QString& value, bool present)
 {
-	if (present) { ConfigManager::inst()->setValue(cls, attribute, value); }
+	// A path goes into its field (which normalises it - a directory gains its trailing slash); the save below
+	// writes the field into the key map and the file.
+	if (const PathSetting* path = pathSetting(cls, attribute)) { path->write(present ? value : QString()); }
+	else if (present) { ConfigManager::inst()->setValue(cls, attribute, value); }
 	else { ConfigManager::inst()->deleteValue(cls, attribute); }
 	if (cls == QStringLiteral("ui") && attribute == QStringLiteral("scale")) { appearance::syncScaleFile(); }
 	ConfigManager::inst()->saveConfigFile();
@@ -177,7 +222,10 @@ void registerSettingsSet(ControlRegistry& registry)
 	cmd.description = QStringLiteral("Write one UI/engine setting by its config-file key and "
 		"persist the config file, exactly as the settings dialog does on OK. 'value' is the "
 		"config file's own string form (booleans are \"1\"/\"0\"). Settings the engine reads at "
-		"startup (audioengine/audiodev, samplerate, ...) take effect on the next start. The "
+		"startup (audioengine/audiodev, samplerate, ...) take effect on the next start. A paths/<name> "
+		"key (workingdir, vstdir, ladspadir, gigdir, sf2dir, stkdir, defaultsf2, theme, backgroundtheme) is "
+		"written to the folder field the engine reads, and 'value' in the reply is that field as the engine "
+		"normalised it (a directory gains its trailing slash). The "
 		"write is recorded with the previous value as its inverse, but ConfigManager is not "
 		"journalled, so control.undo cannot reverse it.");
 	cmd.argsSchema = objectSchema({

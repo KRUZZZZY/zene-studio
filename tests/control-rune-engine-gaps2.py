@@ -12,6 +12,10 @@ so one check's project never reaches the next.
                           crashed predecessor - it rendered in safe-start mode, third-party plug-ins skipped -
                           rewrote it with its own pid and unlinked both markers on its clean exit, so a later crash
                           of the instance went unnoticed and safestart.clear found nothing to clear).
+ 2. settings-paths        settings.set on a paths/* key (W12): the value is what settings.get then reads, it is in
+                          the config file, a directory is reported as the engine normalised it, and control.undo
+                          puts the previous folder back (the key was written to the config map only, which the
+                          save overwrote from the folder field: persisted true, an undo step, nothing changed).
 
 Usage: control-rune-engine-gaps2.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -61,8 +65,127 @@ def check_child_keeps_markers(session, recorder, instance):
                    cleared.get("ok") is True and cleared["result"].get("cleared") is True, "reply=%r" % (cleared,))
 
 
+def check_settings_paths(session, recorder, instance):
+    """settings.set on a paths/* key reaches the folder field the engine reads, the config file and undo."""
+    folder = os.path.join(instance.tmp, "my soundfonts")
+    os.makedirs(folder)
+    before = session.result("settings.get", {"key": "paths/sf2dir"})
+    depth = session.result("control.undo_depth").get("depth")
+    written = session.result("settings.set", {"key": "paths/sf2dir", "value": folder})
+    read = session.result("settings.get", {"key": "paths/sf2dir"})
+    recorder.check("settings-paths: settings.set paths/sf2dir is what settings.get then reads",
+                   written.get("value") == folder and read.get("value") == folder and read.get("present") is True,
+                   "set=%r get=%r" % (written.get("value"), read))
+    recorder.check("settings-paths: the reply names the value it replaced",
+                   written.get("previous") == before.get("value"), "previous=%r before=%r"
+                   % (written.get("previous"), before.get("value")))
+    with open(instance.config_path, encoding="utf-8", errors="replace") as handle:
+        config = handle.read()
+    recorder.check("settings-paths: the config file holds the folder", 'sf2dir="%s"' % folder in config,
+                   "sf2dir attribute: %r" % [part.split('"')[1] for part in config.split('sf2dir=')[1:]])
+    working = os.path.join(instance.tmp, "other work")
+    os.makedirs(working)
+    moved = session.result("settings.set", {"key": "paths/workingdir", "value": working})
+    recorder.check("settings-paths: a directory is reported as the engine normalised it (trailing slash)",
+                   moved.get("value") == working + "/"
+                   and session.result("settings.get", {"key": "paths/workingdir"}).get("value") == working + "/",
+                   "value=%r" % moved.get("value"))
+    session.result("control.undo")
+    session.result("control.undo")
+    after = session.result("settings.get", {"key": "paths/sf2dir"})
+    recorder.check("settings-paths: two undo steps put both folders back",
+                   after.get("value") == before.get("value")
+                   and session.result("settings.get", {"key": "paths/workingdir"}).get("value")
+                   == instance.workspace.rstrip("/") + "/"
+                   and session.result("control.undo_depth").get("depth") == depth,
+                   "sf2dir=%r workingdir=%r" % (after.get("value"),
+                                                session.result("settings.get", {"key": "paths/workingdir"})))
+
+
+def pattern_names(session):
+    return [track["name"] for track in session.result("pattern.get_state").get("tracks", [])]
+
+
+def pattern_track_added(session, recorder, base, patterns):
+    """pattern.track_add: the track is the editor's, with a clip per pattern; returns the reply."""
+    song_before = [track["id"] for track in session.result("track.list")["tracks"]]
+    added = session.result("pattern.track_add", {"name": "Kick", "instrument": "tripleoscillator"})
+    state = session.result("pattern.get_state")
+    last = state["tracks"][-1] if state.get("tracks") else {}
+    recorder.check("pattern-tracks: pattern.track_add makes the track, with one clip per pattern",
+                   [added.get("name"), added.get("type"), added.get("index"), added.get("track")]
+                   == ["Kick", "instrument", len(base), last.get("track")] and pattern_names(session) == base + ["Kick"]
+                   and [clip.get("pattern") for clip in added.get("clips", [])] == list(range(patterns)),
+                   "added=%r state=%r" % (added, state))
+    song_after = [track["id"] for track in session.result("track.list")["tracks"]]
+    recorder.check("pattern-tracks: the new track is the editor's, not a song track",
+                   song_after == song_before and added.get("track") not in song_after
+                   and all(p.get("pattern_track") in song_after for p in state["patterns"]),
+                   "song=%r patterns=%r" % (song_after, state.get("patterns")))
+    return added, song_after
+
+
+def pattern_clip_notes(session, recorder, clip):
+    """The note commands reach a pattern clip by its id, and undo takes the edit back."""
+    note = session.call("note.add", {"clip": clip, "key": 36, "position": 0, "length": 48, "velocity": 100})
+    notes = session.result("note.list", {"clip": clip})
+    recorder.check("pattern-tracks: note.add and note.list reach the pattern clip",
+                   note.get("ok") is True and notes.get("count") == 1 and notes["notes"][0].get("key") == 36,
+                   "note=%r notes=%r" % (note, notes))
+    recorder.check("pattern-tracks: pattern.get_state counts the note",
+                   session.result("pattern.get_state")["tracks"][-1]["clips"][0].get("notes") == 1, "")
+    session.result("control.undo")
+    recorder.check("pattern-tracks: control.undo takes the note back",
+                   session.result("note.list", {"clip": clip}).get("count") == 0, "")
+    session.result("control.redo")
+
+
+def pattern_track_removed(session, recorder, base, added):
+    """pattern.track_remove and its undo and redo, beside a second track."""
+    session.result("pattern.track_add", {"type": "sample", "name": "Loop"})
+    removed = session.result("pattern.track_remove", {"track": added["track"]})
+    recorder.check("pattern-tracks: pattern.track_remove removes that track only",
+                   [removed.get("removed"), removed.get("index")] == [added["track"], len(base)]
+                   and pattern_names(session) == base + ["Loop"], "removed=%r names=%r" % (removed, pattern_names(session)))
+    session.result("control.undo")
+    back = session.result("pattern.get_state")
+    kick = back["tracks"][len(base)] if len(back.get("tracks", [])) > len(base) else {"clips": [{}]}
+    recorder.check("pattern-tracks: control.undo builds it again at its row, with its note",
+                   pattern_names(session) == base + ["Kick", "Loop"] and kick["clips"][0].get("notes") == 1, "%r" % (back,))
+    session.result("control.redo")
+    recorder.check("pattern-tracks: control.redo removes it again", pattern_names(session) == base + ["Loop"],
+                   "%r" % (pattern_names(session),))
+    session.result("control.undo")
+    session.result("control.undo")   # the second pattern.track_add
+    recorder.check("pattern-tracks: undoing pattern.track_add removes the added track",
+                   pattern_names(session) == base + ["Kick"], "%r" % (pattern_names(session),))
+
+
+def pattern_first_track(session, recorder):
+    """A song with no pattern: the first editor track brings the song's first pattern track, both one undo step."""
+    for pattern in session.result("pattern.get_state")["patterns"]:
+        session.result("track.remove", {"track": pattern["pattern_track"]})
+    for track in session.result("pattern.get_state")["tracks"]:
+        session.result("pattern.track_remove", {"track": track["track"]})
+    empty = session.result("pattern.get_state")
+    song_empty = len(session.result("track.list")["tracks"])
+    made = session.result("pattern.track_add", {"name": "First"})
+    with_first = session.result("pattern.get_state")
+    recorder.check("pattern-tracks: with no pattern, pattern.track_add makes the song's first pattern track too",
+                   [empty.get("pattern_count"), empty.get("tracks"), empty.get("current")] == [0, [], -1]
+                   and [with_first.get("pattern_count"), pattern_names(session), len(made.get("clips", []))] == [1, ["First"], 1]
+                   and len(session.result("track.list")["tracks"]) == song_empty + 1,
+                   "empty=%r made=%r with=%r" % (empty, made, with_first))
+    session.result("control.undo")
+    undone = session.result("pattern.get_state")
+    recorder.check("pattern-tracks: one control.undo removes both",
+                   [undone.get("pattern_count"), undone.get("tracks")] == [0, []]
+                   and len(session.result("track.list")["tracks"]) == song_empty, "%r" % (undone,))
+
+
 CHECKS = [
     ("child-keeps-markers", check_child_keeps_markers),
+    ("settings-paths", check_settings_paths),
 ]
 
 
@@ -76,7 +199,10 @@ def run_checks(binary, wanted):
             H.wait_for_socket(instance)
             client = H.connect(instance)
             H.wait_ready(instance, client, transcript)
-            check(Session(client, transcript), recorder, instance)
+            try:
+                check(Session(client, transcript), recorder, instance)
+            except Exception as error:  # a reply without the field a check reads: a failure, not a crash of the run
+                recorder.check("%s: the check ran to its end" % name, False, "%s: %s" % (type(error).__name__, error))
     return recorder, transcript
 
 
