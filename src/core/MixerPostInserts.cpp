@@ -110,9 +110,10 @@ ValueBuffer* faderBuffer(MixerChannel& sender, const MixerRoute* route)
 
 const SampleFrame* sendSource(const MixerChannel& sender, const MixerRoute& route)
 {
-	// A muted sender is not processed this period (its flag is last period's): its silent buffer, never a stale copy.
+	// A sender that was not processed this period (muted and not a solo detector source; its flag is last
+	// period's) gets its silent buffer, never a stale copy.
 	const bool keptPreFader = sender.m_postInserts.baked() && route.preFader() && !route.feedback()
-		&& !sender.m_muted.load(std::memory_order_relaxed);
+		&& !sender.skipsProcessing();
 	return keptPreFader ? sender.m_postInserts.preFader() : sender.m_buffer;
 }
 
