@@ -42,6 +42,12 @@ python3 -I (struct.unpack of tests/reference/mixer-ab-render.raw; max abs)      
 
 ## Self-check
 
+- Regression test red/green: not applicable - FALSE-POSITIVE, no product change. The existing contract test `MixerAbRegressionTest` passes (EXIT=0).
+- Determinism: no new test; the existing test compares a rendered buffer to a committed reference (no timing).
+- Fix at the cause / siblings: nothing changed; every master/track sum site is unclamped by design (`Mixer.cpp:969-994`, `:2628`, `:2633`).
+- Collateral damage: none, nothing changed. Adding a master clamp would break the byte-identical reference (peak 4.811) and existing projects.
+- Contract evidence: `src/core/Mixer.cpp:402` (master volume up to 2.0), `src/core/MixerStrip.cpp:342` (clip light), `tests/src/core/MixerAbRegressionTest.cpp:212`.
+
 No product change; the verdict rests on code-references plus a measured reference render. I did not drive the
 GUI sweep itself (not reproduced under the sweep's load); the claim is about the mixer contract, which the
 frozen reference and the passing test pin.
