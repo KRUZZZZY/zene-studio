@@ -114,6 +114,20 @@ QT5_GOOD_PROBE = """\
 void good(QStringList& names) { names = QStringList{QStringLiteral("a")}; }
 """
 
+# A violation that only one host compiles: the probe below sees a clean translation unit
+# on every other host, and that clean result must not erase the finding. Every Qt name sits
+# inside the skipped branch, so the fixture needs no Qt headers to compile elsewhere.
+CONDITIONAL_FIXTURE = """\
+#if defined(Q_OS_WIN)
+struct Plan { QStringList docs; };
+void plant()
+{
+\tPlan fixture;
+\tfixture.docs = {QStringLiteral("a")};
+}
+#endif
+"""
+
 
 def blank_non_code(text):
     """Replace comments and literals with whitespace, keeping newlines and offsets."""
@@ -250,6 +264,42 @@ def self_test_qt5(cxx, workdir):
     return []
 
 
+def self_test_confirm_keeps_conditional(cxx):
+    """A host-local clean compile must not erase a finding inside `#if defined(Q_OS_WIN)`.
+
+    The confirmation probe compiles this host's branch only, so its clean result says
+    nothing about the branch the finding sits in. The Qt 5 flags are stubbed so the probe
+    compiles the fixture on a host with no Qt 5 tree at all.
+    """
+    root = tempfile.mkdtemp(prefix="qt5-conditional-root-")
+    build = tempfile.mkdtemp(prefix="qt5-conditional-build-")
+    saved = globals()["pkg_config_flags"]
+    globals()["pkg_config_flags"] = lambda: []
+    try:
+        source = os.path.join(root, "tests", "src", "core", "ConditionalProbeTest.cpp")
+        os.makedirs(os.path.dirname(source))
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write(CONDITIONAL_FIXTURE)
+        database = [{"directory": os.path.dirname(source), "file": source,
+                     "command": f"{cxx} -std=gnu++20 -fPIC -c {source}"}]
+        with open(os.path.join(build, "compile_commands.json"), "w", encoding="utf-8") as handle:
+            json.dump(database, handle)
+        kept, _ = confirm_findings(scan_tree(root), root, build)
+        if not kept:
+            return ["a finding inside #if defined(Q_OS_WIN) did not survive a clean host compile"]
+        return []
+    finally:
+        globals()["pkg_config_flags"] = saved
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(build, ignore_errors=True)
+
+
+def self_test_all(cxx, workdir):
+    """Every fixture this check proves itself with."""
+    return (self_test_fixtures() + self_test_confirm_keeps_conditional(cxx)
+            + self_test_qt5(cxx, workdir))
+
+
 def split_command(entry):
     if entry.get("command"):
         return shlex.split(entry["command"])
@@ -375,7 +425,7 @@ def main(argv):
 
     if args.self_test:
         workdir = tempfile.mkdtemp(prefix="qt5-qstringlist-")
-        failures = self_test_fixtures() + self_test_qt5(args.cxx, workdir)
+        failures = self_test_all(args.cxx, workdir)
         for failure in failures:
             print("FAIL: " + failure)
         print("Qt5QStringListAssignCheck self-test:", "FAIL" if failures else "PASS")
@@ -386,7 +436,7 @@ def main(argv):
         print(f"Qt5QStringListAssignCheck: no source root {root}", file=sys.stderr)
         return 2
     workdir = tempfile.mkdtemp(prefix="qt5-qstringlist-")
-    failures = self_test_fixtures() + self_test_qt5(args.cxx, workdir)
+    failures = self_test_all(args.cxx, workdir)
     findings, confirmed = confirm_findings(scan_tree(root), root, args.build_dir)
     for path, line, declared in findings:
         print(f"{path}:{line}: bare braced list assigned to QStringList ({declared})")
