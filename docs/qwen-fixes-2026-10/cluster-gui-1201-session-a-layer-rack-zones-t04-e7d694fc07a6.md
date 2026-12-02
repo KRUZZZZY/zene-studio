@@ -141,7 +141,7 @@ outside this bug.
 | 17 | `cd <logs> && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<wt>/tests python3 gui-drive.py <wt>/build/zene <logs>/shots <wt>/tests` (real `zene` over the control socket) | 0 (6/6 checks) | `gui-2.log` |
 | 18 | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 (8 PASS) | `gates-2.log` |
 | 19 | `cd <logs> && python3 negctl-run.py` (`qwen/negctl.prove` on this commit, with this report's text) | 0 (`ok: true`) | `negctl-2.log` |
-| 20 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1201-session-a-layer-rack-zones-t04-e7d694fc07a6` | 0 (`RESULT: PASS - submit`) | `submit-1.log` |
+| 20 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1201-session-a-layer-rack-zones-t04-e7d694fc07a6` | 0 (`RESULT: PASS - submit`) | `submit-1.log`, `submit-2.log` |
 
 Step 19, the mechanical negative control, judged the two registered ctests itself on `64268d1f89`:
 `"AddSendFormTest, LayerZoneEditFormTest: they fail without it (rc 8) and pass with it"`, with
