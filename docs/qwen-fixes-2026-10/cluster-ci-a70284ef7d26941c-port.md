@@ -117,9 +117,11 @@ the Qt 6 deprecation message. No product, project/save format, mixer limit, comm
 or audio-thread path changes: the diff is confined to test, registration and report files
 (`git diff --name-only 9913d36d53..HEAD`).
 
-Registration: `tests/fork-sources.txt` lists the checker, the rewritten test, this report, the
-committed control and the manifest; the file still ends with a newline and
-`bash tests/fork-sources-gate.sh` exits 0 (`logs/gate-fork-sources-0.log`).
+Registration: `tests/fork-sources.txt` lists the checker, the committed control, this report
+and the manifest; the modified inherited test stays registered in
+`tests/upstream-modifications.txt:33` with its reason. The file ends with a newline, the gate
+reports `0 stale entry(ies)`, and `bash tests/fork-sources-gate.sh` exits 0
+(`logs/gate-fork-sources-1.log`).
 
 ## Gates
 
