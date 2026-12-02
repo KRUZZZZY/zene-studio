@@ -28,6 +28,7 @@ mod synth_ui;
 mod clipfx_ui;
 mod devices_w9;
 mod w15_fields;
+mod mixer_opts;
 mod w15_more;
 mod card_more;
 mod track_ui;

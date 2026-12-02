@@ -23,6 +23,10 @@ pub fn song() -> FProject {
     p.edit("plugin.load", &json!({"target": ch, "device": "dev-11"})).unwrap();
     let a = p.edit("track.add", &json!({"type": "sample", "name": "Drums"})).unwrap().unwrap()["id"].as_str().unwrap().to_string();
     p.edit("clip.import_file", &json!({"path": "/fake/factory-samples/Kick Loop.wav", "track": a, "position": 0})).unwrap();
+    // Bass plays through its first bar (its meter moves while playing).
+    let c = p.edit("clip.add", &json!({"track": p.tracks[0].id, "position": 0, "length": 768, "name": "bass"})).unwrap().unwrap();
+    let notes: Vec<_> = (0..16).map(|i| json!({"key": 40, "position": i * 48, "length": 48})).collect();
+    p.edit("note.add_many", &json!({"clip": c["id"], "notes": notes})).unwrap();
     p.modified = false;
     p
 }
@@ -199,4 +203,126 @@ fn the_fake_follows_the_measured_engine_for_open_file_parameter_search_and_chain
     // Amounts outside 0..1 are clamped by the engine (the UI refuses them first).
     let id = p.chains.get(&ch).unwrap()[0].id.clone();
     assert_eq!(p.edit("plugin.randomise", &json!({"target": ch, "plugin": id, "amount": 1.5})).unwrap().unwrap()["amount"], 1.0);
+}
+
+/// The Mixer tab with the engine's view options read.
+fn mixer_rig() -> Rig {
+    let mut r = Rig::new(song());
+    r.settle();
+    r.run(Command::SelectTrack(r.track("Bass").id));
+    r.rt.update(|s, _| {
+        s.show_dock = true;
+        s.dock_tab = crate::state::DockTab::Mixer;
+    });
+    r.settle();
+    r
+}
+
+fn view_opt(r: &mut Rig, args: Value) {
+    r.run(Command::Desk(DeskCmd::Act { cmd: "window.mixer_view".into(), args, label: "Mixer View".into() }));
+    r.settle();
+}
+
+#[test]
+fn the_mixer_strips_are_drawn_with_the_engines_view_options() {
+    let mut r = mixer_rig();
+    let (bass, keys) = (r.track("Bass").id, r.track("Keys").id);
+    let master = r.rt.state.project.tracks.iter().find(|t| t.kind == crate::model::TrackKind::Master).unwrap().id;
+    let has = |r: &Rig, k: String| r.rt.find(&k).is_some();
+    let width = |r: &Rig, id| r.rt.presented(&format!("strip-{id}")).unwrap().0[2];
+    let d0 = r.fe.undo_depth();
+    // The engine's defaults: number, meter line, sends and pan shown, normal width.
+    assert!(has(&r, format!("strip-number-{bass}")) && has(&r, format!("strip-meterline-{bass}")) && has(&r, format!("strip-sends-{bass}")) && has(&r, format!("pan-{bass}")));
+    assert!((width(&r, bass) - crate::mixer::STRIP_W).abs() < 0.5);
+    let kind = |r: &Rig| r.rt.elements().iter().find(|e| e.key.as_deref() == Some(&format!("strip-kind-{bass}"))).and_then(|e| e.label.clone().or(e.text.clone())).unwrap_or_default();
+    assert!(kind(&r).contains("2 FX"), "inserts shown: {}", kind(&r));
+    // Width, then each section off.
+    view_opt(&mut r, json!({"strip_width": "wide"}));
+    assert!((width(&r, bass) - crate::mixer::STRIP_W * 88.0 / 56.0).abs() < 0.5);
+    view_opt(&mut r, json!({"strip_width": "narrow"}));
+    assert!((width(&r, bass) - crate::mixer_opts::NARROW).abs() < 0.5);
+    view_opt(&mut r, json!({"show_pan": false, "show_number": false, "show_meter_info": false, "show_sends": false, "show_inserts": false}));
+    assert!(!has(&r, format!("strip-number-{bass}")) && !has(&r, format!("strip-meterline-{bass}")) && !has(&r, format!("strip-sends-{bass}")) && !has(&r, format!("pan-{bass}")));
+    assert!(!kind(&r).contains("FX"), "{}", kind(&r));
+    // Density and view (the Qt rule): compact hides inserts and sends, the routing view keeps the sends.
+    view_opt(&mut r, json!({"show_pan": true, "show_number": true, "show_meter_info": true, "show_sends": true, "show_inserts": true, "strip_width": "normal", "density": "compact"}));
+    assert!(!has(&r, format!("strip-sends-{bass}")) && !kind(&r).contains("FX"));
+    view_opt(&mut r, json!({"density": "expanded", "view": "routing"}));
+    assert!(has(&r, format!("strip-sends-{bass}")) && !kind(&r).contains("FX"));
+    view_opt(&mut r, json!({"view": "mix"}));
+    assert!(kind(&r).contains("2 FX"));
+    // Show Channels: the engine's filter decides which strips are there (the master always).
+    view_opt(&mut r, json!({"filter": "audio"}));
+    assert!(!has(&r, format!("strip-{bass}")) && !has(&r, format!("strip-{keys}")) && has(&r, format!("strip-{master}")), "{:?}", get(&r, "window.mixer_view", json!({}))["visible_channels"]);
+    view_opt(&mut r, json!({"filter": "instruments"}));
+    assert!(has(&r, format!("strip-{bass}")) && has(&r, format!("strip-{keys}")));
+    // The "selected" filter: the engine's manual set, toggled from the Console view (below); here set directly.
+    let (bass_ch, keys_ch) = (ch(&r), r.rt.state.engine.mixer_view().unwrap().strip(keys).unwrap().channel.clone().unwrap());
+    view_opt(&mut r, json!({"filter": "selected", "selected_channels": [keys_ch]}));
+    assert!(has(&r, format!("strip-{keys}")) && !has(&r, format!("strip-{bass}")) && has(&r, format!("strip-{master}")));
+    // Follow Arranger Selection: the selected track's strip instead (the engine alone answers the master only);
+    // the manual set is kept, and nothing is sent when the selection moves.
+    view_opt(&mut r, json!({"follow_selection": true}));
+    assert_eq!(get(&r, "window.mixer_view", json!({}))["visible_channels"], json!(["ch-0"]), "a serve-mode engine follows no arranger");
+    assert!(has(&r, format!("strip-{bass}")) && !has(&r, format!("strip-{keys}")) && has(&r, format!("strip-{master}")));
+    let n = sent(&r, "window.mixer_view");
+    r.run(Command::SelectTrack(keys));
+    r.settle();
+    assert!(has(&r, format!("strip-{keys}")) && !has(&r, format!("strip-{bass}")));
+    assert_eq!(sent(&r, "window.mixer_view"), n, "following sends nothing");
+    assert_eq!(get(&r, "window.mixer_view", json!({}))["selected_channels"], json!([keys_ch]), "the manual set is kept");
+    let _ = bass_ch;
+    assert_eq!(r.fe.undo_depth(), d0, "view options are interface state: no undo step");
+    assert!(r.reconcile().is_empty());
+    clean(&r, "mixer with view options");
+}
+
+#[test]
+fn the_meters_follow_the_meter_mode_and_scale_and_the_console_lists_every_view_choice() {
+    let mut r = mixer_rig();
+    let bass = r.track("Bass").id;
+    let level = |r: &Rig| r.rt.state.engine.snapshot().meter(bass).0;
+    let reaches = |r: &mut Rig, what: &str, want: f32| {
+        for _ in 0..600 {
+            if (level(r) - want).abs() < 0.01 {
+                return;
+            }
+            r.frames(1);
+        }
+        panic!("{what}: the bar is at {}, not {want}", level(r));
+    };
+    view_opt(&mut r, json!({"meter_mode": "rms", "meter_scale": "db42"}));
+    r.run(Command::Play);
+    // The fake's sounding channel reads RMS 0.25 and a pre-fader peak of 0.35.
+    let h = |floor: f32, amp: f32| (20.0 * amp.log10() - floor) / (6.0 - floor);
+    reaches(&mut r, "RMS on the -42 dB scale", h(-42.0, 0.25));
+    view_opt(&mut r, json!({"meter_mode": "pre_fader"}));
+    reaches(&mut r, "the pre-fader peak", h(-42.0, 0.35));
+    view_opt(&mut r, json!({"meter_scale": "db60"}));
+    reaches(&mut r, "the -60 dB scale", h(-60.0, 0.35));
+    view_opt(&mut r, json!({"meter_mode": "rms", "meter_scale": "linear", "meter_falloff": "medium"}));
+    reaches(&mut r, "the linear scale", 0.125);
+    view_opt(&mut r, json!({"peak_hold": "off"}));
+    r.frames(3);
+    assert_eq!(r.rt.state.engine.snapshot().meter(bass).1, 0.0, "peak hold off: no peak line");
+    r.run(Command::Stop);
+    r.settle();
+    // The Console view lists every choice of the Qt Mixer View menu, from the engine's schema.
+    r.run(Command::Desk(DeskCmd::Show(false)));
+    r.run(Command::Desk(DeskCmd::Choose { slot: "routing-view".into(), value: "console".into() }));
+    r.settle();
+    for k in ["mx-view-view-routing", "mx-view-density-compact", "mx-view-strip_width-narrow", "mx-view-filter-selected", "mx-view-filter-returns", "mx-view-meter_mode-pre_fader", "mx-view-meter_scale-linear", "mx-view-meter_falloff-slow", "mx-view-peak_hold-6s", "mx-view-show_macros", "mx-view-follow_selection", "mx-view-show_sends", "mx-view-show_number"] {
+        assert!(r.rt.find(k).is_some(), "no {k}");
+    }
+    press(&mut r, "mx-view-filter-used");
+    assert_eq!(get(&r, "window.mixer_view", json!({}))["filter"], "used");
+    press(&mut r, "mx-view-follow_selection");
+    assert_eq!(get(&r, "window.mixer_view", json!({}))["follow_selection"], true);
+    // The manual "selected" set: the selected channel added, then removed.
+    let c = ch(&r);
+    press(&mut r, "mx-view-selected");
+    assert_eq!(get(&r, "window.mixer_view", json!({}))["selected_channels"], json!([c]));
+    press(&mut r, "mx-view-selected");
+    assert_eq!(get(&r, "window.mixer_view", json!({}))["selected_channels"], json!([]));
+    clean(&r, "console view options");
 }

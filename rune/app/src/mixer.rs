@@ -71,8 +71,10 @@ pub fn parse_pan(text: &str) -> Result<f32, String> {
     Ok(v / 100.0)
 }
 
-fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<(f32, bool)>) -> El {
+fn strip(s: &App, t: &Theme, o: &crate::mixer_opts::MixerOpts, tr: &Track, info: Option<&StripInfo>, peak: Option<(f32, bool)>) -> El {
     let id = tr.id;
+    // W15: the strip is drawn with the engine's mixer view options (`mixer_opts.rs`).
+    let sw = o.width;
     let p = db_to_fader(tr.volume_db);
     let travel = STRIP_METER_H - THUMB_H;
     let zero = (1.0 - db_to_fader(0.0)) * travel + THUMB_H / 2.0;
@@ -181,17 +183,36 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
         toggles = toggles.child(on_cmd(lamp, Command::ClearClips));
     }
     let name_color = if audible { t.text } else { t.text_faint };
-    let mut e = col().key(format!("strip-{id}")).role("group").label(format!("{} channel strip", tr.name)).help(crate::devices_w9::strip_tip(s, info, &tr.name)).w(STRIP_W).h_full().items_center().gap(3.0).pt(0.0).pb(4.0)
+    let mut e = col().key(format!("strip-{id}")).role("group").label(format!("{} channel strip", tr.name)).help(crate::devices_w9::strip_tip(s, info, &tr.name)).w(sw).h_full().items_center().gap(3.0).pt(0.0).pb(4.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.line)
         .child(el().w_full().h(if selected { 5.0 } else { 3.0 }).fill(t.track(tr.color)))
-        .child(on_cmd(row().key(format!("strip-name-{id}")).role("button").label(format!("Select {}", tr.name)).focusable(true).cursor(Cursor::Pointer).max_w(STRIP_W - 8.0)
-            .child(label(tr.name.clone(), T_LABEL, name_color).truncate()), Command::SelectTrack(id)))
-        .child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")))
-        .child(label(if by_solo { "BY SOLO".to_string() } else { format!("{kind}{fx}") }, T_SMALL, if by_solo { t.solo } else { t.text_faint }).truncate().max_w(STRIP_W - 6.0).key(format!("strip-kind-{id}")))
+        .child(on_cmd(row().key(format!("strip-name-{id}")).role("button").label(format!("Select {}", tr.name)).focusable(true).cursor(Cursor::Pointer).max_w(sw - 8.0)
+            .child(label(tr.name.clone(), T_LABEL, name_color).truncate()), Command::SelectTrack(id)));
+    if o.number {
+        let n = info.and_then(|i| i.channel.as_deref()).and_then(|c| s.engine.mixer_view().and_then(|m| m.channels.iter().position(|x| x.0 == c)));
+        e = e.child(label(n.map_or("-".to_string(), |n| format!("#{n}")), T_SMALL, t.text_faint).key(format!("strip-number-{id}")));
+    }
+    if o.pan {
+        e = e.child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")));
+    }
+    let kind_line = if by_solo { "BY SOLO".to_string() } else if o.inserts { format!("{kind}{fx}") } else { kind.to_string() };
+    e = e.child(label(kind_line, T_SMALL, if by_solo { t.solo } else { t.text_faint }).truncate().max_w(sw - 6.0).key(format!("strip-kind-{id}")))
         .child(row().gap(6.0).child(meter).child(hint(fader, s, "Volume fader. Drag (Shift for fine moves); double-click for 0 dB; arrows when focused (1 dB a step); type a value in the inspector")))
-        .child(label(fader_text(tr.volume_db).replace(" (silent)", ""), T_NUM_SMALL, t.text).key(format!("db-{id}")))
-        .child(toggles)
-        .child(row().center_y().gap(3.0).child(icon(&icons::ARROW_RIGHT, 10.0).color(t.text_faint)).child(label(out, T_SMALL, t.text_dim).truncate().max_w(STRIP_W - 22.0)));
+        .child(label(fader_text(tr.volume_db).replace(" (silent)", ""), T_NUM_SMALL, t.text).key(format!("db-{id}")));
+    if o.meter_info {
+        // The Qt strip's meter line: the held pre-fader peak (the engine's reading).
+        let pk = peak.map_or("pk -".to_string(), |(db, _)| if db <= -119.0 { "pk -inf".into() } else { format!("pk {db:.1}") });
+        e = e.child(label(pk, T_NUM_SMALL, t.text_faint).key(format!("strip-meterline-{id}")));
+    }
+    e = e.child(toggles);
+    if o.sends {
+        let sends: Vec<String> = info.map(|i| i.sends.iter().map(|x| x.to.clone()).collect()).unwrap_or_default();
+        let text = if sends.is_empty() { "no sends".to_string() } else { format!("to {}", sends.join(", ")) };
+        e = e.child(label(text.clone(), T_SMALL, t.text_faint).truncate().max_w(sw - 6.0).key(format!("strip-sends-{id}")).help(format!("Sends of {}: {text}", tr.name)));
+    }
+    if !o.compact {
+        e = e.child(row().center_y().gap(3.0).child(icon(&icons::ARROW_RIGHT, 10.0).color(t.text_faint)).child(label(out, T_SMALL, t.text_dim).truncate().max_w(sw - 22.0)));
+    }
     if selected {
         e = e.fill(t.control);
     }
@@ -220,15 +241,19 @@ pub fn view(s: &App, t: &Theme) -> El {
     let view = s.mixer_view.clone();
     let mut strips = row().key("mixer").role("region").label("Mixer").grow(1.0).min_h(0.0).w_full().scroll_x()
         .on_scroll_offset(move |at: rune::ScrollPos| view.set((at.offset[0], at.viewport[0])));
-    let n = s.project.tracks.iter().filter(|t| (t.kind.is_lane() && t.strip) || matches!(t.kind, TrackKind::Bus | TrackKind::Master)).count();
+    let mv = s.engine.mixer_view();
+    // W15: the engine's mixer view options: the strip width, the sections, and which channels show.
+    let o = crate::mixer_opts::of(s);
+    let sw = o.width;
+    let shown = |tr: &Track| o.shows(mv.and_then(|m| m.strip(tr.id)).and_then(|i| i.channel.as_deref()));
+    let n = s.project.tracks.iter().filter(|t| ((t.kind.is_lane() && t.strip) || matches!(t.kind, TrackKind::Bus | TrackKind::Master)) && shown(t)).count();
     // The strips in [lo, hi) are built; the others are spacers of their width (the scroll range,
     // and where each strip is, stay as if all were there).
     let (off, vw) = s.mixer_view.get();
     let (lo, hi) = if n <= STRIPS_ALWAYS_BUILT { (0, usize::MAX) } else {
         let vw = if vw > 0.0 { vw } else { 1600.0 };
-        (((off - vw) / STRIP_W).floor().max(0.0) as usize, ((off + 2.0 * vw) / STRIP_W).ceil() as usize)
+        (((off - vw) / sw).floor().max(0.0) as usize, ((off + 2.0 * vw) / sw).ceil() as usize)
     };
-    let mv = s.engine.mixer_view();
     let peaks = &s.engine.snapshot().peaks;
     // U8: a strip is rebuilt only when what it shows changed, not on every frame of a clip drag.
     let memo_strip = |tr: &Track| {
@@ -238,19 +263,19 @@ pub fn view(s: &App, t: &Theme) -> El {
         let pk = peak.map(|(db, c)| ((db * 10.0).round() as i32, c));
         let ver = (crate::timeline::track_hash(tr), s.sel == Selection::Track(tr.id), s.project.audible(tr), out, s.theme, s.meter(tr.id).is_some(), info.map(info_hash), pk, mv.map(|m| m.soloists.len()),
             // W9: the tooltip's delay compensation (`pdc.report`) is part of what the strip shows.
-            crate::devices_w9::strip_tip(s, info, &tr.name));
-        rune::memo(format!("strip-{}", tr.id), ver, || strip(s, t, tr, info, peak))
+            crate::devices_w9::strip_tip(s, info, &tr.name), format!("{o:?}"));
+        rune::memo(format!("strip-{}", tr.id), ver, || strip(s, t, &o, tr, info, peak))
     };
     // Lane strips, a separator (`None`), then buses and the master.
-    let order: Vec<Option<&Track>> = s.project.tracks.iter().filter(|t| t.kind.is_lane() && t.strip).map(Some)
+    let order: Vec<Option<&Track>> = s.project.tracks.iter().filter(|t| t.kind.is_lane() && t.strip && shown(t)).map(Some)
         .chain(std::iter::once(None))
-        .chain(s.project.tracks.iter().filter(|t| matches!(t.kind, TrackKind::Bus | TrackKind::Master)).map(Some))
+        .chain(s.project.tracks.iter().filter(|t| matches!(t.kind, TrackKind::Bus | TrackKind::Master) && shown(t)).map(Some))
         .collect();
     let (mut index, mut skipped) = (0usize, 0usize);
     for item in order {
         let Some(tr) = item else {
             if skipped > 0 {
-                strips = strips.child(el().w(skipped as f32 * STRIP_W).h_full());
+                strips = strips.child(el().w(skipped as f32 * sw).h_full());
                 skipped = 0;
             }
             strips = strips.child(el().w(10.0).h_full().border_sides([0.0, 1.0, 0.0, 0.0], t.line));
@@ -263,13 +288,13 @@ pub fn view(s: &App, t: &Theme) -> El {
             continue;
         }
         if skipped > 0 {
-            strips = strips.child(el().w(skipped as f32 * STRIP_W).h_full());
+            strips = strips.child(el().w(skipped as f32 * sw).h_full());
             skipped = 0;
         }
         strips = strips.child(memo_strip(tr));
     }
     if skipped > 0 {
-        strips = strips.child(el().w(skipped as f32 * STRIP_W).h_full());
+        strips = strips.child(el().w(skipped as f32 * sw).h_full());
     }
     if mv.is_some() {
         let add = col().key("mixer-add-channel").w(44.0).h(64.0).mx(8.0).my(8.0).center().gap(2.0).radius(4.0).border(1.0, t.line).role("button").label("Add mixer channel").focusable(true).cursor(Cursor::Pointer).hover(t.control_hover)

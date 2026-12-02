@@ -129,6 +129,8 @@ pub struct ZeneEngine {
     pub transport: TransportLink,
     /// The telemetry source in use, as last announced in the status.
     source_seen: &'static str,
+    /// W15: each strip's meter between frames, drawn with the mixer view options (`mixer_opts.rs`).
+    meter_state: crate::mixer_opts::MeterState,
     in_gesture: bool,
     /// UI steps an undo also unwound, for the App to drop from its undo stack.
     absorbed: Vec<u64>,
@@ -231,6 +233,7 @@ impl ZeneEngine {
             last_advance: None,
             transport: TransportLink::new(Pace::from_env().playing),
             source_seen: "",
+            meter_state: crate::mixer_opts::MeterState::default(),
             in_gesture: false,
             absorbed: Vec::new(),
             facts_asked: Default::default(),
@@ -937,11 +940,20 @@ impl Engine for ZeneEngine {
                 Some((tr.id, db, *clipped))
             })
             .collect();
-        // Meters: the engine's post-fader RMS per channel, with the simulation's ballistics.
+        // Meters: the engine's post-fader RMS per channel, with the simulation's ballistics; once the
+        // engine's mixer view options are read (W15), the source, scale, fall and peak hold they name.
         let fall = dt * 0.34;
+        let mo = crate::mixer_opts::meter_opts(Some(self.desk.view()));
         let mut meters = Vec::with_capacity(project.tracks.len());
         for tr in &project.tracks {
-            let level = self.maps.channel(tr.id).filter(|_| tr.strip).and_then(|ch| t.levels.iter().find(|l| l.0 == ch)).map_or(0.0, |l| l.1);
+            let ch = self.maps.channel(tr.id).filter(|_| tr.strip);
+            let level = ch.as_ref().and_then(|ch| t.levels.iter().find(|l| l.0 == *ch)).map_or(0.0, |l| l.1);
+            if mo.known {
+                let pre = ch.as_ref().and_then(|ch| t.held.iter().find(|h| h.0 == *ch)).map_or(0.0, |h| h.1);
+                let (now_level, now_hold) = self.meter_state.advance(&mo, tr.id, mo.source(level, pre), dt);
+                meters.push((tr.id, now_level, now_hold));
+                continue;
+            }
             // RMS reads about 3 dB under a sine's peak; the scale is the UI's own (-48..+6 dB).
             let target = meter_scale(level * 1.41);
             let (old, hold) = self.snap.meter(tr.id);

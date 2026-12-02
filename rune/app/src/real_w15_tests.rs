@@ -197,3 +197,93 @@ fn real_engine_rack_wrap_remove_chain_macro_targets_macro_set_and_receive() {
     assert!(d.is_empty(), "{d:#?}");
     r.finish("rack.mmpz", &json!({"steps": steps, "wrapped": wrapped, "bound": bound, "driven_volume": driven, "devices_after_receive": names, "matrix_bytes": sends.len()}));
 }
+
+fn view_opt(r: &mut Rig, args: Value) {
+    r.run(Command::Desk(DeskCmd::Act { cmd: "window.mixer_view".into(), args, label: "Mixer View".into() }));
+}
+
+#[test]
+fn real_engine_mixer_strips_and_meters_follow_the_view_options() {
+    let Some(mut r) = Rig::start("real-w15-mixer-view") else { return };
+    let (t, ch) = track_with(&mut r, "Bass", &["amplifier"]);
+    let (t2, ch2) = track_with(&mut r, "Keys", &[]);
+    let clip = str_of(&r.call("clip.add", json!({"track": t, "position": 0, "length": 768}))["id"]);
+    let notes: Vec<Value> = (0..16).map(|i| json!({"key": 45, "position": i * 48, "length": 48})).collect();
+    r.call("note.add_many", json!({"clip": clip, "notes": notes}));
+    r.settle();
+    let (bass, keys) = (crate::zene_view::ui_id(&t), crate::zene_view::ui_id(&t2));
+    r.run(Command::SelectTrack(bass));
+    r.rt.update(|s, _| {
+        s.show_dock = true;
+        s.dock_tab = crate::state::DockTab::Mixer;
+    });
+    r.settle();
+    let d0 = r.depth();
+    let has = |r: &Rig, k: String| r.rt.find(&k).is_some();
+    let width = |r: &Rig| r.rect(&format!("strip-{bass}"))[2];
+    let engine = |r: &Rig| r.call("window.mixer_view", json!({}));
+    let defaults = engine(&r);
+    // The engine's defaults, then each option, read back on the second connection.
+    assert!(has(&r, format!("strip-number-{bass}")) && has(&r, format!("strip-meterline-{bass}")) && has(&r, format!("strip-sends-{bass}")) && has(&r, format!("pan-{bass}")), "{defaults}");
+    let normal = width(&r);
+    view_opt(&mut r, json!({"strip_width": "wide"}));
+    let wide = width(&r);
+    view_opt(&mut r, json!({"strip_width": "narrow"}));
+    let narrow = width(&r);
+    assert!(narrow < normal && normal < wide, "{narrow} {normal} {wide}");
+    assert_eq!(engine(&r)["strip_width"], "narrow");
+    view_opt(&mut r, json!({"strip_width": "normal", "show_pan": false, "show_number": false, "show_meter_info": false, "show_sends": false}));
+    assert!(!has(&r, format!("strip-number-{bass}")) && !has(&r, format!("strip-meterline-{bass}")) && !has(&r, format!("strip-sends-{bass}")) && !has(&r, format!("pan-{bass}")));
+    view_opt(&mut r, json!({"show_pan": true, "show_number": true, "show_meter_info": true, "show_sends": true, "density": "compact"}));
+    assert!(!has(&r, format!("strip-sends-{bass}")), "compact hides the sends");
+    view_opt(&mut r, json!({"density": "expanded", "view": "routing"}));
+    assert!(has(&r, format!("strip-sends-{bass}")));
+    view_opt(&mut r, json!({"view": "mix"}));
+    // Show Channels: the strips are the engine's visible channels.
+    let mut filters = Vec::new();
+    for f in ["audio", "instruments", "returns", "used", "all"] {
+        view_opt(&mut r, json!({"filter": f}));
+        let vis: Vec<String> = engine(&r)["visible_channels"].as_array().unwrap().iter().map(str_of).collect();
+        assert_eq!((has(&r, format!("strip-{bass}")), has(&r, format!("strip-{keys}"))), (vis.contains(&ch), vis.contains(&ch2)), "filter {f}: {vis:?}");
+        filters.push(json!({"filter": f, "visible": vis}));
+    }
+    // The "selected" filter: the engine's manual set; with Follow Arranger Selection the engine (which has no
+    // arranger in serve mode) answers the master alone and Rune shows its own selected track's strip.
+    view_opt(&mut r, json!({"filter": "selected", "selected_channels": [ch2]}));
+    assert_eq!(engine(&r)["visible_channels"].as_array().unwrap().len(), 2);
+    assert!(has(&r, format!("strip-{keys}")) && !has(&r, format!("strip-{bass}")));
+    view_opt(&mut r, json!({"follow_selection": true}));
+    let followed = engine(&r);
+    assert_eq!(followed["visible_channels"].as_array().unwrap().len(), 1, "the engine follows no arranger: {followed}");
+    assert!(has(&r, format!("strip-{bass}")) && !has(&r, format!("strip-{keys}")), "Rune follows its own selection");
+    r.run(Command::SelectTrack(keys));
+    assert!(has(&r, format!("strip-{keys}")) && !has(&r, format!("strip-{bass}")));
+    assert_eq!(engine(&r)["selected_channels"], json!([ch2]), "the manual set is kept");
+    r.run(Command::SelectTrack(bass));
+    view_opt(&mut r, json!({"filter": "all", "follow_selection": false}));
+    assert_eq!(desk(&r, "window.mixer_view", json!({})), engine(&r));
+    // Meters: the held pre-fader peak on the -60 dB scale is the engine's own reading of the channel.
+    view_opt(&mut r, json!({"meter_mode": "pre_fader", "meter_scale": "db60", "peak_hold": "off"}));
+    r.run(Command::Play);
+    let t0 = std::time::Instant::now();
+    while r.rt.state.engine.snapshot().meter(bass).0 <= 0.0 {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20), "the Bass meter never moved");
+        r.frame();
+    }
+    r.run(Command::Stop);
+    r.settle();
+    let m = r.call("mixer.meters", json!({}));
+    let row = m["channels"].as_array().unwrap().iter().find(|c| c["channel"] == ch.as_str()).unwrap().clone();
+    let pre = row["pre_peak_left"].as_f64().unwrap().max(row["pre_peak_right"].as_f64().unwrap()) as f32;
+    let want = crate::mixer_opts::Scale(Some(-60.0)).height(pre);
+    let (bar, line) = r.rt.state.engine.snapshot().meter(bass);
+    assert!(pre > 0.0 && (bar - want).abs() < 0.01, "bar {bar}, the engine's held pre-fader peak {pre} draws at {want}");
+    assert_eq!(line, 0.0, "peak hold off: no peak line");
+    view_opt(&mut r, json!({"meter_scale": "linear"}));
+    r.settle();
+    let linear = r.rt.state.engine.snapshot().meter(bass).0;
+    assert!((linear - (pre / 2.0).min(1.0)).abs() < 0.01, "linear: {linear} for {pre}");
+    assert_eq!(r.depth() - d0, 0, "view options make no undo step");
+    view_opt(&mut r, json!({"meter_mode": "peak", "meter_scale": "db42", "peak_hold": "1.5s"}));
+    r.finish("mixer-view.mmpz", &json!({"widths": {"narrow": narrow, "normal": normal, "wide": wide}, "filters": filters, "followed_engine_visible": followed["visible_channels"], "pre_fader_peak": pre, "bar_db60": bar, "bar_linear": linear, "defaults": defaults}));
+}

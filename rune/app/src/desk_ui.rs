@@ -80,7 +80,8 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
             w
         }
         // W9: the strips' tooltips say each channel's delay compensation (the Qt strip tooltip).
-        DockTab::Mixer => vec![("pdc.report".to_string(), json!({}))],
+        // W15: and the strips are drawn with the engine's mixer view options.
+        DockTab::Mixer => vec![("pdc.report".to_string(), json!({})), ("window.mixer_view".to_string(), json!({}))],
         DockTab::Devices if s.desk.choice("devices-view") == Some("instrument") => crate::instrument_ui::wants(s),
         DockTab::Devices if crate::devices_w9::wants(s).is_some() => crate::devices_w9::wants(s).unwrap_or_default(),
         DockTab::Devices => crate::devices_ui::wants(s, ch),

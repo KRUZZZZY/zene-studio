@@ -5,6 +5,11 @@
 //!   and B equal) make no undo step and no event.
 //! - `plugin.param_search` refuses an empty query, and without a `target` searches every track's
 //!   instrument and every chain of the project.
+//! - `window.mixer_view` answers the view's computed parts too: `visible_channels` for the chosen
+//!   filter (the master always; `instruments` / `audio`: the channels instrument / sample tracks
+//!   feed; `used`: the channels any track feeds; `selected`: `selected_channels`, or with
+//!   `follow_selection` on the master alone: a serve-mode engine has no focused arranger track), `follow_selection`,
+//!   `show_macros`, `selected_channels`, `pinned_channels` and `sends_on_faders` at their defaults.
 
 use serde_json::{Value, json};
 
@@ -44,4 +49,27 @@ pub fn param_search(p: &FProject, a: &Value) -> Reply {
         }
     }
     Ok(json!({"count": out.len(), "parameters": out, "query": a["query"], "truncated": false}))
+}
+
+/// The stored mixer view options with the parts the engine computes (measured, probe5).
+pub fn mixer_view(p: &FProject, stored: Value) -> Value {
+    let mut v = stored;
+    for (k, d) in [("follow_selection", json!(false)), ("show_macros", json!(true)), ("selected_channels", json!([])), ("pinned_channels", json!([])), ("sends_on_faders", json!(""))] {
+        if v.get(k).is_none() {
+            v[k] = d;
+        }
+    }
+    let fed = |kinds: &[&str]| -> Vec<String> { p.tracks.iter().filter(|t| kinds.is_empty() || kinds.contains(&t.kind.as_str())).filter_map(|t| t.channel.clone()).collect() };
+    let picked: Vec<String> = match v["filter"].as_str().unwrap_or("all") {
+        "instruments" => fed(&["instrument"]),
+        "audio" => fed(&["sample"]),
+        "returns" => Vec::new(),
+        "used" => fed(&[]),
+        // Following shows the Qt shell's focused track, which a serve-mode engine has none of: the master alone.
+        "selected" if v["follow_selection"] == true => Vec::new(),
+        "selected" => v["selected_channels"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(),
+        _ => p.channels.iter().map(|c| c.id.clone()).collect(),
+    };
+    v["visible_channels"] = json!(p.channels.iter().filter(|c| c.master || picked.contains(&c.id)).map(|c| c.id.clone()).collect::<Vec<_>>());
+    v
 }

@@ -176,7 +176,7 @@ impl DeskLink {
         }
         // W10's plain reads (time format, ui keys, tasks, record time left) and W9's `pdc.report` (the
         // Mixer tab's strip tooltips) need no enumerations: the catalogue is read only once a panel wants more.
-        let panel = self.wanted.iter().any(|w| w.0 != "pdc.report" && !crate::w10::PLAIN.contains(&w.0.as_str()));
+        let panel = self.wanted.iter().any(|w| w.0 != "pdc.report" && w.0 != "window.mixer_view" && !crate::w10::PLAIN.contains(&w.0.as_str()));
         if panel && self.schema_gen != Some(generation) && !self.schema_shared {
             // The enumerations, from the engine's catalogue (~0.9 MB) only once a panel is shown. The
             // catalogue is read once, by the generic command surface (W1), and shared: `give_schema`.
