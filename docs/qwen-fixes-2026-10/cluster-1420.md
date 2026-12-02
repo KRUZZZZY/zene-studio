@@ -63,4 +63,15 @@ ctest run for the other callers' tests. I read the diffs and checked the logs an
 
 ## Self-check
 
-(Filled in after submit_check.py; see below.)
+- Red/green: with the product diff reverted (`git apply -R fix.patch`), `ctest -R ImportDetectionTest` exits 8 and
+  fails `anAntiPhaseStereoFileIsNotAnalysedAsSilence` (test-revert.log); with the fix re-applied it exits 0
+  (test-restore.log). The first red run, before the fix existed, also exited 8 (test-red.log).
+- Deterministic: the input is a synthesised click track and fixed `SampleFrame` values fed to `monoMix` and
+  `estimateTempo`. No clocks, sleeps, threads or files.
+- Complete: all five `monoMix` callers (listed above) share the one function; their tests (LoopImportWarpTest,
+  AudioAnalysisTest, BrowserPreviewWindowTest, BrowserFeaturesWindowTest, SampleClipTransientRepeat*Test,
+  SampleDecoderShortReadTest, ControlDetectCommands, ControlLoopImportWarp, ControlTransientRepeatTranscript) pass
+  (test-dep.log, 11 of 11).
+- No collateral damage: nothing is saved or loaded by this function, and no limit was added. Files that are not
+  anti-phase take the old arithmetic path and give identical values (`ordinaryStereoKeepsTheAverageMix`).
+- Verdict is FIXED, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
