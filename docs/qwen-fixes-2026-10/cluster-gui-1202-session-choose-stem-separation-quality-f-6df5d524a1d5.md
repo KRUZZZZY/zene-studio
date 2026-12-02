@@ -104,13 +104,15 @@ notes that do not map to an item.
   used for evidence is not a test: it polls `control.ping` through the harness's bounded
   `wait_ready` and prints `stem.get_state`.
 - **"The fix is at the cause and complete: every caller and sibling checked."** No fix was made, so
-  the check is that both entry points into the gated function behave the same, and they do: the
-  submenu item calls `splitClipToStems(target, name)` (`StemSplitController.cpp:131`) and the
-  no-quality entry calls `splitClipToStems(m_clip)`
-  (`src/gui/clips/SampleClipView.cpp:160-163`); both reach the one `ensureBackendReady()` call at
-  `StemSplitController.cpp:238` and therefore show the same refusal or the same consent question.
-  The gate's inputs are the single source of truth for readiness (`ControlStemSupport.cpp:197`,
-  `StemModelStore.cpp:238-248`), so there is no second readiness path to disagree with it.
+  the check is that every live route into the gated function goes through the same gate, and it
+  does: the only wired caller is the submenu item, `splitClipToStems(target, name)`
+  (`StemSplitController.cpp:131`), which reaches the one `ensureBackendReady()` call at
+  `StemSplitController.cpp:238`. The second `splitClipToStems` call,
+  `SampleClipView::splitToStems()` (`src/gui/clips/SampleClipView.cpp:160-163`), has no caller in
+  the tree (`include/SampleClipView.h:73` declares it; nothing connects it) and would take the same
+  gate anyway. The gate's inputs are the single source of truth for readiness
+  (`ControlStemSupport.cpp:197`, `StemModelStore.cpp:238-248`), so there is no second readiness path
+  to disagree with it.
 - **"No collateral damage."** No file under `src/`, `include/` or `tests/` changed, so no saved data,
   project file, command schema or limit is touched. `feature-check` on the tree with the report
   applied (`logs/feature-check-2.log`, EXIT=0) passes all eight rows, including `file-length` and
@@ -135,6 +137,10 @@ Other notes:
 
 ## Other findings
 
+- `SampleClipView::splitToStems()` (`src/gui/clips/SampleClipView.cpp:160-163`, declared at
+  `include/SampleClipView.h:73`) has no caller: no action, shortcut or signal reaches it, so the
+  clip's context submenu is the only live route to a stem split. Not fixed here (outside the
+  reported behaviour; the finding is about the submenu path).
 - Two earlier clusters already reached the same conclusion for the same sweep behaviour, with the
   same code: `docs/qwen-fixes-2026-10/cluster-gui-1129-session-separate-a-sample-into-stems-34b5e30a245f.md`
   and `docs/qwen-fixes-2026-10/cluster-gui-1129-session-split-a-stereo-sample-to-stems-a-34b5e30a245f.md`.
