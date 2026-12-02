@@ -139,6 +139,10 @@ def verify_edge_cases(cases, scratch):
                   and b"Traceback" not in lying.stderr,
                   "exit %d stdout=%r stderr=%r" % (lying.returncode, lying.stdout[:120],
                                                    lying.stderr[-120:])))
+    corrupt = verify(scratch, "corrupt.mmpz", b"\x00\x00\x00\x0agarbage")
+    cases.append(("verify: an unreadable payload fails",
+                  corrupt.returncode != 0 and b"FAIL" in corrupt.stdout,
+                  "exit %d stdout=%r" % (corrupt.returncode, corrupt.stdout)))
     v2 = verify(scratch, "v2.mmpz", b"PK\x03\x04" + b"\0" * 40)
     cases.append(("verify: a v2 container is still refused", v2.returncode != 0, ""))
 

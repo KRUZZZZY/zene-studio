@@ -1831,6 +1831,10 @@ def cmd_verify(args) -> int:
             rc = 1
             continue
         if not is_container(raw):
+            if path.lower().endswith((".mmpz", ".xptz")):
+                print("FAIL   %s\n       unreadable qCompress container" % path)
+                rc = 1
+                continue
             print("SKIP %s (not a .mmpz container)" % path)
             continue
         rc |= _verify_container(path, raw)
