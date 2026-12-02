@@ -111,12 +111,13 @@ class Container(unittest.TestCase):
         xml = b"<a>" + b"0123456789" * 500 + b"</a>"
         level1 = M.struct.pack(">I", len(xml)) + M.zlib.compress(xml, 1)
         lying = M.struct.pack(">I", 99) + M.zlib.compress(b"0123456789", 6)
-        for name, data, want in (("level1", level1, 0), ("lying", lying, 1),
-                                 ("corrupt", b"\x00\x00\x00\x0agarbage", 1)):
+        junk = b"\x00\x00\x00\x0agarbage"
+        for name, data, want in (("level1.mmpz", level1, 0), ("lying.mmpz", lying, 1),
+                                 ("corrupt.mmpz", junk, 1), ("corrupt.bin", junk, 1)):
             with self.subTest(name=name):
                 d = tempfile.mkdtemp(prefix="mmpz-verify-")
                 self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-                p = os.path.join(d, name + ".mmpz")
+                p = os.path.join(d, name)
                 write(p, data)
                 r = subprocess.run([sys.executable, TOOL, "verify", p],
                                    capture_output=True, text=True)

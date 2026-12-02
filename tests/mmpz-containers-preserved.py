@@ -143,6 +143,14 @@ def verify_edge_cases(cases, scratch):
     cases.append(("verify: an unreadable payload fails",
                   corrupt.returncode != 0 and b"FAIL" in corrupt.stdout,
                   "exit %d stdout=%r" % (corrupt.returncode, corrupt.stdout)))
+    renamed = verify(scratch, "corrupt.bin", b"\x00\x00\x00\x0agarbage")
+    cases.append(("verify: an unreadable payload fails whatever the file is named",
+                  renamed.returncode != 0 and b"FAIL" in renamed.stdout,
+                  "exit %d stdout=%r" % (renamed.returncode, renamed.stdout)))
+    plain = verify(scratch, "plain.mmp", document())
+    cases.append(("control: plain XML is still SKIPped with exit 0",
+                  plain.returncode == 0 and b"SKIP" in plain.stdout,
+                  "exit %d stdout=%r" % (plain.returncode, plain.stdout)))
     v2 = verify(scratch, "v2.mmpz", b"PK\x03\x04" + b"\0" * 40)
     cases.append(("verify: a v2 container is still refused", v2.returncode != 0, ""))
 

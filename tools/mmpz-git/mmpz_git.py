@@ -1816,6 +1816,15 @@ def _verify_container(path: str, raw: bytes) -> int:
     return 0
 
 
+def _looks_like_xml(raw: bytes) -> bool:
+    """True for plain project XML (.mmp/.xpt), the only non-container verify may SKIP.
+
+    Anything else that is not a readable qCompress frame is a damaged container, whatever
+    its file name: reporting SKIP and exiting 0 for it would claim a check that never ran.
+    """
+    return raw.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<"
+
+
 def cmd_verify(args) -> int:
     rc = 0
     for path in args.files:
@@ -1831,7 +1840,7 @@ def cmd_verify(args) -> int:
             rc = 1
             continue
         if not is_container(raw):
-            if path.lower().endswith((".mmpz", ".xptz")):
+            if path.lower().endswith((".mmpz", ".xptz")) or not _looks_like_xml(raw):
                 print("FAIL   %s\n       unreadable qCompress container" % path)
                 rc = 1
                 continue
