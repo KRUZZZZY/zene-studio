@@ -181,7 +181,7 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
         toggles = toggles.child(on_cmd(lamp, Command::ClearClips));
     }
     let name_color = if audible { t.text } else { t.text_faint };
-    let mut e = col().key(format!("strip-{id}")).role("group").label(format!("{} channel strip", tr.name)).w(STRIP_W).h_full().items_center().gap(3.0).pt(0.0).pb(4.0)
+    let mut e = col().key(format!("strip-{id}")).role("group").label(format!("{} channel strip", tr.name)).help(crate::devices_w9::strip_tip(s, info, &tr.name)).w(STRIP_W).h_full().items_center().gap(3.0).pt(0.0).pb(4.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.line)
         .child(el().w_full().h(if selected { 5.0 } else { 3.0 }).fill(t.track(tr.color)))
         .child(on_cmd(row().key(format!("strip-name-{id}")).role("button").label(format!("Select {}", tr.name)).focusable(true).cursor(Cursor::Pointer).max_w(STRIP_W - 8.0)
@@ -236,7 +236,9 @@ pub fn view(s: &App, t: &Theme) -> El {
         let info = mv.and_then(|m| m.strip(tr.id));
         let peak = peaks.iter().find(|p| p.0 == tr.id).map(|p| (p.1, p.2));
         let pk = peak.map(|(db, c)| ((db * 10.0).round() as i32, c));
-        let ver = (crate::timeline::track_hash(tr), s.sel == Selection::Track(tr.id), s.project.audible(tr), out, s.theme, s.meter(tr.id).is_some(), info.map(info_hash), pk, mv.map(|m| m.soloists.len()));
+        let ver = (crate::timeline::track_hash(tr), s.sel == Selection::Track(tr.id), s.project.audible(tr), out, s.theme, s.meter(tr.id).is_some(), info.map(info_hash), pk, mv.map(|m| m.soloists.len()),
+            // W9: the tooltip's delay compensation (`pdc.report`) is part of what the strip shows.
+            crate::devices_w9::strip_tip(s, info, &tr.name));
         rune::memo(format!("strip-{}", tr.id), ver, || strip(s, t, tr, info, peak))
     };
     // Lane strips, a separator (`None`), then buses and the master.

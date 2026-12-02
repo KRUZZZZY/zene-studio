@@ -52,6 +52,11 @@ pub fn effects() -> Vec<Value> {
         json!({"id": "dev-12", "display_name": "Broken Reverb", "name": "brokenreverb", "kind": "effect", "format": "lv2", "vendor": "", "loadable": false}),
         // A hosted CLAP effect: it has an editor of its own (Q050-515; `super::editors::WITH_EDITOR`).
         json!({"id": "dev-13", "display_name": "LMMS CLAP Test Gain", "name": "org.lmms.test.clap-gain", "kind": "effect", "format": "clap", "vendor": "LMMS contributors", "loadable": true, "plugin": "clapeffect"}),
+        // W9: an effect without an audio-ports model: a chain of these renders through its routing
+        // graph and can be re-wired (`super::patcher`).
+        json!({"id": "dev-15", "display_name": "Convolution Reverb", "name": "convolutionreverb", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
+        json!({"id": "dev-16", "display_name": "Recorder", "name": "insertrecorder", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
+        json!({"id": "dev-14", "display_name": "Neural Amp Modeler", "name": "neuralamp", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
     ]
 }
 
@@ -61,6 +66,12 @@ pub fn effects() -> Vec<Value> {
 pub fn instrument(plugin: &str) -> FDevice {
     let p = |name: &str, value: f64, min: f64, max: f64, step: f64, kind: &'static str, read_only: bool| FParam { name: name.into(), value, min, max, step, kind, read_only };
     let (name, params) = match plugin {
+        // W9: the Audio File Processor (it opens a sample file: `plugin.open_file`), abridged.
+        "audiofileprocessor" => ("AudioFileProcessor", vec![p("Amplify", 100.0, 0.0, 500.0, 1.0, "number", false), p("Start of sample", 0.0, 0.0, 1.0, 0.0000001, "number", false), p("Reverse sample", 0.0, 0.0, 1.0, 1.0, "boolean", false), p("Loop mode", 0.0, 0.0, 2.0, 1.0, "number", false)]),
+        // W9: a second built-in, for a layer (`super::layers`), abridged.
+        "kicker" => ("Kicker", vec![p("Start frequency", 150.0, 5.0, 1000.0, 1.0, "number", false), p("End frequency", 40.0, 5.0, 1000.0, 1.0, "number", false), p("Gain", 1.0, 0.1, 5.0, 0.05, "number", false), p("Start from note", 1.0, 0.0, 1.0, 1.0, "boolean", false)]),
+        // W9: the one built-in that can run in a client process (`super::hosting`), abridged.
+        "zynaddsubfx" => ("ZynAddSubFX", vec![p("Portamento", 0.0, 0.0, 127.0, 1.0, "number", false), p("Filter frequency", 64.0, 0.0, 127.0, 1.0, "number", false), p("Filter resonance", 64.0, 0.0, 127.0, 1.0, "number", false), p("Run in a separate process", 0.0, 0.0, 1.0, 1.0, "boolean", false)]),
         "vst3instrument" => ("Zene VST3 Test Instrument", vec![p("Level", 0.5, 0.0, 1.0, 0.01, "number", false), p("Meter", 0.0, 0.0, 1.0, 0.01, "number", true)]),
         _ => ("TripleOscillator", vec![
             p("Osc 1 volume", 33.0, 0.0, 200.0, 1.0, "number", false),
@@ -80,6 +91,7 @@ fn params_of(plugin: &str) -> Vec<FParam> {
     let mut v = vec![p("Effect enabled", 1.0, 0.0, 1.0, 1.0, "boolean"), p("Wet/Dry mix", 1.0, -1.0, 1.0, 0.01, "number")];
     match plugin {
         "amplifier" => v.extend([p("Volume", 100.0, 0.0, 200.0, 0.1, "number"), p("Panning", 0.0, -100.0, 100.0, 0.1, "number")]),
+        "neuralamp" => v.extend([p("Decay", 1.0, 1.0, 8000.0, 100.0, "number"), p("Numerator", 4.0, 1.0, 32.0, 1.0, "number"), p("Denominator", 4.0, 1.0, 32.0, 1.0, "number")]),
         _ => v.extend([p("Frequency", 100.0, 50.0, 200.0, 1.0, "number"), p("Gain", 1.0, 0.1, 5.0, 0.05, "number")]),
     }
     v
@@ -113,6 +125,8 @@ fn chain_json(target: &str, devices: &[FDevice], inst: Option<&FDevice>) -> Valu
 
 fn target_ok(p: &FProject, t: &str) -> bool {
     p.channels.iter().any(|c| c.id == t) || p.tracks.iter().any(|x| x.id == t && matches!(x.kind.as_str(), "instrument" | "sample"))
+        // W9: an audio clip's own chain (`clip-<n>`), as the engine (the clip effects dialog).
+        || p.clips.iter().any(|c| c.id == t && c.kind == "audio")
 }
 
 /// A read this module answers, or `None`.
@@ -129,6 +143,8 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
                 json!({"count": chains.len(), "chains": chains})
             }
         },
+        // W9: a layer's instrument is addressed as plug-in `layer-<n>` (`super::layers`).
+        "plugin.param_get" if a["plugin"].as_str().is_some_and(|x| x.starts_with("layer-")) => return super::layers::read(p, cmd, a),
         "plugin.param_get" => {
             let (d, i) = match find(p, a) {
                 Ok(x) => x,
@@ -277,7 +293,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
 
 /// `plugin.param_set` on one device, with the engine's refusals: no such index, read-only, outside
 /// the range, a fraction on a boolean.
-fn set_param(d: &mut FDevice, target: &str, a: &Value) -> Reply {
+pub(super) fn set_param(d: &mut FDevice, target: &str, a: &Value) -> Reply {
     let k = a["index"].as_i64().unwrap_or(-1);
     let v = a["value"].as_f64().unwrap_or(f64::NAN);
     let Some(x) = usize::try_from(k).ok().and_then(|k| d.params.get_mut(k)) else { return Err(("not_found", format!("no parameter {k}"))) };

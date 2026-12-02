@@ -22,7 +22,9 @@ use crate::desk::{DeskView, GROUPS, UNJOURNALLED, rkey};
 
 pub const MAX_READS: usize = 8;
 /// Monitor reads asked again while shown: (command, period).
-pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500)),
+/// W9: `pdc.report` too: a chain's latency settles in the engine after the edit that changed it
+/// (measured: an impulse response loaded, the report 256 frames later), with no event.
+pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500)), ("pdc.report", Duration::from_millis(1000)),
     // W12: the Studio tab's live states (schedule counters, Link peers, the clock, OSC counters, peers).
     ("livecode.get_state", Duration::from_millis(500)), ("link.get_state", Duration::from_millis(500)), ("clock.get_state", Duration::from_millis(500)),
     ("osc.get_state", Duration::from_millis(1000)), ("collab.get_state", Duration::from_millis(1000)), ("surface.mcu_state", Duration::from_millis(1000))];
@@ -172,8 +174,10 @@ impl DeskLink {
                 }
             }
         }
-        // W10's plain reads (time format, ui keys, tasks, record time left) need no enumerations.
-        if self.wanted.iter().any(|w| !crate::w10::PLAIN.contains(&w.0.as_str())) && self.schema_gen != Some(generation) && !self.schema_shared {
+        // W10's plain reads (time format, ui keys, tasks, record time left) and W9's `pdc.report` (the
+        // Mixer tab's strip tooltips) need no enumerations: the catalogue is read only once a panel wants more.
+        let panel = self.wanted.iter().any(|w| w.0 != "pdc.report" && !crate::w10::PLAIN.contains(&w.0.as_str()));
+        if panel && self.schema_gen != Some(generation) && !self.schema_shared {
             // The enumerations, from the engine's catalogue (~0.9 MB) only once a panel is shown. The
             // catalogue is read once, by the generic command surface (W1), and shared: `give_schema`.
             self.schema_shared = true;
@@ -286,6 +290,10 @@ fn summary(label: &str, v: &Value) -> String {
     let missing = v["missing_channels"].as_i64().unwrap_or(0) + v["missing_sends"].as_i64().unwrap_or(0);
     if missing > 0 {
         s.push_str(&format!(" ({missing} channel(s) or send(s) no longer exist and were skipped)"));
+    }
+    // W9: a Recorder's take (`plugin.record`): the only place the engine says whether it records.
+    if let (Some(rec), Some(take)) = (v["recording"].as_bool(), v["take"].as_str()) {
+        s.push_str(&if rec { format!(": recording to {take}") } else { format!(": stopped, {} frames in {take}", v["frames"]) });
     }
     if let Some(n) = v["note"].as_str().filter(|n| n.contains("NEXT scan")) {
         s.push_str(&format!(". {}", n.split(':').next().unwrap_or(n)));

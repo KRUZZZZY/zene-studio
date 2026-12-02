@@ -51,6 +51,24 @@ fn field_act(key: &str, text: &str) -> Result<(&'static str, Value, &'static str
             }
             ("pdc.set_offset", json!({"target": arg(1), "offset_samples": v as i64}), "Manual Delay")
         }
+        // W9: a device's compatibility options and parameter aliases, a track's name and note delay.
+        "latency" => {
+            let v = parse_in(text, "the latency", 0.0, 1048576.0)?;
+            if v.fract() != 0.0 {
+                return Err(format!("{text} is not a whole number of frames: not sent"));
+            }
+            ("plugin.options", json!({"target": arg(1), "plugin": arg(2), "latency_override": v as i64}), "Latency Override")
+        }
+        "scale" => ("plugin.options", json!({"target": arg(1), "plugin": arg(2), "editor_scale": parse_in(text, "the editor zoom", 0.5, 3.0)?}), "Editor Zoom"),
+        "alias" => ("plugin.param_rename", json!({"target": arg(1), "plugin": arg(2), "index": arg(3).parse::<i64>().unwrap_or(0), "alias": text.trim()}), "Rename Parameter"),
+        "trk-name" => ("track.rename", json!({"track": arg(1), "name": name()?}), "Rename Track"),
+        "trk-delay" => {
+            let v = parse_in(text, "the note delay", 0.0, 500.0)?;
+            if v.fract() != 0.0 {
+                return Err(format!("{text} is not a whole number of milliseconds: not sent"));
+            }
+            ("track.set_delay", json!({"track": arg(1), "delay_ms": v as i64}), "Note Delay")
+        }
         "quar" => ("plugin.scan_cache_quarantine_add", json!({"path": name()?, "reason": "quarantined from Rune"}), "Quarantine Plug-in"),
         k => return Err(format!("no desk field {k}")),
     })
@@ -92,6 +110,12 @@ impl App {
             DeskCmd::Choose { slot, value } => self.desk.choose(&slot, &value),
             DeskCmd::Show(devices) => self.show_tab(if devices { DockTab::Devices } else { DockTab::Routing }),
             DeskCmd::Say(text) => self.status = text,
+            DeskCmd::View(v) => {
+                // Shown, never toggled away (a view's menu item always shows it).
+                self.show_dock = true;
+                self.dock_tab = DockTab::Devices;
+                self.desk.choose("devices-view", v);
+            }
         }
     }
 }

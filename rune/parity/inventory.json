@@ -2,26 +2,26 @@
  "schema": 1,
  "engine_version": "0.4.0-alpha.8823+a400ea3",
  "surface_captured_at": "2026-11-29T01:50:44+00:00",
- "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column.",
+ "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column. A command row marked the same way (the list fake_only_commands) is sent by a Rune panel that only fake-engine tests exercise.",
  "summary": {
   "group": {
-   "equivalent": 33,
-   "deferred": 41,
+   "equivalent": 34,
+   "deferred": 40,
    "blocked": 4
   },
   "command": {
-   "equivalent": 671,
-   "deferred": 259,
+   "equivalent": 700,
+   "deferred": 230,
    "blocked": 18
   },
   "qt_workflow": {
-   "equivalent": 111,
-   "deferred": 23,
-   "blocked": 28
+   "equivalent": 116,
+   "deferred": 14,
+   "blocked": 32
   },
   "advertised": {
-   "equivalent": 45,
-   "deferred": 8,
+   "equivalent": 49,
+   "deferred": 4,
    "blocked": 7
   },
   "platform": {
@@ -133,8 +133,8 @@
    "id": "chain",
    "status": "deferred",
    "counts": {
-    "equivalent": 6,
-    "deferred": 4,
+    "equivalent": 7,
+    "deferred": 3,
     "blocked": 0
    },
    "evidence": [
@@ -590,16 +590,15 @@
   {
    "kind": "group",
    "id": "patcher",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 2,
+    "equivalent": 2,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group patcher"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -619,8 +618,8 @@
    "id": "plugin",
    "status": "deferred",
    "counts": {
-    "equivalent": 29,
-    "deferred": 28,
+    "equivalent": 39,
+    "deferred": 18,
     "blocked": 1
    },
    "evidence": [
@@ -661,8 +660,8 @@
    "id": "rack",
    "status": "deferred",
    "counts": {
-    "equivalent": 8,
-    "deferred": 13,
+    "equivalent": 19,
+    "deferred": 2,
     "blocked": 0
    },
    "evidence": [
@@ -973,8 +972,8 @@
    "id": "track",
    "status": "deferred",
    "counts": {
-    "equivalent": 37,
-    "deferred": 19,
+    "equivalent": 42,
+    "deferred": 14,
     "blocked": 0
    },
    "evidence": [
@@ -1356,7 +1355,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/mod.rs:1100",
+    "rune/link/src/store/mod.rs:1109",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -1615,8 +1614,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:34",
-    "rune/app/src/instrument_ui.rs:89",
+    "rune/app/src/instrument_ui.rs:36",
+    "rune/app/src/instrument_ui.rs:112",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -2357,7 +2356,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:105",
+    "rune/app/src/devices_ui.rs:108",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:device_presets_ab_delta_replace_copy_and_chain_presets"
    ],
@@ -2371,8 +2370,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:97",
-    "rune/app/src/devices_ui.rs:98",
+    "rune/app/src/devices_ui.rs:100",
+    "rune/app/src/devices_ui.rs:101",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:device_presets_ab_delta_replace_copy_and_chain_presets"
    ],
@@ -2386,7 +2385,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:99",
+    "rune/app/src/devices_ui.rs:102",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:device_presets_ab_delta_replace_copy_and_chain_presets"
    ],
@@ -2400,7 +2399,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:94",
+    "rune/app/src/devices_ui.rs:97",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:device_presets_ab_delta_replace_copy_and_chain_presets"
    ],
@@ -2426,7 +2425,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:25",
-    "rune/app/src/devices_ui.rs:101",
+    "rune/app/src/devices_ui.rs:104",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:device_presets_ab_delta_replace_copy_and_chain_presets"
    ],
@@ -2437,11 +2436,15 @@
    "id": "chain.receive",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:110",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+   ],
+   "generic_form": true,
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "command",
@@ -2451,7 +2454,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:106",
+    "rune/app/src/devices_ui.rs:109",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:device_presets_ab_delta_replace_copy_and_chain_presets"
    ],
@@ -4069,7 +4072,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:95",
+    "rune/app/src/instrument_ui.rs:118",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4116,7 +4119,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:173",
+    "rune/app/src/devices_ui.rs:176",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4131,7 +4134,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:25",
-    "rune/app/src/devices_ui.rs:166",
+    "rune/app/src/devices_ui.rs:169",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4145,7 +4148,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:184",
+    "rune/app/src/devices_ui.rs:187",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4159,7 +4162,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:185",
+    "rune/app/src/devices_ui.rs:188",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4174,7 +4177,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:25",
-    "rune/app/src/devices_ui.rs:180",
+    "rune/app/src/devices_ui.rs:183",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4199,7 +4202,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:96",
+    "rune/app/src/instrument_ui.rs:119",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4489,8 +4492,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/mod.rs:87",
-    "rune/link/src/store/mod.rs:88",
+    "rune/app/src/card_more.rs:28",
+    "rune/app/src/card_more.rs:40",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:effects_insert_reorder_bypass_remove_fail_and_undo"
    ],
@@ -5588,8 +5591,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:31",
-    "rune/app/src/instrument_ui.rs:75",
+    "rune/app/src/instrument_ui.rs:33",
+    "rune/app/src/instrument_ui.rs:98",
     "test:modulators_controllers_latency_scan_cache_and_racks",
     "test:real_engine_record_options_and_captures_w7",
     "test:record_options_punch_midi_arming_and_captures_are_the_engines",
@@ -5996,7 +5999,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:256",
+    "rune/app/src/desk_ui.rs:259",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6011,7 +6014,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_ui.rs:75",
-    "rune/app/src/desk_ui.rs:249",
+    "rune/app/src/desk_ui.rs:252",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6055,7 +6058,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_ui.rs:75",
-    "rune/app/src/desk_ui.rs:247",
+    "rune/app/src/desk_ui.rs:250",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6127,8 +6130,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:159",
-    "rune/app/src/desk_ui.rs:184",
+    "rune/app/src/desk_ui.rs:162",
+    "rune/app/src/desk_ui.rs:187",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6153,7 +6156,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:158",
+    "rune/app/src/desk_ui.rs:161",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6183,7 +6186,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_ui.rs:78",
-    "rune/app/src/desk_ui.rs:139",
+    "rune/app/src/desk_ui.rs:142",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6208,8 +6211,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_edit.rs:106",
-    "rune/app/src/desk_ui.rs:154",
+    "rune/app/src/desk_edit.rs:130",
+    "rune/app/src/desk_ui.rs:157",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6283,8 +6286,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:175",
-    "rune/app/src/desk_ui.rs:194",
+    "rune/app/src/desk_ui.rs:178",
+    "rune/app/src/desk_ui.rs:197",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6299,7 +6302,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_ui.rs:75",
-    "rune/app/src/desk_ui.rs:276",
+    "rune/app/src/desk_ui.rs:279",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6313,8 +6316,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:280",
-    "rune/app/src/desk_ui.rs:281",
+    "rune/app/src/desk_ui.rs:283",
+    "rune/app/src/desk_ui.rs:284",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6328,7 +6331,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:282",
+    "rune/app/src/desk_ui.rs:285",
     "rune/app/src/ptools_lists.rs:146",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
@@ -6358,7 +6361,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_ui.rs:75",
-    "rune/app/src/desk_ui.rs:245",
+    "rune/app/src/desk_ui.rs:248",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6428,8 +6431,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:141",
-    "rune/app/src/devices_ui.rs:143",
+    "rune/app/src/devices_ui.rs:144",
+    "rune/app/src/devices_ui.rs:146",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -6443,7 +6446,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:109",
+    "rune/app/src/instrument_ui.rs:132",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -6458,7 +6461,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:25",
-    "rune/app/src/devices_ui.rs:117",
+    "rune/app/src/devices_ui.rs:120",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -6498,7 +6501,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_edit.rs:42",
-    "rune/app/src/devices_ui.rs:118",
+    "rune/app/src/devices_ui.rs:121",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -6512,7 +6515,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:130",
+    "rune/app/src/devices_ui.rs:133",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -6526,7 +6529,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:144",
+    "rune/app/src/devices_ui.rs:147",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -6540,7 +6543,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:152",
+    "rune/app/src/devices_ui.rs:155",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -6554,8 +6557,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:110",
-    "rune/app/src/instrument_ui.rs:111",
+    "rune/app/src/instrument_ui.rs:133",
+    "rune/app/src/instrument_ui.rs:134",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -7507,8 +7510,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/mixer_extra.rs:24",
-    "rune/app/src/mixer_extra.rs:197",
+    "rune/app/src/cards_ui.rs:28",
+    "rune/app/src/devices_w9.rs:47",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
     "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone"
    ],
@@ -7544,6 +7547,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/devices_w9.rs:74",
     "rune/app/src/ptools_lists.rs:107",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
     "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone"
@@ -7558,7 +7562,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/mixer_extra.rs:206",
+    "rune/app/src/devices_w9.rs:71",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
     "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone"
    ],
@@ -7613,10 +7617,12 @@
    "id": "patcher.get_state",
    "group": "patcher",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/patcher_ui.rs:51",
+    "rune/app/src/patcher_ui.rs:94"
+   ],
    "generic_form": true
   },
   {
@@ -7624,10 +7630,12 @@
    "id": "patcher.set_wiring",
    "group": "patcher",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/patcher_ui.rs:106",
+    "rune/app/src/patcher_ui.rs:304"
+   ],
    "generic_form": true
   },
   {
@@ -7639,7 +7647,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_ui.rs:75",
-    "rune/app/src/desk_ui.rs:177",
+    "rune/app/src/desk_ui.rs:83",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -7669,7 +7677,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:28",
-    "rune/app/src/devices_ui.rs:54",
+    "rune/app/src/devices_ui.rs:57",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -7681,10 +7689,14 @@
    "id": "plugin.blend",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/cards_ui.rs:79",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -7695,8 +7707,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/ptools_lists.rs:107",
-    "rune/app/src/ptools_lists.rs:107",
+    "rune/app/src/cards_ui.rs:65",
+    "rune/app/src/clipfx_ui.rs:81",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -7711,7 +7723,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:93",
+    "rune/app/src/devices_ui.rs:96",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -7726,8 +7738,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_edit.rs:63",
-    "rune/app/src/devices_ui.rs:63",
+    "rune/app/src/desk_edit.rs:81",
+    "rune/app/src/devices_ui.rs:66",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -7790,10 +7802,14 @@
    "id": "plugin.fold",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/cards_ui.rs:77",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -7823,10 +7839,14 @@
    "id": "plugin.impulse_load",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/card_more.rs:82",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -7837,8 +7857,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:31",
-    "rune/app/src/instrument_ui.rs:36",
+    "rune/app/src/instrument_ui.rs:33",
+    "rune/app/src/instrument_ui.rs:38",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -7853,7 +7873,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:207",
+    "rune/app/src/cards_ui.rs:116",
+    "rune/app/src/drum_ui.rs:91",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -7912,7 +7933,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:210",
+    "rune/app/src/cards_ui.rs:68",
+    "rune/app/src/cards_ui.rs:71",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -7940,10 +7962,15 @@
    "id": "plugin.options",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/card_more.rs:28",
+    "rune/app/src/card_more.rs:64",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -8016,10 +8043,15 @@
    "id": "plugin.param_get",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/layer_ui.rs:36",
+    "rune/app/src/layer_ui.rs:47",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -8027,22 +8059,30 @@
    "id": "plugin.param_rename",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "follows",
+   "status": "equivalent",
+   "evidence": [
+    "test:a_cards_more_section_sets_options_aliases_an_impulse_response_and_a_recorder",
+    "test:real_engine_card_more_and_the_track_column",
+    "rune/app/src/desk_edit.rs:63"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.param_search",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/cards_ui.rs:33",
+    "rune/app/src/cards_ui.rs:145",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
+   "generic_form": true,
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "command",
@@ -8052,6 +8092,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/clipfx_ui.rs:46",
     "rune/link/src/store/change.rs:211",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
@@ -8115,7 +8156,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:27",
-    "rune/app/src/devices_ui.rs:65",
+    "rune/app/src/devices_ui.rs:68",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -8130,7 +8171,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:71",
+    "rune/app/src/devices_ui.rs:74",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -8145,7 +8186,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:73",
+    "rune/app/src/devices_ui.rs:76",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -8179,10 +8220,14 @@
    "id": "plugin.randomise",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/cards_ui.rs:78",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -8190,10 +8235,15 @@
    "id": "plugin.record",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/card_more.rs:86",
+    "rune/app/src/card_more.rs:87",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -8201,10 +8251,14 @@
    "id": "plugin.recorder_land",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/card_more.rs:88",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -8215,7 +8269,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:87",
+    "rune/app/src/devices_ui.rs:90",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -8242,7 +8296,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:25",
-    "rune/app/src/devices_ui.rs:232",
+    "rune/app/src/devices_ui.rs:235",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -8298,7 +8352,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:238",
+    "rune/app/src/devices_ui.rs:241",
     "rune/app/src/ptools_lists.rs:114",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
@@ -8314,7 +8368,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:245",
+    "rune/app/src/devices_ui.rs:248",
     "rune/app/src/ptools_lists.rs:111",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
@@ -8330,7 +8384,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:245",
+    "rune/app/src/devices_ui.rs:248",
     "rune/app/src/ptools_lists.rs:111",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
@@ -8347,7 +8401,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:25",
-    "rune/app/src/devices_ui.rs:242",
+    "rune/app/src/devices_ui.rs:245",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -8429,8 +8483,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/mixer_extra.rs:95",
-    "rune/app/src/ptools_lists.rs:107",
+    "rune/app/src/cards_ui.rs:80",
+    "rune/app/src/clipfx_ui.rs:89",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
     "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
@@ -9191,7 +9245,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:202",
+    "rune/app/src/devices_ui.rs:205",
+    "rune/app/src/rack_ui.rs:80",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9205,8 +9260,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:31",
-    "rune/app/src/devices_ui.rs:194",
+    "rune/app/src/cards_ui.rs:30",
+    "rune/app/src/cards_ui.rs:173",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9220,7 +9275,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:67",
+    "rune/app/src/instrument_ui.rs:78",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9234,7 +9289,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:58",
+    "rune/app/src/instrument_ui.rs:69",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9248,8 +9303,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:51",
-    "rune/app/src/instrument_ui.rs:53",
+    "rune/app/src/instrument_ui.rs:57",
+    "rune/app/src/instrument_ui.rs:59",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9260,10 +9315,13 @@
    "id": "rack.layer_zone_add",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/instrument_ui.rs:93",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
    "generic_form": true
   },
   {
@@ -9271,10 +9329,13 @@
    "id": "rack.layer_zone_remove",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/instrument_ui.rs:86",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
    "generic_form": true
   },
   {
@@ -9285,8 +9346,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:33",
-    "rune/app/src/instrument_ui.rs:43",
+    "rune/app/src/instrument_ui.rs:35",
+    "rune/app/src/instrument_ui.rs:49",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9311,7 +9372,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:212",
+    "rune/app/src/devices_ui.rs:215",
+    "rune/app/src/rack_ui.rs:212",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9322,21 +9384,30 @@
    "id": "rack.macro_set",
    "group": "rack",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/xy_pad.rs:39",
+    "rune/app/src/xy_pad.rs:163",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
+   "generic_form": true,
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "command",
    "id": "rack.macro_set_pair",
    "group": "rack",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/xy_pad.rs:41",
+    "rune/app/src/xy_pad.rs:160",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
    "generic_form": true
   },
   {
@@ -9344,33 +9415,45 @@
    "id": "rack.macro_target_add",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:227",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
+   "generic_form": true,
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "command",
    "id": "rack.macro_target_remove",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:219",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
+   "generic_form": true,
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "command",
    "id": "rack.remove_chain",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:86",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
+   "generic_form": true,
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "command",
@@ -9380,8 +9463,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/devices_ui.rs:197",
     "rune/app/src/devices_ui.rs:200",
+    "rune/app/src/devices_ui.rs:203",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9392,10 +9475,14 @@
    "id": "rack.split",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:92",
+    "rune/app/src/rack_ui.rs:94",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
    "generic_form": true
   },
   {
@@ -9403,21 +9490,28 @@
    "id": "rack.wrap",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:81",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
+   "generic_form": true,
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "command",
    "id": "rack.zone_add",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:199",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
    "generic_form": true
   },
   {
@@ -9425,10 +9519,13 @@
    "id": "rack.zone_remove",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rack_ui.rs:192",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
    "generic_form": true
   },
   {
@@ -10391,7 +10488,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_ui.rs:75",
-    "rune/app/src/desk_ui.rs:101",
+    "rune/app/src/desk_ui.rs:104",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows"
    ],
@@ -12191,10 +12288,17 @@
    "id": "track.drum_rack",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/drum_ui.rs:45",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12202,10 +12306,18 @@
    "id": "track.drum_rack_get_state",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/drum_ui.rs:23",
+    "rune/app/src/drum_ui.rs:112",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12213,10 +12325,17 @@
    "id": "track.drum_rack_pad_add",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/drum_ui.rs:44",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12224,10 +12343,18 @@
    "id": "track.drum_rack_pad_set",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/drum_ui.rs:67",
+    "rune/app/src/drum_ui.rs:75",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12436,8 +12563,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:79",
-    "rune/app/src/instrument_ui.rs:82",
+    "rune/app/src/instrument_ui.rs:102",
+    "rune/app/src/instrument_ui.rs:105",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12494,6 +12621,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_extra.rs:119",
+    "rune/app/src/track_ui.rs:72",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12512,6 +12640,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_extra.rs:119",
+    "rune/app/src/track_ui.rs:71",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12619,10 +12748,18 @@
    "id": "track.set_delay",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:70",
+    "rune/app/src/track_ui.rs:35",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -13089,7 +13226,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:388",
+    "rune/app/src/main.rs:404",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -13529,7 +13666,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:314",
+    "rune/app/src/desk_ui.rs:317",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
@@ -13676,7 +13813,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:307",
+    "rune/app/src/desk_ui.rs:310",
     "rune/app/src/ptools_lists.rs:117",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
@@ -13708,7 +13845,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_edit.rs:34",
-    "rune/app/src/desk_ui.rs:302",
+    "rune/app/src/desk_ui.rs:305",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
@@ -13739,7 +13876,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:305",
+    "rune/app/src/desk_ui.rs:308",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
@@ -13786,7 +13923,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:306",
+    "rune/app/src/desk_ui.rs:309",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
@@ -13833,7 +13970,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:312",
+    "rune/app/src/desk_ui.rs:315",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
@@ -16129,8 +16266,8 @@
     "clip"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W9's Devices > Clip FX (Clip > Clip Effects...) for the selected audio clip: add an effect from the engine's list, order, bypass, remove, parameters by steps of the engine's step (the Qt dialog types a value; out-of-range is said, never clamped). DEFERRED at the wave-3 integration (the policy: a workflow is equivalent only when its whole scope is covered): the Qt dialog types a parameter value (ClipEffectsDialog.cpp:64), Rune only steps it; add, order, bypass and remove are built and proven on the fake and the real engine (test:clip_effects_add_move_bypass_and_set_parameters, test:real_engine_device_cards_drum_rack_and_clip_effects)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -16342,9 +16479,15 @@
     "patcher",
     "chain"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "rack parallel chains (add, route/select) and macros (add, set, remove) are built in the Devices panel; zones, wiring, the chain canvas and the XY pad are not"
+   "status": "equivalent",
+   "note": "W9's Devices > Rack and Canvas views for the selected channel: routing, add / remove / wrap a chain, the input split with typed crossovers, Receive a channel here, key/velocity zones (drawn key map, list, stepped form; the engine refuses a range), macros with Bind / Unbind, the XY pad, the chain canvas; Bypass every device / all on / clean are W3's (Devices > Device). FAKE-ENGINE PROOF ONLY for part of it: wrap, remove chain, macro Bind / Unbind, Receive and the bands split with crossovers are sent by no real-engine test (zones, routing, add chain, split, the XY pad and the canvas are)",
+   "evidence": [
+    "test:the_rack_view_routes_splits_wraps_zones_and_binds_macros",
+    "test:the_xy_pad_moves_two_macros_by_pointer_and_keys_in_one_undo_step",
+    "test:the_chain_canvas_rewires_a_graph_rendered_chain_by_pointer_and_keys",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas",
+    "test:real_engine_chain_canvas_rewires_a_graph_rendered_chain"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16475,9 +16618,15 @@
    "groups": [
     "patcher"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W9's Devices > Canvas: nodes and the engine's effective wiring; a cable by a drag from an output port or C then Enter; a cable or a device selected by a press and Disconnect / Use as output / Move / Remove from buttons or keys; Reset wiring; one patcher.set_wiring per edit, only where the engine says the chain is editable (a chain of effects without an audio-ports model: Neural Amp Modeler, RNNoise Denoiser), otherwise the engine's reason. Engine gap noted: after a dropped patch the engine reports the chain not editable (~/.cache/zene-tmp/rune-w9/repro_patcher_dropped_patch.py)",
+   "evidence": [
+    "test:the_chain_canvas_rewires_a_graph_rendered_chain_by_pointer_and_keys",
+    "test:the_chain_canvas_draws_the_wiring_moves_devices_and_refuses_cable_edits_with_the_engines_reason",
+    "test:a_new_cable_keeps_the_wiring_and_refuses_what_the_qt_canvas_refuses",
+    "test:real_engine_chain_canvas_rewires_a_graph_rendered_chain",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16488,9 +16637,13 @@
    "groups": [
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W9's Devices > Rack: two rack macros on a drawn square, X and Y chosen from the rack's macros; pointer press and drag (rack.macro_set_pair streamed, one engine undo step measured) and keys (arrows 1 %, Shift 10 %, Page Up/Down, Home/End); one macro on both axes sends rack.macro_set; a slider with its value for assistive technology",
+   "evidence": [
+    "test:the_xy_pad_moves_two_macros_by_pointer_and_keys_in_one_undo_step",
+    "test:the_pad_sends_a_pair_or_one_macro_and_never_leaves_the_range",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16519,9 +16672,8 @@
     "plugin",
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the Qt panel draws a card for every device of the rack's parallel chains; no engine read lists a parallel chain's devices (rack.get_state gives a count, dsp.get_state and oop.get_state chain 0 only: ~/.cache/zene-tmp/rune-w9/repro_parallel_chain_devices.py). Built in W9's Devices > Chain: cards in signal order for the track's and the channel's own chain (on/off, move, Insert Before / After, Add, parameters, fold, randomise, blend, remove, hosting, More), each parallel chain with its device count and Add (test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains, test:real_engine_device_cards_drum_rack_and_clip_effects)"
   },
   {
    "kind": "qt_workflow",
@@ -16550,8 +16702,8 @@
     "oop"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "presets, replace, A/B, delta, copy, chain presets (W3) and W8's hosting mode per device (oop.get_state, oop.set_mode in the Console view's Device hosting column, the engine's reason shown where a device cannot choose) are built; not exercised: no device of this build offers a separate-process client (every one answers can_choose_mode false), so choosing a mode was never sent to a real engine"
+   "note": "W3's Devices > Device (presets, replace, A/B, delta, copy device and chain, chain presets) plus W9's device cards (Devices > Chain): Insert Before / After, Find Parameter, Rename Parameter (aliases), Randomise (a quarter), Fold, Blend A and B (half-way), Compatibility and Editor (keep running, generic editor, latency override, editor zoom), a Convolution Reverb's impulse response, a Recorder's take, and the hosting mode with Restart where the engine says a device can choose (measured on ZynAddSubFX, the one device of this build that can; every effect answers with the engine's reason). Fixed amounts: Randomise 25 %, Blend 50 %. DEFERRED at the wave-3 integration (the policy: a workflow is equivalent only when its whole scope is covered): Randomise is fixed at 25 % and Blend at 50 % where the Qt menu asks for the amount (EffectDeviceMenu.cpp:127-129, 236-239); a successful blend, Find Parameter (plugin.param_search), the generic-editor and editor-zoom options are proven on the fake engine only (the real test sees only the blend refusal). The rest is built and proven on both (the row's former evidence: test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains, test:real_engine_card_more_and_the_track_column, test:real_engine_hosting_mode_of_the_one_device_that_can_choose)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -16594,9 +16746,8 @@
     "track",
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "W8's Devices > Instrument view: MIDI out to one of the engine's writable ports (track.midi_out; the port list from midi.device_list is read, no test opens a port), MIDI controller maps of the track's parameters (controller.map/unmap), the layer rack (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views). Not built: the instrument window's envelopes/LFO tabs, its tuning and its functions (arpeggio, chord stacking) pages (their parameters are reachable through the inspector's parameter list and the generic form)"
+   "status": "blocked",
+   "blocked_by": "the engine has no command for the window's own volume, panning, pitch and pitch range knobs, its Envelope / filter / LFO page, its Chord stacking and arpeggio page, MIDI input, the Tuning page or the test keyboard (~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py: only the instrument plug-in's parameters are published). Built in Devices > Instrument and Synth: the track's name, mute, solo, mixer channel, note delay, Open file, Save / Load preset (W9), the Plugin page as a grouped panel of drawn controls (W9 Synth view), the Effects page (W9 Chain view), MIDI out and controller maps (W8), the layer rack with zones and a layer's instrument (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:the_instrument_panel_groups_knobs_selectors_and_switches, test:real_engine_card_more_and_the_track_column, test:real_engine_every_builtin_instrument_has_a_grouped_panel)"
   },
   {
    "kind": "qt_workflow",
@@ -16607,9 +16758,12 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W9's Devices > Drums for the selected drum rack's folder track: the pads as a grid, a pad's name (typed), trigger key (semitone and octave steps), sample (the chosen file) and its own effects (add, bypass, remove; refused on a shared channel), Add pad, and a new drum rack from a chosen file (track.drum_rack*). FAKE-ENGINE PROOF ONLY for a pad's sample replacement and the pad effects' on / remove",
+   "evidence": [
+    "test:the_drum_rack_is_built_its_pads_drawn_renamed_rekeyed_and_given_effects",
+    "test:real_engine_device_cards_drum_rack_and_clip_effects"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16620,9 +16774,15 @@
    "groups": [
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "W8: the layer rack of the selected instrument track in Devices > Instrument: layers with level (not the track's own instrument: the engine refuses it, its level is the track's volume), mute, solo, add a catalogue instrument, remove (rack.layers, rack.layer_add/set/remove; test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views); the key and velocity zones (rack.layer_zone_add/remove) are not built"
+   "status": "equivalent",
+   "note": "Devices > Instrument: W8's layers (level, mute, solo, add an instrument, remove) plus W9's key and velocity zones (rack.layer_zone_add / _remove: key map, list, stepped form) and Open: a layer's instrument beside the rack, its parameters read by index (plugin.param_get {plugin: layer-<n>}: no engine read lists them) and stepped (plugin.param_set); the base layer's Open is the Synth view",
+   "evidence": [
+    "test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas",
+    "test:layer_zones_menu_views_and_the_strip_latency_read",
+    "test:a_layers_instrument_is_opened_from_the_layer_rack_and_its_parameters_stepped",
+    "test:real_engine_console_and_instrument_views",
+    "test:real_engine_instrument_panel_layer_zones_and_strip_tooltip"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16633,9 +16793,8 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine has no command for a sample track's own volume and panning (the window's VOL and PAN knobs; ~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py: a sample track publishes no parameter and track.get_state carries neither). Built in W9's Devices > Instrument for a selected sample track: its name, mute, solo, the mixer channel it feeds and its effects (the Chain view) (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:real_engine_card_more_and_the_track_column)"
   },
   {
    "kind": "qt_workflow",
@@ -17118,9 +17277,8 @@
    "groups": [
     "controller"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built: MIDI controller maps from automation parameter ids (controller.map/unmap, W8) and modulators with rate, shape, routes (W3) plus formula and note trigger (modulator.formula_set/trigger_set, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views). Not built: the LMMS controller rack itself (LFO and peak controller objects with their knobs and connections)"
+   "status": "blocked",
+   "blocked_by": "the engine has no command that adds, lists, edits, renames, reorders or removes a song controller (LFO or peak controller) or connects a control to one (~/.cache/zene-tmp/rune-w9/repro_controller_rack.py: controller.* is MIDI mapping and surfaces, modulator.* the fork's own modulation layer). Built: MIDI controller maps (W8) and modulators with rate, shape, routes, formula and note trigger (W3, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views)"
   },
   {
    "kind": "qt_workflow",
@@ -17373,9 +17531,15 @@
    "groups": [
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "instruments are added from the library and their parameters edited generically; the synths' own panels are not built"
+   "status": "equivalent",
+   "note": "W9's Devices > Synth: every built-in instrument the engine lists (23 loaded on the real engine (verifier run, 0.4.0-alpha.8833); evidence real-devices-w9-instruments/evidence.json) has a panel of grouped, named, drawn controls from the engine's parameter metadata - knobs (drag, keys, typed), switches, numbered selector choices, read-only values - one control per published parameter, plus Open file (plugin.open_file) and its hosting. Limits, all engine-side: the metadata names no selector's choices and carries none of the instruments' drawn graphs (a wavetable, an envelope picture, a sample view), SlicerT's per-slice controls are not built, and the two Carla instruments end the engine when put on a track (~/.cache/zene-tmp/rune-w9/repro_carla_crash.py), so they were not loaded",
+   "evidence": [
+    "test:the_instrument_panel_groups_knobs_selectors_and_switches",
+    "test:parameters_group_by_their_engine_names",
+    "test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks",
+    "test:real_engine_every_builtin_instrument_has_a_grouped_panel",
+    "test:real_engine_instrument_panel_layer_zones_and_strip_tooltip"
+   ]
   },
   {
    "kind": "advertised",
@@ -17707,9 +17871,18 @@
     "rack",
     "vca"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "VCA strips and rack chains/macros are built (Routing and Devices panels); rack zones, the Rack submenu's canvas and XY pad, and VCA edit groups are not"
+   "status": "equivalent",
+   "note": "VCA strips and rack chains / macros (W3), VCA nesting, links, phase lock and the edit set (W8's Console view), the edit-group edits of a clip (W8's Arrangement panel), and W9's Rack view (zones, split, wrap, macro targets, XY pad) and chain canvas; a phase-locked vca.edit_move measured on the real engine: both clips of the edit set moved by one command, one Undo put both back",
+   "evidence": [
+    "test:the_rack_view_routes_splits_wraps_zones_and_binds_macros",
+    "test:the_xy_pad_moves_two_macros_by_pointer_and_keys_in_one_undo_step",
+    "test:the_chain_canvas_rewires_a_graph_rendered_chain_by_pointer_and_keys",
+    "test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes",
+    "test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas",
+    "test:real_engine_vca_edit_group_moves_locked_clips_as_one_undo_step",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ]
   },
   {
    "kind": "advertised",
@@ -17970,9 +18143,17 @@
     "vca",
     "session"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Edit groups: a group's edit set and phase lock (W8's Console view) and the phase-locked edits of a clip with its group (W8's Arrangement panel; W9 measured vca.edit_move on the real engine: every locked clip moved, one undo step); scene Follow Actions (W8's follow-action rows, row follow-action-editor); the clip-launch grid (W4, row clip-launcher-grid)",
+   "evidence": [
+    "test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes",
+    "test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting",
+    "test:real_engine_vca_edit_group_moves_locked_clips_as_one_undo_step",
+    "test:a_cells_follow_action_chain_is_edited_as_rows_and_applied_once",
+    "test:real_engine_follow_action_chains_and_perform_mode",
+    "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others",
+    "test:real_engine_chords_tuning_and_the_clip_launcher"
+   ]
   },
   {
    "kind": "advertised",
@@ -18068,9 +18249,17 @@
     "mixer",
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "VCA, chain presets and the PDC report/manual delay are built; the PDC tooltip and hosting mode are not"
+   "status": "equivalent",
+   "note": "VCA groups, chain presets, the PDC report and manual delay (W3), channel pan (the strips), the Rack menu (W9's Rack view), the PDC tooltip (W9: a mixer strip's tooltip says the latency its effects add, a hardware insert's, its input alignment and the mix's from pdc.report; measured on the real engine with a 128-frame override and a reverb's own latency) and the hosting mode (Console view, device cards, instrument panel; measured on ZynAddSubFX)",
+   "evidence": [
+    "test:layer_zones_menu_views_and_the_strip_latency_read",
+    "test:a_strip_tooltip_says_its_delay_compensation_as_the_qt_strip_does",
+    "test:the_hosting_mode_is_chosen_where_the_engine_says_a_device_can",
+    "test:the_rack_view_routes_splits_wraps_zones_and_binds_macros",
+    "test:real_engine_card_more_and_the_track_column",
+    "test:real_engine_hosting_mode_of_the_one_device_that_can_choose",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ]
   },
   {
    "kind": "advertised",

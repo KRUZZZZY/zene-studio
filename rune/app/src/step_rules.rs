@@ -27,6 +27,13 @@ pub const NO_STEP: &[&str] = &[
     // W6 (measured on 0.4.0-alpha.8823: the undo depth unchanged; crash and safe-start announce an edit)
     // W10: session reads and audio the desk link sends as acts (not mutating; no event, no step).
     "browser.browse", "browser.history_go", "browser.remember_source", "browser.reindex", "browser.preview", "browser.preview_stop", "task.cancel",
+    // W9 (measured on 0.4.0-alpha.8831: a chain's wiring is session state, the undo depth and the
+    // modified flag unchanged)
+    "patcher.set_wiring",
+    // W9: a Recorder's take is a file, not a project edit (measured: 0 steps).
+    "plugin.record",
+    // W9: restarting a device's client process (measured: 0 steps).
+    "oop.restart",
     "crash.enable", "crash.disable", "crash.acknowledge_report", "crash.discard_report", "safestart.set_skip", "safestart.clear", "safestart.acknowledge", "midi.reconnect_arm", "app.update_check_run", "settings.export",
     // W12 (measured on 0.4.0-alpha.8831: not mutating in the catalogue, and control.undo after them undoes
     // the step before): listed so a run sent before the catalogue is read is never named a step.

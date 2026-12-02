@@ -123,6 +123,21 @@ mod console;
 /// W10: tags, categories, collections, browser history and sources, the index, plug-in organisation.
 #[cfg(unix)]
 pub mod browse;
+/// W9: rack zones, split, wrap, macro pair and targets, patcher state, layer zones, drum racks.
+#[cfg(unix)]
+pub mod racks;
+/// W9: chain wiring (`patcher.*`).
+#[cfg(unix)]
+pub mod patcher;
+/// W9: device options, the recorder, note delay, files opened in an instrument.
+#[cfg(unix)]
+mod options;
+/// W9: plug-in hosting (`oop.*`).
+#[cfg(unix)]
+mod hosting;
+/// W9: a layer instrument's parameters (`plugin.param_*` with plug-in `layer-<n>`).
+#[cfg(unix)]
+mod layers;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -936,6 +951,8 @@ mod imp {
                 st.project.ripple = cur.ripple.clone();
                 let prev_library = std::mem::replace(&mut st.project.library, cur.library.clone());
                 st.project.w11.session = cur.w11.session.clone();
+                // W9: a chain's authored wiring is session state too (`patcher.rs`).
+                st.project.desk.devices.rackx.wirings = cur.desk.devices.rackx.wirings.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
                 // W10: a file's tags and category are undone with their own step, as the engine does.
                 if name.starts_with("browser.tag.") || name.starts_with("browser.category.") {
@@ -982,8 +999,8 @@ mod imp {
                             // As the engine (docs/UNDO-BOUNDS.md): a fader or pan run on one channel
                             // inside 400 ms is one step.
                             // `plugin.param_set` merges per parameter (Q050-515, `control.undo_depth`'s coalescing list).
-                            let target = if cmd == "plugin.param_set" { format!("{}/{}/{}", args["target"].as_str().unwrap_or(""), args["plugin"].as_str().unwrap_or(""), args["index"]) } else { args["channel"].as_str().unwrap_or("").to_string() };
-                            let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan" | "plugin.param_set")
+                            let target = if cmd.starts_with("rack.macro_set") { format!("{}/{}{}", args["channel"].as_str().unwrap_or(""), args["macro"].as_str().unwrap_or(""), args["x_macro"].as_str().unwrap_or("")) } else if cmd == "plugin.param_set" { format!("{}/{}/{}", args["target"].as_str().unwrap_or(""), args["plugin"].as_str().unwrap_or(""), args["index"]) } else { args["channel"].as_str().unwrap_or("").to_string() };
+                            let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan" | "plugin.param_set" | "rack.macro_set" | "rack.macro_set_pair")
                                 && st.last_step.as_ref().is_some_and(|(c, t, at)| c == cmd && *t == target && st.merge_now().saturating_sub(*at) < MERGE_WINDOW)
                                 && !st.undo.is_empty();
                             if merge {

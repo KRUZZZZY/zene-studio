@@ -4,12 +4,14 @@
 //! the engine's writable port list from `midi.device_list`, read only; choosing a port is the user's
 //! act - no test here opens one), MIDI controller mappings made from automation parameter ids
 //! (`controller.map` / `controller.unmap`, a CC number stepped), and the modulators' formula and
-//! note trigger (`modulator.formula_set`, `modulator.trigger_set`). Reads and acts are the desk's.
+//! note trigger (`modulator.formula_set`, `modulator.trigger_set`). W9 adds the layer rack's key and
+//! velocity zones (`rack.layer_zone_add` / `_remove`, the zone form of `rack_ui.rs`). Reads and acts are the desk's.
 
 use rune::{El, TextEdit, row};
 use serde_json::{Value, json};
 
-use crate::desk::DeskView;
+use crate::command::Command;
+use crate::desk::{DeskCmd, DeskView};
 use crate::desk_ui::{act, btn, chip, column, note};
 use crate::state::*;
 use crate::theme::*;
@@ -35,6 +37,10 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     }
     w.retain(|x| x.0 != "plugin.list");
     w.push(("plugin.list".into(), json!({"kind": "instrument"})));
+    w.extend(crate::track_ui::wants(s));
+    if let Some((t, _)) = track(s) {
+        w.extend(crate::layer_ui::wants(s, &t));
+    }
     w
 }
 
@@ -54,6 +60,11 @@ fn layers_col(s: &App, t: &Theme, d: &DeskView, tr: &str, name: &str) -> El {
         }
         r = r.child(chip(t, format!("ins-mute-{id}"), "M", format!("Mute layer {id}"), l["muted"] == true, act("rack.layer_set", json!({"target": tr, "layer": id, "muted": l["muted"] != true}), "Layer Mute")))
             .child(chip(t, format!("ins-solo-{id}"), "S", format!("Solo layer {id}"), l["solo"] == true, act("rack.layer_set", json!({"target": tr, "layer": id, "solo": l["solo"] != true}), "Layer Solo")));
+        // W9: Open (the Qt layer rack's): a layer's instrument beside the rack, the base layer's panel
+        // in the Synth view.
+        let shown = crate::layer_ui::open(s).as_deref() == Some(id.as_str());
+        let open = if l["base"] == true { Command::Desk(DeskCmd::View("synth")) } else { Command::Desk(DeskCmd::Choose { slot: "ins-layer-open".into(), value: if shown { String::new() } else { id.clone() } }) };
+        r = r.child(chip(t, format!("ins-open-{id}"), "Open", format!("Show the instrument of layer {id}"), shown, open));
         if l["base"] != true {
             r = r.child(btn(t, format!("ins-rm-{id}"), "Remove", format!("Remove layer {id}"), act("rack.layer_remove", json!({"target": tr, "layer": id}), "Remove Layer")));
         }
@@ -66,8 +77,20 @@ fn layers_col(s: &App, t: &Theme, d: &DeskView, tr: &str, name: &str) -> El {
         let n = p["name"].as_str().unwrap_or(&dev).to_string();
         add = add.child(btn(t, format!("ins-add-{dev}"), &n, format!("Layer {n} on this track"), act("rack.layer_add", json!({"target": tr, "device": dev}), "Add Layer")));
     }
-    let _ = s;
-    c.child(label("Add a layer", T_SMALL, t.text_dim)).child(add)
+    c = c.child(label("Add a layer", T_SMALL, t.text_dim)).child(add);
+    // W9: the key and velocity zones that pick which layers a note plays (the Qt layer rack's Zones).
+    let zones = v["zones"].as_array().cloned().unwrap_or_default();
+    c = c.child(crate::ui::section(t, "Zones")).child(crate::rack_ui::key_map(t, "ins-keymap", &zones, "layer"));
+    for z in &zones {
+        let id = z["zone"].as_str().unwrap_or("").to_string();
+        c = c.child(crate::rack_ui::zone_row(t, format!("ins-zone-rm-{id}"), z, "layer", act("rack.layer_zone_remove", json!({"target": tr, "zone": id}), "Remove Layer Zone")));
+    }
+    if zones.is_empty() {
+        c = c.child(note(t, "No zones: every note plays every layer. A layer left with no zone plays no note once zones exist."));
+    }
+    let owners: Vec<(i64, String)> = v["layers"].as_array().into_iter().flatten().map(|l| (l["index"].as_i64().unwrap_or(0), l["id"].as_str().unwrap_or("").to_string())).collect();
+    let tr2 = tr.to_string();
+    c.child(crate::rack_ui::zone_form(s, t, "ins-zf", &owners, move |o, (lk, hk, lv, hv)| act("rack.layer_zone_add", json!({"target": tr2, "layer": format!("layer-{o}"), "low_key": lk, "high_key": hk, "low_velocity": lv, "high_velocity": hv}), "Add Layer Zone")))
 }
 
 fn midi_col(s: &App, t: &Theme, d: &DeskView, tr: &str) -> El {
@@ -116,7 +139,18 @@ fn mod_col(s: &App, t: &Theme, d: &DeskView, tr: &str) -> El {
 pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
     let r = row().grow(1.0).min_w(0.0).h_full().gap(1.0).scroll_x();
     match track(s) {
-        Some((tr, name)) => r.child(layers_col(s, t, d, &tr, &name)).child(midi_col(s, t, d, &tr)).child(mod_col(s, t, d, &tr)),
-        None => r.child(column(t, "ins-none", "Instrument", None).child(note(t, "Select an instrument track: its layer rack, MIDI out, controller mappings and modulator triggers show here"))),
+        Some((tr, name)) => {
+            // W9: the open layer's instrument, while the rack still has that layer.
+            let layer = crate::layer_ui::open(s).and_then(|id| {
+                let ls = d.get("rack.layers", &json!({"target": tr}))?["layers"].as_array()?.clone();
+                ls.iter().find(|l| l["id"] == id.as_str()).map(|l| crate::layer_ui::layer_col(s, t, d, &tr, &id, l["display_name"].as_str().unwrap_or("")))
+            });
+            r.children(crate::track_ui::track_col(s, t, d)).child(layers_col(s, t, d, &tr, &name)).children(layer).child(midi_col(s, t, d, &tr)).child(mod_col(s, t, d, &tr))
+        }
+        // W9: a sample track has its own column (the Qt sample track window).
+        None => match crate::track_ui::track_col(s, t, d) {
+            Some(c) => r.child(c),
+            None => r.child(column(t, "ins-none", "Instrument", None).child(note(t, "Select an instrument or sample track: its settings, layer rack, MIDI out, controller mappings and modulator triggers show here"))),
+        },
     }
 }

@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column.",
+ "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column. A command row marked the same way (the list fake_only_commands) is sent by a Rune panel that only fake-engine tests exercise.",
  "group_tests": {
   "arrangement": [
    "test:real_engine_browser_and_arrangement_composition_flow",
@@ -541,6 +541,14 @@
     "rune/app/src/w10_lib_ui.rs:187",
     "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
     "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
+  },
+  "plugin.param_rename": {
+   "status": "equivalent",
+   "evidence": [
+    "test:a_cards_more_section_sets_options_aliases_an_impulse_response_and_a_recorder",
+    "test:real_engine_card_more_and_the_track_column",
+    "rune/app/src/desk_edit.rs:63"
    ]
   }
  },
@@ -1946,8 +1954,8 @@
     "clip"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W9's Devices > Clip FX (Clip > Clip Effects...) for the selected audio clip: add an effect from the engine's list, order, bypass, remove, parameters by steps of the engine's step (the Qt dialog types a value; out-of-range is said, never clamped). DEFERRED at the wave-3 integration (the policy: a workflow is equivalent only when its whole scope is covered): the Qt dialog types a parameter value (ClipEffectsDialog.cpp:64), Rune only steps it; add, order, bypass and remove are built and proven on the fake and the real engine (test:clip_effects_add_move_bypass_and_set_parameters, test:real_engine_device_cards_drum_rack_and_clip_effects)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2159,9 +2167,15 @@
     "patcher",
     "chain"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "rack parallel chains (add, route/select) and macros (add, set, remove) are built in the Devices panel; zones, wiring, the chain canvas and the XY pad are not"
+   "status": "equivalent",
+   "note": "W9's Devices > Rack and Canvas views for the selected channel: routing, add / remove / wrap a chain, the input split with typed crossovers, Receive a channel here, key/velocity zones (drawn key map, list, stepped form; the engine refuses a range), macros with Bind / Unbind, the XY pad, the chain canvas; Bypass every device / all on / clean are W3's (Devices > Device). FAKE-ENGINE PROOF ONLY for part of it: wrap, remove chain, macro Bind / Unbind, Receive and the bands split with crossovers are sent by no real-engine test (zones, routing, add chain, split, the XY pad and the canvas are)",
+   "evidence": [
+    "test:the_rack_view_routes_splits_wraps_zones_and_binds_macros",
+    "test:the_xy_pad_moves_two_macros_by_pointer_and_keys_in_one_undo_step",
+    "test:the_chain_canvas_rewires_a_graph_rendered_chain_by_pointer_and_keys",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas",
+    "test:real_engine_chain_canvas_rewires_a_graph_rendered_chain"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2292,9 +2306,15 @@
    "groups": [
     "patcher"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W9's Devices > Canvas: nodes and the engine's effective wiring; a cable by a drag from an output port or C then Enter; a cable or a device selected by a press and Disconnect / Use as output / Move / Remove from buttons or keys; Reset wiring; one patcher.set_wiring per edit, only where the engine says the chain is editable (a chain of effects without an audio-ports model: Neural Amp Modeler, RNNoise Denoiser), otherwise the engine's reason. Engine gap noted: after a dropped patch the engine reports the chain not editable (~/.cache/zene-tmp/rune-w9/repro_patcher_dropped_patch.py)",
+   "evidence": [
+    "test:the_chain_canvas_rewires_a_graph_rendered_chain_by_pointer_and_keys",
+    "test:the_chain_canvas_draws_the_wiring_moves_devices_and_refuses_cable_edits_with_the_engines_reason",
+    "test:a_new_cable_keeps_the_wiring_and_refuses_what_the_qt_canvas_refuses",
+    "test:real_engine_chain_canvas_rewires_a_graph_rendered_chain",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2305,9 +2325,13 @@
    "groups": [
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W9's Devices > Rack: two rack macros on a drawn square, X and Y chosen from the rack's macros; pointer press and drag (rack.macro_set_pair streamed, one engine undo step measured) and keys (arrows 1 %, Shift 10 %, Page Up/Down, Home/End); one macro on both axes sends rack.macro_set; a slider with its value for assistive technology",
+   "evidence": [
+    "test:the_xy_pad_moves_two_macros_by_pointer_and_keys_in_one_undo_step",
+    "test:the_pad_sends_a_pair_or_one_macro_and_never_leaves_the_range",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2336,9 +2360,8 @@
     "plugin",
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the Qt panel draws a card for every device of the rack's parallel chains; no engine read lists a parallel chain's devices (rack.get_state gives a count, dsp.get_state and oop.get_state chain 0 only: ~/.cache/zene-tmp/rune-w9/repro_parallel_chain_devices.py). Built in W9's Devices > Chain: cards in signal order for the track's and the channel's own chain (on/off, move, Insert Before / After, Add, parameters, fold, randomise, blend, remove, hosting, More), each parallel chain with its device count and Add (test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains, test:real_engine_device_cards_drum_rack_and_clip_effects)"
   },
   {
    "kind": "qt_workflow",
@@ -2367,8 +2390,8 @@
     "oop"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "presets, replace, A/B, delta, copy, chain presets (W3) and W8's hosting mode per device (oop.get_state, oop.set_mode in the Console view's Device hosting column, the engine's reason shown where a device cannot choose) are built; not exercised: no device of this build offers a separate-process client (every one answers can_choose_mode false), so choosing a mode was never sent to a real engine"
+   "note": "W3's Devices > Device (presets, replace, A/B, delta, copy device and chain, chain presets) plus W9's device cards (Devices > Chain): Insert Before / After, Find Parameter, Rename Parameter (aliases), Randomise (a quarter), Fold, Blend A and B (half-way), Compatibility and Editor (keep running, generic editor, latency override, editor zoom), a Convolution Reverb's impulse response, a Recorder's take, and the hosting mode with Restart where the engine says a device can choose (measured on ZynAddSubFX, the one device of this build that can; every effect answers with the engine's reason). Fixed amounts: Randomise 25 %, Blend 50 %. DEFERRED at the wave-3 integration (the policy: a workflow is equivalent only when its whole scope is covered): Randomise is fixed at 25 % and Blend at 50 % where the Qt menu asks for the amount (EffectDeviceMenu.cpp:127-129, 236-239); a successful blend, Find Parameter (plugin.param_search), the generic-editor and editor-zoom options are proven on the fake engine only (the real test sees only the blend refusal). The rest is built and proven on both (the row's former evidence: test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains, test:real_engine_card_more_and_the_track_column, test:real_engine_hosting_mode_of_the_one_device_that_can_choose)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2411,9 +2434,8 @@
     "track",
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "W8's Devices > Instrument view: MIDI out to one of the engine's writable ports (track.midi_out; the port list from midi.device_list is read, no test opens a port), MIDI controller maps of the track's parameters (controller.map/unmap), the layer rack (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views). Not built: the instrument window's envelopes/LFO tabs, its tuning and its functions (arpeggio, chord stacking) pages (their parameters are reachable through the inspector's parameter list and the generic form)"
+   "status": "blocked",
+   "blocked_by": "the engine has no command for the window's own volume, panning, pitch and pitch range knobs, its Envelope / filter / LFO page, its Chord stacking and arpeggio page, MIDI input, the Tuning page or the test keyboard (~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py: only the instrument plug-in's parameters are published). Built in Devices > Instrument and Synth: the track's name, mute, solo, mixer channel, note delay, Open file, Save / Load preset (W9), the Plugin page as a grouped panel of drawn controls (W9 Synth view), the Effects page (W9 Chain view), MIDI out and controller maps (W8), the layer rack with zones and a layer's instrument (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:the_instrument_panel_groups_knobs_selectors_and_switches, test:real_engine_card_more_and_the_track_column, test:real_engine_every_builtin_instrument_has_a_grouped_panel)"
   },
   {
    "kind": "qt_workflow",
@@ -2424,9 +2446,12 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W9's Devices > Drums for the selected drum rack's folder track: the pads as a grid, a pad's name (typed), trigger key (semitone and octave steps), sample (the chosen file) and its own effects (add, bypass, remove; refused on a shared channel), Add pad, and a new drum rack from a chosen file (track.drum_rack*). FAKE-ENGINE PROOF ONLY for a pad's sample replacement and the pad effects' on / remove",
+   "evidence": [
+    "test:the_drum_rack_is_built_its_pads_drawn_renamed_rekeyed_and_given_effects",
+    "test:real_engine_device_cards_drum_rack_and_clip_effects"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2437,9 +2462,15 @@
    "groups": [
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "W8: the layer rack of the selected instrument track in Devices > Instrument: layers with level (not the track's own instrument: the engine refuses it, its level is the track's volume), mute, solo, add a catalogue instrument, remove (rack.layers, rack.layer_add/set/remove; test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views); the key and velocity zones (rack.layer_zone_add/remove) are not built"
+   "status": "equivalent",
+   "note": "Devices > Instrument: W8's layers (level, mute, solo, add an instrument, remove) plus W9's key and velocity zones (rack.layer_zone_add / _remove: key map, list, stepped form) and Open: a layer's instrument beside the rack, its parameters read by index (plugin.param_get {plugin: layer-<n>}: no engine read lists them) and stepped (plugin.param_set); the base layer's Open is the Synth view",
+   "evidence": [
+    "test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas",
+    "test:layer_zones_menu_views_and_the_strip_latency_read",
+    "test:a_layers_instrument_is_opened_from_the_layer_rack_and_its_parameters_stepped",
+    "test:real_engine_console_and_instrument_views",
+    "test:real_engine_instrument_panel_layer_zones_and_strip_tooltip"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2450,9 +2481,8 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine has no command for a sample track's own volume and panning (the window's VOL and PAN knobs; ~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py: a sample track publishes no parameter and track.get_state carries neither). Built in W9's Devices > Instrument for a selected sample track: its name, mute, solo, the mixer channel it feeds and its effects (the Chain view) (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:real_engine_card_more_and_the_track_column)"
   },
   {
    "kind": "qt_workflow",
@@ -2935,9 +2965,8 @@
    "groups": [
     "controller"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built: MIDI controller maps from automation parameter ids (controller.map/unmap, W8) and modulators with rate, shape, routes (W3) plus formula and note trigger (modulator.formula_set/trigger_set, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views). Not built: the LMMS controller rack itself (LFO and peak controller objects with their knobs and connections)"
+   "status": "blocked",
+   "blocked_by": "the engine has no command that adds, lists, edits, renames, reorders or removes a song controller (LFO or peak controller) or connects a control to one (~/.cache/zene-tmp/rune-w9/repro_controller_rack.py: controller.* is MIDI mapping and surfaces, modulator.* the fork's own modulation layer). Built: MIDI controller maps (W8) and modulators with rate, shape, routes, formula and note trigger (W3, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views)"
   },
   {
    "kind": "qt_workflow",
@@ -3190,9 +3219,15 @@
    "groups": [
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "instruments are added from the library and their parameters edited generically; the synths' own panels are not built"
+   "status": "equivalent",
+   "note": "W9's Devices > Synth: every built-in instrument the engine lists (23 loaded on the real engine (verifier run, 0.4.0-alpha.8833); evidence real-devices-w9-instruments/evidence.json) has a panel of grouped, named, drawn controls from the engine's parameter metadata - knobs (drag, keys, typed), switches, numbered selector choices, read-only values - one control per published parameter, plus Open file (plugin.open_file) and its hosting. Limits, all engine-side: the metadata names no selector's choices and carries none of the instruments' drawn graphs (a wavetable, an envelope picture, a sample view), SlicerT's per-slice controls are not built, and the two Carla instruments end the engine when put on a track (~/.cache/zene-tmp/rune-w9/repro_carla_crash.py), so they were not loaded",
+   "evidence": [
+    "test:the_instrument_panel_groups_knobs_selectors_and_switches",
+    "test:parameters_group_by_their_engine_names",
+    "test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks",
+    "test:real_engine_every_builtin_instrument_has_a_grouped_panel",
+    "test:real_engine_instrument_panel_layer_zones_and_strip_tooltip"
+   ]
   },
   {
    "kind": "advertised",
@@ -3524,9 +3559,18 @@
     "rack",
     "vca"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "VCA strips and rack chains/macros are built (Routing and Devices panels); rack zones, the Rack submenu's canvas and XY pad, and VCA edit groups are not"
+   "status": "equivalent",
+   "note": "VCA strips and rack chains / macros (W3), VCA nesting, links, phase lock and the edit set (W8's Console view), the edit-group edits of a clip (W8's Arrangement panel), and W9's Rack view (zones, split, wrap, macro targets, XY pad) and chain canvas; a phase-locked vca.edit_move measured on the real engine: both clips of the edit set moved by one command, one Undo put both back",
+   "evidence": [
+    "test:the_rack_view_routes_splits_wraps_zones_and_binds_macros",
+    "test:the_xy_pad_moves_two_macros_by_pointer_and_keys_in_one_undo_step",
+    "test:the_chain_canvas_rewires_a_graph_rendered_chain_by_pointer_and_keys",
+    "test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes",
+    "test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting",
+    "test:real_engine_rack_xy_pad_zones_and_chain_canvas",
+    "test:real_engine_vca_edit_group_moves_locked_clips_as_one_undo_step",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ]
   },
   {
    "kind": "advertised",
@@ -3787,9 +3831,17 @@
     "vca",
     "session"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Edit groups: a group's edit set and phase lock (W8's Console view) and the phase-locked edits of a clip with its group (W8's Arrangement panel; W9 measured vca.edit_move on the real engine: every locked clip moved, one undo step); scene Follow Actions (W8's follow-action rows, row follow-action-editor); the clip-launch grid (W4, row clip-launcher-grid)",
+   "evidence": [
+    "test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes",
+    "test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting",
+    "test:real_engine_vca_edit_group_moves_locked_clips_as_one_undo_step",
+    "test:a_cells_follow_action_chain_is_edited_as_rows_and_applied_once",
+    "test:real_engine_follow_action_chains_and_perform_mode",
+    "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others",
+    "test:real_engine_chords_tuning_and_the_clip_launcher"
+   ]
   },
   {
    "kind": "advertised",
@@ -3885,9 +3937,17 @@
     "mixer",
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "VCA, chain presets and the PDC report/manual delay are built; the PDC tooltip and hosting mode are not"
+   "status": "equivalent",
+   "note": "VCA groups, chain presets, the PDC report and manual delay (W3), channel pan (the strips), the Rack menu (W9's Rack view), the PDC tooltip (W9: a mixer strip's tooltip says the latency its effects add, a hardware insert's, its input alignment and the mix's from pdc.report; measured on the real engine with a 128-frame override and a reverb's own latency) and the hosting mode (Console view, device cards, instrument panel; measured on ZynAddSubFX)",
+   "evidence": [
+    "test:layer_zones_menu_views_and_the_strip_latency_read",
+    "test:a_strip_tooltip_says_its_delay_compensation_as_the_qt_strip_does",
+    "test:the_hosting_mode_is_chosen_where_the_engine_says_a_device_can",
+    "test:the_rack_view_routes_splits_wraps_zones_and_binds_macros",
+    "test:real_engine_card_more_and_the_track_column",
+    "test:real_engine_hosting_mode_of_the_one_device_that_can_choose",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ]
   },
   {
    "kind": "advertised",
@@ -4135,5 +4195,14 @@
    "rune/app/src/surface_ui.rs:161"
   ],
   "deferred_note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built"
- }
+ },
+ "fake_only_commands": [
+  "chain.receive",
+  "rack.wrap",
+  "rack.remove_chain",
+  "rack.macro_target_add",
+  "rack.macro_target_remove",
+  "rack.macro_set",
+  "plugin.param_search"
+ ]
 }

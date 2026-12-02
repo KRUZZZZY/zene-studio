@@ -397,7 +397,10 @@ impl FProject {
         }
         if let Some(r) = super::desk::edit(self, cmd, a) {
             let r = r?;
-            self.modified = true;
+            // W9: a chain's wiring is session state (measured: no step, the project stays unmodified).
+            if !matches!(cmd, "patcher.set_wiring" | "plugin.record") {
+                self.modified = true;
+            }
             return Ok(Some(r));
         }
         if let Some(r) = super::w7::edit(self, cmd, a) {
@@ -614,7 +617,7 @@ impl FNote {
 
 /// Commands that change the project and so are journalled and announced.
 pub fn is_edit(cmd: &str) -> bool {
-    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips") && !super::arrange::NOT_JOURNALLED.contains(&cmd) && !super::tools::NOT_JOURNALLED.contains(&cmd)
+    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips" | "patcher.set_wiring" | "plugin.record") && !super::arrange::NOT_JOURNALLED.contains(&cmd) && !super::tools::NOT_JOURNALLED.contains(&cmd)
         && !super::w7::NOT_JOURNALLED.contains(&cmd) && !super::w7_rec::NOT_JOURNALLED.contains(&cmd)
         && !super::w11::NOT_JOURNALLED.contains(&cmd)
 }

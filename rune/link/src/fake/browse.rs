@@ -309,14 +309,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             p.modified = true;
             Ok(json!({"as": how, "kind": e.kind, "path": path, "track": id}))
         }
-        "plugin.open_file" => {
-            let t = s(a, "target");
-            let ext = path.rsplit('.').next().unwrap_or("");
-            match p.instruments.get(t) {
-                Some(d) if d.plugin == "audiofileprocessor" => Ok(json!({"target": t, "path": path})),
-                _ => Err(refused(format!("the instrument on {t} does not open .{ext} files"))),
-            }
-        }
+        // `plugin.open_file` is answered by `options.rs` (W9; wave-3 integration: one fake each).
         "plugin.organise" => organise(p, a),
         "track.set_role" => set_role(p, a).inspect(|_| p.modified = true),
         "view.crosshair" => {

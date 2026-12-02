@@ -164,6 +164,10 @@ def group_rows(commands):
 def build(surface, cls, found):
     only = socket_only(surface, cls, TREE)
     commands = [command_row(c, found, cls, only) for c in surface["commands"]]
+    for row in commands:
+        # Commands a Rune panel sends that only fake-engine tests exercise (`fake_only_commands`).
+        if row["status"] == "equivalent" and row["id"] in cls.get("fake_only_commands", []):
+            row["proof"] = FAKE_ONLY
     rows = group_rows(commands) + commands + copy.deepcopy(cls["rows"])
     return {"schema": 1, "engine_version": surface["engine_version"], "surface_captured_at": surface["captured_at"],
             "policy": cls["policy"], "summary": summary(rows), "rows": rows}
