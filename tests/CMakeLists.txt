@@ -2240,6 +2240,12 @@ set(ZENE_NAM_EIGEN_OPTIONS "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-W
 # control (qwen/negctl.py) cannot read its name out of ctest -N (see the note under the last append).
 list(APPEND LMMS_TESTS src/core/SmfNoteReadTest.cpp)
 
+# cluster new-p14-10: clip.import_file's end-of-song check, in an executable of its own because
+# ClipImportFileTest (the command's own test) is at the 500-code-line file-length cap. Appended here with
+# the same reason as the append above: a test numbered below 100 is printed as "Test   #4:" by ctest -N,
+# which the mechanical negative control (qwen/negctl.py) cannot parse.
+list(APPEND LMMS_TESTS src/core/ClipImportSongLimitTest.cpp)
+
 # cluster new-p9-503: the string model's oversampling count (VibratingString) is never zero.
 # The test compiles the Vibed plug-in's string sources, the same shape as the Vibed tests below.
 list(APPEND LMMS_TESTS src/plugins/VibratingStringTest.cpp)
@@ -9455,6 +9461,8 @@ set_tests_properties(JournalBeginGuardTest PROPERTIES
 set_tests_properties(ControlSampleStereoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ClipImportFileTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p14-10: the import's end-of-song check drives clip.import_file on a real Engine.
+set_tests_properties(ClipImportSongLimitTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LoopImportWarpTest LoopDropWarpTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The warp.* group edits a SampleClip created through track.add/clip.add, which
 # also wants a real Qt platform plugin even though nothing opens a window.

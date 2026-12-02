@@ -466,7 +466,7 @@ private slots:
 		const qint64 frames = 2 * rate;  // a clip far shorter than the whole song
 		const QString file = m_dir.filePath(QStringLiteral("at-the-end.flac"));
 		if (!writeSilentFlac(file, rate, frames)) { QSKIP("this build's libsndfile cannot write FLAC"); }
-		const auto length = static_cast<qint64>(static_cast<double>(frames) / Engine::framesPerTick(rate));
+		const auto length = static_cast<qint64>(static_cast<float>(frames) / Engine::framesPerTick(rate));
 		QVERIFY(length > 0 && length < static_cast<qint64>(MaxSongLength));
 
 		const QString before = stateOf();
