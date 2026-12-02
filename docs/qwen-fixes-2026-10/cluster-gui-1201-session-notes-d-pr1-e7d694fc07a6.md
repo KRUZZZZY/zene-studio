@@ -97,8 +97,21 @@ Screenshots (1600x1000 PNG written by the control socket's `window.screenshot`):
 - before, product change reversed (`logs/cluster-gui-1201-key-column-before.png`, 143653 bytes) sha256
   `157d1996c74dc8c543085608e0cd71c1adeb5103714e237b19fa3cb4e642a83d` - the same scene with the same state
   (`row_height: 14`, `rows: 75`, `top_key: 91`, `bottom_key: 47`) and no name anywhere in the strip.
-- The two images differ only inside `(248, 56, 826, 189)` - the header band and the first rows, where the
-  reference name is drawn - so the rest of the interface is byte-identical between the two builds.
+- The two images differ inside exactly three small regions: `x 248-265, y 181-188` - the `F#7` name this
+  fix draws in the key column - and `x 796-825, y 56-71`, the note area's own `C/B` readout, which shows a
+  random percentage (`2%` in the before run, `3%` in the after run) and has nothing to do with this change.
+  Every other pixel of the window is identical between the two builds.
+
+## Test matrix
+
+| Path | Case | Where it is held |
+|---|---|---|
+| normal | 14 px rows with a C on screen: the C row is named, other rows are not | `theKeyColumnNamesARowWhenNoCIsOnScreen`, first assertion (`qPrintable`/`inkPixels` control), and the existing `theKeyColumnMarksTheRootKeyMoreStronglyThanTheOtherScaleKeys` |
+| failure | 14 px rows, D-major fold, no C row anywhere: nothing used to be named | the same slot's second assertion - the RED run (`logs/test-18-red-reverted.log`) |
+| reconfiguration | row height 14 → 24 px and fold none → scale through the toolbar button | the same slot's last assertion and `foldToDMajorFromTheToolbar()`; `foldingChangesTheRowsNotTheNotes` still holds the fold's row counts |
+| exhaustion / empty | no rows at all (an empty fold falls back to all 128 keys) | `referenceRow`'s `lastRow < firstRow` guard; `aDeletedClipLeavesAnEmptyEditorThatStillPaints` and `openingAnEmptyClipFallsBackToTheDefaultKey` |
+| audio thread | not applicable: `paintEvent`/`paintLabel` run on the GUI thread and touch no engine state | self-check bullet below |
+| platform | Qt 5.15 and MSVC: `std::clamp`, `QImage::pixel`, `QHash` only, no Qt-6-only API or POSIX path | self-check bullet below |
 
 The harness (`logs/gui-shot.py`) starts the real `build/zene` with `--control-socket` through
 `tests/control_socket_harness.py` and drives only registered commands: `window.set_view {view: edit}`,
