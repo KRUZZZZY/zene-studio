@@ -110,7 +110,9 @@ when events are processed and the data it re-reads is the same Dummy device, so 
 | 4b GREEN run (final state) | from `build/tests`: `ctest -R '^CpuDiagnosticsDialogTest$' --output-on-failure` | **0** | `test-10-green-restored.log` |
 | family (final state) | from `build/tests`: `ctest -R 'Cpu\|Diagnostics' --output-on-failure` | **8**: 4 of 5 pass - `AudioDeviceDiagnosticsTest`, `CpuDiagnosticsDialogTest`, `TrackManagerCpuColumnCaptureTest`, `ControlDeviceDiagnostics`; `ControlCpuDiagnostics` fails "no loadable instrument in this build", identically with the fix reverted (`test-9-family-reverted.log`) | `test-11-family-green.log` |
 | GUI harness on the rebuilt `zene` | `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py <worktree>/build/zene <logs>/ui-harness` | 0: `PASS: shell control-surface driver (every check held)` | `gui-harness-1.log` |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped) | 0: all eight rows PASS, `RESULT: PASS` | `gates-1.log` |
+| gates, before the commit (product + test) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped) | 0: all eight rows PASS, `RESULT: PASS` | `gates-1.log` |
+| gates, after the commit (product + test + this report, 3 changed files) | the same command | 0: all eight rows PASS, `RESULT: PASS` | `gates-2.log` |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-b-cpu-diagnostics-audio-device-t-e7d694fc07a6` | 0: every mechanical row PASS, `RESULT: PASS - submit` | `submit-1.log` |
 
 ### Pictures
 
@@ -182,7 +184,10 @@ No command, schema or reversibility table changed (`tools/mcp-zene-control/zene_
    no new function over CCN 10 (`readingLabelsFit` 4, `valueColumnHasTheFreeWidth` 2, `textMargin` 1,
    `saveScreenshotIfAsked` 2, `theReadingColumnFitsEveryLabel` 7 by QVERIFY count), no new file.
    `feature_check.py` reports `PASS complexity` / `PASS file-length` with "no new item in your files"
-   (`gates-1.log`; lizard 1.26.1 is installed at `~/.local/bin/lizard`, so the complexity gate really measured).
+   (`gates-1.log`, re-run after the commit as `gates-2.log` with the report included; lizard 1.26.1 is installed at
+   `~/.local/bin/lizard`, so the complexity gate really measured).
+9. **Completion check:** `submit_check.py` (`submit-1.log`) prints `RESULT: PASS - submit`, EXIT=0, no FAIL; the five
+   ASK items are answered above as items 1-5, and item 6 adds the sibling-command statement.
 
 ## Other findings
 
