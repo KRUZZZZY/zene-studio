@@ -761,6 +761,8 @@ set(LMMS_TESTS
 	src/core/InstrumentLayerZonePublishTest.cpp
 	# MX-157 (BUGS 11.34): a hosted instrument's latency reaches PDC, measured on rendered audio
 	src/core/InstrumentLatencyPdcTest.cpp
+	# cluster new-p18-39: a layer's mute, solo and level reach its routed extra output buses (real CLAP host)
+	src/core/LayerRoutedBusMixTest.cpp
 	# Q050-174 (MX-159): low-latency monitoring takes an armed latent instrument off its alignment, on rendered audio
 	src/core/InstrumentLowLatencyMonitorTest.cpp
 	src/core/RecordClipTest.cpp
@@ -3241,6 +3243,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "InstrumentLayerZonePublishTest"
 		# MX-157: the hosted instrument modules (clapinstrument, vst3instrument) carry the fixtures.
 		OR LMMS_TEST_NAME STREQUAL "InstrumentLatencyPdcTest"
+		OR LMMS_TEST_NAME STREQUAL "LayerRoutedBusMixTest"
 		OR LMMS_TEST_NAME STREQUAL "InstrumentLowLatencyMonitorTest"
 		OR LMMS_TEST_NAME STREQUAL "InstrumentSetupUiTest"
 		OR LMMS_TEST_NAME STREQUAL "ArrangingCatchUpTest"
@@ -4263,7 +4266,7 @@ set_tests_properties(ScriptDawBindingTest ScriptDawRemovalUndoTest ScriptDawMode
 # full Engine and drive the mixer's own save/load, so they need the same
 # headless Qt platform as the test above - and the developer box has no display.
 set_tests_properties(RackMacrosTest RackZonesTest RackZoneRoutingTest InstrumentRoutingTest InstrumentLayersCommandsTest
-	InstrumentLayerZonePublishTest InstrumentLatencyPdcTest InstrumentLowLatencyMonitorTest PROPERTIES
+	InstrumentLayerZonePublishTest InstrumentLatencyPdcTest LayerRoutedBusMixTest InstrumentLowLatencyMonitorTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The #602 modulation layer's two tests build a full Engine, a real Mixer and a
@@ -6472,6 +6475,15 @@ if(TARGET lmms_clap)
 		add_dependencies(InstrumentLatencyPdcTest clap-test-instrument)
 		if(TARGET clapinstrument)
 			add_dependencies(InstrumentLatencyPdcTest clapinstrument)
+		endif()
+	endif()
+	# cluster new-p18-39: the multi-output CLAP class is the real host a layer's mix must reach.
+	if(TARGET clap-test-instrument AND TARGET LayerRoutedBusMixTest)
+		target_compile_definitions(LayerRoutedBusMixTest PRIVATE
+			CLAP_TEST_INSTRUMENT_DIR="$<TARGET_FILE_DIR:clap-test-instrument>")
+		add_dependencies(LayerRoutedBusMixTest clap-test-instrument)
+		if(TARGET clapinstrument)
+			add_dependencies(LayerRoutedBusMixTest clapinstrument)
 		endif()
 	endif()
 	# Q050-174: the same latent CLAP subject for the low-latency monitoring proof.

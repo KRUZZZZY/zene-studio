@@ -247,74 +247,6 @@ int reportedTrackLatency(const QString& name)
 	return -1;
 }
 
-//! Cluster new-p18-39: a track and one layer, both the CLAP fixture's multi-output class, each with its Aux
-//! bus routed to a channel of its own. Real hosts (ClapInstrument::processImpl) deliver those buses, and the
-//! layer mix is set through InstrumentLayers::setMix, so what the channels hear is the whole product path.
-struct LayerBusRig
-{
-	InstrumentTrack* base = nullptr;
-	InstrumentTrack* layer = nullptr;
-	int baseChannel = -1;
-	int layerChannel = -1;
-
-	static int routedChannel(InstrumentTrack* track)
-	{
-		Mixer* mixer = Engine::mixer();
-		const int index = mixer->createChannel();
-		InstrumentOutputBuses* buses = track->instrument()->outputBuses();
-		const bool routed = buses != nullptr && buses->route(1, mixer->mixerChannel(index)->id());
-		return routed ? index : -1;
-	}
-
-	bool build(const QString& device)
-	{
-		Engine::getSong()->clearProject();
-		qunsetenv(ClapEnv);
-		base = addPlayingTrack(device, QStringLiteral("layer-bus-base"));
-		if (base == nullptr) { return false; }
-		const ControlResult added = run(QStringLiteral("rack.layer_add"),
-			{{QStringLiteral("target"), control::trackIdOf(base)}, {QStringLiteral("device"), device}});
-		layer = added.ok ? base->layers().layer(1) : nullptr;
-		if (layer == nullptr) { return false; }
-		baseChannel = routedChannel(base);
-		layerChannel = routedChannel(layer);
-		return baseChannel >= 0 && layerChannel >= 0;
-	}
-
-	//! The channel's pre-fader peak (left) over the last rendered period: the fixture writes a constant, and the
-	//! mixer's meters keep it after the period's buffers are recycled (a silent channel reads exactly 0).
-	static float heard(int channel)
-	{
-		return Engine::mixer()->mixerChannel(channel)->m_livePeakLeft.get();
-	}
-
-	//! Plays the song a few periods, so each routed bus has delivered; the heard levels are read before the stop.
-	std::pair<float, float> play()
-	{
-		Song* song = Engine::getSong();
-		song->setPlayPos(0, Song::PlayMode::Song);
-		song->playSong();
-		for (int period = 0; period < 4; ++period) { Engine::audioEngine()->renderNextPeriod(); }
-		const std::pair<float, float> levels{heard(baseChannel), heard(layerChannel)};
-		song->stop();
-		for (int period = 0; period < 8; ++period) { Engine::audioEngine()->renderNextPeriod(); }
-		return levels;
-	}
-
-	//! Sets layer @a index's mix through the layers' own setMix; false when it is refused.
-	bool mix(int index, bool muted, bool solo, float level) const
-	{
-		InstrumentLayers::Mix mixState;
-		mixState.muted = muted;
-		mixState.solo = solo;
-		mixState.level = level;
-		return base->layers().setMix(index, mixState);
-	}
-};
-
-//! One voice (0.25) times the fixture's Aux scale (0.5): what an unattenuated routed Aux bus carries.
-constexpr float AuxLevel = 0.125f;
-
 } // namespace
 
 class InstrumentLatencyPdcTest : public QObject
@@ -441,33 +373,6 @@ private:
 		return clip;
 	}
 
-	//! A muted layer's Aux is silent, the track's is untouched; a half-level layer's Aux is halved.
-	void checkLayerMuteAndLevel(LayerBusRig& rig)
-	{
-		QVERIFY(rig.mix(1, true, false, 1.0f));
-		auto heard = rig.play();
-		QCOMPARE(heard.first, AuxLevel);
-		QCOMPARE(heard.second, 0.0f);
-		QVERIFY(rig.mix(1, false, false, 0.5f));
-		heard = rig.play();
-		QCOMPARE(heard.first, AuxLevel);
-		QCOMPARE(heard.second, AuxLevel * 0.5f);
-	}
-
-	//! Layer 0's Aux is silent while another layer solos (and when it is muted itself); the soloist stays audible.
-	void checkLayerSolo(LayerBusRig& rig)
-	{
-		QVERIFY(rig.mix(1, false, true, 1.0f));
-		auto heard = rig.play();
-		QCOMPARE(heard.first, 0.0f);
-		QCOMPARE(heard.second, AuxLevel);
-		QVERIFY(rig.mix(1, false, false, 1.0f));
-		QVERIFY(rig.mix(0, true, false, 1.0f));
-		heard = rig.play();
-		QCOMPARE(heard.first, 0.0f);
-		QCOMPARE(heard.second, AuxLevel);
-	}
-
 private slots:
 	void initTestCase()
 	{
@@ -588,24 +493,6 @@ private slots:
 		// reference 0.25 + main 0.25 + Aux 0.125 (TEST_INSTRUMENT_AUX_SCALE), all on the same frame
 		QCOMPARE(all[static_cast<std::size_t>(onset)], 0.625f);
 		QCOMPARE(mixer->totalLatencyFrames(), Latency);
-	}
-
-	/*! Cluster new-p18-39: a layer's mute, solo and level reach its routed extra output bus. The CLAP fixture's
-	 *  multi-output class is the real host: a track and one layer each route Aux to a channel of their own, the
-	 *  layer mix is set through InstrumentLayers::setMix, and the song is rendered. Without the fix the hosts
-	 *  deliver the Aux bus at full level whatever the layer mix says (they only honour the track's own mute).
-	 *  A build without the CLAP module or fixture has no real host to drive and the case has nothing to run. */
-	void routedOutputBusFollowsTheLayerMix()
-	{
-		if (!available(clap(), "clapinstrument")) { return; }
-		LayerBusRig rig;
-		QVERIFY(rig.build(deviceOf(QStringLiteral("clap"), QStringLiteral("clap_id"),
-			QStringLiteral("org.lmms.test.clap-instrument-multiout"))));
-		const auto unity = rig.play();
-		QCOMPARE(unity.first, AuxLevel);  // the fixture works and both buses are audible at unity
-		QCOMPARE(unity.second, AuxLevel);
-		checkLayerMuteAndLevel(rig);
-		checkLayerSolo(rig);
 	}
 
 	/*! The realtime rule on the paths MX-157 touches: the mixer's alignment pass (which walks the latent

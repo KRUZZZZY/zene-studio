@@ -3095,6 +3095,7 @@ tests/src/core/JournallingObjectRestoreTest.cpp
 tests/src/core/LadspaManagerTest.cpp
 tests/src/core/LadspaPortCountFixture.cpp
 tests/src/core/LanesUpconvertTest.cpp
+tests/src/core/LayerRoutedBusMixTest.cpp
 tests/src/core/LegacyPatternUpgradeTest.cpp
 tests/src/core/LegacyVst2ConversionTest.cpp
 tests/src/core/LfoControllerUserWaveTest.cpp
