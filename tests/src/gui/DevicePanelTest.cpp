@@ -726,6 +726,40 @@ private slots:
 		delete track;
 	}
 
+	/*! gui-1201: the Inspector's Gain readout shows the clip's own gain (ClipEdits, what clip.set_gain and the
+	 *  waveform's gain handle edit), not the source sample's amplification: +24 dB set on the clip reads
+	 *  +24.0 dB, live and on a rebuild, and an undo brings 0.0 dB back. */
+	void theInspectorGainReadoutFollowsTheClipGain()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		const std::vector<SampleFrame> frames(64, SampleFrame(0.1f, 0.1f));
+		clip->setSampleBuffer(std::make_shared<SampleBuffer>(frames.data(), frames.size(), 44100));
+
+		InspectorPanel inspector;
+		ShellSelection::instance()->setClip(clip);
+		inspector.rebuild();
+		auto* gain = childNamed<ReadoutField>(&inspector, QStringLiteral("Gain"));
+		QVERIFY(gain != nullptr);
+		QCOMPARE(gain->accessibleDescription(), QStringLiteral("0.0 dB"));
+
+		QVERIFY(run(QStringLiteral("clip.set_gain"), {{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("gain_db"), 24.0}}).ok);
+		gain->refresh();
+		QCOMPARE(gain->accessibleDescription(), QStringLiteral("24.0 dB"));
+		inspector.rebuild();
+		auto* rebuilt = childNamed<ReadoutField>(&inspector, QStringLiteral("Gain"));
+		QVERIFY(rebuilt != nullptr);
+		QCOMPARE(rebuilt->accessibleDescription(), QStringLiteral("24.0 dB"));
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		rebuilt->refresh();
+		QCOMPARE(rebuilt->accessibleDescription(), QStringLiteral("0.0 dB"));
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
 	/*! Q050-106 AC1/AC3: TRIGGERING the clip Process menu's Split Stereo action opens the
 	 *  destination dialog; filled with two distinct paths it writes both mono files (left
 	 *  and right samples, source rate and length) and leaves the clip's source alone. */
