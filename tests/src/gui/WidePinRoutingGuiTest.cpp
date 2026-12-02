@@ -100,6 +100,15 @@ T* findWidget(const std::function<bool(T*)>& match)
 	return nullptr;
 }
 
+//! With ZENE_PIN_SHOT set to a file path, the connector as drawn is saved there (the review's screenshot).
+void saveConnectorShot(QWidget* connector)
+{
+	const QString path = qEnvironmentVariable("ZENE_PIN_SHOT");
+	if (path.isEmpty()) { return; }
+	connector->resize(connector->sizeHint());
+	connector->grab().save(path, "PNG");
+}
+
 } // namespace
 
 class WidePinRoutingGuiTest : public QObject
@@ -231,12 +240,15 @@ private slots:
 		}
 		QVERIFY(connector != nullptr);
 		QCOMPARE(static_cast<int>(model->trackChannelCount()), 6);  // its rows are the bus's six speakers
+		saveConnectorShot(connector);
 
-		// Channels > Channels 5-6: one port.set_pins, one undo step.
+		// The Channels menu names the speakers (not "Channels 1-2"); Channels > Ls / Rs: one port.set_pins, one undo step.
 		QMenu* menu = connector->channelsMenu();
 		QCOMPARE(menu->actions().size(), 3);
+		QCOMPARE(menu->actions().at(0)->text(), QStringLiteral("L / R"));
+		QCOMPARE(menu->actions().at(1)->text(), QStringLiteral("C / LFE"));
 		QAction* entry = menu->actions().at(2);
-		QCOMPARE(entry->text(), QStringLiteral("Channels 5-6"));
+		QCOMPARE(entry->text(), QStringLiteral("Ls / Rs"));
 		QCOMPARE(entry->property("controlCommand").toString(), QStringLiteral("port.set_pins"));
 		entry->trigger();
 		QCOMPARE(pinsOf(m_target, amp, QStringLiteral("in")).join(QLatin1Char(',')), QStringLiteral("4:0,5:1"));
