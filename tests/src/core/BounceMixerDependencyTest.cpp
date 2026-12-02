@@ -241,6 +241,33 @@ private slots:
 		here->vcaModel()->setValue(0.5f);
 		QVERIFY(!control::renderMixerChanged(captured).isEmpty());
 	}
+
+	/*! Two strips downstream of the track's own, both fed by it and in one VCA group, trade places: neither the
+	 *  routing nor any audio state changed, only the order the mixer serializes them in - so the bounce lands. */
+	void swappingTwoPathStripsDoesNotRefuseTheBounce()
+	{
+		Track* source = trackWithClip(QStringLiteral("Swapped"));
+		const int routed = routedChannel(source);
+		const mix_ch_t busA = Engine::mixer()->createChannel();
+		const mix_ch_t busB = Engine::mixer()->createChannel();
+		Engine::mixer()->mixerChannel(busA)->setIsBus(true);
+		QVERIFY(Engine::mixer()->createChannelSend(static_cast<mix_ch_t>(routed), busA) != nullptr);
+		QVERIFY(Engine::mixer()->createChannelSend(static_cast<mix_ch_t>(routed), busB) != nullptr);
+		VcaGroup* group = Engine::mixer()->createVcaGroup(QStringLiteral("Buses"));
+		QVERIFY(group->addMember(busA));
+		QVERIFY(group->addMember(busB));
+
+		const control::RenderMixerState captured = control::captureRenderMixer({source});
+		const int idA = Engine::mixer()->mixerChannel(busA)->id();
+		QVERIFY(covers(captured, busA) && covers(captured, busB));
+		Engine::mixer()->moveChannelRight(busA);
+		QCOMPARE(Engine::mixer()->mixerChannel(busB)->id(), idA);  // the two strips did trade places
+		QVERIFY2(control::renderMixerChanged(captured).isEmpty(),
+			qPrintable(control::renderMixerChanged(captured)));
+		// Audio state on either one is still caught, by its stable id, after the swap.
+		Engine::mixer()->mixerChannel(busA)->m_volumeModel.setValue(0.5f);
+		QVERIFY(!control::renderMixerChanged(captured).isEmpty());
+	}
 };
 
 QTEST_GUILESS_MAIN(BounceMixerDependencyTest)

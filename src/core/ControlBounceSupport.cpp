@@ -28,12 +28,17 @@
 #include "ControlBounceSupport.h"
 
 #include <algorithm>
+#include <functional>
+#include <limits>
+#include <tuple>
 
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDomDocument>
 #include <QFileInfo>
+#include <QList>
 #include <QMap>
+#include <QPair>
 #include <QSet>
 #include <QStringList>
 #include <QTextStream>
@@ -175,21 +180,58 @@ int indexOfChannelId(int id, const std::vector<int>& idsByIndex)
 }
 
 //! @a element's route reference @a attribute - one channel position, or a comma-separated list of them (a
-//! bus's `sources`) - as the stable ids of the channels it names.
+//! bus's `sources`) - as the stable ids of the channels it names, in numeric order: the list's order is the
+//! strips' order, which is not state.
 void stableIdReferences(QDomElement& element, const std::vector<int>& idsByIndex, const QString& attribute)
 {
 	const QString text = element.attribute(attribute);
 	if (text.isEmpty()) { return; }
-	QStringList ids;
+	QList<QPair<int, QString>> ids;  // a part that is no number sorts after every id, by its text
 	for (const QString& part : text.split(QLatin1Char(','), Qt::SkipEmptyParts))
 	{
 		bool ok = false;
 		const int index = part.trimmed().toInt(&ok);
-		if (!ok) { ids.append(part); continue; }
+		if (!ok) { ids.append({std::numeric_limits<int>::max(), part}); continue; }
 		const int id = index >= 0 && index < static_cast<int>(idsByIndex.size()) ? idsByIndex[index] : -1;
-		ids.append(QString::number(id));
+		ids.append({id, QString::number(id)});
 	}
-	element.setAttribute(attribute, ids.join(QLatin1Char(',')));
+	std::sort(ids.begin(), ids.end());
+	QStringList sorted;
+	for (const auto& entry : ids) { sorted.append(entry.second); }
+	element.setAttribute(attribute, sorted.join(QLatin1Char(',')));
+}
+
+//! @a node as text, with no formatting, so two equal elements give equal text.
+QString nodeText(const QDomNode& node)
+{
+	QString text;
+	QTextStream stream(&text);
+	node.save(stream, 0);
+	return text;
+}
+
+//! @a channel's `send` and `sidechain-send` children, put in receiver-id order (`stableIdReferences` has
+//! already rewritten their `channel` to ids): the mixer writes them in the order they were made.
+void sortRouteChildren(QDomElement& channel)
+{
+	std::vector<QDomElement> routes;
+	for (QDomElement child = channel.firstChildElement(); !child.isNull(); child = child.nextSiblingElement())
+	{
+		if (child.tagName() == QLatin1String("send") || child.tagName() == QLatin1String("sidechain-send"))
+		{
+			routes.push_back(child);
+		}
+	}
+	for (QDomElement& route : routes) { channel.removeChild(route); }
+	std::sort(routes.begin(), routes.end(), [](const QDomElement& a, const QDomElement& b)
+	{
+		const auto key = [](const QDomElement& e)
+		{
+			return std::make_tuple(e.tagName(), e.attribute(QStringLiteral("channel")).toInt(), nodeText(e));
+		};
+		return key(a) < key(b);
+	});
+	for (const QDomElement& route : routes) { channel.appendChild(route); }
 }
 
 /*! One channel element, made comparable: `num` is its position, and `name`, `color`, `note` and `metermode`
@@ -212,6 +254,7 @@ void normalizeChannel(QDomElement& channel, const std::vector<int>& idsByIndex)
 			stableIdReferences(child, idsByIndex, QStringLiteral("sources"));
 		}
 	}
+	sortRouteChildren(channel);
 }
 
 /*! Every channel @a index and, transitively, every channel its audio flows on to: an enabled regular send
@@ -284,9 +327,8 @@ QString latencyText(MixerChannel* channel, const std::vector<int>& idsByIndex)
 		.arg(hardwareio::insertLatency(*channel)).arg(channel->offsetFrames()).arg(edges.join(QLatin1Char(',')));
 }
 
-//! Keeps the VCA groups a channel on the render's path belongs to - and the groups those are nested in, whose
-//! own gain scales them - and drops every other group, whose gain no path channel hears.
-void keepPathVcaGroups(Mixer* mixer, QDomElement& root, const QSet<int>& onPath, const std::vector<int>& idsByIndex)
+//! The ids of the VCA groups a channel on the render's path is a member of.
+QSet<int> collectPathVcaGroups(Mixer* mixer, const QSet<int>& onPath, const std::vector<int>& idsByIndex)
 {
 	QSet<int> kept;
 	for (VcaGroup* group : mixer->vcaGroups())
@@ -300,34 +342,79 @@ void keepPathVcaGroups(Mixer* mixer, QDomElement& root, const QSet<int>& onPath,
 			}
 		}
 	}
+	return kept;
+}
+
+//! Adds to @a kept the groups those are nested in, transitively: a parent's own gain scales its children.
+void addParentVcaGroups(Mixer* mixer, QSet<int>* kept)
+{
 	for (bool grew = true; grew;)
 	{
 		grew = false;
 		for (VcaGroup* group : mixer->vcaGroups())
 		{
-			if (!kept.contains(group->id()) || group->parentId() < 0 || kept.contains(group->parentId())) { continue; }
-			kept.insert(group->parentId());
+			if (!kept->contains(group->id()) || group->parentId() < 0 || kept->contains(group->parentId())) { continue; }
+			kept->insert(group->parentId());
 			grew = true;
 		}
 	}
-	for (QDomElement element = root.firstChildElement(QStringLiteral("vcagroup")); !element.isNull();)
+}
+
+//! One kept group, made comparable: its name is a label, not a gain, and its members are stable ids in order.
+void normalizeVcaGroup(QDomElement& group, const std::vector<int>& idsByIndex)
+{
+	group.removeAttribute(QStringLiteral("name"));
+	std::vector<QDomElement> members;
+	for (QDomElement member = group.firstChildElement(QStringLiteral("member")); !member.isNull();
+		 member = member.nextSiblingElement(QStringLiteral("member")))
 	{
-		const QDomElement next = element.nextSiblingElement(QStringLiteral("vcagroup"));
-		if (!kept.contains(element.attribute(QStringLiteral("id")).toInt()))
-		{
-			root.removeChild(element);
-		}
-		else
-		{
-			element.removeAttribute(QStringLiteral("name"));  // a label, not a gain
-			for (QDomElement member = element.firstChildElement(QStringLiteral("member")); !member.isNull();
-				 member = member.nextSiblingElement(QStringLiteral("member")))
-			{
-				stableIdReferences(member, idsByIndex, QStringLiteral("channel"));
-			}
-		}
+		stableIdReferences(member, idsByIndex, QStringLiteral("channel"));
+		members.push_back(member);
+	}
+	for (QDomElement& member : members) { group.removeChild(member); }
+	std::sort(members.begin(), members.end(), [](const QDomElement& a, const QDomElement& b)
+	{
+		return a.attribute(QStringLiteral("channel")).toInt() < b.attribute(QStringLiteral("channel")).toInt();
+	});
+	for (const QDomElement& member : members) { group.appendChild(member); }
+}
+
+/*! Takes every @a tag child out of @a root, and returns the text of the ones @a keep accepts (it may normalize
+ *  them) by their `id` - so what they say is hashed in id order, not in the strips' or groups' position order. */
+QMap<int, QString> takeKeyedElements(QDomElement& root, const QString& tag, const std::function<bool(QDomElement&)>& keep)
+{
+	QMap<int, QString> taken;
+	QDomElement element = root.firstChildElement(tag);
+	while (!element.isNull())
+	{
+		const QDomElement next = element.nextSiblingElement(tag);
+		root.removeChild(element);
+		if (keep(element)) { taken.insert(element.attribute(QStringLiteral("id")).toInt(), nodeText(element)); }
 		element = next;
 	}
+	return taken;
+}
+
+//! The text of the groups in @a kept, by group id; every other group is dropped, since no path channel hears it.
+QMap<int, QString> normalizeKeptVcaGroups(QDomElement& root, const QSet<int>& kept, const std::vector<int>& idsByIndex)
+{
+	return takeKeyedElements(root, QStringLiteral("vcagroup"), [&](QDomElement& group)
+	{
+		if (!kept.contains(group.attribute(QStringLiteral("id")).toInt())) { return false; }
+		normalizeVcaGroup(group, idsByIndex);
+		return true;
+	});
+}
+
+//! The text of the channels in @a onPath, by stable id; a channel no id names is dropped.
+QMap<int, QString> normalizePathChannels(QDomElement& root, const QSet<int>& onPath, const std::vector<int>& idsByIndex)
+{
+	return takeKeyedElements(root, QStringLiteral("mixerchannel"), [&](QDomElement& channel)
+	{
+		if (!onPath.contains(channel.attribute(QStringLiteral("id")).toInt())) { return false; }
+		normalizeChannel(channel, idsByIndex);
+		return true;
+	});
 }
 
 /*! The state the channels @a channels name render the audio through: their own persisted state, the mixer's
@@ -348,17 +435,13 @@ QByteArray mixerState(const std::vector<int>& channels)
 	mixer->saveSettings(document, root);
 	QSet<int> onPath;
 	for (const int id : channels) { onPath.insert(id); }
-	for (QDomElement channel = root.firstChildElement(QStringLiteral("mixerchannel")); !channel.isNull();)
-	{
-		const QDomElement next = channel.nextSiblingElement(QStringLiteral("mixerchannel"));
-		if (onPath.contains(channel.attribute(QStringLiteral("id")).toInt())) { normalizeChannel(channel, idsByIndex); }
-		else { root.removeChild(channel); }
-		channel = next;
-	}
-	keepPathVcaGroups(mixer, root, onPath, idsByIndex);
-	QString text;
-	QTextStream stream(&text);
-	document.save(stream, 1);
+	const QMap<int, QString> pathChannels = normalizePathChannels(root, onPath, idsByIndex);
+	QSet<int> keptGroups = collectPathVcaGroups(mixer, onPath, idsByIndex);
+	addParentVcaGroups(mixer, &keptGroups);
+	const QMap<int, QString> groups = normalizeKeptVcaGroups(root, keptGroups, idsByIndex);
+	QString text = nodeText(root);  // what is left: the mixer's other sections, in the order it writes them
+	for (const QString& channel : pathChannels) { text += channel; }
+	for (const QString& group : groups) { text += group; }
 	QSet<int> latency;
 	for (const int id : channels) { addLatencyChannels(indexOfChannelId(id, idsByIndex), idsByIndex, &latency); }
 	QMap<int, QString> upstream;  // by stable id, so the strip's position cannot reorder it
