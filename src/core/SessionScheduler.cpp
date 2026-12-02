@@ -24,6 +24,7 @@
 
 #include "SessionScheduler.h"
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 
@@ -428,7 +429,9 @@ void SessionScheduler::advanceClock( const SessionClockContext& snapshot,
 		m_wasRunning = true;
 		return;
 	}
-	if( snapshot.framesPerTick <= 0.0f )
+	// A NaN or infinite framesPerTick passes `<= 0.0f` (every comparison with
+	// NaN is false) and must not reach the integer conversion below.
+	if( !std::isfinite( snapshot.framesPerTick ) || snapshot.framesPerTick <= 0.0f )
 	{
 		return;
 	}
@@ -439,8 +442,11 @@ void SessionScheduler::advanceClock( const SessionClockContext& snapshot,
 		m_wasRunning = false;
 	}
 	m_freeRunFrames += static_cast<double>( framesThisPeriod );
-	m_positionTicks = static_cast<tick_t>(
-		m_freeRunFrames / static_cast<double>( snapshot.framesPerTick ) );
+	const double ticks = m_freeRunFrames / static_cast<double>( snapshot.framesPerTick );
+	// Free-run frames grow without bound, so the quotient can leave tick_t's
+	// range: converting such a double is undefined. Saturate at the limit.
+	m_positionTicks = ticks >= static_cast<double>( std::numeric_limits<tick_t>::max() )
+		? std::numeric_limits<tick_t>::max() : static_cast<tick_t>( ticks );
 }
 
 
