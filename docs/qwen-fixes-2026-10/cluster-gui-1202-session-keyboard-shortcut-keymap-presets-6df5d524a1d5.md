@@ -102,9 +102,10 @@ dialog after the test drove the real widgets: the table (Scope/ID/Keys/Default/O
 row ending `Set Keys... Unbind Reset | Bind a Plug-in... Export... Import... Presets... ▾ Reset All Refresh Close`, and
 the Results log showing both applies - `Ableton Live: done ... Preset: ableton-live ... Backup:
 .../shortcuts-backup-20261202-135813-302.json` followed by `Accessibility: done`. The capture is
-`window.screenshot window=active` when the platform reports the dialog active, else the dialog's own `grab()`; the
-offscreen platform reports no active window (`QWARN ... does not support raise()`), so the fallback painted the real
-widget - the same mechanism `TrackManagerCpuColumnCaptureTest` records.
+`window.screenshot window=active` when the platform reports the dialog active, else the dialog's own `grab()` - the
+same pair `TrackManagerCpuColumnCaptureTest` records. The offscreen platform does not support `raise()` (`QWARN ...
+does not support raise()` in the run log), and the image is 1040x640, the dialog's own size rather than the main
+window's, so what the PNG shows is the dialog either way.
 
 ## Self-check
 
