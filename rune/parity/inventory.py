@@ -200,9 +200,14 @@ def equivalent_errors(r, tests):
     solid = [e for e in evidence if not e.startswith(("ci:", "command rows of group ")) and verify_evidence(e, tests) is None]
     if r["kind"] != "group" and not solid:
         errs.append(f"{where}: equivalent without verifiable evidence (test: or path:line)")
-    if "proof" in r and r["proof"] != FAKE_ONLY:
-        errs.append(f"{where}: proof is {r['proof']!r}; the only value is {FAKE_ONLY!r} (leave it out when a real engine proved the row)")
-    return errs
+    return errs + proof_errors(r, where)
+
+
+def proof_errors(r, where):
+    """`proof` says one thing only: the row's tests ran against the fake engine alone."""
+    if r.get("proof", FAKE_ONLY) == FAKE_ONLY:
+        return []
+    return [f"{where}: proof is {r['proof']!r}; the only value is {FAKE_ONLY!r} (leave it out when a real engine proved the row)"]
 
 
 def check_row(r, tests):
