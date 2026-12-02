@@ -126,6 +126,9 @@ the recipe in its own header (`rederive.log`, EXIT=0, 1 line added) - a hand-edi
   the state the interaction left: the rows, the summary line and the panel. Driver:
   `ctest -R UndoHistoryPanelTest --output-on-failure` from `build/tests` (`test-2-green.log`, TEST_EXIT=0); the
   test prints the capture path (`capturePanel`, `UndoHistoryPanelTest.cpp:86`).
+* **The checks themselves.** `submit_check.py` on this worktree: `RESULT: PASS - submit`, `EXIT=0`, every item PASS
+  including "tests added or changed - tests/src/gui/UndoHistoryPanelTest.cpp" (log `submit-1.log`);
+  `feature_check.py` after the fix: `RESULT: PASS`, all eight rows PASS, `EXIT=0` (`gates-2.log`).
 
 ## Other findings
 
