@@ -4079,6 +4079,10 @@ docs/qwen-fixes-2026-10/cluster-ci-8764ffa3b495466c-port.md
 # itemDelegate(index) on Qt 5, and Train51Portability compiles both with -Werror and keeps
 # both failing controls.
 docs/qwen-fixes-2026-10/cluster-ci-a70284ef7d26941c-port.md
+# The committed red control: materialises bb6b77b17a^'s RowTableViewTest.cpp into a scratch
+# source root and runs the HEAD Train51Portability checker there (exit 1 = defect reproduced).
+tests/row-delegate-prefix-control.py
+docs/qwen-fixes-2026-10/cluster-ci-a70284ef7d26941c-port.proof.json
 
 # Cluster ci-3eb9bda8aa6785a3-port: mingw64 unused gig allocation helper; report records the guard and the no-POSIX-hook compile check.
 docs/qwen-fixes-2026-10/cluster-ci-3eb9bda8aa6785a3-port.md
