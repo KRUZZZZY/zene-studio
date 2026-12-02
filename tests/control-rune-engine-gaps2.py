@@ -24,6 +24,9 @@ so one check's project never reaches the next.
  5. note-audition         note.audition_start sounds one note through the track's instrument and channel with the
                           transport stopped (read on the master's meter), note.audition_stop releases it,
                           duration_ms releases it by itself, a track with no instrument is refused.
+ 6. revisions-restore-reload  revisions.restore {reload: true} (W11): the session is the restored revision, the
+                          replaced file comes back the same way; without reload the reply says the session was
+                          not reloaded.
 
 Usage: control-rune-engine-gaps2.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -233,6 +236,41 @@ def check_note_audition(session, recorder, instance):
                    "%r" % session.result("control.undo_depth"))
 
 
+def check_revisions_restore_reload(session, recorder, instance):
+    """revisions.restore with reload: the session is the restored revision, not only the file."""
+    path = os.path.join(instance.tmp, "revisions.mmp")
+    session.result("transport.set_tempo", {"bpm": 140})
+    session.result("project.save", {"path": path})
+    session.result("transport.set_tempo", {"bpm": 100})
+    session.result("project.save", {"path": path})
+    ids = [entry.get("id") for entry in session.result("revisions.list", {"include_git": False}).get("revisions") or []]
+    recorder.check("revisions-reload: the first save is revision 0", "rev0" in ids, "%r" % ids)
+    plain = session.result("revisions.restore", {"id": "rev0"})
+    recorder.check("revisions-reload: without reload the session is unchanged, and the reply says so",
+                   session.result("transport.get_state").get("tempo") == 100 and plain.get("session_reloaded") is False,
+                   "tempo=%r reply keys=%r" % (session.result("transport.get_state").get("tempo"), sorted(plain)))
+    # That restore rotated the 100 BPM file in as revision 0; the session is still the 100 BPM one.
+    session.result("transport.set_tempo", {"bpm": 90})
+    session.result("project.save", {"path": path})  # live 90; rev0 is the restored 140 file
+    reply = session.call("revisions.restore", {"id": "rev0", "reload": True})
+    recorder.check("revisions-reload: revisions.restore takes reload", reply.get("ok") is True, "%r" % (reply,))
+    if reply.get("ok") is not True:
+        return
+    result = reply["result"]
+    recorder.check("revisions-reload: the session is the restored revision",
+                   result.get("session_reloaded") is True
+                   and session.result("transport.get_state").get("tempo") == 140, "tempo=%r session_reloaded=%r"
+                   % (session.result("transport.get_state").get("tempo"), result.get("session_reloaded")))
+    back = session.result("revisions.restore", {"id": "rev0", "reload": True})
+    recorder.check("revisions-reload: restoring rev0 with reload puts the replaced file and session back",
+                   back.get("session_reloaded") is True and session.result("transport.get_state").get("tempo") == 90,
+                   "tempo=%r" % session.result("transport.get_state").get("tempo"))
+    other = session.call("revisions.restore", {"project": os.path.join(instance.tmp, "elsewhere.mmp"), "id": "rev0",
+                                               "reload": True})
+    recorder.check("revisions-reload: reload for a project that is not open is refused (invalid_args)",
+                   other.get("ok") is False and other.get("error", {}).get("kind") == "invalid_args", "%r" % (other,))
+
+
 def pattern_names(session):
     return [track["name"] for track in session.result("pattern.get_state").get("tracks", [])]
 
@@ -320,6 +358,7 @@ CHECKS = [
     ("carla-without-runtime", check_carla_without_runtime),
     ("project-notes", check_project_notes),
     ("note-audition", check_note_audition),
+    ("revisions-restore-reload", check_revisions_restore_reload),
 ]
 
 
