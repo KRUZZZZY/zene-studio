@@ -465,23 +465,23 @@
   },
   "window.layout_save": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_save' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   "window.layout_project_apply": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_project_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   "shortcuts.list": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.list' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   "window.layout_project_save": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_project_save' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   "window.fullscreen": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.fullscreen' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   "stem.job_start": {
    "status": "equivalent",
@@ -505,7 +505,7 @@
   },
   "window.layout_apply": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   "stem.job_cancel": {
    "status": "blocked",
@@ -549,6 +549,222 @@
     "test:a_cards_more_section_sets_options_aliases_an_impulse_response_and_a_recorder",
     "test:real_engine_card_more_and_the_track_column",
     "rune/app/src/desk_edit.rs:63"
+   ]
+  },
+  "collab.show_panel": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'collab.show_panel' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "shortcuts.export": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.export' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+  },
+  "shortcuts.import": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.import' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+  },
+  "shortcuts.preset_apply": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.preset_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+  },
+  "shortcuts.reset": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.reset' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+  },
+  "shortcuts.set": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+  },
+  "task.show": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'task.show' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.accessibility_report": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.accessibility_report' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.ask": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.ask' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.attach": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.attach' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.attach_all": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.attach_all' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.command_palette": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.command_palette' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.detach": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.detach' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.detach_all": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.detach_all' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.focus_panel": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.focus_panel' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.get_state": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.get_state' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.header_get": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.header_get' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.header_set": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.header_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.input_meters": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.input_meters' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.large_clock": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.large_clock' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.livecode": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.livecode' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.mixer_zones": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.mixer_zones' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.modulators": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.modulators' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.note_editor_set": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.note_editor_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.phase_scope": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.phase_scope' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.pin": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.pin' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.progression": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.progression' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.sample_editor": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.sample_editor' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.screenshot": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.screenshot' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.select": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.select' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.set_view": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.set_view' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.settings": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.settings' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.shortcuts": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.shortcuts' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.start_hub": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.start_hub' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.stay_on_top": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.stay_on_top' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.step_grid": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.step_grid' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.tempo_map": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tempo_map' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.tidy": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tidy' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.toggle": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.toggle' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.tool_menu": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tool_menu' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.tuner": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tuner' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.undo_history": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.undo_history' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.update_check": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.update_check' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.update_download_page": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.update_download_page' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.whats_new": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.whats_new' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+  },
+  "window.item_list": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `not_found` for every surface (clips: 'there is no arranger: this instance has no interface'; measured on 0.4.0-alpha.8838, asserted by test:real_engine_item_lists_w16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)): the command opens the Qt window's own panel. Rune builds the six lists itself from the engine's reads (see item-list-panel)"
+  },
+  "control.surface_report": {
+   "status": "blocked",
+   "blocked_by": "serve mode refuses it ('this instance has no GUI': the report compares the Qt window's actions with the command surface; measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json))"
+  },
+  "project.notes_get": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/notes.rs:65",
+    "test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine",
+    "test:real_engine_notes_and_restore_reopen_w16"
+   ]
+  },
+  "project.notes_set": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/notes.rs:129",
+    "test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine",
+    "test:real_engine_notes_and_restore_reopen_w16"
+   ]
+  },
+  "revisions.restore": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_file.rs:176",
+    "rune/app/src/proj_run.rs:257",
+    "rune/app/src/ptools_lists.rs:97",
+    "test:restore_and_reopen_makes_the_session_the_revision_in_one_engine_call",
+    "test:real_engine_notes_and_restore_reopen_w16",
+    "test:real_engine_files_and_projects_complete",
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
    ]
   }
  },
@@ -1094,9 +1310,9 @@
    "groups": [
     "window"
    ],
-   "status": "blocked",
-   "note": "W10: the footer's Tools button lists the tool windows; any dock panel floats in an in-window layer",
-   "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out)). Built: any dock panel floats in an in-window layer with attach (Float or Dock Panel), pins and Keep on Top for the window (test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again): Controller Rack (Devices > Control), Scales and Keymaps (Harmony), the piano roll and Perform Mode (Launcher) float that way. Rune can open secondary OS windows (App::window), but each has its own state and runtime and the panels are views of the one App state, so a panel in a second OS window was not built"
+   "status": "deferred",
+   "note": "W10: the footer's Tools button lists the tool windows; any dock panel floats in an in-window layer. Built: any dock panel floats in an in-window layer with attach (Float or Dock Panel), pins and Keep on Top for the window (test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again): Controller Rack (Devices > Control), Scales and Keymaps (Harmony), the piano roll and Perform Mode (Launcher) float that way. Rune can open secondary OS windows (App::window), but each has its own state and runtime and the panels are views of the one App state, so a panel in a second OS window was not built. W16: Project Notes is now a dock tab (Lists > Notes) that floats the same way. Not built: a panel in a second OS window",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -1576,13 +1792,14 @@
     "arrangement"
    ],
    "status": "equivalent",
-   "note": "W11: the Tools panel and menu (Ctrl+Shift+J). Revisions (restore asks first, compare with now), Clip List (the engine's own search; select, delete), Sections (select, edit, remove, add), Project Files (relink, collect media) as lists whose row actions are the engine's commands, as the Qt CommandListDialog; Next/Previous Transient, Collect Media, Save as Template, Import Tracks and Hand Off as the Project menu's entries (the '...' ones open the command's form, as in Qt). On a real engine every list equals the engine's read and a revision is compared and restored, a section removed. Measured: revisions.restore replaces the file and adds one undo step but leaves the session as it was (tempo unchanged) until the file is reopened",
+   "note": "W11: the Tools panel and menu (Ctrl+Shift+J). Revisions (restore asks first, compare with now), Clip List (the engine's own search; select, delete), Sections (select, edit, remove, add), Project Files (relink, collect media) as lists whose row actions are the engine's commands, as the Qt CommandListDialog; Next/Previous Transient, Collect Media, Save as Template, Import Tracks and Hand Off as the Project menu's entries (the '...' ones open the command's form, as in Qt). On a real engine every list equals the engine's read and a revision is compared and restored, a section removed. Measured: revisions.restore replaces the file and adds one undo step but leaves the session as it was (tempo unchanged) until the file is reopened. W16: Project > Versions also offers Restore and reopen (revisions.restore with reload: the engine reopens the restored file, so the session is the revision; asked first, unsaved changes named; test:restore_and_reopen_makes_the_session_the_revision_in_one_engine_call, test:real_engine_notes_and_restore_reopen_w16). The Tools list's Restore stays the plain restore, as the Qt list's",
    "evidence": [
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
     "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
     "test:every_row_action_button_and_entry_fits_its_commands_argument_schema",
     "rune/app/src/ptools_lists.rs:98",
-    "rune/app/src/ptools.rs:114"
+    "rune/app/src/ptools.rs:114",
+    "test:real_engine_notes_and_restore_reopen_w16"
    ]
   },
   {
@@ -1717,9 +1934,9 @@
     "video",
     "collab"
    ],
-   "status": "blocked",
-   "note": "W10 built the footer's Tools button (and Window > Tools): the Qt Tools menu's thirteen entries in its order, each opening where the tool lives in Rune: Controller Rack and Modulators (Devices), Scales and Keymaps, Progression and Tuner (Harmony), Classic Piano Roll, Undo History, Tempo Map (Arrangement), Large Clock, Video (Audio panel) (test:the_tools_button_lists_the_qt_tools_and_opens_their_panels). Live Code and Collaboration open W12's Studio views (wave-3 integration: one panel each; test:the_tools_menu_opens_live_code_and_collaboration_in_the_studio_panel). Not built: Project Notes, which says why it is missing",
-   "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
+   "status": "deferred",
+   "note": "W10 built the footer's Tools button (and Window > Tools): the Qt Tools menu's thirteen entries in its order, each opening where the tool lives in Rune: Controller Rack and Modulators (Devices), Scales and Keymaps, Progression and Tuner (Harmony), Classic Piano Roll, Undo History, Tempo Map (Arrangement), Large Clock, Video (Audio panel) (test:the_tools_button_lists_the_qt_tools_and_opens_their_panels). Live Code and Collaboration open W12's Studio views (wave-3 integration: one panel each; test:the_tools_menu_opens_live_code_and_collaboration_in_the_studio_panel). W16: Project Notes opens the Notes tab (project.notes_get/_set; test:the_tools_button_lists_the_qt_tools_and_opens_their_panels presses the entry and finds the Notes tab). All thirteen entries open a Rune panel; deferred because Project Notes is a plain-text editor (see project-notes) and the entries were pressed in the demo and against the fake engine only",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2974,9 +3191,12 @@
    "area": "Projects",
    "title": "Project notes window",
    "source": "src/gui/ProjectNotes.cpp:52",
-   "groups": [],
-   "status": "blocked",
-   "blocked_by": "no engine command reads or writes the project notes: project.open reports /song/projectnotes as unclaimed (kept, not modelled) and control.commands_list has none (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #3)"
+   "groups": [
+    "project"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "built (W16, on the engine's new project.notes_get / project.notes_set): File > Project Notes and Tools > Project Notes open the Notes tab of the Lists dock: the project's notes read from the engine, typed in a multi-line editor, Save writes them as one engine undo step (named Project: Notes Set), Revert rereads; the editor follows undo, a reopened project and another connection's edit unless something unsaved is typed; notes are kept by the project file (test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine on the fake engine; test:real_engine_notes_and_restore_reopen_w16 on a real engine: one undo step, another connection's notes followed, undone twice, saved, and back after reopening a revision). Short of the Qt window (src/gui/ProjectNotes.cpp): the editor is plain text. Qt's has bold, italic, underline, font family and size, text colour, alignment and lists; Rune shows formatted notes as their text, says so, and asks before a save replaces the formatting with plain text. Two engine defects are worked around, not fixed: a notes_set with unchanged text leaves the journal refusing the next undo (never sent; reproduction ~/.cache/zene-tmp/rune-w16/probe/repro_notes.py) and text of 1,048,576 bytes, inside the documented limit, gets no reply (refused here above 1,000,000 bytes; reproduction ~/.cache/zene-tmp/rune-w16/probe/repro_notes_size.py)"
   },
   {
    "kind": "qt_workflow",
@@ -3111,10 +3331,17 @@
    "area": "Lists",
    "title": "Generic item list panel (clip list, markers)",
    "source": "src/gui/ItemListPanel.cpp:245",
-   "groups": [],
+   "groups": [
+    "window",
+    "clip",
+    "note",
+    "automation",
+    "comp",
+    "rack"
+   ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built: the Qt panel is an editable table beside a canvas for six surfaces (notes, controller points, XY pad, comp segments, clips, automation points; window.item_list belongs to the Qt window). Rune edits the same items on its drawn editors and through the track manager, but has no table view of them"
+   "note": "built (W16): a reusable table view (rune/app/src/table.rs: arrow keys, Home/End, Shift and Ctrl selection, F2 or typing edits a cell, Enter commits and moves down, Escape cancels, Insert and Delete, a status line that says each refusal) and the Lists dock tab (Window > Item List, Ctrl+Shift+B; one entry per surface) with the Qt panel's six surfaces, each built from the engine's reads and edited through the engine's commands, one undo step per edit: clips (position, length, name; clip.move, clip.resize, clip.add, clip.delete), notes of the open clip (position, length, key by name or number, velocity; note.edit, note.add, note.remove), automation points (position, value as a share of the range; automation.move_point, add_point, remove_point), controller points of the open clip's lane (clip.controllers_set), comp segments (comp.move_edge, comp.select), the XY pad's two macros (rack.macro_set). Tests: test:the_table_moves_selects_edits_steps_inserts_and_removes_from_the_keyboard, test:the_item_list_opens_from_the_window_menu_and_its_chord_and_is_a_named_grid, test:the_clip_list_types_steps_inserts_and_removes_and_shares_the_arrangers_selection, test:the_note_list_types_pitch_and_velocity_and_refuses_what_the_roll_refuses (demo and fake engine), test:the_automation_list_moves_points_by_position_and_share_of_the_range, test:the_controller_list_rewrites_the_lane_in_one_command_an_edit, test:the_comp_list_edits_segments_with_comp_select, test:the_xy_list_sets_each_axis_macro (fake engine); test:real_engine_item_lists_w16 (real engine: every list equals the engine's read, a typed cell is one undo step read afresh on a second connection). Short of the Qt panel (src/gui/ItemListPanel.cpp, ItemListSurfaceSources.cpp): no expression-lane column in the note list; positions are typed as bar.beat.tick only (Qt also takes ticks '768t' and time '0:08.5'); velocity is 1..127 (Qt 0..200); the list is opened from the Window menu or its shortcut, not from a List button on each canvas (Qt's Ctrl+Shift+L is Rune's Launcher); it is a dock tab, so it replaces the dock panel beside the canvas unless floated; the automation and controller lists do not share a selection with their canvas (clips and notes do); the engine's own window.item_list is the Qt window's (blocked row)"
   },
   {
    "kind": "qt_workflow",

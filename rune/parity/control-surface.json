@@ -1,13 +1,13 @@
 {
  "schema": 1,
- "captured_at": "2026-11-29T01:50:44+00:00",
+ "captured_at": "2026-12-02T20:41:09+00:00",
  "how": "rune/parity/capture_surface.py: zene --engine in a sandbox (own HOME, --config, Dummy audio)",
  "engine_binary": "zene",
- "engine_version": "0.4.0-alpha.8823+a400ea3",
+ "engine_version": "0.4.0-alpha.8838+db69d59",
  "interface": "none",
  "proto": 1,
- "count": 948,
- "group_count": 78,
+ "count": 955,
+ "group_count": 79,
  "groups": {
   "app": 13,
   "arrangement": 15,
@@ -47,14 +47,15 @@
   "modulator": 12,
   "monitor": 1,
   "mts": 7,
-  "note": 58,
+  "note": 60,
   "oop": 5,
   "osc": 3,
   "patcher": 2,
+  "pattern": 3,
   "pdc": 2,
   "plugin": 58,
   "port": 3,
-  "project": 38,
+  "project": 40,
   "rack": 21,
   "range": 13,
   "record": 24,
@@ -93,7 +94,9 @@
    "id": "app.about",
    "group": "app",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "app.ask",
@@ -106,7 +109,8 @@
    "group": "app",
    "mutating": false,
    "requires": [
-    "display"
+    "display",
+    "interface"
    ]
   },
   {
@@ -115,7 +119,8 @@
    "mutating": false,
    "requires": [
     "display",
-    "human"
+    "human",
+    "interface"
    ]
   },
   {
@@ -135,7 +140,8 @@
    "group": "app",
    "mutating": false,
    "requires": [
-    "display"
+    "display",
+    "interface"
    ]
   },
   {
@@ -178,7 +184,9 @@
    "id": "arrangement.fit_tracks",
    "group": "arrangement",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "arrangement.get_state",
@@ -214,7 +222,9 @@
    "id": "arrangement.nudge",
    "group": "arrangement",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "arrangement.ruler_lanes",
@@ -226,7 +236,9 @@
    "id": "arrangement.scroll",
    "group": "arrangement",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "arrangement.select_clip",
@@ -238,31 +250,41 @@
    "id": "arrangement.set_tool",
    "group": "arrangement",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "arrangement.zoom",
    "group": "arrangement",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "arrangement.zoom_back",
    "group": "arrangement",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "arrangement.zoom_forward",
    "group": "arrangement",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "arrangement.zoom_toggle",
    "group": "arrangement",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "audio.device_list",
@@ -328,7 +350,9 @@
    "id": "automation.editor_mode",
    "group": "automation",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "automation.get_state",
@@ -1132,7 +1156,9 @@
    "id": "collab.show_panel",
    "group": "collab",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "collab.stop",
@@ -2437,6 +2463,18 @@
    "requires": []
   },
   {
+   "id": "note.audition_start",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.audition_stop",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
    "id": "note.copy",
    "group": "note",
    "mutating": false,
@@ -2821,6 +2859,24 @@
    "requires": []
   },
   {
+   "id": "pattern.get_state",
+   "group": "pattern",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "pattern.track_add",
+   "group": "pattern",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "pattern.track_remove",
+   "group": "pattern",
+   "mutating": true,
+   "requires": []
+  },
+  {
    "id": "pdc.report",
    "group": "pdc",
    "mutating": false,
@@ -3147,14 +3203,17 @@
    "group": "plugin",
    "mutating": false,
    "requires": [
-    "display"
+    "display",
+    "interface"
    ]
   },
   {
    "id": "plugin.selected_load",
    "group": "plugin",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "plugin.slice_get",
@@ -3338,6 +3397,18 @@
   },
   {
    "id": "project.new_document",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.notes_get",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.notes_set",
    "group": "project",
    "mutating": true,
    "requires": []
@@ -4510,25 +4581,33 @@
    "id": "shortcuts.export",
    "group": "shortcuts",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "shortcuts.import",
    "group": "shortcuts",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "shortcuts.list",
    "group": "shortcuts",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "shortcuts.preset_apply",
    "group": "shortcuts",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "shortcuts.preset_list",
@@ -4540,13 +4619,17 @@
    "id": "shortcuts.reset",
    "group": "shortcuts",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "shortcuts.set",
    "group": "shortcuts",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "stem.get_state",
@@ -4648,7 +4731,9 @@
    "id": "task.show",
    "group": "task",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "telemetry.consent",
@@ -5393,7 +5478,9 @@
    "id": "video.window_show",
    "group": "video",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "view.announcements",
@@ -5453,7 +5540,9 @@
    "id": "window.accessibility_report",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.appearance",
@@ -5465,73 +5554,97 @@
    "id": "window.ask",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.attach",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.attach_all",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.command_palette",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.detach",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.detach_all",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.focus_panel",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.fullscreen",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.get_state",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.header_get",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.header_set",
    "group": "window",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.input_meters",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.item_list",
@@ -5543,13 +5656,17 @@
    "id": "window.large_clock",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.layout_apply",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.layout_list",
@@ -5561,7 +5678,9 @@
    "id": "window.layout_project_apply",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.layout_project_clear",
@@ -5573,7 +5692,9 @@
    "id": "window.layout_project_save",
    "group": "window",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.layout_remove",
@@ -5585,13 +5706,17 @@
    "id": "window.layout_save",
    "group": "window",
    "mutating": true,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.livecode",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.mixer_view",
@@ -5603,145 +5728,193 @@
    "id": "window.mixer_zones",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.modulators",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.note_editor_set",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.phase_scope",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.pin",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.progression",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.sample_editor",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.screenshot",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.select",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.set_view",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.settings",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.shortcuts",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.start_hub",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.stay_on_top",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.step_grid",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.tempo_map",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.tidy",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.toggle",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.tool_menu",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.tuner",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.undo_history",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.update_check",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.update_download_page",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "window.whats_new",
    "group": "window",
    "mutating": false,
-   "requires": []
+   "requires": [
+    "interface"
+   ]
   },
   {
    "id": "workflow.list",
