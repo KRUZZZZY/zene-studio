@@ -25,6 +25,7 @@
 #include "CommandLists.h"
 
 #include "CommandListBuild.h"
+#include "ShortcutPresets.h"
 
 namespace lmms::gui::CommandLists
 {
@@ -216,8 +217,17 @@ ListSpec shortcuts()
 	ListExtra resetAll = extra("Reset All", "shortcuts.reset", {}, false);
 	resetAll.confirm = true;
 	// Q050-055.2: a chosen plug-in gets a row of its own once it has a key.
+	// gui-1202: the shipped maps the Keyboard Shortcuts page offers (Q050-202) are reachable from this editor too -
+	// one Presets... menu of shortcuts.preset_apply calls, not four buttons, so the sweep's editor has the control.
+	ListExtra presets = extra("Presets...", "shortcuts.preset_apply", {}, false);
+	for (const ShortcutPreset& preset : shortcutPresets())
+	{
+		presets.menu.append(ListMenuEntry{preset.name,
+			CommandCall{QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), preset.id}}, {}, QString(), false},
+			preset.description, QStringLiteral("shortcutPreset_%1").arg(preset.id)});
+	}
 	out.extras = {extra("Bind a Plug-in...", "shortcuts.bind_plugin"), extra("Export...", "shortcuts.export"),
-		extra("Import...", "shortcuts.import"), resetAll};
+		extra("Import...", "shortcuts.import"), presets, resetAll};
 	return out;
 }
 
