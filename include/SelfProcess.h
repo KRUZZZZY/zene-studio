@@ -49,6 +49,17 @@ LMMS_EXPORT void startSelfChild(QProcess& process, const QStringList& arguments)
 //! MMPZ_GIT_RENDERER_ARGS): the inherited `-c <file>`, as one shell-quoted string; empty without --config.
 LMMS_EXPORT QString selfChildConfigShellArguments();
 
+/*! The environment variable that marks a process as a child this binary started of itself (startSelfChild sets it,
+ *  and a tool that starts the renderer for the instance inherits it). Such a child shares its parent's --config and
+ *  with it the working directory, so it is NOT a session of its own: main() gives it no safe-start module and no
+ *  crash-session marker. Without that the child read its parent's marker as a crashed predecessor (it rendered in
+ *  safe-start mode, third-party plug-ins skipped), rewrote it with its own pid and unlinked both markers on its
+ *  clean exit - a later crash of the parent went unnoticed. */
+LMMS_EXPORT const char* selfChildEnvironmentName();
+
+//! True in a process started with selfChildEnvironmentName() set to "1".
+LMMS_EXPORT bool isSelfChild();
+
 } // namespace lmms
 
 #endif // LMMS_SELF_PROCESS_H

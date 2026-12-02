@@ -4293,3 +4293,5 @@ src/core/ControlInterfaceRequirement.cpp
 # 2026-11-29 (Rune engine lane, W1): the transport event, watched on the UI thread (fork-NEW).
 include/ControlTransportEvents.h
 src/core/ControlTransportEvents.cpp
+# 2026-12-02 (Rune engine lane): the second list of engine-gap checks (fork-NEW).
+tests/control-rune-engine-gaps2.py

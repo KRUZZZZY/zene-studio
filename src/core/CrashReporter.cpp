@@ -100,6 +100,8 @@ std::atomic<int> s_projectSlot{0};
 alignas(16) thread_local char s_altStack[32 * 1024];
 
 bool s_installed = false;
+//! beginSession() wrote this process's session marker, so endSession() may unlink it.
+bool s_sessionBegun = false;
 constexpr int kCrashSignalCount = 5;
 
 // The directory the public, main-thread API uses.  The handler does not read
@@ -425,11 +427,15 @@ void beginSession()
 	const std::string marker = fileInDir(s_dir, kSessionMarkerName);
 	const std::string body = "pid=" + std::to_string(static_cast<long>(::getpid())) + "\n";
 	writeSmallFile(marker, body);
+	s_sessionBegun = true;
 }
 
 void endSession()
 {
-	if (s_dir.empty()) { return; }
+	// Only the process that began the session ends it: a child of this binary shares the directory and begins
+	// none (SelfProcess.h), and its clean exit must leave its parent's marker where it is.
+	if (s_dir.empty() || !s_sessionBegun) { return; }
+	s_sessionBegun = false;
 	::unlink(fileInDir(s_dir, kSessionMarkerName).c_str());
 }
 

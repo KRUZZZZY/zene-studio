@@ -63,6 +63,7 @@
 #include "MainApplication.h"
 #include "CrashReporter.h"
 #include "SafeStart.h"
+#include "SelfProcess.h"
 #include "Appearance.h"
 #include "PluginWindowPlatform.h"
 #include "ConfigManager.h"
@@ -1412,12 +1413,16 @@ int main( int argc, char * * argv )
 	// process would have without it; the next launch offers the file.  There is
 	// no upload, no network and no telemetry anywhere in this path (see
 	// include/CrashReporter.h and docs/CRASH-REPORTER.md).
+	// A child this binary started of itself (a render, a bounce, a freeze) shares its parent's
+	// working directory and is not a session of its own: it keeps the crash handler, and neither
+	// module's marker is read, written or unlinked by it (SelfProcess.h).
+	const bool ownSession = !isSelfChild();
 	crashreporter::install( ConfigManager::inst()->workingDir().toStdString() );
-	crashreporter::beginSession();
+	if( ownSession ) { crashreporter::beginSession(); }
 	// Safe-start mode's crash marker, read and rewritten in the same place and for
 	// the same reason: the working directory is known here, and the marker has to
 	// be on disk before anything can die (feature row 77, board task #666).
-	safestart::install( ConfigManager::inst()->workingDir().toStdString() );
+	if( ownSession ) { safestart::install( ConfigManager::inst()->workingDir().toStdString() ); }
 	safestart::beginSession();
 	announceSafeStart();
 	// Core-only runs have no later GUI startup point, so make their offer here.
@@ -1426,7 +1431,7 @@ int main( int argc, char * * argv )
 	{
 		offerCrashQuarantineIfNamed( false );
 	}
-	if( coreOnly && crashreporter::hasPendingReport() )
+	if( coreOnly && ownSession && crashreporter::hasPendingReport() )
 	{
 		// A headless run (render / --run-script) cannot show a dialog; offer
 		// the report on stderr instead, and treat that as the one offer so
@@ -1702,11 +1707,11 @@ int main( int argc, char * * argv )
 		// to it; if the directory already existed this is a re-point, and if it
 		// still does not exist the reporter stays off for this session.
 		crashreporter::install( ConfigManager::inst()->workingDir().toStdString() );
-		crashreporter::beginSession();
+		if( ownSession ) { crashreporter::beginSession(); }
 		// Safe-start mode's marker, for the reason above and with the same
 		// lifecycle: beginSession() reads what the last run left and writes this
 		// session's own marker (feature row 77, board task #666).
-		safestart::install( ConfigManager::inst()->workingDir().toStdString() );
+		if( ownSession ) { safestart::install( ConfigManager::inst()->workingDir().toStdString() ); }
 		safestart::beginSession();
 		announceSafeStart();
 

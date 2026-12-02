@@ -26,6 +26,7 @@
 
 #include <QCoreApplication>
 #include <QProcess>
+#include <QProcessEnvironment>
 
 #include "ControlExportPresetSupport.h"
 
@@ -55,8 +56,17 @@ QStringList selfChildArguments(QStringList arguments)
 	return arguments;
 }
 
+const char* selfChildEnvironmentName() { return "ZENE_SELF_CHILD"; }
+
+bool isSelfChild() { return qgetenv(selfChildEnvironmentName()) == "1"; }
+
 void startSelfChild(QProcess& process, const QStringList& arguments)
 {
+	// The caller's environment if it set one, this process's otherwise - plus the mark.
+	QProcessEnvironment environment = process.processEnvironment();
+	if (environment.isEmpty()) { environment = QProcessEnvironment::systemEnvironment(); }
+	environment.insert(QString::fromLatin1(selfChildEnvironmentName()), QStringLiteral("1"));
+	process.setProcessEnvironment(environment);
 	process.start(QCoreApplication::applicationFilePath(), selfChildArguments(arguments));
 }
 

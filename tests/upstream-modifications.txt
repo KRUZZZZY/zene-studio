@@ -6291,3 +6291,5 @@ src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, W1/W6): adds core/ControlI
 src/core/SampleClip.cpp	Rune engine gaps (2026-11-29, Q050-514 gap 4): acceptRecordedTake publishes the take_landed interface event (main thread).
 include/SampleClip.h	Rune engine gaps (2026-11-29): declares SampleClip::publishTakeLanded.
 src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, W1): adds core/ControlTransportEvents.cpp (the transport event).
+src/core/main.cpp	Rune engine gaps (2026-12-02): a child this binary started of itself (isSelfChild, SelfProcess.h) begins no crash session, installs no safe-start module and acknowledges no pending report - it shares its parent's working directory.
+tests/CMakeLists.txt	Rune engine gaps (2026-12-02): registers tests/control-rune-engine-gaps2.py (ControlRuneEngineGaps2).

@@ -145,6 +145,8 @@ RunResult runTool(const QStringList& args, int timeoutMs = 120000)
 		env.insert(QStringLiteral("MMPZ_GIT_RENDERER"), QCoreApplication::applicationFilePath());
 		// ... with this instance's --config, as every other child of this binary (SelfProcess.h).
 		env.insert(QStringLiteral("MMPZ_GIT_RENDERER_ARGS"), selfChildConfigShellArguments());
+		// ... and, as every other child, not a session of its own: the tool hands its environment to the renderer.
+		env.insert(QString::fromLatin1(selfChildEnvironmentName()), QStringLiteral("1"));
 	}
 	proc.setProcessEnvironment(env);
 	proc.start(tp.python, QStringList{tp.tool} + args);
