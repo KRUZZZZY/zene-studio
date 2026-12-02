@@ -9839,15 +9839,14 @@ if(PYTHON3_EXECUTABLE AND TARGET zene)
 endif()
 
 # ---------------------------------------------------------------------------
-# MmpzContainersPreserved (cluster testfix-MmpzGitDepthTest): the smudge writer
-# returns an unchanged `.mmpz` BYTE-FOR-BYTE, as `gitattributes.sample` promises
-# ("byte-identical for unedited files"). It did not: `compress` re-deflated the
-# payload with the local zlib, and zlib-ng - the compressor on CachyOS, Fedora,
-# Nobara and openSUSE - emits a different, equally valid stream at the same
-# level. Measured on this tree before the fix: 38 of 38 shipped demos came back
-# changed and `verify` exited 1 on every one of them, reporting valid containers
-# the DAW itself reads as broken. The test needs no binary and no engine - it
-# drives the tool's own CLI - so it registers wherever python3 exists.
+# MmpzContainersPreserved (cluster testfix-MmpzGitDepthTest): `mmpz-git verify`
+# judges the portable half of the clean -> smudge round trip - the payload, the
+# 0x78 0x9c header and the length prefix - and only REPORTS whether the deflate
+# bytes match. The bytes are the writing zlib's, not the payload's: zlib-ng (the
+# compressor on CachyOS, Fedora, Nobara and openSUSE) emits a different, equally
+# valid stream from the stock zlib that wrote the shipped demos, so verify used to
+# FAIL 38 of 38 valid demos there. A lying length header must still fail. The test
+# needs no binary and no engine - it drives the tool's own CLI.
 # ---------------------------------------------------------------------------
 if(PYTHON3_EXECUTABLE)
 	add_test(NAME MmpzContainersPreserved

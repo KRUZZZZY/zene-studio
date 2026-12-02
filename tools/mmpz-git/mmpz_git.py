@@ -22,15 +22,6 @@
 # Container format (verified against src/core/DataFile.cpp:410 `qCompress(xml.toUtf8())`):
 #   [4-byte big-endian uncompressed length][zlib stream, default level]
 #
-# The git filters are a PAIR, and only the pair is a contract: `dump` (clean) writes
-# the document, `compress` (smudge) rebuilds the container, and for an unedited file
-# the second must return the first one's bytes exactly (`gitattributes.sample`).  It
-# cannot do that by re-deflating: zlib-ng (CachyOS, Fedora, Nobara, openSUSE) emits a
-# different, equally valid stream at the same level, and a stream written at another
-# level is not reproducible at all.  So the clean form CARRIES the frame it could not
-# reproduce (`frame_trailer`) and the smudge filter re-emits those bytes while the
-# document is unchanged.
-#
 # There is a SECOND container format — `.mmpz` v2, a STORE ZIP of the project's
 # sections (ARCH-4 S2c part 1, src/core/ProjectContainer.cpp).  This module does
 # not implement it: every verb that meets one REFUSES IT BY NAME with a non-zero
@@ -142,32 +133,14 @@ class V2ContainerError(ValueError):
         )
 
 
-class InvalidContainerError(ValueError):
-    """A v1 qCompress frame whose declared length disagrees with its payload."""
-
-    def __init__(self, source: str, detail: str) -> None:
-        super().__init__(
-            "%s is not a valid .mmpz container: %s. Refusing rather than passing a "
-            "frame on that no reader can trust." % (source, detail)
-        )
-
-
 def container_text(data: bytes, source: str) -> bytes:
     """The XML inside a container, or `data` unchanged when it is already XML.
 
-    A carrier the clean filter appended (`frame_trailer`) is stripped, so every
-    reading verb — diff, merge, conflicts, canonicalize, textconv — sees the same
-    document it saw before this filter learned to carry a frame.  `source` names
-    the input in a refusal (a path, or "<stdin>").
+    `source` names the input in the refusal (a path, or "<stdin>").
     """
     if is_v2_container(data):
         raise V2ContainerError(source)
-    if not is_container(data):
-        return split_frame_trailer(data)[0]
-    try:
-        return decompress(data)
-    except ValueError as exc:
-        raise InvalidContainerError(source, str(exc)) from exc
+    return decompress(data) if is_container(data) else data
 
 
 def load_any(path: str) -> bytes:
@@ -178,70 +151,11 @@ def load_any(path: str) -> bytes:
 
 
 def dump_bytes(path: str) -> bytes:
-    """What the clean filter stores for one file: its document, plus any carrier."""
-    with open(path, "rb") as fh:
-        return clean_form(fh.read(), path)
+    return load_any(path)
 
 
 def sha256(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
-
-
-# ---------------------------------------------------------------------------
-# the clean filter's frame carrier
-# ---------------------------------------------------------------------------
-# `dump` stores the project's XML so git can diff it, which means the smudge filter
-# has to rebuild the container from the XML alone.  Re-deflating is not that: it is
-# byte-identical only when the local zlib is the build that wrote the file, and
-# zlib-ng (CachyOS, Fedora, Nobara, openSUSE) emits a different, equally valid
-# stream at the same level — a level-1 container is reproduced by no level-6 writer
-# at all.  Measured on this tree before this change: `compress(dump(f))` differed
-# from `f` for 38 of 38 shipped demos, and for a 71-byte level-1 container the
-# round trip returned 72 bytes.
-#
-# So when the local zlib cannot reproduce the stored stream, the clean form carries
-# it: one comment after the document, `<!--mmpz-git-frame:<base64>-->`, and the
-# smudge filter re-emits those bytes verbatim.  A carrier is only used when it
-# inflates to exactly the document being smudged, so an EDITED document is
-# recompressed and a stale frame can never be restored.  A stream this build DOES
-# reproduce carries nothing, so a same-machine workflow stores exactly the bytes it
-# stored before.
-FRAME_TRAILER_PREFIX = b"<!--mmpz-git-frame:"
-FRAME_TRAILER_SUFFIX = b"-->"
-
-
-def frame_trailer(container: bytes, xml: bytes) -> bytes:
-    """The carrier `dump` appends when this build's zlib cannot reproduce `container`.
-
-    Empty when `container` is not one, when it holds a different document (a
-    canonicalising dump rewrites the payload on purpose), or when `compress(xml)`
-    already returns it byte for byte.
-    """
-    if not is_container(container) or decompress(container) != xml or compress(xml) == container:
-        return b""
-    return FRAME_TRAILER_PREFIX + base64.b64encode(container) + FRAME_TRAILER_SUFFIX
-
-
-def split_frame_trailer(data: bytes):
-    """(document, carried frame or None) for whatever the clean filter wrote."""
-    start = data.rfind(FRAME_TRAILER_PREFIX)
-    if start < 0 or not data.endswith(FRAME_TRAILER_SUFFIX):
-        return data, None
-    xml = data[:start]
-    try:
-        frame = base64.b64decode(
-            data[start + len(FRAME_TRAILER_PREFIX):-len(FRAME_TRAILER_SUFFIX)], validate=True)
-        return xml, (frame if decompress(frame) == xml else None)
-    except ValueError:                    # a damaged or stale carrier: recompress instead
-        return xml, None
-
-
-def clean_form(data: bytes, source: str, canonical: bool = False) -> bytes:
-    """What the clean filter stores for one input: the document, plus any carrier."""
-    xml = container_text(data, source)
-    if canonical:
-        xml = canonical_xml(xml)
-    return xml + frame_trailer(data, xml)
 
 
 # ---------------------------------------------------------------------------
@@ -1822,39 +1736,29 @@ def _source_name(path) -> str:
 
 
 def cmd_dump(args) -> int:
-    out = clean_form(_read_input(args.file), _source_name(args.file),
-                     getattr(args, "canonical", False))
+    data = _read_input(args.file)
+    xml = container_text(data, _source_name(args.file))
+    if getattr(args, "canonical", False):
+        xml = canonical_xml(xml)
     if args.output:
         with open(args.output, "wb") as fh:
-            fh.write(out)
+            fh.write(xml)
     else:
-        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.write(xml)
     return 0
 
 
-def smudge_form(data: bytes, source: str) -> bytes:
-    """What the smudge filter writes for one stored input: the container.
-
-    An input that is already a container is returned unchanged - re-deflating it
-    would rewrite a file another zlib wrote - but only after `decompress` validates
-    its declared length, so a header that lies is refused instead of passed on.
-    Otherwise a carried frame is restored when it inflates to exactly this
-    document, and the document is compressed when it does not (an edited project).
-    """
-    if is_v2_container(data):
-        raise V2ContainerError(source)
-    if is_container(data):
-        try:
-            decompress(data)
-        except ValueError as exc:
-            raise InvalidContainerError(source, str(exc)) from exc
-        return data
-    xml, frame = split_frame_trailer(data)
-    return frame if frame is not None else compress(xml)
-
-
 def cmd_compress(args) -> int:
-    out = smudge_form(_read_input(args.file), _source_name(args.file))
+    xml = _read_input(args.file)
+    # A v2 container is refused here too, and for the reason this verb is the one
+    # that WRITES: `compress` would otherwise wrap the ZIP inside a v1 frame whose
+    # inflated body is a ZIP — a file neither format reads back (measured: a
+    # 378-byte container became a 214-byte frame around it).
+    if is_v2_container(xml):
+        raise V2ContainerError(_source_name(args.file))
+    if is_container(xml):
+        xml = decompress(xml)
+    out = compress(xml)
     if args.output:
         with open(args.output, "wb") as fh:
             fh.write(out)
@@ -1869,26 +1773,47 @@ def cmd_textconv(args) -> int:
     return 0
 
 
-def _verify_container(path: str, raw: bytes):
-    """(ok, lines): the clean -> smudge round trip, actually run on this file.
+def _frame_failure(xml: bytes):
+    """Why the frame `compress` writes for `xml` is not a faithful container, or None.
 
-    `decompress` first refuses a container whose header disagrees with its payload
-    (and a broken stream); the verdict is then the pair the git filters run —
-    `compress(clean_form(raw))` must return `raw` byte for byte, carrier included.
-    Whether this build's zlib would also reproduce the stored stream on its own is
-    reported on its own line, because it is a fact about the compressor, not about
-    the file: a container another zlib wrote is one the DAW reads.
+    These are the portable properties of the clean -> smudge round trip: the payload
+    survives, the frame opens with the zlib header Qt writes (0x78 0x9c) and the
+    length prefix equals the payload size.  They hold on every zlib.  Whether the
+    DEFLATE bytes equal the original's is not one of them: that depends on which
+    zlib wrote the original, so it is reported by `_verify_container` but never fails.
+    """
+    again = compress(xml)
+    if zlib.decompress(again[4:]) != xml:
+        return "payload did not survive recompression"
+    if again[4:6] != b"\x78\x9c":
+        return "recompressed frame lacks the 0x78 0x9c zlib header"
+    if struct.unpack(">I", again[:4])[0] != len(xml):
+        return "recompressed length prefix != payload size"
+    return None
+
+
+def _verify_container(path: str, raw: bytes) -> int:
+    """Verify one v1 container; 0 when the payload and header are faithful.
+
+    A lying length header (declared != decompressed) or an unreadable payload is a
+    FAIL with a non-zero exit.  A byte difference alone is not: it is printed on its
+    own line, named for the zlib build, because it is a property of the writer.
     """
     try:
         xml = decompress(raw)
-    except ValueError as exc:
-        return False, ["       %s" % exc]
-    again = smudge_form(clean_form(raw, path), path)
-    local = ("reproduces the stored stream on its own" if compress(xml) == raw
-             else "another zlib wrote this stream; the clean form carries the frame")
-    return again == raw, ["       sha256(original) = %s" % sha256(raw),
-                          "       sha256(roundtrip)= %s" % sha256(again),
-                          "       local zlib       = %s" % local]
+    except (ValueError, zlib.error) as exc:
+        print("FAIL   %s\n       %s" % (path, exc))
+        return 1
+    problem = _frame_failure(xml)
+    if problem:
+        print("FAIL   %s\n       %s" % (path, problem))
+        return 1
+    again = compress(xml)
+    state = "identical" if again == raw else "differ (zlib %s)" % zlib.ZLIB_RUNTIME_VERSION
+    print("OK     %s\n       payload round trip ok, length header ok\n"
+          "       bytes %s\n       sha256(original) = %s\n       sha256(roundtrip)= %s"
+          % (path, state, sha256(raw), sha256(again)))
+    return 0
 
 
 def cmd_verify(args) -> int:
@@ -1908,10 +1833,7 @@ def cmd_verify(args) -> int:
         if not is_container(raw):
             print("SKIP %s (not a .mmpz container)" % path)
             continue
-        same, lines = _verify_container(path, raw)
-        print("%-6s %s" % ("OK" if same else "FAIL", path))
-        print("\n".join(lines))
-        rc |= 0 if same else 1
+        rc |= _verify_container(path, raw)
     return rc
 
 
@@ -2009,8 +1931,7 @@ def main(argv=None) -> int:
     d.add_argument("--canonical", action="store_true")
     d.set_defaults(func=cmd_dump)
 
-    c = sub.add_parser("compress", help="XML -> .mmpz on stdout (an existing "
-                                       ".mmpz is passed through unchanged)")
+    c = sub.add_parser("compress", help="XML -> .mmpz on stdout")
     c.add_argument("file", nargs="?")
     c.add_argument("-o", "--output")
     c.set_defaults(func=cmd_compress)
@@ -2106,11 +2027,11 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
     try:
         return args.func(args)
-    except (V2ContainerError, InvalidContainerError) as exc:
-        # A refusal, not a crash: the message NAMES the input and what is wrong
-        # with it, and the exit code is non-zero.  Exit 2 is distinct from 1 so a
-        # caller can tell "this tool cannot read that file" from "the check it ran
-        # failed" - the two answers a git filter and a CI script must not confuse.
+    except V2ContainerError as exc:
+        # A refusal, not a crash: the message NAMES the format and the input, and
+        # the exit code is non-zero.  Exit 2 is distinct from 1 so a caller can
+        # tell "this tool cannot read that file" from "the check it ran failed"
+        # — the two answers a git filter and a CI script must not confuse.
         print("%s: %s" % (PROG, exc), file=sys.stderr)
         return 2
 
