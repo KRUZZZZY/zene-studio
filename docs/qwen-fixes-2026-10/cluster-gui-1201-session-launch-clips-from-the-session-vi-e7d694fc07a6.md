@@ -20,15 +20,22 @@ no product change and no regression test.
 
 ### 1. Timeline: the late periods come before the launch
 
-Source: `/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-58/chunk-01/`
-(`perf.jsonl` has one sample per second, `marks.jsonl`, the `events.jsonl` agent command list, and
-`shot-NN.png`, where each mtime is the moment the step was captured). I wrote the analysis script
-`logs/late-timeline.py` and ran it:
+Source: the sweep run `/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-58/chunk-01/`.
+It contains `perf.jsonl` (one sample per second), `marks.jsonl`, the `events.jsonl` agent command
+list, and `shot-NN.png` files, each with an mtime equal to the moment its step was captured.
+In round 2, `perf.jsonl`, `marks.jsonl`, `final.md` and `shot-82.png`…`shot-99.png` were copied
+with `cp -p` (mtimes kept) into this run's log folder at `logs/evidence-chunk-01/`, so the proof
+lies inside the run. The copies hash identically to the originals: `perf.jsonl` sha256 `113e5c0c…0bee3`,
+`shot-97.png` sha256 `51f021a3…93db7`. I wrote the analysis script `logs/late-timeline.py` and ran it
+on the copies:
 
 ```
-python3 -I logs/late-timeline.py .../m0-train-58/chunk-01 > logs/01-late-timeline.log 2>&1; echo EXIT=$?
+python3 -I logs/late-timeline.py logs/evidence-chunk-01 > logs/01-late-timeline.log 2>&1; echo EXIT=$?
 EXIT=0
 ```
+
+Its output is byte-identical to the round-1 run on the original folder (`diff` reported no
+differences; sha256 `08d65cdc…5cf8e` both times).
 
 Excerpt of `01-late-timeline.log`:
 
@@ -110,10 +117,17 @@ a FALSE-POSITIVE verdict.
 
 ## Commands run (all EXIT codes copied from this session's logs)
 
+Round 2 (`logs/` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-launch-clips-from-the-session-vi-e7d694fc07a6.r2/logs/`):
+- `python3 -I logs/late-timeline.py logs/evidence-chunk-01 > logs/01-late-timeline.log 2>&1; echo EXIT=$?` gives **EXIT=0**
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/02-feature-check.log 2>&1; echo EXIT=$?` gives **EXIT=0**, `RESULT: PASS`. Every gate passed: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity ("no new item in your files") and file-length ("no new item in your files").
+
+Round 1 (`logs/` = `…/gui-1201-session-launch-clips-from-the-session-vi-e7d694fc07a6.r1/logs/`):
 - `python3 -I logs/late-timeline.py /home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-58/chunk-01 > logs/01-late-timeline.log 2>&1; echo EXIT=$?` gives **EXIT=0**
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/02-feature-check.log 2>&1; echo EXIT=$?` gives **EXIT=0**. Every gate passed: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity ("no new item in your files") and file-length ("no new item in your files"). `RESULT: PASS`.
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-launch-clips-from-the-session-vi-e7d694fc07a6 > logs/03-submit-check-pre.log 2>&1; echo EXIT=$?` before the commit gives **EXIT=1**. Its only FAILs were "nothing committed" and "working tree clean"; the report itself was uncommitted at that point. The final run comes after the commit.
-- No build or ctest was run: no product or test file changed. `logs/` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-launch-clips-from-the-session-vi-e7d694fc07a6.r1/logs/`.
+- `feature_check.py` gives **EXIT=0**, `RESULT: PASS` (all 8 gates).
+- `submit_check.py` gives **EXIT=0** after the commit, `RESULT: PASS - submit`. The proof review then
+  bounced the round, because two manifest artifacts pointed outside the run folder. Round 2 fixes
+  this as described in section 1.
+- No build or ctest was run in either round: no product or test file changed.
 
 ## Self-check
 
@@ -150,4 +164,4 @@ a FALSE-POSITIVE verdict.
   time window. The perf check attributes late periods to a use by time window, not by the
   feature exercised.
 
-Delegation: Sonnet audited the session-launch audio-thread path for realtime violations (read-only, result in section 4). Haiku ran feature_check.py and reported its table, which I re-read from `02-feature-check.log`. DeepSeek was not used, because there was no mechanical edit or build to hand off. I did the diagnosis, the timeline analysis and the report myself.
+Delegation: Sonnet audited the session-launch audio-thread path for realtime violations (read-only, result in section 4). Haiku ran feature_check.py and reported its table, which I re-read from `02-feature-check.log`. DeepSeek was not used, because there was no mechanical edit or build to hand off. I did the diagnosis, the timeline analysis and the report myself. In round 2, Haiku re-ran `feature_check.py`. The rest of round 2 (copying the evidence into the run folder, re-running the script, fixing the report paths) was a handful of shell commands, smaller than writing a request, so I did it myself.
