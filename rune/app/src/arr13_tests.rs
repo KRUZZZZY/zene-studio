@@ -141,10 +141,11 @@ fn a_folders_summary_clips_are_drawn_selected_moved_resized_split_and_deleted() 
     let spans = |r: &Rig| get(r, "track.folder_spans", json!({"folder": f}))["spans"].clone();
     assert_eq!((spans(&r)[0]["start"].as_i64(), spans(&r)[0]["end"].as_i64(), spans(&r)[0]["clips"].as_i64(), spans(&r)[1]["start"].as_i64()), (Some(0), Some(1152), Some(2), Some(1920)), "touching clips are one summary clip");
     assert!(r.rt.find("f13-span-1").is_some() && r.rt.find("f13-split").is_none(), "two drawn; none selected yet");
-    let d0 = r.fe.undo_depth();
+    let (d0, ui0) = (r.fe.undo_depth(), r.rt.state.undo.len());
     // Enter selects (the engine's selection: no undo step); the selected one gets its controls.
     keyon(&mut r, "f13-span-0", Key::Enter, Mods::default());
     assert_eq!((spans(&r)[0]["selected"].clone(), r.fe.undo_depth()), (json!(true), d0));
+    assert_eq!(r.rt.state.undo.len(), ui0, "a selection is no step in Rune's history either");
     assert!(r.rt.find("f13-split").is_some());
     // Right moves it a beat, Shift+Right a bar: every clip under it, one step each.
     keyon(&mut r, "f13-span-0", Key::Right, Mods::default());
@@ -426,6 +427,7 @@ fn a_midi_clips_link_group_and_its_controller_lanes_to_and_from_automation() {
 fn the_view_view_sets_the_engines_ruler_navigator_and_modifier_preferences_clears_the_range_and_panics() {
     let mut r = rig("Bass", "view");
     let d0 = r.fe.undo_depth();
+    let ui0 = r.rt.state.undo.len();
     press(&mut r, "v13-ruler-tempo");
     let nav = get(&r, "arrangement.navigator", json!({}))["visible"].as_bool().unwrap();
     press(&mut r, "v13-navigator");
@@ -449,6 +451,7 @@ fn the_view_view_sets_the_engines_ruler_navigator_and_modifier_preferences_clear
     r.run(crate::command::action("arr13.panic").unwrap().command.clone());
     r.settle();
     assert_eq!((r.fe.count("transport.panic"), r.fe.undo_depth(), r.fe.project().modified), (2, d0, false), "no preference, range or panic is an edit");
+    assert_eq!(r.rt.state.undo.len(), ui0, "and none is a step in Rune's history: {:?}", r.rt.state.status);
     clean(&r, "view view");
 }
 
