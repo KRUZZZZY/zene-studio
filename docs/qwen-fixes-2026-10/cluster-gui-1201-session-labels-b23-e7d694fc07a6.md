@@ -85,9 +85,15 @@ listening sockets", so the copy starts the same server with `-extension GLX` onl
    patrol's method cannot see tooltips, and the preference was not set in the run).
    `submit_check.py` on this commit: see below.
 
-Submit check on this commit (`logs/submit-2.log`):
+Submit check on this branch (`logs/submit-2.log`, exit 0):
 
-    PLACEHOLDER
+    PRE-SUBMIT CHECK for gui-1201-session-labels-b23-e7d694fc07a6
+      PASS  commits on the branch
+      PASS  working tree clean
+      PASS  report docs/qwen-fixes-2026-10/cluster-gui-1201-session-labels-b23-e7d694fc07a6.md
+      PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+      PASS  gates (feature_check.py)
+    RESULT: PASS - submit
 
 ## Other findings
 
