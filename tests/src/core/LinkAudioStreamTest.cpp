@@ -154,6 +154,7 @@ private slots:
 	void ringKeepsOrderAcrossWrapAndRefusesOverflow();
 
 	void refusalsChangeNothing();
+	void receiveOnALanBindNeedsAPeer();
 
 	void largePeriodsKeepTheJitterTargetInsideItsSupportedRange();
 

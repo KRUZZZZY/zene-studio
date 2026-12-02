@@ -426,6 +426,16 @@ std::string addressRefusal(const AudioStreamConfig& c)
 	return {};
 }
 
+//! Receiving on an address other than loopback, with no sender named, would mix in audio from any
+//! host that can reach the port. Loopback stays open to any local source (the default setup).
+//! Needs \a c's addresses to be valid literals (addressRefusal has passed).
+bool receivesFromAnyoneOnTheNetwork(const AudioStreamConfig& c)
+{
+	std::uint32_t bind = 0;
+	if (!c.receive || !c.peerAddress.empty() || !parseIpv4(c.bindAddress, bind)) { return false; }
+	return (bind >> 24) != 127;
+}
+
 //! Why \a c cannot be applied, or an empty string. Pure: nothing is stopped for a refusal.
 std::string refusalOf(const AudioStreamConfig& c)
 {
@@ -433,7 +443,13 @@ std::string refusalOf(const AudioStreamConfig& c)
 	if (!why.empty() || !c.enabled) { return why; }
 	if (!c.send && !c.receive) { return "enable at least one of send and receive"; }
 	if (c.send && c.peerAddress.empty()) { return "sending needs a peer address (an IPv4 literal)"; }
-	return addressRefusal(c);
+	why = addressRefusal(c);
+	if (!why.empty()) { return why; }
+	if (receivesFromAnyoneOnTheNetwork(c))
+	{
+		return "receiving on " + c.bindAddress + " needs a peer address (an IPv4 literal): only loopback may receive from any sender";
+	}
+	return {};
 }
 
 } // namespace

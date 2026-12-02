@@ -75,7 +75,9 @@ so it only connects Zene instances, never Live or Bitwig.
   must reach your `listen_port` (default 20810) over UDP.
 * **LAN only.** No NAT traversal, no encryption, no authentication: anyone who can send UDP
   to the port can inject audio (datagrams from an address other than `peer` are ignored
-  when a peer is set). Plan for wired or good Wi-Fi: Wi-Fi jitter shows up as underruns;
+  when a peer is set; the source port is not checked, because a send-only peer uses an
+  ephemeral one). Receiving on a non-loopback `bind_address` without a `peer` is refused;
+  only a loopback bind accepts any local sender. Plan for wired or good Wi-Fi: Wi-Fi jitter shows up as underruns;
   raise `latency_ms`.
 * One peer per direction. Sockets are POSIX on Linux and macOS and winsock2 on Windows
   (`WSAStartup`, non-blocking `ioctlsocket`, `select`, link `ws2_32`). **Unverified on Windows:** the
