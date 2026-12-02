@@ -99,6 +99,24 @@ void AutomationEditor::setKeyPoint(int tick)
 	QWidget::update();
 }
 
+void AutomationEditor::scheduleKeyPointCheck()
+{
+	if (m_keyPointCheckQueued) { return; }
+	m_keyPointCheckQueued = true;
+	QMetaObject::invokeMethod(this, &AutomationEditor::revalidateKeyPoint, Qt::QueuedConnection);
+}
+
+void AutomationEditor::revalidateKeyPoint()
+{
+	m_keyPointCheckQueued = false;
+	if (m_keyTick < 0 || keyPoint() >= 0) { return; }
+	// A mouse gesture owns the point until its release: a Draw click takes it out of the clip and
+	// applyDragValue puts it back, and an erase can still be dragging across it. mouseReleaseEvent()
+	// asks again when the gesture has ended.
+	if (m_action != Action::None || m_mouseDownLeft || m_mouseDownRight) { return; }
+	setKeyPoint(-1);
+}
+
 bool AutomationEditor::editPointByKey(QKeyEvent* ke)
 {
 	if (m_clip == nullptr) { return false; }

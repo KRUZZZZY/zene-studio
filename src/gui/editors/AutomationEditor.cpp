@@ -242,11 +242,14 @@ void AutomationEditor::updateAfterClipChange()
 
 void AutomationEditor::update()
 {
-	// ED-194 (new-p9-582): the keys' chosen point can go away under them - deleted from the canvas,
-	// cleared, or moved by the item list - and keyPoint() already reports no choice for it. Drop the
-	// stored tick too, so a point created later at that tick is not chosen (ringed, and edited by the
-	// arrows) without an explicit Ctrl+Left/Right.
-	if (m_keyTick >= 0 && keyPoint() < 0) { setKeyPoint(-1); }
+	// ED-194 (new-p9-582): a clip change can take the chosen point out of the map and put it back
+	// within the same edit - a Draw click or drag removes it and applyDragValue reinserts it
+	// (AutomationClip.cpp:809/827), a value nudge removes and reinserts it (AutomationPointEdit.h,
+	// moveInPlace), and a journal restore clears the map before rebuilding it
+	// (AutomationClip.cpp:1281/1540). Clearing here would drop the choice on the way through, so the
+	// check waits for the change to settle (scheduleKeyPointCheck) and drops the tick only when no
+	// point came back at it.
+	if (m_keyTick >= 0 && keyPoint() < 0) { scheduleKeyPointCheck(); }
 
 	QWidget::update();
 
@@ -720,6 +723,11 @@ void AutomationEditor::mouseReleaseEvent(QMouseEvent * mouseEvent )
 	}
 
 	m_action = Action::None;
+
+	// ED-194 (new-p9-582): the gesture that can take the chosen point away has ended -
+	// applyDragValue above has put a dragged point back, so ask now whether it is still at the
+	// stored tick.
+	revalidateKeyPoint();
 
 	if (mustRepaint) { repaint(); }
 }

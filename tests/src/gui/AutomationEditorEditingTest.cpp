@@ -33,6 +33,8 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QDomDocument>
+#include <QDomElement>
 #include <QTemporaryDir>
 
 #include <cmath>
@@ -351,6 +353,64 @@ private slots:
 		QCOMPARE(editor->keyPoint(), chosen);
 		erasePoint(editor, QPoint(400, 200));  // remove the other one: the chosen tick is untouched
 		QCOMPARE(editor->keyPoint(), chosen);
+		AutomationClip::setQuantization(wasQuantized);
+		QTest::keyClick(editor, Qt::Key_Escape);
+	}
+
+	//! new-p9-582 (round 2): a Draw click on the chosen point takes it out of the clip and puts it
+	//! back at the same tick (setDragValue -> removeNode, applyDragValue -> putValue), and a value
+	//! nudge removes and reinserts it too. The ring must stay, because the point is there when the
+	//! edit ends; clearing on the intermediate dataChanged dropped it.
+	void aClickOnTheChosenPointKeepsTheChoice()
+	{
+		const int wasQuantized = AutomationClip::quantization();
+		AutomationClip::setQuantization(1);  // a canvas click then lands exactly on the point it hits
+		AutomationClip* clip = canvasClip();
+		QVERIFY2(clip != nullptr, "no automation clip to edit");
+		AutomationEditor* editor = canvasEditor(clip);
+		const QPoint spot(300, 120);
+		const int tick = drawPoint(editor, spot);
+		QTest::keyClick(editor, Qt::Key_Left, Qt::ControlModifier);
+		QCOMPARE(editor->keyPoint(), tick);
+		captureShellIfAsked(QStringLiteral("new-p9-582-r2-chosen.png"));
+		clickCanvas(editor, spot, AutomationEditor::EditMode::Draw);  // press and release on the point
+		QCOMPARE(ticksOf(clip), (QList<int>{0, tick}));
+		QCOMPARE(editor->keyPoint(), tick);  // the ring survived the temporary removal
+		captureShellIfAsked(QStringLiteral("new-p9-582-r2-after-click.png"));
+		QTest::keyClick(editor, Qt::Key_Up);  // a value nudge, same tick
+		QCOMPARE(editor->keyPoint(), tick);
+		AutomationClip::setQuantization(wasQuantized);
+		QTest::keyClick(editor, Qt::Key_Escape);
+	}
+
+	//! new-p9-582 (round 2): a journal restore clears the clip's map before rebuilding it
+	//! (AutomationClip.cpp:1281/1540). Clip::restoreState is the entry the journal's undo/redo
+	//! calls (Clip.cpp:207); restoring a state that still has the chosen point at tick 0 must keep
+	//! the ring. (control.undo cannot drive it here: its head is a plugin.load snapshot from the
+	//! test host and is refused - see the report.)
+	void aRestoreThatKeepsTheChosenPointKeepsTheChoice()
+	{
+		const int wasQuantized = AutomationClip::quantization();
+		AutomationClip::setQuantization(1);
+		AutomationClip* clip = canvasClip();
+		QVERIFY2(clip != nullptr, "no automation clip to edit");
+		AutomationEditor* editor = canvasEditor(clip);
+		const int first = drawPoint(editor, QPoint(300, 120));
+		QVERIFY(first != 0);
+		QTest::keyClick(editor, Qt::Key_Left, Qt::ControlModifier);  // the last point: the one just drawn
+		QCOMPARE(editor->keyPoint(), first);
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("automation"));
+		doc.appendChild(root);
+		const QDomElement saved = clip->saveState(doc, root);
+		QVERIFY(!saved.isNull());
+		const int second = drawPoint(editor, QPoint(400, 200));
+		QVERIFY(second != first);
+		QCOMPARE(editor->keyPoint(), first);
+		clip->restoreState(saved);  // clear, then rebuild the saved map - the chosen point survives
+		QCOMPARE(ticksOf(clip), (QList<int>{0, first}));
+		QCOMPARE(editor->keyPoint(), first);  // the restored map still has it: the ring stays
+		captureShellIfAsked(QStringLiteral("new-p9-582-r2-after-restore.png"));
 		AutomationClip::setQuantization(wasQuantized);
 		QTest::keyClick(editor, Qt::Key_Escape);
 	}
