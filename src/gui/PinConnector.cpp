@@ -199,8 +199,15 @@ void PinConnector::setControlAddress(const QString& target, const QString& devic
 	m_target = target;
 	m_device = device;
 	m_busChannels = controlHostBusChannels(target);
+	m_busSpeakers = controlHostBusSpeakers(target);
+	if (m_busSpeakers.size() != m_busChannels) { m_busSpeakers.clear(); }
 	fitPinsToHostBus(target, castModel<AudioPortsModel>());
 	rebuildChannelsMenu();
+}
+
+auto PinConnector::busChannelText(int channel) const -> QString
+{
+	return channel < m_busSpeakers.size() ? m_busSpeakers.at(channel) : QString::number(channel + 1);
 }
 
 void PinConnector::rebuildChannelsMenu()
@@ -209,8 +216,11 @@ void PinConnector::rebuildChannelsMenu()
 	m_channelsButton->setVisible(!m_target.isEmpty() && m_busChannels > 2);
 	for (int first = 0; first < m_busChannels; first += 2)
 	{
-		const QString text = first + 1 < m_busChannels ? tr("Channels %1-%2").arg(first + 1).arg(first + 2)
-			: tr("Channel %1").arg(first + 1);
+		const bool named = !m_busSpeakers.isEmpty();  // a named layout: its speakers, not channel numbers
+		const bool pair = first + 1 < m_busChannels;
+		const QString text = named
+			? (pair ? tr("%1 / %2").arg(busChannelText(first), busChannelText(first + 1)) : busChannelText(first))
+			: (pair ? tr("Channels %1-%2").arg(first + 1).arg(first + 2) : tr("Channel %1").arg(first + 1));
 		QAction* action = m_channelsMenu->addAction(text);
 		action->setProperty("controlCommand", QStringLiteral("port.set_pins"));
 		connect(action, &QAction::triggered, this, [this, first] {
@@ -410,8 +420,8 @@ void PinConnector::paintEvent(QPaintEvent*)
 
 auto PinConnector::trackChannelName(const AudioPortsModel& model, ch_cnt_t channel) const -> QString
 {
-	// TODO: Custom track channel names?
-	return QString{"%1"}.arg(channel + 1);
+	// A named surround bus labels its rows with the speakers; any other bus numbers them.
+	return busChannelText(channel);
 }
 
 auto PinConnector::getSpacerWidth() const -> int
