@@ -58,12 +58,25 @@ struct RowAction
 	QString caution;  //!< what the "are you sure" question adds (what is lost)
 };
 
+//! One entry of a menu button: what it reads as, the command it runs, what that does (a tooltip), and the
+//! objectName it is named by (a test or the accessibility walk); the name may be empty.
+struct ListMenuEntry
+{
+	QString label;
+	CommandCall call;
+	QString tip;
+	QString name;
+};
+
 //! A button under the list that is not about one row (Add, Collect, Refresh...).
 struct ListExtra
 {
 	QString label;
 	CommandCall call;
 	bool confirm = false;  //!< ask "are you sure" first (on a screen; never headless)
+	//! The entries of a menu button, by label; when not empty the button opens this menu instead of running
+	//! `call` in one go - one control for a family of related commands (the shipped keyboard maps, Q050-202).
+	QList<ListMenuEntry> menu;
 };
 
 /*! What a CommandListDialog shows: `listId` run with `listArgs`, the array `arrayKey` of its
@@ -116,6 +129,8 @@ public:
 	//! Run action @a action on row @a index. A form action answers Busy (the form is open).
 	ControlResult runAction(int index, int action);
 	ControlResult runExtra(int index);
+	//! Run entry @a entry of the menu button @a index (the shipped keyboard maps, Q050-202).
+	ControlResult runMenuEntry(int index, int entry);
 	//! The line under the table: the last outcome.
 	QString statusText() const;
 	//! Every outcome so far, oldest first: the Results log's text.
@@ -139,6 +154,8 @@ private:
 	//! The line above the table: how many rows show, then the summary keys.
 	void showSummary();
 	void openRowMenu(int index, const QPoint& at);
+	//! The menu a menu extra's button opens: entry @a entry of extra @a index runs its own call.
+	QMenu* entryMenu(const ListExtra& extra, int index);
 	void report(const QString& label, const ControlResult& result);
 	//! A declined "are you sure": reported, and answered Refused.
 	ControlResult cancelled(const QString& label);
