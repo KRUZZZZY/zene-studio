@@ -38,7 +38,30 @@ general (a different valid stream), weakened the round-trip assertion, accepted 
   properties for all 38 demos, `verify` on every demo, a level-1 container, a lying header, a v2 container, a
   plain-XML control, and the conditional strict case.
 
-## Evidence (logs in /home/kruzzzzy/.config/kads/zene/state/runs/testfix-MmpzGitDepthTest.r3/logs)
+## Round 4: unreadable compressed files (review: verify reported SKIP, exit 0)
+
+Round 3's `verify` skipped a file that `is_container` rejects (bad zlib stream), so a corrupt `.mmpz` printed
+`SKIP` and exited 0. A QA commit (`70462ec61b`) already failed files named `.mmpz`/`.xptz`. Round 4 makes it
+content-based as well (`_looks_like_xml`, `mmpz_git.py` before `cmd_verify`): the only non-container `verify`
+may SKIP is plain XML (`.mmp`/`.xpt`, first non-space byte `<`); anything else that is not a readable v1
+container prints `FAIL ... unreadable qCompress container` and exits 1, whatever the file is named. Callers:
+`cmd_verify` is the only user. Tests: `tests/mmpz-containers-preserved.py` gains "an unreadable payload fails"
+(`corrupt.mmpz`), "...whatever the file is named" (`corrupt.bin`) and a control that plain XML is still SKIPped
+with exit 0; `Container.test_verify_judges_payload_not_bytes` gains `corrupt.mmpz` and `corrupt.bin` subtests.
+
+Evidence (logs in /home/kruzzzzy/.config/kads/zene/state/runs/testfix-MmpzGitDepthTest.r4/logs). Red = the
+`mmpz_git.py` changes since `ddb73b8a34` reversed (`git diff ddb73b8a34 HEAD -- tools/mmpz-git/mmpz_git.py >
+fix.patch; git apply -R fix.patch`, REV=0):
+- `python3 tests/mmpz-containers-preserved.py $PWD/tools/mmpz-git/mmpz_git.py > red-1.log` -> EXIT=1, FAIL on
+  both unreadable-payload cases.
+- `python3 tools/mmpz-git/tests/test_mmpz_git.py Container > red-2.log` -> EXIT=1, failures: `corrupt.mmpz`,
+  `corrupt.bin` subtests.
+Green = `git apply fix.patch` (RE=0): `green-3.log` EXIT=0 (all cases), `green-4.log` EXIT=0 (Ran 5 tests OK).
+Gates: `feature_check.py > gates-1.log` EXIT=0, RESULT: PASS. The earlier ctest result (two unrelated tests of
+the shared file red here: the git-config guard and `test_a_real_edit_is_localised_to_track_and_bar`) was not
+re-run this round; it is unchanged from round 3's `test-2.log` (unverified for this commit).
+
+## Round 3 evidence (logs in /home/kruzzzzy/.config/kads/zene/state/runs/testfix-MmpzGitDepthTest.r3/logs)
 
 Red = whole product change reversed (`git diff 005dcb2171 -- tools/mmpz-git/mmpz_git.py tools/mmpz-git/gitattributes.sample > fix.patch && git apply -R fix.patch`, REVERT=0), then:
 
@@ -96,5 +119,5 @@ No file under `src/` changed: no audio-thread code, no control command, no `Cont
 - `AudibleDiffBinary.test_a_real_edit_is_localised_to_track_and_bar` fails here with returncode 0 (cause undiagnosed).
 - `GitDriverFlow` tests that run `git config` cannot run inside a Bunny lane (exit 97).
 
-Delegation: none. The work was Python only (no build), the runs were seconds-long CLI scripts whose full output I
+Delegation: none (Python-only, no build; short CLI runs I had to read myself). The work was Python only (no build), the runs were seconds-long CLI scripts whose full output I
 needed to read, so a Haiku hand-off would have cost more than it saved.
