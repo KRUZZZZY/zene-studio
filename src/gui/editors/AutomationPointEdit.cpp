@@ -27,6 +27,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 
 #include <QCoreApplication>
 
@@ -50,14 +52,29 @@ AutomatableModel* controlOf(const AutomationClip* clip)
 	return clip != nullptr && !clip->objects().empty() ? clip->objects().front().data() : nullptr;
 }
 
-//! The command's way: automation.move_point, in song ticks and the control's own unit.
-bool moveByCommand(AutomationClip* clip, AutomatableModel* model, const control::ParameterAddress& address, int tick,
-	int toTick, float toValue, QString* error)
+//! A clip-local tick pair as song ticks, when both fit the tick type: @a clip can start anywhere in it, so
+//! `origin + tick` in int overflows (undefined) near its end, and automation.move_point takes song ticks in the
+//! tick type (tickProperty is 0..INT_MAX), so a move outside it cannot be asked for that way.
+bool songTicksOf(const AutomationClip* clip, int tick, int toTick, int* from, int* to)
 {
-	const int origin = clip->startPosition().getTicks();
+	const std::int64_t origin = clip->startPosition().getTicks();
+	const std::int64_t from64 = origin + tick;
+	const std::int64_t to64 = origin + toTick;
+	const std::int64_t low = std::numeric_limits<int>::min();
+	const std::int64_t high = std::numeric_limits<int>::max();
+	if (from64 < low || from64 > high || to64 < low || to64 > high) { return false; }
+	*from = static_cast<int>(from64);
+	*to = static_cast<int>(to64);
+	return true;
+}
+
+//! The command's way: automation.move_point, in song ticks and the control's own unit.
+bool moveByCommand(AutomatableModel* model, const control::ParameterAddress& address, int songTick, int songToTick,
+	float toValue, QString* error)
+{
 	const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("automation.move_point"),
 		{{QStringLiteral("track"), address.target}, {QStringLiteral("parameter"), address.parameter.id()},
-			{QStringLiteral("ticks"), origin + tick}, {QStringLiteral("new_ticks"), origin + toTick},
+			{QStringLiteral("ticks"), songTick}, {QStringLiteral("new_ticks"), songToTick},
 			{QStringLiteral("new_value"), static_cast<double>(model->scaledValue(toValue))}});
 	if (!result.ok) { *error = result.errorMessage; }
 	return result.ok;
@@ -108,10 +125,13 @@ bool movePoint(AutomationClip* clip, int tick, int toTick, float toValue, QStrin
 	}
 	toTick = std::max(0, toTick);
 	toValue = std::clamp(toValue, model->minValue<float>(), model->maxValue<float>());
+	int songTick = 0;
+	int songToTick = 0;
 	control::ParameterAddress address;
-	if (control::existingAutomationClip(model) == clip && control::addressableParameterForModel(model, &address))
+	if (control::existingAutomationClip(model) == clip && songTicksOf(clip, tick, toTick, &songTick, &songToTick)
+		&& control::addressableParameterForModel(model, &address))
 	{
-		return moveByCommand(clip, model, address, tick, toTick, toValue, error);
+		return moveByCommand(model, address, songTick, songToTick, toValue, error);
 	}
 	return moveInPlace(clip, tick, toTick, toValue, error);
 }

@@ -98,6 +98,23 @@ bool writeZeroDurationToneFixture(const QString& path, int droop)
 	return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
 }
 
+// A tone fixture whose [Tone] Level line is `levelLine`; an empty line omits the
+// key, so Level takes its declared default of 128.
+bool writeToneLevelFixture(const QString& path, const QString& levelLine)
+{
+	const auto contents = QStringLiteral(
+		"[General]\n"
+		"Version=DrumSynth v2.0\n"
+		"[Tone]\n"
+		"On=1\n"
+		"%1"
+		"Envelope=0,100 1200,0\n"
+		"F1=440\n"
+		"F2=220\n").arg(levelLine).toUtf8();
+	QFile file(path);
+	return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
 // A tone fixture whose F1 line is `f1Line`; an empty line omits the key so F1 takes its default.
 bool writeToneFrequencyFixture(const QString& path, const QString& f1Line, const QString& toneEnvelope)
 {
@@ -359,6 +376,20 @@ private slots:
 	 *  version name must leave the version and the rendered samples unchanged,
 	 *  and a file without a Version key must not render. */
 	void boundedProfileValuesKeepTheirSettings();
+
+	/*! An integer setting whose value does not fit in an int must use its
+	 *  declared default.
+	 *
+	 *  The pre-fix getter converted the value with sscanf("%d"), whose count
+	 *  says nothing about a value outside the int range: that conversion is
+	 *  undefined and this platform truncates it. [Tone] Level=4294967296
+	 *  truncated to 0, so the tone rendered silent instead of at the declared
+	 *  default of 128. The in-range rows of the same test prove the range check
+	 *  does not reject values an int can hold.
+	 */
+	void profileIntegerOutsideTheIntRangeUsesItsDeclaredDefault_data();
+
+	void profileIntegerOutsideTheIntRangeUsesItsDeclaredDefault();
 
 	/*! An over-long line must not stop the profile parser.
 	 *

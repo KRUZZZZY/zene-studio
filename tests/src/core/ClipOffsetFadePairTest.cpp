@@ -123,6 +123,73 @@ private slots:
 		QCOMPARE(clip->clipEdits().fadeOutOffsetTicks, 0);
 	}
 
+	//! A length edit must not stop an offset pair being one: the pair is the two offsets AND the two ramp lengths, so
+	//! `fade_out: 0` next to a pair is refused rather than written. The render drops a pair whose ramp is 0
+	//! (withValidOffsetFades) and then draws both ramps at the clip's edges, while the reply still reported the pair.
+	void aLengthEditCannotTurnAPairIntoEdgeFades()
+	{
+		SampleClip* clip = sampleClipAt(0, 400);
+		const QString id = control::clipIdOf(clip);
+		const auto setFade = [&](const QJsonObject& more) {
+			QJsonObject args{{QStringLiteral("clip"), id}};
+			for (auto it = more.begin(); it != more.end(); ++it) { args.insert(it.key(), it.value()); }
+			return ControlRegistry::instance()->invoke(QStringLiteral("clip.set_fade"), args);
+		};
+		const ControlResult made = setFade({{QStringLiteral("fade_out"), 50}, {QStringLiteral("fade_out_offset"), 100},
+			{QStringLiteral("fade_in"), 50}, {QStringLiteral("fade_in_offset"), 300}});
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		const ClipEdits pair = clip->clipEdits();
+		QCOMPARE(pair.fadeInOffsetTicks, 300);
+		QCOMPARE(withValidOffsetFades(pair, 400), pair);  // the pair that is stored is the pair that renders
+
+		// Zeroing either ramp of the pair would make the render drop BOTH offsets (fade-in back to tick 0, fade-out out
+		// to the clip's end), so it is refused and nothing is written.
+		for (const QString& key : {QStringLiteral("fade_in"), QStringLiteral("fade_out")})
+		{
+			QJsonObject args{{QStringLiteral("clip"), id}};
+			args.insert(key, 0);
+			const ControlResult zeroed = ControlRegistry::instance()->invoke(QStringLiteral("clip.set_fade"), args);
+			QVERIFY2(!zeroed.ok, qPrintable(key));
+			QVERIFY2(zeroed.errorMessage.contains(QStringLiteral("pair")), qPrintable(zeroed.errorMessage));
+			QCOMPARE(clip->clipEdits(), pair);
+		}
+
+		// A length that keeps both ramps above 0 leaves the pair a pair, and changes with the offsets untouched.
+		const ControlResult shortened = setFade({{QStringLiteral("fade_in"), 20}});
+		QVERIFY2(shortened.ok, qPrintable(shortened.errorMessage));
+		QCOMPARE(clip->clipEdits().fadeInTicks, 20);
+		QCOMPARE(clip->clipEdits().fadeInOffsetTicks, 300);
+		QCOMPARE(clip->clipEdits().fadeOutOffsetTicks, 100);
+
+		// And the documented way out - both offsets 0 - still removes the pair, so the refusal traps nobody.
+		const ControlResult cleared = setFade({{QStringLiteral("fade_out"), 0}, {QStringLiteral("fade_in_offset"), 0},
+			{QStringLiteral("fade_out_offset"), 0}});
+		QVERIFY2(cleared.ok, qPrintable(cleared.errorMessage));
+		QCOMPARE(clip->clipEdits().fadeInOffsetTicks, 0);
+		QCOMPARE(clip->clipEdits().fadeOutOffsetTicks, 0);
+		QCOMPARE(clip->clipEdits().fadeOutTicks, 0);
+	}
+
+	//! The exemption the offsets-only rule exists for stays: a pair the clip's own resize left stale (the fade-in no
+	//! longer starts where the fade-out ends) takes a length edit, and the render keeps repairing it. Refusing here
+	//! would reject an edit the caller did not cause (docs/m0-owner-decisions-2026-10-08.md, round 3).
+	void aStalePairStillTakesALengthEdit()
+	{
+		SampleClip* clip = sampleClipAt(0, 400);
+		ClipEdits stale;
+		stale.fadeOutTicks = 50;
+		stale.fadeOutOffsetTicks = 100;  // the fade-out ends at tick 300
+		stale.fadeInTicks = 50;
+		stale.fadeInOffsetTicks = 250;   // ... but the fade-in starts at 250: what a resize leaves behind
+		clip->setClipEdits(stale);
+		const ControlResult edited = ControlRegistry::instance()->invoke(QStringLiteral("clip.set_fade"),
+			QJsonObject{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("fade_in"), 20}});
+		QVERIFY2(edited.ok, qPrintable(edited.errorMessage));
+		QCOMPARE(clip->clipEdits().fadeInTicks, 20);
+		QCOMPARE(clip->clipEdits().fadeInOffsetTicks, 250);  // a length edit does not rewrite the stored offsets
+		QCOMPARE(withValidOffsetFades(clip->clipEdits(), 400).fadeInOffsetTicks, 300);  // the render still repairs it
+	}
+
 	//! A project file with a lone offset loads as the ordinary fades; a pair loads as it was written.
 	void aLoneOffsetLoadsAsTheOrdinaryFades()
 	{

@@ -438,7 +438,9 @@ namespace
 
 //! The container-relative paths project.xml's `<File path="...">` elements name
 //! (Project.xsd: `File` carries `path` and `external`; an `external="true"` path
-//! points outside the container and is not this reader's to find).
+//! points outside the container and is not this reader's to find). The attribute is an
+//! xs:boolean, whose whiteSpace facet is collapse, so it is collapsed before it is compared -
+//! the same rule flagAttribute applies - or `external=" true "` reads as an internal path.
 QStringList internalFileReferences(const QByteArray& xml)
 {
 	QStringList paths;
@@ -447,7 +449,8 @@ QStringList internalFileReferences(const QByteArray& xml)
 	{
 		reader.readNext();
 		if (!reader.isStartElement() || reader.name() != QLatin1String("File")) { continue; }
-		const QString external = readdetail::attribute(reader.attributes(), QStringLiteral("external"));
+		const QString external = collapseXmlWhitespace(
+			readdetail::attribute(reader.attributes(), QStringLiteral("external")));
 		const QString path = readdetail::attribute(reader.attributes(), QStringLiteral("path"));
 		const bool isExternal = external == QLatin1String("true") || external == QLatin1String("1");
 		if (!isExternal && !path.isEmpty() && !paths.contains(path)) { paths.append(path); }

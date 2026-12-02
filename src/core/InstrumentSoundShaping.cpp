@@ -137,11 +137,16 @@ void InstrumentSoundShaping::processAudioBuffer( SampleFrame* buffer,
 		int old_filter_cut = 0;
 		int old_filter_res = 0;
 
-		if( n->m_filter == nullptr )
+		// cluster new-p12-96: this runs on the audio thread, so the state is built in
+		// place in the note handle (optionals), never with a heap allocation.
+		if( !n->m_filter.has_value() )
 		{
-			n->m_filter = std::make_unique<BasicFilters<>>( Engine::audioEngine()->outputSampleRate() );
+			const auto sampleRate = Engine::audioEngine()->outputSampleRate();
+			n->m_filter.emplace( sampleRate );
+			n->m_filterSubFilter.emplace( sampleRate );
 		}
-		n->m_filter->setFilterType( static_cast<BasicFilters<>::FilterType>(m_filterModel.value()) );
+		n->m_filter->setFilterType( static_cast<BasicFilters<>::FilterType>(m_filterModel.value()),
+				&*n->m_filterSubFilter );
 
 		if (cutoffParameters.isUsed())
 		{

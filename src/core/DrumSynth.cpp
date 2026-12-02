@@ -27,8 +27,10 @@
 
 #include <QFile>
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -359,15 +361,21 @@ std::size_t DrumSynth::GetPrivateProfileString(const char* sec,
 int DrumSynth::GetPrivateProfileInt(const char* sec, const char* key, int def, QString file)
 {
 	char tmp[16];
-	int i = 0;
 
 	GetPrivateProfileString(sec, key, "", tmp, sizeof(tmp), file);
-	if (sscanf(tmp, "%d", &i) != 1)
+	// The conversion count of sscanf says nothing about a value that does not fit in
+	// an int: that conversion overflows and its result is undefined. The value is
+	// parsed with strtol, and a value outside the int range takes the default.
+	char* end = nullptr;
+	errno = 0;
+	const long parsed = std::strtol(tmp, &end, 10);
+	if (end == tmp || errno == ERANGE
+		|| parsed < numeric_limits<int>::min() || parsed > numeric_limits<int>::max())
 	{
-		i = def;
+		return def;
 	}
 
-	return i;
+	return static_cast<int>(parsed);
 }
 
 float DrumSynth::GetPrivateProfileFloat(const char* sec, const char* key, float def, QString file)
@@ -399,7 +407,20 @@ long DrumSynth::noiseBandStepCount(double quotient)
 	return 1 + static_cast<long>(clamped);
 }
 
-int DrumSynth::GetDSFileSamples(QString dsfile, int16_t*& wave, int channels, sample_rate_t Fs)
+#ifdef LMMS_TESTING
+thread_local long s_lastRenderedFramesForTesting = 0;
+long DrumSynth::lastRenderedFramesForTesting() { return s_lastRenderedFramesForTesting; }
+#endif
+
+long DrumSynth::renderedFrameCount(long length, std::int64_t maxFrames)
+{
+	constexpr std::int64_t blockLength = 1200; // the renderer works in whole blocks
+	if (maxFrames <= 0 || maxFrames >= length) { return length; }
+	const std::int64_t covering = (maxFrames + blockLength - 1) / blockLength * blockLength;
+	return static_cast<long>(std::min<std::int64_t>(length, covering));
+}
+
+int DrumSynth::GetDSFileSamples(QString dsfile, int16_t*& wave, int channels, sample_rate_t Fs, std::int64_t maxFrames)
 {
 	using namespace std::numbers;
 	// input file
@@ -654,8 +675,13 @@ int DrumSynth::GetDSFileSamples(QString dsfile, int16_t*& wave, int channels, sa
 	// Refuse a duration past the renderer's own hold at the largest stretch, before any buffer is sized from it.
 	// LongestEnv adds a 2400 sample base and rounds down to whole blocks, so Length exceeds the envelope by at most 2400.
 	if (static_cast<float>(Length) > maxEnvelopeHold * maxStretch * (Fs / 44100.f) + 2400.f) { return 0; }
+	// Only the requested window is rendered and allocated; Length stays the file's full length (the return value).
+	const long renderLength = renderedFrameCount(Length, maxFrames);
+#ifdef LMMS_TESTING
+	s_lastRenderedFramesForTesting = renderLength;
+#endif
 	std::size_t waveSampleCount = 0;
-	if (!checkedWaveSampleCount(channels, Length, waveSampleCount)) { return 0; }
+	if (!checkedWaveSampleCount(channels, renderLength, waveSampleCount)) { return 0; }
 
 	// allocate the buffer
 	// if(wave!=NULL) free(wave);
@@ -704,7 +730,7 @@ int DrumSynth::GetDSFileSamples(QString dsfile, int16_t*& wave, int channels, sa
 
 	// generate
 	tpos = 0;
-	while (tpos < Length)
+	while (tpos < renderLength)
 	{
 		tplus = tpos + 1199;
 

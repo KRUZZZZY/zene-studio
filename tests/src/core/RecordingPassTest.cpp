@@ -182,6 +182,45 @@ private slots:
 		delete track;
 	}
 
+	//! new-p14-239: Replace checks the before-pass ids with work linear in (ids + clip notes) per call, not in
+	//! ids * clip notes; the erase is still exactly the overlapped before-pass notes, a note from the pass stays.
+	void replaceOnABigClipExaminesIdsLinearlyPerCall()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		constexpr int count = 400;
+		std::vector<int> beforePass;
+		for (int i = 0; i < count; ++i)
+		{
+			beforePass.push_back(clip->addNote(Note(TimePos(10), TimePos(i * 20), 60), false)->id());
+		}
+		const int passId = clip->addNote(Note(TimePos(10), TimePos(0), 61), false)->id();  // played in this pass
+
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		// One recorded note per existing note; each overlaps exactly one of them.
+		int removed = 0;
+		const std::uint64_t before = recordoptions::beforePassIdsExamined();
+		for (int i = 0; i < count; ++i)
+		{
+			removed += recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(i * 20 + 5), 70), beforePass);
+		}
+		const std::uint64_t delta = recordoptions::beforePassIdsExamined() - before;
+		QCOMPARE(removed, count);
+		QCOMPARE(static_cast<int>(clip->notes().size()), 1);
+		QCOMPARE(clip->notes().front()->id(), passId);
+		// Each call may look at every id once and every clip note once: 400 calls * (400 + 401).
+		const std::uint64_t bound = static_cast<std::uint64_t>(count) * (count + count + 1);
+		QVERIFY2(delta <= bound, qPrintable(QStringLiteral("before-pass ids examined: %1, bound %2")
+			.arg(delta).arg(bound)));
+		QCOMPARE(recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
+
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Overdub});
+		QCOMPARE(recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
+		QCOMPARE(recordoptions::replaceOverlapped(nullptr, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
+		recordoptions::setOptions({});
+		delete track;
+	}
+
 	//! Q050-094: the same three choices for MIDI and audio, each with its scope, one undo step per change.
 	void theRecordModeIsOneChoiceForMidiAndAudio()
 	{

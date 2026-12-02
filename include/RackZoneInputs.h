@@ -109,7 +109,10 @@ public:
 
 	//! A block of @a frames for each of @a routedChains (indexes into a rack of @a chainCount chains).
 	void prepare(const std::vector<int>& routedChains, int chainCount, f_cnt_t frames, sample_rate_t outputRate);
-	//! No blocks: nothing is routed (the rack is off the signal path).
+	//! No blocks (nothing is routed until the next prepare), but the voices keep their notes: a re-wire that
+	//! routes the notes' chains again resumes their samples instead of restarting them.
+	void releaseBlocks();
+	//! No blocks and no voices: nothing is routed, and no note holds a voice.
 	void clear();
 
 	auto active() const -> bool { return m_frames > 0; }

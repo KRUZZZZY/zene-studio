@@ -59,6 +59,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -147,6 +148,60 @@ T* childNamed(QWidget* parent, const QString& accessibleName)
 	return nullptr;
 }
 
+//! The caption a section draws beside its name field (named @a fieldRole): what the section shows, in words.
+QString sectionCaption(InspectorPanel& inspector, const QString& fieldRole)
+{
+	auto* field = childNamed<QLineEdit>(&inspector, fieldRole);
+	if (field == nullptr || field->parentWidget() == nullptr) { return QString(); }
+	for (const QLabel* label : field->parentWidget()->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+	{
+		if (label->isVisibleTo(&inspector)) { return label->text(); }
+	}
+	return QString();
+}
+
+//! True when @a caption shows an identifier where a person reads a name: a raw id (trk-2, ch-9) or a snake_case key.
+bool namesAnIdentifier(const QString& caption)
+{
+	static const QRegularExpression identifier(
+		QStringLiteral("\\b(?:trk|ch|clip|note|fx|inst)-\\d+\\b|\\b[a-z0-9]+_[a-z0-9_]+\\b"));
+	return identifier.match(caption).hasMatch();
+}
+
+//! @a track selected in a shown Inspector: the caption its track section draws.
+QString trackCaption(Track* track)
+{
+	InspectorPanel inspector;
+	inspector.show();
+	ShellSelection::instance()->setTrack(track);
+	inspector.rebuild();
+	QCoreApplication::processEvents();
+	return sectionCaption(inspector, QStringLiteral("Track name"));
+}
+
+//! Mixer channel @a channel selected in a shown Inspector: the caption its channel section draws.
+QString channelCaption(const QString& channel)
+{
+	InspectorPanel inspector;
+	inspector.show();
+	ShellSelection::instance()->setChannel(channel);
+	inspector.rebuild();
+	QCoreApplication::processEvents();
+	return sectionCaption(inspector, QStringLiteral("Channel name"));
+}
+
+//! One track kind and the words its Inspector caption says (gui-1201: what a person reads, never a key).
+struct KindCaption
+{
+	Track::Type type;
+	const char* caption;
+};
+
+//! The kinds this build creates (Track::create leaves Type::Event and Type::Video out) and their caption.
+const KindCaption kTrackKindCaptions[] = {{Track::Type::Instrument, "Instrument track"},
+	{Track::Type::Sample, "Sample track"}, {Track::Type::Automation, "Automation track"},
+	{Track::Type::Folder, "Folder track"}, {Track::Type::Neutral, "Neutral track"}};
+
 //! Every parameter caption a card draws: a knob's label, a switch's text, a readout's caption and a
 //! menu cell's caption (the label whose buddy is its menu). The card's own captions - its subtitle,
 //! its "+N more in the editor" note - are not a parameter's name and are left out.
@@ -181,6 +236,39 @@ int captionsWiderThanACell(const QStringList& captions)
 		if (metrics.horizontalAdvance(caption) > DeviceCard::CellWidth - 4) { ++wider; }
 	}
 	return wider;
+}
+
+//! Where @a knob paints its caption, in @a card's coordinates: Knob::drawLabel centres the whole name on
+//! the knob's bottom edge, in the knob's own font.
+QRect captionRect(Knob* knob, const QWidget* card)
+{
+	const QFontMetrics metrics(knob->font());
+	const int advance = metrics.horizontalAdvance(knob->getLabel());
+	const QPoint origin = knob->mapTo(card, QPoint(0, 0));
+	const int baseline = origin.y() + knob->height() - metrics.descent();
+	return QRect(origin.x() + (knob->width() - advance) / 2, baseline - metrics.ascent(), advance, metrics.height());
+}
+
+//! Whether @a b is painted on @a a's row, starting at or right of it - so the two names can run together.
+bool sideBySide(const QRect& a, const QRect& b)
+{
+	return b.left() >= a.left() && a.top() < b.bottom() && b.top() < a.bottom();
+}
+
+//! The smallest gap between two of @a captions painted side by side on one row: what a reader gets between
+//! the end of one parameter's name and the start of the next one's. Negative: the two overlap (gui-1201).
+int tightestCaptionGap(const QList<QRect>& captions)
+{
+	int tightest = std::numeric_limits<int>::max();
+	for (int left = 0; left < captions.size(); ++left)
+	{
+		for (int right = 0; right < captions.size(); ++right)
+		{
+			if (left == right || !sideBySide(captions.at(left), captions.at(right))) { continue; }
+			tightest = std::min(tightest, captions.at(right).left() - captions.at(left).right());
+		}
+	}
+	return tightest;
 }
 
 //! Every leaf entry of @a menu names a registered command (a renamed command fails here).
@@ -457,6 +545,42 @@ private slots:
 		QCOMPARE(swatch->property("color").value<QColor>(), QColor(QStringLiteral("#00ff00")));
 		ShellSelection::instance()->setTrack(nullptr);
 		delete track;
+	}
+
+	/*! gui-1201 (GUI sweep 050/m0-train-57, the T04 first impression): the Inspector's track caption named
+	 *  the wire key and the raw id - "instrument track - trk-2" - where a person reads the kind in words. */
+	void theTrackCaptionNamesTheKindInWords()
+	{
+		for (const KindCaption& kind : kTrackKindCaptions)
+		{
+			auto* track = Track::create(kind.type, Engine::getSong());
+			QVERIFY2(track != nullptr, qPrintable(QStringLiteral("this build made no track for %1")
+				.arg(QString::fromLatin1(kind.caption))));
+			const QString caption = trackCaption(track);
+			QVERIFY2(!namesAnIdentifier(caption),
+				qPrintable(QStringLiteral("the track caption shows an identifier: ") + caption));
+			QCOMPARE(caption, QString::fromLatin1(kind.caption));
+			ShellSelection::instance()->setTrack(nullptr);
+			delete track;
+		}
+	}
+
+	//! ... and a channel's caption says which channel it is, not the ch-<n> the commands take.
+	void theChannelCaptionSaysWhatTheChannelIs()
+	{
+		const int index = Engine::mixer()->createChannel();
+		QVERIFY(index > 0);
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		QVERIFY(channel != nullptr);
+		const QString caption = channelCaption(control::channelIdOf(channel));
+		QVERIFY2(!namesAnIdentifier(caption),
+			qPrintable(QStringLiteral("the channel caption shows an identifier: ") + caption));
+		QCOMPARE(caption, QStringLiteral("Mixer channel"));
+		channel->setIsBus(true);
+		QCOMPARE(channelCaption(control::channelIdOf(channel)), QStringLiteral("Bus channel"));
+		channel->setIsBus(false);
+		QCOMPARE(channelCaption(control::channelIdOf(Engine::mixer()->mixerChannel(0))), QStringLiteral("Master channel"));
+		ShellSelection::instance()->setChannel(QString());
 	}
 
 	/*! 0.5.0 W1: the track, clip, channel and project menus (the Inspector's More buttons, the
@@ -1179,6 +1303,37 @@ private slots:
 		}
 		QVERIFY2(captionsWiderThanACell(captions) >= 2,
 			"no caption needs more room than a cell: this is not the card the finding describes");
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
+	/*! gui-1201: the captions of one card's knobs do not run together. gui-1129 made every knob as wide as its
+	 *  whole name, so two neighbouring columns' names meet in the grid's horizontal gap: at 4 px - one word
+	 *  space of the 10 px caption font - "Osc 1 coarse detuning" and "Osc 1 fine detuning right" read as one
+	 *  run of words in the TripleOscillator card the finding describes. */
+	void aKnobCaptionKeepsItsDistanceFromTheNext()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		DevicePanel panel;
+		panel.resize(1600, 300);  // room to the right of the card, as the finding saw it
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<DeviceCard*> shown = shownChildren<DeviceCard>(&panel);
+		QVERIFY2(!shown.isEmpty(), "the instrument's card was not drawn");
+		QVERIFY2(captionsWiderThanACell(parameterCaptions(shown.first())) >= 2,
+			"no caption needs more room than a cell: this is not the card the finding describes");
+		QList<QRect> captions;
+		for (Knob* knob : shown.first()->findChildren<Knob*>()) { captions << captionRect(knob, shown.first()); }
+		QVERIFY2(captions.size() >= 4, qPrintable(QString::number(captions.size())));
+		const int gap = tightestCaptionGap(captions);
+		QVERIFY2(gap >= tokens::space::md, qPrintable(QStringLiteral(
+			"the closest two captions on one row leave %1 px between them, under the %2 px a reader needs to see "
+			"them as two names").arg(gap).arg(tokens::space::md)));
 		ShellSelection::instance()->setTrack(nullptr);
 		delete track;
 	}

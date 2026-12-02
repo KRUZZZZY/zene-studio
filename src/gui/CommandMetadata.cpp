@@ -163,6 +163,12 @@ const QHash<QString, const char*>& descriptionWordings()
 			"Resize the Session View grid: a column per song track and a row per scene. Cells keep their "
 			"content and their place, new cells are empty, and a cell that is playing when the grid no longer "
 			"holds it stops. Undo reverses the resize in one step.")},
+		{QStringLiteral("plugin.selected_load"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Load a plug-in onto what is selected: an instrument onto the selected track, or an effect onto the "
+			"selected track or mixer channel. The list beside the field is this build's own catalogue, by name, "
+			"so nothing has to be recalled from elsewhere. A load that does not fit is refused with its reason. "
+			"Adding an effect is one undo step; replacing an instrument may not be undone, and its parameter "
+			"values go with it.")},
 	};
 	return wordings;
 }
@@ -490,6 +496,14 @@ QString valueText(const QJsonValue& value)
 	return QString();
 }
 
+QString percentText(double percent)
+{
+	// One decimal place, as the CPU readouts in the diagnostics window say a percentage: a measured load is a
+	// float with far more digits than a person reads. A whole percentage keeps the decimal ("1.0", not "1"), so
+	// a column of them lines up; and -0.0 is 0.0, so a load that rounds to nothing never reads "-0.0".
+	return QString::number(percent == 0.0 ? 0.0 : percent, 'f', 1);
+}
+
 namespace
 {
 
@@ -506,7 +520,10 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 		return QCoreApplication::translate("CommandMetadata", "%n value(s)", nullptr, static_cast<int>(value.toObject().size()));
 	}
 	const QString unit = value.isDouble() ? fieldUnit(key) : QString();
-	QString text = unit.isEmpty() ? valueText(value) : valueText(value) + QLatin1Char(' ') + unit;
+	// A percentage with its unit reads at the precision a person reads it (cluster gui-1201): "0.1 %", not
+	// the round-trip digits of the measured float. Every other value keeps valueText's exact reading.
+	const QString reading = value.isDouble() && unit == QStringLiteral("%") ? percentText(value.toDouble()) : valueText(value);
+	QString text = unit.isEmpty() ? reading : reading + QLatin1Char(' ') + unit;
 	if (text.size() > MaxValueChars) { text = text.left(MaxValueChars - 1) + QStringLiteral("…"); }
 	return text;
 }

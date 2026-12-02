@@ -441,6 +441,29 @@ private slots:
 		}
 		QCOMPARE(test::tlAllocationCount, std::uint64_t{0});
 	}
+
+	//! Cluster new-p14-186: reset() zeroed the strip EQ settings but not the biquad memories, so a reused channel
+	//! that got its EQ switched on again emitted a transient from the old samples (silence in must be silence out).
+	void resettingAStripClearsItsEqFilterHistory()
+	{
+		for (int pass = 0; pass < 2; ++pass)  // 0: mixerstrip::reset, 1: Mixer::clearChannel
+		{
+			MixerChannel* c = channel(3);
+			const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+			c->m_eqLowModel.setValue(12.f);
+			std::fill(c->m_buffer, c->m_buffer + fpp, SampleFrame(0.5f, 0.5f));
+			mixerstrip::applyChannelEq(*c, fpp);
+			QVERIFY(std::any_of(c->m_eqState.begin(), c->m_eqState.end(), [](float s) { return s != 0.f; }));
+
+			if (pass == 0) { mixerstrip::reset(*c); } else { Engine::mixer()->clearChannel(3); }
+
+			c->m_eqLowModel.setValue(12.f);
+			std::fill(c->m_buffer, c->m_buffer + fpp, SampleFrame(0.f, 0.f));
+			mixerstrip::applyChannelEq(*c, fpp);
+			for (f_cnt_t f = 0; f < fpp; ++f) { QCOMPARE(c->m_buffer[f][0], 0.f); QCOMPARE(c->m_buffer[f][1], 0.f); }
+			mixerstrip::reset(*c);
+		}
+	}
 };
 
 QTEST_MAIN(ConsoleStripTest)

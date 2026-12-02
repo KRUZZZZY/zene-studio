@@ -1044,6 +1044,82 @@ private slots:
 		QCOMPARE(readBytes(project), before);
 	}
 
+	//! cluster new-p9-57: relink undo/redo must surface a failed file write.
+	//! The relink's undo step writes the old bytes back with
+	//! controlWriteFileBytes() and used to drop its bool result, so a restore
+	//! that could not be written still answered control.undo with success. The
+	//! write is made to fail without relying on permissions (the tests may run
+	//! as root): the project path is replaced by a DIRECTORY, which QSaveFile
+	//! refuses to open. A failed restore must answer ok=false and say the
+	//! recorded action was NOT restored.
+	void relinkUndoReportsAFailedRestoreWrite()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = writeFixture(dir.path(), QStringLiteral("undofail.mmp"), false);
+
+		const QString found = dir.path() + QStringLiteral("/found/gone.wav");
+		QVERIFY(writeBytes(found, fakeWave(48)));
+		const QString expectedHash = sha256Of(found);
+
+		const ControlResult relinked = run(QStringLiteral("project.relink"), QJsonObject{
+			{QStringLiteral("project"), project},
+			{QStringLiteral("from"), QStringLiteral("gone.wav")},
+			{QStringLiteral("to"), found},
+			{QStringLiteral("expect_sha256"), expectedHash}});
+		QVERIFY2(relinked.ok, qPrintable(relinked.errorMessage));
+
+		// The restore cannot be written: the project path is now a directory.
+		QVERIFY(QFile::remove(project));
+		QVERIFY(QDir().mkdir(project));
+
+		const ControlResult undone = run(QStringLiteral("control.undo"), QJsonObject{});
+		const bool answeredOk = undone.ok;
+		const QString message = undone.errorMessage;
+		QDir().rmdir(project);  // so the temporary directory can be removed
+
+		QVERIFY2(!answeredOk, "an undo whose restore write failed must not answer success");
+		QVERIFY2(message.contains(QStringLiteral("NOT restored")), qPrintable(message));
+	}
+
+	//! cluster new-p9-57: the redo half of the same bug. Re-applying the relink
+	//! writes the relinked bytes with the same discarded result.
+	void relinkRedoReportsAFailedReapplyWrite()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = writeFixture(dir.path(), QStringLiteral("redofail.mmp"), false);
+
+		const QString found = dir.path() + QStringLiteral("/found/gone.wav");
+		QVERIFY(writeBytes(found, fakeWave(48)));
+		const QString expectedHash = sha256Of(found);
+
+		const QByteArray before = readBytes(project);
+		QVERIFY(!before.isEmpty());
+
+		const ControlResult relinked = run(QStringLiteral("project.relink"), QJsonObject{
+			{QStringLiteral("project"), project},
+			{QStringLiteral("from"), QStringLiteral("gone.wav")},
+			{QStringLiteral("to"), found},
+			{QStringLiteral("expect_sha256"), expectedHash}});
+		QVERIFY2(relinked.ok, qPrintable(relinked.errorMessage));
+
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(readBytes(project), before);
+
+		// The re-apply cannot be written: the project path is now a directory.
+		QVERIFY(QFile::remove(project));
+		QVERIFY(QDir().mkdir(project));
+
+		const ControlResult redone = run(QStringLiteral("control.redo"), QJsonObject{});
+		const bool answeredOk = redone.ok;
+		const QString message = redone.errorMessage;
+		QDir().rmdir(project);  // so the temporary directory can be removed
+
+		QVERIFY2(!answeredOk, "a redo whose re-apply write failed must not answer success");
+		QVERIFY2(message.contains(QStringLiteral("NOT restored")), qPrintable(message));
+	}
+
 	//! The inverse a relink ADVERTISES must be a command a client can actually
 	//! run. project.relink requires `project`, `from` AND `to`
 	//! (ControlCommandsProjectArchive.cpp:305-310), and the advertised inverse

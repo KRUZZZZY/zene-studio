@@ -153,7 +153,11 @@ public:
 		if (clip() == nullptr) { refuse(tr("no clip is open")); return false; }
 		const NoteEditorState& state = m_editor->state();
 		const Note* after = row >= 0 && row < rowCount() ? note(row) : nullptr;
-		const int start = after != nullptr ? static_cast<int>(after->pos().getTicks() + after->length().getTicks()) : 0;
+		// The note above's end, summed wide and range-checked like the canvas's Insert (notekeys::tickAfter): in tick_t
+		// the sum overflowed and note.add was handed a wrapped position it could only refuse, with no word to the user.
+		const qint64 end = after != nullptr ? notekeys::tickAfter(*after) : 0;
+		if (end < 0) { refuse(tr("no room after that note")); return false; }
+		const auto start = static_cast<int>(end);
 		const QJsonObject args{{QStringLiteral("clip"), clipId()}, {QStringLiteral("key"), after != nullptr ? after->key() : DefaultKey},
 			{QStringLiteral("position"), start}, {QStringLiteral("length"), state.lastLength}, {QStringLiteral("velocity"), state.lastVelocity}};
 		const ControlResult added = ControlRegistry::instance()->invoke(QStringLiteral("note.add"), args);

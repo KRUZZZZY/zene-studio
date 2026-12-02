@@ -52,7 +52,8 @@ class SampleRecordAccumulator;
  *  `latency` input frames after the start are skipped, and the take runs on past the stop until it is
  *  exactly as long as the span it was recorded for - (stop tick - start tick) x frames per tick, or the
  *  fixed length. So a take recorded for one bar is one bar of frames, and it lines up with what was
- *  playing when it was performed.
+ *  playing when it was performed. A stop on the line the take started on settles that span at nothing:
+ *  the take holds no frames, and the recorder is done with it at once.
  *
  *  THREADS. arm(), cancel(), finishedTake(), takeFinished() and the readings are control-thread
  *  calls. The audio thread calls slotStarted()/slotStopped() from the scheduler's launch events and
@@ -142,7 +143,8 @@ private:
 	// audio thread's own bookkeeping, published through the atomics below for the readings
 	float m_framesPerTick = 0.0f;
 	std::uint64_t m_skip = 0;
-	std::uint64_t m_target = 0;  //!< 0: not known yet
+	std::uint64_t m_target = 0;    //!< the take's length in frames; a length only while m_targetKnown
+	bool m_targetKnown = false;    //!< whether m_target is settled - a settled length may be a known zero
 	std::uint64_t m_taken = 0;
 	std::atomic<std::uint64_t> m_recorded{0};
 	std::atomic<std::uint64_t> m_targetReading{0};

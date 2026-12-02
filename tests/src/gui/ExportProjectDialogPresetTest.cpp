@@ -178,6 +178,21 @@ private slots:
 		Engine::destroy();
 	}
 
+	//! The dialog opens on the default render rate: 44100 Hz, the rate the picker's
+	//! "Default Settings" item names. The rate row is filled from SUPPORTED_SAMPLERATES, so this
+	//! also pins the order it is filled in - a reordered SUPPORTED_SAMPLERATES would otherwise
+	//! move the default of a dialog that never names a default rate of its own.
+	void aDefaultSampleRateIs44100Hz()
+	{
+		ControlRegistry::instance()->invoke(QStringLiteral("export.preset_apply"), QJsonObject{});
+		ExportProjectDialog dialog(m_world.path() + QStringLiteral("/dialog-default.wav"),
+			ExportProjectDialog::Mode::ExportProject);
+		QComboBox* rate = combo(&dialog, "exportSampleRateCombo");
+		QVERIFY2(rate != nullptr, "the dialog has no sample-rate row");
+		QCOMPARE(rate->currentData().toInt(), 44100);
+		QCOMPARE(int(dialog.exportSettings().getSampleRate()), 44100);
+	}
+
 	//! REWORK r2: one Save Preset click is ONE undoable action. Saving writes a document and does
 	//! not apply it, so one control.undo removes the document AND leaves the applied selection
 	//! where it was. Before the fix, saving also selected (applied) the new preset, so the top

@@ -312,7 +312,8 @@ public slots:
 	virtual void hideUI();
 
 protected:
-	//! Set by the main thread (applyDeferredClientRequests, init) and read on the audio thread (process), so atomic.
+	//! Set by the main thread (applyDeferredClientRequests, init), by the client's exit (processFinished, which runs
+	//! on the thread that owns the QProcess) and read on the audio thread (process), so atomic.
 	std::atomic<bool> m_failed;
 
 private:

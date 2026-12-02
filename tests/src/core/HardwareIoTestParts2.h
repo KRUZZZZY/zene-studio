@@ -199,6 +199,64 @@ void HardwareIoTest::aMalformedSetupStoreIsNeverReplaced() {
 		QCOMPARE(after, text);
 	}
 }
+void HardwareIoTest::aCorruptStoredBusNeverBecomesADestination() {
+	// A hand-edited store (cluster new-p10-488): buses whose fields cannot be trusted - a start near
+	// INT_MAX, whose start + width wraps past every range test, a negative start, a width of 0, and a
+	// width that does not fit four outputs - beside one honest bus. The honest bus stays; the others lie
+	// outside the outputs, so none of them may survive to name a route.
+	ConfigManager* config = ConfigManager::inst();
+	const QString section = QStringLiteral("audioio");
+	const QString attribute = QStringLiteral("setups");
+	const QString stored = config->value(section, attribute);
+	const QString key = audioio::currentDeviceKey();
+	const auto storeOutputs = [&](const QJsonObject& outputs) {
+		const QJsonObject entry{{QStringLiteral("outputs"), outputs},
+			{QStringLiteral("inputs"), QJsonObject{{QStringLiteral("channels"), 2}}}};
+		config->setValue(section, attribute, QString::fromUtf8(QJsonDocument(QJsonObject{{key, entry}}).toJson(QJsonDocument::Compact)));
+	};
+	const auto busJson = [](const QString& name, int start, int width) {
+		return QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("start"), start}, {QStringLiteral("width"), width}};
+	};
+	storeOutputs(QJsonObject{{QStringLiteral("channels"), 4}, {QStringLiteral("buses"), QJsonArray{
+		busJson(QStringLiteral("Main"), 0, 2), busJson(QStringLiteral("Overflow"), std::numeric_limits<int>::max(), 2),
+		busJson(QStringLiteral("Behind"), -4, 2), busJson(QStringLiteral("Nothing"), 2, 0), busJson(QStringLiteral("Past"), 3, 2)}}});
+	const audioio::Setup setup = audioio::setupFor(key, 2);
+	QCOMPARE(setup.outputs.channels, 4);
+	QCOMPARE(static_cast<int>(setup.outputs.buses.size()), 1);
+	QCOMPARE(setup.outputs.buses.at(0).name, QStringLiteral("Main"));
+	audioio::Destination destination;
+	QVERIFY(audioio::parseDestination(QStringLiteral("Main"), setup.outputs, &destination, nullptr)
+		&& destination == (audioio::Destination{0, 2}));
+	for (const QString& name : {QStringLiteral("Overflow"), QStringLiteral("Behind"), QStringLiteral("Nothing"), QStringLiteral("Past")})
+	{
+		QVERIFY2(!audioio::parseDestination(name, setup.outputs, &destination, nullptr),
+			qPrintable(QStringLiteral("'%1' names a destination, but no bus of the interface lies on those channels").arg(name)));
+	}
+	for (const audioio::Bus& bus : setup.outputs.buses)
+	{
+		QVERIFY2(bus.start >= 0 && bus.width >= 1 && bus.start <= setup.outputs.channels - bus.width, qPrintable(bus.name));
+	}
+	// Every stored bus corrupt: none is left, so the default pairs come back on reading.
+	storeOutputs(QJsonObject{{QStringLiteral("channels"), 4}, {QStringLiteral("buses"), QJsonArray{
+		busJson(QStringLiteral("Overflow"), std::numeric_limits<int>::max(), 2)}}});
+	const audioio::Setup defaults = audioio::setupFor(key, 2);
+	QCOMPARE(static_cast<int>(defaults.outputs.buses.size()), 2);
+	QCOMPARE(defaults.outputs.buses.at(0), (audioio::Bus{QStringLiteral("Out 1/2"), 0, 2}));
+	QCOMPARE(defaults.outputs.buses.at(1), (audioio::Bus{QStringLiteral("Out 3/4"), 2, 2}));
+	config->setValue(section, attribute, stored);  // put back what the config held
+	// The write path (audio.io_setup -> writeSetup -> validSide) applies the same rule: the same corrupt
+	// bus is refused before anything is stored, and the entry is left as it was.
+	const QJsonObject before = audioio::storedEntry(key);
+	audioio::Setup corrupt;
+	corrupt.outputs.channels = 4;
+	corrupt.outputs.buses = {{QStringLiteral("Overflow"), std::numeric_limits<int>::max(), 2}};
+	corrupt.inputs.channels = 2;
+	QString error;
+	QVERIFY2(!audioio::writeSetup(key, corrupt, &error), "a bus that starts at INT_MAX was stored as valid");
+	QVERIFY(!error.isEmpty());
+	QCOMPARE(audioio::storedEntry(key), before);
+	audioio::restoreEntry(key, before);
+}
 void HardwareIoTest::aStillMismatchedOutputCountAsksForARestart() {
 	const QString key = audioio::currentDeviceKey();
 	const QJsonObject before = audioio::storedEntry(key);

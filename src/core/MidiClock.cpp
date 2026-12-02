@@ -267,6 +267,21 @@ bool MidiClock::masterPortReady() const
 	return false;
 }
 
+QString MidiClock::masterPortProblem(const QString& port) const
+{
+	if (port.isEmpty()) { return QString(); }
+	// The client the SUBSCRIPTION goes through is the one this clock's output
+	// port was created on - m_client, the same pointer masterPortReady() reads.
+	// Before the first enable there is no port yet, and client() is the client
+	// that enable is about to create it on.
+	MidiClient* midi = m_client.load();
+	if (midi == nullptr) { midi = client(); }
+	if (midi == nullptr || midi->isRaw()) { return QString(); }
+	if (midi->writablePorts().contains(port)) { return QString(); }
+	return QStringLiteral("no MIDI output port '%1' on this engine's MIDI client, so the clock would be "
+		"enabled with nothing subscribed to it (midi.device_list lists the writable ports)").arg(port);
+}
+
 double MidiClock::periodMs() const
 {
 	AudioEngine* audio = Engine::audioEngine();

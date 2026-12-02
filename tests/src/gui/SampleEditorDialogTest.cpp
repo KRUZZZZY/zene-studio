@@ -306,6 +306,69 @@ private slots:
 		QCOMPARE(samplerange::unitFor(musicaltime::Format::Ticks), Unit::Samples);
 	}
 
+	//! A typed time reaches frames through one conversion. Before the fix it was llround'ed
+	//! unconditionally: a value whose frames overflow qint64 was accepted (on x86-64 as the most
+	//! negative frame, which the field then clamped to its minimum, so the range jumped to 0), and a
+	//! value past double's range failed toDouble and read as zero. Both are refused now, while the
+	//! largest representable times and the bounded bars|beats path keep working.
+	void hugeTypedTimesAreRejected()
+	{
+		using samplerange::Unit;
+		const samplerange::Context ctx{Rate, 0};
+		qint64 frame = -1;
+		// Forty nines are finite as a double, but their frames are far past qint64.
+		QVERIFY(!samplerange::frameFromText(QString(40, QLatin1Char('9')), ctx, Unit::Time, &frame));
+		// Four hundred nines are past double's range: a failed parse must not read as zero frames.
+		QVERIFY(!samplerange::frameFromText(QString(400, QLatin1Char('9')), ctx, Unit::Time, &frame));
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("999999999999999999999:00"), ctx, Unit::Time, &frame));
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("999999999999999999999:00:00"), ctx, Unit::Time, &frame));
+		// The exact boundary at one frame a second: 2^63 rounded down to a double (2^63 - 2048
+		// seconds) is a frame count, and the next double, 2^63 + 2048, is not.
+		const samplerange::Context perSecond{1, 0};
+		QVERIFY(samplerange::frameFromText(QStringLiteral("2562047788015215:00:00"), perSecond, Unit::Time, &frame));
+		QCOMPARE(frame, Q_INT64_C(9223372036854773760));
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("2562047788015216:00:00"), perSecond, Unit::Time, &frame));
+		// A large but representable time is still accepted: about 1.6e17 frames at 44.1 kHz.
+		QVERIFY(samplerange::frameFromText(QStringLiteral("999999999:00:00"), ctx, Unit::Time, &frame));
+		QVERIFY(frame > 0);
+		// Bars|beats reach the conversion through the tick path, whose int32 tick grid tops out
+		// near 2.1e9 ticks (about 1.2e13 frames at the slowest tempo): the largest bar stays accepted.
+		QVERIFY(samplerange::frameFromText(QStringLiteral("11184810.1.1"), ctx, Unit::BarsBeats, &frame));
+		QVERIFY(frame > 0);
+		// A length in bars reads back through the same conversion.
+		QVERIFY(samplerange::frameFromText(QStringLiteral("1.5 bars"), ctx, Unit::BarsBeats, &frame, true, 0));
+		QCOMPARE(frame, std::llround(Engine::getSong()->secondsAtTick(288) * Rate));
+		// Through the real dialog, a refused text leaves the range where it was.
+		m_dialog->setRange(4410, 22050);
+		type(field(m_dialog, QStringLiteral("Range start")), QString(40, QLatin1Char('9')));
+		QCOMPARE(m_dialog->view()->from(), qint64{4410});
+		type(field(m_dialog, QStringLiteral("Range start")), QStringLiteral("0:00.250"));
+		QCOMPARE(m_dialog->view()->from(), Rate / 4);
+	}
+
+	//! The clock's three shapes: only a larger part leading a smaller one bounds it. A bare number
+	//! is seconds of any size, "m:ss" bounds the seconds, and "h:mm:ss" bounds both the minutes and
+	//! the seconds. The helpers that read each shape must keep exactly that.
+	void clockShapesReadAsBefore()
+	{
+		using samplerange::Unit;
+		const samplerange::Context ctx{Rate, 0};
+		qint64 frame = 0;
+		QVERIFY(samplerange::frameFromText(QStringLiteral("90"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{90} * Rate);  // a bare number is seconds, not a clock
+		QVERIFY(samplerange::frameFromText(QStringLiteral("61"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{61} * Rate);
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("1:75"), ctx, Unit::Time, &frame));
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("1:75:00"), ctx, Unit::Time, &frame));
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("1:00:75"), ctx, Unit::Time, &frame));
+		QVERIFY(samplerange::frameFromText(QStringLiteral("1:30"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{90} * Rate);
+		QVERIFY(samplerange::frameFromText(QStringLiteral("1:02:03"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{3723} * Rate);
+		QVERIFY(samplerange::frameFromText(QStringLiteral("0:00.250"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{Rate / 4});
+	}
+
 	void firstShiftClickEditsOnlyTheClickedSample()
 	{
 		Graph graph(nullptr, Graph::Style::Bar, 104, 100);

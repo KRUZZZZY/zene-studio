@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-29T03:43:01Z",
+  "captured_at": "2026-12-01T14:55:28Z",
   "commands": [
     {
       "args_schema": {
@@ -13277,7 +13277,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The mastering candidate set wave 1 generates: each candidate's name, the delivery target it is graded against (its integrated loudness, tolerance and true-peak ceiling, plus the published document the numbers come from), the dynamics stage's five numbers and the chain settings they imply. The set is the engine's own (MasteringJob::defaultCandidates) - it varies target loudness, ceiling and dynamics so the candidates are objectively distinguishable. This command writes nothing and starts no render: mastering.run is what masters and measures. It also publishes the accepted values for mastering.run's `genre` and `delivery_target`: `genres` (a CLOSED, lower-case set, matched exactly with no case folding), `genre_max_length` and `delivery_targets` (the engine's own named targets).",
+      "description": "The mastering candidate set wave 1 generates: each candidate's name, the delivery target it is graded against (its integrated loudness, tolerance and true-peak ceiling, plus the published document the numbers come from), the dynamics stage's five numbers and the chain settings they imply. The set is the engine's own - it varies target loudness, ceiling and dynamics so the candidates are objectively distinguishable. This command writes nothing and starts no render: mastering.run is what masters and measures. It also publishes the accepted values for mastering.run's `genre` and `delivery_target`: `genres` (a CLOSED, lower-case set, matched exactly with no case folding), `genre_max_length` and `delivery_targets` (the engine's own named targets).",
       "group": "mastering",
       "id": "mastering.list_candidates",
       "mutating": false,
@@ -13344,7 +13344,7 @@
         ],
         "type": "object"
       },
-      "description": "Auto-master the session, wave 1: render the mix ONCE (counted by the render machinery, returned as render_count), branch every candidate of MasteringJob::defaultCandidates() off that one render, write one wav per candidate into out_dir and measure each with the BS.1770-4 meter - integrated loudness, the loudest 3 s window, measured true peak and crest factor, plus the residual against that candidate's target and its loudness and true-peak verdicts. `out_dir` is required and absolute. The session is not modified (the render runs in a child process on a serialised copy). ASYNCHRONOUS, like the stems' own long work: this verb STARTS the render and answers with `state: \"running\"` in milliseconds, whatever the render costs - it never waits for it, so the control surface (control.ping included) stays answerable while a mastering run is in flight. The run's own document - the candidate measurements, the files and the counts - appears in `mastering.get_state`'s `last_run` once its `state` leaves \"running\", so the caller polls that verb; a run that fails reports `state: \"failed\"` and the child's own reason in `error` there. A second run while one is in flight is refused with `busy` rather than queued. REVERSIBLE through a recorded action checkpoint: the files this run created are removed and the revisions the directory already held are written back, byte for byte (bounded at 64 MiB of pre-existing wav files - beyond that the run is refused rather than performed without an inverse). The inverse is recorded when the run COMPLETES, so `control.undo` must not be asked to take a run back until `mastering.get_state` reports it completed. Names no best candidate: there is no validated preference scorer, so the choice is the user's. Two optional labels, `genre` and `delivery_target`, let the caller record a choice: accepted genres are published by mastering.list_candidates (`genres`, `genre_max_length`), and `delivery_target` must be one of its `delivery_targets` (the engine's own named targets). An omitted key means no choice and reads back as null; a present-but-empty key is refused. Both are retained on the run and on every candidate row, and are LABELS ONLY - they change neither the candidate set, nor its measurements, nor which candidate is preferred.",
+      "description": "Auto-master the session: render the mix ONCE (the run's document reports how many renders it cost), branch every candidate of the engine's own candidate set off that one render, write one wav per candidate into the folder you choose and measure each with the BS.1770-4 meter - integrated loudness, the loudest 3 s window, measured true peak and crest factor, plus the residual against that candidate's named target and its loudness and true-peak verdicts. `out_dir` is required and absolute. The session is not modified: the run renders a copy of it, so nothing in the project changes. ASYNCHRONOUS: the command starts the render and answers with `state: \"running\"` in milliseconds, whatever the render costs - it never waits for it, so the whole session stays answerable while a mastering run is in flight. The run's own document - the candidate measurements, the files and the counts - arrives in the status answer's `last_run` once its `state` leaves \"running\"; a run that fails reports `state: \"failed\"` and says why in `error`. A second run while one is in flight is refused with `busy` rather than queued. REVERSIBLE: undo takes the files this run created back out and writes back the revisions the folder already held, byte for byte (bounded at 64 MiB of pre-existing wav files - beyond that the run is refused rather than performed with no way back). The undo record is written when the run COMPLETES, so undo must not be asked to take a run back until the status reports it completed. Names no best candidate: there is no validated preference scorer, so the choice is the user's. Two optional labels, `genre` and `delivery_target`, record a choice: the accepted genres are published by the mastering candidate list (`genres`, `genre_max_length`), and `delivery_target` must be one of its `delivery_targets` (the engine's own named targets). An omitted key means no choice and reads back as null; a present-but-empty key is refused. Both are retained on the run and on every candidate row, and are LABELS ONLY - they change neither the candidate set, nor its measurements, nor which candidate is preferred.",
       "group": "mastering",
       "id": "mastering.run",
       "mutating": true,
@@ -28140,7 +28140,7 @@
         ],
         "type": "object"
       },
-      "description": "Compare two revisions of a project, or one revision against the file as it is on disk now (the id 'live', which only this command accepts - revisions.list does not report the working file as a revision). The result reports each side's id, source, timestamp, size and sha256, whether the two are byte-identical, and a STRUCTURAL comparison of the two documents: how many elements of each tag each side holds, the element totals and the tags that differ. That is a summary, not a semantic diff - the musical diff of two project documents is tools/mmpz-git's (`mmpz-git diff`), outside this process. Read-only.",
+      "description": "Compare two revisions of a project, or one revision against the file as it is on disk now (the id 'live', which only this command accepts - revisions.list reports the working file only when asked, with include_current). The result reports each side's id, source, timestamp, size and sha256, whether the two are byte-identical, and a STRUCTURAL comparison of the two documents: how many elements of each tag each side holds, the element totals and the tags that differ. That is a summary, not a semantic diff - the musical diff of two project documents is tools/mmpz-git's (`mmpz-git diff`), outside this process. Read-only.",
       "group": "revisions",
       "id": "revisions.compare",
       "mutating": false,
@@ -28169,6 +28169,9 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "include_current": {
+            "type": "boolean"
+          },
           "include_git": {
             "type": "boolean"
           },
@@ -28179,7 +28182,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The project's revision timeline: every revision this machine still holds, newest first, each with the SOURCE it came from ('rotation' - the keep-3 revision set project.save rotates, '<file>.rev0..rev2'; 'backup' - the '<file>.bak' a save from the interface writes; 'autosave' - the periodic recover.mmp and the recover.mmp.bak it replaced; 'git' - the commits that touched the file where the project lives in a git repository), its timestamp (UTC; an autosave reports its sidecar's recorded savedUTC), its size and its sha256. Read-only: nothing is written and no new store is created. The `id` each entry carries is what revisions.compare and revisions.restore take. The `git` half is bounded and optional: 'include_git' false, no git on the machine, or no repository, and the `git` object says which - without failing the list.",
+      "description": "The project's revision timeline: every revision this machine still holds, newest first, each with the SOURCE it came from ('rotation' - the keep-3 revision set project.save rotates, '<file>.rev0..rev2'; 'backup' - the '<file>.bak' a save from the interface writes; 'autosave' - the periodic recover.mmp and the recover.mmp.bak it replaced; 'git' - the commits that touched the file where the project lives in a git repository), its timestamp (UTC; an autosave reports its sidecar's recorded savedUTC), its size and its sha256. Read-only: nothing is written and no new store is created. The `id` each entry carries is what revisions.compare and revisions.restore take. The `git` half is bounded and optional: 'include_git' false, no git on the machine, or no repository, and the `git` object says which - without failing the list. With 'include_current' true the project file as it is on disk now is listed too, as the entry 'live' (source 'project'): the entry the older revisions are compared against, which revisions.restore refuses.",
       "group": "revisions",
       "id": "revisions.list",
       "mutating": false,
@@ -28216,6 +28219,9 @@
           },
           "project": {
             "type": "string"
+          },
+          "reload": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -28223,7 +28229,7 @@
         ],
         "type": "object"
       },
-      "description": "Restore one revision of the project OVER the file on disk, by the `id` revisions.list reports (rev0..rev2, 'backup', 'autosave', 'autosave_prev' or 'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, so the restore is itself recoverable - control.undo puts the replaced file back, or, when there was no file on disk yet, removes the one this call created. Refused, typed and without writing anything, when the id names no revision, when the source exceeds the policy's 8 MiB per-revision cap, or when the live file does (its rotation would have to be bounded by the same cap, and a truncated project is a corrupt revision). The session in memory is NOT reloaded: call project.open afterwards to work on the restored bytes.",
+      "description": "Restore one revision of the project OVER the file on disk, by the `id` revisions.list reports (rev0..rev2, 'backup', 'autosave', 'autosave_prev' or 'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, so the restore is itself recoverable - control.undo puts the replaced file back, or, when there was no file on disk yet, removes the one this call created. Refused, typed and without writing anything, when the id names no revision (or 'live', the project as it is now), when the source exceeds the policy's 8 MiB per-revision cap, or when the live file does (its rotation would have to be bounded by the same cap, and a truncated project is a corrupt revision). By default the session in memory is NOT reloaded: call project.open afterwards to work on the restored bytes. With `reload` true, and the file being the project open in this session, the session IS reloaded from the restored file - what the Revisions list's Restore button asks for - and ONE control.undo puts back both the file and the session that was replaced, unsaved changes included.",
       "group": "revisions",
       "id": "revisions.restore",
       "mutating": true,
@@ -28234,6 +28240,9 @@
           "bytes": {
             "type": "integer"
           },
+          "checkpoint": {
+            "type": "object"
+          },
           "file": {
             "type": "string"
           },
@@ -28242,6 +28251,12 @@
           },
           "recovered_by": {
             "type": "string"
+          },
+          "reload_note": {
+            "type": "string"
+          },
+          "reloaded": {
+            "type": "boolean"
           },
           "restored": {
             "type": "boolean"
@@ -34902,7 +34917,7 @@
         ],
         "type": "object"
       },
-      "description": "Give a neutral row an instrument (role 'instrument', naming the `instrument` plug-in), or switch an instrument track back to a neutral row (role 'neutral'). The row keeps its trk-<n> id, its position, name, mute/solo, colour and folder, and nothing else in the project changes. Switching to neutral KEEPS the instrument role - plug-in, settings, clips and the automation clips' links to its controls - with the row (track.get_state `kept_roles`, saved with the project); switching that row to 'instrument' again gives it back (omit `instrument`). One undo step.",
+      "description": "Give a neutral row an instrument (role 'instrument', naming the `instrument` plug-in), or switch an instrument track back to a neutral row (role 'neutral'). The row keeps its trk-<n> id, its position, mute/solo, colour and folder, and nothing else in the project changes; a fresh assignment gives it the instrument's name, and a kept role comes back under the row's current name. Switching to neutral KEEPS the instrument role - plug-in, settings, clips and the automation clips' links to its controls - with the row (track.get_state `kept_roles`, saved with the project); switching that row to 'instrument' again gives it back (omit `instrument`). One undo step.",
       "group": "track",
       "id": "track.set_role",
       "mutating": true,
@@ -40651,14 +40666,14 @@
   ],
   "count": 940,
   "instance": {
-    "binary": null,
-    "binary_bytes": null,
-    "binary_sha256": null,
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1129-session-edit-layer-rack-zones-and-key-ve-34b5e30a245f",
-    "lane_head": "d446e22a1036945b6076de47978a39571fc1da79",
+    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181/build/zene",
+    "binary_bytes": 36994912,
+    "binary_sha256": "04ff629b7df38b6c545ab23cb5fa6dbd3cf5ad409dbc418bb5fd8e9c50958e0c",
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181",
+    "lane_head": "2ffbf4a64c8011b3b5ba7085ac82ed5bb4f9af51",
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-3eleb5du/zene.sock",
-    "version": "0.4.0-alpha.8987+34b5e30"
+    "source_socket": "/tmp/zctl-run-vr7w7o5x/zene.sock",
+    "version": "0.4.0-alpha.9224+005dcb2"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

@@ -438,6 +438,7 @@ void reset(MixerChannel& c)
 	c.m_soloSafeModel.setValue(false);
 	stripmeters::setMode(c, 0);  // Q050-108
 	c.setOffsetFrames(0);  // Q050-339
+	c.m_eqState.fill(0.f);  // the EQ biquad memories go with the settings, so a reused channel starts clean
 }
 
 bool additiveSolo()

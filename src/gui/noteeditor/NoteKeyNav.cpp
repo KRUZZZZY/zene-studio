@@ -31,6 +31,7 @@
 
 #include "MusicalTime.h"
 #include "NoteGrid.h"
+#include "Song.h"
 
 namespace lmms::gui::notekeys
 {
@@ -112,6 +113,14 @@ const Note* firstSelected(const NoteVector& notes)
 		if (note->selected() && (first == nullptr || before(note, first))) { first = note; }
 	}
 	return first;
+}
+
+qint64 tickAfter(const Note& note)
+{
+	// Summed wide: pos + length in tick_t overflows near the top of the range, and a wrapped sum sent the new note to a
+	// tick the note does not end at. MaxSongLength is the last tick note.add takes (Song.h).
+	const qint64 end = static_cast<qint64>(note.pos().getTicks()) + static_cast<qint64>(note.length().getTicks());
+	return end >= 0 && end <= MaxSongLength ? end : -1;
 }
 
 QString describe(const Note& note)

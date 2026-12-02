@@ -30,8 +30,8 @@
  *  is put back at the index the row had. Everything else in the project is untouched.
  *
  *  - neutral -> instrument: the row's kept instrument role (the instrument track it was before, with
- *    its plug-in settings and clips) comes back if it has one; otherwise a new instrument track is made
- *    and the named plug-in loaded into it.
+ *    its plug-in settings and clips) comes back if it has one, under the row's current name; otherwise a
+ *    new instrument track is made, the named plug-in loaded into it, and the row takes the plug-in's name.
  *  - instrument -> neutral: the whole instrument track is captured and KEPT by the neutral row
  *    (NeutralTrack::keptInstrumentRole), saved with it, and is what the next switch restores.
  *
@@ -325,23 +325,20 @@ bool checkInstrumentChoice(const RoleRequest& request, ControlResult* error)
 	return true;
 }
 
-//! neutral -> instrument. The row's own name is kept: loading a plug-in names the track after it.
+//! neutral -> instrument. A fresh assignment takes the instrument's name (loadInstrument names the track
+//! after the plug-in it loads); a kept role comes back under the row's current name, which
+//! keptInstrumentRow carries over it, so a rename made while neutral wins.
 Track* switchToInstrument(RoleRequest& request)
 {
 	auto* neutral = static_cast<NeutralTrack*>(request.track);
 	const QString kept = neutral->keptInstrumentRole();
 	request.links = neutral->keptInstrumentLinks();
-	const QString rowName = neutral->name();
 	const QString target = kept.isEmpty() ? freshInstrumentRow(request.beforeXml)
 		: keptInstrumentRow(request.beforeXml, kept);
 	if (target.isEmpty()) { return nullptr; }
 	Track* replacement = replaceRow(request.track, request.index, target, request.links);
 	auto* instrumentTrack = dynamic_cast<InstrumentTrack*>(replacement);
-	if (instrumentTrack != nullptr && kept.isEmpty())
-	{
-		instrumentTrack->loadInstrument(request.instrument);
-		instrumentTrack->setName(rowName);
-	}
+	if (instrumentTrack != nullptr && kept.isEmpty()) { instrumentTrack->loadInstrument(request.instrument); }
 	return replacement;
 }
 
@@ -365,8 +362,9 @@ QString mechanismText()
 {
 	return QStringLiteral("action checkpoint (structural step): the row's own XML is captured before and after "
 		"the switch, and the one recorded step replaces the row by the other document at the same index "
-		"through control::removeTrack and Track::create(element) - the remove-undo path. The row's id, name, "
-		"mute/solo, colour, height and folder are in both documents, and the instrument role (plug-in, "
+		"through control::removeTrack and Track::create(element) - the remove-undo path. The row's id, "
+		"mute/solo, colour, height and folder are in both documents, the name is the row's before the switch "
+		"and the instrument's after it, and the instrument role (plug-in, "
 		"settings, clips, and the automation clips' links to its controls) is the kept role of the neutral "
 		"document, so neither direction loses it");
 }
@@ -460,8 +458,9 @@ void registerTrackRoleCommands(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("set_role");
 	cmd.description = QStringLiteral("Give a neutral row an instrument (role 'instrument', naming the "
 		"`instrument` plug-in), or switch an instrument track back to a neutral row (role 'neutral'). The row "
-		"keeps its trk-<n> id, its position, name, mute/solo, colour and folder, and nothing else in the "
-		"project changes. Switching to neutral KEEPS the instrument role - plug-in, settings, clips and the "
+		"keeps its trk-<n> id, its position, mute/solo, colour and folder, and nothing else in the project "
+		"changes; a fresh assignment gives it the instrument's name, and a kept role comes back under the "
+		"row's current name. Switching to neutral KEEPS the instrument role - plug-in, settings, clips and the "
 		"automation clips' links to its controls - with "
 		"the row (track.get_state `kept_roles`, saved with the project); switching that row to 'instrument' "
 		"again gives it back (omit `instrument`). One undo step.");

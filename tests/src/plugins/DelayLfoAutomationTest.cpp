@@ -59,10 +59,14 @@
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 #include "AudioBus.h"
@@ -178,6 +182,31 @@ std::vector<float> renderWetRamp(DelayEffect& fx, AutomatableModel* automated,
 	return out;
 }
 
+// One engine-sized bus period of constant 0.25 on both channels: the peak the
+// effect publishes for it is a plain measured value, so a test can tell "the
+// meter was written with a defined number" from "the meter was never written".
+constexpr f_cnt_t PeakBlockFrames = 512;
+constexpr float PeakBlockLevel = 0.25f;
+
+// Runs one bus period of `frames` constant PeakBlockLevel frames through the
+// effect and returns the two peak-meter values DelayEffect::processImpl
+// published for it. `frames` is 0 for an empty block; the storage is valid.
+std::pair<float, float> publishedPeaks(DelayEffect& fx, f_cnt_t frames)
+{
+	std::vector<SampleFrame> data(PeakBlockFrames,
+		SampleFrame{PeakBlockLevel, PeakBlockLevel});
+	SampleFrame* busPointers[1] = {data.data()};
+	AudioBus bus{busPointers, 1, frames};
+	// AudioPlugin's AudioBus override is protected; the public entry point is
+	// Effect's, the same one the production chain renders through.
+	Effect& eff = fx;
+	eff.processAudioBuffer(bus);
+
+	const auto* controls = static_cast<const DelayControls*>(fx.controls());
+	return {controls->m_outPeakL.load(std::memory_order_relaxed),
+		controls->m_outPeakR.load(std::memory_order_relaxed)};
+}
+
 // The min-max spread of the residual out - RampSlope*g over the measure
 // region: exactly RampSlope * (maxD - minD) for the delay lengths the LFO
 // visited, in ramp units.
@@ -227,6 +256,7 @@ private slots:
 	void initTestCase();
 	void automatedLfoAmountMatchesStatic();
 	void automatedLfoPeriodUsesFrequencyNotPeriod();
+	void emptyBlockPublishesDefinedZeroPeaks();
 };
 
 void DelayLfoAutomationTest::initTestCase()
@@ -375,6 +405,55 @@ void DelayLfoAutomationTest::automatedLfoPeriodUsesFrequencyNotPeriod()
 
 	qInfo("delay LFO period tone at %g Hz: static=%g automated=%g (expected about %g)",
 		PeriodHz, staticPeriodTone, automatedPeriodTone, expectedTone);
+}
+
+// cluster new-p21-129: the report reads `SampleFrame peak;` in
+// DelayEffect::processImpl (plugins/Delay/DelayEffect.cpp:92) as a
+// default-uninitialized local, so an empty block would publish an
+// indeterminate meter value. SampleFrame's default constructor is
+// user-provided and value-initializes both channels
+// (include/SampleFrame.h:43-45), so the local is a defined zero whatever the
+// storage held. This pins that contract on the type, then drives the real
+// empty block through the effect's public bus entry point: the published
+// values are a defined zero, never garbage.
+void DelayLfoAutomationTest::emptyBlockPublishesDefinedZeroPeaks()
+{
+	// (a) The type contract: default-constructed in storage that was never
+	// zeroed, a SampleFrame still holds 0/0.
+	alignas(SampleFrame) unsigned char poisoned[sizeof(SampleFrame)];
+	std::memset(poisoned, 0x7f, sizeof poisoned);
+	float stillPoisoned = 0.0f;
+	std::memcpy(&stillPoisoned, poisoned, sizeof stillPoisoned);
+	QVERIFY2(stillPoisoned > 1.0f,
+		"the storage must still hold the 0x7f pattern the constructor overwrites");
+	const auto* peak = new (poisoned) SampleFrame;
+	QCOMPARE(peak->left(), 0.0f);
+	QCOMPARE(peak->right(), 0.0f);
+
+	// (b) The function under review. Prime the delay line past the longest
+	// read the default 0.5 s delay plus 0.2 s of LFO modulation reaches, so a
+	// block after that publishes a measured peak - the control showing the
+	// meter below is written rather than left untouched.
+	auto fx = std::make_unique<DelayEffect>(nullptr, nullptr);
+	configure(*fx);
+
+	const auto warmup = static_cast<f_cnt_t>(0.75
+		* static_cast<double>(Engine::audioEngine()->outputSampleRate())) + 16;
+	float measured = 0.0f;
+	for (f_cnt_t done = 0; done < warmup; done += PeakBlockFrames)
+	{
+		measured = publishedPeaks(*fx, PeakBlockFrames).first;
+	}
+	QVERIFY2(measured > 0.0f,
+		qPrintable(QStringLiteral("a primed block published no peak: %1").arg(measured)));
+
+	// (c) The empty block: processImpl's loop does not run, so it publishes
+	// the zero the local was initialized to.
+	const auto [emptyL, emptyR] = publishedPeaks(*fx, 0);
+	QVERIFY2(std::isfinite(emptyL) && std::isfinite(emptyR),
+		qPrintable(QStringLiteral("the empty block published %1/%2").arg(emptyL).arg(emptyR)));
+	QCOMPARE(emptyL, 0.0f);
+	QCOMPARE(emptyR, 0.0f);
 }
 
 } // namespace lmms

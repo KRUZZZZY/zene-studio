@@ -124,6 +124,22 @@ inline bool boolAttribute( const QDomElement& element, const QString& name, bool
 	return ok ? parsed != 0 : defaultValue;
 }
 
+//! True only for a version of a legacy <session> block this build can
+//! interpret: 1..SessionModel::CurrentVersion. An ABSENT attribute is the
+//! feature's first version ("1"), the reader's documented default; a value that
+//! is not a number, 0 or a negative one is not a version this build knows -
+//! QString::toInt() answers 0 for a text it cannot convert, so an unchecked
+//! read ran a malformed block through the version 1 loader, which accepted it
+//! and rewrote it in the current format, dropping the children it did not
+//! understand. Such a block is ignored and kept verbatim, like one from a newer
+//! build.
+inline bool sessionVersionIsReadable( const QDomElement& element )
+{
+	bool ok = false;
+	const int version = element.attribute( QStringLiteral( "version" ), QStringLiteral( "1" ) ).toInt( &ok );
+	return ok && version >= 1 && version <= SessionModel::CurrentVersion;
+}
+
 inline LaunchMode launchModeFromInt( int value )
 {
 	if( value < static_cast<int>( LaunchMode::Trigger )

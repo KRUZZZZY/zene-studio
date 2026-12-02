@@ -484,6 +484,87 @@ private slots:
 		QVERIFY(!plugin.isRunning());
 	}
 
+	//! A client that goes away between periods must leave the instance failed,
+	//! not merely silent (cluster new-p14-260).
+	//!
+	//! `process()` returns on its `m_failed || !isRunning()` check before it
+	//! records a lost connection, and the exit itself was recorded only in the
+	//! crash accounting (`oop::HostTracker`) - never as this instance's own
+	//! failure. So `failed()` stayed false for a client that was no longer
+	//! there: the host called a dead instance healthy, and `init()` on a reused
+	//! object did not clear the dead connection's state, because its reset block
+	//! is keyed on `m_failed`. The exit is driven through the QProcess
+	//! `finished()` signal the host's `processFinished()` slot is connected to,
+	//! so nothing here is timed, slept on or raced.
+	void clientThatGoesAwayBetweenPeriodsIsReportedFailed()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(frames > 0);
+
+		constexpr auto channelsIn = ch_cnt_t{2};
+		constexpr auto channelsOut = ch_cnt_t{2};
+
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+
+		// The state a completed handshake leaves: connected and not failed.
+		QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+		plugin.m_failed = false;
+		QVERIFY(!plugin.failed());
+		ports.audioPortsModel().setChannelCounts(channelsIn, channelsOut);
+		QCOMPARE(ports.buffers()->initialized(), true);
+
+		auto out = ports.buffers()->output();
+		// What the client wrote for the last period it answered: only a processed
+		// period may replace it.
+		std::fill(out.bufferPtr(0), out.bufferPtr(0) + frames, 1.0f);
+
+		// The client dies between periods: the QProcess emits finished(), which the
+		// host's processFinished() slot is connected to directly.
+		QVERIFY(CachedRunningState<RemotePlugin>::finishProcess(plugin));
+		QVERIFY(!plugin.isRunning());
+
+		// Not merely silent: the host's own record says the instance is unusable.
+		QVERIFY2(plugin.failed(),
+			"a client that went away between periods is still reported as not failed");
+
+		// And the next period is not processed: the planes hold silence, not the
+		// samples of the period the dead client last answered.
+		QCOMPARE(plugin.process(), false);
+		for (ch_cnt_t channel = 0; channel < channelsOut; ++channel)
+		{
+			for (f_cnt_t frame = 0; frame < frames; ++frame)
+			{
+				QCOMPARE(out.sample(channel, frame), 0.0f);
+			}
+		}
+	}
+
+	//! The other side of the same record: a client this host deliberately stops
+	//! is not a failed instance (cluster new-p14-260).
+	//!
+	//! The destructor's IdQuit/terminate/kill path sets m_hostShutdownRequested
+	//! before the client goes away, so the exit it causes must be reported as a
+	//! shutdown - the same distinction `oop::HostTracker` draws for the crash
+	//! accounting. Recording the client's death as a failure must not turn a
+	//! normal end of use into one.
+	void deliberateShutdownIsNotReportedFailed()
+	{
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+
+		QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+		plugin.m_failed = false;
+		QVERIFY(!plugin.failed());
+
+		// The flag the destructor sets before it takes the client down.
+		plugin.m_hostShutdownRequested = true;
+		QVERIFY(CachedRunningState<RemotePlugin>::finishProcess(plugin));
+
+		QVERIFY(!plugin.isRunning());
+		QVERIFY2(!plugin.failed(), "the exit this host asked for was recorded as a failure");
+	}
+
 	//! The socket reader, audio sender and watcher can invalidate or inspect the
 	//! same transport at once, so its connection flag must be atomic.
 	void remoteConnectionInvalidFlagIsAtomic()

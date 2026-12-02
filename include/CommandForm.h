@@ -170,9 +170,12 @@ LMMS_EXPORT QAction* addCommandAction(QMenu* menu, const QString& label, const Q
 
 /*! A submenu @a label on @a menu with one action per value the enum property @a key of command
  *  @a id allows (On and Off for a boolean property); each runs @a id at once with @a make's call plus {key: value}. Empty (and
- *  disabled) when the command or the enum is missing. */
+ *  disabled) when the command or the enum is missing. With @a current, the entries are checkable and the
+ *  one holding the value @a current reads carries the tick - read again each time the submenu opens,
+ *  and after an entry runs, so a menu built once still says what is in force (a refused choice leaves
+ *  the tick where the value in force is). */
 LMMS_EXPORT QMenu* addCommandChoices(QMenu* menu, const QString& label, const QString& id, const QString& key,
-	std::function<CommandCall()> make);
+	std::function<CommandCall()> make, std::function<QJsonValue()> current = {});
 
 //! The floating message a call's outcome warrants: a failure (one the form shows itself is not
 //! announced again), and a success when the call asks for its result - as "Label: value" lines

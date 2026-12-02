@@ -70,7 +70,7 @@ RackZoneInputs::~RackZoneInputs() = default;
 void RackZoneInputs::prepare(const std::vector<int>& routedChains, int chainCount, f_cnt_t frames,
 	sample_rate_t outputRate)
 {
-	clear();
+	releaseBlocks();
 	if (frames <= 0 || chainCount <= 0) { return; }
 	m_blocks.resize(static_cast<std::size_t>(chainCount));
 	for (const int chain : routedChains)
@@ -84,10 +84,15 @@ void RackZoneInputs::prepare(const std::vector<int>& routedChains, int chainCoun
 	m_frames = frames;
 }
 
-void RackZoneInputs::clear()
+void RackZoneInputs::releaseBlocks()
 {
 	m_blocks.clear();
 	m_frames = 0;
+}
+
+void RackZoneInputs::clear()
+{
+	releaseBlocks();
 	for (RackZoneVoice& voice : m_voices) { voice.owner.store(nullptr, std::memory_order_relaxed); }
 }
 

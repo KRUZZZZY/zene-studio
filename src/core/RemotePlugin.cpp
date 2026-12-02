@@ -1055,6 +1055,21 @@ void RemotePlugin::processFinished( int exitCode,
 		tracker.noteExited(client, exitCode, exitStatus == QProcess::CrashExit,
 			QString::fromLatin1(metaObject()->className()));
 	}
+
+	// The client is gone and this host did not ask it to go: the instance cannot
+	// render another period, so it is failed from here on. process() returns from
+	// its "m_failed or not running" check before it records anything, so without
+	// this a client that died between periods left failed() false for good - the
+	// host called the dead instance healthy, and init() on a reused object did
+	// not clear the dead connection's state, because its reset block is keyed on
+	// m_failed. A deliberate shutdown is not a failure: the same distinction the
+	// exit record above draws.
+	if (!m_hostShutdownRequested)
+	{
+		m_failed = true;
+		qCritical() << "RemotePlugin: the connection to the remote plugin client was lost; the plugin is silenced";
+	}
+
 #ifndef SYNC_WITH_SHM_FIFO
 	invalidate();
 #endif

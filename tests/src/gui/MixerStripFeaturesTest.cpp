@@ -128,6 +128,14 @@ QStringList labelsOf(const QMenu* menu)
 	return out;
 }
 
+//! The labels of the menu a fader's right button opens, built the way Fader::contextMenuEvent builds it.
+QStringList faderMenuLabels(Fader* fader)
+{
+	QMenu menu;
+	fader->addDefaultActions(&menu);
+	return labelsOf(&menu);
+}
+
 //! The action whose text is @a text under the submenus @a path of @a menu (each matched by its title), or nullptr.
 QAction* findAction(QMenu* menu, const QStringList& path, const QString& text)
 {
@@ -477,6 +485,63 @@ private slots:
 		QToolTip::hideText();
 		QVERIFY2(shown.startsWith(QStringLiteral("-6.00 dB")), qPrintable(shown));
 		QVERIFY2(shown.contains(QStringLiteral("Pre-fader peak")), qPrintable(shown));
+	}
+
+	//! D-VAL2 (gui-1201 session-mixer-fader-d): the master fader answers its gain in ONE unit everywhere - the dB
+	//! its tooltip, its drag readout, its ticks and its edit dialog use. Its right button wrote the same gain as a
+	//! percentage at the same time (the tooltip said "Volume: 0.00 dB" over the fader whose menu offered
+	//! "Reset (100%)"), so a user could not match one reading with the other. The menu entries are driven here the
+	//! way the context menu builds them (Fader::contextMenuEvent -> AutomatableModelView::addDefaultActions).
+	void theMasterFadersMenuWritesTheGainInTheUnitItsTooltipUses()
+	{
+		MixerChannelView* master = strip(0);
+		QVERIFY(master != nullptr);
+		Fader* fader = master->fader();
+		QVERIFY(fader != nullptr);
+		FloatModel& volume = Engine::mixer()->mixerChannel(0)->m_volumeModel;
+		volume.setValue(std::pow(10.f, -6.f / 20.f));  // -6.00 dB
+		// The value the fader reads out. The line the strip's meter feed appends under it is the D-VAL1 test's
+		// subject, so the tooltip is asked whether it carries this level rather than for its whole text.
+		QCOMPARE(fader->accessibleValueText(), QStringLiteral("-6.00 dB"));
+		QVERIFY2(fader->toolTip().contains(fader->accessibleValueText()), qPrintable(fader->toolTip()));
+
+		QMenu menu;
+		fader->addDefaultActions(&menu);
+		saveMenuProof(&menu);
+		const QStringList labels = labelsOf(&menu);
+		QVERIFY2(labels.contains(QStringLiteral("Reset (0.00 dB)")), qPrintable(labels.join(QStringLiteral(" | "))));
+		QVERIFY2(labels.contains(QStringLiteral("Copy value (-6.00 dB)")), qPrintable(labels.join(QStringLiteral(" | "))));
+		for (const QString& label : labels) { QVERIFY2(!label.contains(QLatin1Char('%')), qPrintable(label)); }
+
+		// The clipboard entry is the same gain on the same scale: copy the fader and the paste entry it reads back
+		// names the value it would paste.
+		for (QAction* action : menu.actions())
+		{
+			if (action->text().remove(QLatin1Char('&')).startsWith(QStringLiteral("Copy value"))) { action->trigger(); }
+		}
+		const QStringList afterCopy = faderMenuLabels(fader);
+		QVERIFY2(afterCopy.contains(QStringLiteral("Paste value (-6.00 dB)")), qPrintable(afterCopy.join(QStringLiteral(" | "))));
+
+		// The two ends of the scale: unity (the reading the finding compares with the menu's percentage) and silence.
+		volume.setValue(1.f);
+		QCOMPARE(fader->accessibleValueText(), QStringLiteral("0.00 dB"));
+		QVERIFY2(faderMenuLabels(fader).contains(QStringLiteral("Copy value (0.00 dB)")), qPrintable(fader->toolTip()));
+		volume.setValue(0.f);
+		QCOMPARE(fader->accessibleValueText(), QStringLiteral("-inf dB"));
+		QVERIFY2(faderMenuLabels(fader).contains(QStringLiteral("Copy value (-inf dB)")), qPrintable(fader->toolTip()));
+	}
+
+	//! The same unit for the other fader shape: an effect's gain fader (EqFader, CrossoverEQ) is built with a model
+	//! that already holds dB. Its menu answered that value scaled by the same percentage factor, so it read "-600%".
+	void aFaderWhoseModelIsInDbWritesDbInItsMenuToo()
+	{
+		FloatModel gain(-6.f, -60.f, 12.f, 0.1f, nullptr, QStringLiteral("Gain"));
+		QWidget holder;
+		Fader fader(&gain, QStringLiteral("Gain"), &holder, false);  // false: the model's value is the dB itself
+		QCOMPARE(fader.toolTip(), QStringLiteral("Volume: -6.00 dB"));
+		const QStringList labels = faderMenuLabels(&fader);
+		QVERIFY2(labels.contains(QStringLiteral("Reset (-6.00 dB)")), qPrintable(labels.join(QStringLiteral(" | "))));
+		for (const QString& label : labels) { QVERIFY2(!label.contains(QLatin1Char('%')), qPrintable(label)); }
 	}
 
 private:

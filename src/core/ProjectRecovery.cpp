@@ -44,6 +44,10 @@ constexpr int IdentityVersion = 1;
 const QString VersionKey = QStringLiteral("version");
 const QString ProjectKey = QStringLiteral("project");
 const QString SavedKey = QStringLiteral("savedUTC");
+//! The project path, percent-encoded UTF-8, so a newline, a carriage return or edge
+//! whitespace in a file name cannot be split or trimmed by the line parser. Older
+//! builds wrote the raw path under ProjectKey; that is still read as before.
+const QString ProjectEncodedKey = QStringLiteral("projectPct");
 
 //! A path as it is compared for "same project": absolute, cleaned, with symlinks
 //! NOT resolved (the file may not exist, and a recovery must never be refused
@@ -103,6 +107,10 @@ bool applyIdentityField(const IdentityField& field, int& version, bool& sawVersi
 		sawVersion = true;
 	}
 	else if (field.key == ProjectKey) { project = field.value; }
+	else if (field.key == ProjectEncodedKey)
+	{
+		project = QString::fromUtf8(QByteArray::fromPercentEncoding(field.value.toUtf8()));
+	}
 	else if (field.key == SavedKey)
 	{
 		const QDateTime parsed = QDateTime::fromString(field.value, Qt::ISODate);
@@ -181,8 +189,11 @@ QString formatRecoveryIdentity(const QString& sourceProject, const QDateTime& sa
 	QString text;
 	text += QStringLiteral("# zene-studio autosave identity - a side file, never part of a project\n");
 	text += VersionKey + QStringLiteral("=") + QString::number(IdentityVersion) + QStringLiteral("\n");
-	// A path may contain '='; only the first one separates key from value.
-	text += ProjectKey + QStringLiteral("=") + sourceProject + QStringLiteral("\n");
+	// Percent-encoded: a path may hold '=', a newline or edge whitespace, none of
+	// which survive the line-based parse raw. '/' stays readable.
+	const QByteArray encoded = sourceProject.toUtf8().toPercentEncoding("/");
+	text += ProjectEncodedKey + QStringLiteral("=") + QString::fromLatin1(encoded)
+			+ QStringLiteral("\n");
 	text += SavedKey + QStringLiteral("=") + savedAtUtc.toUTC().toString(Qt::ISODate) + QStringLiteral("\n");
 	return text;
 }

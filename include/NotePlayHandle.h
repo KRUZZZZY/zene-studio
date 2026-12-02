@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "ArticulationEvents.h"
 #include "BasicFilters.h"
@@ -55,7 +56,13 @@ class LMMS_EXPORT NotePlayHandle : public PlayHandle, public Note
 {
 public:
 	void * m_pluginData;
-	std::unique_ptr<BasicFilters<>> m_filter;
+	//! The note's filter state, built in place on the first filtered period. It is not
+	//! heap-allocated: InstrumentSoundShaping::processAudioBuffer runs on the audio thread
+	//! and must not allocate (cluster new-p12-96).
+	std::optional<BasicFilters<>> m_filter;
+	//! The second stage of the double filter types, built in place with m_filter for the
+	//! same reason (BasicFilters::setFilterType would otherwise allocate it on that thread).
+	std::optional<BasicFilters<>> m_filterSubFilter;
 
 	// length of the declicking fade in
 	f_cnt_t m_fadeInLength;
@@ -431,9 +438,12 @@ private:
 	//! Q050-016: the tick, from the note's own start, a frame within it sits at.
 	tick_t mpeStreamTick( f_cnt_t frameWithinNote ) const;
 
-	//! Q050-016: schedule the points of one axis that fall in this period.
+	//! Q050-016: schedule the points of one axis that fall in this period: a
+	//! point belongs to the period whose frame bounds [startFrame, startFrame +
+	//! framesThisPeriod) contain the frame its tick rounds to.
+	//! \a startTick is that start frame's own tick, the binary search's bound.
 	void scheduleMpeStreamAxis( const std::vector<MpeExpressionPoint>* points, int axis, int base,
-		bool firstPeriod, f_cnt_t startFrame, tick_t startTick, tick_t endTick,
+		bool firstPeriod, f_cnt_t startFrame, tick_t startTick,
 		f_cnt_t framesThisPeriod, f_cnt_t periodStart, float framesPerTick );
 	class BaseDetuning
 	{

@@ -135,6 +135,19 @@ void verifyEmptyGridText(const QString& line)
 	QVERIFY2(line.contains(QStringLiteral("Grid Size...")), qPrintable(line));
 }
 
+/*! gui-1201: what the launcher's status says when a press lands on an empty cell. It says the cell is
+ *  empty and that there is nothing to launch, it says where a clip comes from in the words of the cell's
+ *  own menu (Edit Cell...), and it never spells the command key a script would call (session.set_slot, or
+ *  any other snake_case id) - an id is not a name the interface speaks. */
+void verifyEmptyCellText(const QString& line)
+{
+	QVERIFY2(line.contains(QStringLiteral("empty")), qPrintable(line));
+	QVERIFY2(!line.contains(QStringLiteral("session.")), qPrintable(line));
+	QVERIFY2(!line.contains(QLatin1Char('_')), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("no clip to launch")), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("Edit Cell...")), qPrintable(line));
+}
+
 } // namespace
 
 using lmms::test::leafActions;
@@ -629,6 +642,32 @@ private slots:
 		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
 		QVERIFY(setClip(0, 0, QStringLiteral("kick")));
 		QVERIFY(setClip(1, 0, QStringLiteral("bass")));
+	}
+
+	/*! gui-1201: a press on an empty cell is refused by session.launch_slot, and the grid shows that
+	 *  refusal in its status line, where it stays after the click until the next action succeeds. The
+	 *  line a person reads must not carry the raw command key the refusal used to name; it must still
+	 *  say the way forward (T13). The same press on a filled cell is accepted and leaves no refusal, so
+	 *  the wording belongs to the empty cell and launching is otherwise untouched. */
+	void anEmptyCellSaysWhereToFillItNotTheCommandId()
+	{
+		GridRestorer restore{};
+		restore.cells.push_back({1, 1});
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 1}, {QStringLiteral("scene"), 1},
+			{QStringLiteral("type"), QStringLiteral("empty")}}).ok);
+		SessionGridView view;
+		view.refresh();
+		const QString idle = view.statusLine();
+		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);  // the last cell: the grid's own bound
+		QVERIFY2(view.statusLine() != idle, qPrintable(view.statusLine()));
+		verifyEmptyCellText(view.statusLine());
+		// The press on a cell that holds a clip is not refused: the refusal is the empty cell's, and the
+		// status it leaves carries no trace of it.
+		QVERIFY(setClip(1, 1, QStringLiteral("snare")));
+		view.refresh();
+		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);
+		QVERIFY2(!view.statusLine().contains(QStringLiteral("no clip to launch")), qPrintable(view.statusLine()));
 	}
 
 	/*! gui-1129: the Grid Size... dialog names itself in words - its title says Grid Size - and it does

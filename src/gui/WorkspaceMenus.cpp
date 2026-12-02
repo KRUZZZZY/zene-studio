@@ -24,6 +24,8 @@
 
 #include "WorkspaceMenus.h"
 
+#include <utility>
+
 #include <QApplication>
 #include <QJsonArray>
 #include <QKeySequence>
@@ -31,9 +33,12 @@
 #include <QMenuBar>
 #include <QTimer>
 
+#include "AccessibilityReportWindow.h"
 #include "ArrangerAids.h"
+#include "Appearance.h"
 #include "CommandForm.h"
 #include "CommandLists.h"
+#include "CommandMetadata.h"
 #include "ControlRegistry.h"
 #include "DeprecationHelper.h"
 #include "GuiApplication.h"
@@ -60,6 +65,24 @@ QAction* run(QMenu* menu, const QString& label, const QString& id, const QJsonOb
 	return addCommandAction(menu, label, id, [id, args, ask, show] { return CommandCall{id, args, {}, QString(), ask, show}; });
 }
 
+//! An entry whose answer must outlive its notice (gui-1129): it runs exactly as run() runs it, so the reply notice
+//! is the one every show-result command floats, and then it shows the same answer in a report window that stays until
+//! closed - the notice is closed after eight seconds (src/gui/CommandRun.cpp:111-112), and an answer to read is not a
+//! message. A refusal keeps the notice alone: there is no report to keep.
+QAction* report(QMenu* menu, const QString& label, const QString& id)
+{
+	QAction* action = menu->addAction(label);
+	action->setProperty("controlCommand", id);
+	action->setEnabled(ControlRegistry::instance()->hasCommand(id));
+	QObject::connect(action, &QAction::triggered, menu, [menu, id] {
+		QWidget* host = menu;
+		while (qobject_cast<QMenu*>(host) != nullptr && host->parentWidget() != nullptr) { host = host->parentWidget(); }
+		const ControlResult result = runCommand(host, CommandCall{id, {}, {}, QString(), false, true});
+		if (result.ok) { showAccessibilityReport(host, QObject::tr("Accessibility Check"), resultSummary(result.result, 60)); }
+	});
+	return action;
+}
+
 //! An entry opening the list surface @a make builds (CommandListDialog), declaring the list command it reads.
 void list(QMenu* menu, const QString& label, ListSpec (*make)())
 {
@@ -72,9 +95,10 @@ void list(QMenu* menu, const QString& label, ListSpec (*make)())
 	});
 }
 
-void choices(QMenu* menu, const QString& label, const QString& id, const QString& key)
+//! A submenu of @a key's values; with @a current, the entry holding what @a current reads is the one ticked.
+void choices(QMenu* menu, const QString& label, const QString& id, const QString& key, std::function<QJsonValue()> current = {})
 {
-	addCommandChoices(menu, label, id, key, [id] { return CommandCall{id, {}, {}, QString(), false}; });
+	addCommandChoices(menu, label, id, key, [id] { return CommandCall{id, {}, {}, QString(), false}; }, std::move(current));
 }
 
 //! A disabled line saying what the entries below keep; it declares the list command it reads (A15).
@@ -162,7 +186,7 @@ void fillHelpMenu(QMenu* help)
 #ifdef ZENE_UPDATE_CHECK_ENABLED
 	addUpdateCheckMenuEntry(help);
 #endif
-	run(help, QObject::tr("Accessibility Check"), QStringLiteral("window.accessibility_report"), {}, false, true);
+	report(help, QObject::tr("Accessibility Check"), QStringLiteral("window.accessibility_report"));
 }
 
 //! WF-141: this version's release notes, once, when a person starts it (never for an agent or a test).
@@ -182,16 +206,20 @@ void populateCustomiseExtras(QMenu* menu)
 	QMenu* theme = menu->addMenu(QObject::tr("Theme"));
 	// Theme 20: a section heading, not an entry - it runs nothing, so it declares no command.
 	theme->addSection(QObject::tr("Changes apply at the next start"));
-	choices(theme, QObject::tr("Palette"), QStringLiteral("window.appearance"), QStringLiteral("palette"));
+	choices(theme, QObject::tr("Palette"), QStringLiteral("window.appearance"), QStringLiteral("palette"),
+		[] { return QJsonValue(appearance::options().palette); });
 	// 0.5.0 L14 (Q050-235): the touch workspace - larger launcher targets - chosen beside the palette; one command.
-	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"));
+	// Ticked from the preference in force, so reopening the submenu says which workspace the next start draws.
+	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"),
+		[] { return QJsonValue(appearance::options().workspace); });
 	// 0.5.0 UX decision (theme 23): one global zoom sizes everything; accessible mode replaces the density presets.
 	QMenu* zoom = theme->addMenu(QObject::tr("Interface Zoom"));
 	for (const int percent : {75, 100, 125, 150, 175, 200})
 	{
 		run(zoom, QObject::tr("%1%").arg(percent), QStringLiteral("window.appearance"), {{QStringLiteral("scale"), percent / 100.0}});
 	}
-	choices(theme, QObject::tr("Accessible Mode"), QStringLiteral("window.appearance"), QStringLiteral("accessible"));
+	choices(theme, QObject::tr("Accessible Mode"), QStringLiteral("window.appearance"), QStringLiteral("accessible"),
+		[] { return QJsonValue(appearance::options().accessible); });
 	list(theme, QObject::tr("Colours..."), CommandLists::themeColors);
 	run(theme, QObject::tr("Export Theme..."), QStringLiteral("theme.export"), {}, true);
 	run(theme, QObject::tr("Import Theme..."), QStringLiteral("theme.import"), {}, true);

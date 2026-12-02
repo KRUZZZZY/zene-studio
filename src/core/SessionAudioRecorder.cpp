@@ -38,18 +38,20 @@ namespace lmms
 namespace
 {
 
-//! Frames in @a ticks at @a framesPerTick, rounded; never negative.
+//! Frames in @a ticks at @a framesPerTick, rounded; known distinguishes zero from an unusable rate.
 /*! A tick rate the take cannot use - not finite, not positive - or a product past the range a frame target
  *  can name leaves the length unknown (0, the recorder's "not known yet", which the stop can still fill in),
  *  never a wrapped-around huge count: llround() is undefined outside its range, and an unusable project
  *  tempo reached it as NaN/infinity and named a 2^63-frame target no commit of frames could reach (BUG 7,
  *  cluster new-p10-369). A product the range does hold still names its length, however large. */
-std::uint64_t framesOfTicks(tick_t ticks, float framesPerTick) noexcept
+std::uint64_t framesOfTicks(tick_t ticks, float framesPerTick, bool& known) noexcept
 {
+	known = ticks <= 0;
 	constexpr double MaxTarget = static_cast<double>(std::numeric_limits<std::int64_t>::max());
 	if (ticks <= 0 || !std::isfinite(framesPerTick) || framesPerTick <= 0.0f) { return 0; }
 	const double frames = static_cast<double>(ticks) * static_cast<double>(framesPerTick);
 	if (!(frames < MaxTarget)) { return 0; }
+	known = true;
 	return static_cast<std::uint64_t>(std::llround(frames));
 }
 
@@ -98,12 +100,14 @@ std::shared_ptr<const SampleBuffer> SessionAudioRecorder::finishedTake()
 	{
 		// Done is terminal for the audio thread, so the accumulator is the control thread's again.
 		std::shared_ptr<const SampleBuffer> buffer = m_accum->finish();
-		if (buffer != nullptr && m_target > 0 && buffer->size() > m_target)
+		if (buffer != nullptr && m_targetKnown && buffer->size() > m_target)
 		{
 			// The span is counted in whole ticks, so a stop can name a line a fraction of a tick before the
-			// frames already taken: the take is cut to the span, never longer.
-			buffer = std::make_shared<const SampleBuffer>(std::vector<SampleFrame>(buffer->data(),
-				buffer->data() + m_target), static_cast<int>(buffer->sampleRate()));
+			// frames already taken: the take is cut to the span, never longer. A span of nothing - the cell
+			// stopped on the line the take started on - leaves no take at all (BUG 4, new-p15-192).
+			buffer = m_target == 0 ? nullptr
+				: std::make_shared<const SampleBuffer>(std::vector<SampleFrame>(buffer->data(),
+					buffer->data() + m_target), static_cast<int>(buffer->sampleRate()));
 		}
 		m_finished = buffer;
 	}
@@ -139,7 +143,9 @@ tick_t SessionAudioRecorder::slotStarted(int track, int scene, tick_t startedTic
 	m_framesPerTick = framesPerTick;
 	m_skip = static_cast<std::uint64_t>(std::max<f_cnt_t>(0, m_latency));
 	m_taken = 0;
-	m_target = framesOfTicks(m_lengthTicks, framesPerTick);
+	bool fixedKnown = false;
+	m_target = framesOfTicks(m_lengthTicks, framesPerTick, fixedKnown);
+	m_targetKnown = m_lengthTicks > 0 && fixedKnown;  // an open take ends at the stop
 	m_targetReading.store(m_target, std::memory_order_relaxed);
 	m_startTick.store(startedTick, std::memory_order_relaxed);
 	setState(State::Recording);
@@ -155,9 +161,11 @@ void SessionAudioRecorder::slotStopped(int track, int scene, tick_t stopTick) no
 		return;
 	}
 	// The span the cell played, in frames; a stop before a fixed length ends the take there.
-	const std::uint64_t span = framesOfTicks(stopTick - m_startTick.load(std::memory_order_relaxed), m_framesPerTick);
+	bool spanKnown = false;
+	const std::uint64_t span = framesOfTicks(stopTick - m_startTick.load(std::memory_order_relaxed), m_framesPerTick, spanKnown);
 	if (m_syncClock) { MidiClock::instance()->captureStopped(stopTick); }
 	m_target = m_target == 0 ? span : std::min(m_target, span);
+	m_targetKnown = spanKnown;  // a zero span is known; an unusable rate leaves a positive span unknown
 	m_targetReading.store(m_target, std::memory_order_relaxed);
 	setState(m_taken >= m_target ? State::Done : State::Finishing);
 }
@@ -178,13 +186,13 @@ void SessionAudioRecorder::push(const SampleFrame* input, f_cnt_t frames, bool s
 	{
 		take(input + skipped, static_cast<f_cnt_t>(available - skipped));
 	}
-	if (m_target > 0 && m_taken >= m_target && now == State::Finishing) { setState(State::Done); }
+	if (m_targetKnown && m_taken >= m_target && now == State::Finishing) { setState(State::Done); }
 }
 
 void SessionAudioRecorder::take(const SampleFrame* input, f_cnt_t frames) noexcept
 {
 	std::uint64_t count = static_cast<std::uint64_t>(frames);
-	if (m_target > 0) { count = std::min(count, m_target - std::min(m_target, m_taken)); }
+	if (m_targetKnown) { count = std::min(count, m_target - std::min(m_target, m_taken)); }
 	if (count == 0 || m_accum == nullptr) { return; }
 	m_accum->append(input, static_cast<f_cnt_t>(count));
 	m_taken += count;

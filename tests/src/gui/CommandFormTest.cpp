@@ -44,6 +44,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
@@ -53,9 +54,12 @@
 #include "CommandFormFields.h"
 #include "CommandMetadata.h"
 #include "CommandListDialog.h"
+#include "CommandLists.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "LibraryCommandMenus.h"
 #include "ListTable.h"
+#include "MenuBarExtras.h"
 #include "MenuTestSupport.h"
 #include "RenameDialog.h"
 #include "SessionGridMenus.h"
@@ -126,11 +130,17 @@ void registerFakes()
 	add("formtest.fixed_only", {{QStringLiteral("track"), prop("string")}}, {QStringLiteral("track")},
 		[](const QJsonObject&) { ++g_fixedRuns; return ControlResult::success(); });
 	add("formtest.list", {}, {}, [](const QJsonObject&) {
-		const QJsonArray rows{QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")}, {QStringLiteral("n"), 1}},
-			QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}, {QStringLiteral("n"), 2}}};
+		// gui-1201: beside the plain fields, a measured load as the sweep saw it (a float widened to a double), a
+		// whole percentage, a count and a plain number - the shapes the Track Manager's columns take.
+		const QJsonArray rows{QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")}, {QStringLiteral("n"), 1},
+				{QStringLiteral("cpu_percent"), 0.1151963472366333}, {QStringLiteral("ratio"), 0.123456789},
+				{QStringLiteral("devices"), 3}},
+			QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}, {QStringLiteral("n"), 2},
+				{QStringLiteral("cpu_percent"), 1.0}, {QStringLiteral("ratio"), 0.5}, {QStringLiteral("devices"), 0}}};
 		const QJsonArray groups{QJsonObject{{QStringLiteral("id"), QStringLiteral("g")},
 			{QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("k"), 1}}, QJsonObject{{QStringLiteral("k"), 2}}}}}};
-		return ControlResult::success({{QStringLiteral("rows"), rows}, {QStringLiteral("groups"), groups}, {QStringLiteral("total"), 2}});
+		return ControlResult::success({{QStringLiteral("rows"), rows}, {QStringLiteral("groups"), groups}, {QStringLiteral("total"), 2},
+			{QStringLiteral("engine_percent"), 0.1151963472366333}});
 	});
 	QJsonObject keys = prop("string");
 	keys.insert(QStringLiteral("format"), QStringLiteral("keys"));
@@ -168,6 +178,12 @@ bool underAdvanced(const QWidget* widget)
 CommandCall echo(QJsonObject fixed = {}, bool ask = true)
 {
 	return CommandCall{QStringLiteral("formtest.echo"), std::move(fixed), {}, QString(), ask};
+}
+
+//! @a percent as the "Label: value" line a reply's reading shows for a percentage field (cluster gui-1201).
+QString percentLine(double percent)
+{
+	return resultSummary({{QStringLiteral("engine_percent"), percent}});
 }
 
 //! The text of the form's about line, and of the id it keeps at the foot (theme 4).
@@ -225,6 +241,27 @@ bool hasSnakeWord(const QString& text)
 	static const QRegularExpression snake(
 		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
 	return snake.match(text).hasMatch();
+}
+
+//! The control-API terms a person's form still shows (cluster gui-1201, UX T03): the command id at its
+//! foot or in a label, and in its instructions the id of the command it runs, the wire word for a flag,
+//! a catalogue position, a C++ scope, an empty call or a code span. Empty for a form that reads as prose.
+QStringList wireTermsOf(const CommandForm* form)
+{
+	QStringList found;
+	if (!footnoteOf(form).isEmpty()) { found.append(QStringLiteral("the foot shows '%1'").arg(footnoteOf(form))); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(QStringLiteral("plugin.selected_load"))) { found.append(label->text()); }
+	}
+	const QString about = aboutOf(form);
+	for (const char* term : {"plugin.load", "plugin.selected_load", "reversible", "dev-", "::", "()"})
+	{
+		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
+	}
+	if (about.contains(QLatin1Char('`'))) { found.append(QStringLiteral("a code span in the instructions")); }
+	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
+	return found;
 }
 
 } // namespace
@@ -823,6 +860,53 @@ private slots:
 		QCOMPARE(table->item(0, 0)->text(), QStringLiteral("r1"));
 	}
 
+	//! cluster gui-1201 (UX T16): the Track Manager's CPU (%) column shows each track's load the way a person
+	//! reads a percentage - one decimal - instead of the round-trip digits of a measured float, which the sweep
+	//! saw as "0.1151963472366333". The columns are the product's own (CommandLists::trackManager, the spec the
+	//! Window menu's "Track Manager..." entry opens); the rows are the fake reply above.
+	void theTrackManagersCpuColumnReadsAsAPercentage()
+	{
+		ListSpec spec = CommandLists::trackManager();
+		spec.listId = QStringLiteral("formtest.list");
+		spec.arrayKey = QStringLiteral("rows");
+		const int cpu = spec.columns.indexOf(QStringLiteral("cpu_percent"));
+		const int devices = spec.columns.indexOf(QStringLiteral("devices"));
+		QVERIFY(cpu >= 0 && devices >= 0);
+		CommandListDialog dialog(spec);
+		QCOMPARE(dialog.row(0).value(QStringLiteral("cpu_percent")).toDouble(), 0.1151963472366333);
+		QCOMPARE(dialog.table()->item(0, cpu)->text(), QStringLiteral("0.1"));
+		QCOMPARE(dialog.table()->item(1, cpu)->text(), QStringLiteral("1.0"));
+		QCOMPARE(dialog.table()->item(0, devices)->text(), QStringLiteral("3"));  // a count keeps its whole reading
+	}
+
+	//! The reading itself, as every reply's "Label: value" lines show it: one decimal place, a whole percentage
+	//! keeping it, and no "-0" for a load that rounds to nothing.
+	void aPercentageReadsAtOneDecimalPlace()
+	{
+		QCOMPARE(percentLine(0.1151963472366333), QStringLiteral("Engine (%): 0.1 %"));
+		QCOMPARE(percentLine(1.0), QStringLiteral("Engine (%): 1.0 %"));
+		QCOMPARE(percentLine(42.46), QStringLiteral("Engine (%): 42.5 %"));
+		QCOMPARE(percentLine(-0.0), QStringLiteral("Engine (%): 0.0 %"));
+	}
+
+	//! Beside the rows and under them: a reply's percentage field reads the same way in the line above the list
+	//! as in the "Label: value" lines of the Results log, while a column that is not a percentage keeps
+	//! valueText's exact reading (a value typed into a form must not change on its way to the command).
+	void aListSummaryAndAPlainColumnKeepTheirOwnReading()
+	{
+		ListSpec spec;
+		spec.title = QStringLiteral("Tracks");
+		spec.listId = QStringLiteral("formtest.list");
+		spec.arrayKey = QStringLiteral("rows");
+		spec.columns = QStringList{QStringLiteral("id"), QStringLiteral("cpu_percent"), QStringLiteral("ratio")};
+		spec.summaryKeys = QStringList{QStringLiteral("engine_percent")};
+		CommandListDialog dialog(spec);
+		auto* summary = dialog.findChild<QLabel*>(QStringLiteral("commandListSummary"));
+		QVERIFY(summary != nullptr);
+		QVERIFY2(summary->text().endsWith(QStringLiteral("Engine (%): 0.1")), qPrintable(summary->text()));
+		QCOMPARE(dialog.table()->item(0, 2)->text(), QStringLiteral("0.123456789"));
+	}
+
 	//! cluster gui-1129 (UX T04): Edit Scene... opens the shared form with the scene's Follow Action
 	//! instructions in words - no `follow_actions`, no session.scene_follow_set, no backticks - while the
 	//! registry keeps the wording the agent surface documents, and the id stays at the foot (theme 4).
@@ -876,6 +960,88 @@ private slots:
 		CommandForm unchanged(CommandCall{QStringLiteral("sample.generate"), {}, {}, QString(), true});
 		QCOMPARE(aboutOf(&unchanged), sample->description);
 	}
+
+	//! cluster gui-1201 (UX T04): Navigate > Second Tool on a Modifier Key... is a person's dialog - the menu
+	//! entry names the command in words, so its form is titled with them and leaves the raw id off its foot
+	//! (gui-1129's contract for an entry that speaks the name; every other form keeps its id, above).
+	void theSecondToolFormNamesItselfWithoutTheRawCommandId()
+	{
+		QMenuBar bar;
+		QMenu* navigate = installNavigateMenu(&bar);
+		QVERIFY2(navigate != nullptr, "the Navigate menu was not installed");
+		QAction* item = menuAction(navigate, {QStringLiteral("Second Tool on a Modifier Key...")});
+		QVERIFY2(item != nullptr, "the Navigate menu offered no Second Tool on a Modifier Key...");
+		QCOMPARE(item->property("controlCommand").toString(), QStringLiteral("arrangement.modifier_tools"));
+		QVERIFY2(item->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(item);
+		QVERIFY2(form != nullptr, "Second Tool on a Modifier Key... opened no command form");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Second Tool on a Modifier Key"));
+		QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+			"the form exposes the raw command id 'arrangement.modifier_tools'");
+		for (QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("arrangement.modifier_tools")), qPrintable(label->text()));
+		}
+		QCOMPARE(form->fields().size(), 3);
+		for (const QString& key : {QStringLiteral("alt"), QStringLiteral("ctrl"), QStringLiteral("shift")})
+		{
+			QVERIFY2(form->fields().contains(key), qPrintable(key));
+		}
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SECOND_TOOL_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		// And it still does its job: the key a person picks is the argument the command takes.
+		QVERIFY(form->setField(QStringLiteral("alt"), QStringLiteral("knife")));
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("alt")).toString(), QStringLiteral("knife"));
+		form->close();
+	}
+
+	//! cluster gui-1201 (UX T03): Selected Track > Load a Plug-in... is a person's dialog. The entry names
+	//! the command in words, so its form leaves the raw id off its foot (gui-1129's contract, as the Second
+	//! Tool form above), and its instructions say the load in words a musician reads - no command id it
+	//! would call, no wire flag, no catalogue position. The registry keeps its own text for
+	//! control.commands_list and MCP, where those terms are the point.
+	void theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms()
+	{
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		QAction* load = menuAction(&menu, {QStringLiteral("Selected Track"), QStringLiteral("Load a Plug-in...")});
+		QVERIFY2(load != nullptr, "the Selected Track menu offered no Load a Plug-in...");
+		QCOMPARE(load->property("controlCommand").toString(), QStringLiteral("plugin.selected_load"));
+		QVERIFY2(load->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(load);
+		QVERIFY2(form != nullptr, "Load a Plug-in... opened no command form");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Load a Plug-in"));
+		// The command's own documentation still names the route it runs and the flag it reports.
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("plugin.selected_load"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("plugin.load")), qPrintable(command->description));
+		QVERIFY2(command->description.contains(QStringLiteral("reversible:false")), qPrintable(command->description));
+		// The dialog does not: no id at the foot, and no id, wire flag or catalogue position in its text.
+		const QStringList problems = wireTermsOf(form);
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" | "))));
+		// And it still says what the load does, and what it costs: the plug-in to choose and the undo.
+		const QString about = aboutOf(form);
+		QVERIFY2(about.contains(QStringLiteral("plug-in")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("undo")), qPrintable(about));
+		QCOMPARE(form->fields(), QStringList{QStringLiteral("device")});
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SELECTED_LOAD_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		form->close();
+	}
+
 	//! cluster gui-1129 (UX T04), the class rather than the three strings: every command the launcher's
 	//! scene, cell and grid menus can open says its description without Markdown backticks and without a
 	//! snake_case word. The registry's own text (control.commands_list, MCP) is not touched.

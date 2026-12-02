@@ -78,6 +78,13 @@ namespace lmms::gui
 {
 
 
+#ifdef LMMS_TESTING
+//! The test seam's counters (include/FileBrowser.h, cluster new-p21-165): GUI thread only.
+int FileBrowserTreeWidget::s_previewStopRequests = 0;
+int FileBrowserTreeWidget::s_previewStopRequestsWithoutEngine = 0;
+#endif
+
+
 enum TreeWidgetItemTypes
 {
 	TypeFileItem = QTreeWidgetItem::UserType,
@@ -225,6 +232,7 @@ void FileBrowser::onSearch(const QString& filter)
 
 	if (filter.isEmpty())
 	{
+		m_searchJob.cancel();  // BUG new-p15-66: a cleared query must not keep scanning the filesystem
 		m_searchTreeWidget->hide();
 		m_fileBrowserTreeWidget->show();
 		return;
@@ -487,6 +495,17 @@ FileBrowserTreeWidget::FileBrowserTreeWidget(QWidget * parent ) :
 				SLOT(updateDirectory(QTreeWidgetItem*)));
 	connect( this, SIGNAL(itemExpanded(QTreeWidgetItem*)),
 				SLOT(updateDirectory(QTreeWidgetItem*)));
+}
+
+
+
+
+FileBrowserTreeWidget::~FileBrowserTreeWidget()
+{
+	// cluster new-p21-165: hideEvent and focusOutEvent are the only stops a preview had, and a widget
+	// destroyed while it is visible gets neither. Without this the engine keeps a handle whose only
+	// owner (this widget) is gone, so nothing can ever remove it.
+	stopPreview();
 }
 
 
@@ -887,7 +906,19 @@ void FileBrowserTreeWidget::stopPreview()
 	QMutexLocker previewLocker(&m_pphMutex);
 	if (m_previewPlayHandle != nullptr)
 	{
-		Engine::audioEngine()->removePlayHandle(m_previewPlayHandle);
+		// cluster new-p21-165: Engine::destroy() deletes the audio engine (src/core/Engine.cpp:121),
+		// and a window destroyed after it still takes its browser trees with it. A preview can then
+		// only be dropped here - asking the deleted engine to remove it would dereference nullptr.
+		if (AudioEngine* const engine = Engine::audioEngine())
+		{
+#ifdef LMMS_TESTING
+			++s_previewStopRequests;
+#endif
+			engine->removePlayHandle(m_previewPlayHandle);
+		}
+#ifdef LMMS_TESTING
+		else { ++s_previewStopRequestsWithoutEngine; }
+#endif
 		m_previewPlayHandle = nullptr;
 	}
 }

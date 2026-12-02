@@ -418,17 +418,21 @@ bool SessionModel::restoreState( const QDomElement& element )
 	}
 
 	// A <session> block without a version attribute can only come from this
-	// feature's first version, so it is read as version 1.
-	const int version = element.attribute( QStringLiteral( "version" ), QStringLiteral( "1" ) ).toInt();
-	if( version > CurrentVersion )
+	// feature's first version, so it is read as version 1. A version that does
+	// not read as one this build knows is NOT version 1
+	// (sessionVersionIsReadable, SessionModelPrivate.h).
+	if( !sessionVersionIsReadable( element ) )
 	{
 		// Version policy: a block from a newer build is IGNORED, never
 		// interpreted with guessed semantics - but it is kept verbatim so
 		// that saving through this build does not silently drop data the
-		// newer build wrote. This matches DataFile's policy of never refusing
-		// a project whose version is above the known upgrade chain
-		// (DataFile::upgrade() clamps instead of rejecting), and is stricter
-		// about content preservation.
+		// newer build wrote. A block whose version does not read as a version
+		// at all takes the same path: the unchecked read turned it into
+		// version 1, which accepted the block and rewrote it in the current
+		// format, dropping the fields this build does not understand. This
+		// matches DataFile's policy of never refusing a project whose version
+		// is above the known upgrade chain (DataFile::upgrade() clamps
+		// instead of rejecting), and is stricter about content preservation.
 		m_hadSessionBlock = true;
 		m_preservedUnknownXml = elementToString( element );
 		return false;

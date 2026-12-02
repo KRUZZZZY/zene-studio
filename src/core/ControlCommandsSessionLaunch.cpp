@@ -149,7 +149,8 @@ void registerLaunchSlot(ControlRegistry& registry)
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("slot (track %1, scene %2) is empty: there is no clip to launch; "
-					"session.set_slot defines one").arg(track).arg(scene));
+					"drop an audio file on it, or choose Edit Cell... from its menu, to give it one")
+					.arg(track).arg(scene));
 		}
 		if (track >= static_cast<int>(song->tracks().size()))
 		{

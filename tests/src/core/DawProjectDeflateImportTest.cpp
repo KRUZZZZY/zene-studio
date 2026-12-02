@@ -460,6 +460,40 @@ private slots:
 		QVERIFY(!read.result.value(QStringLiteral("has_metadata")).toBool());  // its CRC failed: not trusted
 	}
 
+	//! Project.xsd types `external` as an xs:boolean, whose whiteSpace facet is collapse: a padded
+	//! `external=" true "` IS `external="true"`. Comparing the raw attribute made every padded external
+	//! path an internal reference, so the container reported it as an entry it does not hold. The
+	//! reader's other booleans (flagAttribute) already collapse first; this one did not.
+	void whitespacePaddedExternalFileReferencesAreNotMissing()
+	{
+		QByteArray xml = m_projectXml;
+		xml.replace(QByteArray("</Project>"), QByteArray("<Resources>"
+			"<Audio><File path=\"audio/kept.wav\"/></Audio>"
+			"<Audio><File path=\"audio/gone.wav\"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/spaced.wav\" external=\" true \"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/tabbed.wav\" external=\"\ttrue\n\"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/one.wav\" external=\" 1 \"/></Audio>"
+			"<Audio><File path=\"media/padded-false.wav\" external=\" false \"/></Audio>"
+			"</Resources></Project>"));
+		const QString path = containerOf(QStringLiteral("padded-external.dawproject"),
+			{stored(QStringLiteral("project.xml"), xml), stored(QStringLiteral("audio/kept.wav"), QByteArray("RIFF")),
+			stored(QStringLiteral("media/padded-false.wav"), QByteArray("RIFF"))});
+
+		const ControlResult read = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), path}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		// A path the container really lacks is still reported, so the fix cannot be "report nothing".
+		const QStringList kinds = kindsOf(read.result.value(QStringLiteral("deviations")).toArray());
+		QCOMPARE(kinds, QStringList{QStringLiteral("missing_referenced_file|audio/gone.wav")});
+		// Two internal references (one present, one missing) plus the padded `external=" false "` one;
+		// the three external paths are not the reader's to find, whatever whitespace pads their boolean.
+		QCOMPARE(read.result.value(QStringLiteral("referenced_file_count")).toInt(), 3);
+		// And the import agrees, since it reads the same container report.
+		const ControlResult imported = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), path}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(kindsOf(imported.result.value(QStringLiteral("deviations")).toArray()), kinds);
+		QCOMPARE(imported.result.value(QStringLiteral("referenced_file_count")).toInt(), 3);
+	}
+
 	//! A damaged project.xml leaves nothing to import: a typed refusal that still lists every deviation.
 	void anUnusableProjectEntryRefusesAndListsEverything()
 	{
@@ -513,7 +547,9 @@ private slots:
 		QCOMPARE(entries.size(), static_cast<std::size_t>(2));
 		QCOMPARE(entries[0].first, QStringLiteral("a.bin"));
 		QCOMPARE(entries[1].second, block);
-		QCOMPARE(report.inflatedBytes, static_cast<qint64>(2 * block.size()));
+		// The two good entries, plus the 1001 bytes the lying bomb really made before its overrun was seen: the
+		// total counts bytes decoded, not bytes the entry declared.
+		QCOMPARE(report.inflatedBytes, static_cast<qint64>(2 * block.size()) + liar.uncompressed + 1);
 		QVERIFY(report.inflatedBytes <= limits.maxTotalBytes);
 		QStringList kinds;
 		for (const DawProjectDeviation& deviation : report.deviations)
@@ -589,6 +625,46 @@ private slots:
 		}
 		QVERIFY2(total > 0, "truncated entries never exhausted the total bound");
 		QCOMPARE(corrupt + total, 8);  // every entry is accounted for, none silently dropped
+	}
+
+	//! An entry rejected for inflating past its declaration still costs the container the bytes it made. Each
+	//! of these declares 65,535 and really holds 65,536, so the FIRST inflate() call fills a whole 64 KiB chunk
+	//! and that chunk is the overrun: if the rejection drops it, the total account stays at zero while every
+	//! entry inflates in full.
+	void overrunChunksStillCountAgainstTheTotalBound()
+	{
+		constexpr qint64 Declared = 64 * 1024 - 1;
+		constexpr qint64 Produced = 64 * 1024;
+		DawProjectZipLimits limits;
+		limits.maxEntryBytes = Produced;
+		limits.maxTotalBytes = 4 * Produced;
+
+		std::vector<Spec> liars;
+		for (int index = 0; index < 8; index++)
+		{
+			Spec spec = deflated(QStringLiteral("liar%1.bin").arg(index),
+				QByteArray(static_cast<int>(Produced), '\0'));
+			spec.uncompressed = static_cast<quint32>(Declared);
+			liars.push_back(spec);
+		}
+		std::vector<DawProjectEntry> entries;
+		DawProjectZipReport report;
+		QString error;
+		QVERIFY2(dawProjectZipReadTolerant(containerOf(QStringLiteral("overrun-total.dawproject"), liars), &entries,
+			&report, &error, limits), qPrintable(error));
+		QVERIFY(entries.empty());
+		// Four entries exhaust the total, so the other four are refused before they are decoded. With the chunk
+		// dropped, inflatedBytes stays 0 and all eight inflate.
+		QCOMPARE(report.inflatedBytes, 4 * Produced);
+		int overrun = 0;
+		int total = 0;
+		for (const DawProjectDeviation& deviation : report.deviations)
+		{
+			overrun += deviation.kind == QLatin1String("corrupt_entry");
+			total += deviation.kind == QLatin1String("total_oversized");
+		}
+		QCOMPARE(overrun, 4);
+		QCOMPARE(total, 4);
 	}
 
 	//! `retain` drops the bytes of the other entries but still checks them.

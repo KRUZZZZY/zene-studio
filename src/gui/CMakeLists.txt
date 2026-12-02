@@ -86,6 +86,7 @@ SET(LMMS_SRCS
 	# 0.5.0 L14 (Q050-321.1): the fingers of a multi-touch performance surface, each an independent note.
 	gui/TouchContacts.cpp
 	gui/AccessibilityAudit.cpp
+	gui/AccessibilityReportWindow.cpp
 	gui/AccessibleMode.cpp
 	gui/AccessibleWidgets.cpp
 	# 0.5.0 wave 3 themes 10/17: canvases by keyboard, the shared editable item list, announcements, the staged audit.

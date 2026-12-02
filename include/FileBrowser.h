@@ -80,6 +80,12 @@ public:
 	static QDir::Filters dirFilters() { return QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden; }
 	static QDir::SortFlags sortFlags() { return QDir::LocaleAware | QDir::DirsFirst | QDir::Name | QDir::IgnoreCase; }
 
+#ifdef LMMS_TESTING
+	//! Test seam: whether the search field's scan is still held (see FileSearchJob).
+	//! Compiled out of the shipped build.
+	bool hasActiveSearchForTesting() const { return m_searchJob.hasActiveSearchForTesting(); }
+#endif
+
 private slots:
 	void reloadTree();
 	void expandItems(const QList<QString>& expandedDirs, QTreeWidgetItem* item = nullptr);
@@ -133,7 +139,10 @@ class FileBrowserTreeWidget : public QTreeWidget
 	Q_OBJECT
 public:
 	FileBrowserTreeWidget( QWidget * parent );
-	~FileBrowserTreeWidget() override = default;
+	//! cluster new-p21-165: a tree destroyed with a preview still playing - the browser tab or the
+	//! window going away without a hide or a focus-out first - stops that preview. The engine owns the
+	//! handle and nothing else can reach it once this widget is gone.
+	~FileBrowserTreeWidget() override;
 
 	//! This method returns a QList with paths (QString's) of all directories
 	//! that are expanded in the tree.
@@ -143,6 +152,25 @@ public slots:
 	//! If a preview is playing, stop it. 0.5.0 theme 3: public, so the Browser panel stops it when its
 	//! tab or query changes or focus leaves it.
 	void stopPreview();
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p21-165). A preview's removal is deferred to the render thread - a sample
+	//! preview's PlayHandle::affinityMatters() is false - and the engine's queues are private, so no
+	//! queue the engine owns answers "did the widget ask for the removal?" deterministically. These
+	//! count what stopPreview() itself did with a live handle, which is the widget's request.
+	static int previewStopRequestsForTest() { return s_previewStopRequests; }
+	//! The same, for the calls made when Engine::audioEngine() is already gone (a tree destroyed after
+	//! the engine): those drop the handle without asking the deleted engine to remove it.
+	static int previewStopRequestsWithoutEngineForTest() { return s_previewStopRequestsWithoutEngine; }
+	static void resetPreviewStopRequestsForTest()
+	{
+		s_previewStopRequests = 0;
+		s_previewStopRequestsWithoutEngine = 0;
+	}
+	//! Hands the widget a handle without starting a preview - the state a browser is in when it is
+	//! destroyed while a preview plays, or when the engine is already gone and it cannot start one.
+	void setPreviewPlayHandleForTest(PlayHandle* handle) { m_previewPlayHandle = handle; }
+#endif
 
 protected:
 	void contextMenuEvent( QContextMenuEvent * e ) override;
@@ -173,6 +201,12 @@ private:
 
 	//! This should only be accessed or modified when m_pphMutex is held
 	PlayHandle* m_previewPlayHandle;
+
+#ifdef LMMS_TESTING
+	//! What stopPreview() reported to the test seam above. Written and read on the GUI thread only.
+	static int s_previewStopRequests;
+	static int s_previewStopRequestsWithoutEngine;
+#endif
 
 	QRecursiveMutex m_pphMutex;
 

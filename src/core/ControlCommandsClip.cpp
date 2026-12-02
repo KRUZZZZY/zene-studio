@@ -21,6 +21,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <limits>
+
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -198,6 +200,18 @@ void registerClipMove(ControlRegistry& registry)
 		}
 		const tick_t previous = ref.clip->startPosition().getTicks();
 		const auto target = static_cast<tick_t>(args.value(QStringLiteral("position")).toDouble());
+		// The destination END is summed in 64 bits: the position is schema-bounded (0..MaxSongLength), a
+		// clip's length is not - MidiClip::loadSettings reads `len` with toInt() and does not bound it
+		// (src/tracks/MidiClip.cpp:553) - so `target + length` can wrap in tick_t. A wrapped end hides the
+		// clips the move lands on from the overlap mode below and hands a wrapped `from` to a ripple;
+		// refuse the move instead, before any checkpoint, so the arrangement stays as it was.
+		const qint64 destinationEnd = static_cast<qint64>(target) + static_cast<qint64>(ref.clip->length().getTicks());
+		if (destinationEnd > std::numeric_limits<tick_t>::max())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("a move would put the clip's end past the largest tick: position %1 + length %2 ends at %3 ticks; "
+					"nothing was changed").arg(target).arg(ref.clip->length().getTicks()).arg(destinationEnd));
+		}
 		// ED-044: a move that trims or crossfades the clips under it changes them too, so the
 		// track's checkpoint (which carries every clip) is taken instead of the clip's.
 		// ED-043: so does a ripple, which moves the clips after it. 0.5.0 theme 2: trim is the default
@@ -205,7 +219,7 @@ void registerClipMove(ControlRegistry& registry)
 		const arrangement::Overlap overlap = arrangement::modes().overlap;
 		const bool ripple = arrangement::modes().ripple != arrangement::Ripple::Off;
 		const bool landsOnClips = overlap != arrangement::Overlap::Free
-			&& !arrangement::overlapEffects(ref.clip, target, target + ref.clip->length().getTicks()).isEmpty();
+			&& !arrangement::overlapEffects(ref.clip, target, static_cast<tick_t>(destinationEnd)).isEmpty();
 		const bool trackWide = landsOnClips || ripple;
 		if (trackWide) { ref.track->addJournalCheckPoint(); } else { ref.clip->addJournalCheckPoint(); }
 		ref.clip->movePosition(TimePos(target));

@@ -271,11 +271,11 @@ back with <code>track.list</code> or <code>track.get_state</code> (<code>type</c
 A Zene Studio build older than this one does not know the row: it opens the project without it.</p>
 
 <p id="neutral-track-instrument"><b>Giving a neutral track an instrument.</b> Open the neutral row's track actions menu and choose an instrument under
-<b>Assign instrument</b>. The row becomes an instrument track playing that instrument, and it stays the same row: the same <code>trk-&lt;n&gt;</code> id, the
-same place in the arrangement, its name, mute, solo, colour and folder - nothing else in the project changes. On an instrument track the same menu has
+<b>Assign instrument</b>. The row becomes an instrument track playing that instrument, named after it, and it stays the same row: the same <code>trk-&lt;n&gt;</code> id, the
+same place in the arrangement, mute, solo, colour and folder - nothing else in the project changes. On an instrument track the same menu has
 <b>Make neutral (keep instrument)</b>: the row goes back to neutral and keeps the instrument role with it - the instrument and its settings, the track's
 volume and effects, and its clips and notes - saved with the project. A neutral row that keeps an instrument offers <b>Restore</b> under
-<b>Assign instrument</b>, which gives all of it back (to use a different instrument afterwards, change it in the instrument window as usual). Each switch is
+<b>Assign instrument</b>, which gives all of it back under the row's current name (rename the neutral row first to keep your own; to use a different instrument afterwards, change it in the instrument window as usual). Each switch is
 one undo step, and undo and redo keep the row's id and place. Agents use <code>track.set_role</code> with <code>role</code> <code>instrument</code> (and
 <code>instrument</code>, the plug-in name, unless the row keeps one) or <code>neutral</code>; <code>track.get_state</code> reports the row's
 <code>role</code> and, on a neutral row, its <code>kept_roles</code>. Automation clips that drive the instrument's knobs keep their points while the row is
@@ -992,9 +992,14 @@ instead. The file is <code>crash-reports/zene-crash-report.txt</code> in your wo
 which signal killed the process, the address the fault touched when the signal carries one, the
 instruction pointer, the thread and process ids, the time, this build's version, platform and compiler,
 the project that was open, and a short list of raw stack addresses - the faulting instruction first, then
-its callers, at most 24 of them. Those addresses are not translated into function names: they are the raw
-context a maintainer resolves against this build's debug symbols, and nothing about them is looked up
-while the process is dying. Nothing is sent anywhere, the report is never uploaded, and no report is
+its callers, at most 24 of them. While the process is dying nothing is looked up: the report only lists
+the loaded program and libraries whose code those addresses fall in (<code>module[0]=</code> and so on: the
+address range, the load offset and the file path, at most 12 of them). The next start does the naming, before
+it offers the report: each frame line then reads <code>frame[1]=0x7f3a1c2e4d10 libfoo.so.1+0x1d10</code>, the
+library's file name and the offset inside it, and an address that no listed module covers reads
+<code>unresolved</code> - it is never dropped and never guessed. The name is a file name, not a function: the
+offset is what a maintainer resolves against this build's debug symbols. A report from an older version, or one
+without raw stack addresses, is left exactly as it was. Nothing is sent anywhere, the report is never uploaded, and no report is
 written by a run that exits normally.
 
 <h2 id="agents">Scripts, agents and controllers</h2>

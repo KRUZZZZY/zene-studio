@@ -791,6 +791,7 @@ docs/qwen-fixes-2026-10/sol-train-29-ci-registration-rebase.md
 docs/qwen-fixes-2026-10/sol-train-29-file-length.md
 plugins/Vst3Effect/Vst3HostParameters.cpp
 src/core/ControlRegistryShutdown.cpp
+src/core/CrashReporterModules.cpp
 src/core/TakeLanePersistence.cpp
 src/wasm/WasmSandboxInternals.h
 src/wasm/WasmSandboxModules.cpp
@@ -805,6 +806,7 @@ tests/src/core/ControlEditCommandsTestParts1.h
 tests/src/core/ControlEditCommandsTestParts2.h
 tests/src/core/ControlShutdownHookTestParts1.h
 tests/src/core/ControlShutdownHookTestParts2.h
+tests/src/core/CrashReporterModulesTest.cpp
 tests/src/core/CustomAccessTestParts1.h
 tests/src/core/CustomAccessTestParts2.h
 tests/src/core/DataFileSaveIntegrityTestParts1.h
@@ -1029,6 +1031,7 @@ plugins/NeuralAmp/tests/NamHarnessCpuClock.h
 tests/train-43-portability-check.py
 docs/qwen-fixes-2026-10/sol-train-31-hosted-portability.md
 include/AccessibilityAudit.h
+include/AccessibilityReportWindow.h
 
 # Train 39: portable hosted compiler and executable-debug regression probes and repair evidence.
 tests/train-39-portability-check.py
@@ -1181,6 +1184,7 @@ include/ControllerTemplateMenu.h
 include/CrashReportMenu.h
 include/CrashReporter.h
 include/CrashReporterFormat.h
+include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
 include/DawProjectInterchange.h
 include/DeltaTap.h
@@ -2110,6 +2114,7 @@ src/core/ControllerSurface.cpp
 src/core/CrashReporter.cpp
 src/core/CrashReporterFormat.cpp
 src/core/CrashReporterWindows.cpp
+src/core/DawProjectApplyShared.h
 src/core/DawProjectModel.cpp
 src/core/DawProjectRead.cpp
 src/core/DawProjectReadShared.h
@@ -2286,6 +2291,9 @@ src/core/ScriptPackage.cpp
 src/core/SessionAudioBake.cpp
 src/core/SessionAudioCells.cpp
 src/core/SessionAudioRecorder.cpp
+# Train 58 recorder regression and evidence for unknown versus zero frame targets.
+tests/src/core/SessionAudioRecorderTest.cpp
+docs/qwen-fixes-2026-10/sol-train-58-session-audio-recorder.md
 src/core/SessionClip.cpp
 src/core/SessionFollow.cpp
 src/core/SessionModel.cpp
@@ -2342,6 +2350,7 @@ src/gui/AafImportMenu.cpp
 src/gui/ArrangerFileDrop.cpp
 src/gui/ArrangerNavigator.cpp
 src/gui/AccessibilityAudit.cpp
+src/gui/AccessibilityReportWindow.cpp
 src/gui/AccessibleAnnouncements.cpp
 src/gui/AccessibleCanvas.cpp
 src/gui/AccessibleMode.cpp
@@ -2517,6 +2526,7 @@ include/WarpPublication.h
 src/gui/clips/SampleClipWarpEdit.cpp
 tests/src/gui/Warp/SampleClipWarpEditTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTestSupport.h
+tests/src/gui/Warp/SampleClipWarpRefusalTest.cpp
 src/gui/editors/AutomationEditorFades.cpp
 src/gui/editors/AutomationEditorKeys.cpp
 src/gui/editors/AutomationPointEdit.cpp
@@ -2770,6 +2780,10 @@ tests/src/core/AbletonLinkContextStopTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
+tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+tests/src/core/win32-iphlpapi-host/iphlpapi.h
+tests/src/core/win32-iphlpapi-host/winsock2.h
+tests/src/core/win32-iphlpapi-host/ws2tcpip.h
 tests/src/core/ArrangeToolsTest.cpp
 tests/src/core/ArrangementModesTest.cpp
 tests/src/core/ArrangingCatchUpTest.cpp
@@ -2877,6 +2891,7 @@ tests/src/core/ControlSurfaceReferenceTest.cpp
 tests/src/core/ControlStemExportTest.cpp
 tests/src/core/ControlStemWavTest.cpp
 tests/src/core/ControlVerbInverseTest.cpp
+tests/src/core/ControlViewMemoryNoSongTest.cpp
 tests/src/core/ControlWarpCommandsTest.cpp
 tests/src/core/ControlWasmRenderTest.cpp
 tests/src/core/CustomAccessTest.cpp
@@ -2950,6 +2965,9 @@ tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiExportTest.cpp
+# MIDI export write-failure test: scoped POSIX file-size limit helper.
+tests/src/core/FileSizeLimitTestSupport.h
+docs/qwen-fixes-2026-10/sol-train-58-midi-export-length.md
 tests/src/core/MidiInputTransformTest.cpp
 tests/src/core/MidiJackOutScheduleTest.cpp
 tests/src/core/MidiSndioTest.cpp
@@ -3063,6 +3081,10 @@ tests/src/core/ScriptCommandBridgeTest.cpp
 tests/src/core/ScriptDawBindingTest.cpp
 tests/src/core/ScriptDawEffectsTest.cpp
 tests/src/core/ScriptDawModelRegistrationTest.cpp
+# cluster new-p14-284: a Lua model write is one honest undo step - the checkpoint
+# is taken where the write is applied, so the extra checkpoint the finding asks
+# for would push a second, empty step for the same write.
+tests/src/core/ScriptDawModelUndoStepTest.cpp
 # cluster new-p14-285 (round 2): the two-command reservation regression - a
 # model edit's checkpoint and write must be reserved as a whole.
 tests/src/core/ScriptDawPairReservationTest.cpp
@@ -3172,6 +3194,9 @@ tests/src/gui/DelayControlsDialog.h
 tests/src/gui/EqFader.h
 tests/src/gui/TrackAddRoutingTest.cpp
 tests/src/gui/TrackRouteDropTest.cpp
+# cluster new-p21-165: a file browser tree destroyed with a preview playing stops it, and one torn down
+# after the engine drops its handle instead of asking the deleted engine to remove it (fork-NEW).
+tests/src/gui/FileBrowserPreviewTeardownTest.cpp
 tests/src/gui/StemSplitBackgroundTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
 tests/src/gui/XyPadPairTest.cpp
@@ -3310,6 +3335,7 @@ tests/src/core/ControllerConversionTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
 tests/src/gui/ArrangerFileDropTest.cpp
 tests/src/gui/MidiClipLinkedEditTest.cpp
+tests/src/gui/MidiClipLinkedTransposeTest.cpp
 tests/src/gui/MidiClipStepMenuTest.cpp
 tests/src/gui/AgentSurfaceReportTest.cpp
 tests/src/gui/ProjectContainerSaveAsGuiTest.cpp
@@ -4055,6 +4081,7 @@ src/core/MidiTakeCapture.cpp
 src/core/MidiTakeRecorder.cpp
 src/core/ControlCommandsMidiTakes.cpp
 tests/src/core/MidiTakeRecordTest.cpp
+tests/src/core/MidiTakeReplaceCostTest.cpp
 tests/src/gui/MidiCompLaneGuiTest.cpp
 tests/src/gui/MidiTakeMenuTest.cpp
 tests/control-midi-take-record.py
@@ -4271,3 +4298,26 @@ docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-3
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/AccessibleShellSizingTest.cpp
 tests/control-accessible-shell.py
+# cluster gui-1129-session-a-accessibility-knob-keyboard (2026-11): a shell panel popped out of the bottom region
+# kept its docked place with the window's lower controls below the screen - the pop-out is fitted to the screen
+# now, with the size its own layout needs (fork-NEW regression slot in an existing test); and (review round 2) a
+# panel dragged onto a second monitor opens there - the fit selects the screen under the drop (fork-NEW test).
+tests/src/gui/ShellFloatButtonTest.cpp
+tests/src/gui/ShellSecondScreenTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f.md
+tests/src/gui/AudioOutputNoticeTest.cpp
+# cluster gui-1201 (2026-12): the channel picker's empty state - the Mixer bar's Pick... on a project with
+# only the master channel now says why it has nothing to tick, and the capture is the product's own screenshot.
+tests/src/gui/ChannelPickDialogTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1201-tab-mixer-pick-the-channels-to-show-v17-005dcb217181.md
+tests/src/core/ControlRegistryFailedEditTest.cpp
+docs/qwen-fixes-2026-10/cluster-4039.md
+# cluster new-p10-378 (2026-10): slice detection normalizes by the peak magnitude instead of the
+# greatest raw sample value, which is 0 for an all-silent sample and for a negative-only one with a
+# silent frame (division by zero -> NaN flux). Regression test + verification report.
+tests/src/plugins/SlicerTSliceDetectionTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p10-378.md
+# cluster new-p17-131: the browser preview destination (mixer/previewchannel) follows its mixer channel through
+# delete and move, and stays put on Mixer::clear() and for an index the project lacks (fork-NEW regression).
+tests/src/core/PreviewOutputTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-174.md

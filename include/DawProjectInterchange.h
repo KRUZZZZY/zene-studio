@@ -368,6 +368,9 @@ struct DawProjectLossReport
 	int fadesNotWritten = 0;
 	//! LMMS tempo-map events that carried both halves: two points, one event.
 	int splitMapEvents = 0;
+	//! <Channel>s (mixer strips and tracks' own) declaring an audioChannels other
+	//! than 2: LMMS' mixer strips are stereo, so the count is read but not applied.
+	int audioChannelsNotApplied = 0;
 
 	//! Every count above, as JSON, for the wire.
 	QJsonObject toJson() const;
@@ -524,8 +527,8 @@ LMMS_EXPORT DawProjectModel dawProjectModelFromSong(Song* song, DawProjectLossRe
  *  declaration prefix beyond the format's own, no namespace: Project.xsd
  *  declares no targetNamespace). False - with \\a error set - when the model
  *  holds a value the format cannot express (a tempo outside 10..999, a metre
- *  numerator outside 1..32, a denominator that is not a power of two, a
- *  negative time). */
+ *  numerator outside 1..32, a denominator that is not one the engine's meter
+ *  uses - a power of two up to 32, a negative time). */
 LMMS_EXPORT bool dawProjectXmlFromModel(const DawProjectModel& model, QByteArray* xml,
 	QString* error);
 
@@ -553,7 +556,9 @@ LMMS_EXPORT bool readDawProject(const QString& path, DawProjectModel* model,
 /*! Apply \\a model to \\a song: replace its tracks, its tempo map, its global
  *  tempo and metre and each track's mixer channel. Discards the tracks that
  *  were there - the caller's inverse is responsible for them. False - with
- *  \\a error set - when a track type cannot be created. */
+ *  \\a error set - when a track type cannot be created, or when the file gives
+ *  a clip to a track that holds none (a folder or a neutral row): both are
+ *  refused before the session is touched, so a refusal writes nothing. */
 LMMS_EXPORT bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* error);
 
 // ---------------------------------------------------------------------------

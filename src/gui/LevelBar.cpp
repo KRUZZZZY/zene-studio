@@ -62,7 +62,9 @@ LevelBar::LevelBar(std::function<float()> level, const QString& name, QWidget* p
 	setToolTip(name);
 	setAccessibleName(name);
 	connect(m_timer, &QTimer::timeout, this, [this] {
-		m_level = std::max(m_source(), m_level * 0.85f);
+		// A faulty plugin can hand us one non-finite sample; folding it in would pin the bar, since inf * 0.85f is inf.
+		const float sample = m_source();
+		m_level = std::isfinite(sample) ? std::max(sample, m_level * 0.85f) : m_level * 0.85f;
 		update();
 	});
 	m_timer->setInterval(50);  // started while shown (showEvent): a hidden meter wakes nothing
