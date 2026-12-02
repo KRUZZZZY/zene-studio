@@ -17,7 +17,7 @@ default resize mode (`QHeaderView::Interactive`) and were therefore created at t
 new test measures - so the audio-device table's `Reading` column (`m_device`, `:107`) is the one column that holds a
 label list ("Engine sample rate", "Input sample rate", "Engine late periods") and it got 100 px, of which 96 px are
 left for text after the delegate's own margins (`QStyle::PM_FocusFrameHMargin`, 2 px per side). "Engine sample rate"
-needs 112 px, so the delegate elided it to "Engine sample …" while the `Value` column held ~430 px of unused width -
+needs 112 px, so the delegate elided it to "Engine sample …" while the `Value` column held ~440 px of unused width -
 exactly what the sweep saw ("Engine samp...", "Engine late ..."), and it persisted while scrolling because nothing
 ever resized that column.
 
@@ -49,8 +49,9 @@ GUI-only - no process, render or play path, so nothing new runs on the audio thr
 
 Callers checked: `CpuDiagnosticsDialog::open` (the readout's action, `addCpuDiagnosticsAction` at `:228`) and the
 window's own twice-a-second `refresh()` are the only paths - neither touches column widths. Siblings checked: the
-other two tables from `makeTable` (`m_tracks`, `m_late`) and the nine other `setStretchLastSection(true)` widgets in
-the fork; their last column is the descriptive width-bearing one, not a short label column beside a value column, so
+other two tables from `makeTable` (`m_tracks`, `m_late`) and the eight other widgets in the fork that stretch their
+last section (`ChordProgressionPanel.cpp:137`, `ItemListPanel.cpp:265`, `ListTable.cpp:84`, `LivecodePanel.cpp:152`,
+`MixerMaskingReport.cpp:74`, `ModulatorPanel.cpp:169`, `TempoMapPanel.cpp:206`, `ArticulationMapEditor.cpp:109`); their last column is the descriptive width-bearing one, not a short label column beside a value column, so
 they are left exactly as they were. Where the fork already fixed this exact shape it did what this fix does
 (`src/gui/ClipEffectsDialog.cpp:98`, `src/gui/shell/DevicePicker.cpp:143`).
 
@@ -161,10 +162,10 @@ No command, schema or reversibility table changed (`tools/mcp-zene-control/zene_
    window's constructor, so it holds for the first draw and for every later `refresh()` (second assertion in the slot
    proves the rebuild). Callers: `CpuDiagnosticsDialog::open` and `refresh` - neither sets column widths, and no other
    file reads `audioDevice()` except this test. Siblings: `makeTable` (shared) is unchanged, so the synthesis and
-   late-period tables keep their exact widths; the nine other `setStretchLastSection(true)` tables in the fork
-   (`ChordProgressionPanel`, `ItemListPanel`, `ListTable`, `LivecodePanel`, `MixerMaskingReport`, `ModulatorPanel`,
-   `TempoMapPanel`, `ArticulationMapEditor`, and the two here) are last-column-descriptive tables where stretching is
-   right - none is a short label column beside a value column, so none is changed. The one that is, this window, now
+   late-period tables keep their exact widths; the eight other widgets in the fork that stretch their last section
+   (`ChordProgressionPanel.cpp:137`, `ItemListPanel.cpp:265`, `ListTable.cpp:84`, `LivecodePanel.cpp:152`,
+   `MixerMaskingReport.cpp:74`, `ModulatorPanel.cpp:169`, `TempoMapPanel.cpp:206`,
+   `ArticulationMapEditor.cpp:109`) are last-column-descriptive tables where stretching is right - none is a short label column beside a value column, so none is changed. The one that is, this window, now
    matches the fork's own solved cases (`ClipEffectsDialog.cpp:98`, `DevicePicker.cpp:143`).
 4. **No collateral damage.** Nothing is persisted: the table is rebuilt from `mixer.cpu_load` on each refresh, no
    column width is saved, and no command, schema, project file or save format changed. No limit or check was added, so
