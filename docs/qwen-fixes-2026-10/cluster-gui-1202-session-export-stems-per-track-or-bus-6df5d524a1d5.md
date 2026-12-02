@@ -23,6 +23,10 @@ tests/src/core/StemExportTest.cpp::perTrackExportFilesShareTheSongLength (render
 - Gates: python3 feature_check.py <worktree> > gates-1.log -> EXIT=0, RESULT: PASS (all 8 gates PASS).
 
 ## Self-check
+- Red/green: reverted product diff -> test FAILS (ctest EXIT=8, 264448 vs 617216 frames); with fix -> PASSES (EXIT=0 for the family run).
+- Deterministic: no timing or sleeps in the assertion; it compares frame counts of files rendered offline to the mix's frame count, waiting on the manager's finished() signal (the 120 s timer is only a hang guard, as in the neighbouring tests).
+- Complete/consistent: callers of renderTracks() are ExportProjectDialog.cpp:560 (GUI) and main.cpp:1640 (CLI --render-tracks); both go through the fix. exportStems() was changed to use the same freezeProjectLength() and keeps its behaviour (StemExportTest + ControlStemExportTest pass, including the unaligned trimmed case). BounceInPlace::renderTracks is a separate, unrelated function.
+- Collateral: no saved-data or format change; the override is a transient Song export setting reset to 0 (tail 1) on finish/abort, as exportStems already did. CLI --render-tracks files now also match the song length (intended).
 - Thread/realtime: all changes run on the GUI/CLI thread in RenderManager; nothing on the audio thread.
 - Registration: RenderManager.h/.cpp and StemExportTest.cpp are existing, already-registered files (feature_check fork-sources / no-upstream-regression PASS).
 - Skips in test: none added.
