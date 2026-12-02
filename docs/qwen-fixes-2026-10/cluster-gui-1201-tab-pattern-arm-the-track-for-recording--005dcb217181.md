@@ -60,3 +60,25 @@ None.
 
 Delegation: Haiku built `AudioOutputNoticeTest` and ran it with ctest (the two commands above), and
 reported the exit codes. I checked its report against the tails of `build-1.log` and `test-1.log`.
+
+## Self-check
+
+* **Regression test fails reverted / passes with the fix:** not applicable to this job, because the verdict is
+  ALREADY-FIXED and I changed no product code. The passing run is `ctest -R AudioOutputNotice` EXIT=0
+  (`logs/test-1.log`). The red run (EXIT=8 without the fix) is the sibling commit 8245018fb7's own record; I did
+  not reproduce it.
+* **Determinism:** `AudioOutputNoticeTest` has no sleeps. `guitest::startGui()` (`GuiTestApplication.h`) configures
+  the Dummy device, so the running output is the same every run. One assertion polls with
+  `QTRY_VERIFY_WITH_TIMEOUT(notice->width() > 0, 5000)` (`tests/src/gui/AudioOutputNoticeTest.cpp:118`), which
+  returns as soon as the layout is done; it is a bounded wait on layout, not a timing race.
+* **Cause fixed and complete:** the cause is that a valid Dummy device skips the startup check
+  (`src/gui/MainWindow.cpp:647-682`). `finalize()` now always reaches `showAudioOutputNotice()`
+  (`MainWindow.cpp:685`), and the predicate is the failed-start or Dummy case (`MainWindow.cpp:719-732`). The
+  running device is fixed per session (`audio.device_set` applies at next start), so no other caller can make the
+  notice stale. Sibling path: the interactive failed-device dialog and the unattended stderr line stay as they
+  were (`MainWindow.cpp:651-681`).
+* **No collateral damage:** I changed no code. The earlier fix adds a status-bar label only; it touches no project
+  or saved-data format and adds no limit.
+* **ALREADY-FIXED evidence:** `src/gui/MainWindow.cpp:685`, `:719-732`, `:735-750`; ancestry of 8245018fb7 shown by
+  `git merge-base --is-ancestor` (printed `ANCESTOR=yes`); the `track.set_arm` silence behaviour is documented
+  contract at `src/core/ControlCommandsArrangementState.cpp:367-375`.
