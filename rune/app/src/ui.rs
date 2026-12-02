@@ -140,6 +140,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let root = crate::prefs_ui::layer(root, s, &t);
     let root = crate::crossfade::layer(root, s, &t);
     let root = crate::file_ui::layer(root, s, &t);
+    // W14: the root follows the pointer for the tool menu; the roll keyboard's key-marker menu.
+    let root = crate::key_marks::layer(crate::roll_tools_ui::track_pointer(root), s, &t);
     crate::w10_ui::layer(root, s, &t)
 }
 
@@ -449,6 +451,7 @@ fn checked(s: &App, c: &Command) -> Option<bool> {
         Command::ToggleInspector => s.show_inspector,
         Command::ShowMixer => s.show_dock && s.dock_tab == DockTab::Mixer,
         Command::W10(c) => return crate::w10::checked(s, c),
+        Command::Roll(crate::roll_tools::RollCmd::Tool(x)) => s.rollx.tool == *x,
         Command::ShowPianoRoll => s.show_dock && s.dock_tab == DockTab::PianoRoll,
         Command::Tools(crate::tools_ui::TCmd::Show(p)) => s.w4_panel() == Some(*p),
         Command::Tools(crate::tools_ui::TCmd::Lane(l)) => s.tools.lane == *l,

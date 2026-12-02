@@ -114,6 +114,9 @@ pub mod studio;
 /// W8: note pitch curves, MPE streams and step input.
 #[cfg(unix)]
 mod curves;
+/// W14 (wave 4): single-note audition and the slice tool.
+#[cfg(unix)]
+pub mod w14;
 /// W8: visibility sets, spacers, roles, presets, input transform, articulations, section moves, VCA edits.
 #[cfg(unix)]
 mod extras;

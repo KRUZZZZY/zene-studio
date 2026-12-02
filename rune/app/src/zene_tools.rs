@@ -171,6 +171,10 @@ impl ToolsLink {
             match &c.result {
                 Ok(v) => {
                     self.view.last.insert(cmd, v.clone());
+                    // W14: what the single-note audition holds now, whichever of the two answered last.
+                    if cmd.starts_with("note.audition_") {
+                        self.view.last.insert("note.audition", v.clone());
+                    }
                 }
                 Err(e) => {
                     self.messages.push(format!("The engine refused {cmd}: {e}"));
@@ -202,6 +206,7 @@ impl ZeneEngine {
             ToolKey::Scale(None) => ("scale.get_state", json!({})),
             ToolKey::Scale(Some(c)) => ("scale.get_state", json!({"clip": clip(*c)?})),
             ToolKey::ScaleList => ("scale.list", json!({})),
+            ToolKey::ChordShapes => ("scale.list", json!({"include_chords": true})),
             ToolKey::Steps(c, st) => ("note.step_get_state", json!({"clip": clip(*c)?, "step_ticks": st})),
             ToolKey::KeyNames(t) => ("key_names.get", json!({"track": track(*t)?})),
             ToolKey::Controllers(c) => ("clip.controllers_get", json!({"clip": clip(*c)?})),

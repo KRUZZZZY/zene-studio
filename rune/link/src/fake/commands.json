@@ -19177,8 +19177,361 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"duration_ms": {
+"maximum": 10000,
+"minimum": 1,
+"type": "integer"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"type": "string"
+},
+"velocity": {
+"maximum": 127,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"key"
+],
+"type": "object"
+},
+"description": "Sound one note on instrument track 'track': 'key' (0..127, 60 is middle C) is pressed on the track's keyboard at 'velocity' (1..127; the track's base velocity when left out) - what a piano roll does when its key is pressed or a note is clicked. The note sounds through the track's instrument and mixe",
+"group": "note",
+"id": "note.audition_start",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"duration_ms": {
+"maximum": 10000,
+"minimum": 0,
+"type": "integer"
+},
+"held": {
+"type": "array"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"sounding": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+},
+"velocity": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Release an auditioned note on 'track': the one 'key', or every key note.audition_start holds on the track when 'key' is left out. 'released' lists the keys this call released (none when nothing was held) and 'held' what the audition still holds. The instrument's own release tail plays out; transport",
+"group": "note",
+"id": "note.audition_stop",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"held": {
+"type": "array"
+},
+"released": {
+"type": "array"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"audio_behind": {
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"color_mode": {
+"enum": [
+"velocity",
+"pitch",
+"track"
+],
+"type": "string"
+},
+"controller_lane": {
+"type": "string"
+},
+"fit": {
+"type": "boolean"
+},
+"fold": {
+"enum": [
+"none",
+"scale",
+"used",
+"drums"
+],
+"type": "string"
+},
+"ghosts": {
+"type": "boolean"
+},
+"grid": {
+"maximum": 768,
+"minimum": 1,
+"type": "integer"
+},
+"keep_in_scale": {
+"type": "boolean"
+},
+"lane": {
+"enum": [
+"velocity",
+"pan",
+"chance",
+"timbre",
+"pressure",
+"pitch",
+"release",
+"spread",
+"repeats"
+],
+"type": "string"
+},
+"new_length": {
+"maximum": 3072,
+"minimum": 0,
+"type": "integer"
+},
+"new_velocity": {
+"maximum": 200,
+"minimum": 1,
+"type": "integer"
+},
+"record": {
+"type": "boolean"
+},
+"reveal": {
+"type": "boolean"
+},
+"step_cursor": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"step_input": {
+"type": "boolean"
+},
+"tool": {
+"enum": [
+"draw",
+"select",
+"slice",
+"erase",
+"audition",
+"paint",
+"mute"
+],
+"type": "string"
+},
+"zoom": {
+"type": "number"
+},
+"zoom_to_selection": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Drive the note editor's VIEW - what the editor's header and keys set - and answer its state (the same object window.get_state reports as `note_editor`). Every field is optional: `clip` opens that MIDI clip in the editor (what double-clicking it does); `tool` is one of FL Studio's piano-roll tools - ",
+"group": "window",
+"id": "window.note_editor_set",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"audio_behind": {
+"type": "string"
+},
+"bottom_key": {
+"maximum": 127,
+"minimum": -1,
+"type": "integer"
+},
+"clip": {
+"type": "string"
+},
+"color_mode": {
+"type": "string"
+},
+"controller_lane": {
+"type": "string"
+},
+"fold": {
+"type": "string"
+},
+"ghosts": {
+"type": "boolean"
+},
+"grid": {
+"maximum": 768,
+"minimum": 1,
+"type": "integer"
+},
+"keep_in_scale": {
+"type": "boolean"
+},
+"lane": {
+"type": "string"
+},
+"new_length": {
+"maximum": 3072,
+"minimum": 0,
+"type": "integer"
+},
+"new_velocity": {
+"maximum": 200,
+"minimum": 1,
+"type": "integer"
+},
+"record": {
+"type": "boolean"
+},
+"row_height": {
+"maximum": 40,
+"minimum": 6,
+"type": "integer"
+},
+"rows": {
+"maximum": 128,
+"minimum": 0,
+"type": "integer"
+},
+"scale": {
+"type": "string"
+},
+"scale_highlight": {
+"type": "boolean"
+},
+"scroll_ticks": {
+"type": "number"
+},
+"scroll_y": {
+"maximum": 1048576,
+"minimum": 0,
+"type": "integer"
+},
+"step_cursor": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"step_input": {
+"type": "boolean"
+},
+"tool": {
+"type": "string"
+},
+"top_key": {
+"maximum": 127,
+"minimum": -1,
+"type": "integer"
+},
+"visible_notes": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"visible_rows": {
+"maximum": 128,
+"minimum": 0,
+"type": "integer"
+},
+"zoom": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Open the tool menu at the pointer: the arranger's tools and the note editor's, each running arrangement.set_tool or window.note_editor_set. Headless, nothing is shown and the entries are answered.",
+"group": "window",
+"id": "window.tool_menu",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"entries": {
+"type": "array"
+},
+"shown": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 495,
+"count": 499,
 "proto": 1
 }

@@ -68,9 +68,10 @@ mod unix {
         v.sort();
         v
     }
-    /// Note edits sent (reads of `note.list` are not edits).
+    /// Note edits sent (reads of `note.list` are not edits; nor is W14's single-note audition, which a
+    /// pressed note now sends: session audio, never an undo step - `roll_tools_tests.rs` counts those).
     fn note_cmds(r: &Rig) -> usize {
-        r.fe.requests().iter().filter(|q| q["cmd"].as_str().is_some_and(|c| c.starts_with("note.") && c != "note.list")).count()
+        r.fe.requests().iter().filter(|q| q["cmd"].as_str().is_some_and(|c| c.starts_with("note.") && !matches!(c, "note.list" | "note.audition_start" | "note.audition_stop"))).count()
     }
     /// The window point of tick `t` (from the clip's start) on the row of `pitch`.
     fn pt(r: &Rig, t: i64, pitch: u8) -> (f32, f32) {

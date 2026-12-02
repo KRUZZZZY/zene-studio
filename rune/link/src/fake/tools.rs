@@ -39,14 +39,18 @@ pub struct FTools {
     /// W8: each scene's Follow Action chain (`session.set_scene`) and the scene launched last with clips.
     pub scene_follow: BTreeMap<i64, Value>,
     pub active_scene: Option<i64>,
+    /// W14 (`w14.rs`): the keys the single-note audition holds (session state).
+    pub w14: super::w14::FW14,
 }
 
 const SCALES: &[(&str, &[i64])] = &[("Major", &[0, 2, 4, 5, 7, 9, 11]), ("Minor", &[0, 2, 3, 5, 7, 8, 10]), ("Dorian", &[0, 2, 3, 5, 7, 9, 10])];
+/// The first of the engine's chords (`scale.list {include_chords}`, `is_scale: false`).
+const CHORDS: &[(&str, &[i64])] = &[("octave", &[0]), ("Major", &[0, 4, 7]), ("Majb5", &[0, 4, 6])];
 const ROOTS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 /// A few of the engine's General MIDI drum names (its preset has 47).
 const GM: &[(i64, &str)] = &[(24, "Bass Drum 1"), (26, "Acoustic Snare"), (30, "Closed Hi-Hat"), (34, "Open Hi-Hat")];
 /// Not journalled and not announced by the engine (measured).
-pub const NOT_JOURNALLED: &[&str] = &["note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set", "session.follow_set", "session.scene_follow_set", "session.bind_learn", "session.setlist_go"];
+pub const NOT_JOURNALLED: &[&str] = &["note.audition_start", "note.audition_stop", "note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set", "session.follow_set", "session.scene_follow_set", "session.bind_learn", "session.setlist_go"];
 
 fn bad(m: impl Into<String>) -> (&'static str, String) {
     ("invalid_args", m.into())
@@ -60,6 +64,7 @@ fn s<'a>(a: &'a Value, k: &str) -> Result<&'a str, (&'static str, String)> {
 pub fn noop(cmd: &str, r: &Value) -> bool {
     match cmd {
         "note.edit" | "note.step_set" => r["edited"] == 0,
+        "note.slice" => r["sliced"] == 0,
         "note.transpose" | "note.velocity_scale" => r["notes_changed"] == 0,
         // groove.quantize that moves nothing records no step since the engine's groove-noop fix
         // (measured on 0.4.0-alpha.8829; on 0.4.0-alpha.8823 it was journalled even then).
@@ -140,7 +145,13 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let rows: Vec<Value> = clip_notes(p, clip).into_iter().map(|n| note_row(p, n)).collect();
             json!({"clip": clip, "count": rows.len(), "notes": rows})
         }
-        "scale.list" => json!({"roots": ROOTS.iter().enumerate().map(|(i, r)| json!({"index": i, "name": r})).collect::<Vec<_>>(), "scales": SCALES.iter().map(|(n, d)| json!({"name": n, "degrees": d})).collect::<Vec<_>>()}),
+        // Entries carry `is_scale`; `include_chords` adds the engine's chords (measured: 22 scales, 95 with chords).
+        "scale.list" => {
+            let row = |(n, d): &(&str, &[i64]), is: bool| json!({"name": n, "degrees": d, "pitch_classes": d, "size": d.len(), "is_scale": is});
+            let mut all: Vec<Value> = if a["include_chords"] == true { CHORDS.iter().map(|c| row(c, false)).collect() } else { Vec::new() };
+            all.extend(SCALES.iter().map(|c| row(c, true)));
+            json!({"roots": ROOTS.iter().enumerate().map(|(i, r)| json!({"index": i, "name": r})).collect::<Vec<_>>(), "scales": all})
+        }
         "scale.get_state" => {
             let mut v = x.scale_json();
             if !clip.is_empty() {
@@ -183,6 +194,9 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 
 /// Carry out a W4 edit or session command, or `None`.
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::w14::edit(p, cmd, a) {
+        return Some(r);
+    }
     let r = match cmd {
         "note.edit" if a["edits"].as_array().is_some_and(|e| e.iter().any(|e| e.as_object().is_some_and(|o| o.keys().any(|k| EXTRA.contains(&k.as_str()))))) => note_edit_extras(p, a),
         "note.select" => {

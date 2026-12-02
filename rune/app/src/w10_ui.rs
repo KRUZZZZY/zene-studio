@@ -256,7 +256,7 @@ const SCOPES: &[&str] = &["menu-strip", "transport-strip", "dock", "status-bar"]
 
 fn tool_menu(s: &App, t: &Theme) -> El {
     use crate::arrange_cmd::{ArrCmd, Tool};
-    let [mx, my] = crate::w10_more::menu_at(s);
+    let [mx, my] = crate::roll_tools_ui::menu_at(s);
     let mut m = col().key("tool-menu").role("menu").label("Tools").absolute(mx, my).w(200.0).padding(4.0).gap(1.0).radius(6.0).fill(t.panel).border(1.0, t.line)
         .child(section(t, "Arranger"));
     for tool in [Tool::Select, Tool::Draw, Tool::Knife, Tool::Range, Tool::Audition, Tool::Zoom, Tool::Smart] {
@@ -268,7 +268,8 @@ fn tool_menu(s: &App, t: &Theme) -> El {
             s.run(Command::Arr(ArrCmd::Tool(tool)));
         }));
     }
-    m
+    // W14: the note editor's tools, the menu's second section in the Qt app.
+    crate::roll_tools_ui::menu_section(m, s, t)
 }
 
 // ---- header, readouts, status ----------------------------------------------------------------

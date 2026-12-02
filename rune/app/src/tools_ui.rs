@@ -464,6 +464,9 @@ impl App {
             w.extend([ToolKey::ScaleList, ToolKey::Progressions]);
         }
         w.extend(self.ctl_wants());
+        // W14: mute states for the Mute tool; the engine's chords while the key-marker menu is open.
+        w.extend(crate::roll_tools::wants(self));
+        w.extend(crate::key_marks::wants(self));
         // W12: launcher changes are spoken while the transport plays (`speech.rs`).
         w.extend(crate::speech::tools_wants(self));
         w.sort();
