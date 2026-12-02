@@ -32,6 +32,7 @@
 #include "AudioEngineWorkerThread.h"
 
 #include "ControlNoteRecord.h"
+#include "ControlHistoryWalk.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlStructuralSupport.h"
@@ -454,11 +455,17 @@ ControlResult undoRecordedJournalStep(const ControlRegistry::Transaction& record
  *  3. otherwise undo it - by dispatching the recorded inverse command when the
  *     inverse is a command (a file revision, say), else by unwinding the
  *     engine's own ProjectJournal, which the GUI's Ctrl+Z drives too.
+ *
+ * @a skipNewestRecords is how many of the newest records to pass over: 0 for
+ * control.undo, which means "the last command", and a walk's own depth when
+ * control.history_jump has named a row to reach (ControlHistoryWalk.h). Iterating
+ * control.undo cannot express that, because an inverse command's run records itself
+ * and the next call would reverse it instead of going deeper.
  */
-ControlResult undoLastCommand(ControlRegistry& registry)
+ControlResult undoLastCommand(ControlRegistry& registry, int skipNewestRecords = 0)
 {
 	endAllRecordTakes();  // a take's checkpoint must not be undone under it (ControlNoteRecord.h)
-	const ControlRegistry::Transaction* top = registry.lastTransaction();
+	const ControlRegistry::Transaction* top = registry.transactionBelow(skipNewestRecords);
 	if (top == nullptr)
 	{
 		return undoThroughJournal(QString());
@@ -621,6 +628,16 @@ void registerQuitCommand(ControlRegistry& registry)
 }
 
 } // namespace
+
+namespace control
+{
+
+ControlResult undoRecordStep(ControlRegistry& registry, int skipNewestRecords)
+{
+	return undoLastCommand(registry, skipNewestRecords);
+}
+
+} // namespace control
 
 void registerControlGroupCommands(ControlRegistry& registry)
 {

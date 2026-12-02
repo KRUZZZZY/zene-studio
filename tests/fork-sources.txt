@@ -4336,3 +4336,5 @@ docs/qwen-fixes-2026-10/cluster-ci-fd7a243c2685c9ce-port.md
 # renders the real view and holds each caption cell to 4.5:1, measured from the pixels.
 tests/src/gui/AudioFileProcessorViewTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6.md
+# gui-1202: one undo step taken on a NAMED transaction record (the Undo History panel walks rows, not calls).
+src/core/ControlHistoryWalk.h
