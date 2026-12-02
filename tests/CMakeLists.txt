@@ -626,6 +626,8 @@ set(LMMS_TESTS
 	src/core/MixerBusFreezeTest.cpp
 	src/core/AudioBusPlayHandleQueueTest.cpp
 	src/core/AutomationRenderAllocationTest.cpp
+	# cluster gui-1201: starting a note (play handle buffer, base detuning, session tuning) allocates nothing on the render thread.
+	src/core/NoteStartAllocationTest.cpp
 	# new-p16-295: the scratch builds its clip and value lists in O(N log N) relocations, not O(N^2).
 	src/core/AutomationScratchWorkTest.cpp
 	src/core/SlicerTPlayheadTest.cpp
@@ -3238,6 +3240,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# 0.5.0 Q050-141: the touch-layout geometry test creates an instrument automation lane.
 		OR LMMS_TEST_NAME STREQUAL "TouchLayoutTest"
 		OR LMMS_TEST_NAME STREQUAL "UnmuteChaseTest"
+		# cluster gui-1201: the note-start allocation test plays a real instrument (tripleoscillator).
+		OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest"
 		OR LMMS_TEST_NAME STREQUAL "ClipTransposeTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditingCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditRangeTest"
@@ -3414,7 +3418,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# Q050-040: the unmute-chase tests play a real instrument (tripleoscillator) on their tracks,
 	# so a targeted build has to bring that module up first.
-	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest")
+	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 	# WF-033: UndoHistoryPersistenceTest's full undo round-trip needs the real instrument
