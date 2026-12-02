@@ -4320,3 +4320,10 @@ docs/qwen-fixes-2026-10/cluster-new-p10-378.md
 # delete and move, and stays put on Mixer::clear() and for an index the project lacks (fork-NEW regression).
 tests/src/core/PreviewOutputTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-174.md
+# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the AudioFileProcessor view's
+# ATTACK / RELEASE / VOICES captions were painted straight on the artwork (light grey on the artwork's
+# near-white note graphic: 1.35:1, and 3.88:1 / 3.77:1 on its greys - all under WCAG AA's 4.5:1). The view
+# now gives them the theme's caption strip (the panel surface behind textMuted) and the fork-NEW regression
+# renders the real view and holds each caption cell to 4.5:1, measured from the pixels.
+tests/src/gui/AudioFileProcessorViewTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6.md
