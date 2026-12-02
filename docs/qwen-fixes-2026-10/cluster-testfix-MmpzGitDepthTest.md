@@ -77,6 +77,17 @@ No file under `src/` changed: no audio-thread code, no control command, no `Cont
 - Skips: none added (`git diff` shows no `skip`/`xfail`); the strict case is conditionally defined.
 - Invalid-length containers: still rejected by `decompress` (`mmpz_git.py:77-83`); `verify` now reports them as FAIL.
 - `verify` reports the actual result: payload/header verdict, and a separate `bytes identical|differ (zlib X)` line.
+- Red/green: red-1.log RED_EXIT=1 and red-2.log RED2_EXIT=1 with the product change reversed; green-3.log
+  GREEN_EXIT=0 and green-4.log GREEN2_EXIT=0 with it restored (section Evidence).
+- Deterministic: no clocks, sleeps or races; the inputs are fixed byte strings (a generated 400-track document,
+  `b"0123456789"` with a declared length of 99) written to a private temp dir, and the shipped demos.
+- Complete at the cause: the only caller of the changed code is `cmd_verify` (`mmpz_git.py:1836`); `compress`,
+  `decompress`, `dump` and the git drivers are the base's, so the sibling verbs behave as before. The v2 refusal
+  branch in `cmd_verify` is untouched.
+- No collateral damage: stored XML and saved data are unchanged (no carrier, no format change); `verify` is a
+  read-only check; the only behaviour change is that it no longer fails valid containers for a zlib-dependent
+  byte difference and now fails lying headers without a traceback.
+- Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE.
 - Unchanged-container byte change through clean+smudge on a different zlib: accepted by design of this round
   (wording softened); the payload is exact.
 
