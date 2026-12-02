@@ -51,6 +51,9 @@ namespace
 {
 
 constexpr int kKeyboardWidth = 84;
+//! Rows shorter than this name the C of each octave only, to keep the column from turning into a wall of
+//! text; from here up every key is named.
+constexpr int kNameEveryKeyRowHeight = 16;
 //! How wide the accent mark beside an in-scale key is; the tonic's is twice as wide, as its row's tint is
 //! stronger (gui-1129).
 constexpr int kScaleMark = 3;
@@ -83,6 +86,7 @@ void NoteKeyboardView::paintEvent(QPaintEvent*)
 	const int rowH = g.rowHeight();
 	const int firstRow = std::max(0, g.scrollY() / rowH);
 	const int lastRow = std::min(g.rowCount() - 1, (height() + g.scrollY()) / rowH);
+	const int reference = referenceRow(firstRow, lastRow);
 	p.setFont(tokens::font(tokens::TextRole::Caption));
 	for (int row = firstRow; row <= lastRow; ++row)
 	{
@@ -97,16 +101,30 @@ void NoteKeyboardView::paintEvent(QPaintEvent*)
 			const int mark = key % 12 == g.scaleRoot() ? 2 * kScaleMark : kScaleMark;
 			p.fillRect(QRect(0, r.top(), mark, r.height()), pal.accent);
 		}
-		paintLabel(p, r, key);
+		paintLabel(p, r, key, row == reference);
 	}
 	p.fillRect(QRect(width() - 1, 0, 1, height()), pal.base);
 }
 
-void NoteKeyboardView::paintLabel(QPainter& p, const QRect& row, int key) const
+int NoteKeyboardView::referenceRow(int firstRow, int lastRow) const
+{
+	const NoteGrid& g = m_state.grid;
+	if (g.rowHeight() >= kNameEveryKeyRowHeight || lastRow < firstRow) { return -1; }  // every key is named
+	for (int row = firstRow; row <= lastRow; ++row)
+	{
+		const int key = g.rows()[static_cast<std::size_t>(row)];
+		if (key % 12 == 0 || !m_editor->keyLabel(key).isEmpty()) { return -1; }  // a row names itself
+	}
+	// Nothing on screen is named on its own - a fold or a scroll position with no C row - so the first row
+	// shown whole carries the reference; a row cut by the top edge would lose half its glyphs.
+	return std::clamp((g.scrollY() + g.rowHeight() - 1) / g.rowHeight(), firstRow, lastRow);
+}
+
+void NoteKeyboardView::paintLabel(QPainter& p, const QRect& row, int key, bool reference) const
 {
 	const QString name = m_editor->keyLabel(key);
 	const bool c = key % 12 == 0;
-	if (name.isEmpty() && !c && m_state.grid.rowHeight() < 16) { return; }
+	if (name.isEmpty() && !c && !reference && m_state.grid.rowHeight() < kNameEveryKeyRowHeight) { return; }
 	p.setPen(!name.isEmpty() || c ? tokens::palette().text : tokens::palette().textMuted);
 	p.drawText(row.adjusted(6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, name.isEmpty() ? NoteGrid::keyName(key) : name);
 }

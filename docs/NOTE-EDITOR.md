@@ -176,6 +176,11 @@ project.
 - **Scale highlight:** rows in the scale context's scale (`scale.get_state`) are tinted, and the
   key column marks them with an accent bar. The tonic's rows read stronger than the other in-scale
   rows - a deeper tint in the grid, a wider bar on the key - so the root is findable at a glance.
+- **Key names:** the key column names a key the track names (Notes > Key Names) at any row height,
+  every key once the rows are 16 px or taller, and the C of each octave below that, so a short column
+  does not become a wall of text. When nothing on screen would be named that way - a fold or a scroll
+  position whose visible rows hold no C - the first row shown whole carries the name, so a pitch
+  reference is always in view (gui-1201).
 - **Fold to scale:** shows only those keys. **Fold to used keys:** shows only the keys the clip
   plays. Folding hides rows, never notes. A fold with nothing to show, such as no scale set or an
   empty clip, shows every key instead. A drag in a folded view moves by visible rows, so a move
