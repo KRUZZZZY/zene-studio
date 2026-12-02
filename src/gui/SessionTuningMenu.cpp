@@ -53,14 +53,32 @@ QString pick(const QString& filter)
 	return QFileDialog::getOpenFileName(QApplication::activeWindow(), QMenu::tr("Session Tuning"), QString(), filter);
 }
 
-//! A refusal nobody can be told about in a box: an unattended run has no one to click one, and the
-//! menu closes over the entry it came from, so the window says why where it can be read - as
-//! ControlCommandsShell says the refusals of its own menu actions (gui-1129).
+//! The warning box a refused entry raises: a real dialog, so the whole reason is read (a status bar
+//! elides a long one), shown but never exec()'ed - an agent instance has nobody to click it and a nested
+//! loop there is a wait that never comes back (UnattendedRun.h, task #625) - and raised to the keyboard
+//! the way ClipEffectsDialog and SafeStartPrompt raise theirs, so it is noticed over the window the menu
+//! closed back to (gui-1201).
+void showRefusalBox(QWidget* parent, const QString& reason)
+{
+	auto* box = new QMessageBox(QMessageBox::Warning, QMenu::tr("Session Tuning"), reason, QMessageBox::Ok, parent);
+	box->setObjectName(QStringLiteral("sessionTuningRefusal"));
+	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setWindowModality(Qt::NonModal);
+	box->show();
+	box->raise();
+	box->activateWindow();
+}
+
+//! A refusal in an instance driven by an agent: the reason is logged, raised as the warning box the
+//! expected use names, and said in the main window's status bar - where it can still be read once the
+//! box is gone, as ControlCommandsShell says the refusals of its own menu actions (gui-1129, gui-1201).
 void sayUnattendedRefusal(const QString& command, const QString& reason)
 {
 	qWarning("%s refused: %s", qPrintable(command), qPrintable(reason));
-	if (getGUI() == nullptr || getGUI()->mainWindow() == nullptr) { return; }
-	getGUI()->mainWindow()->statusBar()->showMessage(QMenu::tr("Could not run %1: %2").arg(command, reason), 8000);
+	MainWindow* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+	if (window == nullptr) { return; }
+	showRefusalBox(window, reason);
+	window->statusBar()->showMessage(QMenu::tr("Could not run %1: %2").arg(command, reason), 8000);
 }
 
 void run(const QString& command, const QJsonObject& args = QJsonObject{})
