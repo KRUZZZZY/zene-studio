@@ -87,6 +87,13 @@ forbids.
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6`
   > logs/submit-check-1.log, before the report: EXIT=1. FAILs were: no commit, report missing, no
   Self-check, tests added or changed. Gates: PASS.
+- The same command after committing this report, > logs/submit-check-2.log: EXIT=1. PASS: commits on the
+  branch, working tree clean, report, gates (feature_check.py). The only FAIL is `tests added or changed`. The
+  script exempts only `ALREADY-FIXED|FALSE-POSITIVE` verdicts from that item (`submit_check.py:146-148`), not
+  NEEDS-CONTEXT. With no cause identified there is no bug to regress, and the existing late-period contract is
+  already covered by `tests/src/core/TrackSynthesisLoadTest.cpp:208-268`. A test that passes both before and
+  after would only satisfy the script, and relabelling the verdict would misreport it. So this FAIL is left
+  standing on purpose and is reported here.
 - The read-only analysis of `chunk-01/perf.jsonl`, `events.jsonl` and `results.jsonl` used `python3 -I`
   scripts that read those single files. Results are in the table above.
 - No build or ctest run: no product or test file was changed.
