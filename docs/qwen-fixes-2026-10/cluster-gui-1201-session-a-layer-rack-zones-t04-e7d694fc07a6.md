@@ -140,8 +140,12 @@ outside this bug.
 | 16 | `cd <wt>/build/tests && ZENE_ADD_SEND_FORM_SHOT=<logs>/shots/add-send-form.png ./InspectorChannelRoutingTest theAddSendFormReadsInWordsWithoutTheWireTerms` | 0 | `test-8-send-shot.log` |
 | 17 | `cd <logs> && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<wt>/tests python3 gui-drive.py <wt>/build/zene <logs>/shots <wt>/tests` (real `zene` over the control socket) | 0 (6/6 checks) | `gui-2.log` |
 | 18 | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 (8 PASS) | `gates-2.log` |
-| 19 | `cd <logs> && python3 negctl-run.py` (`qwen/negctl.prove`, the mechanical negative control) | see below | `negctl-2.log` |
-| 20 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1201-session-a-layer-rack-zones-t04-e7d694fc07a6` | see below | `submit-2.log` |
+| 19 | `cd <logs> && python3 negctl-run.py` (`qwen/negctl.prove` on this commit, with this report's text) | 0 (`ok: true`) | `negctl-2.log` |
+| 20 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1201-session-a-layer-rack-zones-t04-e7d694fc07a6` | 0 (`RESULT: PASS - submit`) | `submit-1.log` |
+
+Step 19, the mechanical negative control, judged the two registered ctests itself on `64268d1f89`:
+`"AddSendFormTest, LayerZoneEditFormTest: they fail without it (rc 8) and pass with it"`, with
+`reverted_build_rc 0, reverted_rc 8, restored_build_rc 0, restored_rc 0, tree_clean true`, `NEGCTL_EXIT=0`.
 
 Step 2 and step 10 are the same ctest command on the same binaries with and without the product diff, so the
 only variable is the fix; steps 9 and 12 are their builds (EXIT=0 each), so the red is a test failure and not a
@@ -170,7 +174,8 @@ tests that drive the real widgets, and the socket's own `window.screenshot` show
   `git apply -R <logs>/fix.patch` (EXIT=0), rebuild (EXIT=0), `ctest -R '^(LayerZoneEditFormTest|AddSendFormTest)$'`
   **EXIT=8** - both cases fail, naming `rack.layer_zone_remove then rack.layer_zone_add` and
   `(feedback.enable)` / `pdc.report`. Steps 11-13: `git apply` (EXIT=0), rebuild (EXIT=0), same ctest **EXIT=0**
-  (`100% tests passed out of 2`). Step 2 is the same RED before the fix existed.
+  (`100% tests passed out of 2`). Step 2 is the same RED before the fix existed. The mechanical control
+  (step 19) reproduced it by itself on this commit: `reverted_rc 8`, `restored_rc 0`, `ok: true`.
 - **The test is deterministic.** No clock, sleep, timer, thread or event-loop wait: `QTest::mouseClick` on the
   panel's `Zones...` button runs its slot synchronously, `activateRow`/`QPushButton::click` reach `runCommand`,
   which constructs and `show()`s the `CommandForm` inside the call (`src/gui/CommandRun.cpp:133-141`), and the
