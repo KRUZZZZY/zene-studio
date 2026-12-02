@@ -110,7 +110,7 @@ Build prerequisite: this build tree had no plugin modules, so the file's older
 `arrowKeysMoveAPointThroughTheCommand` slot failed with `plugin-scan: 0 file(s)` before any product
 change (see Other findings). Building the `tripleoscillator` module
 (`cmake --build build --target tripleoscillator -j4`, `build-plugins-1.log`, EXIT 0) gave that slot
-its instrument; all nine slots then pass.
+its instrument; the whole file then passes (`test-green-1.log`, `test-green-2.log`).
 
 ## Self-check
 
