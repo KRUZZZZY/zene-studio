@@ -62,63 +62,81 @@ write and no new command, so the ControlCommandsSnapshot canary and the undo his
 
 ## Regression test - `tests/src/gui/OscServerMenuTest.cpp` (the existing file for this area)
 
-- `theStateReportIsStillThereAfterItsNoticeCloses` (`:267`): builds the real Customise menu
-  (`ShellCommandMenus::populateCustomise`), triggers the real `OSC Control Server > State` action, requires the notice
-  to say `Running: no`, requires a visible report window holding the same text, then does what the notice's eight-second
-  timer does - `close()` on the float plus the deferred delete `WA_DeleteOnClose` posts - and requires the report still
-  visible, with the same text. The report renders to `gui-1202-state-report.png` (sha256 below) when
-  `ZENE_EVIDENCE_PNG` names a path, the same evidence hook `GrooveMenuTest` uses.
-- `theStateEntryReusesItsOneReport` (`:291`): the window is titled `OSC Control Server State` and a second State click
+- `theStateReportKeepsTheRunningServerAndItsPort` (`:270`): the reviewer's point, and the answer a person came for.
+  It drives the real `OSC Control Server > Start...` entry, sets the form's port to `0` (the kernel picks a free port,
+  so nothing collides), clicks the form's `Run` button, reads the bound port back from `osc::OscServer::state()`,
+  closes the form, triggers the real `State` entry, requires the notice to say `Running: yes`, then does what the
+  notice's eight-second timer does - `close()` on the float plus the deferred delete `WA_DeleteOnClose` posts
+  (`:295`) - and *after that close* requires the report window still visible with **`Running: yes` and
+  `Port: <the bound port>`** in it. Only then does it capture (`:300`), so the screenshot is the state left once the
+  notice is gone, not the notice. It renders to `gui-1202-running-report.png` when `ZENE_EVIDENCE_PNG` names a path,
+  the evidence hook `GrooveMenuTest` uses.
+- `theStoppedServerIsStillInTheReportAfterItsNoticeCloses` (`:306`): the stopped half of the same contract - with
+  nothing listening, the report still says `Running: no` after the notice is closed.
+- `theStateEntryReusesItsOneReport` (`:325`): the window is titled `OSC Control Server State` and a second State click
   updates that one window instead of stacking another (the rule `showAccessibilityReport` documents).
-- The two existing slots still hold the notice contract: `theStateEntryReportsTheRunningServerOnItsPort` (gui-1129) and
-  `theStateEntryReportsAStoppedServer` pass in every run below.
+- The two existing slots still hold the notice contract: `theStateEntryReportsTheRunningServerOnItsPort` (gui-1129,
+  `:230`) and `theStateEntryReportsAStoppedServer` (`:254`) pass in every run below.
 
-Test matrix behind the assertions: normal path (State with nothing listening; State against a running server is the
-existing gui-1129 slot, unchanged and still passing), failure path (`osc.start` refusing a bad address/scope is
-untouched, covered by `ControlOscServerTest`), exhaustion (no cap: the reply is eleven fixed fields; the window shows
-60 lines where the notice showed 8), reconfiguration (the report is built from the reply in hand, so `osc.start`
-replacing a running server makes the next State report the new port - `ControlOscServerTest` owns that path), audio
-thread (not involved), platform (no Qt-6-only API; the default argument is a `QString`, and the window is the same
-`QDialog` the audit already ships on Qt 5 and MSVC).
+Test matrix behind the assertions: normal path (Start on port 0 then State, asserted after the notice closes, with
+the bound port), stopped path (`Running: no` kept in the report), failure path (`osc.start` refusing a bad
+address/scope is untouched, covered by `ControlOscServerTest`), exhaustion (no cap: the reply is eleven fixed fields;
+the window shows 60 lines where the notice showed 8), reconfiguration (the report is built from the reply in hand, so
+`osc.start` replacing a running server makes the next State report the new port - `ControlOscServerTest` owns that
+path), audio thread (not involved), platform (no Qt-6-only API; the default argument is a `QString`, and the window is
+the same `QDialog` the audit already ships on Qt 5 and MSVC).
 
-## Commands and exit codes
+## Commands and exit codes - round 2 (this round: the running server, the notice closed)
+
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-c-osc-control-server-start-b24-6df5d524a1d5.r2/logs/`.
 
 | Step | Command | EXIT | Log |
 | --- | --- | --- | --- |
-| baseline build | `cmake --build build --target OscServerMenuTest -j4` | 0 | `build-1-baseline.log` |
-| baseline family (pre-change) | `cd build/tests && ctest -R '^(OscServerMenuTest\|ControlOscServerTest)$' --output-on-failure` | 8 - `1/2 ... OscServerMenuTest Passed`, `ControlOscServerTest ***Not Run` (binary not built yet) | `test-1-baseline.log` |
-| RED build (test only, no product change) | `cmake --build build --target OscServerMenuTest -j4` | 0 | `build-2-red.log` |
-| RED | `cd build/tests && ctest -R '^OscServerMenuTest$' --output-on-failure` | 8 - `FAIL! ... 'report != nullptr' returned FALSE. (Customise > OSC Control Server > State left no report to read after its notice)` and `'first != nullptr' ... (the State entry showed no report)`; `Totals: 5 passed, 2 failed` | `test-2-red.log` |
-| GREEN build (fix + `zene` + `GrooveMenuTest`, which includes the changed header) | `cmake --build build --target zene OscServerMenuTest GrooveMenuTest -j4` | 0 | `build-3-green.log` |
-| GREEN | `cd build/tests && ctest -R '^OscServerMenuTest$' --output-on-failure` | 0 - `1/1 ... Passed` | `test-3-green.log` |
-| GREEN family build | `cmake --build build --target ControlOscServerTest -j4` | 0 | `build-4-family.log` |
-| GREEN family | `cd build/tests && ctest -R '^(OscServerMenuTest\|ControlOscServerTest\|GrooveMenuTest)$' --output-on-failure` | 0 - `100% tests passed out of 3` | `test-4-family.log` |
-| evidence | `ZENE_EVIDENCE_PNG=<logs>/gui-1202-state-report.png ./OscServerMenuTest theStateReportIsStillThereAfterItsNoticeCloses` (in `build/tests`) | 0 - `Totals: 3 passed, 0 failed`; PNG sha256 `b29b43aa8515d2a7fbf41819c307e9ffd4d07eed63ac1285be3f98794d3e1513` | `test-5-evidence.log` |
-| 4b, snapshot the product change | `git diff -- src/gui/shell/ShellCommandMenusCustomise.cpp src/gui/AccessibilityReportWindow.cpp include/AccessibilityReportWindow.h > logs/fix.patch` | 0 | `git-4b.log` |
-| 4b, revert it | `git apply -R logs/fix.patch` | 0 | `git-4b.log` |
-| 4b, rebuild the reverted tree | `cmake --build build --target zene OscServerMenuTest -j4` | 0 | `build-5-reverted.log` |
-| 4b, RED again | `cd build/tests && ctest -R '^OscServerMenuTest$' --output-on-failure` | 8 - the same two assertions fail, `Totals: 5 passed, 2 failed` | `test-6-red.log` |
-| 4b, restore it | `git apply logs/fix.patch` | 0 | `git-4b.log` |
-| 4b, rebuild the fixed tree | `cmake --build build --target zene OscServerMenuTest -j4` | 0 | `build-6-reapplied.log` |
-| 4b, GREEN again | `cd build/tests && ctest -R '^OscServerMenuTest$' --output-on-failure` | 0 - `1/1 ... Passed` | `test-7-green.log` |
+| GREEN build (test with the running-server slot) | `cmake --build build --target OscServerMenuTest -j4` | 0 | `build-1-green.log` |
+| GREEN | `cd build/tests && ctest -R '^OscServerMenuTest$' --output-on-failure` | 0 - `1/1 ... Passed` | `test-1-green.log` |
+| evidence, captured after the notice is closed | `ZENE_EVIDENCE_PNG=<r2>/gui-1202-running-report.png QT_QPA_PLATFORM=offscreen ./OscServerMenuTest theStateReportKeepsTheRunningServerAndItsPort` (in `build/tests`) | 0 - `Totals: 3 passed, 0 failed`; PNG sha256 `e68d459ac13a55c2041dc5a0a35a2759c8c01cde25917657618fb390b4199e2a` | `test-2-evidence.log` |
+| 4b, snapshot the committed product change (round 1's commit is HEAD, so the patch is its own diff) | `git diff HEAD~1 HEAD -- include/AccessibilityReportWindow.h src/gui/AccessibilityReportWindow.cpp src/gui/shell/ShellCommandMenusCustomise.cpp > <r2>/logs/fix.patch` | 0 - 139 patch lines | `git-4b.log` |
+| 4b, revert it | `git apply -R <r2>/logs/fix.patch` | 0 | `git-4b.log` |
+| 4b, rebuild the reverted tree | `cmake --build build --target zene OscServerMenuTest -j4` | 0 | `build-2-reverted.log` |
+| 4b, RED | `cd build/tests && ctest -R '^OscServerMenuTest$' --output-on-failure` | 8 - `FAIL! ... theStateReportKeepsTheRunningServerAndItsPort() 'report != nullptr' returned FALSE. (the running server's State left no report to read)`; `Totals: 5 passed, 3 failed` | `test-3-red.log` |
+| 4b, restore it | `git apply <r2>/logs/fix.patch` | 0 | `git-4b.log` |
+| 4b, rebuild the fixed tree | `cmake --build build --target zene OscServerMenuTest -j4` | 0 | `build-3-reapplied.log` |
+| 4b, GREEN again | `cd build/tests && ctest -R '^OscServerMenuTest$' --output-on-failure` | 0 - `1/1 ... Passed` | `test-4-green.log` |
+| family build (every target that includes the changed header) | `cmake --build build --target zene OscServerMenuTest ControlOscServerTest GrooveMenuTest -j4` | 0 | `build-4-family.log` |
+| family | `cd build/tests && ctest -R '^(OscServerMenuTest\|ControlOscServerTest\|GrooveMenuTest)$' --output-on-failure` | 0 - `100% tests passed out of 3` | `test-5-family.log` |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 - all 8 rows PASS (`complexity`/`file-length`: "no new item in your files") | `gates-1.log` |
+
+Round 1's logs are in `...r1/logs/`; the numbers in the section that used to sit here described the stopped-server
+slot, which round 2 replaced with the running-server one above.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** EXIT 8 without the fix
-  (`test-2-red.log`, `test-6-red.log`, both on `theStateReportIsStillThereAfterItsNoticeCloses` /
-  `theStateEntryReusesItsOneReport`), EXIT 0 with it (`test-3-green.log`, `test-7-green.log`, `test-4-family.log`).
-  The revert and restore are `git apply -R` / `git apply` with EXIT 0 each (`git-4b.log`).
-- **Deterministic: no wall-clock timing, sleeps or races.** The test triggers the action and reads the window
-  synchronously; the only "timer" involved is called as what it is - `TextFloat::close()`, the slot
-  `QTimer::singleShot(timeout, tf, SLOT(close()))` (`src/gui/widgets/TextFloat.cpp:167`) invokes - plus the deferred
-  delete `WA_DeleteOnClose` posts (`QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete)`). No
-  `QTest::qWait`, no `sleep`, no port and no clock read; the one recorded evidence PNG is
-  `gui-1202-state-report.png` with the sha256 above (`test-5-evidence.log`).
+- **The reviewer's point (test-proves-nothing): the persistent *running-server* report is now what is measured and
+  captured.** `theStateReportKeepsTheRunningServerAndItsPort` (`tests/src/gui/OscServerMenuTest.cpp:270`) drives the
+  real `Start...` form on port `0`, reads the bound port from `osc::OscServer::state()`, triggers the real `State`
+  entry, and only *after* `closeNotices()` (`:295`) asserts the report window is still visible with `Running: yes` and
+  `Port: <that port>`; the capture is taken at `:300`, after that close. The PNG is
+  `gui-1202-running-report.png`, sha256 `e68d459ac13a55c2041dc5a0a35a2759c8c01cde25917657618fb390b4199e2a`
+  (`test-2-evidence.log`), and it reads `Running: yes / Address: 127.0.0.1 / ... / Port: 49344 / ...` - a bound port,
+  not the `Port: 0` the form was given. The stopped case is a separate slot (`:306`), not the proof of the running one.
+- **The regression test FAILS with the product change reverted and PASSES with it.** Round 2, with the running-server
+  slot: EXIT 8 without the product hunks (`test-3-red.log`, failing on
+  `theStateReportKeepsTheRunningServerAndItsPort` and the two other report slots; the gui-1129 notice slot
+  `theStateEntryReportsTheRunningServerOnItsPort` still passes there, so the server *was* running and only the report
+  was missing), EXIT 0 with them (`test-4-green.log`, `test-5-family.log`). Round 1 measured the same cycle on the
+  stopped slot (`...r1/logs/test-2-red.log`, `test-6-red.log`). Revert and restore are `git apply -R` / `git apply`
+  with EXIT 0 each (`git-4b.log`).
+- **Deterministic: no wall-clock timing, sleeps or races.** The two places that could read a clock do not: the notice
+  is closed by calling `TextFloat::close()`, the very slot `QTimer::singleShot(timeout, tf, SLOT(close()))`
+  (`src/gui/widgets/TextFloat.cpp:167`) invokes, plus the deferred delete `WA_DeleteOnClose` posts
+  (`QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete)`); and the port is not a fixed number but the
+  one `osc::OscServer::state()` reports after `Start` bound it, so two runs do not collide. No `QTest::qWait`, no
+  `sleep`, no wall-clock read. The only wait is `QTRY_VERIFY_WITH_TIMEOUT` on the server's real bound/unbound
+  transition, the same bounded, event-driven pattern this file already used (never a fixed sleep).
 - **The fix is at the cause and complete; every caller and sibling checked.** The cause is that the State entry's
   answer had no surface but the notice, so the entry now shows the reply in the window gui-1129 introduced for the same
   defect. Callers of the changed function: `src/gui/WorkspaceMenus.cpp:81` (unchanged, default report name - its
-  `GrooveMenuTest` slots pass in `test-4-family.log`) and the new `stateReport` at
+  `GrooveMenuTest` slots pass in `test-5-family.log`) and the new `stateReport` at
   `src/gui/shell/ShellCommandMenusCustomise.cpp:68`. Siblings: the other two State reads in the same menu use the same
   helper (`:86`, `:91`); the submenu's confirmation entries are deliberately unchanged (table above). The notice's text
   and title are unchanged - the entry still runs the same `CommandCall` shape, which is why the gui-1129 notice slots
@@ -127,9 +145,12 @@ thread (not involved), platform (no Qt-6-only API; the default argument is a `QS
   report window keeps only a reply string, and each report keeps its own window: the accessibility audit's report is
   still `"accessibilityReport"` (the default argument), so the OSC report can neither replace it nor be replaced by it.
   `ControlOscServerTest` (the `osc.*` family) and `GrooveMenuTest` (the report window's own family) pass unchanged
-  (`test-4-family.log`).
+  (`test-5-family.log`).
 - **ALREADY-FIXED / FALSE-POSITIVE: not claimed.** The verdict is FIXED; the pre-fix behaviour is measured in
-  `test-2-red.log` and `test-6-red.log`.
+  `test-3-red.log` (round 2) and `...r1/logs/test-2-red.log`, `test-6-red.log` (round 1).
+- **The proof directory.** Round 1's `r1/logs` was read-only during review. This round writes to
+  `gui-1202-session-c-osc-control-server-start-b24-6df5d524a1d5.r2/logs`; a write test there returned 0, and every
+  artifact named in `proof.json` (the PNG, the logs, `fix.patch`) lives in it.
 
 ## Other findings
 

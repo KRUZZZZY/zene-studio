@@ -262,9 +262,48 @@ private slots:
 	}
 
 	//! gui-1202: State is an answer to read. The entry floats it as a notice that closes after eight seconds
-	//! (src/gui/CommandRun.cpp), so the same answer must stay in a window after the notice has gone. This closes the
-	//! notice through the slot its own timer calls instead of waiting for it, so nothing here reads a clock.
-	void theStateReportIsStillThereAfterItsNoticeCloses()
+	//! (src/gui/CommandRun.cpp), so the same answer must stay in a window after the notice has gone - and the answer
+	//! a person came for is the *running* server's: the flag and the port it listened on. Start runs through its own
+	//! form on port 0 (the kernel picks a free port, so nothing collides), State through its real entry; the notice is
+	//! closed through the slot its own timer calls, so nothing here waits for a clock. The capture is taken after that
+	//! close, so it shows what a person still has to read once the notice is gone.
+	void theStateReportKeepsTheRunningServerAndItsPort()
+	{
+		QMenu menu(getGUI()->mainWindow());
+		ShellCommandMenus::populateCustomise(&menu);
+		const QStringList base{QStringLiteral("OSC Control Server")};
+		QAction* start = menuAction(&menu, base + QStringList{QStringLiteral("Start...")});
+		QAction* state = menuAction(&menu, base + QStringList{QStringLiteral("State")});
+		QVERIFY2(start != nullptr && state != nullptr, "Customise > OSC Control Server is incomplete");
+		clearNoticesAndReports();
+		start->trigger();
+		CommandForm* form = nullptr;
+		QTRY_VERIFY_WITH_TIMEOUT((form = visibleForm()) != nullptr, 3000);
+		QVERIFY(form->setField(QStringLiteral("port"), 0));
+		QPushButton* runButton = buttonNamed(form, QStringLiteral("Run"));
+		QVERIFY(runButton != nullptr);
+		QTest::mouseClick(runButton, Qt::LeftButton);
+		QTRY_VERIFY_WITH_TIMEOUT(osc::OscServer::instance() != nullptr, 3000);
+		const int port = osc::OscServer::instance()->state().value(QStringLiteral("port")).toInt();
+		QVERIFY2(port > 0, "the server did not report the port it bound");
+		form->close();
+		state->trigger();
+		const QString notice = messagesShown(getGUI()->mainWindow());
+		QVERIFY2(notice.contains(QStringLiteral("Running: yes")), qPrintable(notice));
+		QWidget* report = theCommandReport();
+		QVERIFY2(report != nullptr, "the running server's State left no report to read");
+		closeNotices();  // what the notice's own eight-second timer does
+		QVERIFY2(report->isVisible(), "the report went with the notice that carried the same answer");
+		const QString text = reportText(report);
+		QVERIFY2(text.contains(QStringLiteral("Running: yes")), qPrintable(text));
+		QVERIFY2(text.contains(QStringLiteral("Port: %1").arg(port)), qPrintable(text));
+		saveReportShot(report);
+		report->close();
+	}
+
+	//! The stopped half of the same contract: with nothing listening, the report still says so after the notice is
+	//! gone (the notice itself is the gui-1129 slot above).
+	void theStoppedServerIsStillInTheReportAfterItsNoticeCloses()
 	{
 		QMenu menu(getGUI()->mainWindow());
 		ShellCommandMenus::populateCustomise(&menu);
@@ -272,17 +311,12 @@ private slots:
 		QVERIFY2(state != nullptr, "Customise > OSC Control Server > State is missing");
 		clearNoticesAndReports();
 		state->trigger();
-		const QString notice = messagesShown(getGUI()->mainWindow());
-		QVERIFY2(notice.contains(QStringLiteral("Running: no")), qPrintable(notice));
 		QWidget* report = theCommandReport();
-		QVERIFY2(report != nullptr, "Customise > OSC Control Server > State left no report to read after its notice");
-		QVERIFY2(report->isVisible(), "the State report is not shown");
+		QVERIFY2(report != nullptr, "State left no report to read while the server is stopped");
+		closeNotices();
+		QVERIFY2(report->isVisible(), "the stopped report went with the notice that carried the same answer");
 		const QString text = reportText(report);
 		QVERIFY2(text.contains(QStringLiteral("Running: no")), qPrintable(text));
-		saveReportShot(report);
-		closeNotices();
-		QVERIFY2(report->isVisible(), "the report went with the notice that carried the same answer");
-		QCOMPARE(reportText(report), text);
 		report->close();
 	}
 
