@@ -31,6 +31,8 @@
 
 #include <QtTest>
 
+#include <QApplication>
+#include <QDir>
 #include <QTemporaryDir>
 
 #include <cmath>
@@ -300,6 +302,59 @@ private slots:
 		QVERIFY(!editor->validClip());
 	}
 
+	//! new-p9-582: ED-194 stores the chosen point as its tick (m_keyTick). Deleting that point made
+	//! keyPoint() report no choice (the clip has no such tick) but kept the tick stored, so the next
+	//! point created at it - here through the editor's own Draw click after an Erase click removed it -
+	//! came back chosen: ringed, and the arrow keys edited it without a Ctrl+click. A clip data change
+	//! that leaves the stored tick without a point now drops the choice.
+	void aPointCreatedWhereAChosenOneWasDeletedIsNotChosen()
+	{
+		const int wasQuantized = AutomationClip::quantization();
+		AutomationClip::setQuantization(1);  // a canvas click then lands exactly on the point it makes
+		AutomationClip* clip = canvasClip();
+		QVERIFY2(clip != nullptr, "no automation clip to edit");
+		AutomationEditor* editor = canvasEditor(clip);
+		const QPoint spot(300, 120);
+		const int tick = drawPoint(editor, spot);
+		QVERIFY2(tick > 0, "the draw click made no point away from tick 0");
+		QTest::keyClick(editor, Qt::Key_Left, Qt::ControlModifier);  // from none: the last point
+		QCOMPARE(editor->keyPoint(), tick);  // chosen: the editor rings it (captured below)
+		captureShellIfAsked(QStringLiteral("new-p9-582-chosen.png"));
+		erasePoint(editor, spot);
+		QVERIFY2(!ticksOf(clip).contains(tick), "the erase click did not remove the chosen point");
+		QCOMPARE(editor->keyPoint(), -1);  // no choice: keyPoint() already says so while the tick is gone
+		captureShellIfAsked(QStringLiteral("new-p9-582-deleted.png"));
+		QCOMPARE(drawPoint(editor, spot), tick);  // a point at exactly the tick the chosen one had
+		QCOMPARE(editor->keyPoint(), -1);  // NOT chosen without an explicit Ctrl+Left/Right
+		const QList<int> before = ticksOf(clip);
+		QTest::keyClick(editor, Qt::Key_Right);  // no point chosen: the arrow scrolls, it edits nothing
+		QCOMPARE(ticksOf(clip), before);
+		captureShellIfAsked(QStringLiteral("new-p9-582-created.png"));
+		AutomationClip::setQuantization(wasQuantized);
+		QTest::keyClick(editor, Qt::Key_Escape);
+	}
+
+	//! The other side of the guard: a data change that leaves the chosen tick in the clip must keep the
+	//! choice. Clearing on every change would drop the ring whenever any other point is edited.
+	void aDataChangeThatKeepsTheChosenPointKeepsTheChoice()
+	{
+		const int wasQuantized = AutomationClip::quantization();
+		AutomationClip::setQuantization(1);
+		AutomationClip* clip = canvasClip();
+		QVERIFY2(clip != nullptr, "no automation clip to edit");
+		AutomationEditor* editor = canvasEditor(clip);
+		const int chosen = drawPoint(editor, QPoint(200, 100));
+		QTest::keyClick(editor, Qt::Key_Left, Qt::ControlModifier);
+		QCOMPARE(editor->keyPoint(), chosen);
+		const int other = drawPoint(editor, QPoint(400, 200));  // another point: dataChanged, chosen kept
+		QVERIFY(other != chosen);
+		QCOMPARE(editor->keyPoint(), chosen);
+		erasePoint(editor, QPoint(400, 200));  // remove the other one: the chosen tick is untouched
+		QCOMPARE(editor->keyPoint(), chosen);
+		AutomationClip::setQuantization(wasQuantized);
+		QTest::keyClick(editor, Qt::Key_Escape);
+	}
+
 private:
 	bool firstParameter(AutomatableModel** model, QString* id) const
 	{
@@ -326,6 +381,64 @@ private:
 		editor->setFocus();
 		QCoreApplication::processEvents();
 		return editor;
+	}
+
+	//! A fresh automation clip over an instrument's volume (no plugin load), with the one point
+	//! addObject() seeds at tick 0.
+	AutomationClip* canvasClip()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* automation = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+		if (track == nullptr || automation == nullptr) { return nullptr; }
+		auto* clip = dynamic_cast<AutomationClip*>(automation->createClip(TimePos(0)));
+		if (clip != nullptr) { clip->addObject(track->volumeModel(), false); }
+		return clip;
+	}
+
+	//! The clip opened in the editor panel, made visible and big enough for a click at (300, 120).
+	AutomationEditor* canvasEditor(AutomationClip* clip) const
+	{
+		AutomationEditor* editor = open(clip);
+		getGUI()->mainWindow()->show();
+		getGUI()->mainWindow()->revealPanel(QStringLiteral("automation"));
+		QApplication::setActiveWindow(getGUI()->mainWindow());
+		editor->resize(std::max(editor->width(), 800), std::max(editor->height(), 400));
+		QCoreApplication::processEvents();
+		return editor;
+	}
+
+	//! One left click on the automation canvas in @a mode - the editor's own Draw/Erase gesture.
+	void clickCanvas(AutomationEditor* editor, const QPoint& spot, AutomationEditor::EditMode mode)
+	{
+		getGUI()->automationEditor()->setEditorMode(mode);
+		QCoreApplication::processEvents();
+		QTest::mouseClick(editor, Qt::LeftButton, Qt::NoModifier, spot);
+		QCoreApplication::processEvents();
+	}
+
+	//! Draw a point by clicking the canvas; the last point of the clip is the one that click made.
+	int drawPoint(AutomationEditor* editor, const QPoint& spot)
+	{
+		clickCanvas(editor, spot, AutomationEditor::EditMode::Draw);
+		const QList<int> ticks = ticksOf(editor->currentClip());
+		return ticks.isEmpty() ? -1 : ticks.last();
+	}
+
+	void erasePoint(AutomationEditor* editor, const QPoint& spot)
+	{
+		clickCanvas(editor, spot, AutomationEditor::EditMode::Erase);
+	}
+
+	//! The product's own window.screenshot of the shell - the command the control socket serves -
+	//! when ZENE_AUTOMATION_SHOT_DIR names an absolute folder. Nothing is written otherwise.
+	void captureShellIfAsked(const QString& name) const
+	{
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_AUTOMATION_SHOT_DIR"));
+		if (dir.isEmpty()) { return; }
+		const QString path = QDir(dir).absoluteFilePath(name);
+		const ControlResult shot = invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("main")}});
+		qInfo() << "window.screenshot" << path << shot.ok << shot.errorMessage;
 	}
 
 	QTemporaryDir m_home;

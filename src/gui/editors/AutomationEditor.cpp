@@ -242,6 +242,12 @@ void AutomationEditor::updateAfterClipChange()
 
 void AutomationEditor::update()
 {
+	// ED-194 (new-p9-582): the keys' chosen point can go away under them - deleted from the canvas,
+	// cleared, or moved by the item list - and keyPoint() already reports no choice for it. Drop the
+	// stored tick too, so a point created later at that tick is not chosen (ringed, and edited by the
+	// arrows) without an explicit Ctrl+Left/Right.
+	if (m_keyTick >= 0 && keyPoint() < 0) { setKeyPoint(-1); }
+
 	QWidget::update();
 
 	// Note detuning?
