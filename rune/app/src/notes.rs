@@ -29,6 +29,8 @@ pub struct NotesUi {
     pub text: TextEdit,
     /// The engine's HTML the editor was last filled from (`None`: not filled yet).
     pub loaded: Option<String>,
+    /// The text the editor was last filled with or saved as: typing away from it is unsaved work.
+    pub shown: String,
     /// Save was pressed on notes with formatting: the question is on show.
     pub asking: bool,
     /// What the panel last said (a refusal made here, or what was sent).
@@ -80,7 +82,7 @@ pub fn poll(s: &mut App) -> bool {
     let Ok(v) = engine_notes(s) else { return false };
     let (html, text) = (v["html"].as_str().unwrap_or("").to_string(), v["text"].as_str().unwrap_or("").to_string());
     let n = &s.w16.notes;
-    let unsaved = n.loaded.as_ref().is_some_and(|l| text_html(&n.text.text) != *l && n.text.text != crate::notes::plain(l));
+    let unsaved = n.loaded.is_some() && n.text.text != n.shown;
     if n.loaded.as_deref() == Some(html.as_str()) || unsaved {
         return false;
     }
@@ -88,12 +90,14 @@ pub fn poll(s: &mut App) -> bool {
     s.w16.notes.text = TextEdit::new(&text);
     s.w16.notes.text.focused = focused;
     s.w16.notes.loaded = Some(html);
+    s.w16.notes.shown = text;
     s.w16.notes.asking = false;
     true
 }
 
 /// The text of stored HTML as the engine reads it back, for the HTML this editor writes (one
-/// paragraph): used only to tell an untouched editor from an edited one.
+/// paragraph): the round trip the tests check.
+#[cfg(test)]
 pub fn plain(html: &str) -> String {
     let t = html.strip_prefix("<p>").and_then(|h| h.strip_suffix("</p>")).unwrap_or(html);
     t.replace("<br/>", "\n").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&").trim_end().to_string()
@@ -120,6 +124,7 @@ impl App {
                 } else {
                     self.w16.notes.asking = false;
                     self.w16.notes.loaded = Some(text_html(&text));
+                    self.w16.notes.shown = text.clone();
                     self.w16.notes.said = if text.is_empty() { "Notes cleared (one undo step)".into() } else { "Notes saved in the project (one undo step); they are written to disk when the project is saved".into() };
                     self.run(Command::Surface(crate::surface_ui::SurfaceCmd::Action("project.notes_set".into(), json!({"text": text}), "Project Notes".into())));
                 }
@@ -128,6 +133,7 @@ impl App {
                 let n = &mut self.w16.notes;
                 n.text = TextEdit::new(held["text"].as_str().unwrap_or(""));
                 n.loaded = held["html"].as_str().map(String::from);
+                n.shown = n.text.text.clone();
                 n.asking = false;
                 n.said = "The editor shows the project's notes again".into();
             }

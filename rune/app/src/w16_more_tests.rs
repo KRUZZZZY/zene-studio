@@ -279,6 +279,11 @@ fn project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine() {
     r.frames(3);
     assert_eq!((r.fe.project().w16.notes_html.as_str(), notes_text(&r).as_str()), ("", ""));
     // Notes with formatting from another client: shown as plain text, said, and Save asks before replacing it.
+    r.fe.apply("project.notes_set", json!({"html": "<p><i>Draft</i></p>"})).unwrap();
+    r.settle();
+    r.frames(3);
+    assert_eq!(notes_text(&r), "Draft");
+    // (An editor filled from formatted notes is not unsaved typing: it keeps following.)
     r.fe.apply("project.notes_set", json!({"html": "<p><b>Bold</b> plan</p>"})).unwrap();
     r.settle();
     r.frames(3);

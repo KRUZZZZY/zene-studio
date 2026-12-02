@@ -267,7 +267,8 @@ fn versions_view(s: &App, t: &Theme) -> El {
                 let words = format!("{id} ({}, {}, {})", x["source"].as_str().unwrap_or(""), x["timestamp"].as_str().unwrap_or(""), bytes(x["bytes"].as_i64().unwrap_or(-1)));
                 revs = revs.child(row().key(format!("rev-{id}")).role("group").label(words.clone()).gap(4.0).center_y().w_full().child(label(words, T_SMALL, t.text).truncate().grow(1.0))
                     .child(btn(t, format!("rev-compare-{id}"), "Compare", format!("Compare {id} with the file now"), act("ver.compare", &id)))
-                    .child(btn(t, format!("rev-restore-{id}"), "Restore...", format!("Put {id} back over the file (asks first)"), act("ver.restore", &id))));
+                    .child(btn(t, format!("rev-restore-{id}"), "Restore...", format!("Put {id} back over the file (asks first)"), act("ver.restore", &id)))
+                    .child(btn(t, format!("rev-reopen-{id}"), "Restore and reopen...", format!("Put {id} back over the file and reopen it, so the session is the revision (asks first)"), act("ver.restore_reopen", &id))));
             }
             if let Some(g) = v["git"]["reason"].as_str().filter(|_| v["git"]["in_repository"] == false) {
                 revs = revs.child(note(t, format!("git: {g}")));

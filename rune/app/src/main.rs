@@ -128,9 +128,13 @@ mod w16_ui;
 #[cfg(test)]
 mod w16_tests;
 #[cfg(all(test, unix))]
+mod w16_file_tests;
+#[cfg(all(test, unix))]
 mod w16_more_tests;
 #[cfg(all(test, unix))]
 mod real_w16_tests;
+#[cfg(all(test, unix))]
+mod real_w16_file_tests;
 #[cfg(test)]
 mod w10_tests;
 #[cfg(test)]
