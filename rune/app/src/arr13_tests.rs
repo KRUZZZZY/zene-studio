@@ -201,20 +201,24 @@ fn the_track_view_keeps_versions_types_the_input_transform_adds_a_bus_and_comps_
     let keys = eid(&r, "Keys");
     let ver = |r: &Rig| get(r, "track.version_list", json!({"track": keys}));
     press(&mut r, "t13-ver-keep");
+    r.rt.update(|s, _| s.desk.w13.version = rune::TextEdit::new("Sparse"));
+    keyon(&mut r, "t13-ver-name", Key::Enter, Mods::default());
+    assert_eq!((ver(&r)["versions"].clone(), ver(&r)["active"].clone()), (json!(["Main", "Sparse"]), json!("Sparse")));
+    // The playing version is live: a clip deleted now is deleted from Sparse, and Main still has it.
     r.rt.update(|s, _| s.run(Command::SelectClip(s.project.clips.iter().find(|c| c.start == 19200).unwrap().id, false)));
     r.rt.update(|s, _| s.run(Command::DeleteSelection));
     r.settle();
+    assert_eq!(clips(&r, &keys).len(), 1);
     show(&mut r, "Keys", "track");
-    r.rt.update(|s, _| s.desk.w13.version = rune::TextEdit::new("Sparse"));
-    keyon(&mut r, "t13-ver-name", Key::Enter, Mods::default());
-    assert_eq!((ver(&r)["versions"].clone(), ver(&r)["active"].clone(), clips(&r, &keys).len()), (json!(["Main", "Sparse"]), json!("Sparse"), 1));
     // Switching puts the kept clips back (the store follows); the playing one says so; Forget.
     press(&mut r, "t13-ver-0");
     assert_eq!((ver(&r)["active"].clone(), clips(&r, &keys).len(), r.rt.state.project.clips.iter().filter(|c| c.track == r.track("Keys").id).count()), (json!("Main"), 2, 2));
     press(&mut r, "t13-ver-0");
     assert!(r.rt.state.status.contains("is the version playing"), "{}", r.rt.state.status);
-    press(&mut r, "t13-ver-rm-1");
-    assert_eq!(ver(&r)["versions"], json!(["Main"]));
+    press(&mut r, "t13-ver-1");
+    assert_eq!((ver(&r)["active"].clone(), clips(&r, &keys).len()), (json!("Sparse"), 1));
+    press(&mut r, "t13-ver-rm-0");
+    assert_eq!(ver(&r)["versions"], json!(["Sparse"]));
     assert!(r.fe.undo_depth() > d0);
     // Every field of the MIDI input transform is typed; a refusal keeps the engine's words.
     let it = |r: &Rig| get(r, "track.input_transform_get", json!({"track": keys}))["transform"].clone();
@@ -409,11 +413,12 @@ fn a_midi_clips_link_group_and_its_controller_lanes_to_and_from_automation() {
     assert!(lanes.as_array().unwrap().iter().any(|l| l["lane"] == "cc:7"), "{lanes}");
     r.rt.update(|s, _| s.desk.w13.lane = rune::TextEdit::new("wheel"));
     press(&mut r, "c13-from-auto");
-    assert!(r.rt.state.status.contains("not cc:<0..127>"), "{}", r.rt.state.status);
+    assert!(r.rt.state.status.contains("'lane' is cc:<0..127>, got 'wheel'"), "{}", r.rt.state.status);
     r.rt.update(|s, _| s.desk.w13.lane = rune::TextEdit::new("cc:99"));
     press(&mut r, "c13-param-inst/1");
     press(&mut r, "c13-to-auto");
     assert!(r.rt.state.status.contains("has no lane cc:99 with points"), "{}", r.rt.state.status);
+    assert!(r.reconcile().is_empty(), "the automation track the engine made reaches the store: {:?}", r.reconcile());
     clean(&r, "midi clip");
 }
 

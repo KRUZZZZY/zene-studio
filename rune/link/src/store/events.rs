@@ -159,6 +159,10 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
                 None => Effect::Dirty(vec![Scope::Loop]),
             };
         }
+        // W13: a controller lane written as automation makes (or fills) an automation track the arguments do not name.
+        "clip.controllers_to_automation" => {
+            return Effect::Dirty([Scope::Tracks, Scope::Mixer].into_iter().chain(p.tracks.iter().map(|t| Scope::Clips(t.id.clone()))).collect());
+        }
         "track.rename" => return set(str_arg(args, "track").zip(args["name"].as_str()).map(|(t, n)| SetField::TrackName(t.into(), n.into()))),
         // A mute on a track another's solo silences does not do what its arguments say (measured,
         // Q050-511: its own mute is not kept), so the track list is reread rather than set.

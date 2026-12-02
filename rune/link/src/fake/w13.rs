@@ -239,9 +239,11 @@ fn version(p: &mut FProject, cmd: &str, a: &Value) -> R {
         let name = a["name"].as_str().unwrap_or("").to_string();
         match cmd {
             "track.version_save" if name.is_empty() => return Err(bad("a version needs a name")),
+            // The playing version is live (measured, probe p8): leaving it keeps the track as it is now.
             "track.version_save" => {
-                v.1.insert(name.clone(), now);
-                v.0 = name;
+                let old = std::mem::replace(&mut v.0, name.clone());
+                if !old.is_empty() { v.1.insert(old, now.clone()); }
+                v.1.insert(name, now);
             }
             _ if !v.1.contains_key(&name) => return Err(("not_found", format!("the track has no version '{name}'"))),
             "track.version_remove" => {

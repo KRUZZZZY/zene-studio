@@ -170,6 +170,10 @@ pub fn noop(cmd: &str, r: &Value) -> bool {
 fn controllers(p: &mut FProject, cmd: &str, a: &Value) -> R {
     let c = clip(p, a)?;
     let (lane, par) = (s(a, "lane")?.to_string(), s(a, "parameter")?.to_string());
+    // Only a CC lane converts (measured, probe p7): the engine's words.
+    if !lane.strip_prefix("cc:").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| n <= 127) {
+        return Err(bad(format!("'lane' is cc:<0..127>, got '{lane}'")));
+    }
     let Some(&(_, _, lo, hi, _)) = super::arrange::PARAMS.iter().find(|x| x.0 == par) else {
         return Err(bad(format!("'{par}' is not a parameter id of the form <plugin>/<index> (automation.get_state returns them)")));
     };

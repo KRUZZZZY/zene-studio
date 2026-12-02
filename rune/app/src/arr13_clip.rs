@@ -247,7 +247,7 @@ fn midi_col(s: &App, t: &Theme, d: &DeskView, clip: &str, tr: &str) -> El {
         lr = lr.child(chip(t, format!("c13-lane-{l}"), l, format!("Controller lane {l}"), lane.as_deref() == Some(l.as_str()), Command::Desk(DeskCmd::Choose { slot: "c13-lane".into(), value: l.clone() })));
     }
     c = c.child(lr).child(row().gap(4.0).center_y().child(label("Lane", T_SMALL, t.text_dim))
-        .child(entry(t, "c13-lane-typed", "A lane to write: cc:<0..127>, pitchbend or aftertouch (empty: the lit lane)", 110.0, &s.desk.w13.lane, |s| &mut s.desk.w13.lane, |_, _| true)));
+        .child(entry(t, "c13-lane-typed", "A lane to write: cc:<0..127> (empty: the lit lane)", 110.0, &s.desk.w13.lane, |s| &mut s.desk.w13.lane, |_, _| true)));
     let mut pr = row().gap(3.0).flex_wrap().role("radiogroup").label("Device parameter");
     for (id, n) in &params {
         pr = pr.child(chip(t, format!("c13-param-{id}"), n, format!("Parameter {n} ({id})"), par.as_deref() == Some(id.as_str()), Command::Desk(DeskCmd::Choose { slot: "c13-param".into(), value: id.clone() })));
