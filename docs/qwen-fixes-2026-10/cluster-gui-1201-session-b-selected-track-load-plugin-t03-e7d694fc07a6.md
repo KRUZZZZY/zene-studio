@@ -161,6 +161,26 @@ adding one for a bug fix is forbidden.
   unit (no product change at all). The fix under test is a menu entry's display flag and a displayed
   string on the GUI thread; it adds no undo step, no control command and no snapshot entry.
 
+## Gates and completion check
+
+```
+$ python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
+  PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
+        no-tautology / doc-figures / complexity / file-length      RESULT: PASS      GATE_EXIT=0
+                                                                               (logs/gates-1.log)
+
+$ python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-b-selected-track-load-plugin-t03-e7d694fc07a6
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-gui-1201-session-b-selected-track-load-plugin-t03-e7d694fc07a6.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit                                                     SUBMIT_EXIT=0
+                                                                               (logs/submit-1.log)
+```
+
+All five ASK items are answered above under *Self-check*.
+
 ## Registered files
 
 No product file is added or changed by this unit, so `tests/fork-sources.txt` and
