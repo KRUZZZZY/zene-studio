@@ -104,7 +104,7 @@ at base `4a2f1a27cf`; ctest commands ran from `build/tests`. Logs are in
 | The `ctest -R` family (15 tests, every rebuilt target) | `ctest -R '^(RackMacrosTest\|RackZonesTest\|RackZoneRoutingTest\|RackZoneFeedRunTest\|RackTest\|UndoHonestyTest\|UndoHonestyStateTest\|XyPadPairTest\|CanvasKeyboardTest\|EffectDeviceMenuTest\|ItemListButtonsTest\|DeviceCopyTest\|DeviceMovesUndoTest\|DeviceToolsChainTest\|DeviceToolsTest)$' --output-on-failure` -> `test-6-family.log` (15/15 passed) | 0 |
 | Command and reversibility canaries | `ctest -R '^(ControlCommandsSnapshot\|ControlReversibilityTranscript)$' --output-on-failure` -> `test-7-canaries.log` (2/2 passed) | 0 |
 | Feature gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> `gate-1-feature-check.log` | 0 |
-| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-27` -> `gate-2-submit-check.log` (`RESULT: PASS - submit`) | 0 |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-27` -> `gate-2-submit-check.log`, re-run on the final tree as `gate-4-submit-check-final.log` (`RESULT: PASS - submit`) | 0 |
 
 One wrong turn recorded for honesty: `cmake --build build --target
 ControlCommandsSnapshot --parallel 4` exited 2 (`build-6.log`, `No rule to make
