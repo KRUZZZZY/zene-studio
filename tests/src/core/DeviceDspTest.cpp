@@ -348,6 +348,86 @@ bool shrinkingMaxDelayKeepsCursorsInRange()
 	return nearly(left[2], 1.0) && nearly(right[2], 10.0);
 }
 
+//! The delay values a frame count cannot represent: non-finite ones and one past int's range.
+std::array<double, 4> unrepresentableDelays()
+{
+	return {
+		std::numeric_limits<double>::quiet_NaN(),
+		std::numeric_limits<double>::infinity(),
+		-std::numeric_limits<double>::infinity(),
+		static_cast<double>(std::numeric_limits<int>::max()) + 1.0
+	};
+}
+
+//! One impulse pair through @a delay, which must answer on frame 1 only.
+template<typename Delay>
+bool answersAfterOneFrame(Delay& delay, double leftAnswer, double rightAnswer)
+{
+	delay.setGain(0.0);
+	double left[kDelayProbeFrames];
+	double right[kDelayProbeFrames];
+	stereoImpulsePair(delay, left, right);
+	return nearly(left[0], 0.0) && nearly(left[2], 0.0)
+		&& nearly(left[1], leftAnswer) && nearly(right[1], rightAnswer);
+}
+
+//! A refused delay must leave the primitive's previous one-frame tap in place.
+template<typename Delay>
+bool refusedDelaysKeepThePreviousTap(Delay& delay, double leftAnswer, double rightAnswer)
+{
+	for (const double delayTime : unrepresentableDelays())
+	{
+		delay.clearHistory();
+		delay.setDelay(1.0);
+		if (!answersAfterOneFrame(delay, leftAnswer, rightAnswer)) { return false; }
+
+		delay.clearHistory();
+		delay.setDelay(delayTime);
+		if (!answersAfterOneFrame(delay, leftAnswer, rightAnswer)) { return false; }
+	}
+	return true;
+}
+
+//! The dual-tap setter must refuse a pair before it applies either tap.
+bool dualTapRefusedDelaysKeepThePreviousTaps()
+{
+	StereoCombFeedbackDualtap delay(12);
+	for (const double delayTime : unrepresentableDelays())
+	{
+		for (const int refusedTap : {0, 1})
+		{
+			delay.clearHistory();
+			delay.setDelays(1.0, 1.0);
+			if (!answersAfterOneFrame(delay, 2.0, 20.0)) { return false; }
+
+			delay.clearHistory();
+			delay.setDelays(refusedTap == 0 ? delayTime : 1.0, refusedTap == 0 ? 1.0 : delayTime);
+			if (!answersAfterOneFrame(delay, 2.0, 20.0)) { return false; }
+		}
+	}
+	return true;
+}
+
+//! The shared split refuses a value it cannot cast to a frame count and keeps the previous split.
+bool splitterRefusesUnrepresentableDelays()
+{
+	int whole = 7;
+	double fraction = 0.5;
+	for (const double delayTime : unrepresentableDelays())
+	{
+		whole = 7;
+		fraction = 0.5;
+		lmms::detail::splitDelay(delayTime, whole, fraction);
+		if (whole != 7 || !nearly(fraction, 0.5)) { return false; }
+	}
+
+	// The largest frame count an int holds is still a legal delay.
+	whole = 7;
+	fraction = 0.5;
+	lmms::detail::splitDelay(static_cast<double>(std::numeric_limits<int>::max()), whole, fraction);
+	return whole == std::numeric_limits<int>::max() && nearly(fraction, 1.0);
+}
+
 } // namespace
 
 template class lmms::CombFeedback<2>;
@@ -396,6 +476,9 @@ private slots:
 	void formantSecondStageUsesItsOwnHistory();
 
 	void rejectedCombFeedbackDelaysPreserveThePreviousDelay();
+
+	//! Every delay primitive refuses a non-finite or unrepresentable delay instead of casting it to int.
+	void nonFiniteDelaysAreRefusedByEveryDelayPrimitive();
 
 	void zeroThresholdFoldbackDistortionBypassesSafely();
 
