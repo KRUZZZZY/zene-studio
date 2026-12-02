@@ -1804,6 +1804,7 @@ src/core/ControlCommandsModulatorVoices.cpp
 src/core/ControlCommandsMonitor.cpp
 src/core/ControlCommandsMts.cpp
 src/core/ControlCommandsNoteAcross.cpp
+src/core/ControlCommandsNoteAudition.cpp
 src/core/ControlCommandsNoteClipboard.cpp
 src/core/ControlCommandsNoteCurves.cpp
 src/core/ControlCommandsNoteEdit.cpp

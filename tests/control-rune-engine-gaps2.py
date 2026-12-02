@@ -21,6 +21,9 @@ so one check's project never reaches the next.
                           the engine died, exit -11).
  4. project-notes         project.notes_get / project.notes_set: plain text and html, the read-back, undo and redo,
                           a new project's empty notes, and a save/open round trip.
+ 5. note-audition         note.audition_start sounds one note through the track's instrument and channel with the
+                          transport stopped (read on the master's meter), note.audition_stop releases it,
+                          duration_ms releases it by itself, a track with no instrument is refused.
 
 Usage: control-rune-engine-gaps2.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -30,6 +33,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -172,6 +176,63 @@ def check_project_notes(session, recorder, instance):
                    session.result("project.notes_get").get("empty") is True, "")
 
 
+def loudest(session, channel, reads=60, until=None):
+    """The largest RMS mixer.meters reports for `channel`; stops early once `until(level)` holds for a read."""
+    peak = 0.0
+    for _ in range(reads):
+        frame = {c["channel"]: c for c in session.result("mixer.meters")["channels"]}
+        level = max(frame[channel]["rms_left"], frame[channel]["rms_right"])
+        peak = max(peak, level)
+        if until is not None and until(level):
+            return level
+        time.sleep(0.02)
+    return peak if until is None else level
+
+
+def audition_timed(session, recorder, track, master):
+    """duration_ms: the note sounds and releases itself."""
+    timed = session.result("note.audition_start", {"track": track["id"], "key": 60, "duration_ms": 150})
+    heard = loudest(session, master, until=lambda level: level > 0.001)
+    gone = None
+    for _ in range(100):
+        gone = session.result("note.audition_stop", {"track": track["id"], "key": 61})  # releases nothing; reads `held`
+        if gone.get("held") == []:
+            break
+        time.sleep(0.02)
+    recorder.check("note-audition: a note with duration_ms sounds and releases itself",
+                   timed.get("duration_ms") == 150 and heard > 0.001 and gone.get("held") == []
+                   and gone.get("released") == [], "timed=%r heard=%.6f gone=%r" % (timed, heard, gone))
+
+
+def check_note_audition(session, recorder, instance):
+    """note.audition_start sounds one note through the track's channel; note.audition_stop releases it."""
+    track = session.result("track.add", {"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"})
+    master = session.result("mixer.get_state")["channels"][0]["id"]
+    quiet = loudest(session, master, reads=10)
+    started = session.call("note.audition_start", {"track": track["id"], "key": 69, "velocity": 110})
+    recorder.check("note-audition: note.audition_start answers and holds the key",
+                   started.get("ok") is True and started["result"].get("sounding") is True
+                   and started["result"].get("held") == [69], "%r" % (started,))
+    if started.get("ok") is not True:
+        return
+    heard = loudest(session, master, until=lambda level: level > 0.001)
+    recorder.check("note-audition: the note is heard on the master while the transport is stopped",
+                   quiet < 0.0001 and heard > 0.001 and session.result("transport.get_state").get("playing") is False,
+                   "quiet=%.6f heard=%.6f" % (quiet, heard))
+    stopped = session.result("note.audition_stop", {"track": track["id"]})
+    recorder.check("note-audition: note.audition_stop releases it", stopped.get("released") == [69]
+                   and stopped.get("held") == [], "%r" % (stopped,))
+    silent = loudest(session, master, reads=250, until=lambda level: level < 0.0001)
+    recorder.check("note-audition: the channel falls silent after the release", silent < 0.0001, "level=%.6f" % silent)
+    audition_timed(session, recorder, track, master)
+    audio = session.result("track.add", {"type": "sample", "name": "Audio"})
+    refused = session.call("note.audition_start", {"track": audio["id"], "key": 60})
+    recorder.check("note-audition: a track with no instrument is refused (refused)",
+                   refused.get("ok") is False and refused.get("error", {}).get("kind") == "refused", "%r" % (refused,))
+    recorder.check("note-audition: nothing was journalled", session.result("control.undo_depth").get("depth") == 2,
+                   "%r" % session.result("control.undo_depth"))
+
+
 def pattern_names(session):
     return [track["name"] for track in session.result("pattern.get_state").get("tracks", [])]
 
@@ -258,6 +319,7 @@ CHECKS = [
     ("settings-paths", check_settings_paths),
     ("carla-without-runtime", check_carla_without_runtime),
     ("project-notes", check_project_notes),
+    ("note-audition", check_note_audition),
 ]
 
 

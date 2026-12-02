@@ -6309,3 +6309,4 @@ plugins/CarlaRack/CarlaRack.cpp	Rune engine gaps (2026-12-02): lmms_plugin_main 
 plugins/CarlaPatchbay/CarlaPatchbay.cpp	Rune engine gaps (2026-12-02): lmms_plugin_main returns no instrument (a warning) when the Carla library has no native patchbay plug-in, as CarlaRack does.
 src/core/Song.cpp	Rune engine gaps (2026-12-02): the project notes without the interface - clear() empties the kept text, saveState writes it as <projectnotes>, and a headless load claims that element (projectnotes::, ProjectNotesText.h); with the interface the notes window saves and loads as before.
 src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommandsProjectNotes.cpp.
+src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommandsNoteAudition.cpp.

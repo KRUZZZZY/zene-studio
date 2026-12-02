@@ -1028,6 +1028,9 @@ LMMS_EXPORT void registerClipStateCommands(ControlRegistry& registry);
 //! Rune engine gaps (2026-12-02): project.notes_get / notes_set - the project notes, also without the interface
 //! (ControlCommandsProjectNotes.cpp).
 LMMS_EXPORT void registerProjectNotesCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): note.audition_start / audition_stop - one note, as a key of the track's keyboard
+//! (ControlCommandsNoteAudition.cpp).
+LMMS_EXPORT void registerNoteAuditionCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

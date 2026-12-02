@@ -68,6 +68,11 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"the notes are one bounded text (at most 1 MiB) and the previous text is held by the recorded step",
 		"action checkpoint (control::addUndoStep): the recorded undo step writes the previous notes back; the "
 		"recorded inverse is project.notes_set with the previous html", ""),
+	R("note.audition_start", RC::NotMutating, false,
+		"it presses a key of the track's keyboard: a sounding note is playback state, not project state",
+		"no write: note.audition_stop releases the key", ""),
+	R("note.audition_stop", RC::NotMutating, false,
+		"it releases the keys an audition holds: playback state, not project state", "no write", ""),
 };
 
 #undef R
