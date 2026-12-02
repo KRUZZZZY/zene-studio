@@ -10721,3 +10721,12 @@ endforeach()
 # the command names the function, so it runs exactly that case and nothing else is duplicated.
 add_test(NAME SelectedTrackLoadFormTest COMMAND CommandFormTest theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms)
 set_tests_properties(SelectedTrackLoadFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# cluster gui-1201-session-a-layer-rack-zones-t04: the two forms the sweep read as a command interface (a layer
+# zone's Edit... and the Inspector sends' Add Send...) are judged by one case each, in the binary that already
+# drives its surface. Same reason as the entry above: numbered here, ctest prints the number with one space, so
+# the mechanical negative control (qwen/negctl.py) can read the names it has to judge.
+add_test(NAME LayerZoneEditFormTest COMMAND InstrumentSetupUiTest theZoneEditFormReadsInWordsWithoutTheIdFooter)
+set_tests_properties(LayerZoneEditFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME AddSendFormTest COMMAND InspectorChannelRoutingTest theAddSendFormReadsInWordsWithoutTheWireTerms)
+set_tests_properties(AddSendFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

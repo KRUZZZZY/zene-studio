@@ -56,6 +56,11 @@ struct RowAction
 	bool confirm = false;  //!< ask "are you sure" first, naming the row (on a screen; never headless)
 	bool showResult = false;  //!< show the reply (a comparison, an analysis)
 	QString caution;  //!< what the "are you sure" question adds (what is lost)
+	/*! Show the command's id at the foot of the form this action opens (CommandCall::showCommandId).
+	 *  Off for a row a person edits through a list that already names it in words: a table of zones is
+	 *  not the command surface, and the id is what a script, the socket or MCP would call
+	 *  (gui-1201-session-a-layer-rack-zones-t04: the layer zones' Edit...). */
+	bool showCommandId = true;
 };
 
 //! A button under the list that is not about one row (Add, Collect, Refresh...).
