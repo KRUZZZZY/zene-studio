@@ -1025,6 +1025,9 @@ LMMS_EXPORT void registerTransportLoopCommands(ControlRegistry& registry);
 //! Q050-521 (Rune E5): clip.get_state / clip.rename, and clip.move's move to another track
 //! (ControlCommandsClipState.cpp).
 LMMS_EXPORT void registerClipStateCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): project.notes_get / notes_set - the project notes, also without the interface
+//! (ControlCommandsProjectNotes.cpp).
+LMMS_EXPORT void registerProjectNotesCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

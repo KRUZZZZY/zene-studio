@@ -19,6 +19,8 @@ so one check's project never reaches the next.
  3. carla-without-runtime track.add with carlapatchbay or carlarack (W9): with no Carla runtime the engine keeps
                           running and answers (the module called through the stand-in library's null plug-in and
                           the engine died, exit -11).
+ 4. project-notes         project.notes_get / project.notes_set: plain text and html, the read-back, undo and redo,
+                          a new project's empty notes, and a save/open round trip.
 
 Usage: control-rune-engine-gaps2.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -125,6 +127,51 @@ def check_carla_without_runtime(session, recorder, instance):
                        session.call("control.ping").get("ok") is True, "")
 
 
+def check_project_notes(session, recorder, instance):
+    """project.notes_get / notes_set: read, write as text and as html, undo, redo, and a save/open round trip."""
+    first = session.call("project.notes_get")
+    recorder.check("project-notes: project.notes_get answers", first.get("ok") is True, "%r" % (first,))
+    if first.get("ok") is not True:
+        return
+    depth = session.result("control.undo_depth").get("depth")
+    written = session.result("project.notes_set", {"text": "Verse in D minor\nbridge: <tacet> & 4 bars"})
+    read = session.result("project.notes_get")
+    recorder.check("project-notes: plain text is read back as it was written",
+                   read.get("text") == "Verse in D minor\nbridge: <tacet> & 4 bars" and read.get("empty") is False
+                   and written.get("changed") is True and "&lt;tacet&gt;" in read.get("html", ""),
+                   "written=%r read=%r" % (written, read))
+    recorder.check("project-notes: one undo step", session.result("control.undo_depth").get("depth") == depth + 1, "")
+    path = os.path.join(instance.tmp, "with-notes.mmp")
+    session.result("project.save", {"path": path})
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        saved = handle.read()
+    recorder.check("project-notes: the saved project carries the notes in <projectnotes>",
+                   "<projectnotes" in saved and "Verse in D minor" in saved, "")
+    session.result("project.new")
+    cleared = session.result("project.notes_get")
+    recorder.check("project-notes: a new project does not keep the last project's notes",
+                   "Verse in D minor" not in cleared.get("text", "x"), "%r" % (cleared,))
+    session.result("project.open", {"path": path})
+    reopened = session.result("project.notes_get")
+    recorder.check("project-notes: save and open keep them",
+                   reopened.get("text") == "Verse in D minor\nbridge: <tacet> & 4 bars", "%r" % (reopened,))
+    session.result("project.notes_set", {"html": "<p><b>Final</b> mix</p>"})
+    recorder.check("project-notes: html is accepted and its text reported",
+                   session.result("project.notes_get").get("text") == "Final mix", "")
+    session.result("control.undo")
+    recorder.check("project-notes: control.undo puts the previous notes back",
+                   session.result("project.notes_get").get("text") == "Verse in D minor\nbridge: <tacet> & 4 bars", "")
+    session.result("control.redo")
+    recorder.check("project-notes: control.redo writes them again",
+                   session.result("project.notes_get").get("text") == "Final mix", "")
+    refused = session.call("project.notes_set", {"text": "a", "html": "<p>a</p>"})
+    recorder.check("project-notes: both forms at once are refused (invalid_args)",
+                   refused.get("ok") is False and refused.get("error", {}).get("kind") == "invalid_args", "%r" % (refused,))
+    session.result("project.notes_set", {"text": ""})
+    recorder.check("project-notes: an empty text clears them",
+                   session.result("project.notes_get").get("empty") is True, "")
+
+
 def pattern_names(session):
     return [track["name"] for track in session.result("pattern.get_state").get("tracks", [])]
 
@@ -210,6 +257,7 @@ CHECKS = [
     ("child-keeps-markers", check_child_keeps_markers),
     ("settings-paths", check_settings_paths),
     ("carla-without-runtime", check_carla_without_runtime),
+    ("project-notes", check_project_notes),
 ]
 
 

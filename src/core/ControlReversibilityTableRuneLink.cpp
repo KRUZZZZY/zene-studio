@@ -59,6 +59,15 @@ const ReversibilityRow kRuneLinkRows[] = {
 	R("clip.rename", RC::TrueInverse, true,
 		"the name is part of every clip type's serialized state, and the Clip is a JournallingObject",
 		"ProjectJournal (Clip checkpoint; the recorded inverse is clip.rename with the previous name)", ""),
+	// Rune engine gaps (2026-12-02).
+	R("project.notes_get", RC::NotMutating, false,
+		"a read of the project notes (the notes editor's document, or the text the engine keeps without the "
+		"interface): it writes nothing",
+		"no write: project.notes_set is the writer", ""),
+	R("project.notes_set", RC::TrueInverse, true,
+		"the notes are one bounded text (at most 1 MiB) and the previous text is held by the recorded step",
+		"action checkpoint (control::addUndoStep): the recorded undo step writes the previous notes back; the "
+		"recorded inverse is project.notes_set with the previous html", ""),
 };
 
 #undef R

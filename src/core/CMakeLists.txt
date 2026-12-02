@@ -596,6 +596,8 @@ set(LMMS_SRCS
 	# move to another track.
 	core/ControlCommandsTransportLoop.cpp
 	core/ControlCommandsClipState.cpp
+	# Rune engine gaps (2026-12-02): the project notes, also kept without the interface.
+	core/ControlCommandsProjectNotes.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
 	# record.* group (the journalling verbs and the recovery verbs).
 	core/ControlCommandsRecording.cpp

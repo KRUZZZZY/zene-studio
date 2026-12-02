@@ -768,6 +768,7 @@ include/ProjectJournal.h
 include/ProjectKey.h
 include/ProjectMarkers.h
 include/ProjectNotes.h
+include/ProjectNotesText.h
 include/ProjectRecovery.h
 include/ProjectRenderer.h
 include/ProjectRevisions.h
@@ -1854,6 +1855,7 @@ src/core/ControlCommandsProjectInfo.cpp
 src/core/ControlCommandsProjectLifecycle.cpp
 src/core/ControlCommandsProjectMedia.cpp
 src/core/ControlCommandsProjectMmpzGit.cpp
+src/core/ControlCommandsProjectNotes.cpp
 src/core/ControlCommandsPunch.cpp
 src/core/ControlCommandsRack.cpp
 src/core/ControlCommandsRackLayers.cpp

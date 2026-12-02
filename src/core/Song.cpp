@@ -73,6 +73,7 @@
 #include "ProjectJournal.h"
 #include "ProjectIds.h"
 #include "ProjectNotes.h"
+#include "ProjectNotesText.h"
 #include "ProvenanceSection.h"
 #include "UndoHistory.h"
 #include "RecordOptions.h"
@@ -1843,6 +1844,7 @@ void Song::clearProject()
 	{
 		getGUI()->getProjectNotes()->clear();
 	}
+	projectnotes::clearKept();  // the notes a run without the interface holds (ProjectNotesText.h)
 
 	removeAllControllers();
 
@@ -2570,6 +2572,12 @@ void Song::buildProjectDocument( DataFile & dataFile )
 		getGUI()->automationEditor()->m_editor->saveState( dataFile, dataFile.content() );
 		getGUI()->getProjectNotes()->SerializingObject::saveState( dataFile, dataFile.content() );
 	}
+	else
+	{
+		// Without the interface the notes a project was loaded with (or project.notes_set wrote) are kept by
+		// the engine and written back; nothing is written when there are none (ProjectNotesText.h).
+		projectnotes::saveKept( dataFile, dataFile.content() );
+	}
 	// The timeline is not window state: its loop points and punch region are what the transport
 	// plays and records by. The application writes it here as it always has; a served engine
 	// (zene --engine, Q050-517) has no GUI and must write it too, or a save drops the loop and the
@@ -3030,7 +3038,17 @@ bool Song::restoreGuiSection(const QDomElement & element)
 		getTimeline(PlayMode::Song).restoreState( element );
 		return true;
 	}
-	if( getGUI() == nullptr ) { return false; }
+	if( getGUI() == nullptr )
+	{
+		// The notes are project content, not window state: claimed and kept (project.notes_get reads them,
+		// buildProjectDocument writes them back) instead of carried through as an unclaimed section.
+		if( element.nodeName() == QLatin1String( "projectnotes" ) )
+		{
+			projectnotes::keepLoaded( element );
+			return true;
+		}
+		return false;
+	}
 
 	const QString name = element.nodeName();
 	if( name == getGUI()->getControllerRackView()->nodeName() )
