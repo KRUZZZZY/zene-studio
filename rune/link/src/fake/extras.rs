@@ -91,10 +91,16 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             p.arr.extra.transforms.insert(t.clone(), v.clone());
             json!({"track": t, "transform": v})
         }),
-        "track.articulations_set" => track_ok(p, a).map(|t| {
+        "track.articulations_set" => track_ok(p, a).and_then(|t| {
             let list = a["articulations"].as_array().cloned().unwrap_or_default();
+            // W12: the engine's own check and words (measured on 0.4.0-alpha.8831). The fake's notes
+            // carry no articulation, so `from` remaps none (the real-engine test measures the remap).
+            let num = |x: &Value, k: &str| x.get(k).is_none_or(|v| v.as_i64().is_some_and(|n| (0..=127).contains(&n)));
+            if let Some(i) = list.iter().position(|x| x["name"].as_str().is_none_or(|n| n.trim().is_empty()) || !["keyswitch", "program", "controller", "value"].iter().all(|k| num(x, k)) || (x.get("value").is_some() && x.get("controller").is_none())) {
+                return Err(bad(format!("articulation {i} needs a 'name', its keyswitch, program, controller and value are 0..127, and a 'value' needs a 'controller'")));
+            }
             p.arr.extra.articulations.insert(t.clone(), list.clone());
-            json!({"track": t, "articulations": list, "notes_remapped": 0})
+            Ok(json!({"track": t, "articulations": list, "notes_remapped": 0}))
         }),
         "track.set_role" => track_ok(p, a).and_then(|t| {
             let role = a["role"].as_str().unwrap_or("");

@@ -109,6 +109,8 @@ pub struct FProject {
     pub w7: super::w7::FW7,
     /// W11 (wave 3): options, organisation, the release, meter reference, hardware I/O, surround (`w11.rs`).
     pub w11: super::w11::FW11,
+    /// W12: live code, theme roles, launcher bindings, ramps and switches, MPE, folders, Link, clock (`studio.rs`).
+    pub w12: super::studio::FStudio,
     next: u64,
     next_ch: u64,
 }
@@ -283,6 +285,9 @@ impl FProject {
         if let Some(r) = super::w7::read(self, cmd, args) {
             return Some(r);
         }
+        if let Some(r) = super::studio::read(self, cmd, args) {
+            return Some(r);
+        }
         Some(Ok(match cmd {
             "project.get_state" => json!({"file": self.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), "modified": self.modified, "tempo": self.tempo, "track_count": self.tracks.len()}),
             "transport.loop_get" => self.loop_json(),
@@ -348,6 +353,10 @@ impl FProject {
                 self.modified = true;
             }
             return Ok(Some(r));
+        }
+        // W12: preferences and session state; `automation.switches` marks the project itself.
+        if let Some(r) = super::studio::edit(self, cmd, a) {
+            return r.map(Some);
         }
         // W6: preferences are one undo step each but leave `modified` alone, as the engine.
         if let Some(r) = super::prefs::edit(self, cmd, a) {

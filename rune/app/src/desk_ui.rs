@@ -81,6 +81,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
         }
         DockTab::Devices if s.desk.choice("devices-view") == Some("instrument") => crate::instrument_ui::wants(s),
         DockTab::Devices => crate::devices_ui::wants(s, ch),
+        DockTab::Studio => crate::studio::wants(s),
         _ => Vec::new(),
     }
 }

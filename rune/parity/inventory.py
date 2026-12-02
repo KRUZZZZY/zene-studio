@@ -20,6 +20,11 @@ command is reachable through the form until a dedicated Rune UI matches the Qt a
 Every row is exactly one of: `equivalent` (with evidence a machine can verify: `test:<fn name>` that
 exists, or `<path>:<line>` inside the tree), `deferred` (`owner_accepted: false`; only the owner
 accepts a deferral, recorded as `owner_ref`), or `blocked` (with `blocked_by`).
+
+An equivalent row that no real engine has proved (the feature needs a network, hardware or a service
+the test rules forbid) carries `proof: "fake-engine proof only"`; the generated table says so first in
+its evidence column. The policy does not ask real-engine evidence of an equivalent row, so the marker
+is what keeps such a row from reading as measured.
 """
 
 import argparse
@@ -35,6 +40,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNE = os.path.dirname(HERE)
 TREE = os.path.dirname(RUNE)
 STATUSES = ("equivalent", "deferred", "blocked")
+# An equivalent row whose tests ran against the fake engine alone says so (`proof`), and INVENTORY.md repeats it.
+FAKE_ONLY = "fake-engine proof only"
 SCAN_DIRS = ("app/src", "link/src")
 ID = re.compile(r'"([a-z_]+\.[a-z_]+)"')
 CONST_LIST = re.compile(r"(const|static) [A-Z_]+: &\[&str\]")
@@ -193,6 +200,8 @@ def equivalent_errors(r, tests):
     solid = [e for e in evidence if not e.startswith(("ci:", "command rows of group ")) and verify_evidence(e, tests) is None]
     if r["kind"] != "group" and not solid:
         errs.append(f"{where}: equivalent without verifiable evidence (test: or path:line)")
+    if "proof" in r and r["proof"] != FAKE_ONLY:
+        errs.append(f"{where}: proof is {r['proof']!r}; the only value is {FAKE_ONLY!r} (leave it out when a real engine proved the row)")
     return errs
 
 
@@ -271,7 +280,8 @@ def table(rows, cols):
 
 def detail(r):
     if r["status"] == "equivalent":
-        return "; ".join(r.get("evidence", [])[:4])
+        said = ["FAKE-ENGINE PROOF ONLY (unverified against a real engine)"] if r.get("proof") == FAKE_ONLY else []
+        return "; ".join(said + r.get("evidence", [])[:4])
     if r["status"] == "blocked":
         return r.get("blocked_by", "")
     return r.get("note", "") + (" (owner_accepted: false)" if r.get("owner_accepted") is False else "")
@@ -346,9 +356,11 @@ def breakages(inv):
     def not_socket_only(i):
         r = next(r for r in i["rows"] if r["kind"] == "command" and r["status"] == "deferred" and r.get("generic_form"))
         r.update(status="equivalent", basis="socket-only", evidence=["test:real_engine_every_command_has_a_form_and_safe_reads_answer"])
+    def bad_proof(i):
+        next(r for r in i["rows"] if r["kind"] == "command" and r["status"] == "equivalent")["proof"] = "measured"
     return [(drop_command, "transport.play is missing"), (drop_group, "group transport is missing"), (no_class, "is not one of"),
             (no_evidence, "without verifiable evidence"), (bad_test, "no test fn named"), (accepted, "owner_accepted: false"),
-            (not_socket_only, "it is not socket-only")]
+            (not_socket_only, "it is not socket-only"), (bad_proof, "the only value is")]
 
 
 def cmd_selftest(d, rune):

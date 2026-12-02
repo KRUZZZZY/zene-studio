@@ -22,7 +22,10 @@ use crate::desk::{DeskView, GROUPS, UNJOURNALLED, rkey};
 
 pub const MAX_READS: usize = 8;
 /// Monitor reads asked again while shown: (command, period).
-pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500))];
+pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500)),
+    // W12: the Studio tab's live states (schedule counters, Link peers, the clock, OSC counters, peers).
+    ("livecode.get_state", Duration::from_millis(500)), ("link.get_state", Duration::from_millis(500)), ("clock.get_state", Duration::from_millis(500)),
+    ("osc.get_state", Duration::from_millis(1000)), ("collab.get_state", Duration::from_millis(1000)), ("surface.mcu_state", Duration::from_millis(1000))];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fresh {

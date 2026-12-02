@@ -35,6 +35,10 @@ pub enum Page {
     Privacy,
     Updates,
     Help,
+    /// W12: each plug-in format's folders and the MIDI interface in use (`studio_ui2::folders`).
+    Folders,
+    /// W12: the user's own theme colours (`studio_theme::page`).
+    Colours,
 }
 
 pub const PAGES: &[(Page, &str, &str)] = &[
@@ -47,6 +51,8 @@ pub const PAGES: &[(Page, &str, &str)] = &[
     (Page::Privacy, "privacy", "Privacy and Diagnostics"),
     (Page::Updates, "updates", "Updates"),
     (Page::Help, "help", "Help and About"),
+    (Page::Folders, "folders", "Folders, MIDI and Import"),
+    (Page::Colours, "colours", "Colours"),
 ];
 
 impl Page {
@@ -283,8 +289,8 @@ pub fn dock_tabs() -> Vec<DockTab> {
     vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::W4(Panel::Launcher), DockTab::W4(Panel::Steps), DockTab::W4(Panel::Harmony),
         // Integration: W5's Project tab and W7's four.
         DockTab::Project, DockTab::W4(Panel::Takes), DockTab::W4(Panel::Sample), DockTab::W4(Panel::Audio), DockTab::W4(Panel::Capture),
-        // W11's Tools tab.
-        DockTab::Tools]
+        // W11's Tools tab and W12's Studio tab.
+        DockTab::Tools, DockTab::Studio]
 }
 
 fn density_name(d: Density) -> &'static str {
@@ -324,7 +330,8 @@ impl App {
     pub fn theme_now(&self, system_dark: bool) -> crate::theme::Theme {
         match self.prefs.rune.theme {
             ThemeChoice::HighContrast => *crate::appearance::HIGH_CONTRAST,
-            _ => crate::theme::theme(self.theme.unwrap_or(system_dark)),
+            // W12: the user's own colours (theme.*) over Rune's light and dark palettes.
+            _ => crate::studio_theme::apply(self, crate::theme::theme(self.theme.unwrap_or(system_dark))),
         }
     }
 }

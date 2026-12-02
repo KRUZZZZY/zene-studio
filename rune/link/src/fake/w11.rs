@@ -11,6 +11,7 @@
 //! `running` and its document appears in `mastering.get_state` (here after the next read: the fake
 //! cannot render, so no candidate file is written). The spectra are a fixture: two channels that
 //! both play audio clash in one band (the real analysis is the real-engine test's).
+//! `automation.switches` and the `livecode.*` schedule are answered by `studio.rs` (W12): one fake each.
 
 use std::collections::BTreeMap;
 
@@ -54,7 +55,6 @@ pub struct FW11Session {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FW11 {
-    pub switches: (bool, bool, bool),
     pub latency_comp: bool,
     pub chase: bool,
     pub offset_ms: i64,
@@ -217,7 +217,6 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
     let w = &p.w11;
     let empty = a.as_object().is_none_or(|o| o.is_empty());
     Some(Ok(match cmd {
-        "automation.switches" if empty => json!({"read": w.switches.0, "write": w.switches.1, "punched_writes": w.switches.2}),
         "automation.latency_compensation" if empty => json!({"enabled": w.latency_comp, "compensated_clips": 0, "largest_latency_frames": 0}),
         "transport.midi_options" if empty => json!({"chase": w.chase, "offset_ms": w.offset_ms}),
         "transport.groove" if empty => json!({"grid": if w.grid.is_empty() { "16th" } else { w.grid.as_str() }, "swing": w.swing}),
@@ -258,7 +257,6 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             }
             json!({"path": path, "measured": false, "integrated_lufs": null, "true_peak_dbtp": null, "short_term_max_lufs": null, "verdict": "NOT MEASURED", "note": "the fake engine measures no audio"})
         }
-        "livecode.get_state" => json!({"count": 0, "schedules": [], "counters": {"fires": 0, "errors": 0}, "playing": false, "poll_ms": 25}),
         _ => return None,
     }))
 }
@@ -270,11 +268,6 @@ fn set_bool(v: &Value, k: &str, cur: bool) -> bool {
 /// Edits: one undo step each unless `NOT_JOURNALLED`.
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     Some(match cmd {
-        "automation.switches" => {
-            let s = p.w11.switches;
-            p.w11.switches = (set_bool(a, "read", s.0), set_bool(a, "write", s.1), set_bool(a, "punched_writes", s.2));
-            Ok(json!({"read": p.w11.switches.0, "write": p.w11.switches.1, "punched_writes": p.w11.switches.2}))
-        }
         "automation.latency_compensation" => {
             p.w11.latency_comp = set_bool(a, "enabled", p.w11.latency_comp);
             Ok(json!({"enabled": p.w11.latency_comp, "compensated_clips": 0, "largest_latency_frames": 0}))

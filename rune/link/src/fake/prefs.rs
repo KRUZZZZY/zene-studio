@@ -151,7 +151,15 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             "inputs": {"buses": [{"available": true, "channels": "1/2", "kind": "stereo", "name": "In 1/2"}], "capture": false, "channels": [{"available": true, "name": "In 1", "number": 1}, {"available": true, "name": "In 2", "number": 2}], "granted": 2, "requested": 2},
             "outputs": {"buses": [{"available": true, "channels": "1/2", "kind": "stereo", "name": "Out 1/2"}], "channels": [{"available": true, "name": "Out 1", "number": 1}, {"available": true, "name": "Out 2", "number": 2}], "granted": 2, "multichannel": false, "requested": 2}, "routes": []}),
         "midi.device_list" => json!({"client": "ALSA-Sequencer (Advanced Linux Sound Architecture)", "configured": "", "count": 2, "readable": ["14:0 Midi Through:Midi Through Port-0"], "writable": ["14:0 Midi Through:Midi Through Port-0"]}),
-        "app.update_check_get" => updates_json(f),
+        "app.update_check_get" => {
+            let mut v = updates_json(f);
+            // W12: a check answered earlier in the session (placed by a test; nothing is ever requested).
+            if let Some(r) = p.w12.update_result.as_ref().filter(|_| f.updates == Some(true)) {
+                v["result"] = r.clone();
+                v["last_check"] = json!("2026-11-29T12:00:00Z");
+            }
+            v
+        }
         "app.update_check_run" if f.updates != Some(true) => return Some(Err(("refused", "update checks are off, so no request is made: turn them on with app.update_check_set first".into()))),
         // The fake makes no request at all: it only answers as the engine does when a check starts.
         "app.update_check_run" => json!({"started": true, "in_progress": true}),

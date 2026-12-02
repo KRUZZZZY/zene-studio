@@ -137,6 +137,21 @@ mod zene_transport;
 mod zene_view;
 #[cfg(unix)]
 mod zene_wave;
+// W12 (wave 3): the Studio tab, its actions, the accessibility check and the announcements.
+mod audit;
+mod speech;
+mod studio;
+mod studio_artic;
+mod studio_theme;
+mod studio_plan;
+mod studio_ui;
+mod studio_ui2;
+#[cfg(all(test, unix))]
+mod studio_tests;
+#[cfg(all(test, unix))]
+mod studio_more_tests;
+#[cfg(all(test, unix))]
+mod real_studio_tests;
 
 #[cfg(test)]
 mod tests;
@@ -439,7 +454,8 @@ fn settle(app: &mut App, limit: std::time::Duration) {
     let mut quiet = 0;
     while t0.elapsed() < limit && quiet < 5 {
         let now = t0.elapsed().as_secs_f64();
-        let wants = crate::desk_ui::wants(app);
+        let mut wants = crate::desk_ui::wants(app);
+        wants.extend(crate::speech::desk_wants(app));
         app.engine.desk_want(&wants);
         let wants = crate::proj_ui::wants(app);
         app.engine.proj_want(&wants);
@@ -511,7 +527,8 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(100));
     }
     // The desk panels on screen say which engine reads they need (W3); nothing is read for a hidden one.
-    let wants = crate::desk_ui::wants(s);
+    let mut wants = crate::desk_ui::wants(s);
+    wants.extend(crate::speech::desk_wants(s));
     s.engine.desk_want(&wants);
     // The Project panel's shown view says which reads it needs (W5); a requested system file dialog
     // is handed to Rune with this frame's Tx.
@@ -559,6 +576,13 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         changed |= reveal_focused(s, &k);
     }
     s.sync_live();
+    // W12: launcher changes, song transitions, peak crossings and a spoken level are queued to be said;
+    // an accessibility check that ran after the last frame is shown.
+    crate::speech::follow(s);
+    changed |= crate::audit::take(s);
+    if s.studio.audit_asked {
+        tx.wake_after(Duration::from_millis(50));
+    }
     // W6: full screen, links and announcements the window's commands asked for.
     changed |= crate::prefs::poll(s, tx);
     crate::access::frame();
@@ -864,7 +888,9 @@ fn main() {
     .tab_visits_controls(true)
     .on_close(on_close)
     // Rune's window's native id, for placing plug-in editors beside it (Q050-515).
-    .on_window(plugins::note_window);
+    .on_window(plugins::note_window)
+    // W12: Help > Accessibility Check walks the tree the window presented.
+    .on_frame_drawn(audit::on_frame);
     plugins::set_native_window(plugins::NativeWindow { expected: true, ..Default::default() });
     HANDLE.with(|h| *h.borrow_mut() = Some(app.handle()));
     app.run();

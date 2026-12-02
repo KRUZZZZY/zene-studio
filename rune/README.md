@@ -1642,14 +1642,116 @@ SoundFont and a VST2 through Vestige were not loaded (none on this machine).
 snapshots made with `--commands ... --settle-ms 8000 --snap --size 1366x768 --scale 1` on a sandboxed engine
 with the fixture the first real-engine test saves (`real-ptools/ptools.mmpz`): the Plug-in Manager list, the
 options, loudness, the masking report after Report, hardware and surround, the render question.
+## Performance, sync, scripting, customisation and accessibility (wave 3, W12)
+
+One dock tab, **Studio** (engine only), with a view chooser, and three Preferences pages. `app/src/studio.rs`
+(state, `StudioCmd`, script lines `studio.*`, the reads each view wants), `studio_plan.rs` (typed values
+checked against the engine's schema and turned into one command, or refused with the reason and nothing
+sent), `studio_ui.rs` and `studio_ui2.rs` (the views), `studio_artic.rs` (the articulation map),
+`studio_theme.rs` (Preferences > Colours), `audit.rs` (the accessibility check), `speech.rs` (what Rune says
+unasked); fake engine `link/src/fake/studio.rs`; tests `studio_tests.rs`, `studio_more_tests.rs` (fake
+engine), `real_studio_tests.rs` (two real-engine walks), `audit.rs` (one unit test, every platform).
+
+**Mechanisms (the one of each):** reads go through the desk link (`zene_desk.rs`; the shown view names
+them, nothing is read while the tab is hidden; live states are in its `PERIODIC` list); enumerations come
+from the one command catalogue; acts are command-surface runs (`SurfaceAsk::Run`), named in the journal
+from the catalogue's `mutating` flag and `step_rules.rs`, so Undo is the engine's; the view re-runs through
+`SHOWN_SEEN` (the desk version) and `audit::take`.
+
+**Nothing here reaches beyond this machine on its own.** Hosting asks first; Link, the MIDI clock, the
+control surface and OSC act only when pressed; the OSC address starts as 127.0.0.1 (the engine binds the
+address it is given: `osc.start` on a real engine is tested on 127.0.0.1 port 0 only).
+
+| Menu | View | What it does |
+| --- | --- | --- |
+| Edit > Live Code... (Ctrl+Shift+K) | Live Code | The Lua editor, id, instructions per fire, hook; Schedule (compile refusals in the engine's words), the schedule table with counters, Load Source, Cancel Schedule, Open File (typed path) |
+| Edit > Collaborate... | Collaborate | Host... (asked first), Stop hosting, Copy invite / LAN invite per role, Join, Leave, Re-sync, peers and their roles |
+| Edit > Sync and MIDI Clock... | Sync and MIDI Clock | Link: Sync, Share start and stop, quantum, Declare tempo, peers. MIDI clock: send on a port, follow an external clock, source, tempo follow, drift bound |
+| Edit > Controllers and OSC... | Controllers and OSC | Launcher controller bindings (Bind, Learn, Remove, Open controller), bindings to commands and workflows, Mackie Control (ports, Connect, Bank, Disconnect), the OSC server, MPE input, controller re-connection |
+| Edit > Ramps and Session Tuning... | Ramps and Tuning | Automation read/write/punched switches, each automated parameter's sample or block precision, per-sample modulation per route; session tuning (Scala scale, keymap, reset, MTS-ESP master) |
+| Help > Accessibility Check | Accessibility Check | Walks Rune's own accessibility tree after the next drawn frame: controls with no name, a role that says nothing, no state or value, not reached by Tab; at most 50 of each listed |
+| Edit > Articulations... | Articulations | The selected instrument track's map: typed cells (name, keyswitch, program, controller, value), New, Duplicate, Up, Down, Remove; each change one `track.articulations_set` with `from`, so notes follow |
+| Edit > Theme Colours... | Preferences > Colours | A typed colour per engine colour role, the palette's own, Allow Low Contrast, Import, Import replacing, Export, Reset All |
+| Edit > Plug-in Folders... | Preferences > Folders, MIDI and Import | Each plug-in format's own folders; Auto-Warp Dropped Loops; the engine's eight folder paths and MIDI interface (shown only) |
+| View > Say Channel Level (Ctrl+Shift+M) | - | Says the engine's `meter.speak` sentence for the selected channel |
+
+**Theme colours in Rune.** The engine's theme is the Qt window's (31 roles, applied at its next start). Rune
+draws the user's overridden roles its own palette has (16: `studio_theme::SLOTS`) at once in the light and
+dark themes, never in High contrast. The overrides are read with the Colours page and, once a panel has
+read the command catalogue, with any panel; they are not read at Rune's start and not kept in Rune's
+settings file. Importing an exported theme makes every role the user's (the engine's answer), so Rune then
+draws the Qt palette's 16 colours.
+
+**Announcements** (`speech.rs`, through W6's one path, at the user's level, logged): the Qt app's five
+transitions (Recording, Recording stopped, Saved, Opened, Not done: ...), launcher changes from
+`session.get_state` in the Qt app's words, and peak crossings when the engine's peak watch is on. The peak
+watch is read only once the catalogue has been read (nothing at start-up).
+
+**Measured on the real engine (0.4.0-alpha.8831, sandboxed, Dummy device, no sound):** live code schedule /
+compile refusal / load / cancel / one Undo rearms; launcher and command bindings and the refusal for a
+command that needs arguments; OSC on 127.0.0.1 port 0 and stop (no undo step); MPE on and Undo; the surface's
+port list and state; the idle collaboration state; automation switch and a ramp block to sample
+(`mode_source` explicit); MTS-ESP master refusal and reset; a CLAP folder added and removed; the spoken level;
+the accessibility check (0 nameless controls); the articulation map with a note that follows its moved
+articulation (`notes_remapped` 1, one undo step); theme colour contrast refusal, override, export, reset,
+import (31 overrides), Undo; Auto-Warp on and off; a peak crossing said at a -40 dBFS threshold.
+
+**Fake engine only, by rule (real proof missing):** Ableton Link (multicast discovery: never enabled or
+read on a real engine), collaboration host / invite / join / roles (a TCP port on every interface and a
+router mapping), the MIDI clock, Mackie Control connect and the launcher controller's Open and Learn (MIDI
+ports), a 'newer' update result (a check is a request to GitHub; none was allowed). The fake's answers for
+these were written from the engine's source, not measured. Also fake only: per-sample modulation switches
+and launcher announcements (the real walks make no modulator and no launcher cells).
+
+**Engine gaps found** (reproductions in the lane's scratch folder `probe/`):
+- `settings.set` on a `paths/` key (working directory, VST, LADSPA, SF2, default SF2, GIG, theme, background
+  artwork) answers `persisted: true` and makes an undo step, but the value does not change
+  (`repro-settings-set-paths-not-applied.py`). The Qt Paths page cannot be built; Rune shows the paths.
+- No command lists the MIDI interfaces a build offers; `settings.set audioengine/mididev` takes any text
+  (`repro-midi-interface-no-list.py`). Rune shows the running and configured interface.
+- `window.accessibility_report` walks the Qt window and is refused in serve mode; Rune checks its own tree.
+
+Not built: pop-out panels, the touch workspace and density, multi-contact piano touch input (the Rune
+library delivers one finger as the primary button), the arranger's drawn video lane with thumbnails, live
+MIDI-keyboard step recording, an accessibility audit of automation and controller lane points and the
+waveform. See the inventory.
+
+**Terra human-use review (W12): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
+
+## Wave-3 integration (W11 + W12)
+
+- **Ctrl+Shift+J is Project Tools (W11); Live Code (W12) is Ctrl+Shift+K.** The Qt app binds neither
+  (`MainWindow.cpp:419` adds Edit > Live Code... with no shortcut; the Project tools button has none), so the
+  first lane merged keeps the chord. `every_shortcut_across_the_lanes_is_unique_and_reaches_its_action`
+  checks every chord of every lane, unchanged.
+- **Dock**: 21 tabs with an engine (Tools and Studio are the wave's);
+  `every_dock_tab_is_reachable_at_the_minimum_window_with_an_engine` counts 21 and
+  `every_dock_tab_fits_the_minimum_window_at_every_size` walks both new tabs.
+- **One fake each.** `automation.switches` and the `livecode.*` schedule are answered by `fake/studio.rs`
+  only (W11's second copies are removed: its Live Code Schedule list and its Options switches now read the
+  state W12's panel edits). The catalogue (`fake/commands.json`, 473 commands) is the union; the four
+  commands both lanes had cut carry W12's cut, which has the result schemas.
+- **The peak watch is an undo step only when it changes.** W11 journals `meter.set_peak_watch` (measured);
+  W12 reads it with no arguments on every refresh. Journalled as a read it made an event per read and the
+  panels never settled (97 tests). The engine's handler adds a step only when a value changes
+  (`ControlCommandsMeterSpeech.cpp`, `handlePeakWatch`), so the fake now does the same (`studio::noop`) and
+  answers `previous_threshold_dbfs` as the engine does. Read from the engine's source, not measured.
+- **Fake-engine proof only.** Six inventory rows (`edit-collaborate`, `collab-panel`, `link-sync-toggle`,
+  `ableton-link`, `help-update-check`, `a11y-session-announce`) are equivalent on tests against the fake
+  engine alone: their features need a network or data no real walk holds, and the fake's answers for Link,
+  collaboration and the update check were written from the engine's source. The inventory policy asks
+  verifiable evidence of an equivalent row, not real-engine evidence, so they stay equivalent, marked
+  `proof: "fake-engine proof only"` in `classification.json`; `INVENTORY.md` says so first in their
+  evidence column and `inventory.py check` refuses any other `proof` value. They are unverified against a
+  real engine.
 
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least `MIN_TESTS` = 110 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
-(both crates; at least `MIN_TESTS` = 105 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` must pass: the Windows count, set in the workflow's `env`), a headless
+`--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.

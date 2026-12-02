@@ -201,6 +201,8 @@ pub enum Command {
     W7(crate::w7_ui::WCmd),
     /// Project tools, mastering, metering, hardware I/O and surround (W11, `ptools.rs`).
     Pt(crate::ptools::PtCmd),
+    /// W12: live code, collaboration, sync, controllers and OSC, ramps, the accessibility check (`studio.rs`).
+    Studio(crate::studio::StudioCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -557,6 +559,17 @@ pub static ACTIONS: &[Action] = &[
     act("help.online", "Online Help", M::Help, None, "Open the product's page in the system browser", C::Prefs(PrefsCmd::Link(String::new()))),
     act("help.privacy", "Crash Reports and Privacy...", M::Help, None, "The crash reporter (on or off, waiting reports), what telemetry would send, safe start", C::Prefs(PrefsCmd::Open(Page::Privacy))),
     act("help.updates", "Check for Updates...", M::Help, None, "Whether Zene may check for a newer version, pre-releases, check now, the download page", C::Prefs(PrefsCmd::Open(Page::Updates))),
+    // ---- W12 (wave 3): the Studio tab (studio.rs) ----
+    div(act("studio.live", "Live Code...", M::Edit, ctrl_shift('k'), "Schedule Lua the engine evaluates on its own on every bar, beat or transport change: the editor, Schedule, Cancel Schedule, Load Source and the schedule table", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Live))))),
+    act("studio.collab", "Collaborate...", M::Edit, None, "Host a session (asked first: it opens a network port), copy an invite, join, leave, re-sync, peers and their roles", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Collab)))),
+    act("studio.sync", "Sync and MIDI Clock...", M::Edit, None, "Ableton Link session sync (tempo, beat phase, start and stop) and the MIDI clock: send clock, follow an external clock, its source and tempo", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Sync)))),
+    act("studio.control", "Controllers and OSC...", M::Edit, None, "The launcher's controller bindings, bindings to commands and workflows, MPE input, controller re-connection, Mackie Control and the OSC server", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Control)))),
+    act("studio.ramps", "Ramps and Session Tuning...", M::Edit, None, "The automation switches, each automated parameter's sample or block precision, per-sample modulation and the session tuning table", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Ramps)))),
+    act("studio.audit", "Accessibility Check", M::Help, None, "Check every control on screen for a name, a role, its state and Tab reachability, and list what fails", C::Studio(crate::studio::StudioCmd::Audit)),
+    act("access.say_level", "Say Channel Level", M::View, ctrl_shift('m'), "Say the selected channel's peak and the master's short-term loudness, through the screen reader (the engine's meter.speak)", C::Studio(crate::studio::StudioCmd::SayLevel)),
+    act("studio.artic", "Articulations...", M::Edit, None, "The selected instrument track's articulation map: name, keyswitch, program, controller and value; new, duplicate, move, remove (notes follow)", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Artic)))),
+    act("prefs.colours", "Theme Colours...", M::Edit, None, "Your own colour for each colour role, import and export of a theme file, reset; refused below WCAG contrast unless allowed", C::Prefs(PrefsCmd::Open(Page::Colours))),
+    act("prefs.folders", "Plug-in Folders...", M::Edit, None, "Each plug-in format's own folders (searched first), the usual places and what a scan reads; the MIDI interface in use", C::Prefs(PrefsCmd::Open(Page::Folders))),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
     // ---- W11: the Tools menu (the Qt app's Project tools menu, ShellCommandMenus::populateProject) ----
     act("tools.panel", "Project Tools", M::Tools, ctrl_shift('j'), "Show the Tools panel in the dock: the project lists, options, loudness and mastering, masking report, hardware and surround", C::Pt(crate::ptools::PtCmd::Show(None))),
@@ -722,6 +735,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         id if id.starts_with("desk.") => C::Desk(crate::desk::parse(id, rest)?),
         id if id.starts_with("proj.") => C::Proj(crate::proj::parse(id, rest)?),
         id if id.starts_with("pt.") => C::Pt(crate::ptools::parse(id, rest)?),
+        id if id.starts_with("studio.") => crate::studio::parse(id, rest)?,
         id if crate::w7_ui::parse(id, rest).is_some() => crate::w7_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?,
         id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
@@ -1227,6 +1241,7 @@ impl App {
             C::SaveAsV2 => self.run_file(command),
             C::Prefs(c) => self.run_prefs(c),
             C::W7(c) => self.run_w7(c),
+            C::Studio(c) => self.run_studio(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

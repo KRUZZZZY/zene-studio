@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone.",
+ "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column.",
  "group_tests": {
   "arrangement": [
    "test:real_engine_browser_and_arrangement_composition_flow",
@@ -280,7 +280,9 @@
    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
   ],
   "livecode": [
-   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+   "test:live_code_is_scheduled_loaded_cancelled_and_undone_through_the_engine",
+   "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
   ],
   "mastering": [
    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
@@ -293,6 +295,30 @@
   "oop": [
    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
    "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone"
+  ],
+  "collab": [
+   "test:hosting_is_asked_first_and_the_session_follows_the_engine"
+  ],
+  "link": [
+   "test:link_and_the_midi_clock_are_the_engines_and_undone_there"
+  ],
+  "clock": [
+   "test:link_and_the_midi_clock_are_the_engines_and_undone_there"
+  ],
+  "osc": [
+   "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each",
+   "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+  ],
+  "theme": [
+   "test:theme_colours_are_the_engines_and_rune_draws_the_overrides_at_once",
+   "test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing"
+  ],
+  "surface": [
+   "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each"
+  ],
+  "device": [
+   "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each",
+   "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
   ]
  },
  "command_overrides": {
@@ -818,9 +844,13 @@
     "livecode",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Edit > Live Code... (Ctrl+Shift+J) opens Studio > Live Code: the Lua editor, id, instructions per fire, the engine's hooks, Schedule (a compile refusal in the engine's words), the schedule table with fires/errors/last failure, Load Source, Cancel Schedule, Open File by typed path, Undo through the engine's journal",
+   "evidence": [
+    "test:live_code_is_scheduled_loaded_cancelled_and_undone_through_the_engine",
+    "test:every_studio_view_fits_the_minimum_window_names_its_controls_and_tab_reaches_them",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -849,9 +879,14 @@
    "groups": [
     "collab"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Edit > Collaborate... opens Studio > Collaborate: Host... (asked first, as the Qt prompt; Yes sends consent), name, port, router mapping choice, Stop hosting, Copy invite / Copy LAN invite for the engine's roles (shown to copy, with its warning), Join by invite, Leave, Re-sync, peers with role buttons. REAL-ENGINE PROOF MISSING BY RULE: hosting and joining open a TCP port on every interface and ask the router for a mapping, so they ran against the fake engine only (its answers from the engine's source); the real engine's idle collab.get_state is compared with the view",
+   "evidence": [
+    "test:hosting_is_asked_first_and_the_session_follows_the_engine",
+    "test:every_studio_view_fits_the_minimum_window_names_its_controls_and_tab_reaches_them",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ],
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "qt_workflow",
@@ -881,9 +916,9 @@
     "settings",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): Edit > Preferences (Ctrl+,): the engine's settings catalogue searched by the engine (settings.search), by its pages, values typed or switched 1/0, each one engine undo step; presets save/apply/remove; backup export/import; the audio device kept for the engine's next start (as it answers: restart_required), inputs/outputs and MIDI ports listed (engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes, real_engine_preferences_devices_privacy_updates_and_help). Not built: the Paths tab (working and plug-in folders: the engine's catalogue leaves folder paths out, so Rune has no list of them), the MIDI interface choice and auto-assigned controller, sliders for buffer size and sample rate (typed values instead)"
+   "status": "blocked",
+   "note": "built (W6): Edit > Preferences (Ctrl+,): the settings catalogue searched by the engine, presets, backup, the audio device for the next start, inputs/outputs and MIDI ports; W12: Preferences > Folders, MIDI and Import: each plug-in format's own folders added and removed (plugin.paths_set, one undo step each; test:plugin_folders_are_added_and_removed_in_preferences, test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements), Auto-Warp Dropped Loops, the eight Qt Paths entries and the MIDI interface shown as the engine has them (read only)",
+   "blocked_by": "the engine's settings.set answers persisted:true and makes an undo step for a paths/ key (working directory, VST, LADSPA, SF2, default SF2, GIG, theme, background artwork) but keeps the old value, and no command lists the MIDI interfaces a build offers (midi.device_list names only the running client; settings.set audioengine/mididev takes any text). Reproductions: ~/.cache/zene-tmp/rune-w12/probe/repro-settings-set-paths-not-applied.py and repro-midi-interface-no-list.py"
   },
   {
    "kind": "qt_workflow",
@@ -898,9 +933,15 @@
     "mts",
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): MIDI controller reconnect on/off (Preferences > Audio and MIDI, devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed); not built: MPE input, MIDI Clock, Session Tuning toggle, Plugin Quarantine toggle (the quarantine list is in the Devices panel)"
+   "status": "equivalent",
+   "note": "W12: MPE input and controller re-connection (Studio > Controllers and OSC; real engine: MPE on, one Undo), MIDI Clock (Studio > Sync; fake engine only: MIDI ports), Session Tuning (Studio > Ramps and Tuning); Plugin Quarantine is the Devices panel's list with Release, add by path and rescan (W3)",
+   "evidence": [
+    "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each",
+    "test:link_and_the_midi_clock_are_the_engines_and_undone_there",
+    "test:ramps_switches_per_sample_routes_and_tuning_are_the_engines",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements",
+    "rune/app/src/devices_ui.rs:234"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -912,9 +953,12 @@
     "settings",
     "warp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Preferences > Folders, MIDI and Import: Auto-Warp Dropped Loops, the engine's remembered import/loopwarp (follow_project / keep_unstretched), one undo step; the Alt-drop exception is the Qt arranger's drag and is not part of this row's toggle",
+   "evidence": [
+    "test:auto_warp_dropped_loops_is_the_engines_remembered_preference",
+    "test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1266,9 +1310,12 @@
    "groups": [
     "session"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Studio > Controllers and OSC: the launcher's bindings listed from session.bindings, Bind (note, channel, track, scene, the engine's actions), Learn, Remove, Open controller on a port; bindings to commands and workflows (session.bind_command) with the engine's refusal for a command that needs arguments. Real engine: bind, list, command binding, refusal, unbind; Learn and Open controller need a MIDI controller (fake engine only)",
+   "evidence": [
+    "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1403,7 +1450,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W6): Rune's palette (system, light, dark, high contrast at 7:1) and interface size (90-150% page zoom) in Preferences > Appearance, kept in Rune's settings file (high_contrast_and_the_interface_size_apply_at_once_and_are_kept); not built: the comfortable/touch density and the touch workspace (the engine's window.appearance options are its Qt window's, applied at its next start)"
+   "note": "built (W6): Rune's palette (system, light, dark, high contrast at 7:1) and interface size (90-150%) in Preferences > Appearance; W12: custom colours in Preferences > Colours (see projtools-theme-settings); not built: the comfortable/touch density and the touch workspace (the engine's window.appearance options are its Qt window's, applied at its next start)"
   },
   {
    "kind": "qt_workflow",
@@ -1415,9 +1462,14 @@
     "window",
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): Ask (app.ask), What's New (app.whats_new), Check for Updates (app.update_check_*) in Preferences > Help and About / Updates (privacy_updates_and_help_show_the_engine_and_never_reach_the_network); not built: the Accessibility Check (window.accessibility_report)"
+   "status": "equivalent",
+   "note": "W6: Ask, What's New, Check for Updates in Preferences; W12: Help > Accessibility Check walks Rune's own tree (controls without a name, a role that says nothing, no state or value, not reached by Tab; at most 50 of each listed). The Qt command window.accessibility_report walks the Qt window and is refused in serve mode, so Rune checks its own",
+   "evidence": [
+    "test:the_accessibility_check_walks_runes_own_tree",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1429,9 +1481,14 @@
     "app",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): Preferences > Updates: allow checks, pre-releases, Check Now (refused while off, in the engine's words), the last result and the download page link (privacy_updates_and_help_show_the_engine_and_never_reach_the_network, real_engine_preferences_devices_privacy_updates_and_help). Not exercised: a check actually made and its 'newer' answer (the tests never allow a request: no network)"
+   "status": "equivalent",
+   "note": "W6: Preferences > Updates (allow, pre-releases, Check Now refused while off, last result); W12: a newer release's title and notes and Open Download Page. REAL-ENGINE PROOF MISSING BY RULE: a check is one request to GitHub, so none was ever allowed to run; the 'newer' answer is the fake engine's placed result",
+   "evidence": [
+    "test:a_newer_release_is_shown_with_its_notes_and_download_page_and_nothing_is_opened",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "qt_workflow",
@@ -1559,7 +1616,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W6): Rune's key map editor (conflicts, import/export, reset), layouts; workflows (W1) and MIDI mapping templates (W3). Not built: Mackie Control, OSC, pop-out panels"
+   "note": "built: Rune's key map editor, layouts (W6), workflows (W1), MIDI mapping templates (W3); W12: Mackie Control (ports, Connect, Bank, Disconnect: fake engine only, MIDI ports; the real engine's port list and state are compared) and the OSC server (address, port, scope, Start, Stop; real engine on 127.0.0.1 port 0: test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements, test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each). Not built: pop-out panels (Rune has one window)"
   },
   {
    "kind": "qt_workflow",
@@ -1574,7 +1631,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W6): Rune's palette incl. high contrast, the interface size, the engine's settings catalogue with presets and backup; not built: custom theme colours and theme import/export for Rune (the engine's theme.* colour the Qt window, applied at its next start), the touch workspace"
+   "note": "built (W6): Rune's palette incl. high contrast, the interface size, the settings catalogue with presets and backup; W12: Preferences > Colours: a typed colour per role (theme.set_token, refused below WCAG AA in the engine's words unless Allow Low Contrast), the palette's own, import, export, Reset All, each one undo step; Rune draws the 16 overridden roles its palette has at once, the other 15 are the Qt window's only (test:theme_colours_are_the_engines_and_rune_draws_the_overrides_at_once, test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing). Not built: the touch workspace; the overrides are followed only once a panel has read the command catalogue (not at Rune's start)"
   },
   {
    "kind": "qt_workflow",
@@ -1628,9 +1685,13 @@
    "groups": [
     "link"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Edit > Sync and MIDI Clock... opens Studio > Sync: the Sync switch (link.set_enabled) with the Qt toggle's status words (Disabled / Enabled - N peers), Share start and stop, quantum, Declare tempo, peers. REAL-ENGINE PROOF MISSING BY RULE: Link does multicast discovery, so it was never enabled or even read on a real engine; fake engine only (answers from the engine's source)",
+   "evidence": [
+    "test:link_and_the_midi_clock_are_the_engines_and_undone_there",
+    "test:every_studio_view_fits_the_minimum_window_names_its_controls_and_tab_reaches_them"
+   ],
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "qt_workflow",
@@ -1904,9 +1965,13 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Edit > Articulations... opens Studio > Articulations for the selected instrument track: the table (number, name, keyswitch, program, controller, value) with typed cells, New, Duplicate, Up, Down, Remove; each change one track.articulations_set with 'from' (real engine: a note follows its moved articulation, notes_remapped 1, one Undo); the Qt editor's refusals in its words",
+   "evidence": [
+    "test:the_articulation_map_is_edited_whole_with_from_and_refused_as_the_qt_editor_refuses",
+    "test:every_studio_view_fits_the_minimum_window_names_its_controls_and_tab_reaches_them",
+    "test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2441,9 +2506,9 @@
     "audio",
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): Edit > Preferences (Ctrl+,): the engine's settings catalogue searched by the engine (settings.search), by its pages, values typed or switched 1/0, each one engine undo step; presets save/apply/remove; backup export/import; the audio device kept for the engine's next start (as it answers: restart_required), inputs/outputs and MIDI ports listed (engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes, real_engine_preferences_devices_privacy_updates_and_help). Not built: the Paths tab (working and plug-in folders: the engine's catalogue leaves folder paths out, so Rune has no list of them), the MIDI interface choice and auto-assigned controller, sliders for buffer size and sample rate (typed values instead)"
+   "status": "blocked",
+   "note": "built (W6): Edit > Preferences (Ctrl+,): the settings catalogue searched by the engine, presets, backup, the audio device for the next start, inputs/outputs and MIDI ports; W12: Preferences > Folders, MIDI and Import: each plug-in format's own folders added and removed (plugin.paths_set, one undo step each; test:plugin_folders_are_added_and_removed_in_preferences, test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements), Auto-Warp Dropped Loops, the eight Qt Paths entries and the MIDI interface shown as the engine has them (read only)",
+   "blocked_by": "the engine's settings.set answers persisted:true and makes an undo step for a paths/ key (working directory, VST, LADSPA, SF2, default SF2, GIG, theme, background artwork) but keeps the old value, and no command lists the MIDI interfaces a build offers (midi.device_list names only the running client; settings.set audioengine/mididev takes any text). Reproductions: ~/.cache/zene-tmp/rune-w12/probe/repro-settings-set-paths-not-applied.py and repro-midi-interface-no-list.py"
   },
   {
    "kind": "qt_workflow",
@@ -2586,9 +2651,14 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Help > Accessibility Check (Studio > Accessibility Check, Run Check): Rune's own accessibility tree walked after the next drawn frame; real engine run: 0 nameless controls",
+   "evidence": [
+    "test:the_accessibility_check_walks_runes_own_tree",
+    "test:every_studio_view_fits_the_minimum_window_names_its_controls_and_tab_reaches_them",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements",
+    "rune/app/src/audit.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2599,9 +2669,13 @@
    "groups": [
     "view"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): Rune announces tempo changes and where the play head stops, at the chosen level, with a log (Preferences > Accessibility) and Say Play Position (Ctrl+Shift+Y); not built: the Qt app's song-transition announcements"
+   "status": "equivalent",
+   "note": "W6: tempo and play-position words; W12: the Qt app's five transitions through the one announcement path at the user's level: Recording, Recording stopped, Saved <file>, Opened <file>, Not done: <the refusal> (assertive)",
+   "evidence": [
+    "test:launcher_changes_transitions_and_a_spoken_level_are_announced",
+    "test:launcher_changes_and_a_peak_crossing_are_said_as_they_happen",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2612,9 +2686,13 @@
    "groups": [
     "session"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: launcher changes said from session.get_state as the Qt app words them: '<Scene> playing' when two or more cells of a scene start, '<Track>, scene N: <clip> playing', the same for stopping; the first read only seeds. Fake engine only (the real walks define no launcher cells); a change made outside Rune is noticed at the launcher read's 250 ms poll while it is shown or the transport plays",
+   "evidence": [
+    "test:launcher_changes_transitions_and_a_spoken_level_are_announced",
+    "test:launcher_changes_and_a_peak_crossing_are_said_as_they_happen"
+   ],
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "qt_workflow",
@@ -2625,9 +2703,14 @@
    "groups": [
     "meter"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: View > Say Channel Level (Ctrl+Shift+M) says the engine's meter.speak sentence; with the engine's peak watch on, 'Master peak X dBFS crossed the T dBFS threshold.' once per rise (real engine on the Dummy device: said at -40 dBFS), and the same for the armed inputs' level (input crossing not exercised)",
+   "evidence": [
+    "test:launcher_changes_transitions_and_a_spoken_level_are_announced",
+    "test:launcher_changes_and_a_peak_crossing_are_said_as_they_happen",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements",
+    "test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2638,7 +2721,7 @@
    "groups": [],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W12 checked, with the accessibility check itself on a project with content (test:the_drawn_editors_pass_the_accessibility_check): timeline clips, piano-roll notes, tempo-lane events and launcher cells are named, focusable list items or buttons that say their position, and the piano roll, arrangement panel, launcher, step grid, take lanes, sample editor and mixer have no unnamed or unreachable control. Not audited in this lane: automation-lane points, controller-lane points, the waveform's selection, take segments with recorded content, the crossfade editor; the Qt app's painted key-cursor cue has no separate counterpart (Rune's focus ring marks the focused item)"
   },
   {
    "kind": "qt_workflow",
@@ -2649,7 +2732,7 @@
    "groups": [],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "what the Rune library delivers (rune/vendor/rune/crates/rune/src/runtime/input/touch.rs:1): one finger (or a pen the system reports as one) is the primary button: a tap clicks, a drag on a draggable element drags it, any other drag pans the scroll view under it with momentum; further fingers are ignored while one is down. So single-touch works on every Rune control; multi-contact piano input (several keys held at once) cannot be built on this library version, and Rune has no on-screen piano. No touch test was run (no touch device, no display)"
   },
   {
    "kind": "qt_workflow",
@@ -2724,9 +2807,13 @@
    "groups": [
     "collab"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Studio > Collaborate (see edit-collaborate). REAL-ENGINE PROOF MISSING BY RULE: host, invite, join, roles, leave and re-sync ran against the fake engine only (non-loopback service)",
+   "evidence": [
+    "test:hosting_is_asked_first_and_the_session_follows_the_engine",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ],
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "qt_workflow",
@@ -2864,9 +2951,12 @@
    "groups": [
     "livecode"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Studio > Live Code (see edit-livecode); real engine: schedule, compile refusal, load source, cancel, one Undo rearms",
+   "evidence": [
+    "test:live_code_is_scheduled_loaded_cancelled_and_undone_through_the_engine",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -3047,9 +3137,14 @@
    "groups": [
     "script"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W5: Project > Scripts (script.list, script.run by file, shipped script or typed line, the Lua log lines shown, instruction and memory budgets); W12: scheduled Lua (livecode.*) in Studio > Live Code",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts",
+    "test:live_code_is_scheduled_loaded_cancelled_and_undone_through_the_engine",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ]
   },
   {
    "kind": "advertised",
@@ -3401,9 +3496,13 @@
    "groups": [
     "script"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "the versioned Lua API is the engine's (the same engine serves Rune); its console is Project > Scripts' typed line with the log lines (W5) and Studio > Live Code (W12); tools/mmpz-git is developer tooling outside the binary in both",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts",
+    "test:live_code_is_scheduled_loaded_cancelled_and_undone_through_the_engine"
+   ]
   },
   {
    "kind": "advertised",
@@ -3473,9 +3572,12 @@
    "groups": [
     "link"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W12: Studio > Sync (see link-sync-toggle): tempo, phase error, start/stop sync shown from link.get_state. REAL-ENGINE PROOF MISSING BY RULE: never run against a real engine (multicast)",
+   "evidence": [
+    "test:link_and_the_midi_clock_are_the_engines_and_undone_there"
+   ],
+   "proof": "fake-engine proof only"
   },
   {
    "kind": "advertised",
@@ -3573,9 +3675,12 @@
     "automation",
     "modulator"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "modulator depth and rate are built; automation ramps and per-sample modulation switches are not"
+   "status": "equivalent",
+   "note": "W12: Studio > Ramps and Tuning: the automation read/write/punched switches, each automated parameter's sample or block precision (automation.ramp_set; real engine: block to sample, mode_source explicit), per-sample modulation switches per route (modulator.per_sample_set; fake engine only: the real walk made no modulator)",
+   "evidence": [
+    "test:ramps_switches_per_sample_routes_and_tuning_are_the_engines",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements"
+   ]
   },
   {
    "kind": "advertised",
@@ -3698,9 +3803,14 @@
     "mts",
     "transport"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Modulators are built (Devices panel); Session Tuning and the Tempo Map are not"
+   "status": "equivalent",
+   "note": "Modulators (W3 Devices), Session Tuning (W4 Harmony > Tuning and W12 Studio > Ramps and Tuning: status, Scala scale, keymap, reset, MTS-ESP master with the engine's refusal), Tempo Map with SMF (W2 list, W8 drawn lane, import/export)",
+   "evidence": [
+    "test:ramps_switches_per_sample_routes_and_tuning_are_the_engines",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements",
+    "test:the_tempo_lane_is_drawn_and_edited_and_the_map_goes_to_a_midi_file",
+    "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
+   ]
   },
   {
    "kind": "advertised",
@@ -3728,9 +3838,15 @@
     "midi",
     "controller"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "mapping templates and the plug-in quarantine are built; MIDI Clock, controller reconnect and crash reports are not"
+   "status": "equivalent",
+   "note": "W12: MIDI Clock (Studio > Sync: send on a port, follow an external clock, its source, tempo follow, drift bound; fake engine only: MIDI ports) and controller re-connection (Studio > Controllers, and W6's Preferences switch); mapping templates (W3), the plug-in quarantine (Devices) and crash reports (W6: Preferences > Privacy) were built earlier",
+   "evidence": [
+    "test:link_and_the_midi_clock_are_the_engines_and_undone_there",
+    "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each",
+    "test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ]
   },
   {
    "kind": "advertised",

@@ -18,6 +18,7 @@ pub struct FConsole {
     pub view: Option<Value>,
     pub armed: bool,
     pub peak_watch: bool,
+    pub peak_threshold: Option<f64>,
     /// VCA id -> (parent, links, phase lock, edit-set tracks).
     pub vca: BTreeMap<String, (String, Value, bool, Vec<String>)>,
     pub layers: BTreeMap<String, Vec<Value>>,
@@ -127,7 +128,17 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             Ok(v)
         }
         "meter.arm" => { p.arr.console.armed = a["enabled"].as_bool().unwrap_or(true); Ok(json!({"armed": p.arr.console.armed})) }
-        "meter.set_peak_watch" => { let prev = p.arr.console.peak_watch; p.arr.console.peak_watch = a["enabled"].as_bool().unwrap_or(prev); Ok(json!({"enabled": p.arr.console.peak_watch, "previous_enabled": prev, "threshold_dbfs": -6})) }
+        // W12: the threshold is kept too (the engine's -60..0, -6 until set), as `speech.rs` reads it.
+        "meter.set_peak_watch" => match a["threshold_dbfs"].as_f64() {
+            Some(t) if !(-60.0..=0.0).contains(&t) => Err(("invalid_args", format!("threshold_dbfs {t} is outside -60..0"))),
+            t => {
+                let (prev, prev_t) = (p.arr.console.peak_watch, p.arr.console.peak_threshold.unwrap_or(-6.0));
+                p.arr.console.peak_watch = a["enabled"].as_bool().unwrap_or(prev);
+                p.arr.console.peak_threshold = t.or(p.arr.console.peak_threshold);
+                // The engine's reply (`ControlCommandsMeterSpeech.cpp`, handlePeakWatch): both previous values.
+                Ok(json!({"enabled": p.arr.console.peak_watch, "previous_enabled": prev, "threshold_dbfs": p.arr.console.peak_threshold.unwrap_or(-6.0), "previous_threshold_dbfs": prev_t}))
+            }
+        },
         "vca.set_parent" | "vca.set_links" | "vca.set_phase_lock" | "vca.track_add" | "vca.track_remove" => vca(p, cmd, a),
         "oop.set_mode" => Err(("refused", format!("'{}' has no out-of-process client in this build", a["plugin"].as_str().unwrap_or("")))),
         "rack.layer_add" => {

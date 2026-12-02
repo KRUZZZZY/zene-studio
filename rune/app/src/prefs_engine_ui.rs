@@ -38,6 +38,13 @@ pub fn wants(s: &App) -> Option<Vec<(String, Value)>> {
         Page::Audio => plain(&["audio.device_list", "audio.io_list", "midi.device_list", "midi.reconnect_status", "feedback.get_state"]),
         Page::Privacy => plain(&["crash.list_reports", "telemetry.status", "safestart.get_state"]),
         Page::Updates => plain(&["app.update_check_get"]),
+        Page::Folders => {
+            let mut w = plain(&["plugin.paths_get", "midi.device_list"]);
+            w.push(("settings.get".into(), json!({"key": "import/loopwarp"})));
+            w.extend(crate::studio_ui2::PATHS.iter().map(|p| ("settings.get".to_string(), json!({"key": p.0}))));
+            w
+        }
+        Page::Colours => plain(&["theme.get"]),
         Page::Help => {
             let mut w = plain(&["app.version", "app.whats_new", "app.tours"]);
             if let Some(q) = &s.prefs.asked {
@@ -77,6 +84,8 @@ pub fn page(s: &App, t: &Theme, p: Page) -> El {
         Page::Audio => audio(t, d),
         Page::Privacy => privacy(t, d),
         Page::Updates => updates(t, d),
+        Page::Folders => crate::studio_ui2::folders(s, t, d),
+        Page::Colours => crate::studio_theme::page(s, t, d),
         _ => help(s, t, d),
     }
 }
@@ -269,6 +278,11 @@ fn updates(t: &Theme, d: &DeskView) -> El {
                 .child(btn(t, "prefs-update-run".into(), "Check Now", "Ask the release feed now (only when checks are allowed)".into(), act("app.update_check_run", json!({}), "Check for Updates"))))
                 .child(note(t, format!("Running {}. Last check: {}. Result: {}{}{}", st(v, "current_version"), if st(v, "last_check").is_empty() { "never".into() } else { st(v, "last_check") }, st(r, "state"), if st(r, "version").is_empty() { String::new() } else { format!(" ({})", st(r, "version")) }, if st(r, "reason").is_empty() { String::new() } else { format!(": {}", st(r, "reason")) })))
                 .child(note(t, format!("A check sends one request to {} naming only {}. Nothing is downloaded or installed.", st(v, "feed"), st(v, "user_agent"))));
+            // W12: a newer release's title and notes, as the Qt app's Update Available window shows them.
+            if !st(r, "title").is_empty() || !st(r, "notes").is_empty() {
+                let words = format!("{}{}", st(r, "title"), if st(r, "notes").is_empty() { String::new() } else { format!(": {}", st(r, "notes")) });
+                g = g.child(label(words.clone(), T_SMALL, t.text).wrap().key("prefs-update-notes").role("status").label(words));
+            }
             if !st(r, "url").is_empty() {
                 g = g.child(btn(t, "prefs-update-page".into(), "Open Download Page", format!("Open {} in the browser", st(r, "url")), cmd(PrefsCmd::Link(st(r, "url")))));
             }

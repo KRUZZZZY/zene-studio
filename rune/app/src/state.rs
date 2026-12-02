@@ -53,6 +53,9 @@ pub enum DockTab {
     Project,
     /// W11: project tools lists and options, loudness and mastering, masking report, hardware and surround.
     Tools,
+    /// W12 (wave 3): live code, collaboration, sync and MIDI clock, controllers and OSC, ramps and
+    /// tuning, the accessibility check (`studio_ui.rs`).
+    Studio,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +315,8 @@ pub struct App {
     pub w7: crate::w7_ui::W7Ui,
     /// W11: the Tools panel's view, list, row, question, runs, masking and hardware picks.
     pub ptools: crate::ptools::PtState,
+    /// W12: the Studio tab's view, typing, live-code editor, runs and announcement memory (`studio.rs`).
+    pub studio: crate::studio::StudioUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -432,6 +437,7 @@ impl App {
             prefs: Default::default(),
             w7: Default::default(),
             ptools: Default::default(),
+            studio: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

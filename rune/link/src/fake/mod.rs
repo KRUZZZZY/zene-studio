@@ -108,6 +108,9 @@ pub mod w7_rec;
 /// W11 (wave 3): project tools, mastering, metering, hardware I/O and surround.
 #[cfg(unix)]
 pub mod w11;
+/// W12 (wave 3): live code, theme roles, launcher bindings, ramps, OSC, collaboration, Link, MIDI clock, MCU.
+#[cfg(unix)]
+pub mod studio;
 /// W8: note pitch curves, MPE streams and step input.
 #[cfg(unix)]
 mod curves;
@@ -228,6 +231,8 @@ mod imp {
         desk_ui: Mutex<super::desk::FDeskUi>,
         /// The crash reporter, safe start and MIDI reconnect (W6): runtime state, never journalled.
         prefs_rt: Mutex<super::prefs::FPrefsRt>,
+        /// W12: the OSC server, collaboration, the control surface: runtime state, never journalled.
+        studio_rt: Mutex<super::studio::FStudioRt>,
     }
 
     /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
@@ -288,6 +293,7 @@ mod imp {
                 surface: Mutex::new(Default::default()),
                 desk_ui: Mutex::new(Default::default()),
                 prefs_rt: Mutex::new(Default::default()),
+                studio_rt: Mutex::new(Default::default()),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -536,6 +542,10 @@ mod imp {
         /// The crash reporter, safe start and MIDI reconnect state (W6), for a test to set or read.
         pub fn prefs_rt<R>(&self, f: impl FnOnce(&mut super::prefs::FPrefsRt) -> R) -> R {
             f(&mut self.shared.prefs_rt.lock().unwrap())
+        }
+        /// The OSC server, collaboration session and control surface (W12), for a test to set or read.
+        pub fn studio_rt<R>(&self, f: impl FnOnce(&mut super::studio::FStudioRt) -> R) -> R {
+            f(&mut self.shared.studio_rt.lock().unwrap())
         }
         pub fn take(&self, id: &str) -> Option<(i64, bool)> {
             self.shared.state.lock().unwrap().project.takes.get(id).copied()
@@ -836,6 +846,10 @@ mod imp {
             }
             return r;
         }
+        // W12: the OSC server, collaboration and the control surface (no undo step, no event).
+        if let Some(r) = super::studio::interface(&mut sh.studio_rt.lock().unwrap(), cmd, args) {
+            return r;
+        }
         let mut st = sh.state.lock().unwrap();
         if let Some(r) = super::desk::interface(&mut sh.desk_ui.lock().unwrap(), &st.project, cmd, args) {
             return r;
@@ -940,7 +954,7 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if super::tools::noop(cmd, &r) => {
+                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) => {
                         st.project.modified = before.modified;
                         Ok(r)
                     }
