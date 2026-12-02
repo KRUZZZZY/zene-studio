@@ -1362,6 +1362,11 @@ set(LMMS_TESTS
 	# opens there (the pop-out fit selects the screen under the drop), while a bottom-region pop-out still fits the
 	# shell's own screen. Two offscreen screens, written by the test's own main() before QApplication.
 	src/gui/ShellSecondScreenTest.cpp
+	# cluster gui-1202 (review ux05 B09): the Mixer popped out of the bottom region on the sweep's 1600x1000
+	# display, through its own Pop out button - the window opens wholly on the display with the height its own
+	# layout asks for at the width it gets, so its master strip's bottom stays above the edge. One offscreen
+	# screen, written by the test's own main() before QApplication.
+	src/gui/MixerPopOutFitTest.cpp
 	# 0.5.0 wave 3 themes 8/22: region tabs, footer/header overflow, the Tools home, personal vs project layouts
 	src/gui/ShellHomesTest.cpp
 	# The design tokens: every declared text/surface pair AA, the generated stylesheet AA, the
