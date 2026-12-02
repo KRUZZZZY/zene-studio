@@ -425,7 +425,8 @@ QWidget* InspectorPanel::clipSection(Clip* clip)
 	{
 		auto* gain = new ReadoutField(tr("Gain"), section);
 		const QPointer<SampleClip> guarded(sample);  // the clip can go while its fields are still shown
-		gain->bindText([guarded] { return guarded ? QStringLiteral("%1 dB").arg(gainLinearToDb(guarded->sample().amplification()), 0, 'f', 1) : QString(); },
+		// The clip's own gain (ClipEdits, what clip.set_gain and the waveform's gain handle edit), not the source sample's amplification.
+		gain->bindText([guarded] { return guarded ? QStringLiteral("%1 dB").arg(gainLinearToDb(guarded->clipEdits().gain), 0, 'f', 1) : QString(); },
 			[gain, id](const QString& typed) {
 				bool ok = false;
 				const double db = QString(typed).remove(QStringLiteral("dB")).trimmed().toDouble(&ok);
