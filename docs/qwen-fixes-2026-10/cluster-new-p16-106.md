@@ -113,3 +113,67 @@ it ran the reverted binary.) The flaky `pcmStreamsWhileLinkSyncIsActive` did not
 The round-1 Self-check answers above still apply.
 
 Delegation (round 2): Haiku ran the first red/green attempt (stopped, because the patch was empty after the fix was committed) and then the revert, rebuild, test, re-apply sequence from commit `686dcbd511`; I read its diff state and exit codes against the logs. The submodule fix and the gates I did myself.
+
+## Round 3 (sent back: a LAN receiver with peer `0.0.0.0` still accepted any source)
+
+Cause: `LinkAudioSocket.cpp` treats `m_peerAddress == 0` as "no source filter", so the peer literal `0.0.0.0`
+(which parses fine) filters nothing, exactly like an empty peer. Commit `583b8af0a7` (QA) closed it in `configure()`.
+Round 3 builds on that commit and does the following, in commit `8bfa99dad5`:
+
+1. **One shared predicate.** `receivesFromAnyHostOnTheNetwork(const AudioStreamConfig&)` (declared next to
+   `AudioStreamConfig` in `include/LinkAudioStream.h`, defined in `src/core/LinkAudioStream.cpp`): receive on,
+   peer empty or `0.0.0.0`, bind outside 127/8. It fails closed: an unparseable peer counts as absent and an
+   unparseable bind counts as non-loopback. `refusalOf` (configure) uses it.
+2. **Socket layer fails closed too.** `LinkAudioStream::openSocket` (`src/core/LinkAudioSocket.cpp:134`, helper
+   `refusedAsReceiveFromAnyHost`) calls the same predicate and returns false with an error before `networkReady`
+   or `bind`, so the socket cannot be opened as a receive-from-anyone LAN endpoint even if `refusalOf` is bypassed.
+   (The helper keeps `openSocket` at CCN <= 10; the first draft was CCN 11 and failed the complexity gate.)
+3. **Tests** (`tests/src/core/LinkAudioStreamTestParts1.h`, declared in `LinkAudioStreamTest.cpp`):
+   `receiveOnALanBindNeedsAPeer` (empty peer on 0.0.0.0; peer `0.0.0.0` on 0.0.0.0; peer `0.0.0.0` on 192.168.1.20: all
+   refused, nothing running), `loopbackReceiveStaysOpenWithoutAPeer` (127.0.0.2 with empty peer and with peer
+   `0.0.0.0` still accepted and running), `theSocketLayerNeverOpensAReceiveFromAnyLanEndpoint` (calls `openSocket`
+   through a new `LinkAudioStreamTestAccess::open` seam, which exists in the test only and calls a member that
+   exists on the base: refuses empty and `0.0.0.0` peers on a 0.0.0.0 bind). No packets, sleeps or threads.
+4. **Docs.** `docs/LINK-AUDIO.md` covers the unspecified peer, the re-check, and the residual risk below.
+
+### Residual risk (explicit, accepted): the source port is not checked
+
+With a peer named, a datagram from any source port on that IP is accepted (`LinkAudioSocket.cpp:173` compares the IP
+only). A send-only peer binds port 0 (`LinkAudioSocket.cpp:143`), so its source port is ephemeral and cannot be
+configured; pinning one would drop legitimate packets. Anyone who can spoof or share the peer's IP, or who is the
+peer, can still inject. The protocol has no encryption or authentication (`docs/LINK-AUDIO.md`, "LAN only").
+Loopback with no usable peer also still accepts any local sender: it is the default and not network-reachable.
+
+### Commands (final HEAD `8bfa99dad5`; logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-106.r3/logs`)
+
+| Step | Command | EXIT |
+|---|---|---|
+| build zene (header changed) | `cmake --build build --target zene -j4 > build-1.log` | 0 |
+| build test | `cmake --build build --target LinkAudioStreamTest -j4 > build-2.log` / `build-3.log` | 0 / 0 |
+| run, final HEAD | `cd build/tests && ctest -R LinkAudioStream --output-on-failure > test-3.log` | 0 |
+| revert product files | `git diff e7d694fc07 HEAD -- include/LinkAudioStream.h src/core/LinkAudioStream.cpp src/core/LinkAudioSocket.cpp > fix.patch && git apply -R fix.patch` | 0 |
+| build, reverted | `cmake --build build --target LinkAudioStreamTest -j4 > build-4.log` | 0 (compiles: the test uses only base APIs) |
+| run, reverted | `ctest -R LinkAudioStream --output-on-failure > test-4.log` | 8: `Totals: 30 passed, 2 failed`; failing: `receiveOnALanBindNeedsAPeer` (`Parts1.h:156`), `theSocketLayerNeverOpensAReceiveFromAnyLanEndpoint` (`Parts1.h:183`) |
+| re-apply | `git apply fix.patch` | 0 |
+| build, re-applied | `... > build-5.log` | 0 |
+| run, re-applied | `ctest -R LinkAudioStream ... > test-5.log` | 0 (100% passed) |
+| gates | `feature_check.py <worktree> > gates-1.log` then `gates-2.log` | 1 (complexity: `openSocket` CCN 11, fixed by the helper) then 0, all PASS |
+
+Not run: `ControlLinkCommandsTest`/`ControlLinkInterop` (the `link.audio_*` command tests live in `LinkAudioStreamTest`,
+which passed; I did not look for a second consumer of `openSocket`: it is reached only from `configure`, per the
+round-1 check). No test was weakened.
+
+### Self-check (round 3)
+
+* **Red/green:** reverted product files: exit 8, two failing test functions named above; final HEAD: exit 0 (table).
+* **Deterministic:** `configure()`/`openSocket()` refusals only; the accepted cases bind 127.0.0.2 on an OS-picked port;
+  no packets, sleeps, threads or clocks.
+* **Complete:** both entry points to a receive socket (`configure` -> `refusalOf`, and `openSocket`) use one
+  predicate; the control commands go through `configure`. Peer empty, `0.0.0.0`, and a LAN-address bind are covered.
+* **No collateral:** the config is runtime-only (not saved); loopback binds (empty peer or `0.0.0.0`) and any
+  receive with a real peer, and send-only on any bind, behave as before. Nothing on the audio thread changed.
+* **Other findings:** a pre-existing untracked `Testing/` directory was mentioned by the reviewer; `git status` is clean here
+  (it is presumably ignored), nothing to commit. `commands_snapshot.json` still says "give a LAN address" without the
+  peer requirement (left: moves the canary).
+
+Delegation (round 3): Haiku ran the green build and test (zene and LinkAudioStreamTest), then the full revert, rebuild, test, re-apply, rebuild, test proof against `8bfa99dad5`; I read the logs' totals. The code, test design, gates and report are mine.
