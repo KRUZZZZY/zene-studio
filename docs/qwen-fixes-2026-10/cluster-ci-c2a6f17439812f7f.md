@@ -217,19 +217,41 @@ RESULT: PASS                                                                    
 
 `logs/gates-1.log`.
 
+## 9. Logs (all in `…/runs/ci-c2a6f17439812f7f.r1/logs/`)
+
+| file | what it holds | exit codes seen |
+|---|---|---|
+| `repro-1.log` (+ `repro-1-bad.cpp`, `repro-1-good.cpp`) | the two CI assignment lines compiled against Qt 5.15.19, bare vs explicit type, clang and gcc | R1=1, R2=1, R3=0, R4=0 |
+| `repro-2.log` | the same bare source against Qt 6.12 | clang=0, gcc=0 |
+| `guards-1.log` | `Qt5QStringListBraceCheck.py` over the historical file, then over this tree | 1, 0 |
+| `guards-2.log` | `Qt5QStringListAssignCheck.py` over the historical file | 1 |
+| `guards-3.log` | `Qt5QStringListAssignCheck.py` over a Windows-guarded fixture, without and with a compile database (Other findings 2) | 1, 0 |
+| `tree-1.log` | train-60 lines 118-130, the file's absence on HEAD, its history, the ancestry tests | git |
+| `gates-1.log` | `feature_check.py` | 0 |
+| `check-1.log`, `check-2.log` | `submit_check.py` before and after the report commit | 1, 1 |
+
+The scratch trees under `…/runs/…/tmp/` that the scans ran on (`scanroot`, `guardhole`,
+`repro-qt5`, `repro-qt6`) are deleted; each is one `git show <rev>:<path>` or the two
+`.cpp` files above away from being rebuilt.
+
 ## Self-check
 
 `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> ci-c2a6f17439812f7f`
-(`logs/check-1.log`, `CHECK_EXIT=1`) reported four FAILs. Three are answered by the commit
-that carries this report; the fourth cannot be cleared from this base and is not cleared by
-fabricating a change. Item by item:
+ran twice. Before the report commit (`logs/check-1.log`, `CHECK_EXIT=1`) it reported four
+FAILs; after it (`logs/check-2.log`, `CHECK_EXIT=1`) one remains:
 
-- **FAIL "commits on the branch - nothing committed since the base"** — this commit. The
-  report is the only file it adds.
-- **FAIL "report … cluster-ci-c2a6f17439812f7f.md - missing"** — this file.
-- **FAIL "report has a 'Self-check' section"** — this section.
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-ci-c2a6f17439812f7f.md
+  FAIL  tests added or changed
+  PASS  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+Item by item:
 - **FAIL "tests added or changed"** — **accepted, not fixed.** The only honest change this
-  base admits is the two-line edit to a file that is not in it. Adding the file to make the
+  base admits is the three-line edit to a file that is not in it. Adding the file to make the
   counter green would re-add cluster 2896's test and conflict on the train (section 5).
 - **? The regression test FAILS with the product change reverted and PASSES with it** — the
   regression is the repository's own Qt 5 guard, and it is decisive *on the offending file*,
@@ -262,13 +284,27 @@ fabricating a change. Item by item:
    target 4205/6944 before anyone sees the guard's one-line diagnosis. A pre-build CI step
    would have named the offending file in seconds. Infrastructure, and outside this finding's
    edit.
-2. **`Qt5QStringListAssignCheck.confirm_findings` can drop a real finding.**
+2. **`Qt5QStringListAssignCheck.confirm_findings` can drop a real finding — measured.**
    `tests/Qt5QStringListAssignCheck.py:346-357` discards a finding whose translation unit
    compiles clean against the *host's* Qt 5. A violation inside `#if defined(Q_OS_WIN)` is
-   therefore invisible on a POSIX host — this file survived only because line 126, in the
-   `#else` branch, is also ambiguous. A file whose sole violation were Windows-guarded would
-   pass the guard on Linux and break `windows-arm64`. Worth a finding of its own; not this
-   one's cause, so not changed.
+   therefore invisible on a POSIX host. I built a one-file fixture whose only ambiguous
+   assignment is Windows-guarded:
+
+   ```
+   $ python3 tests/Qt5QStringListAssignCheck.py --root $TMPDIR/guardhole --build-dir /nonexistent
+   tests/src/core/WindowsOnlyProbeTest.cpp:6: bare braced list assigned to QStringList (Plan)
+   Qt5QStringListAssignCheck: 1 finding(s), 1 confirmed by a Qt 5 compile            EXIT=1
+   $ python3 tests/Qt5QStringListAssignCheck.py --root $TMPDIR/guardhole --build-dir $TMPDIR/guardhole-build
+   Qt5QStringListAssignCheck: PASS (no bare QStringList brace assignments)            EXIT=0
+   ```
+
+   `logs/guards-3.log` — the same file, the same scan, red without a compile database and
+   green with one, on a host where `Q_OS_WIN` is false. This file survived only because
+   line 126, in the `#else` branch, is also ambiguous; a file whose sole violation were
+   Windows-guarded would pass the guard on Linux and break `windows-arm64` exactly as this
+   one did. Worth a finding of its own. **Not changed here**: the drop step exists to
+   suppress scan false positives, so removing it needs evidence about which current findings
+   are false positives — a separate job, and it is not the cause of this failure.
 3. `6d6ac18c5a` (cluster 2896) says it "drop[s] the QSKIP", and the file it left behind
    cannot compile with Qt 5 at all, so the test it repaired has never run on the
    `windows-arm64` leg. Noted for the owning lane.
