@@ -2395,6 +2395,12 @@ list(APPEND LMMS_TESTS src/gui/InspectorAddInsertCaptureTest.cpp)
 # real Window menu's own "Track Manager..." entry, the shared list it opens, and its CPU (%) column rendered by
 # the product's window.screenshot command (the dialogs the sweep's screenshots show, driven from the product).
 list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
+# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the AudioFileProcessor view's
+# ATTACK / RELEASE / VOICES captions, rendered by the real view and held to WCAG AA between each
+# caption's ink and the backdrop it was drawn on. Registered LAST for the same reason as the tests
+# above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
+# only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -3210,6 +3216,9 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# Q050-156: the sampler-take tests load the real AudioFileProcessor and SlicerT modules.
 		OR LMMS_TEST_NAME STREQUAL "SamplerTakeTest"
 		OR LMMS_TEST_NAME STREQUAL "SamplerTakeGuiTest"
+		# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the caption-contrast
+		# regression renders the real AudioFileProcessor view, so it loads that module too.
+		OR LMMS_TEST_NAME STREQUAL "AudioFileProcessorViewTest"
 		# Q050-263: the per-slice test loads the real SlicerT module.
 		OR LMMS_TEST_NAME STREQUAL "SlicerTSliceControlsTest"
 		# Cluster new-p12-315: the playhead regression loads the audiofileprocessor module to render a note.
@@ -3478,6 +3487,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "ScriptDawBindingTest")
 		add_dependencies(${LMMS_TEST_NAME} bassbooster amplifier)
+	endif()
+
+	# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the caption-contrast case
+	# renders the build's own audiofileprocessor module, so a targeted build of the test must build it -
+	# otherwise the view cannot be created and the case would fail for a reason unrelated to the captions.
+	if(LMMS_TEST_NAME STREQUAL "AudioFileProcessorViewTest" AND TARGET audiofileprocessor)
+		add_dependencies(${LMMS_TEST_NAME} audiofileprocessor)
 	endif()
 
 	# Q050-020: the MIDI export test loads the midiexport module through the plug-in factory.
