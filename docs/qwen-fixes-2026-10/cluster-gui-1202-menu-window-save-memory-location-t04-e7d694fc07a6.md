@@ -123,6 +123,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-menu-window-save-mem
 | The new case alone + its picture | `cd build/tests && ZENE_SAVE_LOCATION_FORM_SHOT=<L>/shots/save-memory-location-form.png ./CommandFormTest theSaveMemoryLocationFormLeavesOutTheRawCommandId > <L>/test-7-shot.log` | **0** (3 passed, 0 failed, 0 skipped; PNG 32668 bytes) |
 | GUI harness (socket) | `cd <L> && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<wt>/tests python3 gui-drive.py <wt>/build/zene shots > <L>/gui-2.log` | **0** (4/4 checks ok) |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <L>/gates-1.log` | 0, `RESULT: PASS` (8 PASS, 0 FAIL) |
+| Final rerun on the committed tree | `cd build/tests && ctest -R '^CommandFormTest$' --output-on-failure > <L>/test-8-final.log` | **0** (`100% tests passed out of 1`) |
+| Pre-submit check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1202-... > <L>/submit-1.log` and again after the docs commit (`<L>/submit-2.log`) | 0 and 0, `RESULT: PASS - submit` (5 PASS, 0 FAIL, 5 ASK answered below) |
 
 ## GUI evidence
 
