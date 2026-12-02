@@ -427,3 +427,95 @@ void RackMacrosTest::aNoOpSharedParameterMacroPairDoesNotConsumeUndo() {
 	QVERIFY(macros.removeMacro(yMacro));
 	QVERIFY(macros.removeMacro(xMacro));
 }
+/*! A write record's "index" is the written target's own position in its
+ *  macro's target list - the number macroJson reports for that target, and the
+ *  one rack.macro_target_remove takes - so a record can be traced back to the
+ *  bind it came from. Rack cluster new-p16-27: the pair/set replies built every
+ *  record with a literal 0, so a macro's SECOND target was reported as its
+ *  first. The macro a record belongs to is not in the record and never was: it
+ *  is the axis the record is grouped under, which names it. */
+void RackMacrosTest::writeRecordsNameTheirOwnTarget() {
+	RackMacros& macros = rackUnderTest().macros();
+	// A filler keeps the two axes off index 0, so a record's index cannot be
+	// right by accident.
+	const int filler = macros.addMacro(QStringLiteral("Write record filler"), 0.5f);
+	const int xMacro = macros.addMacro(QStringLiteral("Write record X"), 0.0f);
+	const int yMacro = macros.addMacro(QStringLiteral("Write record Y"), 0.0f);
+	QVERIFY(filler >= 0 && xMacro >= 0 && yMacro >= 0);
+	QCOMPARE(macros.addTarget(xMacro, targetOf(kGainName, 0.0f, 1.0f)), 0);
+	QCOMPARE(macros.addTarget(xMacro, targetOf(kPanName, 0.0f, 1.0f)), 1);
+	QCOMPARE(macros.addTarget(yMacro, targetOf(kPanName, 0.0f, 1.0f)), 0);
+	FloatModel* const gain = gainModel();
+	FloatModel* const pan = panModel();
+	QVERIFY(gain != nullptr && pan != nullptr);
+	gain->setValue(50.0f);
+	pan->setValue(0.0f);
+
+	const ControlResult pair = revtest::run(QStringLiteral("rack.macro_set_pair"),
+		{{QStringLiteral("channel"), underTestChannel()}, {QStringLiteral("x_macro"), macroId(xMacro)},
+			{QStringLiteral("x_value"), 0.25}, {QStringLiteral("y_macro"), macroId(yMacro)},
+			{QStringLiteral("y_value"), 0.75}});
+	QVERIFY2(pair.ok, qPrintable(pair.errorMessage));
+	const QJsonObject xAxis = pair.result.value(QStringLiteral("x")).toObject();
+	const QJsonObject yAxis = pair.result.value(QStringLiteral("y")).toObject();
+	// The axis names the macro; that is where a record's macro comes from.
+	QCOMPARE(xAxis.value(QStringLiteral("macro")).toString(), macroId(xMacro));
+	QCOMPARE(yAxis.value(QStringLiteral("macro")).toString(), macroId(yMacro));
+	// The record names the target: X wrote its two targets as 0 and 1.
+	const QJsonArray xWrites = xAxis.value(QStringLiteral("writes")).toArray();
+	QCOMPARE(static_cast<int>(xWrites.size()), 2);
+	const QJsonObject firstX = xWrites.at(0).toObject();
+	const QJsonObject secondX = xWrites.at(1).toObject();
+	QCOMPARE(firstX.value(QStringLiteral("index")).toInt(), 0);
+	QCOMPARE(firstX.value(QStringLiteral("parameter")).toString(), QString::fromLatin1(kGainName));
+	QCOMPARE(secondX.value(QStringLiteral("index")).toInt(), 1);
+	QCOMPARE(secondX.value(QStringLiteral("parameter")).toString(), QString::fromLatin1(kPanName));
+	QCOMPARE(static_cast<float>(secondX.value(QStringLiteral("written")).toDouble()), -50.0f);
+	// Y's only target is its own index 0, and it wrote after X did.
+	const QJsonArray yWrites = yAxis.value(QStringLiteral("writes")).toArray();
+	QCOMPARE(static_cast<int>(yWrites.size()), 1);
+	QCOMPARE(yWrites.at(0).toObject().value(QStringLiteral("index")).toInt(), 0);
+	QCOMPARE(static_cast<float>(yWrites.at(0).toObject().value(QStringLiteral("previous")).toDouble()), -50.0f);
+	QCOMPARE(static_cast<float>(yWrites.at(0).toObject().value(QStringLiteral("written")).toDouble()), 50.0f);
+
+	// The pair is still ONE honest undo step, and it puts both models back.
+	REV_UNDO_OR_FAIL();
+	QCOMPARE(gain->value(), 50.0f);
+	QCOMPARE(pan->value(), 0.0f);
+
+	// The other path into the same write: rack.macro_set reports X's second
+	// target as index 1 too.
+	const ControlResult set = revtest::run(QStringLiteral("rack.macro_set"),
+		{{QStringLiteral("channel"), underTestChannel()}, {QStringLiteral("macro"), macroId(xMacro)},
+			{QStringLiteral("value"), 0.5}});
+	QVERIFY2(set.ok, qPrintable(set.errorMessage));
+	QCOMPARE(set.result.value(QStringLiteral("macro")).toString(), macroId(xMacro));
+	const QJsonArray setWrites = set.result.value(QStringLiteral("writes")).toArray();
+	QCOMPARE(static_cast<int>(setWrites.size()), 2);
+	QCOMPARE(setWrites.at(1).toObject().value(QStringLiteral("index")).toInt(), 1);
+	QCOMPARE(setWrites.at(1).toObject().value(QStringLiteral("parameter")).toString(), QString::fromLatin1(kPanName));
+	REV_UNDO_OR_FAIL();
+
+	// A target that cannot resolve leaves a gap, so the record names its own
+	// target index - 1 - and not its position in the returned list, which is 0.
+	RackMacroTarget gone = targetOf(kGainName, 0.0f, 1.0f);
+	gone.effect = 7;
+	const int skipping = macros.addMacro(QStringLiteral("Write record skipping"), 0.0f);
+	QVERIFY(skipping >= 0);
+	QCOMPARE(macros.addTarget(skipping, gone), 0);
+	QCOMPARE(macros.addTarget(skipping, targetOf(kGainName, 0.0f, 1.0f)), 1);
+	const ControlResult skipped = revtest::run(QStringLiteral("rack.macro_set"),
+		{{QStringLiteral("channel"), underTestChannel()}, {QStringLiteral("macro"), macroId(skipping)},
+			{QStringLiteral("value"), 0.5}});
+	QVERIFY2(skipped.ok, qPrintable(skipped.errorMessage));
+	const QJsonArray skippedWrites = skipped.result.value(QStringLiteral("writes")).toArray();
+	QCOMPARE(static_cast<int>(skippedWrites.size()), 1);
+	QCOMPARE(skipped.result.value(QStringLiteral("skipped")).toInt(), 1);
+	QCOMPARE(skippedWrites.at(0).toObject().value(QStringLiteral("index")).toInt(), 1);
+	REV_UNDO_OR_FAIL();
+
+	QVERIFY(macros.removeMacro(skipping));
+	QVERIFY(macros.removeMacro(yMacro));
+	QVERIFY(macros.removeMacro(xMacro));
+	QVERIFY(macros.removeMacro(filler));
+}

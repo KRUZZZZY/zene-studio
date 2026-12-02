@@ -328,8 +328,9 @@ auto RackMacros::apply(int index, Rack& rack, bool journalWrites) -> std::vector
 	// a value already; a macro list that carries one anyway writes nothing.
 	if (!isFiniteMacroValue(entry->value)) { return writes; }
 
-	for (const RackMacroTarget& target : entry->targets)
+	for (std::size_t i = 0; i < entry->targets.size(); ++i)
 	{
+		const RackMacroTarget& target = entry->targets[i];
 		// A window that carries a number that is not a number would write one
 		// into the model: the fraction below is NaN, and so is the value. The
 		// target is skipped, like one that no longer resolves.
@@ -349,6 +350,7 @@ auto RackMacros::apply(int index, Rack& rack, bool journalWrites) -> std::vector
 
 		RackMacroWrite write;
 		write.target = target;
+		write.index = static_cast<int>(i);
 		write.previous = model->value<float>();
 		write.written = written;
 

@@ -190,6 +190,13 @@ private slots:
 
 	//! One undo restores a parameter shared by both axes to its pre-pair value.
 	void aNoOpSharedParameterMacroPairDoesNotConsumeUndo();
+
+	//! Every write record a macro command reports names the TARGET's own
+	//! position in its macro's list - the index macroJson reports for that
+	//! target - so a caller can tell which of the macro's targets was written.
+	//! rack.macro_set_pair groups each record under the axis that wrote it, so
+	//! the record itself never has to carry a macro.
+	void writeRecordsNameTheirOwnTarget();
 };
 
 #include "RackMacrosTestParts1.h"

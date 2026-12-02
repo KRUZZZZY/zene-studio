@@ -65,7 +65,7 @@ MacroApplied applyMacroValue(Rack& rack, const QString& channelId, int macro, fl
 	{
 		out.undo.parameters.emplace_back(write.target, write.previous);
 		out.redo.parameters.emplace_back(write.target, write.written);
-		QJsonObject entry = macroTargetJson(write.target, 0);
+		QJsonObject entry = macroTargetJson(write.target, write.index);
 		entry.insert(QStringLiteral("previous"), static_cast<double>(write.previous));
 		entry.insert(QStringLiteral("written"), static_cast<double>(write.written));
 		out.writes.append(entry);
