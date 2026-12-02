@@ -117,8 +117,8 @@ The gates ran from the worktree root:
 - **Cause and callers:** `loadModel` is connected to the Load button
   (`NeuralAmpControlDialog.cpp:73-74`) and called by `browseForModel` only for a non-empty selection
   (`:92-96`). Its only action is `NeuralAmpControls::setModelPath` (`NeuralAmpControls.cpp:61-65`),
-  whose other caller is the dialog; `loadSettings` calls the effect directly and already forwarded
-  empty. `NeuralAmpEffect::setModelPath`'s other caller is the constructor's `LMMS_NAM_MODEL` default
+  whose only caller in the tree is this dialog; `loadSettings` calls the effect directly and already
+  forwarded empty. `NeuralAmpEffect::setModelPath`'s other caller is the constructor's `LMMS_NAM_MODEL` default
   (`NeuralAmpEffect.cpp:79-89`); the empty branch there is unchanged. `saveSettings` still writes the
   control's path verbatim, so after a clear it writes `model=""` - the value `loadSettings` already
   reads back as "no model".
@@ -134,8 +134,8 @@ The gates ran from the worktree root:
   real `QPushButton` found in the real `NeuralAmpControlDialog`, after typing into the real
   `QLineEdit`, and records the resulting widget state in `new-p23-181-loaded.png` (path shown,
   `loaded B [WaveNet 0.5.0] ...`) and `new-p23-181-cleared.png` (empty field, `no model loaded`).
-- **Verdict evidence:** REAL is supported by the `HEAD` early return at
-  `plugins/NeuralAmp/NeuralAmpControlDialog.cpp:103-106` and the contract at
+- **Verdict evidence:** REAL is supported by the base commit's early return
+  (`git show e7d694fc0:plugins/NeuralAmp/NeuralAmpControlDialog.cpp`, lines 103-106) and the contract at
   `plugins/NeuralAmp/NeuralAmpEffect.h:81-83`; the reverse-patch test fails when that early return is
   restored.
 
