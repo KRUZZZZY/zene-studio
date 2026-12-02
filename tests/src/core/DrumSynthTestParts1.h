@@ -175,6 +175,27 @@ void DrumSynthTest::emptyEnvelopeFieldIgnoresAnEarlierParse() {
 	QVERIFY2(render(emptyPath) == expected,
 		"an empty envelope level must be stored as zero, not kept from an earlier parse");
 }
+void DrumSynthTest::unpairedEnvelopeValueUsesZeroTime() {
+	// An envelope value without a comma never writes a time point. The envelope rows are
+	// thread local and outlive one file, so the earlier file's 1000 sample duration must not
+	// become this file's duration: the missing time is zero, as in the "0,100" twin.
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+	const QString earlierPath = directory.filePath(QStringLiteral("earlier-envelope.ds"));
+	const QString unpairedPath = directory.filePath(QStringLiteral("unpaired-envelope.ds"));
+	const QString literalPath = directory.filePath(QStringLiteral("zero-time-envelope.ds"));
+	QVERIFY(writeToneFixture(earlierPath, QStringLiteral("1000,100")));
+	QVERIFY(writeToneFixture(unpairedPath, QStringLiteral("100")));
+	QVERIFY(writeToneFixture(literalPath, QStringLiteral("0,100")));
+
+	QVERIFY(!render(earlierPath).empty());
+	const auto unpaired = render(unpairedPath);
+	QVERIFY(!unpaired.empty());
+	const auto expected = render(literalPath);
+	QVERIFY(!expected.empty());
+	QVERIFY2(unpaired == expected,
+		"an envelope without a point pair must use a zero time, not the duration of an earlier file");
+}
 void DrumSynthTest::noiseBandStepCountStaysDefinedForOutOfRangeQuotients() {
 	// The step quotient is converted to an int only when it is finite and in range; NaN and
 	// out-of-range values take the defined results below instead of an undefined conversion.

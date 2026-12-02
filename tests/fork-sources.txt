@@ -4353,3 +4353,4 @@ src/core/ControlHistoryWalk.h
 # height its own layout asks for at the width it gets (fork-NEW regression, real application over a 1600x1000 screen).
 tests/src/gui/MixerPopOutFitTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.md
+docs/qwen-fixes-2026-10/cluster-new-p20-44.md
