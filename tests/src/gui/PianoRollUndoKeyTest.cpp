@@ -47,9 +47,11 @@
 #include "MainWindow.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "NoteEditor.h"
 #include "NoteTransformActions.h"
 #include "PianoRoll.h"
 #include "Song.h"
+#include "SubWindow.h"
 #include "Track.h"
 
 using namespace lmms;
@@ -150,20 +152,49 @@ private slots:
 		randomize->trigger();
 		QVERIFY2(!allAtStart(m_clip), "Randomize velocities changed no velocity");
 
-		QWidget* shell = getGUI()->mainWindow();
-		shell->raise();
-		shell->activateWindow();
-		QVERIFY(QTest::qWaitForWindowActive(shell));
-		QApplication::setActiveWindow(shell);
-		m_window->setFocus();
-		QWindow* keyWindow = shell->windowHandle();
-		QVERIFY(keyWindow != nullptr);
-		QTest::keyClick(keyWindow, Qt::Key_Z, Qt::ControlModifier);
+		QVERIFY(pressCtrlZIn(m_window));
 
 		QTRY_VERIFY2(allAtStart(m_clip), "Ctrl+Z left the randomized velocities applied");
 	}
 
+	//! The sweep's setup: the classic roll popped out into its own top-level window, the Ctrl+Z typed there.
+	void ctrlZInADetachedPianoRollWindowRestoresRandomizedVelocities()
+	{
+		auto* frame = qobject_cast<SubWindow*>(m_window->parentWidget());
+		QVERIFY(frame != nullptr);
+		getGUI()->noteEditor()->setClip(m_clip);  // the docked Note Editor shows the same clip, as in the sweep
+		frame->setDetached(true);
+		m_window->show();
+		QVERIFY(QTest::qWaitForWindowExposed(m_window));
+		QVERIFY(m_window->isWindow());
+		setNoteTransformPrompt([](const QString&, const QString&, double, double, double, int) { return 0.5; });
+		selectEveryNote(m_clip);
+		QAction* randomize = actionTitled(m_window, QObject::tr("Randomize velocities..."));
+		QVERIFY(randomize != nullptr);
+		randomize->trigger();
+		QVERIFY2(!allAtStart(m_clip), "Randomize velocities changed no velocity");
+
+		QVERIFY(pressCtrlZIn(m_window));
+
+		QTRY_VERIFY2(allAtStart(m_clip), "Ctrl+Z in the detached piano roll left the randomized velocities applied");
+	}
+
 private:
+	//! Delivers Ctrl+Z to @a target's own window, as a typed key does. False if the window cannot be driven.
+	bool pressCtrlZIn(QWidget* target)
+	{
+		QWidget* window = target->window();
+		window->raise();
+		window->activateWindow();
+		if (!QTest::qWaitForWindowActive(window)) { return false; }
+		QApplication::setActiveWindow(window);
+		target->setFocus();
+		QWindow* keyWindow = window->windowHandle();
+		if (keyWindow == nullptr) { return false; }
+		QTest::keyClick(keyWindow, Qt::Key_Z, Qt::ControlModifier);
+		return true;
+	}
+
 	QTemporaryDir m_home;
 	Track* m_track = nullptr;
 	MidiClip* m_clip = nullptr;
