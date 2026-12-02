@@ -3521,6 +3521,10 @@ tests/src/gui/ExportProjectDialogPresetTest.cpp
 # is derived by the recipe. Held by the arranger's lane-child rendering, fold/hide,
 # deletion and the agent surface.
 tests/src/gui/AutomationLaneChildGuiTest.cpp
+# cluster gui-1202-session-c-automation-lanes-track-childre (2026-12): the arranger keeps the row
+# order after an undone removal. Split from AutomationLaneChildGuiTest, which Gate 7 keeps at its
+# 500-code-line limit; held by the drawn row order after the real Actions-menu removal and Ctrl+Z.
+tests/src/gui/AutomationLaneUndoOrderGuiTest.cpp
 # cluster new-p12-181-port (2026-10): UPnP initial mapping must use the requested lease; fix and report.
 docs/qwen-fixes-2026-10/cluster-new-p12-181-port.md
 # cluster new-p12-151-port (2026-10): NES audio-thread note-state allocation fix and verification report (fork-NEW).

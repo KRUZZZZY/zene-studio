@@ -1528,6 +1528,8 @@ set(LMMS_TESTS
 	src/gui/FolderSummaryLaneTest.cpp
 	# 0.5.0 L06 (Q050-022): a lane is drawn as a collapsible child under its owner in the arranger.
 	src/gui/AutomationLaneChildGuiTest.cpp
+	# gui-1202 (UX B18): an undone removal draws the restored rows back at their own place, not at the end.
+	src/gui/AutomationLaneUndoOrderGuiTest.cpp
 	# 0.5.0 L04 (Q050-283.1): the Song Editor's Add neutral track button makes a drawn neutral row.
 	src/gui/HybridTrackGuiTest.cpp
 	# 0.5.0 L04 (Q050-283.2): the row's Actions menu assigns an instrument, makes it neutral and restores it.
@@ -3256,6 +3258,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# 0.5.0 L06 (Q050-022): the lane-child tests load a real instrument's parameter.
 		OR LMMS_TEST_NAME STREQUAL "AutomationLaneChildrenTest"
 		OR LMMS_TEST_NAME STREQUAL "AutomationLaneChildGuiTest"
+		# gui-1202: the undone-removal row order loads a real instrument, whose parameter the lane takes.
+		OR LMMS_TEST_NAME STREQUAL "AutomationLaneUndoOrderGuiTest"
 		# 0.5.0 W3 engine: post-fader inserts and chain.receive load the build's amplifier and receiver modules.
 		OR LMMS_TEST_NAME STREQUAL "W3EngineTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTest"
