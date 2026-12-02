@@ -369,6 +369,9 @@ private slots:
 
 	void anUnrepresentableSeekKeepsDecoderProgress();
 
+	//! cluster new-p16-255: a time that is not a number, or is infinite, is refused without decoding on.
+	void aNonFiniteTimeIsRefusedWithoutDecodingOn();
+
 	void thePumpAnswersOnTheInterfaceThread();
 
 	void thePumpRetriesAPathAfterItsFirstOpenFails();

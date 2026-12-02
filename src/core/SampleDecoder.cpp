@@ -53,6 +53,7 @@ std::atomic<std::uint64_t> s_fullDecodeCallsForTesting{0};
 std::atomic<std::uint64_t> s_limitedDecodeCallsForTesting{0};
 std::atomic<bool> s_failNextOggReadForTesting{false};
 std::atomic<int> s_oggCloseCallsForTesting{0};
+std::atomic<std::int64_t> s_oggLargestReadRequestForTesting{0};
 #endif
 
 using Decoder = std::optional<SampleDecoder::Result> (*)(const QString&);
@@ -107,14 +108,24 @@ auto oggVorbisCallbacks() -> const ov_callbacks&
 	return s_callbacks;
 }
 
+//! The most frames one ov_read_float call is asked for. ov_read_float takes an int, so asking for the
+//! whole length of a long file (more than INT_MAX frames) narrowed to a wrong or negative request.
+//! libvorbisfile hands back at most one decoded block per call anyway.
+constexpr std::int64_t MaxOggReadFrames = 4096;
+
 //! Reads from an Ogg Vorbis file. ov_read_float hands back PLANAR data: output[c][i] is channel
 //! c's i-th frame. The test seam makes the next read report an error, the way a corrupt file does.
-auto oggReadFloat(OggVorbis_File* file, float*** output, std::size_t length) -> long
+auto oggReadFloat(OggVorbis_File* file, float*** output, std::int64_t length) -> long
 {
+	length = std::min(length, MaxOggReadFrames);
 #ifdef LMMS_TESTING
 	if (s_failNextOggReadForTesting.exchange(false)) { return -1; }
+	if (length > s_oggLargestReadRequestForTesting.load(std::memory_order_relaxed))
+	{
+		s_oggLargestReadRequestForTesting.store(length, std::memory_order_relaxed);
+	}
 #endif
-	return ov_read_float(file, output, length, nullptr);
+	return ov_read_float(file, output, static_cast<int>(length), nullptr);
 }
 
 //! Releases libvorbisfile's decoder state when the decoder returns - the error paths too. The
@@ -256,7 +267,7 @@ auto decodeSampleOggVorbis(const QString& audioFile) -> std::optional<SampleDeco
 
 	while (true)
 	{
-		auto samplesRead = oggReadFloat(&vorbisFile, &output, static_cast<std::size_t>(numSamples));
+		auto samplesRead = oggReadFloat(&vorbisFile, &output, numSamples);
 
 		if (samplesRead < 0) { return std::nullopt; }
 		else if (samplesRead == 0) { break; }
@@ -481,6 +492,16 @@ void SampleDecoder::resetOggCloseCountForTesting()
 auto SampleDecoder::oggCloseCountForTesting() -> int
 {
 	return s_oggCloseCallsForTesting.load(std::memory_order_relaxed);
+}
+
+void SampleDecoder::resetOggLargestReadRequestForTesting()
+{
+	s_oggLargestReadRequestForTesting.store(0, std::memory_order_relaxed);
+}
+
+auto SampleDecoder::oggLargestReadRequestForTesting() -> std::int64_t
+{
+	return s_oggLargestReadRequestForTesting.load(std::memory_order_relaxed);
 }
 #endif // LMMS_TESTING
 

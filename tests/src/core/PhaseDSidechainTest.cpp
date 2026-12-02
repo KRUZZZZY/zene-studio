@@ -103,6 +103,14 @@ bool nearValue(float actual, float expected, float eps = 1.0e-6f)
 	return std::fabs(actual - expected) <= eps;
 }
 
+//! Feed the listed channels with DC and render one period; returns the master mean level.
+double renderFed(PeriodHarness& harness, std::initializer_list<std::pair<int, float>> feeds)
+{
+	for (const auto& feed : feeds) { feedDc(harness, feed.first, feed.second); }
+	const std::vector<SampleFrame>& out = harness.render();
+	return meanAbs(out, 0, static_cast<int>(harness.fpp()));
+}
+
 class CountingLfoController : public LfoController
 {
 public:
@@ -1362,6 +1370,118 @@ private slots:
 			QByteArrayLiteral("a7348883c00f4f81640c7f0f022a02d4ed706e60312431da5fcf5024d18c5a69"));
 		evidence("Q050_161_INSTRUMENTED_RENDER hits=%d allocations=%llu sha256=%s", s_cacheHits.load(),
 			static_cast<unsigned long long>(allocations), rendered.constData());
+	}
+
+	//! Soloing a channel must keep its sidechain sources processing, so the
+	//! soloed channel's detector still hears them, while they stay inaudible.
+	void soloKeepsASidechainSourceFeedingTheDetector()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 3) { mixer->createChannel(); }
+
+		auto* probe = new TapProbeEffect(chainOf(mixer, 2));
+		chainOf(mixer, 2)->appendEffect(probe);
+		QVERIFY(mixer->createSidechainSend(1, 2, 1.0f, SidechainTapPoint::PreFader) != nullptr);
+
+		PeriodHarness harness(mixer);
+		const double baselineB = renderFed(harness, {{2, 0.1f}});
+		const double baselineAB = renderFed(harness, {{1, 0.5f}, {2, 0.1f}});
+		evidence("SOLO_SC_A baselineB=%.6f baselineAB=%.6f", baselineB, baselineAB);
+		QVERIFY2(baselineAB > baselineB + 0.3, "the baseline does not separate A from B");
+
+		probe->reset();
+		mixer->mixerChannel(2)->m_soloModel.setValue(true);
+		const double soloed = renderFed(harness, {{1, 0.5f}, {2, 0.1f}});
+		const bool sawSidechain = probe->sawSidechain();
+		const float key = probe->firstL();
+		const bool aMuted = mixer->mixerChannel(1)->m_muteModel.value();
+		evidence("SOLO_SC_A soloMaster=%.6f probeSaw=%d probeFirstL=%.6f aMuteModel=%d",
+			soloed, sawSidechain ? 1 : 0, key, aMuted ? 1 : 0);
+
+		mixer->mixerChannel(2)->m_soloModel.setValue(false);
+		const double restored = renderFed(harness, {{1, 0.5f}, {2, 0.1f}});
+		const bool aMutedAfter = mixer->mixerChannel(1)->m_muteModel.value();
+		evidence("SOLO_SC_A restoredMaster=%.6f aMuteModelAfter=%d", restored, aMutedAfter ? 1 : 0);
+
+		QVERIFY2(sawSidechain, "the soloed channel's detector saw no sidechain");
+		QVERIFY2(nearValue(key, 0.5f), qPrintable(QString("detector signal %1 != 0.5: the "
+			"muted sidechain source did not process under solo").arg(key)));
+		QVERIFY2(aMuted, "the sidechain source's mute model must stay set under solo");
+		QVERIFY2(std::fabs(soloed - baselineB) < 1.0e-4, qPrintable(QString("solo master "
+			"%1 != B-only baseline %2: the sidechain source is audible").arg(soloed).arg(baselineB)));
+		QVERIFY2(std::fabs(restored - baselineAB) < 1.0e-4, qPrintable(QString("unsolo master "
+			"%1 != A+B baseline %2").arg(restored).arg(baselineAB)));
+		QVERIFY2(!aMutedAfter, "unsolo must restore the source's mute model");
+	}
+
+	//! The upstream of a sidechain source (here a regular send into it) keeps
+	//! processing as well, otherwise the source itself has nothing to key on.
+	void soloKeepsTheUpstreamOfASidechainSourceProcessing()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 4) { mixer->createChannel(); }
+
+		auto* probe = new TapProbeEffect(chainOf(mixer, 2));
+		chainOf(mixer, 2)->appendEffect(probe);
+		QVERIFY(mixer->createChannelSend(3, 1, 1.0f) != nullptr);
+		QVERIFY(mixer->createSidechainSend(1, 2, 1.0f, SidechainTapPoint::PreFader) != nullptr);
+
+		PeriodHarness harness(mixer);
+		const double baselineB = renderFed(harness, {{2, 0.1f}});
+		const double baselineXB = renderFed(harness, {{3, 0.5f}, {2, 0.1f}});
+		evidence("SOLO_SC_B baselineB=%.6f baselineXB=%.6f", baselineB, baselineXB);
+		QVERIFY2(baselineXB > baselineB + 0.3, "the baseline does not separate X from B");
+
+		probe->reset();
+		mixer->mixerChannel(2)->m_soloModel.setValue(true);
+		const double soloed = renderFed(harness, {{3, 0.5f}, {2, 0.1f}});
+		const bool sawSidechain = probe->sawSidechain();
+		const float key = probe->firstL();
+		const bool xMuted = mixer->mixerChannel(3)->m_muteModel.value();
+		const bool aMuted = mixer->mixerChannel(1)->m_muteModel.value();
+		evidence("SOLO_SC_B soloMaster=%.6f probeSaw=%d probeFirstL=%.6f xMute=%d aMute=%d",
+			soloed, sawSidechain ? 1 : 0, key, xMuted ? 1 : 0, aMuted ? 1 : 0);
+
+		mixer->mixerChannel(2)->m_soloModel.setValue(false);
+
+		QVERIFY2(sawSidechain, "the soloed channel's detector saw no sidechain");
+		QVERIFY2(nearValue(key, 0.5f), qPrintable(QString("detector signal %1 != 0.5: the "
+			"upstream of the sidechain source did not process under solo").arg(key)));
+		QVERIFY2(xMuted && aMuted, "the upstream and the source must stay muted in the UI");
+		QVERIFY2(std::fabs(soloed - baselineB) < 1.0e-4, qPrintable(QString("solo master "
+			"%1 != B-only baseline %2: X or A is audible").arg(soloed).arg(baselineB)));
+	}
+
+	//! A source the user muted before the solo stays silent: unchanged behaviour.
+	void aUserMutedSidechainSourceStaysSilentUnderSolo()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 3) { mixer->createChannel(); }
+
+		auto* probe = new TapProbeEffect(chainOf(mixer, 2));
+		chainOf(mixer, 2)->appendEffect(probe);
+		QVERIFY(mixer->createSidechainSend(1, 2, 1.0f, SidechainTapPoint::PreFader) != nullptr);
+
+		PeriodHarness harness(mixer);
+		const double baselineB = renderFed(harness, {{2, 0.1f}});
+
+		mixer->mixerChannel(1)->m_muteModel.setValue(true);
+		probe->reset();
+		mixer->mixerChannel(2)->m_soloModel.setValue(true);
+		const double soloed = renderFed(harness, {{1, 0.5f}, {2, 0.1f}});
+		const float key = probe->firstL();
+		evidence("SOLO_SC_C baselineB=%.6f soloMaster=%.6f probeFirstL=%.6f", baselineB, soloed, key);
+
+		mixer->mixerChannel(2)->m_soloModel.setValue(false);
+		mixer->mixerChannel(1)->m_muteModel.setValue(false);
+
+		QVERIFY2(nearValue(key, 0.0f), qPrintable(QString("detector signal %1 != 0: a source "
+			"the user muted must stay silent under solo").arg(key)));
+		QVERIFY2(std::fabs(soloed - baselineB) < 1.0e-4, qPrintable(QString("solo master "
+			"%1 != B-only baseline %2").arg(soloed).arg(baselineB)));
 	}
 
 private:

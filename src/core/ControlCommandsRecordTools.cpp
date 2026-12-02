@@ -28,6 +28,8 @@
  *    runs - through transport.punch_set / punch_clear, so the region and its undo are theirs;
  *  - record.remaining (WF-085): how long the free disk space lasts at the rate the armed routes write. */
 
+#include <cmath>
+
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QMap>
@@ -74,7 +76,13 @@ ControlResult metronomeOptions(const QJsonObject& args)
 	const metronomeoptions::Options before = metronomeoptions::options();
 	metronomeoptions::Options next = before;
 	const double requestedLevel = args.value(QStringLiteral("level")).toDouble(before.level);
-	if (requestedLevel < 0.0 || requestedLevel > 2.0) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2")); }
+	// NaN is neither < 0 nor > 2, so the range alone let it through and the command stored a level the
+	// caller never asked for (setOptions bounds NaN to 1) and recorded an undo step for it. A level is a
+	// real number in 0..2: anything else is refused, with nothing written.
+	if (!std::isfinite(requestedLevel) || requestedLevel < 0.0 || requestedLevel > 2.0)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2"));
+	}
 	next.level = static_cast<float>(requestedLevel);
 	next.accent = args.value(QStringLiteral("accent")).toBool(before.accent);
 	next.recordOnly = args.value(QStringLiteral("record_only")).toBool(before.recordOnly);
@@ -108,9 +116,17 @@ ControlResult punchHere(const QJsonObject& args)
 		return handlerOf(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), static_cast<double>(begin)},
 			{QStringLiteral("end"), static_cast<double>(here)}, {QStringLiteral("enabled"), true}});
 	}
-	// In: from here to the end of the song (punched out later, or at the song's end).
-	const tick_t end = std::max<tick_t>(here + 1, std::min<tick_t>(MaxSongLength,
-		Engine::getSong()->length() * TimePos::ticksPerBar() + TimePos::ticksPerBar()));  // review W3-batchA A4
+	// In: from here to the end of the song (punched out later, or at the song's end), clamped to
+	// the timeline. Each operand is clamped in 64-bit arithmetic before they are combined: a clip
+	// that ends near the top of tick_t gives the song a length in bars whose multiplication by a
+	// bar overflows int, and 'here + 1' overflows tick_t at its last tick. One tick past the play
+	// position is the command's own limit - punch_set clamps 'end' to MaxSongLength + 1 and
+	// refuses a region past the timeline - so a play head there still refuses, not wraps.
+	const qint64 songEnd = static_cast<qint64>(Engine::getSong()->length()) * TimePos::ticksPerBar()
+		+ TimePos::ticksPerBar();
+	const qint64 lastEnd = static_cast<qint64>(MaxSongLength) + 1;
+	const tick_t end = static_cast<tick_t>(std::max(std::min(static_cast<qint64>(here) + 1, lastEnd),
+		std::min(static_cast<qint64>(MaxSongLength), songEnd)));  // review W3-batchA A4
 	return handlerOf(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), static_cast<double>(here)},
 		{QStringLiteral("end"), static_cast<double>(end)}, {QStringLiteral("enabled"), true}});
 }

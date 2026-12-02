@@ -178,6 +178,7 @@ public:
 	//! one). processMessage also runs on the audio thread, where a log would allocate and lock, so the refusal is
 	//! only recorded there and this main-thread side reports it. Called from applyDeferredClientRequests(),
 	//! updateAudioBuffer(), processFinished() and the destructor.
+	//! A request whose arguments are not complete integers is reported as that: it carries no count to quote.
 	//! @return true when a refusal was waiting and has now been reported
 	bool reportRefusedChannelCounts();
 
@@ -270,7 +271,11 @@ public:
 	message waitForMessage( const message & _wm, bool _busyWaiting = false )
 	{
 		lock();
+		// A busy wait processes Qt events, and the deferred timer's pump would then read the very reply this
+		// wait is blocked on. The wait reads every message itself, so the pump stands down until it ends.
+		++m_explicitWaitDepth;
 		const message reply = RemotePluginBase::waitForMessage( _wm, _busyWaiting );
+		--m_explicitWaitDepth;
 		unlock();
 		return reply;
 	}
@@ -332,6 +337,9 @@ private:
 	std::atomic<bool> m_refusalPending{false};
 	std::atomic<int> m_refusedInCount{0};
 	std::atomic<int> m_refusedOutCount{0};
+	//! Whether the refused request carried argument(s) that are not complete integers, so there is no
+	//! count to quote when it is reported (cluster new-p14-252).
+	std::atomic<bool> m_refusedCountsMalformed{false};
 
 	//! Set by the audio thread when a client message needs main-thread work; read by the main thread, which
 	//! clears it under m_commMutex. The fields below are written only under m_commMutex (audio thread inside
@@ -460,6 +468,10 @@ private:
 	bool m_hostShutdownRequested = false;
 
 	QRecursiveMutex m_commMutex;
+
+	//! Number of waitForMessage() calls in progress. Read and written only under m_commMutex; pumpBeforeBuffer()
+	//! reads nothing while it is non-zero, so a nested event loop cannot take the reply a wait is blocked on.
+	int m_explicitWaitDepth = 0;
 
 	RemotePluginAudioPortsController* const m_audioPorts = nullptr;
 

@@ -27004,7 +27004,7 @@
         ],
         "type": "object"
       },
-      "description": "Take an interrupted capture's offer: report the material the journal recovered and mark the journal `restored`, so the next start stops offering it. The take's WAV is NOT moved, rewritten or deleted - the material stays exactly where the crash left it, and the result says so (`audio_untouched`). This verb only resolves the offer; record.recovery_place is the one that also puts the take on a new sample track, undoably. Reversible: the recorded inverse is record.journal_begin with the journal that was restored.",
+      "description": "Take an interrupted capture's offer: report the material the journal recovered and mark the journal `restored`, so the next start stops offering it. The take's WAV is NOT moved, rewritten or deleted - the material stays exactly where the crash left it, and the result says so (`audio_untouched`). This verb only resolves the offer; record.recovery_place is the one that also puts the take on a new sample track, undoably. Reversible: one undo step puts the journal back exactly as it was (frame count, project, track and start position included).",
       "group": "record",
       "id": "record.recovery_restore",
       "mutating": true,

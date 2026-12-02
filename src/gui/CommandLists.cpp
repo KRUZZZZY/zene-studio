@@ -63,8 +63,11 @@ ListSpec missingFiles(const QString& project)
 
 ListSpec vcaGroups()
 {
+	// gui-1201: member_names is the row's WHO - the name each member channel's strip shows. A
+	// count alone (member_count, kept beside it) said how many without saying which.
 	ListSpec out = spec("Groups", "vca.list", "groups", {QStringLiteral("id"), QStringLiteral("name"),
-		QStringLiteral("gain"), QStringLiteral("muted"), QStringLiteral("soloed"), QStringLiteral("member_count")});
+		QStringLiteral("gain"), QStringLiteral("muted"), QStringLiteral("soloed"), QStringLiteral("member_count"),
+		QStringLiteral("member_names")});
 	const QHash<QString, QString> group{{QStringLiteral("group"), QStringLiteral("id")}};
 	RowAction remove = act("Remove", "vca.remove", group);
 	remove.confirm = true;

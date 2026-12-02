@@ -416,6 +416,17 @@ bool SampleEditorDialog::splitStereoToFiles(SampleClip* clip, QWidget* parent, C
 	return true;
 }
 
+QAction* SampleEditorDialog::addOpenAction(QMenu* menu, SampleClip* clip)
+{
+	QAction* editor = menu->addAction(tr("Sample Editor..."));
+	editor->setProperty("controlCommand", QStringLiteral("sample.edit_range"));
+	QPointer<SampleClip> target = clip;
+	QObject::connect(editor, &QAction::triggered, menu, [target, menu] {
+		if (target) { openFor(target, menu->parentWidget()); }
+	});
+	return editor;
+}
+
 QAction* SampleEditorDialog::addSplitStereoAction(QMenu* menu, SampleClip* clip, bool enabled)
 {
 	QAction* split = menu->addAction(tr("Split Stereo to Two Mono Files..."));

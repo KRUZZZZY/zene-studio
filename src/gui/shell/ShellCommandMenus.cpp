@@ -320,10 +320,9 @@ void populateClip(QMenu* menu, Clip* clip)
 		add(menu, "Crop the Sample", "sample.crop", self, false);  // ED-155
 		add(menu, "Split into Loop Passes", "comp.split_passes", self, false);  // ED-167
 		add(menu, "Convert to MIDI Notes", "clip.audio_to_midi", self, false);  // ED-160
-		QAction* editor = menu->addAction(tr("Sample Editor..."));  // ED-156
-		editor->setProperty("controlCommand", QStringLiteral("sample.edit_range"));
-		const QPointer<SampleClip> sample = static_cast<SampleClip*>(clip);
-		QObject::connect(editor, &QAction::triggered, menu, [sample, menu] { if (sample) { SampleEditorDialog::openFor(sample, menu->parentWidget()); } });
+		// ED-156, gui-1201: the one Sample Editor entry both clip menus offer (SampleClipView's
+		// own arrangement menu calls the same function).
+		SampleEditorDialog::addOpenAction(menu, static_cast<SampleClip*>(clip));
 		add(menu, "Make the Sample Unique", "sample.make_unique", self, false);
 		clipSpeedEntries(menu, clip, self);  // ED-152 / ED-179
 		add(menu, "Split at the Play Position", "clip.split_at", with(with(self, "at", QStringLiteral("positions")), "positions",  // ED-005

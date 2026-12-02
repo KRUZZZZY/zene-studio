@@ -3254,6 +3254,9 @@ tests/src/tracks/SampleClipRubberBandTest.cpp
 # deterministic render per mode, and a project-file round trip across clips.
 tests/src/tracks/SampleClipWarpModesTest.cpp
 # Q050-036: the Warp mode context-menu items, driving the same warp.stretch.
+# gui-1201: the menu a person right-clicks on a sample clip in the arrangement offers
+# Sample Editor... and opens the editor on that clip - the entry the Inspector already had.
+tests/src/gui/SampleClipContextMenuTest.cpp
 tests/src/gui/SampleClipWarpModeMenuTest.cpp
 # 2026-10-12 (cluster new-p10-375): the SlicerT waveform endpoint regression test is fork-NEW.
 # It is named in both recipe copies above because tests/src/plugins is outside the core/tracks pathspec.
@@ -3801,6 +3804,8 @@ tests/control-drum-rack-pads.py
 
 # cluster new-p9-503 (2026-10): VibratingString oversampling-count regression test (fork-NEW).
 tests/src/plugins/VibratingStringTest.cpp
+# cluster new-p14-27 (BUG 12): an extreme but finite volume_db must not reach a zero fader as an infinity (fork-NEW).
+tests/src/core/MixerAdjustGainTest.cpp
 # cluster new-p23-25 (2026-10): regression for window.select during GuiApplication startup (fork-NEW).
 tests/src/gui/WindowSelectStartupTest.cpp
 tests/control-realtime-export.py
@@ -4320,3 +4325,7 @@ docs/qwen-fixes-2026-10/cluster-new-p10-378.md
 # delete and move, and stays put on Mixer::clear() and for an index the project lacks (fork-NEW regression).
 tests/src/core/PreviewOutputTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-174.md
+docs/qwen-fixes-2026-10/cluster-new-p14-181.md
+# cluster ci-fd7a243c2685c9ce (2026-11): the hosted macos-x86_64 Clang rejected a bare `Type(qualified::name())` statement in LinkAudioCodecTest.cpp as a declaration ([dcl.ambig.res]) while GCC accepts it; scans every test source for the shape and parses the real TU with a compiler that enforces the rule (ctest LinkAudioCodecClangParseCheck).
+tests/ci-fd7a243c-link-audio-codec-clang-parse-check.py
+docs/qwen-fixes-2026-10/cluster-ci-fd7a243c2685c9ce-port.md

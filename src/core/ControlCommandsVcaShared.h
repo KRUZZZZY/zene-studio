@@ -122,9 +122,14 @@ inline VcaGroup* resolveGroup(const QJsonObject& args, ControlResult* error)
 /*! One group's whole state, as every command of this group reports it.
  *
  *  Two sets, reported as data rather than as a count: `members` (the mixer
- *  channels the fader scales, each with the gain published into it right now -
- *  the number the audio path actually uses) and `tracks` (the edit set, by
- *  stable `trk-<n>` id). A track id that names no live track is reported in
+ *  channels the fader scales, each with the id it is addressed by, the NAME its
+ *  strip shows, and the gain published into it right now - the number the audio
+ *  path actually uses) and `tracks` (the edit set, by stable `trk-<n>` id).
+ *  `member_names` repeats the members' names as one plain list, because the
+ *  shared list surface draws a list of strings as "Lead, Pad" and a list of
+ *  records as raw JSON (CommandMetadata::valueText) - the Groups list has room
+ *  for one field per member, and a reader must see WHO is in the group, not
+ *  only how many. A track id that names no live track is reported in
  *  `missing_tracks` rather than dropped from `tracks`: the group does hold it
  *  (a delete does not rewrite a group's membership - see include/VcaGroup.h),
  *  and an agent that cannot see the difference between "not a member" and
@@ -142,6 +147,7 @@ inline QJsonObject groupState(VcaGroup* group)
 	out.insert(QStringLiteral("phase_locked"), group->isPhaseLocked());
 
 	QJsonArray members;
+	QJsonArray memberNames;
 	for (mix_ch_t member : group->members())
 	{
 		// A stale position has no live channel to report.
@@ -155,11 +161,18 @@ inline QJsonObject groupState(VcaGroup* group)
 		// caller is handed is the channel's OWN, so it still names that
 		// channel after a sibling channel is deleted.
 		entry.insert(QStringLiteral("channel"), control::channelIdOf(channel));
+		// The name its strip shows (MixerChannel::m_name, the field mixer.get_state
+		// reports): what a person reads in the Groups list, and what tells two members
+		// apart when an id does not. Both lists are built in this one pass, so a stale
+		// position is skipped from each alike and the two stay aligned.
+		entry.insert(QStringLiteral("name"), channel->m_name);
 		entry.insert(QStringLiteral("gain_for_member"),
 			static_cast<double>(channel->vcaGain()));
 		members.append(entry);
+		memberNames.append(channel->m_name);
 	}
 	out.insert(QStringLiteral("members"), members);
+	out.insert(QStringLiteral("member_names"), memberNames);
 	out.insert(QStringLiteral("member_count"), members.size());
 
 	QJsonArray tracks;
@@ -389,7 +402,7 @@ inline MixerChannel* memberChannel(const QJsonObject& args, VcaGroup* group, Con
 }
 
 //! The result schema of every command that replies with groupState() plus a
-//! few keys of its own: the group's fourteen fields (vca.create's reply shape)
+//! few keys of its own: the group's fifteen fields (vca.create's reply shape)
 //! and @a extras. Declared once so a command cannot publish a subset of the
 //! reply it actually sends (040/survey-fixes: eight vca.* commands did).
 inline QJsonObject groupStateSchema(QJsonObject extras = {})
@@ -404,6 +417,7 @@ inline QJsonObject groupStateSchema(QJsonObject extras = {})
 		{QStringLiteral("soloed"), control::booleanProperty()},
 		{QStringLiteral("phase_locked"), control::booleanProperty()},
 		{QStringLiteral("members"), control::arrayProperty()},
+		{QStringLiteral("member_names"), control::arrayProperty()},
 		{QStringLiteral("member_count"), control::integerProperty()},
 		{QStringLiteral("tracks"), control::arrayProperty()},
 		{QStringLiteral("track_count"), control::integerProperty()},
