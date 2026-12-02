@@ -104,6 +104,7 @@ at base `4a2f1a27cf`; ctest commands ran from `build/tests`. Logs are in
 | The `ctest -R` family (15 tests, every rebuilt target) | `ctest -R '^(RackMacrosTest\|RackZonesTest\|RackZoneRoutingTest\|RackZoneFeedRunTest\|RackTest\|UndoHonestyTest\|UndoHonestyStateTest\|XyPadPairTest\|CanvasKeyboardTest\|EffectDeviceMenuTest\|ItemListButtonsTest\|DeviceCopyTest\|DeviceMovesUndoTest\|DeviceToolsChainTest\|DeviceToolsTest)$' --output-on-failure` -> `test-6-family.log` (15/15 passed) | 0 |
 | Command and reversibility canaries | `ctest -R '^(ControlCommandsSnapshot\|ControlReversibilityTranscript)$' --output-on-failure` -> `test-7-canaries.log` (2/2 passed) | 0 |
 | Feature gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> `gate-1-feature-check.log` | 0 |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-27` -> `gate-2-submit-check.log` (`RESULT: PASS - submit`) | 0 |
 
 One wrong turn recorded for honesty: `cmake --build build --target
 ControlCommandsSnapshot --parallel 4` exited 2 (`build-6.log`, `No rule to make
@@ -141,7 +142,61 @@ EXIT=0
 
 ## Self-check
 
-(to be completed from `submit_check.py`)
+Answers to the six ASK items `submit_check.py` printed (`gate-2-submit-check.log`,
+`RESULT: PASS - submit`, `EXIT=0`):
+
+- **The regression test fails with the product change reverted and passes with it
+  (exit codes).** Product-only patch `logs/fix.patch` (three files, tests excluded)
+  reversed with `git apply -R` (`REVERSE_EXIT=0`), rebuilt (`build-4.log`,
+  `EXIT=0`), ran `ctest -R '^RackMacrosTest$'` -> `test-4-red-reversed.log`,
+  `EXIT=8`: `FAIL! RackMacrosTest::writeRecordsNameTheirOwnTarget ... Actual
+  (secondX...index): 0, Expected: 1, Loc: RackMacrosTestParts2.h(471)`. Restored
+  with `git apply` (`RESTORE_EXIT=0`), rebuilt (`build-5.log`, `EXIT=0`), same
+  command -> `test-5-green-restored.log`, `EXIT=0`. The unchanged suite also shows
+  it: the pre-fix run had `22 passed, 1 failed` (`test-1-red.log`), the post-fix
+  run `23 passed, 0 failed, 0 skipped` (`test-3-green-verbose.log`).
+- **The test is deterministic.** It uses injected values only: fixed macro values
+  `0.25/0.5/0.75`, the fixture's exact `0..100` and `-100..100` models, and exact
+  binary fractions (`25`, `-50`, `50`). No `QTest::qWait`, no `QElapsedTimer`, no
+  timestamps, no threads; the only seam is `control.undo` through
+  `REV_UNDO_OR_FAIL()` after each command (a synchronous registry call), and the
+  dead target is a fixed `effect = 7` that the fixture never creates. `0 skipped`
+  in the verbose run confirms no case silently declined to run.
+- **The fix is at the cause and complete.** `RackMacros::apply`
+  (`src/core/RackMacros.cpp:331-353`) is the only constructor of `RackMacroWrite`;
+  `applyMacroValue` (`src/core/ControlCommandsRackMacroPair.cpp:52-76`) is its only
+  reader, and both of its callers - `rack.macro_set`
+  (`ControlCommandsRackMacros.cpp:485`) and `rack.macro_set_pair`
+  (`ControlCommandsRackMacroPair.cpp:179-180`) - now report the true index; the test
+  drives both. Every other `macroTargetJson` caller already passed a target index:
+  `macroJson` (`src/core/ControlRackSupport.cpp:132`), `rack.macro_target_add` and
+  `rack.macro_target_remove` (`ControlCommandsRackMacros.cpp:337, 417, 421`).
+- **No collateral damage.** Nothing persisted changed: `RackMacroWrite` is a
+  return value, never saved, and `RackMacros::saveSettings`/`loadSettings` are
+  untouched, so old projects load exactly as before (the loader's own tests
+  `aProjectLoadedMacroIsValidated` and `removingAChainReindexesTheMacroTargets`
+  pass in the family run). No limit or check was added, so no caller can be
+  rejected by one. The reply grows no key and loses none: `index` existed and was
+  simply always 0.
+- **ALREADY-FIXED / FALSE-POSITIVE citation.** Not applicable: the verdict is
+  FIXED. The part of the finding that was wrong (that the second argument is the
+  writing macro) is cited in the first section: `include/ControlRackSupport.h:64-65`,
+  `src/core/ControlRackSupport.cpp:109-120, 132`,
+  `src/core/ControlCommandsRackMacroPair.cpp:133-138`.
+- **Sibling commands in the changed command files.** The sibling list is the
+  `rack.*` group. `rack.macro_set` and `rack.macro_set_pair` are the two callers of
+  the changed writer and both are fixed and tested. `rack.get_state`
+  (`macroJson`) and `rack.macro_target_add` / `rack.macro_target_remove` already
+  reported each target's own list index, which is exactly the field now filled
+  in; `rack.macro_add` and `rack.macro_remove` report a whole macro through
+  `macroJson` and never build a write record. `rack.add_chain`, `rack.remove_chain`
+  (which calls `RackMacros::reindexChains` and only drops or shifts targets) and
+  the layer family in `src/core/ControlCommandsRackLayers.cpp` (`rack.layer_add`,
+  `rack.layer_remove`, `rack.layer_set`, `rack.layers`, `rack.layer_zone_add`,
+  `rack.layer_zone_remove`, `rack.layer_zone_set`) never call `macroTargetJson` or
+  `applyMacroValue` - the only callers of either are the four sites named above -
+  so none of them is affected; `ControlCommandsSnapshot` passes unchanged
+  (`test-7-canaries.log`), which shows no id, schema or description moved.
 
 ## Other findings
 
