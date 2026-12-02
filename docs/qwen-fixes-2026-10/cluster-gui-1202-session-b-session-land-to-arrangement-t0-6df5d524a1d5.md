@@ -85,7 +85,7 @@ needed a rebuild beyond the two that carry the strings.
 | Failure: Land pressed with the ring empty (the repro's second half) | same test, third phase: the refusal names `Record to arrangement` and carries no key |
 | Normal path: the same press lands the take and the refusal clears | same test, second phase: `recordStop` then the same click - the status label is empty and the pass reports one clip (live run below: `'clips': 1`) |
 | Exhaustion: a full ring skips the open-starts refusal | unchanged code; `ControlSessionRecordLandTest::aRingThatFillsWhileCellsPlayStillLands` and `::aWorstCasePerformanceLandsWholly` in the family run |
-| Reconfiguration: grid shrink / column without a song track / removed cell | unchanged code; `ControlSessionRecordLandTest::aColumnWithoutASongTrackAndAnEmptySpanAreReportedNotLanded` and the removed-cell case, in the family run |
+| Reconfiguration: grid shrink / column without a song track / removed cell | unchanged code; `ControlSessionRecordLandTest::aColumnWithoutASongTrackAndAnEmptySpanAreReportedNotLanded`, `::aRemovedSceneCellIsReportedNotLandedWithTheGridCellReason` and `::aRemovedGridTrackCellIsReportedNotLandedWithTheGridCellReason`, in the family run |
 | Audio-thread constraints | no `process`/`play`/render/mixer symbol touched: both strings are built in a command handler that already built them, on the GUI caller's thread; nothing new allocates, locks, waits or logs on the audio thread |
 | Supported platforms | `QStringLiteral`, `QString::arg`, `QString::contains`, `QLatin1String` only - Qt 5.15-safe, no Qt-6-only API, no POSIX path handling, no `std::filesystem` |
 
