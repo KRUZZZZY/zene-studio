@@ -41,3 +41,11 @@ The one-line `trackGain(instrumentTrack())` glue in the VST3, CLAP and LV2 hosts
 - `InstrumentRoutingTestParts1.h` is over the 500-line limit at the base (579 lines); not touched beyond four argument edits.
 
 Delegation: Haiku ran the builds and test runs (green, red, final red, final green) and the plugin and family builds, and reported exit codes and failure lines; I checked the red/green results against the logs and wrote all product code, the test, and this report myself.
+
+## Self-check
+
+- **Red with the product change reverted, green with it:** red run EXIT=1 (`outputBusesFollowTheLayerMix`, `InstrumentRoutingTest.cpp:349`), red ctest EXIT=8; green run EXIT=0, green ctest EXIT=0 (table above; logs `test-red-final*.log`, `test-green-final*.log`; patch reversed and re-applied with `git apply`, both EXIT 0). The red build was EXIT 0, so the test fails on its behaviour assertion, not on a missing symbol.
+- **Deterministic:** no sleeps, timers or threads. It calls `InstrumentOutputBuses::deliver` directly on a block of fixed values (0.5, -0.25) with an explicit gain, on a fresh mixer channel, so the results are exact float compares (0.5 / 0.25 / -0.125 are exact in binary).
+- **Complete at the cause:** every caller of `deliver` and `send` was checked: VST3 (`Vst3Instrument.cpp:433`), CLAP (`ClapInstrument.cpp:354`), LV2 (`Lv2Instrument.cpp:261-270`) and the tests (`InstrumentRoutingTestParts1.h`); no others exist. All three hosts now use the one `trackGain` helper, so they cannot drift apart. The gain is the same atomic `publishMix` already writes, so mute, solo and level are all covered.
+- **No collateral damage:** gain 1 skips scaling, so an unlayered track's buses are bit-identical; a muted track still yields silence and advances the delay line as before; no track yields 1 as before. Nothing is saved or loaded differently (`InstrumentLayers` still stores the mix; `InstrumentOutputBuses` save/load untouched). No limit or check was added. No control command was added. Related family (`ctest` subset of 11 routing, plugin, layer, latency and bus tests) passed.
+- **Verdict is FIXED**, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
