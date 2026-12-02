@@ -58,7 +58,22 @@ environment-dependent test (unverified).
 
 ## Self-check
 
-(see the submit_check answers appended below, if any were asked)
+* **Red/green.** With the product change reverted (`git apply -R fix.patch`) `ctest -R LinkAudioStream` exited 8 and
+  only `receiveOnALanBindNeedsAPeer` failed (test-3.log); with it re-applied the same command exited 0 (test-4.log).
+  The red build (build-1.log, build-3.log) exited 0: the test uses only `configure()`, which exists on the base.
+* **Deterministic.** The test calls `configure()` and reads `report()`/`config()`: no packets, no sleeps, no
+  timing, no threads of its own. A refusal opens no socket; the accepted case binds 127.0.0.2:0 (OS-picked port).
+* **Complete.** Callers of the config: `ControlCommandsLinkAudio.cpp:94-110` builds the config and calls
+  `configure`, which runs `refusalOf` before anything is stopped, so the command path and any other caller get the
+  same refusal. The other path into the socket, `openSocket` (`LinkAudioSocket.cpp:127`), is only reached after
+  `refusalOf`. A peer set, receive off, or a loopback bind is unchanged. Source port is deliberately not checked (see above).
+* **No collateral.** The config is runtime-only (`AudioStreamConfig` appears in no save/load code under `src/`),
+  so projects and saved data are unaffected. Existing tests that receive with no peer all bind loopback and
+  pass (test-4.log, exit 0). Receive-only on a LAN bind with a peer, and send-only on any bind, still configure.
+* **Verdict is FIXED**, so no code-reference artifact is needed.
+* **Working tree.** `plugins/LadspaEffect/calf/veal` was already modified in the start-of-session git status
+  and is not part of this fix; I did not touch it (resetting a submodule could lose someone's work), so the
+  "working tree clean" check fails on it alone.
 
 ## Other findings
 
