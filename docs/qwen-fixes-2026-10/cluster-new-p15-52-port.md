@@ -93,6 +93,11 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-52-port.r2/
 | 4b restored build | `cmake --build build --target zene DeviceDspTest AudioResamplerRatioTest -j4 > <logs>/build-4-restored.log 2>&1; echo EXIT=$?` | `0` |
 | 4b restored run | `cd build/tests && ctest -R '^(DeviceDspTest\|AudioResamplerRatioTest)$' --output-on-failure > <logs>/test-5-restored-green.log 2>&1; echo EXIT=$?` | `0`; `100% tests passed out of 2` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gate-1.log 2>&1; echo EXIT=$?` | `0`; every row `PASS`, `RESULT: PASS` |
+| Final run (commit `046985c0d6`) | `cmake --build build --target zene DeviceDspTest AudioResamplerRatioTest -j4; echo BUILD_EXIT=$?; cd build/tests && ctest -R '^(DeviceDspTest\|AudioResamplerRatioTest)$' --output-on-failure; echo TEST_EXIT=$?` (log `<logs>/test-6-final-at-head.log`) | `BUILD_EXIT=0`, `TEST_EXIT=0`; `100% tests passed out of 2` |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-52-port > <logs>/submit-2.log 2>&1; echo EXIT=$?` | `0`; `RESULT: PASS - submit` |
+
+The commits that follow `046985c0d6` change only this report, so the product and test files
+the final run used are the ones on the branch tip.
 
 ## Self-check
 
