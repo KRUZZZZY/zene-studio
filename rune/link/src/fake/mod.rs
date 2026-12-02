@@ -118,12 +118,16 @@ mod console;
 #[cfg(unix)]
 pub mod racks;
 /// W9: chain wiring (`patcher.*`).
+#[cfg(unix)]
 pub mod patcher;
 /// W9: device options, the recorder, note delay, files opened in an instrument.
+#[cfg(unix)]
 mod options;
 /// W9: plug-in hosting (`oop.*`).
+#[cfg(unix)]
 mod hosting;
 /// W9: a layer instrument's parameters (`plugin.param_*` with plug-in `layer-<n>`).
+#[cfg(unix)]
 mod layers;
 
 #[cfg(unix)]

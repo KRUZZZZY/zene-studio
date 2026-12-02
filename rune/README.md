@@ -1647,8 +1647,9 @@ Tests: fake engine `devices_w9_tests.rs` (13), pure tests in `xy_pad.rs`, `patch
 `fit_tests.rs`; real engine `real_devices_w9_tests.rs` (8, on `real_w8_rig.rs`). The fake engine mirrors the
 measured answers and refusals in `link/src/fake/{racks,patcher,options,hosting,layers}.rs`.
 
-`MIN_TESTS` is 145 on this branch (139 at the base; the six Windows-visible tests added are the pure ones
-above and the fake's two).
+`MIN_TESTS` is 143 on this branch (139 at the base; the four Windows-visible tests added are the pure ones
+above; the fake engine's modules `racks`, `patcher`, `options`, `hosting` and `layers` are `cfg(unix)` like the
+rest of the fake, so the fake's two tests in `patcher.rs` run on Linux and macOS only).
 
 **Terra human-use review (W9): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
