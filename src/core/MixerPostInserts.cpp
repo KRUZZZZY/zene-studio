@@ -39,10 +39,12 @@ namespace
 
 const QString ElementName = QStringLiteral("postinserts");
 
-//! Whether a receiver of @a sender through @a route (nullptr: the master output) gets the baked signal.
+//! Whether a receiver of @a sender through @a route (nullptr: the master output) gets the baked signal. A
+//! feedback send reads the flag committed with its snapshot, never the sender's live one (another period).
 bool bakedFor(const MixerChannel& sender, const MixerRoute* route)
 {
-	return sender.m_postInserts.baked() && (route == nullptr || !route->feedback());
+	if (route != nullptr && route->feedback()) { return route->feedbackCommittedBaked(); }
+	return sender.m_postInserts.baked();
 }
 
 } // namespace
@@ -112,6 +114,19 @@ const SampleFrame* sendSource(const MixerChannel& sender, const MixerRoute& rout
 	const bool keptPreFader = sender.m_postInserts.baked() && route.preFader() && !route.feedback()
 		&& !sender.m_muted.load(std::memory_order_relaxed);
 	return keptPreFader ? sender.m_postInserts.preFader() : sender.m_buffer;
+}
+
+void writeFeedback(MixerChannel& sender, f_cnt_t frames)
+{
+	const bool baked = sender.m_postInserts.baked();
+	for (MixerRoute* route : sender.m_sends)
+	{
+		if (!route->feedback()) { continue; }
+		// sendSource's choice, taken now for the next period: a pre-fader send keeps the pre-fader copy.
+		const bool keptPreFader = baked && route->preFader();
+		route->writeFeedback(keptPreFader ? sender.m_postInserts.preFader() : sender.m_buffer, frames,
+			baked && !keptPreFader);
+	}
 }
 
 } // namespace postinserts
