@@ -434,7 +434,7 @@ fn param_search(p: &FProject, a: &Value) -> Reply {
 }
 
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
-    if let Some(r) = super::options::read(p, cmd, a).or_else(|| super::layers::read(p, cmd, a)) {
+    if let Some(r) = super::options::read(p, cmd, a).or_else(|| super::layers::read(p, cmd, a)).or_else(|| super::w15_mix::read(p, cmd, a)) {
         return Some(r);
     }
     Some(match cmd {
@@ -474,7 +474,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     if let Some(r) = device_tools(p, cmd, a) {
         return Some(r);
     }
-    if let Some(r) = super::options::edit(p, cmd, a).or_else(|| super::layers::edit(p, cmd, a)) {
+    if let Some(r) = super::options::edit(p, cmd, a).or_else(|| super::layers::edit(p, cmd, a)).or_else(|| super::w15_mix::edit(p, cmd, a)) {
         return Some(r);
     }
     if cmd == "plugin.unload" {

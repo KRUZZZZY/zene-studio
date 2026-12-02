@@ -27,7 +27,9 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W12: the Studio tab's reads take their enumerations from the one catalogue through this link.
     "livecode", "collab", "link", "clock", "surface", "osc", "theme", "session", "automation", "device", "mts",
     // W9: the chain canvas's wiring.
-    "patcher"];
+    "patcher",
+    // W15: the Console view's buses.
+    "bus"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).

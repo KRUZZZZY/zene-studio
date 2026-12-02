@@ -27,6 +27,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
             w.push((c.into(), json!({"channel": ch})));
         }
     }
+    w.extend(crate::w15_more::wants(s, selected_channel(s).as_ref().map(|x| x.1.as_str())));
     w
 }
 
@@ -221,5 +222,5 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
         Some((_, ch, name)) => r.child(strip_col(t, d, ch, name)),
         None => r.child(col().w(220.0).padding(8.0).fill(t.panel).child(note(t, "Select a strip or a track with a channel of its own: its strip settings show here"))),
     };
-    r.child(mixer_col(s, t, d, sel.as_ref().map(|x| x.1.as_str()))).child(vca_col(t, d, track)).child(hosting_col(t, d))
+    r.child(mixer_col(s, t, d, sel.as_ref().map(|x| x.1.as_str()))).child(crate::w15_more::tools_col(s, t, d, sel.as_ref().map(|x| x.1.as_str()))).child(vca_col(t, d, track)).child(hosting_col(t, d))
 }

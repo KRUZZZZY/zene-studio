@@ -310,7 +310,13 @@ mod real_devices_w9_tests;
 #[cfg(all(test, unix))]
 mod w15_tests;
 #[cfg(all(test, unix))]
+mod w15_mix_tests;
+#[cfg(all(test, unix))]
 mod real_w15_tests;
+#[cfg(all(test, unix))]
+mod real_w15_mix_tests;
+#[cfg(all(test, unix))]
+mod real_w15_sf2_tests;
 
 use std::time::Duration;
 
