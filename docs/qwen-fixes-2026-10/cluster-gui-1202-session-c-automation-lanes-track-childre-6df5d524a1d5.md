@@ -210,7 +210,9 @@ Qt-6-only API elsewhere, no `windows.h` names and no `std::filesystem`.
   `moveTrackToIndex` did not move a view.
   The role switch still needs its queued `moveTrackView` for the case where the view already exists;
   it is not a defect now and was left alone.
-- The previous session on this cluster left a driver whose checks (`arrangement.get_state`) read the
-  MODEL order, which was never wrong: it printed `PASS` both with and without the fix
-  (`$L/driver-after-fix.log`, `$L/driver-before-fix.log` in the old logs). Only the drawn rows
-  distinguish the two, which is why the regression test reads `SongEditor::trackViews()`.
+- A driver whose checks read `arrangement.get_state` cannot see this defect: that command reports the
+  MODEL order, which was always right. Measured this session: `$L/driver-step2-before-fix.log` (the
+  same driver, run on the build with `fix.patch` reverted, `DRIVER_BEFORE_FIX_EXIT=0` in
+  `$L/visual-exitcodes-step.log`) printed every check ok and `PASS`. Only the drawn rows distinguish
+  the two builds, which is why the regression test reads `SongEditor::trackViews()` and why the
+  screenshots above are the visual evidence.
