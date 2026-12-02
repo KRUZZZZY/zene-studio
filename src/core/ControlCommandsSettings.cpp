@@ -22,6 +22,7 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <QDomDocument>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
@@ -59,18 +60,13 @@ const QString UnsetSentinel = QStringLiteral("\u0001unset\u0001");
 //! ConfigManager::saveConfigFile() writes the class as an element name and the attribute as an attribute
 //! name, verbatim, so a name the format cannot hold (a space, a second slash, a namespace colon) makes the
 //! whole file unreadable at the next start - and ConfigManager::loadConfigFile() then leaves that file
-//! alone, so every setting in it is lost. Letters, digits, '_', '-' and '.' are what every config key uses.
+//! alone, so every setting in it is lost.
 bool isConfigName(const QString& name)
 {
-	if (name.isEmpty()) { return false; }
-	if (!name.at(0).isLetter() && name.at(0) != QLatin1Char('_')) { return false; }
-	for (const QChar character : name)
-	{
-		const bool allowed = character.isLetterOrNumber() || character == QLatin1Char('_')
-			|| character == QLatin1Char('-') || character == QLatin1Char('.');
-		if (!allowed) { return false; }
-	}
-	return true;
+	// Use the writer's name validation: Unicode character categories alone are
+	// neither sufficient nor necessary for a valid XML name. Colons are excluded
+	// because this config does not declare namespaces for arbitrary prefixes.
+	return !name.contains(QLatin1Char(':')) && !QDomDocument().createElement(name).isNull();
 }
 
 //! Splits a config key "<class>/<attribute>"; false when malformed.
@@ -93,8 +89,8 @@ bool splitKey(const QString& key, QString* cls, QString* attribute, ControlResul
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("'%1' is not a config key of the form <class>/<attribute>, e.g. "
 				"audioengine/audiodev: the class and the attribute are written into the config file as an "
-				"XML element name and an attribute name, so each may hold only letters, digits, '_', '-' "
-				"and '.'").arg(key));
+				"XML element name and an attribute name, so each must be a valid XML name without a colon")
+				.arg(key));
 		return false;
 	}
 	*cls = className;
