@@ -50,6 +50,16 @@ None.
 - Verdict backed by evidence seen this session: yes (citations above).
 - No regression test: none claimed, as no fix was made.
 - No control command added; no gate limit touched.
+- Regression test red/green: not applicable, no product change (NEEDS-CONTEXT). The submit check's
+  "tests added or changed" FAIL is expected for this verdict; adding a test for behaviour the docs declare
+  intended would be a test of a feature that does not exist.
+- Determinism: no test added.
+- Fix at cause / callers and siblings: no fix; the sibling mastering commands (`list_candidates`,
+  `get_state`, `run`) were checked and none applies a candidate.
+- Collateral damage: none, nothing changed (`git status` clean after commit).
+- Intended contract that shows the observed behaviour is by design: `ControlCommandsMasteringRun.cpp:419-420`,
+  `docs/AUTO-MASTERING.md:347-358`, `docs/KNOWN-LIMITATIONS.md:1786-1788`.
+- `submit_check.py` ran with EXIT=1 (only the tests-changed item), `feature_check.py` gates PASS.
 
 Delegation: none. The session needed only reading a few documented lines and a search; no build or test was
 run, so there was nothing for Haiku to run.
