@@ -65,6 +65,8 @@ public:
 	auto minimumSizeHint() const -> QSize override;
 
 	void toggleVisibility();
+	//! Shows the connector's own window and raises it (a window already open is brought forward, not hidden).
+	void showWindow();
 	void closeWindow();
 
 	/*! Q050-155.2: the device's control address (its chain's owner "ch-<n>"/"trk-<n>" and its "fx-<n>"). Once

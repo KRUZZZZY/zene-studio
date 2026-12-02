@@ -188,10 +188,16 @@ void PinConnector::toggleVisibility()
 	}
 	else
 	{
-		updateProperties();
-		m_scrollArea->show();
-		m_subWindow->show();
+		showWindow();
 	}
+}
+
+void PinConnector::showWindow()
+{
+	updateProperties();
+	m_scrollArea->show();
+	m_subWindow->show();
+	m_subWindow->raise();
 }
 
 void PinConnector::setControlAddress(const QString& target, const QString& device)
