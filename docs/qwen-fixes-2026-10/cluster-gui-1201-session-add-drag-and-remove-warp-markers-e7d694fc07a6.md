@@ -61,6 +61,10 @@ Read-first gates for a not-real verdict: this report cites code at `file:line`, 
 | ASK | Answer and evidence |
 | --- | --- |
 | Regression test fails without the fix and passes with it | Not applicable: FALSE-POSITIVE, no product change. The existing `SampleClipWarpEditTest::aDoubleClickAddsAMarkerAndOneOnAMarkerRemovesIt` and `SampleClipWarpRefusalTest` already cover the gesture. |
+| The test is deterministic | Not applicable: no test was added. The scratch runs used no sleeps or timers beyond the existing menu helper. |
+| The fix is at the cause and complete | Not applicable: no fix. The siblings (press, move, release, double-click, menu toggle) were read at the lines in the evidence table. |
+| No collateral damage | Not applicable: no product, save-format or limit change. |
+| FALSE-POSITIVE: code or contract | `src/gui/clips/SampleClipView.cpp:548-553, 785-791, 849, 867-870`; the run evidence is in "Reproduction attempts" (`logs/test-2.log`, `logs/test-5.log`). |
 | A GUI entry point changed, so a harness run and screenshot are needed | No `src/gui` file changed (`git status --short` is empty); the proof manifest holds a `code-reference` only. |
 
 ## Other findings
