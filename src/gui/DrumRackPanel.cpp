@@ -78,7 +78,7 @@ DrumRackPanel::DrumRackPanel(const QString& folderId, QWidget* parent) :
 	m_add->setToolTip(tr("A new pad playing a sample file, on the next free key"));
 	connect(m_add, &QToolButton::clicked, this, [this] {
 		const QString file = chooseSample();
-		if (!file.isEmpty()) { run(QStringLiteral("track.drum_rack_pad_add"), {{QStringLiteral("track"), m_folderId}, {QStringLiteral("sample"), file}}); }
+		if (!file.isEmpty()) { run(tr("Add Pad"), QStringLiteral("track.drum_rack_pad_add"), {{QStringLiteral("track"), m_folderId}, {QStringLiteral("sample"), file}}); }
 	});
 	actions->addWidget(m_add);
 	actions->addStretch(1);
@@ -108,20 +108,20 @@ QString DrumRackPanel::chooseSample()
 }
 
 
-ControlResult DrumRackPanel::run(const QString& command, const QJsonObject& args)
+ControlResult DrumRackPanel::run(const QString& label, const QString& command, const QJsonObject& args)
 {
 	const ControlResult result = ControlRegistry::instance()->invoke(command, args);
-	m_status->setText(result.ok ? tr("%1: done").arg(command) : result.errorMessage);
+	m_status->setText(result.ok ? tr("%1: done").arg(label) : result.errorMessage);
 	refresh();
 	return result;
 }
 
 
-void DrumRackPanel::setPad(int pad, const QString& field, const QJsonValue& value)
+void DrumRackPanel::setPad(int pad, const QString& label, const QString& field, const QJsonValue& value)
 {
 	if (const Row* row = rowAt(pad))
 	{
-		run(QStringLiteral("track.drum_rack_pad_set"), {{QStringLiteral("track"), row->track}, {field, value}});
+		run(label, QStringLiteral("track.drum_rack_pad_set"), {{QStringLiteral("track"), row->track}, {field, value}});
 	}
 }
 
@@ -168,7 +168,7 @@ void DrumRackPanel::addRow(int pad, const QString& track)
 	row.name->setAccessibleName(tr("Name of pad %1").arg(pad + 1));
 	row.name->setProperty("controlCommand", QStringLiteral("track.drum_rack_pad_set"));
 	connect(row.name, &QLineEdit::editingFinished, this, [this, pad, edit = row.name] {
-		if (edit->isModified()) { setPad(pad, QStringLiteral("name"), edit->text()); }
+		if (edit->isModified()) { setPad(pad, tr("Rename pad"), QStringLiteral("name"), edit->text()); }
 		edit->setModified(false);
 	});
 	row.key = new QSpinBox(this);
@@ -177,7 +177,7 @@ void DrumRackPanel::addRow(int pad, const QString& track)
 	row.key->setToolTip(tr("The note that plays the pad's sample at its own pitch"));
 	row.key->setProperty("controlCommand", QStringLiteral("track.drum_rack_pad_set"));
 	connect(row.key, &QSpinBox::editingFinished, this, [this, pad, box = row.key] {
-		if (box->value() != box->property("shownKey").toInt()) { setPad(pad, QStringLiteral("key"), box->value()); }
+		if (box->value() != box->property("shownKey").toInt()) { setPad(pad, tr("Set the trigger key"), QStringLiteral("key"), box->value()); }
 	});
 	row.sample = new QLabel(this);
 	row.sample->setAccessibleName(tr("Sample of pad %1").arg(pad + 1));
@@ -185,7 +185,7 @@ void DrumRackPanel::addRow(int pad, const QString& track)
 	row.replace->setAccessibleName(tr("Replace the sample of pad %1").arg(pad + 1));
 	connect(row.replace, &QToolButton::clicked, this, [this, pad] {
 		const QString file = chooseSample();
-		if (!file.isEmpty()) { setPad(pad, QStringLiteral("sample"), file); }
+		if (!file.isEmpty()) { setPad(pad, tr("Replace the sample"), QStringLiteral("sample"), file); }
 	});
 	m_grid->addWidget(row.name, pad, 0);
 	m_grid->addWidget(row.key, pad, 1);
@@ -259,8 +259,8 @@ void DrumRackPanel::fillEffectsMenu(QMenu* menu, const QJsonObject& pad)
 	{
 		QAction* action = add->addAction(device.name);
 		action->setProperty("controlCommand", QStringLiteral("plugin.load"));
-		connect(action, &QAction::triggered, this, [this, channel, id = device.id] {
-			run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), channel}, {QStringLiteral("device"), id}});
+		connect(action, &QAction::triggered, this, [this, channel, id = device.id, label = tr("Add %1").arg(device.name)] {
+			run(label, QStringLiteral("plugin.load"), {{QStringLiteral("target"), channel}, {QStringLiteral("device"), id}});
 		});
 	}
 	for (const QJsonValue& value : pad.value(QStringLiteral("chain")).toArray())
@@ -269,17 +269,19 @@ void DrumRackPanel::fillEffectsMenu(QMenu* menu, const QJsonObject& pad)
 		const QString id = effect.value(QStringLiteral("id")).toString();
 		const QString name = effect.value(QStringLiteral("display_name")).toString();
 		const bool enabled = effect.value(QStringLiteral("enabled")).toBool(true);
+		const QString bypassLabel = (enabled ? tr("Bypass %1") : tr("Switch %1 On")).arg(name);
+		const QString removeLabel = tr("Remove %1").arg(name);
 		menu->addSeparator();
-		QAction* bypass = menu->addAction(enabled ? tr("Bypass %1").arg(name) : tr("Switch %1 On").arg(name));
+		QAction* bypass = menu->addAction(bypassLabel);
 		bypass->setProperty("controlCommand", QStringLiteral("plugin.bypass"));
-		connect(bypass, &QAction::triggered, this, [this, channel, id, enabled] {
-			run(QStringLiteral("plugin.bypass"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), id},
+		connect(bypass, &QAction::triggered, this, [this, channel, id, enabled, bypassLabel] {
+			run(bypassLabel, QStringLiteral("plugin.bypass"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), id},
 				{QStringLiteral("bypass"), enabled}});
 		});
-		QAction* remove = menu->addAction(tr("Remove %1").arg(name));
+		QAction* remove = menu->addAction(removeLabel);
 		remove->setProperty("controlCommand", QStringLiteral("plugin.unload"));
-		connect(remove, &QAction::triggered, this, [this, channel, id] {
-			run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), id}});
+		connect(remove, &QAction::triggered, this, [this, channel, id, removeLabel] {
+			run(removeLabel, QStringLiteral("plugin.unload"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), id}});
 		});
 	}
 }
