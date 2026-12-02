@@ -52,6 +52,8 @@ pub enum Opens {
     Arrange,
     Devices,
     /// The engine has no command for it: the reason said.
+    /// Kept for a tool whose command the engine does not have; no row uses it today.
+    #[allow(dead_code)]
     Missing(&'static str),
     /// A view of the Studio panel (W12): with an engine, as the panel is.
     Studio(crate::studio::View),
@@ -60,7 +62,7 @@ pub enum Opens {
 /// The Qt Tools menu's entries, in its order (`ShellToolsMenu.cpp`), and where each lives in Rune.
 pub const TOOLS: &[(&str, Opens, &str)] = &[
     ("Controller Rack", Opens::Devices, "MIDI controller mappings and modulators (Devices > Control)"),
-    ("Project Notes", Opens::Missing("the engine has no command that reads or writes the project's notes"), "The project's notes"),
+    ("Project Notes", Opens::Panel(DockTab::W16(crate::w16::Tab::Notes)), "The project's notes (W16: project.notes_get and project.notes_set exist since the engine of 2026-12-02)"),
     ("Scales and Keymaps", Opens::Panel(DockTab::W4(crate::tools_ui::Panel::Harmony)), "Scales, keymaps and tuning (Harmony)"),
     ("Classic Piano Roll", Opens::Piano, "The piano roll"),
     ("Undo History", Opens::Panel(DockTab::History), "Every recorded command, undo to a row, limits"),

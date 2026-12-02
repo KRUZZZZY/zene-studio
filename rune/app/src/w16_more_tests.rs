@@ -218,3 +218,95 @@ fn the_xy_list_sets_each_axis_macro() {
     k(&mut r, Key::Text("-".into()));
     assert_eq!(status(&r), "Not done: a macro runs 0 to 100 %");
 }
+
+// ---- the project notes (`notes.rs`) ---------------------------------------------------------------
+
+fn press(r: &mut Rig, key: &str) {
+    assert!(r.rt.find(key).is_some(), "no control {key}");
+    let k = key.to_string();
+    r.rt.update(move |_, tx| tx.focus(k, true));
+    r.frames(1);
+    r.key(Key::Text(" ".into()), Mods::default());
+    r.settle();
+    r.frames(3);
+}
+fn notes_text(r: &Rig) -> String {
+    r.rt.state.w16.notes.text.text.clone()
+}
+fn type_notes(r: &mut Rig, text: &str) {
+    let t = text.to_string();
+    r.rt.update(move |s, _| s.w16.notes.text = rune::TextEdit::new(&t));
+    r.frames(2);
+}
+
+#[test]
+fn project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine() {
+    let mut r = Rig::new(arrangement());
+    r.settle();
+    let open = crate::command::action("file.project_notes").expect("File > Project Notes");
+    assert_eq!(open.menu, crate::state::MenuId::File);
+    r.run(open.command.clone());
+    r.settle();
+    r.frames(3);
+    assert_eq!(r.rt.state.dock_tab, crate::state::DockTab::W16(crate::w16::Tab::Notes));
+    assert_eq!(crate::notes::side_text(&r.rt.state), "Project notes: none yet");
+    assert_eq!(r.fe.count("project.notes_get"), 1, "read once when the panel opens, not every frame");
+    // Typed into the editor (the keyboard), then Save: one project.notes_set, one undo step.
+    r.rt.update(|_, tx| tx.focus("notes-text", true));
+    r.frames(2);
+    for ch in "Mix".chars() {
+        r.key(Key::Text(ch.to_string()), Mods::default());
+    }
+    assert_eq!(notes_text(&r), "Mix");
+    assert!(crate::notes::dirty(&r.rt.state));
+    type_notes(&mut r, "Mix & master\nby <Friday>");
+    let (d0, m0) = (r.fe.undo_depth(), r.fe.modified());
+    press(&mut r, "notes-save");
+    assert_eq!(last(&r, "project.notes_set"), json!({"text": "Mix & master\nby <Friday>"}));
+    assert_eq!(r.fe.project().w16.notes_html, "<p>Mix &amp; master<br/>by &lt;Friday&gt;</p>");
+    assert_eq!((r.fe.undo_depth() - d0, m0, r.fe.modified()), (1, false, true), "one undo step; the project is modified");
+    assert!(!crate::notes::dirty(&r.rt.state), "the editor is as the engine holds the notes");
+    // Save again: nothing changed, so nothing is sent (a no-change set upsets the real engine's journal).
+    let sent = r.fe.count("project.notes_set");
+    press(&mut r, "notes-save");
+    assert_eq!(r.fe.count("project.notes_set"), sent);
+    assert!(r.rt.state.w16.notes.said.starts_with("Nothing to save"), "{}", r.rt.state.w16.notes.said);
+    // Undo is the engine's, named; the editor follows.
+    let h = r.rt.state.engine.history().expect("the engine's history");
+    assert!(h.can_undo && h.undo_label.as_deref().is_some_and(|l| l == "Project: Notes Set"), "Undo names the step as the command surface titles it: {h:?}");
+    r.run(Command::Undo);
+    r.settle();
+    r.frames(3);
+    assert_eq!((r.fe.project().w16.notes_html.as_str(), notes_text(&r).as_str()), ("", ""));
+    // Notes with formatting from another client: shown as plain text, said, and Save asks before replacing it.
+    r.fe.apply("project.notes_set", json!({"html": "<p><b>Bold</b> plan</p>"})).unwrap();
+    r.settle();
+    r.frames(3);
+    assert_eq!(notes_text(&r), "Bold plan", "the editor follows another client's edit");
+    let status = |r: &Rig| r.rt.elements().iter().find(|e| e.key.as_deref() == Some("notes-status")).and_then(|e| e.label.clone()).unwrap_or_default();
+    press(&mut r, "notes-save");
+    assert!(r.rt.state.w16.notes.said.contains("formatting is kept"), "unchanged text is not sent: {}", r.rt.state.w16.notes.said);
+    type_notes(&mut r, "Bold plan, revised");
+    let sent = r.fe.count("project.notes_set");
+    press(&mut r, "notes-save");
+    assert!(r.rt.state.w16.notes.asking && r.fe.count("project.notes_set") == sent, "asked first: {}", status(&r));
+    assert!(r.rt.find("notes-save").is_none(), "the question replaces Save");
+    press(&mut r, "notes-save-sure");
+    assert_eq!(r.fe.project().w16.notes_html, "<p>Bold plan, revised</p>");
+    // Unsaved typing is not overwritten by another client's edit; Revert takes the engine's notes.
+    type_notes(&mut r, "mine, unsaved");
+    r.fe.apply("project.notes_set", json!({"text": "theirs"})).unwrap();
+    r.settle();
+    r.frames(3);
+    assert_eq!(notes_text(&r), "mine, unsaved");
+    press(&mut r, "notes-revert");
+    assert_eq!(notes_text(&r), "theirs");
+    // Longer than one command carries: refused here with the reason, nothing sent.
+    type_notes(&mut r, &"x".repeat(crate::notes::MAX_BYTES + 1));
+    let sent = r.fe.count("project.notes_set");
+    press(&mut r, "notes-save");
+    assert!(r.rt.state.w16.notes.said.starts_with("Not saved: the notes are 1000001 bytes"), "{}", &r.rt.state.w16.notes.said[..60]);
+    assert_eq!(r.fe.count("project.notes_set"), sent);
+    let v = crate::a11y_tests::violations(&r.rt, "the notes panel");
+    assert!(v.is_empty(), "{v:#?}");
+}

@@ -44,10 +44,12 @@ fn the_tools_button_lists_the_qt_tools_and_opens_their_panels() {
     assert!(v.is_empty(), "{v:#?}");
     click(&mut rt, "tool-win-9");
     assert_eq!((rt.state.dock_tab, rt.state.show_dock, rt.state.w10.more.tools_menu), (DockTab::W10(Tab::Clock), true, false), "Large Clock opens its panel and the menu closes");
-    // Project Notes: the engine has no command for it, and that is said rather than faked.
+    // Project Notes (wave 4, W16: the engine has project.notes_get and project.notes_set now): its panel,
+    // which on the demo says that the notes are the engine's.
     rt.update(|s, _| s.run(Command::W10(W10Cmd::More(MoreCmd::Tool(1)))));
     frames(&mut rt, 2);
-    assert!(rt.state.status.contains("Project Notes is not available") && rt.state.status.contains("no command"), "{}", rt.state.status);
+    assert_eq!((rt.state.dock_tab, rt.state.show_dock), (DockTab::W16(crate::w16::Tab::Notes), true));
+    assert!(crate::notes::side_text(&rt.state).contains("need an engine"), "{}", crate::notes::side_text(&rt.state));
     rt.update(|s, _| s.run(Command::W10(W10Cmd::More(MoreCmd::Tool(3)))));
     frames(&mut rt, 2);
     assert_eq!(rt.state.dock_tab, DockTab::PianoRoll);

@@ -113,6 +113,8 @@ pub struct FProject {
     pub w11: super::w11::FW11,
     /// W12: live code, theme roles, launcher bindings, ramps and switches, MPE, folders, Link, clock (`studio.rs`).
     pub w12: super::studio::FStudio,
+    /// W16 (wave 4): the project notes (`w16.rs`).
+    pub w16: super::w16::FW16,
     next: u64,
     next_ch: u64,
 }
@@ -266,6 +268,9 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        if let Some(r) = super::w16::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::w11::read(self, cmd, args) {
             return Some(r);
         }
@@ -346,6 +351,12 @@ impl FProject {
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        // W16: the project notes (modified only when they change).
+        if let Some(r) = super::w16::edit(self, cmd, a) {
+            let r = r?;
+            self.modified |= r["changed"] == true;
+            return Ok(Some(r));
+        }
         // W5 first: `project.settings` holds the time signature W2 also sets (one storage, `arr.sig`).
         if let Some(r) = super::projects_edit::edit(self, cmd, a) {
             let r = r?;

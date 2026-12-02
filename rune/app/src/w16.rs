@@ -11,6 +11,8 @@ use crate::table::{Ask, Hooks, Table, TableState};
 pub enum Tab {
     /// The item lists: a canvas's items as an editable table (Qt's List button, `window.item_list`).
     Lists,
+    /// The project notes (`notes.rs`; Qt's File > Project Notes).
+    Notes,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +24,9 @@ pub enum W16Cmd {
     ListInsert,
     ListRemove,
     ListClose,
+    /// The project notes: write the typed text into the project (`true`: formatting may be replaced).
+    NotesSave(bool),
+    NotesRevert,
 }
 
 #[derive(Default)]
@@ -38,6 +43,7 @@ pub struct ListUi {
 #[derive(Default)]
 pub struct W16Ui {
     pub list: ListUi,
+    pub notes: crate::notes::NotesUi,
 }
 
 /// The surfaces a list exists for.
@@ -59,7 +65,14 @@ pub fn list_table(s: &App) -> Result<Table, String> {
 /// The desk reads the shown list needs (the XY pad's rack), while the Lists tab shows.
 pub fn wants(s: &App) -> Vec<(String, serde_json::Value)> {
     let on = s.show_dock && s.dock_tab == DockTab::W16(Tab::Lists) && s.w16.list.surface == Surface::Xy;
-    crate::desk_ui::selected_channel(s).filter(|_| on).map(|c| ("rack.get_state".to_string(), serde_json::json!({"channel": c.1}))).into_iter().collect()
+    let mut w: Vec<_> = crate::desk_ui::selected_channel(s).filter(|_| on).map(|c| ("rack.get_state".to_string(), serde_json::json!({"channel": c.1}))).into_iter().collect();
+    w.extend(crate::notes::wants(s));
+    w
+}
+
+/// Once a frame: the notes editor follows the engine's notes. `true` when a view changed.
+pub fn poll(s: &mut App) -> bool {
+    crate::notes::poll(s)
 }
 
 /// The tools' reads the shown list needs (the take lanes' comp).
@@ -127,6 +140,7 @@ impl App {
                 }
             }
             W16Cmd::ListClose => self.list_ask(Ask::Close),
+            W16Cmd::NotesSave(_) | W16Cmd::NotesRevert => self.run_notes(c),
         }
     }
 
@@ -159,8 +173,8 @@ impl App {
     }
 }
 
-/// Script lines: `w16.list [SURFACE]`, `w16.list_key ROW COLUMN TEXT` (type into a cell),
-/// `w16.list_insert`, `w16.list_remove`.
+/// Script lines: `w16.list [SURFACE]`, `w16.list_insert`, `w16.list_remove`, `w16.notes`,
+/// `w16.notes_save [sure]`, `w16.notes_revert`.
 pub fn parse(id: &str, rest: &str) -> Option<Result<Command, String>> {
     let c = match id {
         "w16.list" if rest.is_empty() => W16Cmd::List(None),
@@ -168,6 +182,9 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<Command, String>> {
             Some(x) => W16Cmd::List(Some(x)),
             None => return Some(Err(format!("w16.list: no surface {rest} (clips, notes, controller, automation, comp, xy)"))),
         },
+        "w16.notes" => W16Cmd::Show(Tab::Notes),
+        "w16.notes_save" => W16Cmd::NotesSave(rest == "sure"),
+        "w16.notes_revert" => W16Cmd::NotesRevert,
         "w16.list_insert" => W16Cmd::ListInsert,
         "w16.list_remove" => W16Cmd::ListRemove,
         _ => return None,

@@ -19177,8 +19177,76 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The project notes - the free text a project carries (File > Project Notes): 'html' is the rich text as the project file holds it, 'text' the same without markup (one line per paragraph or line break) and 'empty' whether there is any text. Read-only.",
+"group": "project",
+"id": "project.notes_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"empty": {
+"type": "boolean"
+},
+"html": {
+"type": "string"
+},
+"text": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"html": {
+"type": "string"
+},
+"text": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Replace the project notes: give exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says whether they differ from what was there. Saved with the project, with or without the interface; one undo step.",
+"group": "project",
+"id": "project.notes_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"empty": {
+"type": "boolean"
+},
+"html": {
+"type": "string"
+},
+"text": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 495,
+"count": 497,
 "proto": 1
 }

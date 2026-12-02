@@ -16,6 +16,7 @@ fn w(c: W16Cmd) -> Command {
 pub fn panel_view(s: &App, t: &Theme, tab: Tab) -> El {
     match tab {
         Tab::Lists => lists_view(s, t),
+        Tab::Notes => crate::notes::view(s, t),
     }
 }
 
@@ -25,6 +26,7 @@ pub fn side_text(s: &App, tab: Tab) -> String {
             Ok(tb) => format!("{}: {} row{}", tb.title, tb.rows.len(), if tb.rows.len() == 1 { "" } else { "s" }),
             Err(why) => why,
         },
+        Tab::Notes => crate::notes::side_text(s),
     }
 }
 

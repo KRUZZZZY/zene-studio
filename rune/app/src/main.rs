@@ -122,6 +122,7 @@ mod w10_more;
 mod table;
 mod item_list;
 mod item_list_more;
+mod notes;
 mod w16;
 mod w16_ui;
 #[cfg(test)]
@@ -583,6 +584,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.engine.desk_want(&wants);
     // W10: keep-on-top asked of the window, ended tasks said, the smooth-scroll follow.
     changed |= crate::w10::poll(s, tx);
+    changed |= crate::w16::poll(s);
     // The Project panel's shown view says which reads it needs (W5); a requested system file dialog
     // is handed to Rune with this frame's Tx.
     let wants = crate::proj_ui::wants(s);

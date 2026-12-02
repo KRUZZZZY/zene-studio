@@ -282,7 +282,7 @@ pub fn noop(cmd: &str, r: &Value) -> bool {
     if cmd == "meter.set_peak_watch" {
         return r["enabled"] == r["previous_enabled"] && r["threshold_dbfs"] == r["previous_threshold_dbfs"];
     }
-    matches!(cmd, "theme.reset" | "theme.set_token" | "theme.import" | "device.mpe_set" | "automation.ramp_set" | "plugin.paths_set" | "script.set_memory_budget") && r["changed"] == false
+    matches!(cmd, "theme.reset" | "theme.set_token" | "theme.import" | "device.mpe_set" | "automation.ramp_set" | "plugin.paths_set" | "script.set_memory_budget" | "project.notes_set") && r["changed"] == false
 }
 
 /// The journalled W12 edits.

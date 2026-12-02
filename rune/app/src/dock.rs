@@ -73,8 +73,9 @@ pub fn view(s: &App, t: &Theme) -> El {
         // W10: the manual and the large clock (every platform; the track manager needs an engine).
         .child(tab("Manual", &icons::LIBRARY, DockTab::W10(crate::w10::Tab::Manual), "tab-manual"))
         .child(tab("Clock", &icons::TIMER, DockTab::W10(crate::w10::Tab::Clock), "tab-clock"))
-        // W16: the item lists (every platform: the demo's clips and notes list too).
-        .child(tab("Lists", &icons::LIST_FILTER, DockTab::W16(crate::w16::Tab::Lists), "tab-lists"));
+        // W16: the item lists (every platform: the demo's clips and notes list too) and the project notes.
+        .child(tab("Lists", &icons::LIST_FILTER, DockTab::W16(crate::w16::Tab::Lists), "tab-lists"))
+        .child(tab("Notes", &icons::LIBRARY, DockTab::W16(crate::w16::Tab::Notes), "tab-notes"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
