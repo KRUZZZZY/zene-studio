@@ -205,6 +205,8 @@ pub enum Command {
     Studio(crate::studio::StudioCmd),
     /// The shell (wave 3, W10, `w10.rs`): manual and context help, views, floating panels, clock, track manager.
     W10(crate::w10::W10Cmd),
+    /// The shell, wave 4 (W16, `w16.rs`): the item lists.
+    W16(crate::w16::W16Cmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -772,6 +774,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         id if id.starts_with("proj.") => C::Proj(crate::proj::parse(id, rest)?),
         id if id.starts_with("pt.") => C::Pt(crate::ptools::parse(id, rest)?),
         id if id.starts_with("studio.") => crate::studio::parse(id, rest)?,
+        id if crate::w16::parse(id, rest.trim()).is_some() => crate::w16::parse(id, rest.trim()).unwrap_or_else(|| Err(String::new()))?,
         id if crate::w10::parse(id, rest.trim()).is_some() => crate::w10::parse(id, rest.trim()).unwrap_or_else(|| Err(String::new()))?,
         id if crate::w7_ui::parse(id, rest).is_some() => crate::w7_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?,
         id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
@@ -1280,6 +1283,7 @@ impl App {
             C::W7(c) => self.run_w7(c),
             C::Studio(c) => self.run_studio(c),
             C::W10(c) => self.run_w10(c),
+            C::W16(c) => self.run_w16(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

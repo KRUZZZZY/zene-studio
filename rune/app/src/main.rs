@@ -118,6 +118,13 @@ mod w10_help;
 mod w10_lib;
 mod w10_lib_ui;
 mod w10_more;
+// W16 (wave 4): the reusable table, the item lists, the shell's wave-4 panels.
+mod table;
+mod item_list;
+mod w16;
+mod w16_ui;
+#[cfg(test)]
+mod w16_tests;
 #[cfg(test)]
 mod w10_tests;
 #[cfg(test)]
@@ -777,6 +784,10 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.palette.is_some() {
         return ui::palette_key(s, ev, tx);
+    }
+    // W16: a focused table's keys are its own (`table.rs`), never a project shortcut.
+    if tx.focused().is_some_and(|k| k.starts_with("tbl-")) && table::owns(ev) {
+        return false;
     }
     // W10: F1 (Help for This), Shift+F1 (What's This?), and Escape out of What's This? or the tool menu.
     if crate::w10::on_key(s, ev, tx) {

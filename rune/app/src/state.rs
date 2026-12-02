@@ -58,6 +58,8 @@ pub enum DockTab {
     Studio,
     /// W10: the manual, the large clock, the track manager (`w10.rs`).
     W10(crate::w10::Tab),
+    /// W16 (wave 4): the item lists (`w16.rs`).
+    W16(crate::w16::Tab),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,6 +323,8 @@ pub struct App {
     pub studio: crate::studio::StudioUi,
     /// W10: the shell's manual, views, floating panel, track manager and indicators (`w10.rs`).
     pub w10: crate::w10::W10Ui,
+    /// W16 (wave 4): the item lists and the shell's wave-4 panels (`w16.rs`).
+    pub w16: crate::w16::W16Ui,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -443,6 +447,7 @@ impl App {
             ptools: Default::default(),
             studio: Default::default(),
             w10: Default::default(),
+            w16: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

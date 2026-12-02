@@ -33,6 +33,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Tools => Command::Pt(crate::ptools::PtCmd::Show(None)),
             DockTab::Studio => Command::Studio(crate::studio::StudioCmd::Show(None)),
             DockTab::W10(p) => Command::W10(crate::w10::W10Cmd::Show(p)),
+            DockTab::W16(p) => Command::W16(crate::w16::W16Cmd::Show(p)),
             tab => Command::Surface(crate::surface_ui::SurfaceCmd::Show(tab)),
         })
     };
@@ -50,6 +51,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Tools => label(crate::ptools_ui::side_text(s), T_SMALL, t.text_dim).key("tools-side"),
         DockTab::Studio => label("Live code, collaboration, sync, controllers, ramps, accessibility check", T_SMALL, t.text_dim).key("studio-side"),
         DockTab::W10(p) => label(crate::w10_ui::side_text(s, p), T_SMALL, t.text_dim).key("w10-side"),
+        DockTab::W16(p) => label(crate::w16_ui::side_text(s, p), T_SMALL, t.text_dim).key("w16-side"),
         DockTab::Commands => label(s.surface_ui.cmd.clone().unwrap_or_else(|| "Every engine command, with a form".into()), T_SMALL, t.text_dim).key("commands-side"),
         _ => label(crate::shell_ui::side_text(s), T_SMALL, t.text_dim).key("shell-side"),
     };
@@ -70,7 +72,9 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(tab("Rec Options", &icons::MIC, DockTab::W4(crate::tools_ui::Panel::Capture), "tab-capture"))
         // W10: the manual and the large clock (every platform; the track manager needs an engine).
         .child(tab("Manual", &icons::LIBRARY, DockTab::W10(crate::w10::Tab::Manual), "tab-manual"))
-        .child(tab("Clock", &icons::TIMER, DockTab::W10(crate::w10::Tab::Clock), "tab-clock"));
+        .child(tab("Clock", &icons::TIMER, DockTab::W10(crate::w10::Tab::Clock), "tab-clock"))
+        // W16: the item lists (every platform: the demo's clips and notes list too).
+        .child(tab("Lists", &icons::LIST_FILTER, DockTab::W16(crate::w16::Tab::Lists), "tab-lists"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
@@ -119,5 +123,6 @@ pub fn body(s: &App, t: &Theme, tab: DockTab) -> El {
         DockTab::Tools => crate::ptools_ui::view(s, t),
         DockTab::Studio => crate::studio_ui::view(s, t),
         DockTab::W10(p) => crate::w10_ui::panel_view(s, t, p),
+        DockTab::W16(p) => crate::w16_ui::panel_view(s, t, p),
     }
 }
