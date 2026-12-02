@@ -42,6 +42,7 @@
 #include "ArrangementEdits.h"
 #include "ClipEditsMenu.h"
 #include "ClipEffectsDialog.h"
+#include "SampleEditorDialog.h"
 #include "EffectChain.h"
 #include "ClipTransients.h"
 #include "ControlRegistry.h"
@@ -117,6 +118,11 @@ void SampleClipView::constructContextMenu(QMenu* cm)
 	/*contextMenu.addAction( embed::getIconPixmap( "record" ),
 				tr( "Set/clear record" ),
 						m_clip, SLOT(toggleRecord()));*/
+
+	// gui-1201: the documented entry ("Sample Editor (a clip's menu, Sample Editor...)", manual)
+	// on the menu a person actually right-clicks. The Inspector's clip menu calls the same
+	// function, so both offer one entry.
+	SampleEditorDialog::addOpenAction(cm, m_clip);
 
 	cm->addAction(
 		embed::getIconPixmap("flip_x"),

@@ -134,6 +134,18 @@ void registerTunerCommands(ControlRegistry& registry)
 	set.resultSchema = objectProperty();
 	set.handler = [](const QJsonObject& args) {
 		const double reference = args.value(QStringLiteral("reference_hz")).toDouble(440.0);
+		// NaN and the infinities pass the schema's "number" type check (isDouble is true
+		// for all three) and the two comparisons below (every comparison with NaN is
+		// false), so a non-finite reference would be stored in g_reference and every
+		// later reading divided by it: the reply's reference_hz would answer as no
+		// number and the note conversion as no key. A reference this engine cannot mean
+		// is refused, typed, before any tuner state changes.
+		if (!std::isfinite(reference))
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("'reference_hz' is %1, not a finite number: it is the pitch every "
+					"reading is measured against").arg(reference));
+		}
 		if (reference < MinReference || reference > MaxReference)
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'reference_hz' is 400..480"));

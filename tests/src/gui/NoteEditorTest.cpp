@@ -29,6 +29,8 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QPainter>
+#include <QStyle>
+#include <QStyleOptionComboBox>
 #include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
@@ -69,6 +71,27 @@ bool undo() { return invoke(QStringLiteral("control.undo")).ok; }
 //! How far into the key column the tonic's mark reaches and the narrower mark of the other
 //! in-scale keys does not (gui-1129).
 constexpr int kKeyBarProbe = 4;
+
+//! The note editor's lane chooser: the box it announces as "Expression lane".
+QComboBox* laneChooser(NoteEditor* editor)
+{
+	for (QComboBox* box : editor->findChildren<QComboBox*>())
+	{
+		if (box->accessibleName() == NoteEditor::tr("Expression lane")) { return box; }
+	}
+	return nullptr;
+}
+
+//! The width the lane chooser draws its current name in: its style's frame, padding and arrow taken
+//! out of the box, which is what Qt clips the name to (gui-1201).
+int laneFieldWidth(QComboBox* box)
+{
+	QStyleOptionComboBox option;
+	option.initFrom(box);
+	option.rect = box->rect();
+	option.currentText = box->currentText();
+	return box->style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, box).width();
+}
 
 Note* noteAt(MidiClip* clip, int position, int key)
 {
@@ -1000,6 +1023,33 @@ private slots:
 		m_editor->setControllerLane(QStringLiteral("cc:100"));
 		QCOMPARE(chooser->currentData().toString(), QStringLiteral("cc:100"));
 		m_editor->setControllerLane(QString());
+	}
+
+	//! gui-1201-main-velocity-d-val3 (sweep m0-train-58): the chooser drew "Velocit" - a box fixed at
+	//! 84 px while its style's padding and arrow take 40 of them. Every name it offers is drawn whole,
+	//! and the reported lane (Velocity) is the one it starts on.
+	void theLaneChooserDrawsItsWholeName()
+	{
+		QComboBox* chooser = laneChooser(m_editor);
+		QVERIFY2(chooser != nullptr, "the editor has no lane chooser");
+		QCOMPARE(chooser->currentText(), NoteEditor::tr("Velocity"));
+		QVERIFY2(laneFieldWidth(chooser) >= chooser->fontMetrics().horizontalAdvance(chooser->currentText()),
+			qPrintable(QStringLiteral("the start lane \"%1\" is clipped: %2 px of %3")
+				.arg(chooser->currentText())
+				.arg(laneFieldWidth(chooser))
+				.arg(chooser->fontMetrics().horizontalAdvance(chooser->currentText()))));
+		for (int i = 0; i < chooser->count(); ++i)
+		{
+			if (chooser->itemText(i).isEmpty()) { continue; }  // a separator between the lane groups
+			chooser->setCurrentIndex(i);
+			QCoreApplication::processEvents();  // the box fits itself to the name it now draws
+			const int room = laneFieldWidth(chooser);
+			const int needed = chooser->fontMetrics().horizontalAdvance(chooser->currentText());
+			QVERIFY2(room >= needed, qPrintable(QStringLiteral("\"%1\" needs %2 px, the chooser draws %3")
+				.arg(chooser->currentText()).arg(needed).arg(room)));
+		}
+		chooser->setCurrentIndex(0);
+		QCOMPARE(m_editor->state().lane, NoteLane::Velocity);  // back on the note lanes, on the reported one
 	}
 
 	void theNewViewFieldsAreDrivableOverTheSocket()

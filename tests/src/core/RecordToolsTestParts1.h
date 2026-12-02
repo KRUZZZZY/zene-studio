@@ -298,6 +298,27 @@ void RecordToolsTest::theMetronomesOptions() {
 	QCOMPARE(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 2.00000001}}).errorKind,
 		ControlErrorKind::InvalidArgs);
 }
+void RecordToolsTest::aNonFiniteMetronomeLevelIsRefused() {
+	QVERIFY(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 0.5}}).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// NaN is neither below 0 nor above 2, so the range check passed it and the call answered success
+	// having stored a level the caller never asked for. It is not a level: refused like any other
+	// value outside 0..2, and the stored one is left as it was.
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), std::numeric_limits<double>::quiet_NaN()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// Both infinities are outside 0..2 and were already refused; they stay refused.
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), std::numeric_limits<double>::infinity()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), -std::numeric_limits<double>::infinity()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// A refused call records no undo step: one undo of the next real change is back at this level.
+	QVERIFY(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 0.25}}).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.25f);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+}
 void RecordToolsTest::punchHereRefusesAMissingEdge() {
 	const QJsonObject before = run(QStringLiteral("transport.punch_get_state")).result;
 	const ControlResult missing = run(QStringLiteral("transport.punch_here"), {});
@@ -320,6 +341,48 @@ void RecordToolsTest::punchAtThePlayPosition() {
 	QCOMPARE(punch.value(QStringLiteral("punch_end")).toInt(), 768);
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QCOMPARE(run(QStringLiteral("transport.punch_get_state")).result.value(QStringLiteral("punch_begin")).toInt(), 384);
+}
+void RecordToolsTest::punchInEndsAtTheSongEnd() {
+	Song* song = Engine::getSong();
+	const QJsonObject before = run(QStringLiteral("transport.punch_get_state")).result;
+
+	// A clip ending at the last tick a tick_t holds: the song's bar count is then the largest
+	// one a bar_t can carry, and that count times a bar plus a bar does not fit an int.
+	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, song));
+	QVERIFY(track != nullptr);
+	Clip* const clip = track->createClip(TimePos(0));
+	QVERIFY(clip != nullptr);
+	clip->changeLength(TimePos(std::numeric_limits<tick_t>::max()));
+	QCOMPARE(song->length(), std::numeric_limits<tick_t>::max() / TimePos::ticksPerBar());
+
+	song->setPlayPos(0);  // the play head of the current mode, the one punch_here reads
+	const ControlResult punched = run(QStringLiteral("transport.punch_here"), {{QStringLiteral("edge"), QStringLiteral("in")}});
+	QVERIFY2(punched.ok, qPrintable(punched.errorMessage));
+	const QJsonObject armed = run(QStringLiteral("transport.punch_get_state")).result;
+	QVERIFY(armed.value(QStringLiteral("punch_armed")).toBool());
+	QCOMPARE(armed.value(QStringLiteral("punch_begin")).toInt(), 0);
+	// The song's end is a bar past its last bar, far past the timeline: the region ends at
+	// the timeline's last tick, not one tick past the play position.
+	QCOMPARE(armed.value(QStringLiteral("punch_end")).toInt(), static_cast<int>(MaxSongLength));
+
+	// One honest step: undo puts the region that was there before the punch back.
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	const QJsonObject undone = run(QStringLiteral("transport.punch_get_state")).result;
+	QCOMPARE(undone.value(QStringLiteral("punch_armed")), before.value(QStringLiteral("punch_armed")));
+	QCOMPARE(undone.value(QStringLiteral("punch_begin")), before.value(QStringLiteral("punch_begin")));
+	QCOMPARE(undone.value(QStringLiteral("punch_end")), before.value(QStringLiteral("punch_end")));
+
+	// The last tick a tick_t holds: 'here + 1' does not fit it. A region cannot start past the
+	// timeline, so the punch is refused and arms nothing - it must not wrap into one.
+	song->setPlayPos(std::numeric_limits<tick_t>::max());
+	QCOMPARE(run(QStringLiteral("transport.punch_here"), {{QStringLiteral("edge"), QStringLiteral("in")}}).errorKind,
+		ControlErrorKind::InvalidArgs);
+	const QJsonObject refused = run(QStringLiteral("transport.punch_get_state")).result;
+	QCOMPARE(refused.value(QStringLiteral("punch_armed")), undone.value(QStringLiteral("punch_armed")));
+	QCOMPARE(refused.value(QStringLiteral("punch_end")), undone.value(QStringLiteral("punch_end")));
+
+	// Leave the song as the other tests found it: this clip no longer reaches the end.
+	clip->changeLength(TimePos(0));
 }
 void RecordToolsTest::aRouteTakesTheMasterOrAChannel() {
 	QVERIFY(run(QStringLiteral("record.route_source"), {{QStringLiteral("route"), 0}, {QStringLiteral("source"), QStringLiteral("master")},

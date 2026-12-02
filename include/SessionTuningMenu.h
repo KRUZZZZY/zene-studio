@@ -42,7 +42,8 @@ namespace lmms::gui
  *  and Load Keymap... (a file picker, then mts.load_scale / mts.load_keymap); Reset to 12-TET
  *  (mts.reset); and Publish as MTS-ESP Master (checkable, mts.master_set; disabled where the build has
  *  no MTS-ESP library). A refused entry is said rather than closed over: a message box where someone
- *  can click one, the main window's status bar in an unattended run. */
+ *  can click one; in an unattended (agent-driven) run the same warning box, shown NON-modally so no
+ *  nested loop ever waits for a click that cannot come, plus the main window's status bar. */
 LMMS_EXPORT QMenu* addSessionTuningMenu(QMenu* menu);
 
 //! The line for a mts.get_state reply.

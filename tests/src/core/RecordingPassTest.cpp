@@ -388,6 +388,36 @@ private slots:
 		run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), false}});
 	}
 
+	//! WF-055, the same window as midi.retro_capture_to_clip: a window stamped past the end of the timeline
+	//! (the ALSA sequencer records its own queue tick, src/core/midi/MidiAlsaSeq.cpp:1003) wrapped the default
+	//! pattern length `(span / bar + 1) * bar` NEGATIVE, and the pattern's clip got a negative length. The
+	//! rounding is 64-bit now and the length is capped at MaxSongLength, the timeline's own maximum.
+	void aWindowStampedPastTheTimelineClampsItsPatternLength()
+	{
+		if (Engine::patternStore()->tracks().empty()) { Track::create(Track::Type::Instrument, Engine::patternStore()); }
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), true}}).ok);
+		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
+		constexpr tick_t pastTheTimeline = 2147483631;  // INT32_MAX - 16: span / bar + 1 bars is past INT32_MAX
+		QVERIFY(pastTheTimeline > MaxSongLength);
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i)
+		{
+			capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		}
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), pastTheTimeline);
+		const tick_t previousPublishedTick = RetroMidiCapture::publishedTick();  // the capture edge, made deterministic
+		RetroMidiCapture::publishTick(0);
+		const ControlResult captured = run(QStringLiteral("session.capture_to_slot"), {{QStringLiteral("track"), 0},
+			{QStringLiteral("scene"), 0}});
+		RetroMidiCapture::publishTick(previousPublishedTick);
+		QVERIFY2(captured.ok, qPrintable(captured.errorMessage));
+		QCOMPARE(captured.result.value(QStringLiteral("length")).toInt(), static_cast<int>(MaxSongLength));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(Engine::getSong()->sessionModel().slot(0, 0).isEmpty());
+		run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), false}});
+	}
+
 	//! The capture's undo finds its pattern track by id: track.remove and its undo rebuild the track as a NEW object,
 	//! which a guarded pointer no longer names, so the undo used to leave the rebuilt track in place.
 	void aCapturedPatternIsFoundAgainAfterItsRemovalIsUndone()

@@ -949,6 +949,66 @@ private slots:
 		QCOMPARE(ports.buffers()->output().channels(), channelsOut);
 	}
 
+	//! The wire format carries each integer argument as text, and message::getInt() parsed it with
+	//! atoi(): "x" read as 0, "3x" read as 3, and a value outside int's range was undefined
+	//! behaviour. The count range check ran after that conversion, so a malformed report reached the
+	//! ports model as a count the client never sent - 0 inputs is a legal report
+	//! (AudioPortsModel::setProcessorChannelCountsImpl refuses only 0/0, src/core/AudioPortsModel.cpp:277),
+	//! so "x"/2 was applied as 0 input planes, and "x"/x was only stopped by that 0/0 refusal - and
+	//! nothing marked the message malformed (cluster new-p14-252). A count that is not a complete,
+	//! in-range integer must be refused exactly like an out-of-range one: nothing is applied, the
+	//! block stays as it was, and the instance is failed.
+	void malformedChannelCountArgumentsAreRefused()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(frames > 0);
+
+		constexpr auto channelsIn = ch_cnt_t{2};
+		constexpr auto channelsOut = ch_cnt_t{2};
+
+		struct MalformedCount
+		{
+			const char* in;
+			const char* out;
+		};
+		// Each case gets its own host: a refusal fails the instance, so a shared one would already be
+		// failed for the next case and its outcome would prove nothing.
+		const std::array<MalformedCount, 4> cases{{
+			{"x", "x"},           // the finding's case: no number at all
+			{"x", "2"},           // atoi()'s 0 for "x" is a legal count, so it was applied
+			{"3x", "2"},          // a prefix of a number is not the number the protocol carries
+			{"2", "99999999999"}  // outside int's range: atoi() had undefined behaviour here
+		}};
+
+		for (const auto& malformed : cases)
+		{
+			const auto where = QStringLiteral("%1 in / %2 out")
+				.arg(QString::fromLatin1(malformed.in), QString::fromLatin1(malformed.out));
+
+			TestRemotePluginAudioPorts ports{false, nullptr};
+			RemotePlugin plugin{ports.controller()};
+			plugin.m_failed = false; // the state a completed handshake leaves
+			QVERIFY(!plugin.failed());
+
+			ports.audioPortsModel().setChannelCounts(channelsIn, channelsOut);
+			QCOMPARE(ports.buffers()->initialized(), true);
+			auto inBefore = ports.buffers()->input();
+			auto outBefore = ports.buffers()->output();
+
+			plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount)
+				.addString(malformed.in).addString(malformed.out));
+
+			QVERIFY2(plugin.failed(),
+				qPrintable(QStringLiteral("the malformed report %1 was not refused").arg(where)));
+			// Refused all the way: neither the counts nor the block moved.
+			QCOMPARE(ports.audioPortsModel().in().channelCount(), channelsIn);
+			QCOMPARE(ports.audioPortsModel().out().channelCount(), channelsOut);
+			QCOMPARE(ports.buffers()->input().bufferPtr(0), inBefore.bufferPtr(0));
+			QCOMPARE(ports.buffers()->output().bufferPtr(0), outBefore.bufferPtr(0));
+			QCOMPARE(ports.buffers()->frames(), frames);
+		}
+	}
+
 	//! A refused count is a coordinated protocol outcome, not only a log line (cluster new-p12-212).
 	//!
 	//! The client stores its own counts before it sends IdChangeInputOutputCount
@@ -1024,6 +1084,9 @@ private slots:
 		QCOMPARE(ports.buffers()->initialized(), true);
 		const auto negative = RemotePlugin::message(IdChangeInputOutputCount).addInt(-1).addInt(2);
 		const auto oversized = RemotePlugin::message(IdChangeInputOutputCount).addInt(2).addInt(100000);
+		// A count that is not an integer at all takes the same refusal path, so it must log and
+		// allocate as little as the out-of-range ones do (cluster new-p14-252).
+		const auto malformed = RemotePlugin::message(IdChangeInputOutputCount).addString("x").addString("x");
 
 		const QtMessageHandler previous = qInstallMessageHandler(countWarnings);
 		g_warningsSeen = 0;
@@ -1031,6 +1094,7 @@ private slots:
 		lmms::test::resetAllocationCount();
 		plugin.processMessage(negative);
 		plugin.processMessage(oversized);
+		plugin.processMessage(malformed);
 		const std::uint64_t allocations = lmms::test::tlAllocationCount;
 		lmms::test::tlCountAllocations = false;
 		qInstallMessageHandler(previous);
@@ -1048,6 +1112,19 @@ private slots:
 		RemotePlugin plugin{ports.controller()};
 		plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount).addInt(-1).addInt(2));
 		QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("out-of-range channel count")));
+		QVERIFY(plugin.reportRefusedChannelCounts());
+		QVERIFY(!plugin.reportRefusedChannelCounts());
+	}
+
+	//! A malformed count is reported as what it is. The out-of-range warning prints the counts it
+	//! recorded, and for a malformed argument there is no count to print: atoi()'s 0 would be read
+	//! as "the client asked for 0", which is exactly the coercion this refusal exists to end.
+	void malformedChannelCountIsReportedFromTheMainThread()
+	{
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount).addString("x").addString("x"));
+		QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("not a complete integer")));
 		QVERIFY(plugin.reportRefusedChannelCounts());
 		QVERIFY(!plugin.reportRefusedChannelCounts());
 	}
@@ -1133,6 +1210,49 @@ private slots:
 			const auto result = receiver.receiveFrameBefore(std::chrono::steady_clock::now(), message, true);
 			QVERIFY(result == RemotePluginBase::ReceiveResult::Lost);
 			QVERIFY(receiver.isInvalid());
+		}
+
+		::close(sockets[1]);
+	}
+
+	//! The audio thread decodes a client message in bounded mode, where every argument is a view into
+	//! the frame buffer instead of an owned string: that is message::getInt()'s other path (see
+	//! RemotePlugin::collectProcessingReplies()). A malformed count must be refused there too - from
+	//! the bytes a real client writes, not from a message built in memory.
+	void malformedChannelCountsInABoundedFrameAreRefused()
+	{
+		int sockets[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+
+		{
+			TestRemotePluginBase receiver{sockets[0]};
+			std::array<char, 128> frameBytes{};
+			const auto frameSize = TestRemotePluginBase::frameFromMessage(frameBytes.data(), frameBytes.size(),
+				RemotePlugin::message(IdChangeInputOutputCount).addString("x").addInt(3));
+			QVERIFY(frameSize > 0);
+			QVERIFY(::write(sockets[1], frameBytes.data(), frameSize)
+				== static_cast<ssize_t>(frameSize));
+
+			RemotePluginBase::message decoded;
+			QVERIFY(receiver.receiveFrameBefore(std::chrono::steady_clock::now(), decoded, true)
+				== RemotePluginBase::ReceiveResult::Got);
+			QCOMPARE(decoded.size(), std::size_t{2});
+
+			TestRemotePluginAudioPorts ports{false, nullptr};
+			RemotePlugin plugin{ports.controller()};
+			plugin.m_failed = false;
+			ports.audioPortsModel().setChannelCounts(ch_cnt_t{2}, ch_cnt_t{2});
+			QCOMPARE(ports.buffers()->initialized(), true);
+			auto inBefore = ports.buffers()->input();
+
+			// The decoded message's arguments point into the receiver's frame buffer, which is still
+			// alive here: no second receive happens between the decode and the handler.
+			plugin.processMessage(decoded);
+
+			QVERIFY(plugin.failed());
+			QCOMPARE(ports.audioPortsModel().in().channelCount(), ch_cnt_t{2});
+			QCOMPARE(ports.audioPortsModel().out().channelCount(), ch_cnt_t{2});
+			QCOMPARE(ports.buffers()->input().bufferPtr(0), inBefore.bufferPtr(0));
 		}
 
 		::close(sockets[1]);
@@ -1389,6 +1509,44 @@ private slots:
 		}
 
 		::close(sockets[1]);
+	}
+
+	//! cluster new-p15-174: the main-thread busy wait spins the event loop, and the deferred timer's pump
+	//! must not read the IdInitDone the wait is blocked on. The first queued event is the client's IdInitDone
+	//! arriving followed by the timer's pump (both run inside the wait's own event pass, i.e. the pump runs
+	//! while the wait is active); the second is the peer going away, which is the only way the buggy wait,
+	//! whose reply was already taken, ever ends - failed. No wall clock is involved: both events are queued
+	//! before the wait starts and run in order in its first event pass.
+	void deferredPumpDoesNotTakeTheReplyAnInitWaitIsBlockedOn()
+	{
+		int sockets[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+
+		{
+			TestRemotePluginAudioPorts ports{false, nullptr};
+			RemotePlugin plugin{ports.controller()};
+			plugin.m_socket = sockets[0];
+			QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+			plugin.m_failed = false;
+
+			const std::int32_t frame[] = {IdInitDone, 0};
+			QMetaObject::invokeMethod(&plugin, [&]
+			{
+				const auto written = ::write(sockets[1], frame, sizeof(frame));
+				QVERIFY(written == static_cast<ssize_t>(sizeof(frame)));
+				plugin.applyDeferredClientRequests();
+			}, Qt::QueuedConnection);
+			QMetaObject::invokeMethod(&plugin, [&] { ::shutdown(sockets[1], SHUT_WR); }, Qt::QueuedConnection);
+
+			plugin.waitForInitDone(true);
+
+			QVERIFY2(!plugin.failed(),
+				"the wait ended failed: the deferred pump took IdInitDone while the wait was blocked on it");
+			QVERIFY(plugin.m_initDoneSeen);
+		}
+
+		::close(sockets[1]);
+		::close(sockets[0]);
 	}
 
 	//! A client can send a debug text and then its IdProcessingDone during a period. The audio thread
