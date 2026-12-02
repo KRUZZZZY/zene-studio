@@ -317,6 +317,8 @@ mod real_roll_tools_tests;
 mod w14_tools_tests;
 #[cfg(all(test, unix))]
 mod real_w14_tools_tests;
+#[cfg(all(test, unix))]
+mod a11y_canvas_tests;
 
 use std::time::Duration;
 

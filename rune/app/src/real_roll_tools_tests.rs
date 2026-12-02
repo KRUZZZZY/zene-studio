@@ -107,6 +107,12 @@ fn real_engine_roll_tools_audition_and_key_markers() {
     assert_eq!(live, NoteTool::ALL.iter().map(|t| t.id().to_string()).collect::<Vec<_>>(), "the engine's own tool list");
     r.run(Command::W10(crate::w10::W10Cmd::ToolMenu));
     assert!(NoteTool::ALL.iter().all(|t| has(&r, &format!("note-tool-{}", t.id()))));
+    // The first section is the arranger's tools, as the Qt menu's: one sets the arranger's tool.
+    let at = r.at("tool-knife");
+    r.drag(at, (0.0, 0.0));
+    assert_eq!(r.rt.state.arr.tool, crate::arrange_cmd::Tool::Knife);
+    r.rt.update(|s, _| s.arr.tool = crate::arrange_cmd::Tool::Select);
+    r.run(Command::W10(crate::w10::W10Cmd::ToolMenu));
     let at = r.at("note-tool-mute");
     r.drag(at, (0.0, 0.0));
     assert_eq!(r.rt.state.rollx.tool, NoteTool::Mute);
