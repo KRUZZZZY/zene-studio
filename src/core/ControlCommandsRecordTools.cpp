@@ -28,6 +28,8 @@
  *    runs - through transport.punch_set / punch_clear, so the region and its undo are theirs;
  *  - record.remaining (WF-085): how long the free disk space lasts at the rate the armed routes write. */
 
+#include <cmath>
+
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QMap>
@@ -74,7 +76,13 @@ ControlResult metronomeOptions(const QJsonObject& args)
 	const metronomeoptions::Options before = metronomeoptions::options();
 	metronomeoptions::Options next = before;
 	const double requestedLevel = args.value(QStringLiteral("level")).toDouble(before.level);
-	if (requestedLevel < 0.0 || requestedLevel > 2.0) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2")); }
+	// NaN is neither < 0 nor > 2, so the range alone let it through and the command stored a level the
+	// caller never asked for (setOptions bounds NaN to 1) and recorded an undo step for it. A level is a
+	// real number in 0..2: anything else is refused, with nothing written.
+	if (!std::isfinite(requestedLevel) || requestedLevel < 0.0 || requestedLevel > 2.0)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2"));
+	}
 	next.level = static_cast<float>(requestedLevel);
 	next.accent = args.value(QStringLiteral("accent")).toBool(before.accent);
 	next.recordOnly = args.value(QStringLiteral("record_only")).toBool(before.recordOnly);
