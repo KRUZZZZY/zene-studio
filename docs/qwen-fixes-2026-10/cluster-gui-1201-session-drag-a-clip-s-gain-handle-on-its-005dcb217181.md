@@ -38,6 +38,10 @@ again after `control.undo`. It uses only existing API (no helper added by the fi
 - Local TSan unavailable; the change is a GUI-thread read of one float, no new shared state.
 
 ## Self-check
-(see submit_check output; answered below once run)
+- Red/green: with the product change reverted the test fails (ctest EXIT=8, test-3.log, `"0.0 dB"` vs `"24.0 dB"`); with it, it passes (EXIT=0, test-2.log and test-4.log). The test builds on the unfixed base, so the failure is the behaviour assertion.
+- Deterministic: no timers or sleeps; the test calls `clip.set_gain`, `ReadoutField::refresh()` and `InspectorPanel::rebuild()` synchronously on fixed values (0 dB, +24 dB).
+- Complete: `amplification()` was the only such read in the Inspector (fff search of src/gui/shell); the menu (ClipEditsMenu.cpp:67-71) and the typed edit (InspectorPanel.cpp:432) already used the clip gain, so display, menu and write now agree.
+- No collateral: display-only change; no saved data, command, schema, undo or audio-thread code touched; no limit added.
+- Not an ALREADY-FIXED/FALSE-POSITIVE verdict.
 
 Delegation: Haiku ran the red build/test, then the green build/test and the revert/re-apply proof (4b); I verified the diff, exit codes and log contents, wrote the fix, test, driver and report.
