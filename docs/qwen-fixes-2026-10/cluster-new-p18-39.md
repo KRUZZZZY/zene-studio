@@ -4,48 +4,58 @@ FIXED
 
 ## Verdict: REAL
 
-`InstrumentLayers::publishMix` (`src/core/InstrumentLayers.cpp:398-409`) writes a layer's mute/solo/level as `AudioBusHandle::setGain` on that layer's track. Only the track's main audio bus reads that gain (`AudioBusHandle::applyVolumeAndPanning`). The routed extra output buses are delivered by the instrument hosts straight to the mixer through `InstrumentOutputBuses::deliver` -> `send` -> `Mixer::mixToChannel` (`src/core/InstrumentOutputBuses.cpp`). The hosts passed only `track->isMuted()` (`plugins/Vst3Instrument/Vst3Instrument.cpp:433`, `plugins/ClapInstrument/ClapInstrument.cpp:354`, `plugins/Lv2Instrument/Lv2Instrument.cpp:261,270`). A layer silenced by mute, or by another layer's solo, therefore kept sounding on its routed aux buses, and its level was ignored.
+`InstrumentLayers::publishMix` (`src/core/InstrumentLayers.cpp:398-409`) writes a layer's mute/solo/level as `AudioBusHandle::setGain` on that layer's track. Only the track's main audio bus reads that gain (`AudioBusHandle::applyVolumeAndPanning`). The routed extra output buses are delivered by the instrument hosts straight to the mixer through `InstrumentOutputBuses::deliver` -> `send` -> `Mixer::mixToChannel` (`src/core/InstrumentOutputBuses.cpp`). At the base the hosts passed only `track->isMuted()` (`plugins/Vst3Instrument/Vst3Instrument.cpp:433`, `plugins/ClapInstrument/ClapInstrument.cpp:354`, `plugins/Lv2Instrument/Lv2Instrument.cpp:261,270`). A layer silenced by mute, or by another layer's solo, therefore kept sounding on its routed aux buses, and its level was ignored.
 
-## Fix
+## Fix (commit 59c06894)
 
-- `include/InstrumentOutputBuses.h`, `src/core/InstrumentOutputBuses.cpp`: `deliver` and `send` take `float gain` in place of `bool muted`. A gain of 0 or less (or NaN) is silent: nothing is mixed and the delay line advances with silence, exactly as the old muted path. Otherwise the block is scaled after the delay line, just before `mixToChannel`; gain 1 is skipped, so unlayered tracks stay bit-identical. New `static trackGain(InstrumentTrack*)`: 0 when the track is muted, else `audioBusHandle()->gain()` (the value `publishMix` stores); 1 for no track.
-- The three hosts (VST3, CLAP, LV2 - the LV2 one is a sibling caller of `send`) now pass `InstrumentOutputBuses::trackGain(instrumentTrack())`.
+- `include/InstrumentOutputBuses.h`, `src/core/InstrumentOutputBuses.cpp`: `deliver` and `send` take `float gain` in place of `bool muted`. A gain of 0 or less (or NaN) is silent: nothing is mixed and the delay line advances with silence, exactly as the old muted path. Otherwise the block is scaled after the delay line, just before `mixToChannel`; gain 1 skips the scaling, so tracks without layers stay bit-identical. New `static trackGain(InstrumentTrack*)`: 0 when the track is muted, else `audioBusHandle()->gain()` (the value `publishMix` stores); 1 for no track.
+- The three hosts (VST3, CLAP, LV2) pass `InstrumentOutputBuses::trackGain(instrumentTrack())`.
 - Audio thread: `trackGain` is two loads, the scale is a loop over the prepared block; no allocation, lock, wait or logging. No control command was added, and saved data is unchanged (the mix is still stored by `InstrumentLayers`).
 
-## Regression test
+## Regression test (round 2: drives the real host)
 
-`InstrumentRoutingTest::outputBusesFollowTheLayerMix` (`tests/src/core/InstrumentRoutingTest.cpp`, defined there because `InstrumentRoutingTestParts1.h` is at the file-length ratchet). Through `InstrumentLayers::setMix(0, muted)` on a real instrument track it reads the track's bus gain, delivers a routed bus with it, and checks that nothing reaches the mixer channel while muted, the signal arrives unmuted, and half level halves it. The existing `outputBusesRouteAndDeliver`, `outputBusReroutedDelayLineStartsEmpty` calls were changed from `true/false` to `0.0f/1.0f` (the same meaning under the new parameter).
+Round 1's test called `deliver` directly and failed on the reversed Boolean conversion. It is kept as a unit check of the gain parameter (`InstrumentRoutingTest::outputBusesFollowTheLayerMix`), but it is not the regression.
 
-The test is written to compile against the pre-fix signature (a float converts to the old `bool`), so the red run fails on behaviour.
+The regression is `InstrumentLatencyPdcTest::routedOutputBusFollowsTheLayerMix` (`tests/src/core/InstrumentLatencyPdcTest.cpp`). It uses the CLAP fixture's multi-output class (`tests/data/clap-test-plugin/clap-test-instrument.c`: main port plus an Aux port at half level, one voice = 0.25), loaded through the real `ClapInstrument`. A track and one layer (added with `rack.layer_add`) each have their Aux bus routed to a mixer channel of their own. The layer mix is set only through `InstrumentLayers::setMix` (the call the control commands and the GUI make), the bar-long note is played through the song, and `AudioEngine::renderNextPeriod` runs the hosts' `processImpl` -> `deliver`. The channel's pre-fader peak (`m_livePeakLeft`, set by `MixerStrip::updateMeters` each period, exactly 0 for a silent channel) is the measurement. Cases, in order:
+
+1. unity: both Aux channels read 0.125 (proves the fixture and the harness work);
+2. layer 1 muted: layer 1's Aux 0, the track's Aux still 0.125;
+3. layer 1 level 0.5: layer 1's Aux 0.0625;
+4. layer 1 solo: the track's (layer 0's) Aux 0, layer 1's 0.125;
+5. layer 0 muted (no solo): layer 0's Aux 0, layer 1's 0.125.
+
+No timing, sleeps or threads: it renders a fixed number of periods. It is written against the call surface that exists at the base (`setMix`, `rack.layer_add`, `route`, the song), so with the product change reversed it still builds and fails on its value assertions, not on a missing symbol and not through any Boolean/float conversion.
+
+Also fixed: `InstrumentLatencyPdcTest::theAlignmentPassAndTheRoutedBusAllocateNothing` called `buses->send(1, fpp, false)` (unmuted); with the float parameter that must be `1.0f` (unity), or the allocation probe would have measured the muted path. The four old `deliver` calls in `InstrumentRoutingTestParts1.h` were converted the same way (`true`->`0.0f`, `false`->`1.0f`).
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| RED build (product diff reversed) | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-red-final.log` | 0 |
-| RED run | `build/tests/InstrumentRoutingTest outputBusesFollowTheLayerMix > logs/test-red-final.log` | 1 (`'!channel->m_hasInput' returned FALSE` at `InstrumentRoutingTest.cpp:349`) |
-| RED ctest | `cd build/tests && ctest -R InstrumentRoutingTest --output-on-failure > logs/test-red-final-ctest.log` | 8 (24 passed, 2 failed: the new case, and `outputBusesRouteAndDeliver` whose argument edit means "not muted" on the old signature) |
-| GREEN build (patch re-applied) | `cmake --build build --target zene InstrumentRoutingTest vst3instrument clapinstrument lv2instrument -j4 > logs/build-green-final.log` | 0 |
-| GREEN run | `build/tests/InstrumentRoutingTest outputBusesFollowTheLayerMix > logs/test-green-final.log` | 0 |
-| GREEN ctest | `cd build/tests && ctest -R InstrumentRoutingTest --output-on-failure > logs/test-green-final-ctest.log` | 0 (100% passed) |
-| Product patch | `git diff -- <5 product files> > logs/fix.patch && git apply -R logs/fix.patch`; later `git apply logs/fix.patch` | 0 / 0 |
-| Family | `ctest -R "InstrumentRouting\|Vst3Instrument\|ClapInstrument\|Lv2Instrument\|InstrumentLayer\|InstrumentLatency\|ControlPluginBuses\|InstrumentSetupUi"` (`logs/test-green-3.log`, before the test moved files; code unchanged) | 0 (11 of 11 passed) |
-| Gates | `feature_check.py <worktree> > logs/gates-2.log` | 0, RESULT: PASS (all eight rows PASS) |
+| Patch of the 5 product files (base `e7d694fc0` to HEAD), then reversed | `git diff e7d694fc0 HEAD -- <5 product files> > logs/fix.patch && git apply -R logs/fix.patch` | 0 / 0 |
+| RED build (product reversed) | `cmake --build build --target zene InstrumentLatencyPdcTest clapinstrument vst3instrument lv2instrument -j4 > logs/build-red-1.log` | 0 |
+| RED run | `cd build/tests && ./InstrumentLatencyPdcTest routedOutputBusFollowsTheLayerMix > logs/test-red-1.log` | 1: `InstrumentLatencyPdcTest.cpp(450)` heard.second Actual 0.125 / Expected 0 (muted layer still sounds); `(462)` heard.first Actual 0.125 / Expected 0 (solo-excluded layer 0 still sounds) |
+| RED ctest | `cd build/tests && ctest -R InstrumentLatencyPdcTest --output-on-failure > logs/test-red-1-ctest.log` | 8 (only this case failed; 14 others passed) |
+| Patch re-applied | `git apply logs/fix.patch` | 0 |
+| GREEN build | `cmake --build build --target zene InstrumentLatencyPdcTest InstrumentRoutingTest clapinstrument vst3instrument lv2instrument InstrumentLayersCommandsTest ControlPluginBusesTest InstrumentSetupUiTest -j4 > logs/build-green-3.log` | 0 |
+| GREEN run | `cd build/tests && ./InstrumentLatencyPdcTest routedOutputBusFollowsTheLayerMix > logs/test-green-3.log` | 0 (PASS, 0 skipped) |
+| GREEN family | `cd build/tests && ctest -R "InstrumentLatencyPdc\|InstrumentRouting\|InstrumentLayers\|ControlPluginBuses\|InstrumentSetupUi\|Vst3Instrument\|ClapInstrument" --output-on-failure > logs/test-green-3-ctest.log` | 0 (100% passed, 9 of 9) |
+| Gates | `feature_check.py <worktree> > logs/gates-1.log` | 0, RESULT: PASS (all eight rows) |
 
-(`logs` is `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-39.r1/logs`.)
+(`logs` is `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-39.r2/logs`. The reversal and restoration were done against the tree where the product change is already committed, so the diff is taken against the base commit.)
 
-## Not covered by a test
+## Not covered
 
-The one-line `trackGain(instrumentTrack())` glue in the VST3, CLAP and LV2 hosts is verified by build only (those three targets built, EXIT 0); a test of it would need the new helper and would not compile against the pre-fix code. The test drives the same `setMix` -> bus gain -> `deliver` chain. Solo and a nonzero level on an added layer are not driven through `setMix`: adding a layer needs a loadable instrument; level is checked as a gain of 0.5 on `deliver`. TSan does not run on this box: the gain is a relaxed `std::atomic<float>` read once per period, as the main bus already does, so there is no new shared state.
+The CLAP host is the only hosted instrument with an extra-output fixture in the tree, so only `ClapInstrument` is driven end to end. The VST3 and LV2 hosts make the same one-line call, `InstrumentOutputBuses::trackGain(instrumentTrack())`, into the same `deliver` / `send`; they are verified by build and by the unchanged VST3 and LV2 tests passing, not by an audio test of their own. Layer 0's level is fixed at 1 by design (it is the track volume), so level is driven on layer 1. The case returns without running when the build has no `clapinstrument` module or CLAP fixture (the neighbouring cases skip in that situation); here the module and fixture exist and the case ran (PASS, 0 skipped). TSan does not run on this box: the gain is a relaxed `std::atomic<float>` read once per period, as the main bus already does, so no new shared state exists.
+
+## Self-check
+
+- **Red with the product change reverted, green with it:** red run EXIT=1 and red ctest EXIT=8 (value failures at `InstrumentLatencyPdcTest.cpp:450` and `:462`); green run EXIT=0, green ctest EXIT=0 (table above). The red build was EXIT 0, so the test fails on behaviour, not on a missing symbol, and not through a Boolean conversion.
+- **Deterministic:** no sleeps, timers or threads; it renders a fixed number of periods of a fixed note against fixture constants (0.25 voice, 0.5 Aux scale), and 0.125, 0.0625 and 0 are exact in binary.
+- **Complete at the cause:** every caller of `deliver` and `send` was checked: VST3 (`Vst3Instrument.cpp:433`), CLAP (`ClapInstrument.cpp:354`), LV2 (`Lv2Instrument.cpp:261-270`), and the tests (`InstrumentRoutingTestParts1.h`, `InstrumentLatencyPdcTest.cpp`, whose `send(..., false)` I corrected to `1.0f`). All three hosts use the one `trackGain` helper. The gain is the same atomic `publishMix` writes, so mute, solo and level are all covered.
+- **No collateral damage:** gain 1 skips scaling, so an unlayered track's buses are bit-identical; a muted track still yields silence and advances the delay line as before; no track yields 1 as before. Nothing is saved or loaded differently. No limit or check was added, and no control command. The VST3, CLAP, instrument-view and layer/bus command tests pass (9 of 9).
+- **Verdict is FIXED**, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
 
 ## Other findings
 
 - `InstrumentRoutingTestParts1.h` is over the 500-line limit at the base (579 lines); not touched beyond four argument edits.
 
-Delegation: Haiku ran the builds and test runs (green, red, final red, final green) and the plugin and family builds, and reported exit codes and failure lines; I checked the red/green results against the logs and wrote all product code, the test, and this report myself.
-
-## Self-check
-
-- **Red with the product change reverted, green with it:** red run EXIT=1 (`outputBusesFollowTheLayerMix`, `InstrumentRoutingTest.cpp:349`), red ctest EXIT=8; green run EXIT=0, green ctest EXIT=0 (table above; logs `test-red-final*.log`, `test-green-final*.log`; patch reversed and re-applied with `git apply`, both EXIT 0). The red build was EXIT 0, so the test fails on its behaviour assertion, not on a missing symbol.
-- **Deterministic:** no sleeps, timers or threads. It calls `InstrumentOutputBuses::deliver` directly on a block of fixed values (0.5, -0.25) with an explicit gain, on a fresh mixer channel, so the results are exact float compares (0.5 / 0.25 / -0.125 are exact in binary).
-- **Complete at the cause:** every caller of `deliver` and `send` was checked: VST3 (`Vst3Instrument.cpp:433`), CLAP (`ClapInstrument.cpp:354`), LV2 (`Lv2Instrument.cpp:261-270`) and the tests (`InstrumentRoutingTestParts1.h`); no others exist. All three hosts now use the one `trackGain` helper, so they cannot drift apart. The gain is the same atomic `publishMix` already writes, so mute, solo and level are all covered.
-- **No collateral damage:** gain 1 skips scaling, so an unlayered track's buses are bit-identical; a muted track still yields silence and advances the delay line as before; no track yields 1 as before. Nothing is saved or loaded differently (`InstrumentLayers` still stores the mix; `InstrumentOutputBuses` save/load untouched). No limit or check was added. No control command was added. Related family (`ctest` subset of 11 routing, plugin, layer, latency and bus tests) passed.
-- **Verdict is FIXED**, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
+Delegation: Haiku ran every build, test and ctest run (green, red, green family) and reported exit codes and failure lines, which I checked against the logs; I designed and wrote the test and the report, took the patch, did the reversal and restoration, and ran the gates and commits myself.
