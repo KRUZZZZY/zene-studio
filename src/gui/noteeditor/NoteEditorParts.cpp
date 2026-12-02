@@ -117,8 +117,10 @@ int NoteKeyboardView::referenceRow(int firstRow, int lastRow) const
 		const int key = g.rows()[static_cast<std::size_t>(row)];
 		if (key % 12 == 0 || !m_editor->keyLabel(key).isEmpty()) { return -1; }  // a row names itself
 	}
-	// Nothing on screen is named on its own - a fold or a scroll position with no C row - so the first row
-	// shown whole carries the reference; a row cut by the top edge would lose half its glyphs.
+	// Only a row shown whole can stand for "the screen names itself": a clipped row's own label can fall
+	// outside the widget, and a row starting at or below the bottom edge shows no glyph at all.
+	// Nothing shown whole is named on its own - a fold or a scroll position with no C row - so the first
+	// row shown whole carries the reference, as a row cut by the top edge would lose half its glyphs.
 	return std::clamp((g.scrollY() + g.rowHeight() - 1) / g.rowHeight(), firstRow, lastRow);
 }
 

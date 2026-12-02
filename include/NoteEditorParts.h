@@ -67,8 +67,8 @@ private:
 	//! A row's label: the track's name for @a key (key_names.*) at any row height, else the
 	//! key's note name on every C, on @a reference's row, and wherever the rows are tall enough.
 	void paintLabel(QPainter& p, const QRect& row, int key, bool reference) const;
-	//! The one row that carries a name when the rows are too short to name them all and no row on
-	//! screen is named on its own, or -1 when the screen names itself (gui-1201).
+	//! The one row that carries a name when the rows are too short to name them all and no fully shown
+	//! row names itself, or -1 when the screen names itself (gui-1201).
 	int referenceRow(int firstRow, int lastRow) const;
 
 	NoteEditor* m_editor;
