@@ -167,3 +167,46 @@ long-period case in test (b) myself.
   render thread when their capacity is exceeded (not observed in this repro).
 - The perf sweep counts late periods on the Dummy device on a shared, paging host with a threshold
   of 2. Idle runs alone produce about 3 per chunk (round 1 analysis).
+
+## Self-check
+
+- **The regression test fails with the product change reverted and passes with it.** I ran
+  `git apply -R logs/fix.patch`, rebuilt (`32-build-red.log`, EXIT=0) and ran
+  `ctest -R NoteStartAllocation --output-on-failure` → `33-test-red.log`, **EXIT=8**:
+  `aPlayedClipAllocatesNothingOnTheRenderThread() 'playing < 0' returned FALSE. (period 0 of the play
+  allocated 5 times)`. Then I ran `git apply logs/fix.patch` (EXIT=0), rebuilt
+  (`34-build-green2.log`, EXIT=0) and ran `ctest -R "NoteStartAllocation|ArticulationPlayback"` →
+  `35-test-green2.log`, **EXIT=0** (2/2). The ArticulationPlayback guard was then compacted for the
+  file-length ratchet with the same assertions. It passes in the wide run (`70-test-wide.log`, not in
+  the failed list).
+- **The test is deterministic.** It counts allocations, not time. The seam is the thread-local
+  allocation probe (`tests/src/core/AllocationProbe.h`: `tlCountAllocations` / `tlAllocationCount`,
+  armed around each `renderNextPeriod()`). The fixture stops the device thread
+  (`audioDev()->stopProcessing()`), and the test renders every period itself on one thread. Notes,
+  ticks and period counts are fixed values (keys 60/64/67, ticks 0/48/96, length 24; the
+  `BufferManager::init` values 0, 48, the engine's period and 512). There are no sleeps, no clock and
+  no second thread. Sonnet's scratch measurement confirmed that worker threads allocated nothing in
+  these periods: a process-wide count matched the thread-local one.
+- **The fix is at the cause and complete.** The allocations were removed where they happen.
+  - `PlayHandle`'s constructor is the base of every handle (`NotePlayHandle`, `InstrumentPlayHandle`,
+    `SamplePlayHandle`, `PresetPreviewPlayHandle`, `InputMonitorHandle`, `SessionCellPlayHandle`,
+    `SampleRecordHandle`; `include/*.h`), so all of them get the inline buffer with the same size and
+    zeroing.
+  - `BufferManager::acquire()` has one other caller, `AudioBusHandle::prepareStorage`
+    (`src/core/AudioBusHandle.cpp:117`, lazy, only while its buffer is empty). It is unchanged.
+  - `m_baseDetuning` users (`NotePlayHandle.cpp:670, 760-762`, `NotePlayHandle.h:155`) read the
+    same pointer. Sub-notes still share the root's (`:97`).
+  - `NotePlayHandleManager::init()`'s production caller is `src/core/main.cpp:690`, on the main
+    thread.
+  - The family runs (`25-test-family.log`, `70-test-wide.log`) cover Mpe, SessionTuning, AudioBus,
+    allocation, TakeLaneComp, UnmuteChase and other note tests.
+- **No collateral damage.** Nothing in project or saved-data formats changed. The fix touches only
+  in-memory buffers and object lifetime. No limit was added. A period longer than 256 frames, which
+  only a test can ask for (every `BufferManager::init` call site uses 0, 48, 64, 256 or the engine's
+  period, per Sonnet's check), still gets a full-length heap buffer. `aPlayHandleBufferIsOnePeriodLong`
+  checks that with 512 frames. Each `NotePlayHandle` pool slot grows by the inline buffer (about 2 KB;
+  256 slots ≈ 512 KB, allocated once at `NotePlayHandleManager::init`). This replaces the same 2 KB
+  per sounding note previously allocated on the render thread. Gates pass (`43-feature-check.log`,
+  EXIT=0). The two wide-run failures are environmental: only `libamplifier.so` is built as an effect,
+  and the tests need two effects (see "Full rebuild").
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable. The verdict is FIXED.
