@@ -352,6 +352,18 @@ fn layer_zone(p: &mut FProject, cmd: &str, a: &Value) -> Reply {
 }
 
 /// A track's layer zones (for `rack.layers`).
+/// A device loaded into a parallel chain of the rack (`plugin.load {chain: n}`, n > 0): the one fake
+/// of `plugin.load` (`mixer.rs`) hands these here. No engine read lists such a device, so only the
+/// chain's count is kept.
+pub fn load_into_chain(p: &mut FProject, a: &Value) -> Reply {
+    let (ch, c) = (s(a, "target"), a["chain"].as_i64().unwrap_or(0));
+    let n = chain_count(p, &ch);
+    if c as usize >= n { return Err(bad(format!("'chain' {c} is not a chain of this rack (0..{})", n - 1))); }
+    let id = p.next_id("fx");
+    if let Some(r) = p.desk.devices.racks.iter_mut().find(|r| r.0 == ch) { r.1[c as usize - 1] += 1; }
+    Ok(json!({"chain": c, "device": a["device"], "id": id, "index": 0, "kind": "effect", "target": ch}))
+}
+
 pub fn layer_zones(p: &FProject, t: &str) -> Vec<Value> {
     racks(p).layer_zones.iter().find(|z| z.0 == t).map(|z| z.1.clone()).unwrap_or_default()
 }
@@ -376,7 +388,8 @@ fn device_tools(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             Ok(json!({"target": t, "plugin": id, "folded": now, "aliases": {}, "editor_scale": 1, "generic_editor": false, "keep_running": false, "latency_override": -1}))
         }
         "plugin.randomise" => {
-            let amount = a["amount"].as_f64().unwrap_or(0.5);
+            // W15, measured: the engine's own amount is 0.5, and one outside 0..1 is clamped without a word.
+            let amount = a["amount"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
             let d = p.chains.get_mut(&t).and_then(|c| c.iter_mut().find(|d| d.id == id)).unwrap();
             let mut changed = 0;
             // The engine's random target is seeded; the fake moves each number towards its maximum.
@@ -389,7 +402,7 @@ fn device_tools(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "plugin.blend" => {
             let ab = p.desk.devices.ab.iter().find(|x| x.0 == key).cloned();
             let Some((_, _, Some(va), Some(vb))) = ab else { return Some(Err(("refused", "store the two settings to blend first: plugin.ab 'store' in slot a and in slot b".into()))) };
-            let amount = a["amount"].as_f64().unwrap_or(0.5);
+            let amount = a["amount"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
             let d = p.chains.get_mut(&t).and_then(|c| c.iter_mut().find(|d| d.id == id)).unwrap();
             let mut changed = 0;
             for (x, (fa, fb)) in d.params.iter_mut().zip(va.iter().zip(vb.iter())) {
@@ -417,16 +430,7 @@ fn device_tools(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
 }
 
 fn param_search(p: &FProject, a: &Value) -> Reply {
-    let q = s(a, "query").to_lowercase();
-    let t = s(a, "target");
-    let mut out = Vec::new();
-    if let Some(i) = p.instruments.get(&t) {
-        out.extend(i.params.iter().enumerate().filter(|(_, x)| x.name.to_lowercase().contains(&q)).map(|(k, x)| json!({"target": t, "plugin": "inst", "device": i.name, "index": k, "name": x.name, "alias": ""})));
-    }
-    for d in p.chains.get(&t).into_iter().flatten() {
-        out.extend(d.params.iter().enumerate().filter(|(_, x)| x.name.to_lowercase().contains(&q) || super::options::alias(p, &t, &d.id, &x.name).to_lowercase().contains(&q)).map(|(k, x)| json!({"target": t, "plugin": d.id, "device": d.name, "index": k, "name": x.name, "alias": super::options::alias(p, &t, &d.id, &x.name)})));
-    }
-    Ok(json!({"count": out.len(), "parameters": out, "query": a["query"], "truncated": false}))
+    super::w15::param_search(p, a)
 }
 
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
@@ -491,14 +495,6 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "rack.macro_target_remove" => target_remove(p, a),
         "rack.wrap" | "rack.remove_chain" => chains(p, cmd, a),
         "rack.layer_zone_add" | "rack.layer_zone_remove" => layer_zone(p, cmd, a),
-        "plugin.load" if a["chain"].as_i64().unwrap_or(0) > 0 => {
-            let (ch, c) = (s(a, "target"), a["chain"].as_i64().unwrap_or(0));
-            let n = chain_count(p, &ch);
-            if c as usize >= n { return Some(Err(bad(format!("'chain' {c} is not a chain of this rack (0..{})", n - 1)))); }
-            let id = p.next_id("fx");
-            if let Some(r) = p.desk.devices.racks.iter_mut().find(|r| r.0 == ch) { r.1[c as usize - 1] += 1; }
-            Ok(json!({"chain": c, "device": a["device"], "id": id, "index": 0, "kind": "effect", "target": ch}))
-        }
         "patcher.set_wiring" => super::patcher::set(p, a),
         "track.drum_rack" | "track.drum_rack_pad_add" | "track.drum_rack_pad_set" => drums(p, cmd, a),
         _ => return None,

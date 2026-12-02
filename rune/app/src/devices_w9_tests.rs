@@ -312,8 +312,8 @@ fn device_cards_insert_before_after_move_bypass_fold_and_parallel_chains() {
     press(&mut r, &format!("card-fold-{}", ids[0]));
     assert_eq!(r.fe.project().desk.devices.rackx.folded.len(), 1);
     press(&mut r, &format!("card-rand-{}", ids[0]));
-    assert_eq!(last(&r, "plugin.randomise")["amount"], 0.25);
-    press(&mut r, &format!("card-blend-{}", ids[0]));
+    assert_eq!(last(&r, "plugin.randomise"), json!({"target": c, "plugin": ids[0]}), "W15: Randomise is the engine's own amount, as the Qt entry");
+    typed(&mut r, &format!("blend:{c}:{}", ids[0]), "0.5");
     assert!(r.rt.state.status.contains("store the two settings"), "the engine's refusal: {}", r.rt.state.status);
     press(&mut r, &format!("card-rm-{}", ids[0]));
     assert!(!r.fe.project().chains.get(&c).unwrap().iter().any(|d| d.id == ids[0]));

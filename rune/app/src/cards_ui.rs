@@ -75,8 +75,10 @@ fn card(s: &App, t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: 
     c = c.child(mv).child(row().gap(2.0).flex_wrap()
         .child(btn(t, format!("card-params-{id}"), "Params", format!("Show {name}'s parameters in the inspector"), Command::ShowDevice(Some((target.to_string(), id.clone())))))
         .child(btn(t, format!("card-fold-{id}"), "Fold", format!("Fold or open {name}'s card (view only, saved with the device)"), act("plugin.fold", dev.clone(), "Fold Device")))
-        .child(btn(t, format!("card-rand-{id}"), "Random", format!("Move {name}'s parameters a quarter of the way to random values"), act("plugin.randomise", with("amount", json!(0.25)), "Randomise Device")))
-        .child(btn(t, format!("card-blend-{id}"), "Blend A/B", format!("Set {name} half-way between its stored A and B settings"), act("plugin.blend", with("amount", json!(0.5)), "Blend A and B")))
+        // W15: as the Qt menu, Randomise (the engine's own amount), Randomise by... and Blend A and B... (typed amounts).
+        .child(btn(t, format!("card-rand-{id}"), "Random", format!("Randomise {name}'s parameters (the engine's amount)"), act("plugin.randomise", dev.clone(), "Randomise Device")))
+        .child(crate::desk_ui::value(s, t, format!("rand:{target}:{id}"), &format!("Randomise {name} by an amount (0 to 1, or a percentage)"), "by...".into(), "0.25".into(), 44.0))
+        .child(crate::desk_ui::value(s, t, format!("blend:{target}:{id}"), &format!("Blend {name} between its stored A (0) and B (1) settings"), "Blend A/B...".into(), "0.5".into(), 84.0))
         .child(btn(t, format!("card-rm-{id}"), "Remove", format!("Remove {name}"), act("plugin.unload", dev.clone(), "Remove Device")))
         .child(crate::card_more::toggle(s, t, target, dv)));
     if let Some(h) = crate::devices_w9::hosting_of(d, target, &id) {

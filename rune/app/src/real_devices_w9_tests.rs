@@ -146,7 +146,10 @@ fn real_engine_device_cards_drum_rack_and_clip_effects() {
     assert!(!names(&r)[0].2);
     assert_eq!(step(&mut r, &mut steps, &format!("card-fold-{}", ids[0])), 1);
     assert_eq!(step(&mut r, &mut steps, &format!("card-rand-{}", ids[1])), 1);
-    assert_eq!(step(&mut r, &mut steps, &format!("card-blend-{}", ids[1])), 0);
+    // W15: Blend A and B... asks its amount (typed); without stored A and B the engine refuses it.
+    let d0 = r.depth();
+    typed(&mut r, &format!("blend:{ch}:{}", ids[1]), "0.5");
+    assert_eq!(r.depth() - d0, 0);
     assert!(r.rt.state.status.contains("store the two settings"), "{}", r.rt.state.status);
     let d = r.reconcile();
     assert!(d.is_empty(), "{d:#?}");
@@ -310,7 +313,7 @@ fn real_engine_chain_canvas_rewires_a_graph_rendered_chain() {
 }
 
 /// Type `text` into the desk field `key` (pressed open first) and submit it.
-fn typed(r: &mut Rig, key: &str, text: &str) {
+pub fn typed(r: &mut Rig, key: &str, text: &str) {
     r.press(key);
     let t = text.to_string();
     r.rt.update(move |s, _| s.desk.edit = rune::TextEdit::new(&t));

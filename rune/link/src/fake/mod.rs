@@ -138,6 +138,9 @@ mod hosting;
 /// W9: a layer instrument's parameters (`plugin.param_*` with plug-in `layer-<n>`).
 #[cfg(unix)]
 mod layers;
+// W15: device tools measured on the real engine in wave 4 (no-op steps, parameter search), mixer view state.
+#[cfg(unix)]
+mod w15;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -986,7 +989,7 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) => {
+                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w15::noop(cmd, &r) => {
                         st.project.modified = before.modified;
                         Ok(r)
                     }

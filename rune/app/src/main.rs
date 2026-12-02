@@ -27,6 +27,8 @@ mod drum_ui;
 mod synth_ui;
 mod clipfx_ui;
 mod devices_w9;
+mod w15_fields;
+mod w15_more;
 mod card_more;
 mod track_ui;
 mod layer_ui;
@@ -304,6 +306,10 @@ mod real_mixer_w8_tests;
 mod devices_w9_tests;
 #[cfg(all(test, unix))]
 mod real_devices_w9_tests;
+#[cfg(all(test, unix))]
+mod w15_tests;
+#[cfg(all(test, unix))]
+mod real_w15_tests;
 
 use std::time::Duration;
 

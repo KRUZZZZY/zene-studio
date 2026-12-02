@@ -1,8 +1,8 @@
 //! W9: clip effects (Qt `ClipEffectsDialog.cpp`): the selected audio clip's own realtime effect
 //! chain, which processes this clip only, before the track's effects. Read with `dsp.get_state
 //! {target: clip-<n>}`; each device numbered with On/Off (`plugin.bypass`), up/down (`plugin.move`),
-//! remove (`plugin.unload`) and its parameters (steps of the engine's step; the engine refuses a
-//! value outside the range); Add effect opens the engine's effect list (`plugin.load`). Reached from
+//! remove (`plugin.unload`) and its parameters (typed as in the Qt dialog, or steps of the engine's step; a value outside the
+//! engine's range is refused, never clamped); Add effect opens the engine's effect list (`plugin.load`). Reached from
 //! the Clip menu (Clip Effects...) and the Devices panel's Clip FX view.
 
 use rune::{El, row};
@@ -34,7 +34,7 @@ fn num(v: f64) -> String {
 /// A device's parameters as rows of steps (`kp` prefixes the keys; `step_name` names the undo step):
 /// used for a clip effect and for a layer's instrument (`layer_ui.rs`).
 #[allow(clippy::too_many_arguments)]
-pub fn params(t: &Theme, kp: &str, step_name: &'static str, c: &str, fx: &str, dn: &str, ps: &[Value]) -> El {
+pub fn params(s: &App, t: &Theme, kp: &str, step_name: &'static str, c: &str, fx: &str, dn: &str, ps: &[Value]) -> El {
     let mut col = rune::col().gap(2.0).pl(12.0).key(format!("{kp}-params-{fx}")).role("group").label(format!("Parameters of {dn}"));
     for p in ps {
         let (ix, n, v) = (p["index"].as_i64().unwrap_or(0), p["name"].as_str().unwrap_or("").to_string(), p["value"].as_f64().unwrap_or(0.0));
@@ -46,7 +46,9 @@ pub fn params(t: &Theme, kp: &str, step_name: &'static str, c: &str, fx: &str, d
                 act("plugin.param_set", json!({"target": c, "plugin": fx, "index": ix, "value": (x / st).round() * st}), step_name)
             }
         };
-        let mut r = row().gap(3.0).center_y().role("group").label(format!("{n} of {dn}: {}", num(v))).child(label(n.clone(), T_SMALL, t.text_dim).w(120.0).truncate()).child(label(num(v), T_NUM_SMALL, t.text).w(54.0));
+        let mut r = row().gap(3.0).center_y().role("group").label(format!("{n} of {dn}: {}", num(v))).child(label(n.clone(), T_SMALL, t.text_dim).w(120.0).truncate());
+        // W15: the value is typed as in the Qt dialog (a number box over the engine's range); a switch is pressed.
+        r = if p["type"] == "boolean" { r.child(label(num(v), T_NUM_SMALL, t.text).w(54.0)) } else { r.child(crate::desk_ui::value(s, t, crate::w15_fields::param_key(c, fx, ix, lo, hi), &format!("{n} of {dn} ({} to {})", num(lo), num(hi)), num(v), num(v), 54.0)) };
         if p["type"] == "boolean" {
             r = r.child(chip(t, format!("{kp}-sw-{fx}-{ix}"), if v >= 0.5 { "On" } else { "Off" }, format!("{n} of {dn}"), v >= 0.5, set(if v >= 0.5 { 0.0 } else { 1.0 })));
         } else {
@@ -89,7 +91,7 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
             .child(btn(t, format!("clipfx-rm-{fx}"), "Remove", format!("Remove {dn} from the clip"), act("plugin.unload", dev.clone(), "Remove Clip Effect")));
         col = col.child(r);
         if open == fx {
-            col = col.child(params(t, "clipfx", "Clip Effect Parameter", &c, &fx, &dn, dv["parameters"].as_array().map(Vec::as_slice).unwrap_or(&[])));
+            col = col.child(params(s, t, "clipfx", "Clip Effect Parameter", &c, &fx, &dn, dv["parameters"].as_array().map(Vec::as_slice).unwrap_or(&[])));
         }
     }
     if devs.is_empty() {
