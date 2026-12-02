@@ -105,9 +105,9 @@ cd build/tests && ctest -R 'DrumRackPanelTest|DrumRackPadsTest|TrackFolderMenuTe
 ```
 
 `100% tests passed out of 3`: `DrumRackPadsTest` 11/11 (the command side: save/reopen, undo/redo, refusals),
-`TrackFolderMenuTest` 11/11 (the menu that opens this panel), `DrumRackPanelTest` 5/5 — the three existing cases
-plus the two new ones. `build-4-family-targets.log` EXIT=0 built the two that the first family run found "Not Run"
-(`test-3-family.log`).
+`TrackFolderMenuTest` 11/11 (the menu that opens this panel), `DrumRackPanelTest` 5/5 — its two older cases, the
+new case, and the init/cleanup pair. `build-4-family-targets.log` EXIT=0 built the two that the first family run
+found "Not Run" (`test-3-family.log`).
 
 ## Gates (step 5)
 
