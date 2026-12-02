@@ -4325,3 +4325,4 @@ docs/qwen-fixes-2026-10/cluster-new-p10-378.md
 # delete and move, and stays put on Mixer::clear() and for an index the project lacks (fork-NEW regression).
 tests/src/core/PreviewOutputTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-174.md
+docs/qwen-fixes-2026-10/cluster-new-p14-181.md
