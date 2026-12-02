@@ -84,3 +84,32 @@ environment-dependent test (unverified).
 * `pcmStreamsWhileLinkSyncIsActive` flake, see above.
 
 Delegation: Haiku ran the RED build+test, then the GREEN/revert/re-apply build+test sequence (two starts; the first stopped at the flaky failure); I read the diffs and logs' exit codes.
+
+## Round 2 (sent back: "worktree not clean: M plugins/LadspaEffect/calf/veal")
+
+Cause: the submodule `plugins/LadspaEffect/calf/veal` had its own HEAD at `06056c33dd` while the branch records
+`789d0faf9f`. Its index tree (`git write-tree`) and the tree of `789d0faf9f^{tree}` were both `2763d43e7e`, and
+`git diff` inside it was empty, so no file content differed: only the HEAD pointer. I ran
+`git -C plugins/LadspaEffect/calf/veal reset --soft 789d0faf9f` (EXIT=0; moves HEAD only, touches no files),
+after which `git status --short` is empty. Nothing in the fix changed; product code is still commit `686dcbd511`.
+
+Logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-106.r2/logs`:
+
+| Step | Command | EXIT |
+|---|---|---|
+| build, fix applied | `cmake --build build --target LinkAudioStreamTest -j4 > build-1.log` | 0 |
+| run, fix applied | `cd build/tests && ctest -R LinkAudioStream --output-on-failure > test-1.log` | 0 |
+| revert | `git show 686dcbd511 --format= -- src/core/LinkAudioStream.cpp > fix.patch && git apply -R fix.patch` | 0 |
+| build, reverted | `... > build-2.log` | 0 |
+| run, reverted | `ctest -R LinkAudioStream ... > test-2.log` | 8: only `receiveOnALanBindNeedsAPeer` failed (29 passed, 1 failed) |
+| re-apply | `git apply fix.patch` | 0 |
+| build, re-applied | `... > build-3.log` | 0 |
+| run, re-applied | `ctest -R LinkAudioStream ... > test-3.log` | 0 |
+| gates | `feature_check.py <worktree> > gates-1.log` | 0, all PASS |
+
+(The fix was already committed, so the patch for 4b was taken from the commit, not from `git diff`.
+The helper issued the reverted build and test in one parallel block; the reverted run failed only the new test, so
+it ran the reverted binary.) The flaky `pcmStreamsWhileLinkSyncIsActive` did not fail in round 2.
+The round-1 Self-check answers above still apply.
+
+Delegation (round 2): Haiku ran the first red/green attempt (stopped, because the patch was empty after the fix was committed) and then the revert, rebuild, test, re-apply sequence from commit `686dcbd511`; I read its diff state and exit codes against the logs. The submodule fix and the gates I did myself.
