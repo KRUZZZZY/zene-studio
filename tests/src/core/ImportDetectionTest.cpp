@@ -167,6 +167,26 @@ std::vector<double> clickTrack(double bpm, double seconds, double firstBeatSecon
 	return samples;
 }
 
+//! \a mono as stereo frames whose right channel is \a rightGain times the left.
+std::vector<SampleFrame> stereoFrames(const std::vector<double>& mono, float rightGain)
+{
+	std::vector<SampleFrame> frames;
+	frames.reserve(mono.size());
+	for (const double sample : mono)
+	{
+		const float left = static_cast<float>(sample);
+		frames.emplace_back(left, rightGain * left);
+	}
+	return frames;
+}
+
+float peakOf(const std::vector<float>& samples)
+{
+	float peak = 0.0f;
+	for (const float sample : samples) { peak = std::max(peak, std::abs(sample)); }
+	return peak;
+}
+
 //! The A major scale over an A bass, with fades so the tones have no click.
 std::vector<double> majorFixture()
 {
@@ -344,6 +364,33 @@ private slots:
 		QVERIFY2(onsets.front() <= static_cast<std::int64_t>(kOnsetToleranceSeconds * kSampleRate),
 			qPrintable(QStringLiteral("the first reported onset is %1 samples after the file start")
 				.arg(onsets.front())));
+	}
+
+	//! right = -left cancels in 0.5 * (L + R); the analysis must still hear the music.
+	void anAntiPhaseStereoFileIsNotAnalysedAsSilence()
+	{
+		const std::vector<SampleFrame> frames = stereoFrames(clickTrack(kClickBpmA, 10.0), -1.0f);
+		const std::vector<float> mono = monoMix(frames.data(), frames.size());
+		QVERIFY2(peakOf(mono) > 0.1f, "an anti-phase stereo pair was mixed down to silence");
+
+		const detection::TempoEstimate tempo = detection::estimateTempo(mono.data(), mono.size(), kSampleRate);
+		QVERIFY2(tempo.found, "no tempo was found in an anti-phase click track");
+		QVERIFY2(std::abs(tempo.bpm - kClickBpmA) <= kBpmTolerance,
+			qPrintable(QStringLiteral("an anti-phase click track at 128 BPM was measured at %1 BPM").arg(tempo.bpm)));
+	}
+
+	//! In-phase and one-sided stereo keep the plain 0.5 * (L + R) the analysis always used.
+	void ordinaryStereoKeepsTheAverageMix()
+	{
+		const SampleFrame inPhase[2] = {SampleFrame(0.5f, 0.5f), SampleFrame(-0.25f, -0.25f)};
+		const std::vector<float> same = monoMix(inPhase, 2);
+		QCOMPARE(same[0], 0.5f);
+		QCOMPARE(same[1], -0.25f);
+
+		const SampleFrame oneSided[2] = {SampleFrame(0.8f, 0.0f), SampleFrame(0.0f, 0.4f)};
+		const std::vector<float> half = monoMix(oneSided, 2);
+		QCOMPARE(half[0], 0.4f);
+		QCOMPARE(half[1], 0.2f);
 	}
 
 	/*! The key, named in the vocabulary that already existed. The name is

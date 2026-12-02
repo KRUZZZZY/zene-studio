@@ -100,10 +100,38 @@ std::optional<SampleDecoder::BoundedResult> decodeForAnalysis(const QString& pat
 } // namespace
 
 
+namespace
+{
+
+//! True when the block is (nearly) anti-phase: the mid signal 0.5 * (L + R) holds under 1% of the
+//! energy of the side signal 0.5 * (L - R), so averaging would cancel the music away.
+bool cancelsWhenAveraged(const SampleFrame* frames, std::size_t count)
+{
+	double mid = 0.0;
+	double side = 0.0;
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const double sum = static_cast<double>(frames[i].left()) + frames[i].right();
+		const double difference = static_cast<double>(frames[i].left()) - frames[i].right();
+		mid += sum * sum;
+		side += difference * difference;
+	}
+	return mid < 0.01 * side;
+}
+
+} // namespace
+
 std::vector<float> monoMix(const SampleFrame* frames, std::size_t count)
 {
+	// One decision for the whole block: switching per frame would splice two different signals.
+	// The side signal carries the same music with the polarity of the right channel, and the
+	// tempo and key estimates do not depend on polarity.
+	const double rightSign = cancelsWhenAveraged(frames, count) ? -1.0 : 1.0;
 	std::vector<float> mono(count, 0.0f);
-	for (std::size_t i = 0; i < count; ++i) { mono[i] = static_cast<float>(0.5 * (frames[i].left() + frames[i].right())); }
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		mono[i] = static_cast<float>(0.5 * (frames[i].left() + rightSign * frames[i].right()));
+	}
 	return mono;
 }
 
