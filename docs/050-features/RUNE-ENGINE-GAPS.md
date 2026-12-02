@@ -189,3 +189,42 @@ costly for this pass); MIDI learn without the Qt window (`midi.learn_toggle` dri
 which lives in the knob widgets).
 
 **Tests:** `events-take-transport`, `recent-after-save` (red before, green after).
+
+## 8. Second list (2026-12-02, Rune wave 3 and the bar)
+
+Each has a check in `tests/control-rune-engine-gaps2.py` (red before, green after), against the interface
+build and `zene --engine`.
+
+- **A child of this binary leaves its parent's session markers alone.** A render or bounce child shares the
+  instance's working directory (section 4); it read the safe-start marker as a crashed predecessor, rewrote
+  it and removed both markers on exit. A child (`ZENE_SELF_CHILD`) now begins no crash session and installs
+  no safe-start module. Test: `child-keeps-markers`.
+- **`settings.set` on `paths/*`** (W12) writes the folder the engine uses (working directory, VST, LADSPA,
+  GIG, SF2, STK, default SoundFont, theme, background picture), not only the config map the save then
+  overwrote. Test: `settings-paths`.
+- **`track.add` with `carlarack` / `carlapatchbay` and no Carla runtime** (W9) answers instead of killing the
+  engine: the module returns no instrument when the stand-in library has no native plug-in. Test:
+  `carla-without-runtime`.
+- **`project.notes_get` / `project.notes_set`**: the project notes as `html` and `text`; `notes_set` takes
+  exactly one of the two (at most 1 MiB) and is one undo step. Without the interface the engine keeps the
+  text itself and saves it in the same `<projectnotes>` element. Test: `project-notes`.
+- **`note.audition_start` / `note.audition_stop`** (W4): one key of the track's keyboard, through its
+  instrument and channel, transport stopped or not; `duration_ms` releases it by itself. Not project state:
+  no undo step. Test: `note-audition`.
+- **`revisions.restore {reload: true}`** (W11) reloads the session from the restored file when it is the open
+  project, and says so (`session_reloaded`); without `reload` the file changes and the session does not, as
+  before, and the reply now says that too. Test: `revisions-restore-reload`.
+- **The Pattern Editor's own tracks** (W3): `pattern.get_state` lists them with the clip each pattern plays;
+  `pattern.track_add` and `pattern.track_remove` are one undo step each; `note.list`, `note.add`,
+  `note.remove`, `note.move`, `note.resize`, `note.velocity_set`, `note.edit`, `note.step_get_state`,
+  `note.step_set` and `roll.get_state` accept a pattern clip's id. Every other clip and note command still
+  resolves song clips only. Test: `pattern-tracks`.
+- **`mixer.meters` play head** : the tick and the frame offset inside it are read as one value
+  (`Timeline::playHead`); the two were written separately on the audio thread and a reader could pair a new
+  tick with the old offset. Tests: `TimelinePlayHeadTest`, `tests/control-meters-frame.py`.
+
+**Not a defect:** `freeze.bus` freezes a parallel bus (`bus.create`); a regular channel - the one
+`track.add_to_new_bus` makes included - is refused by design.
+
+**Not done:** a read of a parallel chain's devices; the instrument window's and the sample track's own knobs;
+the song's controllers (LFO, peak).

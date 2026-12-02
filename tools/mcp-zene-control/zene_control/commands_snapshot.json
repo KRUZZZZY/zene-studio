@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-29T09:29:03Z",
+  "captured_at": "2026-12-02T16:21:38Z",
   "commands": [
     {
       "args_schema": {
@@ -18813,6 +18813,112 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "duration_ms": {
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "key": {
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "track": {
+            "type": "string"
+          },
+          "velocity": {
+            "maximum": 127,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "track",
+          "key"
+        ],
+        "type": "object"
+      },
+      "description": "Sound one note on instrument track 'track': 'key' (0..127, 60 is middle C) is pressed on the track's keyboard at 'velocity' (1..127; the track's base velocity when left out) - what a piano roll does when its key is pressed or a note is clicked. The note sounds through the track's instrument and mixer channel until note.audition_stop releases it, or for 'duration_ms' (1..10000) when given. A key already held is released and pressed again. 'held' lists the keys this audition holds on the track. Session audio, not a project edit: nothing is recorded or saved.",
+      "group": "note",
+      "id": "note.audition_start",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held": {
+            "type": "array"
+          },
+          "key": {
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sounding": {
+            "type": "boolean"
+          },
+          "track": {
+            "type": "string"
+          },
+          "velocity": {
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "track"
+        ],
+        "type": "object"
+      },
+      "description": "Release an auditioned note on 'track': the one 'key', or every key note.audition_start holds on the track when 'key' is left out. 'released' lists the keys this call released (none when nothing was held) and 'held' what the audition still holds. The instrument's own release tail plays out; transport.panic cuts it.",
+      "group": "note",
+      "id": "note.audition_stop",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "held": {
+            "type": "array"
+          },
+          "released": {
+            "type": "array"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
           "clip": {
             "type": "string"
           },
@@ -21892,6 +21998,135 @@
           },
           "wiring": {
             "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "The Pattern Editor's contents: `patterns` (each pattern's number, the name and trk-<n> of the song's pattern track that plays it, its length in bars), `tracks` (the editor's own tracks - not song tracks, track.list does not list them - each with `clips`: the clip every pattern plays on that track, with its clip-<n> id, its pattern and, for a MIDI clip, its note count) and `current`, the pattern the editor shows (-1 with no pattern). The note commands that take one clip - note.list, note.add, note.remove, note.move, note.resize, note.velocity_set, note.edit, note.step_get_state, note.step_set, roll.get_state - accept these clip ids. Read-only.",
+      "group": "pattern",
+      "id": "pattern.get_state",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "type": "integer"
+          },
+          "pattern_count": {
+            "type": "integer"
+          },
+          "patterns": {
+            "type": "array"
+          },
+          "track_count": {
+            "type": "integer"
+          },
+          "tracks": {
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "instrument": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "instrument",
+              "sample",
+              "automation"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "Add a track to the Pattern Editor (default instrument), with one clip per pattern, and return its trk-<n> id and its clips. `instrument` loads that plug-in; `name` names the track. A song with no pattern gets its first pattern track with it, as in the editor. One undo step.",
+      "group": "pattern",
+      "id": "pattern.track_add",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "clips": {
+            "type": "array"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pattern_count": {
+            "type": "integer"
+          },
+          "track": {
+            "type": "string"
+          },
+          "track_count": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "track"
+        ],
+        "type": "object"
+      },
+      "description": "Remove one of the Pattern Editor's own tracks, with its clips. Undo builds it again at its row (under a new id). A song track is track.remove's.",
+      "group": "pattern",
+      "id": "pattern.track_remove",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "string"
+          },
+          "track_count": {
+            "type": "integer"
           }
         },
         "required": [],
@@ -25652,6 +25887,74 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "The project notes - the free text a project carries (File > Project Notes): 'html' is the rich text as the project file holds it, 'text' the same without markup (one line per paragraph or line break) and 'empty' whether there is any text. Read-only.",
+      "group": "project",
+      "id": "project.notes_get",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "empty": {
+            "type": "boolean"
+          },
+          "html": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "html": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "Replace the project notes: give exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says whether they differ from what was there. Saved with the project, with or without the interface; one undo step.",
+      "group": "project",
+      "id": "project.notes_set",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "empty": {
+            "type": "boolean"
+          },
+          "html": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [],
         "type": "object"
       }
     },
@@ -30325,6 +30628,9 @@
           },
           "project": {
             "type": "string"
+          },
+          "reload": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -30332,7 +30638,7 @@
         ],
         "type": "object"
       },
-      "description": "Restore one revision of the project OVER the file on disk, by the `id` revisions.list reports (rev0..rev2, 'backup', 'autosave', 'autosave_prev' or 'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, so the restore is itself recoverable - control.undo puts the replaced file back, or, when there was no file on disk yet, removes the one this call created. Refused, typed and without writing anything, when the id names no revision, when the source exceeds the policy's 8 MiB per-revision cap, or when the live file does (its rotation would have to be bounded by the same cap, and a truncated project is a corrupt revision). The session in memory is NOT reloaded: call project.open afterwards to work on the restored bytes.",
+      "description": "Restore one revision of the project OVER the file on disk, by the `id` revisions.list reports (rev0..rev2, 'backup', 'autosave', 'autosave_prev' or 'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, so the restore is itself recoverable - control.undo puts the replaced file back, or, when there was no file on disk yet, removes the one this call created. Refused, typed and without writing anything, when the id names no revision, when the source exceeds the policy's 8 MiB per-revision cap, or when the live file does (its rotation would have to be bounded by the same cap, and a truncated project is a corrupt revision). The session in memory is NOT reloaded unless 'reload' is true: without it, call project.open afterwards to work on the restored bytes ('session_reloaded' false says so). With 'reload' true - only for the project that is open - the restored file is then opened as project.open opens it, so the session IS the revision ('session_reloaded' true, 'opened' carries project.open's reply) and unsaved edits are discarded as any open discards them; that call records no undo step, and the replaced file comes back with revisions.restore of 'rev0' with reload again.",
       "group": "revisions",
       "id": "revisions.restore",
       "mutating": true,
@@ -30349,6 +30655,9 @@
           "id": {
             "type": "string"
           },
+          "opened": {
+            "type": "object"
+          },
           "recovered_by": {
             "type": "string"
           },
@@ -30357,6 +30666,9 @@
           },
           "revisions": {
             "type": "object"
+          },
+          "session_reloaded": {
+            "type": "boolean"
           },
           "sha256": {
             "type": "string"
@@ -34367,7 +34679,7 @@
         ],
         "type": "object"
       },
-      "description": "Write one UI/engine setting by its config-file key and persist the config file, exactly as the settings dialog does on OK. 'value' is the config file's own string form (booleans are \"1\"/\"0\"). Settings the engine reads at startup (audioengine/audiodev, samplerate, ...) take effect on the next start. The write is recorded with the previous value as its inverse, but ConfigManager is not journalled, so control.undo cannot reverse it.",
+      "description": "Write one UI/engine setting by its config-file key and persist the config file, exactly as the settings dialog does on OK. 'value' is the config file's own string form (booleans are \"1\"/\"0\"). Settings the engine reads at startup (audioengine/audiodev, samplerate, ...) take effect on the next start. A paths/<name> key (workingdir, vstdir, ladspadir, gigdir, sf2dir, stkdir, defaultsf2, theme, backgroundtheme) is written to the folder field the engine reads, and 'value' in the reply is that field as the engine normalised it (a directory gains its trailing slash). The write is recorded with the previous value as its inverse, but ConfigManager is not journalled, so control.undo cannot reverse it.",
       "group": "settings",
       "id": "settings.set",
       "mutating": true,
@@ -43364,23 +43676,23 @@
       }
     }
   ],
-  "count": 948,
+  "count": 955,
   "instance": {
-    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 37309480,
-    "binary_sha256": "9f1a1ec5010260a40756930572f2df2e8ee0731851ea1ff19a98357d8f7ad171",
+    "binary": null,
+    "binary_bytes": null,
+    "binary_sha256": null,
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-km0acrza/zene.sock",
-    "version": "0.4.0-alpha.8831+d3a1a8e"
+    "source_socket": "/tmp/zctl-run-4f2gqala/zene.sock",
+    "version": "0.4.0-alpha.8838+db69d59"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
-    "group_count": 78,
-    "id_count": 948,
-    "ids_sha256": "508dfb35064332bd7f201bed8ab3b66cf39607e1d0e584baa7c96c0182821429"
+    "group_count": 79,
+    "id_count": 955,
+    "ids_sha256": "b2c6bca733bd697e85b7081ebc1b0f48ab04cb55ef13fc4b1097a63622ead9aa"
   }
 }
