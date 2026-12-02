@@ -127,7 +127,13 @@ RESULT: PASS
 ```
 
 `gate-0-baseline.log` is the same table on the untouched base (`EXIT=0`, 0 changed files): nothing was red before
-this work and nothing is red after it. No gate, limit or baseline was changed.
+this work and nothing is red after it. No gate, limit or baseline was changed. `gate-2-with-report.log` (`EXIT=0`)
+is the same table on the tree with this report added.
+
+`submit-check-1.log` — `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+gui-1202-session-b-drum-rack-add-pad-t04-6df5d524a1d5`, `EXIT=0`, `RESULT: PASS - submit`: commits on the branch,
+working tree clean, this report, the changed test, and the gates all PASS; its five ASK items are answered one by
+one in the Self-check below.
 
 ## GUI artifact
 
