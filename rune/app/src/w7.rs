@@ -160,7 +160,7 @@ pub static W7_TOOLS: &[Tool] = &[
     plain(t("video.window_show", "Video Window", "Video", Project, &[f("shown", "Shown", Bool, "true")], "Show the engine's video window (the engine has none in serve mode, and says so)")),
 ];
 
-pub const RECORD_GROUPS: &[&str] = &["Record options", "Input", "Capture"];
+pub const RECORD_GROUPS: &[&str] = &["Record options", "Input", "Capture", "Automation trim", "MIDI ports"];
 pub const AUDIO_GROUPS: &[&str] = &["Clip audio", "Freeze and bounce", "Detect", "Stems", "Video"];
 
 /// The engine id of a UI clip or track (plain commands; one the engine has not named is refused).

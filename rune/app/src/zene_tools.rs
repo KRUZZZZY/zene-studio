@@ -41,6 +41,11 @@ pub struct ToolsLink {
     depths: HashMap<u64, (Option<i64>, Option<i64>)>,
     /// Edits found to have made no engine step (for the history and the journal mirror).
     noops: Vec<u64>,
+    /// W14: edits that write inside an open undo step (a live take's later notes): no new step, yet a change.
+    in_step: HashSet<u64>,
+    /// W14: edits answered in the same frame as their outcome (an edit that made no step is): the
+    /// command of each, so its reply is still shown.
+    settled: HashMap<u64, &'static str>,
     /// Edits the engine refused: their depth probes say nothing more (the refusal was said).
     refused: HashSet<u64>,
     messages: Vec<String>,
@@ -111,8 +116,14 @@ impl ToolsLink {
     }
     /// A store edit was answered.
     pub fn outcome(&mut self, id: u64, err: Option<&str>) {
-        if let Some((_, keys)) = self.edits.remove(&id) {
+        if let Some((cmd, keys)) = self.edits.remove(&id) {
             self.stale(&keys);
+            if err.is_none() {
+                if self.settled.len() > 64 {
+                    self.settled.clear();
+                }
+                self.settled.insert(id, cmd);
+            }
             if err.is_some() {
                 self.refused.insert(id);
                 self.depths.remove(&id);
@@ -120,9 +131,11 @@ impl ToolsLink {
         }
     }
     pub fn command_reply(&mut self, id: u64, v: &Value) {
-        if let Some((cmd, _)) = self.edits.get(&id) {
-            let cmd = *cmd;
+        if let Some(cmd) = self.edits.get(&id).map(|e| e.0).or_else(|| self.settled.remove(&id)) {
             self.messages.push(summary(cmd, v));
+            if matches!(cmd, "note.record_on" | "note.record_off") {
+                self.in_step.insert(id);
+            }
             self.view.last.insert(cmd, v.clone());
             self.view.version += 1;
         }
@@ -133,8 +146,10 @@ impl ToolsLink {
         let refused = std::mem::take(&mut self.refused);
         let mut out: Vec<u64> = std::mem::take(&mut self.noops).into_iter().filter(|id| !refused.contains(id)).collect();
         if !out.is_empty() {
-            self.messages.push("The engine changed nothing, so there is no undo step for it".into());
+            let inside = out.iter().all(|id| self.in_step.contains(id));
+            self.messages.push(if inside { "Written inside the take's undo step (no new step)" } else { "The engine changed nothing, so there is no undo step for it" }.into());
         }
+        self.in_step.clear();
         // A refused edit made no step either: its UI step goes too (the refusal was said).
         out.extend(refused);
         out

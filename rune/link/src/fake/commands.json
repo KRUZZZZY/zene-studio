@@ -19530,8 +19530,998 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"note",
+"velocity"
+],
+"type": "object"
+},
+"description": "Set a note's velocity (0..200, the engine's note volume scale; the piano roll's own velocity dialog uses the same range).",
+"group": "note",
+"id": "note.velocity_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"index": {
+"type": "number"
+},
+"key": {
+"type": "number"
+},
+"length": {
+"type": "number"
+},
+"midi_velocity": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"pan": {
+"type": "number"
+},
+"position": {
+"type": "number"
+},
+"recur_length": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"recur_mask": {
+"maximum": 65535,
+"minimum": 0,
+"type": "integer"
+},
+"slide": {
+"type": "boolean"
+},
+"velocity": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"note": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"note",
+"length"
+],
+"type": "object"
+},
+"description": "Set a note's length in ticks. Reversible through the ProjectJournal (MidiClip checkpoint).",
+"group": "note",
+"id": "note.resize",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"index": {
+"type": "number"
+},
+"key": {
+"type": "number"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"midi_velocity": {
+"type": "number"
+},
+"note": {
+"type": "string"
+},
+"pan": {
+"type": "number"
+},
+"position": {
+"type": "number"
+},
+"recur_length": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"recur_mask": {
+"maximum": 65535,
+"minimum": 0,
+"type": "integer"
+},
+"slide": {
+"type": "boolean"
+},
+"velocity": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"note",
+"position"
+],
+"type": "object"
+},
+"description": "Move a note to an absolute tick position inside its clip. The move re-sorts the clip's note list, so the result reports the note's new id.",
+"group": "note",
+"id": "note.move",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"previous_id": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"probability": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"note",
+"probability"
+],
+"type": "object"
+},
+"description": "Set the chance, in [0, 1], that a note is played at all in a take (1 is the default and means \"always\"; 0 means never). The value is per note, so one clip can hold some 100% notes and some 50% notes, and it is rolled against the project's own MIDI seed once per note trigger. Reversible through the P",
+"group": "note",
+"id": "note.probability_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"index": {
+"type": "number"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"midi_velocity": {
+"type": "number"
+},
+"note": {
+"type": "string"
+},
+"pan": {
+"type": "number"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"probability": {
+"type": "number"
+},
+"recur_length": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"recur_mask": {
+"maximum": 65535,
+"minimum": 0,
+"type": "integer"
+},
+"slide": {
+"type": "boolean"
+},
+"velocity": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"slide": {
+"type": "boolean"
+}
+},
+"required": [
+"clip",
+"note",
+"slide"
+],
+"type": "object"
+},
+"description": "Mark one note as a SLIDE note (FL-style portamento: its pitch glides from the previous note's key to its own over its length) or clear the flag. The flag is serialized per note as the optional \"slide\" attribute, so it survives save/load and a project that has none stays byte-identical to how it seri",
+"group": "note",
+"id": "note.slide_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"index": {
+"type": "integer"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"length": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"midi_velocity": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"pan": {
+"type": "number"
+},
+"position": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"recur_length": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"recur_mask": {
+"maximum": 65535,
+"minimum": 0,
+"type": "integer"
+},
+"slide": {
+"type": "boolean"
+},
+"velocity": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Copy the notes in 'scope' (selection, or the whole clip) to the note clipboard, replacing what it held. The clipboard is this instance's, not the project's: nothing is written and there is no undo step.",
+"group": "note",
+"id": "note.copy",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Copy the notes in 'scope' (selection, or the whole clip) to the note clipboard and delete them. One undo step (MidiClip checkpoint).",
+"group": "note",
+"id": "note.cut",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Add the note clipboard's notes to a clip (any MIDI clip): where they were copied from, or with the earliest at tick 'position'. The pasted notes become the selection. One undo step (MidiClip checkpoint).",
+"group": "note",
+"id": "note.paste",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"select": {
+"type": "boolean"
+},
+"step": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"key"
+],
+"type": "object"
+},
+"description": "Live recording's note-on: put one note at the playhead (snapped down to `step`, a sixteenth by default) and hold it until `note.record_off` closes it, so its length is what was played. The first note of a take takes the clip's MidiClip journal checkpoint and the rest of the take writes inside it - O",
+"group": "note",
+"id": "note.record_on",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"held": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"take_started": {
+"type": "boolean"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"step": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"key"
+],
+"type": "object"
+},
+"description": "Live recording's note-off: close the note `key` is holding where the playhead is (snapped down to `step`), so its length is the time between the two edges. It writes inside the take's MidiClip checkpoint - no new undo step - so `control.undo` still takes the whole take back. A key-up with nothing op",
+"group": "note",
+"id": "note.record_off",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"closed": {
+"type": "boolean"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"note": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "End a live recording take: every note still held is kept (one step long, so the key you pressed is not lost) and the take's undo step is closed, so the next note starts a new one. The note editor calls it when the transport stops, when Record is switched off and when another clip is opened; an agent",
+"group": "note",
+"id": "note.record_end",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"closed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"count": {
+"maximum": 65536,
+"minimum": 0,
+"type": "integer"
+},
+"take_ended": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The project's MIDI seed: the number every seeded roll of this project draws from, persisted in the project header as the \"midiseed\" attribute and written only when it is not 0. Read-only. A seed of 0 is the default of every project saved before MIDI depth existed and of every project that never touc",
+"group": "note",
+"id": "note.random_seed_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"default_is_zero": {
+"type": "boolean"
+},
+"seed": {
+"type": "number"
+},
+"stored_in": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"seed"
+],
+"type": "object"
+},
+"description": "Set the project's MIDI seed: the PERSISTED half of the seed pair. Every later note.randomize that names no seed rolls from this value, and the save path writes it into the project header, so a take you liked is reproducible after a save and a re-open. The seed travels as a whole number in 0..2147483",
+"group": "note",
+"id": "note.random_seed_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"persisted": {
+"type": "boolean"
+},
+"previous": {
+"type": "number"
+},
+"seed": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The scales defined with scale.define, each with its degrees.",
+"group": "scale",
+"id": "scale.custom",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"degrees": {
+"type": "array"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Define a scale of your own: 'name' and 'degrees' (semitone offsets 0..11 from the root; the root is added when missing). scale.set, the scale snap and note.transpose_in_key take it by name. Without 'degrees' it removes the scale. Kept in the config file; one undo step.",
+"group": "scale",
+"id": "scale.define",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Set the CONTEXT's root and scale from the key detect.apply stored in the project (`<detected-key>`): the detected tonic becomes the root and its scale the scale. Refused NotFound when no key has been detected. Reversible: a recorded action step restores the previous root and scale.",
+"group": "scale",
+"id": "scale.from_detected_key",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"degrees": {
+"type": "array"
+},
+"mask": {
+"type": "string"
+},
+"pitch_classes": {
+"type": "array"
+},
+"previous_root": {
+"maximum": 11,
+"minimum": 0,
+"type": "integer"
+},
+"previous_scale": {
+"type": "string"
+},
+"root": {
+"maximum": 11,
+"minimum": 0,
+"type": "integer"
+},
+"root_name": {
+"type": "string"
+},
+"scale": {
+"type": "string"
+},
+"scale_set": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"frequencies": {
+"type": "array"
+},
+"frequency": {
+"type": "number"
+},
+"note": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Write the session-wide table. Exactly one of: 'frequencies' - all 128 entries in Hz (0 = unmapped key; this is also the inverse command every mutating mts.* verb records, over the stated cap: 128 finite numbers + active + a source of <= 256 characters), or the pair 'note' (0..127) + 'frequency' (fin",
+"group": "mts",
+"id": "mts.set_tuning",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"frequencies": {
+"type": "array"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter"
+],
+"type": "object"
+},
+"description": "A control's trim: the offset added to its written automation as it plays.",
+"group": "automation",
+"id": "automation.trim_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"offset": {
+"type": "number"
+},
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter",
+"offset"
+],
+"type": "object"
+},
+"description": "Set a control's trim - an offset (in the control's own unit) added to its written automation as it plays, never written into the clip, so the curve's shape stays and the whole of it moves. Runtime state like the automation mode (not saved). One undo step.",
+"group": "automation",
+"id": "automation.trim_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"on",
+"off"
+],
+"type": "string"
+},
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter",
+"mode"
+],
+"type": "object"
+},
+"description": "Set a parameter's automation clip record flag: 'on' to write the control's manual value into the clip at every tick the transport runs, 'off' to stop. The clip is a JournallingObject, so the inverse is a live checkpoint.",
+"group": "automation",
+"id": "automation.record_mode_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"mode": {
+"type": "string"
+},
+"mode_before": {
+"type": "string"
+},
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The parameter a person or a command last changed (not the automation): its track and parameter ids, ready for automation.lane_add.",
+"group": "automation",
+"id": "automation.last_touched",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
 }
 ],
-"count": 499,
+"count": 520,
 "proto": 1
 }

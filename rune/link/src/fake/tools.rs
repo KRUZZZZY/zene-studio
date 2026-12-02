@@ -50,7 +50,7 @@ const ROOTS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A",
 /// A few of the engine's General MIDI drum names (its preset has 47).
 const GM: &[(i64, &str)] = &[(24, "Bass Drum 1"), (26, "Acoustic Snare"), (30, "Closed Hi-Hat"), (34, "Open Hi-Hat")];
 /// Not journalled and not announced by the engine (measured).
-pub const NOT_JOURNALLED: &[&str] = &["note.audition_start", "note.audition_stop", "note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set", "session.follow_set", "session.scene_follow_set", "session.bind_learn", "session.setlist_go"];
+pub const NOT_JOURNALLED: &[&str] = &["note.audition_start", "note.audition_stop", "note.copy", "note.record_end", "note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set", "session.follow_set", "session.scene_follow_set", "session.bind_learn", "session.setlist_go"];
 
 fn bad(m: impl Into<String>) -> (&'static str, String) {
     ("invalid_args", m.into())
@@ -62,6 +62,9 @@ fn s<'a>(a: &'a Value, k: &str) -> Result<&'a str, (&'static str, String)> {
 
 /// An edit the engine answered as having changed nothing, so it recorded no undo step.
 pub fn noop(cmd: &str, r: &Value) -> bool {
+    if super::w14::noop(cmd, r) {
+        return true;
+    }
     match cmd {
         "note.edit" | "note.step_set" => r["edited"] == 0,
         "note.slice" => r["sliced"] == 0,
@@ -133,6 +136,9 @@ fn in_scope(p: &FProject, a: &Value, n: &FNote) -> bool {
 
 /// Answer a W4 read, or `None`.
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::w14::read(p, cmd, a) {
+        return Some(r);
+    }
     let x = &p.tools;
     let clip = a["clip"].as_str().unwrap_or("");
     Some(Ok(match cmd {

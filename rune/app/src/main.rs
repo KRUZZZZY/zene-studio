@@ -112,6 +112,7 @@ mod step_input;
 mod key_marks;
 mod roll_tools;
 mod roll_tools_ui;
+mod w14_tools;
 mod follow_ui;
 mod perform;
 // W10: the shell (manual, help, views, floating panels, clock, track manager, indicators).
@@ -312,6 +313,10 @@ mod real_devices_w9_tests;
 mod roll_tools_tests;
 #[cfg(all(test, unix))]
 mod real_roll_tools_tests;
+#[cfg(all(test, unix))]
+mod w14_tools_tests;
+#[cfg(all(test, unix))]
+mod real_w14_tools_tests;
 
 use std::time::Duration;
 

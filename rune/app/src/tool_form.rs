@@ -88,7 +88,7 @@ pub fn tool_view(s: &App, t: &Theme, tl: &'static Tool) -> El {
             c = c.child(field_row(s, t, tl, fd));
         }
         if let Some(v) = s.engine.tools().and_then(|v| v.last.get(tl.cmd)) {
-            c = c.child(label(format!("Last answer: {}", crate::tools_panels::answer_text(v)), T_SMALL, t.text_dim).wrap().key(format!("tool-answer-{base}")));
+            c = c.child(label(format!("Last answer: {}", crate::w14_tools::answer(tl.cmd, v).unwrap_or_else(|| crate::tools_panels::answer_text(v))), T_SMALL, t.text_dim).wrap().key(format!("tool-answer-{base}")));
         }
     }
     c
