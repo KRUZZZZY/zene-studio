@@ -9,8 +9,8 @@ each target track's XML (which carries only the route, `Track.cpp:726-729`) and 
 (`ControlCommandsRenderBounce.cpp:170-190` before this cluster), so an edit to a channel the render ran through
 left every check green and audio rendered through the old channel state was landed.
 
-Round 1 was sent back. Everything below is round 2 on top of it; the eight points of that review are answered
-in "What the review changed".
+Round 1 and round 2 were sent back. Round 3 (below, "Round 3") makes the fingerprint independent of strip order
+and splits `keepPathVcaGroups`; the earlier points are answered in "What the review changed".
 
 ## Evidence
 
@@ -54,7 +54,7 @@ in "What the review changed".
   * `addAudioChannels()` (221) walks the path forward over enabled sends from the master, each track's own
     channel and its routed output buses (384-392);
   * `addLatencyChannels()` (241) and `latencyText()` (264) add the inbound alignment dependencies;
-  * `keepPathVcaGroups()` (289) keeps only the groups the path hears;
+  * `collectPathVcaGroups()`, `addParentVcaGroups()` and `normalizeKeptVcaGroups()` keep only the groups the path hears (round 3: the former `keepPathVcaGroups`, split);
   * `mixerState()` (340) takes ONE `Mixer::saveSettings()` pass - the product's own serialisation, so it cannot
     drift from what the render reads - normalises it, and hashes it with the alignment lines, sorted by stable
     id so a strip's position cannot reorder them.
@@ -206,3 +206,54 @@ RESULT: PASS
   `normalizeChannel()` does for sends.
 * A change to an *instrument's* own reported latency (`Instrument::reportLatency`) is runtime state and is in
   neither a track's XML nor the mixer document, so a plug-in that changes it mid-render is not detected.
+
+## Round 3: the fingerprint no longer depends on strip order
+
+Review findings: (1) swapping two render-path strips changed the serialized channel order and so the fingerprint,
+with routing and audio state unchanged (`Mixer::moveChannelRight` swaps `m_mixerChannels`, `Mixer.cpp:1591`;
+`Mixer::saveSettings` writes them in position order, `:2689`); bus `sources` and VCA members had the same problem;
+(2) `keepPathVcaGroups` was a new function at CCN 14.
+
+Change, all in `src/core/ControlBounceSupport.cpp`:
+* `takeKeyedElements()` takes every `<mixerchannel>` / `<vcagroup>` out of the snapshot root, normalizes the kept
+  ones and serializes each on its own into a `QMap` keyed by stable channel id / group id (`normalizePathChannels()`,
+  `normalizeKeptVcaGroups()`). `mixerState()` hashes the remaining root, then the channels by id, then the groups by
+  id, then the already id-keyed latency lines - a fixed order.
+* `stableIdReferences()` now sorts the ids numerically (bus `sources`, VCA `<member channel>`);
+  `sortRouteChildren()` sorts a channel's `<send>` / `<sidechain-send>` children by (tag, receiver id, text);
+  `normalizeVcaGroup()` sorts a group's `<member>` elements by id.
+* `keepPathVcaGroups` (CCN 14) is split into `collectPathVcaGroups()`, `addParentVcaGroups()` and
+  `normalizeKeptVcaGroups()`; no check was removed or relaxed (`feature_check.py` complexity: no new item).
+* New case `swappingTwoPathStripsDoesNotRefuseTheBounce` (`tests/src/core/BounceMixerDependencyTest.cpp`): the
+  track's channel sends to buses A (a bus) and B, both members of one VCA group; A and B trade places via
+  `moveChannelRight`; the bounce must not be refused, and a fader change on a path strip afterwards still is.
+  Swapping the *target track's own* channel is still refused by the track fingerprint (its `mixch` slot number
+  changes); that is pre-existing behaviour and unchanged.
+
+Round 3 commands (unpiped; logs in `new-p14-49.r3/logs`), all run by the delegated assistant and re-checked by me
+against the log files:
+
+| # | Command | EXIT | Log |
+|---|---|---|---|
+| R1 | `git diff -- src/core/ControlBounceSupport.cpp > fix.patch; git apply -R fix.patch` (round-3 product change reversed) | 0 / 0 | `fix.patch` |
+| R2 | `cmake --build build --target BounceMixerDependencyTest -j4` | 0 | `build-r3-red.log` |
+| R3 | `ctest -R BounceMixerDependencyTest --output-on-failure` - **fails**: `swappingTwoPathStripsDoesNotRefuseTheBounce`, `renderMixerChanged(captured).isEmpty()` returned FALSE (line 265); the other 7 pass | **8** | `test-r3-red.log` |
+| R4 | `git apply fix.patch`; `cmake --build build --target BounceMixerDependencyTest ControlBounceSupportTest -j4` | 0 / 0 | `build-r3-green.log` |
+| R5 | `ctest -R "BounceMixerDependency\|ControlBounceSupport"` - both pass | **0** | `test-r3-green.log` |
+| R6 | `python3 feature_check.py <worktree>` (all PASS, complexity: no new item) | 0 | `gates-r3-1.log` |
+| R7 | whole product change reversed: `git diff 21c2f3ee2e HEAD -- include/ControlBounceSupport.h src/core/ControlBounceSupport.cpp src/core/ControlCommandsRenderBounce.cpp > fix-whole.patch` (449 lines); `git apply -R`; `cmake --build build --target ControlBounceSupportTest -j4` | 0 / 0 / 0 | `fix-whole.patch`, `build-r3-whole-red.log` |
+| R8 | `ctest -R "^ControlBounceSupportTest$" --output-on-failure` - **fails**: `aRoutedEffectEditDuringRangeBounceRefusesStaleAudio` `Actual "done"` / `Expected "failed"` (line 321) | **8** | `test-r3-whole-red.log` |
+| R9 | `git apply fix-whole.patch` (`git status --short` empty); `cmake --build build --target zene ControlBounceSupportTest BounceMixerDependencyTest -j4` | 0 / 0 | `build-r3-whole-green.log` |
+| R10 | `ctest -R "ControlBounceSupportTest\|BounceMixerDependencyTest"` - both pass | **0** | `test-r3-whole-green.log` |
+
+R3 is the red/green for the round-3 case (the build compiles because the test uses only `captureRenderMixer` /
+`renderMixerChanged`, which exist at HEAD~1). R8 is the finding's own range-bounce regression with the whole
+product change reversed. The negative-control run and earlier logs in the sections above are from round 2.
+
+Round-3 self-check: the audio thread is untouched (capture and validation are on the control / UI thread, E8);
+no command was added; the registration files are unchanged this round (no new file); not verified here: the
+`sources` list ordering is covered by sorting, but `swappingTwoPathStripsDoesNotRefuseTheBounce` only builds a
+one-source bus, so the numeric sort of a multi-source list is by construction, not by a run.
+
+Delegation: Haiku ran the red/green build-and-test sequences (R1-R5, R7-R10) and reported exit codes and failing
+test names; I checked the logs and the working tree myself. The design, the code, the test and this report are mine.
