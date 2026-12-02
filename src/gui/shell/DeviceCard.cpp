@@ -425,20 +425,23 @@ void DeviceCard::openPins()
 	{
 		const AudioPortsModel* model = m_spec.effect->audioPortsModel();
 		if (model == nullptr) { return; }
-		auto* view = model->instantiateView();
-		view->setWindowTitle(tr("%1 - pins").arg(m_spec.title));
+		// The connector windows itself (a scroll area in its own SubWindow, titled for the device): a second
+		// window around it left the first one blank beside the pins.
+		m_pins = model->instantiateView();
 		// Q050-155.2: its edits run port.set_pin / port.set_pins, and a discrete bus's channels are its rows.
-		view->setControlAddress(m_spec.target, m_spec.plugin);
-		m_pins = getGUI()->mainWindow()->addWindowedWidget(view);
+		m_pins->setControlAddress(m_spec.target, m_spec.plugin);
 	}
-	m_pins->show();
-	m_pins->raise();
+	m_pins->showWindow();
 }
 
 void DeviceCard::closeEditor()
 {
 	if (!m_editor.isNull()) { delete m_editor.data(); }
-	if (!m_pins.isNull()) { delete m_pins.data(); }
+	if (!m_pins.isNull())
+	{
+		m_pins->closeWindow();  // the connector's own window goes, and takes the connector with it
+		m_pins.clear();
+	}
 }
 
 void DeviceCard::syncHeader()
