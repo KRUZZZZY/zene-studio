@@ -88,6 +88,7 @@ repaint trigger, before the grab.
 | 4b GREEN test | `ctest -R '^NoteEditorTest$' --output-on-failure` - `logs/test-21-green-restored.log` | 0 |
 | 4b GREEN GUI harness (`after`) | `python3 logs/gui-shot.py build/zene logs/cluster-gui-1201-key-column.png <worktree>` - `logs/gui-shot-22-after-restored.log` | 0 (4/4 checks; `F#7` on the first whole row) |
 | gates | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check-24 python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` - `logs/gates-24.log` | 0 (8/8 rows PASS) |
+| gates, after the registration line and the doc | the same command - `logs/gates-28.log` | 0 (8/8 rows PASS) |
 
 Screenshots (1600x1000 PNG written by the control socket's `window.screenshot`):
 
@@ -153,6 +154,10 @@ D-major rows, the visible key range) are printed with the state it read. It is e
   `ControlReversibilityTable` or `ControlRegistry` file is in the diff.
 - **ALREADY-FIXED / FALSE-POSITIVE:** not the verdict, so nothing to cite; the base code quoted above was read
   with `git show e7d694fc0:src/gui/noteeditor/NoteEditorParts.cpp`.
+- **Registration:** the changed test file `tests/src/gui/NoteEditorTest.cpp` is inherited, so the change is
+  declared on the last line of `tests/upstream-modifications.txt` with its reason; the two product files are
+  already fork sources (`tests/fork-sources.txt`) and no new file was added, so nothing else is registered.
+  The `fork-sources` and `no-upstream-regression` gates pass with it (`logs/gates-28.log`, EXIT 0).
 - **Audio thread, undo and commands:** the changed code is a `QWidget::paintEvent` and its label helper - it
   runs on the GUI thread only, allocates nothing on the audio path, takes no lock, logs nothing, and neither
   reads nor writes any engine state. No undo step is created or coalesced by painting, and no command was
