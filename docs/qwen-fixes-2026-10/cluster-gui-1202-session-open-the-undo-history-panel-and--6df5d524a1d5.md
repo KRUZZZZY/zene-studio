@@ -156,6 +156,10 @@ apply either, for the same reason; the probe above is the measurement, and it is
 * **GUI harness / screenshot.** Not required: no file under `src/gui` changed. The panel was still exercised
   through its real widgets in the probe (list row selected, "Undo to Here" clicked), and that run is the
   evidence quoted above.
+* **The checks themselves.** `submit_check.py` on this worktree: `RESULT: PASS - submit`, `EXIT=0` — every
+  item PASS, including "tests added or changed - claim-only closure" (log `logs/submit-1.log`).
+  `feature_check.py` after the report commit: `RESULT: PASS`, all eight rows PASS, `EXIT=0`, 1 changed file
+  (log `logs/gates-2-feature-check-after-commit.log`).
 
 ## Other findings
 
