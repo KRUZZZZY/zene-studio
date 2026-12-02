@@ -3,8 +3,8 @@ FIXED
 Cluster new-p15-52-port: "Some delay primitives still cast non-finite delay values to integers".
 
 Three of the four delay templates in `include/Delay.h` passed a delay straight to
-`detail::splitDelay()`, which casts `std::floor(delay)` to `int` with no validation
-(`include/Delay.h:61` before the change). `static_cast<int>` of NaN, ±infinity or a value
+`detail::splitDelay()`, which cast `std::floor(delay)` to `int` with no validation
+(`include/Delay.h:48` before the change). `static_cast<int>` of NaN, ±infinity or a value
 past `INT_MAX` is undefined behaviour. `CombFeedback::setDelay()` had been guarded by
 cluster new-p10-105; `CombFeedfwd`, `CombFeedbackDualtap` and `AllpassDelay` had not. The
 shared splitter now refuses a delay that is not a finite, int-sized frame count, and all
@@ -26,9 +26,9 @@ both taps before it applies either.
 checked and are already safe, so they are not part of this fix:
 
 - `plugins/Delay/StereoDelay`: the constructor sizes the ring in 64 bits and refuses a
-  product that is not a positive `int` (`StereoDelay.cpp:44`), `setSampleRate()` refuses
-  `sampleRate <= 0` and `>= 2^31` frames before the cast (`:107-121`), and `setLength()`
-  rejects NaN by comparison (`StereoDelay.h:47-53`), so `tick()`'s casts only ever see a
+  product that is not a positive `int` (`StereoDelay.cpp:42-44`), `setSampleRate()` refuses
+  `sampleRate <= 0` and `>= 2^31` frames before the cast (`:99-120`), and `setLength()`
+  rejects NaN by comparison (`StereoDelay.h:40-46`), so `tick()`'s casts only ever see a
   clamped finite value.
 - `plugins/Delay/Lfo.h:46` refuses a non-finite frequency.
 - `plugins/Flanger/MonoDelay::setLength()` (`MonoDelay.h:46-52`) rejects NaN by comparison,
@@ -45,7 +45,7 @@ checked and are already safe, so they are not part of this fix:
   setter refuses the pair before either tap moves.
 - `CombFeedback` keeps its pre-existing extra refusal of negative delays (same rejection
   set as before, now expressed with the shared predicate). The other three keep the
-  documented "minimum of one frame" clamp for negatives (`include/Delay.h:66-67`); only
+  documented "minimum of one frame" clamp for negatives (`include/Delay.h:80`); only
   values that cannot be cast are refused, so no caller that legitimately passes a negative
   or fractional delay changes behaviour.
 - No new allocation, lock, logging or I/O: the added work is two double comparisons in an
