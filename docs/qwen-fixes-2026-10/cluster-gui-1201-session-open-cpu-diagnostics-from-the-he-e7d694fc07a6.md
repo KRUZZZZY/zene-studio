@@ -52,5 +52,10 @@ reading the sweep's perf.jsonl with `python3 -I` (read-only).
 - Verdict backed by code (file:line) and measured data above.
 - No test gained a skip; no test changed.
 - No audio-thread, undo, or command-registry change; no files outside the report touched.
+- Regression test fails without / passes with the change: not applicable. The verdict is FALSE-POSITIVE, there is no product change to revert, and no test was added (no exit codes to report).
+- Test determinism: no test added, so nothing timing-dependent.
+- Fix at the cause and complete: nothing was changed. The siblings that read `mixer.cpu_load` (`src/gui/WorkspaceMenus.cpp:159`, `src/gui/CommandListsCustom.cpp:64`) call the same read-only handler.
+- No collateral damage: no code, saved data or limit was changed.
+- Intended contract that shows the verdict: `src/gui/shell/CpuDiagnosticsDialog.cpp:137` (read-only invoke), `src/core/ControlCommandsTrackLooks.cpp:237-253,296` (const reads, "Read-only"), `src/core/ControlReversibilityTableW3Custom.cpp:60` (NotMutating).
 
 Delegation: none. The work was reading about six code ranges and one data file, which was smaller than writing the requests, and no build or test run was needed.
