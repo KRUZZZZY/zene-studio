@@ -85,6 +85,39 @@ use asks for - proven by a registered test in this session.
 No product file changed: there is nothing to fix. `git status` after the commit holds this report
 only.
 
+## Round 2: manifest hash corrected, verdict re-verified after the train merge
+
+Round 1 was sent back for one point only: the proof manifest named `docs/KNOWN-LIMITATIONS.md` with
+the SHA-256 `61c15a3d0a11075677b420147cd5e8cf48313195bfe9a3e1382b0b78acb134ab`, while the file's real
+digest is `61c15a3d0a11075677b420147cd5e8fc48313195bfe9a3e1382b0b78acb134ab` - one `c` was lost when
+the value was copied by hand. The manifest is now **generated**: a script hashes every artifact's
+`path` with `sha256sum` and writes the JSON, so a hand-copied digest cannot recur, and every
+artifact's `path`, `file`, `line` and `sha256` is computed from the tree at the commit the manifest
+names.
+
+The branch also took the train merge `342d435917` (`Merge branch '050/m0-train-60'`) after round 1,
+which touched 153 files, so all the evidence was re-run at that HEAD in this round's log folder:
+
+| what | command | exit |
+| --- | --- | --- |
+| rebuild after the merge | `cmake --build build --target zene StemSplitMenuTest -j4 > <logs2>/build-1.log 2>&1` | 0 |
+| run the registered menu test (from `build/tests`) | `ctest -R 'StemSplitMenuTest' --output-on-failure > <logs2>/test-1.log 2>&1` | 0 (1/1 passed, 2.00 s) |
+| live repro of both readiness branches | `PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen /usr/bin/python3 <logs2>/repro-stem-state.py "$PWD" > <logs2>/repro-stem-state.log 2>&1` | 0 (case A `available:false`, `fetch_on_first_use:false`; case B `fetch_on_first_use:true`) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs2>/feature-check-1.log 2>&1` | 0 (`RESULT: PASS`, base `4a2f1a27c`) |
+
+`<logs2>` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-choose-stem-separation-quality-f-6df5d524a1d5.r2/logs`.
+
+None of the five cited files changed in that merge (`git diff --stat aedd5ad2f9..HEAD -- <the five>` is
+empty), and each cited line was re-read at HEAD in this round:
+`StemSplitController.cpp:209` `QMessageBox::warning(m_parent, tr("Split to stems"),`, `:213`
+`return false;`, `:238` `if (!ensureBackendReady(&fetching)) { return; }`;
+`ControlStemSupport.cpp:197` `out.insert(QStringLiteral("fetch_on_first_use"), fetchable(nullptr));`;
+`StemModelStore.cpp:238` `bool StemModelStore::canFetchDefaultModel()`;
+`control_socket_harness.py:244` `env["XDG_DATA_HOME"] = os.path.join(self.tmp, "data")`, `:248`
+`env.setdefault("LMMS_STEM_OFFLINE", "1")`; `KNOWN-LIMITATIONS.md:1875` `- **The model is fetched on
+first use, never bundled.**`; `StemSplitMenuTest.cpp:222` `high->trigger();`. The verdict is
+unchanged.
+
 ## Self-check
 
 Answers to the five ASK items of `submit_check.py` (`logs/submit-check-1.log`, EXIT=0), then the
@@ -134,6 +167,10 @@ Other notes:
 - Not verified here: a real 166 MB model download and a completed HTDemucs separation on the real
   model (no model file on this box and the sweep must not pull 165 MB). The in-process backend with
   the committed stub model is what `StemSplitMenuTest` exercised.
+- Proof manifest (`<logs2>/proof.json`): every artifact's `sha256` is computed by the generator from
+  the file at the commit the manifest names, never typed by hand. The round-1 mismatch is corrected:
+  `docs/KNOWN-LIMITATIONS.md` is `61c15a3d0a11075677b420147cd5e8fc48313195bfe9a3e1382b0b78acb134ab`
+  (the round-1 manifest said `...cd5e8cf4831...`).
 
 ## Other findings
 
