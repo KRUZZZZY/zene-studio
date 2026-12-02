@@ -112,6 +112,8 @@ int NoteKeyboardView::referenceRow(int firstRow, int lastRow) const
 	if (g.rowHeight() >= kNameEveryKeyRowHeight || lastRow < firstRow) { return -1; }  // every key is named
 	for (int row = firstRow; row <= lastRow; ++row)
 	{
+		const int top = row * g.rowHeight() - g.scrollY();
+		if (top < 0 || top + g.rowHeight() > height()) { continue; }
 		const int key = g.rows()[static_cast<std::size_t>(row)];
 		if (key % 12 == 0 || !m_editor->keyLabel(key).isEmpty()) { return -1; }  // a row names itself
 	}

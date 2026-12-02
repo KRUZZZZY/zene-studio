@@ -556,6 +556,20 @@ private slots:
 		QVERIFY2(inkPixels(tall, labelBand(tall, plain)) > 0, "a 24 px row carries its key's name");
 	}
 
+	void anOffscreenCDoesNotHideTheKeyReference()
+	{
+		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
+		QVERIFY(keyboard != nullptr && keyboard->isVisible());
+		NoteGrid& g = m_editor->state().grid;
+		g.setRowHeight(14);
+		g.setScrollY(g.rowOfKey(71) * 14);
+		keyboard->resize(keyboard->width(), 11 * 14);
+		emit m_editor->stateChanged();
+		QCOMPARE(g.yOfKey(60), keyboard->height());
+		const QImage image = keyboard->grab().toImage();
+		QVERIFY2(inkPixels(image, labelBand(image, 71)) > 0, "an offscreen C must not suppress the visible reference");
+	}
+
 	void anAgentsEditShowsAtOnce()
 	{
 		const auto [first, last] = m_editor->canvas()->visibleRange();
