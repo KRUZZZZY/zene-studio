@@ -90,7 +90,26 @@ make the fixture write an Arranger row with `zene.command('track.add', {type = '
 
 ## Self-check
 
-(see below; completed after `submit_check.py`)
+`submit_check.py` (EXIT=0, `RESULT: PASS - submit`; `logs/submit-check-1.log`) and `feature_check.py`
+(EXIT=0, `RESULT: PASS`; `logs/feature-check-1.log`) passed. Its five ASK items:
+
+1. **Regression test red/green.** No product change, so no red/green pair; claim-only closure for
+   FALSE-POSITIVE. The executable pair is the drivers: `repro-1.log` (EXIT=0, assertion on the
+   PatternStore container) vs `repro-2.log` (EXIT=1, assertion on the Arranger). The existing
+   `ScriptBindingsTest::instrumentTrackWrapper` (`tests/src/core/ScriptBindingsTest.cpp:327-330`) pins the
+   contract; I did not re-run it this session.
+2. **Deterministic.** The drivers use no clocks or sleeps beyond the harness's bounded socket-readiness
+   poll; every assertion is on text the engine returned (`track.list`, `script.run` log/error).
+3. **Cause/complete.** No fix. Siblings checked by reading: `addPattern()` (`ScriptBindings.cpp:935-955`)
+   uses the same command/container; the Arranger path `track.add` was exercised in `repro-1.log`.
+4. **No collateral damage.** No product, save-format or command-surface change (`feature-check-1.log`:
+   `1 changed files`, the report only).
+5. **FALSE-POSITIVE evidence.** `src/core/ScriptEngine.cpp:526-528`, `include/ScriptEngine.h:162`,
+   `include/PatternStore.h:60-62`, `docs/LUA-API-SURFACE.md:130`, `src/core/ScriptBindings.cpp:920-927`,
+   plus `repro-1.log` and `pattern-editor.png`.
+
+**Not verified.** The sweep harness was not re-run end to end; its artifacts were read, not regenerated.
+The ScriptBindingsTest was not run this session.
 
 Delegation: Haiku copied the two existing drivers and ran them against this worktree's `build/zene`,
 reporting exit codes and the key output lines, which I re-read from the logs. I read the code, wrote the
