@@ -76,8 +76,12 @@ so it only connects Zene instances, never Live or Bitwig.
 * **LAN only.** No NAT traversal, no encryption, no authentication: anyone who can send UDP
   to the port can inject audio (datagrams from an address other than `peer` are ignored
   when a peer is set; the source port is not checked, because a send-only peer uses an
-  ephemeral one). Receiving on a non-loopback `bind_address` without a `peer` is refused;
-  only a loopback bind accepts any local sender. Plan for wired or good Wi-Fi: Wi-Fi jitter shows up as underruns;
+  ephemeral one). Receiving on a non-loopback `bind_address` without a usable `peer` is refused,
+  and "unusable" includes the unspecified address `0.0.0.0` (the socket reads zero as "no source
+  filter"); the same check runs again before the socket is opened, so no code path binds a
+  receive-from-anyone LAN endpoint. Only a loopback bind accepts any local sender (empty peer or
+  `0.0.0.0` both mean "no filter" there). Residual risk, accepted: even with a peer named, any
+  source port on that IP is accepted. Plan for wired or good Wi-Fi: Wi-Fi jitter shows up as underruns;
   raise `latency_ms`.
 * One peer per direction. Sockets are POSIX on Linux and macOS and winsock2 on Windows
   (`WSAStartup`, non-blocking `ioctlsocket`, `select`, link `ws2_32`). **Unverified on Windows:** the

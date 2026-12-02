@@ -126,6 +126,12 @@ struct LinkAudioStreamTestAccess
 		return true;
 	}
 
+	//! The socket half on its own, as configure() reaches it after its checks.
+	static bool open(LinkAudioStream& stream, const AudioStreamConfig& cfg, std::string* error)
+	{
+		return stream.openSocket(cfg, error);
+	}
+
 	static std::size_t rxFill(LinkAudioStream& stream) { return stream.m_rx.fill(); }
 
 	static std::size_t readRx(LinkAudioStream& stream, float* out, std::size_t frames)
@@ -155,6 +161,8 @@ private slots:
 
 	void refusalsChangeNothing();
 	void receiveOnALanBindNeedsAPeer();
+	void loopbackReceiveStaysOpenWithoutAPeer();
+	void theSocketLayerNeverOpensAReceiveFromAnyLanEndpoint();
 
 	void largePeriodsKeepTheJitterTargetInsideItsSupportedRange();
 

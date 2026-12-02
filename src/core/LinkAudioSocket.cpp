@@ -122,10 +122,19 @@ bool failWith(std::string* error, const std::string& what)
 	return false;
 }
 
+//! configure() refuses a receive-from-anyone LAN endpoint; the socket layer checks again, so it is never opened.
+bool refusedAsReceiveFromAnyHost(const AudioStreamConfig& cfg, std::string* error)
+{
+	if (!receivesFromAnyHostOnTheNetwork(cfg)) { return false; }
+	if (error != nullptr) { *error = "receiving on " + cfg.bindAddress + " needs a peer address other than 0.0.0.0"; }
+	return true;
+}
+
 } // namespace
 
 bool LinkAudioStream::openSocket(const AudioStreamConfig& cfg, std::string* error)
 {
+	if (refusedAsReceiveFromAnyHost(cfg, error)) { return false; }
 	if (!networkReady(error)) { return false; }
 	std::uint32_t bindAddress = 0;
 	parseIpv4(cfg.bindAddress, bindAddress);   // configure() validated both literals
