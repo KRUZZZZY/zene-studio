@@ -116,6 +116,20 @@ fn real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks
     let mine = [ui_id(&bass), ui_id(&keys)];
     until(&mut r, "the three clips in the UI", move |r| r.rt.state.project.clips.iter().filter(|c| mine.contains(&c.track)).count() == 3);
     let mut steps = Vec::new();
+    // W8's visibility sets on the real engine (saved, a track hidden, the set applied, removed):
+    // the release notes' "visibility sets" were proven on the fake only for apply and remove.
+    show(&mut r, Some(&keys), "panel");
+    r.rt.update(|s, _| s.arr.extra.set_edit.text = "All".into());
+    press(&mut r, &mut steps, "arr-set-save");
+    r.run(Command::Arr(ArrCmd::HideTrack));
+    let visible = |r: &Rig| r.call("track.get_state", json!({"track": keys}))["visible"].clone();
+    assert_eq!(visible(&r), false);
+    press(&mut r, &mut steps, "arr-set-apply-All");
+    assert_eq!(visible(&r), true, "the set shows the track again on the engine");
+    let k = ui_id(&keys);
+    until(&mut r, "the track shown again in the UI", move |r| r.rt.state.project.lanes().any(|t| t.id == k));
+    press(&mut r, &mut steps, "arr-set-rm-All");
+    assert_eq!(r.call("track.visibility_set_list", json!({}))["sets"], json!([]));
     // The folder: an empty one cannot route (the engine's words); every track moves to it.
     show(&mut r, Some(&f), "folder");
     let empty_routing = press(&mut r, &mut steps, "f13-routing");
@@ -297,6 +311,7 @@ fn real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_l
     let beat_map = press(&mut r, &mut steps, "c13-tempo-map");
     let map = r.call("transport.tempo_map_get", json!({}));
     let map_status = r.rt.state.status.clone();
+    assert!(beat_map == 1 && map["active"] == true && map["event_count"].as_i64().is_some_and(|n| n >= 1), "the tempo map follows the audio's hits: {map}");
     // The MIDI clip: its link group, and a controller lane to automation and back.
     show(&mut r, Some(&keys), "clip");
     select_clip(&mut r, &m1);
@@ -344,11 +359,29 @@ fn real_engine_video_lane_view_preferences_range_clear_and_panic() {
     assert_eq!((r.call("arrangement.navigator", json!({}))["visible"].clone(), r.call("arrangement.modifier_tools", json!({}))["bindings"]["alt"].clone()), (json!(!nav0), json!("knife")));
     press(&mut r, &mut steps, "v13-mod-alt-none");
     assert!(r.call("arrangement.modifier_tools", json!({}))["bindings"].get("alt").is_none_or(|v| v == ""), "{}", r.call("arrangement.modifier_tools", json!({})));
-    // The range a Range operation gave the engine is cleared here and there.
-    let t = r.rt.state.project.tracks[0].id;
-    r.rt.update(move |s, _| s.arr.range = Some(crate::arrange_model::Range { start: 0, end: 1920, tracks: vec![t] }));
-    r.run(Command::Arr(ArrCmd::RangeOp("copy")));
+    // The Range menu's operations over bar 2 of one clip, each measured on the engine: Split, Duplicate,
+    // Copy and Paste at the play head, Consolidate. Then the range is cleared here and there.
+    let keys = id_of(&r.call("track.add", json!({"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"})));
+    r.call("clip.add", json!({"track": keys, "position": 0, "length": 768}));
+    reaches_ui(&mut r, &keys);
+    let t = ui_id(&keys);
+    until(&mut r, "the clip in the UI", move |r| r.rt.state.project.clips.iter().any(|c| c.track == t));
+    r.rt.update(move |s, _| s.arr.range = Some(crate::arrange_model::Range { start: 1920, end: 3840, tracks: vec![t] }));
+    let mut range_ops = Vec::new();
+    for (op, at) in [("split", 0), ("duplicate", 0), ("copy", 0), ("paste", 16), ("consolidate", 0)] {
+        r.run(Command::Seek(at * crate::model::TPB));
+        let made = step(&mut r, &mut steps, &format!("Range > {op}"), |r| r.run(Command::Arr(ArrCmd::RangeOp(op))));
+        range_ops.push(json!({"op": op, "undo_steps": made, "clips": clips(&r, &keys), "status": r.rt.state.status}));
+    }
+    eprintln!("real-arr13: range operations: {}", serde_json::to_string(&range_ops).unwrap());
+    let after = |op: &str| range_ops.iter().find(|x| x["op"] == op).unwrap().clone();
+    assert_eq!((after("split")["clips"].clone(), after("split")["undo_steps"].clone()), (json!([[0, 192], [192, 192], [384, 384]]), json!(1)));
+    assert_eq!((after("duplicate")["clips"].clone(), after("duplicate")["undo_steps"].clone()), (json!([[0, 192], [192, 192], [384, 192], [384, 384]]), json!(1)), "the bar is repeated after itself");
+    assert_eq!((after("copy")["undo_steps"].clone(), after("paste")["undo_steps"].clone()), (json!(0), json!(1)));
+    assert!(after("paste")["clips"].as_array().unwrap().contains(&json!([768, 192])), "the copied bar is pasted at the play head: {}", after("paste"));
     assert_eq!(r.call("range.get", json!({}))["active"], true);
+    let d = r.reconcile();
+    assert!(d.is_empty(), "the store follows the range operations: {d:#?}");
     assert_eq!(press(&mut r, &mut steps, "v13-range-clear"), 0);
     assert_eq!((r.call("range.get", json!({}))["active"].clone(), r.rt.state.arr.range.is_none()), (json!(false), true));
     assert_eq!(press(&mut r, &mut steps, "v13-panic"), 0);
@@ -384,5 +417,5 @@ fn real_engine_video_lane_view_preferences_range_clear_and_panic() {
             state
         }
     };
-    r.finish("view.mmpz", &json!({"steps": steps, "video_before_detach": video}));
+    r.finish("view.mmpz", &json!({"steps": steps, "range_operations": range_ops, "video_before_detach": video}));
 }

@@ -526,3 +526,57 @@ fn every_w13_view_is_in_a_menu_is_chosen_by_keys_and_reads_nothing_while_hidden(
     assert!(r.rt.find("a13-view").is_none());
     assert!(crate::arr13::VIEWS.iter().all(|v| crate::command::ACTIONS.iter().any(|a| a.id == format!("arr13.{}", v.0)) || v.0 == "panel"));
 }
+
+/// Every W13 view with content in it, at the minimum window (1100x640), every text size, the
+/// high-contrast theme: nothing is drawn outside the window (as `fit_tests.rs` checks the tabs).
+#[test]
+fn every_w13_view_fits_the_minimum_window_at_every_text_size() {
+    use crate::prefs_cmd::PrefsCmd;
+    const MIN: (f32, f32) = (1100.0, 640.0);
+    let mut p = song();
+    let (f, drums) = (p.tracks[2].id.clone(), p.tracks[3].id.clone());
+    for t in [p.tracks[0].id.clone(), p.tracks[1].id.clone()] {
+        p.edit("track.set_folder", &json!({"track": t, "folder": f})).unwrap();
+    }
+    let audio = p.clips.iter().find(|c| c.track == drums).unwrap().id.clone();
+    p.edit("clip.gain_envelope_set", &json!({"clip": audio, "points": [{"tick": 0, "gain_db": -6}, {"tick": 48, "gain_db": 3}]})).unwrap();
+    p.edit("pattern.track_add", &json!({"name": "Kick"})).unwrap();
+    let file = std::env::temp_dir().join(format!("w13-fit-{}.mp4", std::process::id()));
+    std::fs::write(&file, b"fit").unwrap();
+    p.edit("video.clip_add", &json!({"path": file.display().to_string(), "offset": 96})).unwrap();
+    let mut r = Rig::new(p);
+    r.settle();
+    r.rt = {
+        let app = std::mem::replace(&mut r.rt.state, crate::state::App::new());
+        let mut rt = rune::Runtime::new(app, crate::ui::view, MIN, rune::Env { system_dark: true, scale: 1.0 });
+        rt.on_key = Some(crate::on_key);
+        rt.poll = Some(crate::poll);
+        rt
+    };
+    r.settle();
+    let (group, clip) = (r.track("Group").id, r.clip_at("Drums", 0).id);
+    for z in crate::prefs::TEXT_SIZES {
+        r.run(Command::Prefs(PrefsCmd::Theme(crate::prefs::ThemeChoice::HighContrast)));
+        r.run(Command::Prefs(PrefsCmd::TextSize(*z)));
+        r.run(Command::Prefs(PrefsCmd::Close));
+        r.settle();
+        for (v, _) in crate::arr13::VIEWS.iter().filter(|v| v.0 != "panel") {
+            r.run(Command::SelectTrack(group));
+            r.run(Command::Arr(ArrCmd::W13(Cmd::View(v))));
+            if *v == "clip" {
+                r.run(Command::SelectClip(clip, false));
+            }
+            r.settle();
+            let (w, h) = (MIN.0 / z + 1.0, MIN.1 / z + 1.0);
+            let bad: Vec<String> = r.rt.elements().iter().filter(|e| !e.exiting && e.visible[2] > 0.5 && e.visible[3] > 0.5)
+                .filter(|e| { let x = e.visible; x[0] < -1.0 || x[1] < -1.0 || x[0] + x[2] > w || x[1] + x[3] > h })
+                .take(6).map(|e| format!("{:?} {:?} {:?}", e.key, e.label, e.visible)).collect();
+            assert!(bad.is_empty(), "Arrangement {v} at {}%: drawn outside the window: {bad:#?}", (z * 100.0).round());
+        }
+    }
+    assert!(r.rt.find("c13-pt-1").is_none() && r.rt.find("v13-clip-0").is_none(), "the last view shown is View");
+    r.run(Command::Arr(ArrCmd::W13(Cmd::View("folder"))));
+    r.settle();
+    assert!(r.rt.find("f13-span-0").is_some(), "the views were shown with their content");
+    let _ = std::fs::remove_file(&file);
+}

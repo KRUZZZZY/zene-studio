@@ -139,7 +139,7 @@ fn strip(s: &App, t: &Theme, f: &str, list: &[Value]) -> (El, i64) {
         let off = s.desk.w13.span_drag.as_ref().filter(|d| d.0 == key).map_or(0.0, |d| d.1);
         let name = format!("Summary clip {}: beats {} to {}, {} clips on {} tracks{}", i + 1, beats(a), beats(b), x["clips"], x["tracks"].as_array().map_or(0, Vec::len), if sel { ", selected" } else { "" });
         let (fk, fd, xk, xd, kd) = (f.to_string(), f.to_string(), x.clone(), x.clone(), key.clone());
-        e = e.child(el().key(key).absolute(px(a) + off, 4.0).size((px(b) - px(a)).max(6.0), STRIP_H - 8.0).radius(3.0).fill(if sel { t.accent } else { t.control_hover }).border(1.0, if sel { t.text } else { t.line })
+        e = e.child(el().key(key).absolute(px(a) + off, 4.0).size((px(b) - px(a)).max(6.0), STRIP_H - 8.0).radius(3.0).fill(if sel { t.accent } else { t.text_dim }).border(1.0, if sel { t.text } else { t.line })
             .role("button").checked(sel).label(name.clone()).help(format!("{name}. Press selects; drag or Left/Right move; Alt+Left/Right move the end; S splits at the play head; Delete removes its clips"))
             .focusable(true).focus_ring(2.0, 1.0, t.accent).cursor(Cursor::Pointer)
             .on_key(move |s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| on_key(s, &fk, &xk, ev))

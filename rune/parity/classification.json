@@ -6,7 +6,9 @@
    "test:real_engine_browser_and_arrangement_composition_flow",
    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
    "test:real_engine_arrangement_complete_w2",
-   "test:zoom_history_and_clip_stepping"
+   "test:zoom_history_and_clip_stepping",
+   "test:real_engine_video_lane_view_preferences_range_clear_and_panic",
+   "test:the_view_view_sets_the_engines_ruler_navigator_and_modifier_preferences_clears_the_range_and_panics"
   ],
   "audio": [
    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
@@ -27,7 +29,10 @@
    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
    "test:real_engine_note_tools_properties_scale_and_steps",
    "test:real_engine_audio_tools_w7",
-   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines",
+   "test:real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_lanes",
+   "test:an_audio_clips_gain_envelope_is_drawn_and_edited_by_keys_typing_and_the_pointer",
+   "test:a_midi_clips_link_group_and_its_controller_lanes_to_and_from_automation"
   ],
   "control": [
    "test:real_engine_project_save_reopen_and_history",
@@ -106,14 +111,19 @@
    "test:real_engine_arrangement_complete_w2",
    "test:track_commands_add_colour_hide_fold_move_and_remove",
    "test:real_engine_record_options_and_captures_w7",
-   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+   "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks",
+   "test:the_folder_view_moves_tracks_into_any_folder_and_sets_the_folders_switches",
+   "test:a_folders_summary_clips_are_drawn_selected_moved_resized_split_and_deleted"
   ],
   "transport": [
    "test:real_engine_transport_loop_meters_and_offline_render",
    "test:real_engine_arrangement_complete_w2",
    "test:tempo_map_and_time_signature_are_typed_and_checked",
    "test:real_engine_record_options_and_captures_w7",
-   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+   "test:real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_lanes",
+   "test:real_engine_video_lane_view_preferences_range_clear_and_panic"
   ],
   "vca": [
    "test:real_engine_desk_routing_groups_and_device_tools",
@@ -170,7 +180,8 @@
   ],
   "range": [
    "test:real_engine_arrangement_complete_w2",
-   "test:the_range_tool_and_range_operations"
+   "test:the_range_tool_and_range_operations",
+   "test:real_engine_video_lane_view_preferences_range_clear_and_panic"
   ],
   "automation": [
    "test:real_engine_arrangement_complete_w2",
@@ -207,7 +218,9 @@
   ],
   "comp": [
    "test:real_engine_take_lanes_and_comping_w7",
-   "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+   "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks",
+   "test:the_track_view_keeps_versions_types_the_input_transform_adds_a_bus_and_comps_a_group"
   ],
   "warp": [
    "test:real_engine_sample_editor_and_warp_w7",
@@ -233,7 +246,9 @@
   ],
   "video": [
    "test:real_engine_audio_tools_w7",
-   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines",
+   "test:real_engine_video_lane_view_preferences_range_clear_and_panic",
+   "test:the_video_lane_draws_the_engines_clips_and_moves_adds_and_removes_them"
   ],
   "settings": [
    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
@@ -550,6 +565,110 @@
     "test:real_engine_card_more_and_the_track_column",
     "rune/app/src/desk_edit.rs:63"
    ]
+  },
+  "track.folder_move": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arr13.rs:178",
+    "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks",
+    "test:a_folders_summary_clips_are_drawn_selected_moved_resized_split_and_deleted"
+   ]
+  },
+  "clip.set_snap_point": {
+   "status": "blocked",
+   "note": "W13: the Clip view's typed Snap point sends it (rune/app/src/arr13.rs:188; test:real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_lanes sets one and reads the engine's refusal for one outside the clip), but no value can be shown",
+   "blocked_by": "the engine has no read of a clip's snap point: clip.set_snap_point answers only on a set, clip.get_state, clip.list and arrangement.get_state carry none, and setting the same value again makes another undo step; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-snap-point-no-read.py (.out beside it)"
+  },
+  "arrangement.fit_tracks": {
+   "status": "blocked",
+   "note": "W13: Rune fits its own arranger (View > Zoom to Fit); the engine's own is the Qt window's view state",
+   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.fit_tracks' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+  },
+  "arrangement.scroll": {
+   "status": "blocked",
+   "note": "W13: Rune scrolls its own arranger; the engine's own is the Qt window's view state",
+   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.scroll' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+  },
+  "arrangement.zoom": {
+   "status": "blocked",
+   "note": "W13: Rune zooms its own arranger; the engine's own is the Qt window's view state",
+   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+  },
+  "arrangement.zoom_back": {
+   "status": "blocked",
+   "note": "W13: Rune keeps its own zoom history (test:zoom_history_and_clip_stepping); the engine's own is the Qt window's view state",
+   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom_back' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+  },
+  "arrangement.zoom_forward": {
+   "status": "blocked",
+   "note": "W13: Rune keeps its own zoom history (test:zoom_history_and_clip_stepping); the engine's own is the Qt window's view state",
+   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom_forward' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+  },
+  "arrangement.zoom_toggle": {
+   "status": "blocked",
+   "note": "W13: Rune has its own zoom toggle; the engine's own is the Qt window's view state",
+   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom_toggle' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+  },
+  "arrangement.select_clip": {
+   "status": "blocked",
+   "note": "W13: Rune steps its own clip selection (test:zoom_history_and_clip_stepping); the engine's own is the Qt window's view state",
+   "blocked_by": "it steps from the Qt window's selection, and window.select is refused with no main window (\"requires an interface\"), so the engine answers 'no clip is selected'; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+  },
+  "range.split": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:537",
+    "test:real_engine_video_lane_view_preferences_range_clear_and_panic"
+   ]
+  },
+  "range.crop": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:540",
+    "test:real_engine_arrangement_complete_w2"
+   ]
+  },
+  "range.insert_time": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:541",
+    "test:real_engine_arrangement_complete_w2",
+    "test:the_range_tool_and_range_operations"
+   ]
+  },
+  "range.duplicate": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:542",
+    "test:real_engine_video_lane_view_preferences_range_clear_and_panic"
+   ]
+  },
+  "range.copy": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:543",
+    "test:real_engine_video_lane_view_preferences_range_clear_and_panic"
+   ]
+  },
+  "range.paste": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:544",
+    "test:real_engine_video_lane_view_preferences_range_clear_and_panic"
+   ]
+  },
+  "range.fade": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:545",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade"
+   ]
+  },
+  "range.consolidate": {
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "sent by Range > Consolidate (rune/app/src/arrange_model.rs:546) but not proven: on the real engine, over a bar holding MIDI clips, it made no undo step and changed no clip (W13: test:real_engine_video_lane_view_preferences_range_clear_and_panic records it in evidence.json, range_operations); a range of audio clips was not tried"
   }
  },
  "rows": [
@@ -1822,7 +1941,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "automation lanes (W2, W8's drawn lanes) and W8's MIDI input transform (transpose, velocity scale, reset: track.input_transform_set), articulations (list, add with a keyswitch, remove: track.articulations_set) and track presets (save, load by typed path) are built (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); takes and render/freeze are the recording lane's (W7) rows and not done here; the input transform's channel, key range and fixed velocity are reachable through the generic form only Integration: takes (the Takes panel) and freeze/bounce (Track > Freeze Track, Unfreeze Track, Bounce in Place) are built by W7 (test:real_engine_audio_tools_w7); record is Q050-514's. W10: not changed this wave."
+   "note": "automation lanes (W2, W8's drawn lanes) and W8's MIDI input transform (transpose, velocity scale, reset: track.input_transform_set), articulations (list, add with a keyswitch, remove: track.articulations_set) and track presets (save, load by typed path) are built (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); takes and render/freeze are the recording lane's (W7) rows and not done here; the input transform's channel, key range and fixed velocity are reachable through the generic form only Integration: takes (the Takes panel) and freeze/bounce (Track > Freeze Track, Unfreeze Track, Bounce in Place) are built by W7 (test:real_engine_audio_tools_w7); record is Q050-514's. W10: not changed this wave. W13: versions (Keep as a Version with the Qt default names or a typed one, switch, forget: track.version_*), every field of the MIDI input transform typed (channel, key range by note name, transpose, velocity scale and offset, fixed velocity, Snap to scale, Reset), tracks on a new bus and Comp These Tracks Together (comp.select_group over Rune's range) are the Arrangement panel's Track view (test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks, test:the_track_view_keeps_versions_types_the_input_transform_adds_a_bus_and_comps_a_group). Still not built: Edit All Clips (note.across over the track's clips: the notes lane's), so the row stays deferred."
   },
   {
    "kind": "qt_workflow",
@@ -1847,9 +1966,16 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "folder tracks (W2: move into a folder, no folder, collapse, pin) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8). W10: the track manager's Role column switches the picked row and gives a neutral row an instrument of the build from a filtered list, each refusal in the engine's words (test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10). Not built: Route children through the folder and Drum Rack Pads... (reachable only through the generic form)"
+   "status": "equivalent",
+   "note": "folder tracks (W2: move into a folder, no folder, collapse, pin) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8). W10: the track manager's Role column switches the picked row and gives a neutral row an instrument of the build from a filtered list, each refusal in the engine's words (test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10). Not built: Route children through the folder and Drum Rack Pads... (reachable only through the generic form). W13: the whole Folder menu is the Arrangement panel's Folder view (Track > Folder: Routing, Move to Folder, Summary Clips...): Move to folder lists every folder of the song, Collapsed, Pinned, Route children through the folder (track.set_routing; an empty folder's refusal in the engine's words) and Drum Rack Pads... (opens W9's Drum Rack view); a folder's summary clips are drawn in the panel (not in the arranger row) and selected, moved, resized, split and deleted by keys, typing and the pointer, each one engine step (test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks). The earlier 'Not built' sentence no longer holds.",
+   "evidence": [
+    "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks",
+    "test:the_folder_view_moves_tracks_into_any_folder_and_sets_the_folders_switches",
+    "test:a_folders_summary_clips_are_drawn_selected_moved_resized_split_and_deleted",
+    "test:real_engine_arrangement_w8",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10",
+    "test:real_engine_device_cards_drum_rack_and_clip_effects"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2080,7 +2206,7 @@
     "track"
    ],
    "status": "blocked",
-   "note": "W4: the melodic step grid works on song MIDI clips; launcher cells can play patterns by number",
+   "note": "W4: the melodic step grid works on song MIDI clips; launcher cells can play patterns by number. W13: the Arrangement panel's Pattern view lists the patterns and the Pattern Editor's own tracks (pattern.get_state) and adds and removes them (pattern.track_add, pattern.track_remove; test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks, test:the_pattern_view_lists_adds_and_removes_pattern_editor_tracks). The row stays blocked: track.* cannot address a Pattern Editor track (track.set_mute on one answers \"no track trk-N (the song has M)\"; kept in the test's evidence.json as pattern_track_addressed_by_track_command), so its mute, name, instrument and steps cannot be edited; the pattern.* commands are in the engine (0.4.0-alpha.8838) but not in the captured surface (control-surface.json is 0.4.0-alpha.8823), so they have no command rows yet.",
    "blocked_by": "the control surface does not reach the tracks and clips inside a pattern track's container (track.list: 'a track inside a nested container ... is not reachable by id'; clip.list on a pattern track answers 0 clips; session.pattern_list names patterns only); reproduction ~/.cache/zene-tmp/rune-w4/repro-pattern-editor.json (W4 report)"
   },
   {
@@ -2954,7 +3080,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "W7: the video track's clips are listed in the Audio panel with add/attach, Move here (video.set_offset), Remove, detach, extract audio and render frames (test:real_engine_audio_tools_w7); a drawn lane in the arranger with thumbnails is not built"
+   "note": "W7: the video track's clips are listed in the Audio panel with add/attach, Move here (video.set_offset), Remove, detach, extract audio and render frames (test:real_engine_audio_tools_w7); a drawn lane in the arranger with thumbnails is not built. W13: the Arrangement panel's Video view draws the video track along the song (each clip at its place and length, its file, size, frame rate and whether it has sound) and moves a clip by drag, arrow keys or a typed beat, adds at the play head, attaches, removes and detaches (test:real_engine_video_lane_view_preferences_range_clear_and_panic, test:the_video_lane_draws_the_engines_clips_and_moves_adds_and_removes_them). Shortfall against Qt: the lane is in the panel, not a row of the arranger, and it draws no thumbnails (video.render_frames could supply them; not built)."
   },
   {
    "kind": "qt_workflow",
@@ -3908,9 +4034,16 @@
     "track",
     "clip"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "folders, clip gain, fades, trim and slip (W2: test:real_engine_arrangement_complete_w2), take lanes and freeze (W7: test:real_engine_take_lanes_and_comping_w7, test:real_engine_audio_tools_w7) are built; visibility sets and DAWproject are not"
+   "status": "equivalent",
+   "note": "folders, clip gain, fades, trim and slip (W2: test:real_engine_arrangement_complete_w2), take lanes and freeze (W7: test:real_engine_take_lanes_and_comping_w7, test:real_engine_audio_tools_w7) are built; visibility sets and DAWproject are not. W13: visibility sets are W8's Arrangement panel (save, apply, remove; on the real engine in test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks) and DAWproject is the Files lane's (export, read back, import: test:real_engine_files_and_projects_complete), so every item of the line is built and proven on a real engine; folders gained routing and summary clips (W13).",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:real_engine_audio_tools_w7",
+    "test:real_engine_arrangement_w8",
+    "test:real_engine_files_and_projects_complete",
+    "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks"
+   ]
   },
   {
    "kind": "advertised",
