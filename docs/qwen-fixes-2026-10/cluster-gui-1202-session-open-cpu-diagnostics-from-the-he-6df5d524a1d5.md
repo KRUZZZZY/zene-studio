@@ -50,4 +50,10 @@ None.
 
 ## Self-check
 
+- Regression test red/green: not applicable. Verdict is FALSE-POSITIVE, no product code changed, so there is no fix to revert.
+- Deterministic test: not applicable (no new test). The cited existing test `theMetersAndTheClipLight` drives `mixerstrip::updateMeters` directly with fixed sample values, no timing.
+- Fix at the cause / callers and siblings: no fix made. Sibling check: `addMultiplied`, `addMultipliedByBuffer` and the panned-send path in `Mixer.cpp:953-979` all share the same unclamped float sum, consistent with the by-design headroom.
+- No collateral damage: nothing changed, so saved projects load as before.
+- FALSE-POSITIVE evidence: `src/core/MixerStrip.cpp:342` (clip latch, meter by contract), `src/core/ControlCommandsMixerStrip.cpp:383` (clear_clips contract), `tests/src/core/MixerStripTest.cpp:190-201`, `src/core/audio/AudioDevice.cpp:202,217` (device-stage clip), `src/core/MixHelpers.cpp:114-117`.
+
 Delegation: Haiku ran the MixerStripTest build and ctest; I read its log output myself (`build-1.log` tail, `test-1.log` head) before using it.
