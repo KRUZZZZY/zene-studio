@@ -37,7 +37,14 @@
  *  use describes never appeared (and a status bar elides a long reason). Every refusal now also raises
  *  the window's warning box - shown, never exec()'ed, so an agent instance cannot wait on a click - and
  *  a load that works still raises nothing. Held here: the box carries the registry's own reason, it is
- *  the active window an agent's screenshot names, and the sibling entry raises its own. */
+ *  the active window an agent's screenshot names, and the sibling entry raises its own.
+ *
+ *  cluster gui-1202: the status bar said "Could not run mts.load_scale: '<path>' does not look like a
+ *  .scl file (...)" - the control command's own id, then a path and a parser's sentence, which is
+ *  wider than the window, so the line was clipped and still said nothing a person could do. Held
+ *  here: the status line names the entry in words ("Could not load the Scala scale"), never the
+ *  command id and never the file's path, offers the way forward in one short sentence, and the
+ *  warning box carries that same way forward under the registry's full reason. */
 
 
 #include <QtTest>
@@ -64,6 +71,11 @@ using namespace lmms::gui;
 
 namespace
 {
+
+//! One status line. Past it the bar draws the sentence wider than the label that holds it and the
+//! end is cut off, which is what the finding saw: the old text carried a control id, a path and a
+//! parser's detail. A short sentence with the way forward fits (gui-1202).
+constexpr int kOneStatusLine = 120;
 
 QJsonObject tuning()
 {
@@ -206,6 +218,8 @@ private slots:
 
 	//! gui-1129: the finding's own fixture - a count of 5 over two interval lines. The load is
 	//! refused, the previous scale stays active, and the window says the reason it was refused.
+	//! gui-1202: it says it in words - the entry's name and the way forward - instead of the control
+	//! command's id and the refused file's path, which ran past the window and were clipped.
 	void aRefusedScaleLoadIsSaidInTheStatusBar()
 	{
 		QMenu* menu = sessionTuningMenu();
@@ -230,8 +244,17 @@ private slots:
 		item(menu, QStringLiteral("Load Scala Scale..."))->trigger();
 
 		const QString message = window->statusBar()->currentMessage();
-		QVERIFY2(message.contains(QStringLiteral("mts.load_scale")), qPrintable(message));
-		QVERIFY2(message.contains(refused.errorMessage), qPrintable(message));
+		// gui-1202: the entry's own name, in words. `mts.load_scale` is the registry's id; a person
+		// reading the window has no use for it, and it was the head of the clipped line.
+		QVERIFY2(message.startsWith(QStringLiteral("Could not load the Scala scale")), qPrintable(message));
+		QVERIFY2(!message.contains(QStringLiteral("mts.")), qPrintable(message));
+		// The path and the parser's sentence are the box's job: in the status bar they are what pushed
+		// the line past the window.
+		QVERIFY2(!message.contains(broken), qPrintable(message));
+		// The way forward, and what the refusal left alone.
+		QVERIFY2(message.contains(QStringLiteral(".scl")), qPrintable(message));
+		QVERIFY2(message.contains(QStringLiteral("unchanged")), qPrintable(message));
+		QVERIFY2(message.size() <= kOneStatusLine, qPrintable(message));
 		// Refused, not half-applied: the scale that was active is still the one the line names.
 		QVERIFY(tuning().value(QStringLiteral("active")).toBool());
 		QCOMPARE(menu->actions().first()->text(), QStringLiteral("Scale: 3-note just scale"));
@@ -240,7 +263,8 @@ private slots:
 		if (!shot.isEmpty()) { QVERIFY(window->grab().save(QString::fromLocal8Bit(shot))); }
 	}
 
-	//! The sibling entry: Load Keymap... goes through the same run() and is said the same way.
+	//! The sibling entry: Load Keymap... goes through the same run() and is said the same way - its own
+	//! name, no `mts.` id, no path, and a way forward that names the file kind it wants (gui-1202).
 	void aRefusedKeymapLoadIsSaidTheSameWay()
 	{
 		QMenu* menu = sessionTuningMenu();
@@ -257,8 +281,12 @@ private slots:
 		item(menu, QStringLiteral("Load Keymap..."))->trigger();
 
 		const QString message = window->statusBar()->currentMessage();
-		QVERIFY2(message.contains(QStringLiteral("mts.load_keymap")), qPrintable(message));
-		QVERIFY2(message.contains(refused.errorMessage), qPrintable(message));
+		QVERIFY2(message.startsWith(QStringLiteral("Could not load the keymap")), qPrintable(message));
+		QVERIFY2(!message.contains(QStringLiteral("mts.")), qPrintable(message));
+		QVERIFY2(!message.contains(broken), qPrintable(message));
+		QVERIFY2(message.contains(QStringLiteral(".kbm")), qPrintable(message));
+		QVERIFY2(message.contains(QStringLiteral("unchanged")), qPrintable(message));
+		QVERIFY2(message.size() <= kOneStatusLine, qPrintable(message));
 	}
 
 	//! The path that works stays quiet: no failure is claimed over a load that loaded.
@@ -318,6 +346,31 @@ private slots:
 		QMessageBox* box = refusalBox(getGUI()->mainWindow(), refused.errorMessage);
 		QVERIFY2(box != nullptr, "the keymap refusal raised no warning box");
 		QVERIFY2(!box->isModal(), "a modal refusal is a wait on a click that never comes");
+		dismiss(box);
+	}
+
+	//! gui-1202: the box says what to do about it, not only what went wrong. The registry's reason is
+	//! the parser's sentence about the file ("does not look like a .scl file"); the informative line
+	//! under it is the way forward a person needs, and it names the file kind to pick instead.
+	void theRefusalBoxSaysWhatToDoNext()
+	{
+		QMenu* menu = sessionTuningMenu();
+		QVERIFY2(menu != nullptr, "no Edit > Session Tuning menu in this build");
+		const QString broken = written(m_home, QStringLiteral("forward.scl"),
+			"! forward.scl\n!\nan invalid scale: the count says 5 but there are 2 lines\n 5\n!\n 100.0\n not-a-number\n");
+		QVERIFY(!broken.isEmpty());
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("mts.load_scale"), {{QStringLiteral("path"), broken}});
+		QVERIFY2(!refused.ok, "the fixture loaded, so this test would hold nothing");
+
+		QVERIFY(triggerLoad(menu, QStringLiteral("Load Scala Scale..."), broken));
+		QMessageBox* box = refusalBox(getGUI()->mainWindow(), refused.errorMessage);
+		QVERIFY2(box != nullptr, "the refusal raised no warning box");
+		// The reason alone is the parser talking; the way forward is what makes the box actionable.
+		QVERIFY2(!box->text().contains(QStringLiteral("mts.")), qPrintable(box->text()));
+		const QString forward = box->informativeText();
+		QVERIFY2(forward.contains(QStringLiteral(".scl")), qPrintable(forward));
+		QVERIFY2(forward.contains(QStringLiteral("unchanged")), qPrintable(forward));
 		dismiss(box);
 	}
 
