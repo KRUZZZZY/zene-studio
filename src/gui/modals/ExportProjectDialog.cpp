@@ -306,13 +306,16 @@ ExportProjectDialog::ExportProjectDialog(const QString& path, Mode mode, QWidget
 	connect(m_cancelButton, &QPushButton::clicked, this, &ExportProjectDialog::reject);
 }
 
-void ExportProjectDialog::onFileFormatChanged(int index)
+void ExportProjectDialog::onFileFormatChanged(int /*index*/)
 {
+	// The picker lists the available encoders only (the constructor skips an unavailable one) and
+	// each item carries its own ExportFileFormat, so an item's position is not the format it
+	// names: read the format the item carries, the same value exportSettings() renders with.
+	const auto format = exportFormat();
 	if (m_mode == Mode::ExportProject)
 	{
 		const auto fileInfo = QFileInfo{m_path};
-		const auto extension
-			= ProjectRenderer::getFileExtensionFromFormat(static_cast<ProjectRenderer::ExportFileFormat>(index));
+		const auto extension = ProjectRenderer::getFileExtensionFromFormat(format);
 		m_path = fileInfo.path() + QDir::separator() + fileInfo.completeBaseName() + extension;
 	}
 
@@ -324,7 +327,7 @@ void ExportProjectDialog::onFileFormatChanged(int index)
 		delete row.fieldItem;
 	}
 
-	switch (static_cast<ProjectRenderer::ExportFileFormat>(index))
+	switch (format)
 	{
 	case ProjectRenderer::ExportFileFormat::Wave:
 		m_fileFormatSettingsLayout->addRow(m_sampleRateLabel, m_sampleRateComboBox);

@@ -188,6 +188,11 @@ private slots:
 
 	void changingAnInsertRouteCancelsAnInProgressPing();
 
+	/*! A period that carries no frames has nothing to send and no return to take: the ping waits
+	 *  for a period that carries frames, so its click goes out instead of being written into a
+	 *  send block nothing is played from (cluster new-p21-183). */
+	void aZeroFramePeriodKeepsTheClickForTheNextPeriod();
+
 	void changingReturnRouteDropsQueuedFrames();
 
 	void destinationsParse();
@@ -241,6 +246,12 @@ private slots:
 	void everythingSurvivesASaveAndLoad();
 
 	void nonFiniteCueSettingsSanitizeToDefaults();
+
+	/*! The other half of that rule, at the command (cluster new-p22-19): 'level < 0 || level > 2' is
+	 *  false for NaN, so a NaN level or pan passed mixer.cue_send / cue_master's guard and landed in
+	 *  the cue mix the project saves, where it contaminates the cue's output. A value that is not a
+	 *  finite number inside its range is refused, never stored or clamped. */
+	void nonFiniteCueFieldsAreRefused();
 
 	/*! A saved route that does not parse leaves the default in force (cluster new-p14-120-port):
 	 *  a hand-edited project can carry output="3/5" (a pair that is not two consecutive channels),

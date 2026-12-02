@@ -163,6 +163,15 @@ CommandListDialog::CommandListDialog(const ListSpec& spec, QWidget* parent) :
 	refreshButton->setProperty("controlCommand", spec.listId);  // it re-runs the list command
 	connect(refreshButton, &QPushButton::clicked, this, &CommandListDialog::refresh);
 	buttons->addWidget(refreshButton);
+	// The list is a window of its own, shown non-modally (showCommandList), and a session's windows need not
+	// be decorated (a tiling or kiosk desktop, and this product's own automation screen), where Escape only
+	// reaches a window that already holds the keyboard: the list carries its own way out, on every spec.
+	auto* closeButton = new QPushButton(tr("Close"), this);
+	closeButton->setObjectName(QStringLiteral("closeCommandList"));
+	closeButton->setAccessibleName(tr("Close %1").arg(spec.title));
+	closeButton->setToolTip(tr("Close %1; Escape does the same").arg(spec.title));
+	connect(closeButton, &QPushButton::clicked, this, &QDialog::close);
+	buttons->addWidget(closeButton);
 	layout->addLayout(buttons);
 	m_status = new QLabel(this);
 	m_status->setObjectName(QStringLiteral("commandListStatus"));

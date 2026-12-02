@@ -131,6 +131,18 @@ QJsonObject beginArgs(const QString& take)
 		{QStringLiteral("channels"), 1}};
 }
 
+//! The take's entry in the recovery offers, or an empty object when it is not offered.
+QJsonObject offerFor(const QString& take)
+{
+	const ControlResult state = run(QStringLiteral("record.recovery_get_state"),
+		{{QStringLiteral("dir"), QFileInfo(take).absolutePath()}});
+	for (const QJsonValue& entry : state.result.value(QStringLiteral("takes")).toArray())
+	{
+		if (entry.toObject().value(QStringLiteral("take")).toString() == take) { return entry.toObject(); }
+	}
+	return QJsonObject();
+}
+
 } // namespace
 
 class JournalBeginGuardTest : public QObject
@@ -282,8 +294,9 @@ private slots:
 
 		const ControlResult undone = run(QStringLiteral("control.undo"));
 		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
-		QCOMPARE(undone.result.value(QStringLiteral("restored_by")).toString(),
-			QStringLiteral("record.journal_begin"));
+		// Cluster 4896: the restore's inverse is an action checkpoint (not the paired record.journal_begin, which
+		// cannot carry the frame count), so no command is dispatched; the observable contract is the journal.
+		QVERIFY(undone.result.value(QStringLiteral("undone")).toBool());
 		QCOMPARE(journalState(sidecar), QStringLiteral("in_progress"));
 
 		// The offer is back, which is what the undo is for.
@@ -296,6 +309,45 @@ private slots:
 			if (entry.toObject().value(QStringLiteral("take")).toString() == take) { offered = true; }
 		}
 		QVERIFY2(offered, "undoing the restore left the take unoffered");
+	}
+
+	//! Cluster 4896, THE BUG: undoing record.recovery_restore must put the journal
+	//! back as it was - its frame count and its project / track / start metadata -
+	//! not start a new one at zero frames. Redo resolves the offer again.
+	void undoOfARestoreKeepsTheRecoveredFramesAndMetadata()
+	{
+		const QString take = QDir(m_world.path()).filePath(QStringLiteral("take-restored-frames.wav"));
+		const QString sidecar = journalPathFor(take);
+		QVERIFY(writeWav(take, kFrames));
+		QJsonObject begin = beginArgs(take);
+		// `track` only: record.recovery_restore's resultSchema does not declare `project` / `start_ticks`
+		// (see the report's Other findings), so a journal carrying them cannot be restored under the
+		// suite's result check at all.
+		begin.insert(QStringLiteral("track"), QStringLiteral("Lead vocal"));
+		begin.insert(QStringLiteral("channels"), 2);
+		QVERIFY2(run(QStringLiteral("record.journal_begin"), begin).ok, "the capture could not be journalled");
+		QVERIFY(run(QStringLiteral("record.journal_update"),
+			{{QStringLiteral("take"), take}, {QStringLiteral("frames_on_disk"), kFrames}}).ok);
+
+		const ControlResult restored = run(QStringLiteral("record.recovery_restore"), {{QStringLiteral("take"), take}});
+		QVERIFY2(restored.ok, qPrintable(restored.errorMessage));
+		QCOMPARE(journalState(sidecar), QStringLiteral("restored"));
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(journalState(sidecar), QStringLiteral("in_progress"));
+		const QJsonObject offer = offerFor(take);
+		QVERIFY2(!offer.isEmpty(), "undoing the restore left the take unoffered");
+		QCOMPARE(offer.value(QStringLiteral("frames_journalled")).toInt(), kFrames);
+		QCOMPARE(offer.value(QStringLiteral("frames_recoverable")).toInt(), kFrames);
+		QCOMPARE(offer.value(QStringLiteral("track")).toString(), QStringLiteral("Lead vocal"));
+		QCOMPARE(offer.value(QStringLiteral("channels")).toInt(), 2);
+		QCOMPARE(offer.value(QStringLiteral("sample_rate")).toInt(), kRate);
+
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(journalState(sidecar), QStringLiteral("restored"));
+		QVERIFY(offerFor(take).isEmpty());
 	}
 
 	//! The recorded inverse is the paired command record.recovery_discard, so one

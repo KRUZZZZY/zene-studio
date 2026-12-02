@@ -1102,6 +1102,8 @@ set(LMMS_TESTS
 	src/core/ControlRoomTest.cpp
 	# cluster new-p14-29 (BUG 14): order_by_tracks refuses an index that names no channel, observed before the read.
 	src/core/MixerOrderByTracksTest.cpp
+	# cluster new-p14-27 (BUG 12): an extreme but finite volume_db never reaches a fader as an infinity, so a zero fader is no NaN.
+	src/core/MixerAdjustGainTest.cpp
 	# 0.5.0 L02 (W3): capture a scene, playlists, setlists, marker actions, release and jump.
 	src/core/SessionPerformTest.cpp
 	# 0.5.0 L02 (WF-064): sub-scenes - their commands, their launch and the <z:subscenes> section.
@@ -1659,6 +1661,9 @@ set(LMMS_TESTS
 	src/gui/ClipWaveformEditTest.cpp
 	# A sample clip's Warp mode submenu (warp.stretch), Q050-036's five spec modes.
 	src/gui/SampleClipWarpModeMenuTest.cpp
+	# gui-1201: the menu a person right-clicks on a sample clip in the arrangement offers
+	# Sample Editor... and opens the editor on that clip (the same entry the Inspector has).
+	src/gui/SampleClipContextMenuTest.cpp
 	# A track menu's Effect chain presets (chain.save / apply / remove / list) against a real effect.
 	src/gui/ChainPresetMenuTest.cpp
 	# Q050-081: the MIDI mapping editor (list, edit, persist) and the Controller Scripts menu.
@@ -4651,7 +4656,7 @@ set_tests_properties(TrackRenderMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 set_tests_properties(RenderMenuQueueTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BatchFreezeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(GrooveMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-set_tests_properties(ClipEditsMenuTest ClipEffectsDialogTest SampleClipWarpModeMenuTest ClipWaveformEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ClipEditsMenuTest ClipEffectsDialogTest SampleClipWarpModeMenuTest ClipWaveformEditTest SampleClipContextMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ChainPresetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControllerMappingEditorTest ControllerScriptTest MidiOutTimingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RackMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -7739,6 +7744,31 @@ if(PYTHON3_EXECUTABLE)
 			--root ${CMAKE_SOURCE_DIR}
 			${ZENE_TEMPLATE_KW_COMPILER_ARGS})
 	set_tests_properties(ClangTemplateKeywordCheck PROPERTIES TIMEOUT 120)
+endif()
+
+# A bare `Type(qualified::name())` statement is ill-formed on the Clang lanes: [dcl.ambig.res]
+# reads it as a declaration of a function with that qualified name, and Clang rejects the
+# translation unit, while GCC parses it as an expression (cluster ci-fd7a243c2685c9ce: the
+# hosted macos-x86_64 build at 3436a808b6 failed on
+# LinkAudioCodecTest.cpp:90 `AudioRing(std::numeric_limits<std::size_t>::max())`). The check
+# scans every first-party test source for the shape, which is red on GCC hosts too, and on a
+# host whose C++ compiler enforces the rule it also parses the real LinkAudioCodecTest
+# translation unit with that unit's own build command. The Windows lanes keep the scan only:
+# there clang++ may be a cross driver whose sysroot is not the lane's, and the scan already
+# covers the defect. The script's fixtures prove both halves can fail.
+if(PYTHON3_EXECUTABLE)
+	find_program(ZENE_VEXING_PARSE_CLANGXX NAMES clang++)
+	set(ZENE_VEXING_PARSE_COMPILER_ARGS --compiler ${CMAKE_CXX_COMPILER})
+	if(NOT WIN32 AND ZENE_VEXING_PARSE_CLANGXX AND NOT ZENE_VEXING_PARSE_CLANGXX STREQUAL CMAKE_CXX_COMPILER)
+		list(APPEND ZENE_VEXING_PARSE_COMPILER_ARGS --compiler ${ZENE_VEXING_PARSE_CLANGXX})
+	endif()
+	add_test(NAME LinkAudioCodecClangParseCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/ci-fd7a243c-link-audio-codec-clang-parse-check.py
+			--root ${CMAKE_SOURCE_DIR}
+			--build ${CMAKE_BINARY_DIR}
+			${ZENE_VEXING_PARSE_COMPILER_ARGS})
+	set_tests_properties(LinkAudioCodecClangParseCheck PROPERTIES TIMEOUT 180)
 endif()
 
 # The VST2 test instrument must keep Darwin's C99 <stdio.h> declarations visible

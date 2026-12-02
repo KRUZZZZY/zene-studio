@@ -303,6 +303,9 @@ LMMS_EXPORT bool controlWriteFileBytes(const QString& path, const QByteArray& by
 LMMS_EXPORT QString controlSha256OfBytes(const QByteArray& bytes);
 //! What the command replaced: existence, size, hash and the bounded content.
 LMMS_EXPORT QJsonObject controlFileSnapshot(const QString& path);
+//! Adds the bounded replaced bytes to \a snapshot as `previous_content` (text view) and
+//! `previous_content_base64` (byte-exact, for content that is not UTF-8).
+LMMS_EXPORT void controlInsertPreviousContent(QJsonObject* snapshot, const QByteArray& bytes);
 //! Refuses a preset name that would escape its preset directory.
 LMMS_EXPORT bool controlSafePresetName(const QString& name, ControlResult* error);
 //! The preset file name for \a name (".xpf" appended when missing).

@@ -28,11 +28,14 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QComboBox>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QStyle>
+#include <QStyleOptionComboBox>
 
 #include "Accessibility.h"
 #include "ControlRegistry.h"
@@ -127,6 +130,25 @@ QAction* checkable(QObject* owner, const QString& icon, const QString& text, con
 	action->setToolTip(tip);
 	return action;
 }
+
+//! The width the lane chooser needs to draw @a text whole: the box's own style supplies the frame, the
+//! padding (a stylesheet, not a token) and the dropdown arrow, which Qt takes out of the box before it
+//! draws the name (gui-1201: a fixed 84 px left 44 of them for the name and cut "Velocity" to "Velocit").
+int laneChooserWidth(QComboBox* box, const QString& text)
+{
+	QStyleOptionComboBox option;
+	option.initFrom(box);
+	option.rect = box->rect();
+	option.currentText = text;
+	const QFontMetrics metrics = box->fontMetrics();
+	return box->style()
+		->sizeFromContents(QStyle::CT_ComboBox, &option, QSize(metrics.horizontalAdvance(text), metrics.height()), box)
+		.width();
+}
+
+//! The narrowest the lane chooser gets: the width the note lanes were laid out with. A name that needs more
+//! room widens it, so no name is cut.
+constexpr int kLaneBoxWidth = 84;
 
 } // namespace
 
@@ -345,11 +367,20 @@ void NoteEditor::buildLaneChooser()
 	}
 	m_laneBox->setMaxVisibleItems(24);
 	a11y::announce(m_laneBox, tr("Expression lane"), tr("Which per-note value, or which controller curve of the clip, the lane below the notes edits."));
-	m_laneBox->setFixedWidth(84);
 	m_laneBox->setMinimumHeight(tokens::targetSize());  // 0.5.0 Q050-141: a target a finger can hit
 	m_laneBox->setStyleSheet(QStringLiteral("QComboBox { padding: 2px 16px 2px 6px; }"));
-	// The box is as narrow as the keys; its list opens wide enough for every name, and the
-	// tooltip names the lane shown.
+	// The box is as narrow as the keys, and wide enough for the name it draws: the width follows the lane
+	// shown (gui-1201: a fixed 84 px cut "Velocity" to "Velocit" and every longer name further). The lane can
+	// change from here, from setLane/setControllerLane (which blocks this box's signals) and from a command,
+	// so the width follows the state the editor reports, not one of those paths.
+	auto fitLaneBox = [box = m_laneBox, shown = QString()]() mutable {
+		if (shown == box->currentText()) { return; }  // stateChanged also fires on every scroll and zoom
+		shown = box->currentText();
+		box->setFixedWidth(std::max(kLaneBoxWidth, laneChooserWidth(box, shown)));
+	};
+	fitLaneBox();
+	connect(this, &NoteEditor::stateChanged, m_laneBox, fitLaneBox);
+	// Its list opens wide enough for every name, and the tooltip names the lane shown.
 	m_laneBox->view()->setMinimumWidth(m_laneBox->view()->sizeHintForColumn(0) + 2 * tokens::space::md);
 	m_laneBox->setToolTip(m_laneBox->currentText());
 	connect(m_laneBox, qOverload<int>(&QComboBox::currentIndexChanged), this,

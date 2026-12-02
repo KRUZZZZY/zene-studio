@@ -181,12 +181,24 @@ private slots:
 
 	void theMetronomesOptions();
 
+	//! Cluster new-p22-57: a level must be a real number in 0..2. NaN compares false against BOTH
+	//! ends of that range, so `level < 0 || level > 2` let it through and the command answered
+	//! success and stored a level nobody asked for (setOptions bounds NaN to the default 1) -
+	//! with an undo step recorded for that change.
+	void aNonFiniteMetronomeLevelIsRefused();
+
 	//! Luna 3949: 'edge' says which end of the pass this is, so a call without one
 	//! must be refused - punchHere read every value that was not "out" as punch-IN,
 	//! so {} silently armed a punch region at the play position.
 	void punchHereRefusesAMissingEdge();
 
 	void punchAtThePlayPosition();
+
+	//! Cluster new-p22-58: a punch-in ends at the song's end, which is the song's length in
+	//! bars times a bar plus one bar. Both operands fit an int and the product need not: a clip
+	//! that ends near the top of tick_t gives the song a bar count whose multiplication
+	//! overflows, so the clamp picked a negative end and the region came out one tick wide.
+	void punchInEndsAtTheSongEnd();
 
 	void aRouteTakesTheMasterOrAChannel();
 
