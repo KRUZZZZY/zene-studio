@@ -1376,8 +1376,7 @@ def _run_render(cmd, log):
                        text=True, env=_render_env())
     if log:
         with open(log, "w") as fh:
-            fh.write("$ %s\n--- stdout ---\n%s\n--- stderr ---\n%s\n"
-                     % (" ".join(cmd), r.stdout, r.stderr))
+            fh.write("$ %s\n--- stdout ---\n%s\n--- stderr ---\n%s\n" % (" ".join(cmd), r.stdout, r.stderr))
     return r
 
 
