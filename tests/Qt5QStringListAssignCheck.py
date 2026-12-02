@@ -393,16 +393,51 @@ def probe_finding(entry, flags, source):
     return "confirmed" if "ambiguous" in combined and "operator=" in combined else "inconclusive"
 
 
+CONDITIONAL = re.compile(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b')
+
+
+def conditional_lines(text):
+    """The 1-based line numbers that sit inside a preprocessor conditional."""
+    guarded, depth = set(), 0
+    for number, line in enumerate(blank_non_code(text).splitlines(), 1):
+        match = CONDITIONAL.match(line)
+        token = match.group(1) if match else ""
+        if token == "endif":
+            depth = max(depth - 1, 0)
+        if depth:
+            guarded.add(number)
+        if token in ("if", "ifdef", "ifndef"):
+            depth += 1
+    return guarded
+
+
+def in_conditional(root, path, line, cache):
+    """Whether `line` of `path` sits inside a preprocessor conditional."""
+    guarded = cache.get(path)
+    if guarded is None:
+        guarded = cache[path] = conditional_lines(read_text(root, path))
+    return line in guarded
+
+
 def confirm_findings(findings, root, build_dir):
-    """Keep a finding unless its own translation unit compiles clean against Qt5."""
+    """Keep a finding unless its own translation unit compiles clean against Qt5.
+
+    A finding inside a preprocessor conditional is never dropped: the probe compiles this
+    host's branch only, so its clean result says nothing about the branch the finding sits
+    in. `tests/src/core/ControlPathRulesTest.cpp` is the case in point - its POSIX branch
+    broke every Qt 5 build while its Windows branch was dead on the POSIX hosts that gate.
+    """
     database_path = os.path.join(build_dir, "compile_commands.json")
     flags = pkg_config_flags()
     if flags is None or not os.path.isfile(database_path):
         return findings, len(findings)
     with open(database_path, "r", encoding="utf-8") as handle:
         database = json.load(handle)
-    kept, confirmed = [], 0
+    kept, confirmed, guarded = [], 0, {}
     for path, line, declared in findings:
+        if in_conditional(root, path, line, guarded):
+            kept.append((path, line, declared))
+            continue
         entry = find_entry(database, os.path.join(root, path))
         if entry is None:
             kept.append((path, line, declared))
