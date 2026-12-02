@@ -1986,6 +1986,68 @@ rest of the fake, so the fake's two tests in `patcher.rs` run on Linux and macOS
   window is wall time since that edit, so the wait is a lower bound that load can only lengthen, not a race;
   it stays a sleep because the engine publishes no "step closed" state to wait on.
 
+## Item lists, project notes and restore-and-reopen (wave 4, W16)
+
+Engine: `0.4.0-alpha.8838`, 955 commands in 79 groups (`parity/control-surface.json`, recaptured).
+
+- **A table view** (`app/src/table.rs`): columns, rows with ids, a keyboard cursor (arrows, Home/End,
+  Shift and Ctrl selection), F2 or typing to edit a cell, Enter to commit and move down, Escape to cancel,
+  Insert and Delete. It owns no data: a panel hands it rows and gets back an `Ask` (edit this cell, insert,
+  remove these rows) to turn into engine commands.
+- **The Lists dock tab** (Window > Item List, Ctrl+Shift+B; one menu entry per surface) shows the Qt item
+  list panel's six surfaces (`ItemListPanel.cpp`, `ItemListSurfaceSources.cpp`), each from the engine's
+  reads and edited through the engine's commands, one undo step an edit:
+
+  | List | Columns | Commands |
+  | --- | --- | --- |
+  | Clips | track and clip name (shown), start, length | `clip.move`, `clip.resize`, `clip.add`, `clip.delete` |
+  | Notes (open clip) | position, length, key, velocity | `note.edit`, `note.add`, `note.remove` |
+  | Automation (selected lane) | position, value as a share of the range | `automation.move_point`, `add_point`, `remove_point` |
+  | Controller (open clip's lane) | position, value | `clip.controllers_set` |
+  | Comp (selected audio track) | begin, end, lane | `comp.move_edge`, `comp.select` |
+  | XY pad | axis, macro, value | `rack.macro_set` |
+
+  The engine's own `window.item_list` opens the Qt window's panel and answers `not_found` without an
+  interface, so Rune does not send it.
+- **Project notes** (File > Project Notes, Tools > Project Notes; the Notes tab beside Lists): the notes
+  the engine holds (`project.notes_get`), typed as plain text, saved with `project.notes_set` as one
+  undo step, kept by the project file. The editor follows undo, a reopened project and another connection
+  unless something unsaved is typed. Formatted notes (the Qt window writes rich text) are shown as their
+  text, and a save that would replace the formatting asks first.
+- **Restore and reopen** (Project > Versions, beside each revision's Restore): one
+  `revisions.restore {reload: true}` through the file queue. The engine puts the revision over the file
+  (keeping the replaced file as `rev0`) and reopens it, so the session is the revision; Rune follows as
+  after an open. It asks first and says when unsaved changes would be lost. The link counts that event as
+  an open for the unsaved-changes rule (`link/src/session.rs`).
+
+Short of the Qt app (inventory rows `item-list-panel` and `project-notes` are deferred): the notes editor
+has no formatting (bold, italic, font, colour, alignment); the note list has no expression-lane column;
+positions are typed as bar.beat.tick only; velocity is 1..127; the list is a dock tab opened from the menu
+or its chord, not a List button on each canvas; the automation and controller lists do not share a
+selection with their canvas. Not built in this lane: the comfortable/touch density and touch workspace
+(`window.appearance`), the engine-side layout list (`window.layout_list`, `layout_remove`,
+`layout_project_clear`), `shortcuts.preset_list` and `shortcuts.bind_plugin`, an expandable tree for the
+file browser, pop-out panels, and multi-contact touch input; their rows are unchanged.
+
+Measured on the real engine (reproductions in `~/.cache/zene-tmp/rune-w16/probe/`):
+
+- 51 commands of the window, shortcuts, collab and task groups answer `requires` without an interface
+  ("command 'X' requires an interface: this instance has no main window"; `p2.py`, `refusals.json`). Their
+  rows are blocked with that refusal. `window.appearance`, `window.layout_list`, `window.layout_remove`,
+  `window.layout_project_clear`, `shortcuts.preset_list` and `shortcuts.bind_plugin` do answer.
+- `project.notes_set` with unchanged text (`changed: false`) leaves the journal refusing the next
+  `control.undo` as `irreversible` (`repro_notes.py`). Rune never sends unchanged text.
+- `project.notes_set` with 1,048,576 bytes of text, inside the documented 1 MiB, gets no reply at all;
+  1,048,000 bytes are answered (`repro_notes_size.py`). Rune refuses above 1,000,000 bytes and says so.
+- `revisions.restore {reload: true}` announces one `project_changed` event named `revisions.restore`
+  (no `project.open` event), records no undo step of its own, and is refused for a file that is not the
+  open project (`p7.py`, `p8.py`).
+
+Tests: `the_table_moves_selects_edits_steps_inserts_and_removes_from_the_keyboard`, three in
+`w16_tests.rs` (demo, all platforms), `w16_more_tests.rs` and `w16_file_tests.rs` (fake engine, unix),
+and on a real engine `real_engine_item_lists_w16` and `real_engine_notes_and_restore_reopen_w16`
+(each step read afresh on a second connection). The dock has 27 tabs with an engine.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
