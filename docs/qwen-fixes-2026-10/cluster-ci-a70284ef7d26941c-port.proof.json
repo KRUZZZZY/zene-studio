@@ -1,0 +1,30 @@
+{
+  "unit": "ci-a70284ef7d26941c-port",
+  "worktree": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-ci-a70284ef7d26941c-port",
+  "commit": "9bae409961442ae76962d7c2827d648ab14572f1",
+  "claim": "tests/src/gui/RowTableViewTest.cpp selects itemDelegateForIndex on Qt 6 and itemDelegate(index) on Qt 5 through one rowDelegate helper, so the Qt 5 build of the test compiles, and Train51Portability proves it with a committed red control.",
+  "artifacts": [
+    {
+      "kind": "test",
+      "path": "tests/src/gui/RowTableViewTest.cpp",
+      "sha256": "6c9d6565e1139f63de811daa5ca36584dd23ec541e6ffb6abd5ccccb598508c0",
+      "test_file": "tests/src/gui/RowTableViewTest.cpp",
+      "test": "RowTableViewTest",
+      "green_command": "cd /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-ci-a70284ef7d26941c-port/build/tests && ctest -R '^RowTableViewTest$' --output-on-failure",
+      "green_exit": 0,
+      "note": "Changed by this branch (git diff --name-only 9913d36d53..HEAD). Rebuilt with cmake --build build --target RowTableViewTest -j4 (EXIT 0, logs/build-1.log); ctest EXIT 0 in logs/test-1-rowviewtable.log and 2/2 in logs/test-3-family.log."
+    },
+    {
+      "kind": "regression-test",
+      "path": "tests/train-51-portability-check.py",
+      "sha256": "773a81b3a8d31fded4ff1b869c9687ef3f4ca85fdd21fcb2a4bac33cc331f2d5",
+      "test_file": "tests/train-51-portability-check.py",
+      "test": "row_probe",
+      "red_command": "cd /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-ci-a70284ef7d26941c-port && TMPDIR=/home/kruzzzzy/.config/kads/zene/state/runs/ci-a70284ef7d26941c-port.r5/logs/tmp-red python3 tests/row-delegate-prefix-control.py",
+      "red_exit": 1,
+      "green_command": "cd /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-ci-a70284ef7d26941c-port && TMPDIR=/home/kruzzzzy/.config/kads/zene/state/runs/ci-a70284ef7d26941c-port.r5/logs/tmp-green python3 tests/train-51-portability-check.py --source-root \"$PWD\"",
+      "green_exit": 0,
+      "note": "red_command is the committed control tests/row-delegate-prefix-control.py (sha256 d417077ecccb9a74afdbb8f51cdc746e0da3e6cd05ddab66b4986219538ad1fa): it writes git show bb6b77b17a^:tests/src/gui/RowTableViewTest.cpp into a scratch source root and runs this checker there, so red_exit is the checker's own 1 (logs/control-1-red.log; CTest's aggregate code for the same failing test was 8 in the earlier round). green_command is the same checker on the worktree, 12 probes PASS (logs/test-4-checker-green.log); CTest Train51Portability EXIT 0 (logs/test-2-train51.log)."
+    }
+  ]
+}
