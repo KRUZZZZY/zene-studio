@@ -34,11 +34,11 @@ cause is upstream of the record: `RackMacros::apply` knew the loop position but
 
 ## The fix
 
-- `include/RackMacros.h:92-97` - `RackMacroWrite` gains
+- `include/RackMacros.h:96` - `RackMacroWrite` gains
   `int index = 0;` (the target's position in its macro's target list; a skipped
   target leaves a gap, so it is not the write's position in the vector), and
-  `apply`'s doc at `:183-186` says so.
-- `src/core/RackMacros.cpp:331-334, 353` - `apply` iterates by position and
+  `apply`'s doc at `:186-187` says so.
+- `src/core/RackMacros.cpp:331, 353` - `apply` iterates by position and
   records `write.index = static_cast<int>(i)`. Skip logic (non-finite window,
   unresolvable target) is unchanged.
 - `src/core/ControlCommandsRackMacroPair.cpp:68` - `macroTargetJson(write.target,
@@ -62,7 +62,7 @@ Undo: one step, unchanged; the test drives it.
 
 `tests/src/core/RackMacrosTest.cpp:194-199` declares
 `writeRecordsNameTheirOwnTarget`, defined in
-`tests/src/core/RackMacrosTestParts2.h:431-517`. It builds filler macro 0, macro 1
+`tests/src/core/RackMacrosTestParts2.h:430-517`. It builds filler macro 0, macro 1
 with targets `[Gain, Panning]` and macro 2 with target `[Panning]`, drives
 `rack.macro_set_pair`, and asserts:
 
