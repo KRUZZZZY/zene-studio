@@ -217,6 +217,9 @@ private slots:
 	//! bus's channels arrive in its mixer channel - nothing reaches it while the track is muted.
 	void outputBusesRouteAndDeliver();
 
+	//! Cluster new-p18-39: a layer's mute and level (its audio bus gain) reach the routed extra buses too.
+	void outputBusesFollowTheLayerMix();
+
 	//! A master route (mixer index zero) is cached after its first lookup.
 	void outputBusMasterIndexIsCached();
 
@@ -326,6 +329,37 @@ void InstrumentRoutingTest::retriggerOnAnotherPartEndsThePreviousChannelsVoice()
 	});
 }
 
+// cluster new-p18-39: defined here, not in InstrumentRoutingTestParts1.h, which is at the file-length ratchet.
+void InstrumentRoutingTest::outputBusesFollowTheLayerMix() {
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	QVERIFY(track != nullptr);
+	const TestChannel target = newChannel();
+	InstrumentOutputBuses buses;
+	buses.setLayout({{QStringLiteral("Main"), 2, 0}, {QStringLiteral("Aux"), 2, 2}});
+	QVERIFY(buses.route(1, target.id));
+	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+	PlanarBlock block(frames);
+	const MixerChannel* channel = Engine::mixer()->mixerChannel(target.index);
+
+	InstrumentLayers::Mix mix;
+	mix.muted = true;
+	QVERIFY(track->layers().setMix(0, mix));
+	silenceChannel(target.index);
+	buses.deliver(block.pointers, 4, frames, track->audioBusHandle()->gain());
+	QVERIFY(!channel->m_hasInput);  // the muted layer's routed bus stays silent
+
+	mix.muted = false;
+	QVERIFY(track->layers().setMix(0, mix));
+	buses.deliver(block.pointers, 4, frames, track->audioBusHandle()->gain());
+	QVERIFY(channel->m_hasInput);
+	QCOMPARE(channel->m_buffer[frames - 1][0], 0.5f);
+
+	silenceChannel(target.index);
+	buses.deliver(block.pointers, 4, frames, 0.5f);  // a layer at half level: its routed bus is halved
+	QCOMPARE(channel->m_buffer[frames - 1][0], 0.25f);
+	QCOMPARE(channel->m_buffer[frames - 1][1], -0.125f);
+	silenceChannel(target.index);
+}
 #include "InstrumentRoutingTestParts1.h"
 
 QTEST_GUILESS_MAIN(InstrumentRoutingTest)

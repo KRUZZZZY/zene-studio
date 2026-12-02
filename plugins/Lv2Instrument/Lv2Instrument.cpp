@@ -258,7 +258,7 @@ void Lv2Instrument::publishOutputBuses()
 void Lv2Instrument::deliverOutputBuses(f_cnt_t frames)
 {
 	const Lv2Proc* proc = control(0);
-	const bool muted = instrumentTrack() != nullptr && instrumentTrack()->isMuted();
+	const float gain = InstrumentOutputBuses::trackGain(instrumentTrack());
 	for (int bus = 1; bus < m_outputBuses.busCount(); ++bus)
 	{
 		SampleFrame* block = m_outputBuses.routedBuffer(bus, frames);
@@ -267,7 +267,7 @@ void Lv2Instrument::deliverOutputBuses(f_cnt_t frames)
 		const auto right = m_outputBuses.bus(bus)->channels > 1 ? left + 1 : left;
 		proc->copyExtraOutputToCore(left, block, 0, frames);
 		proc->copyExtraOutputToCore(right, block, 1, frames);
-		m_outputBuses.send(bus, frames, muted);
+		m_outputBuses.send(bus, frames, gain);
 	}
 }
 

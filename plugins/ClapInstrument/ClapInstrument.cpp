@@ -352,7 +352,7 @@ auto ClapInstrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	}
 	// MX-114: the output ports past the main one, into the mixer channels they are routed to.
 	m_outputBuses.deliver(out.data(), static_cast<int>(out.channels()), out.frames(),
-		instrumentTrack() != nullptr && instrumentTrack()->isMuted());
+		InstrumentOutputBuses::trackGain(instrumentTrack()));
 
 	return lmms::ProcessStatus::Continue;
 }
