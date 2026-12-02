@@ -43,6 +43,7 @@
 #include "Note.h"
 #include "NoteConditions.h"
 #include "SampleClip.h"
+#include "PatternStore.h"
 #include "Song.h"
 #include "SongEditor.h"
 #include "TrackContainer.h"
@@ -214,6 +215,29 @@ MidiClip* resolveMidiClip(const QString& id, ClipRef* ref, ControlResult* error)
 		return nullptr;
 	}
 	return midiClip;
+}
+
+MidiClip* resolveNoteClip(const QString& id, ClipRef* ref, ControlResult* error)
+{
+	if (MidiClip* clip = resolveMidiClip(id, ref, error)) { return clip; }
+	const int wanted = idToIndex(id, QStringLiteral("clip-"));
+	const TrackContainer* store = Engine::patternStore();
+	if (wanted < 0 || store == nullptr) { return nullptr; }
+	// One id counter for every clip of the project (SPEC-stable-ids.md R1): a clip the song did not have cannot be
+	// mistaken for one of the store's.
+	for (Track* track : store->tracks())
+	{
+		const auto& clips = track->getClips();
+		for (int i = 0; i < static_cast<int>(clips.size()); ++i)
+		{
+			auto* midiClip = dynamic_cast<MidiClip*>(clips[i]);
+			if (midiClip == nullptr || midiClip->id() != wanted) { continue; }
+			*ref = ClipRef{midiClip, track, -1, i, wanted};
+			*error = ControlResult();
+			return midiClip;
+		}
+	}
+	return nullptr;
 }
 
 Note* resolveNote(MidiClip* clip, const QString& id, int* index, ControlResult* error)

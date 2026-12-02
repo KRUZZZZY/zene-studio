@@ -433,7 +433,7 @@ ControlResult editNotes(const QJsonObject& args)
 {
 	ControlResult error;
 	ClipRef ref;
-	MidiClip* clip = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+	MidiClip* clip = resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 	if (clip == nullptr) { return error; }
 	std::vector<Edit> edits;
 	if (!resolveEdits(clip, args.value(QStringLiteral("edits")).toArray(), &edits, &error)) { return error; }

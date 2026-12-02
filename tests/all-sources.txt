@@ -1834,6 +1834,7 @@ src/core/ControlCommandsOutOfProcessSupport.cpp
 src/core/ControlCommandsPatcher.cpp
 src/core/ControlCommandsPatcherEdit.cpp
 src/core/ControlCommandsPatcherShared.h
+src/core/ControlCommandsPattern.cpp
 src/core/ControlCommandsPdc.cpp
 src/core/ControlCommandsPlugin.cpp
 src/core/ControlCommandsPluginBuses.cpp

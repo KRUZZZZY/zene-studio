@@ -118,7 +118,7 @@ void registerNoteAdd(ControlRegistry& registry)
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		const int before = static_cast<int>(clip->notes().size());
 		QJsonObject beforeState;
@@ -184,7 +184,7 @@ void registerNoteRemove(ControlRegistry& registry)
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
@@ -246,7 +246,7 @@ void registerNoteMove(ControlRegistry& registry)
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
@@ -353,7 +353,7 @@ void registerNoteResize(ControlRegistry& registry)
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
@@ -429,7 +429,7 @@ void registerNoteVelocitySet(ControlRegistry& registry)
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
@@ -506,7 +506,7 @@ void registerRollGetState(ControlRegistry& registry)
 		}
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(id, &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(id, &ref, &error);
 		if (clip == nullptr) { return error; }
 		return ControlResult::success(control::rollState(ref));
 	};

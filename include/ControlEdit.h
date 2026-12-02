@@ -107,6 +107,10 @@ bool resolveClip(const QString& id, ClipRef* ref, ControlResult* error);
 //! Resolve a clip that carries notes. Refused (typed) when the clip's track is
 //! not an instrument track, i.e. when there is no MidiClip to edit.
 MidiClip* resolveMidiClip(const QString& id, ClipRef* ref, ControlResult* error);
+//! resolveMidiClip, and when the song has no such clip, the Pattern Editor's own tracks (the PatternStore) as well:
+//! their clips are what a pattern plays, and pattern.get_state names them. For the commands that read or edit a
+//! clip's NOTES only; \p ref->trackIndex is -1 for a PatternStore clip, whose track is not a song track.
+MidiClip* resolveNoteClip(const QString& id, ClipRef* ref, ControlResult* error);
 //! Resolve "note-<n>" inside \p clip; \p index receives the note's index.
 Note* resolveNote(MidiClip* clip, const QString& id, int* index, ControlResult* error);
 

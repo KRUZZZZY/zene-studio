@@ -600,6 +600,8 @@ set(LMMS_SRCS
 	core/ControlCommandsProjectNotes.cpp
 	# Rune engine gaps (2026-12-02): one auditioned note.
 	core/ControlCommandsNoteAudition.cpp
+	# Rune engine gaps (2026-12-02): the Pattern Editor's own tracks.
+	core/ControlCommandsPattern.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
 	# record.* group (the journalling verbs and the recovery verbs).
 	core/ControlCommandsRecording.cpp

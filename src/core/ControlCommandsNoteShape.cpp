@@ -179,7 +179,7 @@ ControlResult listNotes(const QJsonObject& args)
 {
 	ClipRef ref;
 	ControlResult error;
-	MidiClip* clip = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+	MidiClip* clip = resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 	if (clip == nullptr) { return error; }
 	QJsonArray notes;
 	for (const Note* note : clip->notes()) { notes.append(noteJson(note)); }

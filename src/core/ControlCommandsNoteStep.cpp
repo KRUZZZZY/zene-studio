@@ -214,7 +214,7 @@ ControlResult getStepState(const QJsonObject& args)
 {
 	ControlResult error;
 	ClipRef ref;
-	MidiClip* clip = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+	MidiClip* clip = resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 	Grid grid;
 	if (clip == nullptr || !readGrid(args, &grid, &error)) { return error; }
 	return ControlResult::success(stepState(ref, clip, grid));
@@ -538,7 +538,7 @@ ControlResult setSteps(const QJsonObject& args)
 {
 	ControlResult error;
 	ClipRef ref;
-	MidiClip* clip = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+	MidiClip* clip = resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 	Grid grid;
 	std::vector<Target> targets;
 	if (clip == nullptr || !readGrid(args, &grid, &error)

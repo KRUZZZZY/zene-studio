@@ -1031,6 +1031,9 @@ LMMS_EXPORT void registerProjectNotesCommands(ControlRegistry& registry);
 //! Rune engine gaps (2026-12-02): note.audition_start / audition_stop - one note, as a key of the track's keyboard
 //! (ControlCommandsNoteAudition.cpp).
 LMMS_EXPORT void registerNoteAuditionCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): pattern.get_state / track_add / track_remove - the Pattern Editor's own tracks
+//! (ControlCommandsPattern.cpp).
+LMMS_EXPORT void registerPatternCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

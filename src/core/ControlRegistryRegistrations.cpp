@@ -217,6 +217,7 @@ void registerControlCommands(ControlRegistry& registry)
 	registerClipStateCommands(registry);  // Q050-521: clip.get_state, clip.rename
 	registerProjectNotesCommands(registry);  // Rune engine gaps: project.notes_get, project.notes_set
 	registerNoteAuditionCommands(registry);  // Rune engine gaps: note.audition_start, note.audition_stop
+	registerPatternCommands(registry);  // Rune engine gaps: pattern.get_state, pattern.track_add, pattern.track_remove
 	// The destructive waveform editor's first slice (board card #706): the
 	// sample.* group over SampleClip's non-destructive model - the generator,
 	// then the four bakers - each its own translation unit. No compile-time

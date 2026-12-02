@@ -27,6 +27,9 @@ so one check's project never reaches the next.
  6. revisions-restore-reload  revisions.restore {reload: true} (W11): the session is the restored revision, the
                           replaced file comes back the same way; without reload the reply says the session was
                           not reloaded.
+ 7. pattern-tracks        the Pattern Editor's own tracks (W3): pattern.get_state lists them with the clip each
+                          pattern plays, pattern.track_add and pattern.track_remove add and remove one (one undo
+                          step each), and note.add / note.list reach a pattern clip's notes by its clip id.
 
 Usage: control-rune-engine-gaps2.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -352,6 +355,33 @@ def pattern_first_track(session, recorder):
                    and len(session.result("track.list")["tracks"]) == song_empty, "%r" % (undone,))
 
 
+def check_pattern_tracks(session, recorder, instance):
+    """The Pattern Editor's tracks are listed, added and removed, and their clips' notes are reachable."""
+    first = session.call("pattern.get_state")
+    recorder.check("pattern-tracks: pattern.get_state answers",
+                   first.get("ok") is True and isinstance(first["result"].get("tracks"), list)
+                   and first["result"].get("pattern_count") == len(first["result"].get("patterns", [])), "%r" % (first,))
+    if first.get("ok") is not True:
+        return
+    base = [track["name"] for track in first["result"]["tracks"]]   # the default project's own (one drum track)
+    added, song_tracks = pattern_track_added(session, recorder, base, first["result"]["pattern_count"])
+    pattern_clip_notes(session, recorder, added["clips"][0]["clip"])
+    pattern_track_removed(session, recorder, base, added)
+    path = os.path.join(instance.workspace, "patterns.mmp")
+    session.result("project.save", {"path": path})
+    session.result("project.new")
+    session.result("project.open", {"path": path})
+    reopened = session.result("pattern.get_state")
+    recorder.check("pattern-tracks: save and open keep the track and its note",
+                   pattern_names(session) == base + ["Kick"] and reopened["tracks"][-1]["clips"][0].get("notes") == 1,
+                   "%r" % (reopened,))
+    kinds = [session.call("pattern.track_remove", {"track": track}).get("error", {}).get("kind")
+             for track in (song_tracks[0], "trk-99999")]
+    recorder.check("pattern-tracks: a track the editor does not have is not_found (a song track too)",
+                   kinds == ["not_found", "not_found"], "%r" % (kinds,))
+    pattern_first_track(session, recorder)
+
+
 CHECKS = [
     ("child-keeps-markers", check_child_keeps_markers),
     ("settings-paths", check_settings_paths),
@@ -359,6 +389,7 @@ CHECKS = [
     ("project-notes", check_project_notes),
     ("note-audition", check_note_audition),
     ("revisions-restore-reload", check_revisions_restore_reload),
+    ("pattern-tracks", check_pattern_tracks),
 ]
 
 

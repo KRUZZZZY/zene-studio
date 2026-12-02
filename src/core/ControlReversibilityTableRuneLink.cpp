@@ -73,6 +73,18 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"no write: note.audition_stop releases the key", ""),
 	R("note.audition_stop", RC::NotMutating, false,
 		"it releases the keys an audition holds: playback state, not project state", "no write", ""),
+	R("pattern.get_state", RC::NotMutating, false,
+		"a read of the Pattern Editor's patterns, tracks and clips: it writes nothing",
+		"no write: pattern.track_add and pattern.track_remove are the writers", ""),
+	R("pattern.track_add", RC::TrueInverse, true,
+		"a fresh track carries only what the call gave it, so removing it restores the Pattern Editor",
+		"action checkpoint (control::recordCreatedTracks): the recorded undo step removes the created track - and "
+		"the song's first pattern track, when the call had to make it; the redo builds them from their saved "
+		"documents. The recorded inverse is pattern.track_remove", ""),
+	R("pattern.track_remove", RC::TrueInverse, true,
+		"the track's XML (its clips and notes included) is captured before the delete",
+		"action checkpoint (control::addUndoStep): the recorded undo step builds the track again in the Pattern "
+		"Editor from its captured XML, at its row (new ids)", ""),
 };
 
 #undef R

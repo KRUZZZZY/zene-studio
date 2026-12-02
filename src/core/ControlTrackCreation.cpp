@@ -67,29 +67,6 @@ void updatePatternEditor(TrackContainer* container)
 	}
 }
 
-//! Removes \a track from \a container the way that container's editor does: its view first, then the track. The
-//! song's own removal is control::removeTrack; the PatternStore's view is in the Pattern Editor.
-void removeFromContainer(TrackContainer* container, Track* track)
-{
-	if (container == Engine::getSong()) { removeTrack(track); return; }
-	gui::GuiApplication* gui = gui::getGUI();
-	if (container == Engine::patternStore() && gui != nullptr && gui->patternEditor() != nullptr)
-	{
-		gui::TrackContainerView* editor = gui->patternEditor()->m_editor;
-		for (gui::TrackView* view : editor->trackViews())
-		{
-			if (view->getTrack() == track)
-			{
-				editor->deleteTrackView(view);
-				updatePatternEditor(container);
-				return;
-			}
-		}
-	}
-	delete track;
-	updatePatternEditor(container);
-}
-
 //! What an undo step keeps of one created track: its id (written back by a redo), its saved document, its container.
 struct Recorded
 {
@@ -134,7 +111,7 @@ void recordCreatedTracks(const QVector<CreatedTrack>& created)
 			// Last made, first removed: a track another one depends on goes after it.
 			for (auto it = records->crbegin(); it != records->crend(); ++it)
 			{
-				if (Track* live = trackWithIdIn(it->container, *it->id)) { removeFromContainer(it->container, live); }
+				if (Track* live = trackWithIdIn(it->container, *it->id)) { removeTrackFrom(it->container, live); }
 			}
 		},
 		[records]() {
@@ -149,6 +126,27 @@ void recordCreatedTracks(const QVector<CreatedTrack>& created)
 				}
 			}
 		});
+}
+
+void removeTrackFrom(TrackContainer* container, Track* track)
+{
+	if (container == Engine::getSong()) { removeTrack(track); return; }
+	gui::GuiApplication* gui = gui::getGUI();
+	if (container == Engine::patternStore() && gui != nullptr && gui->patternEditor() != nullptr)
+	{
+		gui::TrackContainerView* editor = gui->patternEditor()->m_editor;
+		for (gui::TrackView* view : editor->trackViews())
+		{
+			if (view->getTrack() == track)
+			{
+				editor->deleteTrackView(view);
+				updatePatternEditor(container);
+				return;
+			}
+		}
+	}
+	delete track;
+	updatePatternEditor(container);
 }
 
 Track* trackWithId(int id)
