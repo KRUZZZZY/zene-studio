@@ -117,7 +117,7 @@ Nothing was piped; each command wrote its output to a log and appended its own e
 | `python3 drive-zoom.py /dev/shm/gui1201z.sock <worktree>/build/zene <logs>/probe` (`probe-zoom.log`) | EXIT=0 |
 | `python3 probe/measure.py <logs> <sweep>/chunk-12/shot-44.png` (`probe/measure.log`) | EXIT=0 |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-1.log`) | EXIT=0 |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-insert-test-signal-on-a-sample-t-e7d694fc07a6` (`submit-1.log`) | see the Self-check below |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-insert-test-signal-on-a-sample-t-e7d694fc07a6` (`submit-1.log`) | EXIT=0, `RESULT: PASS - submit` |
 
 The gate table (`gates-1.log`):
 
