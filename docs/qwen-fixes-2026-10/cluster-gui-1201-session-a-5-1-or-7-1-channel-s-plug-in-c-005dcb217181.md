@@ -63,6 +63,16 @@ connector, so the existing socket harnesses cannot show this state.
 - Siblings: row labels and menu share `busChannelText`; discrete-N, mono, stereo and non-mixer hosts unchanged
   (discrete-64 slot passes, PinConnectorTest and WidePinRoutingTest pass).
 - No audio-thread code, no new control command, no save-format change.
+- Reverted/restored: RED exit 8 (test-3-reverted.log) with the four product files reverted, GREEN exit 0 (test-4-restored.log).
+- Deterministic: the test reads menu action texts after a click on a real widget; no timing, sleeps or threads. The
+  screenshot write is skipped unless `ZENE_PIN_SHOT` is set.
+- Complete: the only readers of the bus width are `setControlAddress` (one caller of the new helper) and the commands in
+  ControlCommandsPorts.cpp; labels are display-only.
+- Collateral: no saved data or project format is touched; stereo, mono, discrete-N and non-mixer hosts return empty
+  speakers and render exactly as before.
+- Sibling commands: `port.get_state`, `port.set_pin` and `port.set_pins` are unchanged (new function is an addition
+  outside the registered commands; they still address pins by channel index, which the menu entries pass unchanged).
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
 - Not verified: 7.1 / quad / LCR labels by a test (same code path, speakerNames()); audible processing across pairs
   (the finding did not verify it either).
 
