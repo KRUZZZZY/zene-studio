@@ -49,7 +49,10 @@ so no test ships for a defect that does not exist.
 | 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 — `RESULT: PASS` (all 8 gates, "0 changed files") | `logs/gates-1.log`, `logs/gates-1.exit` |
 | 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-labels-b23-e7d694fc07a6` before this report existed | 1 — `FAIL commits on the branch`, `FAIL report … missing`, `FAIL Self-check`, `FAIL tests added or changed` | `logs/submit-1.log` |
 | 9 | the same submit check on this commit | see `## Self-check` step 5 | `logs/submit-2.log` |
+| 10 | `cmake --build build --target TrackFolderMenuTest -j4` after the probe slot was removed again | 0 | `logs/build-7-restore.log` |
+| 11 | `cd build/tests && ctest -R TrackFolderMenuTest --output-on-failure` on the restored test | 0 — `1/1 Test #540: TrackFolderMenuTest ... Passed` | `logs/test-8-restore.log` |
 
+The GUI-harness command lines and their printed output, as run, are in `logs/hover-transcript.md`.
 The Xvnc driver is `logs/gui-drive2.py` (this run's copy; the sweep's own `gui.py`/`gui-drive.py` Xvnc
 command line passes `-extension DRI3 -extension DRI2`, which on this box ends in "Cannot establish any
 listening sockets", so the copy starts the same server with `-extension GLX` only).
