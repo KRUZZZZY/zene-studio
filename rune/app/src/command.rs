@@ -380,6 +380,11 @@ pub static ACTIONS: &[Action] = &[
     act("view.drum_rack", "Drum Rack", M::View, None, "The selected drum rack's pads: names, trigger keys, samples and each pad's effects", C::Desk(crate::desk::DeskCmd::View("drums"))),
     act("view.instrument_panel", "Instrument Panel", M::View, None, "The selected instrument track's instrument as grouped knobs, switches and selectors", C::Desk(crate::desk::DeskCmd::View("synth"))),
     act("view.clip_effects", "Clip Effects", M::View, None, "The selected audio clip's own effects, before the track's", C::Desk(crate::desk::DeskCmd::View("clipfx"))),
+    // W13 (wave 4): the Arrangement panel's Clip, Video and View views, and the MIDI panic.
+    act("arr13.clip", "Clip Gain Envelope, Pre-Fades, Links", M::View, None, "The selected clip's drawn gain envelope, pre-fades, snap point, loop source, link group and controller lanes to and from automation: the Arrangement panel's Clip view", C::Arr(AC::W13(crate::arr13::Cmd::View("clip")))),
+    act("arr13.video", "Video Lane", M::View, None, "The project's video track drawn along the song: move, add and remove its clips (the Arrangement panel's Video view)", C::Arr(AC::W13(crate::arr13::Cmd::View("video")))),
+    act("arr13.view", "Ruler Lanes, Navigator, Modifier Tools", M::View, None, "The arranger's ruler lanes, navigator and modifier-key tools (the engine's preferences), the time range and the MIDI panic: the Arrangement panel's View view", C::Arr(AC::W13(crate::arr13::Cmd::View("view")))),
+    act("arr13.panic", "MIDI Panic", M::Transport, None, "Stop every sounding note of every instrument now (a stuck note); nothing in the project changes", C::Arr(AC::W13(crate::arr13::Cmd::Panic))),
     div(act("view.zoom_in", "Zoom In", M::View, ctrl('='), "Zoom the timeline in. Ctrl+wheel zooms at the pointer", C::ZoomIn)),
     act("view.zoom_out", "Zoom Out", M::View, ctrl('-'), "Zoom the timeline out", C::ZoomOut),
     act("view.zoom_fit", "Zoom to Fit Song", M::View, key('f'), "Fit the whole song in the timeline", C::ZoomFit),
@@ -455,6 +460,10 @@ pub static ACTIONS: &[Action] = &[
     act("arr.out_of_folder", "Take Out of Folder", M::Track, None, "Take the selected track out of its folder", C::Arr(AC::OutOfFolder)),
     act("arr.collapse", "Collapse / Expand Folder", M::Track, None, "Fold the selected folder's tracks away in the arranger, or unfold them", C::Arr(AC::Collapse)),
     act("arr.pin", "Pin Folder", M::Track, None, "Pin the selected folder", C::Arr(AC::Pin)),
+    // W13 (wave 4): the Arrangement panel's Folder, Track and Pattern views.
+    act("arr13.folder", "Folder: Routing, Move to Folder, Summary Clips...", M::Track, None, "The selected track's folder (any folder of the song), a folder's mode, pin, collapse state, children and its summary clips drawn: the Arrangement panel's Folder view", C::Arr(AC::W13(crate::arr13::Cmd::View("folder")))),
+    act("arr13.track", "Versions, MIDI Input Transform, Takes, New Bus...", M::Track, None, "The selected track's versions, every field of its MIDI input transform, its take lanes and the group comp, and tracks on a new bus: the Arrangement panel's Track view", C::Arr(AC::W13(crate::arr13::Cmd::View("track")))),
+    act("arr13.pattern", "Pattern Editor Tracks...", M::Track, None, "The Pattern Editor's own tracks: add and remove them (the Arrangement panel's Pattern view)", C::Arr(AC::W13(crate::arr13::Cmd::View("pattern")))),
     // W8: drawn automation lanes.
     div(act("arr.fold_lanes", "Fold / Unfold Automation Lanes", M::Track, None, "Hide the selected track's automation lanes under it, or show them again (they still play)", C::Arr(AC::FoldLanes(None)))),
     act("arr.lane_mode", "Automation Lane: Next Mode", M::Track, None, "Set the selected automation lane (or the panel's parameter) to the engine's next mode: off, read, touch, latch, write", C::Arr(AC::LaneMode(None))),

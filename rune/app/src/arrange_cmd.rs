@@ -161,6 +161,8 @@ pub enum ArrCmd {
     SmfExport,
     /// W8: the arrangement extras (`arrange_extra.rs`) and the crossfade editor.
     Extra(crate::arrange_extra::XCmd),
+    /// W13: the Arrangement panel's views (`arr13.rs`).
+    W13(crate::arr13::Cmd),
     CrossfadeEditor,
     /// W8: the navigator strip, the engine's transient display, the range's bounce or render.
     Navigator,
@@ -482,6 +484,7 @@ impl App {
             A::RecordInto(on) => self.each_clip(|c| matches!(c.kind, ClipKind::Audio { .. }).then_some(ArrOp::RecordInto { clip: c.id, on })),
             A::SmfImport | A::SmfExport => { self.smf(c == A::SmfImport); }
             A::Extra(x) => self.run_extra(x),
+            A::W13(x) => self.run_w13(x),
             A::CrossfadeEditor => self.open_crossfade(),
             A::Navigator => { self.arr.navigator = !self.arr.navigator; self.status = format!("Navigator {}", if self.arr.navigator { "shown" } else { "hidden" }); }
             A::RangeOut(render) => self.range_out(render),

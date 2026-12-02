@@ -113,6 +113,10 @@ pub struct FProject {
     pub w11: super::w11::FW11,
     /// W12: live code, theme roles, launcher bindings, ramps and switches, MPE, folders, Link, clock (`studio.rs`).
     pub w12: super::studio::FStudio,
+    /// W13 (wave 4): folder routing, summary-clip selection, track versions, pattern tracks (`w13.rs`).
+    pub w13: super::w13::FW13,
+    /// W13: clip gain envelopes, pre-fades, snap points and the arranger's view preferences (`w13_clip.rs`).
+    pub w13c: super::w13_clip::FW13Clip,
     next: u64,
     next_ch: u64,
 }
@@ -371,6 +375,14 @@ impl FProject {
         if let Some(r) = super::browse::edit(self, cmd, a) {
             return r.map(Some);
         }
+        // W13: folder routing and summary clips, versions, pattern tracks; clip envelopes and view preferences.
+        if let Some(r) = super::w13::edit(self, cmd, a).or_else(|| super::w13_clip::edit(self, cmd, a)) {
+            let r = r?;
+            if is_edit(cmd) && !super::w13_clip::PREFERENCES.contains(&cmd) {
+                self.modified = true;
+            }
+            return Ok(Some(r));
+        }
         if let Some(r) = super::arrange::edit(self, cmd, a) {
             let r = r?;
             if is_edit(cmd) && cmd != "arrangement.modes" {
@@ -620,4 +632,5 @@ pub fn is_edit(cmd: &str) -> bool {
     !matches!(cmd, "arrangement.modes" | "mixer.clear_clips" | "patcher.set_wiring" | "plugin.record") && !super::arrange::NOT_JOURNALLED.contains(&cmd) && !super::tools::NOT_JOURNALLED.contains(&cmd)
         && !super::w7::NOT_JOURNALLED.contains(&cmd) && !super::w7_rec::NOT_JOURNALLED.contains(&cmd)
         && !super::w11::NOT_JOURNALLED.contains(&cmd)
+        && !super::w13::NOT_JOURNALLED.contains(&cmd) && !super::w13_clip::NOT_JOURNALLED.contains(&cmd)
 }

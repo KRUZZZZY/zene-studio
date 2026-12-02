@@ -170,7 +170,7 @@ fn modes(p: &FProject) -> Value {
     v
 }
 
-const PARAMS: [(&str, &str, f64, f64, f64); 2] = [("inst/0", "Osc 1 volume", 0.0, 200.0, 33.0), ("inst/1", "Osc 1 panning", -100.0, 100.0, 0.0)];
+pub(super) const PARAMS: [(&str, &str, f64, f64, f64); 2] = [("inst/0", "Osc 1 volume", 0.0, 200.0, 33.0), ("inst/1", "Osc 1 panning", -100.0, 100.0, 0.0)];
 
 /// `automation.get_state` as the real engine shapes it (measured 2026-11-29, W8 probes): per track,
 /// its parameters with mode and, when automated, the clip's points and the lane track carrying it;

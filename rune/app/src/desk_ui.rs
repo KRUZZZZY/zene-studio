@@ -85,6 +85,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
         DockTab::Devices if crate::devices_w9::wants(s).is_some() => crate::devices_w9::wants(s).unwrap_or_default(),
         DockTab::Devices => crate::devices_ui::wants(s, ch),
         DockTab::Studio => crate::studio::wants(s),
+        DockTab::Arrange => crate::arr13::wants(s),
         _ => Vec::new(),
     }
 }

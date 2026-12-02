@@ -70,7 +70,8 @@ fn field_act(key: &str, text: &str) -> Result<(&'static str, Value, &'static str
             ("track.set_delay", json!({"track": arg(1), "delay_ms": v as i64}), "Note Delay")
         }
         "quar" => ("plugin.scan_cache_quarantine_add", json!({"path": name()?, "reason": "quarantined from Rune"}), "Quarantine Plug-in"),
-        k => return Err(format!("no desk field {k}")),
+        // W13: the Arrangement views' fields.
+        _ => return crate::arr13::field_act(&parts, text),
     })
 }
 

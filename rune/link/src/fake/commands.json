@@ -19177,8 +19177,1916 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"routing": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"routing"
+],
+"type": "object"
+},
+"description": "Switch a folder between its two modes: false is GROUP - the organisational mode and the default - where each child keeps its own mixer channel, and true is ROUTING, where the folder takes a mixer channel of its own and every child's output is summed through it. Refused, typed, when the track is not a folder or when a routing folder has no children to sum.",
+"group": "track",
+"id": "track.set_routing",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"child_count": {
+"type": "number"
+},
+"children": {
+"type": "array"
+},
+"collapsed": {
+"type": "boolean"
+},
+"mixer_channel": {
+"type": "integer"
+},
+"mode": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"pinned": {
+"type": "boolean"
+},
+"previous_routing": {
+"type": "boolean"
+},
+"routing": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "One folder addressed by its trk-<n> id: its mode (group or routing), the pinned and collapsed flags, the mixer channel it owns in routing mode, and every child with the channel that child is on. track.list, track.get_state and arrangement.get_state also carry each track's `folder`, so the relation is readable from the arrangement view of the song as well. Writes nothing.",
+"group": "track",
+"id": "track.folder_get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"child_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"children": {
+"type": "array"
+},
+"collapsed": {
+"type": "boolean"
+},
+"mixer_channel": {
+"type": "integer"
+},
+"mode": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"pinned": {
+"type": "boolean"
+},
+"routing": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"folder": {
+"type": "string"
+}
+},
+"required": [
+"folder"
+],
+"type": "object"
+},
+"description": "Folder track 'folder''s summary clips - the stretches its row draws, derived from its children's clips: start, end, how many clips, on which tracks, whether selected - and every selected summary clip.",
+"group": "track",
+"id": "track.folder_spans",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"add": {
+"type": "boolean"
+},
+"at": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"folder": {
+"type": "string"
+},
+"selected": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Select the summary clip of 'folder' holding tick 'at', replacing the selection or with 'add' adding to it; 'selected' false takes it out again; no 'folder' clears the selection. Interface state, not saved.",
+"group": "track",
+"id": "track.folder_span_select",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clips": {
+"type": "array"
+},
+"delta": {
+"maximum": 1919808,
+"minimum": -1919808,
+"type": "integer"
+},
+"spans": {
+"type": "array"
+}
+},
+"required": [
+"delta"
+],
+"type": "object"
+},
+"description": "Move every clip of summary clips by 'delta' ticks, together; what they land on stays. Aimed at 'spans' ([{folder, start, end}], as track.folder_spans lists them) or, without it, the selected summary clips, and at 'clips' (ordinary clip ids) edited with them; a clip reached twice changes once. One undo step.",
+"group": "track",
+"id": "track.folder_span_move",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"at": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"clips": {
+"type": "array"
+},
+"spans": {
+"type": "array"
+}
+},
+"required": [
+"at"
+],
+"type": "object"
+},
+"description": "Cut every child clip of summary clips that crosses tick 'at' there, nested tracks too. Touching clips still draw as one summary clip. Aimed at 'spans' ([{folder, start, end}], as track.folder_spans lists them) or, without it, the selected summary clips, and at 'clips' (ordinary clip ids) edited with them; a clip reached twice changes once. One undo step.",
+"group": "track",
+"id": "track.folder_span_split",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clips": {
+"type": "array"
+},
+"delta": {
+"maximum": 1919808,
+"minimum": -1919808,
+"type": "integer"
+},
+"edge": {
+"enum": [
+"start",
+"end"
+],
+"type": "string"
+},
+"spans": {
+"type": "array"
+}
+},
+"required": [
+"edge",
+"delta"
+],
+"type": "object"
+},
+"description": "Move the 'start' or 'end' 'edge' of summary clips by 'delta' ticks, over their child clips: lengthening takes the clips at that edge out to it, shortening cuts the clips crossing the new edge and removes those wholly past it. An edge cannot pass the neighbouring summary clip; an ordinary clip's own edge moves by the same delta. Aimed at 'spans' ([{folder, start, end}], as track.folder_spans lists them) or, without it, the selected summary clips, and at 'clips' (ordinary clip ids) edited with them; a clip reached twice changes once. One undo step.",
+"group": "track",
+"id": "track.folder_span_resize",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clips": {
+"type": "array"
+},
+"spans": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Delete every clip of summary clips. Later clips stay where they are. Aimed at 'spans' ([{folder, start, end}], as track.folder_spans lists them) or, without it, the selected summary clips, and at 'clips' (ordinary clip ids) edited with them; a clip reached twice changes once. One undo step.",
+"group": "track",
+"id": "track.folder_span_delete",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"delta": {
+"maximum": 1919808,
+"minimum": -1919808,
+"type": "integer"
+},
+"end": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"folder": {
+"type": "string"
+},
+"start": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"folder",
+"delta"
+],
+"type": "object"
+},
+"description": "Move every clip inside folder track 'folder' (its sub-folders too) by 'delta' ticks - the folder's part of the song as one block. With 'start' and 'end' only the clips starting in [start, end) move: one of the folder's summary clips, the spans its row draws. One undo step.",
+"group": "track",
+"id": "track.folder_move",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "A track's versions: their names and the one playing ('active', empty before any is saved). Read only.",
+"group": "track",
+"id": "track.version_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"name"
+],
+"type": "object"
+},
+"description": "Keep the track's clips as the version 'name' (replacing a version of that name) and make it the one playing. Saved with the project. One undo step.",
+"group": "track",
+"id": "track.version_save",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"name"
+],
+"type": "object"
+},
+"description": "Switch the track to its version 'name': the version playing is kept as it was left, and the track's clips become the named version's. One undo step puts both back.",
+"group": "track",
+"id": "track.version_switch",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"name"
+],
+"type": "object"
+},
+"description": "Forget the track's version 'name'. The track's clips stay as they are. One undo step.",
+"group": "track",
+"id": "track.version_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bus_name": {
+"type": "string"
+},
+"count": {
+"maximum": 64,
+"minimum": 1,
+"type": "integer"
+},
+"instrument": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"type": {
+"enum": [
+"instrument",
+"sample"
+],
+"type": "string"
+}
+},
+"required": [
+"count"
+],
+"type": "object"
+},
+"description": "Add `count` (1..64) instrument or sample tracks (`type`, default instrument) all playing into one new mixer channel, the bus they share: a regular channel, since a parallel bus (bus.create) takes no track input. `bus_name` names it (default Bus <n>). `name` names the tracks, numbered when there are several. `instrument` loads that plug-in on each. One undo step removes the tracks and the channel; redo makes them again, the channel under the same ch-<n> and the tracks with fresh trk-<n> ids.",
+"group": "track",
+"id": "track.add_to_new_bus",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bus_name": {
+"type": "string"
+},
+"channel": {
+"type": "string"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"begin": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"end": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"group": {
+"type": "integer"
+},
+"lane": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"srcpos": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [
+"begin",
+"end",
+"lane"
+],
+"type": "object"
+},
+"description": "comp.select on several tracks at once - 'tracks', or the edit set of VCA group 'group' (a kit recorded across tracks): lane 'lane' supplies [begin, end) on every one, slipped 'srcpos'. Refused, with nothing changed, when any track cannot take it. One undo step for all of them.",
+"group": "comp",
+"id": "comp.select_group",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "List take lanes: the named track's, or every track's in song order when no track is given. Each lane reports its index, its name and the ids of the takes assigned to it (comp.assign). Reads only.",
+"group": "comp",
+"id": "comp.lane_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The Pattern Editor's contents: `patterns` (each pattern's number, the name and trk-<n> of the song's pattern track that plays it, its length in bars), `tracks` (the editor's own tracks - not song tracks, track.list does not list them - each with `clips`: the clip every pattern plays on that track, with its clip-<n> id, its pattern and, for a MIDI clip, its note count) and `current`, the pattern the editor shows (-1 with no pattern). The note commands that take one clip - note.list, note.add, note.remove, note.move, note.resize, note.velocity_set, note.edit, note.step_get_state, note.step_set, roll.get_state - accept these clip ids. Read-only.",
+"group": "pattern",
+"id": "pattern.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"current": {
+"type": "integer"
+},
+"pattern_count": {
+"type": "integer"
+},
+"patterns": {
+"type": "array"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"instrument": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"type": {
+"enum": [
+"instrument",
+"sample",
+"automation"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Add a track to the Pattern Editor (default instrument), with one clip per pattern, and return its trk-<n> id and its clips. `instrument` loads that plug-in; `name` names the track. A song with no pattern gets its first pattern track with it, as in the editor. One undo step.",
+"group": "pattern",
+"id": "pattern.track_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clips": {
+"type": "array"
+},
+"index": {
+"type": "integer"
+},
+"muted": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"pattern_count": {
+"type": "integer"
+},
+"track": {
+"type": "string"
+},
+"track_count": {
+"type": "integer"
+},
+"type": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Remove one of the Pattern Editor's own tracks, with its clips. Undo builds it again at its row (under a new id). A song track is track.remove's.",
+"group": "pattern",
+"id": "pattern.track_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"index": {
+"type": "integer"
+},
+"removed": {
+"type": "string"
+},
+"track_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "A sample clip's gain envelope points.",
+"group": "clip",
+"id": "clip.gain_envelope_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"max_points": {
+"type": "integer"
+},
+"points": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"points": {
+"type": "array"
+}
+},
+"required": [
+"clip",
+"points"
+],
+"type": "object"
+},
+"description": "Replace a sample clip's gain envelope with 'points' ([{tick, gain_db}], tick from the clip's start, -60..+24 dB, at most 32; [] clears it). Between points the gain moves linearly in dB, before the first and after the last it holds; it multiplies the clip's own gain and fades. Saved with the clip. Reversible through the ProjectJournal (Clip checkpoint).",
+"group": "clip",
+"id": "clip.gain_envelope_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"points": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"points": {
+"maximum": 1024,
+"minimum": 2,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "A clip's fades, gain envelope and gain as one gain curve, 'points' samples over its length (64): [{tick, gain}] - what the automation editor draws behind the clip. Read only.",
+"group": "clip",
+"id": "clip.fade_curve",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"fade_in": {
+"maximum": 3840,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out": {
+"maximum": 3840,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "An audio clip's pre-fades: its fade-in starts 'fade_in' ticks BEFORE the clip and its fade-out ends 'fade_out' ticks AFTER it (0..3840 each, 0 for none; each is one ramp with the clip's own fade, in the same shape), and the clip plays the source audio its trim hides there - lead_ticks reports how much hidden audio the fade-in finds before the in-point. A warped, sped-up or transposed clip has none; a reversed clip or one on a comped track keeps its own span. Saved only when set. One undo step.",
+"group": "clip",
+"id": "clip.pre_fade",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"ticks": {
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"ticks"
+],
+"type": "object"
+},
+"description": "Set the point inside a clip, 'ticks' from its start, that lands on the grid when the clip is dragged - a sample's downbeat after a pickup (0 snaps by the start, as before). Saved with the clip. Reversible through the ProjectJournal (Clip checkpoint).",
+"group": "clip",
+"id": "clip.set_snap_point",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Read a sample clip's loop source: whether clip.import_file analysed its file, the detected source tempo (BPM) and key (tonic pitch class and scale), the loop mode the import took (follow_project or keep_unstretched), whether the tempo and the key were followed and the semitones applied - and what the clip plays now: its warp tempo mode (source = leads at warp_source_tempo, follow = its own rate), stretch mode, transpose and length in ticks. Writes nothing.",
+"group": "clip",
+"id": "clip.source_get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"analysed": {
+"type": "boolean"
+},
+"clip": {
+"type": "string"
+},
+"key_followed": {
+"type": "boolean"
+},
+"length": {
+"type": "integer"
+},
+"loop_mode": {
+"type": "string"
+},
+"source_key": {
+"type": "object"
+},
+"source_tempo": {
+"type": "object"
+},
+"stretch": {
+"type": "string"
+},
+"tempo_followed": {
+"type": "boolean"
+},
+"tempo_mode": {
+"type": "string"
+},
+"transpose": {
+"type": "integer"
+},
+"transpose_applied": {
+"type": "integer"
+},
+"warp_source_tempo": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Read the link groups: every group with its members, the content channel it shares ('notes'), the note count, which member is the reference (the group's first member in arrangement order) and - per member - whether its content still matches the reference (`in_sync`) or has drifted (`divergent`). With 'clip', the report is that clip's group only; without it, every group in the song. Read-only.",
+"group": "clip",
+"id": "clip.link_get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"count": {
+"type": "integer"
+},
+"group": {
+"type": "number"
+},
+"groups": {
+"type": "array"
+},
+"linked": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Force the group to agree: every other member of 'clip'\"s link group is given this clip's content, and the members that had to be rewritten are named in `written`. An edit through the note.* verbs already propagates on its own - this is the REPAIR verb for the edit kinds that do not (a piano-roll gesture the engine's note entry points do not see, a hand-edited project file), and it is what makes a disagreement fixable instead of permanent. Reversible through the ProjectJournal (one Clip checkpoint per member written).",
+"group": "clip",
+"id": "clip.link_sync",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"content": {
+"type": "string"
+},
+"divergent_before": {
+"type": "array"
+},
+"group": {
+"type": "integer"
+},
+"members": {
+"type": "array"
+},
+"written_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Make this linked MIDI clip unique by detaching its instance with an independent copy of its current content. Other members keep their shared content; when only one member remains, its link is dissolved. Reversible through one ProjectJournal checkpoint.",
+"group": "clip",
+"id": "clip.link_make_unique",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"dissolved": {
+"type": "boolean"
+},
+"group": {
+"type": "integer"
+},
+"made_unique": {
+"type": "boolean"
+},
+"remaining": {
+"type": "array"
+},
+"removed": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"lane": {
+"type": "string"
+},
+"parameter": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"lane"
+],
+"type": "object"
+},
+"description": "Copy a MIDI clip's CC lane to the automation of one of its track's device parameters: CC 0..127 spans the parameter's range, the target clip's nodes between the first and last converted tick are replaced and the clip is made linear (refused when that would change other nodes of a non-linear clip). Creates the parameter's automation track if it has none. Returns the automation as automation.get_state shows it. 'clip' is a MIDI clip, 'lane' its cc:<0..127> lane (pitch bend, aftertouch and program lanes are refused), 'parameter' an id automation.get_state lists for the clip's OWNING track ('<plugin>/<index>'); left out it must name exactly one candidate, otherwise the call is refused and lists them. A switch or a list of choices is refused (the CC range maps linearly onto min..max). Refused calls change nothing. One undo step. Ticks keep their song time: lane tick t is song tick clip start + start offset + t.",
+"group": "clip",
+"id": "clip.controllers_to_automation",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"lane": {
+"type": "string"
+},
+"parameter": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"lane"
+],
+"type": "object"
+},
+"description": "Copy the automation of one of a MIDI clip's track's device parameters into a CC lane of that clip, replacing the lane: the nodes that fall inside the clip become points (rounded to the nearest CC step), and where the clip cuts through the curve its value at the cut is added. The lane is linear between points whatever the clip's progression ('source_progression' reports it). Returns the lane's points. 'clip' is a MIDI clip, 'lane' its cc:<0..127> lane (pitch bend, aftertouch and program lanes are refused), 'parameter' an id automation.get_state lists for the clip's OWNING track ('<plugin>/<index>'); left out it must name exactly one candidate, otherwise the call is refused and lists them. A switch or a list of choices is refused (the CC range maps linearly onto min..max). Refused calls change nothing. One undo step. Ticks keep their song time: lane tick t is song tick clip start + start offset + t.",
+"group": "clip",
+"id": "clip.controllers_from_automation",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"beats": {
+"maximum": 16,
+"minimum": 1,
+"type": "integer"
+},
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Beat mapping: make the tempo map follow a free performance. Each transient of the sample clip is taken as 'beats' (default 1) beats after the one before, and a tempo event is written at every one from the first hit on, so the grid's beats land on the playing (the audio itself is not changed). Events before the first hit stay; the map is switched on. One undo step.",
+"group": "transport",
+"id": "transport.tempo_map_from_clip",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Stop every sounding note of every instrument now - the MIDI panic for a stuck note. Nothing in the project changes.",
+"group": "transport",
+"id": "transport.panic",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Clear the range.",
+"group": "range",
+"id": "range.clear",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"properties": {
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+}
+},
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The range: active, start, end, its tracks, and how many clips are copied.",
+"group": "range",
+"id": "range.get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chords": {
+"type": "boolean"
+},
+"markers": {
+"type": "boolean"
+},
+"sections": {
+"type": "boolean"
+},
+"tempo": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Show or hide the arranger's ruler lanes under the bar ruler: 'sections' (named bands), 'markers' (flags and names), 'tempo' (the tempo map's curve and values) and 'chords' (the chord track's chords, which takes room only while the chord track holds one). A lane left out keeps its state; with no arguments it reports them. A preference (config ui/rulerlanes; all four shown by default), not project state.",
+"group": "arrangement",
+"id": "arrangement.ruler_lanes",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"chords": {
+"type": "boolean"
+},
+"markers": {
+"type": "boolean"
+},
+"sections": {
+"type": "boolean"
+},
+"tempo": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"visible": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Show or hide the navigator under the arranger ('visible'), the whole song in miniature with the part on screen outlined. A preference (config ui/navigator); with no arguments it reports it.",
+"group": "arrangement",
+"id": "arrangement.navigator",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"alt": {
+"type": "string"
+},
+"ctrl": {
+"type": "string"
+},
+"shift": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Bind a second arranger tool to a modifier key: while 'alt', 'ctrl' or 'shift' is held over the arranger, its tool is the one named (draw, knife, select, range, audition, zoom, smart), and letting go puts the previous tool back. An empty name unbinds the key. A preference (config ui/modifiertools); none by default. Reports the bindings.",
+"group": "arrangement",
+"id": "arrangement.modifier_tools",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"folder": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Put a track into a folder, or take it out of one with an empty 'folder' (the container root). The folder relation is an attribute on the child's own <track> element and the child keeps its row in the flat track list, so this changes membership only. A folder is a track of type folder (track.add type=folder); a target that is not one is refused, typed, and a relation that would close a cycle is refused too.",
+"group": "track",
+"id": "track.set_folder",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"child_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"children": {
+"type": "array"
+},
+"collapsed": {
+"type": "boolean"
+},
+"index": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"mixer_channel": {
+"type": "number"
+},
+"mode": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"pinned": {
+"type": "boolean"
+},
+"routing": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"pinned": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"pinned"
+],
+"type": "object"
+},
+"description": "Pin or unpin a folder. This is the flag a non-scrolling pinned strip would read; 0.3.0 persists it and drives it from here only. Reversible through the ProjectJournal (the folder's own Track checkpoint).",
+"group": "track",
+"id": "track.set_pinned",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"child_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"children": {
+"type": "array"
+},
+"collapsed": {
+"type": "boolean"
+},
+"mixer_channel": {
+"type": "number"
+},
+"mode": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"pinned": {
+"type": "boolean"
+},
+"routing": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"collapsed": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"collapsed"
+],
+"type": "object"
+},
+"description": "Collapse or expand a folder. This is the flag the track list's collapse would read; 0.3.0 persists it and drives it from here only (no chevron is drawn). Reversible through the ProjectJournal (the folder's own Track checkpoint).",
+"group": "track",
+"id": "track.folder_set_collapsed",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"child_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"children": {
+"type": "array"
+},
+"collapsed": {
+"type": "boolean"
+},
+"mixer_channel": {
+"type": "number"
+},
+"mode": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"pinned": {
+"type": "boolean"
+},
+"routing": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "One track addressed by its trk-<n> id: the number the track was given at creation, which it keeps until it is deleted. A malformed id is invalid_args; a well-formed id naming no live track is not_found. Addressing is scoped to the SONG container, so a track inside a nested container is not reachable by id.",
+"group": "track",
+"id": "track.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"child_count": {
+"type": "number"
+},
+"collapsed": {
+"type": "boolean"
+},
+"folder": {
+"type": "string"
+},
+"folder_mode": {
+"type": "string"
+},
+"frozen": {
+"type": "boolean"
+},
+"frozen_audio": {
+"type": "string"
+},
+"frozen_audio_missing": {
+"type": "boolean"
+},
+"frozen_audio_ready": {
+"type": "boolean"
+},
+"frozen_end_ticks": {
+"type": "integer"
+},
+"frozen_muted_clips": {
+"type": "integer"
+},
+"frozen_recovery": {
+"type": "string"
+},
+"frozen_start_ticks": {
+"type": "integer"
+},
+"id": {
+"type": "string"
+},
+"index": {
+"type": "number"
+},
+"kept_roles": {
+"type": "array"
+},
+"locked": {
+"type": "boolean"
+},
+"monitor": {
+"enum": [
+"off",
+"auto",
+"in"
+],
+"type": "string"
+},
+"monitor_frames": {
+"type": "number"
+},
+"muted": {
+"type": "boolean"
+},
+"muted_by_solo": {
+"type": "boolean"
+},
+"muted_own": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"pinned": {
+"type": "boolean"
+},
+"role": {
+"type": "string"
+},
+"soloed": {
+"type": "boolean"
+},
+"type": {
+"type": "string"
+},
+"visible": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channels": {
+"enum": [
+"mix",
+"split"
+],
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"encoding": {
+"enum": [
+"auto",
+"json",
+"base64",
+"file"
+],
+"type": "string"
+},
+"frames": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"start_frame": {
+"type": "integer"
+}
+},
+"required": [
+"start_frame",
+"frames"
+],
+"type": "object"
+},
+"description": "The samples of a SOURCE frame range of an audio clip's buffer ('clip') or a file ('path'): 'frames' frames from 'start_frame' (clamped to the source, reported as applied) as float32, interleaved per frame (channels 'split' = left, right; 'mix' = (L+R)/2). At most 16384 frames in encoding json, 131072 in base64, 1048576 in file; page through longer ranges. Encoding 'auto' (default) inlines base64 up to 256 KiB and writes a handle file beyond (free it with sample.release). Read only.",
+"group": "sample",
+"id": "sample.read",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"audible": {
+"type": "object"
+},
+"base64": {
+"type": "string"
+},
+"bytes": {
+"type": "integer"
+},
+"channel_order": {
+"enum": [
+"mix",
+"left,right"
+],
+"type": "string"
+},
+"channels": {
+"maximum": 2,
+"minimum": 1,
+"type": "integer"
+},
+"clip": {
+"type": "string"
+},
+"clip_start_frame": {
+"type": "integer"
+},
+"elapsed_ms": {
+"type": "number"
+},
+"encoding": {
+"enum": [
+"json",
+"base64",
+"file"
+],
+"type": "string"
+},
+"end_frame": {
+"type": "integer"
+},
+"format": {
+"enum": [
+"f32le"
+],
+"type": "string"
+},
+"frames": {
+"type": "integer"
+},
+"frames_per_tick": {
+"type": "number"
+},
+"handle": {
+"type": "string"
+},
+"handle_path": {
+"type": "string"
+},
+"lead_frames": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"position_ticks": {
+"type": "integer"
+},
+"range_frames": {
+"type": "integer"
+},
+"read_frames": {
+"type": "integer"
+},
+"reversed": {
+"type": "boolean"
+},
+"sample_rate": {
+"type": "integer"
+},
+"source": {
+"enum": [
+"clip",
+"path"
+],
+"type": "string"
+},
+"source_channels": {
+"type": "integer"
+},
+"start_frame": {
+"type": "integer"
+},
+"start_time_offset_ticks": {
+"type": "integer"
+},
+"values": {
+"type": "array"
+},
+"warped": {
+"type": "boolean"
+},
+"window": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"handle": {
+"type": "string"
+}
+},
+"required": [
+"handle"
+],
+"type": "object"
+},
+"description": "Delete the handle file an encoding 'file' reply of sample.peaks or sample.read wrote. Handles also go when the store passes 32 files or 128 MiB (oldest first) and when the instance quits. Writes no project state.",
+"group": "sample",
+"id": "sample.release",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"handle": {
+"type": "string"
+},
+"held": {
+"type": "integer"
+},
+"held_bytes": {
+"type": "integer"
+},
+"released": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The project's video track: whether any clip is attached, 'clip_count', and 'clips' - each clip's stable 'id', 'path' (and whether the file still 'exists'), the song tick it starts at ('offset', also in seconds) and ends at ('end'), its 'fps', 'duration' (seconds), 'width', 'height' and 'has_audio'. The first clip's fields are also mirrored at the top level for the legacy single-video shape.",
+"group": "video",
+"id": "video.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"offset": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"offset"
+],
+"type": "object"
+},
+"description": "Move the clip 'clip' (the first clip when left out) to start at song tick 'offset'. Saved with the project; one undo step.",
+"group": "video",
+"id": "video.set_offset",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Remove the clip 'clip' from the project's video track (the file is left alone). One undo step.",
+"group": "video",
+"id": "video.clip_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"tool": {
+"enum": [
+"draw",
+"knife",
+"select",
+"range",
+"audition",
+"zoom",
+"smart"
+],
+"type": "string"
+}
+},
+"required": [
+"tool"
+],
+"type": "object"
+},
+"description": "Choose the arranger's tool: draw, knife, select, range, audition, zoom or smart. Beyond the song editor's draw / knife / select: range (draws time ranges, range.set), audition (plays from the pressed point while held, the pressed track alone), zoom (the dragged span fills the width) and smart (a clip's upper half draws a range, its lower half moves). Interface state.",
+"group": "arrangement",
+"id": "arrangement.set_tool",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"tool": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 495,
+"count": 542,
 "proto": 1
 }
