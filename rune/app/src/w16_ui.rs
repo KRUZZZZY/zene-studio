@@ -37,18 +37,19 @@ pub fn lists_view(s: &App, t: &Theme) -> El {
     }
     let table = crate::w16::list_table(s);
     let (ins, del) = table.as_ref().map_or((false, false), |tb| (tb.can_insert, tb.can_remove));
-    let mut bar = row().gap(6.0).center_y().child(chips).child(row().grow(1.0));
+    // The status line: a refusal made here, else what the window's line says since the last edit (the engine's refusal).
+    let said = if !l.status.is_empty() { l.status.clone() } else { l.after.as_ref().filter(|a| **a != s.status).map(|_| s.status.clone()).unwrap_or_default() };
+    let mut foot = row().gap(6.0).center_y().child(row().key("list-status").role("status").label("List status").grow(1.0).min_w(0.0).h(TARGET).center_y().child(label(said, T_SMALL, t.text).truncate()));
     if ins {
-        bar = bar.child(btn(t, "list-insert".into(), "Insert", "Add an item after the current one (Insert)".into(), w(W16Cmd::ListInsert)));
+        foot = foot.child(btn(t, "list-insert".into(), "Insert", "Add an item after the current one (Insert)".into(), w(W16Cmd::ListInsert)));
     }
     if del {
-        bar = bar.child(btn(t, "list-delete".into(), "Delete", "Remove the selected items (Delete)".into(), w(W16Cmd::ListRemove)));
+        foot = foot.child(btn(t, "list-delete".into(), "Delete", "Remove the selected items (Delete)".into(), w(W16Cmd::ListRemove)));
     }
-    bar = bar.child(btn(t, "list-close".into(), "Close", "Close the list (Escape)".into(), w(W16Cmd::ListClose)));
+    foot = foot.child(btn(t, "list-close".into(), "Close", "Close the list (Escape)".into(), w(W16Cmd::ListClose)));
     let body = match &table {
         Ok(tb) => crate::table::view(t, tb, &l.table, LIST_HOOKS),
-        Err(why) => col().grow(1.0).child(note(t, why.clone())),
+        Err(why) => col().key("list-none").grow(1.0).child(note(t, why.clone())),
     };
-    let status = row().key("list-status").role("status").label("List status").h(TARGET).center_y().child(label(l.status.clone(), T_SMALL, t.text));
-    col().key("lists-panel").role("region").label("Item list").grow(1.0).min_h(0.0).w_full().padding(8.0).gap(6.0).fill(t.panel).child(bar).child(body).child(status)
+    col().key("lists-panel").role("region").label("Item list").grow(1.0).min_h(0.0).w_full().padding(8.0).gap(6.0).fill(t.panel).child(chips).child(body).child(foot)
 }

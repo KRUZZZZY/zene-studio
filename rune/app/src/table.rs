@@ -127,7 +127,8 @@ impl TableState {
         let i = i.min(last);
         let id = tb.rows[i].id.clone();
         if extend && tb.multi {
-            let a = self.anchor.as_deref().and_then(|a| tb.row_ix(a)).unwrap_or(i);
+            // An anchor whose row changed its id (a point moved: its id is its position) is where the cursor was.
+            let a = self.anchor.as_deref().and_then(|a| tb.row_ix(a)).unwrap_or(self.cur_ix.min(last));
             self.sel = tb.rows[a.min(i)..=a.max(i)].iter().map(|r| r.id.clone()).collect();
         } else {
             self.anchor = Some(id.clone());

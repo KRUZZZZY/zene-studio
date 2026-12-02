@@ -151,7 +151,7 @@ pub fn curve(s: &App, kind: Ctl) -> Result<Curve, String> {
 }
 
 /// The curve before a drag: the engine's, or a committed edit not read back yet.
-fn base(s: &App, c: &Curve) -> Vec<(i64, f64)> {
+pub fn base(s: &App, c: &Curve) -> Vec<(i64, f64)> {
     match &s.tools.ctl.pending {
         Some((k, p, _)) if *k == c.key => p.clone(),
         _ => c.points.clone(),

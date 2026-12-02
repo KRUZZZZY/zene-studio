@@ -18,7 +18,7 @@ use crate::ui::{label, on_do, toggle};
 const SIDE: f32 = 150.0;
 
 /// (id, name, value) of each macro of a rack read.
-fn macros(r: &Value) -> Vec<(String, String, f64)> {
+pub fn macros(r: &Value) -> Vec<(String, String, f64)> {
     r["macros"].as_array().into_iter().flatten().map(|m| (m["macro"].as_str().unwrap_or("").to_string(), m["name"].as_str().unwrap_or("").to_string(), m["value"].as_f64().unwrap_or(0.0))).collect()
 }
 

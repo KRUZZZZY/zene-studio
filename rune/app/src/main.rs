@@ -121,10 +121,13 @@ mod w10_more;
 // W16 (wave 4): the reusable table, the item lists, the shell's wave-4 panels.
 mod table;
 mod item_list;
+mod item_list_more;
 mod w16;
 mod w16_ui;
 #[cfg(test)]
 mod w16_tests;
+#[cfg(all(test, unix))]
+mod w16_more_tests;
 #[cfg(test)]
 mod w10_tests;
 #[cfg(test)]
@@ -499,6 +502,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         let mut wants = crate::desk_ui::wants(app);
         wants.extend(crate::speech::desk_wants(app));
         wants.extend(crate::w10::wants(app));
+        wants.extend(crate::w16::wants(app));
         app.engine.desk_want(&wants);
         let wants = crate::proj_ui::wants(app);
         app.engine.proj_want(&wants);
@@ -573,6 +577,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let mut wants = crate::desk_ui::wants(s);
     wants.extend(crate::speech::desk_wants(s));
     wants.extend(crate::w10::wants(s));
+    wants.extend(crate::w16::wants(s));
     s.engine.desk_want(&wants);
     // W10: keep-on-top asked of the window, ended tasks said, the smooth-scroll follow.
     changed |= crate::w10::poll(s, tx);

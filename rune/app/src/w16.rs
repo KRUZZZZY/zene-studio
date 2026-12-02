@@ -30,6 +30,9 @@ pub struct ListUi {
     pub table: TableState,
     /// "Not done: ..." after a refused edit, as the Qt list's status line; empty after a done one.
     pub status: String,
+    /// The window's status line as the last list edit left it: when it changes afterwards (the
+    /// engine's refusal of that edit arrives), the list's line says it too.
+    pub after: Option<String>,
 }
 
 #[derive(Default)]
@@ -38,15 +41,31 @@ pub struct W16Ui {
 }
 
 /// The surfaces a list exists for.
-pub const SURFACES: &[Surface] = &[Surface::Clips, Surface::Notes];
+pub const SURFACES: &[Surface] = &Surface::ALL;
 
 /// The shown surface's table, or why there is none ("No clip open").
 pub fn list_table(s: &App) -> Result<Table, String> {
+    use crate::item_list_more as more;
     match s.w16.list.surface {
         Surface::Clips => Ok(crate::item_list::clips_table(s)),
         Surface::Notes => crate::item_list::notes_table(s).ok_or_else(|| "No clip open: open a MIDI clip in the piano roll (double-click it, or select it and press P)".to_string()),
-        other => Err(format!("The {} list is not built", other.word())),
+        Surface::Automation => more::auto_table(s),
+        Surface::Controller => more::ctl_table(s),
+        Surface::Comp => more::comp_table(s),
+        Surface::Xy => more::xy_table(s),
     }
+}
+
+/// The desk reads the shown list needs (the XY pad's rack), while the Lists tab shows.
+pub fn wants(s: &App) -> Vec<(String, serde_json::Value)> {
+    let on = s.show_dock && s.dock_tab == DockTab::W16(Tab::Lists) && s.w16.list.surface == Surface::Xy;
+    crate::desk_ui::selected_channel(s).filter(|_| on).map(|c| ("rack.get_state".to_string(), serde_json::json!({"channel": c.1}))).into_iter().collect()
+}
+
+/// The tools' reads the shown list needs (the take lanes' comp).
+pub fn tool_wants(s: &App) -> Vec<crate::tools::ToolKey> {
+    let on = s.show_dock && s.dock_tab == DockTab::W16(Tab::Lists) && s.w16.list.surface == Surface::Comp;
+    s.takes_track().filter(|_| on).map(|t| crate::tools::ToolKey::W7(crate::w7::WKey::Comp(t))).into_iter().collect()
 }
 
 fn hook_state(s: &mut App) -> &mut TableState {
@@ -60,9 +79,18 @@ fn hook_ask(s: &mut App, a: Ask) {
 }
 pub const LIST_HOOKS: Hooks = Hooks { state: hook_state, table: hook_table, ask: hook_ask };
 
-/// The surface of the canvas in use: the open clip's notes while the piano roll shows, else the clips.
+/// The surface of the canvas in use: the open clip's notes while the piano roll shows, the comp while the
+/// take lanes show, the shown parameter's lane in the Arrangement panel, the XY pad in the rack view, else the clips.
 fn surface_in_use(s: &App) -> Surface {
-    if s.show_dock && s.dock_tab == DockTab::PianoRoll && s.pr_clip.is_some() { Surface::Notes } else { Surface::Clips }
+    use crate::tools_ui::Panel;
+    match s.dock_tab {
+        _ if !s.show_dock => Surface::Clips,
+        DockTab::PianoRoll if s.pr_clip.is_some() => Surface::Notes,
+        DockTab::W4(Panel::Takes) => Surface::Comp,
+        DockTab::Arrange if s.arr.param.is_some() => Surface::Automation,
+        DockTab::Devices if s.desk.choice("devices-view") == Some("rack") => Surface::Xy,
+        _ => Surface::Clips,
+    }
 }
 
 impl App {
@@ -114,8 +142,12 @@ impl App {
         let done = match self.w16.list.surface {
             Surface::Clips => crate::item_list::clips_ask(self, a),
             Surface::Notes => crate::item_list::notes_ask(self, a),
-            other => Err(format!("the {} list is not built", other.word())),
+            Surface::Automation => crate::item_list_more::auto_ask(self, a),
+            Surface::Controller => crate::item_list_more::ctl_ask(self, a),
+            Surface::Comp => crate::item_list_more::comp_ask(self, a),
+            Surface::Xy => crate::item_list_more::xy_ask(self, a),
         };
+        self.w16.list.after = Some(self.status.clone());
         match done {
             Ok(()) if selecting => {}
             Ok(()) => self.w16.list.status.clear(),
