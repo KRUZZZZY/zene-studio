@@ -28,6 +28,16 @@ EXIT=0   (RESULT: PASS, 0 changed files; all 8 gates PASS)
 
 ## Self-check
 
+ASK items from submit_check.py (EXIT=0, RESULT: PASS, logs/submit-1.log):
+
+- Regression test fails reverted and passes with the fix: not applicable. No fix exists, so there are no red or green exit codes.
+- Test is deterministic: not applicable, no test was added.
+- Fix is at the cause and complete: not applicable. I checked the siblings of the sum anyway: Mixer.cpp:919-944 (the five `addMultiplied*` variants), Mixer.cpp:2568/2573 (the master into the output buffer) and RingBuffer.cpp:337/344 all follow the same float-sum contract, and I changed none.
+- No collateral damage: nothing was changed, so saved projects load and render exactly as before. Adding a ceiling would have broken that, which is the reason for the verdict.
+- FALSE-POSITIVE contract: `tests/src/core/MixerStripTest.cpp:196`, `src/core/MixerStrip.cpp:341`, `src/core/MixHelpers.cpp:123-126`, `src/core/audio/AudioDevice.cpp:202` (all described above).
+
+Other points:
+
 - Verdict has evidence: yes, the file:line citations above, including the existing test that pins the contract (`MixerStripTest.cpp:196`).
 - Regression test: not applicable, because the verdict is FALSE-POSITIVE and no product code changed.
 - Realtime, undo, commands: nothing changed.
