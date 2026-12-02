@@ -271,7 +271,20 @@ bool Shell::detachPanel(const QString& id, QString* reason)
 	const QScreen* screen = asked.isValid() ? toolwindows::screenFor(QString(), wanted.center()) : this->screen();
 	const QRect area = screen != nullptr ? screen->availableGeometry() : QRect();
 	const QSize needed = own->minimumSizeHint();
-	wanted.setSize(wanted.size().expandedTo(area.isEmpty() ? needed : needed.boundedTo(area.size())));
+	QSize size = wanted.size().expandedTo(area.isEmpty() ? needed : needed.boundedTo(area.size()));
+	// A layout can ask for more height at the width the window gets than its minimum hint says - the Mixer's
+	// mode bar wraps onto a second row there - and the window then squeezes its panel, or Qt grows it after it
+	// is shown and a window fitted to the screen hangs off it: the popped-out Mixer's master strip below the
+	// display (cluster gui-1202, review ux05 B09). The width is settled first, the height it needs asked for it.
+	if (!area.isEmpty()) { size = size.boundedTo(area.size()); }
+	const int wrappedHeight = own->layout() != nullptr && own->layout()->hasHeightForWidth()
+		? own->heightForWidth(size.width()) : -1;
+	if (wrappedHeight > size.height())
+	{
+		size.setHeight(wrappedHeight);
+		if (!area.isEmpty()) { size = size.boundedTo(area.size()); }  // a screen too short: the panel scrolls
+	}
+	wanted.setSize(size);
 	own->setGeometry(toolwindows::fitted(wanted, area));
 	own->show();
 	syncFloatButton(id);

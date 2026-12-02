@@ -3578,6 +3578,7 @@ tests/src/gui/MixerMeteringTest.cpp
 tests/src/gui/MixerModeVisibilityTestSupport.h
 tests/src/gui/MixerModesTest.cpp
 tests/src/gui/MixerPinnedStripsTest.cpp
+tests/src/gui/MixerPopOutFitTest.cpp
 tests/src/gui/MixerSelectionIdentityTest.cpp
 tests/src/gui/MixerSendsOnFadersTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp
