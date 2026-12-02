@@ -56,6 +56,16 @@ Checked callers and siblings:
   in the map) and the guard now clears the stale tick instead of storing it. Visible behaviour is
   the same: no row selected after a tick move, and the row stays selected after a value-only edit
   (its tick still exists, so the guard does not fire).
+- A journal restore (undo) reaches the same slot: `Clip::restoreState` calls
+  `AutomationClip::loadSettings` (`src/core/AutomationClip.cpp:1268`), which clears the map first
+  (`:1281` -> `clear()`, `:1534-1541`, `dataChanged` on an empty map) and then re-adds the saved
+  nodes. Reasoned from the code, not driven by a test: the guard fires during that clear, so undoing
+  a value-only edit of the chosen point would drop the ring (the probe's `control.undo` was refused
+  because the journal head was a `plugin.load` snapshot - `probe-2.log`). A keyboard nudge is not
+  affected: `moveKeyPoint` re-chooses the moved point itself (`AutomationEditorKeys.cpp:172-173`;
+  observed `keyPoint()` still 136 after an Up nudge, `probe-2.log`). This is the finding's own rule -
+  clear when the stored tick has no point - and nothing persisted, saved or commanded reads the
+  selection, so no project data or command result changes.
 
 ## Regression test and test matrix
 
@@ -91,6 +101,7 @@ click hit it deterministically.
 | 4b restore | `git apply .../logs/fix.patch` | 0 |
 | 4b GREEN build | `cmake --build build --target AutomationEditorEditingTest -j4` - `build-green-2.log` | 0 |
 | 4b GREEN test | `ctest -R '^AutomationEditorEditingTest$' --output-on-failure` - `test-green-2.log` | 0 (1/1 passed) |
+| final GREEN (committed source, after the probe was reverted) | `cmake --build build --target AutomationEditorEditingTest -j4` then the same `ctest` - `build-green-3.log`, `test-green-3.log` | 0, 0 (1/1 passed) |
 | family | `ctest -R '^(AutomationModeMenuTest\|AutomationEditorEditingTest\|AutomationClipDisconnectTest\|AutomationLaneChildGuiTest)$' --output-on-failure` - `test-family-1.log` | 0 (4/4 passed) |
 | gates | `python3 .../feature_check.py <worktree>` - `gates-2.log` | 0 (all eight rows PASS) |
 | GUI harness | `ZENE_AUTOMATION_SHOT_DIR=<log folder> ./AutomationEditorEditingTest aPointCreatedWhereAChosenOneWasDeletedIsNotChosen` (from `build/tests`) - `gui-screenshot-1.log` | 0 |
