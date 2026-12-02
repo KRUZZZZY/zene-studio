@@ -638,6 +638,10 @@ pub static ACTIONS: &[Action] = &[
     act("window.library", "Library Browser", M::Window, None, "The engine's library by source and folder: tags, categories, collections, history, similar sounds, Send to, and the instrument plug-ins with favourites and folders", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Library))),
     act("window.tools", "Tools", M::Window, None, "Every tool that opens in a panel of its own (the footer's Tools button)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::ToolsMenu))),
     act("window.crosshair", "Crosshair Cursor", M::Window, None, "A vertical and a horizontal guide through the pointer across the arranger (the engine's view.crosshair)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::Crosshair))),
+    // ---- W16 (wave 4): the item lists (w16.rs) ----
+    div(act("window.item_list", "Item List", M::Window, ctrl_shift('b'), "The items of the canvas in use as an editable table: the open clip's notes while the piano roll shows, else the arrangement's clips. Again closes it", C::W16(crate::w16::W16Cmd::List(None)))),
+    act("window.item_list_clips", "Item List: Clips", M::Window, None, "The arrangement's clips as a table: start and length typed or stepped, Insert, Delete, the selection shared with the arranger", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Clips)))),
+    act("window.item_list_notes", "Item List: Notes", M::Window, None, "The open clip's notes as a table: start, pitch, length and velocity typed or stepped, Insert, Delete, the selection shared with the piano roll", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Notes)))),
 ];
 
 /// Why the loop controls do nothing on an engine that cannot report its loop.

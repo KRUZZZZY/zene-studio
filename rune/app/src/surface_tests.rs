@@ -489,7 +489,7 @@ mod unix {
             });
             r.settle();
             let tabs: Vec<String> = r.rt.elements().into_iter().filter(|e| e.role == "tab").filter_map(|e| e.key).collect();
-            assert_eq!(tabs.len(), 25, "{tabs:?}"); // wave 3: + Tools (W11) + Studio (W12) + Manual, Large Clock, Track Manager, Library (W10)
+            assert_eq!(tabs.len(), 26, "{tabs:?}"); // wave 3: + Tools (W11) + Studio (W12) + Manual, Large Clock, Track Manager, Library (W10); wave 4: + Lists (W16)
             let hide = r.rt.presented("dock-hide").unwrap().0;
             r.rt.update(|_, tx| tx.focus("tab-mixer", true));
             r.frames(2);

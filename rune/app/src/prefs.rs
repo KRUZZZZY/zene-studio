@@ -292,7 +292,9 @@ pub fn dock_tabs() -> Vec<DockTab> {
         // W11's Tools tab and W12's Studio tab.
         DockTab::Tools, DockTab::Studio,
         // W10's four (wave-3 integration: a saved layout names the tab it had open, whichever lane's).
-        DockTab::W10(crate::w10::Tab::Manual), DockTab::W10(crate::w10::Tab::Clock), DockTab::W10(crate::w10::Tab::Tracks), DockTab::W10(crate::w10::Tab::Library)]
+        DockTab::W10(crate::w10::Tab::Manual), DockTab::W10(crate::w10::Tab::Clock), DockTab::W10(crate::w10::Tab::Tracks), DockTab::W10(crate::w10::Tab::Library),
+        // W16 (wave 4): the item lists.
+        DockTab::W16(crate::w16::Tab::Lists)]
 }
 
 fn density_name(d: Density) -> &'static str {
