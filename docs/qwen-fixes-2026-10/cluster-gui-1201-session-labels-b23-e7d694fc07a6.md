@@ -98,6 +98,9 @@ Submit check on this branch (`logs/submit-2.log`, exit 0):
       PASS  gates (feature_check.py)
     RESULT: PASS - submit
 
+Re-run on the commit with the class-3 report edit (`logs/submit-4.log`, exit 0): the same five PASS
+lines and `RESULT: PASS - submit`. The loop runs this check once more when the session ends.
+
 ## Other findings
 
 - **The sweep cannot observe tooltips at all on its virtual screen.** Every hover tried there — the
