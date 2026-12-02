@@ -275,6 +275,18 @@ public:
 	 * refuse, typed" - never "silently undo an older one".
 	 */
 	const Transaction* lastTransaction() const;
+	/*! The record \a depth places below the newest - 0 is lastTransaction(), 1 the one
+	 *  before it - or nullptr past the oldest.
+	 *
+	 * control.history_jump's record walk reads this (ControlHistoryWalk.h): a step it
+	 * dispatches may append a record of its own, and the next step must not mistake
+	 * that record for the one the caller asked for. A pointer into m_transactions is
+	 * only valid until the next append - read what you need (step, commands) first, as
+	 * control.undo does, or copy the record.
+	 */
+	const Transaction* transactionBelow(int depth) const;
+	//! How many records are retained right now: what a walk measures its own appends against.
+	int transactionCount() const { return static_cast<int>(m_transactions.size()); }
 	//! Retained records evicted by the two-sided cap since the last clear.
 	int evictedCount() const { return m_evicted; }
 	//! Serialised bytes the retained records currently occupy.

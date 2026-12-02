@@ -1966,6 +1966,7 @@ src/core/ControlEventHub.cpp
 src/core/ControlExportPresetSupport.cpp
 src/core/ControlGrooveSupport.cpp
 src/core/ControlHardwareIoSupport.cpp
+src/core/ControlHistoryWalk.h
 src/core/ControlMasteringSupport.cpp
 src/core/ControlMixerSupport.cpp
 src/core/ControlModulationSupport.cpp

@@ -155,23 +155,6 @@ QString problemOf(const ControlResult& result)
 	return result.result.value(QStringLiteral("stopped")).toString();
 }
 
-//! How many journal steps "undo to here" must walk back for the row at @a row: every retained step from
-//! the selected one to the newest. The list shows command steps only - a direct editor edit is a step in
-//! the journal with no row here, so counting rows would stop one short. The count is taken from the
-//! retained stack, not from serial differences, since serials have gaps (redo, coalescing). Falls back to
-//! the row count when the row names no step (an inverse that is a command rather than a step), or when
-//! the step is no longer on the stack.
-int stepsBackTo(int row, quint64 rowStep)
-{
-	const ProjectJournal* journal = Engine::projectJournal();
-	if (journal == nullptr || rowStep == 0 || rowStep < journal->oldestStepSerial()
-		|| rowStep > journal->topStepSerial())
-	{
-		return row + 1;
-	}
-	return journal->retainedStepsFrom(rowStep);
-}
-
 //! What the journal holds, in brief: it changes whenever any client - an agent, a script, an editor - adds or takes a step.
 QString journalMark()
 {
@@ -228,10 +211,11 @@ UndoHistoryPanel::UndoHistoryPanel(QWidget* parent) :
 	const auto jump = [this, report] {
 		const int row = m_list->currentRow();
 		if (row < 0) { return; }
-		// The row's journal step serial, kept on the row when the list was filled.
-		const quint64 rowStep = static_cast<quint64>(m_list->item(row)->data(Qt::UserRole).toLongLong());
+		// The ROW, not a count of journal steps: the walk has to pass a process record (a Set Memory Budget,
+		// say) whose inverse records itself, and a count of steps cannot say "stop at this row" - a count
+		// spent its one step on the budget and left the project edit below it in place (gui-1202).
 		report(ControlRegistry::instance()->invoke(QStringLiteral("control.history_jump"),
-			{{QStringLiteral("steps"), -stepsBackTo(row, rowStep)}}));
+			{{QStringLiteral("record"), row}}));
 	};
 	connect(m_list, &QListWidget::itemDoubleClicked, this, jump);
 	connect(back, &QPushButton::clicked, this, jump);

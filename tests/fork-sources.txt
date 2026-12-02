@@ -4329,3 +4329,5 @@ docs/qwen-fixes-2026-10/cluster-new-p14-181.md
 # cluster ci-fd7a243c2685c9ce (2026-11): the hosted macos-x86_64 Clang rejected a bare `Type(qualified::name())` statement in LinkAudioCodecTest.cpp as a declaration ([dcl.ambig.res]) while GCC accepts it; scans every test source for the shape and parses the real TU with a compiler that enforces the rule (ctest LinkAudioCodecClangParseCheck).
 tests/ci-fd7a243c-link-audio-codec-clang-parse-check.py
 docs/qwen-fixes-2026-10/cluster-ci-fd7a243c2685c9ce-port.md
+# gui-1202: one undo step taken on a NAMED transaction record (the Undo History panel walks rows, not calls).
+src/core/ControlHistoryWalk.h

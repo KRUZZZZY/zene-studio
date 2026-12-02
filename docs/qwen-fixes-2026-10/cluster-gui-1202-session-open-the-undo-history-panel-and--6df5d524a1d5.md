@@ -1,185 +1,146 @@
-FALSE-POSITIVE
+FIXED
 
-gui-1202-session-open-the-undo-history-panel-and--6df5d524a1d5: FALSE-POSITIVE. `script.set_memory_budget`
-changes the process-wide Lua memory cap and no project state, so undoing it restores that cap and leaves the
-song exactly where it was; the extra row the sweep saw is the inverse run, which the registry records by an
-explicit, tested contract. Measured this session (no inference): the cap went back to its previous value
-(524288 -> 67108864) while the journal depth stayed 1 and the track count stayed 1 — the same track — so
-there was nothing in the song for that undo to revert.
+gui-1202-session-open-the-undo-history-panel-and--6df5d524a1d5: FIXED. "Undo to Here" now reaches the row it
+names. Before this change the panel asked `control.history_jump` for a count of journal steps, and the walk spent
+that count on a newer process record - `script.set_memory_budget`'s inverse is a command, and its undo records
+itself (the established contract), so the next `control.undo` reversed it instead of going deeper and the project
+edit underneath was never undone: measured, track count 4 where 3 was expected, with the panel reporting a
+completed undo. The walk now takes the ROW the panel's list is built from (`control.transactions`), passes a
+process record by its own recorded inverse, and unwinds the journal down to and including the target row's step.
 
 ## Decision and evidence
 
-REAL was the hypothesis: "Undoing Set Memory Budget does not change the song", with the owner's expectation
-that a row in Edit > Undo History reverts the project to that row's state. Both reported symptoms are what
-this command must do; neither is a defect.
+REAL. The reviewer's send-back is right and my round-1 "FALSE-POSITIVE" was wrong: the budget inverse does work
+(the cap comes back), but the required workflow - "click an earlier entry and the project reverts to that state" -
+failed whenever a newer process record sat above the entry. I had measured exactly that failure (round-1
+`test-1-probe.log`, tracks 4 vs 3) and filed it under "Other findings" instead of fixing it.
 
-### 1. The command changes a process bound, never the project
+The cause, in three places:
 
-* `src/core/ControlCommandsScript.cpp:366-371` — its own contract: "The budget is a process bound, not project
-  state, so its A16 class is the `control.set_undo_depth` precedent: a SNAPSHOT row whose before-state holds
-  the previous value and whose inverse is this command with that value, so one `control.undo` restores the
-  cap."
-* The handler touches only the engine's cap: `engine->setMemoryBudget(bytes)` (`:408`), guarded by
-  `changed = previous != bytes` (`:404`) so a repeat records nothing (BUG 12, `:405-407`). It creates no
-  journal checkpoint, adds no object to the Song, and its `__transaction` carries nothing but the previous
-  budget (`:419-433`: `before.memory_budget`, `inverse = script.set_memory_budget {bytes: previous}`). There
-  is no project state in the record to revert.
-* The contract table row agrees: `src/core/ControlReversibilityTableSnapshot.cpp:185-188` — "the budget is a
-  bound on what a SCRIPT may hold — process state, not project state ...; the inverse restores the CAP, not
-  the runs it refused".
+* `src/core/ControlCommandsControl.cpp:383-391` - `undoByCommand()` dispatches the recorded inverse "like any other
+  call, so its run records its own transaction: a second control.undo then reverses it (the established contract)".
+  `src/core/ControlTransactions.cpp:109` appends that record; the record list never pops (`:132-156`). So after one
+  undo of a command-inverse record, a fresh record sits on top and the next `control.undo` targets IT.
+* `src/core/ControlCommandsHistoryJump.cpp` - the jump was `control.undo` run `steps` times (the `walk()` loop
+  the reviewer cites at `:53` of the pre-fix file), i.e. it counted CALLS. One call spent on the budget consumed
+  one of the counted steps.
+* `src/gui/UndoHistoryPanel.cpp:164-173` (before the change) - `stepsBackTo()` returned the number of retained
+  journal steps (or `row + 1`), a count that cannot say "stop at this row", so the walk could not both restore the
+  cap and undo the edit below it.
 
-So the sweep's first symptom ("the song stays the same") is the command doing exactly what it declares: the
-song at that row is the song now, because the row never changed the song. The undo did act — on the only
-state the record names.
+The contract that had to survive: `tests/src/core/ControlRegistryNestingTest.cpp:337-341` and `:364-376`
+(one `control.undo` runs a command inverse and records it; a second reverses it; the record list grows each time).
+It is untouched: `control.undo` still asks for depth 0 and its reply is unchanged.
 
-### 2. "Another entry appeared" is the recorded inverse run, by contract
+## The fix
 
-* `src/core/ControlCommandsControl.cpp:383-391` — `undoByCommand()` dispatches the recorded inverse "like any
-  other call, so its run records its own transaction: a second control.undo then reverses it (the established
-  contract ...)" (`:389-391`), i.e. `registry.invoke(op, args)` at `:391`.
-* `src/core/ControlTransactions.cpp:109` — every recorded call appends to the record list (as opposed to
-  `lastTransaction()`'s single newest, `:126-129`), and `control.transactions` never pops (`:132-156`), so an
-  undo appends a row.
-* The contract is asserted by a regression test, not just a comment:
-  `tests/src/core/ControlRegistryNestingTest.cpp:337-341` (the contract stated) and `:364-376` (one
-  `control.undo` runs the inverse and the record list grows to 2, a second `control.undo` reverses the inverse
-  and it grows to 3). Weakening that test is out of bounds for this job, and `UndoBoundsTest::`'s sibling row
-  (`tests/src/core/UndoBoundsTest.cpp:211-249`) pins the same shape for `control.set_undo_depth`.
+* `src/core/ControlHistoryWalk.h` (new, 48 lines) - the seam: `control::undoRecordStep(registry, skipNewestRecords)`,
+  one undo step on a NAMED record. It is not a `control.undo` argument because the depth is a walk's business, not
+  an agent's; the command surface keeps its shape and `control.undo` keeps its one-step meaning.
+* `src/core/ControlCommandsControl.cpp:459-468` - `undoLastCommand` takes the skip depth and reads
+  `registry.transactionBelow(skipNewestRecords)` instead of `lastTransaction()`; `:632-639` defines the seam
+  (`undoRecordStep` calls it with the depth it was given; the `control.undo` handler still passes none, i.e. 0).
+  Everything else in it - the irreversible refusal, the eviction refusal, the "unrecorded edit" branch, the copy of
+  the record before the inverse re-enters the registry - is unchanged and still runs for every step.
+* `include/ControlRegistry.h:277-289` and `src/core/ControlTransactions.cpp:132-138` - `transactionBelow(depth)`
+  (0 = newest) and `transactionCount()`, so a walk can name a record and measure the records its own step appended.
+* `src/core/ControlCommandsHistoryJump.cpp:80-131` - the record walk. `undoAt()` measures the records a call
+  appended; `undoRecordAt()` unwinds a record that names a journal step down to and including that step (so an
+  editor edit that left no record is unwound with it, as `control.undo` already did), and dispatches a process
+  record's inverse once; `jumpToRecord()` walks down to the named row and stops there. `:133-160` keeps the old
+  `steps` path byte for byte and adds the `record` argument (`:170-171`), so every existing caller is unaffected.
+* `src/gui/UndoHistoryPanel.cpp:209-219` - "Undo to Here" passes the ROW it selected (`{"record", row}`) instead of
+  a journal-step count; `stepsBackTo()` is gone with it. The list already comes from `control.transactions`
+  (`:313-320`), so its row index IS the record depth the walk takes.
 
-### 3. "The list showed entries but also said 0 steps to undo" is two different things, both honest
+Siblings and callers checked: `control.undo` (depth 0 - `CustomAccessTest::theHistoryIsWalkedInOneGo` and
+`ControlRegistryNestingTest` pass), `control.redo` and the jump's positive `steps` path (untouched, same tests),
+`control.set_undo_depth` / `project.set_undo_history` / `browser.tag.*` (same command-inverse shape, so the same
+walk reaches a project edit behind them), the panel's double-click (same lambda as the button) and the panel's
+undo/redo buttons (unchanged). The walk holds no pointer into the record list across an undo: it copies the
+`step` it needs first, exactly as `control.undo` copies the record before its inverse re-enters the registry.
 
-* The summary line is the journal depth: `src/gui/UndoHistoryPanel.cpp:60-70` renders `depth` from
-  `control.undo_depth`, read in `refresh()` at `:314-317`.
-* The rows are the command record: `:329-336` builds them from `control.transactions` (newest first), and the
-  panel's own note says so (`:201-204`: "The list shows edits made through commands ... An edit made directly
-  in an editor is undone by Undo too, but it is not listed here"), as does `docs/KNOWN-LIMITATIONS.md:739-744`
-  ("depth ... from `control.undo_depth` ... and the command record newest first").
-* A session in which only process-bound commands ran therefore has rows and 0 journal steps by construction.
-  With 0 steps to undo there is no project step in that session for any row to revert — the sweep's
-  expectation could not have been met by any entry it could have picked there.
+## The regression test (retained, deterministic)
 
-## What I measured this session (a temporary probe, removed again)
+`tests/src/gui/UndoHistoryPanelTest.cpp:336` `aJumpReachesTheProjectEditBehindAProcessRecord()` - drives the real
+widgets: a `track.add` (one journal step), then a `script.set_memory_budget` (the process record on top), opens the
+panel, selects the first row that names a journal step (asserted to be BELOW the budget row), clicks the
+"Undo to Here" button with `QTest::mouseClick`, then requires the track to be gone, the journal depth back, the cap
+restored, and captures the panel with the product's own `window.screenshot` (`:372`). No sleeps, no timers, no
+wall-clock: the budget values are `ScriptEngine::MinMemoryBudgetBytes` / `MaxMemoryBudgetBytes` and the assertion is
+on state, not timing. `tests/src/gui/UndoHistoryPanelTest.cpp:379`
+`aJumpOnAProcessRecordLeavesTheOlderProjectEditAlone()` is the other side (the row the sweep clicked): the cap comes
+back, the project edits BELOW that row stay.
 
-I added two probe slots to `tests/src/gui/UndoHistoryPanelTest.cpp`, built, ran them, and then removed them
-with `git checkout -- tests/src/gui/UndoHistoryPanelTest.cpp`; the tree carries no probe now.
+RED/GREEN, run from `build/tests`, copied from the logs:
 
-`probePanelJump` drove the sweep's own flow — a `track.add` (one journal step), then a budget change, then the
-panel's list, the Set Memory Budget row selected, the "Undo to Here" button clicked with `QTest::mouseClick`
-(log `test-7-panel-probe.log`, `TEST_EXIT=0`):
-
-```
-before rows 2 top "Set Memory Budget" summary "1 step(s) to undo, 0 to redo - kept within 100 steps and 16 MB
-  (0.0 KB held); 0 step(s) evicted by the bound" depth 1 tracks 1
-after  rows 3 top "Set Memory Budget" summary "1 step(s) to undo, 0 to redo - ..." depth 1 tracks 1
-  budget 67108864 was 67108864 set 524288
-```
-
-Read: the click restored the cap (was set to 524288, is back to 67108864 — the value before the command), the
-track count and the journal depth did not move (nothing in the song was at stake), and one row was appended
-(the inverse run). That is all three of the sweep's observations, reproduced exactly.
-
-`probeUndoWalk` drove `control.undo` directly to show what each undo targets (log `test-6-probe-measured.log`,
-`TEST_EXIT=0`):
-
-```
-start depth 1 tracks 1 budget 524288 records 2
-undo 0 ok undone "script.set_memory_budget" restored_by "script.set_memory_budget" class "snapshot" depth 1 tracks 1 budget 67108864 records 3
-undo 1 ok ... budget 524288 records 4
-undo 2 ok ... budget 67108864 records 5
-undo 3 ok ... budget 524288 records 6
-```
-
-Read: the first undo restores the cap and does not touch the song; each further undo flips the cap (the
-second-undo contract above) and appends a record. No project state is involved at any point.
-
-## Commands run, with their exit codes
-
-All logs are in
-`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-open-the-undo-history-panel-and--6df5d524a1d5.r1/logs`.
-
-| # | command | exit |
+| step | command | exit |
 |---|---|---|
-| 1 | `cmake --build build --target UndoHistoryPanelTest -j4 > logs/build-1-probe.log 2>&1; echo EXIT=$?` | 0 |
-| 2 | `cd build/tests && ctest -R UndoHistoryPanelTest --output-on-failure > logs/test-1-probe.log 2>&1; echo EXIT=$?` | 8 — the first probe's own assertion (it asserted the track comes back, which it does not; that is the measurement) |
-| 3 | `cmake --build build --target UndoHistoryPanelTest -j4 > logs/build-2-probe.log 2>&1` | 0 |
-| 4 | `ctest -R UndoHistoryPanelTest ... > logs/test-2-probe.log 2>&1` — run from the worktree root by mistake | 97 (0 tests found; discarded, redone as #5) |
-| 5 | `cd build/tests && ctest -R UndoHistoryPanelTest --output-on-failure > logs/test-2b-probe.log 2>&1` | 0 |
-| 6 | `cd build/tests && ./UndoHistoryPanelTest probeUndoWalk > logs/test-3-probe-direct.log 2>&1` | 0 |
-| 7 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1-feature-check.log 2>&1; echo EXIT=$? >> ...` | 0 — `RESULT: PASS`, all eight rows PASS |
-| 8 | `git checkout -- tests/src/gui/UndoHistoryPanelTest.cpp` (probe removed) | 0 |
-| 9 | `cmake --build build --target UndoHistoryPanelTest -j4 > logs/build-3-restored-tree.log 2>&1; echo EXIT=$? >> ...` | 0 |
-| 10 | `cd build/tests && ctest -R UndoHistory --output-on-failure > logs/test-4-family-restored-tree.log 2>&1; echo EXIT=$? >> ...` | 8 — two family executables were not built yet in this tree ("Not Run"), see #11 |
-| 11 | `cmake --build build --target UndoHistoryPersistenceTest UndoHistoryOptionsTest -j4 > logs/build-4-family-targets.log 2>&1; echo EXIT=$? >> ...` | 0 |
-| 12 | `cd build/tests && ctest -R UndoHistory --output-on-failure > logs/test-5-family-full.log 2>&1; echo EXIT=$? >> ...` | 0 — 3/3 passed |
-| 13 | `cmake --build build --target UndoHistoryPanelTest -j4 > logs/build-5-probe-rebuild.log 2>&1; ... ./UndoHistoryPanelTest probeUndoWalk > logs/test-6-probe-measured.log 2>&1` | BUILD_EXIT=0, TEST_EXIT=0 |
-| 14 | `cmake --build build --target UndoHistoryPanelTest -j4 > logs/build-6-probe2-rebuild.log 2>&1; ... ./UndoHistoryPanelTest probePanelJump > logs/test-7-panel-probe.log 2>&1` | BUILD_EXIT=0, TEST_EXIT=0 |
-| 15 | `cmake --build build --target UndoHistoryPanelTest -j4 > logs/build-7-restored.log 2>&1; ctest -R "UndoHistory\|ControlRegistryNesting\|UndoBounds\|ScriptMemoryBudget" ...` | BUILD_EXIT=0, TEST_EXIT=8 (three core executables not built yet, see #16) |
-| 16 | `cmake --build build --target ControlRegistryNestingTest UndoBoundsTest ScriptMemoryBudgetTest -j4 > logs/build-8-contract-tests.log 2>&1` | 0 |
-| 17 | `cd build/tests && ctest -R "UndoHistory\|ControlRegistryNesting\|UndoBounds\|ScriptMemoryBudget" --output-on-failure > logs/test-9-family-contracts-green.log 2>&1; echo TEST_EXIT=$? >> ...` | 8 — `ControlRegistryNestingTest`, `UndoBoundsTest`, `UndoHistoryPersistenceTest`, `UndoHistoryOptionsTest`, `UndoHistoryPanelTest` PASS; `ScriptMemoryBudgetTest` fails on `aSystemAllocationFailureIsNotReportedAsBudgetExhaustion` (pre-existing on this machine, see Other findings) |
+| RED (test first, fix not written) | `cmake --build build --target UndoHistoryPanelTest -j4` (log `build-1-red.log`) then `ctest -R UndoHistoryPanelTest --output-on-failure` (log `test-1-red.log`) | build 0, test **8** - `Actual tracks().size(): 4`, `Expected tracksBefore: 3`, `UndoHistoryPanelTest.cpp(341)` |
+| GREEN | `cmake --build build --target zene UndoHistoryPanelTest -j4` (`build-2-green.log`, `build-3-green-test.log`) then `ctest -R UndoHistoryPanelTest --output-on-failure` (`test-2-green.log`) | build 0, test **0** |
+| 4b red: product patch reversed | `git diff -- include/ControlRegistry.h src/core/ControlTransactions.cpp src/core/ControlCommandsControl.cpp src/core/ControlCommandsHistoryJump.cpp src/core/ControlHistoryWalk.h src/gui/UndoHistoryPanel.cpp > logs/fix.patch; git apply -R logs/fix.patch` (both 0) then rebuild (`build-5-reversed.log`) and `ctest -R UndoHistoryPanelTest` (`test-4-reversed-red.log`) | patch 0/0, build 0, test **8** - same assertion, `UndoHistoryPanelTest.cpp(368)` |
+| 4b green: patch re-applied | `git apply logs/fix.patch` (0) then rebuild (`build-6-reapplied.log`) and `ctest -R UndoHistoryPanelTest` (`test-5-reapplied-green.log`) | patch 0, build 0, test **0** |
 
-Procedure step 4b was not run: there is no product change to reverse, so `git diff` on product files is empty
-and the patch round-trip has nothing to apply. Step 3 of "This run" (a regression test for a change) does not
-apply either, for the same reason; the probe above is the measurement, and it is removed.
+## Family and gates
+
+`cmake --build build --target zene` then
+`ctest -R "UndoHistory|ControlRegistryNesting|UndoBounds|CustomAccess|ReversibilityContract|ControlCommandsSnapshot" --output-on-failure`
+(`build-7-zene.log` BUILD_EXIT=0, `test-6-final-family.log` TEST_EXIT=**0**, 8/8 passed): ControlRegistryNestingTest,
+ReversibilityContractTest, UndoBoundsTest, UndoHistoryPersistenceTest, UndoHistoryOptionsTest, CustomAccessTest,
+UndoHistoryPanelTest and ControlCommandsSnapshot - the canary is unmoved (no command id added or removed).
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`: `RESULT: PASS`, all eight rows PASS,
+`EXIT=0` (`gates-2.log`). The first run (`gates-1.log`, EXIT=1) failed `fork-sources` and `all-sources-reproduce`
+because the new header was missing from the generated whole-tree manifest; I re-derived `tests/all-sources.txt` with
+the recipe in its own header (`rederive.log`, EXIT=0, 1 line added) - a hand-edit would have been the wrong fix.
 
 ## Self-check
 
-* **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Not
-  applicable: this report changes no product file — no file under `src/`, `include/` or `plugins/` was touched,
-  and the only added file is this report. There is no fix, so there is no red/green pair to show; the
-  measurement that supports the verdict is the probe in "What I measured" (build 0, run 0, outputs quoted). A
-  test asserting this by-design behaviour already exists in two places
-  (`ControlRegistryNestingTest::undoThroughACommandInverseRecordsTheInverseRun`,
-  `UndoBoundsTest::setUndoDepthRecordsAnUndoableCapChange`), and I ran both: PASS in
-  `test-9-family-contracts-green.log`.
-* **The test is deterministic: no wall-clock timing, sleeps or races.** The probe drove commands directly and
-  clicked a `QPushButton` with `QTest::mouseClick`; the only timing in the panel is its 500 ms refresh timer
-  (`src/gui/UndoHistoryPanel.cpp:240-244`), which `refresh()` at construction does not depend on. The budget
-  values are the declared constants `ScriptEngine::MinMemoryBudgetBytes` / `MaxMemoryBudgetBytes`, and the
-  probe restored the starting budget by the atomic setter.
-* **The fix is at the cause and complete: every caller and sibling checked.** No fix. The sibling family the
-  finding's root cause names — process-bound SNAPSHOT commands whose inverse is the command itself
-  (`control.set_undo_depth`, `control.set_undo_coalescing`, `project.set_undo_history`,
-  `script.set_memory_budget`) — is uniform in the contract table
-  (`src/core/ControlReversibilityTableSnapshot.cpp:172-188`) and in the inverse dispatch
-  (`src/core/ControlCommandsControl.cpp:383-391`), so the behaviour the sweep saw is not specific to this one
-  command; nothing in the finding is left half-checked.
-* **No collateral damage.** Nothing changed: no project format, no record, no schema, no limit. Old projects
-  and saved data load exactly as before because the tree is byte-identical to the branch tip (only this
-  documentation file is added).
-* **ALREADY-FIXED / FALSE-POSITIVE evidence.** Given above with file:line: the command's contract
-  (`src/core/ControlCommandsScript.cpp:366-371`), the handler that touches only the cap (`:401-434`), the A16
-  row (`src/core/ControlReversibilityTableSnapshot.cpp:185-188`), the recorded inverse run
-  (`src/core/ControlCommandsControl.cpp:383-391`, `src/core/ControlTransactions.cpp:109`, asserted by
-  `tests/src/core/ControlRegistryNestingTest.cpp:364-376`), and the panel's two sources
-  (`src/gui/UndoHistoryPanel.cpp:60-70`, `:314-317`, `:329-336`). Measured, not read: the cap was restored and
-  the song was untouched (`test-7-panel-probe.log`, `test-6-probe-measured.log`).
-* **GUI harness / screenshot.** Not required: no file under `src/gui` changed. The panel was still exercised
-  through its real widgets in the probe (list row selected, "Undo to Here" clicked), and that run is the
-  evidence quoted above.
-* **The checks themselves.** `submit_check.py` on this worktree: `RESULT: PASS - submit`, `EXIT=0` — every
-  item PASS, including "tests added or changed - claim-only closure" (log `logs/submit-1.log`).
-  `feature_check.py` after the report commit: `RESULT: PASS`, all eight rows PASS, `EXIT=0`, 1 changed file
-  (log `logs/gates-2-feature-check-after-commit.log`).
+* **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Proven in 4b:
+  reversed patch, rebuild, `ctest -R UndoHistoryPanelTest` → `TEST_EXIT=8` (`test-4-reversed-red.log`, `Actual 4`,
+  `Expected 3` at `UndoHistoryPanelTest.cpp(368)`); re-applied patch, rebuild → `TEST_EXIT=0`
+  (`test-5-reapplied-green.log`). The first RED, written before any product code changed, is `test-1-red.log`
+  (`TEST_EXIT=8`).
+* **The test is deterministic: no wall-clock timing, sleeps or races.** It drives commands and clicks the button
+  directly; the only timer in the panel is its 500 ms refresh (`src/gui/UndoHistoryPanel.cpp:224-228`), which the
+  construction-time `refresh()` does not wait on, and no assertion depends on it. Budget values are the declared
+  constants; no random or injected clock is involved.
+* **The fix is at the cause and complete: every caller and sibling checked.** `control.undo`'s handler passes no
+  depth (unchanged one-step behaviour and reply); the jump's `steps`/redo paths are untouched; the panel's row
+  argument is the record depth it already lists. The same walk now also reaches a project edit behind
+  `control.set_undo_depth`, `project.set_undo_history` and every other command-inverse record, because the
+  mechanism is the record list, not a command id. All eight family tests pass (above), including the contract test
+  for the second-undo behaviour that this fix deliberately preserves.
+* **No collateral damage: old projects and saved data still load as before; no limit or check was added.** Nothing
+  serialised changed: no project format, no journal, no record field, no save path. The walk adds no bound and no
+  refusal - an irreversible record still stops it where it stands, typed. `control.history_jump {steps: -2}`
+  behaves exactly as before (`CustomAccessTest::theHistoryIsWalkedInOneGo` passes), and the no-active-history path
+  (`reached == 0`) simply reports how far it got.
+* **ALREADY-FIXED / FALSE-POSITIVE:** not claimed this round. The behaviour was missing on this branch: the RED run
+  above shows the track surviving the click with the product files at their pre-fix state.
+* **Realtime:** nothing was added to a render, play or mixer path. The change is an undo walk driven by a dialog,
+  on the UI thread; no allocation, lock, wait or log was added to audio-thread code.
+* **Screenshot (the changed GUI entry point, in use):** `gui-1202-undo-history-after-jump.png` in the log folder,
+  `sha256=6b26da0d277bf069b0482b577a69f06210da370651d233618d562322413db33d`. It is taken by the product's own
+  `window.screenshot` (`window=active`) from inside the regression test, after the button was clicked, so it shows
+  the state the interaction left: the rows, the summary line and the panel. Driver:
+  `ctest -R UndoHistoryPanelTest --output-on-failure` from `build/tests` (`test-2-green.log`, TEST_EXIT=0); the
+  test prints the capture path (`capturePanel`, `UndoHistoryPanelTest.cpp:86`).
 
 ## Other findings
 
-1. **The panel's "Undo to Here" cannot walk past a command-inverse record** — measured in this session, and
-   the reason I looked so hard at this cluster. With one journal step under a budget record, selecting the
-   journal row and clicking "Undo to Here" undoes the budget instead and appends a record; the track is still
-   there (`logs/test-1-probe.log`, the probe's own final assertion failed: tracks 4, expected 3, depth
-   unchanged). `control.undo` can never reach the journal below such a record because each inverse run is
-   recorded on top of the list and the next undo targets it
-   (`src/core/ControlCommandsControl.cpp:383-391`), while `stepsBackTo()` counts journal steps
-   (`src/gui/UndoHistoryPanel.cpp:164-173`). Fixing it means changing the second-undo contract that
-   `tests/src/core/ControlRegistryNestingTest.cpp:368-376` asserts, which this job forbids; it needs a contract
-   decision (NEEDS-CONTEXT territory), so it is reported, not changed. It is a different defect from this
-   finding: the finding's own flow has no project step to revert.
-2. **The list and the summary measure different things and nothing marks the difference** — rows come from the
-   command record and the "N step(s) to undo" line from the journal
-   (`src/gui/UndoHistoryPanel.cpp:60-70`, `:329-336`), so a session of process-bound commands shows rows beside
-   "0 steps to undo" (measured: `test-7-panel-probe.log`, rows 2, "1 step(s) to undo" for the one journal
-   step). Honest, but the row does not say it is a session setting; a future finding may want a marker.
-3. **`ScriptMemoryBudgetTest::aSystemAllocationFailureIsNotReportedAsBudgetExhaustion` fails on this machine**
-   (`tests/src/core/ScriptMemoryBudgetTest.cpp:265`): `realloc(nullptr, SIZE_MAX)` returned non-null here, so
-   the allocator never refused. It fails on the untouched tree too (log
-   `logs/test-9-family-contracts-green.log`), is unrelated to this finding, and is not weakened or skipped.
+1. **`control.history_jump`'s args schema gained the optional `record` property** (`ControlCommandsHistoryJump.cpp:170-171`).
+   The id/group canary is unmoved (`ControlCommandsSnapshot` passes, 8/8), but the offline MCP snapshot
+   `tools/mcp-zene-control/zene_control/commands_snapshot.json` still carries the old args schema and description.
+   Regenerating it needs a live instance (`snapshot_commands.py --socket`); the id ratchet it feeds compares ids
+   only, and previous fixes left the same kind of drift with a note. Not regenerated here.
+2. **`ScriptMemoryBudgetTest::aSystemAllocationFailureIsNotReportedAsBudgetExhaustion` fails on this machine**
+   (`tests/src/core/ScriptMemoryBudgetTest.cpp:265`): `realloc(nullptr, SIZE_MAX)` returned non-null, so the
+   allocator never refused. It fails with the fix in place (`test-3-family.log`) exactly as it failed in round 1 on
+   the untouched tree (`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-open-the-undo-history-panel-and--6df5d524a1d5.r1/logs/test-9-family-contracts-green.log`),
+   and the failing call is `ScriptMemoryState::allocate` alone, which this diff does not touch. Not weakened, not
+   skipped.
+3. **The panel's summary and its rows still measure different things** (journal depth vs command record,
+   `src/gui/UndoHistoryPanel.cpp:60-70`, `:313-320`). That is why a session of process-only commands shows rows
+   beside "0 steps to undo". Honest, but a row does not say it is a session setting; a later finding may want a
+   marker. Not changed here.
