@@ -203,3 +203,26 @@ throughout.
   (`build/plugins/ladspaeffect.so` does not exist here). Not part of this fix and not run unanchored again.
 - The QA correction this round builds on is commit `c35e3a7f92`; its QDom form is replaced for the Qt 5
   reason above, its two test cases are kept and extended.
+
+## Completion check
+
+`FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3
+/home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-58` →
+`submit-1.log`, `SUBMIT=0`:
+
+```
+PRE-SUBMIT CHECK for new-p14-58
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p14-58.md
+  PASS  tests added or changed - tests/src/core/CustomAccessTest.cpp, tests/src/core/CustomAccessTestParts1.h
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+No FAIL item. The six ASK items are answered in `## Self-check` above (1: red/green exit codes; 2:
+determinism and the seam; 3: the cause and every caller; 4: collateral damage; 5: no ALREADY-FIXED claim;
+6: the sibling list `app.about, app.ask, app.help, app.online_help, app.task_cancel, app.tasks, app.tour,
+app.tours, app.update_check_get, app.update_check_run, app.update_check_set, app.version, app.whats_new,
+audio.device_list, audio.device_set`), and item 7 records the one item that is a code review rather than a
+run (the Qt 5.15 leg).
