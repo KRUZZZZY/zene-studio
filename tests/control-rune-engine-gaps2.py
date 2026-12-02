@@ -16,6 +16,9 @@ so one check's project never reaches the next.
                           the config file, a directory is reported as the engine normalised it, and control.undo
                           puts the previous folder back (the key was written to the config map only, which the
                           save overwrote from the folder field: persisted true, an undo step, nothing changed).
+ 3. carla-without-runtime track.add with carlapatchbay or carlarack (W9): with no Carla runtime the engine keeps
+                          running and answers (the module called through the stand-in library's null plug-in and
+                          the engine died, exit -11).
 
 Usage: control-rune-engine-gaps2.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -102,6 +105,26 @@ def check_settings_paths(session, recorder, instance):
                                                 session.result("settings.get", {"key": "paths/workingdir"})))
 
 
+def check_carla_without_runtime(session, recorder, instance):
+    """track.add with a Carla instrument: with no Carla runtime the engine keeps running (it died, exit -11)."""
+    for name in ("carlapatchbay", "carlarack"):
+        listed = [d for d in session.result("plugin.list", {"kind": "instrument"}).get("devices") or []
+                  if d.get("name") == name]
+        if not listed:
+            recorder.check("carla: %s is not in this build's catalogue (nothing to load)" % name, True, "")
+            continue
+        reply = session.call("track.add", {"type": "instrument", "name": name, "instrument": name})
+        alive = instance.process.poll() is None
+        recorder.check("carla: the engine is still running after track.add with %s" % name, alive,
+                       "exit status %r, reply %r" % (instance.process.poll(), reply))
+        if not alive:
+            return
+        recorder.check("carla: track.add with %s answered" % name, reply.get("ok") in (True, False)
+                       and (reply.get("ok") is True or bool(reply.get("error", {}).get("kind"))), "%r" % (reply,))
+        recorder.check("carla: the engine still answers after %s" % name,
+                       session.call("control.ping").get("ok") is True, "")
+
+
 def pattern_names(session):
     return [track["name"] for track in session.result("pattern.get_state").get("tracks", [])]
 
@@ -186,6 +209,7 @@ def pattern_first_track(session, recorder):
 CHECKS = [
     ("child-keeps-markers", check_child_keeps_markers),
     ("settings-paths", check_settings_paths),
+    ("carla-without-runtime", check_carla_without_runtime),
 ]
 
 

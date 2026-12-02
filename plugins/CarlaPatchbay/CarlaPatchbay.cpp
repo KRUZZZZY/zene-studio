@@ -51,6 +51,14 @@ Plugin::Descriptor PLUGIN_EXPORT carlapatchbay_plugin_descriptor =
 
 PLUGIN_EXPORT Plugin* lmms_plugin_main(Model* m, void*)
 {
+    // No Carla runtime: the build's weak stand-in library answers nullptr for the native plug-in, and the
+    // constructor called through it (a null dereference - the engine died, exit -11). Plugin::instantiate
+    // turns nullptr into the placeholder instrument, as plugins/CarlaVst2 relies on.
+    if (carla_get_native_patchbay_plugin() == nullptr)
+    {
+        qWarning("%s: the Carla runtime is not installed, so there is nothing to host", carlapatchbay_plugin_descriptor.displayName);
+        return nullptr;
+    }
     return new CarlaInstrument(static_cast<InstrumentTrack*>(m), &carlapatchbay_plugin_descriptor, true);
 }
 
