@@ -1,0 +1,114 @@
+FALSE-POSITIVE
+
+# Cluster gui-1202-session-choose-stem-separation-quality-f-6df5d524a1d5
+
+Finding (Luna patrol, sweep 050/m0-train-59): "Stem separation could not start because the model
+was unavailable", `src/gui/StemSplitController.cpp:209`. The sweep right-clicked a stereo sample
+clip, opened **Split to stems**, chose **Fast**, and got "Stem separation is not ready" instead of
+a progress label and a completion message.
+
+## Decision
+
+Not a product defect. The message is the readiness gate for a machine that has **no stem model and
+no way to fetch one**, and that is exactly the state the sweep's own driver puts every instance in.
+A separation cannot run without the model weights; the gate names the missing file and stops before
+any job, which is the documented contract. With a model present, the same menu item produces the
+progress label, the completion message, the checked item and the untouched source clip the expected
+use asks for - proven by a registered test in this session.
+
+## Evidence
+
+1. The code the finding points at - two readiness branches, and the sweep hit the second:
+   - `src/gui/StemSplitController.cpp:181-185` `ensureBackendReady()` returns true at once only when
+     `stem.get_state` reports `available`.
+   - `src/gui/StemSplitController.cpp:190-207` is the branch when the model is absent **but
+     fetchable**: it asks the user (name, size, licence, model card, destination) and continues
+     only on Yes.
+   - `src/gui/StemSplitController.cpp:209-214` is the branch when it is neither available nor
+     fetchable: `QMessageBox::warning("Stem separation is not ready.\n\n<engine's reason>")` then
+     `return false`. `src/gui/StemSplitController.cpp:238` (`if (!ensureBackendReady(&fetching))
+     { return; }`) is where the click stops. This is the sentence the sweep saw.
+2. Why it was not fetchable in that run:
+   - `src/core/ControlStemSupport.cpp:197` fills `fetch_on_first_use` from `fetchable()`;
+     `:393-398` require `StemModelStore::canFetchDefaultModel()` (with `LMMS_HAVE_ONNXRUNTIME`
+     compiled in, as this build has: `build/lmmsconfig.h` defines it, backend
+     `onnxruntime-cpp 1.28.0`).
+   - `src/core/StemModelStore.cpp:238-248` answers false when the model is present, when
+     `LMMS_STEM_OFFLINE` is set (`:227-232`, anything but "0"), or when `LMMS_STEM_MODEL` names the
+     operator's own file. Models are never bundled (`include/StemSeparation/StemModelStore.h:71-72`).
+   - The sweep driver cannot have had a model: `ux-sweep/gui.py:6` - "Zene is started by the test
+     harness's Instance (temporary HOME/XDG, Dummy audio, its own control socket)" - and
+     `tests/control_socket_harness.py:244` points `XDG_DATA_HOME` into a fresh temp dir (so the
+     model directory is empty) and `:248` does `env.setdefault("LMMS_STEM_OFFLINE", "1")` (so no
+     first-use fetch). Every sweep instance is offline with no model, by the harness's design.
+3. Reproduced live, this session (`logs/repro-stem-state.log`, EXIT=0), same `build/zene` binary,
+   two instances from that harness:
+
+   | case | `available` | `fetch_on_first_use` |
+   | --- | --- | --- |
+   | A: harness defaults (fresh data dir, `LMMS_STEM_OFFLINE=1`) | false | **false** |
+   | B: same, `LMMS_STEM_OFFLINE=0` | false | **true** |
+
+   Case A is the sweep's state: the GUI takes `:209` and refuses with the model path it printed
+   (`Model file not found: /tmp/zctl-run-.../data/zene/models/stems/htdemucs-fp16.onnx`). Case B is
+   a stock profile: the GUI takes `:190-207`, asks to download, and the job fetches the model on its
+   worker. Neither can separate until the weights exist - the model is the prerequisite.
+4. The intended contract, in the tree:
+   - `docs/KNOWN-LIMITATIONS.md:1875-1881`: "**The model is fetched on first use, never bundled.** ...
+     `LMMS_STEM_OFFLINE` turns this off, and so does an explicit `LMMS_STEM_MODEL` path.
+     `stem.get_state` reports `fetch_on_first_use`. The GUI's \"Split to stems\" action asks first
+     (name, size, licence, model card, destination) and then fetches the model through the same job
+     worker."
+   - `doc/STEM-SPLIT.md:450-467`: "Models are never bundled"; "**Fetched on first use:** ... Nothing
+     is fetched when `LMMS_STEM_MODEL` names a file ... or when `LMMS_STEM_OFFLINE` is set".
+5. The expected use already holds when the documented prerequisite (a model) is present. The
+   registered test `StemSplitMenuTest` drives the menu item itself, not a control command:
+   `tests/src/gui/StemSplitMenuTest.cpp:208` builds the submenu through
+   `StemSplitController::addSplitToStemsMenu`, `:222` does `high->trigger()` on the action, and then
+   asserts the submenu advertises every quality (`:214-217`), the job carries the chosen quality
+   (`:230-231`), the progress label names it (`:235-236`), the completion message names it and says
+   the source is unchanged (`:255-257`), the source clip is still on its track with its own audio
+   (`:260-264`), and the checked item follows the last choice (`:270`). It uses the committed stub
+   model (`tests/data/stub-4stem-linear.onnx`), i.e. a model exists.
+
+## Commands and exits (all output in the log folder)
+
+| what | command | exit |
+| --- | --- | --- |
+| live repro of both readiness branches | `PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen /usr/bin/python3 <logs>/repro-stem-state.py "$PWD" > <logs>/repro-stem-state.log 2>&1` | 0 |
+| build the registered menu test | `cmake --build build --target StemSplitMenuTest -j4 > <logs>/build-1.log 2>&1` | 0 |
+| run it (from `build/tests`) | `ctest -R 'StemSplitMenuTest' --output-on-failure > <logs>/test-1.log 2>&1` | 0 (1/1 passed, 2.02 s) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/feature-check-1.log 2>&1` | 0 (`RESULT: PASS`) |
+
+`<logs>` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-choose-stem-separation-quality-f-6df5d524a1d5.r1/logs`.
+
+No product file changed: there is nothing to fix. `git status` after the commit holds this report
+only.
+
+## Self-check
+
+- Verdict is a decision with evidence: FALSE-POSITIVE, with the code that produces the observed
+  message (`StemSplitController.cpp:209-214`, reached from `:238`), the state that selects it
+  (`ControlStemSupport.cpp:197`, `StemModelStore.cpp:238-248`), the sweep's own environment
+  (`ux-sweep/gui.py:6`, `tests/control_socket_harness.py:244,248`) and the contract
+  (`docs/KNOWN-LIMITATIONS.md:1875-1881`, `doc/STEM-SPLIT.md:450-467`).
+- No regression test is added because no product behaviour changed; the same menu path is already
+  covered by the registered `StemSplitMenuTest`, which fails if the menu stops starting a job at the
+  chosen quality, if progress/completion stop naming it, or if the source clip is disturbed. Ran
+  here: `test-1.log`, EXIT=0.
+- No control command, no audio-thread code, no undo path, no header and no registration list is
+  touched, so the ControlCommandsSnapshot canary and `tests/fork-sources.txt` /
+  `tests/upstream-modifications.txt` are unchanged; `feature-check` PASS on all eight rows.
+- Not verified here: a real 166 MB model download and a completed HTDemucs separation on the real
+  model (no model file on this box and the sweep must not pull 165 MB). The in-process backend with
+  the committed stub model is what `StemSplitMenuTest` exercised.
+
+## Other findings
+
+- Two earlier clusters already reached the same conclusion for the same sweep behaviour, with the
+  same code: `docs/qwen-fixes-2026-10/cluster-gui-1129-session-separate-a-sample-into-stems-34b5e30a245f.md`
+  and `docs/qwen-fixes-2026-10/cluster-gui-1129-session-split-a-stereo-sample-to-stems-a-34b5e30a245f.md`.
+  The sweep's expected-use text for stem separation does not state the model prerequisite, so the
+  same false positive will recur every sweep run until the expected-use record names it (or the
+  sweep supplies the stub model). That is patrol metadata, not product code, so it is not changed
+  here.
