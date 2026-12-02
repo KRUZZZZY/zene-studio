@@ -273,7 +273,7 @@ ControlResult CommandListDialog::runAction(int index, int action)
 	const RowAction& spec = m_spec.actions.at(action);
 	const QJsonObject item = row(index);
 	// A form asking for a track or a clip starts from the selected one.
-	CommandCall call{spec.id, spec.fixed, selectionContext(spec.id), spec.label, spec.ask, spec.showResult};
+	CommandCall call{spec.id, spec.fixed, selectionContext(spec.id), spec.label, spec.ask, spec.showResult, spec.showCommandId};
 	for (auto it = spec.fromRow.begin(); it != spec.fromRow.end(); ++it) { call.fixed.insert(it.key(), item.value(it.value())); }
 	QString caution = spec.caution;
 	if (needsConfirm(spec.confirm, spec.id, &caution) && !confirmAction(this, spec.label, rowName(item, m_spec.columns), caution))
