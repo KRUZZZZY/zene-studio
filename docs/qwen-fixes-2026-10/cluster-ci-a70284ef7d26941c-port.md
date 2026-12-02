@@ -138,6 +138,26 @@ PASS  file-length             no new item in your files
 RESULT: PASS
 ```
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+ci-a70284ef7d26941c-port`, EXIT=0 (`logs/submit-1.log`):
+
+```
+PASS  commits on the branch
+PASS  working tree clean
+PASS  report docs/qwen-fixes-2026-10/cluster-ci-a70284ef7d26941c-port.md
+PASS  tests added or changed - tests/row-delegate-prefix-control.py,
+      tests/src/gui/RowTableViewTest.cpp, tests/train-51-portability-check.py
+PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+Both artifact kinds the send-back asked for are now in the repository, at
+`docs/qwen-fixes-2026-10/cluster-ci-a70284ef7d26941c-port.proof.json`: `test` for
+`tests/src/gui/RowTableViewTest.cpp` (green_exit 0) and `regression-test` for
+`tests/train-51-portability-check.py` (red_exit 1 from the committed control, green_exit 0).
+
 ## Self-check
 
 * **The regression test FAILS with the product change reverted and PASSES with it (exit
