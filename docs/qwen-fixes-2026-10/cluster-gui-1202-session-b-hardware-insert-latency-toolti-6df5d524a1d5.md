@@ -154,23 +154,39 @@ passing runs.
 
 ## Self-check
 
-- **The regression test FAILS without the product change and PASSES with it.** `logs/test-6-red-rt.log` EXIT=8
-  (`FAIL!` at `RealtimeExportMenuTest.cpp(133)`, "Hardware Insert... prints the raw command id
-  'mixer.hardware_insert'"); `logs/test-8-green-family.log` EXIT=0 (4/4, `RealtimeExportMenuTest` among them). The
-  same red/green pair was shown earlier in `MixerWindowsTest` (`test-3-reverted.log` EXIT=8, `test-4-reapplied.log`
-  EXIT=0) before the slots moved.
-- **The test is deterministic.** No clock, sleep, timer or thread; `QAction::trigger()` runs the connected slot
-  synchronously and the form is created and shown inside it, so the test reads it without an event loop. The only
-  values are literal labels and ids.
-- **The fix is at the cause and complete.** The cause is the shared producer leaving `showCommandId` at `true`, so the
-  producer passes it: the helper gains a trailing defaulted flag and this submenu's four form entries pass `false`.
-  Every caller and sibling is listed above; the two entries without forms, the Surround submenu, the palette and the
-  Command Lists dialog keep what they had. The other two routes into `addHardwareMenu` are fixed by the same helper.
-- **No collateral damage.** Only the footer flag of these four calls changes; the type and the shared footer are
-  untouched. Old projects and saved data are untouched (the flag is interface state, not project state, and no
-  serialized field is read or written). No limit or check was added. The family run shows the forms that keep their id
-  still show it: `CommandFormTest` EXIT=0 (`formtest.units` and a default `session.set_grid` form) and
-  `MasteringReleaseGuiTest` EXIT=0 (`mastering.song_add`).
+Each submit-check ASK, answered with the evidence:
+
+- **? The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+  `logs/test-6-red-rt.log` EXIT=8 - product files reverted with `git apply -R logs/fix.patch`
+  (REVERT_PRODUCT_EXIT=0), rebuilt (`logs/build-5-red-rt.log` EXIT=0), `FAIL!` at
+  `RealtimeExportMenuTest.cpp(133)` "Hardware Insert... prints the raw command id 'mixer.hardware_insert'".
+  `logs/test-8-green-family.log` EXIT=0 - patch reapplied (`APPLY_EXIT=0`), rebuilt
+  (`logs/build-7-green-rt.log` EXIT=0), 4/4 tests passed, `RealtimeExportMenuTest` among them. The same red/green
+  pair was shown earlier in `MixerWindowsTest` (`test-3-reverted.log` EXIT=8, `test-4-reapplied.log` EXIT=0) before
+  the slots moved.
+- **? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
+  No clock, sleep, timer or thread. The seam is `QAction::trigger()`: it runs the connected slot synchronously, and
+  `runCommand` creates and `show()`s the `CommandForm` inside that call (`src/gui/CommandRun.cpp:144-148`), so
+  `openForm()` reads the form before the action returns. The only values are the literal labels and command ids in
+  the slot's `entries` table; the picture is behind `ZENE_HARDWARE_INSERT_FORM_SHOT` and is not an assertion.
+- **? The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+  consistent.** The cause is the shared producer leaving `showCommandId` at `true`, so `menuparts::add` passes it and
+  this submenu's four form entries pass `false` (the table above lists each producer: the four form entries, the two
+  entries without forms, the Surround submenu and every other `add` caller, the palette and the Command Lists dialog).
+  The other two routes into `addHardwareMenu` (`src/gui/MixerChannelView.cpp:539`, `src/gui/MixerModeBar.cpp:261`)
+  build through the same helper and are fixed with it. `CommandCall::showCommandId` and the footer are untouched, so
+  every entry that does not pass the new argument is byte-for-byte what it was.
+- **? No collateral damage: old projects and saved data still load as before, and any limit or check you added does
+  not hit other callers that legitimately exceed it.** The flag is interface state on a call, not project state: no
+  serialized field is read or written, no loader, saver or undo record changes, and no limit or check was added. The
+  family run shows the forms that keep their id still show it: `CommandFormTest` EXIT=0 (`formtest.units` and a
+  default `session.set_grid` form) and `MasteringReleaseGuiTest` EXIT=0 (`mastering.song_add`).
+- **? If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
+  it.** Not applicable - the verdict is FIXED, and the reproduction on this branch is `logs/test-6-red-rt.log`
+  (EXIT=8) with the contract at `include/CommandForm.h:62-66` and the footer at `src/gui/CommandForm.cpp:204-212`.
+
+Further checks:
+
 - **Realtime, undo, commands:** nothing new on the audio thread (menu construction and a `bool` assignment on the UI
   thread; no render, process or play code touched); no undo step is involved or added; no control command was added or
   changed, so the `ControlCommandsSnapshot` canary is unmoved.
