@@ -4524,6 +4524,10 @@ set_tests_properties(GrooveMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offs
 set_tests_properties(ClipEditsMenuTest ClipEffectsDialogTest SampleClipWarpModeMenuTest ClipWaveformEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ChainPresetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControllerMappingEditorTest ControllerScriptTest MidiOutTimingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# MidiOutTimingTest holds a 1 ms wall-clock bound on events delivered through the kernel sequencer, with no real-time
+# priority: it has the CPU to itself (measured 2026-12-02: 0 of 40 runs fail four at once beside a -j6 build, 50 of 144
+# fail twelve at once - every one the 1 ms bound, 1.02 to 38 ms - and it failed once in a `ctest -j8` bar).
+set_tests_properties(MidiOutTimingTest PROPERTIES RUN_SERIAL TRUE)
 set_tests_properties(RackMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PinConnectorTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ModulatorPanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

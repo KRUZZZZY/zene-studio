@@ -6296,3 +6296,4 @@ tests/CMakeLists.txt	Rune engine gaps (2026-12-02): registers tests/control-rune
 src/core/AudioEngineWorkerThread.cpp	Rune engine gaps (2026-12-02): drainDeferredPlayHandleEdits walks workerThreads through std::as_const (no detach on the audio thread).
 include/Timeline.h	Rune engine gaps (2026-12-02): playHead() - the tick and the frame offset inside it published as one atomic word by setTicks and setFrameOffset, so a reader on another thread never pairs a new tick with the old tick's offset (the play head went backwards in mixer.meters); covered by TimelinePlayHeadTest and tests/control-meters-frame.py.
 tests/CMakeLists.txt	Rune engine gaps (2026-12-02): registers TimelinePlayHeadTest.
+tests/CMakeLists.txt	Rune engine gaps (2026-12-02): MidiOutTimingTest is RUN_SERIAL (its 1 ms wall-clock bound fails only when the box is oversubscribed; the assertion is unchanged).
