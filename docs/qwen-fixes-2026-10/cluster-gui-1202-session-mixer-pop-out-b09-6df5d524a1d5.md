@@ -136,6 +136,11 @@ pre-fix numbers above, EXIT 8), `LOG/test-9-red-reverted.log` (EXIT 8, the first
   hint (offscreen logs `This plugin does not support propagateSizeHints()`), i.e. the window growing *off* the
   screen after placement. That variant is covered by assertion 1 of the test and reported from the sweep's
   environment; assertions 2 and 3 hold the same defect without depending on the platform.
+- **ALREADY-FIXED / FALSE-POSITIVE: not applicable.** The verdict is FIXED; the defect was in the shipped code, and
+  the evidence that it was (not a stale report) is the RED run at the branch base above plus the pre-fix geometry in
+  `LOG/test-6-probe5.log`. The cause is cited at `src/gui/shell/ShellFloating.cpp:291` (the call) and
+  `:137-152` (`popOutSize`, the height it now asks for), against the wrapping layout at
+  `include/MixerModeBarLayout.h:55-56` and `src/gui/MixerModeBarLayout.cpp:93-106`.
 
 ## Other findings
 
