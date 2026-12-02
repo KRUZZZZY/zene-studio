@@ -29,6 +29,7 @@
 #include <atomic>
 #include <cstdint>
 #include <thread>
+#include <utility>
 
 #include "AudioEngine.h"
 #include "AudioBusHandle.h"
@@ -118,7 +119,9 @@ void AudioEngineWorkerThread::drainDeferredPlayHandleEdits() noexcept
 	};
 
 	drain(s_inlineDeferredPlayHandleEdits);
-	for (AudioEngineWorkerThread* worker : workerThreads) { drain(worker->m_deferredPlayHandleEdits); }
+	// A const walk: begin() on the non-const list is a detach(), which may allocate on this (the
+	// audio) thread if the list is ever shared.
+	for (AudioEngineWorkerThread* worker : std::as_const(workerThreads)) { drain(worker->m_deferredPlayHandleEdits); }
 }
 
 // Counted queue-full fallbacks. This test-only symbol retains its historical name.

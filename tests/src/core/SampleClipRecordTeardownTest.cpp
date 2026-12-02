@@ -93,6 +93,16 @@ private slots:
 		QVERIFY2(lmms::Engine::audioEngine() != nullptr, "engine failed to initialise");
 	}
 
+	//! The engine goes down before the process leaves main(). Without this the audio device thread
+	//! is still rendering periods while exit() runs the static destructors, and a period that reads
+	//! AudioEngineWorkerThread::workerThreads after its destructor has run segfaults - after every
+	//! case had passed (32 of 150 runs on a loaded machine; the core's main thread is in exit(),
+	//! its device thread in drainDeferredPlayHandleEdits()).
+	void cleanupTestCase()
+	{
+		lmms::Engine::destroy();
+	}
+
 	//! The teardown completes the takes the clip was carrying: an unclaimed handle queues its
 	//! take when it is deleted, and the main-thread reaper counts it. Nothing is leaked, and no
 	//! take is silently dropped.
