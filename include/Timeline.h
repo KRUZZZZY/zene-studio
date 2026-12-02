@@ -26,6 +26,10 @@
 
 #include <QObject>
 
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "JournallingObject.h"
@@ -55,12 +59,15 @@ public:
 	{
 		m_pos.setTicks(ticks);
 		m_frameOffset = 0;
+		publishPlayHead();
 		m_elapsedSeconds = ticks * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
 		if (jumped) { emit positionJumped(); }
 		emit positionChanged();
 	}
 
 	//! Advances the current timeline position by a certain number of ticks, in addition to updating the elapsed time based on the current tempo.
+	//! The frame offset still belongs to the tick left behind, so playHead() keeps the pair published before this
+	//! call until setFrameOffset() gives the new tick its offset (Song::processNextBuffer does, on the next line).
 	void incrementTicks(tick_t increment)
 	{
 		m_pos.setTicks(ticks() + increment);
@@ -69,7 +76,27 @@ public:
 	}
 
 	auto frameOffset() const -> float { return m_frameOffset; }
-	void setFrameOffset(const float frame) { m_frameOffset = frame; }
+	void setFrameOffset(const float frame) { m_frameOffset = frame; publishPlayHead(); }
+
+	//! The tick and the frame offset inside it, as they were published TOGETHER.
+	struct PlayHead
+	{
+		tick_t ticks = 0;
+		float frameOffset = 0;
+	};
+	/*! The play head for a reader on another thread (the control surface's telemetry). ticks() and frameOffset()
+	 *  are two fields the audio thread writes one after the other: a reader between the two writes paired the
+	 *  NEW tick with the offset the OLD tick had reached - up to a whole tick ahead - and its next read went
+	 *  backwards. This is one atomic word, so the pair is always one the engine really was at. */
+	auto playHead() const noexcept -> PlayHead
+	{
+		const std::uint64_t word = m_playHead.load(std::memory_order_relaxed);
+		const auto offsetBits = static_cast<std::uint32_t>(word);
+		PlayHead head;
+		head.ticks = static_cast<tick_t>(static_cast<std::uint32_t>(word >> 32));
+		std::memcpy(&head.frameOffset, &offsetBits, sizeof(offsetBits));
+		return head;
+	}
 
 	auto loopBegin() const -> TimePos { return m_loopBegin; }
 	auto loopEnd() const -> TimePos { return m_loopEnd; }
@@ -151,6 +178,16 @@ private:
 	TimePos m_pos = TimePos{0};
 
 	float m_frameOffset = 0;
+	//! (ticks << 32) | the frame offset's bits: playHead(). One relaxed store, no lock (the realtime rule).
+	std::atomic<std::uint64_t> m_playHead{0};
+
+	void publishPlayHead() noexcept
+	{
+		std::uint32_t offsetBits = 0;
+		std::memcpy(&offsetBits, &m_frameOffset, sizeof(offsetBits));
+		m_playHead.store((static_cast<std::uint64_t>(static_cast<std::uint32_t>(m_pos.getTicks())) << 32) | offsetBits,
+			std::memory_order_relaxed);
+	}
 
 	double m_elapsedSeconds = 0;
 

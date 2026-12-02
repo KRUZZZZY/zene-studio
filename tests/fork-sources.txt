@@ -4295,3 +4295,5 @@ include/ControlTransportEvents.h
 src/core/ControlTransportEvents.cpp
 # 2026-12-02 (Rune engine lane): the second list of engine-gap checks (fork-NEW).
 tests/control-rune-engine-gaps2.py
+# 2026-12-02 (Rune engine lane): the play head published as one value (fork-NEW).
+tests/src/core/TimelinePlayHeadTest.cpp

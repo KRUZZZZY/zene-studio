@@ -6294,3 +6294,5 @@ src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, W1): adds core/ControlTran
 src/core/main.cpp	Rune engine gaps (2026-12-02): a child this binary started of itself (isSelfChild, SelfProcess.h) begins no crash session, installs no safe-start module and acknowledges no pending report - it shares its parent's working directory.
 tests/CMakeLists.txt	Rune engine gaps (2026-12-02): registers tests/control-rune-engine-gaps2.py (ControlRuneEngineGaps2).
 src/core/AudioEngineWorkerThread.cpp	Rune engine gaps (2026-12-02): drainDeferredPlayHandleEdits walks workerThreads through std::as_const (no detach on the audio thread).
+include/Timeline.h	Rune engine gaps (2026-12-02): playHead() - the tick and the frame offset inside it published as one atomic word by setTicks and setFrameOffset, so a reader on another thread never pairs a new tick with the old tick's offset (the play head went backwards in mixer.meters); covered by TimelinePlayHeadTest and tests/control-meters-frame.py.
+tests/CMakeLists.txt	Rune engine gaps (2026-12-02): registers TimelinePlayHeadTest.

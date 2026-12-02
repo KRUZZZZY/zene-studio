@@ -358,6 +358,8 @@ set(LMMS_TESTS
 	src/core/ControlDeferredTest.cpp
 	# Q050-519: the sub-tick play-head position stays inside its tick whatever the lock-free inputs are.
 	src/core/ControlTransportFrameTest.cpp
+	# The play head for other threads: the tick and its frame offset are published as one value (Timeline::playHead).
+	src/core/TimelinePlayHeadTest.cpp
 	# Q050-521: the Rune link gaps' pure rules - solo reported apart from mute, the loop range, clip move compatibility.
 	src/core/ControlRuneLinkRulesTest.cpp
 	src/core/ControlShutdownHookTest.cpp
@@ -4123,6 +4125,9 @@ set_tests_properties(RecordingRealtimeTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Cluster new-p15-177: SampleClipRecordTeardownTest constructs a real Engine as well.
 set_tests_properties(SampleClipRecordTeardownTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# TimelinePlayHeadTest constructs a real Engine as well (Timeline reads its sample rate).
+set_tests_properties(TimelinePlayHeadTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AutomationPrepassProofTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

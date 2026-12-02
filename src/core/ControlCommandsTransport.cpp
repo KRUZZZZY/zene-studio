@@ -140,12 +140,14 @@ double controlSubTickPosition(qint64 ticks, double frameOffset, double framesPer
 QJsonObject controlTransportFrame()
 {
 	Song* song = Engine::getSong();
-	const qint64 ticks = song->getPlayPos().getTicks();
+	// One published pair, not two fields read one after the other (Timeline::playHead).
+	const Timeline::PlayHead head = song->getTimeline().playHead();
+	const qint64 ticks = head.ticks;
 	QJsonObject frame;
 	frame.insert(QStringLiteral("playing"), song->isPlaying());
 	frame.insert(QStringLiteral("paused"), song->isPaused());
 	frame.insert(QStringLiteral("position_ticks"), ticks);
-	frame.insert(QStringLiteral("position"), controlSubTickPosition(ticks, song->getTimeline().frameOffset(),
+	frame.insert(QStringLiteral("position"), controlSubTickPosition(ticks, head.frameOffset,
 		Engine::framesPerTick()));
 	frame.insert(QStringLiteral("tempo"), song->getTempo());
 	return frame;
