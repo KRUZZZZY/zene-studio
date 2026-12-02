@@ -87,18 +87,48 @@ only.
 
 ## Self-check
 
-- Verdict is a decision with evidence: FALSE-POSITIVE, with the code that produces the observed
-  message (`StemSplitController.cpp:209-214`, reached from `:238`), the state that selects it
-  (`ControlStemSupport.cpp:197`, `StemModelStore.cpp:238-248`), the sweep's own environment
-  (`ux-sweep/gui.py:6`, `tests/control_socket_harness.py:244,248`) and the contract
-  (`docs/KNOWN-LIMITATIONS.md:1875-1881`, `doc/STEM-SPLIT.md:450-467`).
-- No regression test is added because no product behaviour changed; the same menu path is already
-  covered by the registered `StemSplitMenuTest`, which fails if the menu stops starting a job at the
-  chosen quality, if progress/completion stop naming it, or if the source clip is disturbed. Ran
-  here: `test-1.log`, EXIT=0.
+Answers to the five ASK items of `submit_check.py` (`logs/submit-check-1.log`, EXIT=0), then the
+notes that do not map to an item.
+
+- **"The regression test FAILS with your product change reverted and PASSES with it."** There is no
+  product change to revert: the verdict is FALSE-POSITIVE and no product file is touched (`git show
+  --stat HEAD` = this report only). The behaviour the expected use describes is covered by the
+  pre-existing registered `StemSplitMenuTest`, which I built and ran here without a revert:
+  `build-1.log` EXIT=0, `test-1.log` EXIT=0, "1/1 Test #719: StemSplitMenuTest ... Passed 2.02 sec".
+  An empty product diff is the strongest form of "passes either way", so no new regression test is
+  claimed.
+- **"The test is deterministic: no wall-clock timing, sleeps or races."** Nothing was added. The
+  tests that cover this menu path already use Qt's event-driven waits: `StemSplitMenuTest.cpp:226`
+  `QTRY_VERIFY_WITH_TIMEOUT` on the job id, `:243` `QTRY_VERIFY_WITH_TIMEOUT` on the dialog closing,
+  and its job status comes from `stem.job_status` (`:249-253`), not from a clock. The repro script I
+  used for evidence is not a test: it polls `control.ping` through the harness's bounded
+  `wait_ready` and prints `stem.get_state`.
+- **"The fix is at the cause and complete: every caller and sibling checked."** No fix was made, so
+  the check is that both entry points into the gated function behave the same, and they do: the
+  submenu item calls `splitClipToStems(target, name)` (`StemSplitController.cpp:131`) and the
+  no-quality entry calls `splitClipToStems(m_clip)`
+  (`src/gui/clips/SampleClipView.cpp:160-163`); both reach the one `ensureBackendReady()` call at
+  `StemSplitController.cpp:238` and therefore show the same refusal or the same consent question.
+  The gate's inputs are the single source of truth for readiness (`ControlStemSupport.cpp:197`,
+  `StemModelStore.cpp:238-248`), so there is no second readiness path to disagree with it.
+- **"No collateral damage."** No file under `src/`, `include/` or `tests/` changed, so no saved data,
+  project file, command schema or limit is touched. `feature-check` on the tree with the report
+  applied (`logs/feature-check-2.log`, EXIT=0) passes all eight rows, including `file-length` and
+  `complexity` ("no new item in your files").
+- **"ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it."**
+  FALSE-POSITIVE with both: the code that produces the observed sentence
+  (`src/gui/StemSplitController.cpp:209-214`, reached from `:238`) together with the state that
+  selects it (`src/core/ControlStemSupport.cpp:197` → `:393-398`,
+  `src/core/StemModelStore.cpp:238-248`), and the intended contract
+  (`docs/KNOWN-LIMITATIONS.md:1875-1881`, `doc/STEM-SPLIT.md:450-467`). The sweep's own environment
+  is the reason that state was selected (`ux-sweep/gui.py:6`,
+  `tests/control_socket_harness.py:244,248`), reproduced live in `logs/repro-stem-state.log`.
+
+Other notes:
+
 - No control command, no audio-thread code, no undo path, no header and no registration list is
   touched, so the ControlCommandsSnapshot canary and `tests/fork-sources.txt` /
-  `tests/upstream-modifications.txt` are unchanged; `feature-check` PASS on all eight rows.
+  `tests/upstream-modifications.txt` are unchanged.
 - Not verified here: a real 166 MB model download and a completed HTDemucs separation on the real
   model (no model file on this box and the sweep must not pull 165 MB). The in-process backend with
   the committed stub model is what `StemSplitMenuTest` exercised.
