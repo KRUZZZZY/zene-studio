@@ -387,6 +387,7 @@ void CustomAccessTest::aMalformedConfigKeyIsRefused() {
 		QStringLiteral("bad class/x"),
 		QString::fromUtf8("\xC2\xAA/x"), // a Unicode letter which Qt rejects as an XML name
 		QString::fromUtf8("ui/a\xC2\xB2"), // a Unicode number which Qt rejects as an XML name
+		QString::fromUtf8("ui/\xCC\x81" "a"), // a combining mark cannot start a name
 		QStringLiteral("ui/"),			// a key with no attribute at all
 		QStringLiteral("/x"),
 		QStringLiteral("ui"),
@@ -409,11 +410,18 @@ void CustomAccessTest::aMalformedConfigKeyIsRefused() {
 	// A name the format can hold is still written and read back: names are refused, settings are not.
 	QCOMPARE(run(QStringLiteral("settings.get"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")}})
 		.result.value(QStringLiteral("value")).toString(), QStringLiteral("1"));
-	const QString unicodeKey = QString::fromUtf8("ui/a\xCC\x81"); // valid XML combining mark
+	const QString unicodeName = QString::fromUtf8("a\xCC\x81"); // a letter then a combining mark: a valid XML name
+	const QString unicodeKey = QStringLiteral("ui/") + unicodeName;
 	QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), unicodeKey},
 		{QStringLiteral("value"), QStringLiteral("1")}}).ok);
 	QCOMPARE(run(QStringLiteral("settings.get"), {{QStringLiteral("key"), unicodeKey}})
 		.result.value(QStringLiteral("value")).toString(), QStringLiteral("1"));
+	// It also reached the file, rather than being dropped from it silently (Luna new-p14-58 round 2).
+	const QString rewritten = fileText(ConfigManager::inst()->configFile());
+	QVERIFY2(rewritten.contains(unicodeName + QStringLiteral("=\"1\"")),
+		"the setting with a combining mark was dropped from the config file");
+	QDomDocument rewrittenDoc;
+	QVERIFY2(rewrittenDoc.setContent(rewritten), "a valid name with a combining mark made the config file unreadable");
 	QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")},
 		{QStringLiteral("value"), before}}).ok);
 }

@@ -22,10 +22,10 @@
  * Boston, MA 02110-1301 USA.
  */
 
-#include <QDomDocument>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
+#include <QXmlStreamReader>
 
 #include "AudioEngine.h"
 
@@ -63,10 +63,23 @@ const QString UnsetSentinel = QStringLiteral("\u0001unset\u0001");
 //! alone, so every setting in it is lost.
 bool isConfigName(const QString& name)
 {
-	// Use the writer's name validation: Unicode character categories alone are
-	// neither sufficient nor necessary for a valid XML name. Colons are excluded
-	// because this config does not declare namespaces for arbitrary prefixes.
-	return !name.contains(QLatin1Char(':')) && !QDomDocument().createElement(name).isNull();
+	// The XML parser decides, with the name production the config file has to satisfy: Unicode
+	// categories are neither sufficient (the letter U+00AA is not an XML name character) nor necessary
+	// (a combining mark is one, although it is no letter and no number). QXmlStreamReader rather than
+	// QDomDocument::createElement, because the latter only rejects a bad name from Qt 6.12 on
+	// (QDomImplementation::InvalidDataPolicy::ReturnNullNode is its default there; the earlier
+	// AcceptInvalidChars stored the bad name anyway).
+	if (name.isEmpty() || name.contains(QLatin1Char(':'))) { return false; }
+	QXmlStreamReader reader(QStringLiteral("<%1/>").arg(name));
+	while (!reader.atEnd())
+	{
+		reader.readNext();
+		if (!reader.isStartElement()) { continue; }
+		// A name only when the parser read the candidate back unchanged: `a b="1"` is markup, and
+		// parses as an element named `a` with an attribute.
+		return reader.name().toString() == name && reader.attributes().isEmpty();
+	}
+	return false;
 }
 
 //! Splits a config key "<class>/<attribute>"; false when malformed.
