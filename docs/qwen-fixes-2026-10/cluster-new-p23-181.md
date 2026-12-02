@@ -3,7 +3,7 @@ FIXED
 ## Evidence and decision
 
 The finding is **REAL**. Before the change, `NeuralAmpControlDialog::loadModel` returned early when the
-path field was empty (`plugins/NeuralAmp/NeuralAmpControlDialog.cpp:103-106` at `HEAD`), so the Load
+path field was empty (`plugins/NeuralAmp/NeuralAmpControlDialog.cpp:103-106` at base `e7d694fc0`), so the Load
 button never called `NeuralAmpControls::setModelPath`. The field therefore showed no model while the
 effect kept running the previously published one, and the status label kept naming it.
 
@@ -15,7 +15,7 @@ That contradicts the contract the rest of the stack already implements:
   `:180-192` publishes `nullptr` (the audio goes dry) and sets the status to `no model loaded`.
 - `plugins/NeuralAmp/NeuralAmpControls.cpp:46-52` - `loadSettings` forwards an empty model attribute
   for exactly this reason, and the existing case `loadingASettingWithoutAModelClearsTheLoadedModel`
-  (`tests/src/plugins/NeuralAmpModelLoadTest.cpp:349`) already pins it.
+  (`tests/src/plugins/NeuralAmpModelLoadTest.cpp:308`) already pins it.
 
 The fix is at the cause: `loadModel()` now forwards the trimmed path in both cases and shows the state
 the request asks for, `no model loaded` for an empty one
