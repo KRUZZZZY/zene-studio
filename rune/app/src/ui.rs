@@ -109,7 +109,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.show_browser {
         mid = mid.child(browser::view(s, &t));
     }
-    let mut center = col().grow(1.0).min_w(0.0).h_full().min_h(0.0).child(timeline::view(s, &t));
+    let mut center = col().grow(1.0).min_w(0.0).h_full().min_h(0.0);
+    // W10: the Mix and Edit views give the centre to the dock's panel.
+    if !crate::w10::dock_fills(s) {
+        center = center.child(timeline::view(s, &t));
+    }
     if s.show_dock {
         center = center.child(dock::view(s, &t));
     }
@@ -135,7 +139,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let root = crate::export_ui::layer(root, s, &t);
     let root = crate::prefs_ui::layer(root, s, &t);
     let root = crate::crossfade::layer(root, s, &t);
-    crate::file_ui::layer(root, s, &t)
+    let root = crate::file_ui::layer(root, s, &t);
+    crate::w10_ui::layer(root, s, &t)
 }
 
 /// Transport keys while a control other than a text field has focus (S5 defect 4: Space did not
@@ -307,11 +312,13 @@ fn transport(s: &App, t: &Theme) -> El {
     // The controls scroll sideways in their strip when the window (or a large interface size) is
     // narrower than they are; a focused control is scrolled into view. The search stays at the right.
     let strip = row().key("transport-strip").center_y().h_full().gap(8.0).scroll_x().shrink().min_w(0.0)
+        .child(crate::w10_ui::header_buttons(s, t))
         .child(hint(on_cmd(icon_button(t, &icons::SKIP_BACK, "Return to start").key("rewind").h(32.0), Command::Rewind), s, "Return to bar 1 (Home)"))
         .child(hint(on_cmd(play, Command::TogglePlay), s, if s.engine.link_status().is_some() { "Play or stop the engine's transport (Space). The engine decides the audio device" } else { "Play or stop simulated playback (Space). No audio is produced" }))
         .children(crate::record_ui::record_button(s, &t))
         .child(readout(t, &s.live.position, "000.0.000", 104.0, "bar . beat . tick"))
         .child(readout(t, &s.live.clock, "00:00.0", 76.0, "min : sec"))
+        .children(crate::w10_ui::rec_left(s, t))
         .child(hint(tempo, s, tempo_help))
         .child(col().center().w(40.0).h(34.0).child(label(crate::arrange_lane::metre(s), T_READOUT, t.text_dim)).child(label("time", T_SMALL, t.text_faint)))
         .child(looper)
@@ -335,11 +342,12 @@ pub fn palette_chord() -> String {
 }
 
 fn status(s: &App, t: &Theme) -> El {
-    row().center_y().w_full().h(STATUS_H).px(10.0).gap(10.0).fill(t.bar).border_sides([1.0, 0.0, 0.0, 0.0], t.line)
+    row().key("status-bar").center_y().w_full().h(STATUS_H).px(10.0).gap(10.0).fill(t.bar).border_sides([1.0, 0.0, 0.0, 0.0], t.line)
         .child(icon(&icons::INFO, 13.0).color(t.text_faint))
-        .child(text(IDLE_HINT).live_text(&s.live.hint).font(T_LABEL).color(t.text_dim).w(560.0).h(16.0))
+        .child(text(IDLE_HINT).live_text(&s.live.hint).font(T_LABEL).color(t.text_dim).w(560.0).h(16.0).shrink().min_w(0.0))
         .child(row().grow(1.0).min_w(0.0).justify_end().child(label(s.status.clone(), T_LABEL, t.text).key("status").truncate()))
         .child(crate::indicators::view(s, t))
+        .children(crate::w10_ui::task_indicator(s, t))
         .child(engine_chip(s, t))
 }
 
@@ -440,6 +448,7 @@ fn checked(s: &App, c: &Command) -> Option<bool> {
         Command::ToggleBrowser => s.show_browser,
         Command::ToggleInspector => s.show_inspector,
         Command::ShowMixer => s.show_dock && s.dock_tab == DockTab::Mixer,
+        Command::W10(c) => return crate::w10::checked(s, c),
         Command::ShowPianoRoll => s.show_dock && s.dock_tab == DockTab::PianoRoll,
         Command::Tools(crate::tools_ui::TCmd::Show(p)) => s.w4_panel() == Some(*p),
         Command::Tools(crate::tools_ui::TCmd::Lane(l)) => s.tools.lane == *l,

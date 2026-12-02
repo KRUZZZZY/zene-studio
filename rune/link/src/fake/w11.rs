@@ -11,7 +11,8 @@
 //! `running` and its document appears in `mastering.get_state` (here after the next read: the fake
 //! cannot render, so no candidate file is written). The spectra are a fixture: two channels that
 //! both play audio clash in one band (the real analysis is the real-engine test's).
-//! `automation.switches` and the `livecode.*` schedule are answered by `studio.rs` (W12): one fake each.
+//! `automation.switches` and the `livecode.*` schedule are answered by `studio.rs` (W12) and the plug-in
+//! organisation (`plugin.organise`, `plugin.organisation`) by `browse.rs` (W10): one fake each.
 
 use std::collections::BTreeMap;
 
@@ -61,8 +62,6 @@ pub struct FW11 {
     pub swing: f64,
     pub grid: String,
     pub prefer: String,
-    /// plugin.organise by device: (favourite, hidden, folder).
-    pub organised: BTreeMap<String, (bool, bool, String)>,
     pub reference: Option<f64>,
     pub hw: BTreeMap<String, FHw>,
     pub format: BTreeMap<String, String>,
@@ -78,7 +77,7 @@ pub struct FW11 {
 /// Commands this module answers that the engine does not journal.
 pub const NOT_JOURNALLED: &[&str] = &["transport.low_latency", "monitor.control_room", "mastering.run", "render.realtime"];
 /// Preferences kept in the configuration file: one undo step, but the project is not modified.
-pub const PREFERENCES: &[&str] = &["plugin.prefer_format", "plugin.organise", "transport.midi_options", "meter.set_reference"];
+pub const PREFERENCES: &[&str] = &["plugin.prefer_format", "transport.midi_options", "meter.set_reference"];
 
 fn bad(m: impl Into<String>) -> (&'static str, String) {
     ("invalid_args", m.into())
@@ -228,7 +227,6 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let live = w.session.live.clone().filter(|_| armed).unwrap_or_else(|| json!({"enabled": armed, "blocks_fed": 0, "integrated_lufs": null, "momentary_lufs": null, "short_term_lufs": null, "short_term_max_lufs": null, "true_peak_dbtp": null}));
             json!({"armed": armed, "live": live, "target": {"integrated_lufs": -23, "reference_dbfs": w.reference.unwrap_or(-18.0), "streaming_reference_lufs": -14, "tolerance_lu": 0.5, "true_peak_max_dbtp": -1}})
         }
-        "plugin.organisation" => json!({"entries": w.organised.iter().map(|(k, v)| json!({"key": k, "favourite": v.0, "hidden": v.1, "folder": v.2})).collect::<Vec<_>>(), "folders": []}),
         "plugin.scan_cache_list" => {
             let q = &p.desk.devices.quarantine;
             let mut e = vec![json!({"path": "/plugins/libamplifier.so", "status": "has-descriptor", "name": "amplifier", "author": "Zene Studio", "error": ""})];
@@ -289,16 +287,6 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "plugin.prefer_format" => {
             p.w11.prefer = a["format"].as_str().unwrap_or("").into();
             Ok(json!({"format": p.w11.prefer}))
-        }
-        "plugin.organise" => {
-            let d = a["device"].as_str().or(a["key"].as_str()).unwrap_or("").to_string();
-            if d.is_empty() {
-                return Some(Err(bad("name the plug-in by 'device' or 'key'")));
-            }
-            let mut e = p.w11.organised.get(&d).cloned().unwrap_or_default();
-            e = (set_bool(a, "favourite", e.0), set_bool(a, "hidden", e.1), a["folder"].as_str().map_or(e.2, String::from));
-            p.w11.organised.insert(d.clone(), e.clone());
-            Ok(json!({"device": d, "favourite": e.0, "hidden": e.1, "folder": e.2}))
         }
         "meter.set_reference" => {
             let v = a["dbfs"].as_f64().unwrap_or(-18.0);

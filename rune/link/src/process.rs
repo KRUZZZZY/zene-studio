@@ -109,6 +109,91 @@ mod sys {
     }
 }
 
+/// Engines of throwaway runs (`SessionOptions::disposable`: a headless snapshot or script) must
+/// never outlive the process that started them. A session stops its engine when it is dropped, but
+/// a process that ends through `std::process::exit` (Rune's headless tooling does, on any error
+/// after the app was built) drops nothing. So each such engine is also named here, and a libc
+/// `atexit` hook ends whatever is still named: SIGTERM (serve mode quits without saving), up to
+/// three seconds, then SIGKILL. A pid is un-named as soon as its exit is seen (`try_exit`), and it
+/// stays this process's own un-reaped child until then, so it cannot have been reused.
+///
+/// What this does not cover: this process being killed (SIGKILL) or aborting, which run no hook.
+#[cfg(unix)]
+pub mod at_exit {
+    use std::sync::{Mutex, Once};
+    use std::time::{Duration, Instant};
+
+    unsafe extern "C" {
+        fn atexit(hook: extern "C" fn()) -> i32;
+        fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    }
+    const WNOHANG: i32 = 1;
+    static PIDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    static HOOK: Once = Once::new();
+
+    fn pids() -> std::sync::MutexGuard<'static, Vec<u32>> {
+        PIDS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Name `pid` (a child this process spawned) to be ended when the process exits.
+    pub fn guard(pid: u32) {
+        HOOK.call_once(|| {
+            // SAFETY: atexit(3) keeps a plain function pointer; `stop_all` never unwinds.
+            unsafe { atexit(stop_all) };
+        });
+        pids().push(pid);
+    }
+
+    /// `pid` has ended (or is no longer ours to end).
+    pub fn release(pid: u32) {
+        pids().retain(|p| *p != pid);
+    }
+
+    /// The pids still named (for tests and the log).
+    pub fn guarded() -> Vec<u32> {
+        pids().clone()
+    }
+
+    /// Whether our child `pid` has ended; reaps it if so (non-blocking).
+    fn ended(pid: u32) -> bool {
+        // SAFETY: waitpid(2) on our own child with a null status pointer and WNOHANG.
+        unsafe { waitpid(pid as i32, std::ptr::null_mut(), WNOHANG) != 0 }
+    }
+
+    /// End every named engine: SIGTERM, a bounded wait, SIGKILL. Only ever run by `atexit`: it
+    /// reaps the children itself, which a live `std::process::Child` must not have done to it.
+    extern "C" fn stop_all() {
+        let mut left: Vec<u32> = std::mem::take(&mut *pids());
+        left.retain(|p| !ended(*p));
+        for (sig, wait) in [(super::sys::SIGTERM, Duration::from_secs(3)), (super::sys::SIGKILL, Duration::from_secs(2))] {
+            if left.is_empty() {
+                return;
+            }
+            for p in &left {
+                super::sys::signal(*p, sig);
+            }
+            let t0 = Instant::now();
+            while !left.is_empty() && t0.elapsed() < wait {
+                std::thread::sleep(Duration::from_millis(10));
+                left.retain(|p| !ended(*p));
+            }
+        }
+        for p in left {
+            eprintln!("zene-link: engine process {p} did not end after SIGKILL");
+        }
+    }
+}
+
+/// Windows has no engine link yet (Q050-524): nothing is started, so nothing is guarded.
+#[cfg(not(unix))]
+pub mod at_exit {
+    pub fn guard(_pid: u32) {}
+    pub fn release(_pid: u32) {}
+    pub fn guarded() -> Vec<u32> {
+        Vec::new()
+    }
+}
+
 pub struct EngineProcess {
     child: Child,
     pub pid: u32,
@@ -117,6 +202,8 @@ pub struct EngineProcess {
     seen: bool,
     /// The engine's stdout and stderr, together.
     pub log_path: PathBuf,
+    /// Named in `at_exit`: ended when this process exits, whatever way it exits.
+    guarded: bool,
 }
 
 impl EngineProcess {
@@ -136,7 +223,7 @@ impl EngineProcess {
         }
         let child = cmd.spawn().map_err(|e| LinkError::Spawn(format!("{}: {e}", bin.display())))?;
         let pid = child.id();
-        Ok(EngineProcess { child, pid, exit: None, seen: false, log_path: log_path.to_path_buf() })
+        Ok(EngineProcess { child, pid, exit: None, seen: false, log_path: log_path.to_path_buf(), guarded: false })
     }
 
     /// How the process ended, if it has (never blocks).
@@ -144,9 +231,21 @@ impl EngineProcess {
         if self.exit.is_none() {
             if let Ok(Some(s)) = self.child.try_wait() {
                 self.exit = Some(ExitInfo::from_status(s));
+                if self.guarded {
+                    at_exit::release(self.pid);
+                }
             }
         }
         self.exit
+    }
+
+    /// A throwaway run's engine: end it when this process exits, even through `std::process::exit`
+    /// (see [`at_exit`]). Until its exit is seen it stays named, also after this handle is dropped.
+    pub fn guard_at_exit(&mut self) {
+        if !self.guarded && self.try_exit().is_none() {
+            self.guarded = true;
+            at_exit::guard(self.pid);
+        }
     }
 
     /// The exit, the first time it is seen (later calls answer `None`).

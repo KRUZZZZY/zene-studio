@@ -579,6 +579,8 @@ fn lane_area(s: &App, t: &Theme) -> El {
     if content > h {
         e = e.child(el().absolute(w - 4.0, s.scroll_y / content * h).size(3.0, (h / content * h).max(24.0)).radius(1.5).fill(t.text_faint.alpha(0.7)).inert());
     }
+    // W10: the pointer over the lanes (the tool menu opens there) and the engine's cross-hair cursor.
+    let e = crate::w10_more::lanes(e, s, t, w, h);
     hint(e, s, "Wheel: scroll tracks. Shift+wheel: scroll time. Ctrl+wheel: zoom at the pointer. Middle-drag: pan")
         .pointer_buttons([PointerButton::Middle])
         .on_wheel(|s: &mut App, e: WheelEvent, _tx: &mut Tx| wheel(s, e, Some(e.x)))

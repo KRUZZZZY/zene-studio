@@ -126,6 +126,8 @@ fn updates_json(p: &FPrefs) -> Value {
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
     let f = &p.prefs;
     Some(Ok(match cmd {
+        // W10: the position format, read (or "set" to what it already is: no step), as the engine answers.
+        "transport.time_format" if a["format"].as_str().is_none_or(|x| x == time_format(f)) => time_format_json(time_format(f)),
         "settings.search" => {
             let words: Vec<String> = s(a, "text").to_lowercase().split_whitespace().map(String::from).collect();
             let found: Vec<Value> = CATALOGUE.iter().filter(|c| words.iter().all(|w| format!("{} {} {}", c.0, c.1, c.2).to_lowercase().contains(w.as_str()))).map(|c| entry(f, c)).collect();
@@ -193,6 +195,14 @@ fn apply(f: &mut FPrefs, values: &BTreeMap<String, String>) -> Value {
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     let f = &mut p.prefs;
     Some(Ok(match cmd {
+        // W10: a change of format is one undo step (a preference in the engine's config, `ui/timeformat`).
+        "transport.time_format" => match s(a, "format") {
+            x @ ("bars_beats" | "ticks" | "time") => {
+                f.settings.insert("ui/timeformat".into(), x.into());
+                time_format_json(x)
+            }
+            x => return Some(Err(("invalid_args", format!("format: '{x}' is not one of bars_beats, ticks, time")))),
+        },
         "settings.set" => {
             let key = s(a, "key").to_string();
             if let Err(e) = key_ok(&key) {
@@ -286,4 +296,18 @@ pub fn interface(rt: &mut FPrefsRt, cmd: &str, a: &Value) -> Option<(Reply, bool
         "safestart.acknowledge" => (Err(("not_found", "safestart.acknowledge: this session did not start safe, so there is no offer of a normal start to accept".into())), false),
         _ => return None,
     })
+}
+
+fn time_format(f: &FPrefs) -> &str {
+    f.settings.get("ui/timeformat").map_or("bars_beats", String::as_str)
+}
+
+/// `transport.time_format`'s answer (measured on `0.4.0-alpha.8829`).
+fn time_format_json(x: &str) -> Value {
+    let label = match x {
+        "ticks" => "Ticks",
+        "time" => "Time (min:sec)",
+        _ => "Bars|Beats",
+    };
+    json!({"format": x, "formats": ["bars_beats", "ticks", "time"], "label": label})
 }

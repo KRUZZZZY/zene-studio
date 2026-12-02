@@ -56,6 +56,8 @@ pub enum DockTab {
     /// W12 (wave 3): live code, collaboration, sync and MIDI clock, controllers and OSC, ramps and
     /// tuning, the accessibility check (`studio_ui.rs`).
     Studio,
+    /// W10: the manual, the large clock, the track manager (`w10.rs`).
+    W10(crate::w10::Tab),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,6 +319,8 @@ pub struct App {
     pub ptools: crate::ptools::PtState,
     /// W12: the Studio tab's view, typing, live-code editor, runs and announcement memory (`studio.rs`).
     pub studio: crate::studio::StudioUi,
+    /// W10: the shell's manual, views, floating panel, track manager and indicators (`w10.rs`).
+    pub w10: crate::w10::W10Ui,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -438,6 +442,7 @@ impl App {
             w7: Default::default(),
             ptools: Default::default(),
             studio: Default::default(),
+            w10: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,
@@ -885,7 +890,7 @@ impl App {
             None => -10.0,
         };
         self.live.pr_playhead.set([pr_x, 0.0]);
-        self.live.position.set(bar_beat(pos as i64));
+        self.live.position.set(crate::w10::position_text(self, pos));
         self.live.clock.set(clock_text(pos, self.project.tempo));
         for m in &self.live.meters {
             let (level, hold) = snap.meter(m.track);

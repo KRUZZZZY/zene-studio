@@ -1718,19 +1718,134 @@ waveform. See the inventory.
 
 **Terra human-use review (W12): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
-## Wave-3 integration (W11 + W12)
+## The shell: manual, help, views, clock, track manager (wave 3, W10)
+
+`app/src/w10.rs` (state, commands, reads, script lines `w10.*`), `w10_ui.rs` (views and layers), `manual.rs`
+(the manual reader); fake engine additions in `link/src/fake/prefs.rs` (`transport.time_format`) and
+`surface.rs` (`control.set_undo_depth {bytes}`); tests `app/src/w10_tests.rs` (4 on the demo app, every
+platform; 6 against the fake engine), the 2 parser tests in `manual.rs`, `app/src/real_w10_tests.rs` (1 real-engine walk).
+
+- **Manual** (Help > Manual, Quick Start Guides, Report an Accessibility Blocker; dock tab Manual): the
+  product's `data/manual/index.html`, compiled in (`app.help` needs a display and the Qt window: serve mode
+  answers `requires`), read into its sections, guides, paragraphs and list items; a find field (Enter next,
+  Shift+Enter previous, wrapping); links go to sections and anchors, outside links open in the system browser
+  (tests only record them); each command the text names opens its form. Help > Command Reference is the
+  Commands panel.
+- **Context help**: F1 (Help for This) describes the focused control (name, what it does, the command it runs,
+  its shortcut) above the manual at its section; Shift+F1 (What's This?) makes the next click describe the
+  control under it without pressing it (Escape leaves). Menu items name their actions; other controls come
+  from a table (`w10::CONTROLS`); a control with nothing recorded says so.
+- **Views** (View > Arrange / Mix / Edit View, Ctrl+1/2/3; the Qt chords are Alt+1/2/3, which Rune's key map
+  cannot bind): each view keeps its dock tab; Mix and Edit give the centre to the mixer or the piano roll and
+  the side panels give way unless pinned (View > Pin Browser / Pin Inspector). **Float or Dock Panel**
+  (Ctrl+Shift+O) floats the dock's open panel in a layer over the window, moved by its title bar, Dock puts it
+  back. Rune can open secondary OS windows, but each has its own state and runtime while the panels are views
+  of the one App state, so floating panels are in-window. **Keep on Top** is asked of Rune's window
+  (`WindowHandle::set_always_on_top`; winit cannot on Wayland).
+- **Window > Track Manager** (`track.overview`, row Mute / Solo / Hide / Remove, Rename, Move, Show All,
+  Channel Load), **Large Clock**, **Tuner** (Harmony); **Navigate > Tool Menu at Pointer** (the arranger's tools).
+- **The engine's preferences honoured**: View > Smooth Scroll (`ui/smoothscroll`: the arranger follows the
+  play head continuously) and Note Labels (`ui/printnotelabels`: note names on the roll's notes), written with
+  `settings.set` and followed from `settings.get`; View > Show Bars|Beats / Ticks / Time (`transport.time_format`,
+  one undo step) sets the position readouts.
+- **Header and status**: New, Open, Save and Export buttons; the record time left (`record.remaining`); the
+  TASKS indicator (opens Background Tasks; a task's end is said once). The engine sends no task event:
+  `task.list` is read once, again on project events and answered acts, and polled each second only while a
+  task runs (`zene_desk::TASK_POLL`); idle, nothing is polled.
+- **Undo history** gains the memory limit (MB) and Save with project (`project.set_undo_history`, the
+  `undohistory/*` settings, the saved state from `project.undo_history`). The Start hub's Learn column gains
+  Keyboard shortcuts and the quick start guides.
+
+Reads go through the desk link (one read/act mechanism; `w10::wants`, merged in `poll`); W10's plain reads do
+not make it read the catalogue (`w10::PLAIN`). Engine gaps (`~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py`,
+output `gaps.out`, on `0.4.0-alpha.8831`): the pattern container's tracks are unreachable (Pattern Editor and
+Beat/Bassline editor blocked); no command reads or writes project notes; `app.help` needs the Qt window;
+`view.crosshair` without an argument toggles and journals (its state is read through `settings.get ui/crosshair`).
+Fractional tempo stays refused by the engine (`bpm: expected integer`); the Qt header's tempo is an integer too.
+Not built: item lists, the note editor's tools in the tool menu, the remaining track-menu items. See the inventory.
+
+Measured on the real engine (`real_w10_tests.rs`, `0.4.0-alpha.8831`, Dummy device; evidence
+`$ZENE_ENGINE_EVIDENCE/real-w10/`): the manual's `track.add` opened its form; the time format was one undo step
+and the readout equalled the engine's `position_ticks`; both ui keys read back; the track manager's overview
+equalled the engine's, a mute was one step; `control.undo_depth` reported the 32 MB cap; the saved-history
+setting, the task count and the record folder equalled a second connection's reads.
+
+### The Library panel, plug-in browser, Tools, cross-hair and roles (W10, second part)
+
+`app/src/w10_lib.rs` (state, reads, commands, script lines `lib.*`), `w10_lib_ui.rs` (the panel), `w10_more.rs`
+(Tools menu, cross-hair, pointer, roles); fake engine `link/src/fake/browse.rs` (answers measured on
+`0.4.0-alpha.8831`: `probe/probe4.out` .. `probe6.out`); tests `app/src/w10_lib_tests.rs` (2 on the demo app, every
+platform; 4 against the fake engine), 1 pure test in `w10_lib.rs`, `app/src/real_w10_lib_tests.rs` (1 real-engine walk).
+
+- **Library** (Window > Library Browser; dock tab Library, with an engine): the Qt browser's sources - Devices,
+  Search, Presets, Samples, Projects, My Computer (a typed absolute folder). Picking one is remembered for the
+  view (`browser.remember_source`) and comes back with it (`browser.sources`). A file source lists its places
+  (`browser.roots`; User content / Factory content filters); a place opens as folders and files (the engine's
+  recursive `browser.query {path}`, read in pages of 500 up to the engine's scan limit and split by folder
+  here: a drill-down with Up, not an expandable tree). **The list is the engine's browser history entry**: opening a
+  place, a folder, a search, a collection or Find similar is `browser.browse`; Back and Forward are
+  `browser.history_go`; what is shown is `browser.history`'s entry at its position, run again as a plain read. Nothing
+  about where the browser stands is kept in Rune.
+- **A picked file**: tags (`browser.tag.add` / `.remove`) and category (`browser.category.set` / `.clear`) from the
+  engine's answer, a second identical edit refused in the engine's words; Send to new instrument track (Enter),
+  new sample track (Shift+Enter) (`browser.load`, one undo step each), the selected track's instrument
+  (`plugin.open_file`); Preview / Stop (`browser.preview`: session audio, silent on the Dummy device); Find
+  similar (`browser.similar`, needs the index); Show in file manager (the folder as a `file://` link; tests record
+  it and open nothing). **Search**: text, tag and category chips from the engine's vocabularies, optionally over the
+  index (`browser.index_query`); a search is saved as a smart collection, run again, removed. **Index**: status and
+  Reindex; `browser.index_status` is read again each second only while a scan runs.
+- **Devices** (the Qt plug-in browser): the engine's instruments (`plugin.list`), a search field, Favourites,
+  the user's folders as groups, hidden entries left out unless Show hidden (`plugin.organise`, read back from
+  `plugin.organisation`; the engine's list is not filtered, the pickers are), Add: Send to new instrument track.
+- **Tools** (the footer's TOOLS button, Window > Tools): the Qt Tools menu's thirteen entries in its order, each
+  opening where the tool lives in Rune. Project Notes says the engine has no command for it; Live Code and
+  Collaboration open the engine's `livecode` / `collab` command forms (no dedicated panel).
+- **Crosshair Cursor** (Window menu): `view.crosshair`, always sent with its value (the bare call toggles), read back
+  from `settings.get ui/crosshair`; two guides through the pointer across the arranger, moved as live values (a
+  pointer move runs no view). **Tool Menu at Pointer** opens at the pointer last seen over the arranger.
+- **Track Manager > Role**: an instrument row to a neutral row and back, a neutral row given an instrument of the
+  build from a filtered list (`track.set_role`), each refusal in the engine's words.
+
+Undo: every edit above is the engine's step, undone with Edit > Undo. A tag or category edit is undone by the
+engine's paired command and leaves `control.undo_depth`'s `depth` unchanged (measured; the fake journals it as a
+step and says so). Session commands sent as acts (`browser.browse`, `history_go`, `remember_source`, `reindex`,
+`preview`, `preview_stop`) are in `step_rules::NO_STEP`.
+
+Engine gaps (`probe/repro_gaps2.py`, output `gaps2.out`): file and folder favourites have no command; hidden
+(dot) files are never listed and no argument asks for them; `view.crosshair` with the value it already has journals
+a step; observations: `browser.remember_source` accepts any name, `plugin.organise` by `key` answers an empty name.
+
+Measured on the real engine (`real_w10_lib_tests.rs`, `0.4.0-alpha.8831`, Dummy device, two tones written into the
+sandbox's samples folder; evidence `$ZENE_ENGINE_EVIDENCE/real-w10-lib/`): the source was remembered; the place,
+its folder and Back were the engine's history; a tag was added, refused twice, undone by Edit > Undo; a search by
+text, tag and category equalled the engine's query and was saved and run as a collection (one step); the index
+was built and Find similar equalled the engine's order; two Send to actions made two tracks in two steps; the
+preview was accepted; favourite, folder and hidden were the engine's organisation; roles and the cross-hair read
+back from the engine. Reference snapshots (real engine, Dummy device, `--commands` scripts beside them):
+`~/.cache/zene-tmp/rune-w10/snap/*.png`.
+
+**Terra human-use review (W10): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
+
+## Wave-3 integration (W10 + W11 + W12)
 
 - **Ctrl+Shift+J is Project Tools (W11); Live Code (W12) is Ctrl+Shift+K.** The Qt app binds neither
   (`MainWindow.cpp:419` adds Edit > Live Code... with no shortcut; the Project tools button has none), so the
   first lane merged keeps the chord. `every_shortcut_across_the_lanes_is_unique_and_reaches_its_action`
   checks every chord of every lane, unchanged.
-- **Dock**: 21 tabs with an engine (Tools and Studio are the wave's);
-  `every_dock_tab_is_reachable_at_the_minimum_window_with_an_engine` counts 21 and
-  `every_dock_tab_fits_the_minimum_window_at_every_size` walks both new tabs.
+- **Dock**: 25 tabs with an engine (the wave's: W11 Tools, W12 Studio, W10 Manual, Clock, Track Manager and
+  Library); `every_dock_tab_is_reachable_at_the_minimum_window_with_an_engine` counts 25,
+  `every_dock_tab_fits_the_minimum_window_at_every_size` walks all six, and a saved layout can name any of
+  them (`prefs::dock_tabs`).
+- **One Live Code, one Collaboration panel.** The footer's Tools button (W10) opens W12's Studio views for
+  both (`w10_more::Opens::Studio`); the command-form fallback W10 had is gone
+  (`the_tools_menu_opens_live_code_and_collaboration_in_the_studio_panel`). The Qt Tools menu has no Project
+  Tools entry (that is the header's other button there), so the footer menu has none: Project Tools is
+  W11's Tools menu and dock tab only.
 - **One fake each.** `automation.switches` and the `livecode.*` schedule are answered by `fake/studio.rs`
-  only (W11's second copies are removed: its Live Code Schedule list and its Options switches now read the
-  state W12's panel edits). The catalogue (`fake/commands.json`, 473 commands) is the union; the four
-  commands both lanes had cut carry W12's cut, which has the result schemas.
+  only, and the plug-in organisation (`plugin.organise`, `plugin.organisation`) by `fake/browse.rs` (W10's,
+  which checks the device and drops an entry with nothing set, as measured). W11's second copies are
+  removed: its lists and switches now read the state the other lanes' panels edit. The catalogue
+  (`fake/commands.json`) is the union; a command two lanes had cut carries the cut with result schemas.
 - **The peak watch is an undo step only when it changes.** W11 journals `meter.set_peak_watch` (measured);
   W12 reads it with no arguments on every refresh. Journalled as a read it made an event per read and the
   panels never settled (97 tests). The engine's handler adds a step only when a value changes
@@ -1744,6 +1859,21 @@ waveform. See the inventory.
   `proof: "fake-engine proof only"` in `classification.json`; `INVENTORY.md` says so first in their
   evidence column and `inventory.py check` refuses any other `proof` value. They are unverified against a
   real engine.
+
+- **A headless run always stops the engine it started.** `zene-rune --snap` (any run Rune calls headless:
+  `rune::is_headless`) starts its engine as a throwaway (`SessionOptions::disposable`): when the session
+  ends the engine is told to quit without saving, then signalled if it has not gone, unsaved changes or
+  not; and because Rune's headless tooling leaves through `std::process::exit` on an error after the app
+  was built (which drops nothing), each such engine is also named in a libc `atexit` hook that ends it
+  (`link/src/process.rs`, `at_exit`). Before this a snapshot script that edited the project left its
+  engine running (the rule that keeps an engine with unsaved changes alive is right for a window a person
+  uses, and still holds there). Proven by `app/tests/snap_engine.rs` (the real `zene-rune` binary against
+  the `zene-fake-engine` process: a successful snapshot and one that cannot be written, both after an
+  edit; both tests fail without the option) and three link tests (`a_disposable_session_always_stops_...`,
+  `a_disposable_engine_ends_when_its_process_exits_...` with its ignored helper). Not covered: `zene-rune`
+  itself being killed with SIGKILL or aborting, which run no hook. An attached engine (`--engine SOCKET`)
+  is never stopped. The same predicate now keeps a headless run from opening links (`--snap` is Rune's
+  flag and was never among the app's own arguments, so the old test of it was always false).
 
 ## Hosted CI
 

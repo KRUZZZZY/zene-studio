@@ -56,6 +56,13 @@ pub struct SessionOptions {
     pub runtime_dir: Option<PathBuf>,
     pub subscribe_events: bool,
     pub transport: Arc<dyn Transport>,
+    /// A throwaway run (a headless snapshot or script): nobody is there to answer the unsaved-changes
+    /// question and nothing the run changed is kept. The supervised engine is then always stopped
+    /// when the session ends, unsaved changes or not (quit without saving, then SIGTERM, then
+    /// SIGKILL), and also when the process exits without dropping the session
+    /// (`process::at_exit`). Never set for a window a person uses: there an engine with unsaved
+    /// changes is left running so nothing is lost. An attached engine is never stopped either way.
+    pub disposable: bool,
 }
 
 impl Default for SessionOptions {
@@ -75,6 +82,7 @@ impl Default for SessionOptions {
             runtime_dir: None,
             subscribe_events: true,
             transport: Arc::from(default_transport()),
+            disposable: false,
         }
     }
 }
@@ -764,8 +772,11 @@ impl Session {
         let log_dir = self.opts.log_dir.clone().unwrap_or_else(std::env::temp_dir);
         let log_path = log_dir.join(format!("engine-{}.log", self.spawns));
         match EngineProcess::spawn(&spec, &sock, &log_path) {
-            Ok(p) => {
+            Ok(mut p) => {
                 self.log.note(format!("started engine process {}: {} {:?} (output: {})", p.pid, spec.bin.display(), spec.argv(&sock), log_path.display()));
+                if self.opts.disposable {
+                    p.guard_at_exit();
+                }
                 self.pids.push(p.pid);
                 self.set_status(Status::Starting { pid: p.pid });
                 self.process = Some(p);
@@ -868,6 +879,26 @@ impl Session {
             }
             ExitChoice::Discard => self.quit(false, true),
             ExitChoice::Cancel => unreachable!(),
+        }
+    }
+
+    /// A throwaway run's end (`SessionOptions::disposable`): the engine goes, whatever it holds.
+    /// `control.quit` without saving when it answers; signals when it does not (still starting,
+    /// hung, the connection lost).
+    fn stop_disposable(&mut self) {
+        let outcome = self.exit(ExitChoice::Discard);
+        if self.process_running() {
+            self.log.note(format!("disposable engine still running after {outcome:?}; ending the process"));
+            if let Some(p) = self.process.as_mut() {
+                p.terminate();
+                if p.wait_exit(Duration::from_secs(3)).is_none() {
+                    p.kill();
+                    p.wait_exit(Duration::from_secs(3));
+                }
+            }
+        }
+        if let Some(c) = self.conn.take() {
+            c.close();
         }
     }
 
@@ -1046,6 +1077,10 @@ impl Drop for Session {
             if let Some(c) = self.conn.take() {
                 c.close();
             }
+            return;
+        }
+        if self.opts.disposable {
+            self.stop_disposable();
             return;
         }
         match self.stop_if_clean() {

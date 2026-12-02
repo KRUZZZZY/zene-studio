@@ -124,9 +124,15 @@ pub fn query(lib: &[LibEntry], a: &Value) -> Result<Value, (&'static str, String
     let offset = a["offset"].as_i64().unwrap_or(0).max(0) as usize;
     let text = a["text"].as_str().unwrap_or("").to_lowercase();
     let tags: Vec<&str> = a["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
+    // W10: `path` narrows to one folder, and must be absolute (the engine's sentence).
+    let dir = a["path"].as_str().unwrap_or("");
+    if !dir.is_empty() && !dir.starts_with('/') {
+        return Err(("invalid_args", format!("'path' must be absolute: '{dir}' would resolve against the process's working directory, which is not the browser's")));
+    }
     let hits: Vec<&LibEntry> = lib
         .iter()
         .filter(|e| text.is_empty() || e.name.to_lowercase().contains(&text))
+        .filter(|e| dir.is_empty() || e.path.starts_with(dir))
         .filter(|e| a["kind"].as_str().is_none_or(|k| k.is_empty() || e.kind == k))
         .filter(|e| a["root"].as_str().is_none_or(|r| r.is_empty() || e.root == r))
         .filter(|e| a["category"].as_str().is_none_or(|c| c.is_empty() || e.category == c))

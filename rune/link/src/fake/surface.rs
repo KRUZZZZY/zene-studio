@@ -46,6 +46,8 @@ pub struct FSurface {
     pub transactions: Vec<Value>,
     serial: u64,
     pub cap_steps: Option<i64>,
+    /// W10: `control.set_undo_depth {bytes}`.
+    pub cap_bytes: Option<i64>,
     pub window_ms: Option<i64>,
 }
 
@@ -132,6 +134,10 @@ impl FSurface {
                 let prev = self.cap_steps.unwrap_or(100);
                 if let Some(n) = args["steps"].as_i64() {
                     self.cap_steps = Some(n);
+                }
+                // W10: the memory bound in bytes (the Qt panel's MB field).
+                if let Some(n) = args["bytes"].as_i64() {
+                    self.cap_bytes = Some(n);
                 }
                 Ok(json!({"cap_steps": self.cap_steps.unwrap_or(100), "previous_steps": prev, "dropped": 0}))
             }

@@ -98,6 +98,22 @@ mod ctl_lane;
 mod step_input;
 mod follow_ui;
 mod perform;
+// W10: the shell (manual, help, views, floating panels, clock, track manager, indicators).
+mod manual;
+mod w10;
+mod w10_ui;
+mod w10_help;
+mod w10_lib;
+mod w10_lib_ui;
+mod w10_more;
+#[cfg(test)]
+mod w10_tests;
+#[cfg(test)]
+mod w10_lib_tests;
+#[cfg(all(test, unix))]
+mod real_w10_tests;
+#[cfg(all(test, unix))]
+mod real_w10_lib_tests;
 mod ui;
 #[cfg(unix)]
 mod zene;
@@ -323,7 +339,9 @@ fn engine_session(args: &[String]) -> Option<zene_link::Session> {
         if editors {
             zene_link::editors::ask_for_editors(&mut spec);
         }
-        zene_link::Session::supervise(spec, SessionOptions { log_dir, ..Default::default() })
+        // A headless run (`--snap`, a script, a trace) is a throwaway: its engine is always stopped
+        // when the run ends, on success and on every error path, edited project or not.
+        zene_link::Session::supervise(spec, SessionOptions { log_dir, disposable: rune::is_headless(), ..Default::default() })
     })
 }
 
@@ -444,8 +462,9 @@ fn rune_settings(app: &mut App, args: &[String]) {
         prefs::ThemeChoice::System => None,
     };
     app.prefs.file = file;
-    // Only the window a person runs opens links in the system browser.
-    app.prefs.open_links = arg(args, "--snap").is_none();
+    // Only the window a person runs opens links in the system browser. (`--snap` is Rune's own
+    // flag, so it is never among `args`: ask Rune.)
+    app.prefs.open_links = !rune::is_headless();
 }
 
 /// Follow the engine (bounded) until it is idle: for `--snap` on a real engine.
@@ -456,6 +475,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         let now = t0.elapsed().as_secs_f64();
         let mut wants = crate::desk_ui::wants(app);
         wants.extend(crate::speech::desk_wants(app));
+        wants.extend(crate::w10::wants(app));
         app.engine.desk_want(&wants);
         let wants = crate::proj_ui::wants(app);
         app.engine.proj_want(&wants);
@@ -529,7 +549,10 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // The desk panels on screen say which engine reads they need (W3); nothing is read for a hidden one.
     let mut wants = crate::desk_ui::wants(s);
     wants.extend(crate::speech::desk_wants(s));
+    wants.extend(crate::w10::wants(s));
     s.engine.desk_want(&wants);
+    // W10: keep-on-top asked of the window, ended tasks said, the smooth-scroll follow.
+    changed |= crate::w10::poll(s, tx);
     // The Project panel's shown view says which reads it needs (W5); a requested system file dialog
     // is handed to Rune with this frame's Tx.
     let wants = crate::proj_ui::wants(s);
@@ -559,7 +582,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
     }
     s.was_playing = playing;
-    if playing && !s.arr.auto.no_follow {
+    if playing && !s.arr.auto.no_follow && !crate::w10::smooth_follow(s) {
         // Page the timeline when the playhead leaves it (W8: unless Follow Playback is off).
         let pos = s.engine.snapshot().position;
         let x = s.tick_to_x(pos);
@@ -739,6 +762,10 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.palette.is_some() {
         return ui::palette_key(s, ev, tx);
     }
+    // W10: F1 (Help for This), Shift+F1 (What's This?), and Escape out of What's This? or the tool menu.
+    if crate::w10::on_key(s, ev, tx) {
+        return true;
+    }
     // The Preferences window is modal (W6): its keys, never a project shortcut behind it.
     if s.prefs.open.is_some() {
         return prefs_cmd::on_key(s, ev, tx);
@@ -888,7 +915,10 @@ fn main() {
     .tab_visits_controls(true)
     .on_close(on_close)
     // Rune's window's native id, for placing plug-in editors beside it (Q050-515).
-    .on_window(plugins::note_window)
+    .on_window(|h| {
+        plugins::note_window(h);
+        w10::note_window(h);
+    })
     // W12: Help > Accessibility Check walks the tree the window presented.
     .on_frame_drawn(audit::on_frame);
     plugins::set_native_window(plugins::NativeWindow { expected: true, ..Default::default() });

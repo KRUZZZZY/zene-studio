@@ -383,4 +383,81 @@ mod unix {
         }
         assert!(!alive(pid));
     }
+
+    fn gone_within(pid: u32, limit: Duration) -> bool {
+        let t0 = Instant::now();
+        while alive(pid) && t0.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        !alive(pid)
+    }
+
+    /// A throwaway run (`SessionOptions::disposable`: what `zene-rune --snap` asks for) never leaves
+    /// its engine behind: not with unsaved changes, and not when the engine never became ready.
+    #[test]
+    fn a_disposable_session_always_stops_its_engine_and_saves_nothing() {
+        let d = dir();
+        let song = d.join("song.mmp");
+        std::fs::write(&song, r#"{"tempo": 120, "tracks": ["Bass"]}"#).unwrap();
+        let mut s = Session::supervise(spec(&[], Some(&song)), SessionOptions { disposable: true, ..opts(&d) });
+        s.wait_ready(T).unwrap();
+        call(&s, "track.add", json!({"name": "unsaved"}));
+        until(&mut s, "noticed", |s| s.project().modified());
+        assert!(matches!(s.exit_check(), ExitCheck::Unsaved { .. }), "the case that used to leave the engine running");
+        let pid = s.pid().unwrap();
+        assert!(zene_link::process::at_exit::guarded().contains(&pid), "named for the process-exit hook while it runs");
+        let log = s.log().clone();
+        drop(s);
+        assert!(!alive(pid), "a disposable engine with unsaved changes is stopped when its session is dropped");
+        assert!(log.contains("exit requested: Discard"));
+        assert!(!zene_link::process::at_exit::guarded().contains(&pid), "un-named once its exit was seen");
+        assert_eq!(load_project(&song).unwrap()["tracks"], json!(["Bass"]), "nothing was saved");
+
+        // An engine that never reports ready answers no quit: it is ended by signal.
+        let mut s = Session::supervise(spec(&[("FAKE_ZENE_NEVER_READY", "1")], None), SessionOptions { disposable: true, ..opts(&dir()) });
+        until(&mut s, "a process", |s| s.pid().is_some());
+        let pid = s.pid().unwrap();
+        assert!(alive(pid));
+        drop(s);
+        assert!(!alive(pid), "a disposable engine that never became ready is stopped too");
+        assert!(!zene_link::process::at_exit::guarded().contains(&pid));
+    }
+
+    /// The other half of `a_disposable_engine_ends_when_its_process_exits_without_dropping_the_session`:
+    /// run by that test in a process of its own (never by a plain `cargo test`). It starts a disposable
+    /// session, edits the project and leaves through `std::process::exit`, which drops nothing.
+    #[test]
+    #[ignore = "helper process of a_disposable_engine_ends_when_its_process_exits_without_dropping_the_session"]
+    fn disposable_exit_helper() {
+        let Some(d) = std::env::var_os("ZL_DISPOSABLE_EXIT_DIR").map(PathBuf::from) else { return };
+        let mut s = Session::supervise(spec(&[], None), SessionOptions { disposable: true, ..opts(&d) });
+        s.wait_ready(T).unwrap();
+        call(&s, "track.add", json!({"name": "unsaved"}));
+        until(&mut s, "noticed", |s| s.project().modified());
+        std::fs::write(d.join("pid"), s.pid().unwrap().to_string()).unwrap();
+        std::process::exit(7);
+    }
+
+    /// `std::process::exit` runs no destructor, so the session's own stop never happens (Rune's
+    /// headless tooling ends that way on an error after the app was built). The engine is ended by
+    /// the link's process-exit hook all the same.
+    #[test]
+    fn a_disposable_engine_ends_when_its_process_exits_without_dropping_the_session() {
+        let d = dir();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "unix::disposable_exit_helper", "--ignored", "--nocapture", "--test-threads=1"])
+            .env("ZL_DISPOSABLE_EXIT_DIR", &d)
+            .output()
+            .unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(7), "the helper left through process::exit(7) with its session alive: {said}");
+        let pid: u32 = std::fs::read_to_string(d.join("pid")).expect("the helper wrote its engine's pid").trim().parse().unwrap();
+        let gone = gone_within(pid, T);
+        if !gone {
+            kill9(pid);
+        }
+        assert!(gone, "engine {pid} outlived the process that started it: {said}");
+        let log = std::fs::read_to_string(d.join("logs/protocol.log")).unwrap();
+        assert!(log.contains("track.add") && !log.contains("exit requested"), "the project was edited and no session exit ran: {log}");
+    }
 }
