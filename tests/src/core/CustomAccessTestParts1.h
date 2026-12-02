@@ -370,6 +370,46 @@ void CustomAccessTest::theSettingScaleReachesTheFileStartupReads() {
 	QCOMPARE(fileText(appearance::scaleFilePath()).trimmed(), QStringLiteral("2"));
 	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the config this test borrowed is as it was
 }
+void CustomAccessTest::aMalformedConfigKeyIsRefused() {
+	// Luna new-p14-58 BUG 11: ConfigManager::saveConfigFile writes the class as an element name and the
+	// attribute as an attribute name, verbatim, and splitKey checked nothing but the slash - so 'ui/bad key'
+	// and 'ui/x/y' were written into the config file, which then no longer parsed at the next start (and
+	// ConfigManager::loadConfigFile leaves an unreadable file alone: every setting in it is lost).
+	const QString before = run(QStringLiteral("settings.get"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")}})
+		.result.value(QStringLiteral("value")).toString();
+	QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")},
+		{QStringLiteral("value"), QStringLiteral("1")}}).ok);  // the writer works, on this test's own config
+
+	const QStringList malformed{
+		QStringLiteral("ui/bad key"),	// a space cannot appear in an XML name
+		QStringLiteral("ui/x/y"),		// a second slash leaves 'x/y', which is not a name either
+		QStringLiteral("ui/a:b"),		// a colon is a namespace prefix, and this config declares none
+		QStringLiteral("bad class/x"),
+		QStringLiteral("ui/"),			// a key with no attribute at all
+		QStringLiteral("/x"),
+		QStringLiteral("ui"),
+	};
+	QStringList accepted;
+	for (const QString& key : malformed)
+	{
+		const bool refused = setKeyError(key) == ControlErrorKind::InvalidArgs
+			&& getKeyError(key) == ControlErrorKind::InvalidArgs;
+		if (!refused) { accepted.append(key); }
+	}
+	const QString text = fileText(ConfigManager::inst()->configFile());
+	QVERIFY2(accepted.isEmpty(), qPrintable(QStringLiteral("settings.set/settings.get accepted: ")
+		+ accepted.join(QStringLiteral(", ")) + QStringLiteral("; the config file now holds: ") + text.right(300)));
+
+	// Nothing reached the writer: the file still parses, which is what the next start needs.
+	QDomDocument doc;
+	QVERIFY2(doc.setContent(text), "a refused key reached the config file and broke its XML");
+
+	// A name the format can hold is still written and read back: names are refused, settings are not.
+	QCOMPARE(run(QStringLiteral("settings.get"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")}})
+		.result.value(QStringLiteral("value")).toString(), QStringLiteral("1"));
+	QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")},
+		{QStringLiteral("value"), before}}).ok);
+}
 void CustomAccessTest::theTunerReadsANote() {
 	// The input: the Dummy device captures nothing, so only this test's frames reach the tap (the master
 	// would also take the engine's own silent periods while the test runs).

@@ -72,6 +72,20 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! The error kind settings.set answers @a key with; InvalidArgs means the key was refused before any write.
+ControlErrorKind setKeyError(const QString& key)
+{
+	return run(QStringLiteral("settings.set"), {{QStringLiteral("key"), key},
+		{QStringLiteral("value"), QStringLiteral("1")}}).errorKind;
+}
+
+//! The error kind settings.get answers @a key with. Both commands split their key with the same function, so
+//! they must agree on what a config key is (Luna new-p14-58, BUG 11).
+ControlErrorKind getKeyError(const QString& key)
+{
+	return run(QStringLiteral("settings.get"), {{QStringLiteral("key"), key}}).errorKind;
+}
+
 //! Whether settings.get reports @a key as set at all (rather than defaulted).
 bool settingThere(const QString& key)
 {
@@ -190,6 +204,11 @@ private slots:
 
 	//! Retrying a failed final step that was removed from the saved workflow must not finish an empty run.
 	void retryingADeletedFinalWorkflowStepIsRefused();
+
+	//! Luna new-p14-58 BUG 11: a config key is written into the config file as an XML element name and an
+	//! attribute name, so a class or attribute name the format cannot hold (a space, a second slash, a
+	//! namespace colon) has to be refused instead of producing a file the next start cannot parse.
+	void aMalformedConfigKeyIsRefused();
 
 private:
 	QTemporaryDir m_dir;
