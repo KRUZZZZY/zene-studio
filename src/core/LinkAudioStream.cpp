@@ -432,7 +432,9 @@ std::string addressRefusal(const AudioStreamConfig& c)
 bool receivesFromAnyoneOnTheNetwork(const AudioStreamConfig& c)
 {
 	std::uint32_t bind = 0;
-	if (!c.receive || !c.peerAddress.empty() || !parseIpv4(c.bindAddress, bind)) { return false; }
+	std::uint32_t peer = 0;
+	if (!c.receive || (!c.peerAddress.empty() && parseIpv4(c.peerAddress, peer) && peer != 0)
+		|| !parseIpv4(c.bindAddress, bind)) { return false; }
 	return (bind >> 24) != 127;
 }
 

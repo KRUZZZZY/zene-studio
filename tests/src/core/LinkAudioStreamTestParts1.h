@@ -157,6 +157,9 @@ void LinkAudioStreamTest::receiveOnALanBindNeedsAPeer() {
 	QVERIFY2(why.find("peer") != std::string::npos, why.c_str());
 	QVERIFY(!stream.report().running);
 	QVERIFY(!stream.config().enabled);
+	c.peerAddress = "0.0.0.0";                   // the socket treats zero as no source filter
+	QVERIFY2(!stream.configure(c, &why), "an unspecified peer must not allow arbitrary LAN senders");
+	c.peerAddress.clear();
 	c.bindAddress = "127.0.0.2";                 // any 127/8 address is loopback: still local only
 	QVERIFY2(stream.configure(c, &why), why.c_str());
 	QVERIFY(stream.configure(AudioStreamConfig{}, &why));
