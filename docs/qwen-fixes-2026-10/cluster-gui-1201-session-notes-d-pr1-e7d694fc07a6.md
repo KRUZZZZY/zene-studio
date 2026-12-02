@@ -76,7 +76,8 @@ repaint trigger, before the grab.
 | family build (header consumers) | `cmake --build build --target NoteEditorFlTest NoteEditorStepInputTest CanvasKeyboardTest NoteGridTest StepGridPanelTest StepGridFillTest LaneReadoutTest PianoRollBenchmarkTest PanelShortcutsTest AccessibilityWalkTest DesignTokensTest TouchLayoutTest -j4` - `logs/build-12-family.log` | 0 |
 | family test | `ctest -R '^(NoteEditorTest\|NoteEditorFlTest\|NoteEditorStepInputTest\|CanvasKeyboardTest\|NoteGridTest\|StepGridPanelTest\|StepGridFillTest\|LaneReadoutTest\|PianoRollBenchmarkTest\|PanelShortcutsTest\|AccessibilityWalkTest\|DesignTokensTest\|TouchLayoutTest)$' --output-on-failure` - `logs/test-13-family.log` | 0 (13/13) |
 | zene (GUI harness) build | `cmake --build build --target zene -j4` - `logs/build-14-zene-fixed.log` | 0 |
-| GUI harness, after | `QT_QPA_PLATFORM=offscreen python3 logs/gui-shot.py build/zene logs/cluster-gui-1201-key-column.png <worktree>` - `logs/gui-shot-15-after.log`, `-16-after.log` | 0 (4/4 checks) |
+| GUI harness, after | `QT_QPA_PLATFORM=offscreen python3 logs/gui-shot.py build/zene logs/cluster-gui-1201-key-column.png <worktree>` - `logs/gui-shot-16-after.log` | 0 (4/4 checks) |
+| GUI harness, first attempt (kept: it is why the fold names no clip) | the same command - `logs/gui-shot-15-after.log` | 1 (`row_height=32`: folding with `clip` re-opened it and re-fit the rows, so the harness now folds without it) |
 | 4b export the product diff | `git diff -- src/gui/noteeditor/NoteEditorParts.cpp include/NoteEditorParts.h > logs/fix.patch` | 0 |
 | 4b reverse it | `git apply -R logs/fix.patch` | 0 |
 | 4b RED build | `cmake --build build --target NoteEditorTest zene -j4` - `logs/build-17-red-reverted.log` | 0 |
