@@ -98,7 +98,7 @@ Submit check on this branch (`logs/submit-2.log`, exit 0):
       PASS  gates (feature_check.py)
     RESULT: PASS - submit
 
-Re-run on the commit with the class-3 report edit (`logs/submit-4.log`, exit 0): the same five PASS
+Re-run with the report's later edits (`logs/submit-4.log`, exit 0): the same five PASS
 lines and `RESULT: PASS - submit`. The loop runs this check once more when the session ends.
 
 ## Other findings
