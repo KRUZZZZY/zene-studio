@@ -153,9 +153,9 @@ The mechanism is the one the two accepted capture harnesses use with the same fa
 (`tests/src/gui/TrackManagerCpuColumnCaptureTest.cpp`, `tests/src/gui/InspectorAddInsertCaptureTest.cpp`): the
 test asks the product's `window.screenshot` (`window: "active"`) first and, when the offscreen platform names no
 active top-level window, renders the panel with `QWidget::grab()` and says so in the log. `window.screenshot`
-itself refuses in a test process that builds no `MainWindow` (`src/gui/ControlCommandsShell.cpp:405-407`,
-`controlMainWindow() == nullptr` -> `noInterface`), which is why the fallback fired here and why the mechanism is
-recorded rather than claimed.
+itself refuses in a test process that builds no `MainWindow` (`src/gui/ControlCommandsShell.cpp:406-407`:
+`mainWindow()`, which is `controlMainWindow()`, is null -> `noInterface`), which is why the fallback fired here and
+why the mechanism is recorded rather than claimed.
 
 ## Files
 
