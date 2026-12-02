@@ -100,11 +100,10 @@ void NeuralAmpControlDialog::browseForModel()
 void NeuralAmpControlDialog::loadModel()
 {
 	const QString path = m_pathEdit->text().trimmed();
-	if (path.isEmpty())
-	{
-		return;
-	}
-	m_statusLabel->setText(tr("loading..."));
+	// An empty path asks for no model: the effect clears the one it published, the same request a
+	// saved setting without a model attribute makes. Returning early here left the previous model
+	// running while the field showed none, and the status kept naming the model it still ran.
+	m_statusLabel->setText(path.isEmpty() ? tr("no model loaded") : tr("loading..."));
 	m_controls->setModelPath(path);
 }
 
