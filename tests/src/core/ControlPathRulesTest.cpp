@@ -119,11 +119,11 @@ StateSaveFixture stateSaveFixture(const QTemporaryDir& dir)
 	};
 	const QString backslashes = native(QStringLiteral("exports/state.xpf"));
 	const QString unc = native(QStringLiteral("exports/state-unc.xpf"));
-	fixture.paths = {backslashes, dir.filePath(QStringLiteral("exports/state-slash.xpf")),
+	fixture.paths = QStringList{backslashes, dir.filePath(QStringLiteral("exports/state-slash.xpf")),
 		QStringLiteral("\\\\localhost\\") + unc.at(0) + QStringLiteral("$") + unc.mid(2)};
-	fixture.files = {backslashes, fixture.paths.at(1), unc};
+	fixture.files = QStringList{backslashes, fixture.paths.at(1), unc};
 #else
-	fixture.paths = {QStringLiteral("C:\\exports\\state.xpf"), QStringLiteral("D:/exports/state.xpf"),
+	fixture.paths = QStringList{QStringLiteral("C:\\exports\\state.xpf"), QStringLiteral("D:/exports/state.xpf"),
 		QStringLiteral("\\\\server\\share\\state.xpf")};
 	for (const QString& name : fixture.paths) { fixture.files.append(dir.filePath(name)); }
 #endif
