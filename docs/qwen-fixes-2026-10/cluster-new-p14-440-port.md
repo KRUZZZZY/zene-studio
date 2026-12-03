@@ -4,16 +4,39 @@ FIXED
 
 Finding (Luna's patrol, port of cluster `new-p10-4`): *"Project-file loop values can overflow during playback."*
 
+## Round 3: what the review sent back, and the correction
+
+Round 2 held each sum of the stored rotation offset at the 64-bit limit (`saturatedAdd`) and folded from the limit.
+That fixed the overflow and lost the phase: for a loop of three frames starting at 0, an offset of `INT64_MAX` and
+passes that begin 1 and 2 frames apart, both folded **from `INT64_MAX`** and started on the same loop frame. The
+review's counter-example is now a test (`aStoredOffsetKeepsEachPassesPhase`, `tests/src/core/AudioClipLoopTest.cpp:480`),
+and it fails on the round-2 code (`test-1-red.log`, `test-11-4b2-red.log`: *"the pass beginning 1 frames in played 0.2,
+expected 0.3"*).
+
+The sums are now **exact**. One helper, `sumFrames` (`src/core/ClipAudioLoop.cpp:62-85`), adds the three terms with
+unsigned 64-bit arithmetic (well defined, it wraps modulo 2^64) and reports which side of the range the true value is
+on:
+
+- **Inside** — the exact value, and `foldedFrom` (`:101-119`) passes it to `fold` unchanged, so before-the-loop,
+  inside-the-loop and folded positions behave exactly as they did.
+- **Above** — the true value is past the loop's end (the end is representable; that is checked first), so the frame is
+  the loop's start plus the remainder of the true position modulo the loop. Each term is reduced first
+  (`residueOf`, `:88-91`) and the three are added pairwise with a reduction after each add, so no unsigned sum can
+  wrap: exact for every 64-bit value, with no `__int128` and no undefined behaviour.
+- **Below** — 0, which is what `fold` already gives a position before the loop.
+
+Both call sites use that one helper: the render path (`SamplePlayHandle::snapshotAudioLoop`, `:294-311`, call at
+`:304`) and the rotation path (`rotated`, `:263-272`, call at `:272`). No loop, or a range whose end the frame count
+cannot hold, keeps `fold`'s clamp.
+
 ## Verdict and evidence
 
-**REAL on this line, and FIXED at the cause.** The audio-clip loop's three stored values (`loopfrom`,
-`loopframes`, `loopoffset`) are read from the project file as signed 64-bit source frames and clamped only to
-non-negative values; the playback path then added them together and narrowed them to the Sample's `int` frame
-fields. Both steps are undefined behaviour for the values a project file can hold. This is the defect cluster
-`new-p9-10` filed under "Other findings" and deferred to `new-p10-4`
-(`docs/qwen-fixes-2026-10/cluster-new-p9-10.md:37`); `new-p10-4` closed as NEEDS-CONTEXT because that worktree
-had no audio-clips feature (`docs/qwen-fixes-2026-10/cluster-new-p10-4.md:1-24`). This line has it, so the fix is
-made here.
+**REAL, and FIXED.** The audio-clip loop's three stored values (`loopfrom`, `loopframes`, `loopoffset`) are read from
+the project file as signed 64-bit source frames and clamped only to non-negative values; the playback path then added
+them together and narrowed them to the Sample's `int` frame fields. Both were undefined behaviour for the values a
+project file can hold. This is the defect cluster `new-p9-10` filed under "Other findings" and deferred to
+`new-p10-4` (`docs/qwen-fixes-2026-10/cluster-new-p9-10.md:37`); `new-p10-4` closed as NEEDS-CONTEXT because that
+worktree had no audio-clips feature (`docs/qwen-fixes-2026-10/cluster-new-p10-4.md:1-24`). This line has it.
 
 ### Where the values come from (project file, unconstrained)
 
@@ -22,163 +45,147 @@ made here.
 - `src/core/Clip.cpp:726` — `edits.audioLoopOffset = element.attribute("loopoffset", "0").toLongLong();` (no clamp at all;
   `toLongLong` saturates only at `INT64_MIN`/`INT64_MAX`).
 
-### Where they overflowed (before this change)
+### Where they overflowed (before this cluster's fix)
 
-- `src/core/ClipAudioLoop.cpp:45-49` (pre-fix `insideWindow`) — `start + frames <= sourceOut`. Both are the loaded
-  64-bit values, so the sum overflows. A range starting at `INT64_MAX - 16` for 64 frames wraps to a negative end,
-  which passes `<= sourceOut`, so `engaged()` (`:100-104`) reported a loop that is nowhere near the audio.
-- `src/core/ClipAudioLoop.cpp:101-105` (pre-fix `fold`) — the same addition in `end = audioLoopStart + audioLoopFrames`,
+- `src/core/ClipAudioLoop.cpp:126-131` (fixed `insideWindow`) — the pre-fix body compared `start + frames <= sourceOut`.
+  Both are the loaded 64-bit values, so the sum overflows; a range starting at `INT64_MAX - 16` for 64 frames wraps to
+  a negative end, which passed `<= sourceOut`, so `engaged()` (`:168-172`) reported a loop that is nowhere near the
+  audio.
+- `src/core/ClipAudioLoop.cpp:184-191` (`fold`, end guard) — the same addition in `end = audioLoopStart + audioLoopFrames`,
   and `position - audioLoopStart` with no guard on `position`.
-- `src/core/ClipAudioLoop.cpp:203-216` (pre-fix `snapshotAudioLoop`) — `in + audioLoopOffset + elapsed` (the offset is
-  unconstrained, and `elapsed` is non-zero for any pass that starts inside the clip), then the loop points and the
-  cursor were narrowed with `static_cast<int>` and handed to the Sample.
-- `src/core/Sample.cpp:220-226` — `Sample::render`'s `Loop::On` branch only wraps a cursor that is at or past the loop
-  end (`:225`); it has no lower bound. `:244` then indexes `m_buffer->data()[state->m_frameIndex]` unchecked, so a
-  narrowed negative or huge frame reads outside the buffer on the render thread.
+- The pass's start frame, `in + offset + elapsed` at `:304` and `:272` — the offset is unconstrained and `elapsed` is
+  non-zero for any pass that starts inside the clip; the narrowed result reached the Sample.
+- `src/core/Sample.cpp:220-226` — `Sample::render`'s `Loop::On` branch only wraps a cursor at or past the loop end
+  (`:225`); it has no lower bound. `:244` then indexes `m_buffer->data()[state->m_frameIndex]` unchecked, so a narrowed
+  negative or huge frame reads outside the buffer on the render thread.
 
-### What the regression shows on the unmodified tree (RED, `test-1-red.log`, EXIT=8)
+### What the regression shows on the pre-fix code (RED)
+
+`test-1-red.log`, `test-11-4b2-red.log`, EXIT=8, identical:
 
 ```
-FAIL!  : AudioClipLoopTest::aLoopRangeTheStoredFrameCountCannotHoldDoesNotPlay() '!audioloop::engaged(*subject)' returned FALSE. ()
-   Loc: [../../tests/src/core/AudioClipLoopTest.cpp(439)]
-FAIL!  : AudioClipLoopTest::aLoopOffsetTheStoredFrameCountCannotHoldStaysInsideTheLoop() 'buffer[2][0] >= stepLevel(4) - 0.003f && buffer[2][0] <= stepLevel(7) + 0.003f' returned FALSE. (the pass began outside its loop, at level 0.05)
-   Loc: [../../tests/src/core/AudioClipLoopTest.cpp(464)]
+FAIL!  : AudioClipLoopTest::aStoredOffsetKeepsEachPassesPhase() 'std::abs(heard - expected) < 1e-4f' returned FALSE. (the pass beginning 1 frames in played 0.2, expected 0.3)
+   Loc: [../../tests/src/core/AudioClipLoopTest.cpp(529)]
+FAIL!  : AudioClipLoopTest::aStoredOffsetKeepsEachPassesPhase() 'std::abs(heard - expected) < 1e-4f' returned FALSE. (the pass beginning 2 frames in played 0.2, expected 0.1)
+   Loc: [../../tests/src/core/AudioClipLoopTest.cpp(529)]
+FAIL!  : AudioClipLoopTest::aStoredOffsetKeepsTheRotationsPhase() Compared values are not the same
+   Actual   (after.audioLoopOffset): 3157
+   Expected (std::int64_t{7})      : 7
+   Loc: [../../tests/src/core/AudioClipLoopTest.cpp(513)]
 ```
 
-The second line is the audible half: level `0.05` is the staircase's frame 0, the clip's intro, so the wrapped
-negative position had pinned the pass there instead of inside the loop the project authored.
-
-## The fix (`src/core/ClipAudioLoop.cpp`, 1 product file)
-
-1. `saturatedAdd()` (`:42-51`) — `a + b` held at the 64-bit limits. Used at both sites that add the stored
-   `loopoffset` into a frame position: `rotated()` (`:201-203`, the control path) and
-   `SamplePlayHandle::snapshotAudioLoop()` (`:231-234`, the render path).
-2. `insideWindow()` (`:53-64`) — the end is compared as a DISTANCE, never as a sum:
-   `start >= in && start <= out && frames <= out - start`. Equivalent to the old test for every range that fits
-   (so `withLoop`/`engaged` accept exactly what they accepted), and defined for every range that does not.
-3. `fold()` (`:116-127`) — a range whose end does not fit the 64-bit frame count is not a loop: it returns the
-   position itself, as it already did for `frames <= 0`. The subtraction is guarded by the branch
-   (`position >= end > start`), so it cannot overflow either.
-
-After 2 and 3, `snapshotAudioLoop`'s narrowing at `:236-237` and `:239` is bounded: `engaged()` has proved
-`0 <= start` and `start + frames <= sourceOut`, and `fold()` returns a frame in `[0, sourceOut]`, so every value
-handed to `setAllPointFrames`/`setFrameIndex` is already inside the buffer that `Sample::render` indexes. The
-premise the function already relied on for `sampleSize()` — a Sample's frame fields are `int` — is unchanged.
-
-Realtime (I8): two `TimePos`/int comparisons in `insideWindow`, two compares and a modulo in `fold`, and one
-saturating add — no allocation, free, lock, wait, log or Qt call, and nothing new per period. No undo step
-changed, no control command added, no serialisation changed (old projects load exactly as before: the loader is
-untouched, so a stored loop is still read and saved verbatim and an ordinary project's bytes and render are
-unchanged).
+Three frames of a 0.1/0.2/0.3 staircase: a pass that begins one frame later must play the next frame (0.3, 0.1), and a
+rotation by 8 ticks off a 24-tick loop must leave a 7-frame phase, whatever offset the file holds.
 
 ## Test matrix (procedure step 3)
 
 | Path | Test |
 | --- | --- |
-| Normal path | `aLoopedClipRepeatsItsLoopAcrossTheClip` (an ordinary loop still engages and repeats; unchanged, passes) and `aLoopOffsetTheStoredFrameCountCannotHoldStaysInsideTheLoop` asserts `engaged()` is true for the valid range it corrupts only by offset |
-| Failure (the bug), both bound values | `aLoopRangeTheStoredFrameCountCannotHoldDoesNotPlay`: `loopfrom = INT64_MAX-16`, `loopframes = 64` restored from a project element → not engaged, `fold` names the position itself, render identical to the no-loop render |
-| Failure (the bug), the rotation offset | `aLoopOffsetTheStoredFrameCountCannotHoldStaysInsideTheLoop`: valid loop, `loopoffset = INT64_MAX`, a pass that begins 16 ticks inside the clip → the pass starts on the loop's own audio (steps 4..7), not on the intro |
-| Exhaustion | the same two cases use the extreme representable values (`INT64_MAX-16`, `INT64_MAX`); no loop iteration is unbounded, the fold is one modulo |
-| Reconfiguration | `aLoopOutsideTheTrimmedWindowIsNotEngaged` re-configures the window and re-engages (passes); `theLoopIsAnAdditiveAttributeAndUndoes` sets, undoes and clears the loop (passes) |
-| Audio-thread constraints | `theLoopedRenderAllocatesNothing` (allocation probe on the looped render, passes); the fix itself adds only comparisons and one saturating add |
-| Supported platforms | `std::numeric_limits`, `std::max`, plain `int64_t` arithmetic; no `__int128`, no Qt-6-only API, no `windows.h` name |
+| Normal path | `aLoopedClipRepeatsItsLoopAcrossTheClip` (an ordinary loop still engages and repeats; unchanged); `aStoredOffsetKeepsEachPassesPhase`'s first pass, whose sum (`INT64_MAX` with nothing elapsed) is Inside and folds through `fold` unchanged |
+| Failure, the two bounds | `aLoopRangeTheStoredFrameCountCannotHoldDoesNotPlay` (`tests/…/AudioClipLoopTest.cpp:432`): `loopfrom = INT64_MAX-16`, `loopframes = 64` restored from a project element → not engaged, `fold` names the position itself, render identical to the no-loop render |
+| Failure, the offset on the render path | `aStoredOffsetKeepsEachPassesPhase` (`:480`): a 3-frame 0.1/0.2/0.3 buffer at the output rate, loop `[0,3)`, `loopoffset = INT64_MAX`, three passes whose windows start 0, 1 and 2 source frames in — the first rendered frame must be 0.2, 0.3, 0.1 (phases 1, 2, 0 of the loop) |
+| Failure, the offset on the rotation path | `aStoredOffsetKeepsTheRotationsPhase` (`:497`): `buildTrimmed` (in-point 6300), loop `[in, in+3*step)`, offset `INT64_MAX`, `note.rotate` by 8 ticks → `after.audioLoopOffset == 7` and `fold(after, in + 7) == 6307` |
+| Inside and below the range | `aRotationByIntMinTurnsByItsWidenedMagnitude`, `aProjectFileCannotSupplyANegativeLoopStart`, `aLoopOffsetTheStoredFrameCountCannotHoldStaysInsideTheLoop` — unchanged, passing: the Inside branch is `fold` itself, the Below branch is the 0 `fold` already returned |
+| Exhaustion | the extreme representable values (`INT64_MAX-16`, `INT64_MAX`, `INT_MIN` rotations); `sumFrames` covers all three carries of a three-term sum, and the Above branch reduces each term before adding, so no intermediate can wrap |
+| Reconfiguration | `aLoopOutsideTheTrimmedWindowIsNotEngaged` re-trims and re-engages (passing); `theLoopIsAnAdditiveAttributeAndUndoes` sets, undoes and clears the loop (passing) |
+| Audio-thread constraints | `theLoopedRenderAllocatesNothing` (allocation probe on the looped render, passing); the fix adds unsigned adds, compares and two signed `%` — no allocation, lock, wait or log |
+| Supported platforms | `std::uint64_t` wrapping, signed `%`, `std::numeric_limits`; no `__int128`, no compiler builtins, no Qt-6-only API. The one narrowing (`static_cast<std::int64_t>(low)` for `low >= 2^63`) is C++20's modulo conversion |
 
-Prerequisites checked before editing: the `AudioClipLoopTest` target exists and builds
-(`tests/CMakeLists.txt:1236`), `src/core/ClipAudioLoop.cpp` is registered as a fork-NEW file
-(`tests/fork-sources.txt:1727`, `tests/all-sources.txt:1647`) so no `upstream-modifications.txt` entry is needed,
-and the `SamplePlayHandle(SampleClip*, SampleWindow)` seam used by the second test is public
-(`include/SamplePlayHandle.h:72`).
+Prerequisites checked before editing: the `AudioClipLoopTest` target exists and builds (`tests/CMakeLists.txt:1236`),
+`src/core/ClipAudioLoop.cpp` is registered as a fork-NEW file (`tests/fork-sources.txt:1727`,
+`tests/all-sources.txt:1647`), so no `upstream-modifications.txt` entry is needed, and the
+`SamplePlayHandle(SampleClip*, SampleWindow)` seam the phase test drives is public (`include/SamplePlayHandle.h:72`).
 
 ## Commands and exit codes
 
 Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p14-440-port`; logs in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-440-port.r2/logs`.
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-440-port.r3/logs`.
 
 | Step | Command | EXIT | Log |
 | --- | --- | ---: | --- |
-| build, baseline | `cmake --build build --target zene AudioClipLoopTest -j4` | 0 | `build-1.log` |
-| baseline test | `cd build/tests && ctest -R AudioClipLoopTest --output-on-failure` | 0 | `test-0-baseline.log` (1/1 passed) |
-| RED build (tests only, no product change) | `cmake --build build --target zene AudioClipLoopTest -j4` | 0 | `build-2-red.log` |
-| RED run | `cd build/tests && ctest -R AudioClipLoopTest --output-on-failure` | **8** | `test-1-red.log` (2 failed, quoted above) |
-| GREEN build | `cmake --build build --target zene AudioClipLoopTest -j4` | 0 | `build-3-green.log` |
+| RED build (tests only, product unchanged) | `cmake --build build --target zene AudioClipLoopTest -j4` | 0 | `build-1-red.log` |
+| RED run | `cd build/tests && ctest -R AudioClipLoopTest --output-on-failure` | **8** | `test-1-red.log` (18 passed, 2 failed; quoted above) |
+| GREEN build | `cmake --build build --target zene AudioClipLoopTest -j4` | 0 | `build-2-green.log` |
 | GREEN run | `cd build/tests && ctest -R AudioClipLoopTest --output-on-failure` | 0 | `test-2-green.log` |
-| GREEN slots proved to run | `cd build/tests && ctest -R AudioClipLoopTest -V` | 0 | `test-3-green-verbose.log` (`PASS : ...aLoopRange...`, `PASS : ...aLoopOffset...`, `Totals: 18 passed, 0 failed, 0 skipped`) |
-| family build | `cmake --build build --target SampleClipWindowTest SampleClipWindowRemainderTest ClipConsolidateTest ControlSessionRecordLandPlaybackTest -j4` | 0 | `build-4-family.log` |
-| family run | `cd build/tests && ctest -R "AudioClipLoopTest\|SampleClipWindowTest\|SampleClipWindowRemainderTest\|ClipConsolidateTest\|ControlSessionRecordLandPlaybackTest" --output-on-failure` | 0 | `test-7-family.log` (5/5 passed) |
-| 4b — reverse the product fix | `git diff -- src/core/ClipAudioLoop.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` | 0 | `test-8-4b-revert.log` |
-| 4b RED build | `cmake --build build --target zene AudioClipLoopTest -j4` | 0 | `build-5-4b-red.log` |
-| 4b RED run | `cd build/tests && ctest -R AudioClipLoopTest --output-on-failure` | **8** | `test-9-4b-red.log` (the same two failures) |
-| 4b — reapply | `git apply .../logs/fix.patch` | 0 | `test-10-4b-reapply.log` |
-| 4b GREEN build | `cmake --build build --target zene AudioClipLoopTest -j4` | 0 | `build-6-4b-green.log` |
-| 4b GREEN run | `cd build/tests && ctest -R AudioClipLoopTest --output-on-failure` | 0 | `test-11-4b-green.log` |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-1.log` |
+| GREEN slots proved to run | `cd build/tests && ctest -R AudioClipLoopTest -V` | 0 | `test-3-green-verbose.log` (`Totals: 20 passed, 0 failed, 0 skipped`; all four slots `PASS`) |
+| family run | `cd build/tests && ctest -R "AudioClipLoopTest\|SampleClipWindowTest\|SampleClipWindowRemainderTest\|ClipConsolidateTest\|ControlSessionRecordLandPlaybackTest" --output-on-failure` | 0 | `test-4-family.log` (5/5 passed) |
+| 4b — reverse the product fix (first cycle, pre-split code) | `git diff -- src/core/ClipAudioLoop.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` | 0 | `test-5-4b-revert.log` |
+| 4b RED build / run (first cycle) | `cmake --build build --target zene AudioClipLoopTest -j4`; `ctest -R AudioClipLoopTest --output-on-failure` | 0 / **8** | `build-3-4b-red.log`, `test-6-4b-red.log` |
+| 4b — reapply (first cycle) | `git apply .../logs/fix.patch` | 0 | `test-7-4b-reapply.log` |
+| 4b GREEN build / run (first cycle) | `cmake --build …`; `ctest -R AudioClipLoopTest --output-on-failure` | 0 / 0 | `build-4-4b-green.log`, `test-8-4b-green.log` |
+| gate (before the complexity split) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **1** | `gate-1.log` (`FAIL complexity`: `sumFrames` CCN 11) |
+| complexity repair: `isNegative` extracted from `sumFrames` | no behaviour change | — | `src/core/ClipAudioLoop.cpp:56` |
+| rebuild + rerun after the split | `cmake --build …`; `ctest -R AudioClipLoopTest --output-on-failure` | 0 / 0 | `build-5-green.log`, `test-9-green.log` |
+| gate (final) | `python3 …/feature_check.py <worktree>` | 0 | `gate-2.log` (`RESULT: PASS`, 8/8 rows) |
+| 4b — reverse the final fix | `git diff -- src/core/ClipAudioLoop.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` | 0 | `test-10-4b2-revert.log` |
+| 4b RED build / run (final) | `cmake --build …`; `ctest -R AudioClipLoopTest --output-on-failure` | 0 / **8** | `build-6-4b2-red.log`, `test-11-4b2-red.log` (18 passed, 2 failed; the same three lines) |
+| 4b — reapply (final) | `git apply .../logs/fix.patch` | 0 | `test-12-4b2-reapply.log` |
+| 4b GREEN build / run (final) | `cmake --build …`; `ctest -R AudioClipLoopTest --output-on-failure` | 0 / 0 | `build-7-4b2-green.log`, `test-13-4b2-green.log` |
 
-`gate-1.log` prints `RESULT: PASS` with all eight rows `PASS` (`fork-sources`, `all-sources-reproduce`,
+`gate-2.log` prints `RESULT: PASS` with all eight rows `PASS` (`fork-sources`, `all-sources-reproduce`,
 `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`).
+`gate-1.log` is the run before the complexity split and is kept because the split happened after it.
 
 ## Changes
 
-- `src/core/ClipAudioLoop.cpp` — `saturatedAdd`; `insideWindow` distance form; `fold` end guard; both
-  offset sums saturated.
-- `tests/src/core/AudioClipLoopTest.cpp` — two new slots (the regression), no existing assertion touched.
+- `src/core/ClipAudioLoop.cpp` — `insideWindow` compares the window's end as a distance (round 1); `fold` refuses an end
+  the frame count cannot hold (round 1); `sumFrames` / `residueOf` / `foldedFrom` replace round 2's `saturatedAdd` and
+  fold the true, exact sum (round 3), used by both the render path and the rotation path; `isNegative` extracted so
+  `sumFrames` stays under the complexity gate.
+- `tests/src/core/AudioClipLoopTest.cpp` — four new slots and three small fixtures (`cycle`, `buildCycle`,
+  `firstFrameOfPass`/`expectFirstFrame`); no existing assertion touched.
 
 ## Other findings
 
-- The comment `insideWindow` carried before this change (`src/core/ClipAudioLoop.cpp:44` pre-fix) claimed "Both
-  operands are 64-bit (frames is at most f_cnt_t's range), so the sum cannot overflow", and
+- The comment `insideWindow` carried before this cluster (`src/core/ClipAudioLoop.cpp:44` pre-fix) claimed "Both operands
+  are 64-bit (frames is at most f_cnt_t's range), so the sum cannot overflow", and
   `docs/qwen-fixes-2026-10/cluster-new-p16-326.md:23` describes the same test as being "in 64-bit". Both were wrong:
   the operands are the project file's 64-bit values, not frame counts. The comment is corrected and the test is now
   overflow-free.
-- `src/core/Clip.cpp:726` still loads `loopoffset` with no bound at all. It is harmless now (every use saturates or
-  folds), but a loader-side bound would reject the data earlier; a real bound needs the clip's sample frame range,
-  which the loader does not have, so it was left alone rather than guessed.
+- `src/core/Clip.cpp:726` still loads `loopoffset` with no bound at all. It is harmless now (every use is exact), but a
+  loader-side bound would reject the data earlier; a real bound needs the clip's sample frame range, which the loader
+  does not have, so it was left alone rather than guessed.
 
 ## Self-check
 
-The completion check (`submit_check.py`, `submit-1.log`, `RESULT: PASS`, EXIT=0) asks five questions; each is
-answered here by the matching item below.
-
-- **ASK: "The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** — RED:
-  `git diff -- src/core/ClipAudioLoop.cpp > logs/fix.patch && git apply -R logs/fix.patch` EXIT=0
-  (`test-8-4b-revert.log`), `cmake --build build --target zene AudioClipLoopTest -j4` EXIT=0
-  (`build-5-4b-red.log`), `cd build/tests && ctest -R AudioClipLoopTest --output-on-failure` **EXIT=8**
-  (`test-9-4b-red.log`, both new slots failing with the messages quoted above). GREEN: `git apply logs/fix.patch`
-  EXIT=0 (`test-10-4b-reapply.log`), build EXIT=0 (`build-6-4b-green.log`), ctest EXIT=0 (`test-11-4b-green.log`).
-  The same two slots also fail on the untouched tree (`test-1-red.log`, EXIT=8) and pass in the verbose run
-  (`test-3-green-verbose.log`, EXIT=0, `PASS` for both, `Totals: 18 passed, 0 failed, 0 skipped`).
+- **ASK: "The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** — Final
+  cycle, on the code that is committed: `git diff -- src/core/ClipAudioLoop.cpp > logs/fix.patch && git apply -R
+  logs/fix.patch` EXIT=0 (`test-10-4b2-revert.log`), `cmake --build build --target zene AudioClipLoopTest -j4` EXIT=0
+  (`build-6-4b2-red.log`), `ctest -R AudioClipLoopTest --output-on-failure` **EXIT=8** (`test-11-4b2-red.log`: 18
+  passed, 2 failed, the three lines quoted above); `git apply logs/fix.patch` EXIT=0 (`test-12-4b2-reapply.log`), build
+  EXIT=0 (`build-7-4b2-green.log`), ctest EXIT=0 (`test-13-4b2-green.log`). The same three failures were seen before
+  any product change (`test-1-red.log`) and in the first 4b cycle (`test-6-4b-red.log`).
 - **ASK: "The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
-  uses)."** — No clock, sleep, thread or retry. The values are injected, not timed: the first slot restores a fixed
-  project element (`loopfrom = INT64_MAX-16 = 9223372036854775791`, `loopframes = 64`,
-  `loopoffset = INT64_MAX-32 = 9223372036854775775`) into a clip built from a fixed 64-tick staircase buffer, and
-  asserts `engaged()`, `fold(1000) == 1000` and that the export equals the no-loop export. The second slot injects the pass
-  through the public seam `SamplePlayHandle(SampleClip*, const SampleWindow&)` (`include/SamplePlayHandle.h:72`) with
-  a fixed window starting 16 ticks in, and reads the first rendered frames. `initTestCase` stops the dummy audio
-  device (`Engine::audioEngine()->audioDev()->stopProcessing()`), so the pass runs on one thread with no device
-  callback. Both slots passed twice (before the 4b revert and after it) with identical values.
+  uses)."** — No clock, sleep, thread or retry. The phase slot builds a 3-frame 0.1/0.2/0.3 source at the engine's own
+  output rate (so the resampler ratio is exactly 1 and a rendered frame is the source frame), stores
+  `audioLoopStart = 0`, `audioLoopFrames = 3`, `audioLoopOffset = INT64_MAX` through `setClipEdits`, and drives three
+  passes through the public seam `SamplePlayHandle(SampleClip*, const SampleWindow&)`
+  (`include/SamplePlayHandle.h:72`) with windows starting 0, 1 and 2 frames in. The rotation slot uses the fixed
+  `buildTrimmed` fixture (in-point 6300, asserted) and a fixed 8-tick rotation. `initTestCase` stops the dummy audio
+  device (`Engine::audioEngine()->audioDev()->stopProcessing()`), so each pass runs on one thread. Both slots were run
+  twice in each direction and produced identical numbers.
 - **ASK: "The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
-  consistent."** — The three uses of the loaded values were each fixed where the arithmetic happens
-  (`insideWindow` for `engaged`/`withLoop`, `fold` for both folds, `saturatedAdd` for the two offset sums; all four
-  are in `src/core/ClipAudioLoop.cpp`, no header changed). Callers checked: `engaged` (`:100-105`, used by
-  `SampleTrack::play`'s window choice and by `snapshotAudioLoop`), `withLoop` (`:137-163`, `clip.set_loop`),
-  `rotated` (`:195-215`, `note.rotate`), `window` (`:129-135`). The narrowing in `snapshotAudioLoop` (`:236-239`)
-  is bounded by the two fixed functions: `engaged()` proves `0 <= start` and `start + frames <= sourceOut`, and
-  `fold()` returns a frame in `[0, sourceOut]`, so every value handed to the Sample is inside its buffer. The
-  `sampleSize()` narrowing on the same line is the pre-existing `int` premise of the Sample's own frame fields.
+  consistent."** — Every use of the loaded values goes through the two fixed predicates or the one exact fold:
+  `insideWindow` (`:126-131`) for `engaged` (`:168-172`, read by `SampleTrack::play`'s window choice and by
+  `snapshotAudioLoop`) and `withLoop` (`:205-231`, `clip.set_loop`); `fold` (`:184-191`) for a single position;
+  `foldedFrom` (`:101-119`) for the three-term sums at both call sites — the render path (`:304`) and the rotation path
+  (`:272`). `window` (`:197-203`) only adds frame positions that cannot leave the range. The narrowing in
+  `snapshotAudioLoop` (`:306-309`) is bounded: `engaged` proves `0 <= start` and `start + frames <= sourceOut`, and
+  `foldedFrom` returns a frame in `[0, sourceOut]`.
 - **ASK: "No collateral damage: old projects and saved data still load as before, and any limit or check you added
-  does not hit other callers that legitimately exceed it."** — The loader (`src/core/Clip.cpp:722-727`) and the
-  writer are untouched, so a project still loads and re-saves exactly its own bytes. `insideWindow`'s new form is
-  equivalent to the old one for every range that does not overflow (`start + frames <= out` ⟺
-  `start <= out && frames <= out - start`), and `fold`'s guard only fires where the old code would have overflowed,
-  so no playable loop is rejected. Evidence: the family run `test-7-family.log` EXIT=0 (5/5) and the 18 slots of
-  `AudioClipLoopTest` pass, including the set/undo/clear and the trimmed-window cases; no new control command, no
-  new undo step.
-- **ASK: "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
-  shows it."** — Not applicable: the verdict is FIXED.
-- **Verdict backed by evidence:** REAL. `src/core/Clip.cpp:722-726` (the values), `src/core/ClipAudioLoop.cpp:45-49`
-  and `:101-105` and `:203-216` (the overflowing arithmetic, pre-fix line numbers in the diff), and the RED log
-  quoted above, which shows `engaged()` accepting a range no frame position holds.
-- **Realtime, undo, commands:** comparisons and one saturating add on the pass path; `theLoopedRenderAllocatesNothing`
-  passes; no undo step, no command, no serialisation change.
-- **Registration and gates:** `src/core/ClipAudioLoop.cpp` was already a fork-NEW registered file; the test file
-  already existed. `gate-1.log`: `RESULT: PASS`, EXIT=0.
-
+  does not hit other callers that legitimately exceed it."** — The loader (`src/core/Clip.cpp:722-727`) and the writer
+  are untouched, so a project loads and re-saves exactly its own bytes. `insideWindow`'s distance form is equivalent to
+  the old test for every range that does not overflow, `fold`'s guard only fires where the old code overflowed, and
+  `foldedFrom`'s Inside branch *is* `fold`, so every playable loop keeps its behaviour. Evidence: `test-4-family.log`
+  EXIT=0 (5/5) and all 20 slots of `AudioClipLoopTest` passing (`test-3-green-verbose.log`,
+  `test-13-4b2-green.log`), including the set/undo/clear and trimmed-window cases.
+- **ASK: "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
+  it."** — Not applicable: the verdict is FIXED.
+- **The round-2 review's counter-example:** loop start 0, length 3, offset `INT64_MAX`, elapsed 1 and 2. With the
+  exact arithmetic the residues are `(0 + 1 + 1) mod 3 = 2` and `(0 + 1 + 2) mod 3 = 0`, i.e. frames 2 and 0 — the
+  0.3 and 0.1 the test asserts — where the saturated sum gave frame 1 for both. `test-3-green-verbose.log` shows the
+  slot passing.
+- **Realtime, undo, commands:** unsigned adds, compares and two signed `%` on the pass path;
+  `theLoopedRenderAllocatesNothing` passes; no undo step, no control command, no serialisation change.
+- **Registration and gates:** `src/core/ClipAudioLoop.cpp` was already a fork-NEW registered file; the test file already
+  existed. `gate-2.log`: `RESULT: PASS`, EXIT=0.
