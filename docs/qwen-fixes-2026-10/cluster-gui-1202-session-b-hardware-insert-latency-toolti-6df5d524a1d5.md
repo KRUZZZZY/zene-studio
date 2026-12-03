@@ -157,6 +157,11 @@ passing runs.
   shows `Command ID: mixer.hardware_insert` under the fields (the finding's own observation), the second does not.
   Drivers: `test-14-before-shot.log` and `test-15-after-shot.log`, both `SHOT_EXIT=0` (3 passed, 0 failed, 0 skipped).
   The after picture is byte-for-byte the earlier `hardware-insert-form.png`, so the two independent builds agree.
+- `logs/shots/s1/zene-hardware-io-mixer.png` - the re-verification run of the control-socket harness (`logs/gui-4.log`,
+  `GUI_EXIT=0`, 5/5): the real `zene` with the mixer on screen, captured by `window.screenshot`, and the same driver
+  read `mixer.hardware_get` back for the channel the submenu is built for. Its sha256 is
+  `e02d6f071c5c490b2326a181c04d68b11e46031b068fb7245aa64b29657ef3ad` - byte-identical to the earlier
+  `zene-hardware-io-mixer.png`, so the app-level picture reproduces too.
 
 ## Re-verification (independent session, same branch)
 
@@ -179,6 +184,7 @@ generated patch, and the picture pair was captured in those two builds.
 | Before picture, product reverted | `git apply -R logs/fix.patch`, `cmake --build build --target zene RealtimeExportMenuTest -j4 > logs/build-11-before-shot.log`, then `cd build/tests && QT_QPA_PLATFORM=offscreen ZENE_HARDWARE_INSERT_FORM_SHOT=logs/shots/hardware-insert-form-before.png ./RealtimeExportMenuTest theHardwareInsertFormIsTheCommandsOwnForm > logs/test-14-before-shot.log` | `REVERT_EXIT=0`, `BUILD_EXIT=0`, `SHOT_EXIT=0` (3 passed) |
 | After picture, fix re-applied | `git apply logs/fix.patch`, `cmake --build build --target zene RealtimeExportMenuTest MixerWindowsTest CommandFormTest MasteringReleaseGuiTest -j4 > logs/build-12-after-shot.log`, then the same slot with `...-after.png` `> logs/test-15-after-shot.log` | `APPLY_EXIT=0` (status clean), `BUILD_EXIT=0`, `SHOT_EXIT=0` (3 passed) |
 | Final family | `cd build/tests && ctest -R '^(RealtimeExportMenuTest\|MixerWindowsTest\|CommandFormTest\|MasteringReleaseGuiTest)$' --output-on-failure > logs/test-16-final-family.log` | `CTEST_EXIT=0` (4/4) |
+| GUI harness, control socket | `cd <logs> && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<worktree>/tests python3 <logs>/gui-drive.py <worktree>/build/zene <logs>/shots/s1 <worktree>/tests > logs/gui-4.log` | `GUI_EXIT=0` (5/5 checks, `PASS: gui-1202 hardware insert driver`) |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-3.log` | `GATES_EXIT=0`, `RESULT: PASS` (8 PASS, 0 FAIL) |
 | Completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-b-hardware-insert-latency-toolti-6df5d524a1d5 > logs/submit-3.log` | `SUBMIT_EXIT=0`, `RESULT: PASS - submit` |
 
