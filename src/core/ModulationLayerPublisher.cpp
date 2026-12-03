@@ -174,17 +174,15 @@ double ModulationLayerPublisher::sinceTrigger(int modulator, int triggerTrack, d
 	return at < 0.0 || seconds < at ? 0.0 : seconds - at;
 }
 
-void ModulationLayerPublisher::publishView(ModulationAudioView& staged)
+void ModulationLayerPublisher::retireTargets()
 {
-	ModulationAudioView view;
-	view.sources = m_runtime.sources;
-	view.sourceCount = m_runtime.sourceCount;
-	view.entryCount = m_runtime.entryCount;
 	for (std::size_t slot = 0; slot < m_watch.size(); ++slot)
 	{
-		// Every slot is re-issued: a view published before this edit carries
-		// the old tokens, so it skips the slot rather than writing a target
-		// that may since have been re-bound.
+		// Closed and drained BEFORE the edit's callback, which restores
+		// (writeModulationBase) and re-captures the targets' bases: an audio
+		// block still holding the published view must not write a target
+		// between that restore and the republish. One slot at a time: a later
+		// slot stays open while an earlier one drains.
 		auto& writers = m_targetWriters[slot];
 		std::uint64_t writerState = writers.load(std::memory_order_acquire);
 		while ((targetWriterState(writerState) & targetClosingBit) == 0)
@@ -207,6 +205,22 @@ void ModulationLayerPublisher::publishView(ModulationAudioView& staged)
 		QObject::disconnect(m_instrumentWatch[slot]);
 		m_instrumentWatch[slot] = QMetaObject::Connection{};
 		m_alive[slot].store(0, std::memory_order_release);
+	}
+}
+
+void ModulationLayerPublisher::publishView(ModulationAudioView& staged)
+{
+	ModulationAudioView view;
+	view.sources = m_runtime.sources;
+	view.sourceCount = m_runtime.sourceCount;
+	view.entryCount = m_runtime.entryCount;
+	for (std::size_t slot = 0; slot < m_watch.size(); ++slot)
+	{
+		// Every slot's gate was closed by retireTargets() before the edit's
+		// callback, so each one is re-issued here: a view published before
+		// this edit carries the old tokens, so it skips the slot rather than
+		// writing a target that may since have been re-bound.
+		auto& writers = m_targetWriters[slot];
 		if (slot >= static_cast<std::size_t>(m_runtime.entryCount)) { continue; }
 
 		const ModulationRuntime::Entry& from = m_runtime.entries[slot];
