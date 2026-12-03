@@ -69,6 +69,8 @@ pub enum Kind {
     Points(&'static str),
     /// Paths separated by `;`, sent as a list.
     Paths,
+    /// W14: whole numbers separated by `,` or spaces, sent as a list (empty: the argument is left out).
+    Ints,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -202,11 +204,11 @@ pub fn tool(cmd: &str) -> Option<&'static Tool> {
 
 /// Every form: W4's and W7's (`w7.rs`).
 pub fn all() -> impl Iterator<Item = &'static Tool> {
-    TOOLS.iter().chain(crate::w7::W7_TOOLS.iter())
+    TOOLS.iter().chain(crate::w7::W7_TOOLS.iter()).chain(crate::w14_tools::W14_TOOLS.iter())
 }
 
 /// The sections of the note tools list, in order.
-pub const NOTE_GROUPS: &[&str] = &["Pitch", "Timing", "Velocity", "Pattern", "Expression"];
-pub const HARMONY_GROUPS: &[&str] = &["Scale", "Chord track", "Tuning"];
+pub const NOTE_GROUPS: &[&str] = &["Pitch", "Timing", "Velocity", "Pattern", "Expression", "One note", "Clipboard", "Live take", "Seed"];
+pub const HARMONY_GROUPS: &[&str] = &["Scale", "My scales", "Chord track", "Tuning"];
 pub const LAUNCHER_GROUPS: &[&str] = &["Launcher", "Setlist"];
 pub const CELL_GROUPS: &[&str] = &["Cell", "Scene"];

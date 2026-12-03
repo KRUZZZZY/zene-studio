@@ -198,6 +198,7 @@ pub fn field_value(s: &App, tl: &Tool, fd: &Field, text: &str) -> Result<Option<
             json!(pts)
         }
         Kind::Paths => json!(text.split(';').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>()),
+        Kind::Ints => json!(text.split([',', ' ']).filter(|p| !p.is_empty()).map(|p| p.parse::<i64>().map_err(|_| format!("{label}: \"{p}\" is not a whole number (not sent)"))).collect::<Result<Vec<_>, _>>()?),
     };
     if let (Some(x), Kind::Ticks | Kind::SignedTicks | Kind::Key | Kind::Pos | Kind::ClipPos) = (v.as_f64(), fd.kind) {
         check_range(view, tl.cmd, fd.name, label, x)?;
@@ -362,6 +363,7 @@ impl App {
                         if tl.cmd == "note.select_where" {
                             self.tools.adopt = self.pr_geometry().map(|g| g.0);
                         }
+                        crate::w14_tools::before(self, tl);
                         self.send_ask(ask, tl.journal.then_some(tl.title));
                     }
                     Err(e) => self.status = e,
@@ -466,6 +468,9 @@ impl App {
         w.extend(self.ctl_wants());
         // W16: the comp list (the Lists tab) reads the take lanes too.
         w.extend(crate::w16::tool_wants(self));
+        // W14: mute states for the Mute tool; the engine's chords while the key-marker menu is open.
+        w.extend(crate::roll_tools::wants(self));
+        w.extend(crate::key_marks::wants(self));
         // W12: launcher changes are spoken while the transport plays (`speech.rs`).
         w.extend(crate::speech::tools_wants(self));
         w.sort();

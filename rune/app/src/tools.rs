@@ -31,6 +31,8 @@ pub enum ToolKey {
     Scale(Option<ClipId>),
     /// `scale.list`: the scales and keys the engine knows.
     ScaleList,
+    /// W14: `scale.list {include_chords}`: the engine's chords too (the key markers' "mark chord").
+    ChordShapes,
     /// `note.step_get_state {clip, step_ticks}` (engine ticks a step).
     Steps(ClipId, i64),
     KeyNames(TrackId),
@@ -66,7 +68,7 @@ impl ToolKey {
     /// The engine groups whose events make this view stale.
     pub fn groups(&self) -> &'static [&'static str] {
         match self {
-            ToolKey::Schemas | ToolKey::ScaleList | ToolKey::Progressions | ToolKey::Tuner => &[],
+            ToolKey::Schemas | ToolKey::ScaleList | ToolKey::ChordShapes | ToolKey::Progressions | ToolKey::Tuner => &[],
             ToolKey::NoteRows(_) | ToolKey::Steps(..) | ToolKey::PitchCurve(..) | ToolKey::Expression(..) | ToolKey::ExprStream(..) => &["note", "groove", "scale", "chord", "clip"],
             ToolKey::Scale(_) => &["scale", "note", "groove", "chord"],
             ToolKey::KeyNames(_) => &["key_names"],

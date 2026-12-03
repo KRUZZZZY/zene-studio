@@ -213,7 +213,9 @@ fn lane_row(s: &App, t: &Theme, v: &Value, row_i: usize, l: &Value) -> El {
         .child(on_cmd(button(t).key(format!("take-remove-{lane}")).h(20.0).px(4.0).label(format!("Remove {name} (its takes stay on the track)")).child(label("x", T_SMALL, t.text_dim)), cmd(WCmd::RemoveLane(lane))));
     let w = strip_w(s);
     let mut strip = el().key(format!("take-lane-{lane}")).w(w).h(ROW).fill(if row_i == s.w7.lane_row { t.control } else { t.bg }).border(1.0, t.line).clip_rounded(2.0)
-        .cursor(Cursor::Crosshair).role("group").label(format!("{name}: {} takes", l["take_count"]));
+        .cursor(Cursor::Crosshair).role("group").label(format!("{name}: {} takes", l["take_count"]))
+        // W14 (a11y-canvas): where the lane's takes lie, in words, since they are drawn.
+        .a11y_value(takes(s, l).iter().map(|(_, b, e)| format!("take {} to {}", bar_beat(b * 10), bar_beat(e * 10))).collect::<Vec<_>>().join(", "));
     let mut shape = Shape::new();
     for (_, b, e) in takes(s, l) {
         let (x0, x1) = (x_of(s, v, b), x_of(s, v, e));

@@ -325,6 +325,8 @@ pub struct App {
     pub w10: crate::w10::W10Ui,
     /// W16 (wave 4): the item lists and the shell's wave-4 panels (`w16.rs`).
     pub w16: crate::w16::W16Ui,
+    /// W14: the piano roll's tool, strokes, held audition key and key marks (`roll_tools.rs`).
+    pub rollx: crate::roll_tools::RollX,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -448,6 +450,7 @@ impl App {
             studio: Default::default(),
             w10: Default::default(),
             w16: Default::default(),
+            rollx: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

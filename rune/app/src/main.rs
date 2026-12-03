@@ -119,6 +119,11 @@ mod prefs_engine_ui;
 mod prefs_ui;
 mod ctl_lane;
 mod step_input;
+// W14 (wave 4): the piano roll's tools, single-note audition and key markers.
+mod key_marks;
+mod roll_tools;
+mod roll_tools_ui;
+mod w14_tools;
 mod follow_ui;
 mod perform;
 // W10: the shell (manual, help, views, floating panels, clock, track manager, indicators).
@@ -348,6 +353,16 @@ mod real_w15_tests;
 mod real_w15_mix_tests;
 #[cfg(all(test, unix))]
 mod real_w15_sf2_tests;
+#[cfg(test)]
+mod roll_tools_tests;
+#[cfg(all(test, unix))]
+mod real_roll_tools_tests;
+#[cfg(all(test, unix))]
+mod w14_tools_tests;
+#[cfg(all(test, unix))]
+mod real_w14_tools_tests;
+#[cfg(all(test, unix))]
+mod a11y_canvas_tests;
 
 use std::time::Duration;
 

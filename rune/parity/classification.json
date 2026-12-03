@@ -664,7 +664,7 @@
   },
   "window.note_editor_set": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.note_editor_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.note_editor_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838 by W16 and W14; reproductions ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json) and ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)); it acts on the Qt main window, which an engine fronted by Rune does not have. Rune does not send it: it reads the command's published tool list for its own tool menu, and the piano roll's tools and step input are Rune's own (test:real_engine_roll_tools_audition_and_key_markers), judged in the Qt workflow rows"
   },
   "window.phase_scope": {
    "status": "blocked",
@@ -728,7 +728,7 @@
   },
   "window.tool_menu": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.tool_menu' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tool_menu' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838 by W16 and W14; reproductions ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json) and ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)); it acts on the Qt main window, which an engine fronted by Rune does not have. Rune's own tool menu at the pointer is the counterpart (row nav-tool-menu)"
   },
   "window.tuner": {
    "status": "blocked",
@@ -1096,6 +1096,186 @@
     "rune/app/src/cards_ui.rs:33",
     "rune/app/src/cards_ui.rs:147"
    ]
+  },
+  "note.velocity_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:34"
+   ]
+  },
+  "note.resize": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:35"
+   ]
+  },
+  "note.move": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:36"
+   ]
+  },
+  "note.probability_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:37"
+   ]
+  },
+  "note.slide_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:38"
+   ]
+  },
+  "note.copy": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:39"
+   ]
+  },
+  "note.cut": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:40"
+   ]
+  },
+  "note.paste": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:41"
+   ]
+  },
+  "note.record_on": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:42"
+   ]
+  },
+  "note.record_off": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:43"
+   ]
+  },
+  "note.record_end": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:44"
+   ]
+  },
+  "note.random_seed_get": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:45"
+   ]
+  },
+  "note.random_seed_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:one_notes_values_the_clipboard_a_take_and_the_seed_are_each_one_engine_command",
+    "rune/app/src/w14_tools.rs:46"
+   ]
+  },
+  "scale.custom": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:48"
+   ]
+  },
+  "scale.define": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:49"
+   ]
+  },
+  "scale.from_detected_key": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:50"
+   ]
+  },
+  "mts.set_tuning": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:51"
+   ]
+  },
+  "automation.trim_get": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:53"
+   ]
+  },
+  "automation.trim_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:54"
+   ]
+  },
+  "automation.record_mode_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:55"
+   ]
+  },
+  "automation.last_touched": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:56"
+   ]
+  },
+  "midi.clients_list": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_w14_forms_reach_the_engine_and_the_model_follows",
+    "test:my_scales_the_tuning_table_automation_trims_and_the_midi_ports",
+    "rune/app/src/w14_tools.rs:57"
+   ]
+  },
+  "automation.editor_mode": {
+   "status": "blocked",
+   "blocked_by": "the engine refuses it in serve mode: 'command 'automation.editor_mode' requires an interface: this instance has no main window' (real-engine reproduction: ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)). Rune's automation lanes have their own Draw tool (W8)"
   }
  },
  "rows": [
@@ -1826,9 +2006,14 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "note": "W10: Navigate > Tool Menu at Pointer lists the arranger's tools (Select, Draw, Knife, Range, Audition, Zoom, Smart) and opens at the pointer last seen over the arranger, kept inside it (test:the_tool_menu_the_clock_and_the_note_labels_toggle, test:the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it); not done: the note editor's tools (Rune's piano roll has no tool modes), and with the pointer outside the arranger the menu opens at a fixed place",
-   "owner_accepted": false
+   "status": "equivalent",
+   "note": "W10 + W14: Navigate > Tool Menu at Pointer opens at the pointer wherever it is in the window (kept inside it) and lists, as the Qt menu, the arranger's tools and then the note editor's (Draw, Select, Slice, Delete, Play, Paint, Mute: the list the engine publishes for window.note_editor_set's tool); choosing one sets the arranger's or the piano roll's tool. The menu is Rune's own: the engine's window.tool_menu is refused without the Qt window, so nothing is sent",
+   "evidence": [
+    "test:real_engine_roll_tools_audition_and_key_markers",
+    "test:the_tool_menu_lists_the_note_editors_tools_and_opens_at_the_pointer_anywhere",
+    "test:the_tool_menu_the_clock_and_the_note_labels_toggle",
+    "test:the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2543,9 +2728,17 @@
    "groups": [
     "note"
    ],
-   "status": "blocked",
-   "blocked_by": "single-note audition: the engine has no single-note preview command (W4 gap). Built by W8: Shift-click selects the range from the lead note (time and pitch), Ctrl/Cmd-click toggles one note, the Menu key, Shift+F10 or Shift+right-click open the note context menu (the Notes menu on the selection; a plain right-click still deletes, as the Qt editor's) (test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu). Not built: the keyboard's semitone-marker menu (mark a semitone, its octaves, the scale or chord, select all notes on a key)",
-   "note": "evidence of what is built: test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu"
+   "status": "equivalent",
+   "note": "W14 closed the two gaps the row was blocked on. Single-note audition: a key held on the roll's keyboard, a pressed or dragged note, a note added by a click and the Play tool sound through the engine's note.audition_start/_stop (engine a483cb4c29), never an undo step; on the real engine the held key is read back through a second connection. Tests run on the Dummy device, so no person has HEARD it. The keyboard's semitone-marker menu (right-click a key, or Notes > Key Markers): mark or unmark the key, the key in every octave, the scale context from the key, one of the engine's chords on the key, unmark all, select all notes on the key; marks shade rows and are view state as in the Qt editor (the Qt menu's scale and chord come from its two combo boxes; Rune's are the engine's scale context and a chord stepper). Also W14: the note editor's tools (draw, select, slice, erase, play, paint, mute), each stroke one engine command and one undo step. Earlier lanes: W8 range selection and the note menu",
+   "evidence": [
+    "test:real_engine_roll_tools_audition_and_key_markers",
+    "test:real_engine_piano_roll_note_editing",
+    "test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step",
+    "test:each_stroke_tool_commits_once_as_one_engine_command_and_one_undo_step",
+    "test:the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key",
+    "test:the_select_and_play_tools_and_the_engines_tool_list",
+    "test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2653,9 +2846,9 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "note": "W4: note.step_input as a form (key, advance, length, velocity; the engine's step cursor) on the open clip; live MIDI-keyboard step recording is not built",
-   "owner_accepted": false
+   "status": "blocked",
+   "blocked_by": "hardware and the Qt window: the Qt step recorder is the note editor's step-input mode fed by a MIDI keyboard. The engine enters it only through window.note_editor_set {step_input}, refused in serve mode ('requires an interface: this instance has no main window'; real-engine reproduction: ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)), and it needs a MIDI keyboard this machine's tests may not use. Built and tested instead: computer-keyboard step input on the open clip (W8: Notes > Step Input, the Z/Q rows enter notes at the engine's step cursor, Left/Right move it; test:real_engine_drawn_controller_lanes_and_step_input) and note.step_input as a form (W4)",
+   "note": "evidence of what is built: test:real_engine_drawn_controller_lanes_and_step_input"
   },
   {
    "kind": "qt_workflow",
@@ -3403,9 +3596,15 @@
    "title": "Accessible canvas descriptions and key cursor",
    "source": "src/gui/AccessibleCanvas.cpp:72",
    "groups": [],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "W12 checked, with the accessibility check itself on a project with content (test:the_drawn_editors_pass_the_accessibility_check): timeline clips, piano-roll notes, tempo-lane events and launcher cells are named, focusable list items or buttons that say their position, and the piano roll, arrangement panel, launcher, step grid, take lanes, sample editor and mixer have no unnamed or unreachable control. Not audited in this lane: automation-lane points, controller-lane points, the waveform's selection, take segments with recorded content, the crossfade editor; the Qt app's painted key-cursor cue has no separate counterpart (Rune's focus ring marks the focused item)"
+   "status": "equivalent",
+   "note": "W12 + W14 (accessibility is the UI's own, so the proof is against the fake engine): timeline clips, piano-roll notes, tempo events, launcher cells, automation-lane points and controller-lane points are named, focusable list items that say their position and value and take keys; the waveform says its selection, each take lane says its takes and where they lie (added by W14), the composite says its segments, the take lanes say where the keyboard cursor is, the crossfade editor names its curves and every control; the accessibility check finds nothing nameless, roleless, stateless or unreachable on any of them with content. The Qt canvas's painted key cursor has no separate counterpart: every drawn item is itself a focusable node and the focus ring marks it. Not checked with a screen reader by a person",
+   "proof": "fake-engine proof only",
+   "evidence": [
+    "test:the_drawn_editors_pass_the_accessibility_check",
+    "test:automation_points_and_controller_points_are_named_focusable_items",
+    "test:the_waveforms_selection_take_lanes_and_the_crossfade_editor_say_what_is_drawn",
+    "test:notes_are_focusable_named_objects_in_the_accessibility_tree"
+   ]
   },
   {
    "kind": "qt_workflow",

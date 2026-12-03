@@ -207,6 +207,8 @@ pub enum Command {
     W10(crate::w10::W10Cmd),
     /// The shell, wave 4 (W16, `w16.rs`): the item lists.
     W16(crate::w16::W16Cmd),
+    /// W14: the piano roll's tools, single-note audition and key markers (`roll_tools.rs`).
+    Roll(crate::roll_tools::RollCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -528,6 +530,15 @@ pub static ACTIONS: &[Action] = &[
     act("note.snap_scale", "Snap to Scale", M::Notes, None, "Move the notes outside the scale context to the nearest key in it", C::Tools(crate::tools_ui::TCmd::Run("scale.snap_notes"))),
     div(act("roll.ctl_lane", "Controller Lane: Next", M::Notes, None, "Show the next drawn controller lane under the notes: the clip's CC lanes, mod wheel, volume, pan, expression, sustain, brightness, pitch bend, aftertouch, the selected note's pitch curve or MPE pressure and timbre", C::Tools(crate::tools_ui::TCmd::CtlLane(None)))),
     act("roll.ctl_lane_off", "Controller Lane: Off", M::Notes, None, "Hide the drawn controller lane", C::Tools(crate::tools_ui::TCmd::CtlOff)),
+    div(act("roll.tool_draw", "Tool: Draw", M::Notes, None, "The piano roll's Draw tool: click an empty cell to add a note, drag a note to move it", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Draw)))),
+    act("roll.tool_select", "Tool: Select", M::Notes, key('e'), "The piano roll's Select tool: drag on empty cells to select the notes in a box", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Select))),
+    act("roll.tool_slice", "Tool: Slice", M::Notes, key('c'), "The piano roll's Slice tool: drag a line down across notes to cut them in two where it ends (one undo step)", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Slice))),
+    act("roll.tool_erase", "Tool: Delete", M::Notes, key('d'), "The piano roll's Delete tool: drag across notes to delete them (one undo step)", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Erase))),
+    act("roll.tool_audition", "Tool: Play", M::Notes, None, "The piano roll's Play tool: hold a key or a note to hear it through the engine's audio device", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Audition))),
+    act("roll.tool_paint", "Tool: Paint", M::Notes, None, "The piano roll's Paint tool: drag to lay a note on every grid cell crossed (one undo step)", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Paint))),
+    act("roll.tool_mute", "Tool: Mute", M::Notes, key('t'), "The piano roll's Mute tool: drag across notes to mute them, or unmute when the first is muted (one undo step)", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Mute))),
+    act("roll.sound_note", "Sound Selected Note", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('a') }), "Press the selected note's key (C4 with none selected) on the clip's track for half a second through the engine's audio device", C::Roll(crate::roll_tools::RollCmd::Sound)),
+    act("roll.key_markers", "Key Markers...", M::Notes, None, "Mark the selected note's key, its octaves, the scale or a chord on the piano roll's keyboard, or select every note on the key (also: right-click a key)", C::Roll(crate::roll_tools::RollCmd::Marks(crate::key_marks::MarkCmd::Open(None)))),
     act("roll.step_input", "Step Input Mode", M::Notes, None, "Enter notes one key at a time at the step cursor: Z..M and Q..P are two octaves, - and = shift them, Right/Left move a step, Escape leaves", C::Tools(crate::tools_ui::TCmd::StepInput)),
     act("note.groove_quantize", "Quantise with Strength and Swing", M::Notes, None, "Quantise with the settings of the Quantise tool in the inspector (grid, strength, swing)", C::Tools(crate::tools_ui::TCmd::Run("groove.quantize"))),
     act("launcher.stop_all", "Stop All Cells", M::Launcher, None, "Stop every playing launcher cell (the engine's command, not an edit)", C::Tools(crate::tools_ui::TCmd::StopAll)),
@@ -643,7 +654,7 @@ pub static ACTIONS: &[Action] = &[
     act("window.large_clock", "Large Clock", M::Window, None, "The play position big enough to read across the room: bar.beat.tick and min:sec", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Clock))),
     act("window.tuner", "Tuner", M::Window, None, "The tuner (in the Harmony and Tuning panel)", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Harmony))),
     act("window.keep_on_top", "Keep on Top", M::Window, None, "Keep the window above other programs' windows (where the window system allows it)", C::W10(crate::w10::W10Cmd::OnTop)),
-    act("nav.tool_menu", "Tool Menu at Pointer", M::Navigate, None, "The arranger's tools in a menu", C::W10(crate::w10::W10Cmd::ToolMenu)),
+    act("nav.tool_menu", "Tool Menu at Pointer", M::Navigate, None, "The arranger's and the note editor's tools in a menu at the pointer", C::W10(crate::w10::W10Cmd::ToolMenu)),
     act("window.library", "Library Browser", M::Window, None, "The engine's library by source and folder: tags, categories, collections, history, similar sounds, Send to, and the instrument plug-ins with favourites and folders", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Library))),
     act("window.tools", "Tools", M::Window, None, "Every tool that opens in a panel of its own (the footer's Tools button)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::ToolsMenu))),
     act("window.crosshair", "Crosshair Cursor", M::Window, None, "A vertical and a horizontal guide through the pointer across the arranger (the engine's view.crosshair)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::Crosshair))),
@@ -1302,6 +1313,7 @@ impl App {
             C::Studio(c) => self.run_studio(c),
             C::W10(c) => self.run_w10(c),
             C::W16(c) => self.run_w16(c),
+            C::Roll(c) => self.roll_cmd(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }
