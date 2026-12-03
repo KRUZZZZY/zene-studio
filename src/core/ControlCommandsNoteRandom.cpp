@@ -98,13 +98,22 @@ namespace
 constexpr uint32_t kTimingSalt = 2;
 
 /*! A note position after a position-jitter roll: \a unit in [0, 1) mapped to
- *  [-jitter, +jitter] ticks. Summed in 64 bits and kept in 0..MaxSongLength,
+ *  [-jitter, +jitter] ticks. Summed in 64 bits and kept in 0..MaxSongLength - \a length,
  *  because a jitter may be as large as a schema integer (so `pos + offset` in
- *  int could overflow) and no note can sit before tick 0 or past the timeline. */
-int jitteredPosition(int pos, double jitter, float unit)
+ *  int could overflow), no note can sit before tick 0, and no note may END past the
+ *  timeline either: the start stops where the room the note's own length leaves runs
+ *  out, so a note already ending at the limit cannot be rolled beyond it (the contract
+ *  note.edit and note.resize hold a note's end to, ControlCommandsNoteEdit.cpp:161-173).
+ *  Only a POSITIVE length takes room away: a legacy negative-length step note has a
+ *  shorter end than start and keeps the bound it had, and a note longer than the song -
+ *  only data saved elsewhere can hold one - has no room at all, so its start is held at
+ *  0 instead of being clamped to a negative bound. */
+int jitteredPosition(int pos, int length, double jitter, float unit)
 {
 	const auto offset = static_cast<std::int64_t>(std::llround(2.0 * jitter * unit - jitter));
-	return static_cast<int>(std::clamp<std::int64_t>(pos + offset, 0, MaxSongLength));
+	const auto lastStart = std::max<std::int64_t>(0,
+		static_cast<std::int64_t>(MaxSongLength) - static_cast<std::int64_t>(std::max(0, length)));
+	return static_cast<int>(std::clamp<std::int64_t>(pos + offset, 0, lastStart));
 }
 
 /*! The roll itself, over the notes in scope.
@@ -138,7 +147,7 @@ bool rollNotes(const NoteVector& notes, uint32_t seed, double velocityJitter, do
 		if (positionJitter > 0.0)
 		{
 			const float unit = NoteRandom::rollUnit(seed, key, pos, length, kTimingSalt);
-			const int moved = jitteredPosition(pos, positionJitter, unit);
+			const int moved = jitteredPosition(pos, length, positionJitter, unit);
 			if (moved != pos)
 			{
 				note->setPos(TimePos(moved));
