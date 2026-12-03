@@ -176,6 +176,9 @@ gets its ledger entry at `tests/upstream-modifications.txt:6415` (`gui-1203: ...
   gain). Nothing new runs on the audio thread - the changed code builds a `QJsonObject` while a context
   menu is populated on the GUI thread. No control command was added, and no command schema changed, so
   `ControlCommandsSnapshot` is untouched.
+- **Completion check:** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  gui-1203-session-launch-an-audio-cell-in-session--3121c182d6f2 > $L/submit-1.log 2>&1` -> EXIT **0**,
+  `RESULT: PASS - submit` (commits on the branch, clean tree, report, tests changed, gates all PASS).
 - **Sibling commands (`submit_check` note):** the diff touches no `ControlCommands*` or
   `ControlReversibilityTable*` file, so there is no sibling command set to re-check. `session.set_slot`
   itself is unchanged - the fix is entirely on the caller side.
