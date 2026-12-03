@@ -128,11 +128,17 @@ pub struct W10Ui {
 pub const ACTS: &[&str] = &["transport.time_format", "project.set_undo_history", "control.set_undo_depth", "task.cancel",
     // The Library panel and the cross-hair.
     "browser.browse", "browser.history_go", "browser.tag.add", "browser.tag.remove", "browser.category.set", "browser.category.clear", "browser.collection_save",
-    "browser.collection_remove", "browser.remember_source", "browser.reindex", "browser.load", "browser.preview", "browser.preview_stop", "view.crosshair"];
+    "browser.collection_remove", "browser.remember_source", "browser.reindex", "browser.load", "browser.preview", "browser.preview_stop", "view.crosshair",
+    // W16: the waveform task, where previews play, Save to Library (`lib_tree.rs`).
+    "browser.peaks_start", "browser.preview_output", "browser.save_clip",
+    // W16: tracks between projects (`ws_engine.rs`).
+    "project.copy_tracks", "project.paste_tracks"];
 /// This lane's reads, which need no catalogue enumerations (`zene_desk::pump`).
 pub const PLAIN: &[&str] = &["settings.get", "transport.time_format", "record.remaining", "task.list", "track.overview", "project.undo_history",
     "browser.roots", "browser.history", "browser.collections", "browser.tags", "browser.categories", "browser.sources", "browser.index_status", "browser.query",
-    "browser.index_query", "browser.collection_run", "browser.similar", "plugin.list", "plugin.organisation"];
+    "browser.index_query", "browser.collection_run", "browser.similar", "plugin.list", "plugin.organisation",
+    // W16: the user's theme colours are followed from the start (`studio_theme::desk_wants`).
+    "theme.get"];
 
 pub const SMOOTH: &str = "ui/smoothscroll";
 pub const LABELS: &str = "ui/printnotelabels";
@@ -413,6 +419,7 @@ pub fn tab_name(t: DockTab) -> &'static str {
         DockTab::W10(Tab::Library) => "Library",
         DockTab::W16(crate::w16::Tab::Lists) => "Lists",
         DockTab::W16(crate::w16::Tab::Notes) => "Project Notes",
+        DockTab::W16(crate::w16::Tab::Workspace) => "Workspace",
         DockTab::Tasks => "Tasks",
         DockTab::History => "Undo History",
         _ => "The panel",

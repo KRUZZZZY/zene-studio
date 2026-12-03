@@ -40,6 +40,8 @@ fn op_words(op: &FileOp) -> String {
     match op {
         FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_) => "starting a new project".into(),
         FileOp::Switch(n) => format!("switching to the alternative {n}"),
+        FileOp::SwitchProject { path: Some(p), .. } => format!("switching to {}", p.display()),
+        FileOp::SwitchProject { .. } => "switching to the last project".into(),
         FileOp::Open(p) => format!("opening {}", p.display()),
         FileOp::Recover => "opening the recovery copy".into(),
         FileOp::Revert => "reverting".into(),

@@ -41,6 +41,12 @@ pub const NO_STEP: &[&str] = &[
     // W15 (measured on 0.4.0-alpha.8838: `bus.remove` is not reversible and records no step; a crash
     // count is session state).
     "bus.remove", "oop.reset_crashes",
+    // W16 (measured on 0.4.0-alpha.8846: not mutating, the undo depth unchanged): running scripts are device state.
+    "controller.script_start", "controller.script_stop",
+    // W16 (0.4.0-alpha.8846, probe p14: not mutating, the undo depth unchanged): the waveform task and where previews play.
+    "browser.peaks_start", "browser.preview_output",
+    // W16 (0.4.0-alpha.8853, probe p15: the undo depth unchanged): launcher gestures and the track clipboard.
+    "session.subscene_launch", "session.launch_group", "session.jump_slot", "session.release_slot", "project.copy_tracks",
     "surface.mcu_connect", "surface.mcu_disconnect", "surface.mcu_bank", "session.bindings_connect", "session.bind_learn", "meter.speak", "theme.export",
 ];
 

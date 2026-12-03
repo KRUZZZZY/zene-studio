@@ -31,7 +31,9 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W13: the Arrangement panel's views (`arr13.rs`).
     "pattern", "clip", "comp", "range", "arrangement", "transport", "video",
     // W15: the Console view's buses.
-    "bus"];
+    "bus",
+    // W16: the Workspace tab's key maps.
+    "shortcuts"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).

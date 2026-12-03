@@ -644,4 +644,7 @@ pub fn is_edit(cmd: &str) -> bool {
         && !super::w7::NOT_JOURNALLED.contains(&cmd) && !super::w7_rec::NOT_JOURNALLED.contains(&cmd)
         && !super::w11::NOT_JOURNALLED.contains(&cmd)
         && !super::w13::NOT_JOURNALLED.contains(&cmd) && !super::w13_clip::NOT_JOURNALLED.contains(&cmd)
+        && !super::w16_shell::NOT_JOURNALLED.contains(&cmd)
+        && !super::w16_browser::NOT_JOURNALLED.contains(&cmd)
+        && !super::w16_session::NOT_JOURNALLED.contains(&cmd)
 }

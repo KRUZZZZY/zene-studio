@@ -173,7 +173,9 @@ fn control_column(s: &App, t: &Theme, d: &DeskView) -> El {
         let what = format!("{} (CC {} ch {})", if ctl.is_empty() { "unnamed control" } else { ctl.as_str() }, k["controller"], k["channel"]);
         c = c.child(row().gap(3.0).center_y().key(format!("ctl-{i}")).role("group").label(format!("Mapped: {what}"))
             .child(label(what.clone(), T_SMALL, t.text).grow(1.0).truncate())
-            .child(chip(t, format!("ctl-soft-{i}"), "Soft", format!("Soft takeover for {what}"), soft, act("controller.soft_takeover", json!({"control": ctl, "enabled": !soft}), "Soft Takeover"))));
+            .child(chip(t, format!("ctl-soft-{i}"), "Soft", format!("Soft takeover for {what}"), soft, act("controller.soft_takeover", json!({"control": ctl, "enabled": !soft}), "Soft Takeover")))
+            // W16: Qt's LED feedback toggle beside Soft takeover (`MidiControllerMenu.cpp:57`).
+            .child(chip(t, format!("ctl-led-{i}"), "LED", format!("LED feedback for {what}: the controller's lights and motor faders follow the parameter"), k["feedback"] == true, act("controller.feedback", json!({"control": ctl, "enabled": k["feedback"] != true}), "LED Feedback"))));
     }
     if controls.is_empty() {
         c = c.child(note(t, "No MIDI controller mappings in this project."));

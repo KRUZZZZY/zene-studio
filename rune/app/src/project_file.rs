@@ -69,6 +69,10 @@ pub enum FileOp {
     /// W16: put a revision back over the project's file and reopen it in one engine call
     /// (`revisions.restore {id, reload: true}`): the session becomes the revision.
     RestoreReopen(String),
+    /// W16: switch to another project (`project.switch`, its own save question first, so
+    /// `save_current` is false): `path`, or the most recent other one; `keep_reference` keeps the
+    /// project being left open as the reference project.
+    SwitchProject { path: Option<PathBuf>, keep_reference: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]

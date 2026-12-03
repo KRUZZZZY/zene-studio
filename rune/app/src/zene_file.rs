@@ -172,6 +172,16 @@ impl FileLink {
                 _ => return self.fail(&op, "Save as New Version needs a file of its own: save the project first".into()),
             },
             FileOp::Switch(name) => ("project.alternative_switch", json!({"name": name, "save_current": false}), None),
+            FileOp::SwitchProject { path, keep_reference } => {
+                let mut a = json!({"save_current": false});
+                if let Some(p) = path {
+                    a["path"] = json!(p);
+                }
+                if *keep_reference {
+                    a["keep_as_reference"] = json!(true);
+                }
+                ("project.switch", a, path.clone())
+            }
             FileOp::RestoreReopen(id) => match file {
                 Some(f) if self.recovered_from.is_none() => ("revisions.restore", json!({"id": id, "project": f, "reload": true}), Some(f.to_path_buf())),
                 _ => return self.fail(&op, "Restore and reopen needs the project's own file: save the project first".into()),
@@ -262,7 +272,7 @@ impl FileLink {
                             self.recovery.saved(p.prev.as_deref());
                         }
                     }
-                    FileOp::New | FileOp::Open(_) | FileOp::Revert | FileOp::Recover | FileOp::NewFrom(_) | FileOp::NewDocument(_) | FileOp::Switch(_) | FileOp::RestoreReopen(_) => {
+                    FileOp::New | FileOp::Open(_) | FileOp::Revert | FileOp::Recover | FileOp::NewFrom(_) | FileOp::NewDocument(_) | FileOp::Switch(_) | FileOp::RestoreReopen(_) | FileOp::SwitchProject { .. } => {
                         crate::zene::keep(&mut self.open_ms, ms);
                         self.replaced = true;
                         self.read_only = (v["partial"] == true).then(|| {
@@ -275,6 +285,8 @@ impl FileLink {
                             FileOp::NewFrom(t) => format!("Started a new project from the template {} (no file until it is saved)", t.display()),
                             FileOp::NewDocument(k) => format!("Started a new {k} document from its template{} (no file until it is saved)", missing_devices(v)),
                             FileOp::Switch(n) => format!("Switched to the alternative {n} ({})", v["file"].as_str().unwrap_or("")),
+                            FileOp::SwitchProject { keep_reference, .. } => format!("Switched to {} ({} tracks){}", v["file"].as_str().unwrap_or(""), v["track_count"].as_i64().unwrap_or(0),
+                                if *keep_reference { format!("; {} is kept open as the reference project", v["left"].as_str().unwrap_or("the project left")) } else { String::new() }),
                             FileOp::Recover => format!("Opened the recovery copy {}: Save asks where to put it", target.display()),
                             FileOp::Revert => format!("Reverted to {} as last saved", target.display()),
                             FileOp::RestoreReopen(id) => format!("Put revision {id} back over {} and reopened it ({} tracks); the file it replaced is kept as revision rev0", target.display(), v["track_count"].as_i64().unwrap_or(0)),
@@ -296,7 +308,7 @@ impl FileLink {
                         }
                         self.missing.clear();
                         let opened = match &p.op {
-                            FileOp::Switch(_) => v["file"].as_str().map(PathBuf::from),
+                            FileOp::Switch(_) | FileOp::SwitchProject { .. } => v["file"].as_str().map(PathBuf::from),
                             FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_) => None,
                             _ => Some(target.clone()),
                         };
@@ -323,6 +335,7 @@ impl FileLink {
                     FileOp::Save | FileOp::SaveAs(_) | FileOp::SaveV2(_) | FileOp::SaveVersion => format!("Not saved: {why}. Nothing was written: the project and its file are as they were"),
                     FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_) => format!("No new project: {why}. The project is unchanged"),
                     FileOp::RestoreReopen(_) => format!("Restore and reopen: {why}"),
+                    FileOp::SwitchProject { .. } => format!("Not switched: {why}. The project is unchanged"),
                     _ => format!("Not opened: {why}. The project is unchanged"),
                 };
                 self.fail(&p.op, what);

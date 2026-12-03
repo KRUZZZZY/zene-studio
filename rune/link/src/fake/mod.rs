@@ -156,6 +156,12 @@ mod w15;
 // Wave-4 integration: unix-only like the `desk` and `project` modules it is written on (it was not gated).
 #[cfg(unix)]
 pub mod w15_mix;
+#[cfg(unix)]
+pub mod w16_browser;
+#[cfg(unix)]
+pub mod w16_session;
+#[cfg(unix)]
+pub mod w16_shell;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -915,13 +921,13 @@ mod imp {
         let reporting = super::clips::REPORTING.contains(&cmd) || super::arrange::REPORTING.contains(&cmd);
         let photo = reporting.then(|| super::clips::photo(&st.project));
         match cmd {
-            "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" | "project.save_version" | "project.new_document" | "project.alternative_switch" => {
+            "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" | "project.save_version" | "project.new_document" | "project.alternative_switch" | "project.switch" => {
                 let r = files::handle(&mut st, cmd, args);
                 drop(st);
                 if let Ok(v) = &r {
                     match cmd {
                         "project.save" | "project.save_version" => emit(sh, "edit", cmd, args.clone()),
-                        "project.open" | "project.new" | "project.new_document" | "project.alternative_switch" => emit(sh, "project_replaced", cmd, json!({"path": v["file"]})),
+                        "project.open" | "project.new" | "project.new_document" | "project.alternative_switch" | "project.switch" => emit(sh, "project_replaced", cmd, json!({"path": v["file"]})),
                         _ => {}
                     }
                 }
@@ -969,6 +975,9 @@ mod imp {
                 st.project.ripple = cur.ripple.clone();
                 let prev_library = std::mem::replace(&mut st.project.library, cur.library.clone());
                 st.project.w11.session = cur.w11.session.clone();
+                // W16: running controller scripts are device state.
+                st.project.w16.shell.scripts = cur.w16.shell.scripts.clone();
+                st.project.w16.browser = cur.w16.browser.clone();
                 // W9: a chain's authored wiring is session state too (`patcher.rs`).
                 st.project.desk.devices.rackx.wirings = cur.desk.devices.rackx.wirings.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
@@ -1004,7 +1013,7 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w13_clip::noop(cmd, &r) || super::w15::noop(cmd, &r) || super::w15_mix::noop(cmd, &r) => {
+                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w13_clip::noop(cmd, &r) || super::w15::noop(cmd, &r) || super::w15_mix::noop(cmd, &r) || (cmd == "window.appearance" && st.project.w16.shell.unchanged) => {
                         st.project.modified = before.modified;
                         Ok(r)
                     }

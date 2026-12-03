@@ -56,7 +56,8 @@ fn cell(s: &App, t: &Theme, v: &Value, col: usize, scene: usize) -> El {
     let picked = s.tools.cell == Some((col, scene));
     let text = cell_text(slot);
     let what = format!("Cell column {} scene {}: {text}{}{}", col + 1, scene + 1, state.as_ref().map_or(String::new(), |st| format!(", {st}")), if picked { ", picked" } else { "" });
-    let mut b = row().key(format!("cell-{col}-{scene}")).w(CELL_W).h(CELL_H).px(4.0).gap(3.0).center_y().radius(4.0).role("button").label(what.clone()).help(what).focusable(true).focus_selected(picked).cursor(Cursor::Pointer)
+    let h = crate::look::tap(s, CELL_H);
+    let mut b = row().key(format!("cell-{col}-{scene}")).w(CELL_W).h(h).px(4.0).gap(3.0).center_y().radius(4.0).role("button").label(what.clone()).help(what).focusable(true).focus_selected(picked).cursor(Cursor::Pointer)
         .border(if picked { 2.0 } else { 1.0 }, if picked { t.select } else { t.line });
     b = match (&state, slot.is_some()) {
         (Some(st), _) => b.fill(if st.contains("play") { t.accent.alpha(0.35) } else { t.accent.alpha(0.15) }),
@@ -69,7 +70,7 @@ fn cell(s: &App, t: &Theme, v: &Value, col: usize, scene: usize) -> El {
     }
     let mut r = row().gap(2.0).child(on_cmd(b, Command::Tools(TCmd::Cell(Some((col, scene))))));
     if slot.is_some() {
-        r = r.child(on_cmd(button(t).key(format!("cell-launch-{col}-{scene}")).w(CELL_H).h(CELL_H).px(0.0).label(format!("Launch cell column {} scene {}", col + 1, scene + 1)).child(icon(&icons::PLAY, 12.0).color(t.text)), ask("session.launch_slot", json!({"track": col, "scene": scene}))));
+        r = r.child(on_cmd(button(t).key(format!("cell-launch-{col}-{scene}")).w(CELL_H.max(h)).h(h).px(0.0).label(format!("Launch cell column {} scene {}", col + 1, scene + 1)).child(icon(&icons::PLAY, 12.0).color(t.text)), ask("session.launch_slot", json!({"track": col, "scene": scene}))));
     }
     r
 }
@@ -88,8 +89,10 @@ pub fn view(s: &App, t: &Theme) -> El {
         return crate::perform::view(s, t, &v);
     }
     let follow_on = tv.get(&ToolKey::Follow).and_then(|f| f["follow_actions_enabled"].as_bool());
+    // W16: in the touch workspace or accessible mode the cells, scene buttons and stop buttons are 44 high (`look.rs`).
+    let h = crate::look::tap(s, CELL_H);
     let bar = row().gap(6.0).center_y().flex_wrap()
-        .child(on_cmd(button(t).key("launcher-stop-all").label("Stop all cells").child(icon(&icons::SQUARE, 12.0).color(t.text)).child(label("Stop all", T_SMALL, t.text)), ask("session.stop_all", json!({}))))
+        .child(on_cmd(button(t).key("launcher-stop-all").h(crate::look::tap(s, TARGET + 2.0)).label("Stop all cells").child(icon(&icons::SQUARE, 12.0).color(t.text)).child(label("Stop all", T_SMALL, t.text)), ask("session.stop_all", json!({}))))
         .child(on_cmd(button(t).key("launcher-back").label("Back to arrangement: every track plays its arrangement again").child(label("Back to arrangement", T_SMALL, t.text)), ask("session.back_to_arrangement", json!({}))))
         .child(on_cmd(toggle(t, follow_on == Some(true), t.accent).key("launcher-follow").label(format!("Follow actions: {}", match follow_on { Some(true) => "on", Some(false) => "off", None => "unknown" })).child(label("Follow actions", T_SMALL, if follow_on == Some(true) { t.on_accent } else { t.text_dim })), ask("session.set_follow_actions", json!({"enabled": follow_on != Some(true)}))))
         .child(on_cmd(button(t).key("launcher-perform").label("Perform Mode: large scene buttons, setlist and transport").child(label("Perform", T_SMALL, t.text)), Command::Tools(TCmd::Perform)))
@@ -104,12 +107,12 @@ pub fn view(s: &App, t: &Theme) -> El {
     let mut head = row().gap(2.0).child(label("Scene", T_SMALL, t.text_faint).w(96.0));
     for c in 0..cols.min(64) {
         let name = lanes.get(c).cloned().unwrap_or_else(|| format!("Track {}", c + 1));
-        head = head.child(label(format!("{} {}", c + 1, name), T_SMALL, t.text_dim).w(CELL_W + CELL_H + 2.0).truncate());
+        head = head.child(label(format!("{} {}", c + 1, name), T_SMALL, t.text_dim).w(CELL_W + CELL_H.max(h) + 2.0).truncate());
     }
     grid = grid.child(head);
     for sc in 0..scenes.min(128) {
         let sname = v["scenes"].as_array().and_then(|a| a.iter().find(|x| x["scene"].as_u64() == Some(sc as u64))).and_then(|x| x["name"].as_str()).filter(|n| !n.is_empty()).map_or(format!("Scene {}", sc + 1), String::from);
-        let mut r = row().gap(2.0).center_y().child(on_cmd(button(t).key(format!("scene-launch-{sc}")).w(96.0).h(CELL_H).label(format!("Launch {sname}")).child(icon(&icons::PLAY, 11.0).color(t.text)).child(label(sname, T_SMALL, t.text).truncate()), ask("session.launch_scene", json!({"scene": sc}))));
+        let mut r = row().gap(2.0).center_y().child(on_cmd(button(t).key(format!("scene-launch-{sc}")).w(96.0).h(h).label(format!("Launch {sname}")).child(icon(&icons::PLAY, 11.0).color(t.text)).child(label(sname, T_SMALL, t.text).truncate()), ask("session.launch_scene", json!({"scene": sc}))));
         for c in 0..cols.min(64) {
             r = r.child(cell(s, t, &v, c, sc));
         }
@@ -118,7 +121,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     body = body.child(grid);
     if let Some((c, sc)) = s.tools.cell {
         body = body.child(row().gap(6.0).child(label(format!("Picked: column {}, scene {}", c + 1, sc + 1), T_STRONG, t.text))
-            .child(on_cmd(button(t).key("cell-stop").label(format!("Stop column {}", c + 1)).child(label("Stop", T_SMALL, t.text)), ask("session.stop_slot", json!({"track": c, "scene": sc})))));
+            .child(on_cmd(button(t).key("cell-stop").h(crate::look::tap(s, TARGET + 2.0)).label(format!("Stop column {}", c + 1)).child(label("Stop", T_SMALL, t.text)), ask("session.stop_slot", json!({"track": c, "scene": sc})))));
         body = body.child(crate::tool_form::groups(s, t, CELL_GROUPS));
         // W8: the cell's and its scene's follow-action chains, edited as rows.
         body = body.child(crate::follow_ui::chain(s, t, &v, crate::follow_ui::Target::Cell(c, sc))).child(crate::follow_ui::chain(s, t, &v, crate::follow_ui::Target::Scene(sc)));

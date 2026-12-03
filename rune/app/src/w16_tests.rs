@@ -378,4 +378,54 @@ mod unix {
         assert_eq!(rows(&r.rt).len(), 1, "the list re-read the canvas");
         assert_ne!(e0, engine(&r));
     }
+
+    #[test]
+    fn the_note_list_shows_and_edits_the_rolls_lane_property_as_one_engine_command() {
+        use crate::tools_ui::{Lane, TCmd};
+        let mut r = Rig::new(arrangement());
+        r.settle();
+        let riff = r.clip_at("Keys", 0).id;
+        r.run(Command::OpenPianoRoll(riff));
+        r.settle();
+        show(&mut r, Surface::Notes);
+                assert_eq!(rows(&r.rt)[0].cells.len(), 4, "the velocity lane: four columns");
+        r.run(Command::Tools(TCmd::Lane(Lane::Pan)));
+        r.settle();
+        r.frames(3);
+        assert_eq!(rows(&r.rt)[0].cells[4], "0", "the engine's pan, read: {:?}", rows(&r.rt)[0]);
+        assert!(r.rt.find("tbl-notes-h-pan").is_some(), "a named column header");
+        // Typed: one note.edit, one undo step, read back from the engine.
+        k(&mut r, Key::End);
+        let (d0, n0) = (r.fe.undo_depth(), r.fe.count("note.edit"));
+        typed(&mut r, "L40");
+        r.frames(3);
+        assert_eq!(rows(&r.rt)[0].cells[4], "-40", "{}", status(&r.rt));
+        assert_eq!((r.fe.count("note.edit") - n0, r.fe.undo_depth() - d0), (1, 1));
+        let last = |r: &Rig| r.fe.requests().into_iter().rev().find(|q| q["cmd"] == "note.edit").unwrap()["args"]["edits"][0].clone();
+        assert_eq!(last(&r)["pan"], -40);
+        // Stepped: one more command; outside the range: refused here, nothing sent.
+        k(&mut r, Key::Text("+".into()));
+        r.frames(3);
+        assert_eq!(rows(&r.rt)[0].cells[4], "-39", "{}", status(&r.rt));
+        let n1 = r.fe.count("note.edit");
+        typed(&mut r, "150");
+        assert_eq!(r.fe.count("note.edit"), n1, "nothing sent");
+        assert!(status(&r.rt).contains("-100 to 100"), "{}", status(&r.rt));
+        // Probability is shown and typed in per cent.
+        k(&mut r, Key::Escape);
+        r.run(Command::Tools(TCmd::Lane(Lane::Probability)));
+        r.settle();
+        r.frames(3);
+        assert_eq!(rows(&r.rt)[0].cells[4], "100%");
+        show(&mut r, Surface::Notes);
+        k(&mut r, Key::End);
+        typed(&mut r, "40%");
+        r.frames(3);
+        assert_eq!(rows(&r.rt)[0].cells[4], "40%", "{}", status(&r.rt));
+        assert_eq!(last(&r)["probability"], 0.4);
+        check(&mut r, "the lane column");
+        r.run(Command::Tools(TCmd::Lane(Lane::Velocity)));
+        r.frames(3);
+        assert_eq!(rows(&r.rt)[0].cells.len(), 4);
+    }
 }

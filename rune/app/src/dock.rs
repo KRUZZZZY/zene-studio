@@ -75,7 +75,8 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(tab("Clock", &icons::TIMER, DockTab::W10(crate::w10::Tab::Clock), "tab-clock"))
         // W16: the item lists (every platform: the demo's clips and notes list too) and the project notes.
         .child(tab("Lists", &icons::LIST_FILTER, DockTab::W16(crate::w16::Tab::Lists), "tab-lists"))
-        .child(tab("Notes", &icons::LIBRARY, DockTab::W16(crate::w16::Tab::Notes), "tab-notes"));
+        .child(tab("Notes", &icons::LIBRARY, DockTab::W16(crate::w16::Tab::Notes), "tab-notes"))
+        .child(tab("Workspace", &icons::SETTINGS, DockTab::W16(crate::w16::Tab::Workspace), "tab-workspace"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))

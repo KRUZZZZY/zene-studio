@@ -2344,6 +2344,67 @@ Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine s
   was made (no cross toolchain on this machine): hosted CI is the check for `MIN_TESTS` and the
   `cfg(unix)` gating.
 
+### Workspace, Library tree, launcher extras and the list's lane column (W16, second part)
+
+Engine: `0.4.0-alpha.8846` to `.8853` (the engine lane relinked it during the work).
+
+- **The Workspace dock tab** (`app/src/ws.rs`), seven views, every control one engine command, refusals
+  shown in the engine's words in a result line that is also the line's accessible name:
+  - *Appearance* (Help > Appearance..., `look.rs`): `window.appearance`, one field and one undo step a
+    control: palette, workspace, interface zoom (six steps and a typed 50 to 300 per cent, refused here
+    outside that because the engine would hold it without saying so), accessible mode, density. Rune
+    follows two fields at once: in the touch workspace or accessible mode the launcher's cells, scene and
+    stop buttons are at least 44 pixels high, and accessible mode puts Rune on its high-contrast theme.
+    The engine's palette and zoom are not applied to Rune's window (its Preferences do that).
+  - *Layouts* and *Key Maps* (`ws_layouts.rs`): the engine's layout library (list, remove, forget the
+    project's layout) and its four shipped key maps. Saving or applying a layout, applying a key map and
+    binding a key to a plug-in need the engine's Qt window: they are sent and the refusal is shown.
+  - *Scripts* (`ws_scripts.rs`): Lua controller scripts: start (name, file, optional ports), state, stop;
+    a Lua error is shown with the engine's line number. No undo step (device state).
+  - *Launcher* (`ws_launch.rs`): sub-scenes (create, rename, delete: one step each; launch: none), the
+    scene playlist (`session.set_playlist`, shown as the scene chains the engine wrote), cell gestures
+    (launch group, jump, release), the cell recorder's and Arrangement Record's state, land a take,
+    Clear Session (one step, undone by Undo).
+  - *Other Projects* (File > Other Projects, `ws_engine.rs`): `project.switch` to the last or a recent
+    project, after the unsaved-changes question, optionally keeping this one as the reference; copy and
+    paste tracks between projects (refused by serve mode: "this instance has no clipboard").
+  - *Sync*: the link audio stream (`link.audio_set_enabled`, loopback by default), the Link quantum, and
+    the engine's facts (`control.version`, `control.id_contract`, the DAWproject and MIDI-file conventions).
+- **The Library's folder tree** (`lib_tree.rs`, the Tree chip): role `tree`, rows `treeitem` with level and
+  open state; Up/Down, Right/Left, Enter, Shift+Enter, Space as the Qt tree. A picked sound's **waveform**
+  is the engine's `browser.peaks` (a file over 1 MiB is analysed as a task first, `browser.peaks_start`);
+  **Play previews on** is `browser.preview_output` (any mixer channel; the master at the start);
+  **Save Selected Clip to Library** is `browser.save_clip`, with Replace when the file exists.
+- **A mapped control's LED chip** (the Devices panel's controller mappings, beside Soft): `controller.feedback`. Fake engine only: the
+  real engine refuses it for a control with no MIDI binding, and binding one would listen on the
+  machine's MIDI inputs.
+- **The note list's lane column** (`item_list_lane.rs`): while the piano roll's lane shows pan,
+  probability or release velocity, the list has that column too: the engine's value, typed or stepped as
+  one `note.edit` and one undo step. The minus key steps a cell, so a left pan is typed `L40`.
+- The user's theme colour overrides are read at Rune's start (`theme.get`), not only once a panel has
+  read the command catalogue.
+
+Not built: image thumbnails in the Library (`browser.thumbnail`; Rune has no general image element),
+saving a launcher cell to the library, F5 reload, stopping a preview on Space release;
+`project.diff`, `conflicts`, `merge`, `audible_diff`, `hash_assets` and `restore_revision` stay reachable
+through the command form only; the item list still shows velocity as MIDI 1..127 and its automation and
+controller lists share no selection with their canvases (those canvases have no point selection);
+pop-out panels and multi-contact touch.
+
+Measured on the real engine (`~/.cache/zene-tmp/rune-w16/probe/`, `p10.py` to `p16.py` with their `.out`):
+`shortcuts.bind_plugin` answers "command 'shortcuts.set' requires an interface"; `project.copy_tracks`
+answers "this instance has no clipboard", so `project.paste_tracks` can never succeed there (three
+blocked rows); `session.clear` and `link.set_quantum` record an undo step even when nothing changes;
+`session.launch_group` is refused unless the column is a folder track's; previews play on the master
+(`ch-1`) until `browser.preview_output` names another channel.
+
+Tests: `ws_tests.rs`, `ws_more_tests.rs`, `lib_tree_tests.rs` and one in `w16_tests.rs` (fake engine,
+unix); unit tests in `ws_scripts.rs`, `ws_launch.rs`, `ws_engine.rs`, `lib_tree.rs`, `item_list_lane.rs`
+(all platforms); on a real engine `real_engine_workspace_look_layouts_and_key_maps_w16`,
+`real_engine_library_tree_waveform_preview_output_and_save_clip_w16`,
+`real_engine_other_projects_launcher_extras_and_sync_w16` and the pan column in
+`real_engine_item_lists_w16`.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04

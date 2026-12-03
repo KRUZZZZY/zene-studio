@@ -114,6 +114,25 @@ fn real_engine_item_lists_w16() {
     let notes = call(&r, "note.list", json!({"clip": clip}));
     assert!(notes["notes"].as_array().unwrap().iter().any(|n| n["key"] == 62 && n["position"] == 0), "{notes}");
 
+    // 2b. The roll's lane on Pan: the list gains the column; a pan typed and stepped is one engine step each.
+    r.run(Command::Tools(TCmd::Lane(crate::tools_ui::Lane::Pan)));
+    r.until("the pan column, read from the engine", |r| cells(r).first().is_some_and(|c| c.len() == 5 && c[4] == "0"));
+    key(&mut r, Key::End);
+    typed(&mut r, "L40");
+    step(&mut r, "notes: the pan typed");
+    r.until("the typed pan read back", |r| cells(r)[0][4] == "-40");
+    key(&mut r, Key::Text("+".into()));
+    step(&mut r, "notes: the pan stepped");
+    r.until("the stepped pan read back", |r| cells(r)[0][4] == "-39");
+    let notes = call(&r, "note.list", json!({"clip": clip}));
+    assert!(notes["notes"].as_array().unwrap().iter().any(|n| n["pan"] == -39), "{notes}");
+    typed(&mut r, "150");
+    assert!(r.rt.state.w16.list.status.contains("-100 to 100"), "{}", r.rt.state.w16.list.status);
+    r.check("notes: a pan outside the range is refused here", 0, None);
+    key(&mut r, Key::Escape);
+    r.run(Command::Tools(TCmd::Lane(crate::tools_ui::Lane::Velocity)));
+    r.frame();
+
     // 3. Controller points: the first point's value; the lane is rewritten in one command.
     r.run(Command::Tools(TCmd::CtlLane(Some(Ctl::Cc(1)))));
     show(&mut r, Surface::Controller, 2);

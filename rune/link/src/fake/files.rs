@@ -42,6 +42,7 @@ pub(super) fn handle(st: &mut State, cmd: &str, args: &Value) -> Reply {
         "project.save_version" => save_version(st),
         "project.alternative_switch" => switch(st, args),
         "project.open" => open(st, args),
+        "project.switch" => switch_project(st, args),
         "project.save" => save(st, args),
         "project.recent" => {
             let current = st.project.file.clone();
@@ -67,6 +68,35 @@ pub(super) fn handle(st: &mut State, cmd: &str, args: &Value) -> Reply {
         }
         _ => Err(("not_found", format!("no command '{cmd}'"))),
     }
+}
+
+/// W16: `project.switch` as the engine answers it (measured, `rune-w16/probe/p15.out`): `path`, or
+/// `index` into the recent projects other than the open one (0 when left out); the session is saved
+/// first when it changed and has a file, unless `save_current` is false (then an unsaved session is
+/// kept as one undo step, as `project.open` keeps it). The reply is the open's, with `left`.
+fn switch_project(st: &mut State, args: &Value) -> Reply {
+    let current = st.project.file.clone();
+    let path = match args["path"].as_str() {
+        Some(p) if !Path::new(p).exists() => return Err(("not_found", format!("no project file '{p}'"))),
+        Some(p) => PathBuf::from(p),
+        None => {
+            let others: Vec<&PathBuf> = st.recent.iter().filter(|p| Some(*p) != current.as_ref()).collect();
+            let i = args["index"].as_i64().unwrap_or(0);
+            match usize::try_from(i).ok().and_then(|i| others.get(i)) {
+                Some(p) => (*p).clone(),
+                None => return Err(("not_found", format!("no recent project {i} to switch to ({} others)", others.len()))),
+            }
+        }
+    };
+    if args["save_current"] != false && st.project.modified {
+        if let Some(f) = &current {
+            st.project.save(f).map_err(|e| ("io", e.to_string()))?;
+            st.project.modified = false;
+        }
+    }
+    let mut r = open(st, &json!({"path": path.display().to_string()}))?;
+    r["left"] = json!(current.map(|f| f.display().to_string()).unwrap_or_default());
+    Ok(r)
 }
 
 /// Replace the session with `p`; the library and the reference project (interface state) stay.

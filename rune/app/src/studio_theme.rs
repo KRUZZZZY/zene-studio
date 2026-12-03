@@ -9,8 +9,8 @@
 //! **Rune draws the user's colours at once**: an overridden role that Rune's palette has (`SLOTS`,
 //! 16 of the engine's 31) replaces Rune's colour in the light and dark themes; the high-contrast theme
 //! is never changed (its 7:1 pairs are a promise). The other roles are the Qt window's alone and are
-//! listed as such. The overrides are remembered from the engine's last answer, which is read with the
-//! page and, once the command catalogue has been read, with any panel (nothing is read at start-up).
+//! listed as such. The overrides are remembered from the engine's last answer, which is read from the
+//! start (W16: one plain `theme.get`, without the command catalogue) and again whenever the engine changes.
 
 use rune::{Color, El, col, row};
 use serde_json::{Value, json};
@@ -64,10 +64,10 @@ pub fn apply(s: &App, mut base: Theme) -> Theme {
     base
 }
 
-/// Read with any panel once the catalogue is known (see the module text).
+/// Read from the start (W16): `theme.get` needs no enumerations, so it is one of the desk's plain reads
+/// (`w10::PLAIN`) and does not pull the command catalogue.
 pub fn desk_wants(s: &App) -> Vec<(String, Value)> {
-    let catalogue = s.engine.surface().and_then(|v| v.catalog()).is_some();
-    if catalogue && s.engine.desk().is_some() { vec![("theme.get".into(), json!({}))] } else { Vec::new() }
+    if s.engine.desk().is_some() { vec![("theme.get".into(), json!({}))] } else { Vec::new() }
 }
 
 /// Once a frame: the overrides of the engine's newest `theme.get`.

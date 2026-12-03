@@ -61,7 +61,7 @@ impl LibEntry {
         if let Some(e) = &self.error {
             meta["error"] = json!(e);
         }
-        let mut v = json!({"name": self.name, "path": self.path, "kind": self.kind, "tags": self.tags, "category": self.category, "metadata": meta, "tempo_known": self.tempo.is_some()});
+        let mut v = json!({"name": self.name, "path": self.path, "kind": self.kind, "tags": self.tags, "category": self.category, "metadata": meta, "size_bytes": if self.kind == "audio" { self.frames() * 4 + 44 } else { 41 }, "tempo_known": self.tempo.is_some()});
         if let Some(t) = self.tempo {
             v["tempo_bpm"] = json!(t);
         }

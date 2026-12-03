@@ -22860,8 +22860,1285 @@
 "result_schema": {
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"accessible": {
+"type": "boolean"
+},
+"density": {
+"enum": [
+"standard",
+"comfortable",
+"touch"
+],
+"type": "string"
+},
+"font_scale": {
+"type": "number"
+},
+"palette": {
+"enum": [
+"dark",
+"high_contrast",
+"light"
+],
+"type": "string"
+},
+"scale": {
+"type": "number"
+},
+"workspace": {
+"enum": [
+"standard",
+"touch"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "How the interface looks, from the next start: 'scale' (0.5..3), the one interface zoom - text, icons and controls scale together; an explicit QT_SCALE_FACTOR still wins - 'palette' (dark, high_contrast - text at 7:1 on every surface - or light), 'accessible', accessible mode: larger click targets, strong focus rings, the high-contrast palette and reduced motion, and 'workspace' (standard or touch): the touch workspace holds the launcher's cells, scene and stop buttons to at least 44 x 44 Qt logical pixels at 100% zoom. Kept for older callers: 'font_scale' sets the zoom when 'scale' is not given, and 'density' sets accessible mode (standard off; comfortable or touch on) when 'accessible' is not given - it does not choose the workspace. A field left out keeps its value; none reads them. A preference in the config file; a change is one undo step.",
+"group": "window",
+"id": "window.appearance",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The personal library's layout names, its limit, whether the project remembers a layout of its own ('project_layout', window.layout_project_*), and whether a project's layout is on screen with the personal one put aside ('project_layout_shown').",
+"group": "window",
+"id": "window.layout_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layouts": {
+"type": "array"
+},
+"max_layouts": {
+"type": "integer"
+},
+"project_layout": {
+"type": "boolean"
+},
+"project_layout_shown": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Forget the saved layout 'name'. One undo step.",
+"group": "window",
+"id": "window.layout_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Forget the layout the project remembers (the personal layouts are kept). One undo step; refused NotFound when it remembers none.",
+"group": "window",
+"id": "window.layout_project_clear",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cleared": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"replace": {
+"type": "boolean"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused. At most 32 are kept ('max_layouts'), in the config file; one undo step.",
+"group": "window",
+"id": "window.layout_save",
+"mutating": true,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"captures": {
+"type": "array"
+},
+"count": {
+"type": "integer"
+},
+"max_layouts": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"replaced": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Switch to the saved layout 'name'; answers window.get_state's view of the result and the parts it put back ('captures'). It becomes the personal layout: one a project's layout had put aside is dropped. Interface state, as window.set_view is: not recorded.",
+"group": "window",
+"id": "window.layout_apply",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Remember the window layout on screen with the project (the same parts window.layout_save keeps: 'captures' lists them), replacing the one it remembered ('replaced'). Saved with the project and put back when it opens; one undo step ('changed' false, and no step, when it remembered just this one).",
+"group": "window",
+"id": "window.layout_project_save",
+"mutating": true,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"captures": {
+"type": "array"
+},
+"changed": {
+"type": "boolean"
+},
+"replaced": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Put back the layout the project remembers; answers window.get_state's view of the result and the parts it put back ('captures'). The personal layout on screen before is put aside and comes back when a project without a layout of its own opens, a new project starts, or at the next start (window.layout_list's 'project_layout_shown'). Interface state: not recorded. Refused NotFound when it remembers none.",
+"group": "window",
+"id": "window.layout_project_apply",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The shipped keyboard maps: the accessibility one and the Ableton Live, FL Studio and Logic Pro migration maps, each by id, name, description and mapping count. They map Zene's corresponding menu actions only, never another DAW's project or settings.",
+"group": "shortcuts",
+"id": "shortcuts.preset_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"presets": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"preset": {
+"type": "string"
+}
+},
+"required": [
+"preset"
+],
+"type": "object"
+},
+"description": "Apply a shipped keyboard map ('preset': accessibility, ableton-live, fl-studio or logic-pro) to the matching Zene menu actions. Before the map is replaced, the current set is written to a timestamped shortcuts-backup JSON file in the workspace and its path is reported; shortcuts.import can restore it. One undo step also restores the previous overrides. The backup file remains after that undo, deliberately.",
+"group": "shortcuts",
+"id": "shortcuts.preset_apply",
+"mutating": true,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"backup": {
+"type": "string"
+},
+"conflicts": {
+"type": "array"
+},
+"imported": {
+"type": "integer"
+},
+"invalid": {
+"type": "array"
+},
+"mapped": {
+"type": "array"
+},
+"name": {
+"type": "string"
+},
+"preset": {
+"type": "string"
+},
+"unknown": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"device": {
+"format": "device",
+"type": "string"
+},
+"force": {
+"type": "boolean"
+},
+"keys": {
+"format": "keys",
+"type": "string"
+},
+"scope": {
+"enum": [
+"arranger",
+"note_editor",
+"automation_editor",
+"perform"
+],
+"type": "string"
+}
+},
+"required": [
+"scope",
+"device",
+"keys"
+],
+"type": "object"
+},
+"description": "Give a chosen loadable plug-in ('device', dev-<n>) a key in one panel scope: pressing it there runs plugin.selected_load on it. The binding appears in shortcuts.list as '<Panel> \u25b8 Load Plug-in \u25b8 <stable key>', and behaves as any panel binding: shortcuts.set changes it (empty keys remove it), a same-scope clash is refused unless 'force', export and import carry it, one undo step. A rescan does not break it.",
+"group": "shortcuts",
+"id": "shortcuts.bind_plugin",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cleared": {
+"type": "array"
+},
+"device": {
+"type": "string"
+},
+"display_name": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"keys": {
+"type": "string"
+},
+"previous": {
+"type": "string"
+},
+"scope": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"input": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"output": {
+"type": "string"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"name",
+"path"
+],
+"type": "object"
+},
+"description": "Start a Lua control-surface script ('path', an absolute .lua file) under 'name', bound to the MIDI client's 'input' and 'output' ports (midi.device_list / surface.mcu_ports names). Each event from the input calls the script's on_midi(event) - event.type (note_on, note_off, cc, pitch_bend, ...), channel 1..16, key/velocity or controller/value - and the script runs registered commands with zene.command(id, args) and sends feedback to the output with surface.send_cc(channel, cc, value) and surface.send_note(channel, key, velocity). Sandboxed (no files, no OS), 1,000,000 Lua instructions per call, 8 MiB of Lua memory; 8 errors in a row stop it, and a lost input or output port is reported and re-bound when it returns. Replaces a running script of that name. Device state: not recorded, not saved.",
+"group": "controller",
+"id": "controller.script_start",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The running control-surface scripts (or the one 'name'): their ports, whether they are faulted or have lost a bound MIDI port, how many events they received, ran and dropped, the commands and feedback they sent, their errors and recent log lines.",
+"group": "controller",
+"id": "controller.script_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Stop the control-surface script 'name' and release its MIDI ports.",
+"group": "controller",
+"id": "controller.script_stop",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"buckets": {
+"maximum": 2048,
+"minimum": 1,
+"type": "integer"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "The waveform peaks of an audio file: 'buckets' min/max pairs over the interleaved samples, the frames each bucket covers, the file's rate, channels and length, and whether the answer came out of the cache ('cached') or off the disk. The cache is bounded (capacity entries, base_buckets per file) and its hit and miss counts are reported. An uncached file is read before this answers, holding the interface for a long one: browser.peaks_start reads it in the background. Read-only: it writes no project state and nothing at all on disk.",
+"group": "browser",
+"id": "browser.peaks",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bucket_frames": {
+"type": "number"
+},
+"buckets": {
+"maximum": 2048,
+"minimum": 1,
+"type": "integer"
+},
+"cache": {
+"type": "object"
+},
+"cached": {
+"type": "boolean"
+},
+"channels": {
+"maximum": 1024,
+"minimum": 0,
+"type": "integer"
+},
+"duration_seconds": {
+"type": "number"
+},
+"frames": {
+"type": "number"
+},
+"path": {
+"type": "string"
+},
+"peaks": {
+"type": "array"
+},
+"sample_rate": {
+"maximum": 4294967,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Read an audio file's waveform peaks on a background worker, so the window keeps working during a long file. Returns at once with 'task', the id app.tasks lists it under (kind browser_peak, with progress) and app.task_cancel stops it by; a cancelled job leaves the cache as it was. When the task is done, browser.peaks answers from the cache ('cached' true). Read-only: it writes no project state and nothing at all on disk.",
+"group": "browser",
+"id": "browser.peaks_start",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cached": {
+"type": "boolean"
+},
+"path": {
+"type": "string"
+},
+"task": {
+"type": "string"
+},
+"task_id": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The mixer channel the browser's previews (a sample, a preset) play into - a cue bus, say, instead of the main mix. The master by default. A preference kept in the config file; with no arguments it reports it.",
+"group": "browser",
+"id": "browser.preview_output",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"dir": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"overwrite": {
+"type": "boolean"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"tags": {
+"type": "array"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Save a clip into the library, addressed either by 'clip' (an arrangement clip) or by the pair 'track' + 'scene' (a populated launcher audio cell), exactly one of the two. A sample clip is written as the audio it plays; a MIDI clip as a MIDI file at the song's tempo; an audio cell as the audio its source file holds, at the source's own rate (the cell's gain, transpose, loop and warp are playback settings and are not baked into the entry; the decoded audio is bounded, and a source past the bound is refused before it is decoded). A MIDI cell holds a PatternStore pattern and is refused for now. Written to 'dir' (absolute; <user samples>/Clips, which the Samples browser lists, when left out) as 'name' (the clip's or the cell's own name when left out), refused when the file exists unless 'overwrite'; 'tags' are added to it. The library is outside the project: one undo step deletes the file again.",
+"group": "browser",
+"id": "browser.save_clip",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The product version string and the control protocol version.",
+"group": "control",
+"id": "control.version",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"proto": {
+"type": "integer"
+},
+"version": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The stable-id contract: every id family, its persistence, its form, the document element it lives on, and the current count.",
+"group": "control",
+"id": "control.id_contract",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"families": {
+"type": "array"
+},
+"index_derived": {
+"type": "integer"
+},
+"persistent": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The PCM audio stream between Zene instances: whether it runs, the address and port it listens on, the peer it sends to, and its counters (packets and frames each way, underruns, lost packets, buffer trims, buffered latency now and at most). This is an audio stream of our own, NOT Link transport sync (link.get_state) and NOT Ableton's LinkAudio. Read-only; no transaction (docs/LINK-AUDIO.md).",
+"group": "link",
+"id": "link.audio_get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bind_address": {
+"type": "string"
+},
+"bound_port": {
+"type": "integer"
+},
+"enabled": {
+"type": "boolean"
+},
+"error": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"latency_ms": {
+"type": "integer"
+},
+"listen_port": {
+"type": "integer"
+},
+"peer": {
+"type": "string"
+},
+"peer_port": {
+"type": "integer"
+},
+"receive": {
+"type": "boolean"
+},
+"running": {
+"type": "boolean"
+},
+"scope": {
+"type": "string"
+},
+"send": {
+"type": "boolean"
+},
+"stats": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bind_address": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+},
+"latency_ms": {
+"maximum": 200,
+"minimum": 5,
+"type": "integer"
+},
+"listen_port": {
+"maximum": 65535,
+"minimum": 0,
+"type": "integer"
+},
+"peer": {
+"type": "string"
+},
+"peer_port": {
+"maximum": 65535,
+"minimum": 1,
+"type": "integer"
+},
+"receive": {
+"type": "boolean"
+},
+"send": {
+"type": "boolean"
+}
+},
+"required": [
+"enabled"
+],
+"type": "object"
+},
+"description": "Start or stop the PCM audio stream. 'peer' (an IPv4 address, no name lookup) is where this instance sends its master mix (float32 stereo UDP; a peer implies sending, 'send' false turns it off). 'receive' (default true) adds the peer's stream to this instance's master mix through a jitter buffer of 'latency_ms' (5..200, default 20). It listens on 'bind_address' (default 127.0.0.1: loopback only - give a LAN address to reach another machine) port 'listen_port' (default 20810, 0 = any, reported as bound_port). Independent of Link: tempo, beat phase and start/stop sync are untouched, with Link on or off. Arguments not given keep their current value. The audio thread only touches preallocated buffers. Local network only, no encryption or authentication (docs/LINK-AUDIO.md).",
+"group": "link",
+"id": "link.audio_set_enabled",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bind_address": {
+"type": "string"
+},
+"bound_port": {
+"type": "integer"
+},
+"enabled": {
+"type": "boolean"
+},
+"error": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"latency_ms": {
+"type": "integer"
+},
+"listen_port": {
+"type": "integer"
+},
+"peer": {
+"type": "string"
+},
+"peer_port": {
+"type": "integer"
+},
+"receive": {
+"type": "boolean"
+},
+"running": {
+"type": "boolean"
+},
+"scope": {
+"type": "string"
+},
+"send": {
+"type": "boolean"
+},
+"stats": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [
+"scene",
+"tracks"
+],
+"type": "object"
+},
+"description": "Make a sub-scene: a named subset of one scene's cells - the cells of 'scene' in the columns 'tracks' - that launches on its own (session.subscene_launch). 'name' defaults to \"Sub-scene N\". Its number is its place in session.get_state's 'subscenes'. One undo step.",
+"group": "session",
+"id": "session.subscene_create",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"subscene": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"subscene",
+"name"
+],
+"type": "object"
+},
+"description": "Rename sub-scene 'subscene' to 'name'. One undo step.",
+"group": "session",
+"id": "session.subscene_rename",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"subscene": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"subscene"
+],
+"type": "object"
+},
+"description": "Delete sub-scene 'subscene' (the later ones move up one place); its cells are untouched. One undo step.",
+"group": "session",
+"id": "session.subscene_delete",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"trigger",
+"gate",
+"toggle",
+"repeat"
+],
+"type": "string"
+},
+"quantisation": {
+"enum": [
+"global",
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+},
+"subscene": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"subscene"
+],
+"type": "object"
+},
+"description": "Launch sub-scene 'subscene': each of its cells exactly as session.launch_scene launches it - with the scene's quantisation (the cell's own, Global meaning the session's), or 'quantisation' / 'mode' for all of them - so they land on the lines the whole scene would. The other columns play on, and the row is not marked as the launched scene (its scene chain does not fire). 'skipped' names the columns with nothing to launch. Not a project edit.",
+"group": "session",
+"id": "session.subscene_launch",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+},
+"description": "Launch, in 'scene', every cell of the tracks inside the folder track at column 'track' (its sub-folders too) - a group's cells as one. Not a project edit.",
+"group": "session",
+"id": "session.launch_group",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"position_ticks": {
+"maximum": 196608,
+"minimum": 0,
+"type": "integer"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene",
+"position_ticks"
+],
+"type": "object"
+},
+"description": "Move a playing cell: it continues from 'position_ticks' into its clip (192 a bar in 4/4), at once. A cell that is not playing is left alone. Not a project edit.",
+"group": "session",
+"id": "session.jump_slot",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+},
+"description": "Let go of a cell: the release half of a press, which stops a Gate cell and ends a Repeat cell's retriggering (Trigger and Toggle cells ignore it). Not a project edit.",
+"group": "session",
+"id": "session.release_slot",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bars": {
+"type": "number"
+},
+"clear": {
+"type": "boolean"
+},
+"loop": {
+"type": "boolean"
+},
+"scenes": {
+"type": "array"
+}
+},
+"required": [
+"scenes"
+],
+"type": "object"
+},
+"description": "Play 'scenes' one after another: each one's chain jumps to the next after 'bars' (the row's length when left out); the last stops, or with 'loop' goes back to the first. 'clear' takes the chains off those scenes instead. The chains are the scenes' own (session.set_scene follow_actions), armed at once. One undo step.",
+"group": "session",
+"id": "session.set_playlist",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read the launcher cell's audio recording back: 'state' (idle, armed - waiting for its launch, recording, finishing - stopped and running on to its length, done - ready for session.record_slot_land), the cell, the grid line it started on, the frames taken and the length it will have, the frames a starved writer dropped, the sample rate and the round trip it was shifted by, whether the take drives the MIDI clock ('clock_sync') and what 'clock' sent for it (the START and STOP ticks and the pulses between; 'refused' counts spans refused before START because earlier clock output had not yet left - such a take records unclocked). Read-only.",
+"group": "session",
+"id": "session.record_slot_status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Land a finished launcher-cell take: write it as a 24-bit WAV ('file', absolute; a new take in the user's Recordings folder when left out) and make it the cell's audio clip, named 'name' (the file's name when left out). Refused until session.record_slot_status says done. One undo step: it puts the cell back; the WAV stays on disk.",
+"group": "session",
+"id": "session.record_slot_land",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read Arrangement Record back: whether the tap is armed, how many events it has recorded, how many it dropped because the ring was full, how many are waiting, how many clips a land pass would write, and how many launches are still playing (which is what a land pass refuses on). 'pending' is a bounded estimate - the two ring indices are read separately, so a push landing between them is not counted. Read-only.",
+"group": "session",
+"id": "session.arrangement_record_status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"armed": {
+"type": "boolean"
+},
+"capacity": {
+"type": "integer"
+},
+"dropped": {
+"type": "integer"
+},
+"landable_pairs": {
+"type": "integer"
+},
+"open_starts": {
+"type": "integer"
+},
+"pending": {
+"type": "integer"
+},
+"recorded": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"control": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Turn LED/feedback output on or off for one MIDI-bound control. With feedback on, every control-change that moves the model is written back to the controller as a control-change on the channel the hardware transmits on, so a motorised fader or a lit ring follows the value the project holds - including after a project load, a MIDI-learn binding or an automation step. Enabling it also moves the control's MIDI port to Duplex mode, because a port that is not output-enabled cannot carry the write; that port mode is serialized in the project, which is why this command records a transaction. 'written' reports whether THIS call's own feedback write was handed to the port's output path, and 'output_events_written' is the port's own count of control-changes that reached the MIDI client - 'written': false with a port that is not output-enabled is the honest answer, not an error. Without a real controller attached nothing consumes the bytes; the count is a write to the client, not a proof that a lamp lit.",
+"group": "controller",
+"id": "controller.feedback",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"captured": {
+"type": "boolean"
+},
+"channel": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"control": {
+"type": "string"
+},
+"controller": {
+"maximum": 127,
+"minimum": -1,
+"type": "integer"
+},
+"display_name": {
+"type": "string"
+},
+"feedback": {
+"type": "boolean"
+},
+"mode": {
+"enum": [
+"duplex",
+"not-duplex"
+],
+"type": "string"
+},
+"output_events_offered": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"output_events_written": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"parameter": {
+"type": "string"
+},
+"soft_takeover": {
+"type": "boolean"
+},
+"takeover_target": {
+"type": "number"
+},
+"track": {
+"type": "string"
+},
+"value": {
+"type": "number"
+},
+"written": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 579,
+"count": 613,
 "proto": 1
 }
