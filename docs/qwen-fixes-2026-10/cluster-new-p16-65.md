@@ -50,6 +50,9 @@ SfzFilterEqDescriptionTest had never been built: "Not Run". After building them 
 - Siblings checked: all four non-peak calcCoefficents guarded; `EqPeakFilter` already guarded
   (covered by the test as a consistency check); `EqLinkwitzRiley` is a different class
   (StereoLinkwitzRiley) outside this finding.
+- Deterministic: the test injects fixed sample rates (0, -48000, NaN, +/-inf, setSampleRate(0)) and fixed impulse input; no clocks, sleeps or threads.
+- No collateral damage: valid-rate paths are unchanged (the existing 18 EqFilterTest slots and EqPeakHandoffTest still pass); only a previously NaN case (rate <= 0 / non-finite) changes, to pass-through. Saved projects store knob values, not these coefficients, so loading is unaffected.
+- Verdict is FIXED, so no ALREADY-FIXED/FALSE-POSITIVE code-reference is needed.
 - No skips (QSKIP/QEXPECT_FAIL) added; new helpers/slots are small (CCN <= 10, complexity gate PASS).
 - Header changed: rebuilt `eq` plugin, EqFilterTest, EqPeakHandoffTest, EqCurveTest,
   SfzFilterEqDescriptionTest. The `zene` binary was not rebuilt (only the plugin .so includes the header).
