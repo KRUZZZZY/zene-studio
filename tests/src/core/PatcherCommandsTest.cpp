@@ -529,6 +529,58 @@ private slots:
 		QCOMPARE(readState(), before);
 	}
 
+	//! The same edge twice. ControlCommandsPatcherShared.h:66-70 documents the
+	//! order this validation runs in - "an unknown reference, a repeated or self
+	//! edge, a port outside a node's arity, a cycle, and an output node the input
+	//! cannot reach" - and the repeated edge is the SECOND check. Measured before
+	//! the fix: a duplicated edge passed this validation (the Kahn pass decrements
+	//! one indegree per adjacency entry it also pushed, so the duplicate cancels
+	//! and the wiring is acyclic - correctly), reached
+	//! EffectChain::setPatchWiring(), and came back from RoutingGraph::connect()
+	//! as `Refused`, the kind this command reserves for a wiring that is valid for
+	//! the node set but cannot be taken, with no edge named. A repeated edge is a
+	//! request error, so it is refused as invalid_args, by name, here.
+	void aDuplicateEdgeIsRefusedByName()
+	{
+		const QJsonObject before = readState();
+		const ControlResult duplicate = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), channel()},
+			 {QStringLiteral("edges"), QJsonArray{inputTo(QStringLiteral("effect:0")),
+				 wire(QStringLiteral("effect:0"), QStringLiteral("effect:1")),
+				 wire(QStringLiteral("effect:0"), QStringLiteral("effect:1"))}},
+			 {QStringLiteral("output"), QStringLiteral("effect:1")}});
+		QVERIFY2(!duplicate.ok, "the same edge twice was accepted");
+		QCOMPARE(duplicate.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(duplicate.errorMessage.contains(QStringLiteral("two edges are the same connection")),
+			qPrintable(duplicate.errorMessage));
+		// The finding's own claim, checked: a duplicated edge is not a cycle.
+		QVERIFY2(!duplicate.errorMessage.contains(QStringLiteral("cycle")),
+			qPrintable(duplicate.errorMessage));
+		QCOMPARE(readState(), before);
+	}
+
+	//! A self edge (effect:0 -> effect:0) is the other half of the same check, and
+	//! it WAS reported as a cycle: wiringIsAcyclic() sees a node whose indegree
+	//! nothing can clear and answers "the wiring has a cycle", which is the wrong
+	//! diagnosis for an edge from a node to itself. The documented order puts it
+	//! with the repeated edge, before the DAG check, and RoutingGraph::connect()'s
+	//! own answer for it is "a node cannot be connected to itself".
+	void aSelfEdgeIsRefusedByNameNotAsACycle()
+	{
+		const QJsonObject before = readState();
+		const ControlResult self = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), channel()},
+			 {QStringLiteral("edges"), QJsonArray{inputTo(QStringLiteral("effect:0")),
+				 wire(QStringLiteral("effect:0"), QStringLiteral("effect:0"))}},
+			 {QStringLiteral("output"), QStringLiteral("effect:1")}});
+		QVERIFY2(!self.ok, "an edge from a node to itself was accepted");
+		QCOMPARE(self.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(self.errorMessage.contains(QStringLiteral("cannot be connected to itself")),
+			qPrintable(self.errorMessage));
+		QVERIFY2(!self.errorMessage.contains(QStringLiteral("cycle")), qPrintable(self.errorMessage));
+		QCOMPARE(readState(), before);
+	}
+
 	//! A port field that IS present but is not a JSON integer is not the same
 	//! thing as a port field that is absent. `from_port: "1"` used to leave the
 	//! default 0 in place, so the edit succeeded and connected a DIFFERENT port
