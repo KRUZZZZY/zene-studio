@@ -43,6 +43,7 @@
 #include "PathUtil.h"
 #include "RecordOptions.h"
 #include "SampleClipView.h"
+#include "SamplePlayHandle.h"
 #include "SampleRecordHandle.h"
 #include "SampleTrack.h"
 #include "Song.h"
@@ -58,6 +59,7 @@ SampleClip::SampleClip(Track* _track, Sample sample, bool isPlaying):
 	m_isPlaying(false),
 	m_startFrameOffset(0)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: one more handle may play at once; grown here, not on the render thread
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -111,6 +113,7 @@ SampleClip::SampleClip(const SampleClip& orig) :
 	m_leadFrames(orig.leadFrames()),
 	m_loopSource(orig.m_loopSource)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: see the main constructor
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -157,6 +160,7 @@ SampleClip::SampleClip(const SampleClip& orig) :
 
 SampleClip::~SampleClip()
 {
+	SamplePlayHandle::releaseClipStorage();
 	// main thread: takes nobody claimed (their handles queue the drain threads). The audio thread
 	// claims these slots during a period (claimRecordHandle), and a clip can be deleted while a
 	// period still holds it, so they are detached under the change lock first (new-p15-177).
