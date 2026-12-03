@@ -162,7 +162,8 @@ LMMS_EXPORT qreal focusRingWidth();
 LMMS_EXPORT double targetFactor();
 //! A clickable target's side: size::target times targetFactor(), never below it (44 in accessible mode).
 LMMS_EXPORT int targetSize();
-//! 0.5.0 L14 (Q050-235): whether this run draws the touch workspace (Appearance.h) - read once, like the palette.
+//! 0.5.0 L14 (Q050-235): whether the interface draws the touch workspace now (Appearance.h) - the workspace in force, which
+//! applies at once (unlike the palette, read once); the controls that sized themselves from it listen for its change.
 LMMS_EXPORT bool touchWorkspace();
 /*! The side a named tap target is held to: targetSize(), and at least Appearance's touchTargetSide (44 Qt logical
  *  pixels) in the touch workspace. A widget whose explicit size bypasses targetSize() (the launcher's cells, a

@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include <QDomDocument>
 #include <QDir>
@@ -121,8 +123,38 @@ Options options()
 	return out;
 }
 
+namespace
+{
+
+//! The listeners addWorkspaceListener holds, in the order they were added. Touched on the interface's thread only.
+std::vector<std::pair<const void*, std::function<void()>>>& workspaceListeners()
+{
+	static std::vector<std::pair<const void*, std::function<void()>>> listeners;
+	return listeners;
+}
+
+void notifyWorkspaceListeners()
+{
+	const auto listeners = workspaceListeners();  // a copy: a listener may add or remove one
+	for (const auto& entry : listeners) { entry.second(); }
+}
+
+} // namespace
+
+void addWorkspaceListener(const void* owner, std::function<void()> listener)
+{
+	workspaceListeners().emplace_back(owner, std::move(listener));
+}
+
+void removeWorkspaceListener(const void* owner)
+{
+	std::erase_if(workspaceListeners(), [owner](const auto& entry) { return entry.first == owner; });
+}
+
 bool setOptions(const Options& next)
 {
+	const QString workspace = workspaceNames().contains(next.workspace) ? next.workspace : QStringLiteral("standard");
+	const bool workspaceChanged = options().workspace != workspace;
 	// A refused non-finite zoom keeps the zoom in force now, rather than storing a value the
 	// interface cannot draw with.
 	const double scale = boundedScale(next.scale, options().scale);
@@ -130,12 +162,13 @@ bool setOptions(const Options& next)
 	ConfigManager::inst()->setValue(kSection, QStringLiteral("palette"), next.palette);
 	ConfigManager::inst()->setValue(kSection, QStringLiteral("density"),
 		next.accessible ? QStringLiteral("accessible") : QStringLiteral("standard"));
-	ConfigManager::inst()->setValue(kSection, QStringLiteral("workspace"),
-		workspaceNames().contains(next.workspace) ? next.workspace : QStringLiteral("standard"));
+	ConfigManager::inst()->setValue(kSection, QStringLiteral("workspace"), workspace);
 	// Written now, as the other preference writers do (settings.set), so a crash cannot forget a choice
 	// the person was told was saved.
 	ConfigManager::inst()->saveConfigFile();
-	return syncScaleFile();
+	const bool synced = syncScaleFile();
+	if (workspaceChanged) { notifyWorkspaceListeners(); }  // applies at once: what sized itself from it sizes itself again
+	return synced;
 }
 
 bool syncScaleFile()
@@ -164,12 +197,21 @@ const Options& startedWith()
 	return started;
 }
 
+//! Whether @a o differs from what this run started with in an option that applies from the next start: the workspace
+//! applies at once, so it never needs a restart.
+static bool restartPending(const Options& o)
+{
+	Options drawn = startedWith();
+	drawn.workspace = o.workspace;
+	return !(o == drawn);
+}
+
 QJsonObject toJson(const Options& o)
 {
 	QJsonObject out{{QStringLiteral("scale"), o.scale}, {QStringLiteral("palette"), o.palette}, {QStringLiteral("accessible"), o.accessible},
-		{QStringLiteral("workspace"), o.workspace},
+		{QStringLiteral("workspace"), o.workspace}, {QStringLiteral("workspace_applies"), QStringLiteral("now")},
 		{QStringLiteral("font_scale"), 1.0}, {QStringLiteral("density"), o.accessible ? QStringLiteral("comfortable") : QStringLiteral("standard")},
-		{QStringLiteral("restart_pending"), !(o == startedWith())}};
+		{QStringLiteral("restart_pending"), restartPending(o)}};
 	const QJsonObject timing = applyTiming();
 	for (auto it = timing.begin(); it != timing.end(); ++it) { out.insert(it.key(), it.value()); }
 	return out;
