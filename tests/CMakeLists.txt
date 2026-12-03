@@ -1499,6 +1499,10 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/MixerMeteringTest.cpp
 	# MixerStripFeaturesTest: the strip's Console section, its meter mode, the delay entries and the input meters (Q050-088/108/339/340).
 	src/gui/MixerStripFeaturesTest.cpp
+	# gui-1203 session-c-mixer-input-meters, V01: the Input Meters window's captions are painted inside the room
+	# their column leaves them (the finding: a lone armed track's "Sample - In 3" was cut to "ampl." with most of
+	# the row empty). Its own binary: MixerStripFeaturesTest is at the file-length ratchet.
+	src/gui/InputChannelMetersTest.cpp
 	# Q050-227.1: the mixer's dockable regions and separator drags, and the layout a project saves of them.
 	src/gui/MixerZonesTest.cpp
 	# Q050-227.2: pinned mixer strips: pin, unpin, scroll, resize, save and restore.
