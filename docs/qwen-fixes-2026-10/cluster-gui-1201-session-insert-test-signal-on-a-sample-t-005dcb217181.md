@@ -1,84 +1,130 @@
-FALSE-POSITIVE
+FIXED
 
-# Cluster gui-1201-session-insert-test-signal-on-a-sample-t-005dcb217181 - a steady test tone is drawn as a solid band, which is its waveform
+# Cluster gui-1201-session-insert-test-signal-on-a-sample-t-005dcb217181 - a steady test tone is drawn as a solid band
 
-## Verdict: not a defect. This is the same sweep step (chunk-12 of m0-train-57) that gui-1129 already closed
+## Verdict: REAL (round 2). Round 1's FALSE-POSITIVE was wrong about what the owner asked for
 
-The finding says the clip made by **More > Insert Test Signal...** (tone, position 0, length 192) "remained blank". The
-paint path does draw the generated audio; a constant tone's min/max peaks per pixel column fill the clip's height, so it
-reads as a solid band. Nothing was changed in the product.
+Round 1 showed the clip draws its samples (which is true) and stopped. The finding's expectation is a clip "visible as a
+clip with a waveform". The original capture is a nearly uniform rectangle. The cause is in how a column is drawn:
+a 440 Hz tone at one bar and the default zoom has several cycles per pixel column, so every column runs from the buffer's
+minimum to its maximum, and `SampleThumbnail::visualize` painted each one as one line in one ink
+(`src/gui/SampleThumbnail.cpp`, the old `painter.drawLine(x, yMin, x, yMax)`). A full-height column of one ink is a slab.
 
-## Evidence (code)
+## The fix
 
-* `sample.generate` hands the generated audio to the clip with `SampleClip::setSampleBuffer`
-  (`src/core/ControlCommandsSample.cpp:263`), the same call an import uses.
-* `SampleClipView::paintEvent` passes that sample to `SampleThumbnail::visualize`
-  (`src/gui/clips/SampleClipView.cpp:670`).
-* `visualize` draws, for each pixel column, a line from the min peak to the max peak of the samples in that column
-  (`src/gui/SampleThumbnail.cpp:184-186`). A 440 Hz tone at 0.8 amplitude has many cycles per column, so every column
-  spans about -0.8..+0.8 and the drawn result is a band. That is the correct overview of a steady tone (an imported
-  steady loop draws the same way, per the gui-1129 report's `c-imported-sample.png` measurement).
-* The sweep's evidence is chunk-12 of `m0-train-57`, the same chunk gui-1129 used
-  (`docs/qwen-fixes-2026-10/cluster-gui-1129-session-c-sample-track-insert-test-signa-34b5e30a245f.md`). The sweep's own
-  screenshot `chunk-12/shot-59.png` has the Help menu open over the clip, so the clip is mostly hidden there.
+* `include/SampleThumbnail.h`: `VisualizeParameters::envelopeOutline`, default `false`.
+* `src/gui/SampleThumbnail.cpp`: `drawPeakColumn` draws, when the flag is set and the column spans at least 4 px, the
+  column's body at 45 % of the pen's alpha and its top and bottom two rows in the full ink. Shorter columns, and every
+  caller that does not set the flag, draw the plain one-ink line exactly as before.
+  `visualize` itself gained no branch (one `columnInk(...)` line and the call to `drawPeakColumn`).
+* `src/gui/clips/SampleClipView.cpp`: the clip view sets `envelopeOutline = true` for its plain waveform and for the
+  warped-segment waveform (the sibling path in `paintWarpedWaveform`), so a warped clip looks the same.
 
-## Evidence (this session, existing regression pin)
+Not changed: the browser preview, sample editor, SlicerT, AudioFileProcessor, automation backdrop and take lanes
+(`SampleThumbnail::visualize` callers at `plugins/AudioFileProcessor/AudioFileProcessorWaveView.cpp:387`,
+`plugins/SlicerT/SlicerTWaveform.cpp:125,193`, `src/gui/TakeWaveform.cpp:72`, `src/gui/editors/AutomationEditor.cpp:1228`)
+never set the flag. Zoomed in far enough to draw single samples (`drawOriginalBuffer`) the outline is not involved.
+The audio, the clip model, the file format and the commands are untouched.
 
-`ClipWaveformEditTest::aGeneratedToneClipIsDrawnWithItsWaveform` (`tests/src/gui/ClipWaveformEditTest.cpp:642`) runs
-`sample.generate`, renders the real `SampleClipView`, measures the band in the centre column, then sets `clip.set_gain`
-to -24 dB and measures again. A blank clip would give the same number twice; the drawn band follows the audio:
+## Regression test
 
-```
-QINFO  : ClipWaveformEditTest::aGeneratedToneClipIsDrawnWithItsWaveform() gui-1129: the centre column measures 11 px at unity and 0 px at -24 dB in a 160x31 view
-PASS   : ClipWaveformEditTest::aGeneratedToneClipIsDrawnWithItsWaveform()
-```
+`ClipWaveformOutlineTest::theDefaultToneShowsItsPeakEnvelopeNotAFlatSlab`
+(`tests/src/gui/ClipWaveformOutlineTest.cpp`, a new file: the existing `ClipWaveformEditTest.cpp` would have crossed the
+file-length gate). It runs `sample.generate` with the menu's defaults (position 0, length one bar, kind tone) at 160
+px/bar, renders the real `SampleClipView`, and compares the strongest ink in the band's edge rows with the ink in its
+body, against the clip's flat fill (taken from the same clip rendered 24 dB down). It passes only when the edge ink is at
+least 1.6x the body ink. It is colour-independent and has no timing: one `processEvents()` to let `TrackView` build the
+view, then a synchronous `QWidget::render`. It calls only code that exists on the branch base, so with the product change
+reversed it builds and fails on its assertion.
 
-The gui-1129 report records its negative control (draw removed -> ctest exit 8). That control was not re-run in this
-session.
-
-## Commands and exit codes
-
-Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-insert-test-signal-on-a-sample-t-005dcb217181.r1/logs`.
-
-| Command | Exit |
+| Run | Result |
 |---|---|
-| `cmake --build build --target zene ClipWaveformEditTest -j4` (`build-1.log`) | 0 |
-| `cd build/tests && ctest -R '^ClipWaveformEditTest$' --output-on-failure` (`test-1.log`: 1/1 passed) | 0 |
-| `cd build/tests && ./ClipWaveformEditTest aGeneratedToneClipIsDrawnWithItsWaveform` (`test-single-1.log`: 3 passed, 0 failed, 0 skipped) | 0 |
+| product change reversed (`build-red3.log` EXIT 0, `test-red3.log`) | `body ink 308, edge ink 308 in a 160x31 view` then `FAIL! 'edge * 10 >= body * 16' returned FALSE`, ctest **8** |
+| product change restored (`build-green3.log` EXIT 0, `test-green3.log`) | passes, ctest **0**. The same measurement in an earlier run of the same test body (`test-green-full-2.log`): `body ink 163, edge ink 348` |
+
+A first reversed run (`build-red2.log`) was invalid: the new target had not been configured yet, so ctest reported
+`Not Run` (exit 8) without running the test. It is not counted; `red3` is the valid run, with the target built.
+
+## The real workflow, captured
+
+The More > Insert Test Signal... entry opens the shared `sample.generate` form with the track fixed and position 0, length
+192 and kind tone pre-filled; `DevicePanelTest::theSampleGeneratorsMenuActionOpensItsFormAndMakesAClip`
+(`tests/src/gui/DevicePanelTest.cpp:870`) clicks that action, reads the defaults off the form and runs it (part of the
+20-test family run below, exit 0). The control socket cannot click a menu, so the screenshot driver sends the form's exact
+call to the real `build/zene`: `track.add {type: sample}`, then `sample.generate {position 0, length 192, kind tone}` at
+the default zoom, then `window.screenshot` (`drive_insert_tone.py` in the run folder; `drive-before.log`,
+`drive-after.log`, both exit 0):
+
+```
+sample.generate -> {"clip": "clip-10", "frames": 75600, "kind": "tone", "length": 192, "position": 0, "sample_rate": 44100, "track": "trk-9"}
+```
+
+* `before-fix.png` (reversed build): the clip's centre column is the single colour `(26, 44, 66)` on every row: a slab.
+* `after-fix.png` (fixed build): the same column reads `(20, 31, 45)` at the top and bottom edge rows and a softer
+  `(49, 91, 141)` body between them: a visible envelope. `before-after-clip.png` stacks the two crops (upper before,
+  lower after).
+  sha256: `before-fix.png` 4abe86054fb8897a217b4732c849b7adfb386e2da3c97f5f745ca3743b834852, `after-fix.png`
+  35df40f9d14c496f570f895bc0d13cc1ab7f3dde822f8c31c22e5142f0eeaf97, `before-after-clip.png`
+  5f808c1b4666d70a0635a74dfcd044a760fd4c2ec4f7fdf4e9273fb72b26ee34.
 
 ## Test matrix
 
-Normal path (default tone clip draws and follows the audio): covered by the existing test above. Failure, exhaustion,
-reconfiguration beyond gain, audio-thread and platform paths: no product code changed, so nothing to add; not re-run.
+| Path | Covered by |
+|---|---|
+| Normal: default tone clip at default-like zoom | the new test (red/green above) and the screenshots |
+| Other audio / plain callers | flag defaults off; the 20-test `ClipWaveform|SampleClip|SampleThumb|TakeWaveform|ClipView|DevicePanel|SampleEditor` family passes (below) |
+| Reconfiguration: gain | `ClipWaveformEditTest` (incl. the gui-1129 pin) still passes on the fixed build; the new test also re-renders 24 dB down |
+| Failure / exhaustion | no limit, command or error path touched |
+| Audio thread | `SampleThumbnail::visualize` runs only in `paintEvent` on the interface thread; nothing on the audio path changed. The new code allocates no more than the existing paint (a `QPen` copy per call, a `QColor` per column is not created: the pens are made once before the loop) |
+| Platforms | only `QPen`, `QColor::setAlphaF`, `QPainter::drawLine`; Qt 5.15 has all of them. Qt 5 / MSVC / macOS were not built here |
 
-## What was NOT changed
+## Commands and exit codes
 
-No product file, test, command, schema or snapshot. Only this report. The red/green revert proof (procedure 4b) does not
-apply: there is no fix to revert.
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-insert-test-signal-on-a-sample-t-005dcb217181.r2/logs`.
+
+| Command | Exit |
+|---|---|
+| RED (first, in `ClipWaveformEditTest`, before I moved the test to its own file): `./ClipWaveformEditTest theDefaultToneShowsItsPeakEnvelopeNotAFlatSlab` (`test-red.log`) | 1 |
+| `git diff -- include/SampleThumbnail.h src/gui/SampleThumbnail.cpp src/gui/clips/SampleClipView.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
+| `cmake --build build --target zene ClipWaveformOutlineTest -j4` (reversed, `build-red3.log`) | 0 |
+| `cd build/tests && ctest -R '^ClipWaveformOutlineTest$' --output-on-failure` (reversed, `test-red3.log`) | **8** |
+| `git apply logs/fix.patch` | 0 |
+| `cmake --build build --target zene ClipWaveformOutlineTest -j4` (`build-green3.log`) | 0 |
+| `cd build/tests && ctest -R '^ClipWaveformOutlineTest$' --output-on-failure` (`test-green3.log`) | **0** |
+| `cmake --build build --target <the 20 SampleClip*/Clip*/DevicePanel/SampleEditor test targets> -j4` (`build-family.log`) | 0 |
+| `cd build/tests && ctest -R 'ClipWaveform|SampleClip|SampleThumb|TakeWaveform|ClipView|DevicePanel|SampleEditor'` (`test-green-family.log`: 20/20 passed) | 0 |
+| `./ClipWaveformEditTest` on the fixed build (`test-green-full-2.log`: 13 passed, 0 failed) | 0 |
+| driver on the reversed build then the fixed build (`drive-before.log`, `drive-after.log`) | 0, 0 |
+| `python3 .../feature_check.py <worktree>` (`gates-2.log`; an earlier run, `gates-1.log`, failed file-length on `ClipWaveformEditTest.cpp` and is why the test moved to its own file) | 0 |
+
+Nothing reported above was piped.
 
 ## Self-check
 
-**ASK - The regression test fails with the product change reverted and passes with it.** No product change exists
-(FALSE-POSITIVE). The existing pin passes now (`test-single-1.log`, exit 0); its negative control is in the gui-1129
-report and was not re-run here.
+**ASK - The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Reversed:
+ctest 8, `body ink 308, edge ink 308` and the `edge * 10 >= body * 16` assertion failure (`test-red3.log`). Restored:
+ctest 0 (`test-green3.log`). The reversed build succeeded (exit 0), so the failure is the behaviour assertion, not a
+missing API.
 
-**ASK - Deterministic test, no wall-clock timing.** The pin uses one `processEvents()` and synchronous `QWidget::render`;
-it measures model values only (192 ticks, gain -24 dB). No sleeps or timers.
+**ASK - The test is deterministic.** No sleeps, timers or clocks. One `processEvents()` lets `TrackView` create the clip
+view (the same step `ClipWaveformEditTest` uses); the render is a synchronous `QWidget::render`; the inputs are the 192-tick
+tone and a -24 dB clip gain. The same body/edge numbers appeared in `test-red.log` and `test-red3.log` (308/308).
 
-**ASK - Fix at the cause, callers/siblings checked.** No fix. `SampleThumbnail::visualize` serves the clip view, take
-lanes and previews; changing the min/max column drawing would alter every waveform, and the drawing is correct for a
-steady tone.
+**ASK - The fix is at the cause and complete.** The cause is the one-ink column in `SampleThumbnail::visualize`. The only
+callers that draw clips are `SampleClipView::paintEvent` and `paintWarpedWaveform`; both now set the flag. The other
+callers (listed above) keep the plain column on purpose and were not touched.
 
-**ASK - No collateral damage.** Nothing changed.
+**ASK - No collateral damage.** The flag defaults off; `VisualizeParameters` is an aggregate whose new member is last, so
+the designated-initialiser callers elsewhere compile and behave as before (the whole `zene` target and the 20-test family
+rebuilt and pass). No saved data, model or command changed.
 
-**ASK - FALSE-POSITIVE: the code or contract that shows it.** `src/core/ControlCommandsSample.cpp:263`,
-`src/gui/clips/SampleClipView.cpp:670`, `src/gui/SampleThumbnail.cpp:184-186`, and the measured 11 px -> 0 px band above.
+**ASK - ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED.
 
 ## Other findings
 
-* A tone at 0.8 amplitude fills a 31-pixel clip, which testers keep reading as "blank". If the owner wants a tone
-  to look like a wave at default zoom, that is a new design (for example a test-signal clip label or a shorter
-  default length), not a fix to the renderer. Not done here.
+* `tests/CMakeLists.txt` and the file-length gate count `ClipWaveformEditTest.cpp` near the 500-line line: any further test
+  for clip waveforms belongs in its own file.
+* At very low zoom (clip narrower than a few pixels) the plain column is still used (below 4 px of span); that is by design.
 
-Delegation: Haiku ran the build of `zene` + `ClipWaveformEditTest` and the ctest run (exit 0 each); I ran the single-slot
-binary, the code reading and the report myself.
+Delegation: Haiku built the red `ClipWaveformEditTest` and ran the single red slot (exit codes 0 and 1, recorded above),
+and its green build ran but it stalled before the tests, so I ran the remaining builds, tests, driver and gates myself.
