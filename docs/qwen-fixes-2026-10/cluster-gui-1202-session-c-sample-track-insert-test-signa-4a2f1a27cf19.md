@@ -6,6 +6,29 @@ Luna's GUI sweep (050/m0-train-60, heuristic T04, severity ugly, chunk-12): a sa
 **More > Insert Test Signal...** opened its `sample.generate` form, and the explanatory text at the top of the
 form carried `Track::createClip`, `SampleClip::setSampleBuffer` and a design-document path.
 
+## Round 2 - the send-back was the proof's artifact paths, not the fix
+
+Round 1 was returned by the submit check for one reason: the manifest's artifacts did not exist. Both were
+written as *relative* paths (`shots/insert-test-signal-form.png`, `gates-1.log`) in a folder outside the
+worktree, and the check resolves an artifact path against the worktree
+(`<wt>/shots/insert-test-signal-form.png`, `<wt>/gates-1.log`: "does not exist"). The fix, the test and the
+report were not disputed.
+
+What changed in round 2:
+
+1. The evidence now lives **inside the worktree**, under
+   `tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19/`, so a worktree-relative
+   path resolves for any reader: `insert-test-signal-form.png`, `gates.log` and `red-failure.log` (the RED
+   run's own output). `tests/**` is the path class the no-upstream-regression gate admits unconditionally
+   (`tests/no-upstream-regression-gate.sh:95`), and non-source extensions are outside every scope list, so the
+   gates stay green (`tests/evidence/.../gates.log`, EXIT=0).
+2. The whole proof was **re-run on this tree this session** (logs in
+   `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19.r2/logs`):
+   the committed product diff reverted -> RED (ctest exit 8, the case exit 1) -> restored -> GREEN
+   (ctest exit 0, the case exit 0), family 9/9, gates 8/8, and the form photographed again. The screenshot is
+   byte-identical to round 1's (`53d2ab3d…`), because the fix and the picture have not changed.
+3. `git status` is clean and both evidence files are committed with this report.
+
 ## Verdict: REAL (reproduced this session, on this branch)
 
 - The form's about line is built at `src/gui/CommandForm.cpp:103` -
@@ -17,7 +40,7 @@ form carried `Track::createClip`, `SampleClip::setSampleBuffer` and a design-doc
   **SampleClip::setSampleBuffer** hands it the source, so an existing clip's audio is never overwritten
   (decision **design/specs/DECISION-706-DESTRUCTION-MODEL.md**). One journal checkpoint … are
   sample.edit_range (**docs/KNOWN-LIMITATIONS.md**)."
-- **RED, this session** (`test-1-red.log`, EXIT=8; the exact ctest line):
+- **RED, this session** (`<logs2>/test-1-red.log`, EXIT=8; the exact ctest line):
   `FAIL!  : DevicePanelTest::theInsertTestSignalFormReadsWithoutImplementationDetail() 'codeInFormHelp(about->text()).isEmpty()' returned FALSE. (the help carries '::': Generate a buffer (kind: tone, white noise, pink noise or silence) into a NEW audio clip on a sample track, routed through the non-destructive clip model: Track::createClip makes the clip and SampleClip::setSampleBuffer hands it the source, … (decision design/specs/DECISION-706-DESTRUCTION-MODEL.md) … sample.edit_range (docs/KNOWN-LIMITATIONS.md).)`
   The test drives the real menu entry (`ShellCommandMenus::populateTrack` -> the "Insert Test Signal..." `QAction`
   -> `trigger()`), so those words are what the form drew.
@@ -99,7 +122,7 @@ the helpers beside it:
 | Audio-thread constraints | none: no render, process, play or mixer code touched; the changed string is read when a form is shown, on the GUI thread, and at registration |
 | Supported-platform build | Qt 5.15/6 and MSVC neutral: one `QStringLiteral` (concatenated literals, ASCII only), one `QStringList`, one `QDir`, `qgetenv`/`QString::fromLocal8Bit`; no Qt-6-only API, no `windows.h` name, no `std::filesystem` |
 
-## Commands and exit codes (all run this session)
+## Commands and exit codes (round 1, then round 2 re-proved on this tree)
 
 `<logs>` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19.r1/logs`.
 `<wt>` = `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19`.
@@ -131,6 +154,26 @@ Steps 6-14 are the negative control on the **final** tree: the same ctest comman
 without the product diff, so the only variable is the fix; steps 8 and 12 are their builds (EXIT=0 each), so the
 red is a test failure and not a build failure. Steps 1-2 are the same RED before the fix existed at all.
 
+### Round 2, re-proved on this tree this session
+
+`<logs2>` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19.r2/logs`.
+The driver is `<logs2>/run-r2.sh`; each step wrote its own `EXIT=` line, and nothing was piped.
+
+| # | Command | Exit | Log |
+|---|---|---|---|
+| 1 | `git diff HEAD~1 HEAD -- src/core/ControlCommandsSample.cpp tools/mcp-zene-control/zene_control/commands_snapshot.json > <logs2>/fix.patch` (the committed product diff; `git diff` alone is empty now) | 0 (`fix.patch`, 53 lines) | `1-patch.log` |
+| 2 | `git apply -R <logs2>/fix.patch` | 0 | `2-revert.log` |
+| 3 | `cmake --build <wt>/build --target zene DevicePanelTest -- -j4` | 0 | `build-1-reverted.log` |
+| 4 | `cd <wt>/build/tests && ctest -R '^DevicePanelTest$' --output-on-failure` (**RED**) | **8** (`0% tests passed, 1 tests failed out of 1`) | `test-1-red.log` |
+| 5 | `cd <wt>/build/tests && ./DevicePanelTest theInsertTestSignalFormReadsWithoutImplementationDetail` (**RED**) | **1** (`FAIL! … the help carries '::'`) | `test-2-red-case.log` (copied to `tests/evidence/.../red-failure.log`) |
+| 6 | `git apply <logs2>/fix.patch` | 0 | `3-restore.log` |
+| 7 | `cmake --build <wt>/build --target zene DevicePanelTest -- -j4` | 0 | `build-2-restored.log` |
+| 8 | `cd <wt>/build/tests && ctest -R '^DevicePanelTest$' --output-on-failure` (**GREEN**) | 0 (`100% tests passed out of 1`) | `test-3-green.log` |
+| 9 | `cd <wt>/build/tests && ZENE_GUI_PROOF_DIR=<logs2>/shots ./DevicePanelTest theInsertTestSignalFormReadsWithoutImplementationDetail` | 0 (`Totals: 3 passed`) | `test-4-green-case-and-shot.log` |
+| 10 | `cd <wt>/build/tests && ctest -R '^(DevicePanelTest\|CommandFormTest\|ControlRegistryTest\|SampleEditorDocsTest\|TrackHeaderOwnedDialogTest\|CommandPaletteTest\|ControlCommandsSnapshot\|InstrumentSetupUiTest\|InspectorChannelRoutingTest)$' --output-on-failure` | 0 (9/9) | `test-5-family.log` |
+| 11 | `FEATURE_CHECK_LOG_DIR=<logs2>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 (8 PASS) | `gates-1.log` (copied to `tests/evidence/.../gates.log`) |
+| 12 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19` | see `submit-1.log` | `submit-1.log` |
+
 Gates (`gates-1.log`): `fork-sources 0`, `all-sources-reproduce 0`, `no-upstream-regression 0`,
 `check-namespace 0`, `no-tautology 0`, `doc-figures 0`, `complexity no new item in your files`,
 `file-length no new item in your files`, `RESULT: PASS`.
@@ -143,9 +186,15 @@ fix is forbidden), so the picture comes from the test that drives the real `QAct
 `window.screenshot` first and the form's `grab()` where the offscreen platform reports no active window
 (`test-7-proof-shot.log`, EXIT=0: `window.screenshot of the form: false`, `the form's own grab instead: …`):
 
-- `shots/insert-test-signal-form.png`, sha256 `53d2ab3d1fcf508d086078f185e7d33139f32296e5b094e0807c75fbccb92b92`
-  - the form one `trigger()` on the real **Insert Test Signal...** entry leaves on screen: the new copy, "Insert
-    Test Signal...", "Undo", `sample.edit_range`, and no `::` and no path anywhere in it.
+- `tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19/insert-test-signal-form.png`,
+  sha256 `53d2ab3d1fcf508d086078f185e7d33139f32296e5b094e0807c75fbccb92b92` - the form one `trigger()` on the
+  real **Insert Test Signal...** entry leaves on screen: the new copy, "Insert Test Signal...", "Undo",
+  `sample.edit_range`, and no `::` and no path anywhere in it.
+- `tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19/gates.log`, sha256
+  `fa730a1dd36633f20c630cb3ef089cab96fe7ac96a14e7746c3a56f8f0911210` - the eight-gate table (RESULT: PASS).
+- `tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19/red-failure.log`, sha256
+  `386da4df67b40a9c922e60c895d0b3351c94b9f3dc0dd366c5985c8883c81aab` - the RED run's own output, with the
+  old description in the failure text.
 
 ## Self-check (answers to submit_check's ASK items)
 
@@ -155,7 +204,10 @@ fix is forbidden), so the picture comes from the test that drives the real `QAct
   and the single case **EXIT=1** (`test-11-red-case-final.log`: `FAIL! … the help carries '::': … Track::createClip
   … SampleClip::setSampleBuffer …`). Restored: `git apply <logs>/fix.patch` EXIT=0, rebuild EXIT=0
   (`build-7-restored-final.log`), same ctest **EXIT=0** (`100% tests passed out of 1`), same case **EXIT=0**
-  (`Totals: 3 passed, 0 failed`). Step 2 is the same RED before the fix existed.
+  (`Totals: 3 passed, 0 failed`). Step 2 is the same RED before the fix existed, and the round-2 table
+  (`1-patch.log` EXIT=0, `2-revert.log` EXIT=0, `build-1-reverted.log` EXIT=0, `test-1-red.log` **EXIT=8**,
+  `test-2-red-case.log` **EXIT=1**, `3-restore.log` EXIT=0, `build-2-restored.log` EXIT=0, `test-3-green.log`
+  EXIT=0, `test-4-green-case-and-shot.log` EXIT=0) re-ran the whole cycle on the committed tree this session.
 - **The test is deterministic.** No clock, sleep, timer, thread or event-loop wait: the only inputs are literals
   and the menu builder's own defaults, and the seam is the `QAction` the shipped menu carries -
   `entry->trigger()` runs `CommandRun` synchronously, which constructs and `show()`s the `CommandForm` inside the
