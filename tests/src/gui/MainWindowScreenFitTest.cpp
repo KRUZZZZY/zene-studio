@@ -28,9 +28,11 @@
  *  taller than the display, so the window grew past the edge instead of staying on it. The window must never need
  *  more room than the screen it opens on: past the screen its panels squeeze, the window does not.
  *
- *  This drives the REAL application in accessible mode over a 1366x768 laptop display (the shortest common one,
- *  where the same layout minimum does not fit either) and asks the window for exactly that display. No wall clock,
- *  no sleeps: the screen comes from the offscreen platform's own configfile, written before QApplication. */
+ *  This drives the REAL application in accessible mode and asks the window for exactly the display it is on. No
+ *  wall clock, no sleeps: the screen comes from the offscreen platform's own configfile, written before
+ *  QApplication - a 1366x768 laptop display, where the same layout minimum does not fit either. Qt 5's offscreen
+ *  plugin ignores that option and supplies its own 800x600 screen, so the test READS the display's geometry
+ *  instead of assuming a size: the rules it holds are the same on both toolkits and on any screen. */
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -111,15 +113,18 @@ private slots:
 
 	//! The window asked for the whole display must be the whole display and not a pixel more: Qt grows a window
 	//! to its minimum, and accessible mode's minimum (the shell's targets, its region tabs and the docked note
-	//! editor) is taller than this screen - the sweep's 1600x1055 window on a 1000 px display, footer cut.
+	//! editor) is taller than a short screen - the sweep's 1600x1055 window on a 1000 px display, footer cut.
 	void theWindowAtTheScreensSizeStaysOnTheScreen()
 	{
 		MainWindow* window = getGUI()->mainWindow();
 		QVERIFY(window != nullptr);
 		const QScreen* screen = window->screen() != nullptr ? window->screen() : QGuiApplication::primaryScreen();
 		QVERIFY2(screen != nullptr, "the window is on no screen, so the room it has cannot be measured");
+		// The display the window is on, whatever it is: the 1366x768 one this test asks the offscreen platform for
+		// (Qt 6), or the 800x600 screen Qt 5's offscreen plugin supplies instead. Both are shorter than what
+		// accessible mode's layout needs, which is the defect.
 		const QRect room = screen->availableGeometry();
-		QCOMPARE(room.size(), QSize(1366, 768));  // the display this test made
+		QVERIFY2(!room.isEmpty(), "the window's display has no room");
 
 		window->move(room.topLeft());
 		window->resize(room.size());  // what a maximised start, or a person dragging the edge to the screen, asks for

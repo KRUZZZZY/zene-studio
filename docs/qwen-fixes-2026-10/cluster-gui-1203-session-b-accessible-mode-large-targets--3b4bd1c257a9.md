@@ -4,7 +4,7 @@ FIXED
 
 GUI sweep 050/m0-train-61 (review O12, "first impression"): with accessible mode enabled and the app restarted on a
 1600x1000 display, the main window listing said `1600x1055` (later `1600x1057`) and the bottom workspace controls were
-cut by the lower edge. The sweep's evidence, re-read this session
+cut by the lower edge. The sweep's own evidence
 (`.../ux-sweep/session/runs/m0-train-61/chunk-09/events.jsonl:105` and `:124`):
 
 ```
@@ -15,154 +15,163 @@ cut by the lower edge. The sweep's evidence, re-read this session
 and that driver's screen has **no window manager** (`ux-sweep/gui.py:217`, `QT_QPA_XCB_GEOMETRY=1600x1000+0+0`), so
 those numbers are the window itself, not decorations: the client really was 55 px taller than the display.
 
+## Round 2: what was sent back, and what changed
+
+1. **[test-proves-nothing] the capture passed with the product reverted.** Correct, and it was unprovable as built:
+   the old driver used the 1600x1000 display where this box's accessible minimum is only 806 px, and the offscreen
+   platform's own working-size growth (`src/gui/shell/Shell.cpp:169-176`, an agent's 1600x1000 for
+   `window.screenshot`) masks start-up geometry on any smaller display. The driver now drives a **reachable
+   configuration whose layout minimum really is taller than the display**: accessible mode, the **Mixer docked in the
+   lower panel** (its own layout asks for 1044 px in accessible mode here, measured
+   `LOG/test-2-probe.log`), on the finding's **1600x1000 display**, then re-applies the window through the product's
+   own **Window > Always on Top** (`window.stay_on_top`, which re-creates and re-shows the window - the same "show
+   this layout" step a restart makes). Rebuilt with the product reverted the driver now **fails** (EXIT 1,
+   window 1600x1044 on a 1600x1000 display, capture 1600x1044); with the fix it **passes** (EXIT 0, window
+   1600x1000). Both runs are in the table below and the two captures are kept side by side.
+2. **[regression] the fixture failed on Qt 5 before its behavioural assertions.** Correct: `main()` wrote a
+   1366x768 screen with the offscreen platform's `configfile` option, which Qt 5 ignores (its offscreen screen is
+   800x600), and the test then asserted that exact size. The fixture now **reads** the display's available geometry
+   instead of asserting a size, and holds the same behavioural rules on any screen: the window's minimum must fit the
+   display, and the window asked for the whole display must be no larger than it. Verified on this box at both
+   1366x768 and - to stand in for Qt 5's screen - **800x600**: with the fix the test passes at both
+   (`LOG/test-3-green-800x600.log`, `LOG/test-6-green-final.log`), and with the product reverted it fails at both
+   (`LOG/test-4-red-800x600.log`: `needs 949x858 ... more than the 800x600 display has ... 258 px below the lower
+   edge is cut`; `LOG/test-5-red-1366.log`: `... 1366x858 ... 90 px below ...`). No Qt 5 toolkit is installed here, so
+   Qt 5 itself is not run - what was Qt-5-incompatible (the exact-screen assumption) is gone, and the 800x600 run is
+   the same screen Qt 5 supplies.
+
+The product change itself is unchanged from round 1 and still green.
+
 ## Verdict: REAL (the window's own minimum, not the size request)
 
-`src/gui/MainWindow.cpp:216` asked for `resize(1600, 1000)`, which is the display's height exactly - but Qt never
-makes a window smaller than its layout's minimum, and in accessible mode the shell's minimum is taller than a
-1000 px display. Measured this session on the real application in accessible mode (probe in
-`tests/src/gui/MainWindowTest.cpp`, since reverted; `LOG/test-5-probe.log`, `LOG/test-6-probe-standard.log`):
+`src/gui/MainWindow.cpp:216` asks for `resize(1600, 1000)`, the display's height exactly - but Qt never makes a window
+smaller than its layout's minimum, and in accessible mode the shell's minimum can be taller than the display. Measured
+this session on the real application in accessible mode (temporary probe in `tests/src/gui/MainWindowTest.cpp`, since
+reverted; `LOG/test-2-probe.log`):
 
 ```
-accessible 1, screen available 800 x 800
-window minimum 949 x 806, size 1600 x 1000        <- the window cannot be shorter than 806 px here
-shell minimum 949 x 743                           (header 44, body 637, footer 44)
-  shellBottom min 498 x 413 -> ShellPanel detail 365 -> NoteEditor 337 (toolbar 52, ruler+canvas+lanes 285)
-accessible 0 (standard density): window minimum 847 x 438
+PROBE centre=arranger bottom=detail window minimum 949x806
+PROBE centre=arranger bottom=mixer  window minimum 949x1044     <- taller than a 1000 px display
+PROBE centre=launcher bottom=mixer  window minimum 1564x1044
 ```
 
-Accessible mode roughly doubles the shell's vertical minimum (438 -> 806 px on this box, whose fonts are smaller than
-the sweep's), and the window is grown to that minimum by Qt / by the platform's maximise, which is why the listing is
-1055 px on a 1000 px screen and the footer is cut. So Luna's "requests 1600x1000 without fitting it" is right about
-the symptom path (a request that is not bounded by the screen) but the mechanism is the minimum: clamping only the
-request would not have moved the 1055 px window by one pixel.
-
-Two pieces made it stick on this branch:
-
-- `src/gui/MainWindow.cpp:216` is the only place the main window asks for a size, and nothing bounded it to the
-  screen the window opens on (`src/gui/MainWindow.cpp:212-216`).
-- Qt pins that layout minimum on the window as an **explicit** minimum (`QLayout::SetDefaultConstraint` is the
-  default): measured `window->minimumSize()` 949x858 against `minimumSizeHint()` 949x768
-  (`LOG/test-11-probe.log`), so overriding the hint alone would not have lowered it.
+and the explicit minimum the layout pinned on the window (round 1 probe, same product code):
+`minimumSize 949x858 minimumSizeHint 949x768 constraint 0`. So clamping only the request would not have moved the
+1600x1044/1055 window by one pixel; the minimum is the cause, and it is what the fix bounds.
 
 ## The fix (`src/gui/MainWindow.cpp`, `include/MainWindow.h`)
 
-- `MainWindow::minimumSizeHint()` (`src/gui/MainWindow.cpp:319-331`, declared at `include/MainWindow.h:69-72`): the window's minimum is the layout's, bounded
-  to the available geometry of the screen it is on. The screen is the ceiling; past it the shell squeezes its own
-  panels (as any window does) instead of the window hanging off the display.
-- `MainWindow::MainWindow()` (`src/gui/MainWindow.cpp:201-204`): `layout()->setSizeConstraint(QLayout::SetNoConstraint)`,
-  so the layout no longer pins that explicit, unbounded minimum on the window (the `minimumSizeHint()` above is
-  then what Qt clamps to). The window still cannot be made smaller than its layout minimum on a screen that has room
-  for it, because the hint is the layout minimum there.
-- `#include <QScreen>` (`src/gui/MainWindow.cpp:41`) and `#include <QLayout>` (`:37`) for the two calls; no other
-  product line changed.
+- `MainWindow::minimumSizeHint()` (`src/gui/MainWindow.cpp:319-331`, declared `include/MainWindow.h:69-72`): the
+  window's minimum is the layout's, bounded to the available geometry of the screen it is on. The screen is the
+  ceiling; past it the shell squeezes its own panels instead of the window hanging off the display.
+- `MainWindow::MainWindow()` (`src/gui/MainWindow.cpp:201-204`): `layout()->setSizeConstraint(QLayout::SetNoConstraint)`
+  so the layout no longer pins that unbounded minimum on the window as an explicit one.
+- `#include <QScreen>` (`:41`), `#include <QLayout>` (`:37`). No other product line changed; no command, no save
+  format, no undo step, nothing on the audio thread.
 
-Siblings and callers checked:
-
-- `gui::mainwindowgeometry::showRestored` / `placement` (`src/gui/MainWindowGeometry.cpp:73-95`) already fit a
-  remembered place into `availableGeometry().adjusted(0, kTitleRoom, 0, 0)`; before this change a place that fitted
-  could still be grown past the screen by the minimum, now it cannot. Its own tests are green below.
-- `src/gui/MainWindowGeometry.cpp:78` and `src/gui/ToolWindowMemory.cpp:133` (the same `kTitleRoom` rule for tool
-  windows) are untouched: those windows have no such minimum problem and their (untouched) tests pass.
-- `src/gui/shell/Shell.cpp:169-176` grows the window to 1600x1000 **only on the offscreen platform** (an agent's
-  working size for `window.screenshot`); it is deliberately not bounded by the screen, is unchanged, and the new test
-  spends it in `initTestCase()` before measuring, so it cannot mask the defect.
-- No control command was added or changed (`ControlCommandsSnapshot` untouched); the change is GUI-thread layout only.
+Siblings checked: `gui::mainwindowgeometry::placement` / `showRestored` (`src/gui/MainWindowGeometry.cpp:73-95`)
+already fit a remembered place and now cannot be grown past the screen by the minimum; `toolwindows::fitted`
+(`src/gui/ToolWindowMemory.cpp`) is untouched; `src/gui/shell/Shell.cpp:169-176` (the offscreen-only working size) is
+untouched and is spent before the test measures.
 
 ## Regression test
 
-`tests/src/gui/MainWindowScreenFitTest.cpp` (new target, registered in `tests/CMakeLists.txt:1375-1380` and
-`tests/fork-sources.txt`, beside the `gui-1202` pop-out fit which uses the same seam). It starts the **real
-application** with `ui/density="accessible"` written into its config before anything reads
-`appearance::startedWith()`, over its own offscreen display - a **1366x768 laptop screen** written by the test's
-`main()` before `QApplication` (`QT_QPA_PLATFORM=offscreen:configfile=...`, the seam `ShellSecondScreenTest` and
-`MixerPopOutFitTest` use) - and asks the window for exactly that display. It holds:
+`tests/src/gui/MainWindowScreenFitTest.cpp` (new target, `tests/CMakeLists.txt:1375-1380`, `tests/fork-sources.txt`,
+`tests/all-sources.txt`). The real application, `ui/density="accessible"` written into its config before anything reads
+`appearance::startedWith()`, over its own offscreen display (1366x768 through the platform's `configfile` seam on
+Qt 6; whatever the plugin supplies on Qt 5), then the window asked for exactly that display and held to three rules:
 
 1. the window's minimum is no larger than the display (the defect's invariant);
 2. the window itself is no larger than the display (the sweep's 1600x1055 on a 1600x1000 screen);
 3. its top-left is on the display.
 
-No wall clock, no sleeps, no `QSKIP`/`QEXPECT_FAIL`: one `qWaitForWindowExposed` (an exposure wait) and
-`processEvents()`, then geometry reads. The 1366x768 screen is the shortest common one where this box's accessible
-minimum (949x858 at that width) does not fit either, so the test fails here for the same reason the sweep failed.
+No wall clock, no sleeps, no `QSKIP`/`QEXPECT_FAIL`: one `qWaitForWindowExposed` (an exposure wait), one
+`processEvents()`, geometry reads. The test does not assert the screen's size, so it runs unchanged on Qt 5's 800x600
+screen and on Qt 6's configfile screen.
+
+## GUI harness (the changed entry point in use)
+
+`LOG/proof_driver.py` (round 2) drives the real `build/zene` over the control socket: accessible config, a 1600x1000
+display written before the process starts, the Mixer docked through `window.toggle` (View > Mixer), then
+`window.stay_on_top` (Window > Always on Top) which re-creates and re-shows the window, then the product's own
+`window.screenshot`. Command and results are in the table; the two captures are:
+
+- with the fix: `LOG/proof/accessible-window-1600x1000.png`, 1600x1000, sha256
+  `987b7c4496c8ed55ea9aac3ee672431cd572fc21ccc6555b56fa905cb63aede2`;
+- with the product reverted: `LOG/proof/reverted-window-1600x1000.png`, **1600x1044** (the window 44 px below the
+  lower edge), sha256 `6d095cc975b423585d486fc02ad0289ad0a49fcfb20d27e0dd57241c6816323c`.
 
 ## Commands and EXIT codes (every one copied from the log named beside it)
 
-`LOG` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-b-accessible-mode-large-targets--3b4bd1c257a9.r1/logs`
+`LOG` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-b-accessible-mode-large-targets--3b4bd1c257a9.r2/logs`
 
 | Step | Command | EXIT | Log |
 |---|---|---|---|
-| measurement, accessible | `cd build/tests && ./MainWindowTest probeShellMinimumHeight` | 0 | `test-5-probe.log` (window minimum 949x806) |
-| measurement, standard | `PROBE_DENSITY=standard ./MainWindowTest probeShellMinimumHeight` | 0 | `test-6-probe-standard.log` (847x438) |
-| let the build tree regenerate, then build the new test | `cmake --build build --target zene -j4`; `cmake --build build --target MainWindowScreenFitTest -j4` | 0; 0 | `build-7-regen-zene.log`, `build-8-newtest.log` |
-| **RED** (fix absent, final test) | `cd build/tests && ctest -R '^MainWindowScreenFitTest$' --output-on-failure` | **8** | `test-18-red-final.log` |
-| **GREEN** (fix present, final test) | same | **0** | `test-19-green-final.log` |
-| RED, first shape of the test (before the display seam was settled) | same | 8 | `test-7-red.log` |
-| GREEN family (14 tests) | `ctest -R '^(MainWindowScreenFitTest|MainWindowTest|MainWindowGeometryTest|MixerModesTest|ShellTest|ShellHomesTest|ShellLayoutTest|AccessibleShellSizingTest|MixerPopOutFitTest|ShellSecondScreenTest|ShellFloatButtonTest|MixerMeteringTest|TouchWorkspaceTest|NoteEditorTest)$' --output-on-failure` | 0 (14/14) | `test-14-family.log` |
-| GREEN control-socket family (real binary) | `ctest -R '^(ControlShell|ControlAccessibleShell|ControlTouchWorkspace)$' --output-on-failure` | 0 (3/3) | `test-20-control-family.log` |
-| 4b: product diff | `git diff -- src/gui/MainWindow.cpp include/MainWindow.h > LOG/fix.patch` | 0 (63 lines) | |
-| 4b: revert | `git apply -R LOG/fix.patch` | 0 | |
-| 4b: rebuild reverted | `cmake --build build --target zene MainWindowScreenFitTest -j4` | 0 | `build-19-red-final.log` |
-| 4b: **RED** | `ctest -R '^MainWindowScreenFitTest$' --output-on-failure` | **8** | `test-18-red-final.log`: `the window needs 949x858 at least, more than the 1366x768 display has; the window is 2,2 1366x858 on the 0,0 1366x768 display, so the 90 px below the lower edge is cut` |
-| 4b: restore | `git apply LOG/fix.patch` | 0 | |
-| 4b: rebuild | `cmake --build build --target zene MainWindowScreenFitTest -j4` | 0 | `build-20-green-final.log` |
-| 4b: **GREEN** | `ctest -R '^MainWindowScreenFitTest$' --output-on-failure` | **0** | `test-19-green-final.log` (100% out of 1) |
-| GUI harness (changed entry point: the main window at startup) | `python3 LOG/proof_driver.py build/zene LOG/proof/accessible-window-1600x1000.png` (needs `ZENE_WORKTREE=<worktree>`) | **0** | `gui-harness-3.log`: `the process started in accessible mode ok; the note editor is docked in the lower panel ok; the window is no larger than the 1600x1000 display it opened on ok; the screenshot was written ok` |
-| gates, after the commit | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped) | 0 | `gates-4.log`: 8/8 PASS, `RESULT: PASS` (the first run before the commit, `gates-1.log`, also passed; it could not see the new file, so the post-commit run is the one that counts) |
-
-`window.screenshot` of the driven state - the real binary in accessible mode, the docked note editor open, on the
-sweep's 1600x1000 display: `LOG/proof/accessible-window-1600x1000.png`, 1600x1000, sha256
-`0a53c9018d709f012767cfae75dc7f19d1d7a6bffeaf99ceb6b3467430b42a21`. The driver opens the view and the docked note
-editor over the control socket (`window.set_view`, `window.get_state`, `window.toggle`), then captures the window
-after that interaction; the check reads the captured window's own size, so a window taller than the display fails it.
+| measurement: the window's minimum per docked panel | `cd build/tests && ./MainWindowTest probePanelMinimums` | 0 | `test-2-probe.log` (`bottom=mixer ... 949x1044`) |
+| build, fixed product | `cmake --build build --target zene MainWindowScreenFitTest -j4` | 0 | `build-1-fixed.log` |
+| **driver, fixed product** | `ZENE_WORKTREE=$PWD python3 LOG/proof_driver.py build/zene LOG/proof/accessible-window-1600x1000.png` | **0** | `gui-harness-1-fixed.log`, `gui-harness-3-green.log` (window 1600x1000) |
+| product diff to revert | `git diff 30e6778447 -- src/gui/MainWindow.cpp include/MainWindow.h > LOG/fix.patch` | 0 | 63 lines, 24 insertions |
+| revert | `git apply -R LOG/fix.patch` | 0 | |
+| build, reverted product | `cmake --build build --target zene MainWindowScreenFitTest -j4` | 0 | `build-3-red.log` |
+| **driver, reverted product** | same driver command, capture `LOG/proof/reverted-window-1600x1000.png` | **1** | `gui-harness-2-red.log`: `the window is no larger than the 1600x1000 display it opened on FAILED - window=1600x1044 display=1600x1000` |
+| **RED** (test, 1366x768, product reverted) | `cd build/tests && ctest -R '^MainWindowScreenFitTest$' --output-on-failure` | **8** | `test-5-red-1366.log`: `the window needs 949x858 at least, more than the 1366x768 display has; the window is 2,2 1366x858 ... 90 px below the lower edge is cut` |
+| **RED** (test, 800x600 - the Qt 5 screen, product reverted) | same, with the fixture's screen at 800x600 | **8** | `test-4-red-800x600.log`: `... more than the 800x600 display has; ... 949x858 ... 258 px below the lower edge is cut` |
+| restore | `git apply LOG/fix.patch` | 0 | |
+| build, fixed product | `cmake --build build --target zene MainWindowScreenFitTest -j4` | 0 | `build-9-green-final.log` |
+| **GREEN** (test, 1366x768) | `ctest -R '^MainWindowScreenFitTest$' --output-on-failure` | **0** | `test-6-green-final.log` (100% out of 1) |
+| **GREEN** (test, 800x600 - the Qt 5 screen) | same, fixture's screen at 800x600 | **0** | `test-3-green-800x600.log` (100% out of 1) |
+| GREEN family (14 tests) | `ctest -R '^(MainWindowScreenFitTest\|MainWindowTest\|MainWindowGeometryTest\|MixerModesTest\|ShellTest\|ShellHomesTest\|ShellLayoutTest\|AccessibleShellSizingTest\|MixerPopOutFitTest\|ShellSecondScreenTest\|ShellFloatButtonTest\|MixerMeteringTest\|TouchWorkspaceTest\|NoteEditorTest)$' --output-on-failure` | 0 (14/14) | `test-7-family.log` |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped) | 0 | `gates-1.log`: 8/8 PASS, `RESULT: PASS` |
 
 ## Self-check
 
-- **Verdict with evidence.** REAL: the sweep's two listings (quoted above, read from the sweep's `events.jsonl`), the
-  measured minimum of the real window in accessible mode (`LOG/test-5-probe.log`: `window minimum 949 x 806` for an
-  800x800 screen, shell minimum 743) against the standard density (`LOG/test-6-probe-standard.log`: 847x438), and the
-  explicit minimum the layout pinned (`LOG/test-11-probe.log`: `minimumSize 949x858 minimumSizeHint 949x768
-  constraint 0`).
-- **The test fails without the product change and passes with it.** `LOG/fix.patch` (the two product files, 63 lines)
-  reversed with `git apply -R` (EXIT 0), rebuilt (EXIT 0), run: **EXIT 8** with the two behaviour messages quoted in
-  the table; re-applied (`git apply`, EXIT 0), rebuilt (EXIT 0), run: **EXIT 0**. The test builds against the branch
-  base (it only calls `MainWindow::minimumSizeHint()`, `geometry()` and `QScreen`, all present before the fix), so
-  the RED run is a behaviour failure, not a compile failure.
-- **Deterministic.** The only seam is the display: `main()` writes the 1366x768 screen into a `QTemporaryDir` and sets
-  `QT_QPA_PLATFORM=offscreen:configfile=...` before `QApplication`. The rest is a `resize()` to the display, one
-  `qWaitForWindowExposed`, and geometry reads. No sleeps, timers, wall clock or `QTRY` polling, no `QSKIP`/
-  `QEXPECT_FAIL`, nothing skipped.
-- **At the cause and complete.** Both halves of what grew the window are addressed: the size request is bounded by the
-  screen (`minimumSizeHint`), and the layout no longer overrides that with an explicit minimum
-  (`SetNoConstraint`). Siblings: the remembered-geometry path, the tool-window placement and the offscreen working-size
-  growth are checked above and unchanged; the 14-test GUI family and the 3 control-socket drivers are green.
+- **A decision with evidence.** REAL: the sweep's two listings (quoted above), the measured accessible minimum of the
+  real window with the Mixer docked (`LOG/test-2-probe.log`: `949x1044`, taller than a 1000 px display), and the
+  explicit minimum the layout pinned (`minimumSize 949x858 minimumSizeHint 949x768`).
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** `LOG/fix.patch`
+  (the two product files) reversed with `git apply -R` (EXIT 0), rebuilt (EXIT 0), run: **EXIT 8**; re-applied
+  (`git apply`, EXIT 0), rebuilt (EXIT 0), run: **EXIT 0**. The test builds and runs against the reverted product (its
+  RED is a behaviour failure with a readable message, not a compile failure), at 1366x768 and at 800x600.
+- **The GUI capture is affected by the fix, and that is recorded.** The round-2 driver fails with the product reverted
+  (EXIT 1, window 1600x1044 on a 1600x1000 display) and passes with it (EXIT 0, 1600x1000); both captures and their
+  sha256 values are above. The configuration is reachable: accessible mode, the Mixer docked below (View > Mixer), the
+  window re-shown (Window > Always on Top), all through the product's own commands.
+- **The test is deterministic: no wall-clock timing, sleeps or races.** The only seam is the display: `main()` writes a
+  1366x768 screen into a `QTemporaryDir` and sets `QT_QPA_PLATFORM=offscreen:configfile=...` before `QApplication`
+  (Qt 5 ignores the option and supplies its own 800x600 screen - the test reads the display either way). The rest is
+  one `resize()` to the display, one `qWaitForWindowExposed`, and geometry reads. No sleeps, timers, `QTRY` polling,
+  `QSKIP` or `QEXPECT_FAIL`.
+- **The fix is at the cause and complete.** Both halves of what grew the window are addressed: the minimum is bounded
+  by the screen (`minimumSizeHint`) and the layout no longer overrides it with an explicit unbounded minimum
+  (`SetNoConstraint`). The remembered-geometry path, the tool-window placement and the offscreen working size were
+  checked and are unchanged; the 14-test GUI family is green.
 - **No collateral damage.** No file format, project data, command, schema or limit changed. On a screen with room the
-  window's minimum is exactly what it was (the hint is the layout minimum there), so nothing can be squeezed that
-  could not be squeezed before; on the 800x800 and 1366x768 screens `MainWindowTest`, `MixerModesTest`,
-  `ShellHomesTest` - i.e. the whole family above, still pass. Old projects and saved layouts are not read by this
-  change (`ui/main.geometry` handling untouched).
-- **Realtime, undo, commands.** Nothing added runs on the audio thread: the change is a size hint and a layout
-  constraint in the main window's construction. No allocation, lock, wait or log was added to any render, process or
-  play path; no undo step and no control command was added, so the `ControlCommandsSnapshot` canary is untouched.
-- **Registration and gates.** `tests/src/gui/MainWindowScreenFitTest.cpp` is in `tests/CMakeLists.txt` (target, with
-  its own `main()`) and `tests/fork-sources.txt` (new block at the end, with this report). `feature_check.py`: 8/8
-  PASS, `RESULT: PASS`, unpiped exit 0 (`LOG/gates-4.log`, run after the commit; `LOG/gates-1.log` is the same table
-  before the commit). The gate needed `tests/all-sources.txt` to carry the new test file too - committed with this
-  change, one line inserted in C order - which is exactly what `all-sources-reproduce` checks.
-- **ALREADY-FIXED / FALSE-POSITIVE: not applicable.** The verdict is FIXED: the defect is in the shipped code on this
-  branch (`src/gui/MainWindow.cpp:216` requests a window the shell's layout minimum can exceed, and the layout pinned
-  that minimum on the window - `LOG/test-11-probe.log`), and the RED run above is that code with the fix reversed.
-- **Not verified.** This box cannot run the `xcb` platform (the sweep's own: `qt.qpa.plugin: From 6.5.0, xcb-cursor0
-  or libxcb-cursor0 is needed`, `LOG/repro-xvnc-2.log` from an earlier attempt in this run's folder), so the sweep's
-  exact X11 session could not be replayed here; the defect is reproduced over the offscreen platform with the same
-  numbers (a layout minimum larger than the display, a window grown to it). Other screen sizes were not measured
-  beyond 800x800, 1366x768 and 1600x1000. No TSan here; nothing touched is threaded.
+  window's minimum is exactly what it was (the hint is the layout minimum there), so nothing is squeezed that could
+  not be squeezed before; old projects and saved layouts are not read by this change.
+- **Realtime, undo, commands.** Nothing added runs on the audio thread: a size hint and a layout constraint in the
+  main window's construction. No allocation, lock, wait or log was added to any render, process or play path; no undo
+  step and no control command was added, so the `ControlCommandsSnapshot` canary is untouched.
+- **Registration and gates.** `tests/src/gui/MainWindowScreenFitTest.cpp` is in `tests/CMakeLists.txt`,
+  `tests/fork-sources.txt` and `tests/all-sources.txt`; `feature_check.py`: 8/8 PASS, `RESULT: PASS`, unpiped exit 0
+  (`LOG/gates-1.log`).
+- **ALREADY-FIXED / FALSE-POSITIVE: not applicable.** The verdict is FIXED; the RED driver and RED test runs above
+  are the shipped code with the fix reversed.
+- **Not verified.** No Qt 5 toolkit on this box: the Qt 5 case is covered by removing the exact-screen assumption and
+  by running the fixture on the 800x600 screen Qt 5 supplies, not by running Qt 5 itself. The `xcb` platform cannot
+  load here (`libxcb-cursor0` absent; `libxcb-cursor*` is not installed anywhere and there is no package manager
+  access), so the sweep's exact X11 session could not be replayed; the defect is reproduced over the offscreen
+  platform with the same numbers. Other screen sizes were not measured beyond 800x600, 1366x768 and 1600x1000. No
+  TSan here; nothing touched is threaded.
 
 ## Other findings
 
 - The offscreen platform's working-size growth (`src/gui/shell/Shell.cpp:169-176`) raises the window to at least
-  1600x1000 whatever the emulated screen is: with a 1366x768 `configfile` screen the real binary's window is
-  1600x1000 (`LOG/gui-harness-2.log`). It is deliberate for agent screenshots and was left alone; it does mean a small
-  emulated screen cannot be used to observe the window fitting.
-- The offscreen platform draws a 2 px frame round the client, so a client of exactly the display's size reports a
-  `frameGeometry()` 4 px larger. The new test measures the window (the client, which is what the sweep's listing
-  showed on its window-manager-less screen) and says so in the failure message.
+  1600x1000 whatever the emulated screen is, so a start-up capture on a smaller emulated display shows the window past
+  the edge in both the fixed and the unfixed build. It is deliberate (an agent's `window.screenshot` size) and was
+  left alone; the driver therefore re-shows the window through a product action instead of relying on start-up.
+- The offscreen platform draws a 2 px border round the client, so a client of exactly the display's size reports a
+  `frameGeometry()` 4 px larger; the test measures the window itself (what the sweep's window-manager-less listing
+  showed) and says so in its failure message.
+- `ui/scale` scales the rendered screenshot (device pixels) as well as the interface: at scale 1.3 a 1600x1000
+  logical window captures as 2080x1300 (`LOG/gui-probe-scale-1.3.log`). Nothing to fix here, but a driver that compares
+  `window.screenshot` sizes against logical geometry must keep the scale at 1.
