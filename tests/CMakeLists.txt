@@ -918,6 +918,8 @@ src/core/ControlPathRulesTest.cpp
 	# legacy test effects, because a chain of audio-plugin devices keeps its
 	# plain effect loop and would prove nothing.
 	src/core/PatcherCommandsTest.cpp
+	# cluster new-p9-114: DeltaTap::setEnabled releases the model-change guard when its scratch growth throws.
+	src/core/DeltaTapTest.cpp
 	# An EffectChain's authored patch wiring survives saveSettings/loadSettings: the
 	# <patchwiring> child, the derived wiring when it is absent or malformed, and no
 	# child at all on a derived chain (old projects' format).
@@ -4431,6 +4433,9 @@ set_tests_properties(VcaRefreshAtomicityTest PROPERTIES
 # the render, so it needs a Qt platform plugin for the same reason (guiless
 # otherwise: nothing opens a window).
 set_tests_properties(PatcherCommandsTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# DeltaTapTest constructs a real Engine to take its model-change guard.
+set_tests_properties(DeltaTapTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # PatcherWiringPersistenceTest builds chains on a real Engine for the same reason.
 set_tests_properties(PatcherWiringPersistenceTest PROPERTIES

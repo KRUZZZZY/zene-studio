@@ -44,11 +44,11 @@ void DeltaTap::setEnabled(bool on, f_cnt_t frames)
 		return;
 	}
 	// A larger scratch: allocated while the audio thread is held off, so it never sees it move.
+	// The guard is released on every exit, including the growth throwing (length_error, bad_alloc).
 	AudioEngine* engine = Engine::audioEngine();
-	engine->requestChangeInModel();
+	const auto guard = engine->requestChangesGuard();
 	m_dry.assign(needed, 0.f);
 	m_on.store(true, std::memory_order_release);
-	engine->doneChangeInModel();
 }
 
 bool DeltaTap::process(Effect& effect, AudioBus& bus) noexcept
