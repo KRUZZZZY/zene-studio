@@ -81,7 +81,7 @@ ctest always ran from `<wt>/build/tests`.
 | 12 | `./MainWindowTest spaceTogglesTransportWithTheNoteEditorFocused` | 0 | `test-5-green-noteeditor.log` |
 | 13 | `ctest -R '^(MainWindowTest\|TrackFolderMenuTest\|SampleEditorDialogTest\|PanelShortcutsTest\|NoteEditorTest)$' --output-on-failure` | 0 | `test-6-family.log` (5/5 passed) |
 | 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 | `gates-1.log` (`RESULT: PASS`) |
-| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1202-session-play-and-stop-the-song-from-the--4a2f1a27cf19` | see `## Self-check` | `submit-check-0.log` (before the report), final run after the commit |
+| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1202-session-play-and-stop-the-song-from-the--4a2f1a27cf19` | **0** (`RESULT: PASS - submit`) | `submit-check-2-final.log`; the pre-report run, 4 FAIL on the missing report and commit, is `submit-check-0.log` |
 
 Step 7-9 is the procedure's 4b (reversal proof). The procedure writes the patch with
 `git diff -- <product files>`; this session makes no product change, so the patch is the product hunk
