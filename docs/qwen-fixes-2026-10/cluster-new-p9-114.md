@@ -50,8 +50,24 @@ other control-thread callers, and the audio thread is not touched.
 
 ## Gates
 
-See `08-feature-check.log` (first run failed only because the new test was not yet committed/ordered in the source
-manifests; rerun after the commit recorded below in the Self-check section).
+`08-feature-check.log`: EXIT=1 (only the two source-manifest rows, the new test was not yet committed and mis-ordered).
+`09-feature-check.log` after commit 2505ede107: EXIT=0, every row PASS, `RESULT: PASS`.
+`10-submit.log` (`submit_check.py`): EXIT=0, `RESULT: PASS - submit`.
 
 Delegation: Haiku ran the first RED build/test attempt (exit 2, target unknown to make until the reconfigure finished);
 I reran RED/GREEN builds and tests myself.
+
+## Self-check
+
+- Red/green: with `DeltaTap.cpp` reverted (`git apply -R fix.patch`) `DeltaTapTest` exits 8 with both slots failing on
+  `otherThreadCanChangeTheModel(...) returned FALSE` (`05-test-red.log`); with the fix it exits 0 (`07-test-green.log`).
+  The test builds and runs against code on the base (`setEnabled`, `requestChangeInModel`); it uses no helper my fix adds.
+- Deterministic: the failure comes from `setEnabled(true, 1<<60)` (2^61 floats > `vector<float>::max_size()`, so
+  `length_error` with no allocation); the leak is observed through a helper thread blocking on the recursive change mutex.
+  No sleeps; the only time bound is the 1 s future wait that is reached solely when the guard leaked (the failure path),
+  as the review checkpoint requested; the fixed path completes without waiting.
+- Complete: `setEnabled` is the only function in `DeltaTap.cpp` that takes the change lock; the early-return path takes
+  no lock; `process()` overloads (audio thread) are unchanged. Other `requestChangeInModel` sites are outside this bug.
+- No collateral damage: `DeltaTap` is session state, neither saved nor undone, so no project format is affected; no
+  limit or check was added (the 1<<60 value is test-only); the guard releases at the same point the manual call did on
+  the success path.
