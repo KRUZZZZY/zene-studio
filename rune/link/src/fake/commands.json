@@ -19727,8 +19727,175 @@
 "result_schema": {
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"buckets": {
+"maximum": 2048,
+"minimum": 1,
+"type": "integer"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "The waveform peaks of an audio file: 'buckets' min/max pairs over the interleaved samples, the frames each bucket covers, the file's rate, channels and length, and whether the answer came out of the cache ('cached') or off the disk. The cache is bounded (capacity entries, base_buckets per file) and its hit and miss counts are reported. An uncached file is read before this answers, holding the interface for a long one: browser.peaks_start reads it in the background. Read-only: it writes no project state and nothing at all on disk.",
+"group": "browser",
+"id": "browser.peaks",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bucket_frames": {
+"type": "number"
+},
+"buckets": {
+"maximum": 2048,
+"minimum": 1,
+"type": "integer"
+},
+"cache": {
+"type": "object"
+},
+"cached": {
+"type": "boolean"
+},
+"channels": {
+"maximum": 1024,
+"minimum": 0,
+"type": "integer"
+},
+"duration_seconds": {
+"type": "number"
+},
+"frames": {
+"type": "number"
+},
+"path": {
+"type": "string"
+},
+"peaks": {
+"type": "array"
+},
+"sample_rate": {
+"maximum": 4294967,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Read an audio file's waveform peaks on a background worker, so the window keeps working during a long file. Returns at once with 'task', the id app.tasks lists it under (kind browser_peak, with progress) and app.task_cancel stops it by; a cancelled job leaves the cache as it was. When the task is done, browser.peaks answers from the cache ('cached' true). Read-only: it writes no project state and nothing at all on disk.",
+"group": "browser",
+"id": "browser.peaks_start",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cached": {
+"type": "boolean"
+},
+"path": {
+"type": "string"
+},
+"task": {
+"type": "string"
+},
+"task_id": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The mixer channel the browser's previews (a sample, a preset) play into - a cue bus, say, instead of the main mix. The master by default. A preference kept in the config file; with no arguments it reports it.",
+"group": "browser",
+"id": "browser.preview_output",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"dir": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"overwrite": {
+"type": "boolean"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"tags": {
+"type": "array"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Save a clip into the library, addressed either by 'clip' (an arrangement clip) or by the pair 'track' + 'scene' (a populated launcher audio cell), exactly one of the two. A sample clip is written as the audio it plays; a MIDI clip as a MIDI file at the song's tempo; an audio cell as the audio its source file holds, at the source's own rate (the cell's gain, transpose, loop and warp are playback settings and are not baked into the entry; the decoded audio is bounded, and a source past the bound is refused before it is decoded). A MIDI cell holds a PatternStore pattern and is refused for now. Written to 'dir' (absolute; <user samples>/Clips, which the Samples browser lists, when left out) as 'name' (the clip's or the cell's own name when left out), refused when the file exists unless 'overwrite'; 'tags' are added to it. The library is outside the project: one undo step deletes the file again.",
+"group": "browser",
+"id": "browser.save_clip",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
 }
 ],
-"count": 511,
+"count": 515,
 "proto": 1
 }

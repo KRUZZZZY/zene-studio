@@ -40,6 +40,8 @@ pub const NO_STEP: &[&str] = &[
     "osc.start", "osc.stop", "collab.host", "collab.stop", "collab.join", "collab.leave", "collab.resync", "collab.set_role", "collab.invite",
     // W16 (measured on 0.4.0-alpha.8846: not mutating, the undo depth unchanged): running scripts are device state.
     "controller.script_start", "controller.script_stop",
+    // W16 (0.4.0-alpha.8846, probe p14: not mutating, the undo depth unchanged): the waveform task and where previews play.
+    "browser.peaks_start", "browser.preview_output",
     "surface.mcu_connect", "surface.mcu_disconnect", "surface.mcu_bank", "session.bindings_connect", "session.bind_learn", "meter.speak", "theme.export",
 ];
 

@@ -53,7 +53,7 @@ fn sources(s: &App, t: &Theme) -> El {
         c = c.child(field(t, "lib-folder", "Folder (absolute path)", &l.folder, |s| &mut s.w10.lib.folder, LibCmd::Folder))
             .child(btn(t, "lib-folder-open".into(), "Open folder", "List the typed folder".into(), lib(LibCmd::Folder)));
     }
-    c.child(section(t, "Collections")).children(collections(s, t))
+    c.child(section(t, "Collections")).children(collections(s, t)).child(crate::lib_tree::save_clip(s, t))
 }
 
 fn collections(s: &App, t: &Theme) -> Vec<El> {
@@ -133,7 +133,7 @@ fn results(s: &App, t: &Theme, cur: &Option<(String, Value, String)>, l: &Option
         .child(btn(t, "lib-back".into(), "Back", format!("Back in the browser history ({} of {n})", pos + 1), lib(LibCmd::Go(-1))))
         .child(btn(t, "lib-forward".into(), "Forward", "Forward in the browser history".into(), lib(LibCmd::Go(1))));
     if dir.is_some() {
-        bar = bar.child(btn(t, "lib-up".into(), "Up", "The folder this one is in".into(), lib(LibCmd::Up)));
+        bar = bar.child(btn(t, "lib-up".into(), "Up", "The folder this one is in".into(), lib(LibCmd::Up))).child(crate::lib_tree::chip_of(s, t));
     }
     bar = bar.child(label(title.clone(), T_STRONG, t.text).key("lib-title").truncate().grow(1.0).min_w(0.0));
     let mut c = column(t, "lib-results", "Contents", None).child(bar);
@@ -142,6 +142,8 @@ fn results(s: &App, t: &Theme, cur: &Option<(String, Value, String)>, l: &Option
     }
     let mut list = col().key("lib-list").role("listbox").label(format!("Contents of {title}")).gap(1.0).w_full();
     match l {
+        // W16: the folder as an expandable tree (`lib_tree.rs`).
+        Some(l) if s.w16.tree.on && dir.is_some() && l.error.is_none() && !l.loading => return c.child(crate::lib_tree::view(s, t, dir.as_deref().unwrap_or(""), &l.items, &title)),
         None => list = list.child(note(t, "Pick a place on the left, or search: the list is the engine's.")),
         Some(l) => {
             let (dirs, files): (Vec<String>, Vec<&Value>) = match &dir {
@@ -174,6 +176,9 @@ fn picked(s: &App, t: &Theme, l: &Option<Listing>) -> El {
     let path = it["path"].as_str().unwrap_or("").to_string();
     let audio = it["kind"] == "audio";
     c = c.child(label(it["name"].as_str().unwrap_or("?").to_string(), T_STRONG, t.text).truncate()).child(label(path.clone(), T_SMALL, t.text_faint).key("lib-picked-path").truncate().w_full().help(path.clone()));
+    if audio {
+        c = c.child(crate::lib_tree::wave(s, t, &path));
+    }
     let mut tags = row().gap(4.0).flex_wrap();
     for tag in it["tags"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
         tags = tags.child(btn(t, format!("lib-untag-{tag}"), &format!("#{tag} x"), format!("Remove the tag {tag}"), act("browser.tag.remove", json!({"path": path, "tag": tag}), "Remove tag")));
@@ -197,7 +202,8 @@ fn picked(s: &App, t: &Theme, l: &Option<Listing>) -> El {
         c = c.child(row().gap(4.0).flex_wrap()
             .child(btn(t, "lib-preview".into(), "Preview", "Play the file's first 30 seconds on the engine's device (silent on the Dummy device)".into(), act("browser.preview", json!({"path": path}), "Preview")))
             .child(btn(t, "lib-preview-stop".into(), "Stop", "Stop the preview".into(), act("browser.preview_stop", json!({}), "Stop preview")))
-            .child(btn(t, "lib-similar".into(), "Find similar", "The indexed sounds most like this one".into(), lib(LibCmd::Open { command: "browser.similar".into(), args: json!({"path": path, "limit": 20}), label: format!("Similar to {}", it["name"].as_str().unwrap_or("?")) }))));
+            .child(btn(t, "lib-similar".into(), "Find similar", "The indexed sounds most like this one".into(), lib(LibCmd::Open { command: "browser.similar".into(), args: json!({"path": path, "limit": 20}), label: format!("Similar to {}", it["name"].as_str().unwrap_or("?")) }))))
+            .child(crate::lib_tree::output(s, t));
     }
     c = c.child(btn(t, "lib-reveal".into(), "Show in file manager", "Open the file's folder in the system file manager".into(), lib(LibCmd::Reveal(path))));
     index_part(s, t, c)

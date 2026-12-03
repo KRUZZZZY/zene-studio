@@ -142,6 +142,7 @@ mod layers;
 #[cfg(unix)]
 pub mod w16;
 #[cfg(unix)]
+pub mod w16_browser;
 pub mod w16_shell;
 
 #[cfg(unix)]
@@ -958,6 +959,7 @@ mod imp {
                 st.project.w11.session = cur.w11.session.clone();
                 // W16: running controller scripts are device state.
                 st.project.w16.shell.scripts = cur.w16.shell.scripts.clone();
+                st.project.w16.browser = cur.w16.browser.clone();
                 // W9: a chain's authored wiring is session state too (`patcher.rs`).
                 st.project.desk.devices.rackx.wirings = cur.desk.devices.rackx.wirings.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();

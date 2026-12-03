@@ -31,6 +31,8 @@ pub enum W16Cmd {
     NotesRevert,
     /// The Workspace tab (`ws.rs`).
     Ws(crate::ws::WsCmd),
+    /// The Library's folder tree, preview output and Save to Library (`lib_tree.rs`).
+    Tree(crate::lib_tree::TreeCmd),
 }
 
 #[derive(Default)]
@@ -49,6 +51,7 @@ pub struct W16Ui {
     pub list: ListUi,
     pub notes: crate::notes::NotesUi,
     pub ws: crate::ws::WsUi,
+    pub tree: crate::lib_tree::TreeUi,
 }
 
 /// The surfaces a list exists for.
@@ -73,12 +76,14 @@ pub fn wants(s: &App) -> Vec<(String, serde_json::Value)> {
     let mut w: Vec<_> = crate::desk_ui::selected_channel(s).filter(|_| on).map(|c| ("rack.get_state".to_string(), serde_json::json!({"channel": c.1}))).into_iter().collect();
     w.extend(crate::notes::wants(s));
     w.extend(crate::ws::wants(s));
+    w.extend(crate::lib_tree::wants(s));
     w
 }
 
 /// Once a frame: the notes editor follows the engine's notes. `true` when a view changed.
 pub fn poll(s: &mut App) -> bool {
-    crate::notes::poll(s)
+    let tree = crate::lib_tree::poll(s);
+    crate::notes::poll(s) || tree
 }
 
 /// The tools' reads the shown list needs (the take lanes' comp).
@@ -148,6 +153,7 @@ impl App {
             W16Cmd::ListClose => self.list_ask(Ask::Close),
             W16Cmd::NotesSave(_) | W16Cmd::NotesRevert => self.run_notes(c),
             W16Cmd::Ws(c) => self.run_ws(c),
+            W16Cmd::Tree(c) => self.run_tree(c),
         }
     }
 
@@ -194,7 +200,7 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<Command, String>> {
         "w16.notes_revert" => W16Cmd::NotesRevert,
         "w16.list_insert" => W16Cmd::ListInsert,
         "w16.list_remove" => W16Cmd::ListRemove,
-        _ => return crate::ws::parse(id, rest),
+        _ => return crate::ws::parse(id, rest).or_else(|| crate::lib_tree::parse(id, rest)),
     };
     Some(Ok(Command::W16(c)))
 }
