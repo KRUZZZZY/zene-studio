@@ -91,7 +91,8 @@ count - on the edited source.
 | collateral run, anchored | `cd build/tests && ctest -R "^(ClipSerialisationTest\|ClipEditsTest\|SampleEditorDialogTest\|SampleEditorDocsTest)$" --output-on-failure > $L/test-9-collateral.log 2>&1` | 0 (4/4 passed) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/gates-1.log 2>&1` | 0 |
 
-Gates table (`$L/gates-1.log`, base `8e48d6bd3`, 0 changed files at the time of the run):
+Gates table (`$L/gates-1.log`, base `8e48d6bd3`, 0 changed files at the time of the run; `$L/gates-2.log`
+is the same run on the committed tree, 1 changed file - this report - and the same eight PASS rows, EXIT=0):
 
 ```
   PASS  fork-sources            exit 0
@@ -149,6 +150,11 @@ shows the same editor after Ctrl+Z with the full-amplitude source back - the sam
   `src/gui/SampleSelectionView.cpp:59-77` (snapshot rebuild at `:74`); `git merge-base --is-ancestor
   a1177bd452 HEAD` EXIT=0 and `git apply -R --check $L/fix.patch` EXIT=0 (the fix is in this tree
   byte-for-byte), with the reverted tree failing the regression runs above.
+- **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port > $L/submit-1.log 2>&1` -> EXIT=0,
+  `RESULT: PASS - submit`, no FAIL rows: commits on the branch, working tree clean, report present,
+  tests/claim-only closure (`claim-only closure: independent QA must verify its cited code/contract`),
+  gates PASS. The five ASK items of that check are the five bullets above.
 
 ## Other findings
 
