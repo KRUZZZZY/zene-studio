@@ -71,4 +71,21 @@ the final red/green, family and gate commands myself and read the logs.
 
 ## Self-check
 
-(see below)
+1. **Fails reverted, passes with the fix.** RED EXIT=8 (`test-p2.log`, `Actual (journal->undoDepth()): 2`,
+   `Expected (depth - 1): 1`), GREEN EXIT=0 (`test-p1.log`, `test-p3.log`). The test builds and fails on its behaviour
+   assertion with the product change reversed (RED build EXIT=0, `build-p2.log`); it calls only `journalEffectLoad`
+   and `ProjectJournal`, both present on the base.
+2. **Deterministic.** No clock, sleep, thread or timer. The seam is the journal itself: `ProjectJournal::undo()`
+   called directly after `journalEffectLoad()`, with a local effect, and `undoDepth()` read before and after.
+3. **Cause and siblings.** The cause is the missing `JournalPause` in `journalEffectLoad`'s closures. Checked: the
+   redo closure (same line range, flips the chain on; paused too); `journalRemovalDocument` (:741, :762) already
+   pauses both closures; `removeBuiltDevice` and `removeRecordedEffect` are called from those closures only
+   (`removeRecordedEffect` is also the `plugin.unload`-family helper, which is a command, not a journal closure, and
+   is unchanged). The callers of `journalEffectLoad` (`ControlCommandsPlugin.cpp:176`,
+   `ControlCommandsTrackPresets.cpp:136`, `ScriptDawEdit.cpp:239`) all get the fix with no change.
+4. **No collateral damage.** Only the journal recording during an effect-load undo/redo changes; saved data,
+   project files, limits and checks are untouched. The paused flag is restored by the RAII destructor (a nested
+   pause keeps the outer state: `m_was`). Family run `test-n4.log` 6/6 passed.
+5. **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the defect was present on the base (RED run above).
+6. **Realtime/undo/commands:** control/GUI thread only; no allocation on the audio thread; undo stays one step; no
+   control command added.
