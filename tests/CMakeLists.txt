@@ -3426,6 +3426,18 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
+	# cluster gui-1202-session-c-sfz-player-instrument-b01: the regression double-clicks the row the
+	# instrument browser shows, so this build's real instrument module has to exist beside the test
+	# binary and be on the plug-in search path before the browser scans (the pattern AudioEditingTest
+	# and the mastering sequence tests use). The module and the host's own symbols are both needed:
+	# a plug-in MODULE resolves the host core's symbols from the process that loads it.
+	if(LMMS_TEST_NAME STREQUAL "PluginBrowserRowTest" AND TARGET tripleoscillator)
+		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
+		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
+	endif()
+
 	# Q050-283.2: track.set_role loads a real instrument (tripleoscillator) into the neutral row.
 	if(LMMS_TEST_NAME STREQUAL "HybridTrackInstrumentRoleTest" OR LMMS_TEST_NAME STREQUAL "HybridTrackRoleGuiTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
