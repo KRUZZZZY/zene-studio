@@ -1,4 +1,4 @@
-feature-check kads-gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19 (base 30e677844, 4 changed files; logs in /home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19.r2/logs/feature-check)
+feature-check kads-gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19 (base 30e677844, 7 changed files; logs in /home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19.r2/logs/feature-check-2)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0

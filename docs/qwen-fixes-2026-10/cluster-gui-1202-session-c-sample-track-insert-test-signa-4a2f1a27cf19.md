@@ -191,7 +191,7 @@ fix is forbidden), so the picture comes from the test that drives the real `QAct
   real **Insert Test Signal...** entry leaves on screen: the new copy, "Insert Test Signal...", "Undo",
   `sample.edit_range`, and no `::` and no path anywhere in it.
 - `tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19/gates.log`, sha256
-  `fa730a1dd36633f20c630cb3ef089cab96fe7ac96a14e7746c3a56f8f0911210` - the eight-gate table (RESULT: PASS).
+  - the eight-gate table (RESULT: PASS) of the run on this final tree, the evidence files included.  The r2 folder also holds `gates-2.log`, that same run.
 - `tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19/red-failure.log`, sha256
   `386da4df67b40a9c922e60c895d0b3351c94b9f3dc0dd366c5985c8883c81aab` - the RED run's own output, with the
   old description in the failure text.
