@@ -187,21 +187,72 @@ QString dawProjectImportNotice(const QJsonObject& result)
 		+ QLatin1Char('\n') + lines.join(QLatin1Char('\n'));
 }
 
+QString dawProjectExportNotice(const QJsonObject& result)
+{
+	const QJsonObject loss = result.value(QStringLiteral("loss")).toObject();
+	const int audio = loss.value(QStringLiteral("audio_clips_skipped")).toInt();
+	const int automation = loss.value(QStringLiteral("automation_clips_skipped")).toInt();
+	QStringList lines;
+	if (audio > 0)
+	{
+		lines << QMenu::tr("- %n audio clip(s) were not written: this export does not carry audio, "
+			"so those tracks are empty when the file is imported.", nullptr, audio);
+	}
+	if (automation > 0)
+	{
+		lines << QMenu::tr("- %n automation clip(s) were not written.", nullptr, automation);
+	}
+	if (lines.isEmpty()) { return QString(); }
+	return QMenu::tr("The file was exported, but part of the project is not in it:") + QLatin1Char('\n')
+		+ lines.join(QLatin1Char('\n'));
+}
+
 namespace
 {
+
+DawProjectMenuHooks& menuHooks()
+{
+	static DawProjectMenuHooks hooks;
+	return hooks;
+}
+
+//! The path the user picks in the Import / Export dialog (the hook's answer when a driver set one).
+QString chooseDawProjectFile(const QString& title, const QString& filter, bool forSave)
+{
+	if (menuHooks().chooseFile) { return menuHooks().chooseFile(title); }
+	return forSave
+		? QFileDialog::getSaveFileName(QApplication::activeWindow(), title, ConfigManager::inst()->userProjectsDir(), filter)
+		: QFileDialog::getOpenFileName(QApplication::activeWindow(), title, ConfigManager::inst()->userProjectsDir(), filter);
+}
+
+//! Shows @a notice after a command that succeeded with something left out (logged when nobody is there).
+void showNotice(const QString& title, const QString& command, const QString& notice)
+{
+	if (notice.isEmpty()) { return; }
+	if (isUnattendedRun() && !menuHooks().forceDialogs) { qWarning("%s: %s", qPrintable(command), qPrintable(notice)); }
+	else { QMessageBox::warning(QApplication::activeWindow(), title, notice); }
+}
 
 //! Runs the import, then lists every deviation the container report carries (a refusal is already shown, with its list).
 void importDawProject(const QString& path)
 {
 	const QString title = QMenu::tr("Import DAWproject");
 	const ControlResult result = runBusy(title, QStringLiteral("dawproject.import"), {{QStringLiteral("path"), path}});
-	const QString notice = result.ok ? dawProjectImportNotice(result.result) : QString();
-	if (notice.isEmpty()) { return; }
-	if (isUnattendedRun()) { qWarning("dawproject.import: %s", qPrintable(notice)); }
-	else { QMessageBox::warning(QApplication::activeWindow(), title, notice); }
+	showNotice(title, QStringLiteral("dawproject.import"), result.ok ? dawProjectImportNotice(result.result) : QString());
+}
+
+//! Runs the export, then says what the file left out (the reply's `loss`), so a round trip never drops clips unannounced.
+void exportDawProject(const QString& path)
+{
+	const QString title = QMenu::tr("Export DAWproject");
+	const ControlResult result = runBusy(title, QStringLiteral("dawproject.export"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("overwrite"), true}});
+	showNotice(title, QStringLiteral("dawproject.export"), result.ok ? dawProjectExportNotice(result.result) : QString());
 }
 
 } // namespace
+
+void setDawProjectMenuHooks(const DawProjectMenuHooks& hooks) { menuHooks() = hooks; }
 
 void addDawProjectActions(QMenu* fileMenu)
 {
@@ -210,19 +261,16 @@ void addDawProjectActions(QMenu* fileMenu)
 	import->setData(QStringLiteral("dawproject.import"));
 	import->setToolTip(QMenu::tr("Reads ZIP entries stored or DEFLATE-compressed. Anything in the file that cannot be imported is listed in a report afterwards."));
 	QObject::connect(import, &QAction::triggered, fileMenu, [filter] {
-		const QString path = QFileDialog::getOpenFileName(QApplication::activeWindow(), QMenu::tr("Import DAWproject"),
-			ConfigManager::inst()->userProjectsDir(), filter);
+		const QString path = chooseDawProjectFile(QMenu::tr("Import DAWproject"), filter, false);
 		if (!path.isEmpty()) { importDawProject(path); }
 	});
 	QAction* exportAction = fileMenu->addAction(QMenu::tr("Export DAWproject..."));
 	exportAction->setData(QStringLiteral("dawproject.export"));
 	QObject::connect(exportAction, &QAction::triggered, fileMenu, [filter] {
-		QString path = QFileDialog::getSaveFileName(QApplication::activeWindow(), QMenu::tr("Export DAWproject"),
-			ConfigManager::inst()->userProjectsDir(), filter);
+		QString path = chooseDawProjectFile(QMenu::tr("Export DAWproject"), filter, true);
 		if (path.isEmpty()) { return; }
 		if (!path.endsWith(QStringLiteral(".dawproject"))) { path += QStringLiteral(".dawproject"); }
-		runBusy(QMenu::tr("Export DAWproject"), QStringLiteral("dawproject.export"),
-			{{QStringLiteral("path"), path}, {QStringLiteral("overwrite"), true}});
+		exportDawProject(path);
 	});
 }
 

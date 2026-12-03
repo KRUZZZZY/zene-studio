@@ -52,8 +52,11 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <vector>
 
 #include "Clip.h"
 #include "ControlCompSupport.h"   // takeClipId(), the comp.* helpers
@@ -270,6 +273,146 @@ private slots:
 		QVERIFY(model.selectSegment(0, 100, 0));
 		QVERIFY(model.resolve(40, &lane, &offset));
 		QCOMPARE(lane, 0);
+	}
+
+	//! Cluster new-p8-235: the composite's tick lookup runs on the audio thread, so
+	//! its cost is bounded by the segment count's logarithm (twice the bit width
+	//! plus one), not by the count: 512 segments - 256 per lane, the per-lane
+	//! budget - must answer every tick inside that bound, the late ones included.
+	void compositeLookupStaysLogarithmic()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		model.addLane();
+		model.addLane();
+		for (int i = 0; i < 512; ++i) { QVERIFY(model.selectSegment(i * 10, i * 10 + 10, i % 2)); }
+		QCOMPARE(model.segments().size(), std::size_t{512});
+
+		const int bound = 2 * (static_cast<int>(std::bit_width(std::size_t{512})) + 1);
+		for (int i = 0; i < 512; ++i)
+		{
+			const int tick = i * 10 + 5;
+			int probes = -1;
+			QCOMPARE(model.segmentIndexAt(tick, &probes), i);
+			QVERIFY2(probes <= bound, qPrintable(QStringLiteral("tick %1 took %2 steps, bound %3")
+				.arg(tick).arg(probes).arg(bound)));
+			int lane = -1;
+			int offset = -1;
+			QVERIFY(model.resolve(tick, &lane, &offset));
+			QCOMPARE(lane, i % 2);
+		}
+		for (const int tick : {5120, -1})
+		{
+			int probes = -1;
+			QCOMPARE(model.segmentIndexAt(tick, &probes), -1);
+			QVERIFY2(probes <= bound, qPrintable(QStringLiteral("tick %1 took %2 steps, bound %3")
+				.arg(tick).arg(probes).arg(bound)));
+		}
+	}
+
+	//! Cluster new-p8-235: behaviour preservation. Whatever the lookup's strategy,
+	//! it must answer every tick exactly as the ordered scan does - first segment
+	//! that starts at or before the tick and ends after it - through every edit
+	//! that rewrites the composite, including a loaded one with overlapping segments.
+	void compositeLookupMatchesTheOrderedScan()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		model.addLane();
+		model.addLane();
+
+		const auto reference = [](const TakeLaneModel& m, int tick) {
+			const std::vector<TakeLaneSegment>& segs = m.segments();
+			for (std::size_t i = 0; i < segs.size(); ++i)
+			{
+				if (tick < segs[i].beginTick) { break; }
+				if (tick >= segs[i].endTick) { continue; }
+				return static_cast<int>(i);
+			}
+			return -1;
+		};
+		const auto check = [&model, &reference](const char* label) {
+			int maxEnd = 0;
+			for (const TakeLaneSegment& seg : model.segments()) { maxEnd = std::max(maxEnd, seg.endTick); }
+			for (int tick = -5; tick <= maxEnd + 5; ++tick)
+			{
+				const int expected = reference(model, tick);
+				const int actual = model.segmentIndexAt(tick);
+				if (actual != expected)
+				{
+					qWarning("%s: tick %d: segmentIndexAt %d, ordered scan %d", label, tick, actual, expected);
+					return false;
+				}
+				int lane = -1;
+				int offset = -1;
+				if (model.resolve(tick, &lane, &offset) != (expected >= 0))
+				{
+					qWarning("%s: tick %d: resolve disagrees about coverage", label, tick);
+					return false;
+				}
+				if (expected >= 0)
+				{
+					const TakeLaneSegment& seg = model.segments()[static_cast<std::size_t>(expected)];
+					if (lane != seg.laneIndex || offset != seg.sourceOffset)
+					{
+						qWarning("%s: tick %d: resolve gave lane %d slip %d, segment has lane %d slip %d",
+							label, tick, lane, offset, seg.laneIndex, seg.sourceOffset);
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+
+		QVERIFY(model.selectSegment(0, 400, 0));
+		QVERIFY2(check("selectSegment 1"), "selectSegment 1");
+		QVERIFY(model.selectSegment(100, 200, 1, 7));
+		QVERIFY2(check("selectSegment 2"), "selectSegment 2");
+		QVERIFY(model.selectSegment(150, 300, 0, 3));
+		QVERIFY2(check("selectSegment 3"), "selectSegment 3");
+		QVERIFY(model.selectSegment(50, 60, 1));
+		QVERIFY2(check("selectSegment 4"), "selectSegment 4");
+
+		model.rebuild(0, 500);
+		QVERIFY2(check("rebuild(0, 500)"), "rebuild(0, 500)");
+		model.rebuild();
+		QVERIFY2(check("rebuild()"), "rebuild()");
+		model.canRebuild(0, 50);
+		QVERIFY2(check("canRebuild"), "canRebuild");
+		QVERIFY(model.removeLane(1));
+		QVERIFY2(check("removeLane"), "removeLane");
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		const auto addLaneElement = [&doc, &element](int id, int index) {
+			QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+			lane.setAttribute(QStringLiteral("id"), id);
+			lane.setAttribute(QStringLiteral("index"), index);
+			element.appendChild(lane);
+		};
+		const auto addSegmentElement = [&doc, &element](int begin, int end, int lane) {
+			QDomElement seg = doc.createElement(QStringLiteral("z:segment"));
+			seg.setAttribute(QStringLiteral("begin"), begin);
+			seg.setAttribute(QStringLiteral("end"), end);
+			seg.setAttribute(QStringLiteral("lane"), lane);
+			element.appendChild(seg);
+		};
+		addLaneElement(9001, 0);
+		addLaneElement(9002, 1);
+		addSegmentElement(0, 100, 0);
+		addSegmentElement(10, 20, 1);
+		addSegmentElement(50, 60, 1);
+		addSegmentElement(200, 300, 0);
+		model.loadSettings(element);
+		QVERIFY(model.segments().size() >= 3);
+		QVERIFY2(check("loadSettings overlapping"), "loadSettings overlapping");
+
+		model.clear();
+		QVERIFY2(check("clear"), "clear");
 	}
 
 	//! 0.5.0 E2: a slip is the segment's own - painting over part of a segment,

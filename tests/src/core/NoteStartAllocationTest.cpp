@@ -44,20 +44,39 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "BufferManager.h"
+#include "Effect.h"
+#include "EffectChain.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
 #include "MidiPlayback.h"
+#include "Mixer.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
 #include "PlayHandle.h"
+#include "SampleClip.h"
 #include "SampleFrame.h"
 #include "Song.h"
+
+#ifndef ZENE_SOURCE_DIR
+#error "ZENE_SOURCE_DIR must name the source root, for the repository's own sample"
+#endif
 
 using namespace lmms;
 
 namespace
 {
+
+//! What playing the reported session measured: the first allocating period of the play and of the stop (-1: none), how
+//! much it allocated, and whether anything sounded.
+struct SessionReport
+{
+	int playing = -1;
+	std::uint64_t playingCount = 0;
+	int stopped = -1;
+	std::uint64_t stoppedCount = 0;
+	bool sounded = false;
+};
 
 //! The simplest concrete play handle: it records how long a buffer it was handed to play into.
 class ProbeHandle : public PlayHandle
@@ -104,6 +123,53 @@ private:
 		for (int i = 0; i < 3; ++i) { clip->addNote(Note(TimePos(24), TimePos(i * 48), keys[i]), false); }
 	}
 
+	//! A sample track whose clip, at tick 0, holds the repository's kick drum, decoded here and now, before any probe is
+	//! armed. Returns the frames the clip's sample holds; 0 when it did not load.
+	static std::size_t addKickSampleClip()
+	{
+		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		auto* clip = track != nullptr ? dynamic_cast<SampleClip*>(track->createClip(TimePos(0))) : nullptr;
+		if (clip == nullptr) { return 0; }
+		clip->setSampleFile(QStringLiteral(ZENE_SOURCE_DIR "/data/samples/drums/bassdrum01.ogg"));
+		return clip->sample().sampleSize();
+	}
+
+	//! A ReverbSC on the master mixer channel; nullptr when the plugin did not instantiate.
+	static Effect* addMasterReverb()
+	{
+		EffectChain& master = Engine::mixer()->mixerChannel(0)->m_fxChain;
+		Effect* reverb = Effect::instantiate(QStringLiteral("reverbsc"), &master, nullptr);
+		if (reverb == nullptr) { return nullptr; }
+		if (!reverb->isOkay())
+		{
+			delete reverb;
+			return nullptr;
+		}
+		master.appendEffect(reverb);
+		return reverb;
+	}
+
+	//! Takes the master channel's effects (the reverb) off and deletes them, and empties the project.
+	static void clearTheSession()
+	{
+		Engine::mixer()->mixerChannel(0)->m_fxChain.clear();
+		Engine::getSong()->clearProject();
+	}
+
+	//! Plays the project from the start through the notes, stops it, and renders 8 more periods, probe armed throughout.
+	static SessionReport playAndMeasure()
+	{
+		SessionReport report;
+		Song* song = Engine::getSong();
+		song->setPlayPos(0, Song::PlayMode::Song);
+		MidiPlayback::instance().stopped();
+		song->playSong();
+		report.playing = firstAllocatingPeriod(periodsToCoverTheNotes(), &report.playingCount, &report.sounded);
+		song->stop();
+		report.stopped = firstAllocatingPeriod(8, &report.stoppedCount, &report.sounded);
+		return report;
+	}
+
 	//! Enough periods to pass the end of the last note (tick 120) with a margin.
 	static int periodsToCoverTheNotes()
 	{
@@ -132,6 +198,101 @@ private:
 			if (*count != 0) { return period; }
 		}
 		return -1;
+	}
+
+	//! One sample track with @a count clips, all at tick 0. The kick is decoded once, into the first clip; every other
+	//! clip shares that clip's buffer. Returns the track (nullptr when it or a clip could not be made).
+	static Track* addOverlappingKickClips(int count)
+	{
+		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		if (track == nullptr) { return nullptr; }
+		auto* first = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		if (first == nullptr) { return nullptr; }
+		first->setSampleFile(QStringLiteral(ZENE_SOURCE_DIR "/data/samples/drums/bassdrum01.ogg"));
+		for (int i = 1; i < count; ++i)
+		{
+			auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+			if (clip == nullptr) { return nullptr; }
+			clip->setSampleBuffer(first->sample().buffer());
+		}
+		return track;
+	}
+
+	//! How many of @a track's clips the scheduler has latched as playing.
+	static int countPlayingClips(Track* track)
+	{
+		int playing = 0;
+		for (const Clip* clip : track->getClips())
+		{
+			const auto* sampleClip = dynamic_cast<const SampleClip*>(clip);
+			if (sampleClip != nullptr && sampleClip->isPlaying()) { ++playing; }
+		}
+		return playing;
+	}
+
+	//! The frames the first clip of @a track holds.
+	static std::size_t firstClipFrames(Track* track)
+	{
+		const auto* clip = dynamic_cast<const SampleClip*>(track->getClip(0));
+		return clip != nullptr ? clip->sample().sampleSize() : 0;
+	}
+
+	//! Periods that cover the kick twice over (its rate may differ from the engine's) with a margin for the disposal.
+	static int periodsToCoverTheKick(std::size_t kickFrames)
+	{
+		const std::size_t framesPerPeriod = Engine::audioEngine()->framesPerPeriod();
+		return static_cast<int>(2 * kickFrames / framesPerPeriod) + 16;
+	}
+
+	//! What rendering the overlapping clips measured: the first allocating and the first freeing period (-1: none) with
+	//! their counts, whether anything sounded, and how many clips had started after the first period.
+	struct OverlapReport
+	{
+		int started = 0;
+		int allocating = -1;
+		std::uint64_t allocations = 0;
+		int freeing = -1;
+		std::uint64_t frees = 0;
+		bool sounded = false;
+	};
+
+	//! Renders @a periods periods, probe armed around each, from period index @a first; the first period to allocate and
+	//! the first to free are recorded in @a report.
+	static void renderOverlapPeriods(int first, int periods, OverlapReport* report)
+	{
+		for (int i = 0; i < periods; ++i)
+		{
+			const std::uint64_t allocations = renderCounting(&report->sounded);
+			const std::uint64_t frees = lmms::test::tlFreeCount;
+			if (allocations != 0 && report->allocating < 0)
+			{
+				report->allocating = first + i;
+				report->allocations = allocations;
+			}
+			if (frees != 0 && report->freeing < 0)
+			{
+				report->freeing = first + i;
+				report->frees = frees;
+			}
+		}
+	}
+
+	//! Plays the project, counts the started clips after the first period, renders on through the kick's end, stops, and
+	//! renders 8 more periods.
+	static OverlapReport playOverlappingClips(Track* track)
+	{
+		OverlapReport report;
+		const int periods = periodsToCoverTheKick(firstClipFrames(track));
+		Song* song = Engine::getSong();
+		song->setPlayPos(0, Song::PlayMode::Song);
+		MidiPlayback::instance().stopped();
+		song->playSong();
+		renderOverlapPeriods(0, 1, &report);
+		report.started = countPlayingClips(track);
+		renderOverlapPeriods(1, periods - 1, &report);
+		song->stop();
+		renderOverlapPeriods(periods, 8, &report);
+		return report;
 	}
 
 private slots:
@@ -169,6 +330,49 @@ private slots:
 		const int stopped = firstAllocatingPeriod(8, &count, &sounded);
 		QVERIFY2(stopped < 0, qPrintable(QStringLiteral("period %1 after the stop allocated %2 times").arg(stopped).arg(count)));
 		QVERIFY2(sounded, "the clip never sounded: the zero allocations above prove nothing");
+	}
+
+	//! The session a GUI sweep reported as dropping out (a tripleoscillator clip, a sample clip and a master ReverbSC, as in
+	//! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6): no period of its play allocates.
+	void theReportedSessionAllocatesNothingOnTheRenderThread()
+	{
+		freshTrack();
+		const std::size_t sampleFrames = addKickSampleClip();
+		Effect* reverb = addMasterReverb();
+		const bool loaded = sampleFrames > 0 && reverb != nullptr;
+		SessionReport report;
+		if (loaded) { report = playAndMeasure(); }
+		clearTheSession();  // before any verdict, so a failure leaves the next slot a clean project
+		QVERIFY2(sampleFrames > 0, "the kick sample did not load: the session is not the reported one");
+		QVERIFY2(reverb != nullptr, "the reverbsc effect did not instantiate: the session is not the reported one");
+		QVERIFY2(report.playing < 0, qPrintable(QStringLiteral("period %1 of the play allocated %2 times")
+			.arg(report.playing).arg(report.playingCount)));
+		QVERIFY2(report.stopped < 0, qPrintable(QStringLiteral("period %1 after the stop allocated %2 times")
+			.arg(report.stopped).arg(report.stoppedCount)));
+		QVERIFY2(report.sounded, "the session never sounded: the zero allocations above prove nothing");
+	}
+
+	//! Cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6 (round 3: more live sample handles than one
+	//! slab chunk): 300 overlapping clips of one sample track start together, play, end and are disposed of with no
+	//! allocation and no free on the render thread.
+	void manyOverlappingSampleClipsStartAndEndWithoutTouchingTheHeap()
+	{
+		// More than the 256 slots of a single fixed slab, so a fixed-size store must spill.
+		constexpr int OverlappingClips = 300;
+		Engine::getSong()->clearProject();
+		Track* track = addOverlappingKickClips(OverlappingClips);
+		const bool built = track != nullptr && track->numOfClips() == OverlappingClips && firstClipFrames(track) > 0;
+		OverlapReport report;
+		if (built) { report = playOverlappingClips(track); }
+		clearTheSession();  // before any verdict, so a failure leaves the next slot a clean project
+		QVERIFY2(built, "the 300 kick clips were not built: the session is not the reported one");
+		QVERIFY2(report.started == OverlappingClips, qPrintable(QStringLiteral("%1 of %2 overlapping clips started in the first period")
+			.arg(report.started).arg(OverlappingClips)));
+		QVERIFY2(report.allocating < 0, qPrintable(QStringLiteral("period %1 allocated %2 times")
+			.arg(report.allocating).arg(report.allocations)));
+		QVERIFY2(report.freeing < 0, qPrintable(QStringLiteral("period %1 freed %2 times")
+			.arg(report.freeing).arg(report.frees)));
+		QVERIFY2(report.sounded, "the clips never sounded: the zero allocations above prove nothing");
 	}
 
 	//! A play handle's buffer is exactly one period long, for any period length the buffer manager was set to.

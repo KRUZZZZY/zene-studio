@@ -37,6 +37,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QFileDialog>
 #include <QMessageBox>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -48,6 +49,7 @@
 #include "GuiTestApplication.h"
 #include "MainWindow.h"
 #include "Song.h"
+#include "Track.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -130,7 +132,107 @@ private slots:
 		QVERIFY(Engine::getSong()->isModified());  // the question was dismissed: nothing was replaced
 	}
 
+	//! gui-1202: File > Open over unsaved work, answered Discard and then a file, followed by ONE
+	//! Ctrl+Z as a key (not the command). The prompt and the file dialog are modal windows; once both
+	//! are gone the main window must be the active one again, or the application-wide Undo shortcut
+	//! has no window to arrive in and the displaced session does not come back.
+	void ctrlZAfterOpeningOverUnsavedWorkRestoresTheSession()
+	{
+		const QString baseline = m_home.filePath(QStringLiteral("baseline.mmp"));
+		QVERIFY(prepareUnsavedSession(baseline));
+		MainWindow* window = getGUI()->mainWindow();
+
+		openAnswering(baseline);
+		QVERIFY(trackNames().contains(QStringLiteral("baseline")));
+		QVERIFY2(!trackNames().contains(QStringLiteral("unsaved-extra")), "the open did not replace the unsaved session");
+		QVERIFY2(QApplication::activeWindow() == window,
+			qPrintable(QStringLiteral("after Open the active window is %1, not the main window, so Ctrl+Z goes nowhere")
+				.arg(windowName(QApplication::activeWindow()))));
+
+		QWindow* focus = QGuiApplication::focusWindow();
+		QVERIFY2(focus != nullptr, "no window has keyboard focus after Open, so Ctrl+Z goes nowhere");
+		QTest::keyClick(focus, Qt::Key_Z, Qt::ControlModifier);
+		QCoreApplication::processEvents();
+		QVERIFY2(trackNames().contains(QStringLiteral("unsaved-extra")),
+			qPrintable(QStringLiteral("Ctrl+Z did not restore the unsaved session: ") + trackNames().join(QLatin1Char(','))));
+		saveRestoredShot();
+	}
+
 private:
+	static QString windowName(const QWidget* widget)
+	{
+		return widget != nullptr ? QString::fromLatin1(widget->metaObject()->className()) : QStringLiteral("none");
+	}
+
+	//! A saved project (one sample track) at \a baseline with an unsaved second track on top, the main
+	//! window shown and active. The project is cleared first: the stock instruments name plug-ins this
+	//! build may not have, and a missing plug-in raises a notice window of its own.
+	bool prepareUnsavedSession(const QString& baseline)
+	{
+		Engine::getSong()->clearProject();
+		QCoreApplication::sendPostedEvents(nullptr, 0);
+		QCoreApplication::processEvents();
+		const bool saved = addTrack(QStringLiteral("baseline")) && ControlRegistry::instance()->invoke(
+			QStringLiteral("project.save"), {{QStringLiteral("path"), baseline}}).ok;
+		if (!saved || !addTrack(QStringLiteral("unsaved-extra")) || !Engine::getSong()->isModified()) { return false; }
+		MainWindow* window = getGUI()->mainWindow();
+		window->show();  // a person has the main window up; the offscreen run only shows it on request
+		window->activateWindow();
+		return QTest::qWaitForWindowActive(window);
+	}
+
+	//! Optional (ZENE_TEST_SHOT_RESTORED): the product's own window.screenshot of the restored session.
+	void saveRestoredShot() const
+	{
+		const QString shot = qEnvironmentVariable("ZENE_TEST_SHOT_RESTORED");
+		if (shot.isEmpty()) { return; }
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), shot}}).ok);
+	}
+
+	bool addTrack(const QString& name) const
+	{
+		return ControlRegistry::instance()->invoke(QStringLiteral("track.add"),
+			{{QStringLiteral("type"), QStringLiteral("sample")}, {QStringLiteral("name"), name}}).ok;
+	}
+
+	static QStringList trackNames()
+	{
+		QStringList names;
+		for (const Track* track : Engine::getSong()->tracks()) { names << track->name(); }
+		return names;
+	}
+
+	//! Clicks the header's Open button; the unsaved-work question is answered Discard and the file
+	//! dialog is given \a file, each from a timer that only fires inside that modal window's own loop.
+	void openAnswering(const QString& file)
+	{
+		QToolButton* button = headerButton(QStringLiteral("project.open"));
+		if (button == nullptr) { QTest::qFail("open button missing", __FILE__, __LINE__); return; }
+		QTimer answerer;
+		answerer.setInterval(0);
+		connect(&answerer, &QTimer::timeout, this, [file] { answerOnce(file); });
+		answerer.start();
+		button->click();
+		answerer.stop();
+		QCoreApplication::sendPostedEvents(nullptr, 0);
+		QCoreApplication::processEvents();
+	}
+
+	static void answerOnce(const QString& file)
+	{
+		QWidget* modal = QApplication::activeModalWidget();
+		if (modal == nullptr) { return; }
+		if (auto* box = qobject_cast<QMessageBox*>(modal)) { box->done(QMessageBox::Discard); return; }
+		if (auto* dialog = qobject_cast<QFileDialog*>(modal))
+		{
+			dialog->selectFile(file);
+			static_cast<QDialog*>(dialog)->done(QDialog::Accepted);  // QFileDialog::done is protected; QDialog's is public
+			return;
+		}
+		modal->close();
+	}
+
 	//! project.new through the registry, then the posted events that build the track views, as the
 	//! event loop does for a person.
 	void freshProject()

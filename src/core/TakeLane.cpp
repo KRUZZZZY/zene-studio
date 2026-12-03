@@ -37,6 +37,7 @@
 #include <QDomElement>
 #include <QDomNode>
 #include <QLatin1String>
+#include <QScopeGuard>
 
 #include <limits>
 
@@ -337,6 +338,7 @@ bool TakeLaneModel::removeLane(int index)
 	if (!withinPlaybackSpanBudget(remapped)) { return false; }
 	m_lanes.erase(pos);
 	m_segments.swap(remapped);
+	reindexSegments();
 	return true;
 }
 
@@ -412,6 +414,7 @@ bool TakeLaneModel::selectSegment(int beginTick, int endTick, int laneIndex, int
 	m_segments.swap(painted);
 	sortSegments();
 	mergeSegments();
+	reindexSegments();
 	return true;
 }
 
@@ -470,6 +473,8 @@ int TakeLaneModel::fillGaps(int spanBegin, int spanEnd)
 int TakeLaneModel::rebuild(int spanBegin, int spanEnd)
 {
 	const auto changeLock = changeLockForEdit();
+	// Every exit, including the restore of `original`, leaves the lookup index matching m_segments.
+	const auto reindex = qScopeGuard([this] { reindexSegments(); });
 	const std::vector<TakeLaneSegment> original = m_segments;
 	sortSegments();
 	mergeSegments();
@@ -522,15 +527,12 @@ bool TakeLaneModel::span(int* beginTick, int* endTick) const
 
 bool TakeLaneModel::resolve(int tick, int* laneIndex, int* sourceOffset) const
 {
-	for (const TakeLaneSegment& seg : m_segments)
-	{
-		if (tick < seg.beginTick) { break; }
-		if (tick >= seg.endTick) { continue; }
-		if (laneIndex != nullptr) { *laneIndex = seg.laneIndex; }
-		if (sourceOffset != nullptr) { *sourceOffset = seg.sourceOffset; }
-		return true;
-	}
-	return false;
+	const int index = segmentIndexAt(tick);
+	if (index < 0) { return false; }
+	const TakeLaneSegment& seg = m_segments[static_cast<std::size_t>(index)];
+	if (laneIndex != nullptr) { *laneIndex = seg.laneIndex; }
+	if (sourceOffset != nullptr) { *sourceOffset = seg.sourceOffset; }
+	return true;
 }
 
 
@@ -573,6 +575,7 @@ void TakeLaneModel::clear()
 	const auto changeLock = changeLockForEdit();
 	m_lanes.clear();
 	m_segments.clear();
+	m_coverEnd.clear();
 	m_takeGroups.clear();
 	m_nextLaneIndex = 0;
 	m_playAllTakes.store(false, std::memory_order_relaxed);

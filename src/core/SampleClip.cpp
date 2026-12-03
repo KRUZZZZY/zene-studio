@@ -43,6 +43,7 @@
 #include "PathUtil.h"
 #include "RecordOptions.h"
 #include "SampleClipView.h"
+#include "SamplePlayHandle.h"
 #include "SampleRecordHandle.h"
 #include "SampleTrack.h"
 #include "Song.h"
@@ -58,6 +59,7 @@ SampleClip::SampleClip(Track* _track, Sample sample, bool isPlaying):
 	m_isPlaying(false),
 	m_startFrameOffset(0)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: one more handle may play at once; grown here, not on the render thread
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -111,6 +113,7 @@ SampleClip::SampleClip(const SampleClip& orig) :
 	m_leadFrames(orig.leadFrames()),
 	m_loopSource(orig.m_loopSource)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: see the main constructor
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -157,6 +160,7 @@ SampleClip::SampleClip(const SampleClip& orig) :
 
 SampleClip::~SampleClip()
 {
+	SamplePlayHandle::releaseClipStorage();
 	// main thread: takes nobody claimed (their handles queue the drain threads). The audio thread
 	// claims these slots during a period (claimRecordHandle), and a clip can be deleted while a
 	// period still holds it, so they are detached under the change lock first (new-p15-177).
@@ -1133,7 +1137,10 @@ void SampleClip::loadSettings( const QDomElement & _this )
 		else { Engine::getSong()->collectError(QString("%1: %2").arg(tr("Sample not found"), srcFile)); }
 	}
 
-	if( sampleFile().isEmpty() && _this.hasAttribute( "data" ) )
+	// gui-1202: the embedded-data branch replaces the source without setSampleFile()'s announcement, so an
+	// undo (a journal restore) left every view of the audio - the open Sample Editor - on the edited source.
+	const bool embedded = sampleFile().isEmpty() && _this.hasAttribute("data");
+	if (embedded)
 	{
 		// BUG 6 (cluster new-p12-204): a stated rate that is not positive - "0",
 		// a negative one, or any text QString::toInt() reads back as 0 - would
@@ -1219,6 +1226,8 @@ void SampleClip::loadSettings( const QDomElement & _this )
 	loadClipEffects(_this);
 	// Q050-093: reset on absence, so a checkpoint taken before the import's analysis takes it back.
 	m_loopSource = loopwarp::loadLoopSource(_this);
+	// Last, so a listener reads the finished clip (length, window and playback settings restored).
+	if (embedded) { emit sampleChanged(); }
 }
 
 

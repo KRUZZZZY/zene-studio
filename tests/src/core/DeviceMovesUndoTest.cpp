@@ -22,6 +22,8 @@
 
 #include <QtTest>
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QPointer>
 
 #include "AudioDevice.h"
@@ -81,6 +83,26 @@ QStringList names(const QString& target)
 	return result;
 }
 
+//! A local effect: the journal's load step runs without any discovered plugin module.
+class LoadUndoEffect final : public Effect
+{
+public:
+	explicit LoadUndoEffect(EffectChain* parent) : Effect{&s_descriptor, parent, nullptr} {}
+	EffectControls* controls() override { return nullptr; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, f_cnt_t) override { return ProcessStatus::Continue; }
+
+private:
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor LoadUndoEffect::s_descriptor
+{
+	"loadundotest", "Load undo test effect", "Effect used by DeviceMovesUndoTest", "Zene Studio",
+	0x0100, Plugin::Type::Effect, nullptr, nullptr, nullptr
+};
+
 } // namespace
 
 class DeviceMovesUndoTest : public QObject
@@ -100,6 +122,33 @@ private slots:
 	{
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	//! gui-1203: undoing an effect load takes the chain's only device off, which switches the chain's enabled model off.
+	//! That switch must not record a checkpoint of its own: it would sit on the undo stack above the history the undo
+	//! is unwinding, so the next Ctrl+Z would undo the chain's switch instead of the edit before the load.
+	void anEffectLoadUndoWritesNoCheckpointOfItsOwn()
+	{
+		while (Engine::mixer()->numChannels() <= 1) { Engine::mixer()->createChannel(); }
+		EffectChain* chain = &Engine::mixer()->mixerChannel(1)->m_fxChain;
+		QVERIFY(chain->effects().empty());
+		Effect* loaded = new LoadUndoEffect(chain);
+		chain->appendEffect(loaded);
+		QVERIFY(chain->isEnabled());
+		ControlDeviceEntry entry;
+		entry.name = QStringLiteral("unavailable_effect_module");
+		entry.format = QStringLiteral("builtin");
+		entry.kind = QStringLiteral("effect");
+		entry.loadable = true;
+		control::journalEffectLoad(chain, loaded, entry, 0);
+
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depth = journal->undoDepth();
+		journal->undo();  // the editor's Ctrl+Z
+		QVERIFY(chain->effects().empty());
+		QVERIFY2(!chain->isEnabled(), "the chain stays switched on with no device");
+		QVERIFY2(journal->canRedo(), "the undo left no redo entry");
+		QCOMPARE(journal->undoDepth(), depth - 1);  // the undo wrote no checkpoint of its own
 	}
 
 	void recreationWithoutAChainReturnsNoIds()
@@ -197,6 +246,67 @@ private slots:
 		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
 		control::removeDevicesRecorded(static_cast<EffectChain*>(nullptr), devices);
 		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! A removal whose undo step the journal refuses (it is not journalling) is no removal: a device taken out with no
+	//! inverse could never come back with control.undo (new-p22-93). The devices stay, and nothing is queued for deletion.
+	void removeDevicesRecordedKeepsDevicesWhenTheJournalRefusesTheStep()
+	{
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		EffectChain* original = chain(target);
+		QVERIFY(original != nullptr);
+		const std::vector<Effect*> devices = original->effects();
+		QPointer<Effect> device = devices.front();
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		control::removeDevicesRecorded(original, devices);
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(!device.isNull(), "a device the journal could not record was deleted");
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! chain.copy with 'replace' removes the destination's devices first: when that removal cannot be recorded it
+	//! must not go on to copy over a chain it could not restore.
+	void chainCopyReplaceLeavesTheDestinationWhenTheRemovalCannotBeRecorded()
+	{
+		const QString source = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(source, QStringLiteral("amplifier")).isEmpty());
+		QVERIFY(!load(target, QStringLiteral("bassbooster")).isEmpty());
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		run(QStringLiteral("chain.copy"), {{QStringLiteral("target"), source}, {QStringLiteral("to"), target},
+			{QStringLiteral("replace"), true}});
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(names(target), QStringList{QStringLiteral("bassbooster")});
+	}
+
+	//! rack.wrap removes the wrapped devices from the channel chain: refused removal leaves the channel as it was,
+	//! with no extra chain holding a copy of the devices.
+	void rackWrapLeavesTheChannelWhenTheRemovalCannotBeRecorded()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString target = control::channelIdOf(channel);
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		const int chainsBefore = channel->m_rack.chainCount();
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		const ControlResult wrapped = run(QStringLiteral("rack.wrap"), {{QStringLiteral("channel"), target}});
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY(!wrapped.ok);
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
 	}
 
 	void thePointerOverloadFindsARebuiltChain()

@@ -246,16 +246,22 @@ bool locateDirectory(const QString& path, const QByteArray& bytes, int* centralO
 	return true;
 }
 
-//! Decodes the record at \a cursor. False when the record or its name runs past
-//! the file (the directory is truncated); \a next is where the following record starts.
+//! Decodes the record at \a cursor. False when the record, its name, its extra field or its
+//! comment runs past the file (the directory is truncated); \a next is where the following
+//! record starts. The offsets are worked out past int, and \a next is checked against the file
+//! before it becomes a cursor: the four lengths a record carries can sum past INT_MAX on a file
+//! this reader accepts (it refuses only past 2 GiB), and readU16/readU32 do not bounds-check, so
+//! a wrapped cursor would be read out of bounds.
 bool decodeCentral(const QByteArray& bytes, int cursor, CentralEntry* entry, int* next)
 {
-	if (cursor + CentralHeaderSize > bytes.size() || readU32(bytes, cursor) != CentralHeaderSignature)
+	const qint64 headerAt = cursor;
+	if (headerAt < 0 || headerAt + CentralHeaderSize > bytes.size()
+		|| readU32(bytes, cursor) != CentralHeaderSignature)
 	{
 		return false;
 	}
 	const quint16 nameLength = readU16(bytes, cursor + 28);
-	const int nameAt = cursor + CentralHeaderSize;
+	const qint64 nameAt = headerAt + CentralHeaderSize;
 	if (nameAt + nameLength > bytes.size()) { return false; }
 	entry->flags = readU16(bytes, cursor + 8);
 	entry->method = readU16(bytes, cursor + 10);
@@ -263,8 +269,11 @@ bool decodeCentral(const QByteArray& bytes, int cursor, CentralEntry* entry, int
 	entry->compressed = readU32(bytes, cursor + 20);
 	entry->uncompressed = readU32(bytes, cursor + 24);
 	entry->localOffset = readU32(bytes, cursor + 42);
-	entry->name = QString::fromUtf8(bytes.mid(nameAt, nameLength));
-	*next = nameAt + nameLength + readU16(bytes, cursor + 30) + readU16(bytes, cursor + 32);
+	entry->name = QString::fromUtf8(bytes.mid(static_cast<int>(nameAt), nameLength));
+	const qint64 following = nameAt + nameLength + readU16(bytes, cursor + 30)
+		+ readU16(bytes, cursor + 32);
+	if (following > bytes.size()) { return false; }
+	*next = static_cast<int>(following);
 	return true;
 }
 
@@ -282,7 +291,10 @@ bool holdsRecordPastCount(const QByteArray& bytes, int centralOffset, int count)
 		if (!decodeCentral(bytes, cursor, &entry, &next)) { return false; }  // a truncated directory is reported later
 		cursor = next;
 	}
-	return cursor + CentralHeaderSize <= bytes.size() && readU32(bytes, cursor) == CentralHeaderSignature;
+	// Past int, like decodeCentral's own offsets: a cursor near the end of a file this reader accepts
+	// must not wrap before the header is looked for.
+	return static_cast<qint64>(cursor) + CentralHeaderSize <= bytes.size()
+		&& readU32(bytes, cursor) == CentralHeaderSignature;
 }
 
 //! Feature flags this reader does not decode. True (after a note) when \a entry has one.
