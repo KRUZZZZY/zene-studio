@@ -117,7 +117,7 @@ and network access in the sweep's instance), which is patrol metadata, not produ
 | live repro of the gate states | `cd <wt> && PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen /usr/bin/python3 <logs>/repro-stem-state.py "$PWD" > <logs>/repro-stem-state.log 2>&1` | 0 (cases A, B, C as tabled above) |
 | gates (tree, before this report) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <logs>/feature-check-1.log 2>&1` | 0 (`RESULT: PASS`, 0 changed files) |
 | gates (tree with this report applied) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <logs>/feature-check-2.log 2>&1` | 0 (`RESULT: PASS`, 1 changed file) |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1203-session-choose-stem-separation-quality-f-3b4bd1c257a9` | see `logs/submit-check-1.log` |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1203-session-choose-stem-separation-quality-f-3b4bd1c257a9 > <logs>/submit-check-1.log 2>&1` | 0 (`RESULT: PASS - submit`, no FAIL row) |
 
 Step 4b (reverse the product diff, rebuild, show the test fails) does not apply: there is no
 product change to reverse. `git diff -- src include plugins` is empty on this branch; the commit
@@ -134,7 +134,8 @@ refusal, `tests/control_socket_harness.py:248` the sweep instance's offline defa
 ## Self-check
 
 Answers to the five ASK items of `submit_check.py` for a non-feature unit, then the notes that do
-not map to an item.
+not map to an item. `submit_check.py` itself printed `RESULT: PASS - submit`, EXIT=0, with every
+mechanical row PASS (`logs/submit-check-1.log`).
 
 - **"The regression test FAILS with your product change reverted and PASSES with it."** There is
   no product change: the verdict is FALSE-POSITIVE and no file under `src/`, `include/` or
