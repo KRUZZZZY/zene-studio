@@ -1634,6 +1634,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/BrowserTagMenuTest.cpp
 	# 0.5.0 L11 (Q050-133): a browser file drag carries a text/uri-list URL beside its StringPair payload.
 	src/gui/BrowserDragUrlTest.cpp
+	# cluster gui-1202-session-c-sfz-player-instrument-b01: a double click on an instrument browser
+	# row loads its instrument on a new track instead of starting a drag.
+	src/gui/PluginBrowserRowTest.cpp
 	# File search results queued for an older query are ignored by the current browser search.
 	src/gui/FileSearchJobTest.cpp
 	# cluster new-p21-165: a file browser tree destroyed with a preview playing stops it, and a tree
@@ -4684,6 +4687,7 @@ set_tests_properties(ArticulationMapEditorTest PROPERTIES ENVIRONMENT "QT_QPA_PL
 set_tests_properties(ExternalMidiDeviceTest ExternalDeviceCardTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserTagMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserDragUrlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PluginBrowserRowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileSearchJobTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileBrowserPreviewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VisibilitySetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
