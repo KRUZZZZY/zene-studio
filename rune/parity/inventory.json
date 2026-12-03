@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "engine_version": "0.4.0-alpha.8838+db69d59",
- "surface_captured_at": "2026-12-02T20:41:09+00:00",
+ "engine_version": "0.4.0-alpha.8846+a483cb4",
+ "surface_captured_at": "2026-12-03T01:18:36+00:00",
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column. A command row marked the same way (the list fake_only_commands) is sent by a Rune panel that only fake-engine tests exercise.",
  "summary": {
   "group": {
@@ -15,9 +15,9 @@
    "blocked": 74
   },
   "qt_workflow": {
-   "equivalent": 122,
-   "deferred": 10,
-   "blocked": 30
+   "equivalent": 121,
+   "deferred": 12,
+   "blocked": 29
   },
   "advertised": {
    "equivalent": 50,
@@ -7116,13 +7116,9 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/roll_tools.rs:199",
-    "rune/app/src/roll_tools.rs:225",
-    "test:real_engine_piano_roll_note_editing",
-    "test:real_engine_note_tools_properties_scale_and_steps",
-    "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
-   ],
-   "generic_form": true
+    "test:real_engine_roll_tools_audition_and_key_markers",
+    "test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -7132,12 +7128,9 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/roll_tools.rs:214",
-    "test:real_engine_piano_roll_note_editing",
-    "test:real_engine_note_tools_properties_scale_and_steps",
-    "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
-   ],
-   "generic_form": true
+    "test:real_engine_roll_tools_audition_and_key_markers",
+    "test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -8074,7 +8067,9 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_pattern.rs:83"
+    "rune/app/src/arr13_pattern.rs:83",
+    "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks",
+    "test:the_pattern_view_lists_adds_and_removes_pattern_editor_tracks"
    ],
    "generic_form": true
   },
@@ -8087,7 +8082,9 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arr13_pattern.rs:30",
-    "rune/app/src/arr13_pattern.rs:67"
+    "rune/app/src/arr13_pattern.rs:67",
+    "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks",
+    "test:the_pattern_view_lists_adds_and_removes_pattern_editor_tracks"
    ],
    "generic_form": true
   },
@@ -8099,7 +8096,9 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_pattern.rs:58"
+    "rune/app/src/arr13_pattern.rs:58",
+    "test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks",
+    "test:the_pattern_view_lists_adds_and_removes_pattern_editor_tracks"
    ],
    "generic_form": true
   },
@@ -17207,17 +17206,9 @@
    "groups": [
     "note"
    ],
-   "status": "equivalent",
-   "note": "W14 closed the two gaps the row was blocked on. Single-note audition: a key held on the roll's keyboard, a pressed or dragged note, a note added by a click and the Play tool sound through the engine's note.audition_start/_stop (engine a483cb4c29), never an undo step; on the real engine the held key is read back through a second connection. Tests run on the Dummy device, so no person has HEARD it. The keyboard's semitone-marker menu (right-click a key, or Notes > Key Markers): mark or unmark the key, the key in every octave, the scale context from the key, one of the engine's chords on the key, unmark all, select all notes on the key; marks shade rows and are view state as in the Qt editor (the Qt menu's scale and chord come from its two combo boxes; Rune's are the engine's scale context and a chord stepper). Also W14: the note editor's tools (draw, select, slice, erase, play, paint, mute), each stroke one engine command and one undo step. Earlier lanes: W8 range selection and the note menu",
-   "evidence": [
-    "test:real_engine_roll_tools_audition_and_key_markers",
-    "test:real_engine_piano_roll_note_editing",
-    "test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step",
-    "test:each_stroke_tool_commits_once_as_one_engine_command_and_one_undo_step",
-    "test:the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key",
-    "test:the_select_and_play_tools_and_the_engines_tool_list",
-    "test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu"
-   ]
+   "status": "deferred",
+   "note": "Deferred at the wave-4 integration: W14 closed the two gaps the row was blocked on, but the whole Qt scope was not re-audited then, and an audit of src/gui/editors/PianoRoll.cpp against the Rune sources finds these not built in Rune's piano roll: the Note tools menu's Glue (PianoRoll.cpp:5425), Cut overlaps (5447), Min length as last and Max length as last (5451, 5454) and Reverse Notes (5457), for which the engine has no dedicated command either (a client would compose them from note.edit, note.resize and note.remove); clip import and export as an .xpt file (5382, 5384); vertical zooming (5497: Rune's key rows have one height); and the pitch-bending tool, which draws a note's detuning curve on the note (4677), where Rune types the curve into a form (note.pitch_curve_set). The audit was a search of the Rune sources for each tool the Qt toolbars and menus construct, not a session by a person. Built and tested: Single-note audition: a key held on the roll's keyboard, a pressed or dragged note, a note added by a click and the Play tool sound through the engine's note.audition_start/_stop (engine a483cb4c29), never an undo step; on the real engine the held key is read back through a second connection. Tests run on the Dummy device, so no person has HEARD it. The keyboard's semitone-marker menu (right-click a key, or Notes > Key Markers): mark or unmark the key, the key in every octave, the scale context from the key, one of the engine's chords on the key, unmark all, select all notes on the key; marks shade rows and are view state as in the Qt editor (the Qt menu's scale and chord come from its two combo boxes; Rune's are the engine's scale context and a chord stepper). Also W14: the note editor's tools (draw, select, slice, erase, play, paint, mute), each stroke one engine command and one undo step. Earlier lanes: W8 range selection and the note menu. Evidence of what is built: test:real_engine_roll_tools_audition_and_key_markers, test:real_engine_piano_roll_note_editing, test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step, test:each_stroke_tool_commits_once_as_one_engine_command_and_one_undo_step, test:the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key, test:the_select_and_play_tools_and_the_engines_tool_list, test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -17313,7 +17304,7 @@
     "track"
    ],
    "status": "blocked",
-   "note": "W4: the melodic step grid works on song MIDI clips; launcher cells can play patterns by number. W13: the Arrangement panel's Pattern view lists the patterns and the Pattern Editor's own tracks (pattern.get_state) and adds and removes them (pattern.track_add, pattern.track_remove; test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks, test:the_pattern_view_lists_adds_and_removes_pattern_editor_tracks). The row stays blocked: track.* cannot address a Pattern Editor track (track.set_mute on one answers \"no track trk-N (the song has M)\"; kept in the test's evidence.json as pattern_track_addressed_by_track_command), so its mute, name, instrument and steps cannot be edited; the pattern.* commands are in the engine (0.4.0-alpha.8838) but not in the captured surface (control-surface.json is 0.4.0-alpha.8823), so they have no command rows yet.",
+   "note": "W4: the melodic step grid works on song MIDI clips; launcher cells can play patterns by number. W13: the Arrangement panel's Pattern view lists the patterns and the Pattern Editor's own tracks (pattern.get_state) and adds and removes them (pattern.track_add, pattern.track_remove; test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks, test:the_pattern_view_lists_adds_and_removes_pattern_editor_tracks). The row stays blocked: track.* cannot address a Pattern Editor track (track.set_mute on one answers \"no track trk-N (the song has M)\"; kept in the test's evidence.json as pattern_track_addressed_by_track_command), so its mute, name, instrument and steps cannot be edited. The three pattern.* commands have command rows since the wave-4 integration recaptured the surface (955 ids), with these two tests as their evidence. Since engine a483cb4c29 note.list/add/remove/move/resize/velocity_set/edit, note.step_get_state/step_set and roll.get_state resolve a pattern clip (the engine lane's statement; no Rune test drives them on a pattern clip yet).",
    "blocked_by": "the control surface does not reach the tracks and clips inside a pattern track's container (track.list: 'a track inside a nested container ... is not reachable by id'; clip.list on a pattern track answers 0 clips; session.pattern_list names patterns only); reproduction ~/.cache/zene-tmp/rune-w4/repro-pattern-editor.json (W4 report)"
   },
   {
@@ -17464,8 +17455,9 @@
    "groups": [
     "freeze"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine's freeze.bus refuses every channel, even its own new bus from track.add_to_new_bus ('only a bus can be frozen'; mixer.get_state reports is_bus false for all): Rune's Freeze Bus / Unfreeze Bus (Audio panel) send it and show the refusal (test:real_engine_audio_tools_w7). Reproduction: ~/.cache/zene-tmp/rune-w7/repro_gaps.py step 7"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Measured at the wave-4 integration on engine 0.4.0-alpha.8846+a483cb4 (~/.cache/zene-tmp/rune-w4int/probe/p3.py, output p3.out): freeze.bus refuses a regular channel by design ('only a bus can be frozen; freeze.track freezes a track'), as the Qt menu shows the entry on a bus only (MixerBusFreezeMenu.cpp:40); on a bus.create bus with nothing routed it answers 'nothing is routed to the bus: there is nothing to render'; with a channel routed in and an empty song it answers 'the bus render failed (exit 1)' (also W15's ~/.cache/zene-tmp/rune-w15/probe10.out); with a channel routed in whose track has a clip with a note it freezes the bus (frozen true, audio_ready true, one undo step) and freeze.unfreeze_bus thaws it. So the engine can do the Qt workflow; the earlier reason ('refuses every channel') described the bus of track.add_to_new_bus, which is not a bus.create bus. Deferred, not equivalent: no Rune test, fake or real, drives a bus freeze that succeeds (test:real_engine_audio_tools_w7 sends Freeze Bus from the Audio panel and shows the refusal), and Rune offers it as a form in the Audio panel, not on the bus strip's own menu as the Qt mixer does. The empty-song failure names no reason a person can act on (engine wart, reported)"
   },
   {
    "kind": "qt_workflow",

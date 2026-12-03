@@ -1,9 +1,9 @@
 {
  "schema": 1,
- "captured_at": "2026-12-02T20:41:09+00:00",
+ "captured_at": "2026-12-03T01:18:36+00:00",
  "how": "rune/parity/capture_surface.py: zene --engine in a sandbox (own HOME, --config, Dummy audio)",
  "engine_binary": "zene",
- "engine_version": "0.4.0-alpha.8838+db69d59",
+ "engine_version": "0.4.0-alpha.8846+a483cb4",
  "interface": "none",
  "proto": 1,
  "count": 955,

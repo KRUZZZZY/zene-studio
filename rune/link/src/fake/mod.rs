@@ -153,6 +153,8 @@ mod w13_clip;
 // W15: device tools measured on the real engine in wave 4 (no-op steps, parameter search), mixer view state.
 #[cfg(unix)]
 mod w15;
+// Wave-4 integration: unix-only like the `desk` and `project` modules it is written on (it was not gated).
+#[cfg(unix)]
 pub mod w15_mix;
 
 #[cfg(unix)]

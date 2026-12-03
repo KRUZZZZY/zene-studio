@@ -73,6 +73,11 @@ mod unix {
     fn note_cmds(r: &Rig) -> usize {
         r.fe.requests().iter().filter(|q| q["cmd"].as_str().is_some_and(|c| c.starts_with("note.") && !matches!(c, "note.list" | "note.audition_start" | "note.audition_stop"))).count()
     }
+    /// Every `note.` command sent but the reads, audition included (wave-4 integration): where no pointer is
+    /// pressed nothing may be sent at all, as before W14 `note_cmds` asserted.
+    fn note_sends(r: &Rig) -> usize {
+        r.fe.requests().iter().filter(|q| q["cmd"].as_str().is_some_and(|c| c.starts_with("note.") && c != "note.list")).count()
+    }
     /// The window point of tick `t` (from the clip's start) on the row of `pitch`.
     fn pt(r: &Rig, t: i64, pitch: u8) -> (f32, f32) {
         let s = &r.rt.state;
@@ -283,14 +288,14 @@ mod unix {
         assert_eq!(notes(&r).iter().find(|n| n.id == g4.id).unwrap().pitch, 127, "held at the top of the key range");
         assert!(r.rt.state.status.contains("key range"), "{}", r.rt.state.status);
         // Typed values outside: refused with the reason, nothing sent.
-        let sent = note_cmds(&r);
+        let sent = note_sends(&r);
         assert!(crate::roll_edit::parse_pitch("C10").is_err());
         assert!(crate::roll_edit::parse_length("1/7").unwrap_err().contains("nearest"));
         r.run(Command::EditNote { note: g4.id, start: Some(9 * BAR), len: None, pitch: None, vel: None });
         assert!(r.rt.state.status.contains("Not changed"), "{}", r.rt.state.status);
         r.rt.update(|s, _| s.note_vel_edit = rune::TextEdit::new("200"));
         r.frames(2);
-        assert_eq!(note_cmds(&r), sent, "nothing was sent for a refused value");
+        assert_eq!(note_sends(&r), sent, "nothing was sent for a refused value, not even an audition");
         // A click past the clip's end adds nothing and says why.
         r.rt.update(|s, _| s.pr_set_scroll(BAR as f64));
         r.frames(2);
