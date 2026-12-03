@@ -260,10 +260,14 @@ int glyphPixels(const QImage& image, const QRect& area, const QColor& plate, con
 	return count;
 }
 
-//! The columns of @a area holding a STROKE of the name: @a minRows or more ink pixels. A letter's stem is
-//! several rows tall; the overlays' single-row dashes and dots are not letters.
-int strokeColumns(const QImage& image, const QRect& area, const QColor& ink, int minRows)
+//! The columns of @a area holding a letter STROKE: @a minRows or more pixels nearer the ink than the
+//! plate (a glyph's stem, antialiased or not). A single-row overlay dash is not a letter.
+int glyphColumns(const QImage& image, const QRect& area, const QColor& plate, const QColor& ink, int minRows)
 {
+	auto distance = [](const QColor& a, const QColor& b)
+	{
+		return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+	};
 	int columns = 0;
 	const QRect inside = area.intersected(image.rect());
 	for (int x = inside.left(); x <= inside.right(); ++x)
@@ -271,7 +275,8 @@ int strokeColumns(const QImage& image, const QRect& area, const QColor& ink, int
 		int rows = 0;
 		for (int y = inside.top(); y <= inside.bottom(); ++y)
 		{
-			if (image.pixelColor(x, y) == ink) { ++rows; }
+			const QColor pixel = image.pixelColor(x, y);
+			if (pixel != plate && distance(pixel, ink) < distance(pixel, plate)) { ++rows; }
 		}
 		if (rows >= minRows) { ++columns; }
 	}
@@ -861,22 +866,25 @@ private slots:
 			qPrintable(QStringLiteral("the fade-in handle measures %1 px").arg(fadeIn.size())));
 		const QVector<int> fadeOut = fadeOutProbe;
 
-		// 1. No letter is drawn at or left of the fade-in handle: the handle cannot obscure the name. The
-		//    clip's own border columns are not the name (the ink colour can be the border's own black).
-		const QRect beforeHandle(ClipView::BORDER_WIDTH, band.top(),
-			fadeIn.first() - ClipView::BORDER_WIDTH, band.height());
-		const int besideHandle = strokeColumns(image, beforeHandle, ink, 4);
-		QVERIFY2(besideHandle == 0, qPrintable(QStringLiteral(
-			"%1 letters are drawn at or left of the fade-in handle (columns %2..%3): %4")
-			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())
-			.arg(inkPixelsReport(image, beforeHandle, ink))));
-
-		// 2. The name sits on ONE plate between the handles, and that plate reaches AA against the ink.
+		// The plate the name is drawn on: the colour the strip right of the handle shows most. It is read
+		// from the image, so the checks below hold whatever the theme's own colours are.
 		const QRect plateArea(fadeIn.last() + 4, band.top() + 1, 50, band.height() - 2);
 		QVERIFY2(plateArea.right() < fadeOut.first(),
 			qPrintable(QStringLiteral("no room for a name between the handles (plate ends at %1, the"
 				" fade-out handle starts at %2)").arg(plateArea.right()).arg(fadeOut.first())));
 		const QColor plate = mostCommon(image, plateArea);
+
+		// 1. No letter is drawn at or left of the fade-in handle: the handle cannot obscure the name. The
+		//    clip's own border columns are skipped (the ink colour can be a border's black too).
+		const QRect beforeHandle(ClipView::BORDER_WIDTH, band.top(),
+			fadeIn.first() - ClipView::BORDER_WIDTH, band.height());
+		const int besideHandle = glyphColumns(image, beforeHandle, plate, ink, 3);
+		QVERIFY2(besideHandle == 0, qPrintable(QStringLiteral(
+			"%1 letters are drawn at or left of the fade-in handle (columns %2..%3): %4")
+			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())
+			.arg(inkPixelsReport(image, beforeHandle, ink))));
+
+		// 2. That plate reaches AA against the name's ink - the bar the theme holds its own pairs to.
 		const qreal ratio = a11y::contrastRatio(plate, ink);
 		QVERIFY2(ratio >= 4.5, qPrintable(QStringLiteral(
 			"the name's plate %1 reaches only %2:1 against the ink %3 (AA asks 4.5:1)")
