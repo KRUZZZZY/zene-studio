@@ -217,21 +217,6 @@ QVector<int> handleColumns(SampleClipView* view, SampleClip* clip, FadeHandle wh
 	return columns;
 }
 
-//! How many pixels of @a area are exactly the name's ink colour.
-int inkedPixels(const QImage& image, const QRect& area, const QColor& ink)
-{
-	int count = 0;
-	const QRect inside = area.intersected(image.rect());
-	for (int y = inside.top(); y <= inside.bottom(); ++y)
-	{
-		for (int x = inside.left(); x <= inside.right(); ++x)
-		{
-			if (image.pixelColor(x, y) == ink) { ++count; }
-		}
-	}
-	return count;
-}
-
 //! The colour @a area shows most: the name's plate, once the name has one.
 QColor mostCommon(const QImage& image, const QRect& area)
 {
