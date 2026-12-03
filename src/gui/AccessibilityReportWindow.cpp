@@ -74,12 +74,13 @@ QString AccessibilityReportWindow::reportText() const
 	return m_report->toPlainText();
 }
 
-AccessibilityReportWindow* showAccessibilityReport(QWidget* parent, const QString& title, const QString& text)
+AccessibilityReportWindow* showAccessibilityReport(QWidget* parent, const QString& title, const QString& text,
+	const QString& name)
 {
 	QWidget* host = parent != nullptr ? parent->window() : nullptr;
 	if (host == nullptr) { return nullptr; }
 	AccessibilityReportWindow* open = nullptr;
-	for (AccessibilityReportWindow* shown : host->findChildren<AccessibilityReportWindow*>())
+	for (AccessibilityReportWindow* shown : host->findChildren<AccessibilityReportWindow*>(name))
 	{
 		// A closed one waits for its deferred delete; the next run makes a new one instead of reviving it.
 		if (shown->isVisible()) { open = shown; }
@@ -87,6 +88,7 @@ AccessibilityReportWindow* showAccessibilityReport(QWidget* parent, const QStrin
 	if (open == nullptr)
 	{
 		open = new AccessibilityReportWindow(host);
+		open->setObjectName(name);  // gui-1202: its own window, not the report another entry shows
 		open->setModal(false);
 	}
 	open->setReport(title, text);
