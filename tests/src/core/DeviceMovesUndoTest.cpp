@@ -22,6 +22,8 @@
 
 #include <QtTest>
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QPointer>
 
 #include "AudioDevice.h"
@@ -244,6 +246,67 @@ private slots:
 		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
 		control::removeDevicesRecorded(static_cast<EffectChain*>(nullptr), devices);
 		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! A removal whose undo step the journal refuses (it is not journalling) is no removal: a device taken out with no
+	//! inverse could never come back with control.undo (new-p22-93). The devices stay, and nothing is queued for deletion.
+	void removeDevicesRecordedKeepsDevicesWhenTheJournalRefusesTheStep()
+	{
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		EffectChain* original = chain(target);
+		QVERIFY(original != nullptr);
+		const std::vector<Effect*> devices = original->effects();
+		QPointer<Effect> device = devices.front();
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		control::removeDevicesRecorded(original, devices);
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(!device.isNull(), "a device the journal could not record was deleted");
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! chain.copy with 'replace' removes the destination's devices first: when that removal cannot be recorded it
+	//! must not go on to copy over a chain it could not restore.
+	void chainCopyReplaceLeavesTheDestinationWhenTheRemovalCannotBeRecorded()
+	{
+		const QString source = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(source, QStringLiteral("amplifier")).isEmpty());
+		QVERIFY(!load(target, QStringLiteral("bassbooster")).isEmpty());
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		run(QStringLiteral("chain.copy"), {{QStringLiteral("target"), source}, {QStringLiteral("to"), target},
+			{QStringLiteral("replace"), true}});
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(names(target), QStringList{QStringLiteral("bassbooster")});
+	}
+
+	//! rack.wrap removes the wrapped devices from the channel chain: refused removal leaves the channel as it was,
+	//! with no extra chain holding a copy of the devices.
+	void rackWrapLeavesTheChannelWhenTheRemovalCannotBeRecorded()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString target = control::channelIdOf(channel);
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		const int chainsBefore = channel->m_rack.chainCount();
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		const ControlResult wrapped = run(QStringLiteral("rack.wrap"), {{QStringLiteral("channel"), target}});
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY(!wrapped.ok);
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
 	}
 
 	void thePointerOverloadFindsARebuiltChain()
