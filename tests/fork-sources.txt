@@ -2959,7 +2959,6 @@ tests/src/core/Lv2MidiHandoffTest.cpp
 tests/src/core/Lv2StateTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/MasteringTest.cpp
-tests/src/core/MasteringTestParts1.h
 tests/src/core/MasteringTestSourceMix.cpp
 # cluster 4056 (BUG 8): the mastering undo reports a removal or write-back it could not
 # complete, instead of answering "undone" over the files it left on disk.

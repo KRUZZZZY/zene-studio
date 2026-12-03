@@ -3127,7 +3127,6 @@ tests/src/core/MainCliStartupTest.cpp
 tests/src/core/MallocWatch.h
 tests/src/core/MasteringSequenceTest.cpp
 tests/src/core/MasteringTest.cpp
-tests/src/core/MasteringTestParts1.h
 tests/src/core/MasteringTestSourceMix.cpp
 tests/src/core/MasteringTestSupport.h
 tests/src/core/MasteringUndoFailureTest.cpp
