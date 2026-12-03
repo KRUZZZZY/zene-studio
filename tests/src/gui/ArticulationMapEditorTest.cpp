@@ -27,8 +27,12 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QLabel>
+#include <QPushButton>
+#include <QRegularExpression>
 #include <QTableWidget>
 #include <QTemporaryDir>
 
@@ -61,6 +65,59 @@ QJsonObject item(const QString& name, int keyswitch = -1, int program = -1, int 
 	if (program >= 0) { out.insert(QStringLiteral("program"), program); }
 	if (controller >= 0) { out.insert(QStringLiteral("controller"), controller); out.insert(QStringLiteral("value"), value); }
 	return out;
+}
+
+//! The sentence above the table: the editor's own status line, the only label it builds itself.
+QString statusText(const ArticulationMapEditor& editor)
+{
+	const QLabel* label = editor.findChild<QLabel*>(QString(), Qt::FindDirectChildrenOnly);
+	return label != nullptr ? label->text() : QString();
+}
+
+//! A wire name as the sweep reads one: two lowercase words joined by a dot ("note.edit", "track.articulations_set").
+const QRegularExpression& dottedId()
+{
+	static const QRegularExpression id(QStringLiteral("[a-z][a-z_]*\\.[a-z][a-z_]*"));
+	return id;
+}
+
+//! A command's argument name as the sweep reads one: a lowercase word in quotes ('articulation').
+const QRegularExpression& quotedKey()
+{
+	static const QRegularExpression key(QStringLiteral("'[a-z_]+'"));
+	return key;
+}
+
+//! The editor's button that reads @a text ("&New"), or nullptr.
+QPushButton* buttonNamed(const ArticulationMapEditor& editor, const QString& text)
+{
+	for (QPushButton* button : editor.findChildren<QPushButton*>())
+	{
+		if (button->text() == text) { return button; }
+	}
+	return nullptr;
+}
+
+//! Writes the editor as a person sees it now to the absolute path in ZENE_ARTICULATION_SHOT, when that names
+//! one: through the product's own window.screenshot (src/gui/ControlCommandsShell.cpp) where this process has a
+//! shell window, else through the editor's own grab() - and it says which. Nothing is written otherwise.
+bool saveShotIfAsked(ArticulationMapEditor& editor)
+{
+	const QString path = qEnvironmentVariable("ZENE_ARTICULATION_SHOT");
+	if (path.isEmpty()) { return true; }
+	editor.raise();
+	editor.activateWindow();
+	QCoreApplication::processEvents();
+	const ControlResult taken = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+	if (taken.ok && QApplication::activeWindow() == &editor)
+	{
+		qInfo().noquote() << "captured the articulation editor with window.screenshot window=active:" << path;
+		return true;
+	}
+	qInfo().noquote() << "window.screenshot did not render the editor ("
+		<< (taken.ok ? QStringLiteral("no active window") : taken.errorMessage) << "); grabbing it instead:" << path;
+	return editor.grab().save(path, "PNG");
 }
 
 } // namespace
@@ -182,6 +239,40 @@ private slots:
 		QCOMPARE(editor.rowCount(), 0);
 		QVERIFY(run(QStringLiteral("control.redo")).ok);
 		QCOMPARE(mapOf(track), (QJsonArray{item(QStringLiteral("A"))}));
+	}
+
+	//! The line above the table is the editor's own sentence, not the command that carries the value: the sweep
+	//! read "A note asks for one by its number (note.edit 'articulation').", a wire name and a quoted key in a
+	//! musician's window (T04, ux-heuristics.md:32). It names the menu a person uses, and holds neither.
+	void theStatusLineNamesTheArticulationMenuNotTheCommand()
+	{
+		InstrumentTrack* track = newTrack();
+		ArticulationMapEditor editor(control::trackIdOf(track));
+		const QString sentence = QObject::tr("%1 of %2 articulations. A note asks for one by its number, from the "
+			"note editor's Articulation menu.");
+		QCOMPARE(statusText(editor), sentence.arg(0).arg(NoteConditions::MaxArticulations));
+		QPushButton* add = buttonNamed(editor, QStringLiteral("&New"));
+		QVERIFY2(add != nullptr, "the editor has no New button");
+		editor.show();
+		QTest::mouseClick(add, Qt::LeftButton);  // the entry the sweep added, through the button a person clicks
+		QCOMPARE(editor.rowCount(), 1);
+		const QString text = statusText(editor);
+		QCOMPARE(text, sentence.arg(1).arg(NoteConditions::MaxArticulations));
+		QVERIFY2(!quotedKey().match(text).hasMatch(), qPrintable(text));
+		QVERIFY2(!dottedId().match(text).hasMatch(), qPrintable(text));
+		QVERIFY2(saveShotIfAsked(editor), "the editor was not captured");
+	}
+
+	//! A refused edit shows the editor's own reason, which is a sentence too: no wire name, no key.
+	void aRefusalReadsAsASentenceNotACode()
+	{
+		InstrumentTrack* track = newTrack();
+		ArticulationMapEditor editor(control::trackIdOf(track));
+		QVERIFY(editor.addEntry(QStringLiteral("Legato")));
+		QVERIFY(!editor.renameEntry(0, QStringLiteral("   ")));
+		const QString refused = statusText(editor);
+		QVERIFY2(refused == QObject::tr("An articulation needs a name."), qPrintable(refused));
+		QVERIFY2(!dottedId().match(refused).hasMatch(), qPrintable(refused));
 	}
 
 	//! Notes follow their articulation through a move and a removal made in the editor, and undo gives them back.
