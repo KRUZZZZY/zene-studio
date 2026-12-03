@@ -168,21 +168,63 @@ and a render with audio is `tests/src/core/MasteringTest.cpp`'s job.
 
 ## Self-check
 
-Answered after `submit_check.py`; every item is evidenced in the logs named above.
+`submit_check.py` reported `RESULT: PASS - submit` (`SUBMIT_EXIT=0`, `submit-1.log`) with five PASS rows and six
+ASK items. Each answer below names the log the evidence is in.
 
-- **Which bug, which verdict, and why** — REAL, FIXED. The strings and the formatter are quoted above from the
-  pre-fix hunks in `fix.patch` and from the RED run output in `test-2-red.log`.
-- **Does the test fail without the fix?** — Yes: `test-6-reverted.log` (`CTEST_EXIT=8`) shows all four
-  assertions failing with the product patch reverse-applied, and `test-7-reapplied.log` (`CTEST_EXIT=0`) shows
-  them passing after `git apply` of the same patch. Both commands and exits are listed above.
-- **Is the fix complete for the family?** — Yes for every user-facing mastering message: ACK, status, candidate
-  set, busy refusal. The completed-run note is not reachable from the message area (nested in `last_run`, shown
-  as a value count) and is left as it was. `mastering.sequence_list` and `mastering.song_*` publish no note.
-- **Collateral damage** — No schema, field, limit or check changed; the socket tests that pin the note contracts
-  (`ControlMasteringChoices` `"poll mastering.get_state"`, `ControlMasteringRunBound` `"ACCEPTED"`,
-  `ControlMasteringCommands` `"preferred"`) all pass.
-- **GUI change** — driven through the real menu entry and captured with `window.screenshot`; the command and the
-  artifact's sha256 are in `## GUI evidence`.
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   - Reverted: `git diff -- <the three product files> > <logs>/fix.patch` → `DIFF_EXIT=0`;
+     `git apply -R <logs>/fix.patch` → `REVERSE_APPLY_EXIT=0` (`step4b-revert.log`, `git status --short` then
+     only the two test files); rebuild → `build-7-reverted.log` `BUILD_EXIT=0`; run →
+     `test-6-reverted.log` `CTEST_EXIT=8`, with all four new test functions failing (their FAIL lines are quoted
+     in `## Commands and EXIT codes`).
+   - Re-applied: `git apply <logs>/fix.patch` → `APPLY_EXIT=0` (`step4b-reapply.log`); rebuild →
+     `build-8-reapplied.log` `BUILD_EXIT=0`; run → `test-7-reapplied.log` `CTEST_EXIT=0`.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
+   uses)."** No sleep, no timing assertion, no threaded code. What the tests use:
+   - the product's own store seams: `control::setMasteringLastRun` / `control::setMasteringRunState` (the class's
+     existing composed-run test) and `control::setMasteringPendingRun` (the busy fact IS that slot) through the
+     RAII `PendingRunInFlight` guard, so the busy path is injected, never raced for;
+   - `QTRY_VERIFY_WITH_TIMEOUT` around widget/notice/state predicates (form shown, form closed, notice floated,
+     pending slot cleared) - the suite's standard synchronisation hook, which spins the event loop; no fixed
+     delay is asserted and nothing is compared against a clock;
+   - the ACK itself is produced synchronously by `mastering.run` before it returns, so the notice is read after
+     the fact, not waited for; the render's outcome is never asserted;
+   - nothing compares pixels: the screenshot is an artifact, and its filename is fixed while its bytes may
+     differ between runs (the run's `out_dir` suffix is random).
+   - The removed pid-epoch stamp is why no assertion depends on time at all any more.
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+   consistent."**
+   - `summaryValue` has one caller, `resultSummary` (`src/gui/CommandMetadata.cpp:568-598`), and every reading
+     surface goes through it: `CommandRun::announce` (`src/gui/CommandRun.cpp:120`), `CommandForm::showAnswer`
+     (`src/gui/CommandForm.cpp:339`), `CommandListDialog::replyLines` (`src/gui/CommandListDialog.cpp:114`) and
+     the accessibility report (`src/gui/WorkspaceMenus.cpp:88`). All four now read a command-id value by name.
+   - The other reply renderer, `CommandListDialog::columnReading` (list cells), is deliberately untouched: it
+     renders data columns (a file, a name, a percent), not a verb a reply points at, and no list spec in the
+     tree shows a command id as a cell.
+   - Reply keys, types and the 200-character value cap / 8-line announce cap are unchanged; only the reading of
+     one class of value changed, and only when the value IS a registered command id (asserted by the
+     `take.01.wav` control case).
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check you added
+   does not hit other callers that legitimately exceed it."** No schema, field, limit, check or saved-data
+   write path changed; no `note` is persisted or read back. The socket contracts that pin the strings still
+   pass (`test-8-family.log`): `ControlMasteringChoices` (ACK carries `poll: mastering.get_state`),
+   `ControlMasteringRunBound` (the ACK note says `ACCEPTED`), `ControlMasteringCommands` (the candidate note
+   says `preferred`), `ControlMasteringQuit`, `ControlMasteringSequence`. The formatter's cap, units and
+   percentage reading are asserted unchanged by `CommandFormTest`'s existing cases (43 passed,
+   `green-CommandFormTest.log`).
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
+   shows it."** Not applicable: the verdict is **FIXED**, and the pre-fix code and its output are quoted in
+   `## What the code did (pre-fix evidence, seen this session)` (hunks in `fix.patch`, FAIL lines in
+   `test-2-red.log` and `test-6-reverted.log`).
+6. **"Sibling commands in the command files you changed - confirm each is consistent with your fix (or say why
+   it is not affected)."**
+   | sibling | state | evidence |
+   | --- | --- | --- |
+   | `mastering.run` | fixed | ACK note in prose (`src/core/ControlCommandsMasteringRun.cpp:390-394`), `poll` shown by name, busy refusal rewritten (`:296-300`); asserted by `theAcknowledgementReadsAsProseInTheMessageArea` and `aSecondRunIsToldWhereTheFirstOneReportsItself` |
+   | `mastering.get_state` | fixed | note in prose (`src/core/ControlCommandsMastering.cpp:179-184`); asserted by `theMasteringMessagesReadAsProseNotAsApi` and the real `Mastering Status` notice |
+   | `mastering.list_candidates` | fixed | note in prose (`src/core/ControlCommandsMastering.cpp:103-118`), keeps the word "preferred"; asserted by the same test and by `tests/control-mastering-commands.py:139` |
+   | `mastering.sequence_list`, `mastering.song_add`, `mastering.song_move`, `mastering.song_remove`, `mastering.song_set` | not affected | they live in `src/core/ControlCommandsMasteringSequence.cpp`, which this change does not touch; none of them publishes a `note` reply field (searched: no `note` insert in that file) and none of their messages names a command (the only `"mastering."` string there is the id construction at `:319`), so no id or reply key of theirs reaches the message area |
+
 
 ## Other findings
 
