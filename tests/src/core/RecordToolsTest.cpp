@@ -135,6 +135,10 @@ private slots:
 
 	void oneCompChoiceOnSeveralTracks();
 
+	//! comp.select_group must check, on EVERY track and before changing any, that the lane's takes cover all of
+	//! [begin, end): a lane that only starts later, or has a gap, would leave the composite unresolved (silent).
+	void aGroupedChoiceRefusesWhereATrackHasNoTakeCover();
+
 	//! 'tracks' and 'group' are the two ways to name the set, and they are ALTERNATIVES: a call
 	//! naming both used to comp the UNION, so naming one track also edited every track of the
 	//! group's edit set - an edit wider than either alternative, with nothing in the reply saying so.

@@ -216,6 +216,17 @@ bool groupTracks(const QJsonObject& args, std::vector<Track*>* out, ControlResul
 	return !out->empty();
 }
 
+//! The refusal for a track whose lane has no take over part (or all) of the range the group choice would
+//! name it for. A composite naming a lane with no take there is 'unresolved' (TakeLaneModel::takeAt()),
+//! and the engine plays nothing for it - so the track "cannot take" the choice, in the words of the
+//! command's own contract, even though the lane exists and the model would accept the segment.
+ControlResult uncoveredRefusal(const Track* track, const TakeLaneSegment& wanted)
+{
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("%1 has no take on lane %2 covering all of [%3, %4)")
+			.arg(trackIdOf(track)).arg(wanted.laneIndex).arg(wanted.beginTick).arg(wanted.endTick));
+}
+
 ControlResult selectGroup(const QJsonObject& args)
 {
 	std::vector<Track*> tracks;
@@ -225,6 +236,11 @@ ControlResult selectGroup(const QJsonObject& args)
 	const int end = args.value(QStringLiteral("end")).toInt(-1);
 	const int lane = args.value(QStringLiteral("lane")).toInt(-1);
 	const int srcpos = args.value(QStringLiteral("srcpos")).toInt(0);
+	TakeLaneSegment wanted;
+	wanted.beginTick = begin;
+	wanted.endTick = end;
+	wanted.laneIndex = lane;
+	wanted.sourceOffset = srcpos;
 	// Every track is asked first: one that cannot take the choice refuses the whole edit.
 	for (Track* track : tracks)
 	{
@@ -236,6 +252,10 @@ ControlResult selectGroup(const QJsonObject& args)
 					.arg(trackIdOf(track)).arg(lane).arg(begin).arg(end)
 					.arg(TakeLaneModel::MaxCompositeSpansPerLane));
 		}
+		// TakeLaneModel has no clip list, so coverage is asked HERE, as comp.move_edge does: a lane that
+		// starts later than 'begin' or has a gap in the range would leave this track's composite naming a
+		// lane with no take for part of it - unresolved, and silent in playback.
+		if (!takeReaches(*track, wanted)) { return uncoveredRefusal(track, wanted); }
 	}
 	QJsonArray done;
 	QJsonArray before;
