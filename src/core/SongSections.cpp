@@ -30,6 +30,7 @@
 
 #include <algorithm>
 
+#include <QDebug>
 #include <QDomElement>
 
 #include "ChordTrack.h"
@@ -47,7 +48,23 @@ namespace lmms
 void ProjectSection::registerSection(ProjectSection* section)
 {
 	auto& all = const_cast<std::vector<ProjectSection*>&>(sections());
-	if (std::find(all.begin(), all.end(), section) == all.end()) { all.push_back(section); }
+	if (std::find(all.begin(), all.end(), section) != all.end()) { return; }
+	// One section per element name. The loader stops at the FIRST section whose element name matches
+	// (restorePublisherBackedSection below), and the writer emits every registered section that holds
+	// something, so a second section for a name already taken would be saved as a duplicate element that
+	// the loader can never reach: its state would be written and lost silently. Refusing it here is what
+	// keeps the write and the read symmetric; the refusal is reported, so it is not silent either.
+	const QString name = section->elementName();
+	for (const ProjectSection* registered : all)
+	{
+		if (registered->elementName() == name)
+		{
+			qWarning("ProjectSection: refusing a second section for element <%s> - the loader restores only "
+				"the first section that answers to a name, so its state would be lost", qPrintable(name));
+			return;
+		}
+	}
+	all.push_back(section);
 }
 
 const std::vector<ProjectSection*>& ProjectSection::sections()
