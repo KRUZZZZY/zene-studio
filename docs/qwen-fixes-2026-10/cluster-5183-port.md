@@ -83,9 +83,11 @@ line that literal shape fails two gates, both measured this session:
 The port therefore merges the two thin helpers `readSourcePhase` and `readSourceFlags`
 (the only caller of either was this one guard) into `readSourceFields`, whose trigger
 check is one more line of the same guard. Measured result: `readSourceFields` CCN 6,
-`loadModulator` CCN **9** (down from 10, so the ratchet cannot trip) and the file back to
-**500** code lines — `gate-filelength-2.log`, EXIT=0. Behaviour is identical: same
-short-circuit order (phase, flags, trigger), same refusal, same clamp.
+`loadModulator` CCN **9** (down from 10, so the ratchet cannot trip) and the file back
+inside the ceiling — 499 code lines by the same tool
+(`python3 -m lizard src/core/ModulationLayer.cpp`, summary row `499`), no longer listed as
+over 500 in `gate-filelength-2.log`, EXIT=0. Behaviour is identical: same short-circuit
+order (phase, flags, trigger), same refusal, same clamp.
 
 ## Callers and siblings checked
 
@@ -267,5 +269,6 @@ fork-sources and all-sources-reproduce gates both pass, which is the registratio
 1. `readSource()` still reads `rate` with a raw `toDouble()` (`src/core/ModulationLayer.cpp:171`);
    `validSource()` refuses the resulting 0, so it is not a defect today, but it is the last
    raw numeric read in this reader.
-2. This file sits exactly on the 500-code-line ceiling: any further fix here must remove a
-   line to add one. Worth a compression pass in its own unit, not in this one.
+2. This file sits on the 500-code-line ceiling (499 by lizard's count): any further fix
+   here must remove a line to add one. Worth a compression pass in its own unit, not in
+   this one.
