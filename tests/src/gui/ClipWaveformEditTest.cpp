@@ -797,8 +797,9 @@ private slots:
 
 		const QColor ink = m_view->textColor();
 		const QRect band = nameBand(m_view);
-		// The content the name has to survive: the constant signal fills the clip's middle column.
-		const int bandHalf = drawnBandHalfHeight(image, image.width() / 2);
+		// The content the name has to survive: the constant signal fills the clip, and the band is still
+		// drawn beside the name (the plate is the letters' own width, not the clip's).
+		const int bandHalf = drawnBandHalfHeight(image, image.width() - 12);
 		QVERIFY2(bandHalf >= 8,
 			qPrintable(QStringLiteral("the test clip draws no loud band (half-height %1)").arg(bandHalf)));
 
