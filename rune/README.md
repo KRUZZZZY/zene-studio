@@ -1986,6 +1986,86 @@ rest of the fake, so the fake's two tests in `patcher.rs` run on Linux and macOS
   window is wall time since that edit, so the wait is a lower bound that load can only lengthen, not a race;
   it stays a sleep because the engine publishes no "step closed" state to wait on.
 
+## Piano-roll tools, single-note audition, key markers and the remaining note commands (wave 4, W14)
+
+**The note editor's tools.** The piano roll has the Qt note editor's seven tools (`roll_tools.rs`,
+`roll_tools_ui.rs`): Draw (as before), Select (a drag on empty cells is the selection box, no Shift), Slice (drag
+a line: every note it crosses is cut where the line ends, one `note.slice`), Delete (drag across notes, one
+`note.remove_many`), Play (hold a key or a note), Paint (a note on every grid cell crossed, one `note.add_many`)
+and Mute (drag across notes: `note.edit {muted}`; a stroke that starts on a muted note unmutes). A stroke is
+previewed while the button is down and sent once at the release: one engine command, one undo step; Escape cancels
+it with nothing sent. Snap applies to the slice line and the painted cells; Alt bypasses it. Choose a tool in the
+Notes menu, with the Qt toolbar's keys that were free (E select, C slice, D delete, T mute; P, B and Y belong to
+other Rune commands) or in the tool menu. Muted notes are drawn grey.
+
+**Tool menu at the pointer.** Navigate > Tool Menu at Pointer opens at the pointer wherever it is in the window,
+kept inside it, and lists the arranger's tools and then the note editor's (the list the engine publishes for
+`window.note_editor_set`'s `tool`); the tool in use is marked.
+
+**Single-note audition.** A key held on the roll's keyboard (slide to the next key), a pressed note (it follows
+the note while it is dragged to another row), a note added by a click, the Play tool and Notes > Sound Selected
+Note (Shift+A, half a second) sound through the engine's `note.audition_start` / `note.audition_stop` on the open
+clip's track at the note's velocity. They are session audio: no undo step, nothing saved. The keyboard shows the
+keys the engine answered as held. In the demo it says it needs the engine. The tests run on the Dummy device, so
+nothing was heard by a person; on the real engine a second connection reads the held key back.
+
+**Key markers.** A right-click on the roll's keyboard, or Notes > Key Markers (on the lead selected note's key),
+opens the classic piano roll's semitone-marker menu (`key_marks.rs`): mark or unmark the key, the key in every
+octave, the scale context built on the key, one of the engine's chords built on the key (`scale.list
+{include_chords}`; a stepper chooses which), unmark all, and select all notes on the key. Marked keys are shown
+on the keyboard and shade their rows; they are view state, as in the Qt editor.
+
+**Forms for the commands that had only the generic form** (`w14_tools.rs`, on W4's form machinery: values in the
+UI's units, ranges and choices from the live schema, one engine command a run). Note Tools tab: one note's
+velocity, length, place, chance and slide (`note.velocity_set`, `note.resize`, `note.move`,
+`note.probability_set`, `note.slide_set`), the engine's note clipboard (`note.copy`, `note.cut`, `note.paste`), a
+live take (`note.record_on`, `note.record_off`, `note.record_end`: the first note is the take's one undo step)
+and the project's seed (`note.random_seed_get` / `_set`). Harmony tab: scales of your own (`scale.custom`,
+`scale.define`, `scale.from_detected_key`) and `mts.set_tuning`. Rec Options tab: a parameter's automation trim
+and record flag (`automation.trim_get` / `_set`, `automation.record_mode_set`, `automation.last_touched`) and
+the MIDI ports the engine sees (`midi.clients_list`, read only). At 1366x768 the new groups lie below the fold
+of their panels: scroll to them.
+
+**Accessibility of the drawn editors (the `a11y-canvas` row).** The surfaces W12 had not audited pass the
+accessibility check with content (`a11y_canvas_tests.rs`): automation-lane and controller-lane points are named,
+focusable items that take keys; the waveform says its selection; a take lane says its takes and where they lie
+(added here); the composite says its segments; the crossfade editor names its curves and controls.
+
+**What the engine refuses, kept as it is.** `window.note_editor_set`, `window.tool_menu` and
+`automation.editor_mode` answer `requires an interface: this instance has no main window` in serve mode, and
+`midi.learn_toggle` is refused as a GUI mode (reproduction: `repro_serve_mode_refusals.py` in the lane's scratch
+directory). So live MIDI-keyboard step recording stays blocked (it also needs a MIDI keyboard); the
+computer-keyboard step input of W8 is what Rune has. `automation.record_mode_set` is refused for a parameter with
+no automation clip, in the engine's words. Measured, not defects: `scale.define` accepts the name of a built-in
+scale; `automation.last_touched` stays `not_found` after `automation.trim_set`.
+
+Not built here: opening a pattern clip in the piano roll or the step grid (the store models song tracks only;
+the engine's `note.*` and `roll.get_state` resolve pattern clips, Rune does not offer them yet); forms for
+`note.across`, `note.move_to_track`, `note.split_by_pitch`, `automation.add_trim`, `automation.write_to_end`
+(they make clips, tracks or lanes the store would have to follow), `midi.reconnect_set` (it binds a live MIDI
+port of the machine), `record.arm_track` / `disarm_track` and the take journal commands. Those stay reachable
+through the generic command form. The semitone marks are not saved with the project (nor are the Qt editor's).
+
+The fake engine answers as the real one did (`link/src/fake/w14.rs`, with what is not mirrored listed at its
+top). An edit whose outcome arrives in the same frame as its reply now still shows that reply, and a take's
+later notes say "Written inside the take's undo step" instead of "The engine changed nothing".
+
+Tests: fake engine `roll_tools_tests.rs` (3 on every platform against the demo, 3 unix), `w14_tools_tests.rs`
+(2), `a11y_canvas_tests.rs` (2); real engine `real_roll_tools_tests.rs` (1) and `real_w14_tools_tests.rs` (1) on
+`real_w8_rig.rs` (evidence `$ZENE_ENGINE_EVIDENCE/real-roll-tools/`, `real-w14-tools/`). `roll_tests.rs`'s
+`note_cmds` helper no longer counts `note.audition_*` (a pressed note now sends them; they are not edits).
+
+Reference snapshots (real engine, Dummy device): `zene-rune --engine-bin $B --engine-sandbox --project
+.../real-roll-tools/tools.mmpz --commands CMDS --settle-ms 8000 --snap OUT.png --size 1366x768 --scale 1` with
+`CMDS` a file of `window.note_editor_set 10`, `roll.tool_mute`, `roll.key_markers` (the sliced, part-muted riff
+with the key markers menu) or `window.note_editor_set 10`, `roll.tool_slice`, `nav.tool_menu` (the tool menu
+with both sections).
+
+`MIN_TESTS` is 162 on this branch (159 at the base; the three Windows-visible tests added are the demo tests of
+`roll_tools_tests.rs`). Not compiled for Windows here (no cross-compiler on this machine).
+
+**Terra human-use review (W14): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04

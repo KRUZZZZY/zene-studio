@@ -43,8 +43,9 @@ pub fn menu_section(mut m: El, s: &App, t: &Theme) -> El {
     for (id, tool) in crate::roll_tools::offered(s) {
         let on = tool == Some(s.rollx.tool);
         let title = tool.map_or(id.clone(), |x| x.title().to_string());
-        let b = row().key(format!("note-tool-{id}")).role("menuitemradio").checked(on).focusable(true).h(24.0).px(6.0).radius(4.0).center_y().label(format!("{title} (note editor)"))
-            .child(label(title, T_BODY, if tool.is_some() { t.text } else { t.text_faint }));
+        let b = row().key(format!("note-tool-{id}")).fill(if on { t.control } else { rune::Color::TRANSPARENT }).role("menuitemradio").checked(on).focusable(true).h(24.0).px(6.0).radius(4.0).center_y().label(format!("{title} (note editor)"))
+            .child(label(title, T_BODY, if tool.is_some() { t.text } else { t.text_faint }).grow(1.0))
+            .children(on.then(|| label("in use", T_SMALL, t.accent)));
         m = m.child(match tool {
             Some(x) => b.cursor(Cursor::Pointer).hover(t.control_hover).help(x.help().to_string()).on_press(move |s: &mut App| {
                 s.w10.tool_menu = false;

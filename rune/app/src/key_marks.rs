@@ -82,7 +82,9 @@ impl App {
                 }
                 let lead = self.selected_notes().first().map_or(60, |n| n.pitch);
                 let r = self.pr_rect;
-                self.rollx.marks.menu = Some(at.unwrap_or((lead, [(r[0] - KEYS_W + 8.0).max(0.0), r[1] + 8.0])));
+                // By the roll's keyboard; before the roll has been laid out (a headless snapshot), mid-window.
+                let by_keys = if r[2] > 0.0 { [(r[0] - KEYS_W + 8.0).max(0.0), r[1] + 8.0] } else { [280.0, 240.0] };
+                self.rollx.marks.menu = Some(at.unwrap_or((lead, by_keys)));
                 self.menu = None;
             }
             (MarkCmd::Close, _) => self.rollx.marks.menu = None,

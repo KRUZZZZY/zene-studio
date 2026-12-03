@@ -643,7 +643,7 @@ pub static ACTIONS: &[Action] = &[
     act("window.large_clock", "Large Clock", M::Window, None, "The play position big enough to read across the room: bar.beat.tick and min:sec", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Clock))),
     act("window.tuner", "Tuner", M::Window, None, "The tuner (in the Harmony and Tuning panel)", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Harmony))),
     act("window.keep_on_top", "Keep on Top", M::Window, None, "Keep the window above other programs' windows (where the window system allows it)", C::W10(crate::w10::W10Cmd::OnTop)),
-    act("nav.tool_menu", "Tool Menu at Pointer", M::Navigate, None, "The arranger's tools in a menu", C::W10(crate::w10::W10Cmd::ToolMenu)),
+    act("nav.tool_menu", "Tool Menu at Pointer", M::Navigate, None, "The arranger's and the note editor's tools in a menu at the pointer", C::W10(crate::w10::W10Cmd::ToolMenu)),
     act("window.library", "Library Browser", M::Window, None, "The engine's library by source and folder: tags, categories, collections, history, similar sounds, Send to, and the instrument plug-ins with favourites and folders", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Library))),
     act("window.tools", "Tools", M::Window, None, "Every tool that opens in a panel of its own (the footer's Tools button)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::ToolsMenu))),
     act("window.crosshair", "Crosshair Cursor", M::Window, None, "A vertical and a horizontal guide through the pointer across the arranger (the engine's view.crosshair)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::Crosshair))),

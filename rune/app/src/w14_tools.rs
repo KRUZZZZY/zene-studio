@@ -57,14 +57,14 @@ pub static W14_TOOLS: &[Tool] = &[
     read(t("midi.clients_list", "List MIDI Ports", "MIDI ports", Project, &[], "Every MIDI client and port the engine can see right now (read only)")),
 ];
 
-/// Before a form's command is sent. `note.copy` is a read (no undo step), and a read is sent as it
+/// Before a form's command is sent (10_000_000: ids below it are the engine's, as `engine_clip_id`). `note.copy` is a read (no undo step), and a read is sent as it
 /// is: the engine's selection is made the roll's first, so `scope: selection` copies what is selected.
 pub fn before(s: &mut crate::state::App, tl: &Tool) {
     if tl.cmd != "note.copy" || s.sel_notes.is_empty() {
         return;
     }
     let Some(clip) = s.pr_clip.and_then(|c| s.engine_clip_id(c)) else { return };
-    let ids: Vec<String> = s.sel_notes.iter().filter(|n| **n < crate::zene::LOCAL_BASE).map(|n| format!("note-{n}")).collect();
+    let ids: Vec<String> = s.sel_notes.iter().filter(|n| **n < 10_000_000).map(|n| format!("note-{n}")).collect();
     let _ = s.engine.tool(crate::tools::ToolAsk::Do { cmd: "note.select", args: serde_json::json!({"clip": clip, "notes": ids}), refresh: vec![] });
 }
 
