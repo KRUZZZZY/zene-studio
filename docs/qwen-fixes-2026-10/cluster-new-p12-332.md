@@ -7,8 +7,8 @@ ALREADY-FIXED
 ALREADY-FIXED on this branch. `sp_createn` and `sp_auxdata_alloc` no longer dereference an
 unchecked allocation. The surrounding revsc and ReverbSC code that consumes them is also safe.
 Earlier clusters landed the fix: new-p12-203 (83018848f8), new-p10-533, new-p14-265 (7f480d74c9),
-new-p10-532 and new-p14-410. Round 0's checkpoint list is already satisfied except for one
-optional hardening (see Other findings).
+new-p10-532 and new-p14-410. QA completed the remaining round 0 checkpoint for clearing the
+auxiliary size on allocation failure (see Other findings).
 
 ## Evidence (code, current HEAD)
 
@@ -77,10 +77,9 @@ Final `git status --short` after the green run was empty (checked).
 
 ## Other findings
 
-- `sp_auxdata_alloc` leaves `aux->size` at its previous value when malloc fails (`ptr` is NULL). The
-  only caller zero-initialises the struct, so this cannot misbehave today. Setting `size = 0` on
-  failure would be a harmless hardening. I did not change it because behaviour outside the finding
-  must not change.
+- QA follow-up: `sp_auxdata_alloc` now clears `aux->size` on allocation failure, as required by
+  the round 0 checkpoint. `ReverbSCInitTest::failedAuxAllocationClearsSize` fails on the submitted
+  code and passes with this reset.
 - `sp_destroy` (`base.c:41`) dereferences `*spp` without a null check. It is not an allocation
   failure path (the plugin only calls it on a non-null state).
 
