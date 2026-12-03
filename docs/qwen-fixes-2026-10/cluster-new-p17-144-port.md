@@ -47,10 +47,11 @@ them here would change their contracts): the shared-memory `readString()`
 (`include/RemotePluginBase.h:276`, bound at `:290`), `receiveStartedFrame()`
 (`src/common/RemotePluginBase.cpp:450`, `:478-479`), `parseBoundedFrame()`
 (`src/common/RemotePluginBase.cpp:395`), `readFrameLockedBounded()`
-(`src/common/RemotePluginBase.cpp:592`). No caller signature changed; the header's declaration
-and every target that includes it were rebuilt (`zene`, `RemotePluginAudioPortsTest`,
-`RemotePluginShmFifoTest`, `RemotePluginClientE2ETest`, plus both SHM compile-check object
-targets).
+(`src/common/RemotePluginBase.cpp:592`). No caller signature changed; every target that includes
+the header was rebuilt: `zene` (which carries `src/common/RemotePluginBase.cpp`,
+`src/gui/MainWindow.cpp`), `RemotePluginAudioPortsTest`, `RemotePluginShmFifoTest`,
+`RemotePluginClientE2ETest`, both SHM compile-check object targets, and the plug-ins that include
+it (`zynaddsubfx`, `vstbase` - `build-7-plugins.log`, `BUILD_EXIT=0`).
 
 Registration: `tests/upstream-modifications.txt` gains four lines (the header, the test file and
 the two `AllocationProbe` files), each with this cluster's reason.
