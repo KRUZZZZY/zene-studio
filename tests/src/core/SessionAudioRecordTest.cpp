@@ -603,6 +603,35 @@ private slots:
 		QVERIFY(!scheduler.trackIsSessionActive(m_column));
 	}
 
+	//! 4927 (review): the take's launch publishes the whole grid, so it must be refused BEFORE anything is armed or
+	//! published when the queue cannot hold all of it. One cell holds content and one entry is free: the content push
+	//! would take it and the launch press would be dropped, leaving a half-published grid. Nothing may be queued,
+	//! dropped or armed; after the audio thread's next period the same call works.
+	void aRecordingLaunchIsRefusedBeforeAnyGridContentIsPublished()
+	{
+		QVERIFY(Track::create(Track::Type::Pattern, Engine::getSong()) != nullptr);
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 1},
+			{QStringLiteral("type"), QStringLiteral("midi")}, {QStringLiteral("pattern"), 0}}).ok);
+		period();  // the edit's own publish is applied and the queue is empty
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		while (scheduler.commandQueueSpace() > 1) { QVERIFY(scheduler.requestStop(999, 0, LaunchMode::Trigger, LaunchQuantisation::None)); }
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		const ControlResult refused = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("bars"), 1}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::Busy);
+		QCOMPARE(int(scheduler.commandQueueSpace()), 1);       // no content was published
+		QCOMPARE(scheduler.droppedCommands(), dropped);        // and no push was lost
+		QCOMPARE(state(), QStringLiteral("idle"));             // nothing was armed
+
+		period();  // the queue drains
+		const ControlResult armed = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("bars"), 1}});
+		QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
+		QCOMPARE(state(), QStringLiteral("armed"));
+		QCOMPARE(scheduler.droppedCommands(), dropped);
+	}
+
 	void aFinishingTakeCanBeCancelledWithAFullQueue()
 	{
 		QVERIFY(run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
