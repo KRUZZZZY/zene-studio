@@ -254,6 +254,27 @@ QColor mostCommon(const QImage& image, const QRect& area)
 	return common;
 }
 
+//! How many pixels of @a area are nearer the ink than the plate: the letters' own strokes, antialiased or
+//! not (at 11 px a glyph's core is often a blend, never exactly the ink).
+int glyphPixels(const QImage& image, const QRect& area, const QColor& plate, const QColor& ink)
+{
+	auto distance = [](const QColor& a, const QColor& b)
+	{
+		return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+	};
+	int count = 0;
+	const QRect inside = area.intersected(image.rect());
+	for (int y = inside.top(); y <= inside.bottom(); ++y)
+	{
+		for (int x = inside.left(); x <= inside.right(); ++x)
+		{
+			const QColor pixel = image.pixelColor(x, y);
+			if (pixel != plate && distance(pixel, ink) < distance(pixel, plate)) { ++count; }
+		}
+	}
+	return count;
+}
+
 //! The columns of @a area holding a STROKE of the name: @a minRows or more ink pixels. A letter's stem is
 //! several rows tall; the overlays' single-row dashes and dots are not letters.
 int strokeColumns(const QImage& image, const QRect& area, const QColor& ink, int minRows)
@@ -890,8 +911,10 @@ private slots:
 		}
 
 		// 4. A name is actually drawn on that plate.
-		const int glyphs = inkedPixels(image, plateArea, ink);
-		QVERIFY2(glyphs >= 6, qPrintable(QStringLiteral("only %1 name pixels on the plate").arg(glyphs)));
+		const int glyphs = glyphPixels(image, plateArea, plate, ink);
+		QVERIFY2(glyphs >= 6, qPrintable(QStringLiteral(
+			"only %1 letter pixels on the plate %2 (the ink is %3)")
+			.arg(glyphs).arg(plate.name(), ink.name())));
 	}
 
 private:
