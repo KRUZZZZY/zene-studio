@@ -38,12 +38,15 @@ QString tr(const char* text)
 
 //! An entry running @a id with @a fixed - through its form when @a ask, with @a defaults.
 QAction* add(QMenu* menu, const char* label, const char* id, const QJsonObject& fixed, bool ask,
-	const QJsonObject& defaults, bool showResult)
+	const QJsonObject& defaults, bool showResult, bool showCommandId)
 {
 	const QString title = tr(label).remove(QStringLiteral("..."));
-	return addCommandAction(menu, tr(label), QLatin1String(id), [id, fixed, ask, defaults, showResult, title] {
-		return CommandCall{QLatin1String(id), fixed, defaults, title, ask, showResult};
-	});
+	return addCommandAction(menu, tr(label), QLatin1String(id),
+		[id, fixed, ask, defaults, showResult, title, showCommandId] {
+			CommandCall call{QLatin1String(id), fixed, defaults, title, ask, showResult};
+			call.showCommandId = showCommandId;
+			return call;
+		});
 }
 
 //! A submenu of @a id's values for @a key (enum or On/Off), each run at once with @a fixed.
