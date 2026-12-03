@@ -146,6 +146,11 @@ QPainter only; Qt 5 and Qt 6, no POSIX call).
   `gate-1-final.log` `GATE_EXIT=0`, `RESULT: PASS`, 8 changed files, every row PASS (fork-sources,
   all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity,
   file-length).
+- Round 3, after the proof images left the repo: `gate-3-final.log` `GATE_EXIT=0`, `RESULT: PASS`, 6 changed files,
+  all eight rows PASS. `submit_check.py <worktree> gui-1203-session-a-mastering-run-t04-3b4bd1c257a9` →
+  `submit-2.log` `SUBMIT_EXIT=0`, `RESULT: PASS - submit` (its earlier run, `submit-1.log`, is the one that
+  printed `SUBMIT_EXIT=1` and `FAIL gates (feature_check.py) - no-upstream-regression exit 1`; the gate table
+  behind it is `gate-2-final.log`).
 - Round 1's own 4b proof (the ACK/status/busy assertions, product patch of that round reversed) is in the
   previous run's folder, `.../gui-1203-...r1/logs`: `test-6-reverted.log` `CTEST_EXIT=8` with all four assertions
   failing, `test-7-reapplied.log` `CTEST_EXIT=0`. Round 2's reversed run leaves those passing because that product
@@ -180,8 +185,13 @@ before it, and a render with audio is `tests/src/core/MasteringTest.cpp`'s job.
 
 ## Self-check
 
-`submit_check.py` for round 1 printed `RESULT: PASS - submit`; the ASK items are answered here, and the two round
-2 review points are answered under "Round 2" above with the reverse-patch exits.
+`submit_check.py` now prints `RESULT: PASS - submit` with all five rows PASS (`submit-2.log`, `SUBMIT_EXIT=0`).
+Round 2's own run of it did not: `submit-1.log` `SUBMIT_EXIT=1` with
+`FAIL gates (feature_check.py) - no-upstream-regression exit 1`, because the two committed evidence PNGs were an
+undeclared divergence under `docs/`; they were removed in that same commit as this section's other changes
+(`gate-3-final.log` `GATE_EXIT=0`). Round 1's run printed `RESULT: PASS - submit` as well. The ASK items are
+answered below, and the two round-2 review points are answered under "Round 2" above with the reverse-patch
+exits.
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Round 2:
    `test-2-red.log` `CTEST_EXIT=8` (`Name: Show Mastering State` where the channel's name must be) against
