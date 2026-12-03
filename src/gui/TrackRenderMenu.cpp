@@ -245,7 +245,9 @@ void importDawProject(const QString& path)
 void exportDawProject(const QString& path)
 {
 	const QString title = QMenu::tr("Export DAWproject");
-	runBusy(title, QStringLiteral("dawproject.export"), {{QStringLiteral("path"), path}, {QStringLiteral("overwrite"), true}});
+	const ControlResult result = runBusy(title, QStringLiteral("dawproject.export"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("overwrite"), true}});
+	showNotice(title, QStringLiteral("dawproject.export"), result.ok ? dawProjectExportNotice(result.result) : QString());
 }
 
 } // namespace
