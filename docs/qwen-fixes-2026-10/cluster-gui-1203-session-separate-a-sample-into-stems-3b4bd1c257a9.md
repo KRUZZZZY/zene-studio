@@ -59,7 +59,7 @@ and the stem tracks appear (run below).
    this run does not establish a defect in stem generation or its undo behavior."`, and asks for a
    retest with the model provisioned or enabled.
 6. First-hand runtime check of both readiness states on this worktree's own `build/zene`
-   (`probe-stem-state-1.log`), empty model directory, two instances differing only in
+   (`probe-stem-state-2.log`, re-run in round 2), empty model directory, two instances differing only in
    `LMMS_STEM_OFFLINE`:
    - `LMMS_STEM_OFFLINE='1'` (the harness/sweep state): `available=false`,
      `fetch_on_first_use=false`, backend `onnxruntime-cpp 1.28.0`, error "Model file not found:
@@ -76,20 +76,24 @@ and the stem tracks appear (run below).
    committed 4-output stub model, then
    `testClipMenuSplitsAtTheChosenQualityAndKeepsTheSource` builds the clip's "Split to stems" submenu,
    triggers its "High quality" item, waits for the job, and asserts four stem tracks appeared, the
-   progress and completion dialogs name the effective setting, and the source clip is untouched. Two
-   runs this session (ctest and the binary directly), both `0 failed, 0 skipped` - logs `test-1.log`,
-   `test-2.log`. So the sweep's expected outcome ("tracks appear on success") holds whenever a model
-   exists, and the observed run failed only for the missing model.
+   progress and completion dialogs name the effective setting, and the source clip is untouched.
+   Run again in round 2: `4 passed, 0 failed, 0 skipped`, `EXIT=0` - log `test-9-menu.log`. So the
+   sweep's expected outcome ("tracks appear on success") holds whenever a model exists, and the
+   observed run failed only for the missing model.
 
 ## Commands run (EXIT codes)
 
-No product file was changed, so there is no RED/GREEN pair: the closure is a claim with code and
-runtime evidence.
+The logs named in this section are the round-1 folder
+`.../gui-1203-...r1/logs/`; the round-2 runs (the contract test, its mutations, the gates and the
+repeated probe and menu test) are in `.../gui-1203-...r2/logs/` and are listed in "Round 2" above.
+No product file was changed, so there is no product RED/GREEN pair: the closure is a claim with code
+and runtime evidence, plus the contract test whose RED and GREEN are recorded in Round 2.
 
 ```
 # both readiness states, on the real binary and its control socket (2 instances)
+# round 1: $L/probe-stem-state-1.log (EXIT=0); round 2 re-run: $L/probe-stem-state-2.log (EXIT=0)
 cd <worktree> && L=<logs> && QT_QPA_PLATFORM=offscreen timeout 280 \
-    python3 $L/probe-stem-state.py "$PWD" > $L/probe-stem-state-1.log 2>&1; echo EXIT=$?
+    python3 $L/probe-stem-state.py "$PWD" > $L/probe-stem-state-2.log 2>&1; echo EXIT=$?
 EXIT=0
   === PASS ===   (the four lines quoted in Evidence 6)
 
@@ -132,40 +136,116 @@ EXIT=0
   RESULT: PASS - submit
 ```
 
+## Round 2 - the contract test this proof now carries
+
+The round-1 review asked for an artifact that shows the behaviour, not only a claim:
+
+> proof fits the claim: no artifact shows `code-reference-or-test` (kind code-reference (path and line
+> that show the behaviour) or a regression-test)
+
+Round 2 adds the regression-test half: two deterministic cases in the **existing** stem-controller
+test target, `tests/src/gui/StemSplitBackgroundTest.cpp`, driven through the real
+`gui::StemSplitController` and the real registered `stem.get_state` / `stem.job_status`:
+
+- `offlineActionExplainsTheMissingModelAndStartsNoJob` - the model absent, no fetch allowed
+  (`LMMS_STEM_OFFLINE=1`, the sweep harness's state): **one** message box, "Stem separation is not
+  ready." followed by the engine's own reason, and **no** stem job. This is the finding's
+  observation; a change that hides the explanation or starts a job here fails.
+- `fetchableActionAsksToDownloadInsteadOfRefusing` - the same clip, the same click, the same empty
+  model directory, but a fetch allowed (a stock build): the action asks "Download it now from ..."
+  for `htdemucs-fp16` and answering other than Yes starts nothing. A change that refuses a user who
+  could download fails here.
+
+They are declared before the cases that run a job because a successful backend probe is remembered
+for the process (`src/core/ControlStemSupport.cpp:145-160`). Each case sets and restores its own
+environment through an RAII helper, so no case leaks "no model" into another. After the second one,
+`prepareBackendForLaterCases()` puts the committed stub model at the path the surface's separator
+holds - `OnnxRuntimeStemSeparator` fixes `StemModelStore::defaultModelPath()` in its constructor
+(`src/core/OnnxRuntimeStemSeparator.cpp:191-194`), and the surface builds it on first use.
+
+**A new test file would not build in this lane.** Adding a target needs a CMake configure, and the
+lane guard refuses one:
+
+```
+cmake -S <worktree> -B <worktree>/build > $L/configure-1.log 2>&1; echo EXIT=$?
+EXIT=97
+  bunny-guard: configuring is the parent's job; the lane build tree is already configured.
+  Use 'cmake --build build --target <t>'.
+```
+
+So the cases went into an existing target, and no `tests/CMakeLists.txt`, `tests/fork-sources.txt` or
+`tests/all-sources.txt` line changed (the temporary registrations for a new file were reverted).
+
+**RED and GREEN, with the product code changed and restored.** There is no product change in this
+cluster, so RED is a temporary mutation of the refusal path, applied as a patch file, built, run, then
+reversed with `git apply -R` and run again:
+
+| # | What the product code is | Build (EXIT) | Run (EXIT) | Result |
+|---|--------------------------|--------------|------------|--------|
+| 1 | committed code, cases added | `build-5.log` (0) | `test-4.log` (0) | `Totals: 9 passed, 0 failed, 0 skipped` |
+| 2 | `mutation-1.patch`: `if (fetchable)` -> `if (false && fetchable)` in `StemSplitController.cpp:191` | `build-6.log` (0) | `test-5-red-mutation-1.log` (**1**) | `FAIL!  : fetchableActionAsksToDownloadInsteadOfRefusing() 'said.contains("Download it now from")' returned FALSE. (Stem separation is not ready.` at `StemSplitBackgroundTest.cpp(318)`; `Totals: 8 passed, 1 failed` |
+| 3 | mutation reversed (`git apply -R`, EXIT 0) | `build-7.log` (0) | `test-6-green-after-mutation-1.log` (0) | `Totals: 9 passed, 0 failed` |
+| 4 | `mutation-2.patch`: the "not ready" warning deleted (refuse silently) | `build-8.log` (0) | `test-7-red-mutation-2.log` (**1**) | `FAIL!  : offlineActionExplainsTheMissingModelAndStartsNoJob() 'said.contains("Stem separation is not ready.")' returned FALSE.` at `StemSplitBackgroundTest.cpp(292)`; `Totals: 8 passed, 1 failed` |
+| 5 | mutation reversed (`git apply -R`, EXIT 0); final state, no product change | `build-9.log` (0) | `test-8-green-final.log` (0), `ctest-1.log` (0) | `Totals: 9 passed, 0 failed, 0 skipped`; `100% tests passed out of 1` |
+
+The final run on the exact source this report is committed with is `test-10-final.log`
+(`build-10.log`): `Totals: 9 passed, 0 failed, 0 skipped`, `EXIT=0`.
+
+```
+# RED, mutation 1 (drop the ask-to-download branch)
+cd <worktree> && git diff -- src/gui/StemSplitController.cpp > $L/mutation-1.patch; echo EXIT=$?
+EXIT=0
+cd <worktree> && cmake --build build --target StemSplitBackgroundTest -j4 > $L/build-6.log 2>&1 \
+    && cd build/tests && QT_QPA_PLATFORM=offscreen timeout 280 ./StemSplitBackgroundTest \
+    > $L/test-5-red-mutation-1.log 2>&1; echo EXIT=$?
+EXIT=1
+# GREEN, mutation reversed
+cd <worktree> && git apply -R $L/mutation-1.patch; echo EXIT=$?
+EXIT=0
+cd <worktree> && cmake --build build --target StemSplitBackgroundTest -j4 > $L/build-7.log 2>&1 \
+    && cd build/tests && QT_QPA_PLATFORM=offscreen timeout 280 ./StemSplitBackgroundTest \
+    > $L/test-6-green-after-mutation-1.log 2>&1; echo EXIT=$?
+EXIT=0
+# RED, mutation 2 (refuse silently) and GREEN after reversing it: build-8/test-7 (EXIT 1),
+# git apply -R (EXIT 0), build-9/test-8 (EXIT 0), ctest-1 (EXIT 0)
+```
+
 ## Self-check
 
 1. **The regression test FAILS with the product change reverted and PASSES with it.**
-   Not applicable: there is no product change to revert (verdict FALSE-POSITIVE; nothing under
-   `src/`, `include/` or `plugins/` changed, so `submit_check.py` records a claim-only closure). The
-   evidence is the two-branch code path, the two-state runtime probe (`EXIT=0`,
-   `probe-stem-state-1.log`) and the two GUI stem tests that already exist in the tree and pass
-   (`test-1.log`, `test-2.log`, `test-3.log`). No test was added: a test asserting the refusal would
-   pin intended behaviour, and the happy path is already covered by
-   `tests/src/gui/StemSplitMenuTest.cpp`.
-2. **The test is deterministic.** The probe uses no timing and no sleeps of its own: each instance is
-   waited on by the harness's bounded readiness poll (`control.ping` -> `engine_ready`,
-   `tests/control_socket_harness.py:455` with `READY_TIMEOUT = 120`), then one `stem.get_state`
-   request is read. The two runs differ in exactly one environment variable (`LMMS_STEM_OFFLINE`) and
-   start with an empty model directory, so each reply is a pure function of that variable; the two
-   outputs differ in `fetch_on_first_use` and the instances' own temporary paths, and in nothing else.
-   The GUI tests are the tree's own and were run unmodified; the only build they needed was their own
-   target (`build-1.log`).
-3. **The fix is at the cause and complete; every caller and sibling checked.** Nothing was changed.
-   The refusal has exactly two entry points and they agree: the GUI banner
+   There is no product change in this cluster (verdict FALSE-POSITIVE), so the pair is proven against
+   the refusal path itself, in Round 2: mutation 1 (drop the ask-to-download branch) makes
+   `fetchableActionAsksToDownloadInsteadOfRefusing` fail (`test-5-red-mutation-1.log`, **EXIT=1**,
+   `StemSplitBackgroundTest.cpp(318)`); mutation 2 (refuse silently) makes
+   `offlineActionExplainsTheMissingModelAndStartsNoJob` fail (`test-7-red-mutation-2.log`, **EXIT=1**,
+   `StemSplitBackgroundTest.cpp(292)`); with each mutation reversed the same binary reports
+   `9 passed, 0 failed, 0 skipped` (`test-6-green-after-mutation-1.log`, `test-8-green-final.log`,
+   **EXIT=0**). `git diff -- src/` is empty in the committed tree.
+2. **The test is deterministic.** The two cases use no timing, sleeps or threads of their own: the
+   outcome is a pure function of `LMMS_STEM_OFFLINE` and of the model directory being empty, both set
+   by the case itself and restored by an RAII helper. The message boxes are answered by the file's
+   existing 10 ms watcher, so no modal loop outlives a case; the job ledger is read through
+   `stem.job_status` before and after. The runtime probe is bounded by the harness's readiness poll
+   (`control.ping` -> `engine_ready`, `tests/control_socket_harness.py:455`), not by a sleep, and the
+   two states differ in exactly one environment variable.
+3. **The fix is at the cause and complete; every caller and sibling checked.** Nothing was changed in
+   the product. The refusal has exactly two entry points and they agree: the GUI banner
    (`src/gui/StemSplitController.cpp:181-215`) and `stem.job_start`
    (`src/core/ControlStemSupport.cpp:210-215`); both gate on availability AND fetchability, and both
    read the same `stem.get_state` fields (`available`, `fetch_on_first_use`,
    `src/core/ControlStemSupport.cpp:197`). No command file was changed, so the sibling-command
    question does not arise.
 4. **No collateral damage.** No source, data, save-format or command file changed; old projects and
-   saved data load exactly as before, and no limit or check was added.
+   saved data load exactly as before, and no limit or check was added. The test touches only its own
+   process's environment and temporary directories, and restores both.
 5. **If ALREADY-FIXED or FALSE-POSITIVE: the code or the intended contract.** Given in Evidence:
    `src/gui/StemSplitController.cpp:181-215` (both branches), `src/core/ControlStemSupport.cpp:140`,
    `:197`, `:210-215`, `:393-404`, `:406-424`, `src/core/StemModelStore.cpp:229-233`, `:238-249`,
    `docs/KNOWN-LIMITATIONS.md:1874` and `:1875-1881`, `src/core/ControlCommandsStems.cpp:313-315` and
    `:357-359`, plus the harness line (`tests/control_socket_harness.py:241-248`), the sweep driver's
    `extra_env` (`ux-sweep/gui.py:214-217`), the patrol's own `real: false` triage, the runtime probe,
-   and the passing GUI stem tests.
+   and the contract test that passes on the committed code and fails on either mutation.
+
 
 ## Other findings
 
