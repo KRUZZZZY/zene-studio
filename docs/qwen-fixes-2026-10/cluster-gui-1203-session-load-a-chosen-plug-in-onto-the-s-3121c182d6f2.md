@@ -158,7 +158,10 @@ line 2872).
 
 `feature_check.py`: `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`,
 `check-namespace`, `no-tautology`, `doc-figures` PASS (exit 0 each); `complexity` and `file-length`
-report "no new item in your files"; `RESULT: PASS`, exit 0 (`feature-check-1.log`).
+report "no new item in your files"; `RESULT: PASS`, exit 0 (`feature-check-1.log`). Re-run after the
+report's self-check section was written: `feature-check-2.log`, exit 0, `RESULT: PASS`.
+`submit_check.py`: `RESULT: PASS - submit`, exit 0 (`submit-check-1.log`, re-run in
+`submit-check-2.log`, exit 0).
 
 ## Self-check
 
