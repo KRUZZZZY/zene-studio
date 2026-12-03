@@ -1016,6 +1016,8 @@ src/core/ControlPathRulesTest.cpp
 	# The Dummy device keeps real time (it drifted far below it on macOS: sleep overshoot was lost).
 	src/core/DummyPacingTest.cpp
 	src/core/ScriptBindingsTest.cpp
+	# cluster 5334-port: zene.midiOut() notes leave through the engine's MIDI client.
+	src/core/ScriptMidiOutTest.cpp
 	# 0.5.0 scripting spine: zene.command reaches every registered command and keeps the sandbox.
 	src/core/ScriptCommandBridgeTest.cpp
 	# 0.5.0 engine wiring E13: an LV2 plug-in's own state survives a save and a load.

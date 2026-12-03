@@ -57,6 +57,7 @@ extern "C"
 #include "ScriptConsole.h"
 #include "ScriptDawBindings.h"
 #include "ScriptImport.h"
+#include "ScriptMidiOut.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackContainer.h"
@@ -608,6 +609,8 @@ void ScriptEngine::applyCommand(const ScriptCommand& command)
 				.arg(command.i2)
 				.arg(command.i0)
 				.arg(command.i1));
+		ScriptMidiOut::sendReporting(command.i2, command.i0, command.i1, command.i3 != 0,
+			[this](const QString& line) { logMessage(line); });
 		break;
 
 	// Handled before the switch (ScriptDawBindings::applyQueuedCommand). The
