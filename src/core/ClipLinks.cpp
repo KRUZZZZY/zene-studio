@@ -137,9 +137,14 @@ QString contentFingerprint(Clip* clip)
 	doc.appendChild(holder);
 	midi->exportToXML(doc, holder);
 
+	// Only the <note> children: the export also writes the clip's controller lanes (0.5.0 L07, a metadata child),
+	// which a link does not share and writeContent() does not copy. Fingerprinting them reported every member of a
+	// group whose reference has a lane as `divergent` for good, and every clip.link_sync rewrote the same notes
+	// and left another undo step (Rune W13).
+	const QString noteElement = QStringLiteral("note");
 	QStringList notes;
-	for (QDomElement note = holder.firstChildElement(); !note.isNull();
-			note = note.nextSiblingElement())
+	for (QDomElement note = holder.firstChildElement(noteElement); !note.isNull();
+			note = note.nextSiblingElement(noteElement))
 	{
 		// The note's IDENTITY is not part of its content. Every note element
 		// carries `id` since SPEC-stable-ids.md slice 2 (Note::saveSettings

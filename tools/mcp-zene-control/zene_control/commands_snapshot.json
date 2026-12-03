@@ -6313,7 +6313,7 @@
         ],
         "type": "object"
       },
-      "description": "Force the group to agree: every other member of 'clip'\"s link group is given this clip's content, and the members that had to be rewritten are named in `written`. An edit through the note.* verbs already propagates on its own - this is the REPAIR verb for the edit kinds that do not (a piano-roll gesture the engine's note entry points do not see, a hand-edited project file), and it is what makes a disagreement fixable instead of permanent. Reversible through the ProjectJournal (one Clip checkpoint per member written).",
+      "description": "Force the group to agree: every other member of 'clip'\"s link group is given this clip's content, and the members that had to be rewritten are named in `written`. An edit through the note.* verbs already propagates on its own - this is the REPAIR verb for the edit kinds that do not (a piano-roll gesture the engine's note entry points do not see, a hand-edited project file), and it is what makes a disagreement fixable instead of permanent. What is compared and written is the note list: a clip's controller lanes are its own and are neither. Reversible through the ProjectJournal (one Clip checkpoint per member written); a group already in sync is left alone and leaves no undo step.",
       "group": "clip",
       "id": "clip.link_sync",
       "mutating": true,

@@ -62,7 +62,8 @@ namespace
 {
 
 
-void checkpointPresentationChanges(Clip* source, const QVector<Clip*>& members)
+//! Checkpoints the members whose name or colour the sync is about to rewrite; false when there is none.
+bool checkpointPresentationChanges(Clip* source, const QVector<Clip*>& members)
 {
 	QVector<JournallingObject*> targets;
 	for (Clip* member : members)
@@ -76,6 +77,7 @@ void checkpointPresentationChanges(Clip* source, const QVector<Clip*>& members)
 	{
 		journal->addJournalCheckPoint(targets);
 	}
+	return !targets.isEmpty();
 }
 
 
@@ -151,8 +153,10 @@ void registerClipLinkSync(ControlRegistry& registry)
 		"named in `written`. An edit through the note.* verbs already propagates on its own - "
 		"this is the REPAIR verb for the edit kinds that do not (a piano-roll gesture the "
 		"engine's note entry points do not see, a hand-edited project file), and it is what "
-		"makes a disagreement fixable instead of permanent. Reversible through the "
-		"ProjectJournal (one Clip checkpoint per member written).");
+		"makes a disagreement fixable instead of permanent. What is compared and written is the note "
+		"list: a clip's controller lanes are its own and are neither. Reversible through the "
+		"ProjectJournal (one Clip checkpoint per member written); a group already in sync is left "
+		"alone and leaves no undo step.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("clip"), stringProperty()},
 	}, {QStringLiteral("clip")});
@@ -199,7 +203,7 @@ void registerClipLinkSync(ControlRegistry& registry)
 				before.append(cliplink::clipIdOf(member));
 			}
 		}
-		checkpointPresentationChanges(ref.clip, group);
+		const bool presentationWritten = checkpointPresentationChanges(ref.clip, group);
 
 		const ClipLinks::MirrorReport mirror = ClipLinks::mirrorContent(ref.clip);
 		ClipLinks::mirrorPresentation(ref.clip);
@@ -211,6 +215,9 @@ void registerClipLinkSync(ControlRegistry& registry)
 		result.insert(QStringLiteral("divergent_before"), before);
 		result.insert(QStringLiteral("written_count"), mirror.written);
 		result.insert(QStringLiteral("content"), QStringLiteral("notes"));
+		// A group already in sync: nothing was written, so there is no step and NO record (a record with an inverse
+		// and no journal step is one control.undo refuses as irreversible - Rune W13).
+		if (mirror.written == 0 && !presentationWritten) { return ControlResult::success(result); }
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(cliplink::membershipState(ref.clip), QStringLiteral("clip.link_sync"),
 				QJsonObject{{QStringLiteral("clip"), cliplink::clipIdOf(ref.clip)}}, true,

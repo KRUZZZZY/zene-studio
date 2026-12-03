@@ -253,3 +253,10 @@ against the interface build and `zene --engine`.
 - **`clip.set_snap_point` is readable** (W13): `clip.get_state` and each `clip.list` row carry `snap_ticks` (0: the
   clip's start). A set to the point the clip already has is no undo step; the reply's new `changed` says which.
   Test: `snap-point`.
+- **A controller lane does not make a link group divergent** (W13). The group's fingerprint took every child of
+  the clip's export - the controller lanes (0.5.0 L07) with the notes - while a link shares, and a sync copies,
+  the note list only: a group whose reference had a lane read `divergent` for good and every `clip.link_sync`
+  rewrote the same notes and left another undo step. The fingerprint is the `<note>` elements now, and a
+  `clip.link_sync` that writes nothing records nothing (it recorded an inverse with no step, the `irreversible`
+  trap of the first bullet). Controller lanes stay each clip's own; sharing them through a link would be a
+  feature, not this fix. Test: `link-sync-controllers`.

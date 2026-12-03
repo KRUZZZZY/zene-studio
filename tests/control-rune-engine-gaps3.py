@@ -17,6 +17,10 @@ audio, a throwaway HOME, nothing audible, nothing beyond the machine. Every chec
                           the redo stack (the handler recorded its step before the folder refused).
  4. snap-point            clip.set_snap_point (W13): clip.get_state and clip.list report `snap_ticks`, a set to the
                           value the clip already has is no undo step, and control.undo puts the previous one back.
+ 5. link-sync-controllers a link group whose reference clip has a controller lane (W13): the group shares the note
+                          list, so the lane does not make a member `divergent`, clip.link_sync on a group in sync
+                          writes nothing, leaves no undo step and does not block the next control.undo; a member
+                          that joins with other notes is still rewritten.
 
 Usage: control-rune-engine-gaps3.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -215,11 +219,62 @@ def check_snap_point(session, recorder, instance):
     snap_point_undo(session, recorder, clip, base)
 
 
+def link_group(session, clip):
+    groups = session.result("clip.link_get_state", {"clip": clip}).get("groups") or [{}]
+    return groups[0]
+
+
+def link_noop_sync(session, recorder, one, two, points):
+    """A sync of a group in sync: nothing written, no step, the next undo is the last real change's."""
+    base = depth(session)
+    synced = session.result("clip.link_sync", {"clip": one})
+    state = session.result("control.undo_depth")
+    recorder.check("link-sync-controllers: clip.link_sync on a group in sync writes nothing and leaves no step",
+                   [synced.get("written_count"), synced.get("divergent_before"), state.get("depth")] == [0, [], base],
+                   "reply=%r depth %r -> %r" % (synced, base, state.get("depth")))
+    recorder.check("link-sync-controllers: the group still reads in sync after the sync",
+                   link_group(session, one).get("divergent") == [], "%r" % (link_group(session, one),))
+    recorder.check("link-sync-controllers: and the no-op sync does not block the next undo", undo_open(state),
+                   "can_undo=%r undo_refused_by=%r" % (state.get("can_undo"), state.get("undo_refused_by")))
+    lanes = session.result("clip.controllers_get", {"clip": two}).get("lanes")
+    kept = session.result("clip.controllers_get", {"clip": one}).get("lanes") or [{}]
+    recorder.check("link-sync-controllers: controller lanes stay each clip's own (the link shares the note list)",
+                   [lanes, kept[0].get("points")] == [[], points], "member=%r reference=%r" % (lanes, kept))
+    undone = session.call("control.undo")
+    recorder.check("link-sync-controllers: control.undo after the no-op sync undoes the link (it is the last change)",
+                   held(res(undone).get("undone") is True,
+                        session.result("clip.link_get_state", {"clip": one}).get("linked") is False), "%r" % (undone,))
+    session.result("control.redo")
+
+
+def check_link_sync_controllers(session, recorder, instance):
+    """A controller lane on the reference clip is not link content: the group is in sync and a sync is a no-op."""
+    track = track_id(session.result("track.add", {"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"}))
+    one = session.result("clip.add", {"track": track, "position": 0, "length": 768})["clip"]
+    two = session.result("clip.add", {"track": track, "position": 768, "length": 768})["clip"]
+    points = [{"tick": 0, "value": 0}, {"tick": 96, "value": 127}]
+    session.result("clip.controllers_set", {"clip": one, "lane": "cc:1", "points": points})
+    session.result("note.add", {"clip": one, "key": 60, "position": 0, "length": 48, "velocity": 100})
+    created = session.result("clip.link_create", {"clip": one, "clips": [two]})
+    recorder.check("link-sync-controllers: link_create mirrors the notes and reports the group in sync",
+                   [created.get("divergent"), created.get("in_sync"), session.result("note.list", {"clip": two}).get("count")]
+                   == [[], [one, two], 1], "divergent=%r in_sync=%r" % (created.get("divergent"), created.get("in_sync")))
+    link_noop_sync(session, recorder, one, two, points)
+    # A member that joins with other notes is the drift a socket client can make: link_create repairs it.
+    three = session.result("clip.add", {"track": track, "position": 1536, "length": 768})["clip"]
+    session.result("note.add", {"clip": three, "key": 72, "position": 0, "length": 48, "velocity": 90})
+    joined = session.result("clip.link_create", {"clip": one, "clips": [three]})
+    keys = [n.get("key") for n in session.result("note.list", {"clip": three}).get("notes", [])]
+    recorder.check("link-sync-controllers: a member that joins with other notes is rewritten and in sync",
+                   [joined.get("divergent"), keys] == [[], [60]], "joined=%r keys=%r" % (joined, keys))
+
+
 CHECKS = [
     ("notes-unchanged-undo", check_notes_unchanged_undo),
     ("notes-size", check_notes_size),
     ("routing-refusal-step", check_routing_refusal_step),
     ("snap-point", check_snap_point),
+    ("link-sync-controllers", check_link_sync_controllers),
 ]
 
 
