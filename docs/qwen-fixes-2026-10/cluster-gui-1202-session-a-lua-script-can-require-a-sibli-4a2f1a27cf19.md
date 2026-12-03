@@ -70,7 +70,7 @@ Song would change the documented script API and break the test that pins it
 | 4 | `PYTHONPATH=$PWD/tests QT_QPA_PLATFORM=offscreen python3 logs/repro-2-negative.py $PWD/build/zene <m0-train-60>/fixtures/lua > logs/repro-2.log 2>&1` | 1 | `repro-2.log` |
 | 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1` | 0 | `gate-1.log` |
 | 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-2.log 2>&1` | 0 | `gate-2.log` |
-| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit> > logs/submit-1.log 2>&1` | see Self-check | `submit-1.log` |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit> > logs/submit-1.log 2>&1` | 0 (`RESULT: PASS - submit`) | `submit-1.log` |
 
 `<worktree>` = `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1202-session-a-lua-script-can-require-a-sibli-4a2f1a27cf19`;
 every command ran with that directory as the working directory (command 2 from `build/tests`).
@@ -85,7 +85,7 @@ every command ran with that directory as the working directory (command 2 from `
 | 10 | `PYTHONPATH=$PWD/tests QT_QPA_PLATFORM=offscreen python3 logs/repro-1.py $PWD/build/zene <m0-train-60>/fixtures/lua logs/capture-2 > logs/repro-3.log 2>&1` | 0 | `repro-3.log`, `capture-2/pattern-editor.png` |
 | 11 | `PYTHONPATH=$PWD/tests QT_QPA_PLATFORM=offscreen python3 logs/repro-2-negative.py $PWD/build/zene <m0-train-60>/fixtures/lua > logs/repro-4.log 2>&1` | 1 | `repro-4.log` |
 | 12 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-3.log 2>&1` | 0 | `gate-3.log` |
-| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit> > logs/submit-2.log 2>&1` | see Self-check | `submit-2.log` |
+| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit> > logs/submit-2.log 2>&1` | 0 (`RESULT: PASS - submit`, working tree clean) | `submit-2.log` |
 
 Run 10 printed `MAIN.LUA LOG: 'hello from util.lua, answer 42'`,
 `ARRANGEMENT AFTER: ['TripleOscillator', 'Sample track', 'Pattern 0', 'Automation track']` (the same four
