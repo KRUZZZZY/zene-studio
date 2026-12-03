@@ -34,7 +34,9 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QVBoxLayout>
 
 #include "ConfigManager.h"
@@ -42,6 +44,8 @@
 #include "ControlTrackCreation.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "GuiApplication.h"
+#include "MainWindow.h"
 #include "Song.h"
 #include "Track.h"
 #include "UnattendedRun.h"
@@ -172,19 +176,33 @@ void addTrackRenderActions(QMenu* menu, Track* track)
 	item(menu, QMenu::tr("Bounce in place"), QStringLiteral("bounce.in_place"), trackId);
 }
 
+namespace
+{
+
+//! The sentence above the deviation lines.
+QString deviationHeading(int count)
+{
+	return QMenu::tr("The file was imported, but %n part(s) of it could not be taken as written:", nullptr, count);
+}
+
+//! One "- <detail>" line per deviation the container report carries.
+QStringList deviationLines(const QJsonObject& result)
+{
+	QStringList lines;
+	for (const QJsonValue& value : result.value(QStringLiteral("deviations")).toArray())
+	{
+		lines << QStringLiteral("- %1").arg(value.toObject().value(QStringLiteral("detail")).toString());
+	}
+	return lines;
+}
+
+} // namespace
+
 QString dawProjectImportNotice(const QJsonObject& result)
 {
-	const QJsonArray deviations = result.value(QStringLiteral("deviations")).toArray();
-	if (deviations.isEmpty()) { return QString(); }
-	QStringList lines;
-	for (const QJsonValue& value : deviations)
-	{
-		const QJsonObject deviation = value.toObject();
-		lines << QStringLiteral("- %1").arg(deviation.value(QStringLiteral("detail")).toString());
-	}
-	return QMenu::tr("The file was imported, but %n part(s) of it could not be taken as written:", nullptr,
-			static_cast<int>(deviations.size()))
-		+ QLatin1Char('\n') + lines.join(QLatin1Char('\n'));
+	const QStringList lines = deviationLines(result);
+	if (lines.isEmpty()) { return QString(); }
+	return deviationHeading(static_cast<int>(lines.size())) + QLatin1Char('\n') + lines.join(QLatin1Char('\n'));
 }
 
 QString dawProjectExportNotice(const QJsonObject& result)
@@ -233,9 +251,78 @@ void showNotice(const QString& title, const QString& command, const QString& not
 	else { QMessageBox::warning(QApplication::activeWindow(), title, notice); }
 }
 
-//! Runs the import, then lists every deviation the container report carries (a refusal is already shown, with its list).
+/*! The unattended report surface: a NON-MODAL window that lists every line of a refusal or a deviation
+ *  report on its own line in a wrapping, scrolling text area. A modal box is a click that never comes in
+ *  an unattended run (UnattendedRun.h) and a log line is not on the screen, so an agent-driven instance
+ *  used to say a refused or damaged import nowhere a person could read it (gui-1201). It belongs to the
+ *  main window, stays until it is closed and deletes itself then; nothing about it blocks the instance. */
+QDialog* showDawProjectReport(const QString& heading, const QStringList& lines)
+{
+	if (getGUI() == nullptr || getGUI()->mainWindow() == nullptr) { return nullptr; }
+	auto* report = new QDialog(getGUI()->mainWindow());
+	report->setObjectName(QStringLiteral("dawProjectReport"));
+	report->setAttribute(Qt::WA_DeleteOnClose);
+	report->setWindowModality(Qt::NonModal);
+	report->setWindowTitle(QMenu::tr("Import DAWproject"));
+	auto* layout = new QVBoxLayout(report);
+	auto* title = new QLabel(heading, report);
+	title->setObjectName(QStringLiteral("dawProjectReportHeading"));
+	title->setWordWrap(true);
+	layout->addWidget(title);
+	auto* text = new QPlainTextEdit(report);
+	text->setObjectName(QStringLiteral("dawProjectDeviations"));
+	text->setReadOnly(true);
+	text->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+	text->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	text->setPlainText(lines.join(QLatin1Char('\n')));
+	layout->addWidget(text, 1);
+	auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, report);
+	QObject::connect(buttons, &QDialogButtonBox::rejected, report, &QDialog::close);
+	layout->addWidget(buttons);
+	report->resize(620, 320);
+	report->show();
+	return report;
+}
+
+/*! A refusal message as one line per problem. dawproject.import refuses with the reader's sentence, then
+ *  " Container deviations (N): [kind] detail; [kind] detail" (ControlCommandsDawProject.cpp unreadable(),
+ *  DawProjectZipRead.cpp dawProjectDeviationText()): the sentence is the first line, each "[kind]" entry
+ *  its own. Any other refusal comes back as the one line it is. */
+QStringList refusalLines(const QString& message)
+{
+	const QString marker = QStringLiteral(" Container deviations (");
+	const int at = message.indexOf(marker);
+	const int listAt = at < 0 ? -1 : message.indexOf(QStringLiteral("): "), at);
+	if (listAt < 0) { return QStringList{message}; }
+	QStringList lines{message.left(at)};
+	const QString list = message.mid(listAt + 3);
+	for (const QString& deviation : list.split(QRegularExpression(QStringLiteral("; (?=\\[)")))) { lines << QStringLiteral("- %1").arg(deviation); }
+	return lines;
+}
+
+//! The unattended import: the same registered command; a refusal or a deviation list is logged and said in the report window.
+void importUnattended(const QString& path)
+{
+	QApplication::setOverrideCursor(Qt::WaitCursor);
+	const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("dawproject.import"),
+		{{QStringLiteral("path"), path}});
+	QApplication::restoreOverrideCursor();
+	if (!result.ok)
+	{
+		qWarning("dawproject.import refused: %s", qPrintable(result.errorMessage));
+		showDawProjectReport(QMenu::tr("The file could not be imported:"), refusalLines(result.errorMessage));
+		return;
+	}
+	const QStringList lines = deviationLines(result.result);
+	if (lines.isEmpty()) { return; }
+	qWarning("dawproject.import: %s", qPrintable(dawProjectImportNotice(result.result)));
+	showDawProjectReport(deviationHeading(static_cast<int>(lines.size())), lines);
+}
+
+//! Runs the import, then lists every deviation the container report carries (an attended refusal is a box, with its list).
 void importDawProject(const QString& path)
 {
+	if (isUnattendedRun() && !menuHooks().forceDialogs) { importUnattended(path); return; }
 	const QString title = QMenu::tr("Import DAWproject");
 	const ControlResult result = runBusy(title, QStringLiteral("dawproject.import"), {{QStringLiteral("path"), path}});
 	showNotice(title, QStringLiteral("dawproject.import"), result.ok ? dawProjectImportNotice(result.result) : QString());

@@ -34,18 +34,34 @@
 #include <QJsonObject>
 
 #include <QApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPixmap>
+#include <QPlainTextEdit>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QTimer>
+#include <QWidget>
+
+#include <vector>
 
 #include "ControlRegistry.h"
+#include "DawProjectInterchange.h"
 #include "Engine.h"
+#include "GuiApplication.h"
+#include "GuiTestApplication.h"
+#include "MainWindow.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackRenderMenu.h"
+#include "UnattendedRun.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -108,21 +124,154 @@ void addSampleClip()
 	sample->createClip(TimePos(0));
 }
 
+//! A document the importer reads as one instrument track (docs/DAWPROJECT-INTERCHANGE.md section 2).
+QByteArray oneTrackDocument()
+{
+	return QByteArray("<Project version=\"1.0\">"
+		"<Application name=\"Probe\" version=\"1\"/>"
+		"<Transport><Tempo value=\"140\"/><TimeSignature numerator=\"4\" denominator=\"4\"/></Transport>"
+		"<Structure>"
+		"<Track contentType=\"notes\" id=\"track0\" name=\"Bass\">"
+		"<Channel id=\"strip1\" name=\"Bass\"/></Track>"
+		"</Structure>"
+		"</Project>");
+}
+
+//! A document cut short, so the import is refused and the refusal has to be said.
+QByteArray damagedDocument() { return oneTrackDocument().left(oneTrackDocument().size() / 2); }
+
+//! The bytes of a stored audio entry: distinct per name, so each one can be damaged on its own.
+QByteArray bodyOf(const QString& name) { return QByteArray("RIFF") + name.toUtf8(); }
+
+//! Damages the STORED body of one entry, so its CRC no longer matches its bytes.
+bool damageStoredEntry(const QString& path, const QByteArray& body)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadWrite)) { return false; }
+	QByteArray bytes = file.readAll();
+	const int at = static_cast<int>(bytes.indexOf(body));
+	if (at < 0) { return false; }
+	bytes[at] = static_cast<char>(bytes.at(at) ^ 0xFF);
+	return file.seek(0) && file.write(bytes) == bytes.size();
+}
+
+//! A container whose project.xml is @a projectXml, plus one damaged audio entry per name in @a damaged.
+bool writeContainer(const QString& path, const QByteArray& projectXml, const QStringList& damaged)
+{
+	std::vector<interchange::DawProjectEntry> entries{
+		{QStringLiteral("project.xml"), projectXml},
+		{QStringLiteral("metadata.xml"), QByteArray("<MetaData><Title>Probe</Title></MetaData>")}};
+	for (const QString& name : damaged) { entries.push_back({name, bodyOf(name)}); }
+	QString error;
+	if (!interchange::dawProjectZipWrite(path, entries, &error))
+	{
+		qWarning("the fixture could not be written: %s", qPrintable(error));
+		return false;
+	}
+	for (const QString& name : damaged)
+	{
+		if (!damageStoredEntry(path, bodyOf(name))) { return false; }
+	}
+	return true;
+}
+
+//! The visible window named @a name among the application's top-level widgets, or null.
+QWidget* topLevelNamed(const QString& name)
+{
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		if (widget->objectName() == name && widget->isVisible()) { return widget; }
+	}
+	return nullptr;
+}
+
+//! The report window's text area, or null when no report is up.
+QPlainTextEdit* reportLines()
+{
+	QWidget* report = topLevelNamed(QStringLiteral("dawProjectReport"));
+	return report == nullptr ? nullptr : report->findChild<QPlainTextEdit*>(QStringLiteral("dawProjectDeviations"));
+}
+
+//! One line of the report's text area, by index.
+QString reportLine(QPlainTextEdit* lines, int index)
+{
+	return lines->document()->findBlockByNumber(index).text();
+}
+
+//! The heading sentence above the report's lines.
+QString reportHeading(QWidget* report)
+{
+	auto* heading = report->findChild<QLabel*>(QStringLiteral("dawProjectReportHeading"));
+	return heading == nullptr ? QString() : heading->text();
+}
+
+//! Closes a report window and lets WA_DeleteOnClose destroy it, so the next case starts clean.
+void closeReport(QWidget* report)
+{
+	report->close();
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+//! The title of a visible modal message box, or an empty string - an agent run cannot answer one.
+QString visibleModalTitle()
+{
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		auto* box = qobject_cast<QMessageBox*>(widget);
+		if (box != nullptr && box->isVisible() && box->windowModality() != Qt::NonModal) { return box->windowTitle(); }
+	}
+	return QString();
+}
+
+//! Renders @a widget to ZENE_GUI_SHOT_DIR/@a name when the run names a directory (offscreen has no screen).
+void saveShot(const QString& name, QWidget* widget)
+{
+	const QString directory = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
+	if (directory.isEmpty()) { return; }
+	QDir().mkpath(directory);
+	QApplication::processEvents();  // lay the widget out before it is rendered
+	widget->grab().save(QDir(directory).filePath(name), "PNG");
+}
+
+//! Clicks File > Import DAWproject... with the file dialog answered by @a path (the existing hook).
+void importThroughTheFileMenu(const QString& path)
+{
+	DawProjectMenuHooks hooks;
+	hooks.chooseFile = [path](const QString&) { return path; };
+	setDawProjectMenuHooks(hooks);
+	QMenu file;
+	addDawProjectActions(&file);
+	QAction* import = fileAction(file, QStringLiteral("dawproject.import"));
+	QVERIFY(import != nullptr);
+	import->trigger();
+	setDawProjectMenuHooks({});
+}
+
 } // namespace
 
 class TrackRenderMenuTest : public QObject
 {
 	Q_OBJECT
 
+private:
+	QTemporaryDir m_home;
+	bool m_wasAgentInstance = false;
+
 private slots:
 	void initTestCase()
 	{
-		Engine::init(true);
+		QVERIFY(m_home.isValid());
+		guitest::startGui(m_home);
+		QVERIFY(getGUI() != nullptr && getGUI()->mainWindow() != nullptr);
 		ControlRegistry::setReady(true);
+		// The sweep's instance: --control-socket makes it unattended, which is what the import tests are about.
+		m_wasAgentInstance = isAgentInstance();
+		setAgentInstance(true);
 	}
 
 	void cleanupTestCase()
 	{
+		setAgentInstance(m_wasAgentInstance);
 		ControlRegistry::setReady(false);
 		Engine::destroy();
 	}
@@ -223,6 +372,116 @@ private slots:
 			QRegularExpression::DotMatchesEverythingOption));
 		fileAction(file, QStringLiteral("dawproject.export"))->trigger();
 		setDawProjectMenuHooks({});
+	}
+
+	//! gui-1201: a clean container reports nothing - no report window and no modal box to miss.
+	void aCleanImportOpensNoReport()
+	{
+		getGUI()->mainWindow()->show();
+		const QString path = m_home.filePath(QStringLiteral("clean.dawproject"));
+		QVERIFY(writeContainer(path, oneTrackDocument(), QStringList()));
+
+		importThroughTheFileMenu(path);
+
+		QVERIFY2(topLevelNamed(QStringLiteral("dawProjectReport")) == nullptr, "a clean import opened a report");
+		QVERIFY2(visibleModalTitle().isEmpty(), qPrintable(visibleModalTitle()));
+	}
+
+	//! gui-1201: in an agent instance the deviation list is not left to the log - every deviation is said
+	//! on its own line in a NON-MODAL report window (a modal box there is a click that never comes).
+	void anUnattendedImportListsEveryDeviationInAReport()
+	{
+		getGUI()->mainWindow()->show();
+		const QString longName = QStringLiteral("audio/") + QString(160, QLatin1Char('k')) + QStringLiteral(".wav");
+		const QString path = m_home.filePath(QStringLiteral("report.dawproject"));
+		QVERIFY(writeContainer(path, oneTrackDocument(),
+			{QStringLiteral("audio/kick.wav"), QStringLiteral("audio/snare.wav"), longName}));
+
+		importThroughTheFileMenu(path);
+
+		QWidget* report = topLevelNamed(QStringLiteral("dawProjectReport"));
+		QVERIFY2(report != nullptr, "three deviations were said in no window");
+		QCOMPARE(report->windowModality(), Qt::NonModal);
+		QVERIFY2(visibleModalTitle().isEmpty(), qPrintable(visibleModalTitle()));
+		QPlainTextEdit* lines = reportLines();
+		QVERIFY(lines != nullptr);
+		QCOMPARE(lines->blockCount(), 3);  // one deviation per line, not one flattened row
+		QVERIFY2(reportLine(lines, 0).contains(QStringLiteral("audio/kick.wav")), qPrintable(lines->toPlainText()));
+		QVERIFY2(reportLine(lines, 1).contains(QStringLiteral("audio/snare.wav")), qPrintable(lines->toPlainText()));
+		QVERIFY2(reportLine(lines, 2).contains(longName), qPrintable(lines->toPlainText()));
+		QCOMPARE(lines->lineWrapMode(), QPlainTextEdit::WidgetWidth);  // wrapped, never cut
+		QCOMPARE(lines->horizontalScrollBar()->maximum(), 0);
+		saveShot(QStringLiteral("gui-1201-deviation-report.png"), report);
+		closeReport(report);
+	}
+
+	//! gui-1201: a file with a damaged project.xml is refused, and the refusal is said in the report window.
+	void aRefusedImportSaysWhyOnScreen()
+	{
+		getGUI()->mainWindow()->show();
+		const QString path = m_home.filePath(QStringLiteral("refused.dawproject"));
+		QVERIFY(writeContainer(path, damagedDocument(), QStringList()));
+		const int tracksBefore = Engine::getSong()->tracks().size();
+
+		importThroughTheFileMenu(path);
+
+		QWidget* report = topLevelNamed(QStringLiteral("dawProjectReport"));
+		QVERIFY2(report != nullptr, "a refusal was said in no window");
+		QCOMPARE(report->windowModality(), Qt::NonModal);
+		QVERIFY2(visibleModalTitle().isEmpty(), qPrintable(visibleModalTitle()));
+		QCOMPARE(reportHeading(report), QStringLiteral("The file could not be imported:"));
+		QPlainTextEdit* lines = reportLines();
+		QVERIFY(lines != nullptr);
+		QVERIFY2(lines->toPlainText().contains(QStringLiteral("could not be parsed")), qPrintable(lines->toPlainText()));
+		QCOMPARE(Engine::getSong()->tracks().size(), tracksBefore);  // a refusal writes nothing
+		saveShot(QStringLiteral("gui-1201-refusal-report.png"), report);
+		closeReport(report);
+	}
+
+	//! gui-1201: a refusal with several problems lists each on its own line, the long one wrapped.
+	void aRefusalWithManyProblemsListsEachOnItsOwnLine()
+	{
+		getGUI()->mainWindow()->show();
+		const QString longName = QStringLiteral("audio/") + QString(160, QLatin1Char('m')) + QStringLiteral(".wav");
+		const QString path = m_home.filePath(QStringLiteral("refused-many.dawproject"));
+		QVERIFY(writeContainer(path, damagedDocument(),
+			{QStringLiteral("audio/kick.wav"), QStringLiteral("audio/snare.wav"), longName}));
+
+		importThroughTheFileMenu(path);
+
+		QWidget* report = topLevelNamed(QStringLiteral("dawProjectReport"));
+		QVERIFY2(report != nullptr, "a refusal with three problems was said in no window");
+		QPlainTextEdit* lines = reportLines();
+		QVERIFY(lines != nullptr);
+		const QString text = lines->toPlainText();
+		QCOMPARE(lines->blockCount(), 4);  // the reader's sentence, then one block per deviation
+		QVERIFY2(reportLine(lines, 0).contains(QStringLiteral("could not be parsed")), qPrintable(text));
+		QVERIFY2(reportLine(lines, 1).contains(QStringLiteral("audio/kick.wav")), qPrintable(text));
+		QVERIFY2(reportLine(lines, 2).contains(QStringLiteral("audio/snare.wav")), qPrintable(text));
+		QVERIFY2(reportLine(lines, 3).contains(longName), qPrintable(text));
+		closeReport(report);
+	}
+
+	//! The attended path is unchanged: with dialogs forced (a person at the screen) the deviation list is
+	//! the existing modal warning and no report window opens.
+	void anAttendedImportKeepsItsModalWarning()
+	{
+		getGUI()->mainWindow()->show();
+		const QString path = m_home.filePath(QStringLiteral("attended.dawproject"));
+		QVERIFY(writeContainer(path, oneTrackDocument(), {QStringLiteral("audio/tom.wav")}));
+		DawProjectMenuHooks hooks;
+		hooks.chooseFile = [path](const QString&) { return path; };
+		hooks.forceDialogs = true;
+		setDawProjectMenuHooks(hooks);
+		QMenu file;
+		addDawProjectActions(&file);
+
+		const SeenDialog dialog = triggerAndCapture(fileAction(file, QStringLiteral("dawproject.import")), QString());
+		setDawProjectMenuHooks({});
+
+		QVERIFY2(dialog.seen, "the attended import dropped its deviation warning");
+		QVERIFY2(dialog.text.contains(QStringLiteral("audio/tom.wav")), qPrintable(dialog.text));
+		QVERIFY(topLevelNamed(QStringLiteral("dawProjectReport")) == nullptr);
 	}
 };
 
