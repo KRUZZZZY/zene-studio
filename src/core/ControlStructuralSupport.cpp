@@ -772,8 +772,13 @@ void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEn
 	const QString plugin = pluginNameOf(effect);
 	auto made = std::make_shared<QPointer<Effect>>(effect);
 	addUndoStep(
-		[chainOf, made, slot, plugin]() { removeRecordedEffect(chainOf(), *made, slot, plugin); },
+		[chainOf, made, slot, plugin]() {
+			// Taking off the only device switches the chain's enabled model off: no checkpoint of its own.
+			JournalPause quiet;
+			removeRecordedEffect(chainOf(), *made, slot, plugin);
+		},
 		[chainOf, made, entry, slot]() {
+			JournalPause quiet;
 			EffectChain* live = chainOf();
 			ControlResult error;
 			Effect* restored = live != nullptr ? controlInstantiateDevice(entry, live, &error) : nullptr;
