@@ -35,6 +35,8 @@
 #include <unistd.h>
 #endif
 
+#include <limits>
+
 #include <QElapsedTimer>
 
 #include "PluginEditorHost.h"
@@ -128,6 +130,35 @@ private slots:
 		QVERIFY(host.registerTimer(20, [](std::uint32_t) {}, &second));
 		QVERIFY2(second != id, "a timer id was reused");
 		QCOMPARE(host.timerCount(), 1);
+	}
+
+	/*! Cluster 5218: the run loop takes a uint32 period and QTimer's interval is a signed int, so a
+	 *  period past INT_MAX reached Qt as a negative interval - which Qt answers with a timer that
+	 *  never starts, or (6.10 and later) with a warning and a 1 ms timer, so a repaint timer of
+	 *  days became a spin. registerTimer() answered true and handed out an id either way. A period
+	 *  the run loop cannot honour is refused now, and the widest one Qt can run still registers. */
+	void aPeriodPastQtsSignedIntervalIsRefused()
+	{
+		PluginEditorHost host;
+		std::uint32_t id = 0;
+		int ticks = 0;
+		const auto widest = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
+		QVERIFY2(!host.registerTimer(widest + 1u, [&](std::uint32_t) { ++ticks; }, &id),
+			"a period past Qt's signed interval was accepted");
+		QVERIFY2(!host.registerTimer(std::numeric_limits<std::uint32_t>::max(), [&](std::uint32_t) { ++ticks; }, &id),
+			"the longest uint32 period was accepted");
+		QCOMPARE(host.timerCount(), 0);
+		QCOMPARE(id, std::uint32_t{0});  // a refused timer hands out no id
+		QCOMPARE(ticks, 0);
+
+		// The widest period Qt can run (about 24.8 days) is still accepted, and takes the first id:
+		// a refusal consumed none. It cannot fire inside a case.
+		QVERIFY(host.registerTimer(widest, [&](std::uint32_t) { ++ticks; }, &id));
+		QCOMPARE(id, std::uint32_t{1});
+		QCOMPARE(host.timerCount(), 1);
+		QCOMPARE(ticks, 0);
+		QVERIFY(host.unregisterTimer(id));
+		QCOMPARE(host.timerCount(), 0);
 	}
 };
 
