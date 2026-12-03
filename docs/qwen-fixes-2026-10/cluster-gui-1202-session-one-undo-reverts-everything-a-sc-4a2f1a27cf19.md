@@ -42,7 +42,7 @@ running binary rather than trusting: `docs/qwen-fixes-2026-10/cluster-gui-1129-s
   is `local patterns = zene.song():patternStore()`, then `a = patterns:addInstrumentTrack()`,
   `a:setName("Script Track A")`, `b = patterns:addInstrumentTrack()`, `b:setName("Script Track B")`. Its
   header says "adds two instrument tracks"; it never asks the `Song` for a track.
-- `src/core/ScriptBindings.cpp:920-928` - `LuaPatternStore::addInstrumentTrack()` queues
+- `src/core/ScriptBindings.cpp:920-927` - `LuaPatternStore::addInstrumentTrack()` queues
   `ScriptCommand::Type::AddInstrumentTrack` and returns the wrapper for the newest **pattern-store** row
   (`engine->trackAt(engine->patternTrackCount() - 1)`). It is registered on the PatternStore wrapper at
   `src/core/ScriptBindings.cpp:423`.
@@ -174,9 +174,10 @@ when it was driven.
   `patternStore:track(i):name()`). Either way the observation after Ctrl+Z / Ctrl+Shift+Z must read the
   container the fixture wrote.
 
-`docs/specs/AGENT-SURFACE-INVENTORY.md:127` calls this binding "Add an instrument track (headless)", which
-reads as an arrangement track and is the most likely source of the expectation. Documentation outside this
-finding's scope, left unchanged.
+`docs/specs/AGENT-SURFACE-INVENTORY.md:127` lists the row as "Add an instrument track (headless)" while
+naming `lmms.patternStore():addInstrumentTrack()` in the same row; the phrase alone can be read as an
+arrangement track, which is the most likely origin of the expectation. Documentation outside this finding's
+scope, left unchanged.
 
 ## Self-check
 
@@ -232,6 +233,4 @@ repository.
   save (or run a probe script) between the change it wants to undo and the Ctrl+Z.
 - The recorded observed text "the read-only track list reported four tracks after the run" matches this
   session's arrangement list exactly (`['TripleOscillator', 'Sample track', 'Pattern 0', 'Automation
-  track']`): the step read the `Song` list, where the fixture's rows were never going to appear.
-- The start-up project prints `JO-ID <n> already in use by automatablemodel:...` warnings while loading in
-  the driver's instances. Not investigated; it did not affect any observation here.
+  track']`), so that list was the `Song`'s - where the fixture's rows were never going to appear.
