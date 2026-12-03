@@ -100,6 +100,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -377,6 +378,32 @@ QStringList sourceCodeLines(const QString& text)
 	return lines;
 }
 
+//! Counts the hook the re-registration case adds from inside a hook that then
+//! throws. File scope, so it cannot dangle: the hook store is process-lifetime,
+//! and a case that failed before its own runShutdownHooks() must leave nothing
+//! behind for init() to run later.
+int reregisteredHookRuns = 0;
+
+/*! Runs the registry's shutdown hooks and reports whether a hook's exception
+ *  made it out to the caller. The shutdown path runs this from a
+ *  QTimer::timeout slot (ControlSession.cpp's last-resort guard) and on the way
+ *  out of main(), where an escaping exception ends the process; the store is
+ *  drained before the hooks run, so an escape also loses every hook that had not
+ *  run yet - the control socket's close() is one of them.
+ */
+bool runShutdownHooksEscapingException()
+{
+	try
+	{
+		ControlRegistry::instance()->runShutdownHooks();
+	}
+	catch (...)
+	{
+		return true;
+	}
+	return false;
+}
+
 } // namespace
 
 class ControlShutdownHookTest : public QObject
@@ -448,6 +475,21 @@ private slots:
 	//! the store is the process's, so a second pass must not re-run what the
 	//! first already did.
 	void removalIsTargetedAndTheStoreIsDrainedOnce();
+
+	//! Cluster new-p21-99: a hook that throws must not abort the hooks after it.
+	//! The store is drained before the loop runs, so an escape loses every later
+	//! hook for good - and on the forced-exit route the socket hook is the only
+	//! thing that unlinks the control socket's file.
+	void aThrowingHookDoesNotAbortTheRemainingHooks();
+
+	//! Exhaustion: when every hook throws, nothing escapes and the store is still
+	//! drained once, so a second pass runs nothing.
+	void everyThrowingHookIsContainedAndTheStoreIsDrainedOnce();
+
+	//! Reconfiguration: a hook that re-registers and then throws. The hook it
+	//! added must survive to the next pass (the take-and-clear rule), and the
+	//! later hook of this pass must still have run.
+	void aThrowingHookThatReregistersLeavesTheNewHookForTheNextPass();
 
 	//! The socket path the hook exists to remove: with the server alive, the
 	//! shutdown path (not the destructor) is what unlinks it. This is the

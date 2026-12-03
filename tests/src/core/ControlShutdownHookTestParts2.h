@@ -71,6 +71,80 @@ void ControlShutdownHookTest::removalIsTargetedAndTheStoreIsDrainedOnce() {
 	QCOMPARE(second, 1);
 	QCOMPARE(registry->shutdownHookCount(), 0);
 }
+
+// Cluster new-p21-99: one hook that throws must not take the rest of the exit
+// path with it. runShutdownHooks() drains the store before it runs anything, so
+// an exception that escapes the loop drops every hook after the throwing one
+// with no later pass that could run them; the route this exists for is
+// ControlSession.cpp's last-resort guard, where the socket hook is the only
+// thing that unlinks the control socket's file before std::_Exit(). The case
+// asserts the two neighbours of the throwing hook each ran exactly once and that
+// nothing escaped, in registration order, with no timing involved.
+void ControlShutdownHookTest::aThrowingHookDoesNotAbortTheRemainingHooks() {
+	ControlRegistry* registry = ControlRegistry::instance();
+	int before = 0;
+	int throwing = 0;
+	int after = 0;
+	registry->addShutdownHook([&before]() { ++before; });
+	registry->addShutdownHook([&throwing]() { ++throwing; throw std::runtime_error("hook failed"); });
+	registry->addShutdownHook([&after]() { ++after; });
+	QCOMPARE(registry->shutdownHookCount(), 3);
+
+	QVERIFY2(!runShutdownHooksEscapingException(), "a hook's exception escaped runShutdownHooks()");
+	QCOMPARE(before, 1);
+	QCOMPARE(throwing, 1);
+	QCOMPARE(after, 1);
+	QCOMPARE(registry->shutdownHookCount(), 0);
+}
+
+// Exhaustion: the worst case is every hook failing. Nothing may escape, each one
+// still gets its single run, and the store must not be left holding a hook the
+// exited process would never run.
+void ControlShutdownHookTest::everyThrowingHookIsContainedAndTheStoreIsDrainedOnce() {
+	ControlRegistry* registry = ControlRegistry::instance();
+	int first = 0;
+	int second = 0;
+	registry->addShutdownHook([&first]() { ++first; throw std::runtime_error("first hook failed"); });
+	registry->addShutdownHook([&second]() { ++second; throw std::runtime_error("second hook failed"); });
+	QCOMPARE(registry->shutdownHookCount(), 2);
+
+	QVERIFY2(!runShutdownHooksEscapingException(), "a hook's exception escaped runShutdownHooks()");
+	QCOMPARE(first, 1);
+	QCOMPARE(second, 1);
+	QCOMPARE(registry->shutdownHookCount(), 0);
+
+	// Drained once even though every hook threw: a second pass runs nothing.
+	QVERIFY2(!runShutdownHooksEscapingException(), "the drained store raised on a second pass");
+	QCOMPARE(first, 1);
+	QCOMPARE(second, 1);
+}
+
+// Reconfiguration: a hook that re-registers (a re-listen) and then throws. The
+// take-and-clear rule keeps its new hook out of the pass it was added in, so it
+// must be sitting in the store for the next one - the throw must not lose it or
+// the sibling that follows.
+void ControlShutdownHookTest::aThrowingHookThatReregistersLeavesTheNewHookForTheNextPass() {
+	ControlRegistry* registry = ControlRegistry::instance();
+	reregisteredHookRuns = 0;
+	int after = 0;
+	registry->addShutdownHook([registry]() {
+		registry->addShutdownHook([]() { ++reregisteredHookRuns; });
+		throw std::runtime_error("hook failed after re-registering");
+	});
+	registry->addShutdownHook([&after]() { ++after; });
+	QCOMPARE(registry->shutdownHookCount(), 2);
+
+	QVERIFY2(!runShutdownHooksEscapingException(), "a hook's exception escaped runShutdownHooks()");
+	QCOMPARE(after, 1);
+	QCOMPARE(reregisteredHookRuns, 0);
+	QCOMPARE(registry->shutdownHookCount(), 1);
+
+	// The hook registered during the failed pass belongs to the next one, and runs.
+	QVERIFY2(!runShutdownHooksEscapingException(), "the next pass raised");
+	QCOMPARE(reregisteredHookRuns, 1);
+	QCOMPARE(registry->shutdownHookCount(), 0);
+}
+
 void ControlShutdownHookTest::theShutdownPathUnlinksALiveServersSocket() {
 #if !defined(Q_OS_UNIX)
 	QSKIP("the control socket is AF_UNIX only; listen() refuses on this platform");
