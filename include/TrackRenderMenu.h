@@ -62,6 +62,11 @@ LMMS_EXPORT void addDawProjectActions(QMenu* fileMenu);
  *  when the container was clean. */
 LMMS_EXPORT QString dawProjectImportNotice(const QJsonObject& result);
 
+/*! The text the Export DAWproject action shows after an export that wrote its file but could not carry
+ *  every clip of the session: how many audio clips (and automation clips) the file omits, from the
+ *  reply's `loss` object. Empty when nothing was left out. */
+LMMS_EXPORT QString dawProjectExportNotice(const QJsonObject& result);
+
 } // namespace lmms::gui
 
 #endif // LMMS_GUI_TRACK_RENDER_MENU_H

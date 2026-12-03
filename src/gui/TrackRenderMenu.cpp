@@ -187,6 +187,11 @@ QString dawProjectImportNotice(const QJsonObject& result)
 		+ QLatin1Char('\n') + lines.join(QLatin1Char('\n'));
 }
 
+QString dawProjectExportNotice(const QJsonObject&)
+{
+	return QString();
+}
+
 namespace
 {
 

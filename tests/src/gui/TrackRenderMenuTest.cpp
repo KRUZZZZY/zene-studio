@@ -34,6 +34,7 @@
 #include <QJsonObject>
 
 #include <QMenu>
+#include <QTemporaryDir>
 
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -106,6 +107,26 @@ private slots:
 		QCOMPARE(notice.count(QLatin1Char('\n')), 2);
 
 		forSample.actions().at(2)->trigger();  // an empty track: refused, logged, no dialog
+	}
+
+	//! gui-1203 B17: the export reply says an audio clip was left out; the menu must turn that into text.
+	void exportNoticeNamesTheAudioClipsTheFileOmits()
+	{
+		QVERIFY(dawProjectExportNotice(QJsonObject{{QStringLiteral("loss"), QJsonObject{
+			{QStringLiteral("audio_clips_skipped"), 0}, {QStringLiteral("automation_clips_skipped"), 0}}}}).isEmpty());
+
+		Track* sample = Track::create(Track::Type::Sample, Engine::getSong());
+		QVERIFY(sample->createClip(TimePos(0)) != nullptr);
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const ControlResult exported = ControlRegistry::instance()->invoke(QStringLiteral("dawproject.export"),
+			{{QStringLiteral("path"), dir.filePath(QStringLiteral("a.dawproject"))}});
+		QVERIFY2(exported.ok, qPrintable(exported.errorMessage));
+		QVERIFY(exported.result.value(QStringLiteral("loss")).toObject()
+			.value(QStringLiteral("audio_clips_skipped")).toInt() >= 1);
+
+		const QString notice = dawProjectExportNotice(exported.result);
+		QVERIFY2(notice.contains(QStringLiteral("audio clip")), qPrintable(notice));
 	}
 };
 
