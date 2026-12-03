@@ -200,3 +200,25 @@ Not fixed here, because neither changes the counted late periods:
 - **Take commit holds the model lock.** `MidiTakeRecorder::commitTrack` (`src/core/MidiTakeRecorder.cpp:317`) holds `m_changeMutex` while building the take clip on the main thread. If the main thread is preempted while holding it, the device callback is delayed: about 19 to 71 ms under the forced contention, 3 µs quiet. Plain `transport.stop` shows the same under contention. A device-side xrun metric would be needed to judge it.
 
 ## Self-check
+
+The gates were run on the worktree with this report as the only change. Logs are in `L=/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19.r2/logs`.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/40-feature-check.log 2>&1`: **EXIT=0**, `RESULT: PASS`. All 8 rows pass: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19 > $L/41-submit-check.log 2>&1`: **EXIT=0**, `RESULT: PASS - submit`. This ran on commit 4dbb4d888a, before this section was added.
+
+ASK items:
+- *The regression test fails without the fix and passes with it.* Not applicable. The verdict is FALSE-POSITIVE: no product code changed and no test was added, so there is no `fix.patch` and no red/green run. The diagnostic probe measured but did not gate. It was a temporary target, its source is saved as `$L/MidiTakeRecordingPeriodProbe-final.cpp`, and it was removed from the tree.
+- *The test is deterministic.* Not applicable, because no committed test was added. The probe uses wall-clock pacing and real sleeps on purpose, since it measures scheduling. That is exactly why it is not committed as a test. Its one deterministic result is 0 allocations and 0 frees on the render thread across every recording run (`PROBE alloc mode=record render_thread_allocations=0 render_thread_frees=0` in `24-`, `25-`, `26-probe-*.log`). The existing AllocationProbe seam (`tests/src/core/AllocationProbe.h`) produced it.
+- *The fix is at the cause and complete.* Not applicable: no product code changed. I checked every path the recording workflow takes into the render thread:
+  - capture: `src/tracks/InstrumentTrack.cpp:563`, lock-free;
+  - the monitoring gate: `:566-570`;
+  - the take commit lock: `src/core/MidiTakeRecorder.cpp:317`, which is outside the counted window;
+  - worker sync: `src/core/AudioEngineWorkerThread.cpp:328-331`, a spin;
+  - note start: `plugins/TripleOscillator/TripleOscillator.cpp:348-351`, in place.
+  The gdb trace found no other blocking call inside `renderNextPeriod`.
+- *No collateral damage.* Nothing in the product changed (the only diff is this report). Project loading and saved data are untouched. No limit or check was added. The temporary probe and its `tests/CMakeLists.txt` registration were reverted before the commit (`git apply -R $L/probe-cmake-final.diff`, then `rm` of the probe file; EXIT=0, `git status` clean).
+- *For ALREADY-FIXED or FALSE-POSITIVE, the code or contract that shows it:*
+  - **Counted window.** `src/core/AudioEngine.cpp:1226` (lock) comes before `:1236` (`m_profiler.startPeriod()`), and `:1145-1146` counts late periods only from the profiler. So lock wait is never counted.
+  - **The workflow does not miss the deadline.** `24-probe-quiet.log`: record mode had 3807 periods, `late_periods=0`, `outer_over_budget=0`, and `max_process_cpu_us=1918` against a budget of 5804 µs.
+  - **What the late periods are.** `26-` and `34-probe-*.log` hold 4 late periods, 3 recording and 1 plain play. All of them have `process_cpu_us` of 1382 or less against 41,000 to 80,000 µs of wall time, and `nvcsw` from 12 to 31. The 3 with fault counters have `majflt` of 1 or more. In `36-probe-blocked-*.log` the render thread's wait channel at note-on is `folio_wait_bit_common` with syscall -1, meaning a page-in of evicted code (`Mixer::mixToChannel`, `cosf`).
+  - **The environment.** `free -m` showed 24.7 GB of zram swap in use. `QThread::TimeCriticalPriority` (`src/core/AudioEngine.cpp:558`) is ignored on Linux (Qt docs, `QThread::setPriority`).
+  - **Limit.** The two original sweep periods cannot be re-measured, because the sweep recorded only the counter. This evidence excludes render work, allocation and recording-specific locking as their cause.
