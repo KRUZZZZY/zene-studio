@@ -82,6 +82,7 @@ private slots:
 	{
 		QVERIFY(m_cache.isValid());
 		qputenv("LMMS_PLUGIN_DIR", QByteArrayLiteral(LMMS_FAKE_HOSTS_DIR));
+		qputenv("LADSPA_PATH", QFileInfo(QString::fromUtf8(CATALOGUE_LADSPA_FIXTURE_PATH)).absolutePath().toUtf8());
 		qputenv("LMMS_PLUGIN_SCAN_CACHE", QFile::encodeName(m_cache.filePath(QStringLiteral("scan-cache.json"))));
 		Engine::init(true);
 		ControlRegistry::setReady(true);
@@ -262,8 +263,10 @@ private slots:
 
 		const QList<ControlDeviceEntry> effects = entriesOf(controlDeviceCatalogue(),
 			QStringLiteral("ladspa"), QStringLiteral("effect"));
+		bool fixtureFound = false;
 		for (const ControlDeviceEntry& entry : effects)
 		{
+			if (entry.name == QLatin1String("partial_init_failure")) { fixtureFound = true; }
 			ControlResult error;
 			QVERIFY2(!resolvesToItsHost(entry, &error),
 				qPrintable(QStringLiteral("LADSPA effect '%1' resolved to a host in a build without one")
@@ -273,6 +276,7 @@ private slots:
 				qPrintable(QStringLiteral("LADSPA effect '%1' (%2) is listed as loadable although this build "
 					"has no ladspaeffect host: plugin.load refuses it").arg(entry.name, entry.displayName)));
 		}
+		QVERIFY2(fixtureFound, "the valid LADSPA effect fixture must be present");
 
 		// A missing effect host changes nothing for the other LADSPA kinds: they have no host of their
 		// own and were never loadable.
