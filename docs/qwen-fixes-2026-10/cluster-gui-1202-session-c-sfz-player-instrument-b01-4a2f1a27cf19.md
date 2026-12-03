@@ -129,6 +129,20 @@ track's view is laid out before the proof capture.
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py $W` - `gates-1.log` | 0 (all eight rows PASS; `RESULT: PASS`) |
 | GUI proof | `cd build/tests && ZENE_GUI_PROOF_DIR=$L/gui-proof ./PluginBrowserRowTest` - `gui-harness-1.log` | 0 |
 
+Rerun at the committed tree (HEAD `e67c969259`, the commit the proof manifest names), so the
+evidence is anchored to what the branch holds rather than to the working tree:
+
+| Step | Command | EXIT |
+|---|---|---|
+| build | `cmake --build build --target zene PluginBrowserRowTest -j4` - `build-green-5.log` | 0 |
+| focused test | `cd build/tests && ctest -R '^PluginBrowserRowTest$' --output-on-failure` - `test-green-5.log` | 0 (1/1 passed, 2.88 s) |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py $W` - `gates-2.log` | 0 (eight rows PASS, `RESULT: PASS`) |
+| GUI proof rerun | `cd build/tests && ZENE_GUI_PROOF_DIR=$L/gui-proof-2 ./PluginBrowserRowTest` - `gui-harness-2.log` | 0 (7 passed, 0 failed) |
+
+The rerun's two captures have the same sha256 as the first run's
+(`0876180537c4...`, `15b6025ae2af...`), so the proof is reproducible, not a lucky frame; the
+manifest points at `gui-proof-2/`.
+
 The first GREEN attempt of round 2 (`test-green-1.log`, EXIT 8) is kept in the folder: it failed
 because the plug-in search path did not reach `build/plugins` yet, which is the reason the CMake
 definition and the `QDir` search path exist. `test-green-2.log` (EXIT 8) failed on the Enter case
