@@ -283,8 +283,7 @@ ControlResult removeConsoles()
 		MixerChannel* channel = Engine::mixer()->mixerChannel(i);
 		const std::vector<Effect*> consoles = consolesOn(channel->m_fxChain);
 		if (consoles.empty() || !devicesRecordable(consoles)) { continue; }
-		removeDevicesRecorded(channelChain(channelIdOf(channel)), consoles);
-		removed += static_cast<int>(consoles.size());
+		removed += removeDevicesRecorded(channelChain(channelIdOf(channel)), consoles);
 	}
 	if (removed > 0) { Engine::getSong()->setModified(); }
 	return ControlResult::success({{QStringLiteral("removed"), removed}});
