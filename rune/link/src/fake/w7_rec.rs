@@ -259,7 +259,8 @@ fn video(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let id = format!("video-{}", r.next_video);
             r.next_video += 1;
             let off = a["offset"].as_i64().unwrap_or(0);
-            r.video.push(json!({"id": id, "path": path, "exists": true, "offset": off, "offset_seconds": off as f64 / 96.0, "fps": 25.0, "duration": 2.0}));
+            // W13: `end`, the picture's size and `has_audio` as the engine answers them (2 s are 192 ticks at 120).
+            r.video.push(json!({"id": id, "path": path, "exists": true, "offset": off, "end": off + 192, "offset_seconds": off as f64 / 96.0, "fps": 25.0, "duration": 2.0, "width": 64, "height": 48, "has_audio": true}));
             Ok(json!({"clip": id, "clip_count": r.video.len()}))
         }
         "video.clip_remove" | "video.set_offset" => {
@@ -269,7 +270,11 @@ fn video(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
                 r.video.remove(i);
             } else {
                 let off = a["offset"].as_i64().unwrap_or(0);
+                if off < 0 {
+                    return Err(("invalid_args", format!("offset: {off} is below the minimum 0")));
+                }
                 r.video[i]["offset"] = json!(off);
+                r.video[i]["end"] = json!(off + 192);
                 r.video[i]["offset_seconds"] = json!(off as f64 / 96.0);
             }
             Ok(video_json(r))

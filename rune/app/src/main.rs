@@ -30,6 +30,14 @@ mod devices_w9;
 mod card_more;
 mod track_ui;
 mod layer_ui;
+// W13 (wave 4): the Arrangement panel's Folder, Track, Pattern, Clip, Video and View views.
+mod arr13;
+mod arr13_clip;
+mod arr13_folder;
+mod arr13_pattern;
+mod arr13_track;
+mod arr13_video;
+mod arr13_view;
 mod art;
 mod brand;
 mod browser;
@@ -321,6 +329,10 @@ mod real_mixer_w8_tests;
 mod devices_w9_tests;
 #[cfg(all(test, unix))]
 mod real_devices_w9_tests;
+#[cfg(all(test, unix))]
+mod arr13_tests;
+#[cfg(all(test, unix))]
+mod real_arr13_tests;
 
 use std::time::Duration;
 

@@ -52,6 +52,11 @@ pub fn side_text(s: &App) -> String {
 
 pub fn view(s: &App, t: &Theme) -> El {
     let body = row().key("arrange-panel").role("region").label("Arrangement").grow(1.0).min_h(0.0).w_full().gap(1.0).fill(t.line).scroll_x();
+    // W13: the view chooser, and the chosen W13 view in place of the panel's columns.
+    let body = if s.engine.arrange().is_some() { body.child(crate::arr13::chooser(s, t)) } else { body };
+    if let Some(e) = crate::arr13::view(s, t) {
+        return body.child(e);
+    }
     let Some(v) = s.engine.arrange() else {
         return body.child(col().grow(1.0).h_full().padding(14.0).fill(t.panel).child(label(NO_ENGINE, T_BODY, t.text_dim).wrap()));
     };

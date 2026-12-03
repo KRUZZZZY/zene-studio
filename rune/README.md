@@ -2047,6 +2047,91 @@ Tests: `the_table_moves_selects_edits_steps_inserts_and_removes_from_the_keyboar
 `w16_tests.rs` (demo, all platforms), `w16_more_tests.rs` and `w16_file_tests.rs` (fake engine, unix),
 and on a real engine `real_engine_item_lists_w16` and `real_engine_notes_and_restore_reopen_w16`
 (each step read afresh on a second connection). The dock has 27 tabs with an engine.
+## Tracks, folders, clips and the video lane (wave 4, W13)
+
+The Arrangement panel has a chooser on its left: **Panel** (the W2/W8 panel), **Folder**, **Track**,
+**Pattern**, **Clip**, **Video** and **View**. Each view is also a menu entry (Track > Folder...,
+Track > Versions..., Track > Pattern Editor Tracks..., View > Clip Gain Envelope..., View > Video
+Lane, View > Ruler Lanes..., Transport > MIDI Panic) and so in the command palette. The code is in
+`app/src/arr13.rs` (the chooser, the typed fields) and one file a view (`arr13_folder.rs`,
+`arr13_track.rs`, `arr13_pattern.rs`, `arr13_clip.rs`, `arr13_video.rs`, `arr13_view.rs`); the
+shared files carry one line each.
+
+Every value a view shows is the engine's own read through the desk link (asked while the view is
+shown, again after each edit and on the engine's events); every edit is one engine command, and a
+refusal is said in the engine's words. Nothing is kept in Rune but the text being typed and a drag
+while it is out. A view that is not shown asks the engine nothing.
+
+| View | What it does | Engine commands |
+| --- | --- | --- |
+| Folder | Move the selected track to any folder of the song or out; a folder's Collapsed, Pinned and "Route children through the folder"; its children; Drum Rack Pads... (opens the Devices panel's Drum Rack view); the folder's summary clips drawn on a strip: Enter or a press selects, Left/Right move a beat (Shift: a bar), Alt+Left/Right move the end, S splits at the play head, Delete removes, a drag moves to a sixteenth, and typed beats move, trim the start or the end, or move every clip of the folder | `track.set_folder`, `track.folder_get_state`, `track.set_routing`, `track.set_pinned`, `track.folder_set_collapsed`, `track.folder_spans`, `track.folder_span_select/move/resize/split/delete`, `track.folder_move` |
+| Track | Versions (Keep as a Version with the Qt names "Main", "Version N" or a typed one; switch; forget); every field of the MIDI input transform typed (channel, lowest and highest key by note name or number, transpose, velocity scale and offset, fixed velocity), Snap to scale, Reset; tracks on a new bus (count, type, names); take lanes and Comp These Tracks Together over the range | `track.version_list/save/switch/remove`, `track.input_transform_get/set`, `track.add_to_new_bus`, `comp.lane_list`, `comp.lane_add`, `comp.select_group` |
+| Pattern | The patterns and the Pattern Editor's own tracks; add one (type, name, instrument) and remove one | `pattern.get_state`, `pattern.track_add`, `pattern.track_remove` |
+| Clip | An audio clip's gain envelope drawn over the engine's computed gain curve: a press adds a point, a handle drags, arrows move it (Shift: a beat, 6 dB), Delete removes it, "beat dB" typed adds one, Clear; pre-fades in and out; the snap point; the loop source's tempo and key; Tempo map from this audio (beats a hit). A MIDI clip's controller lane to a device parameter's automation and back. Both: the link group (members, in sync, divergent), Sync, Make unique | `clip.gain_envelope_get/set`, `clip.fade_curve`, `clip.pre_fade`, `clip.set_snap_point`, `clip.source_get_state`, `transport.tempo_map_from_clip`, `clip.controllers_get`, `clip.controllers_to_automation`, `clip.controllers_from_automation`, `clip.link_get_state`, `clip.link_sync`, `clip.link_make_unique` |
+| Video | The video track drawn along the song: each clip at its place and length with its file, size, frame rate and sound; drag, Left/Right (Shift: a bar) or a typed beat moves it; Add at play head, Attach (replace), Remove, Detach all | `video.get_state`, `video.set_offset`, `video.clip_add`, `video.attach`, `video.clip_remove`, `video.detach` |
+| View | Ruler lanes (chords, markers, sections, tempo), the navigator, a second tool on Alt, Ctrl or Shift (the engine's list of tools); Clear range; Panic | `arrangement.ruler_lanes`, `arrangement.navigator`, `arrangement.modifier_tools`, `range.clear`, `transport.panic` |
+
+What was measured on the real engine and is relied on (the probes and their answers are in the
+lane's scratch folder, `~/.cache/zene-tmp/rune-w13/probe/`):
+
+- **The playing version of a track is live.** Keeping a second version, or switching, first stores
+  the track as it is now into the version being left. Switching to the playing version is refused
+  ("'Main' is the version playing"). The engine lists versions by name.
+- A summary clip's move or resize is **one undo step** for every clip under it; selecting one is the
+  engine's selection and makes no step. A move before the song's start is refused.
+- `clip.pre_fade` with the same lengths, and `clip.link_sync` with nothing to write, make no step.
+- Only a `cc:<n>` lane converts to or from automation; `clip.controllers_to_automation` makes an
+  automation track, which the store rereads.
+- The ruler lanes, navigator and modifier tools are the **engine's preferences** (its configuration,
+  shared with the Qt window). This panel shows and sets them; Rune's own ruler and tools do not obey
+  them.
+- The time range is Rune's own (the one its Range menu works on). The engine is given it with each
+  range operation; Clear range clears both. The group comp is made over Rune's range, on the range's
+  tracks, else the selected clips' tracks, else the track.
+- Range > Split, Duplicate, Copy and Paste were measured on the real engine in this wave
+  (`real_engine_video_lane_view_preferences_range_clear_and_panic`). Range > Consolidate over MIDI
+  clips made no undo step and changed nothing: its row stays deferred.
+
+Engine gaps found (not fixed here; each has a script that reproduces it in the scratch folder):
+
+- A refused `track.set_routing` on a folder with no child still leaves one undo step
+  (`repro-routing-refusal-step.py`). Rune shows the refusal; the step is the engine's.
+- A clip's snap point can be set but not read, and setting the same value again makes another step
+  (`repro-snap-point-no-read.py`). The field therefore shows no current value.
+- A link group whose reference clip has a controller lane stays "divergent" after every sync, and
+  each sync makes another undo step (`repro-link-sync-controller-divergence.py`).
+- With no main window the engine refuses `arrangement.fit_tracks`, `scroll`, `set_tool`, `zoom`,
+  `zoom_back`, `zoom_forward`, `zoom_toggle` and `window.select` (so `arrangement.select_clip` has no
+  selection to step from): `repro-interface-gated-arrangement.py`. Rune has its own of each.
+- `track.*` cannot address a Pattern Editor track ("no track trk-N (the song has M)"), so the
+  Pattern view can add and remove such a track but not rename, mute or edit it.
+
+Not built: thumbnails in the video lane (the lane is also in the panel, not a row of the arranger);
+the summary clips are on the panel's strip, not in the arranger's folder row; Edit All Clips
+(`note.across` over a track); `range.get`, `sample.read` and `sample.release` have no control.
+
+Tests: `app/src/arr13_tests.rs` (11, fake engine: every control by keys, typing and the pointer,
+accessible names, no reads while hidden, every view inside the minimum window at every text size) and
+the unit tests in the view files;
+`app/src/real_arr13_tests.rs` (3, real engine, each act's undo steps measured and written to
+`evidence.json`):
+
+```sh
+ZENE_ENGINE_BIN=/path/to/build/zene ZENE_ENGINE_EVIDENCE=/tmp/w13 \
+  cargo test --locked real_arr13 -- --test-threads=1 --nocapture
+```
+
+The video part needs `ffmpeg` to make its one-second test file; without it the test says so in its
+evidence and runs the rest.
+
+Reference snapshots (real engine, Dummy device, the `--commands` scripts and `snap.sh` beside them):
+`~/.cache/zene-tmp/rune-w13/snap/{folder,track,pattern,clip,video,view}.png`.
+
+`MIN_TESTS` is 163 on this branch (159 at the base; the four Windows-visible tests added are the pure
+ones in `arr13.rs`, `arr13_folder.rs`, `arr13_track.rs` and `arr13_clip.rs`; `arr13_tests.rs` and
+`real_arr13_tests.rs` need the unix-socket fake or a real engine and are `cfg(all(test, unix))`).
+
+**Terra human-use review (W13): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
 ## Hosted CI
 

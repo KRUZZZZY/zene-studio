@@ -141,6 +141,12 @@ mod layers;
 // Wave 4, W16: the project notes.
 #[cfg(unix)]
 pub mod w16;
+/// W13 (wave 4): folder routing and summary clips, track versions, the Pattern Editor's tracks.
+#[cfg(unix)]
+pub mod w13;
+/// W13: a clip's gain envelope, pre-fades, snap point, link groups, and the arranger's view preferences.
+#[cfg(unix)]
+mod w13_clip;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -989,7 +995,7 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) => {
+                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w13_clip::noop(cmd, &r) => {
                         st.project.modified = before.modified;
                         Ok(r)
                     }

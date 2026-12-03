@@ -159,6 +159,10 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
                 None => Effect::Dirty(vec![Scope::Loop]),
             };
         }
+        // W13: a controller lane written as automation makes (or fills) an automation track the arguments do not name.
+        "clip.controllers_to_automation" => {
+            return Effect::Dirty([Scope::Tracks, Scope::Mixer].into_iter().chain(p.tracks.iter().map(|t| Scope::Clips(t.id.clone()))).collect());
+        }
         "track.rename" => return set(str_arg(args, "track").zip(args["name"].as_str()).map(|(t, n)| SetField::TrackName(t.into(), n.into()))),
         // A mute on a track another's solo silences does not do what its arguments say (measured,
         // Q050-511: its own mute is not kept), so the track list is reread rather than set.
@@ -221,6 +225,12 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
         // Adding, removing or rerouting tracks can make or take channels; solo rewrites other tracks' mutes.
         // W7: a region freeze cuts and mutes the clips at its edges.
         "freeze" if str_arg(args, "track").is_some() => Effect::Dirty([vec![Scope::Tracks, Scope::Mixer], clip_scopes(cmd, args, p)].concat()),
+        // W13: a folder's summary-clip edits and a version switch change clips the arguments do not name.
+        "track" if cmd.starts_with("track.folder_span_") || matches!(cmd, "track.folder_move" | "track.version_switch") => {
+            Effect::Dirty(p.tracks.iter().map(|t| Scope::Clips(t.id.clone())).chain([Scope::ClipStates]).collect())
+        }
+        // W13: the Pattern Editor's own tracks are not song tracks; its first track makes the song's first pattern track.
+        "pattern" => Effect::Dirty(vec![Scope::Tracks]),
         "track" | "bus" | "vca" | "freeze" => Effect::Dirty(vec![Scope::Tracks, Scope::Mixer]),
         // W7: take lanes, warp maps and baked sample edits change one track's clips (lane tags,
         // windows, frames); a detection writes the tempo map.

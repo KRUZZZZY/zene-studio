@@ -27,7 +27,9 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W12: the Studio tab's reads take their enumerations from the one catalogue through this link.
     "livecode", "collab", "link", "clock", "surface", "osc", "theme", "session", "automation", "device", "mts",
     // W9: the chain canvas's wiring.
-    "patcher"];
+    "patcher",
+    // W13: the Arrangement panel's views (`arr13.rs`).
+    "pattern", "clip", "comp", "range", "arrangement", "transport", "video"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).
@@ -67,6 +69,8 @@ pub struct DeskUi {
     pub instr: crate::instrument_ui::InstrUi,
     /// W9: the Rack, Canvas, Drums, Synth and Clip FX views (`rack_ui.rs`).
     pub rack: crate::rack_ui::RackUi,
+    /// W13: the Arrangement panel's views (`arr13.rs`).
+    pub w13: crate::arr13::Ui,
 }
 
 impl DeskUi {
