@@ -41,12 +41,19 @@
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "Ladspa2LMMS.h"
 #include "PluginFactory.h"
 
 using namespace lmms;
 
 namespace
 {
+
+//! The LADSPA label of this test's own valid-effect fixture: tests/CMakeLists.txt's
+//! catalogue_ladspa_fixture, built from tests/src/plugins/PartialInitFailureLadspa.cpp. It is one
+//! audio input and one audio output with LADSPA_PROPERTY_HARD_RT_CAPABLE - the shape Ladspa2LMMS
+//! classifies as a valid effect, whatever the machine has installed in its own LADSPA directories.
+constexpr char LadspaFixtureLabel[] = "partial_init_failure";
 
 //! The entries of one format and kind that \a list holds, in order.
 QList<ControlDeviceEntry> entriesOf(const QList<ControlDeviceEntry>& list, const QString& format, const QString& kind)
@@ -57,6 +64,20 @@ QList<ControlDeviceEntry> entriesOf(const QList<ControlDeviceEntry>& list, const
 		if (entry.format == format && entry.kind == kind) { out.append(entry); }
 	}
 	return out;
+}
+
+//! True when the LADSPA manager's own valid-effect list carries the fixture, i.e. when the entry
+//! this regression asserts on really exists in the category the catalogue's loadable flag is about
+//! (not as an invalid effect, and not only because some other library happened to be installed).
+bool fixtureIsAValidLadspaEffect()
+{
+	Ladspa2LMMS* manager = Engine::getLADSPAManager();
+	if (manager == nullptr) { return false; }
+	for (const sortable_plugin_t& plugin : manager->getValidEffects())
+	{
+		if (plugin.second.second == QLatin1String(LadspaFixtureLabel)) { return true; }
+	}
+	return false;
 }
 
 //! True when plugin.load's own module resolution accepts \a entry - i.e. when the host it names is in
@@ -261,12 +282,19 @@ private slots:
 		QVERIFY2(!controlPluginIsInstantiable(QStringLiteral("ladspaeffect"), &hostError),
 			"the stand-in plug-in directory should carry no ladspaeffect host");
 
+		// The regression is about a valid LADSPA effect the picker offers without its host, so the
+		// fixture must be here before any of it counts: LADSPA_PATH carries the target's own module,
+		// so this cannot pass merely because this machine has no LADSPA effects installed.
+		QVERIFY2(fixtureIsAValidLadspaEffect(),
+			qPrintable(QStringLiteral("the valid LADSPA effect fixture '%1' (%2) was not discovered, so "
+				"this regression would prove nothing")
+				.arg(QLatin1String(LadspaFixtureLabel), QString::fromUtf8(CATALOGUE_LADSPA_FIXTURE_PATH))));
 		const QList<ControlDeviceEntry> effects = entriesOf(controlDeviceCatalogue(),
 			QStringLiteral("ladspa"), QStringLiteral("effect"));
 		bool fixtureFound = false;
 		for (const ControlDeviceEntry& entry : effects)
 		{
-			if (entry.name == QLatin1String("partial_init_failure")) { fixtureFound = true; }
+			if (entry.name == QLatin1String(LadspaFixtureLabel)) { fixtureFound = true; }
 			ControlResult error;
 			QVERIFY2(!resolvesToItsHost(entry, &error),
 				qPrintable(QStringLiteral("LADSPA effect '%1' resolved to a host in a build without one")
@@ -276,7 +304,7 @@ private slots:
 				qPrintable(QStringLiteral("LADSPA effect '%1' (%2) is listed as loadable although this build "
 					"has no ladspaeffect host: plugin.load refuses it").arg(entry.name, entry.displayName)));
 		}
-		QVERIFY2(fixtureFound, "the valid LADSPA effect fixture must be present");
+		QVERIFY2(fixtureFound, "the valid LADSPA effect fixture is not in the catalogue's LADSPA effects");
 
 		// A missing effect host changes nothing for the other LADSPA kinds: they have no host of their
 		// own and were never loadable.
@@ -298,6 +326,7 @@ private slots:
 		QVERIFY2(listed.ok, qPrintable(listed.errorMessage));
 
 		int offered = 0;
+		int fixtures = 0;
 		for (const QJsonValue& value : listed.result.value(QStringLiteral("devices")).toArray())
 		{
 			const QJsonObject device = value.toObject();
@@ -307,12 +336,16 @@ private slots:
 			QVERIFY2(controlDeviceById(device.value(QStringLiteral("id")).toString(), &entry, &index, &lookup),
 				qPrintable(lookup.errorMessage));
 			QCOMPARE(device.value(QStringLiteral("loadable")).toBool(), entry.loadable);
+			if (entry.name == QLatin1String(LadspaFixtureLabel)) { ++fixtures; }
 			if (entry.kind == QLatin1String("effect")
 				&& device.value(QStringLiteral("loadable")).toBool())
 			{
 				++offered;
 			}
 		}
+		// The listing must carry the fixture the regression is about - a listing with no LADSPA row
+		// at all would satisfy "nothing loadable" without testing anything.
+		QCOMPARE(fixtures, 1);
 		QCOMPARE(offered, 0);
 	}
 };
