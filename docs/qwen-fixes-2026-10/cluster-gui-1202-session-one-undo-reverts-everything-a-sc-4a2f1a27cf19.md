@@ -130,7 +130,9 @@ cd $W/tests && ZENE_REPRO_FIXTURE=$S/fixtures/lua/add-two-tracks.lua PYTHONPATH=
   python3 -u $L/repro-patternstore-undo.py $W/build/zene > $L/repro-7.log 2>&1; echo EXIT=$?
                                                                         # EXIT=0, every check ok, "=== PASS ==="
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
-  > $L/feature-check-1.log 2>&1; echo EXIT=$?                           # EXIT=0, "RESULT: PASS"
+  > $L/feature-check-1.log 2>&1; echo EXIT=$?                           # EXIT=0, "RESULT: PASS" (0 changed files)
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
+  > $L/feature-check-2.log 2>&1; echo EXIT=$?                           # EXIT=0, "RESULT: PASS" (1 changed file: this report)
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
   gui-1202-session-one-undo-reverts-everything-a-sc-4a2f1a27cf19 > $L/submit-check-1.log 2>&1; echo EXIT=$?
                                                                         # EXIT=0, "RESULT: PASS - submit"
@@ -147,7 +149,8 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
 RESULT: PASS - submit
 ```
 
-`feature-check-1.log` (EXIT=0), `0 changed files`, base `30e677844`:
+`feature-check-1.log` (EXIT=0), `0 changed files`, and `feature-check-2.log` (EXIT=0) re-run with this
+report committed, `1 changed files`, base `30e677844`:
 
 ```
   PASS  fork-sources            exit 0
@@ -163,7 +166,8 @@ RESULT: PASS
 
 No product file changed, so there was nothing to build and no regression test to add: the binary is this
 worktree's already-built `build/zene` at the branch's own commit (`30e677844`), and `git status` was clean
-when it was driven.
+when it was driven. `feature-check-2.log` is the same gate with the report as the branch's only changed
+file, so the registration gates are green on the state a reviewer receives.
 
 ## What the sweep fixture should do (outside this repository)
 
