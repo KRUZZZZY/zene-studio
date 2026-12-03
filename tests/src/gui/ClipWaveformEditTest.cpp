@@ -254,6 +254,24 @@ QColor mostCommon(const QImage& image, const QRect& area)
 	return common;
 }
 
+//! The columns of @a area holding a STROKE of the name: @a minRows or more ink pixels. A letter's stem is
+//! several rows tall; the overlays' single-row dashes and dots are not letters.
+int strokeColumns(const QImage& image, const QRect& area, const QColor& ink, int minRows)
+{
+	int columns = 0;
+	const QRect inside = area.intersected(image.rect());
+	for (int x = inside.left(); x <= inside.right(); ++x)
+	{
+		int rows = 0;
+		for (int y = inside.top(); y <= inside.bottom(); ++y)
+		{
+			if (image.pixelColor(x, y) == ink) { ++rows; }
+		}
+		if (rows >= minRows) { ++columns; }
+	}
+	return columns;
+}
+
 //! Where the name's ink appears in @a area, for a failure message: "x,y #rrggbb" per pixel, at most 8.
 QString inkPixelsReport(const QImage& image, const QRect& area, const QColor& ink)
 {
@@ -841,9 +859,9 @@ private slots:
 		//    clip's own border columns are not the name (the ink colour can be the border's own black).
 		const QRect beforeHandle(ClipView::BORDER_WIDTH, band.top(),
 			fadeIn.first() - ClipView::BORDER_WIDTH, band.height());
-		const int besideHandle = inkedPixels(image, beforeHandle, ink);
+		const int besideHandle = strokeColumns(image, beforeHandle, ink, 4);
 		QVERIFY2(besideHandle == 0, qPrintable(QStringLiteral(
-			"%1 name pixels are drawn at or left of the fade-in handle (columns %2..%3): %4")
+			"%1 letters are drawn at or left of the fade-in handle (columns %2..%3): %4")
 			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())
 			.arg(inkPixelsReport(image, beforeHandle, ink))));
 
