@@ -3202,6 +3202,9 @@ tests/src/gui/TrackRouteDropTest.cpp
 # cluster new-p21-165: a file browser tree destroyed with a preview playing stops it, and one torn down
 # after the engine drops its handle instead of asking the deleted engine to remove it (fork-NEW).
 tests/src/gui/FileBrowserPreviewTeardownTest.cpp
+# gui-1202: the picker FileDialog opens (File > Run Script and the three static helpers) shows itself
+# raised and activated, so it cannot sit behind the main window on a desktop with no window manager.
+tests/src/gui/FileDialogRaiseTest.cpp
 tests/src/gui/StemSplitBackgroundTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
 tests/src/gui/XyPadPairTest.cpp

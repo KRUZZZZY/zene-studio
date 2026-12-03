@@ -23,6 +23,7 @@
  */
 
 #include <QList>
+#include <QShowEvent>
 #include <QUrl>
 #include <QListView>
 #include <QStandardPaths>
@@ -36,6 +37,18 @@
 
 namespace lmms::gui
 {
+
+namespace
+{
+
+#ifdef LMMS_TESTING
+//! Test seam: the dynamic property FileDialog::showEvent sets when it puts a picker on top of the window
+//! it belongs to, read by tests/src/gui/FileDialogRaiseTest.cpp. The offscreen platform keeps no stacking
+//! order and activates a dialog on its own, so the record of the request is the part a test can hold.
+constexpr auto kShownOnTopProperty = "pickerShowOnTop";
+#endif
+
+} // namespace
 
 
 FileDialog::FileDialog( QWidget *parent, const QString &caption,
@@ -102,6 +115,23 @@ FileDialog::FileDialog( QWidget *parent, const QString &caption,
 #endif
 
 	setSidebarUrls(urls);
+}
+
+
+void FileDialog::showEvent(QShowEvent* event)
+{
+	QFileDialog::showEvent(event);
+	// The window is mapped by now, so this is the moment a picker can be put on top of the window it belongs
+	// to: raise() alone needs one, and activateWindow() gives it the keyboard. Nothing did this before, so a
+	// picker was only ever shown by the modal loop in exec() - already modal, asking for nothing - and under a
+	// bare window manager (the sweep's session runs none) it stayed behind the main window until it was raised
+	// by hand (gui-1202). ClipEffectsDialog, SafeStartPrompt and PluginQuarantineDialog raise their windows the
+	// same way.
+	raise();
+	activateWindow();
+#ifdef LMMS_TESTING
+	setProperty(kShownOnTopProperty, true);
+#endif
 }
 
 

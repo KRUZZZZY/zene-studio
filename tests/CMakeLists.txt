@@ -1641,6 +1641,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/FileBrowserPreviewTeardownTest.cpp
 	# File revealing uses xdg-open when the MIME query cannot find a directory handler.
 	src/gui/FileRevealerTest.cpp
+	# gui-1202: every entry point into FileDialog (File > Run Script and the three static helpers) shows
+	# its picker raised and activated, so it cannot open behind the main window on a desktop with no WM.
+	src/gui/FileDialogRaiseTest.cpp
 	# The song editor's Views menu: visibility sets applied, all tracks shown, saved, removed.
 	src/gui/VisibilitySetMenuTest.cpp
 	# Edit > Capture MIDI names what the retrospective capture window holds.
@@ -4686,6 +4689,7 @@ set_tests_properties(BrowserTagMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=
 set_tests_properties(BrowserDragUrlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileSearchJobTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileBrowserPreviewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(FileDialogRaiseTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VisibilitySetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CaptureMidiMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ProjectContainerSaveAsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
