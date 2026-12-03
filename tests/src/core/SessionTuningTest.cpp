@@ -1435,6 +1435,77 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(directlyConstructed.getOctave(60), 178956975);
 	}
 
+	//! A saved keymap whose first_key is above its last_key used to load as an
+	//! empty range: getDegree() rejected every key, so the whole instrument went
+	//! silent. The .kbm loader refuses such a file (SessionTuningScala's
+	//! keyBoundsOf); a project element cannot be refused here, so the stored
+	//! endpoints are read in order and every key between them stays mapped.
+	void aKeymapWithReversedLoadedBoundsKeepsItsKeysMapped()
+	{
+		QDomDocument document(QStringLiteral("keymap-test"));
+
+		// first_key 100, last_key 10: the two endpoints of one range, stored reversed.
+		QDomElement reversed = document.createElement(QStringLiteral("keymap"));
+		document.appendChild(reversed);
+		reversed.setAttribute(QStringLiteral("first_key"), 100);
+		reversed.setAttribute(QStringLiteral("last_key"), 10);
+		reversed.setAttribute(QStringLiteral("middle_key"), 60);
+		reversed.setAttribute(QStringLiteral("base_key"), 69);
+		reversed.setAttribute(QStringLiteral("base_freq"), 440.0);
+		for (int degree = 0; degree < 12; ++degree)
+		{
+			QDomElement degreeElement = document.createElement(QStringLiteral("degree"));
+			degreeElement.setAttribute(QStringLiteral("value"), degree);
+			reversed.appendChild(degreeElement);
+		}
+
+		Keymap loaded;
+		loaded.loadSettings(reversed);
+		QCOMPARE(loaded.getFirstKey(), 10);
+		QCOMPARE(loaded.getLastKey(), 100);
+		QVERIFY2(loaded.getDegree(60) != -1, "a reversed key range left every key unmapped");
+		QVERIFY(loaded.getDegree(10) != -1);
+		QVERIFY(loaded.getDegree(100) != -1);
+		QCOMPARE(loaded.getDegree(9), -1);	// still outside the stored endpoints
+		QCOMPARE(loaded.getDegree(101), -1);
+
+		// Re-saving writes the ordered pair, so the broken one does not come back.
+		QDomDocument savedDocument(QStringLiteral("keymap-save"));
+		QDomElement saved = savedDocument.createElement(QStringLiteral("keymap"));
+		savedDocument.appendChild(saved);
+		loaded.saveSettings(savedDocument, saved);
+		QCOMPARE(saved.attribute(QStringLiteral("first_key")).toInt(), 10);
+		QCOMPARE(saved.attribute(QStringLiteral("last_key")).toInt(), 100);
+
+		// A limit outside the MIDI range is still clamped first: 5000/-5 is 127/0.
+		QDomElement extreme = document.createElement(QStringLiteral("keymap"));
+		document.appendChild(extreme);
+		extreme.setAttribute(QStringLiteral("first_key"), 5000);
+		extreme.setAttribute(QStringLiteral("last_key"), -5);
+		extreme.setAttribute(QStringLiteral("middle_key"), 60);
+		extreme.setAttribute(QStringLiteral("base_key"), 69);
+		extreme.setAttribute(QStringLiteral("base_freq"), 440.0);
+		loaded.loadSettings(extreme);
+		QCOMPARE(loaded.getFirstKey(), 0);
+		QCOMPARE(loaded.getLastKey(), 127);
+		QCOMPARE(loaded.getDegree(0), 0);		// no degrees: linear 1:1 mapping
+		QCOMPARE(loaded.getDegree(127), 127);
+
+		// A pair that is already in order is stored exactly as it was.
+		QDomElement ordered = document.createElement(QStringLiteral("keymap"));
+		document.appendChild(ordered);
+		ordered.setAttribute(QStringLiteral("first_key"), 36);
+		ordered.setAttribute(QStringLiteral("last_key"), 96);
+		ordered.setAttribute(QStringLiteral("middle_key"), 60);
+		ordered.setAttribute(QStringLiteral("base_key"), 69);
+		ordered.setAttribute(QStringLiteral("base_freq"), 440.0);
+		loaded.loadSettings(ordered);
+		QCOMPARE(loaded.getFirstKey(), 36);
+		QCOMPARE(loaded.getLastKey(), 96);
+		QCOMPARE(loaded.getDegree(35), -1);
+		QCOMPARE(loaded.getDegree(36), 36);
+	}
+
 	//! The recorded undo step restores the Scale/Keymap the table was BUILT from,
 	//! not just the frequencies: stateJson() carries the table alone, so without
 	//! this mts.get_state kept reporting the scale an undone load had installed.
