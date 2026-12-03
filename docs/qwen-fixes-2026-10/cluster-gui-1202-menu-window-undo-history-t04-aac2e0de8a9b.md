@@ -112,7 +112,7 @@ feature-check kads-gui-1202-menu-window-undo-history-t04-aac2e0de8a9b (base 30e6
 ```
 
 No registration change: `src/gui/UndoHistoryPanel.cpp` is already a fork file (`tests/fork-sources.txt:2512`),
-and the test file is already registered (`tests/CMakeLists.txt:1546`). No new file was added.
+and the test file is already registered (`tests/CMakeLists.txt:1546-1547`). No new file was added.
 
 ## GUI harness
 
