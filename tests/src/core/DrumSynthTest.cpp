@@ -350,6 +350,12 @@ private slots:
 
 	void emptyEnvelopeFieldIgnoresAnEarlierParse();
 
+	/*! An envelope whose value carries no point pair at all (a single number,
+	 *  no comma) has no time point. Its time must be zero, not the duration the
+	 *  file rendered just before: the envelope rows are thread local and outlive
+	 *  one file. */
+	void unpairedEnvelopeValueUsesZeroTime();
+
 	void noiseBandStepCountStaysDefinedForOutOfRangeQuotients();
 
 	void negativeNoiseBandFrequencyRendersLikeTheBandOff();

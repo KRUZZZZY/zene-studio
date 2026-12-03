@@ -87,15 +87,28 @@ std::vector<float> generatedHall(float rate, std::uint32_t seed)
 	return impulse;
 }
 
-//! @a impulse scaled to unit energy, so a long and a short response sound about as loud.
+//! A non-finite sample (NaN, infinity) of a decoded response has no meaning as a filter tap: it becomes silence.
+void dropNonFinite(std::vector<float>* channel)
+{
+	for (float& x : *channel)
+	{
+		if (!std::isfinite(x)) { x = 0.f; }
+	}
+}
+
+//! @a impulse scaled to unit energy, so a long and a short response sound about as loud. The gain of a very
+//! quiet response (a denormal one-frame impulse) is far beyond the largest float, so it is applied in double
+//! and only each scaled sample, which is back in range, is narrowed.
 void normalise(std::vector<float>* left, std::vector<float>* right)
 {
+	dropNonFinite(left);
+	dropNonFinite(right);
 	double energy = 0.0;
 	for (const float x : *left) { energy += static_cast<double>(x) * x; }
 	for (const float x : *right) { energy += static_cast<double>(x) * x; }
-	const auto gain = static_cast<float>(energy > 0.0 ? 1.0 / std::sqrt(energy / 2.0) : 1.0);
-	for (float& x : *left) { x *= gain; }
-	for (float& x : *right) { x *= gain; }
+	const double gain = energy > 0.0 ? 1.0 / std::sqrt(energy / 2.0) : 1.0;
+	for (float& x : *left) { x = static_cast<float>(x * gain); }
+	for (float& x : *right) { x = static_cast<float>(x * gain); }
 }
 
 //! @a decoded at @a rate Hz, through the engine's band-limited (windowed-sinc) resampler: a linear one folds a

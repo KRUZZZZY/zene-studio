@@ -26,6 +26,7 @@
 
 #include <QActionGroup>
 #include <QComboBox>
+#include <QHash>
 #include <QImage>
 #include <QJsonArray>
 #include <QPainter>
@@ -100,6 +101,32 @@ Note* noteAt(MidiClip* clip, int position, int key)
 		if (note->pos().getTicks() == position && note->key() == key) { return note; }
 	}
 	return nullptr;
+}
+
+//! How many pixels of @a band differ from the colour that fills most of it: the glyphs of a label drawn
+//! there, and none at all when the row painted no label.
+int inkPixels(const QImage& image, const QRect& band)
+{
+	QHash<QRgb, int> counts;
+	for (int y = band.top(); y <= band.bottom(); ++y)
+	{
+		for (int x = band.left(); x <= band.right(); ++x) { ++counts[image.pixel(x, y)]; }
+	}
+	QRgb face = 0;
+	int most = -1;
+	for (auto it = counts.cbegin(); it != counts.cend(); ++it)
+	{
+		if (it.value() > most) { most = it.value(); face = it.key(); }
+	}
+	int ink = 0;
+	for (int y = band.top(); y <= band.bottom(); ++y)
+	{
+		for (int x = band.left(); x <= band.right(); ++x)
+		{
+			if (image.pixel(x, y) != face) { ++ink; }
+		}
+	}
+	return ink;
 }
 
 //! Counts the paints one widget receives. A test drains the queue, acts, and pumps it again: what a paint
@@ -519,6 +546,51 @@ private slots:
 		const QColor third = rowColour(image, 64, kKeyBarProbe);
 		QVERIFY2(root != third, qPrintable(QStringLiteral("the tonic's key mark (%1) must differ from another in-scale "
 			"key's (%2)").arg(root.name(), third.name())));
+	}
+
+	//! gui-1201-session-notes-d-pr1: below 16 px rows the key column names only the C of each octave, so a
+	//! fold whose keys hold no C at all (D major: D E F# G A B C#) left the column with no name on any row
+	//! while the notes kept theirs. The first row shown whole now carries the reference, and rows tall
+	//! enough name every key as before.
+	void theKeyColumnNamesARowWhenNoCIsOnScreen()
+	{
+		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
+		QVERIFY(keyboard != nullptr && keyboard->isVisible());
+		NoteGrid& g = m_editor->state().grid;
+		g.setRowHeight(14);  // the default: shorter than the 16 px at which every key is named
+		// The probe's own control: at this row height a C row IS named, so ink in a row is a label.
+		highlightCMajorFrom(60);
+		const QImage named = keyboard->grab().toImage();
+		QVERIFY2(inkPixels(named, labelBand(named, 60)) > 0, "C5's row carries its name at 14 px rows");
+		foldToDMajorFromTheToolbar();
+		g.setScrollY(0);
+		emit m_editor->stateChanged();
+		const QImage image = keyboard->grab().toImage();
+		const int top = g.rows()[0];
+		const int plain = firstWhiteKeyBelow(g, 0);
+		QVERIFY2(!NoteGrid::isBlackKey(top) && plain > 0, "the two probe rows are white keys, filled with one colour");
+		QVERIFY2(inkPixels(image, labelBand(image, top)) > 0,
+			qPrintable(QStringLiteral("no row of the key column is named: %1 (the top row) and %2 are both blank")
+				.arg(NoteGrid::keyName(top), NoteGrid::keyName(plain))));
+		QVERIFY2(inkPixels(image, labelBand(image, plain)) == 0, "only the reference row is named, not every row");
+		g.setRowHeight(24);  // taller rows name every key, the reference row or not
+		emit m_editor->stateChanged();
+		const QImage tall = keyboard->grab().toImage();
+		QVERIFY2(inkPixels(tall, labelBand(tall, plain)) > 0, "a 24 px row carries its key's name");
+	}
+
+	void anOffscreenCDoesNotHideTheKeyReference()
+	{
+		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
+		QVERIFY(keyboard != nullptr && keyboard->isVisible());
+		NoteGrid& g = m_editor->state().grid;
+		g.setRowHeight(14);
+		g.setScrollY(g.rowOfKey(71) * 14);
+		keyboard->resize(keyboard->width(), 11 * 14);
+		emit m_editor->stateChanged();
+		QCOMPARE(g.yOfKey(60), keyboard->height());
+		const QImage image = keyboard->grab().toImage();
+		QVERIFY2(inkPixels(image, labelBand(image, 71)) > 0, "an offscreen C must not suppress the visible reference");
 	}
 
 	void anAgentsEditShowsAtOnce()
@@ -1278,6 +1350,40 @@ private:
 		g.setScaleMask(cMajor, 0);
 		g.setScrollY(g.rowOfKey(key) * g.rowHeight());
 		emit m_editor->stateChanged();
+	}
+
+	//! The grid's scale context set to D major (root D), which holds no C at all, and the fold to that scale
+	//! clicked on the toolbar's own button - the path a user takes, not setFold.
+	void foldToDMajorFromTheToolbar()
+	{
+		static const std::array<bool, 12> dMajor{false, true, true, false, true, false, true, true, false, true, false, true};
+		NoteGrid& g = m_editor->state().grid;
+		g.setScaleMask(dMajor, 2);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to scale"));
+		QVERIFY2(fold != nullptr && fold->isVisible(), "the toolbar shows the fold button");
+		QTest::mouseClick(fold, Qt::LeftButton, Qt::NoModifier, fold->rect().center());
+		QCOMPARE(g.fold(), NoteFold::Scale);
+		QVERIFY2(g.rowOfKey(60) < 0, "D major holds no C, so no row of the fold can name an octave");
+	}
+
+	//! Where @a key's name is painted in @a image: past the scale mark (6 px at most) and inside the row's
+	//! own fill, so a white row's label band holds its glyphs and nothing else.
+	QRect labelBand(const QImage& image, int key) const
+	{
+		const NoteGrid& g = m_editor->state().grid;
+		return QRect(6, g.yOfKey(key) + 1, image.width() - 11, std::max(1, g.rowHeight() - 3));
+	}
+
+	//! The first white key below row @a row of the fold, or -1: a black key's face starts a third of the way
+	//! in, so only a white row is filled with one colour across the label band.
+	static int firstWhiteKeyBelow(const NoteGrid& g, int row)
+	{
+		for (int r = row + 1; r < g.rowCount(); ++r)
+		{
+			const int key = g.rows()[static_cast<std::size_t>(r)];
+			if (!NoteGrid::isBlackKey(key)) { return key; }
+		}
+		return -1;
 	}
 
 	void drag(const QPoint& from, const QPoint& to, Qt::KeyboardModifiers mods = Qt::NoModifier)

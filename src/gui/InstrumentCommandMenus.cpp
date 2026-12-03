@@ -107,6 +107,9 @@ ListSpec layerZones(const QString& track)
 	// asks for them with rack.layer_zone_set, which writes the zone back at its own index, so Enter and a
 	// double-click on a row edit it (theme 18) instead of dropping the zone.
 	RowAction edit = act("Edit...", "rack.layer_zone_set", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where, true);
+	// gui-1201: the list names the zone and its ranges; the form says the edit in words, so it leaves the
+	// raw command id off its foot (CommandCall::showCommandId, as the launcher's Grid Size... does).
+	edit.showCommandId = false;
 	RowAction remove = act("Remove", "rack.layer_zone_remove", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where);
 	remove.confirm = true;
 	remove.caution = QObject::tr("A layer left with no zone plays no note.");
