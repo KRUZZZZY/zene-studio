@@ -66,7 +66,30 @@ Gates: see the Self-check section.
 
 ## Self-check
 
-(filled in below after the final gate and submit_check runs)
+- Fails without the fix, passes with it: step 4b above. With `include/RingBuffer.h` and `src/core/RingBuffer.cpp`
+  reverted, `ctest -R RingBufferCursorTest` EXIT=8 (writeWithOffsetNearFrameCountMaxLandsModuloSize and
+  writeAddingWithHugeOffsetLandsModuloSize FAIL!); with the fix re-applied EXIT=0. The test builds in both states
+  (it uses only the public RingBuffer API plus the separate pure header `RingBufferCursor.h`, which is not part of the
+  reverted diff). The pure-helper slots check the new header directly and pass in both states by design.
+- Deterministic: no clock, sleep, thread or randomness. Inputs are fixed constants (ring of 1'000'003 frames, offsets
+  `f_cnt_t` max and max-1, synthetic capacities 6'000'000'007 and `SIZE_MAX - 10`); expected values are computed with
+  `unsigned __int128` arithmetic. Nothing above UINT_MAX is allocated.
+- Cause and completeness: the cause is the 32-bit cursor plus summed offset/length arithmetic. Every sibling in
+  RingBuffer.cpp was converted: `advance`, `pop`, `movePosition`, both `read` forms, `write`, `writeAdding`,
+  `writeAddingMultiplied`, `writeSwappedAddingMultiplied` (the millisecond/float overloads delegate to the frame
+  forms), the two constructors, both `changeSize` overloads and `updateSamplerate` (all via `checkedBufferSize`,
+  before any buffer is freed). Other RingBuffer users (MultitapEcho, PluginPortsMigration, RecordRingBuffer tests)
+  were rebuilt against the changed header; RecordRingBufferTest and MultitapEchoBoundsTest passed
+  (test-green-1.log).
+- No collateral damage: the public API and signatures are unchanged; no saved-data format is involved. The only new
+  rejection is an empty ring or one smaller than a period, which `size + fpp` cannot produce for a real engine
+  (fpp > 0), so no legitimate caller is rejected; the other limits (period overflow, SIZE_MAX / sizeof(SampleFrame))
+  already existed. Audio thread: nothing allocates, locks, waits or logs; the new helpers are inline integer
+  arithmetic.
+- Verdict is FIXED, not ALREADY-FIXED / FALSE-POSITIVE.
+- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS (gates-2.log; the first run, gates-1.log, failed
+  fork-sources/all-sources-reproduce only because the new files were still untracked). Completion check
+  `submit_check.py` EXIT=0, RESULT: PASS (submit-1.log).
 
 ## Other findings
 
