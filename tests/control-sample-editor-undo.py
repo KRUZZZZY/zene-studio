@@ -13,10 +13,11 @@
 
 The editor's buttons run sample.edit_range, and Ctrl+Z (control.undo) restores the clip's source.
 The editor keeps a thumbnail of that source, so it must be told when the source changes under it:
-this driver starts the REAL `zene` binary headless, opens the editor on a bounced clip
-(window.sample_editor), deletes a range with sample.edit_range - the very command the Delete
-button runs - and proves the open editor follows the edit and then the undo (its `frames`), and
-renders the editor as `window.screenshot` (window "active") after the undo.
+this driver starts the REAL `zene` binary headless, opens the editor on a clip
+(window.sample_editor) on a generated tone, applies Fade In with sample.edit_range - the very command
+the Fade In button runs - then control.undo, and captures the open editor with `window.screenshot`
+(window "active") before the fade, after it and after the undo: the faded capture must differ from the
+original and the restored one must equal it.
 
 Usage: QT_QPA_PLATFORM=offscreen python3 control-sample-editor-undo.py <zene> [<screenshot dir>]
 Exit 0 only when every check held.
@@ -28,39 +29,45 @@ import sys
 import control_socket_harness as H
 from freeze_bounce_evidence import Recorder, Session, report_results
 
-DELETED = 4000
+import hashlib
 
 
-def bounced_clip(session, outdir):
-    """A clip holding audio: a note rendered onto a new track."""
-    track = session.result("track.add", {"type": "instrument", "name": "Source"}).get("track")
-    clip = session.result("clip.add", {"track": track, "position": 0}).get("clip")
-    session.result("note.add", {"clip": clip, "key": 60, "position": 0, "length": 96, "velocity": 100})
-    bounced = session.result("bounce.land", {"track": track, "start": 0, "end": 192,
-                                             "out": os.path.join(outdir, "source.wav")})
-    tracks = session.result("arrangement.get_state").get("tracks", [])
-    clips = next((entry.get("clips", []) for entry in tracks if entry.get("id") == bounced.get("landed_track")), [])
-    return clips[0] if clips else ""
+def tone_clip(session):
+    """A clip on a sample track holding a generated tone (embedded audio, clearly non-silent)."""
+    track = session.result("track.add", {"type": "sample", "name": "Tone"}).get("track")
+    generated = session.result("sample.generate", {"track": track, "position": 0, "length": 192, "kind": "tone"})
+    return generated.get("clip") or "", generated.get("frames") or 0
 
 
-def check_undo_redraws(session, recorder, clip, shots):
-    opened = session.result("window.sample_editor", {"clip": clip, "from": 1000, "to": 1000 + DELETED,
-                                                     "unit": "samples"})
-    frames = opened.get("frames") or 0
-    recorder.check("the editor opens on the bounced clip's audio", frames > 1000 + DELETED, "reply=%r" % opened)
-    edited = session.result("sample.edit_range", {"clip": clip, "from": 1000, "to": 1000 + DELETED, "op": "delete"})
-    recorder.check("sample.edit_range deletes the range", "error" not in edited, "reply=%r" % edited)
-    after_edit = session.result("window.sample_editor", {"clip": clip})
-    recorder.check("the open editor follows the edit (it shows the shorter source)",
-                   after_edit.get("frames") == frames - DELETED, "frames=%r want=%r" % (after_edit.get("frames"), frames - DELETED))
+def shot(session, folder, name):
+    """window.screenshot of the focused window (the open Sample Editor); returns (path, sha256 of the PNG)."""
+    path = os.path.join(folder, name)
+    reply = session.result("window.screenshot", {"path": path, "window": "active"})
+    if "error" in reply or not os.path.isfile(path):
+        return path, ""
+    with open(path, "rb") as handle:
+        return path, hashlib.sha256(handle.read()).hexdigest()
+
+
+def check_undo_redraws(session, recorder, clip, frames, folder):
+    opened = session.result("window.sample_editor", {"clip": clip, "from": 0, "to": frames, "unit": "samples"})
+    recorder.check("the editor opens on the whole tone", opened.get("frames") == frames and opened.get("to") == frames,
+                   "reply=%r" % opened)
+    original = shot(session, folder, "1-original.png")
+    edited = session.result("sample.edit_range", {"clip": clip, "from": 0, "to": frames, "op": "fade_in"})
+    recorder.check("sample.edit_range fade_in (the Fade In button's command) applies", "error" not in edited,
+                   "reply=%r" % edited)
+    faded = shot(session, folder, "2-faded.png")
     undone = session.result("control.undo")
     recorder.check("control.undo is accepted", "error" not in undone, "reply=%r" % undone)
-    after_undo = session.result("window.sample_editor", {"clip": clip})
-    recorder.check("the open editor shows the restored source after the undo",
-                   after_undo.get("frames") == frames, "frames=%r want=%r" % (after_undo.get("frames"), frames))
-    shot = session.result("window.screenshot", {"path": os.path.join(shots, "sample-editor-after-undo.png"),
-                                                "window": "active"})
-    recorder.check("window.screenshot renders the editor after the undo", "error" not in shot, "reply=%r" % shot)
+    restored = shot(session, folder, "3-restored.png")
+    recorder.check("all three captures were written", all(entry[1] for entry in (original, faded, restored)),
+                   "shots=%r" % [original, faded, restored])
+    recorder.check("the open editor redraws the fade (faded differs from original)", faded[1] != original[1],
+                   "original=%s faded=%s" % (original[1], faded[1]))
+    recorder.check("the open editor redraws the undo (restored equals original, differs from faded)",
+                   restored[1] == original[1] and restored[1] != faded[1],
+                   "original=%s faded=%s restored=%s" % (original[1], faded[1], restored[1]))
 
 
 def main(argv):
@@ -75,10 +82,10 @@ def main(argv):
         H.wait_ready(instance, client, transcript)
         session = Session(client, transcript)
         shots = argv[2] if len(argv) > 2 else instance.tmp
-        clip = bounced_clip(session, instance.tmp)
-        recorder.check("a clip with audio exists", clip != "", "clip=%r" % clip)
+        clip, frames = tone_clip(session)
+        recorder.check("a clip with audio exists", clip != "" and frames > 0, "clip=%r frames=%r" % (clip, frames))
         if clip:
-            check_undo_redraws(session, recorder, clip, shots)
+            check_undo_redraws(session, recorder, clip, frames, shots)
         session.call("control.quit")
     report_results(recorder)
     if recorder.problems:

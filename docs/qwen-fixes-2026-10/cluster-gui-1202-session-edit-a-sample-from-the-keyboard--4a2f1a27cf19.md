@@ -45,11 +45,20 @@ Both use only code that exists on the base (journal undo, buttons, `grab()`); no
 
 The first RED run used the first version of the fade test (pixel compare against a pre-fade image); that comparison also failed after the fix, because it compared against a different image, so the test was rewritten to compare against an explicit redraw (`test-green-3.log` failure, `test-green-4.log` pass). The proof above (4b) is for the final tests.
 
-## GUI harness
+## GUI harness (round 2: visible, non-silent waveform)
 
-`tests/control-sample-editor-undo.py` (new) starts the real binary headless, bounces a clip, opens the editor with `window.sample_editor`, runs `sample.edit_range` delete (the Delete button's command), checks the open editor's `frames` followed the edit, `control.undo`, checks `frames` is restored, and takes `window.screenshot` (`window: "active"`): `$L/shots/sample-editor-after-undo.png`.
-Limits: the screenshot shows the Sample Editor after the undo, but the bounced audio is silent (flat waveform) and the selection is reset, so the picture does not show the waveform changing; the evidence is the `frames` checks and the unit tests. I did not run this driver against a binary with the fix reversed. It cannot press Ctrl+Z or click the Fade In button (no such socket command); the unit tests click the real buttons.
-Keyboard zoom, cursor and selection keys from the finding's control were not changed or re-tested here.
+Round 1's capture was a flat waveform from silent bounced audio and showed nothing. `tests/control-sample-editor-undo.py` now:
+starts the real binary headless, makes a clip with `sample.generate` (kind tone, embedded audio, full-height waveform), opens it with `window.sample_editor` over the whole range, takes `window.screenshot` (`window: "active"`, the open editor) as `1-original.png`, runs `sample.edit_range` `fade_in` over the whole range (the Fade In button's command) and captures `2-faded.png`, runs `control.undo` and captures `3-restored.png`. It asserts the faded PNG differs from the original and the restored PNG is byte-identical to the original.
+I viewed the captures: original and restored are a full-height solid waveform, faded is a triangle growing from zero; selection handles and fields (0 to 75600 smp) are visible in all three.
+
+| Run | Command (from `tests/`) | EXIT |
+|---|---|---|
+| Fixed build | `python3 control-sample-editor-undo.py ../build/zene $L/shots-green > $L/gui-driver-green.log` | 0 (7 checks ok; sha256 original = restored = 58b2885a..., faded = b9ce4b07...) |
+| Product diff reversed (`git apply -R $L/fix.patch`, `cmake --build build --target zene`, EXIT 0) | `python3 control-sample-editor-undo.py ../build/zene $L/shots-red > $L/gui-driver-red.log` | **1**: faded == original == restored (all 58b2885a...): the open editor never redrew, not even for the fade |
+| Fix re-applied (`git apply $L/fix.patch`), rebuilt `zene SampleEditorDialogTest` (EXIT 0) | `ctest -R '^SampleEditorDialogTest$'` in build/tests | 0 |
+| Fix re-applied | driver again, `$L/gui-driver-green-2.log` | 0 |
+
+`$L` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-edit-a-sample-from-the-keyboard--4a2f1a27cf19.r2/logs`. The driver cannot press Ctrl+Z or click the button (no socket command); the unit tests click the real buttons and call the journal's undo. Keyboard cursor/selection/zoom keys from the finding were not changed or re-tested.
 
 ## Self-check
 
@@ -65,4 +74,6 @@ Keyboard zoom, cursor and selection keys from the finding's control were not cha
 - `SampleClip::loadSettings` assigns `m_sample` in the `data` branch without the audio engine's changes guard that `setSampleBuffer`/`replaceSample` take (`SampleClip.cpp`, `m_sample = Sample(std::move(buffer))`). Not touched.
 - `NoFfmpegVideoClipsCompileCheck` failed in the family run: `VideoClipsTest.moc: No such file or directory` (stale build tree; unrelated).
 
-Delegation: Haiku ran the RED build/test, the first GREEN build/test and the two later dialog-test builds (reporting exit codes and FAIL lines, which I cross-checked against the logs); its fifth start was refused as spent, so I ran the 4b revert/rebuild and the family run myself.
+Delegation (round 1): Haiku ran the RED build/test, the first GREEN build/test and the two later dialog-test builds (reporting exit codes and FAIL lines, which I cross-checked against the logs); its fifth start was refused as spent, so I ran the 4b revert/rebuild and the family run myself.
+
+Delegation (round 2): none. The work was one driver rewrite and a revert/rebuild/run loop on a single build tree, smaller than a request, so I ran it myself.
