@@ -117,6 +117,39 @@ No command, result schema, description or reversibility row changed, so `Control
 request that was already refused (a duplicate) or refused for the wrong reason (a self edge), and the GUI's own
 cable path cannot produce either. `src/gui` is untouched.
 
+## Self-check
+
+* **The regression test FAILS with the product change reverted and PASSES with it.** Reverted with
+  `git diff -- src/core/ControlCommandsPatcherEdit.cpp > $L/fix.patch` (EXIT 0) and `git apply -R $L/fix.patch`
+  (EXIT 0), rebuilt (`11-build-red2.log`, EXIT 0) and ran `ctest -R '^PatcherCommandsTest$' --output-on-failure`:
+  **EXIT 8**, `12-test-red2.log` - "Actual (duplicate.errorKind): 5, Expected (InvalidArgs): 3" and the self
+  edge "the wiring has a cycle: this graph is a DAG ...". Re-applied (`git apply $L/fix.patch`, EXIT 0),
+  rebuilt (`13-build-green2.log`, EXIT 0), reran: **EXIT 0**, `14-test-green2.log` (1/1 passed).
+* **Deterministic.** No wall-clock timing, sleep, thread or injected timestamp: both slots call
+  `ControlRegistry::instance()->invoke("patcher.set_wiring", ...)` synchronously and compare (a) the reply's
+  `errorKind`/`errorMessage` and (b) `patcher.get_state` read back before and after (`QCOMPARE(readState(), before)`).
+  The only input is the fixture's two-effect legacy chain built in `initTestCase()`, and the device thread is
+  stopped there (`audioDev()->stopProcessing()`), so nothing races the assertions.
+* **At the cause and complete.** `validateWiring()` is the single gate before `EffectChain::setPatchWiring()`
+  (one caller, `ControlCommandsPatcherEdit.cpp:377`); the call is inserted at the position the header
+  (`ControlCommandsPatcherShared.h:65-70`) and `docs/PATCHER-GRAPH.md:81-82` document, so the wrong-kind and
+  wrong-diagnosis answers are replaced at their source rather than at the message. The GUI's cable path cannot
+  send a duplicate (`src/gui/PatcherCanvas.cpp:364` checks `indexOfEdge` first), and the undo inverse re-sends a
+  wiring the command previously accepted, so no sibling needed a change.
+* **No collateral damage.** Saved data does not pass through `validateWiring`: `EffectChain::loadPatchWiring()`
+  (`src/core/EffectChainPatcher.cpp:249`) and `PatchWiring::loadXml` are untouched, and
+  `PatcherWiringPersistenceTest` passes. No limit was added or moved (the MaxEdges bound is the existing slot's
+  and still passes). The only behaviour that changed is the two refusal answers: a duplicate is now
+  `invalid_args` naming the edge instead of `refused` naming nothing, and a self edge is `invalid_args` naming
+  the node instead of "the wiring has a cycle". Command ids, schemas, descriptions and reversibility rows are
+  unchanged, so `ControlCommandsSnapshot` and `ControlReversibilityTranscript` pass (`10-test-family.log`, EXIT 0).
+* **Verdict item (ALREADY-FIXED / FALSE-POSITIVE).** Not applicable: the verdict is FIXED, and the RED run above
+  is the proof that the behaviour was wrong on this branch.
+* **Sibling commands.** `patcher.get_state` is read-only and untouched - both slots read it before and after and
+  compare it byte for byte, which is also how "nothing written" is asserted. `patcher.set_wiring` is the command
+  that changed: its documented refusals (`invalid_args` for a repeated or self edge) now hold, its argument and
+  result schemas, its description and its A16 `snapshot` row are untouched.
+
 ## Other findings
 
 * `RoutingGraph::connect()` refuses `sourceId == destId` (`src/core/RoutingGraph.cpp:207`) although
