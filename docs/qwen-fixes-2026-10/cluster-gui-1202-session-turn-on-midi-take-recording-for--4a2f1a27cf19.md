@@ -6,76 +6,162 @@ gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19: FALSE-POSITIVE
 
 ## Verdict
 
-The finding says MIDI take recording caused the 2 late periods seen in sweep use
-`b-record-midi-takes-on` (run m0-train-60, chunk-07). Luna suggested the audio thread waited on
-the model-change mutex at `src/core/AudioEngine.cpp:1226`. Three pieces of evidence rule out both
-the cause and the attribution:
+The sweep counted 2 late periods while `b-record-midi-takes-on` ran (run m0-train-60, chunk-07).
+Round 1 showed that the finding's suggested cause, a wait on `m_changeMutex`, cannot raise that
+counter. The reviewer correctly pointed out that round 1 never showed what *did* raise it, and
+that nothing it measured could tell render work apart from scheduling.
 
-1. **The late-period counter cannot see lock wait.** The counter measures time from after the
-   lock is taken to the end of the render, so time spent waiting for the lock is not in it.
-2. **MIDI take recording adds no measurable work to the render period.** On the audio thread it
-   is one relaxed atomic store per period. The capture itself runs on the thread that delivers
-   the MIDI, not the render thread, and it takes no lock and allocates nothing.
-3. **The run's own timeline does not tie the late periods to recording or to notes.** The first
-   late period came before any note was played. The second note caused none. Three of the
-   chunk's seven late periods happened with the transport stopped and no recording at all.
+Round 2 measures that directly. A diagnostic probe drives the real render path
+(`AudioEngine::renderNextPeriod()`, a real TripleOscillator track) through the recording workflow,
+using the same control commands. For every period it records:
 
-The run used a shared machine (the sweep chunk ran next to other build sessions). Isolated late
-periods at this rate are scheduling jitter in a wall-clock measurement, not a defect in MIDI take
-recording. This report makes no product change and adds no regression test, because there is no
-defect to fix. The precedent is the same verdict for the matching cluster
-`gui-1201-session-launch-clips-from-the-session-vi-e7d694fc07a6`
-(docs/qwen-fixes-2026-10/cluster-gui-1201-session-launch-clips-from-the-session-vi-e7d694fc07a6.md).
+- wall time: the profiler's own `lastPeriodMicros`, which is what the late counter reads, plus the time around the call;
+- render-thread CPU (`CLOCK_THREAD_CPUTIME_ID`) and **process** CPU (`CLOCK_PROCESS_CPUTIME_ID`). Process CPU is an upper bound on all render work, worker threads included;
+- voluntary and involuntary context switches, and minor and major page faults (`getrusage(RUSAGE_THREAD)`);
+- the late-counter delta.
+
+Under contention a sampler also reads the render thread's kernel wait channel (`/proc/self/task/<tid>/wchan`), and a gdb run backtraces every futex wait the render thread makes.
+
+Results:
+
+1. **The workflow's render work cannot miss the deadline.** Quiet machine, 5 recording runs (3807
+   periods; arm, record, two notes, stop, commit): **0 late periods**, and 0 periods over budget
+   even when the mutex wait is included. The most render work in any period, from any phase, was
+   **1918 µs of process CPU against the 5804 µs budget**. The render thread made **0 allocations and 0 frees**.
+2. **Every late period we could produce is time the process was not running, not render work.**
+   Under forced CPU contention, 4 late periods appeared: 3 while recording and 1 in plain playback
+   with no take armed. All 4 had process CPU of 1382 µs or less, against 41 to 80 ms of wall time,
+   and all 4 had voluntary context switches (12 to 31). The wait-channel sampler shows the render thread
+   asleep in `folio_wait_bit_common` on instruction fetch (not in a syscall). That is a **major page fault**:
+   code pages of `lmms::Mixer::mixToChannel` and libm's `cosf` being read back from disk. It is not a lock and not DSP.
+   The 3 late periods counted with per-period page faults all have `majflt` ≥ 1. The 4th was measured before the fault counters were added.
+3. **Nothing specific to recording sleeps inside the counted window.** gdb caught only one futex
+   wait inside `renderNextPeriod`: the `m_changeMutex` lock at render entry, during Stop, behind
+   `MidiTakeRecorder::commitTrack`. That wait is before `m_profiler.startPeriod()`, so it is never
+   counted as late. Under contention plain `transport.stop` causes the same kind of wait in play mode
+   (61 ms and 42 ms). On the quiet machine it was about 3 µs.
+4. **The machine was under heavy memory pressure.** `free -m` during this session showed **24.7 GB of a
+   31 GB zram swap in use** and 2.6 GB of page cache, with several sessions sharing RAM. The render
+   threads run at normal priority: `QThread::TimeCriticalPriority` (`src/core/AudioEngine.cpp:558`) is
+   ignored on Linux (Qt docs, `QThread::setPriority`). Both mechanisms seen above, preemption and page-in
+   of evicted code, belong to this environment. Both also hit playback with recording off.
+5. **The sweep's own timeline agrees** (round 1, kept below). The first late period came while
+   recording with no note played and no input. 3 of the chunk's 7 late periods were counted with
+   the transport stopped.
+
+The two late periods from the original sweep can no longer be measured; the trace kept only the counter. What
+this evidence does exclude is a product defect in MIDI take recording.
+
+- **Render cost.** The workflow costs at most about a third of the budget in every phase.
+- **Recording adds no blocking point inside the counted window.** It makes no allocation or free and takes no lock there.
+- **What does produce late periods on this machine:** the render thread stops running, either preempted or
+  waiting for an evicted code page. That affects playback without recording too.
+
+No product code is changed and no regression test is added, because there is no defect to fix.
 
 ## Evidence
 
-### 1. The late counter excludes the mutex wait (code)
+### Code
 
-- `src/core/AudioEngine.cpp:1226`: `const auto lock = std::lock_guard{m_changeMutex};` is the
-  lock the finding names.
-- `src/core/AudioEngine.cpp:1236`: `m_profiler.startPeriod();` comes **after** the lock is taken.
-  `include/AudioEngineProfiler.h:48-51`: `startPeriod()` is `m_periodTimer.reset();`.
-- `src/core/AudioEngine.cpp:1311-1312`: `m_profiler.finishPeriod(...)` and then `noteLatePeriod()`.
-  `src/core/AudioEngineProfiler.cpp:49-50`: `m_lastPeriodMicros = m_periodTimer.elapsed();`.
-- `src/core/AudioEngine.cpp:1145-1146`: a period counts as late only when
-  `m_profiler.lastPeriodMicros()` is over the period budget.
+- `src/core/AudioEngine.cpp:1226` takes `m_changeMutex`. `:1236` then calls `m_profiler.startPeriod()`.
+  `:1311-1312` calls `finishPeriod` and then `noteLatePeriod()`. `:1145-1146` counts a late period
+  only from `m_profiler.lastPeriodMicros()`. So time spent waiting for the lock is never counted as late.
+- `src/tracks/InstrumentTrack.cpp:563`: on the delivering thread, the take capture is one lock-free
+  `m_midiTakeCapture.capture(event)`. `:566-570` is the monitoring gate. With Off it drops a live note-on, which
+  is consistent with the probe's play mode rendering no voice at note-on (contended note-on thread CPU p99 32 µs, against 664 µs while recording).
+- `src/core/MidiTakeRecorder.cpp:317`: `commitTrack` holds `requestChangesGuard()` while `commitPlain` /
+  `commitLoopTakes` create the take's clip on the main thread. This is the only recording-specific
+  `m_changeMutex` holder gdb saw (Stop phase), and it sits outside the counted window (point 3 above).
+- `src/core/AudioEngineWorkerThread.cpp:328-331`: `JobQueue::wait()` is a pure spin. So the
+  voluntary switches in the late periods are not worker synchronisation; the wait channel shows them to be page-in sleeps.
+- `plugins/TripleOscillator/TripleOscillator.cpp:348-351`: note state is built in place in the note
+  handle's storage, so starting a note does not allocate.
 
-So a late period is wall time spent rendering, measured from after the lock is held. A wait on
-`m_changeMutex` cannot raise the counter. Luna's hypothesis would show as a delayed period start,
-which this metric does not measure.
+### The probe
 
-### 2. What MIDI take recording puts on the audio thread (code)
+All files are in the log folder `L=/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19.r2/logs`.
 
-- `src/core/Song.cpp:524`: `MidiTakeCapture::publishPosition(...)` runs once per period.
-  `src/core/MidiTakeCapture.cpp:143-147` shows it is a single `g_position.store(..., std::memory_order_relaxed)`.
-  It runs on every played period, whether or not a take is armed.
-- `src/tracks/InstrumentTrack.cpp:563`: `m_midiTakeCapture.capture(event)` runs on the thread that
-  delivers the MIDI event. For the on-screen keyboard that is the GUI thread
-  (`src/core/Piano.cpp:102`, which uses the default `Source::External` from `include/MidiEvent.h:46`).
-  `capture()` and `push()` (`src/core/MidiTakeCapture.cpp:72-115`) are lock-free and allocation-free.
-  They are atomics on a ring allocated in advance by `arm()` (`src/core/MidiTakeCapture.cpp:48-58`,
-  control thread).
-- Draining (`MidiTakeRecorder::drain`, timer) and committing the take (`MidiTakeRecorder::finish`,
-  after Stop) run on the main thread (`src/core/MidiTakeRecorder.cpp:101-110`, `drain` at `:164`, `finish` at `:173`). Neither
-  takes `m_changeMutex` while a period renders.
+- Final source: `$L/MidiTakeRecordingPeriodProbe-final.cpp`, sha256 `bb88f130…dfc18`.
+- Its temporary CMake registration: `$L/probe-cmake-final.diff`, sha256 `30d1916e…f23bd`.
 
-The note that is heard comes from the same `processInEvent` note-on path that every live note
-takes, armed or not (`InstrumentTrack::processInEvent`, `src/tracks/InstrumentTrack.cpp:553`). Arming adds nothing to that path
-on the render side.
+The probe was a temporary QtTest target that measures wall-clock timing, so it is **not**
+committed. It was removed from the tree afterwards, and `git status` was clean.
 
-### 3. Timeline of the run (data)
+How it works:
 
-The evidence was copied with `cp -p` (mtimes kept) into the run's log folder,
-`logs/evidence-chunk-07/` (perf.jsonl, marks.jsonl, final.md, shot-41/48/49/50/51.png). The copies
-hash identically to the originals: perf.jsonl sha256 `84f9d581…0f5cea3`, shot-49.png sha256
-`9d0c57b4…bd8051a092`. Analysis script: `logs/late-timeline.py`.
+- It stops the `AudioDummy` device thread. Every run checks that the engine's rendered-period count equals the probe's own count (0 mismatches), so exactly one thread rendered.
+- It paces a render thread at the period rate (256 frames, 44100 Hz, budget 5804 µs).
+- The main thread runs the workflow:
+  1. `track.set_midi_arm` on
+  2. `transport.record`
+  3. note-on, note-off, note-on, note-off, through `InstrumentTrack::processInEvent`
+  4. `transport.stop`, which commits the take. Every recording run produced 1 clip.
+- Mode `record` is that workflow. Mode `play` uses `transport.play` with no take armed. There are 5 runs per mode.
+
+Contended recipe (`$L/run-contended-nice.sh`, sha256 `81a1c0dc…1a41`): two busy-loop processes are
+pinned to CPU 3, and the probe runs as `nice -n 10 taskset -c 3`. The script kills exactly its own two PIDs on exit.
+
+| Run | Command | EXIT | Log |
+|---|---|---|---|
+| build | `cmake --build build --target MidiTakeRecordingPeriodProbe -j4` | 0 | `20-build.log`, `22-build.log`, `30-build.log`, `33-build.log`, `35-build.log` |
+| quiet | `cd build/tests && ./MidiTakeRecordingPeriodProbe > $L/24-probe-quiet.log 2>&1` | 0 | `24-probe-quiet.log` (sha256 `6b710ebe…ab621e`) |
+| 2 hogs, same nice | `taskset -c 3 ./MidiTakeRecordingPeriodProbe > $L/25-probe-contended.log 2>&1` | 0 | `25-probe-contended.log` |
+| contended | `bash $L/run-contended-nice.sh` | 0 | `26-probe-contended-nice10.log` (sha256 `fd50f388…ccd4`) |
+| contended + faults | `bash $L/run-contended-nice-2.sh` | 0 | `31-probe-contended-faults.log` |
+| contended + faults ×3 | `bash $L/run-contended-nice-3.sh` (log name varied) | 0 | `34-probe-faults-1/2/3.log` |
+| contended + wchan sampler ×4 | `bash $L/run-contended-nice-4.sh` (log name varied) | 0 | `36-probe-blocked-1..4.log` |
+| gdb futex trace | `bash $L/run-gdb-futex.sh` (`gdb-futex.py`) | 0 | `32-gdb-futex.log` (sha256 `647134e3…aa0a58`) |
+| classify slow periods | `awk -f $L/classify-slow.awk $L/24-probe-quiet.log > $L/27-classify-quiet.log` | 0 | `27-classify-quiet.log` |
+
+The quiet run is the no-late-period check (`24-probe-quiet.log`, lines verbatim with the QtTest prefix dropped):
 
 ```
-cd /home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19.r1/logs && python3 -I late-timeline.py evidence-chunk-07 > 01-late-timeline.log 2>&1; echo EXIT=$?
-EXIT=0
+PROBE config instrument=tripleoscillator frames_per_period=256 output_sample_rate=44100 budget_us=5804 runs=5
+PROBE phase_summary mode=record phase=note-on count=177 profiler_us_max=1721 profiler_us_p99=1033 thread_cpu_us_max=643 thread_cpu_us_p99=566 process_cpu_us_max=785 process_cpu_us_p99=778
+PROBE phase_summary mode=record phase=stop count=100 profiler_us_max=1894 profiler_us_p99=1894 thread_cpu_us_max=1758 thread_cpu_us_p99=1758 process_cpu_us_max=1918 process_cpu_us_p99=1918
+PROBE mode_total mode=record runs=5 periods=3807 late_periods=0 late_with_process_cpu_below_budget=0 late_with_nivcsw_gt0=0 late_with_nvcsw_gt0=0 outer_over_budget=0 max_thread_cpu_us=1758 max_process_cpu_us=1918 render_count_mismatches=0 take_clips_total=5
+PROBE alloc mode=record render_thread_allocations=0 render_thread_frees=0
+PROBE mode_total mode=play runs=5 periods=3808 late_periods=0 late_with_process_cpu_below_budget=0 late_with_nivcsw_gt0=0 late_with_nvcsw_gt0=0 outer_over_budget=0 max_thread_cpu_us=1809 max_process_cpu_us=1974 render_count_mismatches=0 take_clips_total=0
 ```
 
-Excerpt of `logs/01-late-timeline.log` (sha256 `b779a4fb…0ed7b7`):
+The slow periods of the quiet run (`27-classify-quiet.log`; a period counts as slow above 1 ms and as off-CPU when more than half its time is):
+
+```
+mode=record slow_periods=42 mostly_off_cpu=33 (nivcsw>0: 33, only nvcsw>0: 0) mostly_cpu=9 max_profiler_us=1978 max_process_cpu_us=1918
+mode=play slow_periods=60 mostly_off_cpu=52 (nivcsw>0: 52, only nvcsw>0: 0) mostly_cpu=8 max_profiler_us=3060 max_process_cpu_us=1974
+```
+
+So even on a quiet machine most slow periods are preemption (involuntary switches with little CPU), and plain playback has more of them than recording.
+
+Every late period produced under contention, verbatim:
+
+```
+26: mode=record run=1 idx=223 phase=note-on outer_us=41058 profiler_us=41057 thread_cpu_us=1007 process_cpu_us=1008 nvcsw=12 nivcsw=0 late_delta=1 wake_late_us=51
+34-1: mode=record run=3 idx=265 phase=note-on outer_us=51015 profiler_us=51015 thread_cpu_us=1382 process_cpu_us=1382 nvcsw=17 nivcsw=0 minflt=5 majflt=1 late_delta=1 wake_late_us=53
+34-1: mode=record run=4 idx=258 phase=note-on outer_us=66027 profiler_us=66026 thread_cpu_us=1114 process_cpu_us=1115 nvcsw=23 nivcsw=0 minflt=4 majflt=1 late_delta=1 wake_late_us=1535
+34-2: mode=play run=1 idx=232 phase=note-on outer_us=80030 profiler_us=80030 thread_cpu_us=1217 process_cpu_us=1217 nvcsw=31 nivcsw=0 minflt=0 majflt=2 late_delta=1 wake_late_us=51
+```
+
+Where the render thread sleeps inside `renderNextPeriod` (`36-probe-blocked-*.log`, counts are sampler polls):
+
+```
+blocked_sample mode=record run=0 phase=note-on count=431 wchan=folio_wait_bit_common syscall=-1 pc=build/tests/MidiTakeRecordingPeriodProbe+0xbc8e70   (lmms::Mixer::mixToChannel, first instruction)
+blocked_sample mode=record run=0 phase=note-on count=72  wchan=folio_wait_bit_common syscall=-1 pc=/usr/lib/libm.so.6+0x85940                          (cosf)
+blocked_sample mode=record run=0 phase=stop    count=53866 wchan=futex_wait syscall=202 pc=/usr/lib/libc.so.6+0xa925e                                  (m_changeMutex at render entry; not counted as late)
+```
+
+gdb (`32-gdb-futex.log`). The only futex wait inside `renderNextPeriod` was `pthread_mutex_lock`
+called from `lmms::AudioEngine::renderNextPeriod()`, in the Stop phase (4 backtraces in the log, all the same stack). The owner was the
+main thread, in `MidiTakeRecorder::commitPending → commitTrack → commitPlain →
+InstrumentTrack::createClip → MidiClip::MidiClip`. The trace found no futex wait at note-on, and none on a
+worker thread. The render thread made no `mmap`, `munmap`, `brk`, `mprotect`, `nanosleep` or `sched_yield` inside
+the window.
+
+### The sweep's timeline (round 1, unchanged)
+
+`$R1=/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19.r1/logs`
+
+`cd $R1 && python3 -I late-timeline.py evidence-chunk-07 > 01-late-timeline.log 2>&1` gave EXIT=0. Excerpt (sha256 `b779a4fb…0ed7b7`):
 
 ```
 idx=417 t=1796217790.791 use=b-record-midi-takes-on playing=True engine_cpu=16 late 0->1
@@ -83,76 +169,34 @@ idx=419 t=1796217792.799 use=b-record-midi-takes-on playing=True engine_cpu=15 l
 idx=556 t=1796217930.375 use=b-panel-scoped-shortcuts playing=False engine_cpu=2 late 2->3
 idx=688 t=1796218062.533 use=b-modular-synth-instrument playing=False engine_cpu=3 late 3->4
 idx=893 t=1796218268.356 use=b-piano-roll-draw-preview playing=False engine_cpu=9 late 4->5
-idx=1084 t=1796218459.946 use=b-cpu-diagnostics-dialog playing=True engine_cpu=31 late 5->6
-idx=1093 t=1796218469.192 use=b-cpu-diagnostics-dialog playing=True engine_cpu=5 late 6->7
-mark b-record-midi-takes-on t=1796217719.371
-shot-41 1796217720.816
-shot-48 1796217785.217
-shot-49 1796217793.393
-shot-50 1796217803.396
-shot-51 1796217812.351
-samples=1172 playing_samples=47
 ```
 
-The sweep agent's commands for this use (from `events.jsonl` in the run folder) were, in order:
-arm (`click 933 632`), open the instrument (`dclick 348 260`), `click 1250 911`, **Record**
-(`click 154 59` → shot-48), **note 1** (`click 745 694` → shot-49), **note 2** (`click 780 695`
-→ shot-50), **Stop** (`click 122 59` → shot-51). Each command clicks and then takes a screenshot
-in the same shell line. The mark→click→shot sequence that opened the use took 1.44 s
-(`mark` 719.371 → shot-41 720.816), so a click lands under about 1 s before its screenshot.
-
-- Recording started at t≈784.7 (sample 411 is the first `playing=True` sample; shot-48 is at 785.217).
-- **Late period 1** fell in the sample window 789.79–790.79. Note 1 was clicked at about 792.4–793.4
-  (shot-49 at 793.393). So the first late period came while the take was recording **with no note
-  played and no GUI input**: the sweep agent was between commands.
-- **Late period 2** fell in the window 791.80–792.80, around the first note.
-- **Note 2** (about 802.4–803.4, shot-50 at 803.396) and **Stop** (shot-51 at 812.351) did not move
-  the counter. It stays at 2 through sample 432 and until sample 556.
-- Across the chunk, 3 of the 7 late periods (samples 556, 688 and 893) were counted with
-  `playing=False`. That includes `b-panel-scoped-shortcuts`, which only opened a
-  keyboard-shortcuts dialog. Two more came during `b-cpu-diagnostics-dialog`, plain playback with no
-  take armed, which that sweep judged PASS.
-
-The `engine_cpu` jump at the same samples (16, 15) fits one long period, not a sustained load.
-The profiler's load is `m_cpuLoad = newCpuLoad * 0.1f + m_cpuLoad * 0.9f`
-(`src/core/AudioEngineProfiler.cpp:57-58`). Going from about 2 to 16 needs one period at about 140% of
-the budget (about 8 ms of a 5.8 ms period), and the next sample is back at 2.
+- Recording started at about t 784.7. Late period 1 fell in 789.79–790.79, before note 1 (shot-49 at 793.393).
+- Late period 2 fell around note 1.
+- Note 2 and Stop did not move the counter.
+- `perf.jsonl` has only the `late` counter and `engine_cpu`; it has no device-xrun field. So the sweep's "late periods / xruns" are this counter alone.
 
 ## Commands and exit codes
 
 | Command | EXIT |
 |---|---|
-| `python3 -I late-timeline.py evidence-chunk-07 > 01-late-timeline.log 2>&1` (in the log folder) | 0 |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/02-feature-check.log 2>&1` | see Self-check |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19 > logs/03-submit-check.log 2>&1` | see Self-check |
+| probe builds and runs (table above) | 0 each |
+| `awk -f classify-slow.awk 24-probe-quiet.log > 27-classify-quiet.log` / `26-probe-contended-nice10.log > 28-classify-contended-nice10.log` | 0 / 0 |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/40-feature-check.log 2>&1` | see Self-check |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19 > $L/41-submit-check.log 2>&1` | see Self-check |
 
-No build or ctest was run: this verdict changes no product code and adds no test.
-
-Delegation: Haiku copied the sweep evidence with mtimes kept, wrote and ran `late-timeline.py`, and
-hashed the copies. I read the code, read the timeline and decided the verdict. Sonnet and DeepSeek
-were not used, because there was no fix or test to implement.
-
-## Self-check
-
-Gates, run in the log folder `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19.r1/logs`:
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 02-feature-check.log 2>&1`: **EXIT=0**, `RESULT: PASS`. All 8 rows pass: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length.
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19 > 03-submit-check.log 2>&1`: **EXIT=0**, `RESULT: PASS - submit`. It was run on the report commit before this section was added.
-
-ASK items:
-- *The regression test fails without the fix and passes with it.* Not applicable. This is FALSE-POSITIVE, so there is no product change and no test. No `fix.patch` was made and no build or ctest was run.
-- *The test is deterministic.* Not applicable: no test was added. The evidence is code (file:line) and a script that only reads the recorded `perf.jsonl` (EXIT=0, above). It does no timing of its own.
-- *The fix is at the cause and complete.* Not applicable: no product code changed. The only change is this report. I checked every path MIDI take recording has into the audio thread: `Song.cpp:524` (publishPosition) and `InstrumentTrack.cpp:563` (capture, which runs on the thread delivering the MIDI). I also checked the main-thread drain and commit (`MidiTakeRecorder.cpp:164`, `:173`). None takes `m_changeMutex` on the render thread or allocates there.
-- *No collateral damage.* Nothing in the product changed, so project loading and saved data are untouched. No limit or check was added.
-- *For ALREADY-FIXED or FALSE-POSITIVE, the code or contract that shows it:*
-  - `src/core/AudioEngine.cpp:1226` (lock) comes before `:1236` (`m_profiler.startPeriod()`), and `:1145-1146` counts a late period only from `m_profiler.lastPeriodMicros()`. So the finding's mutex-wait cause cannot produce the counted late periods.
-  - `src/core/Song.cpp:524` together with `src/core/MidiTakeCapture.cpp:143-147` is the whole per-period audio-thread cost of MIDI take recording: one relaxed store.
-  - Data: `logs/01-late-timeline.log` shows late period 1 (window 789.79–790.79) before note 1 (shot-49 at 793.393), no late period for note 2 or for Stop, and 3 of the chunk's 7 late periods with `playing=False`.
-  - Precedent: cluster gui-1201 (same finding shape), FALSE-POSITIVE.
+Delegation:
+- Sonnet (start 1) wrote, built and ran the period-attribution probe, in a quiet run and two hogs on one core.
+- Haiku ran the nice-10 contention run.
+- Sonnet (start 2) added fault counters, a page-residency check and a wait-channel sampler, ran the gdb futex trace, and resolved the stall addresses.
+- I designed both investigations, re-read every summary and late-period line from the logs, checked the cited code, removed the temporary probe, and wrote this report.
+- DeepSeek was not used.
 
 ## Other findings
 
-- Not a defect, but it is why these findings keep recurring: the late-period counter is wall clock
-  from `startPeriod()` to `finishPeriod()`. On a shared machine with the Dummy backend, OS
-  preemption counts against the period. A sweep threshold of 2 late periods per use cannot tell
-  jitter from a real stall. The sweep would need a per-period CPU-time measure (for example
-  `CLOCK_THREAD_CPUTIME_ID` next to the wall clock) to attribute a late period to DSP work.
+Not fixed here, because neither changes the counted late periods:
+
+- **No memory locking.** The render path's code and data are never locked in memory (no `mlockall`). Under memory pressure, the first note after an idle stretch can therefore sleep on page-ins of evicted code (above: up to 80 ms with the process idle). That is an engine-wide realtime hardening question, not specific to recording.
+- **Take commit holds the model lock.** `MidiTakeRecorder::commitTrack` (`src/core/MidiTakeRecorder.cpp:317`) holds `m_changeMutex` while building the take clip on the main thread. If the main thread is preempted while holding it, the device callback is delayed: about 19 to 71 ms under the forced contention, 3 µs quiet. Plain `transport.stop` shows the same under contention. A device-side xrun metric would be needed to judge it.
+
+## Self-check
