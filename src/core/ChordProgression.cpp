@@ -124,8 +124,12 @@ void drawVariation(const Request& request, const ChordStep& step, int* inversion
 
 //! The chord's tones voiced: an inversion lifts the lowest tones an octave, the
 //! result is kept ASCENDING so "arpeggio up" is really up, and a tone past the
-//! MIDI range is dropped rather than piled onto the top key.
-std::vector<int> voicedKeys(const std::vector<int>& keys, int inversion)
+//! MIDI range is dropped rather than piled onto the top key. \a root is the
+//! chord's root in root position and \a rootKey receives the key it sounds at in
+//! the voicing returned - the inversion lifts the root with the tones below it,
+//! so it is either where it started or an octave above. If the voicing dropped
+//! it, the original root remains available to hold.
+std::vector<int> voicedKeys(const std::vector<int>& keys, int root, int inversion, int* rootKey)
 {
 	std::vector<int> voices = keys;
 	for (int voice = 0; voice < inversion && voice < static_cast<int>(voices.size()); ++voice)
@@ -135,6 +139,18 @@ std::vector<int> voicedKeys(const std::vector<int>& keys, int inversion)
 	std::sort(voices.begin(), voices.end());
 	voices.erase(std::remove_if(voices.begin(), voices.end(),
 		[](int key) { return key > NumKeys - 1; }), voices.end());
+	if (rootKey != nullptr)
+	{
+		// Looked up in the result rather than assumed: the two answers are "where
+		// it started" and "an octave up", and neither is a key the chord still
+		// has once the voicing has dropped it.
+		if (std::find(voices.begin(), voices.end(), root) != voices.end()) { *rootKey = root; }
+		else if (std::find(voices.begin(), voices.end(), root + 12) != voices.end())
+		{
+			*rootKey = root + 12;
+		}
+		else { *rootKey = root; }
+	}
 	return voices;
 }
 
@@ -170,6 +186,33 @@ void layOutArpeggio(const std::vector<int>& keys, tick_t pos, tick_t span, bool 
 		if (offset >= static_cast<qint64>(span)) { break; }
 		appendNote(out, keys[static_cast<std::size_t>(order)],
 			pos + static_cast<tick_t>(offset), slot, pos, span, velocity);
+	}
+}
+
+//! The held tone for the whole span, and every tone of the keys that is not it in
+//! one slot each after it - the broken pattern's own layout. The held tone is the
+//! chord's ROOT, which after an inversion is not the chord's lowest tone, so the
+//! caller names it instead of this function assuming the front of the keys.
+void layOutBroken(const std::vector<int>& keys, int held, tick_t pos, tick_t span, int velocity,
+	std::vector<NoteSpec>* out)
+{
+	const bool heldInKeys = std::find(keys.begin(), keys.end(), held) != keys.end();
+	const tick_t slot = std::max<tick_t>(1, span / static_cast<tick_t>(keys.size() + !heldInKeys));
+	appendNote(out, held, pos, span, pos, span, velocity);
+	// ONE occurrence of the held tone is skipped - the one it already sounds in -
+	// so a chord that happens to spell the same key twice keeps both its slots,
+	// and a held key the voicing dropped leaves every tone in its own slot.
+	bool heldPlaced = false;
+	int voice = 1;
+	for (const int key : keys)
+	{
+		if (key == held && !heldPlaced) { heldPlaced = true; continue; }
+		// The bound layOutArpeggio keeps too: a slot that starts at or past the
+		// span has no room, and every later one starts further out.
+		const qint64 offset = static_cast<qint64>(voice) * static_cast<qint64>(slot);
+		if (offset >= static_cast<qint64>(span)) { break; }
+		appendNote(out, key, pos + static_cast<tick_t>(offset), slot, pos, span, velocity);
+		++voice;
 	}
 }
 
@@ -428,7 +471,7 @@ bool chordsFor(const Request& request, std::vector<ChordStep>* out, QString* err
 
 
 void layOutChord(const std::vector<int>& keys, tick_t pos, tick_t room, Pattern pattern, int velocity,
-	std::vector<NoteSpec>* out)
+	std::vector<NoteSpec>* out, int rootKey)
 {
 	if (out == nullptr || keys.empty() || room <= 0) { return; }
 	const tick_t span = room;
@@ -440,15 +483,12 @@ void layOutChord(const std::vector<int>& keys, tick_t pos, tick_t room, Pattern 
 	}
 	if (pattern == Pattern::Broken)
 	{
-		// The root is held for the whole chord and the tones above it are
-		// arpeggiated in the slots that follow.
-		const tick_t slot = std::max<tick_t>(1, span / static_cast<tick_t>(keys.size()));
-		appendNote(out, keys[0], pos, span, pos, span, velocity);
-		for (int voice = 1; voice < static_cast<int>(keys.size()); ++voice)
-		{
-			appendNote(out, keys[static_cast<std::size_t>(voice)],
-				pos + static_cast<tick_t>(voice) * slot, slot, pos, span, velocity);
-		}
+		// The chord's ROOT is held for the whole chord and the other tones are
+		// arpeggiated in the slots that follow. rootKey names it because a
+		// voicing moves the root off the bottom of the keys (an inversion), and
+		// the lowest key - what an un-inverted chord's root is - is then the
+		// third or the fifth. -1 is that lowest key.
+		layOutBroken(keys, rootKey < 0 ? keys.front() : rootKey, pos, span, velocity, out);
 		return;
 	}
 	layOutArpeggio(keys, pos, span, pattern == Pattern::ArpeggioDown, velocity, out);
@@ -495,13 +535,17 @@ bool generateNotes(const Request& request, std::vector<NoteSpec>* out, QString* 
 		tick_t pos = nominal + positionJitter;
 		if (pos < 0) { pos = 0; }
 
-		const std::vector<int> voices = voicedKeys(step.keys, inversion);
+		int rootKey = -1;
+		const std::vector<int> voices = voicedKeys(step.keys, step.rootKey, inversion, &rootKey);
 		if (voices.empty()) { continue; }
 
 		// The pattern itself is ChordProgression::layOutChord - ONE definition,
 		// shared with the chord track's own write verb, so a track's chords and
-		// a generated progression cannot be laid out differently.
-		layOutChord(voices, pos, chordEnd(request, chords, index) - pos, request.pattern, velocity, out);
+		// a generated progression cannot be laid out differently. The root goes
+		// with the voices: an inversion lifts it, so it is no longer voices[0]
+		// and the broken pattern has to be told which tone to hold.
+		layOutChord(voices, pos, chordEnd(request, chords, index) - pos, request.pattern, velocity, out,
+			rootKey);
 	}
 
 	// Sorted by (position, key) so the output is comparable as a whole - the
