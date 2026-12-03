@@ -134,7 +134,20 @@ were not used, because there was no fix or test to implement.
 
 ## Self-check
 
-(filled in after the gates; see below)
+Gates, run in the log folder `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19.r1/logs`:
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 02-feature-check.log 2>&1`: **EXIT=0**, `RESULT: PASS`. All 8 rows pass: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-turn-on-midi-take-recording-for--4a2f1a27cf19 > 03-submit-check.log 2>&1`: **EXIT=0**, `RESULT: PASS - submit`. It was run on the report commit before this section was added.
+
+ASK items:
+- *The regression test fails without the fix and passes with it.* Not applicable. This is FALSE-POSITIVE, so there is no product change and no test. No `fix.patch` was made and no build or ctest was run.
+- *The test is deterministic.* Not applicable: no test was added. The evidence is code (file:line) and a script that only reads the recorded `perf.jsonl` (EXIT=0, above). It does no timing of its own.
+- *The fix is at the cause and complete.* Not applicable: no product code changed. The only change is this report. I checked every path MIDI take recording has into the audio thread: `Song.cpp:524` (publishPosition) and `InstrumentTrack.cpp:563` (capture, which runs on the thread delivering the MIDI). I also checked the main-thread drain and commit (`MidiTakeRecorder.cpp:164`, `:173`). None takes `m_changeMutex` on the render thread or allocates there.
+- *No collateral damage.* Nothing in the product changed, so project loading and saved data are untouched. No limit or check was added.
+- *For ALREADY-FIXED or FALSE-POSITIVE, the code or contract that shows it:*
+  - `src/core/AudioEngine.cpp:1226` (lock) comes before `:1236` (`m_profiler.startPeriod()`), and `:1145-1146` counts a late period only from `m_profiler.lastPeriodMicros()`. So the finding's mutex-wait cause cannot produce the counted late periods.
+  - `src/core/Song.cpp:524` together with `src/core/MidiTakeCapture.cpp:143-147` is the whole per-period audio-thread cost of MIDI take recording: one relaxed store.
+  - Data: `logs/01-late-timeline.log` shows late period 1 (window 789.79–790.79) before note 1 (shot-49 at 793.393), no late period for note 2 or for Stop, and 3 of the chunk's 7 late periods with `playing=False`.
+  - Precedent: cluster gui-1201 (same finding shape), FALSE-POSITIVE.
 
 ## Other findings
 
