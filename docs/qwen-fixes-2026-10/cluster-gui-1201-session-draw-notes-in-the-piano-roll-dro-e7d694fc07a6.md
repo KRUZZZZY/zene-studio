@@ -4,193 +4,229 @@ FIXED
 
 gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6: FIXED
 
-Round 2. Round 1 reported NEEDS-CONTEXT and was sent back for having no test. This round measures the
-reported session itself, a tripleoscillator MIDI clip plus a sample clip plus ReverbSC on Master, and asks
-whether any render period heap-allocates. One still did: **every sample-clip start heap-allocated its
-`SamplePlayHandle` on the render thread, and every clip end freed it there.** That is fixed here.
+## History
 
-## Diagnosis
+- **Round 1 (NEEDS-CONTEXT).** Sent back: no test.
+- **Round 2 (FIXED, commit bf237228a5).** Playing the reported session (a tripleoscillator MIDI clip, a
+  sample clip and ReverbSC on Master) heap-allocated on the render thread whenever a sample clip started:
+  `new SamplePlayHandle(st, scheduled.window)` at `src/tracks/SampleTrack.cpp:222`. The engine freed the
+  handle there too, through `AudioEngine::disposePlayHandle`. That was 38016 bytes per clip start. Round 2
+  added a fixed 256-slot slab behind a class-level `operator new`/`operator delete`.
+- **Round 3 (this round).** The reviewer showed that a valid session with more than 256 live sample
+  handles (overlapping clips are allowed, `SampleTrack.cpp:178`) exhausted that slab. From then on the
+  render thread fell back to the global allocator, and later freed those handles there. This round
+  implements the reviewer's diagnostic checkpoint.
 
-1. The sweep (050/m0-train-58) ran on 2026-12-01 at 17:38 (`sweep.log`), on the Dummy backend
-   (`chunk-01/events.jsonl`, use `start`). Its build predates commit 22211a4780, authored 2026-12-02 09:01
-   for sibling cluster `gui-1201-session-play-and-stop-dropouts-e7d694fc07a6`. That commit removed the
-   heap allocations a note start made on the render thread (the handle's period buffer, BaseDetuning and the
-   tuning singleton). `git merge-base --is-ancestor 22211a4780 HEAD` gave exit 0, so it is on this branch.
-   Its guard, `NoteStartAllocationTest::aPlayedClipAllocatesNothingOnTheRenderThread`, covers only a
-   tripleoscillator clip.
-2. The new slot `NoteStartAllocationTest::theReportedSessionAllocatesNothingOnTheRenderThread` plays the
-   whole reported session. On this branch it failed: `period 0 of the play allocated 1 times`
-   (`logs/test-1.log`). A gdb backtrace on the armed probe (`logs/gdb-3.log`) is
-   `operator new <- SampleTrack::play(...)::{lambda()#1} <- SampleTrack::play <- Song::processNextBuffer
-   <- AudioEngine::renderStageNoteSetup <- AudioEngine::renderNextPeriod`. That is the
-   `auto smpHandle = new SamplePlayHandle(st, scheduled.window);` in `flushScheduledClips`, at
-   `src/tracks/SampleTrack.cpp:222`. The finished handle is deleted on the render thread by
-   `AudioEngine::disposePlayHandle` (`src/core/AudioEngine.cpp:453-468`, `else { delete handle; }`).
-   `sizeof(SamplePlayHandle)` is 38016 bytes, so each clip start was a 38 KB malloc on the render thread.
-3. ReverbSC is not an allocator: in the reported session, only period 0, the sample clip's start,
-   allocated. TripleOscillator builds its note state in place (`plugins/TripleOscillator/TripleOscillator.cpp:330-349`).
+The note-start allocations of the same playback path were fixed earlier, after the sweep, by 22211a4780 (an
+ancestor of HEAD). Limit of the claim: the sweep's `late` count is wall-clock time
+(`src/core/AudioEngineProfiler.cpp:48-50`) on the non-real-time Dummy render thread
+(`include/AudioDummy.h:93-124`), and the samples hold only the count. The fix removes every render-thread
+heap allocation and free in the reported playback path, but it cannot prove that each of the three late
+periods came from them rather than from OS preemption on a loaded host.
 
-Limit of the claim: the sweep's `late` count is wall-clock (`src/core/AudioEngineProfiler.cpp:48-50`) on
-a non-real-time Dummy thread (`include/AudioDummy.h:93-124`), and the samples hold only the count. This
-fix removes the last render-thread heap allocation and free in the reported playback path. It cannot prove
-that every one of the three late periods came from an allocation, rather than from OS preemption on a
-loaded host.
+## Fix (round 3, on top of bf237228a5)
 
-## Fix
+1. **Growable chunked slab** (`src/core/SamplePlayHandle.cpp:48-294`, `include/SamplePlayHandle.h:74-138`).
+   - Up to `MaxStorageChunks` (32) chunks of `StorageChunkSlots` (128) slots. Chunk 0 is static
+     (zero-initialised BSS).
+   - Only the control thread adds chunks (`addChunk`). It refuses under `RealtimeScope`, serialises
+     growth with a mutex that only control-thread growth takes, and allocates the chunk uninitialised, so
+     its pages stay untouched until used. It publishes the chunk pointer, then the chunk count, each with
+     a release store.
+   - `slotIndexOf` checks the published chunks in a loop bounded by the acquire-loaded count.
+   - One ABA-tagged Treiber free list spans all chunks, using global slot indices. A CAS bump counter is
+     bounded by the published capacity.
+2. **The render thread never calls the global allocator.**
+   - `operator new(size_t, const std::nothrow_t&) noexcept` uses the slab only. When it is empty (or the
+     object is too big) it returns nullptr, counts `storageExhaustions()`, sets the storage-low flag and
+     calls `AudioEngine::requestPlayHandleCapacityRefresh()`.
+   - The throwing `operator new` keeps its counted heap fallback for non-realtime callers only:
+     TapTempo, the file-browser preview and tests.
+   - Every slab take that leaves free slots at or below `StorageLowWaterSlots` (32) raises the same flag
+     and request.
+3. **Capacity grows ahead of demand, on the control thread.**
+   - Each `SampleClip` reserves one slot of demand in its non-delegating constructors and releases it in
+     its destructor (`src/core/SampleClip.cpp:62,116,163`). `SampleClip(Track*)` delegates to the main
+     constructor.
+   - `topUpStorageOnControlThread()` keeps capacity >= demand + `StorageHeadroomSlots` (64, for previews,
+     TapTempo and handles waiting in the retire list). After a storage-low request it also keeps a chunk
+     beyond use. It never grows under `RealtimeScope`.
+   - The engine's existing control-thread service `AudioEngine::topUpPlayHandleCapacityOnControlThread()`
+     calls it (`src/core/AudioEngine.cpp:1837`). That service runs from the 100 ms timer and from
+     `addPlayHandle` on the control thread, and only when a refresh was requested. This is the same
+     contract as `m_playHandles` and the realtime converter pool.
+4. **The render-thread clip start is a backstop, not a spill** (`src/tracks/SampleTrack.cpp:223-231`). The
+   start uses `new (std::nothrow)`. On nullptr the handle is not added: the clip's `setIsPlaying` latch is
+   cleared, so the next pass starts it with that pass's window, the overflow is counted with
+   `recordSampleVoiceOverflow()`, and the nothrow new has already requested a top-up. Because of point 3
+   this branch should not be reached in practice. It only keeps the render thread allocation-free.
+5. **The free path is safe** (`SamplePlayHandle::handOverToOwner`, `src/core/SamplePlayHandle.cpp:765-773`).
+   - Under `RealtimeScope`, a handle that owns heap-backed state, or that is **not slab-backed** (so on
+     the heap), is retired with `retireSelf()`, and `reclaimRetired()` frees it on the control thread.
+   - A slab-backed handle is still deleted in place, which only pushes an index.
+   - Off the render path nothing changes.
 
-`SamplePlayHandle` gets a class-level `operator new` / `operator delete`, backed by a preallocated
-static slab of `PooledStorageSlots` (256) slots. This is the same idea as NotePlayHandleManager's pool for
-notes.
-- `include/SamplePlayHandle.h:73-91`: the declarations, `PooledStorageSlots` and `heapBackedAllocations()`.
-- `src/core/SamplePlayHandle.cpp:46-157`: the slab, in zero-initialised static storage. Its free list is a
-  lock-free Treiber stack of slot indices, with an ABA tag in the 64-bit head and
-  `static_assert(is_always_lock_free)`. A CAS bump counter hands out never-used slots and never counts past
-  the slab.
-  - `operator new` takes a slot. Only if the slab is full, or the object is bigger than a slot (a derived
-    class), does it fall back to `::operator new`, counted by `heapBackedAllocations()`. **No caller is
-    refused.**
-  - `operator delete` decides **by address**. A slab slot goes back on the stack, and anything else goes to
-    `::operator delete`.
-  - Neither function locks, allocates, logs or waits. Each is CCN <= 10 (the complexity gate passed).
+Callers and siblings checked:
+- `handOverToOwner` has one caller, `AudioEngine::disposePlayHandle` (`src/core/AudioEngine.cpp:463`).
+  It checks the SampleVoicePool members first, so pool handles never reach the new rule.
+- The one override is `TestTonePlayHandle` (`src/core/ControlCommandsAudioTestTone.cpp:102`). It never
+  calls the base, so it is unchanged.
+- `PreviewPlayHandle` (`src/core/ControlCommandsBrowserMedia.cpp:163`) is heap-backed. Disposed on the
+  render path it is now retired, not freed there.
+- The other `new SamplePlayHandle` sites are all non-realtime and use the throwing form:
+  `plugins/TapTempo/TapTempo.cpp:59` and `src/gui/FileBrowser.cpp:859`.
+- The engine only ever `delete`s what reaches disposal, so every such handle was already `new`-created.
+  Retiring a non-slab handle there is the same ownership, deferred.
 
-Every caller and sibling was checked, and none changed:
-- `src/tracks/SampleTrack.cpp:222` is the clip start on the render thread, and the fixed path.
-- The other `new SamplePlayHandle` sites run on the control or GUI thread and now use the slab too:
-  `plugins/TapTempo/TapTempo.cpp:59`, `src/gui/FileBrowser.cpp:859`, and the tests.
-- The derived classes are `TestTonePlayHandle` (`src/core/ControlCommandsAudioTestTone.cpp:82`) and
-  `PreviewPlayHandle` (`src/core/ControlCommandsBrowserMedia.cpp:163`). Each is bigger than a slot, so it
-  goes to the heap as before and is freed by address. This is tested.
-- The engine deletes through `PlayHandle*` (`AudioEngine.cpp:468`). The virtual destructor makes the
-  deleting destructor use `SamplePlayHandle::operator delete`. Tested.
-- `SamplePlayHandle::reclaimRetired()` deletes retired heap-backed handles on the control thread, and its
-  `delete` returns the slot the same way.
-- `AudioEngine::SampleVoicePool` (`src/core/AudioEngine.cpp:158-168`) holds handles as **members**, never via
-  `new`, so it is untouched.
+Concurrency, reasoned because local TSan does not run on this box:
+- Chunk publication: pointer, then count, both with release stores. Every reader acquires the count
+  before indexing chunks, and slot indices are only handed out below the published capacity.
+- The free list's release push and acquire pop order one thread's destruction of an object before another
+  thread's construction in the same slot. The tag in the head defeats ABA.
+- The mutex is taken only in `addChunk`, which returns before taking it under `RealtimeScope`.
+- The demand and in-use counters are relaxed atomics used only for sizing decisions.
 
-Concurrency, reasoned because local TSan does not run on this box: push publishes the slot with a release
-CAS and pop takes it with an acquire CAS. That orders one thread's destruction of an object before another
-thread's construction in the same slot. The tag changes on every push and pop, so a stale head cannot
-succeed in a CAS (ABA). The new tests are single-threaded.
-
-Memory: 256 × 38016 B ≈ 9.3 MiB of zero-initialised static storage. Pages become resident only as slots
-are used, which is the same memory the heap held for live handles before. A slot's first use costs a
-few minor page faults (zero pages), with no malloc or lock.
+Memory: 38016 B per slot. Chunk 0 is 4.8 MiB of BSS, and each added chunk is 4.8 MiB of uninitialised heap
+whose pages become resident only as slots are used. That is the memory the old heap path held for live
+handles. The maximum is 32 chunks (4096 slots).
 
 ## Tests
 
-- **Regression (RED -> GREEN):** `tests/src/core/NoteStartAllocationTest.cpp`, slot
-  `theReportedSessionAllocatesNothingOnTheRenderThread`.
-  - It builds the session: a tripleoscillator clip, a sample track whose clip holds
-    `data/samples/drums/bassdrum01.ogg`, and `reverbsc` on the master channel.
-  - It plays from tick 0 past the notes, stops, renders 8 more periods, and asserts that no period allocates
-    on the render thread (`AllocationProbe.h`).
-  - It also asserts that the sample loaded, the reverb instantiated and the output sounded, so a pass is not
-    vacuous.
-  - `tests/CMakeLists.txt` adds the `reverbsc` build dependency and a `ZENE_SOURCE_DIR` compile definition
-    for the sample path.
-- **Test matrix**, in `tests/src/core/SamplePlayHandleRetireTest.cpp`:
-  - exhaustion and reuse: `theSlabServesItsSlotsThenTheHeapAndTakesTheSlotsBack`. 256 handles add 0 heap
-    placements, the 257th adds exactly 1, and after deleting them a new handle is again a slot;
-  - oversized derived class: `aDerivedClassBiggerThanASlotIsPlacedOnTheHeap`. It is placed on the heap and
-    deleted through `PlayHandle*`;
-  - base-pointer delete: `aHandleDeletedThroughTheBasePointerReturnsItsSlot`. The same slot is handed out
-    again, with no heap growth.
-- **Existing count updated (tightened, not weakened):**
-  `tests/src/core/AudioBusPlayHandleQueueTest.cpp:509-511`, `realtimeStandaloneBusNameIsStaticAcrossConstructions`.
-  It counted exactly 4 operator-new calls: two handles plus their two standalone buses. The handles now come
-  from the slab, so the exact count is 2, the buses. It is still an exact `QCOMPARE`, and the bus-name
-  pointer-identity assertion is unchanged. In the RED run it fails with `Actual 4, Expected 2`, which is a
-  second independent proof that the handles no longer allocate.
-- **Deterministic:** no wall-clock timing, sleeps or threads. The seams are the thread-local
-  operator-new probe (`tests/src/core/AllocationProbe.h`, armed around each `renderNextPeriod()`), the
-  `heapBackedAllocations()` counter, and a fixed period count from `Engine::framesPerTick()`.
+- **Round-3 regression (RED -> GREEN):** `tests/src/core/NoteStartAllocationTest.cpp`, slot
+  `manyOverlappingSampleClipsStartAndEndWithoutTouchingTheHeap`.
+  - **Setup:** 300 overlapping sample clips on one track. That is more than round 2's fixed 256 slots and
+    more than one chunk plus headroom, so it spans the scheduler's 64-clip batches. All share one decoded
+    kick.
+  - **Measured:** the song plays through the real `SampleTrack::play` scheduling and `disposePlayHandle`
+    disposal, past the kick's end, then stops and renders 8 more periods. The allocation probe is armed
+    around every `renderNextPeriod()`.
+  - **Assertions:** all 300 clips started in the first pass; no period allocated; no period freed; the
+    output sounded.
+  - On round-2 code it fails with `period 0 allocated 44 times` (300 - 256).
+- **Retained round-2 regression:** `theReportedSessionAllocatesNothingOnTheRenderThread` (the reported
+  session) still passes.
+- **New contract**, in `tests/src/core/SamplePlayHandleRetireTest.cpp`. Round 2's
+  `theSlabServesItsSlotsThenTheHeapAndTakesTheSlotsBack` is replaced, as the reviewer asked:
+  - `demandGrowsStorageAheadOfUse`: 200 clips raise demand by 200, capacity >= demand + headroom, and
+    deleting the clips gives the demand back;
+  - `anExhaustedSlabRefusesWithoutTheHeapUntilTheControlThreadGrowsIt`: with every slot held, a nothrow
+    new returns nullptr with 0 allocations and `storageExhaustions` + 1; the throwing new still serves a
+    non-realtime caller from the heap; `topUpStorageOnControlThread()` grows, and the next nothrow new
+    succeeds;
+  - `aSampleClipThatFindsNoStorageStartsOnALaterPass`: exhaustion through the scheduling path. With every
+    slot held, one rendered period leaves the clip not playing, with `sampleVoiceOverflows` + 1 and 0
+    allocations. Once the slots are released, the next period starts it;
+  - `aHeapBackedHandleDisposedOnTheRenderPathIsRetiredNotFreed`: under `RealtimeScope`, `handOverToOwner()`
+    returns true with 0 frees, and `reclaimRetired()` frees it afterwards;
+  - `aSlabBackedHandleIsStillDeletedInPlace`: `handOverToOwner()` returns false, and the delete frees
+    nothing;
+  - kept: `aDerivedClassBiggerThanASlotIsPlacedOnTheHeap` and
+    `aHandleDeletedThroughTheBasePointerReturnsItsSlot`.
+  - Existing slot `disposingASlippedCompHandleDoesNotFreeOnTheRenderPath`: its final "an ordinary handle
+    is not handed over" check now uses a slab handle (`new (std::nothrow)`) instead of a stack object. Its
+    assertion is unchanged. An "ordinary" handle is now a slab one: a stack handle never reaches engine
+    disposal, which `delete`s.
+- **Unchanged and passing:** `AudioBusPlayHandleQueueTest::realtimeStandaloneBusNameIsStaticAcrossConstructions`
+  (its exact count of 2, from round 2).
+- **Deterministic:** no wall-clock timing, sleeps or threads. The seams are the thread-local operator-new
+  probe (`tests/src/core/AllocationProbe.h`) armed around each `renderNextPeriod()`; the
+  `storageCapacity()`, `storageDemand()`, `storageExhaustions()` and `heapBackedAllocations()` counters;
+  `sampleVoiceOverflows()`; and `topUpStorageOnControlThread()`, which the test calls directly in place of
+  the 100 ms timer. Period counts are derived from the sample length and `framesPerPeriod()`.
 
-## Commands and EXIT codes (from the logs in `.../gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6.r2/logs`)
+## Commands and EXIT codes
 
-`L` = that log folder. ctest ran from `build/tests`.
+The logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6.r3/logs`,
+called `L` below. ctest ran from `build/tests`.
 
 | Step | Command | EXIT | Log |
 |---|---|---|---|
-| RED, before any fix | `cmake --build build --target NoteStartAllocationTest -j4` | 0 | build-1.log |
-| RED, before any fix | `ctest -R NoteStartAllocationTest --output-on-failure` | 8 | test-1.log (`period 0 of the play allocated 1 times`) |
-| GREEN | `cmake --build build --target zene NoteStartAllocationTest SamplePlayHandleRetireTest AudioBusPlayHandleQueueTest -j4` | 0 | build-5.log |
-| GREEN | `ctest -R "NoteStartAllocationTest\|SamplePlayHandleRetireTest\|AudioBusPlayHandleQueueTest" --output-on-failure` | 0 | test-5.log (3/3 passed) |
-| 4b, revert | `git diff -- include/SamplePlayHandle.h src/core/SamplePlayHandle.cpp > $L/fix.patch && git apply -R $L/fix.patch` | 0 | |
-| 4b, RED | `cmake --build build --target NoteStartAllocationTest AudioBusPlayHandleQueueTest -j4` | 0 | build-6.log |
-| 4b, RED | `ctest -R "NoteStartAllocationTest\|AudioBusPlayHandleQueueTest" --output-on-failure` | **8** | test-6.log (both failed; see below) |
-| 4b, re-apply | `git apply $L/fix.patch` | 0 | |
-| 4b, GREEN | `cmake --build build --target zene NoteStartAllocationTest AudioBusPlayHandleQueueTest -j4` | 0 | build-7.log |
-| 4b, GREEN | `ctest -R "NoteStartAllocationTest\|AudioBusPlayHandleQueueTest" --output-on-failure` | **0** | test-7.log (2/2 passed) |
-| siblings | `cmake --build build --target AudioBusPlayHandleQueueTest FrozenTakeHandoffTest MixerToolsTest -j4` | 0 | build-3.log |
-| siblings | `ctest -R "AudioBusPlayHandleQueueTest\|FrozenTakeHandoffTest\|MixerToolsTest"` | 8 | test-3.log: only the stale count of 4, since updated to 2 and green in test-5/test-7; FrozenTakeHandoffTest and MixerToolsTest passed |
-| siblings | build of the 16 `SampleClip*` tests / `ctest -R "SampleTrack\|SampleClip"` | 0 / 0 | build-4.log / test-4.log (16/16) |
-| gates | `python3 .../qwen/feature_check.py <worktree>` | 0 | gates-1.log (all PASS, `RESULT: PASS`) |
+| RED, round-2 code, test written first | `cmake --build build --target NoteStartAllocationTest -j4` | 0 | build-1.log |
+| RED, round-2 code, test written first | `ctest -R NoteStartAllocationTest --output-on-failure` | 8 | test-1.log (`period 0 allocated 44 times`) |
+| GREEN, first run | `cmake --build build --target zene NoteStartAllocationTest SamplePlayHandleRetireTest AudioBusPlayHandleQueueTest -j4` | 0 | build-2.log |
+| GREEN, first run | `ctest -R "NoteStartAllocationTest\|SamplePlayHandleRetireTest\|AudioBusPlayHandleQueueTest" --output-on-failure` | 0 | test-2.log (3/3) |
+| siblings, first run | FrozenTakeHandoffTest, MixerToolsTest, SampleClip* | 0 / 0 | build-3.log / test-3.log (18/18) |
+| 4b revert | `git diff -- include/SamplePlayHandle.h src/core/SamplePlayHandle.cpp src/tracks/SampleTrack.cpp src/core/SampleClip.cpp src/core/AudioEngine.cpp > $L/fix.patch && git apply -R $L/fix.patch` | 0 | |
+| 4b RED | `cmake --build build --target NoteStartAllocationTest -j4` | 0 | build-4.log |
+| 4b RED | `ctest -R NoteStartAllocationTest --output-on-failure` | **8** | test-4.log |
+| 4b re-apply | `git apply $L/fix.patch` | 0 | (5 files, +221/-42) |
+| 4b GREEN | `cmake --build build --target zene NoteStartAllocationTest SamplePlayHandleRetireTest AudioBusPlayHandleQueueTest -j4` | 0 | build-5.log |
+| 4b GREEN | `ctest -R "NoteStartAllocationTest\|SamplePlayHandleRetireTest\|AudioBusPlayHandleQueueTest" --output-on-failure` | **0** | test-5.log (3/3) |
+| wider siblings | build FrozenTakeHandoffTest MixerToolsTest ArticulationPlaybackTest InstrumentTrackRenderPathTest TrackSynthesisLoadTest | 0 | build-6.log |
+| wider siblings | `ctest -R "FrozenTakeHandoffTest\|MixerToolsTest\|SampleClip\|ArticulationPlaybackTest\|InstrumentTrackRenderPathTest\|TrackSynthesisLoadTest" --output-on-failure` | 0 | test-6.log (21/21) |
+| per-slot | `./SamplePlayHandleRetireTest` (in build/tests) | 0 | test-7.log: `Totals: 10 passed, 0 failed, 0 skipped` |
+| per-slot | `./NoteStartAllocationTest` (in build/tests) | 0 | test-8.log: `Totals: 6 passed, 0 failed, 0 skipped` |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | gates-1.log |
 
-The RED failures in test-6.log:
+The RED failure in test-4.log:
 ```
-FAIL!  : NoteStartAllocationTest::theReportedSessionAllocatesNothingOnTheRenderThread() 'report.playing < 0' returned FALSE. (period 0 of the play allocated 1 times)
-FAIL!  : AudioBusPlayHandleQueueTest::realtimeStandaloneBusNameIsStaticAcrossConstructions() Compared values are not the same
-   Actual   (lmms::test::tlAllocationCount): 4
-   Expected (std::uint64_t{2})             : 2
+FAIL!  : NoteStartAllocationTest::manyOverlappingSampleClipsStartAndEndWithoutTouchingTheHeap() 'report.allocating < 0' returned FALSE. (period 0 allocated 44 times)
+   Loc: [../../tests/src/core/NoteStartAllocationTest.cpp(371)]
 ```
-The new `SamplePlayHandleRetireTest` slots use the new API (`heapBackedAllocations()`,
-`PooledStorageSlots`), so they cannot compile with the fix reverted. They are matrix tests, not the RED
-proof.
+The SamplePlayHandleRetireTest matrix slots use the new API, so they cannot compile with the product
+change reverted. They are contract tests; the RED proof is the NoteStartAllocationTest slot.
 
 Gate table (gates-1.log): fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace,
-no-tautology and doc-figures all PASS with exit 0. complexity and file-length: PASS, no new item.
-`RESULT: PASS`.
+no-tautology and doc-figures all PASS with exit 0. complexity and file-length: PASS, no new item in your
+files. `RESULT: PASS`.
 
 ## Self-check
 
-- **The regression test fails with the product change reverted and passes with it.** Yes. Reverting with
-  `git apply -R fix.patch` and building gave ctest EXIT=8 (test-6.log), and re-applying gave EXIT=0
-  (test-7.log). The failure lines are quoted above.
+- **The regression test fails with the product change reverted and passes with it.** Yes:
+  `manyOverlappingSampleClipsStartAndEndWithoutTouchingTheHeap`. With the round-3 product diff reverted
+  (`git apply -R fix.patch`), ctest gave EXIT=8 with `period 0 allocated 44 times` (test-4.log). With it
+  re-applied, EXIT=0 (test-5.log, and test-8.log per slot). The round-2 regression
+  `theReportedSessionAllocatesNothingOnTheRenderThread` is retained and passes.
 - **The test is deterministic.** It has no wall-clock timing, sleeps or threads. The seams are the
-  thread-local operator-new probe (`tests/src/core/AllocationProbe.h`, armed around each
-  `renderNextPeriod()` call), the `SamplePlayHandle::heapBackedAllocations()` counter, and a period count
-  derived from `Engine::framesPerTick()`. The audio device is stopped in `initTestCase`, so the test thread
-  renders every period itself.
-- **The fix is at the cause and complete.** The cause is the render-thread `new`/`delete` of the clip's
-  handle (`SampleTrack.cpp:222`, `AudioEngine.cpp:468`). The class-level allocator covers both, and every
-  other path into the same storage:
-  - the control-thread `new` sites (TapTempo, FileBrowser, tests);
-  - the derived classes (heap by size, freed by address; tested);
-  - `reclaimRetired()`'s control-thread delete;
-  - the `SampleVoicePool` member handles, which never use `new` and are unaffected.
-  - Sibling families: SampleClip* (16/16), FrozenTakeHandoffTest and MixerToolsTest pass, and
-    AudioBusPlayHandleQueueTest passes with its exact count updated.
+  thread-local allocation probe (`tests/src/core/AllocationProbe.h`), the slab's counters
+  (`storageCapacity`, `storageDemand`, `storageExhaustions`, `heapBackedAllocations`),
+  `AudioEngine::sampleVoiceOverflows()`, and a direct `topUpStorageOnControlThread()` call in place of the
+  100 ms timer. The audio device is stopped, so the test thread renders every period itself.
+- **The fix is at the cause and complete.** The cause is the render-thread clip start and disposal. Both
+  paths are covered: the start through nothrow new with a latch-clearing backstop, and the disposal
+  through slab return or retire.
+  - Every caller and sibling was checked: `handOverToOwner`'s single caller (`AudioEngine.cpp:463`) and its
+    only override (TestTone, unchanged), the derived PreviewPlayHandle, the non-realtime `new` sites
+    (TapTempo, FileBrowser), the SampleVoicePool members (unaffected), and every SampleClip constructor.
+  - Sibling families pass: SampleClip* (16), FrozenTakeHandoffTest, MixerToolsTest,
+    ArticulationPlaybackTest, InstrumentTrackRenderPathTest, TrackSynthesisLoadTest and
+    AudioBusPlayHandleQueueTest (21/21 in test-6.log).
 - **No collateral damage.**
-  - No project or file format changed, so old projects and saved data load exactly as before.
-  - The slab adds no limit. Past 256 live handles, or for a bigger derived object, `operator new` falls back
-    to the global heap, exactly the old behaviour, and counts it. No caller is ever refused (tested by the
-    exhaustion slot).
-  - Behaviour outside allocation is unchanged. The one existing test edit replaces an exact count of 4 with
-    an exact count of 2, the two handle allocations this fix removes, and the bus-name assertion is
-    unchanged.
-- **ALREADY-FIXED / FALSE-POSITIVE code reference.** Not applicable: the verdict is FIXED. The earlier
-  note-start part of the same playback path was fixed after the sweep by 22211a4780 (an ancestor of HEAD),
-  which this fix complements.
-- Realtime, undo and commands: nothing new on the audio thread allocates, frees, locks, waits or logs; the
-  slab is lock-free CAS on static storage. No undo step or control command was added.
-- `AudioEngine*` / `Song*` / `*Record*` / `*Undo*` / `*Transport*` / `Take*` files were not changed, and
-  nothing under `src/gui` changed.
+  - No file format or project data changed, so old projects load exactly as before.
+  - No caller is refused:
+    - non-realtime `new` still falls back to the heap when the slab is full;
+    - overlapping clips all start (300/300 in the regression);
+    - the only refusal is the render-thread backstop, which defers a clip to the next pass instead of
+      allocating, and the control thread grows capacity ahead of demand, so it is not reached in
+      practice.
+  - The capacity limit is 4096 slots (32 chunks). It bounds slab growth only, not playback.
+- **ALREADY-FIXED / FALSE-POSITIVE code reference.** Not applicable: the verdict is FIXED.
+- **Realtime.** Nothing callable under `RealtimeScope` allocates, frees, locks, waits or logs. That covers
+  both `operator new`s on the slab path, `operator delete` on a slab slot, `noteStorageLow` (two atomic
+  stores), `handOverToOwner`/`retireSelf` (one CAS) and `releaseClipStorage`. The mutex and chunk
+  allocation are control-thread only. No undo step or control command was added.
+- **Reviewer's other points.** The `Testing/` directory is not present in the worktree root now
+  (`ls -la Testing` gave "No such file or directory"), and `git status` is clean after the commit. The
+  allocation test does not establish the cause of the wall-clock deadline misses. That limit is stated
+  under History above.
+- **`AudioEngine.cpp` changed** (one line), so the proof manifest carries a `state-sequence` from the
+  regression test: stopped, 300 clips loaded -> playing, all 300 started in period 0 -> playing, kick ended
+  and handles disposed -> stopped, 8 more periods. No allocation or free occurred in any of these states.
 
 Delegation:
-- Sonnet #1 wrote the reported-session regression slot and its CMake hookup, built and ran it (RED), and
-  located the allocating frame with gdb.
-- Sonnet #2 implemented the slab I designed and the three matrix tests, and ran the sibling families.
-- Haiku ran the GREEN build and test, the 4b revert/RED/re-apply/GREEN sequence, and the gates.
-- I reviewed every diff. I dropped Sonnet's comment-only edit to SampleTrack.cpp and its registration line,
-  removed a debug print, and made the one-line exact-count update in AudioBusPlayHandleQueueTest.
+- Sonnet #1 wrote the 300-clip RED regression and ran it on round-2 code (EXIT=8, 44 allocations).
+- Sonnet #2 implemented the growable slab, nothrow start, demand reservation and retire rule I designed,
+  plus the matrix tests, and ran the first GREEN and sibling runs.
+- Haiku ran the 4b revert/RED/re-apply/GREEN sequence, the wider sibling families and the gates.
+- I reviewed every diff, searched every `handOverToOwner` caller and override, ran the per-slot binaries,
+  and wrote this report.
 
 ## Other findings
 
 - The same sweep chunk flags `audio-clipping` on `a-piano-roll-note-entry`: the master held peak rose from
   0.883 to 1.278. This is a level question, not investigated here.
-- `PlayHandle::m_playHandleOverflow` (`include/PlayHandle.h:186`) is a `std::vector` that is filled only for
-  a period longer than `InlineBufferFrames`. That would allocate on the render thread for over-long periods.
-  It is not this cluster's path (the engine period always fits, `src/core/PlayHandle.cpp:37`), and it was
-  not investigated.
-- The sweep's perf sampler records only the `late` count, not `cpu.load`'s `late_periods.marks` (`took_us`,
-  position). Capturing the marks would let future dropout findings name the period that overran.
+- `PlayHandle::m_playHandleOverflow` (`include/PlayHandle.h:186`) is a `std::vector` that is filled only
+  for a period longer than `InlineBufferFrames`. The engine period always fits
+  (`src/core/PlayHandle.cpp:37`). Not investigated.
+- The sweep's perf sampler records only the `late` count, not `cpu.load`'s `late_periods.marks`
+  (`took_us`, position). Capturing the marks would let a dropout finding name the overrunning period.

@@ -48,14 +48,20 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include <memory>
+#include <new>
 #include <vector>
 
 #include "AllocationProbe.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "BufferManager.h"
 #include "Engine.h"
+#include "MidiPlayback.h"
+#include "NotePlayHandle.h"
 #include "RealtimeScope.h"
 #include "Sample.h"
+#include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "SampleFrame.h"
 #include "SamplePlayHandle.h"
@@ -80,6 +86,125 @@ private:
 	char m_ballast[sizeof(SamplePlayHandle)] = {};
 };
 
+
+constexpr std::size_t SlabBound = SamplePlayHandle::MaxStorageChunks * SamplePlayHandle::StorageChunkSlots + 1;
+
+//! Takes every free slab slot with a handle kept in @a held (reserved by the caller). False when the slab never ran dry.
+bool fillTheSlab(Sample* sample, std::vector<SamplePlayHandle*>& held)
+{
+	for (std::size_t i = 0; i < SlabBound; ++i)
+	{
+		SamplePlayHandle* const handle = new (std::nothrow) SamplePlayHandle(sample, false);
+		if (handle == nullptr) { return true; }
+		held.push_back(handle);
+	}
+	return false;
+}
+
+void deleteAll(std::vector<SamplePlayHandle*>& held)
+{
+	for (SamplePlayHandle* handle : held) { delete handle; }
+	held.clear();
+}
+
+//! What one request to an empty slab measured.
+struct ExhaustionReport
+{
+	bool refused = false;
+	std::uint64_t allocations = 0;
+	std::uint64_t exhaustions = 0;
+	std::uint64_t heapBacked = 0;
+	bool heapHandleOffSlab = false;
+	bool toppedUp = false;
+	bool servedAfterTopUp = false;
+};
+
+//! One nothrow request with the probe armed, then a throwing one, then the control thread's top-up and a last request.
+ExhaustionReport requestFromAnEmptySlab(Sample* sample)
+{
+	ExhaustionReport report;
+	const std::uint64_t exhaustionsBefore = SamplePlayHandle::storageExhaustions();
+	lmms::test::resetAllocationCount();
+	lmms::test::tlCountAllocations = true;
+	SamplePlayHandle* const refused = new (std::nothrow) SamplePlayHandle(sample, false);
+	lmms::test::tlCountAllocations = false;
+	report.refused = refused == nullptr;
+	report.allocations = lmms::test::tlAllocationCount;
+	report.exhaustions = SamplePlayHandle::storageExhaustions() - exhaustionsBefore;
+	delete refused;
+
+	const std::uint64_t heapBefore = SamplePlayHandle::heapBackedAllocations();
+	SamplePlayHandle* const heap = new SamplePlayHandle(sample, false);
+	report.heapBacked = SamplePlayHandle::heapBackedAllocations() - heapBefore;
+	report.heapHandleOffSlab = !heap->isSlabBacked();
+	delete heap;
+
+	report.toppedUp = SamplePlayHandle::topUpStorageOnControlThread();
+	SamplePlayHandle* const served = new (std::nothrow) SamplePlayHandle(sample, false);
+	report.servedAfterTopUp = served != nullptr && served->isSlabBacked();
+	delete served;
+	return report;
+}
+
+//! One sample track holding @a count clips (the clips share nothing); nullptr when one could not be made.
+Track* addSampleClips(int count)
+{
+	Track* const track = Track::create(Track::Type::Sample, Engine::getSong());
+	for (int i = 0; track != nullptr && i < count; ++i)
+	{
+		if (track->createClip(TimePos(i)) == nullptr) { return nullptr; }
+	}
+	return track;
+}
+
+//! A sample track with one clip at tick 0 holding @a frames frames of a constant 0.5 signal.
+SampleClip* addConstantSignalClip(std::size_t frames)
+{
+	Track* const track = Track::create(Track::Type::Sample, Engine::getSong());
+	auto* const clip = track != nullptr ? dynamic_cast<SampleClip*>(track->createClip(TimePos(0))) : nullptr;
+	if (clip == nullptr) { return nullptr; }
+	const std::vector<SampleFrame> signal(frames, SampleFrame(0.5f, 0.5f));
+	clip->setSampleBuffer(std::make_shared<SampleBuffer>(signal.data(), signal.size(), Engine::audioEngine()->baseSampleRate()));
+	return clip;
+}
+
+//! What the first period of a song whose clip finds the slab empty measured.
+struct StarvedStartReport
+{
+	bool filled = false;
+	bool clipPlaying = true;
+	std::uint64_t overflows = 0;
+	std::uint64_t allocations = 0;
+	bool playingAfterwards = false;
+};
+
+//! Plays the song with the slab empty (one period, probe armed), frees the slab, renders one more period.
+StarvedStartReport playWithAnEmptySlab(SampleClip* clip, Sample* filler)
+{
+	StarvedStartReport report;
+	std::vector<SamplePlayHandle*> held;
+	held.reserve(SlabBound);
+	report.filled = fillTheSlab(filler, held);
+	AudioEngine* const engine = Engine::audioEngine();
+	const std::uint64_t overflowsBefore = engine->sampleVoiceOverflows();
+	Song* const song = Engine::getSong();
+	song->setPlayPos(0, Song::PlayMode::Song);
+	MidiPlayback::instance().stopped();
+	song->playSong();
+	lmms::test::resetAllocationCount();
+	lmms::test::tlCountAllocations = true;
+	engine->renderNextPeriod();
+	lmms::test::tlCountAllocations = false;
+	report.allocations = lmms::test::tlAllocationCount;
+	report.clipPlaying = clip->isPlaying();
+	report.overflows = engine->sampleVoiceOverflows() - overflowsBefore;
+	deleteAll(held);
+	engine->renderNextPeriod();
+	report.playingAfterwards = clip->isPlaying();
+	song->stop();
+	return report;
+}
+
 } // namespace
 
 class SamplePlayHandleRetireTest : public QObject
@@ -91,6 +216,8 @@ private slots:
 	{
 		Engine::init(true);
 		Engine::audioEngine()->audioDev()->stopProcessing();  // the test drives the periods itself
+		BufferManager::init(Engine::audioEngine()->framesPerPeriod());
+		NotePlayHandleManager::init();
 	}
 
 	void cleanupTestCase()
@@ -148,40 +275,122 @@ private slots:
 		// the common path (a clip with no comp slip, no pre-fades and no audio loop) is unchanged.
 		SampleFrame frames[4] = {};
 		Sample plainSample(frames, 4, Engine::audioEngine()->baseSampleRate());
-		SamplePlayHandle plain(&plainSample, false);
+		SamplePlayHandle* const plain = new (std::nothrow) SamplePlayHandle(&plainSample, false);
+		QVERIFY(plain != nullptr);
 		bool handedOver = true;
 		{
 			const RealtimeScope realtime;
-			handedOver = plain.handOverToOwner();
+			handedOver = plain->handOverToOwner();
 		}
+		delete plain;
 		QVERIFY2(!handedOver,
 			"an ordinary handle was retired too: every plain sample handle would now be freed a timer tick later");
 	}
 
-	//! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6: SamplePlayHandle::operator new serves
-	//! PooledStorageSlots handles from a preallocated slab, so a clip start on the render thread allocates nothing.
-	//! The slab, not the heap, serves them all; the next one is counted as heap-backed; every slot is reusable.
-	void theSlabServesItsSlotsThenTheHeapAndTakesTheSlotsBack()
+	//! Every SampleClip is one more handle that may play at once: creating clips grows the slab ahead of them, on the
+	//! creating (control) thread, and deleting them gives the demand back.
+	void demandGrowsStorageAheadOfUse()
+	{
+		Engine::getSong()->clearProject();
+		const std::size_t demandBefore = SamplePlayHandle::storageDemand();
+		Track* const track = addSampleClips(200);
+		const std::size_t demandWith = SamplePlayHandle::storageDemand();
+		const std::size_t capacityWith = SamplePlayHandle::storageCapacity();
+		Engine::getSong()->clearProject();
+		const std::size_t demandAfter = SamplePlayHandle::storageDemand();
+		QVERIFY(track != nullptr);
+		QCOMPARE(demandWith, demandBefore + 200);
+		QVERIFY2(capacityWith >= demandWith + SamplePlayHandle::StorageHeadroomSlots,
+			"the slab was not grown ahead of the clips that can start handles");
+		QCOMPARE(demandAfter, demandBefore);
+	}
+
+	//! The realtime form of new never reaches the heap: with the slab empty it returns nullptr, counts it and asks for
+	//! more; the throwing form (non-realtime callers) still gets the heap; the control thread's top-up refills the slab.
+	void anExhaustedSlabRefusesWithoutTheHeapUntilTheControlThreadGrowsIt()
 	{
 		SampleFrame frames[4] = {};
 		Sample sample(frames, 4, Engine::audioEngine()->baseSampleRate());
+		QVERIFY2(SamplePlayHandle::storageCapacity() < SamplePlayHandle::MaxStorageChunks * SamplePlayHandle::StorageChunkSlots,
+			"the slab is already at its maximum: it cannot grow in this test");
+		std::vector<SamplePlayHandle*> held;
+		held.reserve(SlabBound);
+		const bool ranDry = fillTheSlab(&sample, held);
+		const ExhaustionReport report = ranDry ? requestFromAnEmptySlab(&sample) : ExhaustionReport{};
+		deleteAll(held);
+		QVERIFY2(ranDry, "the slab never ran dry");
+		QVERIFY2(report.refused, "the nothrow new did not return nullptr from an empty slab");
+		QVERIFY2(report.allocations == 0, "the nothrow new reached the allocator");
+		QCOMPARE(report.exhaustions, std::uint64_t(1));
+		QCOMPARE(report.heapBacked, std::uint64_t(1));
+		QVERIFY2(report.heapHandleOffSlab, "the throwing new did not place the handle on the heap");
+		QVERIFY2(report.toppedUp, "the control thread's top-up added no storage");
+		QVERIFY2(report.servedAfterTopUp, "the nothrow new was not served by the grown slab");
+	}
 
-		const std::uint64_t before = SamplePlayHandle::heapBackedAllocations();
-		std::vector<SamplePlayHandle*> handles;
-		for (std::size_t i = 0; i < SamplePlayHandle::PooledStorageSlots; ++i)
+	//! The scheduling path: a clip that finds no slot clears its latch and counts an overflow, without allocating, and
+	//! starts on the next pass once a slot is free.
+	void aSampleClipThatFindsNoStorageStartsOnALaterPass()
+	{
+		Engine::getSong()->clearProject();
+		SampleClip* const clip = addConstantSignalClip(20000);
+		SampleFrame frames[4] = {};
+		Sample filler(frames, 4, Engine::audioEngine()->baseSampleRate());
+		const StarvedStartReport report = clip != nullptr ? playWithAnEmptySlab(clip, &filler) : StarvedStartReport{};
+		Engine::getSong()->clearProject();
+		QVERIFY(clip != nullptr);
+		QVERIFY2(report.filled, "the slab never ran dry");
+		QVERIFY2(!report.clipPlaying, "the clip started although the slab had no slot");
+		QVERIFY2(report.overflows >= 1, "the missed start was not counted as an overflow");
+		QCOMPARE(report.allocations, std::uint64_t(0));
+		QVERIFY2(report.playingAfterwards, "the clip did not start on the pass after a slot was freed");
+	}
+
+	//! A handle on the heap (a preview, a slab overflow, a derived class) is retired on the render path, not freed there.
+	void aHeapBackedHandleDisposedOnTheRenderPathIsRetiredNotFreed()
+	{
+		SampleFrame frames[4] = {};
+		Sample sample(frames, 4, Engine::audioEngine()->baseSampleRate());
+		SamplePlayHandle* const handle = new OversizedSampleHandle(&sample, false);
+		const bool offSlab = !handle->isSlabBacked();
+		bool handedOver = false;
+		std::uint64_t frees = 1;
 		{
-			handles.push_back(new SamplePlayHandle(&sample, false));
+			const RealtimeScope realtime;
+			lmms::test::resetAllocationCount();
+			lmms::test::tlCountAllocations = true;
+			handedOver = handle->handOverToOwner();
+			lmms::test::tlCountAllocations = false;
+			frees = lmms::test::tlFreeCount;
 		}
-		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before);
+		if (!handedOver) { delete handle; }
+		const std::size_t reclaimed = SamplePlayHandle::reclaimRetired();
+		QVERIFY(offSlab);
+		QVERIFY2(handedOver, "a heap-backed handle was not handed over on the render path");
+		QCOMPARE(frees, std::uint64_t(0));
+		QVERIFY2(reclaimed >= 1, "the retired handle was not freed by the control thread");
+	}
 
-		auto* const overflow = new SamplePlayHandle(&sample, false);
-		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before + 1);
-		delete overflow;
-		for (SamplePlayHandle* handle : handles) { delete handle; }
-
-		auto* const again = new SamplePlayHandle(&sample, false);
-		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before + 1);
-		delete again;
+	//! A slab-backed handle without heap state is still deleted where it always was: giving its slot back frees nothing.
+	void aSlabBackedHandleIsStillDeletedInPlace()
+	{
+		SampleFrame frames[4] = {};
+		Sample sample(frames, 4, Engine::audioEngine()->baseSampleRate());
+		SamplePlayHandle* const handle = new (std::nothrow) SamplePlayHandle(&sample, false);
+		QVERIFY(handle != nullptr);
+		bool handedOver = true;
+		std::uint64_t frees = 1;
+		{
+			const RealtimeScope realtime;
+			handedOver = handle->handOverToOwner();
+			lmms::test::resetAllocationCount();
+			lmms::test::tlCountAllocations = true;
+			delete handle;
+			lmms::test::tlCountAllocations = false;
+			frees = lmms::test::tlFreeCount;
+		}
+		QVERIFY2(!handedOver, "a slab-backed handle was retired: it would be freed a timer tick late for nothing");
+		QCOMPARE(frees, std::uint64_t(0));
 	}
 
 	//! A derived class bigger than a slot cannot live in the slab: it goes on the heap, and its delete through the
