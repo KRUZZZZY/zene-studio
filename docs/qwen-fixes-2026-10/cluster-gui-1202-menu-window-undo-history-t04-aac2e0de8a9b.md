@@ -135,6 +135,51 @@ PASS: the Undo History panel was opened the way the menu item opens it and captu
 "Double-click a command, or select it and press Undo to Here, to undo it and every step after it; Redo brings
 them back." - no `(control.history_jump)`.
 
+## Self-check
+
+The five ASK items `submit_check.py` prints, each answered with evidence from this session
+(`submit-1.log`: PRE-SUBMIT CHECK 5 PASS, 1 FAIL - the missing Self-check section - 5 ASK).
+
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** RED before
+   any product change, with only the test added: `test-1-red.log`, **EXIT=8**, `FAIL! :
+   UndoHistoryPanelTest::theHelpNoteSpeaksOfTheButtonAndNotItsCommandId() '!text.contains(idLike)' returned
+   FALSE.`, and the printed text ends `... press Undo to Here, to undo it and every step after it
+   (control.history_jump); Redo brings them back.` RED again through the step-4b reversal of `fix.patch` (which
+   touches only `src/gui/UndoHistoryPanel.cpp`): `test-4-red-reversed.log`, **EXIT=8**, the same assertion at
+   `UndoHistoryPanelTest.cpp(206)`. GREEN with the fix: `test-2-green.log` **EXIT=0** (`1/1 Test #556 ...
+   Passed`) and `test-5-green-reapplied.log` **EXIT=0** after the patch was re-applied. The test binary and the
+   app were rebuilt between every run (`build-1-red.log`, `build-4-red2.log`, `build-2-green.log`,
+   `build-5-green2.log`, each **EXIT=0**).
+2. **The test is deterministic: no wall-clock timing, sleeps or races; the seam is named.** The seam is the
+   constructor: an `UndoHistoryPanel` built on the test thread fills its labels synchronously (`refresh()` is the
+   last call in the constructor, `src/gui/UndoHistoryPanel.cpp:295`), and the slot then compares strings. No
+   timer, no thread, no sleep, no injected clock and no command dispatch is involved, and no assertion depends on
+   the panel's 500 ms `journalMark` watcher (`:224-228`), which only calls `refresh()` later and is never waited
+   on. No skip, no `QEXPECT_FAIL`.
+3. **The fix is at the cause and complete: every caller and sibling checked.** The cause is the note's own text,
+   not the data behind it (`src/gui/UndoHistoryPanel.cpp:187` before, `:187` after). Both menu paths open that
+   one dialog (`src/gui/MainWindow.cpp:440-441` and `src/gui/WorkspaceMenus.cpp:169` both dispatch
+   `window.undo_history`, whose handler builds `UndoHistoryPanel`, `src/gui/ControlCommandsShell.cpp:245-262`).
+   The panel's other label texts are unchanged and carry no id (`depthText` `:60-69`, `savedHistoryText`
+   `:134-149`); the row tooltip keeps the id where the contract wants it (`transactionTip` `:82-87`,
+   `include/CommandMetadata.h:36-44`); the row naming is covered by the existing
+   `theRowsNameTheActionInsteadOfItsCommandId` in the same file and still passes. The button's own label is
+   untouched (`:192`), so the sentence and the control still agree.
+4. **No collateral damage: old projects and saved data still load as before; no limit or check was added.** The
+   diff is one `tr()` string literal in a dialog built at runtime: no project format, journal record, transaction
+   record, command schema, reversibility row or save path changed. No bound or validation was added, so no other
+   caller can be rejected by one. The panel's own caps, merge window and saved-history slots pass
+   (`test-3-family.log`, 8/8 including `UndoHistoryPersistenceTest`, `UndoHistoryOptionsTest` and
+   `ControlCommandsSnapshot`), and nothing new runs on the audio thread - a dialog opened from the menu, on the
+   GUI thread.
+5. **ALREADY-FIXED / FALSE-POSITIVE: not claimed, and both are ruled out.** Not already fixed: the string was
+   still at `src/gui/UndoHistoryPanel.cpp:187` at base `30e6778447`, and the RED run printed it out of the panel
+   this session; the earlier cluster explicitly left it in place
+   (`docs/qwen-fixes-2026-10/cluster-gui-1129-session-a-undo-history-panel-t04-34b5e30a245f.md:28`, `:109`). Not
+   the intended contract: the product states that a command is shown by a name a musician reads, with its id
+   secondary (`include/CommandMetadata.h:36-44`), and the manual's sentence about this very panel carries no id
+   (`data/manual/index.html:1102`).
+
 ## Other findings
 
 * The sweep's text says the defect was seen on "3 controls of this screen"; only this one control is in the
