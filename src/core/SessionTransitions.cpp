@@ -117,7 +117,10 @@ std::vector<SessionCellCopy> sessionCellsOfPatternTrack( Track* track )
 	auto* pattern = dynamic_cast<PatternTrack*>( track );
 	Song* song = Engine::getSong();
 	if( pattern == nullptr || song == nullptr ) { return {}; }
-	return song->sessionModel().cellsOfPattern( pattern->patternIndex() );
+	// A track with no registry entry has no pattern, and 0 is pattern zero (cluster 5212).
+	const auto index = pattern->patternNumber();
+	if( !index ) { return {}; }
+	return song->sessionModel().cellsOfPattern( *index );
 }
 
 
@@ -126,8 +129,11 @@ void restoreSessionPatternCells( const std::vector<SessionCellCopy>& cells, Trac
 	auto* pattern = dynamic_cast<PatternTrack*>( restored );
 	Song* song = Engine::getSong();
 	if( cells.empty() || pattern == nullptr || song == nullptr ) { return; }
+	// A track with no registry entry has no pattern to restore into (cluster 5212).
+	const auto index = pattern->patternNumber();
+	if( !index ) { return; }
 	const SessionModel before = song->sessionModel();
-	if( song->sessionModel().restoreCells( cells, pattern->patternIndex() ) > 0 )
+	if( song->sessionModel().restoreCells( cells, *index ) > 0 )
 	{
 		syncSessionLauncher( song->sessionScheduler(), before, song->sessionModel() );
 	}

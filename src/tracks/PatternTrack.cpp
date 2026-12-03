@@ -90,19 +90,25 @@ PatternTrack::~PatternTrack()
 					| PlayHandle::Type::InstrumentPlayHandle
 					| PlayHandle::Type::SamplePlayHandle );
 
-	const int pattern = s_infoMap.value(this);
-	Engine::patternStore()->removePattern(pattern);
+	// A track whose registry entry is gone has no pattern number, and 0 is pattern
+	// zero: nothing is removed or renumbered in its name (cluster 5212).
+	const auto pattern = patternNumber();
+	if (pattern) { Engine::patternStore()->removePattern(*pattern); }
 	for( infoMap::iterator it = s_infoMap.begin(); it != s_infoMap.end();
 									++it )
 	{
-		if (it.value() > pattern)
+		if (pattern && it.value() > *pattern)
 		{
 			--it.value();
 		}
 	}
 	s_infoMap.remove( this );
-	// Q050-489: session cells name a pattern by this number, so they follow the renumbering (SessionModel.h).
-	followPatternNumbers( [pattern]( SessionModel& model ) { return model.patternRemoved( pattern ); } );
+	if (pattern)
+	{
+		// Q050-489: session cells name a pattern by this number, so they follow the renumbering (SessionModel.h).
+		const int removed = *pattern;
+		followPatternNumbers( [removed]( SessionModel& model ) { return model.patternRemoved( removed ); } );
+	}
 
 	// remove us from the Song and update the pattern selection combobox to reflect the change
 	trackContainer()->removeTrack( this );
@@ -121,9 +127,16 @@ bool PatternTrack::play( const TimePos & _start, const f_cnt_t _frames,
 		return false;
 	}
 
+	// No registry entry means no pattern to play: 0 would play pattern zero (cluster 5212).
+	const auto pattern = patternNumber();
+	if( !pattern )
+	{
+		return false;
+	}
+
 	if( _clip_num >= 0 )
 	{
-		return Engine::patternStore()->play(_start, _frames, _offset, s_infoMap.value(this));
+		return Engine::patternStore()->play(_start, _frames, _offset, *pattern);
 	}
 
 	clipVector clips;
@@ -155,7 +168,7 @@ bool PatternTrack::play( const TimePos & _start, const f_cnt_t _frames,
 
 	if( _start - lastPosition < lastLength )
 	{
-		return Engine::patternStore()->play(_start - lastPosition + lastOffset, _frames, _offset, s_infoMap.value(this));
+		return Engine::patternStore()->play(_start - lastPosition + lastOffset, _frames, _offset, *pattern);
 	}
 	return false;
 }
@@ -186,16 +199,19 @@ void PatternTrack::saveTrackSpecificSettings(QDomDocument& doc, QDomElement& _th
 //	_this.setAttribute( "icon", m_trackLabel->pixmapFile() );
 /*	_this.setAttribute( "current", s_infoMap[this] ==
 					engine::getPatternEditor()->currentPattern() );*/
-	if( s_infoMap.value(this) == 0 &&
+	// Only pattern zero carries the pattern store; a track with no registry entry is
+	// not pattern zero (cluster 5212).
+	const auto pattern = patternNumber();
+	if( pattern && *pattern == 0 &&
 			_this.parentNode().parentNode().nodeName() != "clonedtrack" &&
 			_this.parentNode().parentNode().nodeName() != "journaldata" )
 	{
 		Engine::patternStore()->saveState(doc, _this);
 	}
 	// If we are creating drag-n-drop data for Track::clone() only save pattern ID, not pattern content
-	if (_this.parentNode().parentNode().nodeName() == "clonedtrack")
+	if (_this.parentNode().parentNode().nodeName() == "clonedtrack" && pattern)
 	{
-		_this.setAttribute("sourcepattern", s_infoMap.value(this));
+		_this.setAttribute("sourcepattern", *pattern);
 	}
 }
 
@@ -214,12 +230,16 @@ void PatternTrack::loadTrackSpecificSettings(const QDomElement& _this)
 	if (_this.hasAttribute("sourcepattern"))
 	{
 		const int src = _this.attribute("sourcepattern").toInt();
-		const int dst = s_infoMap.value(this);
+		// A track with no registry entry has no pattern to receive the clone (cluster 5212).
+		const auto dst = patternNumber();
 		// copy clips of all tracks from source pattern (at bar "src") to destination
 		// clips (which are created if they do not exist yet)
-		for (const auto& track : Engine::patternStore()->tracks())
+		if (dst)
 		{
-			Clip::copyStateTo(track->getClip(src), track->getClip(dst));
+			for (const auto& track : Engine::patternStore()->tracks())
+			{
+				Clip::copyStateTo(track->getClip(src), track->getClip(*dst));
+			}
 		}
 		setName( tr( "Clone of %1" ).arg(
 					_this.parentNode().toElement().attribute( "name" ) ) );
@@ -268,12 +288,19 @@ void PatternTrack::swapPatternTracks(Track* track1, Track* track2)
 	auto t2 = dynamic_cast<PatternTrack*>(track2);
 	if( t1 != nullptr && t2 != nullptr )
 	{
-		qSwap( s_infoMap[t1], s_infoMap[t2] );
-		Engine::patternStore()->swapPattern(s_infoMap[t1], s_infoMap[t2]);
-		Engine::patternStore()->setCurrentPattern(s_infoMap[t1]);
-		const int first = s_infoMap[t1];
-		const int second = s_infoMap[t2];
-		followPatternNumbers( [first, second]( SessionModel& model ) { return model.patternsSwapped( first, second ); } );
+		// operator[] would fabricate a 0 - pattern zero - for a track with no entry
+		// (cluster 5212): a swap of a track that has no pattern number does nothing.
+		auto first1 = s_infoMap.find( t1 );
+		auto second1 = s_infoMap.find( t2 );
+		if( first1 != s_infoMap.end() && second1 != s_infoMap.end() )
+		{
+			qSwap( *first1, *second1 );
+			Engine::patternStore()->swapPattern(*first1, *second1);
+			Engine::patternStore()->setCurrentPattern(*first1);
+			const int first = *first1;
+			const int second = *second1;
+			followPatternNumbers( [first, second]( SessionModel& model ) { return model.patternsSwapped( first, second ); } );
+		}
 	}
 }
 

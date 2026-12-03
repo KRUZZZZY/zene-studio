@@ -1858,6 +1858,10 @@ src/core/ControlPathRulesTest.cpp
 	# new-p16-228: an extreme Sfxr pitch renders a bounded amount of synth per audio period.
 	src/plugins/SfxrPitchBoundTest.cpp
 	src/tracks/AutomationTrackTest.cpp
+	# cluster 5212: a pattern track with no registry entry has NO pattern number - 0 is
+	# pattern zero - so destruction, the pattern store's save gate and a swap leave
+	# pattern zero alone.
+	src/tracks/PatternTrackPatternIndexTest.cpp
 	# Inherited clip paths that dereferenced getGUI() unguarded, run headless.
 	src/tracks/HeadlessGuiGuardTest.cpp
 	# The instrument track's render path: it reads no GUI state, it allocates no

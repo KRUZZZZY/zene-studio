@@ -737,7 +737,11 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 		Q_ASSERT(tracklist.at(0)->type() == Track::Type::Pattern);
 		auto patternTrack = dynamic_cast<PatternTrack*>(tracklist.at(0));
 		container = Engine::patternStore();
-		clipNum = patternTrack->patternIndex();
+		// A pattern track with no registry entry has no pattern, and 0 is pattern zero
+		// (cluster 5212): this tick reads no automation rather than pattern zero's.
+		const auto pattern = patternTrack->patternNumber();
+		if (!pattern) { return; }
+		clipNum = *pattern;
 	}
 		break;
 	default:
@@ -1492,7 +1496,10 @@ void Song::removeBar()
 void Song::addPatternTrack()
 {
 	Track * t = Track::create(Track::Type::Pattern, this);
-	Engine::patternStore()->setCurrentPattern(dynamic_cast<PatternTrack*>(t)->patternIndex());
+	auto* patternTrack = dynamic_cast<PatternTrack*>(t);
+	// A track that could not register has no pattern to select; 0 would select pattern
+	// zero (cluster 5212).
+	if (const auto pattern = patternTrack->patternNumber()) { Engine::patternStore()->setCurrentPattern(*pattern); }
 }
 
 

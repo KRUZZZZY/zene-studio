@@ -27,6 +27,8 @@
 
 #include <QMap>
 
+#include <optional>
+
 #include "Track.h"
 
 namespace lmms
@@ -62,7 +64,29 @@ public:
 	static PatternTrack* findPatternTrack(int pattern_num);
 	static void swapPatternTracks(Track* track1, Track* track2);
 
+	/*! This track's pattern number, or std::nullopt when the registry holds none.
+	 *
+	 * 0 is a pattern number - the FIRST one - so it cannot also mean "no
+	 * pattern". Every caller that acts on the number (plays it, edits it,
+	 * renumbers the registry, saves the pattern store, swaps two tracks) asks
+	 * this first and does nothing when the answer is nullopt; cluster 5212 is
+	 * the bug that answered 0 instead and made those callers act on pattern
+	 * zero.
+	 *
+	 * A READ, and only a read, for the reason patternIndex() states.
+	 */
+	std::optional<int> patternNumber()
+	{
+		const infoMap::const_iterator it = s_infoMap.constFind(this);
+		return it == s_infoMap.constEnd() ? std::nullopt : std::optional<int>(*it);
+	}
+
 	/*! This track's pattern number, or 0 if it has none.
+	 *
+	 * Kept for the int callers that only measure a LIVE track's pattern through
+	 * a clip (a pattern clip view's length, a clip's own index): they cannot
+	 * receive nullopt, and 0 keeps their arithmetic in range. Anything that
+	 * ACTS on the number asks patternNumber() first - 0 is pattern zero.
 	 *
 	 * A READ, and only a read: QMap::operator[] would INSERT a zero for a key
 	 * that is absent, and an entry fabricated here is not cosmetic. The
@@ -78,6 +102,14 @@ public:
 	{
 		return s_infoMap.value(this);
 	}
+
+#ifdef LMMS_TESTING
+	/*! Drops this track's registry entry: the state the destructor leaves behind
+	 * for the rest of its own destruction (s_infoMap.remove() runs before ~Track
+	 * announces the track, see docs/CONTROL-UNDO-CONNECTION-DROP.md). A test
+	 * stands in that window with it; a shipping build does not compile it. */
+	static void forgetPatternNumberForTest(PatternTrack* track) { s_infoMap.remove(track); }
+#endif
 
 	bool automationDisabled( Track * _track )
 	{
