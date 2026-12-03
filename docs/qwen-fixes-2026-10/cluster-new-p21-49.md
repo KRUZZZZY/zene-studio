@@ -85,7 +85,9 @@ the command's own reply and the state read back before/after.
 | GREEN build | `cmake --build build --target zene PatcherCommandsTest -j4` | `03-build-green.log` | 0 |
 | GREEN test | `ctest -R PatcherCommandsTest --output-on-failure` | `04-test-green.log` | 0 (1/1 passed) |
 | GREEN slots, named | `./PatcherCommandsTest aDuplicateEdgeIsRefusedByName aSelfEdgeIsRefusedByNameNotAsACycle` | `06-test-green-slots.log` | 0 (4 passed, 0 failed) |
-| family build | `cmake --build build --target PatcherWiringPersistenceTest PatcherCanvasTest RoutingGraphTest RoutingGraphLiveTest RoutingGraphScheduleTest ReversibilityUndoTest ReversibilityUndoDeviceTest -j4` | `07-build-family.log`, `09-build-family2.log` | 0 / 0 |
+| family build, first attempt | `cmake --build build --target PatcherWiringPersistenceTest PatcherCanvasTest RoutingGraphTest RoutingGraphLiveTest ControlCommandsSnapshot ... -j4` | `07-build-family.log` | **2** - the four real targets built, then `make: No rule to make target 'ControlCommandsSnapshot'`: it is a ctest script test, not a build target |
+| family build, rest | `cmake --build build --target ReversibilityUndoTest ReversibilityUndoDeviceTest RoutingGraphScheduleTest -j4` | `09-build-family2.log` | 0 |
+| family membership | `ctest -N -R 'Patcher\|RoutingGraph\|ControlReversibility\|ReversibilityUndo\|ControlCommandsSnapshot'` | `08-ctest-list.log` | 0 - the ten tests below, and the three binaries still missing then |
 | family tests | `ctest -R '^(PatcherCommandsTest\|PatcherWiringPersistenceTest\|PatcherCanvasTest\|RoutingGraphTest\|RoutingGraphLiveTest\|RoutingGraphScheduleTest\|ControlCommandsSnapshot\|ControlReversibilityTranscript\|ReversibilityUndoTest\|ReversibilityUndoDeviceTest)$' --output-on-failure` | `10-test-family.log` | 0 (10/10 passed, snapshot canary included) |
 | 4b patch out | `git diff -- src/core/ControlCommandsPatcherEdit.cpp > $L/fix.patch` | - | 0 |
 | 4b revert | `git apply -R $L/fix.patch` | - | 0 |
