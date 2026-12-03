@@ -170,7 +170,8 @@ fn strip(s: &App, t: &Theme, o: &crate::mixer_opts::MixerOpts, tr: &Track, info:
     };
     let audible = s.project.audible(tr) && !by_solo;
     let mute_name = if by_solo { format!("Mute {} (now silenced by the solo of {})", tr.name, soloists(s)) } else { format!("Mute {}", tr.name) };
-    let mut toggles = row().gap(2.0)
+    // W15: a narrow strip is not as wide as mute, solo and the clip light side by side: they wrap.
+    let mut toggles = row().gap(2.0).flex_wrap().justify_center().max_w(sw)
         .child(on_cmd(letter_toggle(t, "M", tr.mute, t.mute, if tr.mute { "Unmute" } else { "Mute" }).label(mute_name).description("").key(format!("strip-mute-{id}")), Command::SetMute(id, !tr.mute)))
         .child(if tr.kind == TrackKind::Master { el().size(TARGET, TARGET) } else {
             on_cmd(letter_toggle(t, "S", tr.solo, t.solo, if tr.solo { "Unsolo" } else { "Solo" }).label(format!("Solo {}", tr.name)).description("").key(format!("strip-solo-{id}")), Command::SetSolo(id, !tr.solo))

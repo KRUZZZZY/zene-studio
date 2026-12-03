@@ -241,6 +241,12 @@ fn the_mixer_strips_are_drawn_with_the_engines_view_options() {
     assert!((width(&r, bass) - crate::mixer::STRIP_W * 88.0 / 56.0).abs() < 0.5);
     view_opt(&mut r, json!({"strip_width": "narrow"}));
     assert!((width(&r, bass) - crate::mixer_opts::NARROW).abs() < 0.5);
+    // Nothing of a narrow strip reaches into its neighbour (mute, solo and the clip light wrap).
+    let strip = r.rt.presented(&format!("strip-{bass}")).unwrap().0;
+    for k in [format!("strip-mute-{bass}"), format!("strip-solo-{bass}"), format!("cliplight-{bass}")] {
+        let c = r.rt.presented(&k).unwrap_or_else(|| panic!("no {k}")).0;
+        assert!(c[0] >= strip[0] - 0.5 && c[0] + c[2] <= strip[0] + strip[2] + 0.5, "{k} {c:?} is outside its strip {strip:?}");
+    }
     view_opt(&mut r, json!({"show_pan": false, "show_number": false, "show_meter_info": false, "show_sends": false, "show_inserts": false}));
     assert!(!has(&r, format!("strip-number-{bass}")) && !has(&r, format!("strip-meterline-{bass}")) && !has(&r, format!("strip-sends-{bass}")) && !has(&r, format!("pan-{bass}")));
     assert!(!kind(&r).contains("FX"), "{}", kind(&r));
@@ -311,6 +317,9 @@ fn the_meters_follow_the_meter_mode_and_scale_and_the_console_lists_every_view_c
     r.run(Command::Desk(DeskCmd::Show(false)));
     r.run(Command::Desk(DeskCmd::Choose { slot: "routing-view".into(), value: "console".into() }));
     r.settle();
+    assert!(r.rt.find("mx-view-peak-note").is_none(), "RMS mode: no note");
+    press(&mut r, "mx-view-meter_mode-peak");
+    assert!(r.rt.find("mx-view-peak-note").is_some(), "the peak mode says what the bars show");
     for k in ["mx-view-view-routing", "mx-view-density-compact", "mx-view-strip_width-narrow", "mx-view-filter-selected", "mx-view-filter-returns", "mx-view-meter_mode-pre_fader", "mx-view-meter_scale-linear", "mx-view-meter_falloff-slow", "mx-view-peak_hold-6s", "mx-view-show_macros", "mx-view-follow_selection", "mx-view-show_sends", "mx-view-show_number"] {
         assert!(r.rt.find(k).is_some(), "no {k}");
     }

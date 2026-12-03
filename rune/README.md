@@ -61,7 +61,8 @@ measurements, `app/src/perf_tests.rs`; 5 play-head rules;
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs`, the two in `real_arrange_tests.rs` and
 `real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 20 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7, `real_plugin_tests.rs`,
 `real_roll_tests.rs`, `real_export_tests.rs` and the 2 in `real_record_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 94 tests (`MIN_TESTS`; counted
+unix-socket tests compile to one test each that prints why it was skipped: 94 tests then (`MIN_TESTS` in the
+workflow holds the current count, see the newest lane section; counted
 from the `cfg(unix)` gates: every `#[test]` left once the items behind `#[cfg(unix)]` and
 `#[cfg(all(test, unix))]` are removed, following the `mod` declarations from both crate roots).
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
@@ -1985,6 +1986,62 @@ rest of the fake, so the fake's two tests in `patcher.rs` run on Linux and macOS
   sleep 500 ms before a drag to be outside the engine's 400 ms undo-merge window of the edit before: the
   window is wall time since that edit, so the wait is a lower bound that load can only lengthen, not a race;
   it stays a sleep because the engine publishes no "step closed" state to wait on.
+
+## Devices and mixer: typed values, view options, mixer tools (wave 4, W15)
+
+W15 closes the wave-3 shortfalls of the device and mixer rows against the Qt source. Everything here
+was measured on the real engine first (`0.4.0-alpha.8838`; probes and `repro_gaps.py` in the lane's
+scratch directory) and runs against the fake and a real engine.
+
+- **Typed device values** (`app/src/w15_fields.rs`, through the desk's one typed-field path). A clip
+  effect's parameter is typed as in the Qt dialog (`ClipEffectsDialog.cpp:64`), next to its steps; the
+  device card's Random uses the engine's own amount, Randomise by... and Blend A and B... take a typed
+  amount (0..1 or `N%`; `EffectDeviceMenu.cpp:127-129`, `236-239`). A value outside the range is
+  refused with the reason and the text kept. The engine itself clamps an amount silently, so Rune
+  refuses before sending.
+- **The strips are drawn with the engine's mixer view options** (`app/src/mixer_opts.rs`,
+  `window.mixer_view`, read while the Mixer tab or the Console view shows): strip width, Mix / Routing
+  and compact / expanded (which sections show), the pan, number, meter-readout, insert and send
+  sections, Show Channels (the engine's `visible_channels`; with Follow Arranger Selection Rune shows
+  the master and its own selected track's channel, as the Qt shell does, and sends nothing: a
+  serve-mode engine has no arranger to follow), meter mode (`rms`, `pre_fader`), scale, falloff and
+  peak hold. The options are interface state: no undo step. The engine sends no event when another
+  client changes them: they are read again at the next reread.
+- **Mixer tools** (`app/src/w15_more.rs`, a column of Routing > Console): New Bus, the bus list, the
+  selected channel routed into a bus, Delete Return (`bus.*`, `mixer.route_to`; the engine cannot undo
+  `bus.remove`, and the button says so), Adjust Channels Together (`mixer.adjust`: the channels ticked
+  under Route many plus the selected one, by a typed dB or pan amount, one undo step), the crossfader
+  (`mixer.crossfader`: side from the engine's list, position typed), Compare Channel EQ
+  (`mixer.eq_compare`: the selected channel against the first ticked one), what uses the channel
+  (`routing.usage`), and the separate-process families with Reset crash counts (`oop.list_families`,
+  `oop.reset_crashes`).
+- **Fakes corrected from the engine** (`link/src/fake/w15.rs`, `w15_mix.rs`): `plugin.open_file`
+  resolves the target, then the path, then the instrument; `plugin.param_search` refuses an empty
+  query and searches the whole project without a target; a randomise or blend that changes nothing is
+  no step; `window.mixer_view` answers its computed parts; `plugin.load` has one fake (the second copy
+  in `fake/mixer.rs` now delegates a chain above 0 to `fake/racks.rs`); `bus.remove` and
+  `oop.reset_crashes` are announced with no undo step. The peak-watch rule of the wave-3 integration
+  (a step only when a value changes) was verified on the engine and stands. The seven commands that
+  were proven on the fake only (`chain.receive`, `rack.wrap`, `rack.remove_chain`,
+  `rack.macro_target_add` / `_remove`, `rack.macro_set`, `plugin.param_search`) have real-engine tests
+  (`real_w15_tests.rs`); `fake_only_commands` is empty.
+- **A real SoundFont** (`real_w15_sf2_tests.rs`): the test writes a minimal valid .sf2 and opens it in
+  Sf2 Player on a real engine. VST2 through Vestige is still not verified (no Windows plug-in, no wine).
+- **Tests of the wave-3 views**: the two blind 500 ms sleeps of `real_devices_w9_tests.rs` are a wait
+  on the engine's own stated undo-merge window (`control.undo_depth`'s `coalescing.window_ms`), and
+  `w15_a11y_tests.rs` checks that Tab reaches every control of every Devices view and of the Console
+  view, with the focus drawn and no trap.
+- **Still not built or blocked** (the inventory rows say so): `mixer-view-options` is blocked on two
+  engine gaps (`mixer.meters` has no post-fader peak, so the `peak` meter mode draws the RMS reading
+  raised by 3 dB, and the Console view says so;
+  the zones, Input Meters and Phase Scope need the Qt interface) and the macro knobs and console
+  section are not on the strips; `mixer.console_apply`, `mixer.cue_send`, `plugin.midi_part*`,
+  `plugin.output_bus*`, `plugin.preset_rename`, `plugin.selected_load`, `device.external_*`,
+  `modulator.instrument_target_set` / `voice_set`, `port.set_pins` and `audio.test_tone*` are reachable
+  through the generic command form only.
+
+`MIN_TESTS` is 161 on this branch (159 at its base: the two Windows-visible tests added are the pure
+ones of `w15_fields.rs` and `mixer_opts.rs`; every other new test is behind `cfg(unix)`).
 
 ## Hosted CI
 

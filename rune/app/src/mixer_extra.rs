@@ -133,6 +133,9 @@ fn mixer_col(s: &App, t: &Theme, d: &DeskView, ch: Option<&str>) -> El {
                 r = r.child(chip(t, format!("mx-view-{arg}-{x}"), &x, format!("{what}: {x}"), mv[arg] == x.as_str(), act("window.mixer_view", json!({ arg: x }), what)));
             }
             c = c.child(r);
+            if arg == "meter_mode" && mv[arg] == "peak" {
+                c = c.child(note(t, "Peak: the engine reports no post-fader peak, so the bars show its RMS reading raised by 3 dB (exact for a sine only)").key("mx-view-peak-note".to_string()));
+            }
         }
         let mut shows = row().gap(3.0).flex_wrap();
         for (k, text) in [("show_sends", "Sends"), ("show_inserts", "Inserts"), ("show_pan", "Pan"), ("show_console", "Console"), ("show_meter_info", "Meter info"), ("show_number", "Numbers"), ("show_macros", "Macro knobs"), ("follow_selection", "Follow arranger selection")] {
