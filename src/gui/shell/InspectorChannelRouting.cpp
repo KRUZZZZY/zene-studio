@@ -222,8 +222,12 @@ void addSends(QVBoxLayout* column, MixerChannel* channel, const QString& id, QWi
 	}
 	grid->setColumnStretch(0, 1);
 	column->addLayout(grid);
-	column->addWidget(commandButton(QObject::tr("Add Send..."), CommandCall{QStringLiteral("mixer.send_to"),
-		{{QStringLiteral("channel"), id}}, {{QStringLiteral("pre_fader"), false}}, QObject::tr("Add a send"), true}, parent, rebuild));
+	// gui-1201: the button names the send in words, so its form leaves the raw command id off its foot
+	// (CommandCall::showCommandId, as the launcher's Grid Size... and the chain's Add Insert... do).
+	CommandCall addSend{QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), id}},
+		{{QStringLiteral("pre_fader"), false}}, QObject::tr("Add a send"), true};
+	addSend.showCommandId = false;
+	column->addWidget(commandButton(QObject::tr("Add Send..."), addSend, parent, rebuild));
 }
 
 void addStrip(QVBoxLayout* column, MixerChannel* channel, QWidget* parent)

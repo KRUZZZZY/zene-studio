@@ -772,6 +772,8 @@ src/core/ControlCommandsNoteStepInput.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlStepInput.cpp
 src/gui/noteeditor/NoteStepInput.cpp
+include/ControlPathRules.h
+src/core/ControlPathRules.cpp
 tests/qt5-signal-overload-check.py
 tests/qt5-signal-overload-arm-check.py
 tests/arranger-zoom-no-gestures-check.py
@@ -804,6 +806,7 @@ tests/src/core/ControlDeviceCatalogueTestParts1.h
 tests/src/core/ControlDeviceCatalogueTestParts2.h
 tests/src/core/ControlEditCommandsTestParts1.h
 tests/src/core/ControlEditCommandsTestParts2.h
+tests/src/core/ControlPathRulesTest.cpp
 tests/src/core/ControlShutdownHookTestParts1.h
 tests/src/core/ControlShutdownHookTestParts2.h
 tests/src/core/CrashReporterModulesTest.cpp
@@ -2837,6 +2840,7 @@ tests/src/core/ClipEditsTest.cpp
 tests/src/core/ClipGainEnvelopeTest.cpp
 tests/src/core/ClipPolarityTest.cpp
 tests/src/core/ClipImportFileTest.cpp
+tests/src/core/ClipImportSongLimitTest.cpp
 tests/src/core/ClipJoinRippleTest.cpp
 tests/src/core/ClipOffsetFadePairTest.cpp
 tests/src/core/ClipOffsetFadeTest.cpp
@@ -3005,6 +3009,7 @@ tests/src/core/NoteNoOpEditUndoStepTest.cpp
 tests/src/core/NotePlaybackTest.cpp
 tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
+tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
 tests/src/core/NoteToolsValidationTest.cpp
 tests/src/core/OutOfProcessHostClientLoopTest.cpp
@@ -3099,6 +3104,7 @@ tests/src/core/SessionPlaybackRenderTest.cpp
 tests/src/core/SessionPlaybackTest.cpp
 tests/src/core/SessionTuningPublicationTest.cpp
 tests/src/core/SessionSchedulerTest.cpp
+tests/src/core/SettingsNoEngineTest.cpp
 tests/src/core/SidechainInputsTest.cpp
 # task #680 (lane 030/coverage-closure, 2026-09-16): the registered REFERENCE
 # for the ids the coverage method found named by no other registered test
@@ -3520,6 +3526,10 @@ tests/src/gui/ExportProjectDialogPresetTest.cpp
 # is derived by the recipe. Held by the arranger's lane-child rendering, fold/hide,
 # deletion and the agent surface.
 tests/src/gui/AutomationLaneChildGuiTest.cpp
+# cluster gui-1202-session-c-automation-lanes-track-childre (2026-12): the arranger keeps the row
+# order after an undone removal. Split from AutomationLaneChildGuiTest, which Gate 7 keeps at its
+# 500-code-line limit; held by the drawn row order after the real Actions-menu removal and Ctrl+Z.
+tests/src/gui/AutomationLaneUndoOrderGuiTest.cpp
 # cluster new-p12-181-port (2026-10): UPnP initial mapping must use the requested lease; fix and report.
 docs/qwen-fixes-2026-10/cluster-new-p12-181-port.md
 # cluster new-p12-151-port (2026-10): NES audio-thread note-state allocation fix and verification report (fork-NEW).
@@ -4329,3 +4339,19 @@ docs/qwen-fixes-2026-10/cluster-new-p14-181.md
 # cluster ci-fd7a243c2685c9ce (2026-11): the hosted macos-x86_64 Clang rejected a bare `Type(qualified::name())` statement in LinkAudioCodecTest.cpp as a declaration ([dcl.ambig.res]) while GCC accepts it; scans every test source for the shape and parses the real TU with a compiler that enforces the rule (ctest LinkAudioCodecClangParseCheck).
 tests/ci-fd7a243c-link-audio-codec-clang-parse-check.py
 docs/qwen-fixes-2026-10/cluster-ci-fd7a243c2685c9ce-port.md
+# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the AudioFileProcessor view's
+# ATTACK / RELEASE / VOICES captions were painted straight on the artwork (light grey on the artwork's
+# near-white note graphic: 1.35:1, and 3.88:1 / 3.77:1 on its greys - all under WCAG AA's 4.5:1). The view
+# now gives them the theme's caption strip (the panel surface behind textMuted) and the fork-NEW regression
+# renders the real view and holds each caption cell to 4.5:1, measured from the pixels.
+tests/src/gui/AudioFileProcessorViewTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6.md
+# gui-1202: one undo step taken on a NAMED transaction record (the Undo History panel walks rows, not calls).
+src/core/ControlHistoryWalk.h
+# cluster gui-1202-session-mixer-pop-out-b09 (2026-12, review ux05 B09): the Mixer popped out of the bottom region
+# was sized from its minimum size hint before it was shown, so the mode bar's wrapped second row squeezed the master
+# strip (and grew the window off the display where the platform applies the size). The pop-out is now sized for the
+# height its own layout asks for at the width it gets (fork-NEW regression, real application over a 1600x1000 screen).
+tests/src/gui/MixerPopOutFitTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.md
+docs/qwen-fixes-2026-10/cluster-new-p20-44.md

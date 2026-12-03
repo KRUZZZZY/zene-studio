@@ -48,6 +48,26 @@ def check_window(session, recorder, outdir):
     recorder.check("the screenshot was written", os.path.exists(path), "path=%s" % path)
 
 
+def detail_panel(session):
+    state = session.result("window.get_state") or {}
+    return [p for p in state.get("panels") or [] if p.get("id") == "detail"]
+
+
+def check_docked_editor(session, recorder, outdir):
+    """GUI sweep 050/m0-train-59: the Arrange view docks the note editor in the bottom region; it must be drawn whole."""
+    session.result("window.set_view", {"view": "arrange"})
+    detail = detail_panel(session)
+    if detail and detail[0].get("visible") is not True:
+        session.result("window.toggle", {"panel": "detail"})
+        detail = detail_panel(session)
+    recorder.check("the note editor is docked in the bottom region",
+                   bool(detail) and detail[0].get("visible") is True and detail[0].get("region") == "bottom",
+                   "detail=%r" % detail)
+    path = os.path.join(outdir, "accessible-shell-docked-note-editor.png")
+    shot = session.result("window.screenshot", {"path": path})
+    recorder.check("the docked-editor screenshot was written", os.path.exists(path), "reply=%r" % shot)
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -62,7 +82,9 @@ def main(argv):
         H.wait_ready(instance, client, transcript)
         outdir = os.path.abspath(argv[2]) if len(argv) > 2 else instance.tmp
         os.makedirs(outdir, exist_ok=True)
-        check_window(Session(client, transcript), recorder, outdir)
+        session = Session(client, transcript)
+        check_window(session, recorder, outdir)
+        check_docked_editor(session, recorder, outdir)
     finally:
         instance.close()
     report_results(recorder)

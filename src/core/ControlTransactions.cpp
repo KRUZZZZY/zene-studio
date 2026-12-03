@@ -129,6 +129,15 @@ const ControlRegistry::Transaction* ControlRegistry::lastTransaction() const
 }
 
 
+const ControlRegistry::Transaction* ControlRegistry::transactionBelow(int depth) const
+{
+	// A walk that names a row: 0 is the newest record, 1 the one before it. Past the
+	// oldest (a stale row, or a walk longer than the history) there is nothing to undo.
+	if (depth < 0 || depth >= m_transactions.size()) { return nullptr; }
+	return &m_transactions.at(m_transactions.size() - 1 - depth);
+}
+
+
 QJsonArray ControlRegistry::transactions() const
 {
 	QJsonArray out;

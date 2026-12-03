@@ -257,6 +257,52 @@ private slots:
 		QCOMPARE(cleared.result.value(QStringLiteral("tempo_mode")).toString(), QStringLiteral("source"));
 	}
 
+	//! cluster 4027: warp.set's `markers` items are bare objects to the schema, so
+	//! a marker's offset_ticks is only range-checked by the handler. An offset past
+	//! tick_t (int32) must be refused, not cast (a double out of the int range is
+	//! undefined behaviour, and on x86 it wraps to INT_MIN and was accepted).
+	void setRefusesMarkerOffsetsPastTickRange()
+	{
+		const QString clip = makeWarpClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+
+		for (const double offset : {2147483648.0, -2147483649.0, 3.0e9, -3.0e9, 1.0e30, -1.0e30})
+		{
+			const ControlResult bad = run(QStringLiteral("warp.set"),
+				{{QStringLiteral("clip"), clip},
+					{QStringLiteral("markers"), QJsonArray{
+						QJsonObject{{QStringLiteral("source_frame"), 88200},
+							{QStringLiteral("offset_ticks"), offset}}}}});
+			QVERIFY2(!bad.ok, qPrintable(QStringLiteral("offset %1 was accepted").arg(offset)));
+			QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+			QCOMPARE(markerCountOf(clip), 0);
+		}
+
+		// The largest and smallest in-range offsets still go through, unchanged.
+		const ControlResult edge = run(QStringLiteral("warp.set"),
+			{{QStringLiteral("clip"), clip},
+				{QStringLiteral("markers"), QJsonArray{
+					QJsonObject{{QStringLiteral("source_frame"), 0},
+						{QStringLiteral("offset_ticks"), -2147483647.0}},
+					QJsonObject{{QStringLiteral("source_frame"), 88200},
+						{QStringLiteral("offset_ticks"), 2147483647.0}}}}});
+		QVERIFY2(edge.ok, qPrintable(edge.errorMessage));
+		QCOMPARE(offsetOf(clip, 0), qint64(-2147483647));
+		QCOMPARE(offsetOf(clip, 88200), qint64(2147483647));
+
+		// warp.add and warp.move are bounded by the schema itself (offset_ticks
+		// is declared -INT_MAX..INT_MAX), so they never reach the cast.
+		const ControlResult addTooBig = run(QStringLiteral("warp.add"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 176400},
+				{QStringLiteral("offset_ticks"), 3.0e9}});
+		QCOMPARE(addTooBig.errorKind, ControlErrorKind::InvalidArgs);
+		const ControlResult moveTooBig = run(QStringLiteral("warp.move"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 0},
+				{QStringLiteral("offset_ticks"), -3.0e9}});
+		QCOMPARE(moveTooBig.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(offsetOf(clip, 0), qint64(-2147483647));
+	}
+
 	//! Every refusal is a typed error with a message, and it changes nothing.
 	void refusalsAreTypedAndChangeNothing()
 	{

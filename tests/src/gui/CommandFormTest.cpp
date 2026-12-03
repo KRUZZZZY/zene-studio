@@ -43,6 +43,7 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
@@ -64,6 +65,7 @@
 #include "RenameDialog.h"
 #include "SessionGridMenus.h"
 #include "ShortcutMap.h"
+#include "WorkspaceMenus.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -262,6 +264,64 @@ QStringList wireTermsOf(const CommandForm* form)
 	if (about.contains(QLatin1Char('`'))) { found.append(QStringLiteral("a code span in the instructions")); }
 	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
 	return found;
+}
+
+//! The product's Window menu, installed the way the shell installs it (WorkspaceMenus.cpp installWorkspaceMenus, run
+//! over a bar that already holds the Help menu it goes before), or nullptr when it did not appear.
+QMenu* workspaceWindowMenu(QMenuBar* bar)
+{
+	bar->addMenu(QStringLiteral("Help"));
+	installWorkspaceMenus(bar);
+	for (QAction* top : bar->actions())
+	{
+		if (top->menu() != nullptr && top->menu()->objectName() == QStringLiteral("workspaceMenu")) { return top->menu(); }
+	}
+	return nullptr;
+}
+
+//! One entry of the product's Window or Customise menus and the command it names in words.
+struct WordedEntry
+{
+	QStringList path;  //!< the submenu labels to walk, the entry's own label last
+	QString id;
+};
+
+//! The Window and Customise entries WorkspaceMenus.cpp builds with its `run` helper that ask a question: the seven
+//! whose command takes an argument the entry does not fix, so each opens its form (cluster gui-1202).
+QList<WordedEntry> wordedWorkspaceEntries()
+{
+	return {
+		{{QStringLiteral("Save Memory Location...")}, QStringLiteral("location.save")},
+		{{QStringLiteral("Save the Selection...")}, QStringLiteral("selection.save")},
+		{{QStringLiteral("Theme"), QStringLiteral("Export Theme...")}, QStringLiteral("theme.export")},
+		{{QStringLiteral("Theme"), QStringLiteral("Import Theme...")}, QStringLiteral("theme.import")},
+		{{QStringLiteral("Settings"), QStringLiteral("Find a Setting...")}, QStringLiteral("settings.search")},
+		{{QStringLiteral("Settings"), QStringLiteral("Back Up to a File...")}, QStringLiteral("settings.export")},
+		{{QStringLiteral("Settings"), QStringLiteral("Restore from a File...")}, QStringLiteral("settings.import")},
+	};
+}
+
+//! The entry at @a path under @a window, else under @a customise - the two menus the helper fills.
+QAction* workspaceEntry(QMenu* window, QMenu* customise, const QStringList& path)
+{
+	QAction* action = menuAction(window, path);
+	return action != nullptr ? action : menuAction(customise, path);
+}
+
+//! What is wrong with the form @a action opened for @a id - its title, or any label in it, printing the raw id - or
+//! empty when the entry's own words are all it says. The form is closed either way.
+QString rawIdLeak(QAction* action, const QString& id)
+{
+	CommandForm* form = formOpenedBy(action);
+	if (form == nullptr) { return QStringLiteral("the entry opened no form"); }
+	QStringList problems;
+	if (form->windowTitle().contains(id)) { problems.append(QStringLiteral("the title says '%1'").arg(form->windowTitle())); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(id)) { problems.append(label->text()); }
+	}
+	form->close();
+	return problems.join(QStringLiteral(" | "));
 }
 
 } // namespace
@@ -1001,6 +1061,72 @@ private slots:
 		QVERIFY2(form->collect(&args, &error), qPrintable(error));
 		QCOMPARE(args.value(QStringLiteral("alt")).toString(), QStringLiteral("knife"));
 		form->close();
+	}
+
+	//! cluster gui-1202 (UX T04): Window > Save Memory Location... is a person's dialog. The entry names the command
+	//! in words, so the form it opens leaves the raw id off its foot (gui-1129's contract, as the Second Tool form
+	//! above) - and still asks for the name the command takes, and keeps the 'replace' the entry decided.
+	void theSaveMemoryLocationFormLeavesOutTheRawCommandId()
+	{
+		QMenuBar bar;
+		QMenu* window = workspaceWindowMenu(&bar);
+		QVERIFY2(window != nullptr, "the Window menu was not installed");
+		QAction* save = menuAction(window, {QStringLiteral("Save Memory Location...")});
+		QVERIFY2(save != nullptr, "the Window menu offered no Save Memory Location...");
+		QCOMPARE(save->property("controlCommand").toString(), QStringLiteral("location.save"));
+		QVERIFY2(save->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(save);
+		QVERIFY2(form != nullptr, "Save Memory Location... opened no command form");
+		QCOMPARE(form->windowTitle(), commandName(QStringLiteral("location.save")));
+		QVERIFY2(footnoteOf(form).isEmpty(), qPrintable(footnoteOf(form)));
+		for (QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("location.save")), qPrintable(label->text()));
+		}
+		QCOMPARE(form->fields(), (QStringList{QStringLiteral("name"), QStringLiteral("tick")}));
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SAVE_LOCATION_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		// And it still does its job: the name a person types is the argument the command takes, beside the entry's
+		// own 'replace' - a name in use is refused, never replaced silently.
+		QVERIFY(form->setField(QStringLiteral("name"), QStringLiteral("verse")));
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("name")).toString(), QStringLiteral("verse"));
+		QCOMPARE(args.value(QStringLiteral("replace")).toBool(), false);
+		form->close();
+	}
+
+	//! cluster gui-1202, the class rather than the one entry: every Window and Customise entry WorkspaceMenus.cpp
+	//! builds with its `run` helper names its command in words, so the form each opens leaves the raw id off. The
+	//! registry, the palette and the Command Lists dialog keep theirs, where the id is the point.
+	void everyWordedWorkspaceEntryLeavesTheRawIdOffItsForm()
+	{
+		QMenuBar bar;
+		QMenu* window = workspaceWindowMenu(&bar);
+		QVERIFY2(window != nullptr, "the Window menu was not installed");
+		QMenu customise;
+		populateCustomiseExtras(&customise);
+		QStringList problems;
+		for (const WordedEntry& entry : wordedWorkspaceEntries())
+		{
+			const QString label = entry.path.join(QStringLiteral(" > "));
+			QAction* action = workspaceEntry(window, &customise, entry.path);
+			if (action == nullptr) { problems.append(QStringLiteral("%1: no such entry").arg(label)); continue; }
+			if (action->property("controlCommand").toString() != entry.id)
+			{
+				problems.append(QStringLiteral("%1 runs %2").arg(label, action->property("controlCommand").toString()));
+				continue;
+			}
+			const QString leak = rawIdLeak(action, entry.id);
+			if (!leak.isEmpty()) { problems.append(QStringLiteral("%1: %2").arg(label, leak)); }
+		}
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" || "))));
 	}
 
 	//! cluster gui-1201 (UX T03): Selected Track > Load a Plug-in... is a person's dialog. The entry names

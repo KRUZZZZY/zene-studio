@@ -818,6 +818,25 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 		m_revisionContentHash);
 }
 
+namespace
+{
+
+/*! The folder a loading \a track may be linked into now: the one \a folderId
+ *  names when it already exists AND may hold the track, else nullptr (the
+ *  container root, as for a dangling id). It goes through TrackFolder::canHold,
+ *  the gate the post-load pass and the control command use, so a link that
+ *  would close a parent cycle (a track naming itself, a folder that is already
+ *  its own descendant) is never built: every walk that follows parent pointers
+ *  terminates on an acyclic relation only. */
+TrackFolder* loadableParentFolder( Track* track, int folderId )
+{
+	if( folderId < 0 ) { return nullptr; }
+	TrackFolder* folder = track->trackContainer()->findTrackFolderById( folderId );
+	return folder != nullptr && folder->canHold( track, nullptr ) ? folder : nullptr;
+}
+
+} // namespace
+
 /*! \brief Load the settings from a file
  *
  *  We load the track's type and muted state and solo state, then clear out our
@@ -1049,8 +1068,7 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 			? element.attribute( "mixlink", trackRestoreDefault( "mixlink" ) ).toInt() : -1;
 	}
 	{
-		TrackFolder* resolved = m_pendingFolderId >= 0
-			? m_trackContainer->findTrackFolderById( m_pendingFolderId ) : nullptr;
+		TrackFolder* resolved = loadableParentFolder( this, m_pendingFolderId );
 		if( resolved != m_parentFolder ) { setParentFolder( resolved ); }
 	}
 	// Clip attributes name their take groups; the model carries each group's

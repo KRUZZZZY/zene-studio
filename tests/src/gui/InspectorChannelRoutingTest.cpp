@@ -28,13 +28,20 @@
  *  picker. It opens the searchable DevicePicker the Device panel and the effect rack use (DevicePicker.h)
  *  and runs the same plugin.load the socket takes, with the chosen dev-<n>, on the chain its button stands
  *  under (the channel's own, or its post-fader one at ch-<n>/post). The picker is answered through its own
- *  test seam (DevicePicker::setChooser), so no modal dialog, timer, sleep or event-loop wait is involved. */
+ *  test seam (DevicePicker::setChooser), so no modal dialog, timer, sleep or event-loop wait is involved.
+ *
+ *  gui-1201 (GUI sweep 050/m0-train-58, heuristic T04): the same section's "Add Send..." opened the generic
+ *  form for mixer.send_to, whose instructions are written for the control API - a "Command ID: mixer.send_to"
+ *  foot, the dotted ids `feedback.enable` and `pdc.report`, the wire flag `pdc_suspended` - so a person's
+ *  send read like a command interface. It now says the send in words and leaves the id off its foot. */
 
 #include <QtTest>
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QPushButton>
+#include <QRegularExpression>
 
 #include "CommandForm.h"
 #include "ControlRegistry.h"
@@ -76,6 +83,27 @@ QString loadableEffect()
 	return any;
 }
 
+//! The text of the form's about line, and of the id it keeps at the foot (theme 4, "" when it keeps none).
+QString aboutOf(const CommandForm* form)
+{
+	auto* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+	return about != nullptr ? about->text() : QString();
+}
+
+QString footnoteOf(const CommandForm* form)
+{
+	auto* id = form->findChild<QLabel*>(QStringLiteral("commandFormId"));
+	return id != nullptr ? id->text() : QString();
+}
+
+//! Whether @a text still has a snake_case word a person would trip over (a dotted id or a path is not one).
+bool hasSnakeWord(const QString& text)
+{
+	static const QRegularExpression snake(
+		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	return snake.match(text).hasMatch();
+}
+
 //! A fresh mixer channel and the routing section the Inspector builds for it (InspectorPanel.cpp:447), with
 //! the "Add Insert..." buttons it draws: the inserts' first, then the post-fader inserts'.
 struct Section
@@ -88,6 +116,7 @@ struct Section
 		for (QPushButton* button : section->findChildren<QPushButton*>())
 		{
 			if (button->text() == QObject::tr("Add Insert...")) { buttons.append(button); }
+			if (button->text() == QObject::tr("Add Send...")) { addSend = button; }
 		}
 	}
 	~Section() { delete section; }
@@ -101,6 +130,8 @@ struct Section
 	QString id;
 	QWidget* section = nullptr;
 	QList<QPushButton*> buttons;
+	//! The Sends section's own button (gui-1201): the one that opens mixer.send_to's form.
+	QPushButton* addSend = nullptr;
 	int rebuilds = 0;
 };
 
@@ -196,6 +227,50 @@ private slots:
 		QCOMPARE(s.beforeTheFader(), 0);
 		QCOMPARE(s.afterTheFader(), 0);
 		QCOMPARE(s.rebuilds, 0);
+	}
+
+	//! cluster gui-1201 (UX T04, chunk-04): the Sends section's Add Send... is a person's button, and the form
+	//! one click opens reads in words. It says the send without a command id it would call ('mixer.send_to',
+	//! 'feedback.enable', 'pdc.report'), without a wire flag ('reversible', 'pdc_suspended' said as words) and
+	//! without a snake_case word, and its foot no longer prints 'Command ID: mixer.send_to'. The registry keeps
+	//! its own text, which is where control.commands_list, MCP and the committed snapshot still read the wire
+	//! terms.
+	void theAddSendFormReadsInWordsWithoutTheWireTerms()
+	{
+		Section s;
+		QVERIFY2(s.addSend != nullptr, "the Sends section drew no Add Send... button");
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("mixer.send_to"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("feedback.enable")), qPrintable(command->description));
+		QVERIFY2(command->description.contains(QStringLiteral("pdc.report")), qPrintable(command->description));
+
+		s.addSend->click();
+		const QList<CommandForm*> forms = s.section->findChildren<CommandForm*>();
+		QVERIFY2(!forms.isEmpty(), "Add Send... opened no command form");
+		CommandForm* form = forms.last();
+		QVERIFY2(form->isVisible(), "the form Add Send... opened is not shown");
+		QCOMPARE(form->windowTitle(), QObject::tr("Add a send"));
+
+		const QString about = aboutOf(form);
+		QVERIFY2(!about.contains(QStringLiteral("mixer.")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("feedback.")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("pdc.")), qPrintable(about));
+		QVERIFY2(!about.contains(QLatin1Char('`')), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("reversible")), qPrintable(about));
+		QVERIFY2(!hasSnakeWord(about), qPrintable(about));
+		// And it still says what the send does and what it costs: the bus it feeds, and the undo.
+		QVERIFY2(about.contains(QStringLiteral("send")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("bus")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("Undo")), qPrintable(about));
+		QVERIFY2(footnoteOf(form).isEmpty(), qPrintable(footnoteOf(form)));
+		// The dialog one click leaves on screen, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_ADD_SEND_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 480);
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		form->close();
 	}
 };
 

@@ -62,7 +62,14 @@ namespace
 //! An entry running @a id with @a args - through its form when @a ask, showing the reply when @a show.
 QAction* run(QMenu* menu, const QString& label, const QString& id, const QJsonObject& args = {}, bool ask = false, bool show = false)
 {
-	return addCommandAction(menu, label, id, [id, args, ask, show] { return CommandCall{id, args, {}, QString(), ask, show}; });
+	// gui-1202: every entry here names its command in words, so the form it opens leaves the raw id off its foot
+	// (gui-1129's contract: an id is not a name the interface speaks). The form's title is the command's own name;
+	// the palette, the Command Lists dialog and the socket still speak ids, where that is the point.
+	return addCommandAction(menu, label, id, [id, args, ask, show] {
+		CommandCall call{id, args, {}, QString(), ask, show};
+		call.showCommandId = false;
+		return call;
+	});
 }
 
 //! An entry whose answer must outlive its notice (gui-1129): it runs exactly as run() runs it, so the reply notice

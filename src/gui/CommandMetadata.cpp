@@ -169,6 +169,25 @@ const QHash<QString, const char*>& descriptionWordings()
 			"so nothing has to be recalled from elsewhere. A load that does not fit is refused with its reason. "
 			"Adding an effect is one undo step; replacing an instrument may not be undone, and its parameter "
 			"values go with it.")},
+		// gui-1201-session-a-layer-rack-zones-t04: the zone list's Edit... form. Its registry text routes through
+		// two command ids ('rack.layer_zone_remove then rack.layer_zone_add') and a zone-<n> id, and ends on the
+		// ProjectJournal; a musician editing a zone reads the ranges, the place in the list and the undo instead.
+		{QStringLiteral("rack.layer_zone_set"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Change a zone of this track's layer rack in place: the key range and the velocity range that decide "
+			"which layer plays a note. A field left blank keeps what it had, and the zone keeps its place in the "
+			"list, so a note still finds the same zone first. The layer a zone plays on is not changed here: "
+			"moving a zone to another layer means dropping it and adding it again. Saved with the track, and Undo "
+			"reverses the edit in one step.")},
+		// gui-1201-session-a-layer-rack-zones-t04: the Inspector sends' Add Send... form. Its registry text names
+		// the submode as a command id (feedback.enable), reports pdc.report's element and its wire flags; a
+		// musician adding a send reads where it goes, the pre-fader rule, the loop refusal and the undo.
+		{QStringLiteral("mixer.send_to"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Send this channel's signal to another channel at the level you give it: an auxiliary send, separate "
+			"from where the channel's own output goes. A send into a bus is taken before the fader unless you say "
+			"otherwise, so the bus does not follow the channel's fader. A send that would close a feedback loop is "
+			"refused, unless Allow feedback sends is on; when it is accepted, the reply says the loop is running "
+			"with its delay compensation suspended, and the interface warns you of the delay. Undo reverses this in "
+			"one step.")},
 	};
 	return wordings;
 }
