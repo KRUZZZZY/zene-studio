@@ -409,7 +409,7 @@ void SongEditor::toggleProportionalSnap()
 bool SongEditor::event( QEvent * e )
 {
 	// QWidget::event runs focusNextPrevChild for Tab/Backtab before keyPressEvent, so intercept them here
-	// (ArrangerClipKeys.h): only the focused arranger itself claims them.
+	// (ArrangerClipKeys.h): the focused arranger claims them, and so does a focused clip (ClipView::event).
 	if( e->type() == QEvent::KeyPress && arrangerkeys::handleTransientKey(this, static_cast<QKeyEvent*>(e)) )
 	{
 		e->accept();
