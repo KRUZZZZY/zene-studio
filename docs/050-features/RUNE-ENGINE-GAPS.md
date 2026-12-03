@@ -228,3 +228,14 @@ build and `zene --engine`.
 
 **Not done:** a read of a parallel chain's devices; the instrument window's and the sample track's own knobs;
 the song's controllers (LFO, peak).
+
+## 9. Third list (2026-12-03, Rune wave 4)
+
+Each has a check in `tests/control-rune-engine-gaps3.py` (ctest `ControlRuneEngineGaps3`; red before, green after),
+against the interface build and `zene --engine`.
+
+- **`project.notes_set` with the text the notes already hold** (W16) answers `changed: false` and records nothing.
+  It recorded a transaction with an inverse and no journal step, which `control.undo` refuses as `irreversible`,
+  so the undo of the last real change was blocked until another edit. With the interface the notes editor rewrites
+  markup into its own document form; the command remembers what its last write gave and what the notes then read
+  as, so the same text again is no change there either. Test: `notes-unchanged-undo`.

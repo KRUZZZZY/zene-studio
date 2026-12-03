@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-02T16:21:38Z",
+  "captured_at": "2026-12-03T01:17:25Z",
   "commands": [
     {
       "args_schema": {
@@ -25933,7 +25933,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Replace the project notes: give exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says whether they differ from what was there. Saved with the project, with or without the interface; one undo step.",
+      "description": "Replace the project notes: give exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says whether they differ from what was there. Saved with the project, with or without the interface; one undo step, none when nothing changed.",
       "group": "project",
       "id": "project.notes_set",
       "mutating": true,
@@ -43684,8 +43684,8 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-4f2gqala/zene.sock",
-    "version": "0.4.0-alpha.8838+db69d59"
+    "source_socket": "/tmp/zctl-run-6cifzjhm/zene.sock",
+    "version": "0.4.0-alpha.8846+a483cb4"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

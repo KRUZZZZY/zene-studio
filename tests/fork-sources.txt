@@ -4304,3 +4304,5 @@ src/core/ControlCommandsProjectNotes.cpp
 src/core/ControlCommandsNoteAudition.cpp
 # 2026-12-02 (Rune engine lane): pattern.get_state / track_add / track_remove (fork-NEW).
 src/core/ControlCommandsPattern.cpp
+# 2026-12-03 (Rune engine lane 2): the third list of engine-gap checks (fork-NEW).
+tests/control-rune-engine-gaps3.py

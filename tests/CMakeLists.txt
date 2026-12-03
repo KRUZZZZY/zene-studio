@@ -9155,6 +9155,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 900
 	)
+	# The third list (2026-12-03): the engine gaps the Rune wave-4 lanes found (tests/control-rune-engine-gaps3.py names
+	# each check). Dummy loopback, no sound. Also run in serve mode by tests/serve-mode-suite.py.
+	add_test(NAME ControlRuneEngineGaps3
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-engine-gaps3.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlRuneEngineGaps3 PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 900
+	)
 	# Q050-520 (Rune E4): replies and project_changed events name what changed. Two client models of the
 	# arrangement - one fed only by reply `changes`, one (a second connection) only by event `changes` - follow a
 	# scripted session (moves over neighbours under trim/crossfade/free overlap and ripple, split, delete, dry run,

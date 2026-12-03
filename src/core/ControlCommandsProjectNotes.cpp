@@ -160,6 +160,29 @@ namespace
 //! A project's notes are a page or two; the bound keeps one call from parking megabytes in the undo stack.
 constexpr int MaxNotesBytes = 1024 * 1024;
 
+//! What the last project.notes_set gave and what the notes then read as. The notes editor rewrites markup into its
+//! own document form, so with the interface the text just written does not compare equal to the text read back.
+struct LastWrite
+{
+	QString given;
+	QString stored;
+};
+
+LastWrite& lastWrite()
+{
+	static LastWrite instance;
+	return instance;
+}
+
+//! Whether the notes, reading \a before, already hold \a after: the same markup, or the markup the last set gave
+//! while the notes still read exactly as that set left them.
+bool alreadyHolds(const QString& before, const QString& after)
+{
+	if (after == before) { return true; }
+	const LastWrite& last = lastWrite();
+	return !last.given.isNull() && after == last.given && before == last.stored;
+}
+
 QJsonObject notesJson()
 {
 	const QString html = projectnotes::html();
@@ -190,15 +213,19 @@ ControlResult notesSet(const QJsonObject& args)
 			QStringLiteral("project.notes_set: the notes are over %1 bytes; nothing was written").arg(MaxNotesBytes));
 	}
 	const QString before = projectnotes::html();
-	const bool changed = after != before;
+	const bool changed = !alreadyHolds(before, after);
 	if (changed)
 	{
 		projectnotes::setHtml(after);
+		lastWrite() = LastWrite{after, projectnotes::html()};
 		addUndoStep([before]() { projectnotes::setHtml(before); }, [after]() { projectnotes::setHtml(after); });
 		Engine::getSong()->setModified();
 	}
 	QJsonObject result = notesJson();
 	result.insert(QStringLiteral("changed"), changed);
+	// The text the notes already hold: no step and NO record. A record with an inverse and no journal step is one
+	// control.undo refuses as irreversible, which blocked the undo of the last real change (Rune W16).
+	if (!changed) { return ControlResult::success(result); }
 	result.insert(QStringLiteral("__transaction"), transactionPayload(
 		QJsonObject{{QStringLiteral("html"), before}}, QStringLiteral("project.notes_set"),
 		QJsonObject{{QStringLiteral("html"), before}}, true,
@@ -240,7 +267,7 @@ void registerProjectNotesCommands(ControlRegistry& registry)
 		"project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; "
 		"an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and "
 		"'changed' says whether they differ from what was there. Saved with the project, with or without the "
-		"interface; one undo step.");
+		"interface; one undo step, none when nothing changed.");
 	set.argsSchema = objectSchema({{QStringLiteral("html"), stringProperty()}, {QStringLiteral("text"), stringProperty()}});
 	set.resultSchema = notesResultSchema(true);
 	set.mutating = true;
