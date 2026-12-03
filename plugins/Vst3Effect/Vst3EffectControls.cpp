@@ -128,6 +128,10 @@ void Vst3EffectControls::saveSettings(QDomDocument& doc, QDomElement& element)
 	}
 	if (parameters.hasChildNodes()) { element.appendChild(parameters); }
 
+	// Q050-265.1: whether THIS instance runs in a client process of its own.
+	// Written beside the plug-in's own state, because it is a property of the
+	// instance, not of the module: two instances of one plug-in can differ.
+	element.setAttribute(QStringLiteral("separateprocess"), m_effect->isolated() ? 1 : 0);
 }
 
 void Vst3EffectControls::loadSettings(const QDomElement& element)
@@ -158,6 +162,16 @@ void Vst3EffectControls::loadSettings(const QDomElement& element)
 		model->setValue(plugin->paramNormalized(model->paramId()));
 	}
 	m_syncing = false;
+
+	// Q050-265.1: the stored isolation choice. Applied AFTER the state, so the
+	// client this starts is given exactly the state the project just loaded.
+	// An absent attribute means in-process, which is what every project saved
+	// before this change carries.
+	const bool separate = element.attribute(QStringLiteral("separateprocess")).toInt() != 0;
+	if (separate != m_effect->isolated() && !m_effect->setHostingMode(separate))
+	{
+		qWarning() << "VST3: this project asked for a separate process, which could not be started";
+	}
 }
 
 auto Vst3EffectControls::createView() -> gui::EffectControlDialog*

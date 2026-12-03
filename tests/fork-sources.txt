@@ -4389,3 +4389,20 @@ docs/qwen-fixes-2026-10/cluster-new-p17-87.md
 # refused before the recorder ring is consumed instead of landing an empty clip - this report; the
 # regression source is listed with the other session-record tests above.
 docs/qwen-fixes-2026-10/cluster-new-p15-29.md
+# Q050-265.1-port (2026-11): the port of the accepted feat/050-Q050-265.1-oc work to the current
+# train line - out-of-process VST3 hosting, stage 1: the client process, the transport it shares
+# with the host, the export barrier/segments split out at the 500-line ratchet, the fixture whose
+# own process() crashes on request, and the tests that drive a crash, a restart and a state
+# restore through the agent surface.
+include/Vst3ClientLink.h
+plugins/Vst3Effect/Vst3ClientHost.cpp
+plugins/Vst3Effect/Vst3ClientHostExport.cpp
+plugins/Vst3Effect/Vst3ClientHostSegments.h
+plugins/Vst3Instrument/Vst3InstrumentIsolation.cpp
+plugins/Vst3Effect/Vst3ClientHost.h
+plugins/Vst3Effect/client/Vst3HostClient.cpp
+tests/data/vst3-isolation-probe/vst3-isolation-probe.cpp
+tests/src/plugins/Vst3IsolationTest.cpp
+tests/src/plugins/Vst3InstrumentIsolationTest.cpp
+tests/src/gui/Vst3IsolationMenuTest.cpp
+docs/qwen-fixes-2026-10/cluster-Q050-265.1-port.md

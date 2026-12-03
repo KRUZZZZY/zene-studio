@@ -6717,6 +6717,11 @@ if(TARGET lmms_vst3_sdk)
 	add_executable(Vst3EffectIntegrationTest
 		src/plugins/Vst3EffectIntegrationTest.cpp
 		${LMMS_VST3_EFFECT_DIR}/Vst3BusMap.cpp
+		# Q050-265.1: Vst3Effect owns a vst3::ClientHost, so the host side of the
+		# out-of-process link is part of this target's sources even though the
+		# test never isolates an instance (the client is only started on request).
+		${LMMS_VST3_EFFECT_DIR}/Vst3ClientHost.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3ClientHostExport.cpp
 		${LMMS_VST3_EFFECT_DIR}/Vst3Effect.cpp
 		${LMMS_VST3_EFFECT_DIR}/Vst3EffectControlDialog.cpp
 		${LMMS_VST3_EFFECT_DIR}/Vst3EffectControls.cpp
@@ -6767,6 +6772,156 @@ if(TARGET lmms_vst3_sdk)
 		VST3_TEST_PLUGIN_PATH="${LMMS_VST3_TEST_EFFECT_BUNDLE_DIR}"
 	)
 	add_dependencies(Vst3EffectIntegrationTest vst3-test-effect)
+
+	# Q050-265.1: out-of-process VST3 hosting. The subject is a purpose-built
+	# fixture whose own process() crashes on request (tests/data/vst3-isolation-probe),
+	# and the client it is hosted in is the shipped `zene-vst3-client`. The test
+	# compiles the plug-in's sources as the integration test above does, so the
+	# effect under test is the shipped one.
+	add_subdirectory(data/vst3-isolation-probe)
+
+	add_executable(Vst3IsolationTest
+		src/plugins/Vst3IsolationTest.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3BusMap.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3ClientHost.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3ClientHostExport.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3Effect.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3EffectControlDialog.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3EffectControls.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3Host.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3HostParameters.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3HostReports.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3EditorSession.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3MidiEvent.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3MidiMapping.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3Parameter.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3SubPluginFeatures.cpp
+	)
+	add_test(NAME Vst3IsolationTest COMMAND Vst3IsolationTest)
+	target_include_directories(Vst3IsolationTest PRIVATE
+		${CMAKE_BINARY_DIR}/plugins/Vst3Effect
+		$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+		${CMAKE_SOURCE_DIR}/include
+		${LMMS_VST3_EFFECT_DIR}
+	)
+	add_dependencies(Vst3IsolationTest vst3effect vst3-isolation-probe zene-vst3-client)
+	target_static_libraries(Vst3IsolationTest PRIVATE lmmsobjs)
+	target_compile_features(Vst3IsolationTest PRIVATE cxx_std_20)
+	target_link_libraries(Vst3IsolationTest PRIVATE
+		${QT_LIBRARIES}
+		${QT_QTTEST_LIBRARY}
+		lmms_vst3_sdk
+		${CMAKE_DL_LIBS}
+	)
+	target_compile_definitions(Vst3IsolationTest PRIVATE
+		LMMS_TESTING
+		PLUGIN_STATIC_DEFINE
+		PLUGIN_NAME=vst3effect
+		VST3_ISOLATION_PROBE_PATH="${LMMS_VST3_ISOLATION_PROBE_BUNDLE_DIR}"
+		ZENE_VST3_CLIENT_EXECUTABLE="$<TARGET_FILE:zene-vst3-client>"
+	)
+	set_tests_properties(Vst3IsolationTest PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+	# The GUI half of the same feature: the Hosting submenu an effect's device menu
+	# carries (src/gui/EffectHostingMenu.cpp dispatches oop.set_mode / oop.restart),
+	# driven by triggering its actions on a real VST3 instance.
+	add_executable(Vst3IsolationMenuTest
+		src/gui/Vst3IsolationMenuTest.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3BusMap.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3ClientHost.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3ClientHostExport.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3Effect.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3EffectControlDialog.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3EffectControls.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3Host.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3HostParameters.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3HostReports.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3EditorSession.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3MidiEvent.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3MidiMapping.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3Parameter.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3SubPluginFeatures.cpp
+	)
+	add_test(NAME Vst3IsolationMenuTest COMMAND Vst3IsolationMenuTest)
+	target_include_directories(Vst3IsolationMenuTest PRIVATE
+		${CMAKE_BINARY_DIR}/plugins/Vst3Effect
+		$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+		${CMAKE_SOURCE_DIR}/include
+		${LMMS_VST3_EFFECT_DIR}
+	)
+	add_dependencies(Vst3IsolationMenuTest vst3effect vst3-isolation-probe zene-vst3-client)
+	target_static_libraries(Vst3IsolationMenuTest PRIVATE lmmsobjs)
+	target_compile_features(Vst3IsolationMenuTest PRIVATE cxx_std_20)
+	target_link_libraries(Vst3IsolationMenuTest PRIVATE
+		${QT_LIBRARIES}
+		${QT_QTTEST_LIBRARY}
+		lmms_vst3_sdk
+		${CMAKE_DL_LIBS}
+	)
+	target_compile_definitions(Vst3IsolationMenuTest PRIVATE
+		LMMS_TESTING
+		PLUGIN_STATIC_DEFINE
+		PLUGIN_NAME=vst3effect
+		VST3_ISOLATION_PROBE_PATH="${LMMS_VST3_ISOLATION_PROBE_BUNDLE_DIR}"
+		ZENE_VST3_CLIENT_EXECUTABLE="$<TARGET_FILE:zene-vst3-client>"
+	)
+	set_tests_properties(Vst3IsolationMenuTest PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+	# Q050-265.1, the INSTRUMENT half: the same isolation on an InstrumentTrack,
+	# driven through `oop.set_mode` / `oop.restart` / `oop.get_state`. The crash
+	# is a SIGKILL of the client, because the in-tree fixture with a crash of its
+	# own is an effect; the host's reaction (its client process died) is the same
+	# event either way. The instrument sources are compiled into the test, as the
+	# effect test above compiles its own - the instance under test is the shipped
+	# one, and `setInstrumentForTest()` installs it the way loadInstrument does.
+	if(TARGET vst3instrument)
+		add_executable(Vst3InstrumentIsolationTest
+			src/plugins/Vst3InstrumentIsolationTest.cpp
+			${CMAKE_SOURCE_DIR}/plugins/Vst3Instrument/Vst3Instrument.cpp
+			${CMAKE_SOURCE_DIR}/plugins/Vst3Instrument/Vst3InstrumentIsolation.cpp
+			${CMAKE_SOURCE_DIR}/plugins/Vst3Instrument/Vst3InstrumentView.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3BusMap.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3ClientHost.cpp
+		${LMMS_VST3_EFFECT_DIR}/Vst3ClientHostExport.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3Host.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3HostParameters.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3HostReports.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3EditorSession.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3MidiEvent.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3MidiMapping.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3Parameter.cpp
+			${LMMS_VST3_EFFECT_DIR}/Vst3SubPluginFeatures.cpp
+		)
+		add_test(NAME Vst3InstrumentIsolationTest COMMAND Vst3InstrumentIsolationTest)
+		target_include_directories(Vst3InstrumentIsolationTest PRIVATE
+			${CMAKE_BINARY_DIR}/plugins/Vst3Instrument
+			$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+			${CMAKE_SOURCE_DIR}/include
+			${CMAKE_SOURCE_DIR}/plugins/Vst3Instrument
+			${LMMS_VST3_EFFECT_DIR}
+		)
+		add_dependencies(Vst3InstrumentIsolationTest vst3instrument vst3-isolation-probe zene-vst3-client)
+		target_static_libraries(Vst3InstrumentIsolationTest PRIVATE lmmsobjs)
+		target_compile_features(Vst3InstrumentIsolationTest PRIVATE cxx_std_20)
+		target_link_libraries(Vst3InstrumentIsolationTest PRIVATE
+			${QT_LIBRARIES}
+			${QT_QTTEST_LIBRARY}
+			lmms_vst3_sdk
+			${CMAKE_DL_LIBS}
+		)
+		target_compile_definitions(Vst3InstrumentIsolationTest PRIVATE
+			LMMS_TESTING
+			LMMS_STATIC_DEFINE
+			PLUGIN_STATIC_DEFINE
+			PLUGIN_NAME=vst3instrument
+			VST3_ISOLATION_PROBE_PATH="${LMMS_VST3_ISOLATION_PROBE_BUNDLE_DIR}"
+			ZENE_VST3_CLIENT_EXECUTABLE="$<TARGET_FILE:zene-vst3-client>"
+		)
+		set_tests_properties(Vst3InstrumentIsolationTest PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
 endif()
 
 # Q050-267.1: the Zene Rack product VST3 bundle, opened by the SDK's own
@@ -6799,7 +6954,7 @@ endif()
 # PluginPortsMigrationReference is deliberately left un-instrumented: the
 # reference side of the behaviour comparison must stay plain.
 foreach(LMMS_GATE_TEST ClapBusMapTest ClapHostTest ClapLoaderErrorTest ClapEffectIntegrationTest
-		Vst3BusMapTest Vst3HostTest Vst3EffectIntegrationTest Vst3ChunkProbeTest
+		Vst3BusMapTest Vst3HostTest Vst3EffectIntegrationTest Vst3ChunkProbeTest Vst3IsolationTest Vst3IsolationMenuTest
 		WasmSandboxTest PluginPortsMigrationTest AudioPluginTest
 		synthetic_audio_plugin)
 	if(TARGET ${LMMS_GATE_TEST})
@@ -7518,6 +7673,9 @@ if(TARGET lmms_vst3_sdk)
 				VST3_INSTRUMENT_PLUGIN_PATH="$<TARGET_FILE:vst3instrument>"
 				VST3_INSTRUMENT_PLUGIN_DIR="$<TARGET_FILE_DIR:vst3instrument>"
 				VST3_TEST_INSTRUMENT_BUNDLE="${LMMS_VST3_TEST_BUNDLE_DIR}"
+				# Q050-265.1 round 3: one case hosts this fixture OUT of process, so
+				# the test needs the shipped client executable beside it.
+				ZENE_VST3_CLIENT_EXECUTABLE="$<TARGET_FILE:zene-vst3-client>"
 			)
 			# The module resolves LMMS core symbols from the host process, exactly
 			# like the real lmms binary (src/CMakeLists.txt sets ENABLE_EXPORTS ON)
@@ -7526,7 +7684,8 @@ if(TARGET lmms_vst3_sdk)
 				ENABLE_EXPORTS ON)
 			add_dependencies(Vst3InstrumentIntegrationTest
 				vst3instrument
-				vst3-test-instrument)
+				vst3-test-instrument
+				zene-vst3-client)
 			# 0.5.0 MX-094: the effect host opens the fixture's editor at the device's zoom.
 			if(TARGET vst3effect)
 				add_dependencies(Vst3InstrumentIntegrationTest vst3effect)

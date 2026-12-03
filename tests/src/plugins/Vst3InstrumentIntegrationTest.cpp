@@ -81,6 +81,7 @@
 #include "Instrument.h"
 #include "InstrumentTrack.h"
 #include "InstrumentView.h"
+#include "OfflineRenderBarrier.h"
 #include "MidiClip.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
@@ -261,6 +262,8 @@ private slots:
 	void testReadOnlyParametersAreNotEffectKnobs();
 	void testReadOnlyParametersAreReportedAndRefusedOverControl();
 	void testAValueTheChunksDoNotCarryIsRestoredFromTheHost();
+	//! Q050-265.1 round 3: an isolated instrument's own output notes reach the track.
+	void testAnIsolatedInstrumentForwardsItsOutputNotes();
 
 private:
 	//! The real module, loaded exactly as the plugin factory loads it.
@@ -1135,6 +1138,64 @@ void Vst3InstrumentIntegrationTest::testAValueTheChunksDoNotCarryIsRestoredFromT
 	const auto rendered = renderNote(track.get(), instrument, note, 0, Blocks * BlockFrames);
 	QVERIFY2(std::all_of(rendered.begin(), rendered.end(), [](float sample) { return sample == WrittenLevel; }),
 		"the instrument does not render the Level the host restored");
+}
+
+/*! Q050-265.1 round 3 (review r2): an ISOLATED instrument still delivers the
+ *  notes its plug-in generates. The fixture writes one note-on into its own
+ *  output event list in every block it processes (VST3_TEST_INSTRUMENT_EMIT);
+ *  with the instance hosted in a client process, the only way that note reaches
+ *  the track's MIDI output port is the client carrying it back with the period
+ *  and the host forwarding it. The isolated branch used to forward nothing: the
+ *  plug-in's generated notes left through the in-process path only.
+ *
+ *  The port counts every event offered to it, and a MIDI-based track also echoes
+ *  the note it plays, so the count alone says nothing. The same instance is
+ *  therefore rendered twice - once with a fixture that generates a note per
+ *  block, once with a fixture that generates none - and only a forwarded event
+ *  can make the first count the higher one. */
+void Vst3InstrumentIntegrationTest::testAnIsolatedInstrumentForwardsItsOutputNotes()
+{
+	ScopedEnv client("ZENE_VST3_CLIENT", ZENE_VST3_CLIENT_EXECUTABLE);
+
+	/*! Events the track's MIDI output port is offered while one instance renders
+	 *  `periods` blocks. An isolated instance is waited for between blocks, as an
+	 *  export waits (offlinerender::waitForAll) - a block that is not waited for
+	 *  would publish but never deliver, and the test would measure the pipeline's
+	 *  warm-up rather than the forwarding. */
+	auto offeredWhileRendering = [this](const char* key, bool separate, int periods) {
+		ScopedEnv emitEnv("VST3_TEST_INSTRUMENT_EMIT", key);
+		auto track = makeTrack();
+		auto* instrument = makeInstrument(track.get());
+		if (instrument == nullptr) { return quint64{0}; }
+		if (separate)
+		{
+			bool on = false;
+			const bool switched = QMetaObject::invokeMethod(instrument, "setHostingMode",
+				Q_RETURN_ARG(bool, on), Q_ARG(bool, true));
+			if (!switched || !on) { return quint64{0}; }
+		}
+		const quint64 before = track->midiPort()->outputEventsOffered();
+		std::vector<SampleFrame> block(BlockFrames, SampleFrame{0.0f, 0.0f});
+		for (int period = 0; period < periods; ++period)
+		{
+			instrument->play(std::span<SampleFrame>{block});
+			if (separate) { offlinerender::waitForAll(2000); }
+		}
+		return track->midiPort()->outputEventsOffered() - before;
+	};
+
+	// The hook itself: the same fixture in this process forwards its generated notes.
+	const quint64 inProcess = offeredWhileRendering("64", false, Blocks);
+	QVERIFY2(inProcess > 0, "the fixture's emit hook did not reach the in-process path");
+	const quint64 silent = offeredWhileRendering("", true, Blocks);
+	const quint64 isolated = offeredWhileRendering("64", true, Blocks);
+	QVERIFY2(silent == 0,
+		qPrintable(QStringLiteral("an isolated instance that generates nothing offered %1 events")
+			.arg(silent)));
+	QVERIFY2(isolated > 0,
+		qPrintable(QStringLiteral("the isolated instance forwarded nothing of the %1 events the same "
+			"plug-in produced in process: the client or the transport carried them nowhere")
+			.arg(inProcess)));
 }
 
 } // namespace lmms

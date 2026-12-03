@@ -1008,6 +1008,7 @@ include/VideoReference.h
 include/VideoWindow.h
 include/ViewMemory.h
 include/VisibilitySetMenu.h
+include/Vst3ClientLink.h
 include/VstSyncController.h
 include/VstSyncData.h
 include/WarpMarkers.h
@@ -1517,6 +1518,10 @@ plugins/Vocoder/Vocoder.cpp
 plugins/Vocoder/Vocoder.h
 plugins/Vst3Effect/Vst3BusMap.cpp
 plugins/Vst3Effect/Vst3BusMap.h
+plugins/Vst3Effect/Vst3ClientHost.cpp
+plugins/Vst3Effect/Vst3ClientHost.h
+plugins/Vst3Effect/Vst3ClientHostExport.cpp
+plugins/Vst3Effect/Vst3ClientHostSegments.h
 plugins/Vst3Effect/Vst3ComponentHandler.h
 plugins/Vst3Effect/Vst3EditorSession.cpp
 plugins/Vst3Effect/Vst3EditorSession.h
@@ -1541,8 +1546,10 @@ plugins/Vst3Effect/Vst3Parameter.cpp
 plugins/Vst3Effect/Vst3Parameter.h
 plugins/Vst3Effect/Vst3SubPluginFeatures.cpp
 plugins/Vst3Effect/Vst3SubPluginFeatures.h
+plugins/Vst3Effect/client/Vst3HostClient.cpp
 plugins/Vst3Instrument/Vst3Instrument.cpp
 plugins/Vst3Instrument/Vst3Instrument.h
+plugins/Vst3Instrument/Vst3InstrumentIsolation.cpp
 plugins/Vst3Instrument/Vst3InstrumentView.cpp
 plugins/Vst3Instrument/Vst3InstrumentView.h
 plugins/VstBase/PeMachineType.h
@@ -2839,6 +2846,7 @@ tests/data/vst2-test-instrument/chunk-contract-check.c
 tests/data/vst2-test-instrument/vst2-test-instrument.c
 tests/data/vst2-test-instrument/zene_vst2_abi.h
 tests/data/vst3-chunk-probe/vst3-chunk-probe.cpp
+tests/data/vst3-isolation-probe/vst3-isolation-probe.cpp
 tests/data/vst3-test-instrument/vst3-test-instrument.cpp
 tests/exprtk.hpp
 tests/src/compile/MsFriendLookupProbe.cpp
@@ -3702,6 +3710,7 @@ tests/src/gui/VcaStripViewTest.cpp
 tests/src/gui/VersionedSaveDialogTest.cpp
 tests/src/gui/VideoClipsGuiTest.cpp
 tests/src/gui/VisibilitySetMenuTest.cpp
+tests/src/gui/Vst3IsolationMenuTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTestSupport.h
 tests/src/gui/Warp/SampleClipWarpRefusalTest.cpp
@@ -3823,7 +3832,9 @@ tests/src/plugins/Vst3EffectIntegrationTest.cpp
 tests/src/plugins/Vst3HostTest.cpp
 tests/src/plugins/Vst3InstrumentFixtureProbe.cpp
 tests/src/plugins/Vst3InstrumentIntegrationTest.cpp
+tests/src/plugins/Vst3InstrumentIsolationTest.cpp
 tests/src/plugins/Vst3InstrumentTest.cpp
+tests/src/plugins/Vst3IsolationTest.cpp
 tests/src/plugins/VstEffectControlsTest.cpp
 tests/src/plugins/WatsynParamHandoffTest.cpp
 tests/src/plugins/WatsynSelectedGraphTest.cpp

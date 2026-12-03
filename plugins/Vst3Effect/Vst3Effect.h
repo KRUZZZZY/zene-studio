@@ -26,8 +26,10 @@
 #define LMMS_VST3_EFFECT_H
 
 #include <memory>
+#include <vector>
 
 #include "AudioPlugin.h"
+#include "Vst3ClientHost.h"
 #include "Vst3Host.h"
 #include "PluginNativeEditor.h"
 
@@ -48,6 +50,7 @@ inline constexpr AudioPortsSettings Vst3EffectAudioPortsSettings{
 
 class Vst3Effect : public AudioPluginExt<Effect, Vst3EffectAudioPortsSettings>
 {
+	Q_OBJECT
 public:
 	Vst3Effect(Model* parent, const Descriptor::SubPluginFeatures::Key* key);
 	~Vst3Effect() override;
@@ -57,6 +60,28 @@ public:
 
 	auto vst3Controls() -> Vst3EffectControls* { return m_controls.get(); }
 	auto plugin() -> vst3::HostedPlugin* { return &m_plugin; }
+
+	// ---- out-of-process hosting (Q050-265.1) ------------------------------
+	//! Whether this INSTANCE runs its audio in a client process of its own.
+	//! Persisted as the `separateprocess` attribute of the effect's element, so
+	//! the choice travels with the project exactly as the plug-in's own state does.
+	auto isolated() const -> bool { return m_isolated; }
+	//! The invokable convention of include/OutOfProcessHosting.h, so `oop.set_mode`,
+	//! `oop.restart` and `oop.get_state` drive and read this instance unchanged.
+	Q_INVOKABLE QString hostingState() const;
+	Q_INVOKABLE qint64 hostingProcessId() const;
+	//! Chooses the mode; returns whether it CHANGED (a refused start changes nothing).
+	Q_INVOKABLE bool setHostingMode(bool separate);
+	//! Re-hosts the instance in a fresh client process, restoring its state.
+	Q_INVOKABLE void reloadPlugin();
+	//! The client's own account (pid, state, latency, the parameter values the
+	//! isolated instance ended up with) as a compact JSON object, for
+	//! `oop.get_state`'s read-back. Empty when the instance is in-process.
+	Q_INVOKABLE QString hostingReport() const;
+
+	//! GUI thread: stops the client and starts a fresh one with the current
+	//! geometry and the plug-in's state. The restart path of `oop.restart`.
+	auto restartClient() -> bool;
 
 	//! R4.4: the plug-in's own editor, in its own window (PluginNativeEditor + Vst3EditorSession).
 	bool openNativeEditor(QString* error) override;
@@ -122,8 +147,22 @@ private:
 		return m_plugin.busLayout();
 	}
 
+	//! GUI thread: starts a client for the current geometry and state; false and
+	//! *why set when it could not be started (the instance then stays where it was).
+	auto startClient() -> bool;
+
 	vst3::AudioProcessGate m_processGate;
 	vst3::HostedPlugin m_plugin;
+	//! The client half of this instance. Declared after m_plugin: it is stopped
+	//! (and its segments freed) before the plug-in it mirrors goes away.
+	vst3::ClientHost m_client;
+	bool m_isolated = false;
+	QString m_modulePath;
+	QString m_classId;
+	//! One normalized value per host parameter, written on the audio thread
+	//! before each isolated period; sized when a client starts, so the audio
+	//! thread only ever reads it.
+	std::vector<float> m_clientParameters;
 	gui::PluginNativeEditor m_editor;
 	std::unique_ptr<Vst3EffectControls> m_controls;
 #ifdef LMMS_TESTING
