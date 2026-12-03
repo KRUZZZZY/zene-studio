@@ -2268,6 +2268,67 @@ with both sections).
 
 **Terra human-use review (W14): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
+## Wave-4 integration (W16 + W13 + W15 + W14)
+
+Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine suite green after each
+(476, 494, 508, 520 passed). What the merge decided, beyond keeping both sides of every conflict:
+
+- **One typed-field chain.** A field the desk does not know falls through to W13's `arr13::field_act`, and
+  what that does not know to W15's `w15_fields::field_act` (and `w15_more`), which ends the chain with the
+  one refusal. `desk::GROUPS` carries both lanes' groups.
+- **The catalogue is the union** (`fake/commands.json`, 579 real schemas; no command was cut by two lanes
+  differently). The two overrides both W16 and W14 wrote (`window.note_editor_set`, `window.tool_menu`) are
+  one blocked reason that cites both reproductions.
+- **One fake each** for the three commands that still had two, behaviour measured on the real engine
+  (`0.4.0-alpha.8838+db69d59`, and again on `0.4.0-alpha.8846+a483cb4`):
+  `meter.get_state` is `fake/w11.rs` only, with the engine's keys. The engine names the ceiling
+  `true_peak_ceiling_dbtp`; W11's fake said `true_peak_max_dbtp` and the Loudness view read that, so on a
+  real engine the true-peak bar had no target. The view reads the engine's key now.
+  `script.set_memory_budget` is `fake/studio.rs` only: the engine's reply and its three refusals, one
+  `control.undo` puts the budget back, a value it already has is no step. The copy in
+  `fake/projects_jobs.rs` answered first with a reply the engine never gives and no undo record.
+  `track.set_role` is `fake/browse.rs` only; its reply is now the row's state with `role`, `type` and the
+  kept role, and "no track" is said in the engine's words. Test:
+  `the_three_once_duplicated_fakes_answer_as_the_engine_measured` (`link/tests/store.rs`).
+- **`fake/w15_mix.rs` is `cfg(unix)`.** It is written on the unix-only `desk` and `project` fakes and was
+  not gated: a Windows build break that no local check shows (there is no cross toolchain here).
+- **A refused typed note value sends nothing, audition included.** W14 took `note.audition_start/_stop`
+  out of the `roll_tests.rs` helper that counts note edits (a pressed note now sounds, and audition is no
+  edit and no undo step on the engine). The drag assertions keep that helper; the refused-value
+  assertion, where no pointer is pressed, counts every `note.` command again (`note_sends`).
+- **Inventory.** `control-surface.json` was captured again (`0.4.0-alpha.8846+a483cb4`, 955 ids in 79
+  groups); `inventory.json` and `INVENTORY.md` are rebuilt, never merged by hand. `pattern.*` (W13) and
+  `note.audition_*` (W14) carry the lanes' real-engine and fake tests as evidence. `fake_only_commands` is
+  empty: each of the seven commands W15 took off it is driven on a real engine by
+  `real_engine_rack_wrap_remove_chain_macro_targets_macro_set_and_receive` or
+  `real_engine_typed_amounts_find_parameter_editor_options_and_a_clip_effects_typed_value`.
+  `piano-roll-classic` is **deferred**, not equivalent: W14 closed the two gaps the row named, but
+  against `PianoRoll.cpp` the Note tools' Glue, Cut overlaps, Min / Max length as last and Reverse Notes,
+  clip import and export as `.xpt`, vertical zooming and the drawn pitch-bend tool are not built.
+  `mixer-bus-freeze` is **deferred**, not blocked: the engine refuses a regular channel by design (the Qt
+  menu shows the entry on a bus only), refuses a bus with nothing routed in, fails on an empty song ("the
+  bus render failed (exit 1)") and freezes a `bus.create` bus that has content routed in; what is missing
+  is a Rune test of a freeze that succeeds, and the entry on the bus strip's own menu. `a11y-canvas`
+  keeps `proof: "fake-engine proof only"`. `pattern-editor` stays blocked (`track.*` does not reach a
+  Pattern Editor track).
+- **A gap closed under the merge.** The engine was relinked during the integration
+  (`0.4.0-alpha.8838+db69d59` became `0.4.0-alpha.8846+a483cb4`). On the new one `track.get_state`,
+  `track.rename` and `track.set_mute` answer for a Pattern Editor track (the engine's own refusal of
+  `track.remove` names `track.set_solo` too), so W13's statement above that `track.*` cannot address
+  one is true of the older engine only. `real_engine_folder_routing_..._and_pattern_tracks` now asserts
+  what this engine does (the mute is answered, is one undo step and shows in `pattern.get_state`;
+  `clip.list` on the track is still "no track"). Rune's Pattern view does not offer mute, solo or rename
+  yet, and the fake does not answer them for a pattern track (nothing in Rune sends them). The
+  `pattern-editor` row stays blocked on what is still out of reach: the track's instrument
+  (`plugin.load`) and its clips by `clip.list`.
+- **Counts.** `MIN_TESTS` is 177: `wincount.py` gives 176 on the merged tree and does not walk
+  `app/tests/snap_engine.rs` (one more); the same number as the lanes' additions on the base's 159
+  (W16 9, W13 4, W15 2, W14 3). Linux runs 521 tests and ignores 3. The dock has 27 tabs with an engine
+  (W16's Lists and Notes), and the shortcut-uniqueness test covers every chord of the four lanes.
+- **Not done here.** W16's commits after `d3473019db` are not in this branch. No Windows or macOS build
+  was made (no cross toolchain on this machine): hosted CI is the check for `MIN_TESTS` and the
+  `cfg(unix)` gating.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
