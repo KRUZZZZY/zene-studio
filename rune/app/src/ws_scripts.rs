@@ -127,9 +127,11 @@ mod tests {
 
     #[test]
     fn a_start_needs_a_name_and_an_absolute_file_and_names_only_the_ports_given() {
-        assert_eq!(start_args(" pad ", "/x/pad.lua", "", " "), Ok(json!({"name": "pad", "path": "/x/pad.lua"})));
-        assert_eq!(start_args("pad", "/x/pad.lua", "In 1", "Out 1"), Ok(json!({"name": "pad", "path": "/x/pad.lua", "input": "In 1", "output": "Out 1"})));
-        assert!(start_args("", "/x/pad.lua", "", "").unwrap_err().contains("needs a name"));
+        // A path that is absolute on the platform under test: "/x/pad.lua" is not one on Windows.
+        let abs = if cfg!(windows) { "C:\\x\\pad.lua" } else { "/x/pad.lua" };
+        assert_eq!(start_args(" pad ", abs, "", " "), Ok(json!({"name": "pad", "path": abs})));
+        assert_eq!(start_args("pad", abs, "In 1", "Out 1"), Ok(json!({"name": "pad", "path": abs, "input": "In 1", "output": "Out 1"})));
+        assert!(start_args("", abs, "", "").unwrap_err().contains("needs a name"));
         assert!(start_args("pad", "pad.lua", "", "").unwrap_err().contains("absolute path"));
     }
 }
