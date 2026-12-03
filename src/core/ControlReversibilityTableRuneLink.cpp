@@ -95,6 +95,33 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"each knob is an AutomatableModel of the track, a JournallingObject, and the write changes that one model",
 		"ProjectJournal (the model's checkpoint, taken before the write; the recorded inverse is track.param_set "
 		"with the previous value)", ""),
+	R("songcontroller.list", RC::NotMutating, false,
+		"a read of the song's controllers (the Controller Rack) and an LFO's knobs: it writes nothing",
+		"no write: songcontroller.add, remove, param_set, connect and disconnect are the writers", ""),
+	R("songcontroller.add", RC::TrueInverse, true,
+		"a new LFO controller at the end of the song's list changes nothing else, and removing it again is the whole "
+		"inverse",
+		"action checkpoint (control::addUndoStep: undo removes the controller at the place it was added, redo makes it "
+		"again from its saved form; the recorded inverse is songcontroller.remove)", ""),
+	R("songcontroller.remove", RC::TrueInverse, true,
+		"only an LFO controller no parameter is connected to is removed, so its saved form (Controller::saveState) is "
+		"all there is to put back",
+		"action checkpoint (control::addUndoStep: undo makes the controller again from its saved form at the place it "
+		"had, Song::insertController; redo removes it)", ""),
+	R("songcontroller.param_set", RC::TrueInverse, true,
+		"the write changes one knob of one LFO controller",
+		"action checkpoint (control::addUndoStep: undo writes the previous value to the knob of the controller at that "
+		"place, found again by index and name - never by pointer, an undone add having deleted the object; the recorded "
+		"inverse is songcontroller.param_set with the previous value)", ""),
+	R("songcontroller.connect", RC::TrueInverse, true,
+		"a parameter that had no connection gains one; taking it off again is the whole inverse (a parameter that "
+		"already has a connection or a MIDI mapping is refused, so nothing is replaced)",
+		"action checkpoint (control::addUndoStep: undo takes the connection off the parameter, found again by the "
+		"arguments that named it; the recorded inverse is songcontroller.disconnect)", ""),
+	R("songcontroller.disconnect", RC::TrueInverse, true,
+		"the connection holds no state of its own: the controller it pointed at is all there is to put back",
+		"action checkpoint (control::addUndoStep: undo connects the parameter to the controller at the same place "
+		"again; the recorded inverse is songcontroller.connect)", ""),
 };
 
 #undef R

@@ -278,3 +278,16 @@ against the interface build and `zene --engine`.
   `basenote`, `firstkey`, `lastkey`, `usemasterpitch`). A write is one undo step (the model's journal checkpoint),
   none when the value is the one it has; a value outside the range is refused. Pattern Editor tracks are reached
   too. Not done: the envelope / LFO tab, arpeggio and chord stacking, the MIDI CC knobs. Test: `track-params`.
+- **The song's controllers: `songcontroller.list` / `add` / `remove` / `param_set` / `connect` / `disconnect`**
+  (the Controller Rack; nothing in the surface read `Song::controllers()`). A controller is addressed by `index`,
+  its place in the list - the number a saved connection names. `add` makes an LFO controller; `remove` takes an LFO
+  no parameter is connected to (refused otherwise: the removal would drop the connections with no way back), and
+  its undo makes it again from its saved form at the same place (`Song::insertController`). `param_set` writes an
+  LFO's `base`, `speed`, `amount`, `phase`, `wave` or `multiplier`; `connect` takes a parameter as `automation.*`
+  addresses it (track + parameter) or by name (`target`) and refuses one that already has a connection or a MIDI
+  mapping; `disconnect` takes it off. Each write is one action step that finds the controller by index and the
+  parameter by its address, never by pointer. Not done: renaming a controller, an LFO's user wave file, moving a
+  controller in the list, and a peak controller's own knobs (they are its effect's: `plugin.param_get`). A journal
+  step the Qt interface recorded on a controller's knob does not survive an undo of that controller's `add`
+  followed by a redo (the redo makes a new object). Test: `tests/control-song-controllers.py` (ctest
+  `ControlSongControllers`).

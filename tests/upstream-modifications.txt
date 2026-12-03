@@ -6308,3 +6308,8 @@ docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-02): A16 histogram 
 src/core/CMakeLists.txt	Rune engine gaps (2026-12-03): adds core/ControlCommandsTrackParams.cpp.
 README.md	Rune engine gaps (2026-12-03): canary 958 ids / 79 groups (track.param_list, track.param_get, track.param_set).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-03): A16 histogram re-taken for the three new rows (967 in the reference configuration).
+include/Song.h	Rune engine gaps (2026-12-03): declares insertController(controller, index), the place-keeping insert the undo of songcontroller.remove needs; includes <cstddef>.
+src/core/Song.cpp	Rune engine gaps (2026-12-03): insertController puts a controller at a given place of the song's list (addController only appends), emits controllerAdded and marks the project modified.
+src/core/CMakeLists.txt	Rune engine gaps (2026-12-03): adds core/ControlCommandsSongController.cpp.
+README.md	Rune engine gaps (2026-12-03): canary 964 ids / 80 groups (songcontroller.list, add, remove, param_set, connect, disconnect).
+docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-03): A16 histogram re-taken for the six songcontroller rows (973 in the reference configuration).

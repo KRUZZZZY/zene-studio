@@ -9166,6 +9166,18 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 900
 	)
+	# Rune engine gaps (2026-12-03): songcontroller.* - the song's LFO and peak controllers (the Controller Rack) are
+	# listed, added, removed, written and connected through the socket, each write one undo step, kept by a save.
+	# Dummy loopback, no sound.
+	add_test(NAME ControlSongControllers
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-song-controllers.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlSongControllers PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	# Q050-520 (Rune E4): replies and project_changed events name what changed. Two client models of the
 	# arrangement - one fed only by reply `changes`, one (a second connection) only by event `changes` - follow a
 	# scripted session (moves over neighbours under trim/crossfade/free overlap and ripple, split, delete, dry run,

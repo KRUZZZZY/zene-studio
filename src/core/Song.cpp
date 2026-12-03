@@ -3212,6 +3212,19 @@ void Song::addController( Controller * controller )
 
 
 
+void Song::insertController(Controller* controller, std::size_t index)
+{
+	const bool listed = std::find(m_controllers.begin(), m_controllers.end(), controller) != m_controllers.end();
+	if (controller == nullptr || listed) { return; }
+	const auto offset = static_cast<std::ptrdiff_t>(std::min(index, m_controllers.size()));
+	m_controllers.insert(m_controllers.begin() + offset, controller);
+	emit controllerAdded(controller);
+	setModified();
+}
+
+
+
+
 void Song::removeController( Controller * controller )
 {
 	auto it = std::find(m_controllers.begin(), m_controllers.end(), controller);

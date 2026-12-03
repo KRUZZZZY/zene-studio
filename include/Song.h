@@ -27,6 +27,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -565,6 +566,9 @@ public:
 	}
 
 	void addController( Controller * c );
+	//! Rune engine gaps: \a c takes place \a index of the list (the end when there are fewer), so the undo of a
+	//! removal puts a controller back where the saved connections number it. Nothing happens for one already listed.
+	void insertController(Controller* c, std::size_t index);
 	void removeController( Controller * c );
 
 

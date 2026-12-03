@@ -1916,6 +1916,7 @@ src/core/ControlCommandsSessionSubScenes.cpp
 src/core/ControlCommandsSettings.cpp
 src/core/ControlCommandsSettingsPresets.cpp
 src/core/ControlCommandsSlicerSlices.cpp
+src/core/ControlCommandsSongController.cpp
 src/core/ControlCommandsStemModel.cpp
 src/core/ControlCommandsStems.cpp
 src/core/ControlCommandsStructure.cpp

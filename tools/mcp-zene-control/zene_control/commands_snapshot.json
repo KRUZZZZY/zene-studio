@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-03T01:35:33Z",
+  "captured_at": "2026-12-03T01:48:17Z",
   "commands": [
     {
       "args_schema": {
@@ -35091,6 +35091,157 @@
       }
     },
     {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "lfo"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "Add an LFO controller at the end of the song's list ('type' is 'lfo', the default and the only one this makes; 'name' is optional - the engine numbers it otherwise). The reply is its row. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives) and `params`. One undo step.",
+      "group": "songcontroller",
+      "id": "songcontroller.add",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "parameter": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      },
+      "description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter) or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply gives `control` (the parameter's full name), `index` and `connected`. One undo step.",
+      "group": "songcontroller",
+      "id": "songcontroller.connect",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "parameter": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "Take a parameter's connection to a song controller off (the parameter addressed as songcontroller.connect takes it). not_found when it has none; a MIDI mapping is controller.unmap's. The reply gives `control`, the `index` of the controller it was connected to and `connected` (false). One undo step, which connects it to the same controller again.",
+      "group": "songcontroller",
+      "id": "songcontroller.disconnect",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "The song's controllers - the Controller Rack's LFO controllers and the peak controllers its Peak Controller effects publish - in the order the project keeps them. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives) and `params`. `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, `min`, `max` and `step`; it is empty for the other types (a peak controller's knobs are its effect's: plugin.param_get). An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. Read-only.",
+      "group": "songcontroller",
+      "id": "songcontroller.list",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "param": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "index",
+          "param",
+          "value"
+        ],
+        "type": "object"
+      },
+      "description": "Set one knob of the LFO controller at 'index'. An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. 'value' is a number inside the knob's range (a whole number for wave and multiplier); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back with `previous` and `changed`. One undo step; none when the knob already has that value.",
+      "group": "songcontroller",
+      "id": "songcontroller.param_set",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      },
+      "description": "Remove the LFO controller at 'index'. Refused, with nothing removed, while a parameter is connected to it (disconnect each first: a removal would drop the connections with no way back) and for a controller that is not an lfo (a peak controller goes with its effect). The controllers after it move down one place. One undo step, which makes the controller again from its saved form at the same place.",
+      "group": "songcontroller",
+      "id": "songcontroller.remove",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
       "args_schema": {},
       "description": "The offline stem-separation engine's own facts: the inference backend this build drives (`onnxruntime-cpp` when the ONNX Runtime SDK was found at configure time, otherwise `external-process (python onnxruntime)`), whether it can run right now (`available`, with the reason in `error` when it cannot - the model file is usually what is missing, and models are never bundled), whether a job would fetch the pinned model itself on first use (`fetch_on_first_use`: the model is absent, the default spec is pinned, LMMS_STEM_MODEL does not name a file and LMMS_STEM_OFFLINE is unset - owner decision 14), the model path the store resolves, the model contract's constants (44100 Hz, the 343980-frame / 7.8 s segment) and `realtime: false` with the reason: HTDemucs needs the whole segment as context, so separation is an OFFLINE job and there is no live mode. NOTE: the whole `stem.*` group is compiled only when WANT_STEM_SPLIT is ON - the default since owner decision 14; a build configured with it OFF has no such ids at all (docs/KNOWN-LIMITATIONS.md).",
       "group": "stem",
@@ -43867,7 +44018,7 @@
       }
     }
   ],
-  "count": 958,
+  "count": 964,
   "instance": {
     "binary": null,
     "binary_bytes": null,
@@ -43875,15 +44026,15 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-anmc7b2t/zene.sock",
-    "version": "0.4.0-alpha.8853+f6af6cf"
+    "source_socket": "/tmp/zctl-run-bwklgg2p/zene.sock",
+    "version": "0.4.0-alpha.8854+0274469"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
-    "group_count": 79,
-    "id_count": 958,
-    "ids_sha256": "a9a4b119003c2662c5dddba32b483ba0c3de5a88d7d2cab4064f1e0abca8623b"
+    "group_count": 80,
+    "id_count": 964,
+    "ids_sha256": "0d857328adeecc84631d623ef973b10ab6bfd326f556e2288a621954da0bce45"
   }
 }
