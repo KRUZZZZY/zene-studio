@@ -40,6 +40,7 @@
 #include <chrono>
 
 #include "AllocationProbe.h"
+#include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -137,6 +138,11 @@ private slots:
 		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);
 #endif
 		Engine::init(true);
+		// This case is the audio thread for every period it counts: Engine::init() starts the dummy
+		// device, whose own thread renders the same song, and a period it folds between two reads
+		// moves the figures apart (the train's failure: the two reports of one track disagreed).
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		QVERIFY2(!Engine::audioEngine()->audioDev()->isRunning(), "the dummy device rendered periods behind this case");
 		NotePlayHandleManager::init();
 		ControlRegistry::setReady(true);
 		// A direct connection: the slot runs on the render thread, inside the period the profiler times.

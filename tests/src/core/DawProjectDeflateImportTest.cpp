@@ -116,6 +116,24 @@ void u32(QByteArray& out, quint32 value)
 	for (int shift : {0, 8, 16, 24}) { out.append(static_cast<char>((value >> shift) & 0xFF)); }
 }
 
+//! The 32-bit little-endian field at \a offset, read without the reader's helpers.
+quint32 u32At(const QByteArray& bytes, int offset)
+{
+	quint32 value = 0;
+	for (int index = 0; index < 4; index++)
+	{
+		value |= static_cast<quint32>(static_cast<unsigned char>(bytes[offset + index])) << (8 * index);
+	}
+	return value;
+}
+
+//! Overwrites the 16-bit little-endian field at \a offset.
+void putU16(QByteArray& bytes, int offset, quint16 value)
+{
+	bytes[offset] = static_cast<char>(value & 0xFF);
+	bytes[offset + 1] = static_cast<char>(value >> 8);
+}
+
 QByteArray buildZip(const std::vector<Spec>& specs, int declaredCountOverride = -1)
 {
 	QByteArray file;
@@ -707,6 +725,37 @@ private slots:
 		QVERIFY2(error.contains(QStringLiteral("not a ZIP")), qPrintable(error));
 		const ControlResult refused = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), notZip}});
 		QVERIFY(!refused.ok);
+	}
+
+	//! A central record whose declared extra field and comment carry it past the end of the file is a
+	//! TRUNCATED directory: the record is refused, never accepted with a next cursor the file does not
+	//! hold. The reader finds the next record with `nameAt + nameLength + extraLength + commentLength`;
+	//! taken in int that sum wraps for a file near 2 GiB, and the wrapped cursor is then read through
+	//! readU32/readU16, which do not bounds-check. The check has to hold on the plain past-the-end case
+	//! too, which is the same cursor and the same defect one step short of the wrap.
+	void aCentralRecordRunningPastTheEndRefusesTheDirectory()
+	{
+		QByteArray zip = buildZip({stored(QStringLiteral("past-end.bin"), QByteArray("body"))});
+		const int endRecord = zip.size() - 22;
+		QCOMPARE(u32At(zip, endRecord), 0x06054B50u);
+		const int central = static_cast<int>(u32At(zip, endRecord + 16));
+		QCOMPARE(u32At(zip, central), 0x02014B50u);
+		QCOMPARE(static_cast<int>(u32At(zip, endRecord + 12)), endRecord - central);  // the directory's own size
+		putU16(zip, central + 30, 40000);  // an extra field 40,000 bytes long that the file does not hold
+		const QString path = file(QStringLiteral("past-end.dawproject"));
+		QVERIFY(writeFile(path, zip));
+
+		std::vector<DawProjectEntry> entries;
+		DawProjectZipReport report;
+		QString error;
+		QVERIFY2(dawProjectZipReadTolerant(path, &entries, &report, &error), qPrintable(error));
+		QVERIFY2(entries.empty(), "a record whose fields run past the end of the file was read as an entry");
+		QVERIFY2(report.entryNames.empty(), "a record whose fields run past the end of the file was listed");
+		QCOMPARE(report.deviations.size(), static_cast<std::size_t>(1));
+		QCOMPARE(report.deviations[0].kind, QStringLiteral("truncated_directory"));
+		// The strict reader refuses the same file, naming the directory that ends before its record does.
+		QVERIFY(!dawProjectZipRead(path, &entries, &error));
+		QVERIFY2(error.contains(QStringLiteral("central directory ends after")), qPrintable(error));
 	}
 
 	//! The strict reader (the .mmpz v2 container's) keeps its STORE-only contract and refuses by name.

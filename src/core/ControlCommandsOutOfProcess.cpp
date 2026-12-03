@@ -22,10 +22,12 @@
  *
  * The resolution order a device's state is answered by, and why, is documented
  * where it is implemented (`hostedDeviceState`, in the support file): a live
- * pid, then this session's record, then the plugin's own answer, then the family
- * table. The record outranking the plugin matters: a plugin re-instantiated
- * after a crash reports a healthy mode and would otherwise hide the crash that
- * emptied the slot.
+ * pid, then a plugin that positively reports in-process (no client in its slot,
+ * so the family's crash history says nothing about this device), then this
+ * session's record, then the plugin's own answer, then the family table. The
+ * record outranking the rest matters: a plugin re-instantiated after a crash
+ * reports a healthy mode and would otherwise hide the crash that emptied the
+ * slot.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *

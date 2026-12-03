@@ -49,6 +49,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <limits>
 #include <thread>
 
 #include "AbletonLinkBridge.h"
@@ -244,6 +245,43 @@ private slots:
 		const auto out = lock.step(at(2.25, 5.0, false));
 		QCOMPARE(out.action, PhaseAction::Jump);
 		QCOMPARE(out.targetBeat, 6.25);
+	}
+
+	/*! A re-lock target past the last tick the timeline can hold. A Link beat is a
+	 *  double whose magnitude is local to the peer (ableton::Link::SessionState
+	 *  beatAtTime), and the play head is reachable near the top of the tick type:
+	 *  `transport.seek` accepts up to 0x7fffffff (src/core/ControlCommandsTransport.cpp:217).
+	 *  The re-lock then asks for a phase-aligned target up to half a quantum past
+	 *  the play head (PhaseLock::relock), and the conversion must hold the play
+	 *  head to the last tick instead of wrapping the cast to a negative one. */
+	void aReLockPastTheLastTickStaysOnTheTimeline()
+	{
+		constexpr double framesPerTick = 1000.0;
+		constexpr tick_t LastTick = std::numeric_limits<tick_t>::max();
+		const double lastBeat = static_cast<double>(LastTick) / 48.0;   // 48 ticks to the beat
+		for (const double beats : {lastBeat + 1.0, lastBeat + 1000.0, 1e9, 1e12})
+		{
+			const link::PlayHead head = link::playHeadForBeat(beats, framesPerTick);
+			QVERIFY2(head.ticks >= 0,
+				qPrintable(QStringLiteral("beat %1 wrapped the play head to tick %2")
+					.arg(beats).arg(head.ticks)));
+			QCOMPARE(head.ticks, LastTick);
+			QCOMPARE(head.frameOffset, 0.0f);
+		}
+	}
+
+	//! Inside the tick range the conversion is exact (and a target before the
+	//! session's start still lands on the first tick): the clamp above changes
+	//! nothing a re-lock can ask for normally.
+	void reLockPositionsInsideTheTickRangeAreUnchanged()
+	{
+		// 0.03125 beat is 1.5 ticks exactly: one whole tick, half a tick of frames.
+		const link::PlayHead head = link::playHeadForBeat(0.03125, 1000.0);
+		QCOMPARE(head.ticks, 1);
+		QCOMPARE(head.frameOffset, 500.0f);
+		const link::PlayHead first = link::playHeadForBeat(-3.0, 1000.0);
+		QCOMPARE(first.ticks, 0);
+		QCOMPARE(first.frameOffset, 0.0f);
 	}
 
 	//! The audio-thread follower, through the function Song::processNextBuffer()

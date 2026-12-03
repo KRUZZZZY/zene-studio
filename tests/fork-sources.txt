@@ -795,6 +795,7 @@ plugins/Vst3Effect/Vst3HostParameters.cpp
 src/core/ControlRegistryShutdown.cpp
 src/core/CrashReporterModules.cpp
 src/core/TakeLanePersistence.cpp
+src/core/TakeLaneLookup.cpp
 src/wasm/WasmSandboxInternals.h
 src/wasm/WasmSandboxModules.cpp
 tests/src/core/ArrangeToolsTestParts1.h
@@ -2884,6 +2885,7 @@ tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
+tests/src/core/ControlSampleGenerateArgsTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlRegistryNestingTest.cpp
 tests/src/core/ControlRegistryObserverTest.cpp
@@ -2914,6 +2916,9 @@ tests/src/core/DrumSynthTest.cpp
 tests/src/core/DrumSynthLevelTest.cpp
 tests/src/core/ExportDitherTest.cpp
 tests/src/core/ExportWavDitherTest.cpp
+# Train 62: split regression cases and evidence, with assertions unchanged.
+tests/src/core/ExportWavDitherInterleavedTest.h
+docs/qwen-fixes-2026-10/sol-train-62-file-length-3145.md
 # cluster new-p12-317: WAV export write/close failure reporting (device, render, RenderManager).
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
@@ -4355,3 +4360,5 @@ src/core/ControlHistoryWalk.h
 tests/src/gui/MixerPopOutFitTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.md
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
+# cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
+docs/qwen-fixes-2026-10/cluster-2252.md

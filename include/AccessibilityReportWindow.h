@@ -39,7 +39,10 @@ namespace lmms::gui
  *  floated in a notice that closes after eight seconds (src/gui/CommandRun.cpp:111-112), so an audit
  *  read a moment later is gone - the sweep that found this waited and found nothing to inspect. This
  *  window holds the same answer, in full and read-only, until the person closes it; asking again
- *  updates the one window instead of stacking another, as the tuner and the large clock do. */
+ *  updates the one window instead of stacking another, as the tuner and the large clock do.
+ *  gui-1202: a State query answers the same kind of thing - how the server is doing - and its answer
+ *  went the same way when the notice closed, so Customise > State entries show their reply here too,
+ *  under their own name, so one entry's report never replaces another's. */
 class LMMS_EXPORT AccessibilityReportWindow : public QDialog
 {
 	Q_OBJECT
@@ -55,9 +58,11 @@ private:
 	QPlainTextEdit* m_report;
 };
 
-//! The one report window of @a parent's window: raised with the new @a text, or made and shown; null when
-//! there is no window to show it in.
-LMMS_EXPORT AccessibilityReportWindow* showAccessibilityReport(QWidget* parent, const QString& title, const QString& text);
+//! The one report window of @a parent's window named @a name: raised with the new @a text, or made and shown; null
+//! when there is no window to show it in. @a name keeps separate reports apart - the audit's (the default) and a
+//! command's ("commandReport") - so asking one entry again updates its own window and never replaces another's.
+LMMS_EXPORT AccessibilityReportWindow* showAccessibilityReport(QWidget* parent, const QString& title, const QString& text,
+	const QString& name = QStringLiteral("accessibilityReport"));
 
 } // namespace lmms::gui
 

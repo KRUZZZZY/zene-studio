@@ -127,6 +127,9 @@ private:
 
 	QGroupBox* m_fileFormatSettingsGroupBox = nullptr;
 	QFormLayout* m_fileFormatSettingsLayout = nullptr;
+	//! Dither and Resampling (makeExportQualityControls). They set the process-wide selection a
+	//! render in flight uses, so they are disabled once Start begins one.
+	QGroupBox* m_qualityControls = nullptr;
 
 	QCheckBox* m_exportAsLoopBox = nullptr;
 	QCheckBox* m_exportBetweenLoopMarkersBox = nullptr;
