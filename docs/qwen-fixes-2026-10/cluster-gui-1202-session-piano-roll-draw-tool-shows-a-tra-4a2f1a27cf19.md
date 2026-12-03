@@ -167,7 +167,8 @@ the `#258d81` fill. Re-running the same driver after the painter moved reproduce
 - The finding's aside "D maps to Delete in this keymap, but Draw remained selected in the captured session"
   is the owner's FL key map and was already answered in
   `docs/qwen-fixes-2026-10/cluster-gui-1129-session-piano-roll-draw-tool-shows-a-tra-34b5e30a245f.md`
-  (Draw is P, Delete is D: `src/gui/noteeditor/NoteEditorToolbar.cpp:63,73-74`). Nothing to change here.
+  (Draw is P, Delete is D: `src/gui/noteeditor/NoteEditorToolbar.cpp:76-78`, read this session). Nothing to
+  change here.
 - The sweep could not verify the audition ("pitch-change audio was not verified"). That behaviour is covered
   by the existing `NoteEditorFlTest::aDrawPreviewsAndAdjustsPitchUnderThePointer`, which presses on one row,
   drags to another, asserts `Piano::isKeyPressed` on both sides of the move, and asserts the note lands on
