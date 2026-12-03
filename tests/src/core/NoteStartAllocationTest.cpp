@@ -44,20 +44,39 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "BufferManager.h"
+#include "Effect.h"
+#include "EffectChain.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
 #include "MidiPlayback.h"
+#include "Mixer.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
 #include "PlayHandle.h"
+#include "SampleClip.h"
 #include "SampleFrame.h"
 #include "Song.h"
+
+#ifndef ZENE_SOURCE_DIR
+#error "ZENE_SOURCE_DIR must name the source root, for the repository's own sample"
+#endif
 
 using namespace lmms;
 
 namespace
 {
+
+//! What playing the reported session measured: the first allocating period of the play and of the stop (-1: none), how
+//! much it allocated, and whether anything sounded.
+struct SessionReport
+{
+	int playing = -1;
+	std::uint64_t playingCount = 0;
+	int stopped = -1;
+	std::uint64_t stoppedCount = 0;
+	bool sounded = false;
+};
 
 //! The simplest concrete play handle: it records how long a buffer it was handed to play into.
 class ProbeHandle : public PlayHandle
@@ -102,6 +121,53 @@ private:
 		QVERIFY(clip != nullptr);
 		const int keys[] = {60, 64, 67};
 		for (int i = 0; i < 3; ++i) { clip->addNote(Note(TimePos(24), TimePos(i * 48), keys[i]), false); }
+	}
+
+	//! A sample track whose clip, at tick 0, holds the repository's kick drum, decoded here and now, before any probe is
+	//! armed. Returns the frames the clip's sample holds; 0 when it did not load.
+	static std::size_t addKickSampleClip()
+	{
+		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		auto* clip = track != nullptr ? dynamic_cast<SampleClip*>(track->createClip(TimePos(0))) : nullptr;
+		if (clip == nullptr) { return 0; }
+		clip->setSampleFile(QStringLiteral(ZENE_SOURCE_DIR "/data/samples/drums/bassdrum01.ogg"));
+		return clip->sample().sampleSize();
+	}
+
+	//! A ReverbSC on the master mixer channel; nullptr when the plugin did not instantiate.
+	static Effect* addMasterReverb()
+	{
+		EffectChain& master = Engine::mixer()->mixerChannel(0)->m_fxChain;
+		Effect* reverb = Effect::instantiate(QStringLiteral("reverbsc"), &master, nullptr);
+		if (reverb == nullptr) { return nullptr; }
+		if (!reverb->isOkay())
+		{
+			delete reverb;
+			return nullptr;
+		}
+		master.appendEffect(reverb);
+		return reverb;
+	}
+
+	//! Takes the master channel's effects (the reverb) off and deletes them, and empties the project.
+	static void clearTheSession()
+	{
+		Engine::mixer()->mixerChannel(0)->m_fxChain.clear();
+		Engine::getSong()->clearProject();
+	}
+
+	//! Plays the project from the start through the notes, stops it, and renders 8 more periods, probe armed throughout.
+	static SessionReport playAndMeasure()
+	{
+		SessionReport report;
+		Song* song = Engine::getSong();
+		song->setPlayPos(0, Song::PlayMode::Song);
+		MidiPlayback::instance().stopped();
+		song->playSong();
+		report.playing = firstAllocatingPeriod(periodsToCoverTheNotes(), &report.playingCount, &report.sounded);
+		song->stop();
+		report.stopped = firstAllocatingPeriod(8, &report.stoppedCount, &report.sounded);
+		return report;
 	}
 
 	//! Enough periods to pass the end of the last note (tick 120) with a margin.
@@ -169,6 +235,26 @@ private slots:
 		const int stopped = firstAllocatingPeriod(8, &count, &sounded);
 		QVERIFY2(stopped < 0, qPrintable(QStringLiteral("period %1 after the stop allocated %2 times").arg(stopped).arg(count)));
 		QVERIFY2(sounded, "the clip never sounded: the zero allocations above prove nothing");
+	}
+
+	//! The session a GUI sweep reported as dropping out (a tripleoscillator clip, a sample clip and a master ReverbSC, as in
+	//! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6): no period of its play allocates.
+	void theReportedSessionAllocatesNothingOnTheRenderThread()
+	{
+		freshTrack();
+		const std::size_t sampleFrames = addKickSampleClip();
+		Effect* reverb = addMasterReverb();
+		const bool loaded = sampleFrames > 0 && reverb != nullptr;
+		SessionReport report;
+		if (loaded) { report = playAndMeasure(); }
+		clearTheSession();  // before any verdict, so a failure leaves the next slot a clean project
+		QVERIFY2(sampleFrames > 0, "the kick sample did not load: the session is not the reported one");
+		QVERIFY2(reverb != nullptr, "the reverbsc effect did not instantiate: the session is not the reported one");
+		QVERIFY2(report.playing < 0, qPrintable(QStringLiteral("period %1 of the play allocated %2 times")
+			.arg(report.playing).arg(report.playingCount)));
+		QVERIFY2(report.stopped < 0, qPrintable(QStringLiteral("period %1 after the stop allocated %2 times")
+			.arg(report.stopped).arg(report.stoppedCount)));
+		QVERIFY2(report.sounded, "the session never sounded: the zero allocations above prove nothing");
 	}
 
 	//! A play handle's buffer is exactly one period long, for any period length the buffer manager was set to.

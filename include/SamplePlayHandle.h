@@ -70,6 +70,26 @@ public:
 	SamplePlayHandle( SampleClip* clip, const SampleWindow& window );
 	~SamplePlayHandle() override;
 
+	/*! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6: storage from a preallocated slab, so a
+	 *  clip starting on the render thread does not allocate and a finished handle deleted there does not free.
+	 *
+	 *  SampleTrack::play creates one handle per clip start on the render thread, and AudioEngine::disposePlayHandle
+	 *  deletes a finished one there. `operator new` hands out one of PooledStorageSlots fixed slots of a static slab
+	 *  and `operator delete` gives it back: a lock-free stack of slot indices (ABA-safe, a tag in the head), a bump
+	 *  counter for the slots never used. Neither function locks, allocates, logs or waits; any thread may call
+	 *  either (the render thread, the workers and the control thread all do). The slab costs
+	 *  PooledStorageSlots * sizeof(SamplePlayHandle) of static storage and nothing else.
+	 *
+	 *  When the slab is full, or the object is bigger than a slot (a derived class with more members), the handle is
+	 *  placed on the global heap and counted by heapBackedAllocations(): the render thread is then allocating again,
+	 *  which is why the count is public and tested. `operator delete` decides by the pointer's address, not by the
+	 *  size it is given, so a derived class is freed correctly whichever way it was placed. */
+	static constexpr std::size_t PooledStorageSlots = 256;
+	static void* operator new(std::size_t size);
+	static void operator delete(void* pointer) noexcept;
+	//! How many handles this process has had to place on the global heap: the slab was full, or the object (a derived class) was bigger than a slot.
+	static std::uint64_t heapBackedAllocations() noexcept;
+
 	/*! Cluster new-p15-181: the engine frees a handle where it disposes it, and it disposes finished handles on
 	 *  the audio thread (AudioEngine::renderStageEffects). Destroying this handle is not free: it hands the clip's
 	 *  comp-slip readers (a heap object) and its pre-fade / loop Sample snapshots back to the allocator. A handle

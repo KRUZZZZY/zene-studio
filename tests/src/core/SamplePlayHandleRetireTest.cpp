@@ -48,6 +48,8 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include <vector>
+
 #include "AllocationProbe.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
@@ -64,6 +66,21 @@
 #include "Track.h"
 
 using namespace lmms;
+
+namespace
+{
+
+//! A sample handle bigger than one slab slot: SamplePlayHandle::operator new must put it on the heap.
+class OversizedSampleHandle final : public SamplePlayHandle
+{
+public:
+	using SamplePlayHandle::SamplePlayHandle;
+
+private:
+	char m_ballast[sizeof(SamplePlayHandle)] = {};
+};
+
+} // namespace
 
 class SamplePlayHandleRetireTest : public QObject
 {
@@ -139,6 +156,68 @@ private slots:
 		}
 		QVERIFY2(!handedOver,
 			"an ordinary handle was retired too: every plain sample handle would now be freed a timer tick later");
+	}
+
+	//! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6: SamplePlayHandle::operator new serves
+	//! PooledStorageSlots handles from a preallocated slab, so a clip start on the render thread allocates nothing.
+	//! The slab, not the heap, serves them all; the next one is counted as heap-backed; every slot is reusable.
+	void theSlabServesItsSlotsThenTheHeapAndTakesTheSlotsBack()
+	{
+		SampleFrame frames[4] = {};
+		Sample sample(frames, 4, Engine::audioEngine()->baseSampleRate());
+
+		const std::uint64_t before = SamplePlayHandle::heapBackedAllocations();
+		std::vector<SamplePlayHandle*> handles;
+		for (std::size_t i = 0; i < SamplePlayHandle::PooledStorageSlots; ++i)
+		{
+			handles.push_back(new SamplePlayHandle(&sample, false));
+		}
+		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before);
+
+		auto* const overflow = new SamplePlayHandle(&sample, false);
+		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before + 1);
+		delete overflow;
+		for (SamplePlayHandle* handle : handles) { delete handle; }
+
+		auto* const again = new SamplePlayHandle(&sample, false);
+		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before + 1);
+		delete again;
+	}
+
+	//! A derived class bigger than a slot cannot live in the slab: it goes on the heap, and its delete through the
+	//! base pointer (the engine's) frees it there rather than handing a foreign address to the slab.
+	void aDerivedClassBiggerThanASlotIsPlacedOnTheHeap()
+	{
+		SampleFrame frames[4] = {};
+		Sample sample(frames, 4, Engine::audioEngine()->baseSampleRate());
+		const std::uint64_t before = SamplePlayHandle::heapBackedAllocations();
+
+		PlayHandle* const handle = new OversizedSampleHandle(&sample, false);
+		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before + 1);
+		delete handle;
+		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before + 1);
+
+		// The slab is untouched by it: the next ordinary handle is still a slab slot.
+		auto* const plain = new SamplePlayHandle(&sample, false);
+		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before + 1);
+		delete plain;
+	}
+
+	//! The engine deletes a finished handle through a PlayHandle*: that must give the slot back.
+	void aHandleDeletedThroughTheBasePointerReturnsItsSlot()
+	{
+		SampleFrame frames[4] = {};
+		Sample sample(frames, 4, Engine::audioEngine()->baseSampleRate());
+		const std::uint64_t before = SamplePlayHandle::heapBackedAllocations();
+
+		SamplePlayHandle* const first = new SamplePlayHandle(&sample, false);
+		PlayHandle* const asBase = first;
+		delete asBase;
+
+		SamplePlayHandle* const second = new SamplePlayHandle(&sample, false);
+		QVERIFY2(second == first, "the deleted handle's slot was not handed out again");
+		QCOMPARE(SamplePlayHandle::heapBackedAllocations(), before);
+		delete second;
 	}
 };
 

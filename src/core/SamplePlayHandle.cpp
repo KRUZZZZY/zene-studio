@@ -43,6 +43,119 @@
 namespace lmms
 {
 
+namespace
+{
+
+//! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6: the slab behind SamplePlayHandle::operator new.
+struct alignas(SamplePlayHandle) SlabSlot
+{
+	std::byte bytes[sizeof(SamplePlayHandle)];
+};
+
+constexpr std::size_t SlabSlots = SamplePlayHandle::PooledStorageSlots;
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "the slab's free-list head must be a lock-free atomic");
+static_assert(SlabSlots < 0xFFFFFFFFu, "a slot index plus one must fit the low half of the head");
+
+//! Static storage, zero-initialised: no allocation at start-up, none at run time.
+SlabSlot s_slabSlots[SlabSlots];
+//! The free list's links: slot i points at s_slabNext[i], the index + 1 of the next free slot (0 ends the list).
+std::atomic<std::uint32_t> s_slabNext[SlabSlots];
+//! (tag << 32) | (index + 1) of the first free slot; 0 is empty. The tag changes on every push and pop (ABA).
+std::atomic<std::uint64_t> s_slabHead{0};
+//! The slots never handed out: [0, s_slabFresh) have been, the rest are untouched.
+std::atomic<std::uint32_t> s_slabFresh{0};
+std::atomic<std::uint64_t> s_heapBackedAllocations{0};
+
+constexpr std::uint64_t slabHeadWith(std::uint64_t previousHead, std::uint32_t indexPlusOne) noexcept
+{
+	return (((previousHead >> 32) + 1) << 32) | indexPlusOne;
+}
+
+//! Pops a recycled slot (Treiber stack); false when none is free.
+bool popFree(std::uint32_t& index) noexcept
+{
+	std::uint64_t head = s_slabHead.load(std::memory_order_acquire);
+	for (;;)
+	{
+		const auto top = static_cast<std::uint32_t>(head & 0xFFFFFFFFu);
+		if (top == 0) { return false; }
+		const std::uint32_t link = s_slabNext[top - 1].load(std::memory_order_relaxed);
+		if (s_slabHead.compare_exchange_weak(head, slabHeadWith(head, link),
+			std::memory_order_acquire, std::memory_order_acquire))
+		{
+			index = top - 1;
+			return true;
+		}
+	}
+}
+
+//! Takes a never-used slot; false when all of them have been handed out. Never counts past the slab.
+bool takeFresh(std::uint32_t& index) noexcept
+{
+	std::uint32_t next = s_slabFresh.load(std::memory_order_relaxed);
+	while (next < SlabSlots)
+	{
+		if (s_slabFresh.compare_exchange_weak(next, next + 1, std::memory_order_relaxed))
+		{
+			index = next;
+			return true;
+		}
+	}
+	return false;
+}
+
+void pushFree(std::uint32_t index) noexcept
+{
+	std::uint64_t head = s_slabHead.load(std::memory_order_relaxed);
+	do
+	{
+		s_slabNext[index].store(static_cast<std::uint32_t>(head & 0xFFFFFFFFu), std::memory_order_relaxed);
+	}
+	while (!s_slabHead.compare_exchange_weak(head, slabHeadWith(head, index + 1),
+		std::memory_order_release, std::memory_order_relaxed));
+}
+
+//! The slot @a pointer is the exact start of; false for anything else (it is not ours).
+bool slotIndexOf(const void* pointer, std::uint32_t& index) noexcept
+{
+	const auto base = reinterpret_cast<std::uintptr_t>(s_slabSlots);
+	const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+	if (address < base || address >= base + sizeof(s_slabSlots)) { return false; }
+	const std::uintptr_t offset = address - base;
+	if (offset % sizeof(SlabSlot) != 0) { return false; }
+	index = static_cast<std::uint32_t>(offset / sizeof(SlabSlot));
+	return true;
+}
+
+} // namespace
+
+void* SamplePlayHandle::operator new(std::size_t size)
+{
+	std::uint32_t index = 0;
+	if (size <= sizeof(SlabSlot) && (popFree(index) || takeFresh(index)))
+	{
+		return &s_slabSlots[index];
+	}
+	s_heapBackedAllocations.fetch_add(1, std::memory_order_relaxed);
+	return ::operator new(size);
+}
+
+void SamplePlayHandle::operator delete(void* pointer) noexcept
+{
+	std::uint32_t index = 0;
+	if (slotIndexOf(pointer, index))
+	{
+		pushFree(index);
+		return;
+	}
+	::operator delete(pointer);
+}
+
+std::uint64_t SamplePlayHandle::heapBackedAllocations() noexcept
+{
+	return s_heapBackedAllocations.load(std::memory_order_relaxed);
+}
+
 //! The WSOLA grain and search reach a pitch-keeping mode renders with
 //! (Q050-036). `PreservePitch` is the default pair the row-30 lane measured
 //! (1024 / 128); `Tones` doubles the alignment reach, so periods down to

@@ -506,7 +506,9 @@ private slots:
 		QCOMPARE(handles[0]->audioBusHandle()->registrationState(),
 			AudioBusHandle::RegistrationState::Registered);
 		for (auto* handle : handles) { delete handle; }
-		QCOMPARE(lmms::test::tlAllocationCount, std::uint64_t{4});
+		// The two buses. The two handles come from SamplePlayHandle's preallocated slab, not the heap (cluster
+		// gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6), so they add nothing to the count.
+		QCOMPARE(lmms::test::tlAllocationCount, std::uint64_t{2});
 		QVERIFY2(firstName == secondName,
 			"each standalone bus built its own heap QString name; the call site is not QStringLiteral");
 	}
