@@ -191,6 +191,20 @@ reversed with `git apply -R` and run again:
 The final run on the exact source this report is committed with is `test-10-final.log`
 (`build-10.log`): `Totals: 9 passed, 0 failed, 0 skipped`, `EXIT=0`.
 
+Gates and the completion check, on that same tree (logs in the round-2 folder):
+
+```
+python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/gate-1.log 2>&1; echo EXIT=$?
+EXIT=0
+  PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
+        no-tautology / doc-figures / complexity / file-length    RESULT: PASS
+cd <worktree> && python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py "$PWD" \
+    gui-1203-session-separate-a-sample-into-stems-3b4bd1c257a9 > $L/submit-check-1.log 2>&1; echo EXIT=$?
+EXIT=0
+  PASS  commits on the branch / working tree clean / report / tests added or changed / gates
+  RESULT: PASS - submit
+```
+
 ```
 # RED, mutation 1 (drop the ask-to-download branch)
 cd <worktree> && git diff -- src/gui/StemSplitController.cpp > $L/mutation-1.patch; echo EXIT=$?
