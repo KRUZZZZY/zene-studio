@@ -51,12 +51,24 @@ the old artifact was empty.
 - The notice is found on screen by its text (`noticeShowing()`, `MasteringChoicesGuiTest.cpp:182`), after the
   real `Project Tools > Auto-Master...` action and the form's own Run button.
 - Inspected this session (both files below were opened and read):
-  - `docs/ui-logs/gui-1203/mastering-notice.png` shows `Auto-Master`, then
+  - `<LOGS>/mastering-notice.png` shows `Auto-Master`, then
     `Note: ACCEPTED, not finished: the render carries on in the background, and Project Tools > Mastering Status
     follows it - running while it renders, then completed with its report, or failed with the reason…`, then
     `Poll: Show Mastering State` - no command id, no backticked key, no `DEFECT-D3`.
-  - `docs/ui-logs/gui-1203/mastering-acknowledgement.png` is the same notice in place over the main window
+  - `<LOGS>/mastering-acknowledgement.png` is the same notice in place over the main window
     (Arranger, Inspector, Browser visible), the state the driven action leaves.
+  `<LOGS>` is `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-a-mastering-run-t04-3b4bd1c257a9.r2/logs`.
+
+### 3. The proof images live in the run's log folder, not in the repo
+
+Round 2 committed the two images under `docs/ui-logs/gui-1203/`. Gate 6 refuses that: it allows only `tests/**`,
+build/config, `.github/**`, `*.md` and fork-new paths, so a new `.png` under `docs/` is reported as
+`VIOLATION: undeclared change to upstream-inherited code` (`gate-2-final.log`, `no-upstream-regression` exit 1;
+its full table is `build/feature-check/no-upstream-regression.log`). The older PNGs already in `docs/ui-logs/`
+predate the gate's base commit (`tests/gate-base.txt`), which is why they never tripped it. Rather than widen the
+ledger to cover a screenshot, the two files were removed from the branch and the evidence stays where the brief
+asks for it, in the run's log folder. Both keep the bytes and hashes below; re-running the gate over the committed
+tree passes (`gate-3-final.log` `GATE_EXIT=0`, every row PASS).
 
 ## What the code did (round 1 evidence, pre-fix)
 
@@ -144,14 +156,14 @@ QPainter only; Qt 5 and Qt 6, no POSIX call).
 The test triggers the real `Project Tools > Auto-Master...` action, fills `out_dir` with an absolute folder,
 presses the form's Run button, waits for the form to close itself and the acknowledgement to float, then:
 `window.screenshot` (window = main) writes `mastering-window.png`; the notice's own rendering is painted at its
-place to make `mastering-acknowledgement.png`, and saved alone as `mastering-notice.png`. Both committed copies
-are in `docs/ui-logs/gui-1203/`:
+place to make `mastering-acknowledgement.png`, and saved alone as `mastering-notice.png`. All three stay in the
+run's log folder (see "3. The proof images live in the run's log folder" above for why they are not committed):
 
 | artifact | sha256 | what it shows |
 | --- | --- | --- |
-| `docs/ui-logs/gui-1203/mastering-acknowledgement.png` | `7217f607783bd92d1a1d553de818866c36829fafbef820cfa964d35fdf31af08` | the acknowledgement in place over the main window |
-| `docs/ui-logs/gui-1203/mastering-notice.png` | `931cee72e0d170e228eefcfd7b2b8d88cf80e805c947f09ceffdec6243e82718` | the acknowledgement's text: `Poll: Show Mastering State`, `Note: ACCEPTED, … Project Tools > Mastering Status …` |
-| `.../logs/mastering-window.png` (not committed) | `2e4fe1b95aff557d17749e4b68d91a852ce33a398b0e0696bbda094e30f90df8` | the raw main window: it has no notice, which is why round 1's artifact showed none |
+| `<LOGS>/mastering-acknowledgement.png` | `7217f607783bd92d1a1d553de818866c36829fafbef820cfa964d35fdf31af08` | the acknowledgement in place over the main window |
+| `<LOGS>/mastering-notice.png` | `931cee72e0d170e228eefcfd7b2b8d88cf80e805c947f09ceffdec6243e82718` | the acknowledgement's text: `Poll: Show Mastering State`, `Note: ACCEPTED, … Project Tools > Mastering Status …` |
+| `<LOGS>/mastering-window.png` | `2e4fe1b95aff557d17749e4b68d91a852ce33a398b0e0696bbda094e30f90df8` | the raw main window: it has no notice, which is why round 1's artifact showed none |
 
 The render the ACK starts is not asserted (a test-process child exits at once): the ACK is what the person reads
 before it, and a render with audio is `tests/src/core/MasteringTest.cpp`'s job.
@@ -162,8 +174,9 @@ before it, and a render with audio is `tests/src/core/MasteringTest.cpp`'s job.
 - Undo: no step added, removed or reordered; the A16 records are untouched.
 - No control command added or removed, no schema or field changed (`ControlCommandsSnapshot` unmoved). `poll`,
   every `note` and every other reply key keep their names, types and values.
-- Registration: all changed product files are fork-new (`tests/fork-sources.txt:1126,1155,2029,2386`); the two new
-  evidence PNGs are under `docs/ui-logs/`, and the fork-sources and all-sources gates pass with them.
+- Registration: all changed product files are fork-new (`tests/fork-sources.txt:1126,1155,2029,2386`); no inherited
+  file is changed, and the evidence images are not in the repo (see "3. The proof images live in the run's log
+  folder"), so `tests/upstream-modifications.txt` needs no entry and gate 6 passes.
 
 ## Self-check
 
