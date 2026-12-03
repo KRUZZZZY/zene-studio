@@ -255,7 +255,7 @@ fn real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks
     assert_eq!(pat(&r)["track_count"].as_i64(), Some(n0));
     let d = r.reconcile();
     assert!(d.is_empty(), "{d:#?}");
-    r.finish("tracks.mmpz", &json!({"steps": steps, "empty_folder_routing": {"refusal": refusal, "undo_steps": empty_routing, "note": "the engine leaves a step for the refused edit (repro-routing-refusal-step.py)"},
+    r.finish("tracks.mmpz", &json!({"steps": steps, "empty_folder_routing": {"refusal": refusal, "undo_steps": empty_routing, "note": "undo_steps is what this engine did: 0.4.0-alpha.8838 left a step for the refused edit (repro-routing-refusal-step.py), 0.4.0-alpha.8854 leaves none"},
         "pattern_track_addressed_by_track_command": muted, "pattern_track_clips_by_clip_list": outside}));
 }
 
@@ -343,7 +343,7 @@ fn real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_l
     assert!(r.rt.state.status.contains("'lane' is cc:<0..127>, got 'wheel'"), "{}", r.rt.state.status);
     let d = r.reconcile();
     assert!(d.is_empty(), "{d:#?}");
-    r.finish("clips.mmpz", &json!({"steps": steps, "clip_ticks": len, "snap": {"set": snap_status, "outside": snap_refusal, "note": "the engine has no read of a snap point (repro-snap-point-no-read.py)"},
+    r.finish("clips.mmpz", &json!({"steps": steps, "clip_ticks": len, "snap": {"set": snap_status, "outside": snap_refusal, "note": "0.4.0-alpha.8838 had no read of a snap point (repro-snap-point-no-read.py); 0.4.0-alpha.8854 answers it as snap_ticks in clip.get_state, which Rune does not show yet"},
         "beat_map": {"undo_steps": beat_map, "status": map_status, "tempo_map": map}}));
 }
 

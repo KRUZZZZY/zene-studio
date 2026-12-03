@@ -799,9 +799,9 @@
    ]
   },
   "clip.set_snap_point": {
-   "status": "blocked",
-   "note": "W13: the Clip view's typed Snap point sends it (rune/app/src/arr13.rs:188; test:real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_lanes sets one and reads the engine's refusal for one outside the clip), but no value can be shown",
-   "blocked_by": "the engine has no read of a clip's snap point: clip.set_snap_point answers only on a set, clip.get_state, clip.list and arrangement.get_state carry none, and setting the same value again makes another undo step; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-snap-point-no-read.py (.out beside it)"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W13: the Clip view's typed Snap point sends it (test:real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_lanes sets one and reads the engine's refusal for one outside the clip). Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): the engine now reads the snap point back (clip.get_state and clip.list carry `snap_ticks`; the reply says `changed`, and setting the value it has is no undo step; ~/.cache/zene-tmp/rune-w4int/probe/p6.py, output p6.out), which closes the gap this command was blocked on (~/.cache/zene-tmp/rune-w13/probe/repro-snap-point-no-read.py, on 0.4.0-alpha.8838). Deferred: Rune does not show the value yet (the Clip view still says the engine has no read of it), and the fake answers as the older engine did"
   },
   "arrangement.fit_tracks": {
    "status": "blocked",
@@ -3124,8 +3124,9 @@
     "plugin",
     "rack"
    ],
-   "status": "blocked",
-   "blocked_by": "the Qt panel draws a card for every device of the rack's parallel chains; no engine read lists a parallel chain's devices (rack.get_state gives a count, dsp.get_state and oop.get_state chain 0 only: ~/.cache/zene-tmp/rune-w9/repro_parallel_chain_devices.py). Built in W9's Devices > Chain: cards in signal order for the track's and the channel's own chain (on/off, move, Insert Before / After, Add, parameters, fold, randomise, blend, remove, hosting, More), each parallel chain with its device count and Add (test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains, test:real_engine_device_cards_drum_rack_and_clip_effects)"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): rack.get_state now lists each chain's devices (`device_list`, with their parameters; ~/.cache/zene-tmp/rune-w4int/probe/p7.py, output p7.out), which closes the gap this row was blocked on (it read: 'no engine read lists a parallel chain's devices', ~/.cache/zene-tmp/rune-w9/repro_parallel_chain_devices.py, measured on an older engine). Deferred: Rune still shows a parallel chain as a device count with Add, not a card for each of its devices as the Qt panel draws, and the fake's rack.get_state has no device_list. Built in W9's Devices > Chain: cards in signal order for the track's and the channel's own chain (on/off, move, Insert Before / After, Add, parameters, fold, randomise, blend, remove, hosting, More), each parallel chain with its device count and Add (test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains, test:real_engine_device_cards_drum_rack_and_clip_effects)"
   },
   {
    "kind": "qt_workflow",
@@ -3207,7 +3208,7 @@
     "plugin"
    ],
    "status": "blocked",
-   "blocked_by": "the engine has no command for the window's own volume, panning, pitch and pitch range knobs, its Envelope / filter / LFO page, its Chord stacking and arpeggio page, MIDI input, the Tuning page or the test keyboard (~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py: only the instrument plug-in's parameters are published). Built in Devices > Instrument and Synth: the track's name, mute, solo, mixer channel, note delay, Open file, Save / Load preset (W9), the Plugin page as a grouped panel of drawn controls (W9 Synth view), the Effects page (W9 Chain view), MIDI out and controller maps (W8), the layer rack with zones and a layer's instrument (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:the_instrument_panel_groups_knobs_selectors_and_switches, test:real_engine_card_more_and_the_track_column, test:real_engine_every_builtin_instrument_has_a_grouped_panel)"
+   "blocked_by": "the engine has no command for the window's Envelope / filter / LFO page, its Chord stacking and arpeggio page, MIDI input, the Tuning page or the test keyboard (no command id of the 964 on the surface names them; earlier reproduction ~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py). Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): track.param_list / param_get / param_set now publish an instrument track's own vol, pan, pitch, pitchrange, basenote, firstkey, lastkey and usemasterpitch (~/.cache/zene-tmp/rune-w4int/probe/p5.py, output p5.out), so the window's volume, panning, pitch and pitch range knobs are no longer an engine gap; Rune does not drive track.param_* yet. Built in Devices > Instrument and Synth: the track's name, mute, solo, mixer channel, note delay, Open file, Save / Load preset (W9), the Plugin page as a grouped panel of drawn controls (W9 Synth view), the Effects page (W9 Chain view), MIDI out and controller maps (W8), the layer rack with zones and a layer's instrument (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:the_instrument_panel_groups_knobs_selectors_and_switches, test:real_engine_card_more_and_the_track_column, test:real_engine_every_builtin_instrument_has_a_grouped_panel)"
   },
   {
    "kind": "qt_workflow",
@@ -3253,8 +3254,9 @@
    "groups": [
     "track"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine has no command for a sample track's own volume and panning (the window's VOL and PAN knobs; ~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py: a sample track publishes no parameter and track.get_state carries neither). Built in W9's Devices > Instrument for a selected sample track: its name, mute, solo, the mixer channel it feeds and its effects (the Chain view) (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:real_engine_card_more_and_the_track_column)"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): track.param_list / track.param_get / track.param_set publish a sample track's own vol and pan (~/.cache/zene-tmp/rune-w4int/probe/p5.py, output p5.out), which closes the gap this row was blocked on (no command for the window's VOL and PAN knobs). Deferred: Rune does not drive track.param_* yet, so the two knobs are not offered. Built in W9's Devices > Instrument for a selected sample track: its name, mute, solo, the mixer channel it feeds and its effects (the Chain view) (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:real_engine_card_more_and_the_track_column)"
   },
   {
    "kind": "qt_workflow",
@@ -3741,10 +3743,11 @@
    "title": "Controller rack (LFO/peak controllers)",
    "source": "src/gui/ControllerRackView.cpp:49",
    "groups": [
-    "controller"
+    "controller",
+    "songcontroller"
    ],
    "status": "blocked",
-   "blocked_by": "the engine has no command that adds, lists, edits, renames, reorders or removes a song controller (LFO or peak controller) or connects a control to one (~/.cache/zene-tmp/rune-w9/repro_controller_rack.py: controller.* is MIDI mapping and surfaces, modulator.* the fork's own modulation layer). Built: MIDI controller maps (W8) and modulators with rate, shape, routes, formula and note trigger (W3, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views)"
+   "blocked_by": "the engine has no command that renames a song controller or moves it up or down, which the Qt rack offers on each controller (ControllerView.cpp:160-165). Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): songcontroller.list, songcontroller.add (an LFO controller), songcontroller.param_set, songcontroller.remove, songcontroller.connect and songcontroller.disconnect now exist (~/.cache/zene-tmp/rune-w4int/probe/p5.py, output p5.out; only the list was called, on an empty song), so adding, listing, editing, removing and connecting are no longer an engine gap (the earlier reproduction, ~/.cache/zene-tmp/rune-w9/repro_controller_rack.py, was on an older engine); Rune drives none of them yet. Built: MIDI controller maps (W8) and modulators with rate, shape, routes, formula and note trigger (W3, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views)"
   },
   {
    "kind": "qt_workflow",

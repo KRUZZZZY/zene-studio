@@ -2296,8 +2296,10 @@ Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine s
   out of the `roll_tests.rs` helper that counts note edits (a pressed note now sounds, and audition is no
   edit and no undo step on the engine). The drag assertions keep that helper; the refused-value
   assertion, where no pointer is pressed, counts every `note.` command again (`note_sends`).
-- **Inventory.** `control-surface.json` was captured again (`0.4.0-alpha.8846+a483cb4`, 955 ids in 79
-  groups); `inventory.json` and `INVENTORY.md` are rebuilt, never merged by hand. `pattern.*` (W13) and
+- **Inventory.** `control-surface.json` was captured again, twice, because the engine moved under the merge:
+  the committed capture is of the engine built from `9366e3f4af` (it reports `0.4.0-alpha.8854+0274469`;
+  964 ids in 80 groups: the lanes' 955 and `songcontroller.*` and `track.param_*`). `inventory.json` and
+  `INVENTORY.md` are rebuilt, never merged by hand. `pattern.*` (W13) and
   `note.audition_*` (W14) carry the lanes' real-engine and fake tests as evidence. `fake_only_commands` is
   empty: each of the seven commands W15 took off it is driven on a real engine by
   `real_engine_rack_wrap_remove_chain_macro_targets_macro_set_and_receive` or
@@ -2311,11 +2313,24 @@ Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine s
   is a Rune test of a freeze that succeeds, and the entry on the bus strip's own menu. `a11y-canvas`
   keeps `proof: "fake-engine proof only"`. `pattern-editor` stays blocked (`track.*` does not reach a
   Pattern Editor track).
-- **A gap closed under the merge.** The engine was relinked during the integration
-  (`0.4.0-alpha.8838+db69d59` became `0.4.0-alpha.8846+a483cb4`). On the new one `track.get_state`,
-  `track.rename` and `track.set_mute` answer for a Pattern Editor track (the engine's own refusal of
-  `track.remove` names `track.set_solo` too), so W13's statement above that `track.*` cannot address
-  one is true of the older engine only. `real_engine_folder_routing_..._and_pattern_tracks` now asserts
+- **Gaps closed under the merge.** The engine was relinked three times during the integration
+  (`0.4.0-alpha.8838+db69d59`, then `0.4.0-alpha.8846+a483cb4`, then `0.4.0-alpha.8854+0274469`, built
+  from `9366e3f4af`), and each row whose blocked reason the newest engine no longer supports was restated
+  from a probe of it (`~/.cache/zene-tmp/rune-w4int/probe/`, `p3.py` to `p7.py` with their outputs).
+  `device-panel` is deferred (`rack.get_state` lists each chain's devices; Rune still shows a parallel
+  chain as a count). `sample-track-window` is deferred (`track.param_*` publish the track's `vol` and
+  `pan`; Rune does not drive them). `instrument-window` stays blocked on the Envelope / LFO, chord and
+  arpeggio, MIDI input and Tuning pages and the test keyboard, no longer on the four knobs.
+  `controller-rack` stays blocked on renaming and reordering a song controller, no longer on adding,
+  editing, removing or connecting one (`songcontroller.*`, which Rune does not drive: the six commands
+  are deferred, listed under that row so the socket-only rule does not call them equivalent).
+  `clip.set_snap_point` is deferred (the engine reads the snap point back as `snap_ticks`; the Clip
+  view still says it cannot, and the fake still answers as the older engine: a follow-up, like a refused
+  `track.set_routing`, which leaves no undo step now, and the 512 KiB limit of `project.notes_set`).
+  On the pattern tracks: since `0.4.0-alpha.8846` `track.get_state`, `track.rename` and
+  `track.set_mute` answer for a Pattern Editor track (the engine's own refusal of `track.remove` names
+  `track.set_solo` too), so W13's statement above that `track.*` cannot address one is true of the
+  older engine only. `real_engine_folder_routing_..._and_pattern_tracks` now asserts
   what this engine does (the mute is answered, is one undo step and shows in `pattern.get_state`;
   `clip.list` on the track is still "no track"). Rune's Pattern view does not offer mute, solo or rename
   yet, and the fake does not answer them for a pattern track (nothing in Rune sends them). The

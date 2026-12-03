@@ -1,13 +1,13 @@
 {
  "schema": 1,
- "captured_at": "2026-12-03T01:18:36+00:00",
+ "captured_at": "2026-12-03T02:13:18+00:00",
  "how": "rune/parity/capture_surface.py: zene --engine in a sandbox (own HOME, --config, Dummy audio)",
  "engine_binary": "zene",
- "engine_version": "0.4.0-alpha.8846+a483cb4",
+ "engine_version": "0.4.0-alpha.8854+0274469",
  "interface": "none",
  "proto": 1,
- "count": 955,
- "group_count": 79,
+ "count": 964,
+ "group_count": 80,
  "groups": {
   "app": 13,
   "arrangement": 15,
@@ -74,12 +74,13 @@
   "session": 43,
   "settings": 9,
   "shortcuts": 8,
+  "songcontroller": 6,
   "stem": 8,
   "surface": 5,
   "task": 4,
   "telemetry": 2,
   "theme": 5,
-  "track": 56,
+  "track": 59,
   "transport": 28,
   "tuner": 2,
   "vca": 21,
@@ -4632,6 +4633,42 @@
    ]
   },
   {
+   "id": "songcontroller.add",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "songcontroller.connect",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "songcontroller.disconnect",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "songcontroller.list",
+   "group": "songcontroller",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "songcontroller.param_set",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "songcontroller.remove",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
    "id": "stem.get_state",
    "group": "stem",
    "mutating": false,
@@ -4928,6 +4965,24 @@
    "id": "track.overview",
    "group": "track",
    "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.param_get",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.param_list",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.param_set",
+   "group": "track",
+   "mutating": true,
    "requires": []
   },
   {
