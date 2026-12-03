@@ -29,7 +29,9 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W9: the chain canvas's wiring.
     "patcher",
     // W13: the Arrangement panel's views (`arr13.rs`).
-    "pattern", "clip", "comp", "range", "arrangement", "transport", "video"];
+    "pattern", "clip", "comp", "range", "arrangement", "transport", "video",
+    // W15: the Console view's buses.
+    "bus"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).

@@ -170,22 +170,19 @@ fn rename(p: &mut FProject, a: &Value) -> Reply {
 
 fn open_file(p: &mut FProject, a: &Value) -> Reply {
     let (t, path) = (s(a, "target"), s(a, "path"));
-    let Some(i) = p.instruments.get(&t) else {
-        // Wave-3 integration (W10's Library "Send to active instrument track"): an instrument track of a
-        // fixture that names no instrument still carries one in the engine, and it is not one that opens files.
-        if p.tracks.iter().any(|x| x.id == t && x.kind == "instrument") {
-            let ext = path.rsplit_once('.').map_or("", |x| x.1).to_lowercase();
-            return Err(("refused", format!("the instrument on {t} does not open .{ext} files")));
-        }
-        return Err(("not_found", format!("target {t} carries no instrument")));
-    };
+    // W15, measured on the real engine (0.4.0-alpha.8838): the target is resolved first, then the path
+    // is checked, then whether the target's instrument opens such a file (a sample track, a channel
+    // and an instrument that opens no files all get the same refusal).
+    if t.starts_with("trk-") && !p.tracks.iter().any(|x| x.id == t) {
+        return Err(("not_found", format!("no track {t} (the song has {})", p.tracks.len())));
+    }
     if !file_ok(&path) {
         return Err(bad("'path' must be an absolute path to an existing file".into()));
     }
     let ext = path.rsplit_once('.').map_or("", |x| x.1).to_lowercase();
-    if i.plugin != "audiofileprocessor" || !["wav", "ogg", "flac", "aif", "aiff", "mp3"].contains(&ext.as_str()) {
+    let Some(i) = p.instruments.get(&t).filter(|i| i.plugin == "audiofileprocessor" && ["wav", "ogg", "flac", "aif", "aiff", "mp3"].contains(&ext.as_str())) else {
         return Err(("refused", format!("the instrument on {t} does not open .{ext} files")));
-    }
+    };
     let plugin = i.plugin.clone();
     // As the engine: the track takes the file's name.
     let stem = path.rsplit('/').next().unwrap_or("").rsplit_once('.').map_or("", |x| x.0).to_string();

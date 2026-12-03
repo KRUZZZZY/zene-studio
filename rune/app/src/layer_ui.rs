@@ -60,7 +60,7 @@ pub fn layer_col(s: &App, t: &Theme, d: &DeskView, tr: &str, layer: &str, name: 
     let views: Vec<ParamView> = ps.iter().map(|p| ParamView { index: p["index"].as_i64().unwrap_or(0), name: p["name"].as_str().unwrap_or("").to_string(), value: p["value"].as_f64().unwrap_or(0.0), min: p["min"].as_f64().unwrap_or(0.0), max: p["max"].as_f64().unwrap_or(1.0), step: p["step"].as_f64().unwrap_or(0.0), boolean: p["type"] == "boolean", read_only: p["read_only"] == true }).collect();
     for (g, members) in crate::synth_ui::groups(&views) {
         let rows: Vec<Value> = members.iter().filter_map(|m| ps.iter().find(|p| p["index"].as_i64() == Some(m.index)).cloned()).collect();
-        c = c.child(section(t, &g)).child(crate::clipfx_ui::params(t, "layer", "Layer Parameter", tr, layer, &format!("{name} {g}"), &rows));
+        c = c.child(section(t, &g)).child(crate::clipfx_ui::params(s, t, "layer", "Layer Parameter", tr, layer, &format!("{name} {g}"), &rows));
     }
     let _ = s;
     c

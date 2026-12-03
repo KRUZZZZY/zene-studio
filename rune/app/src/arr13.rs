@@ -188,7 +188,9 @@ pub fn field_act(parts: &[&str], text: &str) -> Result<(&'static str, Value, &'s
         "c13-snap" => ("clip.set_snap_point", json!({"clip": arg(1), "ticks": ticks(text, "a snap point")?}), "Snap Point"),
         "c13-beats" => ("transport.tempo_map_from_clip", json!({"clip": arg(1), "beats": whole(text, "the beats a hit")?}), "Tempo Map From Audio"),
         "v13-offset" => ("video.set_offset", json!({"clip": arg(1), "offset": ticks(text, "a position")?}), "Move Video Clip"),
-        k => return Err(format!("no desk field {k}")),
+        // Wave-4 integration: not an Arrangement field, so W15's typed device and mixer values (`w15_fields.rs`;
+        // the desk splits a key at its colons, so joining gives the key back).
+        _ => return crate::w15_fields::field_act(&parts.join(":"), text),
     })
 }
 

@@ -147,6 +147,10 @@ pub mod w13;
 /// W13: a clip's gain envelope, pre-fades, snap point, link groups, and the arranger's view preferences.
 #[cfg(unix)]
 mod w13_clip;
+// W15: device tools measured on the real engine in wave 4 (no-op steps, parameter search), mixer view state.
+#[cfg(unix)]
+mod w15;
+pub mod w15_mix;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -995,8 +999,14 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w13_clip::noop(cmd, &r) => {
+                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w13_clip::noop(cmd, &r) || super::w15::noop(cmd, &r) || super::w15_mix::noop(cmd, &r) => {
                         st.project.modified = before.modified;
+                        Ok(r)
+                    }
+                    // W15: announced as an edit, no undo step (`bus.remove`, `oop.reset_crashes`; measured).
+                    Some(r) if super::w15_mix::announced(cmd) => {
+                        drop(st);
+                        emit_with(sh, "edit", cmd, args.clone(), None);
                         Ok(r)
                     }
                     Some(mut r) => {

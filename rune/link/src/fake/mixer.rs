@@ -231,6 +231,10 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         }
         "mixer.clear_clips" => json!({"cleared": p.channels.len()}),
         "plugin.load" => {
+            // The one fake of `plugin.load`: a parallel chain's device is the rack's (`racks.rs`).
+            if a["chain"].as_i64().unwrap_or(0) > 0 {
+                return Some(super::racks::load_into_chain(p, a));
+            }
             let (t, dev) = (s("target"), s("device"));
             if !dev.starts_with("dev-") {
                 return Some(Err(bad(format!("'{dev}' is not a device id of the form dev-<n>"))));

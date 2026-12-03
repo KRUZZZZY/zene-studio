@@ -23,6 +23,18 @@ fn view(r: &mut Rig, v: &'static str) {
     r.run(Command::Desk(DeskCmd::View(v)));
 }
 
+/// Frames are drawn until the engine's own undo-merge window (`control.undo_depth`'s
+/// `coalescing.window_ms`, read from the engine) has passed since the last edit, so the next
+/// gesture is a step of its own. W15: this replaces two blind 500 ms sleeps.
+fn past_merge_window(r: &mut Rig) {
+    let c = r.call("control.undo_depth", json!({}))["coalescing"].clone();
+    let window = std::time::Duration::from_millis(c["window_ms"].as_u64().expect("the engine states its merge window"));
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() <= window {
+        r.frame();
+    }
+}
+
 fn keyon(r: &mut Rig, key: &str, k: Key, mods: Mods) {
     r.focus(key);
     r.key(k, mods);
@@ -96,7 +108,7 @@ fn real_engine_rack_xy_pad_zones_and_chain_canvas() {
     keyon(&mut r, "xy-pad", Key::Up, Mods::default());
     let m = rack(&r)["macros"].clone();
     assert!((m[0]["value"].as_f64().unwrap() - 0.1).abs() < 1e-4 && (m[1]["value"].as_f64().unwrap() - 0.01).abs() < 1e-4, "{m}");
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    past_merge_window(&mut r);
     let d0 = r.depth();
     let rect = r.rect("xy-pad");
     let sent0 = r.link().desk.sent;
@@ -146,7 +158,10 @@ fn real_engine_device_cards_drum_rack_and_clip_effects() {
     assert!(!names(&r)[0].2);
     assert_eq!(step(&mut r, &mut steps, &format!("card-fold-{}", ids[0])), 1);
     assert_eq!(step(&mut r, &mut steps, &format!("card-rand-{}", ids[1])), 1);
-    assert_eq!(step(&mut r, &mut steps, &format!("card-blend-{}", ids[1])), 0);
+    // W15: Blend A and B... asks its amount (typed); without stored A and B the engine refuses it.
+    let d0 = r.depth();
+    typed(&mut r, &format!("blend:{ch}:{}", ids[1]), "0.5");
+    assert_eq!(r.depth() - d0, 0);
     assert!(r.rt.state.status.contains("store the two settings"), "{}", r.rt.state.status);
     let d = r.reconcile();
     assert!(d.is_empty(), "{d:#?}");
@@ -206,7 +221,7 @@ fn real_engine_instrument_panel_layer_zones_and_strip_tooltip() {
     assert_eq!((inst(&r, 0), r.depth() - d0), (34.0, 1));
     r.press("synth-sel-7-3");
     assert_eq!(inst(&r, 7), 3.0, "Osc 1 wave shape from its numbered choices");
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    past_merge_window(&mut r);
     let d0 = r.depth();
     let k = r.at("synth-knob-9");
     r.drag(k, (0.0, -45.0));
@@ -310,7 +325,7 @@ fn real_engine_chain_canvas_rewires_a_graph_rendered_chain() {
 }
 
 /// Type `text` into the desk field `key` (pressed open first) and submit it.
-fn typed(r: &mut Rig, key: &str, text: &str) {
+pub fn typed(r: &mut Rig, key: &str, text: &str) {
     r.press(key);
     let t = text.to_string();
     r.rt.update(move |s, _| s.desk.edit = rune::TextEdit::new(&t));

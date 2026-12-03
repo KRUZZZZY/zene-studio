@@ -50,6 +50,8 @@ pub struct FDesk {
     pub vcas: Vec<FVca>,
     pub next_vca: u64,
     pub devices: super::devices::FDevices,
+    /// W15: the crossfader.
+    pub w15: super::w15_mix::FMix,
 }
 
 /// Interface state: the listen bus, MIDI-learn, delta switches, a background scan.

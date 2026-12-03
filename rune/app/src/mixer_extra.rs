@@ -27,6 +27,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
             w.push((c.into(), json!({"channel": ch})));
         }
     }
+    w.extend(crate::w15_more::wants(s, selected_channel(s).as_ref().map(|x| x.1.as_str())));
     w
 }
 
@@ -125,18 +126,27 @@ fn mixer_col(s: &App, t: &Theme, d: &DeskView, ch: Option<&str>) -> El {
     // View options.
     if let Some(mv) = d.get("window.mixer_view", &json!({})).cloned() {
         c = c.child(label("View options", T_STRONG, t.text));
-        for (arg, what) in [("strip_width", "Strip width"), ("meter_scale", "Meter scale"), ("meter_falloff", "Meter falloff"), ("peak_hold", "Peak hold"), ("density", "Density")] {
+        // W15: every choice of the Qt Mixer View menu (Show Channels, Meter and View were missing).
+        for (arg, what) in [("view", "View"), ("density", "Density"), ("strip_width", "Strip width"), ("filter", "Show channels"), ("meter_mode", "Meter"), ("meter_scale", "Meter scale"), ("meter_falloff", "Meter falloff"), ("peak_hold", "Peak hold")] {
             let mut r = row().gap(3.0).flex_wrap().role("radiogroup").label(what).child(label(format!("{what}:"), T_SMALL, t.text_dim));
             for x in d.choices("window.mixer_view", arg) {
                 r = r.child(chip(t, format!("mx-view-{arg}-{x}"), &x, format!("{what}: {x}"), mv[arg] == x.as_str(), act("window.mixer_view", json!({ arg: x }), what)));
             }
             c = c.child(r);
+            if arg == "meter_mode" && mv[arg] == "peak" {
+                c = c.child(note(t, "Peak: the engine reports no post-fader peak, so the bars show its RMS reading raised by 3 dB (exact for a sine only)").key("mx-view-peak-note".to_string()));
+            }
         }
         let mut shows = row().gap(3.0).flex_wrap();
-        for (k, text) in [("show_sends", "Sends"), ("show_inserts", "Inserts"), ("show_pan", "Pan"), ("show_console", "Console"), ("show_meter_info", "Meter info"), ("show_number", "Numbers")] {
+        for (k, text) in [("show_sends", "Sends"), ("show_inserts", "Inserts"), ("show_pan", "Pan"), ("show_console", "Console"), ("show_meter_info", "Meter info"), ("show_number", "Numbers"), ("show_macros", "Macro knobs"), ("follow_selection", "Follow arranger selection")] {
             shows = shows.child(flag(t, format!("mx-view-{k}"), text, mv[k] == true, "window.mixer_view", json!({ k: mv[k] != true }), text));
         }
         c = c.child(shows);
+        // W15: the manual set the "selected" filter shows (the Qt strip's toggle), for the selected channel.
+        if let Some(to) = ch {
+            let inside = mv["selected_channels"].as_array().is_some_and(|a| a.iter().any(|x| x == to));
+            c = c.child(flag(t, "mx-view-selected".into(), "In the selected set", inside, "window.mixer_view", json!({"selected_channels": crate::mixer_opts::toggled(&mv, to)}), "Selected Channels"));
+        }
     }
     // Loudness and peak watch.
     if let Some(m) = d.get("meter.get_state", &json!({})).cloned() {
@@ -215,5 +225,5 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
         Some((_, ch, name)) => r.child(strip_col(t, d, ch, name)),
         None => r.child(col().w(220.0).padding(8.0).fill(t.panel).child(note(t, "Select a strip or a track with a channel of its own: its strip settings show here"))),
     };
-    r.child(mixer_col(s, t, d, sel.as_ref().map(|x| x.1.as_str()))).child(vca_col(t, d, track)).child(hosting_col(t, d))
+    r.child(mixer_col(s, t, d, sel.as_ref().map(|x| x.1.as_str()))).child(crate::w15_more::tools_col(s, t, d, sel.as_ref().map(|x| x.1.as_str()))).child(vca_col(t, d, track)).child(hosting_col(t, d))
 }
