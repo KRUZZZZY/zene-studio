@@ -121,8 +121,15 @@ The FileDialog-covering tests still pass on the restored product (section 6), an
 | `cd build/tests && ctest -R '^(SampleEditorDialogTest\|NewProjectPromptTest\|VideoClipsGuiTest\|DrumRackPanelTest\|SlicerTSampleSwapGuiTest)$' --output-on-failure` (`test-1-filedialog-family.log`, 5/5 passed) | 0 |
 | `python3 logs/harness/xquick.py build/zene :97 logs/harness/unfixed-paint-timing` | 0 |
 | `python3 logs/harness/xdrive.py build/zene :97 logs/harness/unfixed-shortcut shortcut` | 0 |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-1.log`) | GATES_EXIT |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit>` (`submit-1.log`) | SUBMIT_EXIT |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-3.log`, committed tree: 8/8 PASS, `RESULT: PASS`) | 0 |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit>` (`submit-1.log`, `RESULT: PASS - submit`) | 0 |
+
+Two earlier gate runs are kept for honesty: `gates-1.log` `EXIT=1` (fork-sources, all-sources-reproduce,
+no-upstream-regression) and `gates-2.log` `EXIT=1` (no-upstream-regression) were taken while the revert was
+only in the working tree and then only in the index. Those three gates read the index/HEAD, so a file that is
+reverted-but-not-committed still counts as changed and undeclared (`no-upstream-regression.log`:
+`include/FileDialog.h  VIOLATION: undeclared change to upstream-inherited code`). After the commit the same
+command reports `1 changed files` (the report) and all eight gates pass (`gates-3.log`).
 
 ## Self-check
 
