@@ -327,8 +327,14 @@ void RoutingGraph::process(AudioBuffer& channelBuffer)
 	}
 }
 
-void RoutingGraph::save(QDomElement& parent) const
+auto RoutingGraph::save(QDomElement& parent) const -> bool
 {
+	// load() can only rebuild what createNode() knows; refuse up front rather than write a document it rejects
+	for (const std::unique_ptr<RoutingNode>& node : m_nodes)
+	{
+		if (node != nullptr && createNode(node->typeName()) == nullptr) { return false; }
+	}
+
 	QDomDocument document = parent.ownerDocument();
 	QDomElement graphElement = document.createElement(QString::fromLatin1(GRAPH_ELEMENT));
 	graphElement.setAttribute(QStringLiteral("version"), GRAPH_VERSION);
@@ -359,6 +365,7 @@ void RoutingGraph::save(QDomElement& parent) const
 	}
 
 	parent.appendChild(graphElement);
+	return true;
 }
 
 auto RoutingGraph::load(const QDomElement& parent) -> bool
