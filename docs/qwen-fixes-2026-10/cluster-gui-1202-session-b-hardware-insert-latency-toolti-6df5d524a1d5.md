@@ -151,6 +151,41 @@ passing runs.
   panel whose channel menu holds the Hardware I/O submenu), captured by `window.screenshot`; the same driver asked
   `mixer.hardware_get` for that channel and read the insert back. Driver: the `gui-3.log` row above, EXIT=0.
   sha256 `e02d6f071c5c490b2326a181c04d68b11e46031b068fb7245aa64b29657ef3ad`.
+- `logs/shots/hardware-insert-form-before.png` (sha256 `bbad2f7392ae6dfda62eee110c66cab80d000d3e876e0f42780675cba0d16fe3`)
+  and `logs/shots/hardware-insert-form-after.png` (sha256 `73ad2f161c54e621dc66898cb2ba585d34bbb1c9e384de86fe10cb848077bb55`)
+  - the same Hardware Insert dialog from the same slot in two builds that differ only by `logs/fix.patch`: the first
+  shows `Command ID: mixer.hardware_insert` under the fields (the finding's own observation), the second does not.
+  Drivers: `test-14-before-shot.log` and `test-15-after-shot.log`, both `SHOT_EXIT=0` (3 passed, 0 failed, 0 skipped).
+  The after picture is byte-for-byte the earlier `hardware-insert-form.png`, so the two independent builds agree.
+
+## Re-verification (independent session, same branch)
+
+The whole chain was run again from the committed branch state, so none of the numbers below is taken from the earlier
+run: the test binary was rebuilt from these sources, the product files were reverted and reapplied with a freshly
+generated patch, and the picture pair was captured in those two builds.
+
+| Step | Command | EXIT |
+|---|---|---|
+| Build at HEAD | `cmake --build build --target RealtimeExportMenuTest -j4 > logs/build-8-head-test.log` | `BUILD_EXIT=0` |
+| GREEN at HEAD | `cd build/tests && ctest -R '^RealtimeExportMenuTest$' --output-on-failure > logs/test-10-head-green.log` | `EXIT=0` (1/1) |
+| 4b: product patch | `git diff 13dab9a9f2^ 13dab9a9f2 -- include/ShellMenuParts.h src/gui/MixerHardwareMenu.cpp src/gui/shell/ShellMenuParts.cpp > logs/fix.patch` | `DIFF_EXIT=0` (80 lines) |
+| 4b: reverse applies cleanly | `git apply -R --check logs/fix.patch` | `CHECK_REVERT_EXIT=0` |
+| 4b: revert | `git apply -R logs/fix.patch` | `REVERT_EXIT=0` |
+| 4b: build without the fix | `cmake --build build --target zene RealtimeExportMenuTest -j4 > logs/build-9-red-4b.log` | `BUILD_EXIT=0` (recompiled `gui/shell/ShellMenuParts.cpp.o` and `gui/MixerHardwareMenu.cpp.o`) |
+| 4b: RED run | `cd build/tests && ctest -R '^RealtimeExportMenuTest$' --output-on-failure > logs/test-11-red-4b.log` | **`EXIT=8`**: `FAIL!` at `RealtimeExportMenuTest.cpp(133)`, `5 passed, 1 failed` |
+| 4b: reapply | `git apply logs/fix.patch` | `APPLY_EXIT=0` |
+| 4b: build with the fix | `cmake --build build --target zene RealtimeExportMenuTest MixerWindowsTest CommandFormTest MasteringReleaseGuiTest -j4 > logs/build-10-green-4b.log` | `BUILD_EXIT=0` |
+| 4b: GREEN family | `cd build/tests && ctest -R '^(RealtimeExportMenuTest\|MixerWindowsTest\|CommandFormTest\|MasteringReleaseGuiTest)$' --output-on-failure > logs/test-12-green-family.log` | **`EXIT=0`** (4/4) |
+| Before picture, product reverted | `git apply -R logs/fix.patch`, `cmake --build build --target zene RealtimeExportMenuTest -j4 > logs/build-11-before-shot.log`, then `cd build/tests && QT_QPA_PLATFORM=offscreen ZENE_HARDWARE_INSERT_FORM_SHOT=logs/shots/hardware-insert-form-before.png ./RealtimeExportMenuTest theHardwareInsertFormIsTheCommandsOwnForm > logs/test-14-before-shot.log` | `REVERT_EXIT=0`, `BUILD_EXIT=0`, `SHOT_EXIT=0` (3 passed) |
+| After picture, fix re-applied | `git apply logs/fix.patch`, `cmake --build build --target zene RealtimeExportMenuTest MixerWindowsTest CommandFormTest MasteringReleaseGuiTest -j4 > logs/build-12-after-shot.log`, then the same slot with `...-after.png` `> logs/test-15-after-shot.log` | `APPLY_EXIT=0` (status clean), `BUILD_EXIT=0`, `SHOT_EXIT=0` (3 passed) |
+| Final family | `cd build/tests && ctest -R '^(RealtimeExportMenuTest\|MixerWindowsTest\|CommandFormTest\|MasteringReleaseGuiTest)$' --output-on-failure > logs/test-16-final-family.log` | `CTEST_EXIT=0` (4/4) |
+| Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-3.log` | `GATES_EXIT=0`, `RESULT: PASS` (8 PASS, 0 FAIL) |
+| Completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-b-hardware-insert-latency-toolti-6df5d524a1d5 > logs/submit-3.log` | `SUBMIT_EXIT=0`, `RESULT: PASS - submit` |
+
+The two pictures are the same dialog, same build settings, same slot - only the product change differs:
+`logs/shots/hardware-insert-form-before.png` (no fix) shows `Command ID: mixer.hardware_insert` under the fields;
+`logs/shots/hardware-insert-form-after.png` (fix applied) shows the same fields and buttons without that line. That is
+the finding's own observation, seen and photographed in the running dialog.
 
 ## Self-check
 
@@ -164,6 +199,11 @@ Each submit-check ASK, answered with the evidence:
   (`logs/build-7-green-rt.log` EXIT=0), 4/4 tests passed, `RealtimeExportMenuTest` among them. The same red/green
   pair was shown earlier in `MixerWindowsTest` (`test-3-reverted.log` EXIT=8, `test-4-reapplied.log` EXIT=0) before
   the slots moved.
+  The re-verification run repeated it from the committed tree with its own build: `logs/test-11-red-4b.log` EXIT=8
+  (`5 passed, 1 failed`, `FAIL!` at `RealtimeExportMenuTest.cpp(133)`, `REVERT_EXIT=0`, `BUILD_EXIT=0` in
+  `logs/build-9-red-4b.log`) and `logs/test-16-final-family.log` CTEST_EXIT=0 (4/4) with `APPLY_EXIT=0` and
+  `BUILD_EXIT=0` in `logs/build-12-after-shot.log`. `logs/test-10-head-green.log` is the same test green at HEAD
+  before any revert (EXIT=0).
 - **? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
   No clock, sleep, timer or thread. The seam is `QAction::trigger()`: it runs the connected slot synchronously, and
   `runCommand` creates and `show()`s the `CommandForm` inside that call (`src/gui/CommandRun.cpp:144-148`), so
@@ -193,7 +233,9 @@ Further checks:
 - **Registration and gates.** `include/ShellMenuParts.h`, `src/gui/shell/ShellMenuParts.cpp`,
   `src/gui/MixerHardwareMenu.cpp` and `tests/src/gui/RealtimeExportMenuTest.cpp` are all fork-NEW and already in
   `tests/fork-sources.txt`; no new file was added, so `tests/upstream-modifications.txt` is untouched and both list
-  files keep their trailing newline. `logs/gates-2.log` EXIT=0, `RESULT: PASS` (8 PASS, 0 FAIL).
+  files keep their trailing newline. `logs/gates-2.log` EXIT=0, `RESULT: PASS` (8 PASS, 0 FAIL); the re-verification
+  run is `logs/gates-3.log` GATES_EXIT=0, `RESULT: PASS` (8 PASS, 0 FAIL), and `logs/submit-3.log` SUBMIT_EXIT=0,
+  `RESULT: PASS - submit`.
 
 ## Other findings
 
