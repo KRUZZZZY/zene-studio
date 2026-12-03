@@ -542,30 +542,6 @@ void NoteCanvas::paintDragPreview(QPainter& p) const
 	}
 }
 
-namespace
-{
-
-//! The note the Draw tool would make, in @a note, in the colour @a solid: the fill and the edge a real
-//! note paints (paintNote, NoteCanvas.cpp:396-402), so the note under the pointer reads as the note the
-//! click makes. The edge is what a bare tint lacks: it marks where the note starts and ends, which is what
-//! stays legible where the crosshair cursor sits on the middle of the cell. The idle preview and the
-//! preview the press shows are the same prospective note, so both paint it here, at one weight.
-void paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid)
-{
-	if (note.isEmpty()) { return; }
-	QColor fill = solid;
-	fill.setAlpha(170);
-	p.save();
-	p.setRenderHint(QPainter::Antialiasing, false);  // a 1 px edge stays crisp, not smeared over two pixels
-	p.fillRect(note, fill);
-	p.setPen(QPen(solid, 1));
-	p.setBrush(Qt::NoBrush);
-	p.drawRect(note.adjusted(0, 0, -1, -1));
-	p.restore();
-}
-
-} // namespace
-
 void NoteCanvas::paintDrawPreview(QPainter& p) const
 {
 	const int key = drawKey();
