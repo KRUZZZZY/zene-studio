@@ -32,8 +32,10 @@
 #include <QComboBox>
 #include <QDir>
 #include <QJsonObject>
+#include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSize>
 #include <QSpinBox>
 
@@ -66,6 +68,14 @@ QStringList rowTexts(UndoHistoryPanel& panel)
 	QListWidget* list = panel.findChild<QListWidget*>();
 	if (list == nullptr) { return texts; }
 	for (int i = 0; i < list->count(); ++i) { texts.append(list->item(i)->text()); }
+	return texts;
+}
+
+//! The text of every label the panel shows a person (the summary, the note under the list, the row captions).
+QStringList labelTexts(UndoHistoryPanel& panel)
+{
+	QStringList texts;
+	for (const QLabel* label : panel.findChildren<QLabel*>()) { texts.append(label->text()); }
 	return texts;
 }
 
@@ -178,6 +188,23 @@ private slots:
 		QVERIFY2(list->item(budgetRow)->toolTip().contains(QStringLiteral("script.set_memory_budget")),
 			qPrintable(list->item(budgetRow)->toolTip()));
 		script->setMemoryBudget(budgetBefore);
+	}
+
+	//! T04 (gui-1202-menu-window-undo-history): the note under the list is help a musician reads, and it
+	//! ended by naming the command key the Undo to Here button runs - "control.history_jump" - in
+	//! parentheses right after naming the button. The sweep read the raw id off the panel
+	//! (050/m0-train-61, screenshot 6). The note speaks of the button, as the manual does
+	//! (data/manual/index.html), and the id stays where it belongs: a row's tooltip.
+	void theHelpNoteSpeaksOfTheButtonAndNotItsCommandId()
+	{
+		UndoHistoryPanel panel;
+		const QStringList texts = labelTexts(panel);
+		const QString shown = texts.join(QStringLiteral(" | "));
+		// A command id is "group.verb" in lower snake_case: a person's text carries none. A formatted
+		// number such as "0.0 KB" does not match, because a digit is not a word character.
+		const QRegularExpression idLike(QStringLiteral("\\b[a-z_]+\\.[a-z_]+\\b"));
+		for (const QString& text : texts) { QVERIFY2(!text.contains(idLike), qPrintable(shown)); }
+		QVERIFY2(!texts.filter(QStringLiteral("Undo to Here")).isEmpty(), qPrintable(shown));  // still named
 	}
 
 	//! The list holds command steps only, but a direct editor edit is a journal step with no row.
