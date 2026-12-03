@@ -1339,6 +1339,7 @@ core/ControlPathRules.cpp
 	core/TimePos.cpp
 	core/TakeLane.cpp
 	core/TakeLanePersistence.cpp
+	core/TakeLaneLookup.cpp
 	core/CompSlip.cpp
 	core/ToolPlugin.cpp
 	core/Track.cpp

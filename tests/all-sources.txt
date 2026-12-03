@@ -2348,6 +2348,7 @@ src/core/StepRecorder.cpp
 src/core/StripMeters.cpp
 src/core/SurroundExport.cpp
 src/core/TakeLane.cpp
+src/core/TakeLaneLookup.cpp
 src/core/TakeLanePersistence.cpp
 src/core/TakeRecorder.cpp
 src/core/TaskCenter.cpp
