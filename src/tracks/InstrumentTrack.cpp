@@ -29,6 +29,7 @@
 #include "ConfigManager.h"
 #include "ControllerConnection.h"
 #include "DataFile.h"
+#include "DummyInstrument.h"
 #include "Mixer.h"
 #include "InstrumentTrackView.h"
 #include "Instrument.h"
@@ -1502,12 +1503,91 @@ QString InstrumentTrack::getSavedInstrumentName(const QDomElement &thisElement) 
 
 
 
+namespace
+{
+
+//! Q050-359: keeps @a owner's play handles out of the track's removal sweeps for the scope's lifetime.
+class StreamRetention
+{
+public:
+	StreamRetention(InstrumentTrack& track, const Instrument* owner) : m_track(track) { m_track.retainStreamOf(owner); }
+	~StreamRetention() { m_track.retainStreamOf(nullptr); }
+	StreamRetention(const StreamRetention&) = delete;
+	StreamRetention& operator=(const StreamRetention&) = delete;
+
+private:
+	InstrumentTrack& m_track;
+};
+
+//! Q050-359: whether @a candidate is the device that was asked for. Instrument::instantiate() answers a module it
+//! cannot create with a DummyInstrument, and a hosting wrapper whose plug-in binary is missing says so through
+//! unavailableReason(); both are refusals. An empty request asks for the placeholder, so it is always met.
+bool requestWasMet(const Instrument* candidate, const QString& request)
+{
+	if (candidate == nullptr) { return false; }
+	if (request.isEmpty()) { return true; }
+	return dynamic_cast<const DummyInstrument*>(candidate) == nullptr && candidate->unavailableReason().isEmpty();
+}
+
+} // namespace
+
+
+
+
+/*! Q050-359: trial first, swap second.
+ *
+ *  Destroying the musician's instrument before finding out whether the requested one can be created cost them the
+ *  device, its settings and, on the next save, the project's copy of them: a refused replacement is not a
+ *  replacement. So the candidate is built and judged FIRST, with the live instrument still in place and still
+ *  playing, and only a device that was asked for is adopted. A refusal leaves the instrument, its state, the track's
+ *  name, m_preservedInstrument, the stream and the reported latency exactly as they were.
+ *
+ *  Building the candidate first has two costs, both paid here and not in the instruments: a hosted instrument
+ *  registers its InstrumentPlayHandle in its constructor and sweeps the track's instrument handles in its
+ *  destructor, so the live instrument's teardown would take the candidate's stream with it (a CLAP instrument then
+ *  rendered silence), and a refused candidate's teardown would take the live one's. The track therefore retains the
+ *  stream of the instrument that must survive for the duration of each step (retainStreamOf). The candidate's latency
+ *  is likewise held on the instrument (Instrument::lastReportedLatencyFrames) and published when it is adopted. */
 Instrument * InstrumentTrack::loadInstrument(const QString & _plugin_name,
 	const Plugin::Descriptor::SubPluginFeatures::Key *key, bool keyFromDnd)
 {
 	if(keyFromDnd)
 		Q_ASSERT(!key);
 
+	Instrument * candidate = trialInstrument(_plugin_name, key, keyFromDnd);
+	if (candidate == nullptr) { return refuseLoad(); }
+
+	adoptInstrument(candidate);
+	setName(m_instrument->displayName());
+
+	emit instrumentChanged();
+
+	return m_instrument;
+}
+
+
+
+
+Instrument * InstrumentTrack::trialInstrument(const QString & name,
+	const Plugin::Descriptor::SubPluginFeatures::Key * key, bool keyFromDnd)
+{
+	StreamRetention keepLive(*this, m_instrument);
+	Instrument * candidate = Instrument::instantiate(name, this, key, keyFromDnd);
+	if (requestWasMet(candidate, name)) { return candidate; }
+
+	delete candidate;
+	// Whatever stream the refused candidate registered and did not take away again goes too; the live one is retained.
+	Engine::audioEngine()->removePlayHandlesOfTypes(this, PlayHandle::Type::InstrumentPlayHandle);
+	return nullptr;
+}
+
+
+
+
+void InstrumentTrack::adoptInstrument(Instrument * candidate)
+{
+	StreamRetention keepCandidate(*this, candidate);
+	// The old instrument's notes and stream go; the candidate's own stream is retained.
 	silenceAllNotes( true );
 
 	lock();
@@ -1516,15 +1596,27 @@ Instrument * InstrumentTrack::loadInstrument(const QString & _plugin_name,
 	Engine::audioEngine()->requestChangeInModel();
 	destroyInstrument();
 	m_preservedInstrument = QDomElement();  // 0.5.0 Q050-018: the user chose a new instrument; no placeholder remains
+	m_instrument = candidate;
+	audioBusHandle()->setSourceLatencyFrames(candidate->lastReportedLatencyFrames());  // the old one's teardown zeroed it
 	Engine::audioEngine()->doneChangeInModel();
-	m_instrument = Instrument::instantiate(_plugin_name, this,
-					key, keyFromDnd);
 	unlock();
-	setName(m_instrument->displayName());
+}
 
-	emit instrumentChanged();
 
-	return m_instrument;
+
+
+Instrument * InstrumentTrack::refuseLoad()
+{
+	// A track that has no instrument at all has nothing to keep, and every reader needs one it can dereference: it
+	// gets the empty placeholder a project with an unavailable device opens with, exactly as a refused first load
+	// always did, and that placeholder is the answer.
+	if (m_instrument == nullptr)
+	{
+		m_instrument = new DummyInstrument( this );
+		emit instrumentChanged();
+		return m_instrument;
+	}
+	return nullptr;
 }
 
 
@@ -1539,6 +1631,8 @@ void InstrumentTrack::setInstrumentForTest( Instrument* instrument )
 	m_preservedInstrument = QDomElement();
 	Engine::audioEngine()->doneChangeInModel();
 	m_instrument = instrument;
+	// Q050-359: an instrument built beside the live one reported to itself only; the old one's teardown zeroed the track's.
+	if (instrument != nullptr) { audioBusHandle()->setSourceLatencyFrames(instrument->lastReportedLatencyFrames()); }
 	unlock();
 	emit instrumentChanged();
 }

@@ -606,7 +606,7 @@ void InstrumentTrackWindow::dropEvent( QDropEvent* event )
 			i = m_track->loadInstrument(piakn.info.name(), &piakn.key);
 		}
 
-		i->loadFile( value );
+		if( i != nullptr ) { i->loadFile( value ); }  // Q050-359: a refused load keeps the instrument and answers nullptr
 
 		event->accept();
 		setFocus();

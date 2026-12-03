@@ -2703,6 +2703,14 @@ list(APPEND LMMS_TESTS src/core/JournalBeginGuardTest.cpp)
 # `ctest -N`, and only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/core/ControlSessionRecordLandPlaybackTest.cpp)
 
+# Q050-359 forward fix: a refused instrument load keeps the track's instrument, and an accepted one keeps its own
+# stream across the old hosted instrument's sweeping teardown. The accepted case loads the build's lb302 module.
+# Registered LAST for the same reason as the tests above: the mechanical negative control (qwen/negctl.py) reads the
+# test NAMES out of `ctest -N`, and only the high-numbered ones are visible.
+if(TARGET lb302)
+	list(APPEND LMMS_TESTS src/tracks/InstrumentLoadRefusalTest.cpp)
+endif()
+
 # cluster gui-1129-session-c-multichannel-surround-device-c-34b5e30a245f: the Inspector's own
 # "Add Insert..." opened the generic plugin.load command form (its help, 'fx-<n>' and "Command ID:
 # plugin.load" on screen) instead of an effect picker. It now opens the DevicePicker the Device
@@ -2967,6 +2975,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# The vstbase module resolves the LMMS core symbols from its host process,
 		# so the test binary has to export its symbols exactly like the zene
 		# executable does.
+		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
+	endif()
+	# Q050-359: the accepted-load case loads the build's own lb302 module, so it is built before the test runs and the
+	# test binary exports the LMMS symbols the module resolves from its host (MpePlaybackTest's reason).
+	if(LMMS_TEST_NAME STREQUAL "InstrumentLoadRefusalTest")
+		add_dependencies(${LMMS_TEST_NAME} lb302)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
 		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 	endif()
 	# cluster new-p9-329-port: OpulenZLifetimeTest compiles the OpulenZ plug-in's

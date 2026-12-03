@@ -1033,7 +1033,8 @@ void FileBrowserTreeWidget::handleFile(FileItem * f, InstrumentTrack * it)
 					getPluginFactory()->pluginSupportingExtension(e);
 				i = it->loadInstrument(piakn.info.name(), &piakn.key);
 			}
-			i->loadFile( f->fullName() );
+			// Q050-359: a refused load keeps the track's instrument and answers nullptr.
+			if( i != nullptr ) { i->loadFile( f->fullName() ); }
 			break;
 		}
 
