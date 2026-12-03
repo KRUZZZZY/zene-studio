@@ -231,6 +231,94 @@ private slots:
 		}
 	}
 
+	//! 4927: a launch whose content cannot all be queued is REFUSED, with nothing queued, instead of
+	//! launching against stale or missing cell content. The queue is filled to the brim (no audio
+	//! thread drains it here), the launch must say Busy and drop nothing; once drained it works.
+	void aLaunchIsRefusedWhenTheQueueCannotTakeItsContent()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		QVERIFY( Track::create( Track::Type::Pattern, song ) != nullptr );
+		QVERIFY( run( QStringLiteral( "session.set_grid" ),
+			{{QStringLiteral( "tracks" ), 1}, {QStringLiteral( "scenes" ), 1}} ).ok );
+		QVERIFY( run( QStringLiteral( "session.set_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0},
+			 {QStringLiteral( "type" ), QStringLiteral( "midi" )}, {QStringLiteral( "pattern" ), 0}} ).ok );
+
+		SessionScheduler& scheduler = song->sessionScheduler();
+		SessionClockContext ctx;
+		ctx.ticksPerBar = 192;
+		ctx.framesPerTick = 4.0f;
+		ctx.transportRunning = true;
+		scheduler.processAudio( ctx, 16 );  // drain what the edits queued
+		while( scheduler.commandQueueSpace() > 0 )
+		{
+			QVERIFY( scheduler.requestJump( 0, 0, 0 ) );
+		}
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		const ControlResult refused = run( QStringLiteral( "session.launch_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0}} );
+		QVERIFY2( !refused.ok, "a launch that could not queue its content reported success" );
+		QCOMPARE( refused.errorKind, ControlErrorKind::Busy );
+		QCOMPARE( scheduler.droppedCommands(), dropped );
+
+		scheduler.processAudio( ctx, 16 );
+		const ControlResult accepted = run( QStringLiteral( "session.launch_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0}} );
+		QVERIFY2( accepted.ok, qPrintable( accepted.errorMessage ) );
+	}
+
+	//! 4927 (review): a scene launch is checked against the requests it ISSUES - the clips it launches plus the scene
+	//! marker - not against every column offered. A 60-column grid on a 40-track song with ONE clip needs three entries
+	//! (its content, its press, the marker), and is refused with two free; the 18 skipped columns queue nothing.
+	void aSparseSceneLaunchIsCountedByTheRequestsItIssues()
+	{
+		buildSparseGrid();
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		fillQueueLeaving( scheduler, 2 );
+		const ControlResult refused = run( QStringLiteral( "session.launch_scene" ), {{QStringLiteral( "scene" ), 0}} );
+		QCOMPARE( refused.errorKind, ControlErrorKind::Busy );
+		QCOMPARE( int( scheduler.commandQueueSpace() ), 2 );  // refused before anything was queued
+		QCOMPARE( scheduler.droppedCommands(), dropped );
+
+		drain( scheduler );
+		fillQueueLeaving( scheduler, 3 );
+		const ControlResult launched = run( QStringLiteral( "session.launch_scene" ), {{QStringLiteral( "scene" ), 0}} );
+		QVERIFY2( launched.ok, qPrintable( launched.errorMessage ) );
+		QCOMPARE( launched.result.value( QStringLiteral( "clips" ) ).toInt(), 1 );
+		QCOMPARE( int( scheduler.commandQueueSpace() ), 0 );  // exactly the three entries it needed
+		QCOMPARE( scheduler.droppedCommands(), dropped );
+	}
+
+	//! The same for a sub-scene: its empty columns and the column past the song's tracks queue nothing, and there is
+	//! no scene marker. One clip needs two entries (content and press) although the sub-scene names three columns.
+	void aSparseSubSceneLaunchIsCountedByTheRequestsItIssues()
+	{
+		buildSparseGrid();
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		QVERIFY( run( QStringLiteral( "session.subscene_create" ),
+			{{QStringLiteral( "scene" ), 0}, {QStringLiteral( "tracks" ), QJsonArray{0, 1, 50}}} ).ok );
+		drain( scheduler );
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		fillQueueLeaving( scheduler, 1 );
+		QCOMPARE( run( QStringLiteral( "session.subscene_launch" ), {{QStringLiteral( "subscene" ), 0}} ).errorKind,
+			ControlErrorKind::Busy );
+		QCOMPARE( int( scheduler.commandQueueSpace() ), 1 );
+		QCOMPARE( scheduler.droppedCommands(), dropped );
+
+		drain( scheduler );
+		fillQueueLeaving( scheduler, 2 );
+		const ControlResult launched = run( QStringLiteral( "session.subscene_launch" ), {{QStringLiteral( "subscene" ), 0}} );
+		QVERIFY2( launched.ok, qPrintable( launched.errorMessage ) );
+		QCOMPARE( launched.result.value( QStringLiteral( "clips" ) ).toInt(), 1 );
+		QCOMPARE( int( scheduler.commandQueueSpace() ), 0 );
+		QCOMPARE( scheduler.droppedCommands(), dropped );
+	}
+
 	//! The control: a column taken over by a cell that holds NOTHING produces no
 	//! sound.
 	//!
@@ -258,6 +346,39 @@ private slots:
 	}
 
 private:
+	static SessionClockContext testClock()
+	{
+		SessionClockContext ctx;
+		ctx.ticksPerBar = 192;
+		ctx.framesPerTick = 4.0f;
+		ctx.transportRunning = true;
+		return ctx;
+	}
+
+	//! The audio thread's next period, driven by hand: what the model thread queued is applied and the queue empties.
+	static void drain( SessionScheduler& scheduler ) { scheduler.processAudio( testClock(), 16 ); }
+
+	//! Fills the queue with jumps until exactly @a space entries are free (nothing drains it between the model's calls).
+	static void fillQueueLeaving( SessionScheduler& scheduler, std::size_t space )
+	{
+		while( scheduler.commandQueueSpace() > space ) { QVERIFY( scheduler.requestJump( 0, 0, 0 ) ); }
+		QCOMPARE( scheduler.commandQueueSpace(), space );
+	}
+
+	//! 40 pattern tracks under a 60 x 1 grid whose only clip is column 0: the 40 columns a launch can take over, 20
+	//! the song has no track for, 39 empty cells. The queue is empty on return.
+	static void buildSparseGrid()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		for( int i = 0; i < 40; ++i ) { QVERIFY2( Track::create( Track::Type::Pattern, song ) != nullptr, "no pattern track" ); }
+		QVERIFY( run( QStringLiteral( "session.set_grid" ), {{QStringLiteral( "tracks" ), 60}, {QStringLiteral( "scenes" ), 1}} ).ok );
+		QVERIFY( run( QStringLiteral( "session.set_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0},
+			 {QStringLiteral( "type" ), QStringLiteral( "midi" )}, {QStringLiteral( "pattern" ), 0}} ).ok );
+		drain( song->sessionScheduler() );
+	}
+
 	/*! A silent arrangement plus a pattern that does sound.
 	 *
 	 *  \a withContent false leaves the session cell EMPTY while still building the
