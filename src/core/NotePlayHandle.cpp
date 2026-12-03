@@ -31,6 +31,7 @@
 #include "InstrumentTrack.h"
 #include "Instrument.h"
 #include "MpeExpression.h"
+#include "RealtimeMemory.h"
 #include "SessionTuning.h"
 #include "Song.h"
 #include "lmms_math.h"
@@ -813,6 +814,10 @@ void NotePlayHandleManager::init()
 	}
 	s_availableIndex = INITIAL_NPH_CACHE - 1;
 	s_size = INITIAL_NPH_CACHE;
+
+	// Pinned when the engine starts (RealtimeMemory.h). extend() can run on the render thread, so it adds nothing.
+	realtimememory::addRegion(s_available[0], sizeof(NotePlayHandle) * INITIAL_NPH_CACHE);
+	realtimememory::addRegion(s_available, sizeof(NotePlayHandle*) * INITIAL_NPH_CACHE);
 }
 
 

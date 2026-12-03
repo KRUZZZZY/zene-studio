@@ -29,7 +29,8 @@
  *  the instrument track by id, both exactly as the headless mixer.cpu_load read returns them.
  *  Q050-074.2: the same window's audio-device table against mixer.cpu_load's audio_device.
  *  Cluster gui-1203: with the window open and refreshing while a tripleoscillator clip plays, no rendered period
- *  allocates or frees (tests/src/core/AllocationProbe.h, armed around the render only), and the window lists the track. */
+ *  allocates or frees (tests/src/core/AllocationProbe.h, armed around the render only), and the window lists the track.
+ *  That is all it shows: it is not a timing oracle. */
 
 #include <QtTest>
 
@@ -249,9 +250,10 @@ private slots:
 	}
 
 	//! Cluster gui-1203: a session that plays with CPU diagnostics open - the window refreshes (mixer.cpu_load) between
-	//! rendered periods - costs the render thread nothing: no period of the clip allocates or frees, the notes sounded,
+	//! rendered periods - adds no allocation or free to any rendered period of the clip (only that: it is no timing
+	//! oracle - the late periods themselves were page faults, see RealtimeMemory.h), the notes sounded,
 	//! and the window lists the playing track's synthesis row.
-	void anOpenWindowAddsNothingToTheRenderThread()
+	void anOpenWindowAddsNoAllocationToTheRenderThread()
 	{
 		prepareRenderOnlyEngine();
 		startTheClip();
@@ -474,6 +476,20 @@ private:
 			QStringLiteral("%1 frames").arg(engine.value(QStringLiteral("period_frames")).toDouble(), 0, 'f', 0));
 		QCOMPARE(cell(table, QStringLiteral("late_periods")), QString::number(
 			load.result.value(QStringLiteral("late_periods")).toObject().value(QStringLiteral("count")).toDouble(), 'f', 0));
+		// gui-1203: the memory-lock row is the command's memory_lock.summary, and it sits before the late-period row.
+		const QString memorySummary =
+			device.value(QStringLiteral("memory_lock")).toObject().value(QStringLiteral("summary")).toString();
+		QVERIFY2(!memorySummary.isEmpty(), "audio_device has no memory_lock summary");
+		QCOMPARE(cell(table, QStringLiteral("memory_lock")), memorySummary);
+		int memoryRow = -1;
+		int lateRow = -1;
+		for (int row = 0; row < table->rowCount(); ++row)
+		{
+			const QString key = table->item(row, 0)->data(Qt::UserRole).toString();
+			if (key == QLatin1String("memory_lock")) { memoryRow = row; }
+			if (key == QLatin1String("late_periods")) { lateRow = row; }
+		}
+		QVERIFY2(memoryRow >= 0 && memoryRow + 1 == lateRow, "the memory-lock row is not right before the late-period row");
 		for (const char* key : {"sample_rate", "period_frames", "buffer_frames", "output_latency", "xruns"})
 		{
 			const QJsonObject reading = device.value(QLatin1String(key)).toObject();

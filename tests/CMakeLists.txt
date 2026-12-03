@@ -1102,6 +1102,8 @@ src/core/ControlPathRulesTest.cpp
 	# Q050-074.2: mixer.cpu_load's audio_device - unavailable without a device, the ALSA null PCM's granted
 	# timing and underruns, a private jackd's rate/period/latency and xruns apart from late periods.
 	src/core/AudioDeviceDiagnosticsTest.cpp
+	# gui-1203: the memory-lock policy (mlockall / per-buffer mlock) against a fake operating system.
+	src/core/RealtimeMemoryTest.cpp
 	# 0.5.0 L08 (W3): pan law, swap, sends switched off, returns, find, gang, order, group colours.
 	src/core/MixerToolsTest.cpp
 	# 0.5.0 L09 (Q050-252.1): the External MIDI device - port, channel, bank, program and presets; what reaches the output; save/open; undo.

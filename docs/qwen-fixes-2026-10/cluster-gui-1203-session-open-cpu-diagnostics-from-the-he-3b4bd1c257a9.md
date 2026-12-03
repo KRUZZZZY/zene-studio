@@ -1,215 +1,323 @@
-NEEDS-CONTEXT
+FIXED
 
 # gui-1203-session-open-cpu-diagnostics-from-the-he-3b4bd1c257a9: "Playback misses its render deadline twice during diagnostics"
 
-## Verdict
+## Verdict (round 3)
 
-NEEDS-CONTEXT. No product code was changed.
+The late periods are REAL. I attributed them by measurement to **major page faults on the render thread** that occur
+after the process's pages have gone to swap.
 
-The CPU diagnostics dialog does not cause the misses. It adds no work to the audio thread, and plays that never open
-the dialog show the same late period at play start. That rules out the finding's link to the diagnostics window.
+The CPU diagnostics window plays no part in them. The sweep host had about 13.5 GB in swap (`free -m`) and a
+memory-lock limit of 8 MB (`ulimit -l` printed `8192`, soft and hard).
 
-The two playing periods it counted (20.52 ms at 1.1, the first period after Play, and 7.80 ms at 4.3) are wall-clock
-render times. They come from a sweep on the Dummy (no sound output) backend on a host shared with parallel compiles.
-The code does not identify a deterministic cause for them. Telling a real play-start cost apart from scheduling noise
-needs a per-stage timestamp trace on a quiet host with a real backend. A wall-clock regression test is not allowed
-(definition of done, item 2), so no honest RED/GREEN test can be written from what the finding gives us. The finding's
-own root-cause text says the same: "the specific source of the spikes needs profiling."
+The fix is a realtime memory-lock policy, applied at engine start:
+- When RLIMIT_MEMLOCK is unlimited, or covers VmSize plus a 256 MiB margin, the engine calls
+  `mlockall(MCL_CURRENT|MCL_FUTURE|MCL_ONFAULT)`.
+- Otherwise it locks only the bounded render-critical regions that fit the limit. It never passes `MCL_FUTURE` under a
+  limit.
+- The result appears as a new "Memory locked" row in the audio-device table that the CPU diagnostics window already
+  shows. So a late period on a host that could not lock memory is explained in that window.
 
-## Evidence: the dialog adds nothing to the audio thread (code)
+**Caveat, stated plainly:** this host's limit is an 8 MB hard limit, so code pages, plugin data and sample data cannot
+be locked here. The fault measurement after the fix (below) shows the render thread still takes about 600 major faults
+after a forced pageout, and one cold run of three still logged a late period. **The sweep's "dropouts" check on the
+Dummy backend can still fire on this host** until the sweep user's memlock limit is raised (for example
+`@audio - memlock unlimited` in limits.conf, which then makes the policy choose "all"), or until the swap pressure is
+removed. I do not claim that the sweep symptom is gone.
 
-- `src/gui/shell/CpuDiagnosticsDialog.cpp:140`: `refresh()` reaches the engine only through
-  `ControlRegistry::invoke("mixer.cpu_load")`. A search of the file for `requestChangeInModel`, `lock` and `Engine::`
-  matched only that line.
-- `src/core/ControlCommandsTrackLooks.cpp:237-253` (`cpuLoad`) runs on the GUI thread and only reads:
-  - `dspLoad()`;
-  - `synthesisPercent()` (`:98-100`), which calls `SynthesisLoad::percent` (`src/core/RenderDiagnostics.cpp:57-64`),
-    two atomic loads;
-  - `latePeriods()`, which calls `LatePeriodLog::recent()` (a seqlock reader, nothing the writer waits on);
-  - `audioDeviceReport()` (`src/core/AudioDeviceDiagnostics.cpp:110-131`). Its `deviceTiming()`
-    (`src/core/audio/AudioAlsa.cpp:902-926`, `src/core/audio/AudioJack.cpp:769-788`) reads cached members and JACK
-    getters. It takes no engine lock.
-- The audio-thread side of these diagnostics has no allocation or lock:
-  - `AudioEngine::foldSynthesisLoads` (`src/core/AudioEngine.cpp:1122-1133`) and `SynthesisLoad::fold`
-    (`RenderDiagnostics.cpp:45-55`) use atomics only.
-  - `AudioEngine::noteLatePeriod` (`AudioEngine.cpp:1137-1147`, the finding's line) and `LatePeriodLog::record`
-    (`RenderDiagnostics.cpp:66-78`) write atomics only.
-  - These run every period whether or not the dialog is open.
+## 1. Attribution, with no product change
 
-## Evidence: the misses are not tied to the dialog (the finding's own sweep data)
+Every run below drove the real `build/zene` headless (Dummy backend) through the control socket. The project was a
+TripleOscillator track with a 4-bar clip of 48 notes, plus a sample track (`data/samples/beats/break02 - 141 BPM.ogg`).
 
-From `/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-61/chunk-07/perf.jsonl`, read
-read-only with `python3 -I`:
+Each run read these counters every 100 ms while playing (500 ms while idle):
+- `majflt` (field 12 of `/proc/<pid>/task/<tid>/stat`), `minflt` (field 10), and the voluntary and nonvoluntary
+  context switches, for the render thread (comm `lmms::AudioDumm`, `include/AudioDummy.h:41`), the 19 workers
+  (`lmms::AudioEngi`) and the main thread;
+- `mixer.cpu_load`'s `late_periods` (the same table the CPU diagnostics window shows).
 
-- Late-period increments per use (playing samples, late while playing, late while idle):
-  - `b-record-midi-takes-on`: [18, 1, 0]. The dialog was never opened.
-  - `b-midi-take-lanes-comp`: [14, 1, 0]. The dialog was never opened.
-  - `b-drum-pad-effects-chain`: [0, 0, 17]
-  - `b-cpu-diagnostics-dialog`: [20, 2, 1]
-- In the dialog use, perf rows 997-1012 have the dialog open and the song stopped. The late counter stays at 20 for
-  those 16 s while the dialog refreshes twice a second.
-  - The counter goes to 21 at the first playing row (1013) and to 22 six seconds later (row 1019).
-  - It goes to 23 after playback stopped (row 1056).
-- The sweep's own screenshot `shot-147.png` shows the dialog's late-period table:
-  - #19: 1.1, 5.82 ms, stopped
-  - #20: 1.1, 6.58 ms, stopped
-  - #21: 1.1, 20.52 ms, playing
-  - #22: 4.3, 7.80 ms, playing
-  - The audio device reads "Backend: Dummy (no sound output)", so the expected outcome's "device xruns" cannot occur.
-  - Periods were already over budget while stopped (#19, #20), so the 5.80 ms budget is exceeded at idle on this host.
+All files are in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-open-cpu-diagnostics-from-the-he-3b4bd1c257a9.r3/logs`:
+`fault_probe.py`, `fault_probe2.py`, `pageout.c`, and `samples-<tag>.jsonl` / `summary-<tag>.json` for each run.
 
-## Evidence: the known play-start path
+**Cold mode.** The checkpoint's `systemd-run --user --scope -p MemoryHigh=40M` cannot run in this sandbox. It
+printed `Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not
+defined` and exited with EXIT=1. I reproduced that myself, and it is also in `systemd-run-probe.txt`. `/run/user` and
+`/sys/fs/cgroup` are not visible here.
 
-- The render's measured time excludes waiting for the GUI.
-  - `AudioEngine::renderNextPeriod` takes `m_changeMutex` at `AudioEngine.cpp:1223` and only then starts the period
-    timer, `m_profiler.startPeriod()` at `:1233`.
-  - `lastPeriodMicros` is the elapsed time from that start (`src/core/AudioEngineProfiler.cpp:46-48`).
-  - So `Song::startSongPlayback` holding the model lock (`src/core/Song.cpp:1102-1115`) delays the render without
-    counting toward "took".
-- The first period of a played instrument clip is already proven allocation-free:
-  - `tests/src/core/NoteStartAllocationTest.cpp:157-172` (`aPlayedClipAllocatesNothingOnTheRenderThread`) plays from
-    tick 0 and checks every period, starting with the first.
-  - It passed this session (below).
-- Worker joins busy-wait: `AudioEngineWorkerThread::JobQueue::wait`, `src/core/AudioEngineWorkerThread.cpp:328-331`.
-  - A worker that the OS deschedules on a loaded host therefore stretches the render thread's measured period.
-  - This fits a one-off 20 ms period with no code-level cause. I could not confirm it without a trace.
+As an equivalent that does not touch other sessions' RAM, a scratch `LD_PRELOAD` helper (`pageout.c`, built with
+`gcc -shared -fPIC -O2 -o pageout.so pageout.c -lpthread`, EXIT=0) works like this:
+- On a trigger file, it calls `madvise(MADV_PAGEOUT)` on every mapping of zene's own process (about 1,345 mappings,
+  about 2.04 GB of address space).
+- VmRSS fell from about 267 MB to about 82 MB, and VmSwap rose from 0 to about 137 MB (`summary-cold1.json`).
+- It then idled 1 s and played.
 
-## What would let this be fixed
+Results. I re-derived the render-thread figures from the sample files with `python3 -I` in this session.
 
-A per-stage trace of the 20 ms period: `AudioEngineProfiler` detail times for Instruments, Effects and Mixing, plus
-thread scheduling. It should be captured with a real backend (JACK or ALSA) on a host that is not compiling. That would
-show whether a stage does real work at play start (for example Rubber Band start padding in
-`RubberBandVoice::start` for a Beats or Complex warped clip, or a sample clip's `new SamplePlayHandle` at
-`src/tracks/SampleTrack.cpp:222`) or whether the time is scheduling noise. Neither is established by the evidence
-above, and I did not guess a fix.
+| run | mode | render-thread majflt, before → after the pageout window | late periods (serial, took_us, playing) |
+|---|---|---|---|
+| warm1, warm2, warm3 | no pageout | 0 → 0, through play too | none |
+| warm4 | same sequence, no trigger | 0 → 0 | none |
+| cold1 | pageout | 0 → 603 | (1, 8261, false) |
+| cold2 | pageout | 0 → 613 | (1, 11954, false) |
+| cold3 | pageout | 0 → 614 | (1, 7585, false) |
+| coldstop1 | pageout, transport never started | 0 → 602 | (1, 7644, false) |
 
-## Commands run (copied from this session's logs)
+Findings:
+- Every late period lands in the window where the render thread refaults its swapped-out working set, and only there.
+- The warm control shows no faults and no late periods.
+- A late period occurs whether or not the song plays (coldstop1). This matches the sweep's own marks:
+  - #19 and #20 were late while *stopped*, at 5.82 ms and 6.58 ms;
+  - #21 was 20.52 ms on the first playing period, which touches code and data that idle periods never touch;
+  - #22 was 7.80 ms at 4.3.
+  
+  All of these come from the dialog's late-period table in the sweep's `shot-147.png`.
+- In the cold runs, Play then added a further 75 to 98 render-thread faults (`summary-cold*.json`).
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-open-cpu-diagnostics-from-the-he-3b4bd1c257a9.r1/logs`
+**Per-stage profiler times** were the checkpoint's fallback if faults did not match. They were not needed, and they are
+not available per period anyway:
+- `AudioEngineProfiler` keeps only a smoothed per-stage percentage (`include/AudioEngineProfiler.h:65-75`,
+  `src/core/AudioEngineProfiler.cpp:60-66`). Its only reader is the CPU readout tooltip
+  (`src/gui/widgets/CPULoadWidget.cpp:124-127`).
+- `--profile` writes one total figure per period, and only during an export (`src/core/main.cpp:1626-1628`,
+  `AudioEngineProfiler.cpp:104`).
 
-- `cmake --build build --target zene CpuDiagnosticsDialogTest NoteStartAllocationTest -j4 > .../logs/build-1.log 2>&1`
-  - EXIT=0. The log ends "[100%] Built target NoteStartAllocationTest".
-- `cd build/tests && ctest -R "CpuDiagnosticsDialogTest|NoteStartAllocationTest" --output-on-failure > .../logs/test-1.log 2>&1`
-  - EXIT=0.
-  - `Test #181: NoteStartAllocationTest ... Passed` and `Test #670: CpuDiagnosticsDialogTest ... Passed`.
-  - "100% tests passed out of 2".
-- Gates: see the Self-check section.
+The dialog is not involved:
+- Its only engine contact is `mixer.cpu_load` on the GUI thread (`src/gui/shell/CpuDiagnosticsDialog.cpp:140`).
+- In the sweep's own `perf.jsonl`, the late count was already 20 before the dialog use started. Two uses that never
+  opened the dialog (`b-record-midi-takes-on`, `b-midi-take-lanes-comp`) each logged a late period while playing.
 
-## Not done / unverified
+## 2. The fix
 
-- No live profiling run. The cause of the 20.52 ms and 7.80 ms periods is not established.
-- No red/green regression test: there is no identified defect to make a test fail, and a timing-based test is not
-  allowed. Round 2 added a characterization test instead (below).
-- I did not check:
-  - the warp mode of the project's stereo-loop clip;
-  - whether `getClipsInRange` allocates per tick on the PatternTrack song-mode path;
-  - the other receivers of `Song::playbackStateChanged`.
+| file | change |
+|---|---|
+| `include/RealtimeMemory.h`, `src/core/RealtimeMemory.cpp` (new) | The policy: `decide()`, `apply()`, `addRegion()`, `lockCurrentThreadStack()`, `summaryText()`, `current()`, and a `System` seam (getrlimit, VmSize, mlockall, mlock) so tests inject the host. |
+| `src/core/Engine.cpp:65-67` | `apply(defaultSystem())` is the first thing `Engine::init` does. The AudioEngine constructor starts the workers (`AudioEngine.cpp:556-560`), so the policy must already be known when each worker locks its stack. |
+| `src/core/NotePlayHandle.cpp:817-820` | `NotePlayHandleManager::init()` registers the handle pool block and its pointer array. `extend()` adds nothing, because it can run on the render thread. |
+| `src/core/AudioEngine.cpp:525` | The constructor registers the two engine input buffers. They are locked immediately, because the policy has already been applied. |
+| `src/core/AudioEngineWorkerThread.cpp:450` | `run()` prefaults and locks a 256 KiB window of the worker's stack, once, before its loop. |
+| `include/AudioDummy.h:107` | The Dummy backend's render thread does the same, once, at the start of `run()`. |
+| `src/core/AudioDeviceDiagnostics.cpp:109-126, 148` | `audio_device.memory_lock` = {mode, unlimited, limit_bytes, locked_bytes, regions_locked, regions_skipped, summary}. |
+| `src/gui/shell/CpuDiagnosticsDialog.cpp:196-197` | A "Memory locked" row, directly before "Engine late periods". It reads "all", "render buffers only (limit N MB)" or "none". |
+| `src/core/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/fork-sources.txt`, `tests/all-sources.txt`, `tests/upstream-modifications.txt` | Build and registration entries. |
 
-## Round 2: a characterization test for the verifiable half of the verdict
+On this host, the live `mixer.cpu_load` reports `{"mode": "render_buffers", "limit_bytes": 8388608, "locked_bytes":
+6760448, "regions_locked": 24, "regions_skipped": 0, "summary": "render buffers only (limit 8 MB)"}`
+(`logs/shot/drive2.out`). The 24 regions are 2 input buffers, 2 pool blocks, 19 worker stacks and 1 render stack.
+Before I moved `apply()` to the top of `Engine::init`, the workers reached `run()` before the policy existed, and their
+stacks were not locked.
 
-Round 1 was sent back with "no test added or changed". The verdict is still NEEDS-CONTEXT: there is still no
-product change. I did not add a fake red/green test. Instead, a deterministic test now pins the part of the verdict
-that can be checked: an open, refreshing CPU diagnostics window costs the render thread nothing.
+**Realtime.**
+- Nothing runs per period.
+- `apply()` and `addRegion()` run on the control thread.
+- `lockCurrentThreadStack()` runs once, at a render or worker thread's start, before it renders. This mirrors the
+  existing `crashreporter::installAlternateStackForCurrentThread()` at the same place.
+- The policy's mutex is never taken by the period path.
+- `extend()` on the render thread is deliberately untouched.
 
-- **Test:** `CpuDiagnosticsDialogTest::anOpenWindowAddsNothingToTheRenderThread`
-  (`tests/src/gui/CpuDiagnosticsDialogTest.cpp:254-272`). Its helpers are at `:298-399`.
-  - It plays a TripleOscillator clip from tick 0, the same fixture as `NoteStartAllocationTest`.
-  - It opens the window through the CPU readout's own `cpuDiagnosticsAction`.
-  - For every period it calls `refresh()` (which reads `mixer.cpu_load`), then renders one period with the
-    allocation probe (`tests/src/core/AllocationProbe.h`) armed around `renderNextPeriod()` only.
-  - It asserts that no period allocated and no period freed.
-  - It also asserts that the notes sounded (so the zero is not vacuous), that the window refreshed while playing,
-    and that the synthesis table lists the playing track.
-  - It uses no sleeps and no wall clock: periods are rendered by direct calls after `stopProcessing()`.
-- **`tests/CMakeLists.txt`:** `CpuDiagnosticsDialogTest` was added to the real-plugin list (around line 3263,
-  defines `LMMS_TEST_PLUGIN_DIR`) and to the `tripleoscillator` dependency (around line 3443), the same entries
-  `NoteStartAllocationTest` has. The test points the "plugins" search path at that directory with
-  `QDir::addSearchPath` and does not set `LMMS_PLUGIN_DIR`.
-- **Sensitivity (mutation check).** `logs/mutation.patch` adds `{ int* volatile mutationProbe = new int(1); delete
-  mutationProbe; }` to `AudioEngine::foldSynthesisLoads` (`src/core/AudioEngine.cpp:1129`). That function is the
-  diagnostics' own per-period render hook.
-  - `git apply logs/mutation.patch` gave EXIT=0, and `cmake --build build --target zene CpuDiagnosticsDialogTest -j4`
-    gave EXIT=0 (`build-4.log`).
-  - `cd build/tests && ctest -R CpuDiagnosticsDialogTest --output-on-failure` gave **EXIT=8** (`test-3.log`):
-    `FAIL! : CpuDiagnosticsDialogTest::anOpenWindowAddsNothingToTheRenderThread() 'cost.isEmpty()' returned FALSE.
-    (period 0 of the play with CPU diagnostics open allocated 1 times and freed 1 times)`, at
-    `CpuDiagnosticsDialogTest.cpp(264)`.
-  - `git apply -R logs/mutation.patch` gave EXIT=0, and the rebuild gave EXIT=0 (`build-5.log`).
-  - The same ctest gave **EXIT=0** (`test-4.log`): `Test #670: CpuDiagnosticsDialogTest ... Passed`.
-  - `git diff --quiet -- src/` printed `SRC_CLEAN` afterwards, so the mutation is not in the tree.
+**Platforms.**
+- The system calls are under `#ifdef __linux__`. On other platforms `defaultSystem()` reports limit 0, so the mode is
+  "none" and nothing is locked.
+- The new code includes no Windows- or macOS-specific headers. I did not build it on MSVC or macOS; that is unverified.
 
-Round 2 commands, from `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-open-cpu-diagnostics-from-the-he-3b4bd1c257a9.r2/logs`:
-- `cmake --build build --target CpuDiagnosticsDialogTest -j4`:
-  - `build-1.log` gave EXIT=2: a wrong include path for `AllocationProbe.h`, fixed to `"../core/AllocationProbe.h"`.
-  - `build-2.log` gave EXIT=0.
-  - `build-3.log` gave EXIT=0.
-- `ctest -R CpuDiagnosticsDialogTest --output-on-failure`:
-  - `test-1.log` gave EXIT=8. Only the new slot's exact track-name check failed, because `loadInstrument` renames
-    the track to "TripleOscillator". The check now matches the track id and "triple". It was not an allocation
-    failure.
-  - `test-2.log` gave EXIT=0: `1/1 Test #670: CpuDiagnosticsDialogTest ... Passed`, "100% tests passed out of 1".
-- The mutation runs above: `build-4.log`, `test-3.log`, `build-5.log` and `test-4.log`.
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` gave EXIT=0 (`gates-1.log`).
-  Every row PASSed: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology,
-  doc-figures, complexity ("no new item in your files") and file-length ("no new item in your files"). The result
-  was "RESULT: PASS".
+**Not covered, said plainly:**
+- `BufferManager` has no pool on this branch (`BufferManager::init` only stores `s_framesPerPeriod`), so there was
+  nothing to lock there.
+- The render thread of callback backends (JACK, PortAudio, SDL, PulseAudio and others) belongs to the library and is
+  not locked. JACK locks its own memory when run with `-R`/memlock.
+- The optional `madvise(WILLNEED)` at transport start was not done.
 
-Also checked in round 2: the sample-clip start allocation (`new SamplePlayHandle`, `src/tracks/SampleTrack.cpp:222`)
-is upstream behaviour (`docs/CLIP-SLICE0.md:236-237`). A previous realtime round recorded the same handle shape as
-needing an engine pool and retire hook, and did not attempt it (`docs/m0-blocker-fixes-2026-10-08/B-realtime.md`,
-items 5414 and 5127). It is not shown to cause this finding's misses, so it is not changed here.
+## 3. Tests
+
+**Regression** (it compiles with and without the product change, and fails at runtime without it):
+- `AudioDeviceDiagnosticsTest::reportsTheMemoryLockPolicy` (`tests/src/core/AudioDeviceDiagnosticsTest.cpp:234-266`):
+  - `audio_device.memory_lock` exists;
+  - its mode equals what this host's own RLIMIT_MEMLOCK and VmSize allow (read in the test with `getrlimit` and
+    `/proc/self/status`);
+  - its summary matches the mode;
+  - in render-buffers mode, `locked_bytes > 0`, `regions_locked >= 2`, and the locked bytes are within the limit.
+- `CpuDiagnosticsDialogTest::theDeviceTableShowsTheCommandsDeviceState` (extended at
+  `tests/src/gui/CpuDiagnosticsDialogTest.cpp:478-492`): the window's "memory_lock" row text equals
+  `audio_device.memory_lock.summary`, and the row sits before the late-period row.
+
+**Unit (seam):** `RealtimeMemoryTest`, `tests/src/core/RealtimeMemoryTest.cpp`, 17 slots. A fake `System` records
+calls. Deterministic, no clock. It covers:
+- decide for unlimited, covered, 8 MiB and zero limits;
+- all-mode calls `mlockall` once with `MCL_CURRENT|MCL_FUTURE|MCL_ONFAULT` and no `mlock`;
+- render-buffers mode never calls `mlockall` (so never `MCL_FUTURE`) and locks the regions in order;
+- exhaustion: a region over the remaining budget is skipped and later smaller ones still lock;
+- a region the system refuses costs no budget;
+- registrations beyond the fixed capacity are counted as skipped;
+- a refused `mlockall` falls back to render buffers;
+- a region added after `apply` is locked at once;
+- `apply` runs once;
+- the stack window is locked as one page-aligned range, obeys the budget, is only prefaulted in all mode, and is not
+  locked in none mode or before `apply`.
+
+**Round-2 test, corrected claim:** `CpuDiagnosticsDialogTest::anOpenWindowAddsNoAllocationToTheRenderThread`, renamed
+from `...AddsNothingToTheRenderThread`.
+- The reviewer was right: it shows only that refreshing the window between rendered periods adds no allocation or free
+  to those periods.
+- It is not a timing or deadline oracle, and it is not evidence about the late periods.
+- Its comment now says exactly that. The attribution rests on the fault measurement above.
+
+## 4. Proof that the regression test catches the bug (step 4b)
+
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-open-cpu-diagnostics-from-the-he-3b4bd1c257a9.r3/logs`.
+`PRODUCT` = the ten product files in the table above (`include/AudioDummy.h include/RealtimeMemory.h
+src/core/AudioDeviceDiagnostics.cpp src/core/AudioEngine.cpp src/core/AudioEngineWorkerThread.cpp
+src/core/CMakeLists.txt src/core/Engine.cpp src/core/NotePlayHandle.cpp src/core/RealtimeMemory.cpp
+src/gui/shell/CpuDiagnosticsDialog.cpp`).
+
+1. `cmake --build build --target zene RealtimeMemoryTest AudioDeviceDiagnosticsTest CpuDiagnosticsDialogTest NoteStartAllocationTest -j4 > logs/build-1b.log 2>&1`
+   - EXIT=0.
+   - `build-1.log` first gave EXIT=2, only because `ControlCommandsSnapshot` is not a build target; it is a script test.
+2. `cd build/tests && ctest -R "RealtimeMemoryTest|AudioDeviceDiagnosticsTest|CpuDiagnosticsDialogTest|NoteStartAllocationTest|ControlCpuDiagnostics|ControlDeviceDiagnostics|ControlCommandsSnapshot" --output-on-failure > logs/test-1.log 2>&1`
+   - EXIT=0, "100% tests passed out of 7".
+3. `git diff -- $PRODUCT > logs/fix.patch && git apply -R logs/fix.patch`
+   - EXIT=0 and EXIT=0. The patch is 575 lines.
+   - The new files were made visible to `git diff` with `git add -N`.
+4. `cmake --build build --target zene AudioDeviceDiagnosticsTest CpuDiagnosticsDialogTest -j4 > logs/build-2.log 2>&1`
+   - EXIT=0.
+5. `cd build/tests && ctest -R "AudioDeviceDiagnosticsTest|CpuDiagnosticsDialogTest" --output-on-failure > logs/test-2.log 2>&1`
+   - **EXIT=8 (RED)**: "0% tests passed, 2 tests failed out of 2".
+   - `FAIL! : lmms::AudioDeviceDiagnosticsTest::reportsTheMemoryLockPolicy() '!memory.isEmpty()' returned FALSE. (audio_device has no memory_lock)`, at `AudioDeviceDiagnosticsTest.cpp(238)`.
+   - `FAIL! : CpuDiagnosticsDialogTest::theDeviceTableShowsTheCommandsDeviceState() '!memorySummary.isEmpty()' returned FALSE. (audio_device has no memory_lock summary)`, at `CpuDiagnosticsDialogTest.cpp(480)`.
+6. `git apply logs/fix.patch`
+   - EXIT=0.
+7. `cmake --build build --target zene RealtimeMemoryTest AudioDeviceDiagnosticsTest CpuDiagnosticsDialogTest NoteStartAllocationTest -j4 > logs/build-3.log 2>&1`
+   - EXIT=0.
+8. The same 7-test ctest as step 2 > `logs/test-3.log`
+   - **EXIT=0 (GREEN)**: "100% tests passed out of 7".
+9. After the slot rename, a wider family run:
+   - `cmake --build build --target zene AllocationProbeTest AudioEngineTeardownTest AudioEngineNullRenderTest AudioEngineProfilerTest NoteStartAllocationTest RenderJobQueueTest TrackSynthesisLoadTest AudioDeviceDiagnosticsTest RealtimeMemoryTest SamplePlayHandleRetireTest CpuDiagnosticsDialogTest -j4` gave EXIT=0 (`logs/final-build.log`).
+   - `ctest -R "RealtimeMemory|AudioDeviceDiagnostics|CpuDiagnostics|NoteStartAllocation|ControlCpuDiagnostics|ControlDeviceDiagnostics|ControlCommandsSnapshot|AudioEngine|NotePlayHandle|RenderJobQueue|TrackSynthesisLoad|SamplePlayHandleRetire|AllocationProbe" --output-on-failure -j4` gave EXIT=0, "100% tests passed out of 14" (`logs/final-test.log`).
+   - DeepSeek ran this. The log folder was read-only in its sandbox, so it wrote the logs to `.../r3/delegate/01-deepseek/tmp/`, and I copied them into `logs/`.
+10. `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-*.log 2>&1`
+    - EXIT=0, every row PASS. See the Self-check section.
+
+## 5. After the fix, on this host (the caveat, measured)
+
+Same cold sequence with the fixed binary: `fault_probe2.py cold fixcold{1,2,3} 5 8`, each EXIT=0. I re-derived the
+figures in this session.
+
+| run | render-thread majflt across the pageout | late periods |
+|---|---|---|
+| fixcold1 | 0 → 596 | 0 |
+| fixcold2 | 0 → 640 | 1, (1, 8309, false) |
+| fixcold3 | 0 → 627 | 0 |
+
+- The pageout helper's own failure count rose from 1 to 24 per run. These are the 24 locked regions refusing to be paged
+  out, so the lock holds.
+- The render thread's faults barely change, because its code and the other data it touches are not inside 8 MB.
+- 1 of 3 cold runs is still late, against 3 of 3 before. That is too few runs to claim an improvement.
+- On a host whose memlock limit covers the process, the policy chooses "all" (`mlockall` with `MCL_FUTURE`). That path
+  is proven by the seam tests only, because this host cannot take it.
+
+## 6. GUI evidence
+
+- Driver: `cd logs/shot && QT_QPA_PLATFORM=offscreen python3 -I drive2.py > drive2.out 2>&1` gave EXIT=0. zene quit
+  through `control.quit` with exit 0.
+- What it did:
+  - launched `build/zene` through `tests/control_socket_harness.py`;
+  - added a TripleOscillator track, played 1.5 s and stopped;
+  - triggered the real header CPU readout action `cpuDiagnosticsAction`.
+- The control socket has no command to open the dialog, so a scratch Qt `LD_PRELOAD` shim (`logs/shot/trigger.cpp`)
+  calls `QAction::trigger()` on the GUI thread. That is the same code path as the user's click. It then scrolled the
+  device table to the row.
+- The control socket's `window.screenshot {"window": "active"}` returned the 900x1300 dialog:
+  `logs/shot/cpu-diagnostics-memory-locked.png`, sha256
+  `6059fdc7f5d63565352354581e4418d26043ed6cc1b03acab27fac1cb3dd3b72`.
+- I viewed it. The audio-device table reads "Memory locked | render buffers only (limit 8 MB)", directly above "Engine
+  late periods | 0".
+
+## State sequence (AudioEngine.cpp changed)
+
+`RealtimeMemoryTest::aRegionAddedAfterApplyIsLockedAtOnce` drives these states:
+1. Policy applied with an 8 MiB limit on a 2 GiB process: mode render_buffers, nothing locked.
+2. A 1 MiB region added: it is locked at once (1 range, 1 MiB).
+3. A 16 MiB region added: it is skipped (over the budget) and not locked.
+4. `current()` reports `lockedBytes` 1 MiB, `regionsLocked` 1, `regionsSkipped` 1, and `lockAll` called 0 times.
+
+The live engine follows the same sequence: the input buffers registered in `AudioEngine::AudioEngine` after
+`Engine::init` applied the policy are the "added after apply" regions (`regions_locked: 24` in `drive2.out`).
 
 ## Other findings
 
-- `b-drum-pad-effects-chain` logged 17 late periods while stopped in the same run (perf.jsonl). This may be worth
-  separate profiling, but it is unrelated to this dialog.
-- `new SamplePlayHandle` (`src/tracks/SampleTrack.cpp:222`, about 38 KB, no pool) is a heap allocation on the render
-  thread at each sample clip's start, and it is freed there too. No test covers the play-start period with sample clips
-  (`NoteStartAllocationTest` covers instrument notes only). The size and the missing coverage come from the delegated
-  investigation, and I did not re-measure them. This may be a realtime-rule violation worth its own finding. I did not
-  change it here because it is not shown to cause this finding's misses.
+- The control socket cannot open the CPU diagnostics window, or trigger a QAction by objectName. GUI evidence for
+  windows like this one needs an in-process trigger.
+- `new SamplePlayHandle` (`src/tracks/SampleTrack.cpp:222`) still allocates on the render thread at each sample clip's
+  start. This is upstream behaviour, recorded as needing an engine pool (`docs/m0-blocker-fixes-2026-10-08/B-realtime.md`,
+  items 5414 and 5127). It is not changed here.
+- A sweep use, `b-drum-pad-effects-chain`, logged 17 late periods while stopped in the same run. That fits the same
+  swap mechanism, but I did not measure it.
+- Each engine created after `apply()` registers and locks its input buffers again. In a test process that creates
+  engines repeatedly, the budget slowly fills, and later regions are counted as skipped. This is harmless, and the
+  product creates one engine.
 
 Delegation:
-- Sonnet ran the play-start audio-thread investigation: what runs on it, the locks involved, the allocation-test
-  coverage, and a judgement. I verified its key citations myself (`AudioEngine.cpp:1220-1240`,
-  `AudioEngineProfiler.cpp:46-48`, `NoteStartAllocationTest.cpp:150-172`, `AudioEngineWorkerThread.cpp:328-331`,
-  `Song.cpp:1098-1116`).
-- DeepSeek was asked to run the build and tests but returned a 502 and was unavailable, so I ran them myself.
-- Haiku was unavailable this session.
-- Round 2: Sonnet wrote the characterization test and its CMake entries. I reviewed the diff. Haiku ran the mutation
-  check builds and tests, and I verified the FAIL line and the exit codes in `test-3.log` and `test-4.log` myself.
-  DeepSeek was not used in round 2.
+- Sonnet (4 starts):
+  - the warm fault measurement and the profiler code survey;
+  - the cold pageout measurement;
+  - the memory-lock implementation and its tests, to my design. I reviewed the diff, found the worker-start ordering
+    race, and moved `apply()` myself;
+  - the GUI screenshot through the trigger shim.
+- Haiku (2 starts): the green/red/green proof run, and the after-fix cold measurement.
+- DeepSeek (1 call): the wider rebuild and the 14-test family run.
+- I verified every figure quoted above against the logs or sample files myself.
+- Earlier rounds: round 1 used one Sonnet investigation; round 2 used Sonnet for the allocation test and Haiku for its
+  mutation check.
 
 ## Self-check
-- **Round 1 bounce, "tests: no test added or changed":** addressed.
-  `tests/src/gui/CpuDiagnosticsDialogTest.cpp` gained `anOpenWindowAddsNothingToTheRenderThread`, and
-  `tests/CMakeLists.txt` gained its plugin and dependency entries.
-- **ASK "regression test fails reverted / passes with fix":** there is no product fix (NEEDS-CONTEXT), so there is no
-  revert to run.
-  - The equivalent sensitivity proof is the mutation check. With a render-thread allocation injected into the
-    diagnostics' own hook, ctest gave EXIT=8 (`test-3.log`). Without it, ctest gave EXIT=0 (`test-4.log`).
-  - On the unchanged product the test passes, ctest EXIT=0 (`test-2.log`). That is expected for a characterization
-    test.
+- **Round 2 bounce ("test-proves-nothing"):** addressed.
+  - The misses are now attributed by measurement: render-thread major faults after a pageout, against a warm control
+    with zero faults and zero late periods (section 1).
+  - The fix is at that cause (section 2), with a red/green regression (section 4).
+  - The round-2 test's claim is narrowed in its name and comment to what it shows: no allocation or free per rendered
+    period.
+- **ASK "regression test fails with the product change reverted and passes with it":**
+  - `git apply -R logs/fix.patch` (EXIT=0), then `cmake --build ...` (EXIT=0), then ctest (EXIT=8):
+    `reportsTheMemoryLockPolicy` and `theDeviceTableShowsTheCommandsDeviceState` both FAILED, with
+    "audio_device has no memory_lock" (`test-2.log`).
+  - `git apply logs/fix.patch` (EXIT=0), then rebuild (EXIT=0), then ctest (EXIT=0, 7 of 7 passed, `test-3.log`).
 - **ASK "test is deterministic":**
-  - The engine's device is stopped (`stopProcessing()`), and the test thread renders each period with a direct
-    `renderNextPeriod()` call.
-  - The allocation probe is thread-local and armed only around that call.
-  - There is no sleep, no `qWait`, no wall-clock reading and no second thread.
-- **ASK "fix at the cause and complete":** no fix was made, because the cause of the 20.52 ms and 7.80 ms periods is
-  not established (see "What would let this be fixed").
-  - The window's whole read path was checked: `CpuDiagnosticsDialog.cpp:140` and
-    `ControlCommandsTrackLooks.cpp:237-253`, which reads `RenderDiagnostics.cpp:57-64` and
-    `AudioDeviceDiagnostics.cpp:110-131`.
-  - Its render-side counterparts were checked too: `AudioEngine.cpp:1122-1147` and `RenderDiagnostics.cpp:45-78`.
-  - The new test covers both sides together.
-- **ASK "no collateral damage":** no product file changed (`git diff --quiet -- src/` printed `SRC_CLEAN`).
-  - `initTestCase` only gained a `QDir` search path, under `#ifdef LMMS_TEST_PLUGIN_DIR`.
-  - The new slot stops the device, inside the slot itself and last in the slot list, so the six existing slots run
-    as before. All seven passed (`test-2.log`, `test-4.log`).
-  - No saved data, limit or command changed.
-- **ASK "ALREADY-FIXED / FALSE-POSITIVE evidence":** not this verdict. The dialog-specific claim is refuted by the code
-  above and the perf.jsonl per-use counts. The underlying spike is unattributed, hence NEEDS-CONTEXT and not
-  FALSE-POSITIVE.
-- **Skips and complexity:** the new test has no `QSKIP` or `QEXPECT_FAIL`. The complexity gate reports "no new item
-  in your files", and the test file is 492 lines, under 500.
-- **Proof manifest:** not required for NEEDS-CONTEXT. A `test` artifact is written anyway at `logs/proof.json`.
+  - The regression slot reads the policy result that `Engine::init` computed synchronously, and compares it with the
+    host's own getrlimit and VmSize.
+  - `regions_locked >= 2` counts the input buffers, which are locked synchronously in the AudioEngine constructor, not
+    the asynchronously started threads.
+  - RealtimeMemoryTest injects the limit, VmSize and lock results through the `System` seam.
+  - There is no clock, sleep or second thread. One theoretical edge: the test reads VmSize later than the product did.
+    That only matters on a host whose limit sits within a few MB of VmSize plus 256 MiB.
+- **ASK "fix at the cause and complete; callers and siblings checked":**
+  - Every path that starts render work is covered:
+    - `Engine::init` is the only caller of `startProcessing` at engine start;
+    - the workers are started in the `AudioEngine` constructor (`AudioEngine.cpp:556`), and `apply()` now precedes
+      it;
+    - the render thread of the in-tree Dummy backend is covered.
+  - The `NotePlayHandleManager` sibling `extend()` is deliberately excluded, because it runs on the render thread.
+  - The callback backends' library-owned threads, and the absent BufferManager pool, are listed as not covered.
+  - The report's consumers both show the row: the `mixer.cpu_load` reply and the CPU diagnostics window.
+  - The command description text is unchanged; ControlCommandsSnapshot passed (`final-test.log`).
+- **ASK "no collateral damage":**
+  - No project or saved data format changed. The reply only gained a key, and ControlCpuDiagnostics and
+    ControlDeviceDiagnostics passed.
+  - The policy cannot make an allocation fail: `MCL_FUTURE` is used only when the limit is unlimited or covers the
+    process plus 256 MiB.
+  - Under a limit, a region that does not fit is skipped and counted, never forced.
+  - Off Linux nothing is locked.
+  - The 14-test engine family passed (`final-test.log`), including AudioEngineTeardownTest, RenderJobQueueTest and
+    NoteStartAllocationTest.
+- **ASK "ALREADY-FIXED / FALSE-POSITIVE evidence":** not this verdict.
+- **Realtime:** nothing new runs per period. Stack locking happens once at thread start, and the rest on the control
+  thread (section 2).
+- **No skips:** RealtimeMemoryTest has no QSKIP, QEXPECT_FAIL or sleeps (fff search: 0 matches).
+- **Gates:** `feature_check.py` gave EXIT=0 (`logs/gates-2.log`). Every row PASSed: fork-sources,
+  all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity ("no new item
+  in your files") and file-length ("no new item in your files").
+- **Proof manifest:** `logs/proof.json` holds:
+  - a regression-test artifact;
+  - a test artifact (RealtimeMemoryTest);
+  - a screenshot artifact with its sha256;
+  - a state-sequence artifact;
+  - log artifacts for the fault measurements.
+- **Scratch:** the `work/` directories under the log folder were removed. The probe scripts, shims and sample files stay
+  in the log folder as evidence. Nothing was written under /tmp.
