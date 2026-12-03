@@ -121,6 +121,26 @@ Test matrix (what was run, and what the test covers):
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **EXIT=0**, `RESULT: PASS` - 8 gates PASS (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity "no new item in your files", file-length "no new item in your files") (`gates-3-feature-check.log`) |
 | GUI harness | `QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python3 tests/control-mixing-strip-features.py build/zene` | EXIT=0, `PASS: strip features control-surface driver (every check held)` - `window.input_meters opens the window and answers its meters: ok` (`gui-1-control-mixing-strip-features.log`) |
 
+### Re-verification in the closing session (fresh logs)
+
+The whole chain was re-run in the session that wrote this section, from the committed tree
+(`a89b316fd4`, clean `git status`), so every line below is backed by a log written then. Because the fix is already
+committed, the RED patch is the fix's own product diff (`git diff 30e6778447 fb7c3cec17 -- src/gui/InputChannelMeters.cpp`),
+which is byte-identical to the working-tree diff the earlier table reverted.
+
+| Step | Command | EXIT / result |
+|---|---|---|
+| patch | `git diff 30e6778447 fb7c3cec17 -- src/gui/InputChannelMeters.cpp > <logs>/verify-fix.patch` | EXIT=0, 35 lines |
+| RED revert | `git apply -R <logs>/verify-fix.patch` | EXIT=0, `git status` shows only `M src/gui/InputChannelMeters.cpp` (`verify-revert.log`) |
+| RED build | `cmake --build build --target InputChannelMetersTest -j4` | EXIT=0 (`verify-build-red.log`) |
+| RED run | `cd build/tests && ctest -R '^InputChannelMetersTest$' --output-on-failure` | **EXIT=8**, `FAIL! : ... 'ink.width() + 8 >= advance' returned FALSE. ("Sample - In 3" is 63 px and the window paints 28 px of it)` at `InputChannelMetersTest.cpp(172)` (`verify-test-red.log`) |
+| GREEN re-apply | `git apply <logs>/verify-fix.patch` | EXIT=0, `git status` clean (`verify-reapply.log`) |
+| GREEN build | `cmake --build build --target InputChannelMetersTest zene -j4` | EXIT=0 (`verify-build-green.log`) |
+| GREEN run + capture | `cd build/tests && QT_QPA_PLATFORM=offscreen INPUT_METERS_PROOF_PNG=<logs>/shots/input-meters-caption-verify.png ctest -V -R '^InputChannelMetersTest$'` | **EXIT=0**, `Passed 2.67 sec`; `QINFO ... captured the Input Meters window with window.screenshot, window=active`; sha256 `8caa01f37f477efd1e1565d22f9a6f5e50beb9c813abd1a7b2b5cb1bdb30667a` (`verify-test-green.log`) |
+| family | `cd build/tests && ctest -R '^(InputChannelMetersTest\|MixerStripFeaturesTest\|InputChannelMeterTest\|InputChannelRingTest\|MixerWindowsTest\|MixerMeteringTest\|MixerModesTest)$' -j2 --output-on-failure` | EXIT=0, 7/7 passed (`verify-family.log`) |
+| GUI harness | `QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python3 tests/control-mixing-strip-features.py build/zene` | EXIT=0, `PASS: strip features control-surface driver (every check held)`, `window.input_meters ... ok` (`verify-gui-harness.log`) |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | EXIT=0, `RESULT: PASS`, 8 gates PASS (`verify-feature-check.log`) |
+
 The test was proven in both directions twice: once while it sat in `MixerStripFeaturesTest.cpp`
 (`4b-apply-revert.log` / `test-4b-red-without-fix.log` EXIT=8, `4b-reapply.log` / `test-7-green-final.log` EXIT=0), and
 again after it moved to `InputChannelMetersTest.cpp` (the 4b pair in the table above). An earlier iteration of the test
@@ -136,6 +156,24 @@ call (`window=active`, the product's command from `src/gui/ControlCommandsShell.
 full at the lower left of the window, where the finding's capture showed "ampl.".
 
 ## Self-check
+
+Every item below was re-run in the closing session against the committed tree; the fresh logs are
+`verify-build-red.log`, `verify-test-red.log` (EXIT=8), `verify-build-green.log`, `verify-test-green.log` (EXIT=0),
+`verify-family.log` (EXIT=0, 7/7), `verify-gui-harness.log` (EXIT=0) and `verify-feature-check.log` (EXIT=0). The
+closing-session table above carries the commands and exits.
+
+Answers to the pre-submit ASK items, by name:
+
+- *The regression test fails reverted and passes with the fix, with exit codes* - closing-session table, rows RED run
+  (EXIT=8) and GREEN run (EXIT=0); also the first two bullets below.
+- *The test is deterministic* - third bullet: fixed sizes, compiled-in face, fixed strings and channel, synchronous
+  `grab()`; no clock, sleep, timer or random.
+- *The fix is at the cause and complete* - fourth bullet: one lambda paints both rows, the elision budget is the drawn
+  rectangle's width, `room <= 0` guards an off-row column.
+- *No collateral damage* - fifth bullet: no save/load, model, command, undo or journal code touched; the seven-test
+  family and the pre-existing input-meters assertion stay green.
+- *Verdict evidence for ALREADY-FIXED / FALSE-POSITIVE* - first and last bullets: the base tree's
+  `src/gui/InputChannelMeters.cpp:139-140` still cuts the caption, so the verdict is FIXED, not one of those.
 
 - **Verdict REAL, with the code that shows it.** `src/gui/InputChannelMeters.cpp:139-140` at base `30e6778447`: a
   66 px elision (`BarWidth * 3`) drawn into a 28 px rectangle (`BarWidth + Gap`) with `Qt::TextWordWrap`. The RED run
