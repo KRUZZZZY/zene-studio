@@ -80,7 +80,10 @@ struct PluginHostChunkingStats
 class LMMS_EXPORT PluginHostChunkingCounters
 {
 public:
-	//! One process() request, on the audio thread.
+	//! One process() request, on the audio thread. A nonpositive `frames` is not
+	//! a request (both host paths answer frames <= 0 before a plug-in is asked
+	//! anything) and records nothing - it must never reach the unsigned totals,
+	//! where it would wrap instead of count.
 	void recordRequest(std::int64_t frames, std::int64_t preparedBlock);
 	//! One plug-in process() call, on the audio thread.
 	void recordChunk();

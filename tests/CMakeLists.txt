@@ -2428,6 +2428,15 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
+# Cluster new-p10-304-port: the chunking counters' own contract. recordRequest() takes the request's
+# frame count as std::int64_t and adds it to std::uint64_t totals with a plain cast, so a negative
+# count used to add UINT64_MAX to `frames` - the figure `plugin.host_chunking` reports. The guard
+# sits where the cast is, and this test drives the counters' public API directly: no plug-in, no
+# engine, no clock, so it runs on every platform. Registered LAST for the same reason as the tests
+# above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
+# only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/core/PluginHostChunkingTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)
