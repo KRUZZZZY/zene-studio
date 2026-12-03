@@ -39,13 +39,28 @@ namespace lmms
 namespace
 {
 
+/*! @a a + @a b, held at the 64-bit limits instead of overflowing. A project file's `loopoffset` is read with no
+ *  bound on it, and the sum it takes part in (in-point + offset + frames elapsed) is formed on the render thread,
+ *  where a signed overflow is undefined behaviour. A sum that cannot be represented has no frame position; `fold`
+ *  then puts the pass inside the loop, whose own range is checked against the clip's window. */
+std::int64_t saturatedAdd(std::int64_t a, std::int64_t b)
+{
+	if (b > 0 && a > std::numeric_limits<std::int64_t>::max() - b) { return std::numeric_limits<std::int64_t>::max(); }
+	if (b < 0 && a < std::numeric_limits<std::int64_t>::min() - b) { return std::numeric_limits<std::int64_t>::min(); }
+	return a + b;
+}
+
 /*! Whether @a frames source frames from @a start lie inside the clip's trimmed window [sourceIn, sourceOut): a loop
  *  outside it would play audio the trim excluded. The window never exceeds the buffer, so this also bounds the loop by
- *  the file. Both operands are 64-bit (frames is at most f_cnt_t's range), so the sum cannot overflow. */
+ *  the file. The END is compared as a DISTANCE, never as a sum: `loopfrom` and `loopframes` are read from a project
+ *  file as 64-bit values, so `start + frames` can overflow a signed 64-bit integer - undefined behaviour, and on this
+ *  compiler a wrapped negative value that passed `<= sourceOut` (cluster new-p14-440-port). */
 bool insideWindow(const SampleClip& clip, std::int64_t start, std::int64_t frames)
 {
 	const SampleWindow own = clip.sampleWindow();
-	return start >= static_cast<std::int64_t>(own.sourceIn) && start + frames <= static_cast<std::int64_t>(own.sourceOut);
+	const auto in = static_cast<std::int64_t>(own.sourceIn);
+	const auto out = static_cast<std::int64_t>(own.sourceOut);
+	return start >= in && start <= out && frames <= out - start;
 }
 
 bool comped(const SampleClip& clip)
@@ -100,9 +115,15 @@ std::int64_t elapsedFrames(const SampleClip& clip, TimePos at)
 
 std::int64_t fold(const ClipEdits& edits, std::int64_t position)
 {
-	const std::int64_t end = edits.audioLoopStart + edits.audioLoopFrames;
-	if (edits.audioLoopFrames <= 0 || position < end) { return std::max<std::int64_t>(0, position); }
-	return edits.audioLoopStart + (position - edits.audioLoopStart) % edits.audioLoopFrames;
+	const std::int64_t start = edits.audioLoopStart;
+	const std::int64_t frames = edits.audioLoopFrames;
+	// A range whose end does not fit the frame count it is stored in is not a loop - a project file can name one
+	// (cluster new-p14-440-port). There is no end to fold at, and start + frames would overflow.
+	if (frames <= 0 || start > std::numeric_limits<std::int64_t>::max() - frames) { return std::max<std::int64_t>(0, position); }
+	const std::int64_t end = start + frames;
+	if (position < end) { return std::max<std::int64_t>(0, position); }
+	// Here position >= end > start, so the difference is representable however large the stored position is.
+	return start + (position - start) % frames;
 }
 
 SampleWindow window(const SampleClip& clip, TimePos at)
@@ -178,7 +199,8 @@ bool rotated(const SampleClip& clip, int amountTicks, ClipEdits* edits, bool* tu
 	const std::int64_t first = elapsedFrames(clip, clip.startPosition());
 	if (!rotationLoop(clip, first, &after, error)) { return false; }
 	// The source frame the clip's first tick plays now; a rotation by A plays, at every tick, what A earlier did.
-	const std::int64_t now = fold(after, in + after.audioLoopOffset + first);
+	// The offset is the project file's, so the sum is held at the 64-bit limits rather than overflowing.
+	const std::int64_t now = fold(after, saturatedAdd(saturatedAdd(in, after.audioLoopOffset), first));
 	if (now < after.audioLoopStart)
 	{
 		*error = QStringLiteral("the clip starts before its loop, and that part does not repeat: only content that loops "
@@ -206,7 +228,10 @@ void SamplePlayHandle::snapshotAudioLoop(const SampleClip* clip, const SampleWin
 	const ClipEdits& edits = clip->clipEdits();
 	const auto in = static_cast<std::int64_t>(clip->sampleWindow().sourceIn);
 	const std::int64_t elapsed = static_cast<std::int64_t>(window.sourceIn) - in;
-	const std::int64_t first = audioloop::fold(edits, in + edits.audioLoopOffset + elapsed);
+	// The pass's first frame: in-point + offset + the frames it has already elapsed, with the stored offset held at
+	// the 64-bit limits (a project file can name one no frame position holds). fold then lands inside the loop,
+	// whose range engaged() has checked against the window, so the Sample's int frame points below are in its buffer.
+	const std::int64_t first = audioloop::fold(edits, saturatedAdd(saturatedAdd(in, edits.audioLoopOffset), elapsed));
 	m_loopSample.emplace(*m_sample);
 	m_loopSample->setAllPointFrames(0, static_cast<int>(m_loopSample->sampleSize()), static_cast<int>(edits.audioLoopStart),
 		static_cast<int>(edits.audioLoopStart + edits.audioLoopFrames));

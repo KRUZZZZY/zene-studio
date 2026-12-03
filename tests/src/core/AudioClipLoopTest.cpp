@@ -415,6 +415,56 @@ private slots:
 		QCOMPARE(after.audioLoopOffset, magnitude % span);
 	}
 
+	/*! cluster new-p14-440-port: the two loop bounds a project file stores as 64-bit source frames can name a range
+	 *  whose END does not fit the type. `insideWindow` compared `start + frames`, a signed overflow (undefined
+	 *  behaviour: on this compiler the wrapped negative end passed `<= sourceOut`), so the range counted as
+	 *  "engaged" and its bounds were narrowed into the Sample's `int` frames - frames `Sample::render` reads with no
+	 *  bounds check in `Loop::On`. A range no frame position can hold is not a loop: nothing engages, `fold` names
+	 *  the position itself (there is no end to fold at), and the clip plays the audio it plays without a loop. */
+	void aLoopRangeTheStoredFrameCountCannotHoldDoesNotPlay()
+	{
+		SampleClip* subject = buildSong(160);
+		const QByteArray plain = render();
+		QDomDocument doc;
+		QDomElement parent = doc.createElement(QStringLiteral("track"));
+		QDomElement element = subject->saveState(doc, parent);
+		const auto lastFrame = std::numeric_limits<std::int64_t>::max();
+		element.setAttribute(QStringLiteral("loopfrom"), QString::number(lastFrame - 16));
+		element.setAttribute(QStringLiteral("loopframes"), QStringLiteral("64"));
+		element.setAttribute(QStringLiteral("loopoffset"), QString::number(lastFrame - 32));
+		subject->restoreState(element);
+		// The project file's own values, loaded as they were written: the loader is not the place that bounds a loop.
+		QCOMPARE(subject->clipEdits().audioLoopStart, lastFrame - 16);
+		QCOMPARE(subject->clipEdits().audioLoopFrames, std::int64_t{64});
+		QVERIFY(!audioloop::engaged(*subject));
+		QCOMPARE(audioloop::fold(subject->clipEdits(), std::int64_t{1000}), std::int64_t{1000});
+		QCOMPARE(render(), plain);
+	}
+
+	/*! cluster new-p14-440-port: the stored rotation offset is added to the in-point and to the frames a pass has
+	 *  already elapsed, on the render thread. The offset is read from the project file unconstrained, so that sum can
+	 *  leave the 64-bit range (undefined behaviour); the wrapped negative position folded to frame 0, the clip's
+	 *  intro - outside the loop the project authored. Held at the limit it cannot pass, the pass starts on a frame of
+	 *  the loop's own audio. */
+	void aLoopOffsetTheStoredFrameCountCannotHoldStaysInsideTheLoop()
+	{
+		SampleClip* subject = buildSong(160);
+		const std::int64_t step = std::llround(kStepTicks * framesPerTick());
+		ClipEdits edits = subject->clipEdits();
+		edits.audioLoopStart = 4 * step + step / 2;  // the loop is the middle of step 4 to the middle of step 7
+		edits.audioLoopFrames = 3 * step;
+		edits.audioLoopOffset = std::numeric_limits<std::int64_t>::max();
+		subject->setClipEdits(edits);
+		QVERIFY(audioloop::engaged(*subject));  // the range itself is playable; only the offset is absurd
+		// A pass that begins 16 ticks into the clip: the frames it has elapsed are what carries the sum past 2^63.
+		const auto from = static_cast<f_cnt_t>(std::llround(16 * framesPerTick()));
+		SamplePlayHandle handle(subject, SampleWindow(from, static_cast<f_cnt_t>(from + 3 * step)));
+		std::vector<SampleFrame> buffer(64, SampleFrame(0.f, 0.f));
+		handle.play(std::span<SampleFrame>(buffer));
+		QVERIFY2(buffer[2][0] >= stepLevel(4) - 0.003f && buffer[2][0] <= stepLevel(7) + 0.003f,
+			qPrintable(QStringLiteral("the pass began outside its loop, at level %1").arg(buffer[2][0])));
+	}
+
 private:
 	static Song* song() { return Engine::getSong(); }
 
