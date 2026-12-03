@@ -33,10 +33,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <vector>
 
 #include <QJsonArray>
 
 #include "AutomatableModel.h"
+#include "ControlDeviceSupport.h"
 #include "ControlVocabulary.h"
 #include "EffectChain.h"
 #include "Engine.h"
@@ -247,6 +249,18 @@ QJsonObject rackState(MixerChannel* channel, Rack& rack)
 		entry.insert(QStringLiteral("chain"), i);
 		entry.insert(QStringLiteral("devices"),
 			chain != nullptr ? static_cast<int>(chain->effects().size()) : 0);
+		// Rune W3: the devices themselves, in slot order - the rows dsp.get_state reports for a channel's own chain
+		// (fx-<n> id, plug-in, names, enabled, wet, parameters with their values). `devices` stays the count.
+		QJsonArray deviceList;
+		if (chain != nullptr)
+		{
+			const std::vector<Effect*>& effects = chain->effects();
+			for (int slot = 0; slot < static_cast<int>(effects.size()); ++slot)
+			{
+				deviceList.append(controlEffectJson(effects[static_cast<std::size_t>(slot)], slot));
+			}
+		}
+		entry.insert(QStringLiteral("device_list"), deviceList);
 		chains.append(entry);
 	}
 	out.insert(QStringLiteral("chains"), chains);

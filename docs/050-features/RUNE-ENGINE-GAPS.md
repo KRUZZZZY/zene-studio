@@ -267,3 +267,8 @@ against the interface build and `zene --engine`.
   `pattern.get_state` rows and `pattern.track_add` report `soloed` beside `muted`. Every other `track.*` command
   still resolves song tracks only (most move, remove or restructure a track, with song-scoped undo), and for a
   Pattern Editor id its `not_found` now says so instead of "no track trk-N". Test: `pattern-track-commands`.
+- **`rack.get_state` lists each chain's devices** (W3): `chains[].device_list`, in slot order, the rows
+  `dsp.get_state` reports (fx-<n> id, plug-in, names, enabled, wet, parameters with their values); `devices` stays
+  the count. Chain 0 is the channel's own chain. Not done: addressing a parallel chain's device from
+  `plugin.param_set` / `plugin.bypass` (an optional `chain` in the shared device resolver; about forty commands
+  use it). Test: `rack-chain-devices`.

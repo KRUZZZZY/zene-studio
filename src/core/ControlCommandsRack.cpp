@@ -121,9 +121,11 @@ void registerRackGetState(ControlRegistry& registry)
 	cmd.id = QStringLiteral("rack.get_state");
 	cmd.group = QStringLiteral("rack");
 	cmd.verb = QStringLiteral("get_state");
-	cmd.description = QStringLiteral("One mixer channel's rack: every chain with its device count, "
-		"the chain selector, and every macro and key/velocity zone with its targets. 'channel' is "
-		"a ch-<n> id.");
+	cmd.description = QStringLiteral("One mixer channel's rack: every chain with its device count "
+		"(`devices`) and the devices themselves in slot order (`device_list`: the rows dsp.get_state "
+		"reports - fx-<n> id, plug-in, names, enabled, wet, parameters and their values; chain 0 is the "
+		"channel's own chain), the chain selector, and every macro and key/velocity zone with its "
+		"targets. 'channel' is a ch-<n> id.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("channel"), stringProperty()},
 	}, {QStringLiteral("channel")});

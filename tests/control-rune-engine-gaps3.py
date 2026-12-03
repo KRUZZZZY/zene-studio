@@ -25,6 +25,8 @@ audio, a throwaway HOME, nothing audible, nothing beyond the machine. Every chec
                           own tracks by the ids pattern.get_state lists (W3; they answered "no track trk-N (the song
                           has M)"), each undoable; a solo there is among the editor's tracks and leaves the song's
                           alone; a command that restructures (track.remove, track.move) still refuses, and says why.
+ 7. rack-chain-devices    rack.get_state lists each chain's devices (`device_list`, the rows dsp.get_state reports),
+                          a parallel chain's included (W3: only a count per chain was readable).
 
 Usage: control-rune-engine-gaps3.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -352,6 +354,53 @@ def check_pattern_track_commands(session, recorder, instance):
                    refused(gone, "not_found", "no track trk-99999"), "%r" % (gone,))
 
 
+def two_effects(session):
+    """The catalogue ids of two built-in effects, by name."""
+    listed = session.result("plugin.list", {"kind": "effect", "loadable_only": True}).get("devices") or []
+    devices = {d.get("name"): d.get("id") for d in listed if d.get("format") == "builtin"}
+    names = [name for name in ("amplifier", "bassbooster") if name in devices]
+    return [devices[name] for name in (names + sorted(devices))[:2]]
+
+
+def rack_chains(session, channel):
+    """rack.get_state's chains, each with a device_list that is a list (None when the field is missing)."""
+    chains = (session.result("rack.get_state", {"channel": channel}).get("chains") or []) + [{}, {}]
+    return chains[:2]
+
+
+def rack_own_chain_and_undo(session, recorder, channel, own_list, own):
+    """Chain 0's row is dsp.get_state's row for the channel; the undo of a load empties the parallel chain's list."""
+    own_rows = session.result("dsp.get_state", {"target": channel}).get("chains", [{}])[0].get("devices") or [{}]
+    recorder.check("rack-chain-devices: chain 0's row is the row dsp.get_state reports for the channel",
+                   [(own_list + [None])[0], own_rows[0].get("id")] == [own_rows[0], own.get("id")],
+                   "rack=%r dsp=%r" % ([r.get("id") for r in own_list], own_rows[0].get("id")))
+    session.result("control.undo")
+    after = rack_chains(session, channel)[1]
+    recorder.check("rack-chain-devices: after the load's undo the parallel chain lists nothing",
+                   [after.get("device_list"), after.get("devices")] == [[], 0], "%r" % (after,))
+
+
+def check_rack_chain_devices(session, recorder, instance):
+    """rack.get_state lists every chain's devices, a parallel chain's included."""
+    effects = two_effects(session)
+    recorder.check("rack-chain-devices: two effects to load", len(effects) == 2, "%r" % (effects,))
+    channel = session.result("mixer.add_channel").get("channel")
+    own = session.result("plugin.load", {"target": channel, "device": effects[0]})
+    session.result("rack.add_chain", {"channel": channel})
+    parallel = session.result("plugin.load", {"target": channel, "device": effects[1], "chain": 1})
+    chains = rack_chains(session, channel)
+    lists = [chain.get("device_list") or [] for chain in chains]
+    recorder.check("rack-chain-devices: every chain has device_list, and devices is still the count",
+                   [[chain.get("devices") for chain in chains], [len(rows) for rows in lists]] == [[1, 1], [1, 1]],
+                   "chains=%r" % ([(c.get("chain"), c.get("devices"), type(c.get("device_list")).__name__) for c in chains],))
+    row = (lists[1] + [{}])[0]
+    recorder.check("rack-chain-devices: the parallel chain's device is the one plugin.load put there, with its parameters",
+                   [row.get("id"), row.get("index"), row.get("plugin"), row.get("enabled"), len(row.get("parameters") or []) > 0]
+                   == [parallel.get("id"), 0, parallel.get("plugin"), True, True],
+                   "row=%r loaded=%r" % ({k: v for k, v in row.items() if k != "parameters"}, parallel))
+    rack_own_chain_and_undo(session, recorder, channel, lists[0], own)
+
+
 CHECKS = [
     ("notes-unchanged-undo", check_notes_unchanged_undo),
     ("notes-size", check_notes_size),
@@ -359,6 +408,7 @@ CHECKS = [
     ("snap-point", check_snap_point),
     ("link-sync-controllers", check_link_sync_controllers),
     ("pattern-track-commands", check_pattern_track_commands),
+    ("rack-chain-devices", check_rack_chain_devices),
 ]
 
 
