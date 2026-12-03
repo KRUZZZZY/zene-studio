@@ -27,7 +27,7 @@ What changed in round 2:
    the committed product diff reverted -> RED (ctest exit 8, the case exit 1) -> restored -> GREEN
    (ctest exit 0, the case exit 0), family 9/9, gates 8/8, and the form photographed again. The screenshot is
    byte-identical to round 1's (`53d2ab3d…`), because the fix and the picture have not changed.
-3. `git status` is clean and both evidence files are committed with this report.
+3. `git status` is clean and the three evidence files are committed with this report.
 
 ## Verdict: REAL (reproduced this session, on this branch)
 
