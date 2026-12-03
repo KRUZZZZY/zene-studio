@@ -1,182 +1,156 @@
-FIXED
+FALSE-POSITIVE
 
-# gui-1202-session-b-lua-require-sibling-module-b09-4a2f1a27cf19 — the Run Script picker can appear behind the main window
+# gui-1202-session-b-lua-require-sibling-module-b09-4a2f1a27cf19 — the Run Script picker does not open behind the main window
 
-## Verdict: REAL, fixed at the cause
+Round 2. Round 1 shipped `FileDialog::showEvent` (`raise()` + `activateWindow()`) plus a test that read the
+property that `showEvent` set; the reviewer sent it back as `test-proves-nothing` and asked for the picker to be
+exercised on a display that can observe stacking, with the fix adjusted if the observation shows it is not needed.
+I did that. On a window-manager-less X server, `File > Run Script` already leaves the picker **on top of the main
+window** with no product change at all, and it does so identically with and without the round-1 change. The
+observation therefore says the fix is not needed: round 1's product change and its test are reverted, and the
+product files are back to the base commit.
 
-The finding is right about the mechanism. `FileDialog` (the product's own `QFileDialog`) built the picker and
-entered `exec()` without ever showing, raising or activating it: the only show was the one **inside**
-`QDialog::exec()`, which happens after the dialog is already modal, and nothing asked the window system to put it
-above the window it belongs to or to give it the keyboard. As found, `src/gui/modals/FileDialog.cpp` was 200 lines
-with no `showEvent`, no `raise()` and no `activateWindow()`; every entry point went straight to `dialog.exec()`:
+## 1. The sweep's own stacking read contradicts its verdict
 
-| Entry point | Before this change | Now |
-| --- | --- | --- |
-| File > Run Script (`src/gui/MainWindow.cpp:382` declares the entry with `controlCommand` `script.run`) | `src/gui/MainWindow.cpp:1096-1098` → `FileDialog::getOpenFileName` → `dialog.exec()` | the same call; the dialog raises itself on the show `exec()` performs |
-| `FileDialog::getOpenFileName` | `src/gui/modals/FileDialog.cpp:152`, exec at `:161` | `:152` / `:161` |
-| `FileDialog::getExistingDirectory` | `:138`, exec at `:146` | `:138` / `:146` |
-| `FileDialog::openAudioFile` (sample editor, waveform loading) | `:177` → `exec()` | `:177` |
-| callers that `exec()` a `FileDialog` themselves (File > Open Project `src/gui/MainWindow.cpp:1078-1082`, and `:2184`; `tests/reference/GigPlayer/GigPlayer.cpp:1027`, `tests/reference/Sf2Player/Sf2Player.cpp:1186`) | the same missing raise | covered by the same `showEvent`, no caller changed |
+The sweep's evidence for this finding is `shot-32.png`/`shot-33.png` and the window list it took between them
+(`/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-60/chunk-07/`). Its own tooling, on
+its own no-window-manager screen, reported:
 
-A desktop's window manager raises and focuses a dialog on its own, which is why the picker looked right in normal
-use. The sweep runs Xvfb with **no window manager**, where a window is raised or focused only because a client
-asks: `docs/qwen-fixes-2026-10/cluster-gui-1105-main-pop-out-the-arranger-panel.md:21-24` records that environment,
-and the offscreen harness this repo's CTests run on says the same thing out loud — `This plugin does not support
-raise()` (`logs/test-green-4.log`). The picker asked for nothing.
+```
+0x200011  MAIN 'Untitled - Zene Studio 0.4.0-alpha.9846+4a2f1a2' at 0,0 size 1600x1000
+0x200050  'Run Lua Script' at 471,246 size 639x428
+```
 
-**What I could and could not reproduce here.** The reported symptom is a *stacking order*, and this box has no
-window manager to produce one (no Xvfb, no xdotool — `command -v` output in `logs/probes/`; the CTests run
-`QT_QPA_PLATFORM=offscreen`). I measured what the offscreen platform does with scratch programs
-(`logs/probes/probe*.cpp` and their `.out`): it activates a dialog by itself as soon as it is shown, and its
-platform plugin refuses `raise()` outright. So a test that compares two windows' stacking order cannot be written
-here, and would be a lie if it claimed to. What the regression holds is the request the finding names — the picker
-raises and activates itself **as it is shown, before it takes over** — which is the fix, on every entry point.
+(`events.jsonl` line 70, the command `gui.py windows`.)
 
-## The fix
+- `gui.py` prints that list through `windows_text()` (`gui.py:397`), which keeps the order `xwin.py list` returns.
+- `xwin.py` returns top-level windows **bottom to top** — `xwin.py:48`, `return out   # bottom to top: the last one
+  is on top` — and it only lists windows whose map state is `IsViewable` (`xwin.py:35`).
 
-`src/gui/modals/FileDialog.cpp:121-135` — `FileDialog::showEvent`, declared at `include/FileDialog.h:63`:
+So at the moment the sweep called the picker "hidden behind the main window", the main window was first and the
+picker second: the picker was **mapped and above the main window**. The remaining lines of the same sequence
+(`events.jsonl` 63-72) show what shot 32 really captured: `mark` + `Ctrl+Shift+R` + `shot-30.png` (no picker —
+the shortcut opened nothing in that run), `click 31 15` + `shot-31.png` (the File menu), `click 91 393` +
+`shot-32.png` (the click that opens the picker), then `windows`, then `raise` + `shot-33.png`. Shot 32 is the
+capture taken *immediately* after the click that created the picker; section 3 measures that state.
 
-    void FileDialog::showEvent(QShowEvent* event)
-    {
-        QFileDialog::showEvent(event);
-        raise();
-        activateWindow();
-    #ifdef LMMS_TESTING
-        setProperty(kShownOnTopProperty, true);
-    #endif
-    }
+## 2. Reproduced here, with round 1's product change reverted
 
-The window is mapped by the time this event arrives, so this is the first moment a picker *can* be raised; it is
-also the show `exec()` performs, so the request is made before the modal loop starts. It is the same
-raise-and-activate `ClipEffectsDialog` (`src/gui/ClipEffectsDialog.cpp:138`), `SafeStartPrompt`
-(`src/gui/SafeStartPrompt.cpp:103`), `PluginQuarantineDialog` (`src/gui/PluginQuarantineMenu.cpp:206`) and a dozen
-other Zene windows already do, and it covers the four entry points and the three callers that `exec()` a
-`FileDialog` themselves without touching any of them.
+Environment (the sweep's own: an X server with no window manager):
 
-Why not "show first, then `exec()`", which is the more obvious shape: measured, it breaks the widget system's
-modality bookkeeping — with a pre-show, `QApplication::activeModalWidget()` is **null while the modal dialog is
-up** (`logs/probes/probe4.out`), because `QWidgetPrivate::show_helper` is what registers the modal window and it
-returns early for an already-visible widget. `AafImportMenuTest`, `SlicerTSampleSwapGuiTest`,
-`SampleEditorDialogTest` and `ReferenceProjectPanelTest` all answer pickers by polling `activeModalWidget()`.
-The `showEvent` shape leaves that untouched (`logs/probes/probe6.out`: `activeModalWidget=QFileDialog` while the
-picker waits).
+```
+Xvnc :97 -geometry 1600x1000 -depth 24 -rfbport 5997 -localhost -SecurityTypes None -AlwaysShared -nolisten tcp -noreset -extension GLX
+```
 
-The dynamic property `pickerShowOnTop` is the test seam, compiled only under `LMMS_TESTING`
-(`src/gui/modals/FileDialog.cpp:44-49`), the same convention as `include/FileBrowser.h:156-173`. It exists because
-the offscreen platform keeps no stacking order to read.
+with `LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa`; `xdpyinfo -display :97` answers. The driver is
+`logs/harness/xdrive.py`: it starts `build/zene` with `QT_QPA_PLATFORM=xcb DISPLAY=:97`, clicks the real `File`
+menu entry at (30,12) and then the real "Run Script…" item at (75,393) with libXtst — the same synthetic-click
+route the sweep's `gui.py` uses — then reads the X server's stacking order with the sweep's own
+`xwin.py list :97` and captures the **whole screen** with `import -display :97 -window root`.
 
-## The regression test
+With round 1's product change reversed (`git apply -R fix.patch`, rebuild, `build-1-reverted.log` `EXIT=0`):
 
-`tests/src/gui/FileDialogRaiseTest.cpp`, registered in `tests/CMakeLists.txt` (`LMMS_TESTS` + the offscreen
-property line), `tests/fork-sources.txt` and `tests/all-sources.txt`. It drives the product's own entry points —
-the **File > Run Script menu entry** (found by its `controlCommand` property, not the `script.run` command behind
-it), and the three static helpers — and answers the pickers they open; the reported one is also rendered with the
-product's own `window.screenshot`.
+```json
+"stacking_bottom_to_top": ["Untitled - Zene Studio 0.4.0-alpha.10043+c443779", "zene", "zene", "zene", "zene", "Run Lua Script"],
+"on_top": "Run Lua Script"
+```
 
-- `theRunScriptPickerShowsItselfOnTop` (:239) — the reported case. It triggers the File > Run Script menu entry,
-  and while the picker waits asserts it is on screen, that it raised and activated itself, and (capture run) that
-  the PNG `window.screenshot {window: "active"}` wrote is the picker's own size. **RED before the fix.**
-- `theStaticEntryPointsShowTheirPickerOnTop` (:268, data-driven) — `getOpenFileName`, `getExistingDirectory`,
-  `openAudioFile`: the sibling entry points, each the same show. Also asserts a cancelled picker answers no path.
-- `answeringThePickerStillReturnsWhatItPicked` (:285) — the functional side: a picker answered with a real
-  `pick-me.lua` returns that file's name and directory (normal path), and the cancel path returns nothing
-  (failure path). This one passes before and after; it is the collateral-damage guard.
+(`logs/harness/unfixed-run-script/result-run-script.json`; whole screen `logs/harness/unfixed-run-script/02-run-script.png`,
+sha256 `aefc64e3f07b803f9ad01d490e4f5c4bc95c1e6769af4d47ab0026e442dd36ae` — the picker painted on top of the
+arranger, no window raised by hand.)
 
-Test matrix: normal path (a file is picked and returned); failure/cancel (nothing returned, nothing opened);
-exhaustion (the answer hook is bounded — `PickerAnswer::tick`, `:174`, stops after 2000 ticks, so a picker that
-never opens fails the case instead of hanging the suite; proven by the earlier hung run below, which was fixed
-rather than skipped); reconfiguration (the same show covers all four entry points, driven as four separate
-cases); audio thread (nothing added — GUI-thread window calls only, no control command, no undo step, no project
-or save-format change); platforms (Qt 5.15 and Qt 6: `QShowEvent`, `QWidget::raise/activateWindow`,
-`QTimer::singleShot(0, qApp, …)`, `QPointer`, `QApplication::activeModalWidget`; no Qt-6-only API; the only new
-include on the product side is `<QShowEvent>`).
+The same run with round 1's change in place produced the same stack and the same picture
+(`logs/harness/fixed-run-script/`, sha256 `b076fc54654e65015c390f1ff41c2d6dc31c03fc68ceb8b7a561fafd27ae1a06`). The change makes no
+difference to stacking, so no behavioural test can fail without it.
 
-## Evidence
+## 3. What shot 32 really was: a mapped window that had not painted yet
 
-All logs are in
-`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-b-lua-require-sibling-module-b09-4a2f1a27cf19.r1/logs`.
-Commands ran from the worktree unless the directory is stated as `build/tests`.
+`logs/harness/xquick.py` clicks the same `File > Run Script` item and then takes a burst of whole-screen captures,
+reading the X stack after each one. **Nothing raises any window.** First frame, 0.18 s after the click
+(`logs/harness/unfixed-paint-timing/result.json`):
 
-| Step | Command | Exit | Result |
-| --- | --- | --- | --- |
-| configure (new test target) | `cmake --build build --target cmake_check_build_system` (`configure-2.log`) | 0 | `-- Generating done`; a plain `cmake -S . -B build` is refused by the lane guard (`configure-1.log`, exit 97) |
-| build RED | `cmake --build build --target FileDialogRaiseTest -j4` (`build-red-4.log`) | 0 | the test compiles against the unfixed product (it only reads a property) |
-| **RED test** | `ctest -R '^FileDialogRaiseTest$' --output-on-failure` (`test-red-3.log`) | **8** | `Totals: 2 passed, 5 failed`; all five on `'answer.facts.shownOnTop' returned FALSE` — the picker was shown without raising or activating itself |
-| build GREEN | `cmake --build build --target zene FileDialogRaiseTest -j4` (`build-green-1.log`, then `build-green-4.log`) | 0 | |
-| GREEN test | `ctest -R '^FileDialogRaiseTest$' --output-on-failure` (`test-green-4.log`) | **0** | `Totals: 7 passed, 0 failed` |
-| capture (the GUI artifact) | `QWEN_CAPTURE_DIR=<logs>/shots ./FileDialogRaiseTest` (`test-capture-3.log`) | **0** | `Totals: 7 passed`, `shotIsThePicker` green, `shots/run-script-picker.png` written |
-| **PROOF, product change written and reverted** | `git diff -- include/FileDialog.h src/gui/modals/FileDialog.cpp > <logs>/fix.patch` then `git apply -R <logs>/fix.patch` (`proof-1-steps.log`) | **0**, **0** | `fix.patch` is 74 lines; `git status --short` for those two files prints nothing afterwards |
-| PROOF build (reverted product) | `cmake --build build --target zene FileDialogRaiseTest -j4` (`build-proof-red.log`) | 0 | |
-| **PROOF RED (final test, unfixed product)** | `ctest -R '^FileDialogRaiseTest$' --output-on-failure` (`test-proof-red.log`) | **8** | `Totals: 2 passed, 5 failed`, every failure on `shownOnTop` |
-| **PROOF restore** | `git apply <logs>/fix.patch` (`proof-2-apply.log`) | **0** | both product files `M` again |
-| PROOF build (fixed product) | `cmake --build build --target zene <9 plugins> FileDialogRaiseTest <7 gui tests> -j4` (`build-proof-green.log`) | 0 | every target that includes `include/FileDialog.h` |
-| **PROOF GREEN** | `QWEN_CAPTURE_DIR=<logs>/shots ./FileDialogRaiseTest` (`test-capture-green.log`, inside `proof-2-apply.log`) | **0** | `Totals: 7 passed, 0 failed` |
-| header rebuild (every target that includes `include/FileDialog.h`) | `cmake --build build --target zene audiofileprocessor gigplayer patman sf2player sfzplayer slicert tripleoscillator vestige vstbase FileDialogRaiseTest SampleEditorDialogTest SlicerTSampleSwapGuiTest ReferenceProjectPanelTest AafImportMenuTest VideoClipsGuiTest NewProjectPromptTest DrumRackPanelTest -j4` (`build-header-rebuild-1.log`) | 0 | |
-| family (the FileDialog users and neighbours) | from `build/tests`: `ctest -R '^(FileDialogRaiseTest\|SampleEditorDialogTest\|SlicerTSampleSwapGuiTest\|VideoClipsGuiTest\|NewProjectPromptTest\|DrumRackPanelTest)$' --timeout 120 --output-on-failure` (`test-family-2.log`) | **0** | 6/6 |
-| gates | `FEATURE_CHECK_LOG_DIR=<logs>/gates python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-1.log`) | **0** | `RESULT: PASS`, 8/8 |
+```json
+{"frame": 1, "seconds_after_click": 0.18, "new_window_stack_index": 5, "top_of_stack": "Run Lua Script",
+ "picker_pixels_vs_before_click": 653}
+```
 
-The capture, `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-b-lua-require-sibling-module-b09-4a2f1a27cf19.r1/logs/shots/run-script-picker.png`,
-`sha256 75de3315494e9571d1d6061cf83c43f09a22c1a90eed2dc6a62148ff01ccceec`, 37012 bytes: the Run Script picker the
-menu entry opened, with its `Lua scripts (*.lua)` filter, written by the product's own
-`window.screenshot {window: "active"}` command from inside the picker's modal loop.
+The picker is already the **top of the stack** (index 5 of 6, and `top_of_stack` is the picker), while only 653 of
+its 635x428 = 271,780 pixels differ from the capture taken before the click — the arranger is still what the screen
+shows in its rectangle. Next frame, 0.40 s: `"picker_pixels_vs_before_click": 14095`, i.e. the picker has painted
+itself, with no restack in between (`frame-00.png` before the click, `frame-01.png` at 0.18 s, `frame-02.png` at
+0.40 s). Shot 32 is exactly that first state: on top, not yet painted. The sweep's `raise` did not expose the
+picker; the following ~1 s of its own event loop did.
 
-Commits on `bugs/qwen-gui-1202-session-b-lua-require-sibling-module-b09-4a2f1a27cf19`: `include/FileDialog.h`,
-`src/gui/modals/FileDialog.cpp`, `tests/src/gui/FileDialogRaiseTest.cpp`, and the registration
-(`tests/CMakeLists.txt`, `tests/fork-sources.txt`, `tests/all-sources.txt`, `tests/upstream-modifications.txt`).
+## 4. Why the code is right
+
+- `src/gui/modals/FileDialog.cpp:128` creates the picker (`FileDialog dialog(parent, caption, directory, filter);`)
+  and `:131` shows it (`if (dialog.exec() == QDialog::Accepted)` — the line the finding names). The same shape is
+  at `:113`/`:116` (`getExistingDirectory`) and `:147`/`:156` (`openAudioFile`), and in every caller that builds a
+  `FileDialog` and calls `exec()` itself.
+- The picker's native window is created after the main window's, and the X server places a newly created window on
+  top of its siblings: "The window is placed on top in the stacking order with respect to siblings" (X Window
+  System Protocol, `CreateWindow`, https://www.x.org/releases/X11R7.7/doc/xproto/x11protocol.html). With no window
+  manager nothing restacks it afterwards, so it stays above. `exec()` needs no `raise()` for that to hold, and a
+  window manager does it by itself on the platforms that have one.
+
+## 5. What this branch contains now
+
+No product change. Round 1's `include/FileDialog.h` / `src/gui/modals/FileDialog.cpp` hunks and
+`tests/src/gui/FileDialogRaiseTest.cpp` (with its four registration lines) are reverted: the six files round 1
+edited were restored from the base commit, so
+
+```
+git diff 30e6778447 -- include/FileDialog.h src/gui/modals/FileDialog.cpp tests/   ->  0 lines
+```
+
+The FileDialog-covering tests still pass on the restored product (section 6), and the app builds.
+
+## 6. Commands and EXIT codes
+
+| command | EXIT |
+| --- | --- |
+| `git diff 30e6778447 HEAD -- include/FileDialog.h src/gui/modals/FileDialog.cpp > logs/fix.patch` | 0 |
+| `git apply -R logs/fix.patch` (round 1's product hunks reversed) | 0 |
+| `cmake --build build --target zene -j4` (`build-1-reverted.log`, tail `EXIT=0`) | 0 |
+| `python3 logs/harness/xdrive.py build/zene :97 logs/harness/unfixed-run-script run-script 75 393` | 0 |
+| `git apply logs/fix.patch` (round 1's product hunks restored) | 0 |
+| `git show 30e6778447:<each of the six files> > <path>` (revert), `rm tests/src/gui/FileDialogRaiseTest.cpp` | 0 |
+| `git diff 30e6778447 -- include/FileDialog.h src/gui/modals/FileDialog.cpp tests/ \| wc -l` -> `0` | 0 |
+| `cmake --build build --target cmake_check_build_system` (`regen-1.log`) | 0 |
+| `cmake --build build --target zene SampleEditorDialogTest NewProjectPromptTest VideoClipsGuiTest DrumRackPanelTest SlicerTSampleSwapGuiTest -j4` (`build-2-revert.log`) | 0 |
+| `cd build/tests && ctest -R '^(SampleEditorDialogTest\|NewProjectPromptTest\|VideoClipsGuiTest\|DrumRackPanelTest\|SlicerTSampleSwapGuiTest)$' --output-on-failure` (`test-1-filedialog-family.log`, 5/5 passed) | 0 |
+| `python3 logs/harness/xquick.py build/zene :97 logs/harness/unfixed-paint-timing` | 0 |
+| `python3 logs/harness/xdrive.py build/zene :97 logs/harness/unfixed-shortcut shortcut` | 0 |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-1.log`) | GATES_EXIT |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit>` (`submit-1.log`) | SUBMIT_EXIT |
 
 ## Self-check
 
-1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
-   `test-proof-red.log` **EXIT=8** with the product change reverted (`fix.patch` applied in reverse,
-   `proof-1-steps.log` REVERT_EXIT=0; rebuild `build-proof-red.log` exit 0) — five cases fail on
-   `shownOnTop`. Restored (`proof-2-apply.log` APPLY_EXIT=0, `build-proof-green.log` exit 0):
-   `test-capture-green.log` **EXIT=0**, `Totals: 7 passed`. The same pair appears earlier in the session with the
-   same test (`test-red-3.log` 8 / `test-green-4.log` 0).
-2. **"The test is deterministic: no wall-clock timing, sleeps or races."** No sleep and no clock read anywhere; no
-   non-zero timer interval is used to decide anything. The seams: the picker is found by its own
-   `QEvent::Show` (`PickerAnswer::eventFilter`, `:157`) rather than by polling a platform notion of modality; the
-   answer repeats on a 1 ms `QTimer` (a tick needs a running loop, and `exec()`'s is the one that runs) and stops
-   the moment the picker is gone, bounded at 2000 ticks so a picker that never opens fails instead of hanging —
-   `PickerAnswer::tick`, `:170`, with a re-entrancy guard `m_answering` (`:177`) because the capture turns the
-   loop; the values asserted are the product's own record (`pickerShowOnTop`), `isVisible()`, the PNG's size and
-   the returned file name — all injected or fixed by the fixture. The capture's activation turn
-   (`captureActiveWindow`, `:106-109`) is 50 `processEvents()` turns, not a wait. No skip of any kind
-   (`QSKIP`, `QEXPECT_FAIL`, …) was added. An interrupted run is on record as the reason for the bound, not as a
-   skip: `test-direct-hang.log` shows the earlier version hanging on the last case, which was fixed (re-entrancy
-   guard + the activation turn moved into the capture).
-3. **"The fix is at the cause and complete: every caller and sibling checked."** The cause is that no code path
-   ever asked the window system for the raise: one `showEvent` on the class fixes all four entry points
-   (`getOpenFileName`, `getExistingDirectory`, `openAudioFile`, `openWaveformFile`) *and* the three callers that
-   `exec()` a `FileDialog` themselves (`src/gui/MainWindow.cpp:1078-1082`, `:2184`,
-   `tests/reference/GigPlayer/GigPlayer.cpp:1027`, `tests/reference/Sf2Player/Sf2Player.cpp:1186`) without a
-   single call-site change. Every file that includes the header was rebuilt (`build-header-rebuild-1.log`: `zene`,
-   the nine plugins that include it, the eight tests). No declaration/definition mismatch: the header declares
-   `showEvent`, the `.cpp` defines it, and `<QShowEvent>` is included there only.
-4. **"No collateral damage."** No project, save, or file format is touched: the change is two GUI calls in a show
-   handler plus a test-build property. No limit or check was added, so nothing can reject a caller. The modality
-   bookkeeping is deliberately unchanged — the `show()`-before-`exec()` shape was measured and rejected because it
-   makes `QApplication::activeModalWidget()` null while the picker is up (`logs/probes/probe4.out`), which four
-   existing tests rely on. The FileDialog users are green (`test-family-2.log`, 6/6) and `SampleEditorDialogTest`
-   (the single-file chooser regression from `new-p10-135`) still passes.
-5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or the intended contract."** Not claimed:
-   REAL and fixed, with the file:line cause above.
+1. **"The regression test FAILS with your product change reverted and PASSES with it."** No product change ships
+   and no regression test ships, because the behaviour is identical in both states: with round 1's change reversed
+   the X stack is `[main, zene x4, "Run Lua Script"]` (`unfixed-run-script/result-run-script.json`) and with it in
+   place the same (`fixed-run-script/result-run-script.json`). Round 1's test asserted a property its own product
+   hunk set, which is exactly the `test-proves-nothing` the reviewer named; it is removed rather than kept as
+   cover for an unneeded change.
+2. **Determinism.** Nothing ships into the test suite. The evidence driver polls the X server for the new window id
+   and reads the stack at that moment; the assertion that decides the verdict (the picker's position in the X
+   stack) is read from the server, not from timing — section 3 shows it already holds in the first frame, 0.18 s
+   after the click.
+3. **Cause and completeness.** No fix to check. Every entry point into the picker ends in the same
+   `QDialog::exec()` (`FileDialog.cpp:113-116`, `:128-131`, `:147-156`, `:193-195`, and the callers that `exec()` a
+   `FileDialog` themselves), and all of them are covered by the same X server rule measured here.
+4. **No collateral damage.** Every product file is byte-identical to the base commit (`git diff 30e6778447` is
+   empty for the two product files and for `tests/`); no save format, limit or check was touched, and the
+   FileDialog-covering tests pass (5/5).
+5. **FALSE-POSITIVE evidence.** `src/gui/modals/FileDialog.cpp:128-131` (the picker is created and then shown by
+   `exec()`), the X protocol rule quoted in section 4, and the two measurements in sections 1-3.
 
 ## Other findings
 
-- `AafImportMenuTest` and `ReferenceProjectPanelTest` hang on this box, both at the case that answers a file
-  picker (`aCancelledDialogRunsNothingAndAChosenFileIsImported`,
-  `theButtonsOpenAndCloseTheReference`). Their answer helpers give the dialog one second
-  (`tests/src/gui/AafImportMenuTest.cpp:52-56`, `tests/src/gui/ReferenceProjectPanelTest.cpp:438-447`: 10 ms ×
-  100 retries) and then stop, after which `exec()` waits for a click nobody makes until the harness aborts the
-  run. Neither is this change: `AafImportMenuTest` times out the same way with the product change **reverted**
-  (`test-proof-red-aaf.log`, `1/1 Test #581 … ***Timeout 90.10 sec`), and both drive a plain
-  `QFileDialog::getOpenFileName` (`src/gui/AafImportMenu.cpp:51`, `src/gui/ReferenceProjectPanel.cpp:161`), a
-  class this change does not modify. `ReferenceProjectPanelTest` passed in the first family run of this session
-  (`test-family-1.log`, `Passed 3.09 sec`) and hung twice afterwards with the same binary and a load average of
-  4.5-9 (`test-refpanel-alone-1.log`, `test-refpanel-alone-2.log`), i.e. the one-second window is too tight for a
-  loaded machine. Not fixed here: it is a pre-existing test defect in inherited tests, outside this job's scope.
-- The same shape exists in plain `QFileDialog` call sites the finding did not name (`src/gui/AafImportMenu.cpp:51`,
-  `src/gui/LivecodePanel.cpp:166`, `src/gui/SessionTuningMenu.cpp:53`, `src/gui/TrackRenderMenu.cpp:213`,
-  `src/gui/RenderRangeMenu.cpp:78`, `src/gui/CommandFormFields.cpp:272-275`, `src/gui/PluginQuarantineMenu.cpp:58`).
-  They are upstream `QFileDialog` statics, not this product's `FileDialog`, and changing them is scope creep here;
-  noted for the sweep to judge.
+- The sweep also pressed `Ctrl+Shift+R` before it used the menu (`events.jsonl` line 64, `shot-30.png` shows no
+  picker). My driver's shortcut run reproduces that in the same environment
+  (`logs/harness/unfixed-shortcut/result-shortcut.json`: only the main window in the stack, `EXIT=0`). It is a
+  keyboard-focus question in a window-manager-less session, not this finding (the reported repro is the menu).
+- `AafImportMenuTest` and `ReferenceProjectPanelTest` hang in this tree (pre-existing; round 1 measured the same
+  with the product reverted). They are in the FileDialog-covering set but were not run here.
+- Untouched: the pre-existing untracked `Testing/` directory.

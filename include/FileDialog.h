@@ -53,14 +53,6 @@ public:
 	static QString openAudioFile(const QString& previousFile = "");
 	static QString openWaveformFile(const QString& previousFile = "");
 	void clearSelection();
-
-protected:
-	/*! Shows the picker on top of the window it belongs to and gives it the keyboard: raise() and
-	 *  activateWindow() need a mapped window, so they run here, on the show that exec() - or a caller
-	 *  showing the picker itself - performs, before the modal loop starts. A picker that is only ever
-	 *  shown by exec() never asks, and under a window manager that does not raise for it (the sweep's
-	 *  session runs none) it stayed behind the main window until it was raised by hand (gui-1202). */
-	void showEvent(QShowEvent* event) override;
 };
 
 
