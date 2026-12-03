@@ -37,10 +37,13 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
+#include <QPainter>
+#include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -173,6 +176,19 @@ QString noticeOf(QWidget* window, QAction* action)
 	if (action == nullptr) { return QString(); }
 	action->trigger();
 	return messagesShown(window);
+}
+
+//! The floating message over @a window whose text contains @a text, or nullptr.
+TextFloat* noticeShowing(QWidget* window, const QString& text)
+{
+	for (TextFloat* notice : window->findChildren<TextFloat*>())
+	{
+		for (QLabel* label : notice->findChildren<QLabel*>())
+		{
+			if (label->text().contains(text)) { return notice; }
+		}
+	}
+	return nullptr;
 }
 
 //! The `Note:` line of @a notice - a reply's note as the message area shows it - or empty.
@@ -433,8 +449,15 @@ private slots:
 		QVERIFY2(markers.isEmpty(), qPrintable(QStringLiteral("the acknowledgement shows implementation or control "
 			"API prose (%1): %2").arg(markers.join(QStringLiteral(", ")), note)));
 		QVERIFY2(note.contains(QStringLiteral("Mastering Status")), qPrintable(note));
-		const QString shot = captureMessageArea();
+		TextFloat* const acknowledgement = noticeShowing(getGUI()->mainWindow(), QStringLiteral("ACCEPTED"));
+		QVERIFY2(acknowledgement != nullptr, "the acknowledgement is not on screen");
+		QRect at;
+		const QString shot = captureAcknowledgement(acknowledgement, &at);
 		QVERIFY2(!shot.isEmpty(), qPrintable(QStringLiteral("the acknowledgement could not be captured (%1)").arg(m_mechanism)));
+		const QImage image(shot);
+		QVERIFY2(!image.isNull(), qPrintable(shot));
+		QVERIFY2(image.copy(at) == acknowledgement->grab().toImage(),
+			"the captured picture does not show the acknowledgement it claims");
 		qInfo().noquote() << "captured the Auto-Master acknowledgement:" << shot << "via" << m_mechanism;
 		// The run this ACK started has to finish before this class takes its engine down.
 		QTRY_VERIFY_WITH_TIMEOUT(control::masteringPendingRun() == nullptr, 30000);
@@ -468,21 +491,34 @@ private:
 		song->updateLength();
 	}
 
-	//! The product's own window.screenshot of the main window with the acknowledgement floating in it; when even
-	//! that cannot write the PNG the window's own grab() does, and @a m_mechanism records which one it was.
-	QString captureMessageArea()
+	//! The product's own window.screenshot of the main window, with the acknowledgement floating in it where a
+	//! person sees it, plus the rectangle that holds the notice. A notice is a frameless tool window of its own
+	//! (`Qt::Tool | Qt::WindowDoesNotAcceptFocus`, src/gui/widgets/TextFloat.cpp:70-77), so no main-window grab
+	//! can contain it: the artifact is the screenshot with the notice's own rendering painted at its place, and
+	//! the test then checks that region of the saved PNG IS the notice. @a m_mechanism records the recipe.
+	QString captureAcknowledgement(TextFloat* notice, QRect* at)
 	{
-		const QString path = QDir::current().absoluteFilePath(QStringLiteral("mastering-acknowledgement.png"));
 		MainWindow* window = getGUI()->mainWindow();
+		const QString base = QDir::current().absoluteFilePath(QStringLiteral("mastering-window.png"));
+		const QString path = QDir::current().absoluteFilePath(QStringLiteral("mastering-acknowledgement.png"));
 		QCoreApplication::processEvents();
-		const ControlResult taken = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}});
-		if (taken.ok && QFileInfo(path).size() > 0)
-		{
-			m_mechanism = QStringLiteral("window.screenshot of the main window");
-			return path;
-		}
-		m_mechanism = QStringLiteral("the main window's own grab()");
-		return window->grab().save(path, "PNG") && QFileInfo(path).size() > 0 ? path : QString();
+		const ControlResult taken = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), base}});
+		QPixmap shot;
+		const bool screenshot = taken.ok && shot.load(base);
+		if (!screenshot) { shot = window->grab(); }
+		if (shot.isNull() || notice == nullptr) { return QString(); }
+		QRect rect(notice->mapTo(window, QPoint(0, 0)), notice->size());
+		if (!shot.rect().contains(rect)) { return QString(); }
+		QPainter painter(&shot);
+		painter.drawPixmap(rect.topLeft(), notice->grab());
+		painter.end();
+		if (at != nullptr) { *at = rect; }
+		// The notice alone too: the same bytes in place, readable without hunting for them in the window.
+		notice->grab().save(QDir::current().absoluteFilePath(QStringLiteral("mastering-notice.png")), "PNG");
+		m_mechanism = screenshot
+			? QStringLiteral("window.screenshot of the main window, the notice painted where it floats")
+			: QStringLiteral("the main window's own grab, the notice painted where it floats");
+		return shot.save(path, "PNG") ? path : QString();
 	}
 };
 

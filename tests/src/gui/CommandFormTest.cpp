@@ -1215,10 +1215,12 @@ private slots:
 		QVERIFY2(!dialog.isVisible(), "Close left the customizable Keyboard Shortcuts list open");
 	}
 
-	/*! cluster gui-1203 (UX heuristics T04): a reply field whose value IS a registered command's id is the
-	 *  verb the reply points a person at - the Auto-Master acknowledgement's "Poll: mastering.get_state" -
-	 *  and it reads by that command's name, never the wire id. Only the READING changes: the reply keeps the
-	 *  id, so the socket, MCP and the Copy Result button hand over exactly what they did. */
+	/*! cluster gui-1203 (UX heuristics T04): a reply field that CARRIES A COMMAND REFERENCE and whose value is a
+	 *  registered command's id - the Auto-Master acknowledgement's "Poll: mastering.get_state" - reads by that
+	 *  command's name, never the wire id. Only the READING changes: the reply keeps the id, so the socket, MCP
+	 *  and the Copy Result button hand over exactly what they did. The other half is the promise that no USER
+	 *  data is touched: a name a person typed is that name, even when it spells a registered command - the
+	 *  mixer's own reply carries one (ControlCommandsMixerRename.cpp:81). */
 	void theSummaryNamesACommandInsteadOfPrintingItsId()
 	{
 		const QString id = QStringLiteral("mastering.get_state");
@@ -1229,6 +1231,13 @@ private slots:
 		// A dotted value that names no registered command is data: it stays exactly what the reply said.
 		QCOMPARE(resultSummary({{QStringLiteral("name"), QStringLiteral("take.01.wav")}}),
 			QStringLiteral("Name: take.01.wav"));
+		// mixer.rename_channel's reply, field for field (channel, name, previous): a channel NAMED after a command
+		// is that name, in the Name line and in every other line of the reading.
+		const QString renamed = resultSummary({{QStringLiteral("channel"), QStringLiteral("ch-3")},
+			{QStringLiteral("name"), id}, {QStringLiteral("previous"), QStringLiteral("Drums")}});
+		QVERIFY2(renamed.contains(QStringLiteral("Name: %1").arg(id)), qPrintable(renamed));
+		QVERIFY2(!renamed.contains(commandName(id)), qPrintable(renamed));
+		QCOMPARE(resultSummary({{QStringLiteral("name"), id}}), QStringLiteral("Name: %1").arg(id));
 		// A number keeps the unit reading this formatter has always given it.
 		QCOMPARE(resultSummary({{QStringLiteral("gain_db"), -3}}), QStringLiteral("Gain (dB): -3 dB"));
 	}
