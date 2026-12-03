@@ -167,8 +167,11 @@ public:
 	 */
 	bool writeSidecar(const QString& renderedFilePath, QString* errorString = nullptr) const;
 
-	//! Formats a loudness/peak value for display: "n/a" for anything that is
-	//! not finite (the meter's -inf sentinel), two decimals otherwise.
+	//! Formats a loudness value for display: "-inf" for the meter's sentinel and
+	//! for anything at or below BS.1770's -70 LUFS absolute gate (no loudness is
+	//! measurable there), two decimals otherwise. A true peak is not a loudness
+	//! and is not floored by that gate: the report formats it with the sentinel
+	//! check alone, so a quiet render's measured peak is not hidden.
 	static QString formatValue(float value);
 	//! Formats the verdict without a leading article: "PASS", "WARN", "NOT MEASURED".
 	static QString verdictName(const Verdict& verdict);
