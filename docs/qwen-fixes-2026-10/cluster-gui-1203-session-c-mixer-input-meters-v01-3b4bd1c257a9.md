@@ -131,15 +131,15 @@ which is byte-identical to the working-tree diff the earlier table reverted.
 | Step | Command | EXIT / result |
 |---|---|---|
 | patch | `git diff 30e6778447 fb7c3cec17 -- src/gui/InputChannelMeters.cpp > <logs>/verify-fix.patch` | EXIT=0, 35 lines |
-| RED revert | `git apply -R <logs>/verify-fix.patch` | EXIT=0, `git status` shows only `M src/gui/InputChannelMeters.cpp` (`verify-revert.log`) |
-| RED build | `cmake --build build --target InputChannelMetersTest -j4` | EXIT=0 (`verify-build-red.log`) |
-| RED run | `cd build/tests && ctest -R '^InputChannelMetersTest$' --output-on-failure` | **EXIT=8**, `FAIL! : ... 'ink.width() + 8 >= advance' returned FALSE. ("Sample - In 3" is 63 px and the window paints 28 px of it)` at `InputChannelMetersTest.cpp(172)` (`verify-test-red.log`) |
-| GREEN re-apply | `git apply <logs>/verify-fix.patch` | EXIT=0, `git status` clean (`verify-reapply.log`) |
-| GREEN build | `cmake --build build --target InputChannelMetersTest zene -j4` | EXIT=0 (`verify-build-green.log`) |
-| GREEN run + capture | `cd build/tests && QT_QPA_PLATFORM=offscreen INPUT_METERS_PROOF_PNG=<logs>/shots/input-meters-caption-verify.png ctest -V -R '^InputChannelMetersTest$'` | **EXIT=0**, `Passed 2.67 sec`; `QINFO ... captured the Input Meters window with window.screenshot, window=active`; sha256 `8caa01f37f477efd1e1565d22f9a6f5e50beb9c813abd1a7b2b5cb1bdb30667a` (`verify-test-green.log`) |
-| family | `cd build/tests && ctest -R '^(InputChannelMetersTest\|MixerStripFeaturesTest\|InputChannelMeterTest\|InputChannelRingTest\|MixerWindowsTest\|MixerMeteringTest\|MixerModesTest)$' -j2 --output-on-failure` | EXIT=0, 7/7 passed (`verify-family.log`) |
-| GUI harness | `QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python3 tests/control-mixing-strip-features.py build/zene` | EXIT=0, `PASS: strip features control-surface driver (every check held)`, `window.input_meters ... ok` (`verify-gui-harness.log`) |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | EXIT=0, `RESULT: PASS`, 8 gates PASS (`verify-feature-check.log`) |
+| RED revert | `git apply -R <logs>/verify-fix.patch` | EXIT=0, `git status` shows only `M src/gui/InputChannelMeters.cpp` (`4d-revert.log`) |
+| RED build | `cmake --build build --target InputChannelMetersTest -j4` | EXIT=0 (`build-14-red-verify.log`) |
+| RED run | `cd build/tests && ctest -R '^InputChannelMetersTest$' --output-on-failure` | **EXIT=8**, `FAIL! : ... 'ink.width() + 8 >= advance' returned FALSE. ("Sample - In 3" is 63 px and the window paints 28 px of it)` at `InputChannelMetersTest.cpp(172)` (`test-15-red-verify.log`) |
+| GREEN re-apply | `git apply <logs>/verify-fix.patch` | EXIT=0, `git status` clean (`4d-reapply.log`) |
+| GREEN build | `cmake --build build --target InputChannelMetersTest zene -j4` | EXIT=0 (`build-16-green-verify.log`) |
+| GREEN run + capture | `cd build/tests && QT_QPA_PLATFORM=offscreen INPUT_METERS_PROOF_PNG=<logs>/shots/input-meters-caption-verify.png ctest -V -R '^InputChannelMetersTest$'` | **EXIT=0**, `Passed 2.67 sec`; `QINFO ... captured the Input Meters window with window.screenshot, window=active`; sha256 `8caa01f37f477efd1e1565d22f9a6f5e50beb9c813abd1a7b2b5cb1bdb30667a` (`test-17-green-verify.log`) |
+| family | `cd build/tests && ctest -R '^(InputChannelMetersTest\|MixerStripFeaturesTest\|InputChannelMeterTest\|InputChannelRingTest\|MixerWindowsTest\|MixerMeteringTest\|MixerModesTest)$' -j2 --output-on-failure` | EXIT=0, 7/7 passed (`test-18-family-verify.log`) |
+| GUI harness | `QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python3 tests/control-mixing-strip-features.py build/zene` | EXIT=0, `PASS: strip features control-surface driver (every check held)`, `window.input_meters ... ok` (`gui-4-harness-verify.log`) |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | EXIT=0, `RESULT: PASS`, 8 gates PASS (`gates-4-verify.log`) |
 
 The test was proven in both directions twice: once while it sat in `MixerStripFeaturesTest.cpp`
 (`4b-apply-revert.log` / `test-4b-red-without-fix.log` EXIT=8, `4b-reapply.log` / `test-7-green-final.log` EXIT=0), and
@@ -158,9 +158,9 @@ full at the lower left of the window, where the finding's capture showed "ampl."
 ## Self-check
 
 Every item below was re-run in the closing session against the committed tree; the fresh logs are
-`verify-build-red.log`, `verify-test-red.log` (EXIT=8), `verify-build-green.log`, `verify-test-green.log` (EXIT=0),
-`verify-family.log` (EXIT=0, 7/7), `verify-gui-harness.log` (EXIT=0) and `verify-feature-check.log` (EXIT=0). The
-closing-session table above carries the commands and exits.
+`build-14-red-verify.log`, `test-15-red-verify.log` (EXIT=8), `build-16-green-verify.log`, `test-17-green-verify.log`
+(EXIT=0), `test-18-family-verify.log` (EXIT=0, 7/7), `gui-4-harness-verify.log` (EXIT=0) and `gates-4-verify.log`
+(EXIT=0); the exit summary is `gates-6-summary.log`. The closing-session table above carries the commands and exits.
 
 Answers to the pre-submit ASK items, by name:
 
