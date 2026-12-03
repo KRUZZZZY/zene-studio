@@ -123,9 +123,13 @@ EXIT=0
   PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
         no-tautology / doc-figures / complexity / file-length    RESULT: PASS
 
-# completion check (logged in submit-check-*.log)
-python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> \
+# completion check
+cd <worktree> && python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py "$PWD" \
     gui-1203-session-separate-a-sample-into-stems-3b4bd1c257a9 > $L/submit-check-1.log 2>&1; echo EXIT=$?
+EXIT=0
+  PASS  commits on the branch / working tree clean / report /
+        tests added or changed (claim-only closure) / gates (feature_check.py)
+  RESULT: PASS - submit
 ```
 
 ## Self-check
