@@ -55,7 +55,11 @@ QWidget::setMinimumHeight) valid in Qt 5 and 6. Not covered: Windows/macOS rende
 
 ## Self-check
 
-(see the answers appended below if the check asks any)
+1. Red/green: with the three product files reverted the test fails (ctest EXIT=8, logs/test-red2.log: browserSearchRoot (0,64 151x27) overlaps browserSearchTempoMin (44,63 114x30)); with them it passes (EXIT=0, logs/test-green.log, logs/test-final.log).
+2. Deterministic: no timers, sleeps or races. It resizes the real view to a fixed 220x200, calls `layout()->activate()` and `processEvents()` once, and compares widget rectangles; the fix's refit is synchronous in `resizeEvent`, not event-timed.
+3. Cause and siblings: the cause is that `SideBarWidget::resizeEvent` fixed the contents' height to the view's regardless of the layout's wrapped need. `keepContentsWhole` is called only by BrowserSearchView (the only view built from BrowserSearchRow, which has three rows: filters, tempo/key, actions - all inside the one contents layout the fix covers). The other SideBarWidget subclasses leave `m_keepWhole` false, and `placeContents` computes the same rectangles the old `resizeEvent` did for them (chromeless: rect() adjusted 4; otherwise 6/46 margins), so they are unchanged; FileBrowserPreviewTeardownTest, AccessibleShellSizingTest, BrowserFeaturesWindowTest pass.
+4. No collateral: GUI layout only, no saved data, no limit added; a tall pane lays out exactly as before (existing three cases of the test pass; ControlAccessibleShell passes). Nothing runs on the audio thread and no control command was added.
+5. Not applicable: the verdict is FIXED.
 
 ## Other findings
 
