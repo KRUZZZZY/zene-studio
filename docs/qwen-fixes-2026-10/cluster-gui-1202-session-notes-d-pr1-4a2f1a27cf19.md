@@ -79,6 +79,36 @@ the Qt 5.15 / MSVC / macOS builds compile the same code.
 | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene <logs>/gui/shell` | **0** | `gui-2-shell-harness.log` |
 | `QT_QPA_PLATFORM=offscreen python3 <logs>/drive-classic-roll.py build/zene <logs>/gui` | **0** | `gui-1-drive.log` |
 
+Round 2 re-ran the regression and the GUI evidence in this pass's log folder (`...-r2/logs`), because the round-1
+folder belongs to the earlier pass. The product code is unchanged from commit `8b3ae95`, so the patch it reverses is
+that commit's diff:
+
+| Command (round 2) | Exit | Log |
+|---|---|---|
+| `cmake --build build --target PianoRollUndoKeyTest -j4` (green baseline) | 0 | `build-24-green.log` |
+| `cd build/tests && ctest -R PianoRollUndoKeyTest --output-on-failure` | **0** | `test-22-green.log` |
+| `git diff 8b3ae95^ 8b3ae95 -- src/gui/editors/PianoRoll.cpp > logs/fix.patch` | 0 | `DIFF_EXIT=0` |
+| `git apply -R logs/fix.patch` | 0 | `REVERSE_EXIT=0` |
+| `cmake --build build --target PianoRollUndoKeyTest -j4` (fix reverted) | 0 | `build-25-red-4b.log` |
+| `cd build/tests && ctest -R PianoRollUndoKeyTest --output-on-failure` (fix reverted) | **8** | `test-23-red-4b.log` |
+| `git apply logs/fix.patch` | 0 | `APPLY_EXIT=0` |
+| `cmake --build build --target PianoRollUndoKeyTest zene -j4` (restored) | 0 | `build-26-green-4b.log` |
+| `cd build/tests && ctest -R PianoRollUndoKeyTest --output-on-failure` (restored) | **0** | `test-24-green-4b.log` |
+| `QT_QPA_PLATFORM=offscreen python3 <r2>/logs/drive-classic-roll-cfree.py build/zene <r2>/logs/gui 69` | **0** | `gui-5-cfree-final.log` |
+| `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene <r2>/logs/gui/shell` | **0** | `gui-6-shell-harness.log` |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gates-2.log` |
+
+Round 2's RED (`test-23-red-4b.log`, exit 8) fails the same two slots at `tests/src/gui/PianoRollUndoKeyTest.cpp:388`
+and `:419`:
+
+```
+FAIL!  : PianoRollUndoKeyTest::aRangeWithoutACRowStillNamesAKey() 'inkPixels(frame, stripBand(roll)) > 0' returned FALSE. (no pitch name for keys 109..118, which hold no C)
+FAIL!  : PianoRollUndoKeyTest::everyScrollPositionNamesAKey() 'inkPixels(frame, stripBand(roll)) > 0' returned FALSE. (scroll 9 (keys 109..118) names no key)
+Totals: 6 passed, 2 failed, 0 skipped, 0 blacklisted, 2800ms
+```
+
+and the restored build (`test-24-green-4b.log`) prints `100% tests passed out of 1`.
+
 RED (`test-17-red.log`):
 
 ```
@@ -108,23 +138,64 @@ RESULT: PASS
 ## GUI harness and the rendered entry point
 
 The changed entry point is a paint path, so no widget was added: the classic piano roll window itself is the entry
-point (`window.toggle editor=classic_piano_roll` - the verb the View menu and `MidiClipView::openInPianoRoll`
-(`src/gui/clips/MidiClipView.cpp:171`) use). Driven against the built `zene` over the control socket, exit 0:
+point. Evidence comes in two passes: round 1 (`...-r1/logs`, the shipped harness plus the roll at its default zoom) and
+round 2 (`...-r2/logs`, the C-free strip, added after review asked for exactly that frame).
 
-- `window.toggle classic_piano_roll` -> `{"editor": "classic_piano_roll", "panel": "", "visible": true}` (the roll
-  opens the song's melody clip with it, `PianoRoll.cpp:5916-5925`)
-- `window.screenshot {"window": "active"}` -> `gui/classic-roll-active.png`, 640x480, shows the roll's key strip with
-  its `C4` and `C5` names beside the notes just added.
-- `window.screenshot {"window": "main"}` -> `gui/classic-roll-main.png`, 1600x1000.
-- sha256 `d7c81a149cd8f082f77736792f903ab98940eea3ac4a858da017078d3fa934ef` (active) and
-  `1d24cf02b22dafb5d71d72bf98e926df3bdca98209a53ef3cf6c58349952a6da` (main).
+### The C-free strip, driven in the shipped binary (round 2)
 
-What these frames do **not** show is the fixed state, and I say so plainly: at 640x480 the strip is ~20 rows, which
-always holds a C row, so the roll looks the same before and after the fix. The C-free strip needs ten rows, and nothing
-on the control surface resizes a floating window (`window.screenshot` has only `path` and `window`; there is no resize,
-wheel or click verb in the 940-command snapshot). The fixed state is therefore proven where it can be measured - the
-rendered frames the test asserts on (`stripBand`/`rowBand`, `test-17-red.log` vs `test-18-green.log`), which are the same
-`QWidget::grab()` pixels `window.screenshot` renders.
+`QT_QPA_PLATFORM=offscreen python3 <r2>/logs/drive-classic-roll-cfree.py build/zene <r2>/logs/gui 69` -> exit 0,
+`gui-5-cfree-final.log`. The driver starts the real `zene` and drives it over the control socket through the product's
+own surfaces; every capture is the product's `window.screenshot`:
+
+| Step (control socket) | Reply | Frame |
+|---|---|---|
+| `track.add {type: instrument}` | `trk-9` | - |
+| `clip.add {track: trk-9, position: 0, length: 768}` | `clip-10` | - |
+| `note.add_many` - 4 notes on key 69 | ok | - |
+| `window.screenshot {window: main}` | 1600x1000 | `gui/cfree-roll-closed.png` |
+| `window.toggle {editor: classic_piano_roll}` | `{"editor": "classic_piano_roll", "panel": "", "view": "arrange", "visible": true}` | - |
+| `window.screenshot {window: active}` | 800x485 | `gui/cfree-labels-off.png` |
+| `settings.set {key: ui/printnotelabels, value: "1"}` | `{"key": "ui/printnotelabels", "present": true, "previous": "0", "value": "1", "persisted": true}` | - |
+| `window.screenshot {window: active}` | 800x485 | `gui/cfree-labels-on.png` |
+| `window.screenshot {window: main}` | 1600x1000 | `gui/cfree-main.png` |
+
+Read off the two strip frames themselves:
+
+- `cfree-labels-off.png` (sha256 `a08a2e9b5b4f4020b90e9c2cb102eade05d3a38c6f90716f2f147ea6f670dc92`): the strip's rows
+  are **B4, A4, G4 and exactly one of them is named - B4**, the highest white row. `ui/printnotelabels` is off in that
+  frame (A4 and G4 carry no name), so that one name can only come from the fix: before it, only C rows reached the
+  label painter.
+- `cfree-labels-on.png` (sha256 `4e9f9f01102f7c79e93028a6cf45239a0ef5d4ad0f42463dc1d859e9665df4b0`): the same three
+  rows, now every white one named - B4, A4, G4. **No C row is in the range at all**, which is what makes the first
+  frame the fixed state rather than the old C rule.
+- `cfree-roll-closed.png` (sha256 `5516227c8c5639074fbe8b98bdf765ba39aa5c9c08472bdc6fed5d4ba0fa14b0`) is the shell
+  before the toggle - the clip's four notes in the arranger, no roll window - and
+  `cfree-main.png` (sha256 `b22c1856244e449f373766667bc8fbc6759a98281ab29155b8a26f4390fae168`) is the shell after it.
+
+Why the state the frames show is one a user reaches: the roll's vertical zoom is its own saved preference
+(`ui/pianorollzoomvertical`, written by `PianoRoll::~PianoRoll` at `src/gui/editors/PianoRoll.cpp:456-460` and read when
+the roll is built at `:343`; index 7 of `m_zoomYLevels` `:158` is 400%, three white rows in this window), the rows
+centre on the open clip's notes (`PianoRoll::setMidiClip`, `:900-906`), the window is the View menu's Classic Piano Roll
+entry (`MainWindow::toggleClassicPianoRollWin`, `src/gui/MainWindow.cpp:1420`), and the labels flip is the exact call
+the View menu's "Enable note labels in piano roll" action makes (`src/gui/MainWindow.cpp:1549-1552`, through
+`settings.set`). The driver wrote that zoom into the instance's own config before launch, the same way a user who zoomed
+the roll leaves it; nothing about the visible range is faked, and every pixel comes from the product's own renderer.
+
+The driver does not rely on my reading of the PNGs: it decodes both frames, counts the light text rows in the strip's
+name column, prints `[[120, 146]]` for the setting-off frame and `[[120, 146], [216, 242], [311, 338]]` for the
+setting-on frame, and exits non-zero unless it gets exactly one name off, exactly three on, and the same first row.
+It reported `OK: one named row with note labels off, three with them on, same range - the strip holds no C row and
+still carries a pitch name`, exit 0.
+
+Round 1's frames stay in the record for what they are worth: `classic-roll-active.png` (640x480, sha256
+`d7c81a149cd8f082f77736792f903ab98940eea3ac4a858da017078d3fa934ef`) and `classic-roll-main.png` (1600x1000, sha256
+`1d24cf02b22dafb5d71d72bf98e926df3bdca98209a53ef3cf6c58349952a6da`) show the roll opened and its C4/C5 names, and the
+registered harness (`tests/control-shell.py`) passed in both rounds (`gui-2-shell-harness.log` and
+`gui-6-shell-harness.log`, exit 0).
+
+Unverified, stated plainly: no macOS, Windows or Qt 5 build was run here - only this Linux/Qt 6 build. The floating
+roll's window geometry is not fixed by the control surface (it was 640x480 in two earlier runs of the same driver and
+800x485 in the capture above); both drew the same three white rows, so the state the frames show does not depend on it.
 
 ## Self-check
 
@@ -150,6 +221,14 @@ rendered frames the test asserts on (`stripBand`/`rowBand`, `test-17-red.log` vs
   (`src/gui/editors/PianoRoll.cpp:3598`), the RED run above shows the nameless frame, and the sibling cluster's fix
   covers only the note editor's own column (`src/gui/noteeditor/NoteEditorParts.cpp:109-134`), which the classic roll
   does not use.
+- **Round 2 - the frames now show the C-free strip (the point the review sent back).** The review's objection was that
+  both captures showed the ordinary roll with its C labels and no C-free range. This pass drives the shipped binary to
+  a strip whose rows are B4, A4 and G4 - no C row - and captures it twice: with `ui/printnotelabels` off the strip
+  carries exactly one name, B4 (`cfree-labels-off.png`), and with the setting on the same three rows are named
+  (`cfree-labels-on.png`), which is what shows on screen that the range holds no C. The driver checks that shape itself
+  (one named row off, three on, same first row) and exits 0; the commands and exit codes are in the round-2 table, and
+  the state is reached through the roll's own saved vertical zoom, its clip centring, the View menu's roll entry and the
+  View menu's label action, all over the control socket. Not verified here: no macOS, Windows or Qt 5 build was run.
 
 ## Other findings
 
