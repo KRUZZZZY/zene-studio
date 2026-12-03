@@ -21,8 +21,9 @@ there. This session's run of the sweep's own files (`m0-train-60/fixtures/lua`, 
 - the PatternStore probe went `(1, ['Kicker'])` → `(2, ['Kicker', 'util says 42'])`.
 - `track.list` (the Arranger) was `['TripleOscillator', 'Sample track', 'Pattern 0', 'Automation track']`
   before **and** after — the container the sweep watched, which this fixture never writes.
-- the screenshot (product's `window.screenshot`) shows the Arranger with those four tracks and the Pattern
-  Editor panel holding the rows `Kicker` and `util says 42`.
+- the screenshot (product's `window.screenshot`, `logs/capture-2/pattern-editor.png`, sha256
+  `34c511723cc67ea31f2ee9a6f895973a1a1b071dd7ebb03c03095acfb5a01fa0`) shows the Arranger with those four
+  tracks and the Pattern Editor panel holding the rows `Kicker` and `util says 42`.
 
 The second half of the control holds too: `require-outside.lua` is refused with
 `require '../outside': '..' is not allowed in a module name` and neither container gained anything.
@@ -75,6 +76,27 @@ Song would change the documented script API and break the test that pins it
 every command ran with that directory as the working directory (command 2 from `build/tests`).
 `<m0-train-60>` = `/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-60`.
 
+### Re-run in the same run folder (logs numbered 2-3), so the evidence is current
+
+| # | command | EXIT | log |
+|---|---------|------|-----|
+| 8 | `cmake --build build --target ScriptBindingsTest -j4 > logs/build-2.log 2>&1` | 0 | `build-2.log` |
+| 9 | `cd build/tests && ctest -R ScriptBindingsTest --output-on-failure > logs/test-2.log 2>&1` (1/1 Passed) | 0 | `test-2.log` |
+| 10 | `PYTHONPATH=$PWD/tests QT_QPA_PLATFORM=offscreen python3 logs/repro-1.py $PWD/build/zene <m0-train-60>/fixtures/lua logs/capture-2 > logs/repro-3.log 2>&1` | 0 | `repro-3.log`, `capture-2/pattern-editor.png` |
+| 11 | `PYTHONPATH=$PWD/tests QT_QPA_PLATFORM=offscreen python3 logs/repro-2-negative.py $PWD/build/zene <m0-train-60>/fixtures/lua > logs/repro-4.log 2>&1` | 1 | `repro-4.log` |
+| 12 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-3.log 2>&1` | 0 | `gate-3.log` |
+| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <unit> > logs/submit-2.log 2>&1` | see Self-check | `submit-2.log` |
+
+Run 10 printed `MAIN.LUA LOG: 'hello from util.lua, answer 42'`,
+`ARRANGEMENT AFTER: ['TripleOscillator', 'Sample track', 'Pattern 0', 'Automation track']` (the same four
+tracks as before the run), `PATTERNSTORE ROWS AFTER: (2, ['Kicker', 'util says 42'])`, the refusal
+`require '../outside': '..' is not allowed in a module name` with both containers unchanged, and
+`ARRANGEMENT AFTER track.add: [..., 'util says 42']`; it ends `=== PASS ===`. Run 11 ends
+`FAIL: observed`, `- the sweep's expectation does not hold: the arrangement is ['TripleOscillator', 'Sample
+track', 'Pattern 0', 'Automation track']`, `=== FAIL ===`. The capture `capture-2/pattern-editor.png`
+(sha256 `34c511723cc67ea31f2ee9a6f895973a1a1b071dd7ebb03c03095acfb5a01fa0`) shows the Arranger holding those
+four tracks and the Pattern Editor panel holding the rows `Kicker` and `util says 42`.
+
 Command 3 is the positive control: it ends `=== PASS ===`. Command 4 is the negative control, the sweep's
 expectation taken literally; it ends
 `FAIL: observed - the sweep's expectation does not hold: the arrangement is ['TripleOscillator', 'Sample
@@ -108,8 +130,9 @@ is this report.
 **Not verified.** The sweep harness itself was not re-run end to end (its fixtures and expectations live
 outside this repository); its fixtures were read and driven through this worktree's `build/zene`, and its
 recorded observations were read, not regenerated. The GUI capture used `QT_QPA_PLATFORM=offscreen`, so it
-shows the shell's layout and state, not a physical screen, and the file dialog of File > Run Script... was
-not clicked through — the driver invoked the same `script.run` the menu handler invokes with the chosen path.
+shows the shell's layout and state, not a physical screen (`capture-2/pattern-editor.png`), and the file
+dialog of File > Run Script... was not clicked through — the driver invoked the same `script.run` the menu
+handler invokes with the chosen path.
 
 ## Other findings
 
@@ -125,4 +148,67 @@ not clicked through — the driver invoked the same `script.run` the menu handle
 
 ## Self-check
 
-(answers the ASK items printed by `submit_check.py`)
+Answers the ASK items printed by `submit_check.py` (`logs/submit-1.log`; re-run in `logs/submit-2.log`).
+
+**? The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+Not applicable by verdict, and not faked. This closure changes no product file: `git diff --stat HEAD -- src
+include tests > logs/diff-1.log` printed nothing and returned `DIFF_EXIT=0` (0-byte log, read this
+session). There is therefore no product patch to revert in step 4b's sense. The red/green pair this closure
+does have runs the sweep's own fixture and observation:
+
+| run | what it asserts | command | EXIT |
+|-----|-----------------|---------|------|
+| green | the row lands where the fixture asks (`patternStore:track(i):name()`) and the Arranger is untouched | command 10 (`repro-3.log`) | 0 |
+| red | the sweep's literal expectation (an Arranger row named `util says 42`) | command 11 (`repro-4.log`) | 1 |
+
+The only candidate regression test would assert the sweep's expectation, i.e. that
+`patternStore():addInstrumentTrack()` grows `track.list`. That test would fail against the documented
+contract and would contradict the existing pinned test `ScriptBindingsTest::instrumentTrackWrapper`
+(`tests/src/core/ScriptBindingsTest.cpp:322-340`), which passed this session: command 9, 1/1 Passed,
+`EXIT=0` (`test-2.log`). Adding it would pin the sweep's mistake, which is the "wrong test" the procedure
+warns about. No test was added, changed, weakened or skipped.
+
+**? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
+uses).**
+The driver's only synchronisation is the control socket's request/reply correlation by monotonically
+increasing request id (`client.call(next(ids), ...)`) plus `H.wait_ready(instance, client, None)`, which
+waits for the registry's ready state, not for a duration; `script.run` is synchronous and returns the run
+log in its own reply, so each observation is read after the reply that produced it. No `sleep`, no timeout
+assertion and no clock value appears in `repro-1.py`/`repro-2-negative.py`; the waits are bounded only to
+avoid hanging a failed run. The pinned `ScriptBindingsTest` slot is a QTest with no timing either. The
+screenshot is requested after the `window.toggle` reply, and the driver checks the file exists and is
+non-empty, not how long the render took.
+
+**? The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+consistent.**
+No fix was made because the behaviour is the documented one. The family was still walked end to end, and
+every path into `ScriptCommand::Type::AddInstrumentTrack` targets the same container:
+`src/core/ScriptBindings.cpp:923` (the binding) and `:945` (`LuaPatternStore`'s helper used by
+`addPattern`) both enqueue that command; `src/core/ScriptEngine.cpp:526-528` is its single apply site
+(`Track::create(Track::Type::Instrument, Engine::patternStore())`); the readback in
+`src/core/ScriptBindings.cpp:925-927` and the probe in `src/core/ScriptEngine.cpp:850-858` index
+`Engine::patternStore()->tracks()`, the same container the track was created in; the declaration
+`include/ScriptEngine.h:162` names the pattern store; the GUI refresh
+`src/core/ControlTrackCreation.cpp:59-64` updates the Pattern Editor precisely when the container is
+`Engine::patternStore()`. Nothing in the family addresses the Song, which is the other container and has its
+own verb (`track.add`, exercised in command 10). So there is no inconsistent sibling left to fix.
+
+**? No collateral damage: old projects and saved data still load as before, and any limit or check you added
+does not hit other callers that legitimately exceed it.**
+No product file, header, project format, control command or audio-thread code changed (`diff-1.log` empty),
+so load/save paths, undo steps and the ControlCommandsSnapshot canary are identical to the branch base; the
+gate's `no-upstream-regression` and `no-tautology` items pass (command 12, `gate-3.log`, `RESULT: PASS`).
+No limit or check was added.
+
+**? If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
+shows it.**
+FALSE-POSITIVE, evidenced by the code read this session: `src/core/ScriptEngine.cpp:526-528` (single apply
+site, `Engine::patternStore()`), `include/ScriptEngine.h:162` (declaration: "create an instrument row in the
+pattern store"), `src/core/ScriptBindings.cpp:920-927` and `:942-947` (both enqueues, readback from
+`trackAt(patternTrackCount() - 1)`), `src/core/ScriptEngine.cpp:850-858` (the readback indexes the same
+container), `include/PatternStore.h:58-64` (class contract: PatternStore tracks are not Song-Editor
+PatternTracks), `src/core/ControlTrackCreation.cpp:59-64` (the GUI refreshes the Pattern Editor only for
+that container), and the fixture itself:
+`<m0-train-60>/fixtures/lua/main.lua` calls `zene.song():patternStore():addInstrumentTrack()` and never the
+Song. Command 10 shows the contract holding on the running binary; command 11 shows the sweep's contrary
+expectation red.
