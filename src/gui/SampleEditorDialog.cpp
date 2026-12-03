@@ -126,6 +126,12 @@ SampleEditorDialog::SampleEditorDialog(SampleClip* clip, QWidget* parent) :
 	connect(musicaltime::formatSignal(), &musicaltime::FormatSignal::changed, this,
 		[this] { setUnit(samplerange::unitFor(musicaltime::currentFormat())); });
 	m_view->setClip(clip);
+	// gui-1202: the clip's audio also changes under the open editor (Ctrl+Z restores it), and the view keeps a
+	// thumbnail snapshot: draw the source again whenever the clip says it changed. The same length keeps the selection.
+	if (clip != nullptr)
+	{
+		connect(clip, &SampleClip::sampleChanged, this, [this] { if (!m_clip.isNull()) { m_view->setClip(m_clip); } });
+	}
 	// The whole-source buttons follow the source layout, not the selection.
 	syncFields();
 	if (m_view->hasUnsupportedFrameCount())

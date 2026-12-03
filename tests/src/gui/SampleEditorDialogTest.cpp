@@ -55,6 +55,7 @@
 #include "Clipboard.h"
 #include "Engine.h"
 #include "Graph.h"
+#include "ProjectJournal.h"
 #include "Sample.h"
 #include "FileDialog.h"
 #include "Graph.h"
@@ -217,6 +218,35 @@ private slots:
 		QVERIFY(dialog->view() != nullptr);
 		delete dialog;
 		delete clip;
+	}
+
+	void undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength()
+	{
+		// gui-1202: Ctrl+Z restores the clip's audio, and the open editor must show it, not the edited source.
+		m_dialog->setRange(1000, 5000);
+		QTest::mouseClick(button(m_dialog, QStringLiteral("Delete")), Qt::LeftButton);
+		QCOMPARE(m_dialog->view()->frames(), Rate - 4000);
+
+		Engine::projectJournal()->undo();
+
+		QCOMPARE(static_cast<int>(m_clip->sample().sampleSize()), Rate);
+		QCOMPARE(m_dialog->view()->frames(), Rate);
+	}
+
+	void undoOfAFadeRedrawsTheOpenWaveform()
+	{
+		// The same length after the undo: only the drawn waveform tells a stale thumbnail from the restored one.
+		// The open view, as the undo left it, must look the way an explicit redraw of the restored clip does.
+		m_dialog->setRange(0, Rate);
+		QTest::mouseClick(button(m_dialog, QStringLiteral("Fade In")), Qt::LeftButton);
+		const QImage faded = m_dialog->view()->grab().toImage();
+
+		Engine::projectJournal()->undo();
+
+		const QImage afterUndo = m_dialog->view()->grab().toImage();
+		m_dialog->view()->setClip(m_clip);
+		QVERIFY(afterUndo != faded);
+		QVERIFY(afterUndo == m_dialog->view()->grab().toImage());
 	}
 
 	void graphClickAtFivePixelHeightKeepsSamplesFinite()
