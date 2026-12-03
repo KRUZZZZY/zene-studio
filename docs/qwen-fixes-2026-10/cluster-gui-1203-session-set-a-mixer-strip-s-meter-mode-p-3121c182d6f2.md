@@ -41,7 +41,15 @@ No regression test was added: nothing was fixed. No `src/gui` change, so no scre
 
 ## Self-check
 
-(filled in below after the completion check)
+- Regression test fails without / passes with the fix: not applicable, no fix (FALSE-POSITIVE). The existing
+  `MixerStripFeaturesTest` passes unchanged (EXIT=0, test-1.log).
+- Deterministic: nothing new added; the existing test feeds a fixed synthetic sine block through `mixerstrip::updateMeters`
+  and calls `feedMeter` directly, with no sleeps or timers.
+- Cause and siblings: no change made. The sibling modes (LUFS, RMS, pre-fader) in `feedMeter` use the same bar path by design
+  (`MixerViewOptions.cpp:456-464`).
+- Collateral damage: none, no product or saved-data change.
+- Verdict evidence: `MixerViewOptions.cpp:449-455`, `docs/050-features/Q050-108.md:21`, `docs/METER-SURFACE.md:164-165`,
+  `tests/src/gui/MixerStripFeaturesTest.cpp:299-339`; see Evidence above.
 
 Delegation: Haiku built `MixerStripFeaturesTest` and ran it under ctest (build-1.log, test-1.log); I read the log tails to
 confirm exit codes and the pass. The search, the decision and this report were mine.
