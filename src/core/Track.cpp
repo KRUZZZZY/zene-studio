@@ -1685,7 +1685,17 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 		frozenVoiceFinished();
 		return false;
 	}
-	return audio->addPlayHandle(handle);
+	if (!audio->addPlayHandle(handle))
+	{
+		// addPlayHandle owns the handle once it is passed in and has already disposed of the rejected one
+		// (a pooled voice is recycled, which also releases this track's active-voice reservation through
+		// frozenVoiceFinished), so deleting or finishing it here would be a double-free. Only the pass
+		// latch is ours: release it so the next block retries, with sourceIn recomputed from the then
+		// current position, instead of the take staying silent until a stop, seek or mute.
+		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
+		return false;
+	}
+	return true;
 }
 
 
