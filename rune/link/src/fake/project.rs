@@ -236,7 +236,7 @@ impl FProject {
         self.clips.iter().map(|c| c.start + c.length).max().unwrap_or(0)
     }
 
-    fn track_json(&self, t: &FTrack, i: usize) -> Value {
+    pub(super) fn track_json(&self, t: &FTrack, i: usize) -> Value {
         let mut v = json!({"id": t.id, "name": t.name, "type": t.kind, "channel": t.channel.clone().unwrap_or_default(), "muted": t.muted, "soloed": t.soloed, "muted_own": t.muted_own, "muted_by_solo": t.by_solo,
                "instrument": if t.kind == "instrument" { "tripleoscillator" } else { "" }, "index": i, "clip_count": self.clips.iter().filter(|c| c.track == t.id).count()});
         if let (Some(o), Value::Object(x)) = (v.as_object_mut(), super::w7_rec::track_fields(self, &t.id)) {

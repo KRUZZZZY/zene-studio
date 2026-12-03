@@ -454,6 +454,37 @@ mod unix {
         assert_eq!(r.st.view().track("trk-1").unwrap().name, "still fine");
     }
 
+    /// Wave-4 integration: `meter.get_state`, `script.set_memory_budget` and `track.set_role` each had two fakes,
+    /// one shadowing the other. Each has one now, and it answers as the real engine did (0.4.0-alpha.8838).
+    #[test]
+    fn the_three_once_duplicated_fakes_answer_as_the_engine_measured() {
+        let r = Rig::new(song(1, 0, 0));
+        let fe = &r.fe;
+        // The loudness tap: a disarmed tap reads null; the target names its true-peak ceiling.
+        let m = fe.apply("meter.get_state", json!({})).unwrap();
+        assert_eq!((&m["armed"], &m["live"]["enabled"], &m["live"]["integrated_lufs"], &m["live"]["plr_db"]), (&json!(false), &json!(false), &json!(null), &json!(null)), "{m}");
+        assert_eq!((&m["target"]["true_peak_ceiling_dbtp"], &m["target"]["integrated_lufs"], m["target"].get("true_peak_max_dbtp")), (&json!(-1), &json!(-23), None), "{m}");
+        // The script memory budget: the engine's refusals and reply; undoable, and no step when nothing changes.
+        assert!(fe.apply("script.set_memory_budget", json!({})).unwrap_err().contains("needs 'bytes'"));
+        assert!(fe.apply("script.set_memory_budget", json!({"bytes": 100})).unwrap_err().contains("bytes: 100 is below the minimum 524288"));
+        assert!(fe.apply("script.set_memory_budget", json!({"bytes": 2_000_000_000i64})).unwrap_err().contains("above the maximum"));
+        let d0 = fe.undo_depth();
+        let b = fe.apply("script.set_memory_budget", json!({"bytes": 1_048_576})).unwrap();
+        assert_eq!(b, json!({"changed": true, "memory_budget": 1_048_576, "previous_memory_budget": 67_108_864, "min_memory_budget": 524_288, "max_memory_budget": 1_073_741_824}));
+        assert_eq!(fe.undo_depth(), d0 + 1, "one control.undo puts the budget back");
+        assert_eq!(fe.apply("script.set_memory_budget", json!({"bytes": 1_048_576})).unwrap()["changed"], false);
+        assert_eq!(fe.undo_depth(), d0 + 1, "a budget that does not change is no step");
+        // The row's role: refused when it has it, the row's state with its role when it changes.
+        assert!(fe.apply("track.set_role", json!({"track": "trk-1", "role": "instrument"})).unwrap_err().contains("already has the instrument role"));
+        assert!(fe.apply("track.set_role", json!({"track": "trk-9", "role": "neutral"})).unwrap_err().contains("no track trk-9 (the song has 1)"));
+        let n = fe.apply("track.set_role", json!({"track": "trk-1", "role": "neutral"})).unwrap();
+        assert_eq!((&n["track"], &n["role"], &n["type"], &n["kept_roles"][0]["role"], &n["name"]), (&json!("trk-1"), &json!("neutral"), &json!("neutral"), &json!("instrument"), &json!("Track 0")), "{n}");
+        assert_eq!(fe.undo_depth(), d0 + 2);
+        assert!(fe.apply("track.set_role", json!({"track": "trk-1", "role": "instrument", "instrument": "kicker"})).unwrap_err().contains("keeps its instrument role"));
+        let i = fe.apply("track.set_role", json!({"track": "trk-1", "role": "instrument"})).unwrap();
+        assert_eq!((&i["type"], i.get("kept_roles")), (&json!("instrument"), None), "{i}");
+    }
+
     #[test]
     fn a_protocol_mismatch_is_a_status_not_a_crash() {
         let mut r = Rig::with(song(1, 0, 0), FakeConfig { proto: 2, ..Default::default() });

@@ -85,11 +85,6 @@ pub fn handle(st: &mut State, cmd: &str, a: &Value) -> Option<(Reply, bool)> {
         }
         "script.list" => Ok(json!({"count": 2, "scripts": [{"name": "controller-surface.lua", "bytes": 1739}, {"name": "hello.lua", "bytes": 32}]})),
         "script.run" => return Some(script(a)),
-        "script.set_memory_budget" => match a["bytes"].as_i64() {
-            Some(b) if b < 524_288 => Err(err("invalid_args", format!("bytes: {b} is below the minimum 524288"))),
-            Some(b) => Ok(json!({"bytes": b})),
-            None => Err(err("invalid_args", "args: missing required property 'bytes'")),
-        },
         // The separator's state, model, status, start, cancel and tracks are W7's (`w7_rec.rs`); these two are W5's.
         "stem.model_download" => Err(err("refused", NO_MODEL)),
         "stem.job_result" => job_result(st, a),

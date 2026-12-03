@@ -73,7 +73,6 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "mixer.console_strip" if a.as_object().is_some_and(|o| o.len() == 1) => chan_ok(p, a).map(|c| x.consoles.get(&c).cloned().unwrap_or_else(|| console0(&c))),
         "mixer.post_inserts" => chan_ok(p, a).map(|c| json!({"channel": c, "devices": [], "latency_frames": 0, "target": format!("{c}/post")})),
         "window.mixer_view" if a.as_object().is_none_or(|o| o.is_empty()) => Ok(super::w15::mixer_view(p, x.view.clone().unwrap_or_else(view0))),
-        "meter.get_state" => Ok(json!({"armed": x.armed, "live": {"enabled": x.armed, "integrated_lufs": null, "momentary_lufs": null, "short_term_lufs": null, "true_peak_dbtp": null}})),
         // As the engine (W8 probe p11): no parent and no links are reported, only the lock and the edit set.
         "vca.list" => Ok(json!({"count": p.desk.vcas.len(), "groups": p.desk.vcas.iter().map(|v| {
             let mut j = super::desk::vca_json(v);

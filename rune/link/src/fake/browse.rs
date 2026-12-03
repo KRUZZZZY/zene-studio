@@ -216,9 +216,13 @@ fn organise(p: &mut FProject, a: &Value) -> Reply {
     Ok(organised_json(&e))
 }
 
+/// The ONE fake of `track.set_role` (wave-4 integration: `extras.rs` had a second, shadowed copy that changed
+/// the type with none of the engine's rules). The refusals and the reply (the row's state with its new
+/// `role` and `type`, and the role it keeps while neutral) are the engine's, measured again on
+/// 0.4.0-alpha.8838 (probe p1.py of the integration).
 fn set_role(p: &mut FProject, a: &Value) -> Reply {
     let t = s(a, "track").to_string();
-    let kind = p.tracks.iter().find(|x| x.id == t).map(|x| x.kind.clone()).ok_or(missing(format!("no track '{t}'")))?;
+    let kind = p.tracks.iter().find(|x| x.id == t).map(|x| x.kind.clone()).ok_or(missing(format!("no track {t} (the song has {})", p.tracks.len())))?;
     let kept = p.browse.kept_roles.iter().find(|k| k.0 == t).map(|k| k.1.clone());
     match (s(a, "role"), kind.as_str()) {
         ("neutral", "neutral") => return Err(refused("the row already has the neutral role (plugin.load changes the instrument of an instrument row)".into())),
@@ -243,7 +247,13 @@ fn set_role(p: &mut FProject, a: &Value) -> Reply {
     if let Some(tr) = p.tracks.iter_mut().find(|x| x.id == t) {
         tr.kind = role.clone();
     }
-    Ok(json!({"id": t, "track": t, "role": role, "type": role}))
+    let mut v = p.tracks.iter().enumerate().find(|x| x.1.id == t).map_or(json!({"id": t}), |(i, tr)| p.track_json(tr, i));
+    v["track"] = json!(t);
+    v["role"] = json!(role);
+    if let Some(k) = p.browse.kept_roles.iter().find(|k| k.0 == t) {
+        v["kept_roles"] = json!([{"automation_links": 0, "instrument": k.1, "role": "instrument"}]);
+    }
+    Ok(v)
 }
 
 /// The journalled edits: `Some(Ok)` is one undo step, announced.

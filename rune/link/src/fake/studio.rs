@@ -341,10 +341,19 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             r["changed"] = json!(changed);
             Ok(r)
         }
+        // The ONE fake of `script.set_memory_budget` (wave-4 integration: `projects_jobs.rs` had a second copy that
+        // answered first, with a reply the engine never gives and no undo record). Measured on 0.4.0-alpha.8838
+        // (probes p1.py, p2.py of the integration): the three refusals in these words, the reply below, and one
+        // `control.undo` puts the previous budget back (a call that changes nothing is no step: `noop`).
         "script.set_memory_budget" => {
-            let b = a["bytes"].as_i64().unwrap_or(0);
+            let Some(b) = a["bytes"].as_i64() else {
+                return Some(Err(("invalid_args", "script.set_memory_budget needs 'bytes': the cap the Lua allocator refuses past, in [524288, 1073741824]".into())));
+            };
             if b < 524_288 {
                 return Some(Err(("invalid_args", format!("bytes: {b} is below the minimum 524288"))));
+            }
+            if b > 1_073_741_824 {
+                return Some(Err(("invalid_args", format!("bytes: {b} is above the maximum 1.07374e+09"))));
             }
             let was = std::mem::replace(&mut s.memory, b);
             Ok(json!({"changed": was != b, "memory_budget": b, "previous_memory_budget": was, "min_memory_budget": 524_288, "max_memory_budget": 1_073_741_824}))

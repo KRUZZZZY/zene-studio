@@ -102,13 +102,6 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             p.arr.extra.articulations.insert(t.clone(), list.clone());
             Ok(json!({"track": t, "articulations": list, "notes_remapped": 0}))
         }),
-        "track.set_role" => track_ok(p, a).and_then(|t| {
-            let role = a["role"].as_str().unwrap_or("");
-            if !["neutral", "instrument"].contains(&role) { return Err(bad(format!("role '{role}' is not neutral or instrument"))); }
-            let tr = p.tracks.iter_mut().find(|x| x.id == t).ok_or(bad("gone"))?;
-            tr.kind = role.into();
-            Ok(json!({"track": t, "role": role, "type": role}))
-        }),
         "track.flatten" => track_ok(p, a).map(|t| {
             if let Some(tr) = p.tracks.iter_mut().find(|x| x.id == t) { tr.kind = "sample".into(); }
             json!({"track": t, "flattened": true})

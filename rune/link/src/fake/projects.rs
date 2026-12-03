@@ -64,8 +64,7 @@ impl FW5 {
     }
 }
 
-/// Session-level W5 state (not project state): the template folder, the render queue, the script
-/// memory budget.
+/// Session-level W5 state (not project state): the template folder and the render queue.
 #[derive(Debug, Default)]
 pub struct FW5Session {
     pub workdir: Option<PathBuf>,

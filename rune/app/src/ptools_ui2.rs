@@ -51,7 +51,7 @@ pub fn loudness_view(s: &App, t: &Theme) -> El {
                 .child(bar(t, "pt-bar-m", "Momentary", &live["momentary_lufs"], "LUFS", target))
                 .child(bar(t, "pt-bar-s", "Short-term", &live["short_term_lufs"], "LUFS", target))
                 .child(bar(t, "pt-bar-i", "Integrated", &live["integrated_lufs"], "LUFS", target))
-                .child(bar(t, "pt-bar-tp", "True peak", &live["true_peak_dbtp"], "dBTP", v["target"]["true_peak_max_dbtp"].as_f64()))
+                .child(bar(t, "pt-bar-tp", "True peak", &live["true_peak_dbtp"], "dBTP", v["target"]["true_peak_ceiling_dbtp"].as_f64()))
                 .child(note(t, format!("Loudest short-term {}; target {} LUFS-I (EBU R 128), streaming {} LUFS; {} periods measured. The tap is passive: it never changes a sample.",
                     reading(&live["short_term_max_lufs"], "LUFS"), target.map_or("?".into(), |x| x.to_string()), v["target"]["streaming_reference_lufs"], live["blocks_fed"].as_i64().unwrap_or(0))));
         }

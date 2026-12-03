@@ -222,10 +222,18 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "plugin.prefer_format" if empty => json!({"format": w.prefer}),
         "meter.set_reference" if empty => json!({"reference_dbfs": w.reference.unwrap_or(-18.0)}),
         "mixer.downmix_options" if empty => downmix(w),
+        // The ONE fake of `meter.get_state` (wave-4 integration: `console.rs` had a second, shadowed copy). Keys as
+        // the engine answers them on 0.4.0-alpha.8838 (probe p1.py of the integration): a disarmed or silent tap
+        // reads null, never a number, and the target names its ceiling `true_peak_ceiling_dbtp`.
         "meter.get_state" => {
             let armed = p.arr.console.armed;
-            let live = w.session.live.clone().filter(|_| armed).unwrap_or_else(|| json!({"enabled": armed, "blocks_fed": 0, "integrated_lufs": null, "momentary_lufs": null, "short_term_lufs": null, "short_term_max_lufs": null, "true_peak_dbtp": null}));
-            json!({"armed": armed, "live": live, "target": {"integrated_lufs": -23, "reference_dbfs": w.reference.unwrap_or(-18.0), "streaming_reference_lufs": -14, "tolerance_lu": 0.5, "true_peak_max_dbtp": -1}})
+            let mut live = json!({"enabled": armed, "engine_running": true, "channels": 2, "sample_rate": 44100, "blocks_fed": 0, "frames_fed": 0, "seconds_fed": 0, "integrated_lufs": null, "momentary_lufs": null,
+                "short_term_lufs": null, "short_term_max_lufs": null, "loudness_range_lu": null, "plr_db": null, "true_peak_dbtp": null});
+            if let (true, Some(Value::Object(set)), Some(o)) = (armed, &w.session.live, live.as_object_mut()) {
+                o.extend(set.clone());
+            }
+            json!({"armed": armed, "live": live, "target": {"integrated_lufs": -23, "reference_dbfs": w.reference.unwrap_or(-18.0), "standard": "EBU R 128 (EBU Tech 3343)", "streaming_reference_lufs": -14,
+                "tolerance_lu": 0.5, "true_peak_ceiling_dbtp": -1}})
         }
         "plugin.scan_cache_list" => {
             let q = &p.desk.devices.quarantine;
