@@ -1511,6 +1511,91 @@ private slots:
 		::close(sockets[1]);
 	}
 
+	//! A direct receive (receiveMessage(), the owning path the main thread's waitForMessage() uses) must
+	//! not turn a wire length into an allocation before the payload arrives. The socket transport has no
+	//! frame-size bound to check the length against, so the peer here claims 3 MiB, delivers 100 bytes and
+	//! closes: nothing near the claim may be allocated, and the argument may only grow by what arrived.
+	void directReceiveDoesNotAllocateAnArgumentBeforeItArrives()
+	{
+		int sockets[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+
+		{
+			TestRemotePluginBase receiver{sockets[0]};
+
+			constexpr std::int32_t claimedLength = 3 * 1024 * 1024;
+			const std::int32_t frame[] = {IdDebugMessage, 1, claimedLength};
+			QVERIFY(::write(sockets[1], frame, sizeof(frame)) == static_cast<ssize_t>(sizeof(frame)));
+			const std::array<char, 100> delivered{};
+			QVERIFY(::write(sockets[1], delivered.data(), delivered.size())
+				== static_cast<ssize_t>(delivered.size()));
+			QVERIFY(::shutdown(sockets[1], SHUT_WR) == 0); // the rest of the payload never arrives
+
+			lmms::test::tlCountAllocations = true;
+			lmms::test::resetAllocationCount();
+			const auto truncated = receiver.receiveMessage();
+			const auto largestAllocation = lmms::test::tlLargestAllocation;
+			lmms::test::tlCountAllocations = false;
+
+			QVERIFY(receiver.isInvalid());
+			QVERIFY2(largestAllocation < static_cast<std::size_t>(claimedLength),
+				qPrintable(QStringLiteral("a %1-byte argument length the peer never sent became a %2-byte "
+					"allocation").arg(claimedLength).arg(largestAllocation)));
+			// The argument itself may only be what arrived; a claimed length must not become data either.
+			QVERIFY(truncated.size() <= std::size_t{1});
+			if (truncated.size() == std::size_t{1})
+			{
+				QVERIFY(truncated.stringArgument(0).size() < static_cast<std::size_t>(claimedLength));
+			}
+		}
+
+		::close(sockets[1]);
+	}
+
+	//! The owning path is the one that may legitimately carry an argument larger than the audio thread's
+	//! peek window (include/RemotePluginBase.h, the comment inside readString()), so the bounded reader
+	//! must not cap it: a 150 KiB argument - more than one internal piece - and a short one arrive whole
+	//! and decode byte for byte.
+	void directReceiveDecodesAnArgumentLargerThanThePeekWindow()
+	{
+		int sockets[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+
+		{
+			TestRemotePluginBase receiver{sockets[0]};
+			int bufferSize = 1024 * 1024;
+			QVERIFY(::setsockopt(sockets[0], SOL_SOCKET, SO_RCVBUF, &bufferSize, sizeof(bufferSize)) == 0);
+			QVERIFY(::setsockopt(sockets[1], SOL_SOCKET, SO_SNDBUF, &bufferSize, sizeof(bufferSize)) == 0);
+
+			const std::string large(150 * 1024, 'x');
+			const std::string small = "tail";
+			std::vector<char> frame;
+			const auto appendInt = [&frame](std::int32_t value)
+			{
+				char bytes[sizeof value];
+				std::memcpy(bytes, &value, sizeof value);
+				frame.insert(frame.end(), bytes, bytes + sizeof value);
+			};
+			appendInt(IdDebugMessage);
+			appendInt(2);
+			appendInt(static_cast<std::int32_t>(large.size()));
+			frame.insert(frame.end(), large.begin(), large.end());
+			appendInt(static_cast<std::int32_t>(small.size()));
+			frame.insert(frame.end(), small.begin(), small.end());
+			QVERIFY(::write(sockets[1], frame.data(), frame.size()) == static_cast<ssize_t>(frame.size()));
+
+			const auto received = receiver.receiveMessage();
+			QVERIFY(!receiver.isInvalid());
+			QCOMPARE(received.id, static_cast<int>(IdDebugMessage));
+			QCOMPARE(received.size(), std::size_t{2});
+			QCOMPARE(received.stringArgument(0).size(), large.size());
+			QVERIFY(received.stringArgument(0) == large);
+			QVERIFY(received.stringArgument(1) == small);
+		}
+
+		::close(sockets[1]);
+	}
+
 	//! cluster new-p15-174: the main-thread busy wait spins the event loop, and the deferred timer's pump
 	//! must not read the IdInitDone the wait is blocked on. The first queued event is the client's IdInitDone
 	//! arriving followed by the timer's pump (both run inside the wait's own event pass, i.e. the pump runs

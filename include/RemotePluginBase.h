@@ -854,10 +854,30 @@ public:
 		}
 		if (len > 0)
 		{
-			// This owning path is the main thread's wait for a whole message (settings, presets, chunks),
-			// which may legitimately be larger than the audio thread's peek window; it is not bounded here.
-			ret.resize(static_cast<std::size_t>(len));
-			read(ret.data(), len);
+			// This owning path is the main thread's wait for a whole message (settings, presets, chunks), which
+			// may legitimately be larger than the audio thread's peek window, so it cannot be held to that window
+			// the way receiveStartedFrame() and parseBoundedFrame() are. The socket transport has no other frame
+			// size to check the length against either - the length is the field itself that is not yet confirmed -
+			// so the string grows one piece at a time and only after the peer has delivered that piece's bytes. A
+			// wire length alone therefore cannot become an allocation of that size (cluster new-p17-144): a peer
+			// that claims a huge argument and sends nothing leaves at most one piece allocated. An argument of at
+			// most one piece takes the same single allocation this read has always made.
+			constexpr int pieceBytes = 64 * 1024;
+			int remaining = len;
+			while (remaining > 0)
+			{
+				const int take = std::min(remaining, pieceBytes);
+				const std::size_t offset = ret.size();
+				ret.resize(offset + static_cast<std::size_t>(take));
+				read(&ret[offset], take);
+				if (isInvalid())
+				{
+					// The connection went away before the argument was whole: it carries no argument at all, as
+					// the negative-length branch above already decides for a length that cannot be trusted.
+					return std::string();
+				}
+				remaining -= take;
+			}
 		}
 		return ret;
 	}
