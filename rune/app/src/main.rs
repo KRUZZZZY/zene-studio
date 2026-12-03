@@ -121,6 +121,7 @@ mod w10_more;
 // W16 (wave 4): the reusable table, the item lists, the shell's wave-4 panels.
 mod table;
 mod item_list;
+mod item_list_lane;
 mod item_list_more;
 mod notes;
 mod w16;

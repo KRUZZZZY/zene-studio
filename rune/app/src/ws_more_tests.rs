@@ -217,3 +217,26 @@ fn the_launcher_projects_and_sync_views_fit_the_smallest_window() {
         crate::ws_tests::fits_and_is_named(&mut r, &format!("Workspace > {view}"));
     }
 }
+
+/// W16: Qt's LED feedback toggle of a MIDI-mapped control (fake engine only: mapping a control on a
+/// real engine listens on the machine's MIDI inputs, which the test rules forbid).
+#[test]
+fn a_mapped_controls_led_feedback_is_one_engine_command_read_back() {
+    let mut p = arrangement();
+    let t = p.tracks[2].id.clone();
+    p.edit("controller.map", &json!({"track": t, "parameter": "inst/0", "controller": 7})).unwrap();
+    p.modified = false;
+    let mut r = Rig::new(p);
+    r.settle();
+    r.run(Command::Desk(crate::desk::DeskCmd::Show(true)));
+    r.run(Command::Desk(crate::desk::DeskCmd::Choose { slot: "devices-view".into(), value: "control".into() }));
+    go(&mut r);
+    assert!(name_of(&r, "ctl-led-0").starts_with(&format!("LED feedback for {t}>>inst/0 (CC 7 ch 1)")), "{}", name_of(&r, "ctl-led-0"));
+    press(&mut r, "ctl-led-0");
+    assert_eq!(last(&r, "controller.feedback"), json!({"control": format!("{t}>>inst/0"), "enabled": true}));
+    assert_eq!(r.fe.apply("controller.surface_state", json!({})).unwrap()["controls"][0]["feedback"], true, "kept by the engine");
+    press(&mut r, "ctl-led-0");
+    assert_eq!(last(&r, "controller.feedback")["enabled"], false, "the chip shows the engine's flag, so the second press turns it off");
+    let v = crate::a11y_tests::violations(&r.rt, "Devices > Control");
+    assert!(v.is_empty(), "{v:#?}");
+}

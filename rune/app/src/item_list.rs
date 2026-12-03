@@ -173,9 +173,15 @@ fn notes_in_order(s: &App) -> Vec<Note> {
 pub fn notes_table(s: &App) -> Option<Table> {
     let (clip, cstart, _) = s.pr_geometry()?;
     let name = s.project.clip(clip).map_or("", |c| c.name.as_str());
-    let rows = notes_in_order(s).into_iter().map(|n| Row { id: n.id.to_string(), cells: vec![bar_beat(cstart + n.start), pitch_name(n.pitch), length_text(n.len), n.vel.to_string()] }).collect();
-    Some(Table { key: "notes", title: format!("Notes of {}", if name.is_empty() { "the clip" } else { name }),
-        columns: vec![col("position", "Start", true, 100.0), col("key", "Pitch", true, 80.0), col("length", "Length", true, 110.0), col("velocity", "Velocity", true, 90.0)],
+    let lane = crate::item_list_lane::column(s);
+    let rows = notes_in_order(s).into_iter().map(|n| {
+        let mut cells = vec![bar_beat(cstart + n.start), pitch_name(n.pitch), length_text(n.len), n.vel.to_string()];
+        cells.extend(lane.as_ref().map(|_| crate::item_list_lane::cell(s, clip, n.id)));
+        Row { id: n.id.to_string(), cells }
+    }).collect();
+    let mut columns = vec![col("position", "Start", true, 100.0), col("key", "Pitch", true, 80.0), col("length", "Length", true, 110.0), col("velocity", "Velocity", true, 90.0)];
+    columns.extend(lane);
+    Some(Table { key: "notes", title: format!("Notes of {}", if name.is_empty() { "the clip" } else { name }), columns,
         rows, multi: true, can_insert: true, can_remove: true, selected: Some(s.sel_notes.iter().map(|n| n.to_string()).collect()) })
 }
 
@@ -200,6 +206,14 @@ fn note_set(s: &mut App, n: &Note, col: usize, v: i64) -> Result<(), String> {
 pub fn notes_ask(s: &mut App, a: Ask) -> Result<(), String> {
     let (clip, cstart, clen) = s.pr_geometry().ok_or("no clip is open")?;
     match a {
+        Ask::Set { row, col: 4, text } => {
+            let n = note_of(s, &row)?.id;
+            crate::item_list_lane::set(s, clip, n, &text)
+        }
+        Ask::Step { row, col: 4, dir } => {
+            let n = note_of(s, &row)?.id;
+            crate::item_list_lane::step(s, clip, n, dir)
+        }
         Ask::Set { row, col, text } => {
             let n = note_of(s, &row)?;
             let v = match col {

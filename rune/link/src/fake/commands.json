@@ -20447,6 +20447,90 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"control": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Turn LED/feedback output on or off for one MIDI-bound control. With feedback on, every control-change that moves the model is written back to the controller as a control-change on the channel the hardware transmits on, so a motorised fader or a lit ring follows the value the project holds - including after a project load, a MIDI-learn binding or an automation step. Enabling it also moves the control's MIDI port to Duplex mode, because a port that is not output-enabled cannot carry the write; that port mode is serialized in the project, which is why this command records a transaction. 'written' reports whether THIS call's own feedback write was handed to the port's output path, and 'output_events_written' is the port's own count of control-changes that reached the MIDI client - 'written': false with a port that is not output-enabled is the honest answer, not an error. Without a real controller attached nothing consumes the bytes; the count is a write to the client, not a proof that a lamp lit.",
+"group": "controller",
+"id": "controller.feedback",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"captured": {
+"type": "boolean"
+},
+"channel": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"control": {
+"type": "string"
+},
+"controller": {
+"maximum": 127,
+"minimum": -1,
+"type": "integer"
+},
+"display_name": {
+"type": "string"
+},
+"feedback": {
+"type": "boolean"
+},
+"mode": {
+"enum": [
+"duplex",
+"not-duplex"
+],
+"type": "string"
+},
+"output_events_offered": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"output_events_written": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"parameter": {
+"type": "string"
+},
+"soft_takeover": {
+"type": "boolean"
+},
+"takeover_target": {
+"type": "number"
+},
+"track": {
+"type": "string"
+},
+"value": {
+"type": "number"
+},
+"written": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
 "count": 531,

@@ -25,6 +25,8 @@ pub struct FConsole {
     pub maps: Vec<(String, String, i64)>,
     pub formulas: BTreeMap<String, String>,
     pub triggers: BTreeMap<String, String>,
+    /// W16: the mapped controls with LED feedback on (`controller.feedback`), by control name.
+    pub feedback: Vec<String>,
 }
 
 fn strip0(ch: &str) -> Value {
@@ -88,7 +90,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let t = a["target"].as_str().unwrap_or("");
             Ok(json!({"target": t, "layers": layers(p, t), "layer_count": x.layers.get(t).map_or(0, |l| l.iter().filter(|y| y["id"] != "layer-0").count()), "max_layers": 8, "zones": super::racks::layer_zones(p, t)}))
         }
-        "controller.surface_state" => Ok(json!({"count": x.maps.len(), "controls": x.maps.iter().map(|(t, par, cc)| json!({"control": format!("{t}>>{par}"), "controller": cc, "channel": 1})).collect::<Vec<_>>()})),
+        "controller.surface_state" => Ok(json!({"count": x.maps.len(), "controls": x.maps.iter().map(|(t, par, cc)| json!({"control": format!("{t}>>{par}"), "controller": cc, "channel": 1, "feedback": x.feedback.contains(&format!("{t}>>{par}"))})).collect::<Vec<_>>()})),
         _ => return None,
     })
 }
@@ -180,6 +182,18 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             p.arr.console.maps.retain(|m| !(m.0 == t && m.1 == par));
             if before == p.arr.console.maps.len() { return Some(Err(("not_found", format!("{t} {par} has no MIDI mapping")))); }
             Ok(json!({"control": format!("{t}>>{par}")}))
+        }
+        // W16: the refusals are the real engine's (measured, `rune-w16/probe/p16.out`); the reply of a
+        // bound control was not measured (binding one on a real engine listens on the machine's MIDI inputs).
+        "controller.feedback" => {
+            let c = a["control"].as_str().unwrap_or("").to_string();
+            let maps = &p.arr.console.maps;
+            if maps.is_empty() { return Some(Err(("not_found", "this project has no MIDI-bound control: bind one with MIDI learn (midi.learn_toggle), or name one through controller.template_apply".into()))); }
+            if !maps.iter().any(|m| format!("{}>>{}", m.0, m.1) == c) { return Some(Err(("not_found", format!("no model in this project is named '{c}'")))); }
+            let on = a["enabled"] != false;
+            p.arr.console.feedback.retain(|x| *x != c);
+            if on { p.arr.console.feedback.push(c.clone()); }
+            Ok(json!({"control": c, "feedback": on}))
         }
         "modulator.formula_set" | "modulator.trigger_set" => {
             let m = a["modulator"].as_str().unwrap_or("").to_string();
