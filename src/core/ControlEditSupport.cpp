@@ -134,6 +134,23 @@ QVector<ClipRef> enumerateClips()
 // resolution
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+//! The Pattern Editor's own track with the id \a wanted (the PatternStore's), or nullptr.
+Track* patternEditorTrack(int wanted)
+{
+	const TrackContainer* store = Engine::patternStore();
+	if (wanted < 0 || store == nullptr) { return nullptr; }
+	for (Track* track : store->tracks())
+	{
+		if (track->id() == wanted) { return track; }
+	}
+	return nullptr;
+}
+
+} // namespace
+
 Track* resolveTrack(const QString& id, ControlResult* error)
 {
 	const int wanted = idToIndex(id, QStringLiteral("trk-"));
@@ -162,9 +179,31 @@ Track* resolveTrack(const QString& id, ControlResult* error)
 	{
 		if (track->id() == wanted) { return track; }
 	}
+	if (patternEditorTrack(wanted) != nullptr)
+	{
+		// Rune W3: the id is real, the track is not the song's. Say so, instead of "no track".
+		*error = ControlResult::failure(ControlErrorKind::NotFound,
+			QStringLiteral("%1 is a Pattern Editor track, not a song track: this command addresses the song's tracks "
+				"(the song has %2). track.get_state, track.rename, track.set_mute and track.set_solo reach a Pattern "
+				"Editor track; pattern.track_remove removes one").arg(id).arg(tracks.size()));
+		return nullptr;
+	}
 	*error = ControlResult::failure(ControlErrorKind::NotFound,
 		QStringLiteral("no track %1 (the song has %2)").arg(id).arg(tracks.size()));
 	return nullptr;
+}
+
+Track* resolveSongOrPatternTrack(const QString& id, ControlResult* error, bool* inPatternEditor)
+{
+	if (inPatternEditor != nullptr) { *inPatternEditor = false; }
+	if (Track* track = resolveTrack(id, error)) { return track; }
+	// One id counter for every track of the project (SPEC-stable-ids.md R1): an id the song does not have cannot be
+	// mistaken for one of the store's.
+	Track* track = patternEditorTrack(idToIndex(id, QStringLiteral("trk-")));
+	if (track == nullptr) { return nullptr; }
+	if (inPatternEditor != nullptr) { *inPatternEditor = true; }
+	*error = ControlResult();
+	return track;
 }
 
 bool resolveClip(const QString& id, ClipRef* ref, ControlResult* error)

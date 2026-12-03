@@ -391,14 +391,16 @@ void registerTransportCommands(ControlRegistry& registry)
 		cmd.verb = QStringLiteral("get_state");
 		cmd.description = QStringLiteral("One track addressed by its trk-<n> id: the number the track "
 			"was given at creation, which it keeps until it is deleted. A malformed id is "
-			"invalid_args; a well-formed id naming no live track is not_found. Addressing is scoped "
-			"to the SONG container, so a track inside a nested container is not reachable by id.");
+			"invalid_args; a well-formed id naming no live track is not_found. The id names a song track "
+			"or one of the Pattern Editor's own tracks (pattern.get_state lists those); `container` says "
+			"which ('song' or 'pattern_editor') and `index` is the row in that container.");
 		cmd.argsSchema = objectSchema(
 			{{QStringLiteral("track"), stringProperty()}}, {QStringLiteral("track")});
 		cmd.resultSchema = objectSchema({
 			{QStringLiteral("id"), stringProperty()},
 			{QStringLiteral("name"), stringProperty()},
 			{QStringLiteral("type"), stringProperty()},
+			{QStringLiteral("container"), enumProperty({QStringLiteral("song"), QStringLiteral("pattern_editor")})},
 			{QStringLiteral("frozen"), booleanProperty()},
 			{QStringLiteral("frozen_audio"), stringProperty()},
 			{QStringLiteral("frozen_audio_ready"), booleanProperty()},
@@ -430,14 +432,20 @@ void registerTransportCommands(ControlRegistry& registry)
 			// invalid_args and a well-formed id that names no live track is
 			// typed not_found, never a positional guess (SPEC-stable-ids.md).
 			ControlResult error;
-			Track* track = control::resolveTrack(id, &error);
+			// Rune W3: a Pattern Editor track too (pattern.get_state lists its id); `container` says which, and
+			// `index` is the track's row in that container.
+			bool inPatternEditor = false;
+			Track* track = control::resolveSongOrPatternTrack(id, &error, &inPatternEditor);
 			if (track == nullptr) { return error; }
-			const TrackContainer::TrackList& list = Engine::getSong()->tracks();
+			const TrackContainer::TrackList& list = track->trackContainer()->tracks();
+			int index = -1;
 			for (int i = 0; i < static_cast<int>(list.size()); ++i)
 			{
-				if (list[i] == track) { return ControlResult::success(trackState(track, i)); }
+				if (list[i] == track) { index = i; }
 			}
-			return ControlResult::success(trackState(track, -1));
+			QJsonObject state = trackState(track, index);
+			state.insert(QStringLiteral("container"), inPatternEditor ? QStringLiteral("pattern_editor") : QStringLiteral("song"));
+			return ControlResult::success(state);
 		};
 		registry.registerCommand(cmd);
 	}

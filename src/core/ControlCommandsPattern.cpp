@@ -103,6 +103,7 @@ QJsonObject storeTrackEntry(const Track* track)
 	}
 	return QJsonObject{{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("name"), track->name()},
 		{QStringLiteral("type"), trackTypeNameOf(track->type())}, {QStringLiteral("muted"), track->isMuted()},
+		{QStringLiteral("soloed"), track->isSolo()},
 		{QStringLiteral("index"), storeIndexOf(track)}, {QStringLiteral("clips"), clips}};
 }
 
@@ -236,8 +237,9 @@ void registerPatternCommands(ControlRegistry& registry)
 	state.description = QStringLiteral("The Pattern Editor's contents: `patterns` (each pattern's number, the name and "
 		"trk-<n> of the song's pattern track that plays it, its length in bars), `tracks` (the editor's own tracks - "
 		"not song tracks, track.list does not list them - each with `clips`: the clip every pattern plays on that "
-		"track, with its clip-<n> id, its pattern and, for a MIDI clip, its note count) and `current`, the pattern "
-		"the editor shows (-1 with no pattern). The note commands that take one clip - note.list, note.add, "
+		"track, with its clip-<n> id, its pattern and, for a MIDI clip, its note count; `muted` and `soloed`) and "
+		"`current`, the pattern the editor shows (-1 with no pattern). track.get_state, track.rename, "
+		"track.set_mute and track.set_solo accept these track ids. The note commands that take one clip - note.list, note.add, "
 		"note.remove, note.move, note.resize, note.velocity_set, note.edit, note.step_get_state, note.step_set, "
 		"roll.get_state - accept these clip ids. Read-only.");
 	state.argsSchema = objectSchema({});
@@ -261,6 +263,7 @@ void registerPatternCommands(ControlRegistry& registry)
 	});
 	add.resultSchema = objectSchema({{QStringLiteral("track"), stringProperty()}, {QStringLiteral("name"), stringProperty()},
 		{QStringLiteral("type"), stringProperty()}, {QStringLiteral("muted"), booleanProperty()},
+		{QStringLiteral("soloed"), booleanProperty()},
 		{QStringLiteral("index"), integerProperty()}, {QStringLiteral("clips"), arrayProperty()},
 		{QStringLiteral("track_count"), integerProperty()}, {QStringLiteral("pattern_count"), integerProperty()}});
 	add.mutating = true;

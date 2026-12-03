@@ -102,6 +102,11 @@ QVector<ClipRef> enumerateClips();
 
 //! Resolve "trk-<n>"; nullptr with \p error filled when it does not exist.
 Track* resolveTrack(const QString& id, ControlResult* error);
+//! resolveTrack, and when the song has no such track, the Pattern Editor's own tracks (the PatternStore) as well: the
+//! ids pattern.get_state lists. For the commands that act on the track OBJECT alone (its mute, solo, name, state); a
+//! command that moves, removes or restructures a track keeps resolveTrack, whose refusal names the Pattern Editor.
+//! \p inPatternEditor, when given, says which container the track is in.
+Track* resolveSongOrPatternTrack(const QString& id, ControlResult* error, bool* inPatternEditor = nullptr);
 //! Resolve "clip-<n>"; false with \p error filled when it does not exist.
 bool resolveClip(const QString& id, ClipRef* ref, ControlResult* error);
 //! Resolve a clip that carries notes. Refused (typed) when the clip's track is

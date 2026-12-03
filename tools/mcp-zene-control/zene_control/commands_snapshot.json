@@ -22014,7 +22014,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The Pattern Editor's contents: `patterns` (each pattern's number, the name and trk-<n> of the song's pattern track that plays it, its length in bars), `tracks` (the editor's own tracks - not song tracks, track.list does not list them - each with `clips`: the clip every pattern plays on that track, with its clip-<n> id, its pattern and, for a MIDI clip, its note count) and `current`, the pattern the editor shows (-1 with no pattern). The note commands that take one clip - note.list, note.add, note.remove, note.move, note.resize, note.velocity_set, note.edit, note.step_get_state, note.step_set, roll.get_state - accept these clip ids. Read-only.",
+      "description": "The Pattern Editor's contents: `patterns` (each pattern's number, the name and trk-<n> of the song's pattern track that plays it, its length in bars), `tracks` (the editor's own tracks - not song tracks, track.list does not list them - each with `clips`: the clip every pattern plays on that track, with its clip-<n> id, its pattern and, for a MIDI clip, its note count; `muted` and `soloed`) and `current`, the pattern the editor shows (-1 with no pattern). track.get_state, track.rename, track.set_mute and track.set_solo accept these track ids. The note commands that take one clip - note.list, note.add, note.remove, note.move, note.resize, note.velocity_set, note.edit, note.step_get_state, note.step_set, roll.get_state - accept these clip ids. Read-only.",
       "group": "pattern",
       "id": "pattern.get_state",
       "mutating": false,
@@ -22086,6 +22086,9 @@
           },
           "pattern_count": {
             "type": "integer"
+          },
+          "soloed": {
+            "type": "boolean"
           },
           "track": {
             "type": "string"
@@ -36744,7 +36747,7 @@
         ],
         "type": "object"
       },
-      "description": "One track addressed by its trk-<n> id: the number the track was given at creation, which it keeps until it is deleted. A malformed id is invalid_args; a well-formed id naming no live track is not_found. Addressing is scoped to the SONG container, so a track inside a nested container is not reachable by id.",
+      "description": "One track addressed by its trk-<n> id: the number the track was given at creation, which it keeps until it is deleted. A malformed id is invalid_args; a well-formed id naming no live track is not_found. The id names a song track or one of the Pattern Editor's own tracks (pattern.get_state lists those); `container` says which ('song' or 'pattern_editor') and `index` is the row in that container.",
       "group": "track",
       "id": "track.get_state",
       "mutating": false,
@@ -36757,6 +36760,13 @@
           },
           "collapsed": {
             "type": "boolean"
+          },
+          "container": {
+            "enum": [
+              "song",
+              "pattern_editor"
+            ],
+            "type": "string"
           },
           "folder": {
             "type": "string"
@@ -37205,7 +37215,7 @@
         ],
         "type": "object"
       },
-      "description": "Rename a track. Reversible through the ProjectJournal (Track checkpoint).",
+      "description": "Rename a track - a song track, or one of the Pattern Editor's own (pattern.get_state lists their ids). Reversible through the ProjectJournal (Track checkpoint).",
       "group": "track",
       "id": "track.rename",
       "mutating": true,
@@ -37658,7 +37668,7 @@
         ],
         "type": "object"
       },
-      "description": "Mute or unmute a track. Reversible through the ProjectJournal (the track's mute BoolModel checkpoint).",
+      "description": "Mute or unmute a track - a song track, or one of the Pattern Editor's own (pattern.get_state lists their ids). Reversible through the ProjectJournal (the track's mute BoolModel checkpoint).",
       "group": "track",
       "id": "track.set_mute",
       "mutating": true,
@@ -37895,7 +37905,7 @@
         ],
         "type": "object"
       },
-      "description": "Solo or unsolo a track. This is the product's whole solo action: the soloed track is unmuted and the others muted (TrackView drives that from the solo model), and the result carries the mute/solo state of every track.",
+      "description": "Solo or unsolo a track. This is the product's whole solo action: the soloed track is unmuted and the others muted (TrackView drives that from the solo model), and the result carries the mute/solo state of every track. A Pattern Editor track (pattern.get_state lists their ids) is soloed among the Pattern Editor's tracks, and `tracks` is then those.",
       "group": "track",
       "id": "track.set_solo",
       "mutating": true,

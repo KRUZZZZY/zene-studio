@@ -413,7 +413,8 @@ void registerTrackRename(ControlRegistry& registry)
 	cmd.id = QStringLiteral("track.rename");
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("rename");
-	cmd.description = QStringLiteral("Rename a track. Reversible through the ProjectJournal (Track checkpoint).");
+	cmd.description = QStringLiteral("Rename a track - a song track, or one of the Pattern Editor's own "
+		"(pattern.get_state lists their ids). Reversible through the ProjectJournal (Track checkpoint).");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("name"), control::stringProperty()},
@@ -425,7 +426,8 @@ void registerTrackRename(ControlRegistry& registry)
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
-		Track* track = control::resolveTrack(args.value(QStringLiteral("track")).toString(), &error);
+		// Rune W3: a Pattern Editor track too (pattern.get_state lists its id).
+		Track* track = control::resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), &error);
 		if (track == nullptr) { return error; }
 		const QString name = args.value(QStringLiteral("name")).toString();
 		if (name.isEmpty())
@@ -459,10 +461,10 @@ void registerTrackRename(ControlRegistry& registry)
 
 //! Every track's mute/solo state: the before-snapshot of the solo action, which
 //! changes more than one object (SPEC A16's documented snapshot fallback).
-QJsonArray muteSoloSnapshot()
+QJsonArray muteSoloSnapshot(const TrackContainer* container)
 {
 	QJsonArray tracks;
-	const TrackContainer::TrackList& list = Engine::getSong()->tracks();
+	const TrackContainer::TrackList& list = container->tracks();
 	for (int i = 0; i < static_cast<int>(list.size()); ++i)
 	{
 		QJsonObject entry;
@@ -477,7 +479,8 @@ QJsonArray muteSoloSnapshot()
 ControlResult setTrackMute(const QJsonObject& args)
 {
 	ControlResult error;
-	Track* track = control::resolveTrack(args.value(QStringLiteral("track")).toString(), &error);
+	// Rune W3: a Pattern Editor track too (pattern.get_state lists its id).
+	Track* track = control::resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), &error);
 	if (track == nullptr) { return error; }
 	const bool value = args.value(QStringLiteral("muted")).toBool();
 	const bool previous = track->isMuted();
@@ -505,13 +508,17 @@ ControlResult setTrackMute(const QJsonObject& args)
 ControlResult setTrackSolo(const QJsonObject& args)
 {
 	ControlResult error;
-	Track* track = control::resolveTrack(args.value(QStringLiteral("track")).toString(), &error);
+	// Rune W3: a Pattern Editor track too. A solo is its CONTAINER's action (Track::toggleSolo mutes the other tracks
+	// of the container the track is in), so the snapshot, the step and the reply's `tracks` are that container's:
+	// the song's tracks for a song track, as before, the Pattern Editor's for one of its own.
+	Track* track = control::resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), &error);
 	if (track == nullptr) { return error; }
+	const TrackContainer* container = track->trackContainer();
 	const bool value = args.value(QStringLiteral("solo")).toBool();
 	const bool previous = track->isSolo();
 	QJsonObject before;
 	before.insert(QStringLiteral("track"), args.value(QStringLiteral("track")).toString());
-	before.insert(QStringLiteral("tracks"), muteSoloSnapshot());
+	before.insert(QStringLiteral("tracks"), muteSoloSnapshot(container));
 
 	// The product's solo is a two-part action: the solo BoolModel carries the flag
 	// and Track::toggleSolo() applies the cross-track mute ("this track unmuted,
@@ -528,7 +535,7 @@ ControlResult setTrackSolo(const QJsonObject& args)
 	// ONE composite checkpoint instead, so one undo (control.undo or the GUI's
 	// own stack, which is the same stack) restores the whole action.
 	QVector<JournallingObject*> step;
-	for (Track* songTrack : Engine::getSong()->tracks()) { step.append(songTrack); }
+	for (Track* sibling : container->tracks()) { step.append(sibling); }
 	control::addUndoStep(step);
 	track->setSolo(value);
 	// Only a request that CHANGED the flag runs the solo action: TrackView's
@@ -541,7 +548,7 @@ ControlResult setTrackSolo(const QJsonObject& args)
 	QJsonObject result;
 	result.insert(QStringLiteral("track"), args.value(QStringLiteral("track")).toString());
 	result.insert(QStringLiteral("soloed"), track->isSolo());
-	result.insert(QStringLiteral("tracks"), muteSoloSnapshot());
+	result.insert(QStringLiteral("tracks"), muteSoloSnapshot(container));
 	result.insert(QStringLiteral("__transaction"),
 		control::transactionPayload(before, QStringLiteral("track.set_solo"),
 			QJsonObject{{QStringLiteral("track"), args.value(QStringLiteral("track")).toString()},
@@ -565,7 +572,8 @@ void registerTrackSetMute(ControlRegistry& registry)
 	cmd.id = QStringLiteral("track.set_mute");
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("set_mute");
-	cmd.description = QStringLiteral("Mute or unmute a track. Reversible through the ProjectJournal "
+	cmd.description = QStringLiteral("Mute or unmute a track - a song track, or one of the Pattern Editor's own "
+		"(pattern.get_state lists their ids). Reversible through the ProjectJournal "
 		"(the track's mute BoolModel checkpoint).");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
@@ -588,7 +596,8 @@ void registerTrackSetSolo(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("set_solo");
 	cmd.description = QStringLiteral("Solo or unsolo a track. This is the product's whole solo action: the "
 		"soloed track is unmuted and the others muted (TrackView drives that from the solo model), and "
-		"the result carries the mute/solo state of every track.");
+		"the result carries the mute/solo state of every track. A Pattern Editor track (pattern.get_state "
+		"lists their ids) is soloed among the Pattern Editor's tracks, and `tracks` is then those.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("solo"), control::booleanProperty()},

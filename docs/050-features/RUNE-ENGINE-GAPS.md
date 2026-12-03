@@ -260,3 +260,10 @@ against the interface build and `zene --engine`.
   `clip.link_sync` that writes nothing records nothing (it recorded an inverse with no step, the `irreversible`
   trap of the first bullet). Controller lanes stay each clip's own; sharing them through a link would be a
   feature, not this fix. Test: `link-sync-controllers`.
+- **`track.get_state`, `track.rename`, `track.set_mute`, `track.set_solo` reach the Pattern Editor's tracks** (W3)
+  by the ids `pattern.get_state` lists (`control::resolveSongOrPatternTrack`). `track.get_state` says which
+  container the track is in (`container`: `song` or `pattern_editor`; `index` is the row there); a solo is among
+  the tracks of the track's own container, and `track.set_solo`'s `tracks` and undo step are that container's;
+  `pattern.get_state` rows and `pattern.track_add` report `soloed` beside `muted`. Every other `track.*` command
+  still resolves song tracks only (most move, remove or restructure a track, with song-scoped undo), and for a
+  Pattern Editor id its `not_found` now says so instead of "no track trk-N". Test: `pattern-track-commands`.

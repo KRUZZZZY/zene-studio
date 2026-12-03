@@ -21,6 +21,10 @@ audio, a throwaway HOME, nothing audible, nothing beyond the machine. Every chec
                           list, so the lane does not make a member `divergent`, clip.link_sync on a group in sync
                           writes nothing, leaves no undo step and does not block the next control.undo; a member
                           that joins with other notes is still rewritten.
+ 6. pattern-track-commands  track.get_state, track.rename, track.set_mute and track.set_solo reach the Pattern Editor's
+                          own tracks by the ids pattern.get_state lists (W3; they answered "no track trk-N (the song
+                          has M)"), each undoable; a solo there is among the editor's tracks and leaves the song's
+                          alone; a command that restructures (track.remove, track.move) still refuses, and says why.
 
 Usage: control-rune-engine-gaps3.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -269,12 +273,92 @@ def check_link_sync_controllers(session, recorder, instance):
                    [joined.get("divergent"), keys] == [[], [60]], "joined=%r keys=%r" % (joined, keys))
 
 
+def editor_track(session, track):
+    rows = [row for row in session.result("pattern.get_state").get("tracks", []) if row.get("track") == track]
+    return (rows + [{}])[0]
+
+
+def pattern_track_state_and_name(session, recorder, kick, song_ids):
+    """track.get_state and track.rename on an editor track, and the rename's undo."""
+    state = session.call("track.get_state", {"track": kick["track"]})
+    recorder.check("pattern-track-commands: track.get_state answers for a Pattern Editor track",
+                   [res(state).get(k) for k in ("id", "name", "type", "container", "index")]
+                   == [kick["track"], "Kick", "instrument", "pattern_editor", kick["index"]], "%r" % (state,))
+    recorder.check("pattern-track-commands: a song track says container song",
+                   session.result("track.get_state", {"track": song_ids[0]}).get("container") == "song", "")
+    base = depth(session)
+    renamed = session.call("track.rename", {"track": kick["track"], "name": "Kick 2"})
+    recorder.check("pattern-track-commands: track.rename renames it (one step), and pattern.get_state reads the name",
+                   [renamed.get("ok"), editor_track(session, kick["track"]).get("name"), depth(session)]
+                   == [True, "Kick 2", base + 1], "%r" % (renamed,))
+    session.result("control.undo")
+    after = editor_track(session, kick["track"])
+    recorder.check("pattern-track-commands: control.undo puts the name back, the track and its clips kept",
+                   [after.get("name"), [c.get("clip") for c in after.get("clips", [])]]
+                   == ["Kick", [c.get("clip") for c in kick.get("clips", [])]], "%r" % (after,))
+
+
+def song_flags(session):
+    return [(t["id"], t["muted"], t["soloed"]) for t in session.result("track.list")["tracks"]]
+
+
+def pattern_track_mute(session, recorder, kick):
+    base = depth(session)
+    muted = session.call("track.set_mute", {"track": kick["track"], "muted": True})
+    recorder.check("pattern-track-commands: track.set_mute mutes it (one step)",
+                   [res(muted).get("muted"), editor_track(session, kick["track"]).get("muted"), depth(session)]
+                   == [True, True, base + 1], "%r" % (muted,))
+    session.result("control.undo")
+    recorder.check("pattern-track-commands: control.undo unmutes it",
+                   editor_track(session, kick["track"]).get("muted") is False, "")
+
+
+def pattern_track_solo(session, recorder, kick, snare, song_ids):
+    """A solo on an editor track is among the editor's tracks; the song's tracks are left alone."""
+    song_before = song_flags(session)
+    base = depth(session)
+    soloed = session.call("track.set_solo", {"track": snare["track"], "solo": True})
+    rows = {row.get("id"): row.get("muted") for row in res(soloed).get("tracks", [])}
+    recorder.check("pattern-track-commands: track.set_solo soloes it among the Pattern Editor's tracks",
+                   [res(soloed).get("soloed"), rows.get(kick["track"]), rows.get(snare["track"]),
+                    sorted(set(rows) & set(song_ids)), editor_track(session, snare["track"]).get("soloed"),
+                    editor_track(session, kick["track"]).get("muted")] == [True, True, False, [], True, True],
+                   "%r" % (soloed,))
+    recorder.check("pattern-track-commands: the song's tracks keep their mute and solo",
+                   song_flags(session) == song_before, "before=%r after=%r" % (song_before, song_flags(session)))
+    session.result("control.undo")
+    recorder.check("pattern-track-commands: one control.undo takes the solo and its mutes back",
+                   [editor_track(session, snare["track"]).get("soloed"), editor_track(session, kick["track"]).get("muted"),
+                    depth(session)] == [False, False, base],
+                   "kick=%r snare=%r" % (editor_track(session, kick["track"]), editor_track(session, snare["track"])))
+
+
+def check_pattern_track_commands(session, recorder, instance):
+    """The four track commands that act on the track object reach the Pattern Editor's tracks; the rest refuse."""
+    song_ids = [t["id"] for t in session.result("track.list")["tracks"]]
+    kick = session.result("pattern.track_add", {"name": "Kick", "instrument": "tripleoscillator"})
+    snare = session.result("pattern.track_add", {"name": "Snare", "instrument": "tripleoscillator"})
+    pattern_track_state_and_name(session, recorder, kick, song_ids)
+    pattern_track_mute(session, recorder, kick)
+    pattern_track_solo(session, recorder, kick, snare, song_ids)
+    count = len(session.result("pattern.get_state")["tracks"])
+    refusals = [session.call(command, args) for command, args in (
+        ("track.remove", {"track": kick["track"]}), ("track.move", {"track": kick["track"], "index": 0}))]
+    recorder.check("pattern-track-commands: track.remove and track.move still refuse it (not_found), naming the editor",
+                   [refused(r, "not_found", "Pattern Editor track") for r in refusals]
+                   + [len(session.result("pattern.get_state")["tracks"])] == [True, True, count], "%r" % (refusals,))
+    gone = session.call("track.get_state", {"track": "trk-99999"})
+    recorder.check("pattern-track-commands: an id neither has is not_found, as before",
+                   refused(gone, "not_found", "no track trk-99999"), "%r" % (gone,))
+
+
 CHECKS = [
     ("notes-unchanged-undo", check_notes_unchanged_undo),
     ("notes-size", check_notes_size),
     ("routing-refusal-step", check_routing_refusal_step),
     ("snap-point", check_snap_point),
     ("link-sync-controllers", check_link_sync_controllers),
+    ("pattern-track-commands", check_pattern_track_commands),
 ]
 
 
