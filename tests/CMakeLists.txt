@@ -400,6 +400,12 @@ src/core/ControlPathRulesTest.cpp
 	# it pushed no undo step. Needs a real Engine: the checkpoints are the
 	# Track/Clip journal steps ProjectJournal owns.
 	src/core/ControlSampleOperatorTest.cpp
+	# cluster new-p17-25: sample.generate's ignored arguments - silence accepts
+	# the amplitude and frequency it never reads (one undo step, all-zero
+	# frames), while the tone/white/pink kinds keep the typed 0..1 refusal with
+	# no undo step. A second binary because the file-length ratchet is not
+	# moved for a fix.
+	src/core/ControlSampleGenerateArgsTest.cpp
 	# The sample bakers' NaN and non-finite guards (new-p22-66): NaN gain_db and
 	# target_db, a subnormal peak whose scale overflows float, and an infinite
 	# source sample - each refused before any checkpoint, with no undo step.
@@ -9444,6 +9450,10 @@ set_tests_properties(ControlRecordingRoutesTest PROPERTIES
 # Engine and undoes them through control.undo, which wants a real Qt platform
 # plugin even though nothing opens a window.
 set_tests_properties(ControlSampleOperatorTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p17-25: same shape - a real Engine, a real track/clip journal and
+# control.undo, so it wants a real Qt platform plugin though it opens no window.
+set_tests_properties(ControlSampleGenerateArgsTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControlSampleBakeGuardTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
