@@ -183,6 +183,22 @@ public:
 	FrameProbeView m_view;
 };
 
+//! A stand-in timer handler: it counts the onTimer() calls the run loop delivers to it.
+class TimerProbeHandler : public Steinberg::Linux::ITimerHandler
+{
+public:
+	Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void** obj) override
+	{
+		if (obj != nullptr) { *obj = nullptr; }
+		return Steinberg::kNoInterface;
+	}
+	Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+	Steinberg::uint32 PLUGIN_API release() override { return 1; }
+	void PLUGIN_API onTimer() override { ++ticks; }
+
+	int ticks = 0;
+};
+
 //! The queue @a changes holds for parameter @a id, or nullptr.
 auto queueFor(Steinberg::Vst::IParameterChanges& changes, Steinberg::Vst::ParamID id) -> Steinberg::Vst::IParamValueQueue*
 {
@@ -234,6 +250,7 @@ private slots:
 	void testPrepareRejectsInvalidRequests();
 	void testComponentHandlerAnswersInterfaceQueries();
 	void testEditorFrameRefusesANullOutPointer();
+	void testEditorTimerPeriodPastQtsSignedIntervalIsRefused();
 	void testNonFiniteParameterValuesAreRefused();
 	void testReprepareGateQuiescesAllActiveAudioCalls();
 	void testDroppedOutputCounterUsesAtomicAccess();
@@ -718,6 +735,51 @@ void Vst3HostTest::testEditorFrameRefusesANullOutPointer()
 	QCOMPARE(frame->queryInterface(Steinberg::IPlugView::iid, &queried), Steinberg::kNoInterface);
 	QVERIFY(queried == nullptr);
 
+	session.close();
+}
+
+/*! Cluster 5218: Linux::TimerInterval is a uint64, the run loop's period a uint32, and QTimer's
+ *  interval a signed int. The adapter's uint32 cast shortened 2^32 ms to 0 - which the run loop runs
+ *  as 1 ms, so an editor's 49-day timer became a spin - and 2^31 ms then reached Qt as a negative
+ *  interval, which Qt answers with a timer that never starts (6.10 and later: a warning and 1 ms).
+ *  A period the run loop cannot honour is refused instead, and no handler is kept. */
+void Vst3HostTest::testEditorTimerPeriodPastQtsSignedIntervalIsRefused()
+{
+	FrameProbeController controller;
+	Vst3EditorSession session(&controller);
+	session.setWindowSystem(PluginWindowSystem::X11);
+	QString error;
+	QVERIFY2(session.open(reinterpret_cast<void*>(1), &error), qPrintable(error));
+	Steinberg::IPlugFrame* frame = controller.m_view.frame();
+	QVERIFY(frame != nullptr);
+	// The run loop is asked for by its UID, spelled here for the reason Vst3EditorSession.cpp
+	// spells it: the SDK declares Linux::IRunLoop on every platform but defines its ::iid only
+	// when it builds for Linux (public.sdk/source/common/commoniids.cpp), so naming it would not
+	// link elsewhere. The interface itself is what an editor asks the frame for.
+	const Steinberg::TUID runLoopIid = INLINE_UID(0x18C35366, 0x97764F1A, 0x9C5B8385, 0x7A871389);
+	Steinberg::Linux::IRunLoop* loop = nullptr;
+	QCOMPARE(frame->queryInterface(runLoopIid, reinterpret_cast<void**>(&loop)), Steinberg::kResultOk);
+	QVERIFY(loop != nullptr);
+
+	TimerProbeHandler handler;
+	const auto widest = static_cast<Steinberg::Linux::TimerInterval>(std::numeric_limits<int>::max());
+	QCOMPARE(loop->registerTimer(&handler, widest + 1), Steinberg::kInvalidArgument);
+	QCOMPARE(session.runLoopTimers(), 0);
+	// 2^32 ms is the value the adapter's cast to uint32 turned into 0 ms, which the run loop
+	// clamps to 1 ms: a period that asks for a timer is never shortened into a faster one.
+	QCOMPARE(loop->registerTimer(&handler, Steinberg::Linux::TimerInterval{1} << 32),
+		Steinberg::kInvalidArgument);
+	QCOMPARE(session.runLoopTimers(), 0);
+
+	// The widest period the run loop can honour still registers, and unregisters.
+	QCOMPARE(loop->registerTimer(&handler, widest), Steinberg::kResultOk);
+	QCOMPARE(session.runLoopTimers(), 1);
+	QCOMPARE(loop->unregisterTimer(&handler), Steinberg::kResultOk);
+	QCOMPARE(session.runLoopTimers(), 0);
+	QCOMPARE(session.timerDeliveries(), 0u);
+	QCOMPARE(handler.ticks, 0);
+
+	loop->release();
 	session.close();
 }
 
