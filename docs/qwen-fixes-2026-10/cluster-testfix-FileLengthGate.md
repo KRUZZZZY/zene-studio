@@ -50,6 +50,7 @@ No baseline was re-anchored, no limit, exemption or manifest entry added, and no
 | 13 | `FEATURE_CHECK_LOG_DIR=... python3 .../feature_check.py <worktree>` | **0** (`RESULT: PASS`) | `logs/gates-8-feature-check.log` |
 | 14 | `FILE_LINE_LIMIT=499 bash tests/file-length-gate.sh --check` | 1 | `logs/gate-9-failure-path-499.log` |
 | 15 | code-line measurement of `a4b87179d5` / `4a2f1a27cf` / `30e6778447` / worktree, plus `cmp` | 0 | `logs/measure-1-content.log` |
+| 16 | `cd build/tests && ctest -R '^MasteringSequenceTest$' --output-on-failure` (current tree = merged train content) | 8 | `logs/test-5-sequences-cache-readonly.log` |
 
 `logs/measure-1-content.log`:
 
@@ -96,5 +97,5 @@ No product, data, save or load path is touched: the branch's only change against
 
 ## Other findings
 
-- `MasteringSequenceTest` (CTest #404) fails on this host for an environment reason, not a code one: its six cases report `the mastering template could not be written to /home/kruzzzzy/.cache/MasteringSequenceTest/document-templates/mastering.mpt`, and `touch /home/kruzzzzy/.cache/.write-probe-62963` prints `Read-only file system` (EXIT=1). It fails identically with this branch's changes reverted, and other lanes' reports record the same limit. Command `#3` is 11/12 for that reason alone.
+- `MasteringSequenceTest` (CTest #404) fails on this host for an environment reason, not a code one: its cases report `the mastering template could not be written to /home/kruzzzzy/.cache/MasteringSequenceTest/document-templates/mastering.mpt`, and `touch /home/kruzzzzy/.cache/.write-probe-62963` prints `Read-only file system` (EXIT=1). It fails the same way on the tree as it stands now, which is byte-identical to the merged train (`#16`: 3 passed, 6 failed, EXIT=8, same message). Commands `#3` and `#16` are red for that reason alone.
 - `tests/src/core/MasteringTest.cpp` sits exactly at the limit on the train (500/500), so the next appended test case turns FileLengthGate red again. A note for the train owner, not a change made here.
