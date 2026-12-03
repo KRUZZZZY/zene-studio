@@ -5,7 +5,7 @@ FIXED
 ## Verdict and what was real
 
 REAL. The instrument browser's rows are child widgets laid over their tree items
-(`QTreeWidget::setItemWidget`, `src/gui/PluginBrowser.cpp:198`). The tree's activation path -
+(`QTreeWidget::setItemWidget`, `src/gui/PluginBrowser.cpp:253`). The tree's activation path -
 `itemActivated`, which loads the row's instrument on a new track - was therefore never reached
 by a click on a row (`src/gui/PluginBrowser.cpp:137-139`), and the row started its drag on the
 left *press*:
@@ -51,7 +51,7 @@ cannot deliver to an item widget:
 
 The drag still carries the same key and value (`"instrument"`, `desc->name`) and the same
 `Engine::setDndPluginKey()` is still set on the press, so every drop target
-(`TrackContainerView::dropEvent`, `src/gui/editors/TrackContainerView.cpp:603`) receives what it
+(`TrackContainerView::dropEvent`, `src/gui/editors/TrackContainerView.cpp:597-604`) receives what it
 did before. Nothing new runs on the audio thread, no command was added, no undo step changed:
 the diff is mouse-event handling in one GUI widget.
 
