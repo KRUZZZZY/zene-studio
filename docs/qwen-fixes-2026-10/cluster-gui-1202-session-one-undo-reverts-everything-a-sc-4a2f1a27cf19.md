@@ -133,10 +133,18 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
   > $L/feature-check-1.log 2>&1; echo EXIT=$?                           # EXIT=0, "RESULT: PASS"
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
   gui-1202-session-one-undo-reverts-everything-a-sc-4a2f1a27cf19 > $L/submit-check-1.log 2>&1; echo EXIT=$?
-                                                                        # EXIT=1: the report and the commit were still missing
-python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
-  gui-1202-session-one-undo-reverts-everything-a-sc-4a2f1a27cf19 > $L/submit-check-2.log 2>&1; echo EXIT=$?
-                                                                        # EXIT=0 after the commit (table in the log)
+                                                                        # EXIT=0, "RESULT: PASS - submit"
+```
+
+`submit-check-1.log` (EXIT=0), run with the verdict committed as `b081ebf94b` and the tree clean:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-gui-1202-session-one-undo-reverts-everything-a-sc-4a2f1a27cf19.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
 ```
 
 `feature-check-1.log` (EXIT=0), `0 changed files`, base `30e677844`:
