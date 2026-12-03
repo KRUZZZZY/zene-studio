@@ -222,6 +222,59 @@ private slots:
 		QCOMPARE(clipFadeGainAt(0, 0, 10, 10, FadeShape::Linear, FadeShape::Linear), 1.0f);
 	}
 
+	//! Luna cluster new-p9-11: a tick BEFORE the clip's start is not a frame index. `clipGainCurveAt`
+	//! handed the negative tick to `clipFadeGainAt` as an unsigned `f_cnt_t`: the conversion is
+	//! undefined for a negative double, and the huge frame it produced fell PAST the fade-in's region,
+	//! so a fade-in that is exactly silent at tick 0 reported FULL gain one tick before the start.
+	//! The curve holds its value at the clip's first tick for any tick before it - the rule
+	//! `envelopeGainAt` already follows before its first point, and the clamp every caller applies.
+	void aTickBeforeTheClipStartReadsTheCurveAtTheStart()
+	{
+		constexpr tick_t kLength = 192;
+
+		// The reported shape: a fade-in and no fade-out. Tick 0 is exactly silent, so -1 must be too.
+		ClipEdits fadeIn;
+		fadeIn.fadeInTicks = kLength;
+		QCOMPARE(clipGainCurveAt(fadeIn, kLength, 0.0), 0.0f);
+		QCOMPARE(clipGainCurveAt(fadeIn, kLength, -1.0), 0.0f);
+		QCOMPARE(clipGainCurveAt(fadeIn, kLength, -0.5), 0.0f);
+		QCOMPARE(clipGainCurveAt(fadeIn, kLength, -1e6), 0.0f);
+
+		// Any tick before the start reads the start's value whatever the rest of the edits are: a clip
+		// gain, a shape, an offset fade pair the load path repairs, and a fade-out that does not reach
+		// the start.
+		ClipEdits boosted;
+		boosted.gain = gainDbToLinear(-6.0f);
+		boosted.fadeInTicks = 48;
+		boosted.fadeInShape = FadeShape::EqualPower;
+		boosted.fadeOutTicks = 32;
+		boosted.fadeInOffsetTicks = 48;
+		boosted.fadeOutOffsetTicks = 48;
+		boosted.fadeOutShape = FadeShape::SCurve;
+		for (const double before : { -1.0, -37.5, -1000.0 })
+		{
+			QVERIFY2(std::abs(clipGainCurveAt(boosted, kLength, before) - clipGainCurveAt(boosted, kLength, 0.0)) < 1e-6f,
+				qPrintable(QStringLiteral("the curve at tick %1 (%2) is not its value at tick 0 (%3)")
+					.arg(before).arg(clipGainCurveAt(boosted, kLength, before))
+					.arg(clipGainCurveAt(boosted, kLength, 0.0))));
+		}
+
+		// A clip with only a fade-out is at full gain at its start, so a tick before it is too - silence
+		// would be a second, wrong answer here.
+		ClipEdits outOnly;
+		outOnly.gain = gainDbToLinear(-6.0f);
+		outOnly.fadeOutTicks = 64;
+		QCOMPARE(clipGainCurveAt(outOnly, kLength, -1.0), clipGainCurveAt(outOnly, kLength, 0.0));
+		QVERIFY(std::abs(clipGainCurveAt(outOnly, kLength, -1.0) - outOnly.gain) < 1e-6f);
+
+		// The envelope already held before its first point; the guard must not disturb that.
+		ClipEdits enveloped = outOnly;
+		enveloped.envelope[0] = { 0, -12.f };
+		enveloped.envelope[1] = { kLength, 0.f };
+		enveloped.envelopeCount = 2;
+		QCOMPARE(clipGainCurveAt(enveloped, kLength, -1.0), clipGainCurveAt(enveloped, kLength, 0.0));
+	}
+
 	void parsingAnEnvelopeStopsBeforeAllocatingOverflowPoints()
 	{
 #if defined(Q_OS_LINUX)
