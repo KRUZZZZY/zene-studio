@@ -74,6 +74,9 @@ assertion, and a hidden-window precondition); they are not the evidence above.
 - Fix at the cause, siblings checked: `mayChangeProject` (New, quit), `openProject`, `openProjectFile` (all open paths).
 - No collateral: only `activateWindow()` calls and scoping of two dialog objects; behaviour of the load is unchanged.
 - Realtime/undo/commands: GUI-thread code only; undo stays the existing single checkpoint step; no command added.
+- Deterministic: no sleeps or wall-clock waits. The only seam is a zero-interval timer that fires inside the modal loop already running (the same pattern as the existing tests in this file), and `qWaitForWindowActive` on a window the test has just shown.
+- Old projects and saved data: nothing in loading or saving changed; the diff is `activateWindow()` calls and scoping two dialog objects, so no limit or check can hit another caller.
+- Verdict is REAL, so no code-reference artifact applies.
 - No skips added to any test.
 
 Delegation: Haiku ran the first red/green build-and-test runs (five starts, all used; the last runs were done by me after the budget was spent).
