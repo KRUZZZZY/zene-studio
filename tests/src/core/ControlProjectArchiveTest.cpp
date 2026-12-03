@@ -290,6 +290,36 @@ QString writeFixture(const QString& dir, const QString& projectName, bool intact
 	return project;
 }
 
+//! cluster new-p12-62: the CDATA a relink must carry through untouched. Its middle
+//! line begins with `<!DOCTYPE`, which is text here, not a document type.
+const char* const kDoctypeLookalike = "first\n<!DOCTYPE fake>\nlast";
+
+/*! Writes the fixture project with a <notes> CDATA holding kDoctypeLookalike and,
+ *  when \a doctype is given, that real document type declaration after the xml
+ *  declaration. Returns the project's path. */
+QString writeCdataProject(const QString& dir, const QString& doctype)
+{
+	const QString project = writeFixture(dir, QStringLiteral("cdata.mmp"), false);
+	QString xml = QString::fromUtf8(readBytes(project));
+	xml.replace(QStringLiteral("<?xml version=\"1.0\"?>\n"),
+		QStringLiteral("<?xml version=\"1.0\"?>\n") + doctype);
+	xml.replace(QStringLiteral("  <song>\n"), QStringLiteral("  <song>\n    <notes><![CDATA[")
+		+ QString::fromLatin1(kDoctypeLookalike) + QStringLiteral("]]></notes>\n"));
+	writeBytes(project, xml.toUtf8());
+	return project;
+}
+
+//! Relinks gone.wav -> sample.wav in \a project and returns the file's new text.
+QString relinkedText(const QString& dir, const QString& project, bool* ok)
+{
+	const ControlResult relinked = run(QStringLiteral("project.relink"), QJsonObject{
+		{QStringLiteral("project"), project},
+		{QStringLiteral("from"), QStringLiteral("gone.wav")},
+		{QStringLiteral("to"), dir + QStringLiteral("/sample.wav")}});
+	*ok = relinked.ok;
+	return QString::fromUtf8(readBytes(project));
+}
+
 //! Pads a valid project with an XML comment without holding the padding in memory.
 bool writeOver64MiBProject(const QString& path, const QByteArray& document)
 {
@@ -1254,6 +1284,40 @@ private slots:
 		QVERIFY(!inflated.isEmpty());
 		QVERIFY(inflated.contains(QStringLiteral("sample.wav")));
 		QVERIFY(!inflated.contains(QStringLiteral("gone.wav")));
+	}
+
+	//! cluster new-p12-62: relink re-serialises the document and used to drop EVERY
+	//! output line starting with `<!DOCTYPE`, so CDATA text with such a line lost it.
+	//! A document without a doctype must come back with its CDATA intact.
+	void relinkKeepsCdataThatLooksLikeADoctype()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = writeCdataProject(dir.path(), QString());
+		bool ok = false;
+		const QString text = relinkedText(dir.path(), project, &ok);
+		QVERIFY(ok);
+		QVERIFY(text.contains(QStringLiteral("<![CDATA[") + QString::fromLatin1(kDoctypeLookalike)
+			+ QStringLiteral("]]>")));
+		QVERIFY(text.contains(QStringLiteral("sample.wav")));
+	}
+
+	//! ... and a real doctype (with an internal subset) is still dropped, while the
+	//! CDATA beside it survives.
+	void relinkDropsTheRealDoctypeButKeepsLookalikeCdata()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = writeCdataProject(dir.path(),
+			QStringLiteral("<!DOCTYPE zene-project [\n<!ELEMENT notes ANY>\n]>\n"));
+		bool ok = false;
+		const QString text = relinkedText(dir.path(), project, &ok);
+		QVERIFY(ok);
+		QVERIFY(!text.contains(QStringLiteral("<!DOCTYPE zene-project")));
+		QVERIFY(!text.contains(QStringLiteral("<!ELEMENT")));
+		QVERIFY(text.contains(QStringLiteral("<![CDATA[") + QString::fromLatin1(kDoctypeLookalike)
+			+ QStringLiteral("]]>")));
+		QVERIFY(text.contains(QStringLiteral("sample.wav")));
 	}
 
 	//! Junk arguments are typed refusals, never a crash: this is the shape the

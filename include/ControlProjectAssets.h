@@ -228,9 +228,11 @@ LMMS_EXPORT bool controlHashProjectAssets(const QString& projectPath, ProjectAss
  *  \a dryRun reports what would change and writes nothing.
  *
  *  The document is re-serialised with the product's own serialiser
- *  (QDomDocument::save(stream, 2)) and the `<!DOCTYPE ...>` line is dropped at
- *  the output boundary, exactly as DataFile::write drops it
- *  (src/core/DataFile.cpp:330-350). Unlike a project.save this does NOT rename
+ *  (QDomDocument::save(stream, 2)) after the document type declaration, if the
+ *  file has one, is left out by NODE (the other top-level nodes are copied into
+ *  a fresh document), so text that merely looks like `<!DOCTYPE` - inside a CDATA
+ *  section or comment - is never touched. (DataFile::write still drops it by
+ *  line, src/core/DataFile.cpp:842-860.) Unlike a project.save this does NOT rename
  *  the root element to `zene-project` and does NOT touch the creator
  *  attributes: a relink is not a save, and a legacy root that is renamed here
  *  would be a change the caller did not ask for.
