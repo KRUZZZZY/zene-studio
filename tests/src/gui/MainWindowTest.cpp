@@ -33,6 +33,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QGridLayout>
+#include <QJsonArray>
 #include <QLabel>
 #include <QMenu>
 #include <QPointer>
@@ -46,8 +47,15 @@
 #include "../core/ChordTestSupport.h"
 #include "ChordProgressionPanel.h"
 #include "ConfigManager.h"
+#include "ControlDeviceSupport.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ControlStructuralSupport.h"
+#include "ControlVocabulary.h"
+#include "Effect.h"
+#include "EffectChain.h"
+#include "Mixer.h"
+#include "Rack.h"
 #include "ShellSelection.h"
 #include "ControllerRackView.h"
 #include "Editor.h"
@@ -74,6 +82,44 @@ namespace
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
+}
+
+//! A device with no plug-in module behind it, so the key path can be driven on a host that scans none.
+class LocalEffect final : public Effect
+{
+public:
+	explicit LocalEffect(EffectChain* parent) : Effect{&s_descriptor, parent, nullptr} {}
+	EffectControls* controls() override { return nullptr; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, f_cnt_t) override { return ProcessStatus::Continue; }
+
+private:
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor LocalEffect::s_descriptor
+{
+	"gui1202localeffect",
+	"gui-1202 local effect",
+	"Effect used by MainWindowTest",
+	"Zene Studio",
+	0x0100,
+	Plugin::Type::Effect,
+	nullptr,
+	nullptr,
+	nullptr
+};
+
+//! The catalogue entry journalEffectLoad's redo would build again: never reached by an undo.
+ControlDeviceEntry localEntry()
+{
+	ControlDeviceEntry entry;
+	entry.name = QStringLiteral("gui1202localeffect");
+	entry.format = QStringLiteral("builtin");
+	entry.kind = QStringLiteral("effect");
+	entry.loadable = true;
+	return entry;
 }
 
 //! gui-1030: a real left click on the bottom region's tab for `id`, in the live window, from a fresh Arrange view
@@ -441,12 +487,70 @@ private slots:
 		}
 	}
 
+	//! gui-1202: a device recorded on a channel's PARALLEL chain, exactly as plugin.load's `chain` field records
+	//! it (one action step, journalEffectLoad), is taken back out by Ctrl+Z. The key goes to the focused widget,
+	//! where a real key press asks its ShortcutOverride first, and must reach Edit > Undo and MainWindow::undo().
+	//! (RackMenuTest drives the Device panel's own "Add device..." button and the journal step under it.)
+	void ctrlZRemovesADeviceFromAParallelChain()
+	{
+		clickBottomTab(QStringLiteral("devices"), QStringLiteral("devices"));
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString id = control::channelIdOf(channel);
+		QVERIFY2(run(QStringLiteral("rack.add_chain"), {{QStringLiteral("channel"), id}}).ok, "rack.add_chain refused");
+		QVERIFY2(run(QStringLiteral("window.select"), {{QStringLiteral("channel"), id}}).ok, "the shell would not select the channel");
+		const auto devicesOn = [id](int chain) {
+			const QJsonArray chains = run(QStringLiteral("rack.get_state"), {{QStringLiteral("channel"), id}})
+				.result.value(QStringLiteral("chains")).toArray();
+			return chain < chains.size() ? chains.at(chain).toObject().value(QStringLiteral("devices")).toInt() : -1;
+		};
+		// The chain's heading is drawn with its own "Add device..." button while it is empty (the button the
+		// sweep clicked); this display-less host scans no plug-in module, so the device itself is a local one.
+		EffectChain* chain = channel->m_rack.chain(1);
+		QVERIFY(chain != nullptr);
+		QToolButton* heading = nullptr;
+		QTRY_VERIFY((heading = chainAddButton(1)) != nullptr);
+		heading->setFocus(Qt::MouseFocusReason);  // where the click on the heading's button leaves the focus
+		Effect* effect = new LocalEffect(chain);
+		chain->appendEffect(effect);
+		const quint64 before = Engine::projectJournal()->topStepSerial();
+		control::journalEffectLoad(chain, effect, localEntry(), 0);
+		const quint64 loaded = Engine::projectJournal()->topStepSerial();
+		QVERIFY2(loaded != before, "the load pushed no undo step at all");
+		QCOMPARE(devicesOn(1), 1);
+		QCoreApplication::processEvents();  // the panel's redraw, as the running window runs it before the key
+		QCOMPARE(Engine::projectJournal()->topStepSerial(), loaded);  // the redraw recorded nothing
+		QCOMPARE(devicesOn(1), 1);
+
+		QAction* undo = editAction(QStringLiteral("control.undo"));
+		QVERIFY(undo != nullptr);
+		QVERIFY2(undo->isEnabled(), "Edit > Undo was disabled with the load on the journal's stack");
+		// The key reaches an application shortcut only while the window is the active one, which is where the
+		// person pressing it is (a dialog another test left as the last active window is not).
+		getGUI()->mainWindow()->activateWindow();
+		QCoreApplication::processEvents();
+		QVERIFY2(getGUI()->mainWindow()->isActiveWindow(), "the main window could not be made the active window");
+		QWidget* target = QApplication::focusWidget() != nullptr ? QApplication::focusWidget() : getGUI()->mainWindow();
+		pressShortcut(undo, target);
+		QCOMPARE(devicesOn(1), 0);
+	}
+
 	void clickingTheMixerTabOpensTheMixer() { clickBottomTab(QStringLiteral("mixer"), QStringLiteral("mixer")); }
 	void clickingTheDevicesTabOpensTheDevices() { clickBottomTab(QStringLiteral("devices"), QStringLiteral("devices")); }
 	void clickingTheAutomationTabOpensTheAutomation() { clickBottomTab(QStringLiteral("automation"), QStringLiteral("automation")); }
 	void clickingThePatternEditorTabOpensThePatternEditor() { clickBottomTab(QStringLiteral("pattern"), QStringLiteral("pattern")); }
 
 private:
+	//! The Device panel's "Add device..." button for parallel chain @a chain (the heading of an empty chain).
+	static QToolButton* chainAddButton(int chain)
+	{
+		for (QToolButton* button : getGUI()->mainWindow()->findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")))
+		{
+			if (button->property("chain").toInt() == chain) { return button; }
+		}
+		return nullptr;
+	}
+
 	//! The header button that dispatches @a command: the shell declares it on `controlCommand`.
 	static QToolButton* headerButton(const QString& command)
 	{
