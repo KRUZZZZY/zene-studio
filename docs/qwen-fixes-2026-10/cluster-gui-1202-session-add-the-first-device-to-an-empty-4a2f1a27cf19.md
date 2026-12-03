@@ -76,12 +76,13 @@ focused widget with the main window active. It passes (`logs/test-9.log`: whole 
   press without any product defect.
 
 It is not committed: `tests/src/gui/MainWindowTest.cpp` is at the file-length ratchet's ceiling (493 code lines
-of 500; the case took it to 526, and the gate reported `REGRESSION: new file over 500 lines`,
-`logs/gate-1.log`/`submit-1.log`), and a new test file needs a new CMake target, which this lane's build tree
-refuses to configure (`cmake -S . -B build` -> `bunny-guard: configuring is the parent's job`,
-`logs/configure-1.log`, EXIT=97). The committed RackMenuTest case covers the same journal step through the same
-button; the key-to-action link is already covered by
-`MainWindowTest::ctrlZUndoesAProgressionWrittenFromItsPanel`, which presses the same action's shortcut.
+of 500; the case took it to 526, which the pre-submit gate reported as
+`REGRESSION: new file over 500 lines: tests/src/gui/MainWindowTest.cpp (526)`, `logs/submit-1.log`), and a new
+test file needs a new CMake target, which this lane's build tree refuses to configure
+(`cmake -S . -B build` -> `bunny-guard: configuring is the parent's job`, `logs/configure-1.log`, EXIT=97). The
+committed RackMenuTest case covers the same journal step through the same button; the key-to-action link is
+already covered by `MainWindowTest::ctrlZUndoesAProgressionWrittenFromItsPanel`, which presses the same
+action's shortcut.
 
 ## Test matrix
 
@@ -121,8 +122,8 @@ Real binary over the control socket (`tests/control_socket_harness.py`):
 
 Gate:
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> EXIT=0
-  (`gate-3.log`: every gate PASS, `RESULT: PASS`; the earlier run with the uncommitted second case is
-  `gate-1.log`, where `file-length` was FAIL)
+  (`gate-3.log`: every gate PASS, `RESULT: PASS`; the pre-submit run over the same tree reported the same
+  verdict, `submit-2.log`, and the earlier tree with the second case is `submit-1.log`)
 
 ## Self-check
 
