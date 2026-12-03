@@ -1037,8 +1037,9 @@ void AudioEngine::renderStageNoteSetup()
 			disposePlayHandle(handle, true);
 			m_playHandles.erase(it);
 		}
-		else if (removeCapacityDeferredPlayHandle(handle))
+		else if (removeCapacityDeferredPlayHandle(handle) || removeStagedPlayHandle(handle))
 		{
+			// Deferred, or still staged and not yet promoted: either way it must never start playing.
 			handle->audioBusHandle()->removePlayHandleUnderEngineChangeLock(handle);
 			disposePlayHandle(handle, true);
 		}
@@ -1824,6 +1825,27 @@ bool AudioEngine::removeCapacityDeferredPlayHandle(PlayHandle* handle) noexcept
 		return true;
 	}
 	return false;
+}
+
+bool AudioEngine::removeStagedPlayHandle(PlayHandle* handle) noexcept
+{
+	// Producers only ever push at the head, so unlinking an inner element in place is safe. The head itself
+	// is replaced with a compare-exchange; if a producer pushed meanwhile, rescan from the new head.
+	for (;;)
+	{
+		LocklessListElement* prev = nullptr;
+		LocklessListElement* e = m_newPlayHandles.first();
+		while (e && e->value != handle)
+		{
+			prev = e;
+			e = e->next;
+		}
+		if (!e) { return false; }
+		if (prev) { prev->next = e->next; }
+		else if (!m_newPlayHandles.replaceFirst(e, e->next)) { continue; }
+		m_newPlayHandles.free(e);
+		return true;
+	}
 }
 
 void AudioEngine::topUpPlayHandleCapacityOnControlThread()

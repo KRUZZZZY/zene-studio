@@ -104,6 +104,14 @@ public:
 		m_first.store(e, std::memory_order_release);
 	}
 
+	//! Replaces the first element with desired only if it is still expected. Lets the single consumer unlink the
+	//! head without losing an element a producer pushed in the meantime.
+	bool replaceFirst(Element * expected, Element * desired)
+	{
+		return m_first.compare_exchange_strong(expected, desired,
+			std::memory_order_acq_rel, std::memory_order_acquire);
+	}
+
 	void free( Element * e )
 	{
 		std::destroy_at(e);
