@@ -152,6 +152,11 @@ Log folder `L=/home/kruzzzzy/.config/kads/zene/state/runs/5212-port.r4/logs`.
    each inherited file changed (`include/PatternTrack.h`, `src/tracks/PatternTrack.cpp`, `src/core/Song.cpp`,
    `src/core/TrackContainer.cpp`), and `src/core/SessionTransitions.cpp` is fork-new so it needs none. All eight
    gates PASS, `gates-2.log`, exit 0, including complexity and file length with no new item.
+**ASK item 5 - ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable.** The verdict is FIXED: the finding is real -
+   0 is pattern zero, so `QMap::value(this)` could not also mean "no pattern", and the destructor's
+   `removePattern(0)`, the save gate's `== 0` and `swapPatternTracks`' `operator[]` all acted on pattern zero in
+   that window. No "already fixed" claim is made: the code quoted above is the state on this branch before this
+   commit (`git show 8e48d6bd35:src/tracks/PatternTrack.cpp`).
 7. **Portability.** No new API: `<optional>` (C++17) and `QMap::constFind`/`find`/`end`, all Qt 5.15-safe. No
    Windows-specific code, no `std::filesystem`.
 
