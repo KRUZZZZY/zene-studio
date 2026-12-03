@@ -289,6 +289,10 @@ void AudioBusHandle::doProcessing()
 	m_compensation.setDelayFrames(monitorUnaligned()
 		? 0 : Engine::mixer()->channelInputLatency(m_nextMixerChannel) - alignedLatencyFrames());
 	m_compensation.processInPlace(m_buffer.data(), fpp);
+	// new-p17-221: the delay line can emit a held tail while this period's input is silent, so the
+	// quiet flags measured before the delay no longer describe m_buffer; re-measure them
+	// (as InstrumentOutputBuses::send does) before the bus is mixed.
+	if (m_compensation.delayFrames() > 0) { m_bus.updateAll(); }
 
 	if (anyOutputAfterEffects || m_bufferUsage || m_compensation.delayFrames() > 0)
 	{
