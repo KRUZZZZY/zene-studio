@@ -41,10 +41,12 @@
 #include <QDomElement>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
+#include <QLabel>
 #include <QPointer>
 #include <QPixmap>
 #include <QJsonArray>
 #include <QMenu>
+#include <QRegularExpression>
 #include <QTextStream>
 #include <QToolButton>
 
@@ -193,6 +195,27 @@ void captureInteraction(QWidget* widget, const QString& name)
 	const QString dir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
 	if (dir.isEmpty() || widget == nullptr) { return; }
 	widget->grab().save(QDir(dir).filePath(name));
+}
+
+//! The text of the form's about line, and of the id it keeps at the foot (theme 4, "" when it keeps none).
+QString aboutOf(const CommandForm* form)
+{
+	auto* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+	return about != nullptr ? about->text() : QString();
+}
+
+QString footnoteOf(const CommandForm* form)
+{
+	auto* id = form->findChild<QLabel*>(QStringLiteral("commandFormId"));
+	return id != nullptr ? id->text() : QString();
+}
+
+//! Whether @a text still has a snake_case word a person would trip over (a dotted id or a path is not one).
+bool hasSnakeWord(const QString& text)
+{
+	static const QRegularExpression snake(
+		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	return snake.match(text).hasMatch();
 }
 
 //! The Layer Zones list the panel's Zones... button opens, the way a person gets it: the panel shows the list
@@ -547,6 +570,44 @@ private slots:
 		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
 		QCOMPARE(zones.zone(0)->lowKey, 36);
 		QCOMPARE(zones.zone(0)->highVelocity, 100);
+	}
+
+	//! cluster gui-1201 (UX T04, chunk-04): a layer zone's Edit... form is a musician's form. Its instructions
+	//! say the edit in words - no route through 'rack.layer_zone_remove' / 'rack.layer_zone_add', no 'zone-<n>'
+	//! id, no 'ProjectJournal', no backtick and no snake_case word - and its foot no longer prints
+	//! 'Command ID: rack.layer_zone_set'. The registry keeps its own text, which is where control.commands_list,
+	//! MCP and the committed snapshot still read the route.
+	void theZoneEditFormReadsInWordsWithoutTheIdFooter()
+	{
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		QVERIFY2(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 0},
+			{QStringLiteral("high_key"), 127}}).ok, "rack.layer_zone_add refused the fixture zone");
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("rack.layer_zone_set"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("rack.layer_zone_remove")), qPrintable(command->description));
+
+		LayerRackPanel panel(track);
+		CommandListDialog* dialog = zonesDialog(panel);
+		QVERIFY2(dialog != nullptr, "the panel's Zones... button opened no list");
+		QCOMPARE(dialog->activateRow(0).errorKind, ControlErrorKind::Busy);  // Enter on the row asks for the ranges
+		const QList<CommandForm*> forms = dialog->findChildren<CommandForm*>();
+		QVERIFY2(!forms.isEmpty(), "Edit... opened no form");
+		CommandForm* form = forms.last();
+		captureInteraction(form, QStringLiteral("gui-1201-layer-zone-edit-form.png"));
+
+		const QString about = aboutOf(form);
+		QVERIFY2(!about.contains(QStringLiteral("rack.layer_zone")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("zone-<n>")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("ProjectJournal")), qPrintable(about));
+		QVERIFY2(!about.contains(QLatin1Char('`')), qPrintable(about));
+		QVERIFY2(!hasSnakeWord(about), qPrintable(about));
+		// And it still says what the edit does, and what it costs: the ranges the zone keeps, and the undo.
+		QVERIFY2(about.contains(QStringLiteral("key")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("Undo")), qPrintable(about));
+		QVERIFY2(footnoteOf(form).isEmpty(), qPrintable(footnoteOf(form)));
+		ShellSelection::instance()->setTrack(nullptr);
 	}
 
 	//! gui-1129: the edit refuses a range a zone cannot take, and a refusal leaves the zone and the undo stack as

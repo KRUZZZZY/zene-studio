@@ -40,6 +40,7 @@
 #include <QScopeGuard>
 #include <QTabBar>
 #include <QTabBar>
+#include <QToolButton>
 #include <QWidget>
 
 #include "../core/ChordTestSupport.h"
@@ -49,11 +50,14 @@
 #include "ControlRegistry.h"
 #include "ShellSelection.h"
 #include "ControllerRackView.h"
+#include "Editor.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "InspectorPanel.h"
 #include "MainWindow.h"
+#include "NoteCanvas.h"
+#include "NoteEditor.h"
 #include "ProjectJournal.h"
 #include "SetupDialog.h"
 #include "Shell.h"
@@ -159,6 +163,48 @@ private slots:
 		QVERIFY(shell->model().isVisible(QStringLiteral("mixer")));
 		QCOMPARE(shell->model().openIn(ShellRegion::Bottom), QStringLiteral("mixer"));
 		QCOMPARE(tabs->currentId(), QStringLiteral("mixer"));
+	}
+
+	//! gui-1201-session-transport-space: Space toggles the transport while the Note Editor's note area holds the
+	//! keyboard. The header's Play button starts playback through transport.play and never sets
+	//! Editor::lastPlayedEditor(), so the window's Space handler found no editor to play through and did nothing:
+	//! playback ran on, the Play button stayed checked, and only the Stop button ended it. Both the song's state
+	//! and the button are read back, since the finding names the button too.
+	void spaceTogglesTransportWithTheNoteEditorFocused()
+	{
+		Song* song = Engine::getSong();
+		QVERIFY(song != nullptr);
+		QVERIFY(run(QStringLiteral("transport.stop")).ok);
+		QVERIFY(!song->isPlaying());
+		// The sweep's state: playback came from the header's Play button, so no Editor ever played.
+		QVERIFY2(Editor::lastPlayedEditor() == nullptr, "an editor has already played in this run: the header's route is not what this drives");
+
+		// The header's Play button, clicked as the sweep clicked it.
+		QToolButton* play = headerButton(QStringLiteral("transport.play"));
+		QVERIFY2(play != nullptr, "the header has no Play button");
+		play->click();
+		QTRY_VERIFY2(song->isPlaying(), "the header's Play button did not start playback");
+		QTRY_VERIFY2(play->isChecked(), "the header's Play button did not show the running transport");
+
+		// The note area takes the keyboard, as clicking into the Note Editor does.
+		MainWindow* window = getGUI()->mainWindow();
+		window->activateWindow();
+		QVERIFY2(window->shell()->revealPanel(QStringLiteral("detail")), "the Note Editor did not open");
+		NoteCanvas* canvas = getGUI()->noteEditor()->canvas();
+		QVERIFY2(canvas != nullptr, "the Note Editor has no note area");
+		canvas->setFocus(Qt::OtherFocusReason);  // what a click into the note area gives it
+		QTRY_COMPARE(QApplication::focusWidget(), static_cast<QWidget*>(canvas));
+
+		QTest::keyClick(canvas, Qt::Key_Space);
+		QTRY_VERIFY2(!song->isPlaying(), "Space with the Note Editor focused left playback running");
+		QTRY_VERIFY2(!play->isChecked(), "the header's Play button still says the transport is running");
+		captureWindowShot(QStringLiteral("space-note-editor-1-stopped"));
+
+		// A second Space starts it again: the key toggles the transport, it does not only stop it.
+		QTest::keyClick(canvas, Qt::Key_Space);
+		QTRY_VERIFY2(song->isPlaying(), "a second Space with the Note Editor focused did not start playback");
+		captureWindowShot(QStringLiteral("space-note-editor-2-playing"));
+		QVERIFY(run(QStringLiteral("transport.stop")).ok);
 	}
 
 	void anUnattendedFirstRunDoesNotRecordTheSetupAsDone()
@@ -401,6 +447,17 @@ private slots:
 	void clickingThePatternEditorTabOpensThePatternEditor() { clickBottomTab(QStringLiteral("pattern"), QStringLiteral("pattern")); }
 
 private:
+	//! The header button that dispatches @a command: the shell declares it on `controlCommand`.
+	static QToolButton* headerButton(const QString& command)
+	{
+		const auto buttons = getGUI()->mainWindow()->findChildren<QToolButton*>();
+		for (QToolButton* button : buttons)
+		{
+			if (button->property("controlCommand").toString() == command) { return button; }
+		}
+		return nullptr;
+	}
+
 	// The Edit menu's undo/redo actions are found by the registry command they declare.
 	static QAction* editAction(const QString& command)
 	{
@@ -435,6 +492,18 @@ private:
 		ControlResult error;
 		QVERIFY2(control::resolveClip(clip, &ref, &error), qPrintable(error.errorMessage));
 		ShellSelection::instance()->setClip(ref.clip);
+	}
+
+	// The main window as drawn, for the review record: only when ZENE_GUI_PROOF_DIR names a folder, as
+	// captureProof() below; otherwise a no-op. The screenshot is the product's own window.screenshot.
+	static void captureWindowShot(const QString& stage)
+	{
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+		if (dir.isEmpty()) { return; }
+		QDir().mkpath(dir);
+		const ControlResult shot = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), QDir(dir).filePath(stage + QStringLiteral(".png"))}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
 	}
 
 	// Edit > Progression through the command the menu item dispatches; the panel it opened, or null.

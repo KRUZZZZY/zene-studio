@@ -200,9 +200,30 @@ void TrackContainerView::loadSettings( const QDomElement & _this )
 
 
 
+/*! The row a view for @a track takes among the rows @a views already holds: the place the track
+ *  has in the model. A track this container does not hold goes at the end, the way every row used
+ *  to. A restored track is NOT the last one - an undone removal puts it back at its saved index -
+ *  and its view is built on the next event-loop turn, so appending the view drew the arrangement
+ *  in a different order after the undo (gui-1202-session-c-automation-lanes-track-childre). */
+static int rowForTrack( const TrackContainer* container, const QList<TrackView*>& views, const Track* track )
+{
+	const int modelIndex = container != nullptr && track != nullptr ? container->trackIndex( track ) : -1;
+	if( modelIndex < 0 ) { return views.size(); }
+	for( int row = 0; row < views.size(); ++row )
+	{
+		const Track* drawn = views.at( row )->getTrack();
+		// The first row that belongs after the new one.
+		if( drawn != nullptr && container->trackIndex( drawn ) > modelIndex ) { return row; }
+	}
+	return views.size();
+}
+
+
 TrackView * TrackContainerView::addTrackView( TrackView * _tv )
 {
-	m_trackViews.push_back( _tv );
+	// The row follows its track's place in the model, never the end of the list: the
+	// track a queued trackAdded builds a view for is often not the last one.
+	m_trackViews.insert( rowForTrack( m_tc, m_trackViews, _tv->getTrack() ), _tv );
 	if (auto* folder = dynamic_cast<TrackFolder*>(_tv->getTrack()))
 	{
 		connect(folder, &TrackFolder::stateChanged, this, &TrackContainerView::realignTracks, Qt::QueuedConnection);

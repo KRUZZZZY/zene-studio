@@ -152,11 +152,13 @@ CommandListDialog::CommandListDialog(const ListSpec& spec, QWidget* parent) :
 	buttons->addStretch();
 	for (int i = 0; i < spec.extras.size(); ++i)
 	{
-		auto* button = new QPushButton(spec.extras.at(i).label, this);
-		button->setProperty("controlCommand", spec.extras.at(i).call.id);
+		const ListExtra& extra = spec.extras.at(i);
+		auto* button = new QPushButton(extra.label, this);
+		button->setProperty("controlCommand", extra.call.id);
 		// As syncButtons() does for the row actions: a command this build lacks is a button that cannot be pressed.
-		button->setEnabled(ControlRegistry::instance()->hasCommand(spec.extras.at(i).call.id));
-		connect(button, &QPushButton::clicked, this, [this, i] { runExtra(i); });
+		button->setEnabled(ControlRegistry::instance()->hasCommand(extra.call.id));
+		if (extra.menu.isEmpty()) { connect(button, &QPushButton::clicked, this, [this, i] { runExtra(i); }); }
+		else { button->setMenu(entryMenu(extra, i)); }  // one control for a family of calls (the shipped maps)
 		buttons->addWidget(button);
 	}
 	auto* refreshButton = new QPushButton(tr("Refresh"), this);
@@ -273,7 +275,7 @@ ControlResult CommandListDialog::runAction(int index, int action)
 	const RowAction& spec = m_spec.actions.at(action);
 	const QJsonObject item = row(index);
 	// A form asking for a track or a clip starts from the selected one.
-	CommandCall call{spec.id, spec.fixed, selectionContext(spec.id), spec.label, spec.ask, spec.showResult};
+	CommandCall call{spec.id, spec.fixed, selectionContext(spec.id), spec.label, spec.ask, spec.showResult, spec.showCommandId};
 	for (auto it = spec.fromRow.begin(); it != spec.fromRow.end(); ++it) { call.fixed.insert(it.key(), item.value(it.value())); }
 	QString caution = spec.caution;
 	if (needsConfirm(spec.confirm, spec.id, &caution) && !confirmAction(this, spec.label, rowName(item, m_spec.columns), caution))
@@ -331,6 +333,32 @@ ControlResult CommandListDialog::runExtra(int index)
 		return cancelled(extra.label);
 	}
 	return dispatch(extra.label, extra.call);
+}
+
+QMenu* CommandListDialog::entryMenu(const ListExtra& extra, int index)
+{
+	auto* menu = new QMenu(this);
+	menu->setAccessibleName(extra.label);
+	for (int entry = 0; entry < extra.menu.size(); ++entry)
+	{
+		const ListMenuEntry& choice = extra.menu.at(entry);
+		QAction* action = menu->addAction(choice.label);
+		action->setObjectName(choice.name);
+		action->setToolTip(choice.tip);
+		action->setProperty("controlCommand", choice.call.id);
+		connect(action, &QAction::triggered, this, [this, index, entry] { runMenuEntry(index, entry); });
+	}
+	return menu;
+}
+
+ControlResult CommandListDialog::runMenuEntry(int index, int entry)
+{
+	if (index < 0 || index >= m_spec.extras.size() || entry < 0 || entry >= m_spec.extras.at(index).menu.size())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, tr("no such menu entry"));
+	}
+	const ListMenuEntry& chosen = m_spec.extras.at(index).menu.at(entry);
+	return dispatch(chosen.label, chosen.call);
 }
 
 ControlResult CommandListDialog::cancelled(const QString& label)

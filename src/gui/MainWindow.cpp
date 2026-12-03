@@ -111,6 +111,7 @@
 #include "ShellChrome.h"
 #include "ShellPanel.h"
 #include "ShellSelection.h"
+#include "Song.h"
 #include "TransportReadouts.h"
 #include "SongEditor.h"
 #include "SubWindow.h"
@@ -158,6 +159,22 @@ QAction* windowToggleAction(QMenu* menu, const QPixmap& icon, const QString& tex
 	QAction* action = menu->addAction(icon, text, menu, [name]() { dispatchWindowToggle(name); });
 	action->setProperty("controlCommand", QStringLiteral("window.toggle"));
 	return action;
+}
+
+//! The transport toggle a Space press runs when no Editor has played yet (gui-1201-session-transport-space):
+//! the same two commands the header's Play and Stop buttons dispatch, so the key and the button are one
+//! implementation. Shift+Space pauses, as it does in an Editor, and a paused transport is resumed (as
+//! SongEditorWindow::play() resumes it) instead of restarted from the play-start position.
+void toggleShellTransport(bool pauseKey)
+{
+	Song* song = Engine::getSong();
+	if (song == nullptr) { return; }
+	if (pauseKey || (!song->isPlaying() && song->playMode() == Song::PlayMode::Song))
+	{
+		song->togglePause();
+		return;
+	}
+	dispatchShellCommand(song->isPlaying() ? QStringLiteral("transport.stop") : QStringLiteral("transport.play"));
 }
 
 } // namespace
@@ -1823,6 +1840,14 @@ void MainWindow::keyPressEvent( QKeyEvent * _ke )
 			{
 				if (m_keyMods.m_shift) { Editor::lastPlayedEditor()->togglePause(); }
 				else { Editor::lastPlayedEditor()->togglePlayStop(); }
+			}
+			else
+			{
+				// gui-1201-session-transport-space: a panel of this window that is not an Editor
+				// (the note editor among them) has no editor to play through, and the header's
+				// Play button starts the transport through transport.play without ever setting
+				// lastPlayedEditor(). The key therefore runs the header's own transport here.
+				toggleShellTransport( m_keyMods.m_shift );
 			}
 			break;
 		}

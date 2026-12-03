@@ -32,9 +32,13 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QApplication>
+#include <QFileInfo>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QStyle>
 #include <QTableWidget>
 
 #include <chrono>
@@ -201,6 +205,30 @@ private slots:
 		engine->restoreAudioDevice();
 	}
 
+	//! Q050-074.3: the audio-device table's Reading column holds its labels in full - the sweep saw "Engine samp..."
+	//! and "Engine late ..." beside a Value column with the window's free width. Driven the way a musician reaches it:
+	//! the CPU readout's own action, then the table it opened; once as it first draws, and again after the window's
+	//! own refresh() has rebuilt every row.
+	void theReadingColumnFitsEveryLabel()
+	{
+		TransportReadouts readouts;
+		QAction* open = readouts.load()->findChild<QAction*>(QStringLiteral("cpuDiagnosticsAction"));
+		QVERIFY(open != nullptr);
+		open->trigger();
+		auto* dialog = readouts.findChild<CpuDiagnosticsDialog*>(QStringLiteral("cpuDiagnosticsDialog"));
+		QVERIFY2(dialog != nullptr && dialog->isVisible(), "the action did not open CPU diagnostics");
+		QApplication::processEvents();  // flush the show's geometry, so the widths below are the drawn ones
+		QTableWidget* table = dialog->audioDevice();
+		QVERIFY(table != nullptr);
+		saveScreenshotIfAsked(dialog);
+		QVERIFY2(readingLabelsFit(table).isEmpty(), qPrintable(readingLabelsFit(table)));
+		QVERIFY2(valueColumnHasTheFreeWidth(table).isEmpty(), qPrintable(valueColumnHasTheFreeWidth(table)));
+		dialog->refresh();
+		QApplication::processEvents();
+		QVERIFY2(readingLabelsFit(table).isEmpty(), qPrintable(readingLabelsFit(table)));
+		dialog->close();
+	}
+
 private:
 	//! A device whose input runs at 48 kHz and output at 44.1 kHz - a separate capture interface's case.
 	class SplitRateDevice : public AudioDevice
@@ -232,6 +260,56 @@ private:
 			if (table->item(row, 0)->data(Qt::UserRole).toString() == key) { return table->item(row, 1)->text(); }
 		}
 		return QStringLiteral("<no row %1>").arg(key);
+	}
+
+	//! The room the view leaves beside the text of a cell, on each side (QStyledItemDelegate's own margin).
+	static int textMargin(const QTableWidget* table)
+	{
+		return table->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, table);
+	}
+
+	//! Q050-074.3: the first Reading label the column is too narrow to draw in full, or empty when every label fits.
+	//! The measure is the widget's own - what the delegate draws with QFontMetrics::elidedText in the room the
+	//! column leaves beside its text - so a label that fits reports nothing.
+	static QString readingLabelsFit(QTableWidget* table)
+	{
+		if (table->rowCount() <= 0) { return QStringLiteral("the audio device table has no rows"); }
+		const int column = table->columnWidth(0);
+		const int room = column - 2 * textMargin(table);
+		for (int row = 0; row < table->rowCount(); ++row)
+		{
+			const QString label = table->item(row, 0)->text();
+			const QString drawn = table->fontMetrics().elidedText(label, Qt::ElideRight, room);
+			if (drawn != label)
+			{
+				const int needed = table->fontMetrics().horizontalAdvance(label) + 2 * textMargin(table);
+				return QStringLiteral("the Reading column is %1 px (%2 px for text) and draws '%3' as '%4'; "
+					"'%3' needs %5 px").arg(column).arg(room).arg(label, drawn).arg(needed);
+			}
+		}
+		return {};
+	}
+
+	//! Q050-074.3: the window's free width belongs to the Value column - the space the labels were cut into.
+	static QString valueColumnHasTheFreeWidth(QTableWidget* table)
+	{
+		const int reading = table->columnWidth(0);
+		const int value = table->columnWidth(1);
+		if (value <= reading)
+		{
+			return QStringLiteral("the Value column is %1 px beside a %2 px Reading column").arg(value).arg(reading);
+		}
+		return {};
+	}
+
+	//! Writes the window's rendering to the absolute path in ZENE_CPUDIAG_SHOT when that names one: the picture an
+	//! offscreen run leaves of what a person sees. No control command opens this window - window.screenshot cannot
+	//! reach it - and nothing is written unless the variable names an absolute path.
+	static void saveScreenshotIfAsked(CpuDiagnosticsDialog* dialog)
+	{
+		const QString path = qEnvironmentVariable("ZENE_CPUDIAG_SHOT");
+		if (path.isEmpty() || !QFileInfo(path).isAbsolute()) { return; }
+		dialog->grab().save(path, "PNG");
 	}
 
 	static void verifyDeviceTable(CpuDiagnosticsDialog* dialog, const QString& backend, bool reports)

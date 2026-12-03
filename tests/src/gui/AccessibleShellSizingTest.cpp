@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QSplitter>
 #include <QTemporaryDir>
 
 #include "Appearance.h"
@@ -127,6 +128,36 @@ private slots:
 		}
 		QVERIFY(buttons > 0);
 		QVERIFY2(!overflowed.contains(world.toolButton(QStringLiteral("Paint"))), "the Paint tool went into More first");
+	}
+
+	//! GUI sweep 050/m0-train-59: the docked note editor was clipped at 1600 x 1000 because the bottom region
+	//! kept its fixed 120 px minimum while its tabs, panel header and the editor's toolbar grew with the targets.
+	void theDockedNoteEditorIsNotClippedAt1600x1000()
+	{
+		World world(1600);
+		world.shell.resize(1600, 1000);
+		QApplication::processEvents();
+		const int needed = world.editor->minimumSizeHint().height();
+		QVERIFY(needed > 0);
+		QVERIFY2(world.editor->height() >= needed,
+			qPrintable(QStringLiteral("the note editor is %1 px tall and needs %2").arg(world.editor->height()).arg(needed)));
+	}
+
+	//! Dragging the splitter handle down cannot squeeze the docked editor below what its controls need.
+	void theBottomRegionCannotBeSqueezedBelowItsEditor()
+	{
+		World world(1600);
+		world.shell.resize(1600, 1000);
+		QApplication::processEvents();
+		const auto splitters = world.shell.findChildren<QSplitter*>();
+		for (QSplitter* splitter : splitters)
+		{
+			if (splitter->orientation() == Qt::Vertical) { splitter->setSizes({splitter->height() - 100, 100}); }
+		}
+		QApplication::processEvents();
+		const int needed = world.editor->minimumSizeHint().height();
+		QVERIFY2(world.editor->height() >= needed,
+			qPrintable(QStringLiteral("squeezed: the note editor is %1 px tall and needs %2").arg(world.editor->height()).arg(needed)));
 	}
 
 private:
