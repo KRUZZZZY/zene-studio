@@ -250,7 +250,14 @@ fork-sources and all-sources-reproduce gates both pass, which is the registratio
   pass (`test-9-family-final.log`). No limit was added or changed. The one structural
   change (`readSourcePhase` + `readSourceFlags` → `readSourceFields`) is behaviour-neutral
   and was made because both ratchets would otherwise fail on this line, measured above.
-- **Gate status:** all eight rows PASS, `FEATURECHECK_EXIT=0` (`feature-check.log`).
+- **Gate status:** all eight rows PASS, `FEATURECHECK_EXIT=0` (`feature-check-2.log`, the
+  run that includes this report).
+- **Pre-submit check:** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5183-port`
+  -> `RESULT: PASS - submit`, `SUBMIT_CHECK_EXIT=0` (`submit-check.log`). Its five ASK
+  items are the five bullets above: the red/green exit codes, the deterministic in-memory
+  seam and its injected values, the caller/sibling check, the collateral-damage cases, and
+  the ALREADY-FIXED/FALSE-POSITIVE evidence (not applicable: the verdict is FIXED, and the
+  defect is shown at `8e48d6bd35:src/core/ModulationLayer.cpp:175`).
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable — the verdict is FIXED, and
   the defect is shown at `8e48d6bd35:src/core/ModulationLayer.cpp:175` with the RED run
   proving the reader accepted the corrupt block (`loadSettings` returned 1).
