@@ -143,7 +143,9 @@ mod layers;
 pub mod w16;
 #[cfg(unix)]
 pub mod w16_browser;
+#[cfg(unix)]
 pub mod w16_session;
+#[cfg(unix)]
 pub mod w16_shell;
 
 #[cfg(unix)]

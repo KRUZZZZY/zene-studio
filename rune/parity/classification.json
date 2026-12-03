@@ -18,7 +18,11 @@
    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
    "test:real_engine_browser_and_arrangement_composition_flow",
    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
-   "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10",
+   "test:the_folder_is_an_expandable_tree_walked_with_the_qt_trees_keys",
+   "test:a_picked_sound_shows_the_engines_peaks_and_a_large_one_is_analysed_as_a_task_first",
+   "test:previews_play_on_the_chosen_channel_and_the_selected_clip_is_saved_to_the_library",
+   "test:real_engine_library_tree_waveform_preview_output_and_save_clip_w16"
   ],
   "clip": [
    "test:real_engine_browser_and_arrangement_composition_flow",
@@ -203,7 +207,9 @@
   ],
   "session": [
    "test:real_engine_chords_tuning_and_the_clip_launcher",
-   "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
+   "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others",
+   "test:sub_scenes_the_scene_playlist_cell_gestures_and_clear_are_one_engine_command_each",
+   "test:real_engine_other_projects_launcher_extras_and_sync_w16"
   ],
   "comp": [
    "test:real_engine_take_lanes_and_comping_w7",
@@ -303,7 +309,9 @@
    "test:hosting_is_asked_first_and_the_session_follows_the_engine"
   ],
   "link": [
-   "test:link_and_the_midi_clock_are_the_engines_and_undone_there"
+   "test:link_and_the_midi_clock_are_the_engines_and_undone_there",
+   "test:the_link_audio_stream_the_quantum_and_the_engines_facts_are_the_engines",
+   "test:real_engine_other_projects_launcher_extras_and_sync_w16"
   ],
   "clock": [
    "test:link_and_the_midi_clock_are_the_engines_and_undone_there"
@@ -766,6 +774,123 @@
     "test:real_engine_files_and_projects_complete",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
    ]
+  },
+  "window.appearance": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/look.rs:73",
+    "test:the_appearance_is_the_engines_one_step_a_field_and_the_launcher_follows_the_touch_workspace",
+    "test:real_engine_workspace_look_layouts_and_key_maps_w16"
+   ]
+  },
+  "window.layout_list": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws.rs:79",
+    "test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window",
+    "test:real_engine_workspace_look_layouts_and_key_maps_w16"
+   ]
+  },
+  "window.layout_remove": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws_layouts.rs:48",
+    "test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window",
+    "test:real_engine_workspace_look_layouts_and_key_maps_w16"
+   ]
+  },
+  "window.layout_project_clear": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws_layouts.rs:53",
+    "test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window",
+    "test:real_engine_workspace_look_layouts_and_key_maps_w16"
+   ]
+  },
+  "shortcuts.preset_list": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws.rs:85",
+    "test:the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_engines_words",
+    "test:real_engine_workspace_look_layouts_and_key_maps_w16"
+   ]
+  },
+  "controller.script_start": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws_scripts.rs:50",
+    "test:controller_scripts_start_show_their_state_and_stop_without_an_undo_step",
+    "test:real_engine_workspace_look_layouts_and_key_maps_w16"
+   ]
+  },
+  "shortcuts.bind_plugin": {
+   "status": "blocked",
+   "blocked_by": "serve mode refuses it: \"command 'shortcuts.set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8846, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p10.py, output p10.out line 42). Rune sends it from Workspace > Key Maps and shows that refusal (rune/app/src/ws_layouts.rs:71, test:real_engine_workspace_look_layouts_and_key_maps_w16); Rune's own key map binds its own actions only"
+  },
+  "project.copy_tracks": {
+   "status": "blocked",
+   "blocked_by": "serve mode refuses it: \"this instance has no clipboard\" (measured on 0.4.0-alpha.8853, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p15.py, output p15.out). Rune sends it from Workspace > Other Projects and shows the refusal (rune/app/src/ws_engine.rs:72, test:real_engine_other_projects_launcher_extras_and_sync_w16)"
+  },
+  "project.paste_tracks": {
+   "status": "blocked",
+   "blocked_by": "its only source is project.copy_tracks, which serve mode refuses (\"this instance has no clipboard\"), so a real engine answers every paste \"the clipboard holds no tracks\": the success path cannot be reached or verified (reproduction ~/.cache/zene-tmp/rune-w16/probe/p15.py). Rune sends it from Workspace > Other Projects and shows the refusal (rune/app/src/ws_engine.rs:75, test:real_engine_other_projects_launcher_extras_and_sync_w16)"
+  },
+  "session.launch_group": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws_launch.rs:138",
+    "test:sub_scenes_the_scene_playlist_cell_gestures_and_clear_are_one_engine_command_each",
+    "test:real_engine_other_projects_launcher_extras_and_sync_w16"
+   ],
+   "note": "real engine: sent and its refusal shown (the test's column is no folder track: \"'track' is the column of a folder track\"); the accepted launch of a folder's group is not exercised on a real engine"
+  },
+  "session.record_slot_land": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws_launch.rs:147",
+    "test:sub_scenes_the_scene_playlist_cell_gestures_and_clear_are_one_engine_command_each",
+    "test:real_engine_other_projects_launcher_extras_and_sync_w16"
+   ],
+   "note": "real engine: sent and its refusal shown (\"there is no finished take to land\"); landing a recorded take is not exercised on a real engine (no audio or MIDI input in the test sandbox)"
+  },
+  "project.switch": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_file.rs:183",
+    "test:another_project_is_switched_to_after_the_unsaved_question_and_the_clipboards_refusal_is_shown",
+    "test:real_engine_other_projects_launcher_extras_and_sync_w16"
+   ]
+  },
+  "controller.template_save": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:38",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
+  },
+  "theme.export": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/studio_theme.rs:124",
+    "test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing"
+   ]
+  },
+  "surface.mcu_bank": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/studio_plan.rs:170",
+    "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each"
+   ],
+   "note": "needs a connected Mackie surface (a MIDI port): not sent to a real engine"
+  },
+  "controller.feedback": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:178",
+    "test:a_mapped_controls_led_feedback_is_one_engine_command_read_back"
+   ],
+   "note": "the engine refuses it for a control with no MIDI binding, and binding one on a real engine listens on the machine's MIDI inputs: not sent to a real engine (refusals measured, ~/.cache/zene-tmp/rune-w16/probe/p16.out)"
   }
  },
  "rows": [
@@ -1739,7 +1864,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W6): Rune's palette (system, light, dark, high contrast at 7:1) and interface size (90-150%) in Preferences > Appearance; W12: custom colours in Preferences > Colours (see projtools-theme-settings); not built: the comfortable/touch density and the touch workspace (the engine's window.appearance options are its Qt window's, applied at its next start)"
+   "note": "built (W6): Rune's palette (system, light, dark, high contrast at 7:1) and interface size (90-150%) in Preferences > Appearance; W12: custom colours in Preferences > Colours (see projtools-theme-settings); W16: Workspace > Appearance (Help > Appearance...): the engine's window.appearance, one field and one undo step a control: palette, workspace (standard/touch), interface zoom (the menu's six steps and a typed 50-300 %), accessible mode, the older density (test:the_appearance_is_the_engines_one_step_a_field_and_the_launcher_follows_the_touch_workspace, test:real_engine_workspace_look_layouts_and_key_maps_w16). Rune follows two fields at once: touch workspace or accessible mode holds the launcher's cells, scene and stop buttons to 44 px, and accessible mode switches Rune to its high-contrast theme. Short of the Qt dialog: the engine's palette and zoom are not applied to Rune's window (its own Preferences > Appearance do that), and the touch workspace enlarges the launcher's targets only, not every control"
   },
   {
    "kind": "qt_workflow",
@@ -1906,7 +2031,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built: Rune's key map editor, layouts (W6), workflows (W1), MIDI mapping templates (W3); W12: Mackie Control (ports, Connect, Bank, Disconnect: fake engine only, MIDI ports; the real engine's port list and state are compared) and the OSC server (address, port, scope, Start, Stop; real engine on 127.0.0.1 port 0: test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements, test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each). Not built: pop-out panels (Rune has one window)"
+   "note": "built: Rune's key map editor, layouts (W6), workflows (W1), MIDI mapping templates (W3); W12: Mackie Control (ports, Connect, Bank, Disconnect: fake engine only, MIDI ports; the real engine's port list and state are compared) and the OSC server (address, port, scope, Start, Stop; real engine on 127.0.0.1 port 0: test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements, test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each). W16: Workspace > Layouts lists the engine's layout library, removes a layout and forgets the project's layout (window.layout_list/remove/project_clear); Save, Apply and Remember are sent and refused by serve mode in the engine's words (blocked rows); Workspace > Key Maps lists the four shipped maps (shortcuts.preset_list); applying one and a key for a plug-in are refused by serve mode (blocked rows); Workspace > Scripts starts, shows and stops Lua controller scripts (controller.script_start/state/stop; real engine with no MIDI port named); a mapped control's LED feedback chip (controller.feedback, fake engine only) (test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window, test:the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_engines_words, test:controller_scripts_start_show_their_state_and_stop_without_an_undo_step, test:real_engine_workspace_look_layouts_and_key_maps_w16). Not built: pop-out panels (Rune has one window); the engine's layouts and key maps cannot be applied without its Qt window"
   },
   {
    "kind": "qt_workflow",
@@ -1921,7 +2046,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W6): Rune's palette incl. high contrast, the interface size, the settings catalogue with presets and backup; W12: Preferences > Colours: a typed colour per role (theme.set_token, refused below WCAG AA in the engine's words unless Allow Low Contrast), the palette's own, import, export, Reset All, each one undo step; Rune draws the 16 overridden roles its palette has at once, the other 15 are the Qt window's only (test:theme_colours_are_the_engines_and_rune_draws_the_overrides_at_once, test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing). Not built: the touch workspace; the overrides are followed only once a panel has read the command catalogue (not at Rune's start)"
+   "note": "built (W6): Rune's palette incl. high contrast, the interface size, the settings catalogue with presets and backup; W12: Preferences > Colours: a typed colour per role (theme.set_token, refused below WCAG AA in the engine's words unless Allow Low Contrast), the palette's own, import, export, Reset All, each one undo step; Rune draws the 16 overridden roles its palette has at once, the other 15 are the Qt window's only (test:theme_colours_are_the_engines_and_rune_draws_the_overrides_at_once, test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing). W16: the palette, workspace, zoom and Accessible Mode entries are Workspace > Appearance (see help-appearance); the user's colour overrides are followed from Rune's start, before any panel reads the catalogue (test:the_users_theme_colours_are_followed_from_the_start_without_the_catalogue). Short of the Qt menu: 15 of the 31 colour roles are the Qt window's only; the touch workspace enlarges the launcher's targets only; the engine's palette and zoom are not applied to Rune's window"
   },
   {
    "kind": "qt_workflow",
@@ -2780,7 +2905,7 @@
     "browser"
    ],
    "status": "blocked",
-   "note": "W10 built the dock's Library tab (Window > Library Browser): the Qt browser's sources (Devices, Search, Presets, Samples, Projects, My Computer as a typed absolute folder), remembered per view (browser.remember_source / browser.sources); each source's places from browser.roots with the User content and Factory content filters; a place's folders and files (drill-down with Up, derived from the engine's recursive browser.query, all pages); Back and Forward through the engine's browser history (browser.browse, browser.history, browser.history_go); a file's tags (browser.tag.add/remove) and category; search by text, tag and category, optionally over the index (browser.index_query); smart collections (save, run, remove); the index (status, Reindex) and Find similar (browser.similar); Send to new instrument track (Enter), new sample track (Shift+Enter), the selected track's instrument (plugin.open_file); silent preview on the Dummy device; Show in file manager (the folder handed to the system; tests only record it). Tests: test:the_library_lists_places_folders_and_walks_the_engines_browser_history, test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10. Not built: Send to new SlicerT instance; the Pattern Editor's Send to entries (the pattern container is unreachable, see lmms-core-editors); the folders are a drill-down list, not an expandable tree",
+   "note": "W10 built the dock's Library tab (Window > Library Browser): the Qt browser's sources (Devices, Search, Presets, Samples, Projects, My Computer as a typed absolute folder), remembered per view (browser.remember_source / browser.sources); each source's places from browser.roots with the User content and Factory content filters; a place's folders and files (drill-down with Up, derived from the engine's recursive browser.query, all pages); Back and Forward through the engine's browser history (browser.browse, browser.history, browser.history_go); a file's tags (browser.tag.add/remove) and category; search by text, tag and category, optionally over the index (browser.index_query); smart collections (save, run, remove); the index (status, Reindex) and Find similar (browser.similar); Send to new instrument track (Enter), new sample track (Shift+Enter), the selected track's instrument (plugin.open_file); silent preview on the Dummy device; Show in file manager (the folder handed to the system; tests only record it). Tests: test:the_library_lists_places_folders_and_walks_the_engines_browser_history, test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10. W16: the folders are an expandable tree too (Tree chip: role tree with levels; Up and Down move, Right opens a folder or steps in, Left closes it or steps to its parent, Enter and Shift+Enter send the file to a new track, Space previews), a picked sound's waveform from the engine's peaks (browser.peaks; a file over 1 MiB is analysed as a task first, browser.peaks_start), the mixer channel previews play on (browser.preview_output, any channel), Save Selected Clip to Library with Replace (browser.save_clip, one undo step) (test:the_folder_is_an_expandable_tree_walked_with_the_qt_trees_keys, test:a_picked_sound_shows_the_engines_peaks_and_a_large_one_is_analysed_as_a_task_first, test:previews_play_on_the_chosen_channel_and_the_selected_clip_is_saved_to_the_library, test:real_engine_library_tree_waveform_preview_output_and_save_clip_w16). Not built: Send to new SlicerT instance; the Pattern Editor's Send to entries (the pattern container is unreachable, see lmms-core-editors); image thumbnails (browser.thumbnail: Rune has no general image element); saving a launcher cell to the library (only an arrangement clip); F5 reload; releasing Space does not stop a preview (Stop does)",
    "blocked_by": "two parts of the Qt file browser have no engine command: file and folder favourites (Add/Remove favorite, the Favorites source: a list in the Qt ConfigManager that no command reads or writes) and the Hidden content filter (browser.query never lists dot-files and has no argument for them); reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps2.py (output gaps2.out)"
   },
   {
@@ -3341,7 +3466,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W16): a reusable table view (rune/app/src/table.rs: arrow keys, Home/End, Shift and Ctrl selection, F2 or typing edits a cell, Enter commits and moves down, Escape cancels, Insert and Delete, a status line that says each refusal) and the Lists dock tab (Window > Item List, Ctrl+Shift+B; one entry per surface) with the Qt panel's six surfaces, each built from the engine's reads and edited through the engine's commands, one undo step per edit: clips (track and name shown, start and length typed; clip.move, clip.resize, clip.add, clip.delete), notes of the open clip (position, length, key by name or number, velocity; note.edit, note.add, note.remove), automation points (position, value as a share of the range; automation.move_point, add_point, remove_point), controller points of the open clip's lane (clip.controllers_set), comp segments (comp.move_edge, comp.select), the XY pad's two macros (rack.macro_set). Tests: test:the_table_moves_selects_edits_steps_inserts_and_removes_from_the_keyboard, test:the_item_list_opens_from_the_window_menu_and_its_chord_and_is_a_named_grid, test:the_clip_list_types_steps_inserts_and_removes_and_shares_the_arrangers_selection, test:the_note_list_types_pitch_and_velocity_and_refuses_what_the_roll_refuses (demo and fake engine), test:the_automation_list_moves_points_by_position_and_share_of_the_range, test:the_controller_list_rewrites_the_lane_in_one_command_an_edit, test:the_comp_list_edits_segments_with_comp_select, test:the_xy_list_sets_each_axis_macro (fake engine); test:real_engine_item_lists_w16 (real engine: every list equals the engine's read, a typed cell is one undo step read afresh on a second connection). Short of the Qt panel (src/gui/ItemListPanel.cpp, ItemListSurfaceSources.cpp): no expression-lane column in the note list; positions are typed as bar.beat.tick only (Qt also takes ticks '768t' and time '0:08.5'); velocity is 1..127 (Qt 0..200); the list is opened from the Window menu or its shortcut, not from a List button on each canvas (Qt's Ctrl+Shift+L is Rune's Launcher); it is a dock tab, so it replaces the dock panel beside the canvas unless floated; the automation and controller lists do not share a selection with their canvas (clips and notes do); the engine's own window.item_list is the Qt window's (blocked row)"
+   "note": "built (W16): a reusable table view (rune/app/src/table.rs: arrow keys, Home/End, Shift and Ctrl selection, F2 or typing edits a cell, Enter commits and moves down, Escape cancels, Insert and Delete, a status line that says each refusal) and the Lists dock tab (Window > Item List, Ctrl+Shift+B; one entry per surface) with the Qt panel's six surfaces, each built from the engine's reads and edited through the engine's commands, one undo step per edit: clips (track and name shown, start and length typed; clip.move, clip.resize, clip.add, clip.delete), notes of the open clip (position, length, key by name or number, velocity; note.edit, note.add, note.remove), automation points (position, value as a share of the range; automation.move_point, add_point, remove_point), controller points of the open clip's lane (clip.controllers_set), comp segments (comp.move_edge, comp.select), the XY pad's two macros (rack.macro_set). Tests: test:the_table_moves_selects_edits_steps_inserts_and_removes_from_the_keyboard, test:the_item_list_opens_from_the_window_menu_and_its_chord_and_is_a_named_grid, test:the_clip_list_types_steps_inserts_and_removes_and_shares_the_arrangers_selection, test:the_note_list_types_pitch_and_velocity_and_refuses_what_the_roll_refuses (demo and fake engine), test:the_automation_list_moves_points_by_position_and_share_of_the_range, test:the_controller_list_rewrites_the_lane_in_one_command_an_edit, test:the_comp_list_edits_segments_with_comp_select, test:the_xy_list_sets_each_axis_macro (fake engine); test:real_engine_item_lists_w16 (real engine: every list equals the engine's read, a typed cell is one undo step read afresh on a second connection). W16 (second part): while the piano roll's lane shows pan, probability or release velocity, the note list gains that column: the engine's value (note.list), typed or stepped as one note.edit and one undo step, a value outside the range refused in words; a left pan is typed L40 because the minus key steps a cell (test:the_note_list_shows_and_edits_the_rolls_lane_property_as_one_engine_command, test:a_typed_lane_value_is_the_engines_number_or_refused_in_words, test:real_engine_item_lists_w16). Short of the Qt panel (src/gui/ItemListPanel.cpp, ItemListSurfaceSources.cpp): positions are typed as bar.beat.tick only (Qt also takes ticks '768t' and time '0:08.5'); velocity is shown and typed as Rune's piano roll has it, MIDI 1..127 (Qt shows the engine's 0..200, so a silent note, velocity 0, cannot be typed); the list is opened from the Window menu or its shortcut, not from a List button on each canvas (Qt's Ctrl+Shift+L is Rune's Launcher); it is a dock tab, so it replaces the dock panel beside the canvas unless floated; the automation and controller lists do not share a selection with their canvas (clips and notes do: Rune's automation and controller canvases have no point selection to share); the engine's own window.item_list is the Qt window's (blocked row)"
   },
   {
    "kind": "qt_workflow",
@@ -4430,6 +4555,8 @@
   "rack.macro_target_add",
   "rack.macro_target_remove",
   "rack.macro_set",
-  "plugin.param_search"
+  "plugin.param_search",
+  "surface.mcu_bank",
+  "controller.feedback"
  ]
 }
