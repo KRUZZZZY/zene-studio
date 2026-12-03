@@ -71,6 +71,9 @@ No `src/gui`, `Song*`, `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEng
 - Verdict with evidence: REAL; the red run (test-1-red.log) fails on the CDATA assertion before any product change.
 - Regression test fails without the fix and passes with it: test-1-red.log (EXIT 8) / test-5-revert.log (EXIT 8) versus test-2-green.log / test-6-restored.log (EXIT 0).
 - Siblings checked: `DataFile.cpp:842-860` has the same line filter; out of scope by instruction. The only other `<!DOCTYPE` string filter in `src/` is that one.
+- Deterministic: the tests write their own project into a `QTemporaryDir`, call `project.relink` once and compare the resulting text; no clock, sleep, thread or random value.
+- Collateral: a document without a doctype is saved exactly as `QDomDocument::save` writes it (the line filter is gone, which only matters for the buggy CDATA case); a document with a doctype loses only the doctype node (xml declaration, comments, PIs and elements are copied) and one trailing blank line. `ControlProjectMediaTest`, `ControlProjectTemplateTest`, `LibraryProjectsTest`, `ControlCommandsSnapshot` pass (test-4-family.log). No limit or check was added.
+- Not an ALREADY-FIXED / FALSE-POSITIVE verdict: the verdict is REAL (see above).
 - No skips added (`QSKIP`, `QEXPECT_FAIL`): none in the two new tests.
 - New functions: `copyWithoutDoctype` and `serialiseDocument` (both a handful of branches; the complexity gate lists no new item), two small test helpers and two test cases; the gate reports no new complexity or file-length item.
 - No new file, so no `fork-sources.txt` entry was needed; `feature_check.py` passes registration gates.
