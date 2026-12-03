@@ -3214,7 +3214,16 @@ void Mixer::loadSettings( const QDomElement & _this )
 		// with a default of 1, so a <vcagroup> written before the edit half
 		// existed loads as the locked group it was.
 		group->setPhaseLocked( groupDom.attribute( "locked", "1" ) != QString( "0" ) );
-		group->setParentId( groupDom.attribute( "parent", QString::number( VcaGroup::NoParent ) ).toInt() );
+		// Luna cluster new-p18-59: `parent` is read only when it PARSES. toInt()
+		// answers 0 for a value it cannot convert, and 0 is a group id (the
+		// first one), so a present but non-numeric attribute used to nest the
+		// group under group 0 and scale its members by group 0's fader. The
+		// application only ever writes a parent the model held, so an
+		// unparseable value names no group; an absent one keeps its default.
+		bool parentParsed = false;
+		const int parentId = groupDom.attribute( "parent",
+			QString::number( VcaGroup::NoParent ) ).toInt( &parentParsed );
+		group->setParentId( parentParsed ? parentId : VcaGroup::NoParent );
 		const QString links = groupDom.attribute( "links", "gms" );
 		group->setLinks( links.contains( 'g' ), links.contains( 'm' ), links.contains( 's' ) );
 		group->setSuspended( groupDom.attribute( "suspended", "0" ).toInt() != 0 );
