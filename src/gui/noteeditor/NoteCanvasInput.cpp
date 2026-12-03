@@ -542,14 +542,36 @@ void NoteCanvas::paintDragPreview(QPainter& p) const
 	}
 }
 
+namespace
+{
+
+//! The note the Draw tool would make, in @a note, in the colour @a solid: the fill and the edge a real
+//! note paints (paintNote, NoteCanvas.cpp:396-402), so the note under the pointer reads as the note the
+//! click makes. The edge is what a bare tint lacks: it marks where the note starts and ends, which is what
+//! stays legible where the crosshair cursor sits on the middle of the cell. The idle preview and the
+//! preview the press shows are the same prospective note, so both paint it here, at one weight.
+void paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid)
+{
+	if (note.isEmpty()) { return; }
+	QColor fill = solid;
+	fill.setAlpha(170);
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);  // a 1 px edge stays crisp, not smeared over two pixels
+	p.fillRect(note, fill);
+	p.setPen(QPen(solid, 1));
+	p.setBrush(Qt::NoBrush);
+	p.drawRect(note.adjusted(0, 0, -1, -1));
+	p.restore();
+}
+
+} // namespace
+
 void NoteCanvas::paintDrawPreview(QPainter& p) const
 {
 	const int key = drawKey();
 	if (key < 0) { return; }
 	const auto [start, length] = drawSpan();
-	QColor fill = tokens::velocityColor(m_state.lastVelocity);
-	fill.setAlpha(170);
-	p.fillRect(rectFor(key, start, start + length), fill);
+	paintNewNotePreview(p, rectFor(key, start, start + length), tokens::velocityColor(m_state.lastVelocity));
 }
 
 void NoteCanvas::paintHoverPreview(QPainter& p) const
@@ -561,9 +583,8 @@ void NoteCanvas::paintHoverPreview(QPainter& p) const
 	if (row < 0 || noteAt(m_hoverPos) != nullptr) { return; }
 	const int start = std::max(0, NoteGrid::snapDown(static_cast<int>(m_state.grid.tickAtX(m_hoverPos.x())), m_state.gridTicks));
 	const int length = m_state.newLength > 0 ? m_state.newLength : m_state.lastLength;
-	QColor fill = tokens::velocityColor(m_state.lastVelocity);
-	fill.setAlpha(90);
-	p.fillRect(rectFor(scaleKey(row), start, start + std::max(1, length)), fill);
+	paintNewNotePreview(p, rectFor(scaleKey(row), start, start + std::max(1, length)),
+		tokens::velocityColor(m_state.lastVelocity));
 }
 
 int NoteCanvas::resizeDelta() const
