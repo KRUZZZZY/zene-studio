@@ -444,6 +444,9 @@ void MainWindow::finalize()
 	// the channel the shortcut table, the preset maps and the command palette read; setData() is not.
 	declares(m_undoAction, "control.undo");
 	declares(m_redoAction, "control.redo");
+	// Preserve the existing action-data contract for consumers that identify these commands.
+	m_undoAction->setData(QStringLiteral("control.undo"));
+	m_redoAction->setData(QStringLiteral("control.redo"));
 	m_undoAction->setShortcutContext(Qt::ApplicationShortcut);
 	m_redoAction->setShortcutContext(Qt::ApplicationShortcut);
 	declares(edit_menu->addAction(embed::getIconPixmap("clock"), tr("Tempo Map..."),
