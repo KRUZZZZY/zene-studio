@@ -5,18 +5,18 @@
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column. A command row marked the same way (the list fake_only_commands) is sent by a Rune panel that only fake-engine tests exercise.",
  "summary": {
   "group": {
-   "equivalent": 49,
+   "equivalent": 47,
    "deferred": 21,
-   "blocked": 10
+   "blocked": 12
   },
   "command": {
-   "equivalent": 822,
+   "equivalent": 820,
    "deferred": 66,
-   "blocked": 76
+   "blocked": 78
   },
   "qt_workflow": {
-   "equivalent": 121,
-   "deferred": 14,
+   "equivalent": 120,
+   "deferred": 15,
    "blocked": 27
   },
   "advertised": {
@@ -224,15 +224,16 @@
   {
    "kind": "group",
    "id": "controller",
-   "status": "equivalent",
+   "status": "blocked",
    "counts": {
-    "equivalent": 12,
+    "equivalent": 11,
     "deferred": 0,
-    "blocked": 0
+    "blocked": 1
    },
    "evidence": [
     "command rows of group controller"
-   ]
+   ],
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -930,15 +931,16 @@
   {
    "kind": "group",
    "id": "surface",
-   "status": "equivalent",
+   "status": "blocked",
    "counts": {
-    "equivalent": 5,
+    "equivalent": 4,
     "deferred": 0,
-    "blocked": 0
+    "blocked": 1
    },
    "evidence": [
     "command rows of group surface"
-   ]
+   ],
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -4537,13 +4539,13 @@
    "group": "controller",
    "requires": [],
    "rune_use": "sends",
-   "status": "equivalent",
+   "status": "blocked",
    "evidence": [
     "rune/app/src/devices_ui.rs:178",
     "test:a_mapped_controls_led_feedback_is_one_engine_command_read_back"
    ],
-   "note": "the engine refuses it for a control with no MIDI binding, and binding one on a real engine listens on the machine's MIDI inputs: not sent to a real engine (refusals measured, ~/.cache/zene-tmp/rune-w16/probe/p16.out)",
-   "proof": "fake-engine proof only"
+   "note": "BLOCKED by the owner's rule of 2026-12-03 (a fake-engine proof alone does not count as equivalent): the engine refuses it for a control with no MIDI binding, and binding one on a real engine listens on the machine's MIDI inputs: not sent to a real engine (refusals measured, ~/.cache/zene-tmp/rune-w16/probe/p16.out)",
+   "blocked_by": "needs a control with a MIDI binding, and binding one on a real engine listens on the machine's MIDI inputs, which the test rules forbid: proven on the fake engine only (refusals measured on the real engine)"
   },
   {
    "kind": "command",
@@ -12885,13 +12887,13 @@
    "group": "surface",
    "requires": [],
    "rune_use": "follows",
-   "status": "equivalent",
+   "status": "blocked",
    "evidence": [
     "rune/app/src/studio_plan.rs:170",
     "test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each"
    ],
-   "note": "needs a connected Mackie surface (a MIDI port): not sent to a real engine",
-   "proof": "fake-engine proof only"
+   "note": "BLOCKED by the owner's rule of 2026-12-03 (a fake-engine proof alone does not count as equivalent): needs a connected Mackie surface (a MIDI port): not sent to a real engine",
+   "blocked_by": "needs a connected Mackie surface on a MIDI port, which the test rules forbid on this machine: proven on the fake engine only, never sent to a real engine"
   },
   {
    "kind": "command",
@@ -18475,15 +18477,15 @@
    "title": "Accessible canvas descriptions and key cursor",
    "source": "src/gui/AccessibleCanvas.cpp:72",
    "groups": [],
-   "status": "equivalent",
-   "note": "W12 + W14 (accessibility is the UI's own, so the proof is against the fake engine): timeline clips, piano-roll notes, tempo events, launcher cells, automation-lane points and controller-lane points are named, focusable list items that say their position and value and take keys; the waveform says its selection, each take lane says its takes and where they lie (added by W14), the composite says its segments, the take lanes say where the keyboard cursor is, the crossfade editor names its curves and every control; the accessibility check finds nothing nameless, roleless, stateless or unreachable on any of them with content. The Qt canvas's painted key cursor has no separate counterpart: every drawn item is itself a focusable node and the focus ring marks it. Not checked with a screen reader by a person",
-   "proof": "fake-engine proof only",
+   "status": "deferred",
+   "note": "DEFERRED by the owner's rule of 2026-12-03 (a fake-engine proof alone does not count as equivalent): no real-engine test runs the accessibility check on these canvases yet. W12 + W14 (accessibility is the UI's own, so the proof is against the fake engine): timeline clips, piano-roll notes, tempo events, launcher cells, automation-lane points and controller-lane points are named, focusable list items that say their position and value and take keys; the waveform says its selection, each take lane says its takes and where they lie (added by W14), the composite says its segments, the take lanes say where the keyboard cursor is, the crossfade editor names its curves and every control; the accessibility check finds nothing nameless, roleless, stateless or unreachable on any of them with content. The Qt canvas's painted key cursor has no separate counterpart: every drawn item is itself a focusable node and the focus ring marks it. Not checked with a screen reader by a person",
    "evidence": [
     "test:the_drawn_editors_pass_the_accessibility_check",
     "test:automation_points_and_controller_points_are_named_focusable_items",
     "test:the_waveforms_selection_take_lanes_and_the_crossfade_editor_say_what_is_drawn",
     "test:notes_are_focusable_named_objects_in_the_accessibility_tree"
-   ]
+   ],
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",

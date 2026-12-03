@@ -10,10 +10,10 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | rows | equivalent | deferred (none owner-accepted) | blocked |
 |---|---|---|---|
 | advertised | 50 | 3 | 7 |
-| command | 822 | 66 | 76 |
-| group | 49 | 21 | 10 |
+| command | 820 | 66 | 78 |
+| group | 47 | 21 | 12 |
 | platform | 0 | 0 | 8 |
-| qt_workflow | 121 | 14 | 27 |
+| qt_workflow | 120 | 15 | 27 |
 
 ## Platforms (8)
 
@@ -235,7 +235,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | a11y-announcements | equivalent | Spoken song transition announcements | src/gui/AccessibleAnnouncements.cpp:198 | test:launcher_changes_transitions_and_a_spoken_level_are_announced; test:launcher_changes_and_a_peak_crossing_are_said_as_they_happen; test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements |
 | a11y-session-announce | equivalent | Launcher scene/slot announcements | src/gui/SessionAnnouncements.cpp:52 | FAKE-ENGINE PROOF ONLY (unverified against a real engine); test:launcher_changes_transitions_and_a_spoken_level_are_announced; test:launcher_changes_and_a_peak_crossing_are_said_as_they_happen |
 | a11y-meter-speech | equivalent | Spoken meter peak crossings | src/gui/MeterSpeech.cpp:119 | test:launcher_changes_transitions_and_a_spoken_level_are_announced; test:launcher_changes_and_a_peak_crossing_are_said_as_they_happen; test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements; test:real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing |
-| a11y-canvas | equivalent | Accessible canvas descriptions and key cursor | src/gui/AccessibleCanvas.cpp:72 | FAKE-ENGINE PROOF ONLY (unverified against a real engine); test:the_drawn_editors_pass_the_accessibility_check; test:automation_points_and_controller_points_are_named_focusable_items; test:the_waveforms_selection_take_lanes_and_the_crossfade_editor_say_what_is_drawn; test:notes_are_focusable_named_objects_in_the_accessibility_tree |
+| a11y-canvas | deferred | Accessible canvas descriptions and key cursor | src/gui/AccessibleCanvas.cpp:72 | DEFERRED by the owner's rule of 2026-12-03 (a fake-engine proof alone does not count as equivalent): no real-engine test runs the accessibility check on these canvases yet. W12 + W14 (accessibility is the UI's own, so the proof is against the fake engine): timeline clips, piano-roll notes, tempo events, launcher cells, automation-lane points and controller-lane points are named, focusable list items that say their position and value and take keys; the waveform says its selection, each take lane says its takes and where they lie (added by W14), the composite says its segments, the take lanes say where the keyboard cursor is, the crossfade editor names its curves and every control; the accessibility check finds nothing nameless, roleless, stateless or unreachable on any of them with content. The Qt canvas's painted key cursor has no separate counterpart: every drawn item is itself a focusable node and the focus ring marks it. Not checked with a screen reader by a person (owner_accepted: false) |
 | touch-input | deferred | Single-touch and multi-contact piano input | src/gui/TouchInput.cpp:195 | what the Rune library delivers (rune/vendor/rune/crates/rune/src/runtime/input/touch.rs:1): one finger (or a pen the system reports as one) is the primary button: a tap clicks, a drag on a draggable element drags it, any other drag pans the scroll view under it with momentum; further fingers are ignored while one is down. So single-touch works on every Rune control; multi-contact piano input (several keys held at once) cannot be built on this library version, and Rune has no on-screen piano. No touch test was run (no touch device, no display) (owner_accepted: false) |
 | clip-launcher-grid | equivalent | Clip-launch grid of slots and scenes | src/gui/SessionGridView.cpp:72 | test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others; rune/app/src/launcher.rs:1 |
 | session-transport-bar | equivalent | Launcher transport bar | src/gui/SessionTransportBar.cpp:67 | test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others; rune/app/src/launcher.rs:1 |
@@ -278,7 +278,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | collab | blocked | 8 / 0 / 1 |
 | comp | equivalent | 14 / 0 / 0 |
 | control | blocked | 12 / 0 / 1 |
-| controller | equivalent | 12 / 0 / 0 |
+| controller | blocked | 11 / 0 / 1 |
 | crash | equivalent | 6 / 0 / 0 |
 | dawproject | equivalent | 4 / 0 / 0 |
 | detect | equivalent | 3 / 0 / 0 |
@@ -331,7 +331,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | shortcuts | blocked | 1 / 0 / 7 |
 | songcontroller | deferred | 0 / 6 / 0 |
 | stem | blocked | 4 / 0 / 4 |
-| surface | equivalent | 5 / 0 / 0 |
+| surface | blocked | 4 / 0 / 1 |
 | task | blocked | 3 / 0 / 1 |
 | telemetry | blocked | 1 / 0 / 1 |
 | theme | equivalent | 5 / 0 / 0 |
@@ -543,7 +543,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | control.undo | sends | equivalent | rune/app/src/zene_tools.rs:110; rune/link/src/store/change.rs:212; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.undo_depth | sends | equivalent | rune/app/src/real_w8_rig.rs:92; rune/app/src/surface.rs:50; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.version | sends | equivalent | rune/app/src/ws_engine.rs:46; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
-| controller.feedback | sends | equivalent | FAKE-ENGINE PROOF ONLY (unverified against a real engine); rune/app/src/devices_ui.rs:178; test:a_mapped_controls_led_feedback_is_one_engine_command_read_back |
+| controller.feedback | sends | blocked | needs a control with a MIDI binding, and binding one on a real engine listens on the machine's MIDI inputs, which the test rules forbid: proven on the fake engine only (refusals measured on the real engine) |
 | controller.map | sends | equivalent | rune/app/src/instrument_ui.rs:118; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | controller.script_start | sends | equivalent | rune/app/src/ws_scripts.rs:50; test:controller_scripts_start_show_their_state_and_stop_without_an_undo_step; test:real_engine_workspace_look_layouts_and_key_maps_w16 |
 | controller.script_state | sends | equivalent | rune/app/src/ws.rs:82; rune/app/src/ws_scripts.rs:97; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
@@ -1049,7 +1049,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | stem.model_download | sends | blocked | fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; the Audio tools' Stems section offers it only when the engine says download_allowed |
 | stem.model_get_state | sends | equivalent | rune/app/src/w7.rs:99; test:real_engine_audio_tools_w7; test:audio_tools_freeze_bounce_stems_and_video_are_the_engines; test:real_engine_files_and_projects_complete |
 | stem.tracks_create | sends | blocked | needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files) |
-| surface.mcu_bank | follows | equivalent | FAKE-ENGINE PROOF ONLY (unverified against a real engine); rune/app/src/studio_plan.rs:170; test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each |
+| surface.mcu_bank | follows | blocked | needs a connected Mackie surface on a MIDI port, which the test rules forbid on this machine: proven on the fake engine only, never sent to a real engine |
 | surface.mcu_connect | sends | equivalent | rune/app/src/studio_plan.rs:168; test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each |
 | surface.mcu_disconnect | sends | equivalent | rune/app/src/studio_ui2.rs:92; test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each |
 | surface.mcu_ports | sends | equivalent | rune/app/src/studio.rs:181; rune/app/src/studio_ui2.rs:82; test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each |
