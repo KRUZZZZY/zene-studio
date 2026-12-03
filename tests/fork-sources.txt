@@ -2916,6 +2916,9 @@ tests/src/core/DrumSynthTest.cpp
 tests/src/core/DrumSynthLevelTest.cpp
 tests/src/core/ExportDitherTest.cpp
 tests/src/core/ExportWavDitherTest.cpp
+# Train 62: split regression cases and evidence, with assertions unchanged.
+tests/src/core/ExportWavDitherInterleavedTest.h
+docs/qwen-fixes-2026-10/sol-train-62-file-length-3145.md
 # cluster new-p12-317: WAV export write/close failure reporting (device, render, RenderManager).
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
