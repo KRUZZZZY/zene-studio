@@ -34,8 +34,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
 
@@ -95,6 +97,49 @@ QPushButton* buttonNamed(QWidget* parent, const QString& text)
 		if (button->text().remove(QLatin1Char('&')) == text) { return button; }
 	}
 	return nullptr;
+}
+
+//! gui-1202: what a State entry leaves to read - the report window it opens under its own name ("commandReport"),
+//! apart from the audit's own report window.
+QList<QWidget*> commandReports()
+{
+	return getGUI()->mainWindow()->findChildren<QWidget*>(QStringLiteral("commandReport"));
+}
+
+//! The one command report window (null when there is none, or more than one).
+QWidget* theCommandReport()
+{
+	const QList<QWidget*> found = commandReports();
+	return found.size() == 1 ? found.first() : nullptr;
+}
+
+//! Every line a report shows, read the way a person copying it reads it.
+QString reportText(QWidget* report)
+{
+	QString text;
+	for (QPlainTextEdit* view : report->findChildren<QPlainTextEdit*>()) { text += view->toPlainText() + QLatin1Char('\n'); }
+	return text.trimmed();
+}
+
+//! A fresh read: the earlier notices and report windows gone, so only this run's are read.
+void clearNoticesAndReports()
+{
+	for (TextFloat* notice : getGUI()->mainWindow()->findChildren<TextFloat*>()) { delete notice; }
+	for (QWidget* report : commandReports()) { delete report; }
+}
+
+//! What the notice's own timer does, without waiting for it: close() is its slot and WA_DeleteOnClose deletes it.
+void closeNotices()
+{
+	for (TextFloat* notice : getGUI()->mainWindow()->findChildren<TextFloat*>()) { notice->close(); }
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+//! The report as it renders, for the run's evidence: written only when the run names a PNG. Never an assertion.
+void saveReportShot(QWidget* report)
+{
+	const QString path = qEnvironmentVariable("ZENE_EVIDENCE_PNG");
+	if (!path.isEmpty()) { report->grab().save(path, "PNG"); }
 }
 
 } // namespace
@@ -214,6 +259,84 @@ private slots:
 		QVERIFY2(state != nullptr, "Customise > OSC Control Server > State is missing");
 		const QString notice = noticeOf(getGUI()->mainWindow(), state);
 		QVERIFY2(notice.contains(QStringLiteral("Running: no")), qPrintable(notice));
+	}
+
+	//! gui-1202: State is an answer to read. The entry floats it as a notice that closes after eight seconds
+	//! (src/gui/CommandRun.cpp), so the same answer must stay in a window after the notice has gone - and the answer
+	//! a person came for is the *running* server's: the flag and the port it listened on. Start runs through its own
+	//! form on port 0 (the kernel picks a free port, so nothing collides), State through its real entry; the notice is
+	//! closed through the slot its own timer calls, so nothing here waits for a clock. The capture is taken after that
+	//! close, so it shows what a person still has to read once the notice is gone.
+	void theStateReportKeepsTheRunningServerAndItsPort()
+	{
+		QMenu menu(getGUI()->mainWindow());
+		ShellCommandMenus::populateCustomise(&menu);
+		const QStringList base{QStringLiteral("OSC Control Server")};
+		QAction* start = menuAction(&menu, base + QStringList{QStringLiteral("Start...")});
+		QAction* state = menuAction(&menu, base + QStringList{QStringLiteral("State")});
+		QVERIFY2(start != nullptr && state != nullptr, "Customise > OSC Control Server is incomplete");
+		clearNoticesAndReports();
+		start->trigger();
+		CommandForm* form = nullptr;
+		QTRY_VERIFY_WITH_TIMEOUT((form = visibleForm()) != nullptr, 3000);
+		QVERIFY(form->setField(QStringLiteral("port"), 0));
+		QPushButton* runButton = buttonNamed(form, QStringLiteral("Run"));
+		QVERIFY(runButton != nullptr);
+		QTest::mouseClick(runButton, Qt::LeftButton);
+		QTRY_VERIFY_WITH_TIMEOUT(osc::OscServer::instance() != nullptr, 3000);
+		const int port = osc::OscServer::instance()->state().value(QStringLiteral("port")).toInt();
+		QVERIFY2(port > 0, "the server did not report the port it bound");
+		form->close();
+		state->trigger();
+		const QString notice = messagesShown(getGUI()->mainWindow());
+		QVERIFY2(notice.contains(QStringLiteral("Running: yes")), qPrintable(notice));
+		QWidget* report = theCommandReport();
+		QVERIFY2(report != nullptr, "the running server's State left no report to read");
+		closeNotices();  // what the notice's own eight-second timer does
+		QVERIFY2(report->isVisible(), "the report went with the notice that carried the same answer");
+		const QString text = reportText(report);
+		QVERIFY2(text.contains(QStringLiteral("Running: yes")), qPrintable(text));
+		QVERIFY2(text.contains(QStringLiteral("Port: %1").arg(port)), qPrintable(text));
+		saveReportShot(report);
+		report->close();
+	}
+
+	//! The stopped half of the same contract: with nothing listening, the report still says so after the notice is
+	//! gone (the notice itself is the gui-1129 slot above).
+	void theStoppedServerIsStillInTheReportAfterItsNoticeCloses()
+	{
+		QMenu menu(getGUI()->mainWindow());
+		ShellCommandMenus::populateCustomise(&menu);
+		QAction* state = menuAction(&menu, {QStringLiteral("OSC Control Server"), QStringLiteral("State")});
+		QVERIFY2(state != nullptr, "Customise > OSC Control Server > State is missing");
+		clearNoticesAndReports();
+		state->trigger();
+		QWidget* report = theCommandReport();
+		QVERIFY2(report != nullptr, "State left no report to read while the server is stopped");
+		closeNotices();
+		QVERIFY2(report->isVisible(), "the stopped report went with the notice that carried the same answer");
+		const QString text = reportText(report);
+		QVERIFY2(text.contains(QStringLiteral("Running: no")), qPrintable(text));
+		report->close();
+	}
+
+	//! The report window is the app's one command report: asking again updates it instead of stacking another, and it
+	//! says which query it answers.
+	void theStateEntryReusesItsOneReport()
+	{
+		QMenu menu(getGUI()->mainWindow());
+		ShellCommandMenus::populateCustomise(&menu);
+		QAction* state = menuAction(&menu, {QStringLiteral("OSC Control Server"), QStringLiteral("State")});
+		QVERIFY2(state != nullptr, "Customise > OSC Control Server > State is missing");
+		clearNoticesAndReports();
+		state->trigger();
+		QWidget* first = theCommandReport();
+		QVERIFY2(first != nullptr, "the State entry showed no report");
+		QCOMPARE(first->windowTitle(), QStringLiteral("OSC Control Server State"));
+		state->trigger();
+		QVERIFY2(commandReports().size() == 1, "a second State click stacked another report window");
+		QVERIFY2(theCommandReport() == first, "a second State click replaced its report window");
+		first->close();
 	}
 
 private:
