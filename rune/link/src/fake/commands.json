@@ -19254,8 +19254,407 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"accessible": {
+"type": "boolean"
+},
+"density": {
+"enum": [
+"standard",
+"comfortable",
+"touch"
+],
+"type": "string"
+},
+"font_scale": {
+"type": "number"
+},
+"palette": {
+"enum": [
+"dark",
+"high_contrast",
+"light"
+],
+"type": "string"
+},
+"scale": {
+"type": "number"
+},
+"workspace": {
+"enum": [
+"standard",
+"touch"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "How the interface looks, from the next start: 'scale' (0.5..3), the one interface zoom - text, icons and controls scale together; an explicit QT_SCALE_FACTOR still wins - 'palette' (dark, high_contrast - text at 7:1 on every surface - or light), 'accessible', accessible mode: larger click targets, strong focus rings, the high-contrast palette and reduced motion, and 'workspace' (standard or touch): the touch workspace holds the launcher's cells, scene and stop buttons to at least 44 x 44 Qt logical pixels at 100% zoom. Kept for older callers: 'font_scale' sets the zoom when 'scale' is not given, and 'density' sets accessible mode (standard off; comfortable or touch on) when 'accessible' is not given - it does not choose the workspace. A field left out keeps its value; none reads them. A preference in the config file; a change is one undo step.",
+"group": "window",
+"id": "window.appearance",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The personal library's layout names, its limit, whether the project remembers a layout of its own ('project_layout', window.layout_project_*), and whether a project's layout is on screen with the personal one put aside ('project_layout_shown').",
+"group": "window",
+"id": "window.layout_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layouts": {
+"type": "array"
+},
+"max_layouts": {
+"type": "integer"
+},
+"project_layout": {
+"type": "boolean"
+},
+"project_layout_shown": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Forget the saved layout 'name'. One undo step.",
+"group": "window",
+"id": "window.layout_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Forget the layout the project remembers (the personal layouts are kept). One undo step; refused NotFound when it remembers none.",
+"group": "window",
+"id": "window.layout_project_clear",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cleared": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"replace": {
+"type": "boolean"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused. At most 32 are kept ('max_layouts'), in the config file; one undo step.",
+"group": "window",
+"id": "window.layout_save",
+"mutating": true,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"captures": {
+"type": "array"
+},
+"count": {
+"type": "integer"
+},
+"max_layouts": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"replaced": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Switch to the saved layout 'name'; answers window.get_state's view of the result and the parts it put back ('captures'). It becomes the personal layout: one a project's layout had put aside is dropped. Interface state, as window.set_view is: not recorded.",
+"group": "window",
+"id": "window.layout_apply",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Remember the window layout on screen with the project (the same parts window.layout_save keeps: 'captures' lists them), replacing the one it remembered ('replaced'). Saved with the project and put back when it opens; one undo step ('changed' false, and no step, when it remembered just this one).",
+"group": "window",
+"id": "window.layout_project_save",
+"mutating": true,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"captures": {
+"type": "array"
+},
+"changed": {
+"type": "boolean"
+},
+"replaced": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Put back the layout the project remembers; answers window.get_state's view of the result and the parts it put back ('captures'). The personal layout on screen before is put aside and comes back when a project without a layout of its own opens, a new project starts, or at the next start (window.layout_list's 'project_layout_shown'). Interface state: not recorded. Refused NotFound when it remembers none.",
+"group": "window",
+"id": "window.layout_project_apply",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The shipped keyboard maps: the accessibility one and the Ableton Live, FL Studio and Logic Pro migration maps, each by id, name, description and mapping count. They map Zene's corresponding menu actions only, never another DAW's project or settings.",
+"group": "shortcuts",
+"id": "shortcuts.preset_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"presets": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"preset": {
+"type": "string"
+}
+},
+"required": [
+"preset"
+],
+"type": "object"
+},
+"description": "Apply a shipped keyboard map ('preset': accessibility, ableton-live, fl-studio or logic-pro) to the matching Zene menu actions. Before the map is replaced, the current set is written to a timestamped shortcuts-backup JSON file in the workspace and its path is reported; shortcuts.import can restore it. One undo step also restores the previous overrides. The backup file remains after that undo, deliberately.",
+"group": "shortcuts",
+"id": "shortcuts.preset_apply",
+"mutating": true,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"backup": {
+"type": "string"
+},
+"conflicts": {
+"type": "array"
+},
+"imported": {
+"type": "integer"
+},
+"invalid": {
+"type": "array"
+},
+"mapped": {
+"type": "array"
+},
+"name": {
+"type": "string"
+},
+"preset": {
+"type": "string"
+},
+"unknown": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"device": {
+"format": "device",
+"type": "string"
+},
+"force": {
+"type": "boolean"
+},
+"keys": {
+"format": "keys",
+"type": "string"
+},
+"scope": {
+"enum": [
+"arranger",
+"note_editor",
+"automation_editor",
+"perform"
+],
+"type": "string"
+}
+},
+"required": [
+"scope",
+"device",
+"keys"
+],
+"type": "object"
+},
+"description": "Give a chosen loadable plug-in ('device', dev-<n>) a key in one panel scope: pressing it there runs plugin.selected_load on it. The binding appears in shortcuts.list as '<Panel> \u25b8 Load Plug-in \u25b8 <stable key>', and behaves as any panel binding: shortcuts.set changes it (empty keys remove it), a same-scope clash is refused unless 'force', export and import carry it, one undo step. A rescan does not break it.",
+"group": "shortcuts",
+"id": "shortcuts.bind_plugin",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cleared": {
+"type": "array"
+},
+"device": {
+"type": "string"
+},
+"display_name": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"keys": {
+"type": "string"
+},
+"previous": {
+"type": "string"
+},
+"scope": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 497,
+"count": 508,
 "proto": 1
 }

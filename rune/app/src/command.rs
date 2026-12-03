@@ -646,6 +646,9 @@ pub static ACTIONS: &[Action] = &[
     act("window.item_list_controller", "Item List: Controller Points", M::Window, None, "The piano roll's controller lane as a table: each point's position and value typed or stepped, Insert, Delete; one engine step for the whole lane", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Controller)))),
     act("window.item_list_automation", "Item List: Automation Points", M::Window, None, "The shown automation lane's points as a table: position and value (a share of the parameter's range) typed or stepped, the stored value beside it", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Automation)))),
     act("window.item_list_comp", "Item List: Comp Segments", M::Window, None, "The take lanes' comp as a table: each segment's start, end and lane typed or stepped; Insert splits a segment, Delete gives it to its neighbour's lane", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Comp)))),
+    act("help.appearance", "Appearance...", M::Help, None, "The look the engine keeps for the interface: palette, workspace (standard or touch), interface zoom, accessible mode", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("look")))),
+    act("window.layouts_engine", "Window Layouts", M::Window, None, "The engine's layout library: the saved layouts (apply, replace, remove) and the layout the project remembers", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("layouts")))),
+    act("window.key_maps", "Key Maps", M::Window, None, "The shipped keyboard maps (accessibility, Ableton Live, FL Studio, Logic Pro) and a key that loads a plug-in", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("keys")))),
     act("window.item_list_xy", "Item List: XY Pad Axes", M::Window, None, "The XY pad's two axes as a table: each macro's value typed or stepped a hundredth", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Xy)))),
 ];
 

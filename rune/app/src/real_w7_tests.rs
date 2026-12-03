@@ -169,6 +169,12 @@ fn steady(v: &Value) -> Value {
 
 /// A sandboxed engine (with the loopback fixture when `loopback`) and the headless UI on it.
 pub(crate) fn start(test: &str, loopback: bool) -> Option<Rig> {
+    start_with(test, loopback, |_| {})
+}
+
+/// `start`, with the sandbox handed to `seed` before the engine is spawned (W16: a config file that
+/// already holds what the Qt window would have written).
+pub(crate) fn start_with(test: &str, loopback: bool, seed: impl FnOnce(&Sandbox)) -> Option<Rig> {
     let Some(bin) = std::env::var_os("ZENE_ENGINE_BIN").map(PathBuf::from) else {
         eprintln!("DID NOT RUN {test}: set ZENE_ENGINE_BIN (see rune/README.md)");
         return None;
@@ -178,6 +184,7 @@ pub(crate) fn start(test: &str, loopback: bool) -> Option<Rig> {
     let _ = std::fs::remove_dir_all(&ev);
     std::fs::create_dir_all(&ev).unwrap();
     let sb = Sandbox::create(&ev.join("sandbox")).unwrap();
+    seed(&sb);
     let mut env = sb.env.clone();
     if loopback {
         env.push(("LMMS_DUMMY_LOOPBACK".into(), "1".into()));

@@ -12,6 +12,8 @@ use super::project::{FProject, Reply};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FW16 {
     pub notes_html: String,
+    /// The interface preferences the engine keeps (`w16_shell.rs`).
+    pub shell: super::w16_shell::FShell,
 }
 
 const ONE_OF: &str = "project.notes_set takes exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text; an empty one clears the notes)";
@@ -45,13 +47,17 @@ fn notes_json(h: &str) -> Value {
     json!({"html": h, "text": html_text(h), "empty": h.is_empty()})
 }
 
-pub fn read(p: &FProject, cmd: &str, _a: &Value) -> Option<Reply> {
+pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::w16_shell::read(p, cmd, a) {
+        return Some(r);
+    }
     (cmd == "project.notes_get").then(|| Ok(notes_json(&p.w16.notes_html)))
 }
 
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     if cmd != "project.notes_set" {
-        return None;
+        // The shell's edits change no project content: `changed` is not theirs to give.
+        return super::w16_shell::edit(p, cmd, a);
     }
     let new = match (a.get("html"), a.get("text")) {
         (Some(h), None) => h.as_str().map(String::from).ok_or(("invalid_args", "html: expected string".to_string())),

@@ -13,6 +13,8 @@ pub enum Tab {
     Lists,
     /// The project notes (`notes.rs`; Qt's File > Project Notes).
     Notes,
+    /// The interface preferences the engine keeps (`ws.rs`): appearance, layouts, key maps.
+    Workspace,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +29,8 @@ pub enum W16Cmd {
     /// The project notes: write the typed text into the project (`true`: formatting may be replaced).
     NotesSave(bool),
     NotesRevert,
+    /// The Workspace tab (`ws.rs`).
+    Ws(crate::ws::WsCmd),
 }
 
 #[derive(Default)]
@@ -44,6 +48,7 @@ pub struct ListUi {
 pub struct W16Ui {
     pub list: ListUi,
     pub notes: crate::notes::NotesUi,
+    pub ws: crate::ws::WsUi,
 }
 
 /// The surfaces a list exists for.
@@ -67,6 +72,7 @@ pub fn wants(s: &App) -> Vec<(String, serde_json::Value)> {
     let on = s.show_dock && s.dock_tab == DockTab::W16(Tab::Lists) && s.w16.list.surface == Surface::Xy;
     let mut w: Vec<_> = crate::desk_ui::selected_channel(s).filter(|_| on).map(|c| ("rack.get_state".to_string(), serde_json::json!({"channel": c.1}))).into_iter().collect();
     w.extend(crate::notes::wants(s));
+    w.extend(crate::ws::wants(s));
     w
 }
 
@@ -141,6 +147,7 @@ impl App {
             }
             W16Cmd::ListClose => self.list_ask(Ask::Close),
             W16Cmd::NotesSave(_) | W16Cmd::NotesRevert => self.run_notes(c),
+            W16Cmd::Ws(c) => self.run_ws(c),
         }
     }
 
@@ -187,7 +194,7 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<Command, String>> {
         "w16.notes_revert" => W16Cmd::NotesRevert,
         "w16.list_insert" => W16Cmd::ListInsert,
         "w16.list_remove" => W16Cmd::ListRemove,
-        _ => return None,
+        _ => return crate::ws::parse(id, rest),
     };
     Some(Ok(Command::W16(c)))
 }

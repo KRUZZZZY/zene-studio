@@ -1,0 +1,162 @@
+//! The Workspace tab on the real engine (gated on `ZENE_ENGINE_BIN`): the appearance the engine
+//! keeps, its layout library and the shipped key maps, each result read afresh on a second
+//! connection. The sandbox's config file is seeded with two saved layouts and the project file with
+//! a remembered layout, exactly as the Qt window writes them (`UiConfigStore.cpp`: section `ui`, key
+//! `shell.layouts`; `ProjectWorkspace.cpp`: `<workspace><layout data=.../>`), because saving one
+//! needs that window. Evidence: `$ZENE_ENGINE_EVIDENCE/real-w7/real_engine_workspace_look_layouts_and_key_maps_w16/`.
+
+use serde_json::{Value, json};
+
+use crate::command::Command;
+use crate::prefs::ThemeChoice;
+use crate::real_w7_tests::{Rig, start_with};
+use crate::w16::W16Cmd;
+use crate::ws::WsCmd;
+
+const T: std::time::Duration = std::time::Duration::from_secs(60);
+const NEEDS: &str = "requires an interface: this instance has no main window";
+
+fn call(r: &Rig, cmd: &str, args: Value) -> Value {
+    r.second.call(cmd, args.clone(), T).unwrap_or_else(|e| panic!("{cmd} {args}: {e}"))
+}
+fn depth(r: &Rig) -> i64 {
+    call(r, "control.undo_depth", json!({}))["depth"].as_i64().unwrap_or(-1)
+}
+fn look(r: &Rig) -> Value {
+    call(r, "window.appearance", json!({}))
+}
+fn names(r: &Rig) -> Value {
+    call(r, "window.layout_list", json!({}))["layouts"].clone()
+}
+fn said(r: &Rig, key: &str) -> String {
+    r.rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label).unwrap_or_default()
+}
+fn height(r: &Rig, key: &str) -> f32 {
+    r.rt.presented(key).map_or(0.0, |p| p.0[3])
+}
+fn open(r: &mut Rig, action: &str) {
+    r.run(crate::command::action(action).unwrap_or_else(|| panic!("no action {action}")).command.clone());
+}
+fn ws(r: &mut Rig, c: WsCmd) {
+    r.run(Command::W16(W16Cmd::Ws(c)));
+}
+
+#[test]
+fn real_engine_workspace_look_layouts_and_key_maps_w16() {
+    let seed = |sb: &zene_link::runtime::Sandbox| {
+        let xml = std::fs::read_to_string(&sb.config).unwrap();
+        let ui = "  <ui shell.layouts=\"{&quot;layouts&quot;:{&quot;Edit wide&quot;:{&quot;view&quot;:&quot;edit&quot;},&quot;Mix&quot;:{&quot;view&quot;:&quot;mix&quot;}}}\"/>\n</lmmsconfig>";
+        std::fs::write(&sb.config, xml.replace("</lmmsconfig>", ui)).unwrap();
+    };
+    let Some(mut r) = start_with("real_engine_workspace_look_layouts_and_key_maps_w16", false, seed) else { return };
+    let mut m = json!({"engine_version": call(&r, "control.ping", json!({}))["version"]});
+
+    // 1. Appearance: each control is one window.appearance with one field and one undo step.
+    open(&mut r, "help.appearance");
+    r.until("the appearance and the catalogue's palettes are read", |r| r.rt.find("look-workspace-touch").is_some());
+    m["look_at_start"] = look(&r);
+    let d0 = depth(&r);
+    r.click("look-workspace-touch");
+    r.until("the engine holds the touch workspace", |r| look(r)["workspace"] == "touch");
+    assert_eq!(depth(&r) - d0, 1, "one undo step");
+    r.until("the chip is lit from the engine's answer", |r| said(r, "look-result") == "Appearance: workspace touch: done");
+    ws(&mut r, WsCmd::Look("workspace", json!("touch")));
+    assert_eq!(depth(&r) - d0, 1, "the same value again is no step");
+    // The zoom typed in per cent; outside the engine's range is refused here (the engine would hold 5 to 3 silently).
+    r.rt.update(|s, _| s.w16.ws.zoom = rune::TextEdit::new("400"));
+    ws(&mut r, WsCmd::Zoom);
+    assert_eq!((look(&r)["scale"].clone(), depth(&r) - d0), (json!(1), 1), "nothing sent: {}", said(&r, "look-result"));
+    r.rt.update(|s, _| s.w16.ws.zoom = rune::TextEdit::new("125"));
+    ws(&mut r, WsCmd::Zoom);
+    r.until("the engine holds the zoom", |r| look(r)["scale"] == 1.25);
+    ws(&mut r, WsCmd::Look("palette", json!("light")));
+    r.until("the engine holds the palette", |r| look(r)["palette"] == "light");
+    // The older density field turns accessible mode on; this window goes to its high-contrast theme.
+    ws(&mut r, WsCmd::Look("density", json!("comfortable")));
+    r.until("the engine holds accessible mode", |r| look(r)["accessible"] == true);
+    assert_eq!(r.rt.state.prefs.rune.theme, ThemeChoice::HighContrast);
+    assert_eq!(depth(&r) - d0, 4, "workspace, zoom, palette, density: four steps");
+    m["look_after"] = look(&r);
+    // Undo is the engine's: accessible mode goes off again, the rest stays.
+    r.undo();
+    r.until("undo turns accessible mode off in the engine", |r| look(r)["accessible"] == false);
+    assert_eq!((look(&r)["palette"].clone(), look(&r)["workspace"].clone()), (json!("light"), json!("touch")));
+    r.until("the view follows the undo", |r| crate::ws::side_text(&r.rt.state).contains("accessible mode off"));
+
+    // 2. The launcher follows the touch workspace at once: 44 pixels, and 26 again in the standard one.
+    call(&r, "session.set_grid", json!({"scenes": 2, "tracks": 2}));
+    r.run(Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Launcher)));
+    r.until("the launcher's cells are touch targets", |r| height(r, "cell-0-0") >= 44.0 && height(r, "scene-launch-0") >= 44.0 && height(r, "launcher-stop-all") >= 44.0);
+    m["touch_heights"] = json!({"cell": height(&r, "cell-0-0"), "scene": height(&r, "scene-launch-0"), "stop_all": height(&r, "launcher-stop-all")});
+    call(&r, "window.appearance", json!({"workspace": "standard"}));
+    r.until("another connection's standard workspace is followed", |r| height(r, "cell-0-0") == 26.0 && height(r, "scene-launch-0") == 26.0);
+
+    // 3. Layouts: the engine's library as the Qt window saved it; Remove is one step, Undo the engine's.
+    open(&mut r, "window.layouts_engine");
+    r.until("the library is read", |r| said(r, "lay-count") == "Your layouts, in every project - 2 of 32 saved");
+    assert_eq!(names(&r), json!(["Edit wide", "Mix"]));
+    let d1 = depth(&r);
+    r.click("lay-remove-1");
+    r.until("the engine forgot Mix", |r| names(r) == json!(["Edit wide"]));
+    assert_eq!(depth(&r) - d1, 1);
+    r.until("the list is the engine's", |r| said(r, "lay-count") == "Your layouts, in every project - 1 of 32 saved");
+    r.undo();
+    r.until("undo brings Mix back", |r| names(r) == json!(["Edit wide", "Mix"]) && said(r, "lay-count").contains("2 of 32"));
+    // Save, Apply and the project's Remember need the engine's own window: sent, refused, the refusal shown.
+    r.rt.update(|s, _| s.w16.ws.layout_name = rune::TextEdit::new("Wide"));
+    ws(&mut r, WsCmd::LayoutSave(None));
+    r.until("the save's refusal is shown", |r| said(r, "lay-result") == format!("Layout: save 'Wide': the engine refused it: command 'window.layout_save' {NEEDS}"));
+    ws(&mut r, WsCmd::LayoutApply("Mix".into()));
+    r.until("the apply's refusal is shown", |r| said(r, "lay-result").ends_with(&format!("command 'window.layout_apply' {NEEDS}")));
+    ws(&mut r, WsCmd::ProjectLayout("save"));
+    r.until("the remember's refusal is shown", |r| said(r, "lay-result").ends_with(&format!("command 'window.layout_project_save' {NEEDS}")));
+    m["layout_refusal"] = json!(said(&r, "lay-result"));
+    assert_eq!(names(&r), json!(["Edit wide", "Mix"]), "nothing was faked");
+    assert!(said(&r, "lay-project-state").starts_with("This project remembers no layout") && r.rt.find("lay-project-clear").is_none());
+
+    // 4. A project that remembers a layout (written into its file as the Qt window does): Forget is one step.
+    let dir = r.ev.join("project");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let song = dir.join("song.mmp");
+    call(&r, "project.save", json!({"path": song.display().to_string()}));
+    let xml = std::fs::read_to_string(&song).unwrap();
+    assert!(xml.contains("</song>"));
+    std::fs::write(&song, xml.replace("</song>", "<workspace><layout data=\"{&quot;view&quot;:&quot;mix&quot;}\"/></workspace></song>")).unwrap();
+    r.run(Command::OpenPath(song.display().to_string()));
+    if r.rt.state.file_dialog.is_some() {
+        r.run(Command::DialogDiscard);
+    }
+    r.settle();
+    r.until("the opened project remembers a layout", |r| call(r, "window.layout_list", json!({}))["project_layout"] == true);
+    r.until("the view says so and offers Forget", |r| said(r, "lay-project-state").starts_with("This project remembers a layout") && r.rt.find("lay-project-clear").is_some());
+    let d2 = depth(&r);
+    r.click("lay-project-clear");
+    r.until("the engine forgot the project's layout", |r| call(r, "window.layout_list", json!({}))["project_layout"] == false);
+    assert_eq!(depth(&r) - d2, 1);
+    r.until("the view follows", |r| said(r, "lay-project-state") == "This project remembers no layout." && r.rt.find("lay-project-clear").is_none());
+    r.undo();
+    r.until("undo makes the project remember it again", |r| call(r, "window.layout_list", json!({}))["project_layout"] == true && r.rt.find("lay-project-clear").is_some());
+
+    // 5. Key maps: the engine's four shipped maps; Apply and the plug-in key need its window.
+    open(&mut r, "window.key_maps");
+    r.until("the shipped maps are read", |r| r.rt.find("keys-apply-logic-pro").is_some());
+    let presets = call(&r, "shortcuts.preset_list", json!({}));
+    for p in presets["presets"].as_array().unwrap() {
+        let id = p["preset"].as_str().unwrap();
+        assert_eq!(said(&r, &format!("keys-row-{id}")), format!("{}: {} keys", p["name"].as_str().unwrap(), p["mappings"]), "the row is the engine's");
+    }
+    let d3 = depth(&r);
+    r.click("keys-apply-accessibility");
+    r.until("the refusal is shown", |r| said(r, "keys-result") == format!("Key map: apply accessibility: the engine refused it: command 'shortcuts.preset_apply' {NEEDS}"));
+    r.until("the panels are the catalogue's", |r| r.rt.find("keys-scope-perform").is_some());
+    r.rt.update(|s, _| {
+        s.w16.ws.device = rune::TextEdit::new("dev-1");
+        s.w16.ws.keys = rune::TextEdit::new("Ctrl+Alt+1");
+    });
+    ws(&mut r, WsCmd::BindPlugin);
+    r.until("the plug-in key's refusal is shown", |r| said(r, "keys-result").ends_with(&format!("the engine refused it: command 'shortcuts.set' {NEEDS}")));
+    m["bind_plugin_refusal"] = json!(said(&r, "keys-result"));
+    assert_eq!(depth(&r) - d3, 0, "a refusal is no step");
+    r.write(m);
+}

@@ -17,6 +17,7 @@ pub fn panel_view(s: &App, t: &Theme, tab: Tab) -> El {
     match tab {
         Tab::Lists => lists_view(s, t),
         Tab::Notes => crate::notes::view(s, t),
+        Tab::Workspace => crate::ws::view(s, t),
     }
 }
 
@@ -27,6 +28,7 @@ pub fn side_text(s: &App, tab: Tab) -> String {
             Err(why) => why,
         },
         Tab::Notes => crate::notes::side_text(s),
+        Tab::Workspace => crate::ws::side_text(s),
     }
 }
 

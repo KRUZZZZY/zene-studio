@@ -125,6 +125,13 @@ mod item_list_more;
 mod notes;
 mod w16;
 mod w16_ui;
+mod look;
+mod ws;
+mod ws_layouts;
+#[cfg(all(test, unix))]
+mod ws_tests;
+#[cfg(all(test, unix))]
+mod real_ws_tests;
 #[cfg(test)]
 mod w16_tests;
 #[cfg(all(test, unix))]

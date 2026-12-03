@@ -141,6 +141,8 @@ mod layers;
 // Wave 4, W16: the project notes.
 #[cfg(unix)]
 pub mod w16;
+#[cfg(unix)]
+pub mod w16_shell;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -989,7 +991,7 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) => {
+                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || (cmd == "window.appearance" && st.project.w16.shell.unchanged) => {
                         st.project.modified = before.modified;
                         Ok(r)
                     }
