@@ -162,30 +162,51 @@ report "no new item in your files"; `RESULT: PASS`, exit 0 (`feature-check-1.log
 
 ## Self-check
 
-Answers to `submit_check.py`'s ASK items, with the evidence for each:
+`submit_check.py` printed `RESULT: PASS - submit` (exit 0, `logs/submit-check-1.log`) and asked for
+five answers. Each is answered here with the evidence from this session.
 
-* **Decision with evidence** — REAL, and the evidence is code plus a live reproduction:
-  `src/core/ControlDeviceCatalogue.cpp:82` (before the fix, literal `true`),
-  `src/core/ControlDeviceHosted.cpp:83-90` (the refusal), `logs/live-2.log` (the live product
-  lists all eight LADSPA effects as loadable without the host), `logs/test-1.log` (the same
-  contradiction inside the test).
-* **Deterministic regression test, red then green** — `tests/src/core/ControlHostedDeviceCatalogueTest.cpp`
-  slots `ladspaEffectsAreListedAsLoadableOnlyWithTheirHost` and
-  `pluginListOffersNoLadspaEffectWithoutItsHost`; no sleeps, no wall clock, no race: the host's
-  absence is a property of the stand-in plug-in directory the fixture scans, and the oracle is the
-  product's own `controlDeviceModule()`. Red at `logs/test-1.log` (exit 8) and
-  `logs/test-4.log` (exit 8, product hunk reversed); green at `logs/test-2.log`, `logs/test-5.log`,
-  `logs/test-10.log` (exit 0).
-* **Fix at the cause, callers and siblings consistent** — one producer of the flag, changed; the
-  other four LADSPA kinds and the other hosted formats keep their rule (see "Callers and siblings
-  checked").
-* **No collateral damage** — old projects and saved data are untouched (no save/load code changed);
-  with the host present the flag is `true` exactly as before, proven live at step 19 and by the
-  passing catalogue family (steps 14, 16, 20).
-* **Realtime / undo / commands** — no process or render path touched; no undo step changed; no
-  control command added.
-* **Registration and gates** — `feature_check.py` RESULT: PASS (exit 0); no new files, so the
-  registration lists stand.
+1. **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+   Reverted with `git apply -R .../logs/fix.patch` (exit 0), rebuilt (`build-3.log`, exit 0), ran
+   `ctest -R ControlHostedDeviceCatalogueTest --output-on-failure` → `test-4.log`, **exit 8**, with
+   `FAIL! : ...::ladspaEffectsAreListedAsLoadableOnlyWithTheirHost() '!entry.loadable' returned FALSE
+   (LADSPA effect 'amp_mono' (Mono Amplifier) is listed as loadable although this build has no
+   ladspaeffect host: plugin.load refuses it)` and `pluginListOffersNoLadspaEffectWithoutItsHost`
+   failing on the same condition. Re-applied with `git apply .../logs/fix.patch` (exit 0), rebuilt
+   (`build-4.log`, exit 0), ran the same ctest → `test-5.log`, **exit 0**. The first red run without
+   any product change is `test-1.log`, **exit 8**; the green run of the same slots is
+   `test-3.log`/`test-10.log`, **exit 0**.
+2. **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+   values it uses).** The seam is the stand-in plug-in directory: the fixture's `initTestCase()`
+   points `LMMS_PLUGIN_DIR` at `LMMS_FAKE_HOSTS_DIR`, which contains `clapeffect`, `vst3effect` and
+   `vst3instrument` and deliberately no `ladspaeffect` — a fixed, build-time input, not a timing
+   one. The assertions compare two values computed in the same process (the catalogue's `loadable`
+   flag and the product's own `controlDeviceModule()` answer) and then the `plugin.list` JSON for the
+   same entries; nothing sleeps, polls, waits on a thread or reads a clock.
+3. **The fix is at the cause and complete: every caller and sibling of what you changed was checked
+   and stays consistent.** The single producer of the flag changed (`collectLadspaCategories`,
+   `src/core/ControlDeviceCatalogue.cpp:92-97`); its five sibling categories are untouched; the other
+   hosted formats keep their rule (their entries are produced by their own host's key list). Every
+   caller of the flag was read: `controlDeviceJson()` publishes it unchanged,
+   `controlInstantiateDevice()` (`src/core/ControlDeviceHosted.cpp:192`) is the only consumer that
+   gates on it, and its seven callers (`ControlCommandsPlugin.cpp:165`,
+   `ControlCommandsDeviceTools.cpp:264`, `ControlChainPresetSupport.cpp:480`,
+   `ControlCommandsTrackPresets.cpp:131`, `ControlCommandsW3Engine.cpp:142`,
+   `ControlStructuralSupport.cpp:784`, `ScriptDawEdit.cpp:230`) keep their behaviour: in a build
+   without the host they already ended in `ladspaDeviceModule()`'s typed refusal, which now happens
+   one step earlier; in a build with the host the flag is `true` as before.
+4. **No collateral damage: old projects and saved data still load as before, and any limit or check
+   you added does not hit other callers that legitimately exceed it.** Nothing persisted changed: a
+   saved project stores the device's plugin key (`ladspaeffect` + LADSPA file/label) and project
+   loading instantiates it through `Plugin`/`EffectChain`, never through this flag, so old documents
+   load exactly as they did and the flag is not written anywhere. The clause I added is a conjunction
+   with the existing rule for LADSPA *effects* only; LADSPA Source/instrument, analysis, "other" and
+   invalid entries keep `loadable=false`, and every other format is untouched — the live check with
+   the host module built (`live-3.log`) shows the same ten entries and the same loadable values as
+   before the fix, plus a working `plugin.load dev-9 -> fx-10`.
+5. **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+   contract that shows it.** Not applicable: the verdict is FIXED. (The pre-fix code that made it
+   real is `src/core/ControlDeviceCatalogue.cpp:82` before this commit — `addLadspaCategory(...,
+   true, ...)` — against `src/core/ControlDeviceHosted.cpp:83-90`.)
 
 ## Other findings
 
