@@ -86,7 +86,7 @@ the behaviour is pinned, not merely present.
 
 ## Self-check
 
-1. **The regression test FAILS with the product change reverted and PASSES with it.** Reversed:
+1. **ASK: "The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Reversed:
    `git apply -R --3way LOG/fix.patch` -> **exit 0** (`LOG/revert-1.log`); rebuild
    `cmake --build build --target ShortcutsPageTest -j 4` -> `EXIT=0` (`LOG/build-2-red.log`); run
    `ctest -R '^ShortcutsPageTest$'` -> **exit 8** (`LOG/test-2-red.log`), `'presets != nullptr' returned FALSE (the
@@ -94,25 +94,25 @@ the behaviour is pinned, not merely present.
    `git apply --3way LOG/fix.patch` -> **exit 0** (`LOG/restore-1.log`), `git diff HEAD` and `git status --porcelain`
    both empty; rebuild -> `EXIT=0` (`LOG/build-3-green-restored.log`); run -> **exit 0**
    (`LOG/test-4-green-restored.log`). The baseline run on untouched HEAD is `LOG/test-1-green.log`, exit 0.
-2. **The test is deterministic.** The case itself contains no sleep, no timer, no clock and no random value: it
+2. **ASK: "The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses)."** The case itself contains no sleep, no timer, no clock and no random value: it
    triggers real `QAction`s and waits for the dialog with `QTRY_VERIFY_WITH_TIMEOUT(visibleCommandList() != nullptr,
    3000)` - a condition on `QApplication::topLevelWidgets()`, not a duration - then asserts on the dialog's own
    `row()`/`resultsText()` after each trigger. The only timestamp in play is the backup file name the product writes;
    the test asserts the `shortcuts-backup-` prefix, never the value. (`initTestCase` has a pre-existing
    `QTest::qWait(100)` after `qWaitForWindowExposed` of the main window; it is not in this case and gates nothing.)
-3. **The fix is at the cause and complete.** The cause was the spec's extras list having no preset control; the fix
+3. **ASK: "The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent."** The cause was the spec's extras list having no preset control; the fix
    gives a list extra an optional menu (`ListExtra::menu`, empty by default through `extra()`/`readExtra()`) and fills
    it for `CommandLists::shortcuts()` from `shortcutPresets()`. Callers and siblings checked this session: the four
    callers of `CommandLists::shortcuts()` (`CommandFormTest`, `PanelShortcutsTest`, `PluginShortcutsTest`,
    `ShortcutsPageTest`) and `ControllerMappingEditorTest` (which pins `controllerMappings()`'s extras and must keep
    plain buttons) all pass - 8/8, exit 0. The other window's Presets menu
    (`src/gui/ShortcutsPage.cpp:100-122`) still runs the same `shortcuts.preset_apply` with the same four ids.
-4. **No collateral damage.** No command id, argument schema, config key, project format or save journal is in the
+4. **ASK: "No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it."** No command id, argument schema, config key, project format or save journal is in the
    change; `commands_snapshot.json` and the reversibility table are untouched (the gates pass with `0 changed files`
    before my report commit). Saved shortcut sets still load: `ShortcutsCommandsTest` (import/export/backup round trip)
    passes. No limit or check was added that another caller could exceed; `runMenuEntry`'s `InvalidArgs` guard only
    rejects an index outside the spec, and the GUI cannot produce one.
-5. **ALREADY-FIXED evidence.** `src/gui/CommandLists.cpp:222-230` (the `Presets...` extra and its four
+5. **ASK: "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it."** `src/gui/CommandLists.cpp:222-230` (the `Presets...` extra and its four
    `shortcuts.preset_apply` entries) and `src/gui/CommandListDialog.cpp:161` + `:346-357` (the menu button and the
    entries it builds), in commit `3e7bd26d32`, an ancestor of HEAD; the contract is
    `docs/050-features/Q050-202.md:10`. The RED run above is the same tree with exactly that product change reversed.
