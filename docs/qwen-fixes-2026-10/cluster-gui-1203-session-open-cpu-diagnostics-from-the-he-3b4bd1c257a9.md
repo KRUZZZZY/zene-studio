@@ -130,3 +130,21 @@ Delegation:
 - No product file or test changed (only this report), so no skip was added and no new function exists to count
   toward CCN.
 - No audio-thread code was touched.
+- submit_check `tests added or changed`: FAIL, by design for this verdict.
+  - The verdict is NEEDS-CONTEXT and no product code changed, so no fix exists for a test to fail against.
+  - A test added only to satisfy the check would pass both before and after (a tautology). A timing test that catches
+    a 20 ms period is not allowed (definition of done, item 2).
+  - The existing coverage nearest the claim was run instead: `NoteStartAllocationTest` (first period of play is
+    allocation-free) and `CpuDiagnosticsDialogTest`. Both Passed, ctest EXIT=0, logs/test-1.log.
+- ASK "regression test fails reverted / passes with fix": not applicable, because there is no product change and no
+  test (see above).
+- ASK "test is deterministic": not applicable, because no test was added. The finding's own signal is wall-clock render
+  time on a shared host, which is why no deterministic test can be derived from it.
+- ASK "fix at the cause and complete": no fix was made. The cause is not established (see "What would let this be
+  fixed"). The dialog's whole read path and its audio-thread counterparts were checked (file:line under "Evidence: the
+  dialog adds nothing to the audio thread").
+- ASK "no collateral damage": nothing changed in product code, saved data or limits. Only this report was committed
+  (`git show --stat HEAD`).
+- ASK "ALREADY-FIXED / FALSE-POSITIVE evidence": not this verdict. The dialog-specific claim is refuted by
+  `CpuDiagnosticsDialog.cpp:140`, `ControlCommandsTrackLooks.cpp:237-253`, `RenderDiagnostics.cpp:45-78` and the
+  perf.jsonl per-use counts above. The underlying spike is unattributed, hence NEEDS-CONTEXT and not FALSE-POSITIVE.
