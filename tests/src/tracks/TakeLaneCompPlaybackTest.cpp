@@ -37,6 +37,7 @@
  */
 
 #include <QtTest>
+#include <QDomDocument>
 
 #include <algorithm>
 #include <array>
@@ -73,11 +74,11 @@ using namespace lmms;
 namespace
 {
 
-SampleClip* makeTake(SampleTrack& track, int rate, float level, int lane)
+SampleClip* makeTake(SampleTrack& track, int rate, float level, int lane, int seconds = 2)
 {
 	auto* clip = dynamic_cast<SampleClip*>(track.createClip(TimePos(0)));
 	Q_ASSERT(clip != nullptr);
-	std::vector<SampleFrame> data(static_cast<std::size_t>(2 * rate), SampleFrame(level, level));
+	std::vector<SampleFrame> data(static_cast<std::size_t>(seconds * rate), SampleFrame(level, level));
 	clip->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
 	clip->setLaneIndex(lane);
 	return clip;
@@ -580,6 +581,58 @@ private slots:
 		QVERIFY(!removeComp.removeLane(1));
 		QVERIFY(removeComp.hasLane(1));
 		QCOMPARE(removeComp.segments().size(), std::size_t{257});
+	}
+
+	//! Cluster new-p14-332: the project loader keeps a composite with more than MaxCompositeSpansPerLane spans
+	//! on one lane (legacy projects must load unchanged), but the play handle snapshots at most that many
+	//! per lane, so the 257th selected span of a loaded project was silent. 513 alternating parts loaded
+	//! through loadSettings: the first, the 256th and the 257th lane-0 span must all sound.
+	void everySpanOfALoadedOverBudgetCompositeSounds()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 0, 20);
+		makeTake(track, m_rate, 0.25f, 1, 20);
+		TakeLaneModel& comp = track.takeLanes();
+		const int part = 2;  // ticks: about 900 frames, well clear of 2 * guard + 16
+		QVERIFY(take->length().getTicks() >= 513 * part);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		doc.appendChild(element);
+		for (int index = 0; index < 2; ++index)
+		{
+			QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+			lane.setAttribute(QStringLiteral("index"), index);
+			element.appendChild(lane);
+		}
+		for (int i = 0; i < 513; ++i)
+		{
+			QDomElement segment = doc.createElement(QStringLiteral("z:segment"));
+			segment.setAttribute(QStringLiteral("begin"), i * part);
+			segment.setAttribute(QStringLiteral("end"), (i + 1) * part);
+			segment.setAttribute(QStringLiteral("lane"), i % 2);
+			element.appendChild(segment);
+		}
+		comp.loadSettings(element);
+		// The loader keeps every span on purpose: that is the contract.
+		QCOMPARE(comp.segments().size(), std::size_t{513});
+
+		const std::vector<SampleFrame> out = render(take);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 96;  // clear of the 64-frame comp ramp at both span edges
+		QVERIFY(at(part) > 2 * guard + 16);
+		QVERIFY(at(513 * part) <= out.size());
+		//! The level in the middle of the part numbered k, past both of its ramps.
+		const auto levelIn = [&](int k)
+		{ return meanLevel(out, at(k * part) + guard, at((k + 1) * part) - guard); };
+		std::printf("LOADED_SPAN_EVIDENCE span0=%.4f span510(256th)=%.4f span512(257th)=%.4f lane1(511)=%.4f\n",
+			levelIn(0), levelIn(510), levelIn(512), levelIn(511));
+		QVERIFY2(std::fabs(levelIn(0) - 0.5) < 1e-4, "the first lane-0 span of a loaded composite must sound");
+		QVERIFY2(std::fabs(levelIn(510) - 0.5) < 1e-4, "the 256th lane-0 span of a loaded composite must sound");
+		QVERIFY2(std::fabs(levelIn(512) - 0.5) < 1e-4,
+			"the 257th lane-0 span of a loaded composite was dropped by the play handle");
+		// The lane-1 part beside it stays silent for the lane-0 take.
+		QCOMPARE(levelIn(511), 0.0);
 	}
 
 	//! Cluster new-p8-211: rebuild() fills the span it is given with the base lane. A filled
