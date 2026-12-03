@@ -128,6 +128,7 @@ mod w16_ui;
 mod look;
 mod ws;
 mod ws_layouts;
+mod ws_scripts;
 #[cfg(all(test, unix))]
 mod ws_tests;
 #[cfg(all(test, unix))]

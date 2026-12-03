@@ -27,7 +27,9 @@ pub const MAX_READS: usize = 8;
 pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500)), ("pdc.report", Duration::from_millis(1000)),
     // W12: the Studio tab's live states (schedule counters, Link peers, the clock, OSC counters, peers).
     ("livecode.get_state", Duration::from_millis(500)), ("link.get_state", Duration::from_millis(500)), ("clock.get_state", Duration::from_millis(500)),
-    ("osc.get_state", Duration::from_millis(1000)), ("collab.get_state", Duration::from_millis(1000)), ("surface.mcu_state", Duration::from_millis(1000))];
+    ("osc.get_state", Duration::from_millis(1000)), ("collab.get_state", Duration::from_millis(1000)), ("surface.mcu_state", Duration::from_millis(1000)),
+    // W16: a running controller script's counters (the Workspace tab's Scripts view).
+    ("controller.script_state", Duration::from_millis(1000))];
 
 /// W10: the task indicator's `task.list` is read again on this period only while the last answer had a
 /// task running (the engine sends no task event; idle, nothing is polled).

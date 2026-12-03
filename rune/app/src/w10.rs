@@ -132,7 +132,9 @@ pub const ACTS: &[&str] = &["transport.time_format", "project.set_undo_history",
 /// This lane's reads, which need no catalogue enumerations (`zene_desk::pump`).
 pub const PLAIN: &[&str] = &["settings.get", "transport.time_format", "record.remaining", "task.list", "track.overview", "project.undo_history",
     "browser.roots", "browser.history", "browser.collections", "browser.tags", "browser.categories", "browser.sources", "browser.index_status", "browser.query",
-    "browser.index_query", "browser.collection_run", "browser.similar", "plugin.list", "plugin.organisation"];
+    "browser.index_query", "browser.collection_run", "browser.similar", "plugin.list", "plugin.organisation",
+    // W16: the user's theme colours are followed from the start (`studio_theme::desk_wants`).
+    "theme.get"];
 
 pub const SMOOTH: &str = "ui/smoothscroll";
 pub const LABELS: &str = "ui/printnotelabels";

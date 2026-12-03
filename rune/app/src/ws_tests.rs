@@ -211,6 +211,39 @@ fn the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_e
 }
 
 #[test]
+fn controller_scripts_start_show_their_state_and_stop_without_an_undo_step() {
+    let lua = std::env::temp_dir().join(format!("zr-w16-{}-pad.lua", std::process::id()));
+    std::fs::write(&lua, "function on_midi(event) end\n").unwrap();
+    let mut r = Rig::new(arrangement());
+    r.settle();
+    open(&mut r, "window.controller_scripts");
+    assert!(r.rt.find("script-start-btn").is_some() && r.rt.find("script-stop-0").is_none());
+    // Nothing is sent without a name and an absolute file.
+    ws(&mut r, WsCmd::ScriptStart);
+    assert_eq!((r.fe.count("controller.script_start"), result(&r, "script-result")), (0, "Not sent: a controller script needs a name".to_string()));
+    r.rt.update(|s, _| s.w16.ws.script_name = rune::TextEdit::new("pad"));
+    typed(&mut r, "script-path", "/nonexistent/pad.lua");
+    assert_eq!(result(&r, "script-result"), "Script: start pad: the engine refused it: cannot read the script '/nonexistent/pad.lua'");
+    let path = lua.display().to_string();
+    r.rt.update(move |s, _| s.w16.ws.script_path = rune::TextEdit::new(&path));
+    r.click("script-start-btn", false);
+    r.settle();
+    r.frames(3);
+    r.settle();
+    assert_eq!(last(&r, "controller.script_start"), json!({"name": "pad", "path": lua.display().to_string()}), "no port is named unless typed");
+    assert_eq!(result(&r, "script-0"), "Script pad: running");
+    assert!(result(&r, "script-counts-0").starts_with("0 events received, 0 handled, 0 dropped"), "{}", result(&r, "script-counts-0"));
+    assert_eq!(r.fe.undo_depth(), 0, "device state: no undo step");
+    r.click("script-stop-0", false);
+    r.settle();
+    r.frames(3);
+    r.settle();
+    assert_eq!(last(&r, "controller.script_stop"), json!({"name": "pad"}));
+    assert!(r.rt.find("script-stop-0").is_none() && result(&r, "script-result") == "Script: stop pad: done");
+    let _ = std::fs::remove_file(&lua);
+}
+
+#[test]
 fn zoom_text_is_per_cent_inside_the_engines_range() {
     assert_eq!(crate::look::parse_zoom("125"), Ok(1.25));
     assert_eq!(crate::look::parse_zoom(" 87.5 % "), Ok(0.88));
@@ -259,9 +292,34 @@ fn every_workspace_view_fits_the_smallest_window_and_names_its_controls() {
     p.w16.shell.layouts = vec!["Edit wide".into(), "A layout with quite a long name to be cut short".into()];
     p.w16.shell.project_layout = true;
     let mut r = small(p);
-    for (view, key) in [("look", "look-accessible"), ("layouts", "lay-remove-1"), ("keys", "keys-apply-logic-pro")] {
+    let lua = std::env::temp_dir().join(format!("zr-w16-{}-fit.lua", std::process::id()));
+    std::fs::write(&lua, "function on_midi(event) end\n").unwrap();
+    r.fe.apply("controller.script_start", json!({"name": "pad", "path": lua.display().to_string(), "input": "A controller's input port", "output": "A controller's output port"})).unwrap();
+    for (view, key) in [("look", "look-accessible"), ("layouts", "lay-remove-1"), ("keys", "keys-apply-logic-pro"), ("scripts", "script-stop-0")] {
         ws(&mut r, WsCmd::Open(view));
         assert!(r.rt.state.show_dock && r.rt.find(key).is_some(), "{view} shows {key}");
         fits_and_is_named(&mut r, &format!("Workspace > {view}"));
     }
+}
+
+/// W16: a colour the user set in the engine is drawn from the first frames, before any panel or the
+/// command catalogue is read (wave 3 followed it only once a panel had read the catalogue).
+#[test]
+fn the_users_theme_colours_are_followed_from_the_start_without_the_catalogue() {
+    let mut p = arrangement();
+    p.w12.theme.insert("accent".into(), "#2fd0c0".into());
+    let mut r = Rig::new(p);
+    r.run(Command::Prefs(crate::prefs_cmd::PrefsCmd::Theme(ThemeChoice::Dark)));
+    r.settle();
+    r.frames(3);
+    r.settle();
+    assert_eq!(r.rt.state.theme_now(true).accent, crate::theme::rgb(0x2fd0c0), "the engine's override is drawn with no panel opened");
+    assert!(r.fe.count("theme.get") >= 1);
+    assert_eq!(r.fe.count("control.commands_list"), 0, "the catalogue was not pulled for it");
+    // Another connection's change is followed too.
+    r.fe.apply("theme.set_token", json!({"name": "accent", "color": "#ffd000"})).unwrap();
+    r.settle();
+    r.frames(3);
+    r.settle();
+    assert_eq!(r.rt.state.theme_now(true).accent, crate::theme::rgb(0xffd000));
 }

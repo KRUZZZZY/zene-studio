@@ -158,5 +158,33 @@ fn real_engine_workspace_look_layouts_and_key_maps_w16() {
     r.until("the plug-in key's refusal is shown", |r| said(r, "keys-result").ends_with(&format!("the engine refused it: command 'shortcuts.set' {NEEDS}")));
     m["bind_plugin_refusal"] = json!(said(&r, "keys-result"));
     assert_eq!(depth(&r) - d3, 0, "a refusal is no step");
+
+    // 6. Controller scripts, with no MIDI port named (nothing is connected): start, state, a Lua error, stop.
+    let good = r.ev.join("pad.lua");
+    std::fs::write(&good, "function on_midi(event)\n  zene.command('transport.stop', {})\nend\n").unwrap();
+    let bad = r.ev.join("bad.lua");
+    std::fs::write(&bad, "function on_midi(event\n").unwrap();
+    open(&mut r, "window.controller_scripts");
+    r.until("the running scripts are read: none", |r| r.rt.find("script-list").is_some() && call(r, "controller.script_state", json!({}))["count"] == 0);
+    let fill = |r: &mut Rig, name: &'static str, path: String| {
+        r.rt.update(move |s, _| {
+            s.w16.ws.script_name = rune::TextEdit::new(name);
+            s.w16.ws.script_path = rune::TextEdit::new(&path);
+        });
+        ws(r, WsCmd::ScriptStart);
+    };
+    fill(&mut r, "broken", bad.display().to_string());
+    r.until("the Lua error is the engine's, with its line", |r| said(r, "script-result").starts_with("Script: start broken: the engine refused it: bad.lua:2:"));
+    m["script_lua_refusal"] = json!(said(&r, "script-result"));
+    fill(&mut r, "pad", good.display().to_string());
+    r.until("the engine runs the script", |r| call(r, "controller.script_state", json!({}))["scripts"][0]["name"] == "pad");
+    r.until("the view lists it", |r| said(r, "script-0") == "Script pad: running");
+    let st = call(&r, "controller.script_state", json!({"name": "pad"}))["scripts"][0].clone();
+    assert_eq!((st["input"].clone(), st["output"].clone(), st["running"].clone()), (json!(""), json!(""), json!(true)), "no port was bound");
+    m["script_state"] = st;
+    r.click("script-stop-0");
+    r.until("the engine stopped it", |r| call(r, "controller.script_state", json!({}))["count"] == 0);
+    r.until("the view follows", |r| r.rt.find("script-stop-0").is_none());
+    assert_eq!(depth(&r) - d3, 0, "running scripts are device state: no undo step");
     r.write(m);
 }

@@ -38,6 +38,8 @@ pub const NO_STEP: &[&str] = &[
     // W12 (measured on 0.4.0-alpha.8831: not mutating in the catalogue, and control.undo after them undoes
     // the step before): listed so a run sent before the catalogue is read is never named a step.
     "osc.start", "osc.stop", "collab.host", "collab.stop", "collab.join", "collab.leave", "collab.resync", "collab.set_role", "collab.invite",
+    // W16 (measured on 0.4.0-alpha.8846: not mutating, the undo depth unchanged): running scripts are device state.
+    "controller.script_start", "controller.script_stop",
     "surface.mcu_connect", "surface.mcu_disconnect", "surface.mcu_bank", "session.bindings_connect", "session.bind_learn", "meter.speak", "theme.export",
 ];
 

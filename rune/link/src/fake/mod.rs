@@ -956,6 +956,8 @@ mod imp {
                 st.project.ripple = cur.ripple.clone();
                 let prev_library = std::mem::replace(&mut st.project.library, cur.library.clone());
                 st.project.w11.session = cur.w11.session.clone();
+                // W16: running controller scripts are device state.
+                st.project.w16.shell.scripts = cur.w16.shell.scripts.clone();
                 // W9: a chain's authored wiring is session state too (`patcher.rs`).
                 st.project.desk.devices.rackx.wirings = cur.desk.devices.rackx.wirings.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();

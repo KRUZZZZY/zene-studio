@@ -631,4 +631,5 @@ pub fn is_edit(cmd: &str) -> bool {
     !matches!(cmd, "arrangement.modes" | "mixer.clear_clips" | "patcher.set_wiring" | "plugin.record") && !super::arrange::NOT_JOURNALLED.contains(&cmd) && !super::tools::NOT_JOURNALLED.contains(&cmd)
         && !super::w7::NOT_JOURNALLED.contains(&cmd) && !super::w7_rec::NOT_JOURNALLED.contains(&cmd)
         && !super::w11::NOT_JOURNALLED.contains(&cmd)
+        && !super::w16_shell::NOT_JOURNALLED.contains(&cmd)
 }

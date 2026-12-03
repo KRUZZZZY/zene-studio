@@ -9,6 +9,10 @@
 //! - `window.layout_save`, `layout_apply`, `layout_project_save`, `layout_project_apply`,
 //!   `shortcuts.preset_apply` and `shortcuts.bind_plugin` need the Qt window: refused `requires`.
 //! - `shortcuts.preset_list`: the four shipped maps.
+//! - `controller.script_start`, `script_state`, `script_stop` (`p13.out`): running scripts are device
+//!   state, no undo step and kept across undo. The file must be absolute and readable; this fake
+//!   does not run Lua, so a script's syntax error (the real engine refuses it with the Lua message)
+//!   and its counters (always 0 here) are not mirrored.
 
 use serde_json::{Value, json};
 
@@ -28,11 +32,16 @@ pub struct FShell {
     pub project_layout: bool,
     /// The last `window.appearance` changed nothing (no undo step: `FProject::unchanged`).
     pub unchanged: bool,
+    /// Running controller scripts: (name, path, input, output).
+    pub scripts: Vec<(String, String, String, String)>,
 }
+
+/// Device state: answered as edits, never an undo step.
+pub const NOT_JOURNALLED: &[&str] = &["controller.script_start", "controller.script_stop"];
 
 impl Default for FShell {
     fn default() -> Self {
-        FShell { scale: 1.0, palette: "dark".into(), accessible: false, workspace: "standard".into(), pending: false, layouts: Vec::new(), project_layout: false, unchanged: false }
+        FShell { scale: 1.0, palette: "dark".into(), accessible: false, workspace: "standard".into(), pending: false, layouts: Vec::new(), project_layout: false, unchanged: false, scripts: Vec::new() }
     }
 }
 
@@ -74,8 +83,39 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "window.appearance" if a.as_object().is_none_or(|o| o.is_empty()) => Some(Ok(look(s))),
         "window.layout_list" => Some(Ok(json!({"layouts": s.layouts, "max_layouts": 32, "project_layout": s.project_layout, "project_layout_shown": false}))),
         "shortcuts.preset_list" => Some(Ok(presets())),
+        "controller.script_state" => Some(match a["name"].as_str() {
+            Some(n) => s.scripts.iter().find(|x| x.0 == n).map(|x| json!({"count": 1, "scripts": [script(x)]})).ok_or_else(|| not_running(n)),
+            None => Ok(json!({"count": s.scripts.len(), "scripts": s.scripts.iter().map(script).collect::<Vec<_>>()})),
+        }),
         _ => None,
     }
+}
+
+fn not_running(name: &str) -> (&'static str, String) {
+    ("not_found", format!("no controller script '{name}' is running"))
+}
+
+fn script(x: &(String, String, String, String)) -> Value {
+    json!({"commands": 0, "dropped": 0, "errors": 0, "faulted": false, "feedback_sent": 0, "handled": 0, "input": x.2, "last_error": "", "log": [], "name": x.0, "output": x.3,
+        "output_port_lost": false, "path": x.1, "port_losses": 0, "port_lost": false, "received": 0, "reconnects": 0, "running": true})
+}
+
+fn script_start(s: &mut FShell, a: &Value) -> Reply {
+    let text = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    let (name, path) = (text("name"), text("path"));
+    if !std::path::Path::new(&path).is_absolute() {
+        return Err(("invalid_args", "'path' must be an absolute file path".into()));
+    }
+    if name.is_empty() {
+        return Err(("refused", "a controller script needs a name".into()));
+    }
+    if std::fs::read(&path).is_err() {
+        return Err(("refused", format!("cannot read the script '{path}'")));
+    }
+    let x = (name.clone(), path, text("input"), text("output"));
+    s.scripts.retain(|y| y.0 != name);
+    s.scripts.push(x.clone());
+    Ok(script(&x))
 }
 
 fn appearance(s: &mut FShell, a: &Value) -> Reply {
@@ -122,6 +162,14 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "window.layout_project_clear" => Err(("not_found", "this project remembers no layout".into())),
         "window.layout_save" | "window.layout_apply" | "window.layout_project_save" | "window.layout_project_apply" | "shortcuts.preset_apply" => Err(needs_window(cmd)),
         "shortcuts.bind_plugin" => Err(bind_plugin(a)),
+        "controller.script_start" => script_start(s, a),
+        "controller.script_stop" => match s.scripts.iter().position(|x| x.0 == name) {
+            Some(i) => {
+                s.scripts.remove(i);
+                Ok(json!({"name": name, "stopped": true}))
+            }
+            None => Err(not_running(&name)),
+        },
         _ => return None,
     })
 }
@@ -176,5 +224,21 @@ mod tests {
         assert_eq!(bind(&mut p, "dev-1", "Ctrl+Alt+1"), "command 'shortcuts.set' requires an interface: this instance has no main window");
         assert_eq!(bind(&mut p, "tripleoscillator", "Ctrl+Alt+1"), "'tripleoscillator' is not a device id of the form dev-<n>");
         assert_eq!(bind(&mut p, "dev-1", ""), "name the keys (Unbind on its row removes a binding)");
+        // Controller scripts.
+        let lua = std::env::temp_dir().join(format!("zl-w16-{}-pad.lua", std::process::id()));
+        std::fs::write(&lua, "function on_midi(event) end\n").unwrap();
+        let path = lua.display().to_string();
+        assert_eq!(get(&p, "controller.script_state"), json!({"count": 0, "scripts": []}));
+        assert_eq!(set(&mut p, "controller.script_start", json!({"name": "a", "path": "relative.lua"})).unwrap_err(), ("invalid_args", "'path' must be an absolute file path".to_string()));
+        assert_eq!(set(&mut p, "controller.script_start", json!({"name": "a", "path": "/nonexistent/x.lua"})).unwrap_err(), ("refused", "cannot read the script '/nonexistent/x.lua'".to_string()));
+        assert_eq!(set(&mut p, "controller.script_start", json!({"name": "", "path": path})).unwrap_err().1, "a controller script needs a name");
+        let r = set(&mut p, "controller.script_start", json!({"name": "pad", "path": path})).unwrap();
+        assert_eq!((r["running"].clone(), r["input"].clone(), r["path"].clone()), (json!(true), json!(""), json!(path)));
+        set(&mut p, "controller.script_start", json!({"name": "pad", "path": path})).unwrap();
+        assert_eq!(get(&p, "controller.script_state")["count"], 1, "a script of the same name is replaced");
+        assert_eq!(read(&p, "controller.script_state", &json!({"name": "x"})).unwrap().unwrap_err(), ("not_found", "no controller script 'x' is running".to_string()));
+        assert_eq!(set(&mut p, "controller.script_stop", json!({"name": "pad"})).unwrap(), json!({"name": "pad", "stopped": true}));
+        assert_eq!(set(&mut p, "controller.script_stop", json!({"name": "pad"})).unwrap_err().1, "no controller script 'pad' is running");
+        let _ = std::fs::remove_file(&lua);
     }
 }

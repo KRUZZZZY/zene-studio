@@ -16,7 +16,7 @@ use crate::w16::{Tab, W16Cmd};
 
 /// The view chooser's slot in the desk's choices, and the views.
 pub const SLOT: &str = "ws-view";
-pub const VIEWS: &[(&str, &str)] = &[("look", "Appearance"), ("layouts", "Layouts"), ("keys", "Key Maps")];
+pub const VIEWS: &[(&str, &str)] = &[("look", "Appearance"), ("layouts", "Layouts"), ("keys", "Key Maps"), ("scripts", "Scripts")];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WsCmd {
@@ -38,6 +38,9 @@ pub enum WsCmd {
     Scope(String),
     /// `shortcuts.bind_plugin` with the typed device and keys.
     BindPlugin,
+    /// `controller.script_start` from the typed fields; `controller.script_stop` by name.
+    ScriptStart,
+    ScriptStop(String),
 }
 
 #[derive(Default)]
@@ -47,6 +50,10 @@ pub struct WsUi {
     pub device: TextEdit,
     pub keys: TextEdit,
     pub scope: String,
+    pub script_name: TextEdit,
+    pub script_path: TextEdit,
+    pub script_in: TextEdit,
+    pub script_out: TextEdit,
     /// A refusal made here (a value outside what the engine takes), shown until the next act.
     pub said: String,
 }
@@ -68,6 +75,9 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     }
     if shown(s, "layouts") {
         w.push(r("window.layout_list"));
+    }
+    if shown(s, "scripts") {
+        w.push(r("controller.script_state"));
     }
     if shown(s, "keys") {
         w.push(r("shortcuts.preset_list"));
@@ -96,6 +106,7 @@ impl App {
                 }
             }
             WsCmd::Look(..) | WsCmd::Zoom => crate::look::run(self, c),
+            WsCmd::ScriptStart | WsCmd::ScriptStop(_) => crate::ws_scripts::run(self, c),
             c => crate::ws_layouts::run(self, c),
         }
     }
@@ -141,6 +152,7 @@ pub fn side_text(s: &App) -> String {
     match view_id(s) {
         "layouts" => "The engine's layout library and the project's own layout".into(),
         "keys" => "The shipped keyboard maps and a key for a plug-in".into(),
+        "scripts" => "Lua control-surface scripts: start, state, stop".into(),
         _ => crate::look::side_text(s),
     }
 }
@@ -153,6 +165,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     let body = match on {
         "layouts" => crate::ws_layouts::layouts(s, t, d),
         "keys" => crate::ws_layouts::keys(s, t, d),
+        "scripts" => crate::ws_scripts::view(s, t, d),
         _ => crate::look::view(s, t, d),
     };
     row().key("ws-panel").role("region").label("Workspace").grow(1.0).min_h(0.0).w_full().fill(t.panel)
@@ -174,6 +187,7 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<Command, String>> {
         "ws.layout_apply" => Ok(WsCmd::LayoutApply(rest.to_string())),
         "ws.project_layout" => fixed(&["save", "apply", "clear"], "action").map(WsCmd::ProjectLayout),
         "ws.preset" => Ok(WsCmd::Preset(rest.to_string())),
+        "ws.script_stop" => Ok(WsCmd::ScriptStop(rest.to_string())),
         _ => return None,
     };
     Some(c.map(|c| Command::W16(W16Cmd::Ws(c))))
