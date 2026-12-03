@@ -202,7 +202,7 @@ protected:
 	/*! The client half of sendFromNonAudioThread(), called with its mutex held (one caller at a time, never the audio
 	 *  thread). The base hands the event to processOutEvent(): right for a client whose processOutEvent() is safe beside
 	 *  the audio thread's own calls because it ends in a thread-safe system call and only READS its port maps - Core MIDI
-	 *  (MIDISend) and WinMM (midiOutShortMsg). A client that feeds a single-producer queue from the audio thread
+	 *  (MIDISend) and WinMM (midiOutShortMsg). A client that queues the off-audio event beside the audio path
 	 *  (MidiAlsaSeq) overrides it with a second queue its one consumer also drains; MidiClientRaw narrows it to the
 	 *  one-byte System Real-Time messages, the only ones a raw byte stream can carry from a second thread. */
 	virtual bool processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port );
