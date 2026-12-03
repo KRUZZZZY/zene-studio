@@ -93,6 +93,13 @@ Not verified: a real display. Everything ran under `QT_QPA_PLATFORM=offscreen`.
   and accessible mode still apply from the next start with unchanged replies (`applies`, `restart_required`,
   `applies_note`); `ControlCommandsSnapshot` passes; no command added; no audio-thread code touched.
 - Verdict is FIXED, so no code-reference-only claim is made.
+- Sibling commands in `src/gui/ControlCommandsHelp.cpp` (app.about, app.ask, app.help, app.online_help,
+  app.task_cancel, app.tasks, app.tour, app.tours, app.update_check_get, app.update_check_run, app.update_check_set,
+  app.version, app.whats_new): not affected. Only `window.appearance` (`appearanceCommand`, `requestedAppearance`,
+  `onlyTheWorkspaceChanged`) touches `appearance::*`; the file's other `appearance::` uses are that command's own
+  (read with `multi_grep` on `appearance::`, `touchWorkspace` and `tapTargetSize`: lines 103-134 and the schema at 185,
+  nothing in the app.* handlers). Their registrations, schemas and replies are unchanged; `ControlCommandsSnapshot`
+  (which lists every command) passes, EXIT=0 in `test-family-3.log`.
 
 ## Other findings
 
