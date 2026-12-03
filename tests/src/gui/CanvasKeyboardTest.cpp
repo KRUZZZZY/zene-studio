@@ -544,6 +544,73 @@ private slots:
 			"Enter at the exclusive take-span end must not create a segment past the takes");
 	}
 
+	//! A comp span may end at the top of the tick range: comp.select takes any begin/end a tick
+	//! can hold. A step from there used to add in signed 32-bit and wrap, so the cursor did not
+	//! move at all instead of clamping to the span's end.
+	void theCompCursorClampsAtTheTopOfTheTickRange()
+	{
+		const int top = std::numeric_limits<int>::max();
+		Track* const track = Track::create(Track::Type::Instrument, Engine::getSong());
+		QVERIFY(track != nullptr);
+		const QString trackId = control::trackIdOf(track);
+		const ControlResult lower = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(lower.ok, qPrintable(lower.errorMessage));
+		const ControlResult upper = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(upper.ok, qPrintable(upper.errorMessage));
+		// The span is the product's own: comp.select writes it and comp.get_state reports it.
+		const ControlResult comped = invoke(QStringLiteral("comp.select"), {{QStringLiteral("track"), trackId},
+			{QStringLiteral("begin"), top - 20}, {QStringLiteral("end"), top},
+			{QStringLiteral("lane"), upper.result.value(QStringLiteral("lane")).toInt()}});
+		QVERIFY2(comped.ok, qPrintable(comped.errorMessage));
+		const ControlResult state = invoke(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(state.ok, qPrintable(state.errorMessage));
+		QCOMPARE(state.result.value(QStringLiteral("composite")).toObject().value(QStringLiteral("end")).toInt(), top);
+
+		QWidget host;
+		CompSwipeStrip strip(trackId, &host);
+		strip.resize(400, 60);
+		strip.setState(state.result);
+		QCOMPARE(strip.keyTick(), top - 20);
+		QTest::keyClick(&strip, Qt::Key_Right);
+		QCOMPARE(strip.keyTick(), top);
+	}
+
+	//! comp-at-cursor adds a beat to the cursor and clamps it to the span. At the top of the tick
+	//! range that add wrapped, so Enter asked for no comp at all instead of the last beat.
+	void theCompAtCursorClampsItsBeatAtTheTopOfTheTickRange()
+	{
+		const int top = std::numeric_limits<int>::max();
+		Track* const track = Track::create(Track::Type::Instrument, Engine::getSong());
+		QVERIFY(track != nullptr);
+		const QString trackId = control::trackIdOf(track);
+		const ControlResult lower = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(lower.ok, qPrintable(lower.errorMessage));
+		const ControlResult upper = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(upper.ok, qPrintable(upper.errorMessage));
+		const ControlResult lanes = invoke(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(lanes.ok, qPrintable(lanes.errorMessage));
+		// The span the strip shows, with no comp segment under the cursor yet - the shape comp.get_state
+		// reports for a track before its first comp, at the top of the tick range.
+		QJsonObject state = lanes.result;
+		state.insert(QStringLiteral("composite"), QJsonObject{{QStringLiteral("begin"), top - 20},
+			{QStringLiteral("end"), top}, {QStringLiteral("segments"), QJsonArray{}}});
+
+		QWidget host;
+		CompSwipeStrip strip(trackId, &host);
+		strip.resize(400, 60);
+		strip.setState(state);
+		QCOMPARE(strip.keyTick(), top - 20);
+		QTest::keyClick(&strip, Qt::Key_Return);
+
+		const ControlResult after = invoke(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(after.ok, qPrintable(after.errorMessage));
+		const QJsonArray segments = after.result.value(QStringLiteral("composite")).toObject()
+			.value(QStringLiteral("segments")).toArray();
+		QCOMPARE(static_cast<int>(segments.size()), 1);
+		QCOMPARE(segments.at(0).toObject().value(QStringLiteral("begin")).toInt(), top - 20);
+		QCOMPARE(segments.at(0).toObject().value(QStringLiteral("end")).toInt(), top);
+	}
+
 	void theArrangerAddsItsOwnClipKeys()
 	{
 		QKeyEvent across(QEvent::KeyPress, Qt::Key_Down, Qt::ShiftModifier | Qt::AltModifier);
