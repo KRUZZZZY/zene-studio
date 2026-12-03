@@ -87,7 +87,7 @@ Prerequisites checked before editing: the `AudioClipLoopTest` target exists and 
 (`tests/CMakeLists.txt:1236`), `src/core/ClipAudioLoop.cpp` is registered as a fork-NEW file
 (`tests/fork-sources.txt:1727`, `tests/all-sources.txt:1647`) so no `upstream-modifications.txt` entry is needed,
 and the `SamplePlayHandle(SampleClip*, SampleWindow)` seam used by the second test is public
-(`include/SamplePlayHandle.h:75`).
+(`include/SamplePlayHandle.h:72`).
 
 ## Commands and exit codes
 
@@ -124,8 +124,11 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
 
 ## Other findings
 
-- `docs/qwen-fixes-2026-10/cluster-new-p16-326.md:23` says of `insideWindow` that "the sum cannot overflow". That was
-  wrong — the operands are the project file's 64-bit values — and this change makes the statement true.
+- The comment `insideWindow` carried before this change (`src/core/ClipAudioLoop.cpp:44` pre-fix) claimed "Both
+  operands are 64-bit (frames is at most f_cnt_t's range), so the sum cannot overflow", and
+  `docs/qwen-fixes-2026-10/cluster-new-p16-326.md:23` describes the same test as being "in 64-bit". Both were wrong:
+  the operands are the project file's 64-bit values, not frame counts. The comment is corrected and the test is now
+  overflow-free.
 - `src/core/Clip.cpp:726` still loads `loopoffset` with no bound at all. It is harmless now (every use saturates or
   folds), but a loader-side bound would reject the data earlier; a real bound needs the clip's sample frame range,
   which the loader does not have, so it was left alone rather than guessed.
@@ -148,7 +151,7 @@ answered here by the matching item below.
   project element (`loopfrom = INT64_MAX-16 = 9223372036854775791`, `loopframes = 64`,
   `loopoffset = INT64_MAX-32 = 9223372036854775775`) into a clip built from a fixed 64-tick staircase buffer, and
   asserts `engaged()`, `fold(1000) == 1000` and that the export equals the no-loop export. The second slot injects the pass
-  through the public seam `SamplePlayHandle(SampleClip*, const SampleWindow&)` (`include/SamplePlayHandle.h:75`) with
+  through the public seam `SamplePlayHandle(SampleClip*, const SampleWindow&)` (`include/SamplePlayHandle.h:72`) with
   a fixed window starting 16 ticks in, and reads the first rendered frames. `initTestCase` stops the dummy audio
   device (`Engine::audioEngine()->audioDev()->stopProcessing()`), so the pass runs on one thread with no device
   callback. Both slots passed twice (before the 4b revert and after it) with identical values.
