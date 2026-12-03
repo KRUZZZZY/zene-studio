@@ -29,6 +29,7 @@
  *    - new-p16-230: the end-of-track marker must be zero length and the last event of its track.
  *    - new-p14-313: a still-open note must count against the note cap like a closed one.
  *    - new-p14-315: a format 2 file's independent sequences must not be merged onto one timeline.
+ *    - new-p14-316: a note whose start or end does not fit the engine's tick must be refused, not returned.
  */
 
 #include <QList>
@@ -64,6 +65,21 @@ QByteArray smf(const QByteArray& trackBody, int division = 96, int format = 0, i
 	out.append("MTrk", 4);
 	be32(out, static_cast<quint32>(trackBody.size()));
 	out.append(trackBody);
+	return out;
+}
+
+//! \a value as SMF's variable-length quantity: seven bits per byte, most significant group first, the high bit set on
+//! every byte but the last.
+QByteArray vlq(quint32 value)
+{
+	int groups = 1;
+	while (groups < 4 && (value >> (7 * groups)) != 0) { ++groups; }
+	QByteArray out;
+	for (int i = groups - 1; i >= 0; --i)
+	{
+		const quint32 group = (value >> (7 * i)) & 0x7F;
+		out.append(static_cast<char>(group | (i > 0 ? 0x80 : 0)));
+	}
 	return out;
 }
 
@@ -226,6 +242,46 @@ private slots:
 		QVERIFY2(overAllocs + Noise < capAllocs, qPrintable(QStringLiteral(
 			"reading the cap plus one allocated %1 times, against %2 for exactly the cap: the still-open notes were counted only after they were materialised")
 			.arg(overAllocs).arg(capAllocs)));
+	}
+
+	void aNotePastTheEnginesTickRangeIsRefused()
+	{
+		// new-p14-316: division 1 makes one file tick 48 LMMS ticks, so the largest delta the format allows
+		// (0x0FFFFFFF) converts to 12,884,901,840 - past the 32-bit tick the arranger holds a position in.
+		// The reader answered ok and left the narrowing to whoever placed the note.
+		QByteArray far;
+		far.append(vlq(0x0FFFFFFF));        // the note-on comes this many file ticks in
+		far.append("\x90\x3C\x40", 3);      // C4 on
+		far.append("\x00\x80\x3C\x00", 4);  // C4 off at the same file tick
+		far.append("\x00\xFF\x2F\x00", 4);  // end of track
+		const interchange::SmfNoteRead past = interchange::readSmfNotes(smf(far, 1));
+		QVERIFY2(!past.ok, "a note starting at 12,884,901,840 LMMS ticks was read as a success");
+		QVERIFY2(!past.error.isEmpty(), "the refusal of a note past the engine's tick range names no reason");
+		QVERIFY2(past.notes.empty(), "a refused file still handed its notes back");
+
+		// The END of a note is a tick the arranger holds too, and a still-open note is closed at its track's
+		// end: 44,739,242 file ticks at division 1 are 2,147,483,616 LMMS ticks, inside int32, and the note
+		// runs to the end-of-track marker one file tick later - 2,147,483,664. The start fits and the end does
+		// not, so it is the end that has to refuse this one.
+		QByteArray endsPast;
+		endsPast.append(vlq(44739242));
+		endsPast.append("\x90\x3C\x40", 3);      // C4 on
+		endsPast.append("\x01\xFF\x2F\x00", 4);  // +1 file tick: end of track, which closes the note
+		const interchange::SmfNoteRead endsFar = interchange::readSmfNotes(smf(endsPast, 1));
+		QVERIFY2(!endsFar.ok, "a note ending at 2,147,483,664 LMMS ticks was read as a success");
+		QVERIFY2(!endsFar.error.isEmpty(), "the refusal of a note ending past the engine's tick range names no reason");
+
+		// Nothing legible is refused for being far into its FILE: the same 0x0FFFFFFF delta at division 480 is
+		// 26,843,546 LMMS ticks, a position the arranger holds, and the note reads exactly.
+		QByteArray big;
+		big.append(vlq(0x0FFFFFFF));
+		big.append("\x90\x3C\x40", 3);
+		big.append("\x00\xFF\x2F\x00", 4);
+		const interchange::SmfNoteRead fine = interchange::readSmfNotes(smf(big, 480));
+		QVERIFY2(fine.ok, qPrintable(fine.error));
+		QCOMPARE(static_cast<int>(fine.notes.size()), 1);
+		QCOMPARE(fine.notes[0].start, 26843546LL);
+		QCOMPARE(fine.endTick, 26843547LL);
 	}
 
 	void formatTwoSequencesAreRefusedRatherThanMergedOntoOneTimeline()
