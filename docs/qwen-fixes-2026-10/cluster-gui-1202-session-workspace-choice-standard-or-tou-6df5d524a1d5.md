@@ -52,6 +52,14 @@ No red/green run: nothing was changed, so there is no fix to reverse. No GUI cha
 ## Self-check
 
 - Verdict backed by code and contract: items 1-6 above, each read this session.
+- Red/green with the product change reverted: not applicable, no product change exists (FALSE-POSITIVE).
+- Determinism: no new test; the cited existing tests use the in-process command registry and a real-restart socket
+  transcript, no sleeps added.
+- Fix complete / siblings: no fix. Siblings checked for the contract: palette (`DesignTokens.cpp:206`), accessible
+  mode (`:247`), workspace (`:264`) all read `startedWith()` once.
+- Collateral damage: none possible, nothing changed; saved configs load as before.
+- Intended contract for FALSE-POSITIVE: `include/Appearance.h:55-56`, `src/core/Appearance.cpp:154-159`,
+  `src/gui/WorkspaceMenus.cpp:215`.
 - Regression test: not applicable to FALSE-POSITIVE; the existing tests in the table already pin the contract and
   pass.
 - Skips added to any test: none (no test changed).
