@@ -3260,6 +3260,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "UnmuteChaseTest"
 		# cluster gui-1201: the note-start allocation test plays a real instrument (tripleoscillator).
 		OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest"
+		# cluster gui-1203: the open CPU diagnostics window is refreshed while a tripleoscillator clip plays.
+		OR LMMS_TEST_NAME STREQUAL "CpuDiagnosticsDialogTest"
 		OR LMMS_TEST_NAME STREQUAL "ClipTransposeTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditingCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditRangeTest"
@@ -3438,7 +3440,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# Q050-040: the unmute-chase tests play a real instrument (tripleoscillator) on their tracks,
 	# so a targeted build has to bring that module up first.
-	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
+	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest"
+		OR LMMS_TEST_NAME STREQUAL "CpuDiagnosticsDialogTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 	# WF-033: UndoHistoryPersistenceTest's full undo round-trip needs the real instrument

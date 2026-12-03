@@ -98,11 +98,66 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-open-c
 ## Not done / unverified
 
 - No live profiling run. The cause of the 20.52 ms and 7.80 ms periods is not established.
-- No regression test: there is no identified defect to make a test fail, and a timing-based test is not allowed.
+- No red/green regression test: there is no identified defect to make a test fail, and a timing-based test is not
+  allowed. Round 2 added a characterization test instead (below).
 - I did not check:
   - the warp mode of the project's stereo-loop clip;
   - whether `getClipsInRange` allocates per tick on the PatternTrack song-mode path;
   - the other receivers of `Song::playbackStateChanged`.
+
+## Round 2: a characterization test for the verifiable half of the verdict
+
+Round 1 was sent back with "no test added or changed". The verdict is still NEEDS-CONTEXT: there is still no
+product change. I did not add a fake red/green test. Instead, a deterministic test now pins the part of the verdict
+that can be checked: an open, refreshing CPU diagnostics window costs the render thread nothing.
+
+- **Test:** `CpuDiagnosticsDialogTest::anOpenWindowAddsNothingToTheRenderThread`
+  (`tests/src/gui/CpuDiagnosticsDialogTest.cpp:254-272`). Its helpers are at `:298-399`.
+  - It plays a TripleOscillator clip from tick 0, the same fixture as `NoteStartAllocationTest`.
+  - It opens the window through the CPU readout's own `cpuDiagnosticsAction`.
+  - For every period it calls `refresh()` (which reads `mixer.cpu_load`), then renders one period with the
+    allocation probe (`tests/src/core/AllocationProbe.h`) armed around `renderNextPeriod()` only.
+  - It asserts that no period allocated and no period freed.
+  - It also asserts that the notes sounded (so the zero is not vacuous), that the window refreshed while playing,
+    and that the synthesis table lists the playing track.
+  - It uses no sleeps and no wall clock: periods are rendered by direct calls after `stopProcessing()`.
+- **`tests/CMakeLists.txt`:** `CpuDiagnosticsDialogTest` was added to the real-plugin list (around line 3263,
+  defines `LMMS_TEST_PLUGIN_DIR`) and to the `tripleoscillator` dependency (around line 3443), the same entries
+  `NoteStartAllocationTest` has. The test points the "plugins" search path at that directory with
+  `QDir::addSearchPath` and does not set `LMMS_PLUGIN_DIR`.
+- **Sensitivity (mutation check).** `logs/mutation.patch` adds `{ int* volatile mutationProbe = new int(1); delete
+  mutationProbe; }` to `AudioEngine::foldSynthesisLoads` (`src/core/AudioEngine.cpp:1129`). That function is the
+  diagnostics' own per-period render hook.
+  - `git apply logs/mutation.patch` gave EXIT=0, and `cmake --build build --target zene CpuDiagnosticsDialogTest -j4`
+    gave EXIT=0 (`build-4.log`).
+  - `cd build/tests && ctest -R CpuDiagnosticsDialogTest --output-on-failure` gave **EXIT=8** (`test-3.log`):
+    `FAIL! : CpuDiagnosticsDialogTest::anOpenWindowAddsNothingToTheRenderThread() 'cost.isEmpty()' returned FALSE.
+    (period 0 of the play with CPU diagnostics open allocated 1 times and freed 1 times)`, at
+    `CpuDiagnosticsDialogTest.cpp(264)`.
+  - `git apply -R logs/mutation.patch` gave EXIT=0, and the rebuild gave EXIT=0 (`build-5.log`).
+  - The same ctest gave **EXIT=0** (`test-4.log`): `Test #670: CpuDiagnosticsDialogTest ... Passed`.
+  - `git diff --quiet -- src/` printed `SRC_CLEAN` afterwards, so the mutation is not in the tree.
+
+Round 2 commands, from `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-open-cpu-diagnostics-from-the-he-3b4bd1c257a9.r2/logs`:
+- `cmake --build build --target CpuDiagnosticsDialogTest -j4`:
+  - `build-1.log` gave EXIT=2: a wrong include path for `AllocationProbe.h`, fixed to `"../core/AllocationProbe.h"`.
+  - `build-2.log` gave EXIT=0.
+  - `build-3.log` gave EXIT=0.
+- `ctest -R CpuDiagnosticsDialogTest --output-on-failure`:
+  - `test-1.log` gave EXIT=8. Only the new slot's exact track-name check failed, because `loadInstrument` renames
+    the track to "TripleOscillator". The check now matches the track id and "triple". It was not an allocation
+    failure.
+  - `test-2.log` gave EXIT=0: `1/1 Test #670: CpuDiagnosticsDialogTest ... Passed`, "100% tests passed out of 1".
+- The mutation runs above: `build-4.log`, `test-3.log`, `build-5.log` and `test-4.log`.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` gave EXIT=0 (`gates-1.log`).
+  Every row PASSed: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology,
+  doc-figures, complexity ("no new item in your files") and file-length ("no new item in your files"). The result
+  was "RESULT: PASS".
+
+Also checked in round 2: the sample-clip start allocation (`new SamplePlayHandle`, `src/tracks/SampleTrack.cpp:222`)
+is upstream behaviour (`docs/CLIP-SLICE0.md:236-237`). A previous realtime round recorded the same handle shape as
+needing an engine pool and retire hook, and did not attempt it (`docs/m0-blocker-fixes-2026-10-08/B-realtime.md`,
+items 5414 and 5127). It is not shown to cause this finding's misses, so it is not changed here.
 
 ## Other findings
 
@@ -121,30 +176,40 @@ Delegation:
   `Song.cpp:1098-1116`).
 - DeepSeek was asked to run the build and tests but returned a 502 and was unavailable, so I ran them myself.
 - Haiku was unavailable this session.
+- Round 2: Sonnet wrote the characterization test and its CMake entries. I reviewed the diff. Haiku ran the mutation
+  check builds and tests, and I verified the FAIL line and the exit codes in `test-3.log` and `test-4.log` myself.
+  DeepSeek was not used in round 2.
 
 ## Self-check
-- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1`
-  gave EXIT=0, and every row PASSed: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace,
-  no-tautology, doc-figures, complexity ("no new item in your files") and file-length ("no new item in your files").
-  The result was "RESULT: PASS".
-- No product file or test changed (only this report), so no skip was added and no new function exists to count
-  toward CCN.
-- No audio-thread code was touched.
-- submit_check `tests added or changed`: FAIL, by design for this verdict.
-  - The verdict is NEEDS-CONTEXT and no product code changed, so no fix exists for a test to fail against.
-  - A test added only to satisfy the check would pass both before and after (a tautology). A timing test that catches
-    a 20 ms period is not allowed (definition of done, item 2).
-  - The existing coverage nearest the claim was run instead: `NoteStartAllocationTest` (first period of play is
-    allocation-free) and `CpuDiagnosticsDialogTest`. Both Passed, ctest EXIT=0, logs/test-1.log.
-- ASK "regression test fails reverted / passes with fix": not applicable, because there is no product change and no
-  test (see above).
-- ASK "test is deterministic": not applicable, because no test was added. The finding's own signal is wall-clock render
-  time on a shared host, which is why no deterministic test can be derived from it.
-- ASK "fix at the cause and complete": no fix was made. The cause is not established (see "What would let this be
-  fixed"). The dialog's whole read path and its audio-thread counterparts were checked (file:line under "Evidence: the
-  dialog adds nothing to the audio thread").
-- ASK "no collateral damage": nothing changed in product code, saved data or limits. Only this report was committed
-  (`git show --stat HEAD`).
-- ASK "ALREADY-FIXED / FALSE-POSITIVE evidence": not this verdict. The dialog-specific claim is refuted by
-  `CpuDiagnosticsDialog.cpp:140`, `ControlCommandsTrackLooks.cpp:237-253`, `RenderDiagnostics.cpp:45-78` and the
-  perf.jsonl per-use counts above. The underlying spike is unattributed, hence NEEDS-CONTEXT and not FALSE-POSITIVE.
+- **Round 1 bounce, "tests: no test added or changed":** addressed.
+  `tests/src/gui/CpuDiagnosticsDialogTest.cpp` gained `anOpenWindowAddsNothingToTheRenderThread`, and
+  `tests/CMakeLists.txt` gained its plugin and dependency entries.
+- **ASK "regression test fails reverted / passes with fix":** there is no product fix (NEEDS-CONTEXT), so there is no
+  revert to run.
+  - The equivalent sensitivity proof is the mutation check. With a render-thread allocation injected into the
+    diagnostics' own hook, ctest gave EXIT=8 (`test-3.log`). Without it, ctest gave EXIT=0 (`test-4.log`).
+  - On the unchanged product the test passes, ctest EXIT=0 (`test-2.log`). That is expected for a characterization
+    test.
+- **ASK "test is deterministic":**
+  - The engine's device is stopped (`stopProcessing()`), and the test thread renders each period with a direct
+    `renderNextPeriod()` call.
+  - The allocation probe is thread-local and armed only around that call.
+  - There is no sleep, no `qWait`, no wall-clock reading and no second thread.
+- **ASK "fix at the cause and complete":** no fix was made, because the cause of the 20.52 ms and 7.80 ms periods is
+  not established (see "What would let this be fixed").
+  - The window's whole read path was checked: `CpuDiagnosticsDialog.cpp:140` and
+    `ControlCommandsTrackLooks.cpp:237-253`, which reads `RenderDiagnostics.cpp:57-64` and
+    `AudioDeviceDiagnostics.cpp:110-131`.
+  - Its render-side counterparts were checked too: `AudioEngine.cpp:1122-1147` and `RenderDiagnostics.cpp:45-78`.
+  - The new test covers both sides together.
+- **ASK "no collateral damage":** no product file changed (`git diff --quiet -- src/` printed `SRC_CLEAN`).
+  - `initTestCase` only gained a `QDir` search path, under `#ifdef LMMS_TEST_PLUGIN_DIR`.
+  - The new slot stops the device, inside the slot itself and last in the slot list, so the six existing slots run
+    as before. All seven passed (`test-2.log`, `test-4.log`).
+  - No saved data, limit or command changed.
+- **ASK "ALREADY-FIXED / FALSE-POSITIVE evidence":** not this verdict. The dialog-specific claim is refuted by the code
+  above and the perf.jsonl per-use counts. The underlying spike is unattributed, hence NEEDS-CONTEXT and not
+  FALSE-POSITIVE.
+- **Skips and complexity:** the new test has no `QSKIP` or `QEXPECT_FAIL`. The complexity gate reports "no new item
+  in your files", and the test file is 492 lines, under 500.
+- **Proof manifest:** not required for NEEDS-CONTEXT. A `test` artifact is written anyway at `logs/proof.json`.
