@@ -968,6 +968,9 @@ private:
 	void topUpPlayHandleCapacityOnControlThread();
 	bool appendPlayHandleWithoutGrowth(PlayHandle* handle) noexcept;
 	bool removeCapacityDeferredPlayHandle(PlayHandle* handle) noexcept;
+	//! Unlinks a handle still waiting in m_newPlayHandles (not yet promoted to m_playHandles). Safe against
+	//! concurrent pushes from other threads; allocation- and lock-free.
+	bool removeStagedPlayHandle(PlayHandle* handle) noexcept;
 
 	// audio device stuff
 	void doSetAudioDevice( AudioDevice *_dev );

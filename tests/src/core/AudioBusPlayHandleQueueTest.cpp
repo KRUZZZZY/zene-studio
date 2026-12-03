@@ -357,6 +357,66 @@ private slots:
 		verifyDeferredHandleStayedCanceled(scenario);
 	}
 
+	//! A removal queued from another thread before the next render must also cancel a handle that is still
+	//! staged in m_newPlayHandles; otherwise the handle is promoted by that render and plays anyway.
+	void queuedRemovePlayHandleCancelsStagedHandle()
+	{
+		DeferredScenario scenario;
+		auto* engine = Engine::audioEngine();
+		QVERIFY(engine->m_playHandles.isEmpty());
+		scenario.track = std::make_unique<SampleTrack>(Engine::getSong());
+		scenario.handle = new DeferredTrackHandle(scenario.track.get(), scenario.track->audioBusHandle(),
+			scenario.played, scenario.destroyed, false);
+		QVERIFY(engine->addPlayHandle(scenario.handle));
+		QVERIFY(engine->m_newPlayHandles.first() != nullptr);
+
+		engine->removePlayHandle(scenario.handle);  // affinity does not matter: queued for the render stage
+		engine->renderStageNoteSetup();
+		QVERIFY(engine->m_newPlayHandles.first() == nullptr);
+		verifyDeferredHandleStayedCanceled(scenario);
+	}
+
+	//! The staged-list sweep removes only the requested handles, from the head and the tail of the list, and
+	//! the handle it leaves is still promoted.
+	void queuedRemovalOfStagedHandlesKeepsTheOthers()
+	{
+		auto* engine = Engine::audioEngine();
+		QVERIFY(engine->m_playHandles.isEmpty());
+		auto track = std::make_unique<SampleTrack>(Engine::getSong());
+		std::atomic<int> played[3];
+		std::atomic<int> destroyed[3];
+		DeferredTrackHandle* handles[3];
+		for (int i = 0; i < 3; ++i)
+		{
+			played[i] = 0;
+			destroyed[i] = 0;
+			handles[i] = new DeferredTrackHandle(track.get(), track->audioBusHandle(), played[i], destroyed[i], false);
+			QVERIFY(engine->addPlayHandle(handles[i]));
+		}
+
+		engine->removePlayHandle(handles[0]);  // the oldest staged handle: the tail of the list
+		engine->removePlayHandle(handles[2]);  // the newest staged handle: the head of the list
+		engine->renderStageNoteSetup();
+
+		const bool tailDestroyed = destroyed[0].load() == 1;
+		const bool headDestroyed = destroyed[2].load() == 1;
+		const bool keptPromoted = engine->m_playHandles.contains(handles[1]);
+		const bool keptAlive = destroyed[1].load() == 0;
+
+		// Leak-free cleanup in both the red and the green run.
+		for (DeferredTrackHandle* handle : handles)
+		{
+			if (!engine->m_playHandles.contains(handle)) { continue; }
+			engine->m_playHandles.removeAll(handle);
+			handle->audioBusHandle()->removePlayHandleUnderEngineChangeLock(handle);
+			delete handle;
+		}
+		engine->m_playHandles.clear();
+		QVERIFY2(tailDestroyed, "the staged tail handle survived its queued removal");
+		QVERIFY2(headDestroyed, "the staged head handle survived its queued removal");
+		QVERIFY2(keptPromoted && keptAlive, "the staged handle that was not removed was not promoted");
+	}
+
 	void capacityDeferredHandleIsCanceledByTypeRemoval()
 	{
 		DeferredScenario scenario;
