@@ -3376,6 +3376,9 @@ tests/src/gui/TrackViewDeferredLifetimeTest.cpp
 tests/src/gui/RackDeferredLifetimeTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
 tests/src/core/TrackOffsetTest.cpp
+# cluster gui-1202-session-c-sfz-player-instrument-b01: a double click on an instrument
+# browser row loads it on a new track (the press no longer starts the drag).
+tests/src/gui/PluginBrowserRowTest.cpp
 tests/src/gui/PluginControlDialogsTest.cpp
 tests/src/gui/MixerWindowsTest.cpp
 tests/src/gui/SurroundPannerTest.cpp
