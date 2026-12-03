@@ -211,14 +211,16 @@ void populateCustomiseExtras(QMenu* menu)
 {
 	menu->addSeparator();
 	QMenu* theme = menu->addMenu(QObject::tr("Theme"));
+	// 0.5.0 L14 (Q050-235): the touch workspace - larger launcher targets. It applies at once, so it heads the submenu
+	// under its own heading, apart from the choices below it that apply from the next start. Ticked from the
+	// preference in force, so reopening the submenu says which workspace is drawn now.
+	theme->addSection(QObject::tr("Applies at once"));
+	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"),
+		[] { return QJsonValue(appearance::options().workspace); });
 	// Theme 20: a section heading, not an entry - it runs nothing, so it declares no command.
 	theme->addSection(QObject::tr("Changes apply at the next start"));
 	choices(theme, QObject::tr("Palette"), QStringLiteral("window.appearance"), QStringLiteral("palette"),
 		[] { return QJsonValue(appearance::options().palette); });
-	// 0.5.0 L14 (Q050-235): the touch workspace - larger launcher targets - chosen beside the palette; one command.
-	// Ticked from the preference in force, so reopening the submenu says which workspace the next start draws.
-	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"),
-		[] { return QJsonValue(appearance::options().workspace); });
 	// 0.5.0 UX decision (theme 23): one global zoom sizes everything; accessible mode replaces the density presets.
 	QMenu* zoom = theme->addMenu(QObject::tr("Interface Zoom"));
 	for (const int percent : {75, 100, 125, 150, 175, 200})

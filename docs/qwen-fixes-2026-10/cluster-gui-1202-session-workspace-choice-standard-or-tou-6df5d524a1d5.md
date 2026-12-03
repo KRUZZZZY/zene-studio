@@ -1,76 +1,104 @@
-FALSE-POSITIVE
+FIXED
 
-# Cluster gui-1202-session-workspace-choice-standard-or-tou-6df5d524a1d5: Touch workspace applies at the next start, by documented contract
+# Cluster gui-1202-session-workspace-choice-standard-or-tou-6df5d524a1d5: the workspace choice re-sizes the open launcher at once
 
-No product file changes. This is the same observation as cluster
-`gui-1201-session-c-theme-workspace-touch-b01-005dcb217181`
-(`docs/qwen-fixes-2026-10/cluster-gui-1201-session-c-theme-workspace-touch-b01-005dcb217181.md`, FALSE-POSITIVE /
-ALREADY-FIXED), re-checked here against the code on this branch.
+Round 1 closed this as FALSE-POSITIVE on the strength of the documented next-start contract. The reviewer sent it
+back: the owner's acceptance criterion says choosing Touch or Standard must change the running layout, in both
+directions, so the contract itself was the defect. This round implements the immediate switch for the controls that
+use the workspace, and updates the timing information and the existing coverage that asserted the old contract.
 
-What the sweep saw: choosing Touch ticked Touch, and the window "appeared unchanged". Both halves match the
-specified behaviour: the tick moves at once (the real defect, fixed earlier), and the layout does not change until
-the next start.
+## Decision: REAL
 
-## Evidence (file:line, read this session)
+Before: `tokens::touchWorkspace()` read `appearance::startedWith().workspace` once into a function-local static
+(`src/gui/shell/DesignTokens.cpp`, base `:262-266`), and `SessionGridView` sized its buttons once at construction
+(`makeButton`, base `src/gui/SessionGridView.cpp:121-127`). A choice was saved and ticked, and nothing on screen moved.
+The workspace has exactly one consumer, `tokens::tapTargetSize()`, and that has exactly two call sites, both in the
+clip launcher (`SessionGridView.cpp` Undo Replace button and `sizeButton`), so "the existing layout" is the launcher.
 
-1. The contract is declared where the option lives. `include/Appearance.h:51-56`: the workspace "is kept in
-   ui/workspace and, like the rest, applies from the next start. Each applies from the next start."
-2. Every `window.appearance` reply says so. `src/core/Appearance.cpp:154-159` (`applyTiming`) returns
-   `applies: next_start`, `restart_required: true` and an `applies_note`; `src/core/Appearance.cpp:167-176` adds
-   `restart_pending` measured against `startedWith()`.
-3. The menu says so in the submenu being used. `src/gui/WorkspaceMenus.cpp:215`:
-   `theme->addSection(tr("Changes apply at the next start"))`, directly above Palette, Workspace and Accessible Mode
-   (`:216-229`). The finding's own text quotes this ("The submenu labels these choices as applying at the next start").
-4. The read-once is shared by every appearance option, not a workspace slip. `src/gui/shell/DesignTokens.cpp:206`
-   (palette), `:247` (accessible mode) and `:264` (touch workspace) all read `appearance::startedWith()` once.
-5. Existing checks assert the contract: `tests/src/gui/WorkspaceAccessTest.cpp:184` (`applies == next_start`) and
-   `tests/control-touch-workspace.py:103` (`applies == "next_start"`, `restart_required`). A live switch would mean
-   editing those, which this job may not do.
-6. The only consumers of the touch size are the clip launcher: `tapTargetSize()` is called at
-   `src/gui/SessionGridView.cpp:88` and `:126`, nothing else under `src/`. The main window outside the launcher never
-   changes with this option, restart or not.
-7. The tick the sweep did see is the earlier fix (cluster
-   `gui-1129-session-workspace-choice-standard-or-tou-34b5e30a245f`, commit `74105cbd47`, an ancestor of this
-   branch: `git merge-base --is-ancestor 74105cbd47 HEAD` EXIT=0). Its regression test passes below.
+## The fix (cause, not symptom)
 
-Making the workspace apply live would be a feature change. It would contradict the header contract and two existing
-checks, and would make Workspace behave differently from Palette and Accessible Mode, which share the read-once
-design. That decision belongs to the owner; I did not make it. If the owner wants live switching, it needs its own
-job (re-layout of controls that cached `tapTargetSize()` at construction, updated `applyTiming`, and revised tests).
+| File | Change |
+| --- | --- |
+| `src/gui/shell/DesignTokens.cpp`, `include/DesignTokens.h` | `touchWorkspace()` reads `appearance::options().workspace` each call: the workspace in force, not the one this run started with. Palette and accessible mode still read once. |
+| `include/Appearance.h`, `src/core/Appearance.cpp` | `addWorkspaceListener(owner, fn)` / `removeWorkspaceListener(owner)`. `setOptions` calls the listeners after it saved the config, only when the workspace changed. `window.appearance`, its undo and its redo all reach `setOptions`, so all three notify. `toJson` gains `workspace_applies: "now"`; `restart_pending` no longer counts the workspace (it compares everything else with `startedWith()`). `applyTiming()` is unchanged: it still speaks for the zoom, palette, accessible mode and colours, which do apply from the next start. |
+| `include/SessionGridView.h`, `src/gui/SessionGridView.cpp` | `sizeButton` (the one sizing rule `makeButton` used) and `applyTapTargets`, which re-sizes Undo Replace, Stop All and every cell, scene button and stop button already built. The view registers the listener in its constructor and removes it in its destructor. Buttons built later (a grid rebuild) take the live value through `makeButton`. |
+| `src/gui/ControlCommandsHelp.cpp` | The "Appearance saved ... applies the next time Zene Studio starts" notice is skipped when only the workspace changed. The command description says the workspace applies at once and the other three apply from the next start. |
+| `src/gui/WorkspaceMenus.cpp` | Customise > Theme: Workspace sits first under its own heading "Applies at once"; Palette, Interface Zoom, Accessible Mode and Colours stay under "Changes apply at the next start". |
+| `docs/050-features/Q050-235.1.md` | The feature note says the workspace is live. |
+
+Siblings checked: every other consumer of `touchWorkspace()` / `tapTargetSize()` (the two launcher sites only, found
+with `multi_grep`), `PerformView` (own `m_stopAll`, never calls `tapTargetSize()`), and the other writer of
+`ui/workspace` (only `appearance::setOptions`; the settings catalogue has no entry for it). No control command was
+added (`ControlCommandsSnapshot` passes). Nothing runs on the audio thread: `setOptions` and the listeners are
+interface-thread code (a control command's handler). The listener list is touched on that thread only; there is no
+lock to take. Local TSan does not run on this box, so that is by reasoning, not by measurement.
+
+Old data: an absent or unreadable `ui/workspace` still reads `standard` (`options()` is unchanged), a config saved by
+the old build loads as before, and a restart reads the same saved choice.
+
+## Regression test
+
+`tests/src/gui/TouchWorkspaceTest.cpp`, new slot `theRunningLauncherFollowsTheMenuChoice`. It opens a real
+`SessionGridView` in the touch workspace, builds the real Customise menu (`populateCustomiseExtras`), **triggers
+Customise > Theme > Workspace > Standard**, delivers the pending `LayoutRequest` events (`sendPostedEvents`, no timer or
+wait), and asserts every launcher button (cells, scene buttons, stop buttons, Stop All, Undo Replace) is below 44 px;
+it triggers Touch and asserts all are at least 44 x 44 again; then Standard, then one `control.undo`, which
+re-enlarges them. The test uses only API that exists on the branch base, so with the whole product change reversed it
+builds and fails on its behaviour assertion.
+
+Existing coverage updated to the requested contract (assertions otherwise untouched):
+- `TouchWorkspaceTest::theMenuChoosesTheWorkspaceThroughTheCommand`: after Standard, `touchWorkspace()` is false,
+  `workspace_applies == "now"` and `restart_pending` is false (was: still touch, restart pending).
+- `WorkspaceAccessTest::theWorkspaceIsAnAppearanceFieldOfItsOwn`: `workspace_applies == "now"`, `restart_pending` false.
+  `everyThemeReplySaysWhenItApplies` (`applies == next_start` for the other options) is unchanged and passes.
+- `tests/control-touch-workspace.py`: the socket check says `workspace_applies == "now"` with no restart pending, and
+  a new driver step (below).
 
 ## Commands and results (logs in the run's log folder)
 
-| Command | Result |
-| --- | --- |
-| `cmake --build build --target zene TouchWorkspaceTest WorkspaceAccessTest -j4 > build-1.log 2>&1` | EXIT=0 |
-| `cd build/tests && ctest -R '^(TouchWorkspaceTest\|WorkspaceAccessTest)$' --output-on-failure > test-1.log 2>&1` | EXIT=0, 2/2 passed |
-| `cd build/tests && ctest -R '^ControlTouchWorkspace$' --output-on-failure > test-2.log 2>&1` | EXIT=0, 1/1 passed (socket-level: `next_start`, `restart_required`, value persisted across a real restart) |
-| `python3 .../qwen/feature_check.py <worktree> > gates-1.log 2>&1` | EXIT=0, RESULT: PASS (8 of 8 gates PASS) |
+| Step | Command | Result |
+| --- | --- | --- |
+| RED (first, test before the fix) | `cmake --build build --target TouchWorkspaceTest -j4 > build-red.log`; `cd build/tests && ctest -R '^TouchWorkspaceTest$' --output-on-failure > test-red.log` | build EXIT=0, test EXIT=8: `theRunningLauncherFollowsTheMenuChoice ... 'launcherIsStandard(view)' returned FALSE` |
+| 4b reverse | `git diff -- <the 8 product files> > fix.patch && git apply -R fix.patch` | EXIT=0 |
+| 4b RED (final diff) | `cmake --build build --target zene TouchWorkspaceTest -j4 > build-red-3.log`; `ctest -R '^TouchWorkspaceTest$' > test-red-3.log` | build EXIT=0, test **EXIT=8**: `theRunningLauncherFollowsTheMenuChoice() 'launcherIsStandard(view)' returned FALSE`, `TouchWorkspaceTest.cpp(257)` (four later slots also fail from the leaked standard workspace: their assertions then read the unfixed state) |
+| 4b re-apply | `git apply fix.patch` | EXIT=0 |
+| 4b GREEN | `cmake --build build --target zene WorkspaceAccessTest AppearanceStartupTest TouchLayoutTest TrackGripContrastTest SessionGridViewTest SessionGridRecordTest TouchWorkspaceTest AccessibleShellSizingTest AgentSurfaceReportTest TouchInstrumentSurfaceTest -j4 > build-green-4.log`; `ctest -R '^TouchWorkspaceTest$' > test-green-4.log` | build EXIT=0, test **EXIT=0** (all slots pass) |
+| Family | `ctest -R '^(WorkspaceAccessTest\|AppearanceStartupTest\|TouchLayoutTest\|TrackGripContrastTest\|SessionGridViewTest\|SessionGridRecordTest\|AccessibleShellSizingTest\|AgentSurfaceReportTest\|TouchInstrumentSurfaceTest\|ControlTouchWorkspace\|ControlAccessibleShell\|ControlCommandsSnapshot)$' > test-family-3.log` | EXIT=0, 12 of 12 passed |
+| GUI driver | `QT_QPA_PLATFORM=offscreen python3 tests/control-touch-workspace.py build/zene logs/shots > driver-4.log` | EXIT=0 ("every check held") |
+| Gates | `python3 .../qwen/feature_check.py <worktree> > gates-2.log` | EXIT=0, RESULT: PASS (8 of 8). (`gates-1.log` was EXIT=1: a file-length item and two Python complexity items of mine; fixed, then rerun.) |
 
-No red/green run: nothing was changed, so there is no fix to reverse. No GUI change, so no screenshot.
+GUI driver: the real `zene` binary, one process, clip launcher open with a 2 x 2 grid. `window.screenshot` before and
+after `window.appearance {"workspace": "touch"}` and again after `{"workspace": "standard"}`. The check compares the
+window body (below the transport bar, above the status bar, which hold the clock and CPU meter) pixel by pixel after
+the picture stops changing: touch differs from standard, and standard-again equals standard exactly. Files:
+`logs/shots/touch-workspace-1-standard.png` (sha256 `90d3f081...9960`), `...-2-touch.png` (`e6e088c4...7b24`),
+`...-3-standard-again.png` (`13f780fa...8ad8a69`; its whole-file hash differs from shot 1 only in the CPU meter in the
+bar the check excludes). I looked at the touch shot: the launcher shows the two columns, Stop buttons, scene
+buttons and Stop all, spaced out at the taller size.
+
+Not verified: a real display. Everything ran under `QT_QPA_PLATFORM=offscreen`.
 
 ## Self-check
 
-- Verdict backed by code and contract: items 1-6 above, each read this session.
-- Red/green with the product change reverted: not applicable, no product change exists (FALSE-POSITIVE).
-- Determinism: no new test; the cited existing tests use the in-process command registry and a real-restart socket
-  transcript, no sleeps added.
-- Fix complete / siblings: no fix. Siblings checked for the contract: palette (`DesignTokens.cpp:206`), accessible
-  mode (`:247`), workspace (`:264`) all read `startedWith()` once.
-- Collateral damage: none possible, nothing changed; saved configs load as before.
-- Intended contract for FALSE-POSITIVE: `include/Appearance.h:55-56`, `src/core/Appearance.cpp:154-159`,
-  `src/gui/WorkspaceMenus.cpp:215`.
-- Regression test: not applicable to FALSE-POSITIVE; the existing tests in the table already pin the contract and
-  pass.
-- Skips added to any test: none (no test changed).
-- New functions / CCN: none. No product or test file edited.
-- Registration (`tests/fork-sources.txt`, `tests/upstream-modifications.txt`): nothing to register, no source file
-  added or changed.
-- Realtime / undo / control commands: untouched; no command added.
+- The regression test FAILS with the product change reversed and PASSES with it: reversed, `ctest -R '^TouchWorkspaceTest$'`
+  EXIT=8 (`test-red-3.log`); applied, EXIT=0 (`test-green-4.log`), commands in the table above.
+- Deterministic: no timers, sleeps or races. The seam is the notification itself (`setOptions` calls the listener
+  synchronously) plus `QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest)` to deliver layout work the
+  size change posted. The Python driver waits for the picture to settle in a bounded loop (it is a socket driver; the
+  unit test is the regression).
+- Fix at the cause and complete: the cause is a read-once value plus build-once sizing. Both are changed; the only
+  consumers of `touchWorkspace()`/`tapTargetSize()` are the launcher's two sites; the undo/redo routes go through
+  `setOptions`, so they notify too (asserted in the test).
+- No collateral damage: absent/invalid `ui/workspace` still reads `standard`; old configs load as before; palette, zoom
+  and accessible mode still apply from the next start with unchanged replies (`applies`, `restart_required`,
+  `applies_note`); `ControlCommandsSnapshot` passes; no command added; no audio-thread code touched.
+- Verdict is FIXED, so no code-reference-only claim is made.
 
 ## Other findings
 
-- None.
+- `window.toggle` takes `editor`, not `panel` (`window.toggle {"panel": "launcher"}` answers invalid_args); noted while
+  writing the driver, not changed.
 
-Delegation: none. Haiku and DeepSeek were both unavailable this session (rate-limited / stalled), so I ran the
-builds, tests and searches myself.
+Delegation: Haiku ran five of the build-and-test runs (RED, GREEN, wider family) and reported their exit codes and
+failing lines, which I checked against the logs; its five starts were spent before the last red/green cycle, which I
+ran myself. DeepSeek was not used.
