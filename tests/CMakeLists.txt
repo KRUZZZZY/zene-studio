@@ -400,6 +400,12 @@ src/core/ControlPathRulesTest.cpp
 	# it pushed no undo step. Needs a real Engine: the checkpoints are the
 	# Track/Clip journal steps ProjectJournal owns.
 	src/core/ControlSampleOperatorTest.cpp
+	# cluster new-p17-25: sample.generate's ignored arguments - silence accepts
+	# the amplitude and frequency it never reads (one undo step, all-zero
+	# frames), while the tone/white/pink kinds keep the typed 0..1 refusal with
+	# no undo step. A second binary because the file-length ratchet is not
+	# moved for a fix.
+	src/core/ControlSampleGenerateArgsTest.cpp
 	# The sample bakers' NaN and non-finite guards (new-p22-66): NaN gain_db and
 	# target_db, a subnormal peak whose scale overflows float, and an infinite
 	# source sample - each refused before any checkpoint, with no undo step.
@@ -3440,6 +3446,12 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# so a targeted build has to bring that module up first.
 	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
+	endif()
+	# cluster gui-1201: the reported-session case adds a ReverbSC to the master channel and loads the
+	# repository's own kick sample, found by the compiled-in source root.
+	if(LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
+		add_dependencies(${LMMS_TEST_NAME} reverbsc)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 	endif()
 	# WF-033: UndoHistoryPersistenceTest's full undo round-trip needs the real instrument
 	# in its baseline, so a targeted build must provide the module before ctest runs.
@@ -8331,6 +8343,16 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
+	# gui-1203 B17: a bounced audio clip is left out of a DAWproject export; the reply counts it
+	# (the number File > Export DAWproject turns into its notice), driven on the real windowed binary.
+	add_test(NAME ControlDawProjectExportLoss
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-dawproject-export-loss.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlDawProjectExportLoss PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
 	# Structural undo (0.3.0, feature row 75 / task #664): track add / remove /
 	# move and effect add / remove are journalled, and ONE control.undo restores
 	# them - INCLUDING a deleted track WITH ITS CLIPS. It is driven END TO END
@@ -9444,6 +9466,10 @@ set_tests_properties(ControlRecordingRoutesTest PROPERTIES
 # Engine and undoes them through control.undo, which wants a real Qt platform
 # plugin even though nothing opens a window.
 set_tests_properties(ControlSampleOperatorTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p17-25: same shape - a real Engine, a real track/clip journal and
+# control.undo, so it wants a real Qt platform plugin though it opens no window.
+set_tests_properties(ControlSampleGenerateArgsTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControlSampleBakeGuardTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

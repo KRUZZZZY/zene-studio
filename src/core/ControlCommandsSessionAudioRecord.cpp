@@ -219,6 +219,10 @@ ControlResult armAndLaunch(SessionModel& model, Song& song, int track, int scene
 		const QString problem = clockSyncProblem();
 		if (!problem.isEmpty()) { return ControlResult::failure(ControlErrorKind::Refused, problem); }
 	}
+	// 4927: the whole grid's content plus the launch must fit the bounded queue BEFORE the take is armed or anything
+	// is published. The model thread is the queue's only producer, so room seen now is room for every push below;
+	// without this a partly dropped publish still ended in a successful launch against incomplete content.
+	if (!launchFitsQueue(model, song, 1, &error)) { return error; }
 	AudioEngine* engine = Engine::audioEngine();
 	recorder.arm(track, scene, length, engine->inputSampleRate(), engine->recordingLatencyFrames(), syncClock);
 	const LaunchRequest request = launchRequestOf(model, model.slot(track, scene), args);

@@ -54,7 +54,9 @@ public:
 	virtual void load(const QDomElement& element) = 0;
 	virtual void clear() = 0;
 
-	//! Add @a section (owned by its caller, alive for the process) to the registry; idempotent.
+	//! Add @a section (owned by its caller, alive for the process) to the registry; idempotent. A section whose
+	//! elementName() is already taken by another registered one is refused and reported: the loader restores only
+	//! the first section that answers to a name, so the second one's state would be saved and never read back.
 	static void registerSection(ProjectSection* section);
 	static const std::vector<ProjectSection*>& sections();
 	//! Song::clearProject's hook: every registered section back to empty.

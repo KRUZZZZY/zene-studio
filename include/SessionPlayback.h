@@ -141,10 +141,13 @@ struct SessionSlotPlayback
 class SessionScheduler;
 class SessionModel;
 
-/*! Publishes every non-empty MIDI cell of \a model to \a scheduler, so a launch
+/*! Publishes every non-empty cell of \a model to \a scheduler, so a launch
  *  of any of them renders. MODEL THREAD (it reads the session model, which the
  *  audio thread may not). Returns how many cells were queued; a cell whose
  *  queue push failed is left unpublished and renders nothing, as before.
+ *  EMPTY cells are not pushed (4927: the queue is bounded, the grid is not); a cell
+ *  that lost its content is published by syncSessionLauncher when it is edited.
+ *  sessionContentCommandCount() is how many pushes a call needs.
  *
  *  Publishing the whole grid rather than only the cell being launched is what
  *  makes Follow Actions work: a chain fires on the audio thread and chooses a
@@ -153,6 +156,9 @@ class SessionModel;
  *  a stale pattern; an audio cell publishes its clip instead (WF-055,
  *  include/SessionAudioCells.h), loaded here on the model thread. */
 int publishSessionSlotContent( SessionScheduler& scheduler, const SessionModel& model ) noexcept;
+
+//! 4927: the queue entries publishSessionSlotContent( model ) will take - one per non-empty cell. MODEL THREAD.
+std::size_t sessionContentCommandCount( const SessionModel& model ) noexcept;
 
 class ClipSlot;
 
