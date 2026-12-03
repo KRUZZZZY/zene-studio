@@ -30,7 +30,11 @@ Red/green design note: the notice function is new, so a revert of the whole chan
 - Local TSan unavailable; the change is GUI-thread only.
 
 ## Self-check
-Answered from the evidence above: verdict REAL with file:line; test red (EXIT=8) without the fix and green (EXIT=0) with it; no test skips added; new functions are small (CCN well under 10, complexity gate PASS); no registration lists needed changes (fork-sources gate PASS); no audio-thread, undo or command change.
+- Red/green: fix reverted -> `ctest -R TrackRenderMenuTest` EXIT=8 (test-4.log); fix applied -> EXIT=0 (test-5.log, test-6.log).
+- Deterministic: the test uses no timers or sleeps; it drives the real `dawproject.export` on a fresh in-process song into a QTemporaryDir and passes the reply to a pure function. The GUI driver waits on socket replies only.
+- Complete: the only caller that dropped the reply was the Export action (`TrackRenderMenu.cpp`); import already showed its notice and now shares `showNotice` (same text, same unattended `qWarning`). The sibling loss (automation clips) is reported too. Other callers of `dawproject.export` (agents, MCP) already receive `loss` in the reply.
+- No collateral damage: no change to file format, loading, saved data, core or commands; a clean export (both counts 0) shows nothing, as before.
+- Verdict is REAL, not ALREADY-FIXED/FALSE-POSITIVE.
 
 Delegation: Haiku ran the red build/test, the green + revert-proof sequence, and the zene build + GUI driver run (three starts); I wrote the code, test, driver, report and commit.
 
