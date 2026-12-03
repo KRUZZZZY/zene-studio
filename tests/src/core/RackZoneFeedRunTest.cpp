@@ -262,6 +262,43 @@ private slots:
 		m_track->silenceAllNotes();
 	}
 
+	void aNoteThatIsNotSoundingAddsNoInstrumentBufferToItsChain()
+	{
+		Rack& rack = rackUnderTest();
+		rack.zones().addZone(zoneOver(50, 70, kDrivenChain));
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+
+		NotePlayHandle* sounding = startNote(m_track, 60);
+		NotePlayHandle* muted = startNote(m_track, 62);
+		NotePlayHandle* notYet = startNote(m_track, 64);
+		QVERIFY(sounding && muted && notYet);
+		playOnePeriod(sounding);
+		playOnePeriod(muted);
+		notYet->setOffset(fpp * 2);  // starts in a later period: it has played nothing yet
+		playOnePeriod(notYet);
+		QVERIFY(RackZoneFeed::noteOf(sounding, fpp).sounding);
+		QVERIFY(!RackZoneFeed::noteOf(notYet, fpp).sounding);
+		// Muted after its render (a stale, nonzero buffer): the zones must not hear it.
+		muted->mute();
+		QVERIFY(!RackZoneFeed::noteOf(muted, fpp).sounding);
+		QVERIFY(fillOwnBuffer(sounding, 0.125f));
+		QVERIFY(fillOwnBuffer(muted, 0.5f));
+		QVERIFY(fillOwnBuffer(notYet, 0.5f));
+
+		std::vector<SampleFrame> scratch(static_cast<std::size_t>(fpp), SampleFrame{});
+		int gains = 0;
+		PlayHandleList handles{sounding, muted, notYet};
+		QVERIFY(RackZoneFeed(&rack).run(handles, scratch, [&] { ++gains; }));
+		QCOMPARE(gains, 1);
+		auto bus = currentBus();
+		rack.processAudioBuffer(bus);
+		QCOMPARE(bus.trackChannelPair(0)[0][0], 0.125f);  // only the sounding note's buffer
+		QCOMPARE(bus.trackChannelPair(0)[fpp - 1][1], 0.125f);
+		// All three are claimed, so all three buffers are released either way.
+		QVERIFY(sounding->buffer().empty() && muted->buffer().empty() && notYet->buffer().empty());
+		m_track->silenceAllNotes();
+	}
+
 	void aZonesSamplePlaysForASoundingNoteInsteadOfTheInstrument()
 	{
 		Rack& rack = rackUnderTest();
