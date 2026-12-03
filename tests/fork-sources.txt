@@ -4355,3 +4355,10 @@ src/core/ControlHistoryWalk.h
 tests/src/gui/MixerPopOutFitTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.md
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
+# cluster gui-1203-session-b-accessible-mode-large-targets (2026-12, GUI sweep 050/m0-train-61): in accessible mode
+# the shell's layout minimum came out taller than the screen (the 44 px targets, the region tabs and the docked note
+# editor), and Qt grows a window to its minimum, so the window opened 1600x1055 on a 1600x1000 display with its
+# bottom controls cut. The main window now never needs more room than the screen it opens on (fork-NEW regression,
+# real application in accessible mode over a 1366x768 screen).
+tests/src/gui/MainWindowScreenFitTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1203-session-b-accessible-mode-large-targets--3b4bd1c257a9.md
