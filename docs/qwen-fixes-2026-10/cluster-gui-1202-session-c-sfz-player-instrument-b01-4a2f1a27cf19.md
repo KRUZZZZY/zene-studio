@@ -129,7 +129,8 @@ track's view is laid out before the proof capture.
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py $W` - `gates-1.log` | 0 (all eight rows PASS; `RESULT: PASS`) |
 | GUI proof | `cd build/tests && ZENE_GUI_PROOF_DIR=$L/gui-proof ./PluginBrowserRowTest` - `gui-harness-1.log` | 0 |
 
-Rerun at the committed tree (HEAD `e67c969259`, the commit the proof manifest names), so the
+Rerun at the tree committed as `e67c969259` - the commit that holds the product fix and this test;
+the report and the proof manifest are committed on top of it, with no product change after - so the
 evidence is anchored to what the branch holds rather than to the working tree:
 
 | Step | Command | EXIT |
