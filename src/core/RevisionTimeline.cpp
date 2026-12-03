@@ -227,8 +227,10 @@ bool applyAutosaveIdentity(const QString& projectPath, RevisionEntry* entry)
 	if (from.isEmpty()) { return true; }
 	// The same path rule decideRecovery() applies, decided by the file system's
 	// case rule: two spellings of one file are one project, and reading them as
-	// two hides this project's own autosave from its timeline.
-	return ProjectRecovery::sameProjectPath(from, projectPath, ProjectRecovery::platformPathCase());
+	// two hides this project's own autosave from its timeline. The SAME file
+	// reached through a symlink is that one project too - a link is not a copy.
+	return ProjectRecovery::sameProjectPath(from, projectPath, ProjectRecovery::platformPathCase())
+			|| ProjectRecovery::pathsResolveToTheSameFile(from, projectPath);
 }
 
 //! Newest first; ties keep the artefact order the list was built in, so the
