@@ -3443,6 +3443,12 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
+	# cluster gui-1201: the reported-session case adds a ReverbSC to the master channel and loads the
+	# repository's own kick sample, found by the compiled-in source root.
+	if(LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
+		add_dependencies(${LMMS_TEST_NAME} reverbsc)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+	endif()
 	# WF-033: UndoHistoryPersistenceTest's full undo round-trip needs the real instrument
 	# in its baseline, so a targeted build must provide the module before ctest runs.
 	if(LMMS_TEST_NAME STREQUAL "UndoHistoryPersistenceTest")
