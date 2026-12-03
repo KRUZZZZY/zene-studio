@@ -902,8 +902,14 @@ bool MainWindow::mayChangeProject(bool stopPlayback)
 		| QMessageBox::Discard
 		| QMessageBox::Cancel;
 
-	auto mb = QMessageBox{QMessageBox::Question, title, text, buttons, this};
-	int answer = mb.exec();
+	int answer = QMessageBox::Cancel;
+	{
+		auto mb = QMessageBox{QMessageBox::Question, title, text, buttons, this};
+		answer = mb.exec();
+	}
+	// A closed modal box leaves no active window, and the application-wide Undo shortcut only fires
+	// while one of the application's windows is active: hand focus back before anything else runs.
+	activateWindow();
 
 	if( answer == QMessageBox::Save )
 	{
@@ -1066,6 +1072,10 @@ void MainWindow::openProjectFile(const QString& path)
 	{
 		QMessageBox::warning( this, tr( "Project not opened" ), refusal );
 	}
+	// The load can raise windows of its own (the missing-devices notice shows itself and takes the
+	// active window; the refusal box above does the same): the shortcut for Undo only reaches the
+	// displaced session while this window is the active one, so every open path ends here.
+	activateWindow();
 }
 
 
@@ -1075,17 +1085,28 @@ void MainWindow::openProject()
 {
 	if( mayChangeProject(false) )
 	{
-		FileDialog ofd( this, tr( "Open Project" ), "", tr( "Zene Studio (*.mmp *.mmpz)" ) );
+		// The dialog lives only inside this lambda: it is gone before focus is handed back below.
+		const QString file = [this]() -> QString
+		{
+			FileDialog ofd( this, tr( "Open Project" ), "", tr( "Zene Studio (*.mmp *.mmpz)" ) );
 
-		ofd.setDirectory( ConfigManager::inst()->userProjectsDir() );
-		ofd.setFileMode( FileDialog::ExistingFiles );
-		if( ofd.exec () == QDialog::Accepted &&
-						!ofd.selectedFiles().isEmpty() )
+			ofd.setDirectory( ConfigManager::inst()->userProjectsDir() );
+			ofd.setFileMode( FileDialog::ExistingFiles );
+			if( ofd.exec() == QDialog::Accepted && !ofd.selectedFiles().isEmpty() )
+			{
+				return ofd.selectedFiles()[0];
+			}
+			return QString();
+		}();
+		// Chosen or cancelled, the closed file dialog leaves no active window: Ctrl+Z (the displaced
+		// session after an Open, or the previous edit after a cancel) needs this window active.
+		activateWindow();
+		if( !file.isEmpty() )
 		{
 			Song *song = Engine::getSong();
 
 			song->stop();
-			openProjectFile( ofd.selectedFiles()[0] );
+			openProjectFile( file );
 		}
 	}
 }
