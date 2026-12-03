@@ -205,6 +205,8 @@ pub enum Command {
     Studio(crate::studio::StudioCmd),
     /// The shell (wave 3, W10, `w10.rs`): manual and context help, views, floating panels, clock, track manager.
     W10(crate::w10::W10Cmd),
+    /// The shell, wave 4 (W16, `w16.rs`): the item lists.
+    W16(crate::w16::W16Cmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -636,6 +638,15 @@ pub static ACTIONS: &[Action] = &[
     act("window.library", "Library Browser", M::Window, None, "The engine's library by source and folder: tags, categories, collections, history, similar sounds, Send to, and the instrument plug-ins with favourites and folders", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Library))),
     act("window.tools", "Tools", M::Window, None, "Every tool that opens in a panel of its own (the footer's Tools button)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::ToolsMenu))),
     act("window.crosshair", "Crosshair Cursor", M::Window, None, "A vertical and a horizontal guide through the pointer across the arranger (the engine's view.crosshair)", C::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::Crosshair))),
+    // ---- W16 (wave 4): the project notes (notes.rs) and the item lists (w16.rs) ----
+    act("file.project_notes", "Project Notes", M::File, None, "The free text the project carries: read, edited and saved into the project (one undo step)", C::W16(crate::w16::W16Cmd::Show(crate::w16::Tab::Notes))),
+    div(act("window.item_list", "Item List", M::Window, ctrl_shift('b'), "The items of the canvas in use as an editable table: the open clip's notes while the piano roll shows, else the arrangement's clips. Again closes it", C::W16(crate::w16::W16Cmd::List(None)))),
+    act("window.item_list_clips", "Item List: Clips", M::Window, None, "The arrangement's clips as a table: start and length typed or stepped, Insert, Delete, the selection shared with the arranger", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Clips)))),
+    act("window.item_list_notes", "Item List: Notes", M::Window, None, "The open clip's notes as a table: start, pitch, length and velocity typed or stepped, Insert, Delete, the selection shared with the piano roll", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Notes)))),
+    act("window.item_list_controller", "Item List: Controller Points", M::Window, None, "The piano roll's controller lane as a table: each point's position and value typed or stepped, Insert, Delete; one engine step for the whole lane", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Controller)))),
+    act("window.item_list_automation", "Item List: Automation Points", M::Window, None, "The shown automation lane's points as a table: position and value (a share of the parameter's range) typed or stepped, the stored value beside it", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Automation)))),
+    act("window.item_list_comp", "Item List: Comp Segments", M::Window, None, "The take lanes' comp as a table: each segment's start, end and lane typed or stepped; Insert splits a segment, Delete gives it to its neighbour's lane", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Comp)))),
+    act("window.item_list_xy", "Item List: XY Pad Axes", M::Window, None, "The XY pad's two axes as a table: each macro's value typed or stepped a hundredth", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Xy)))),
 ];
 
 /// Why the loop controls do nothing on an engine that cannot report its loop.
@@ -772,6 +783,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         id if id.starts_with("proj.") => C::Proj(crate::proj::parse(id, rest)?),
         id if id.starts_with("pt.") => C::Pt(crate::ptools::parse(id, rest)?),
         id if id.starts_with("studio.") => crate::studio::parse(id, rest)?,
+        id if crate::w16::parse(id, rest.trim()).is_some() => crate::w16::parse(id, rest.trim()).unwrap_or_else(|| Err(String::new()))?,
         id if crate::w10::parse(id, rest.trim()).is_some() => crate::w10::parse(id, rest.trim()).unwrap_or_else(|| Err(String::new()))?,
         id if crate::w7_ui::parse(id, rest).is_some() => crate::w7_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?,
         id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
@@ -1280,6 +1292,7 @@ impl App {
             C::W7(c) => self.run_w7(c),
             C::Studio(c) => self.run_studio(c),
             C::W10(c) => self.run_w10(c),
+            C::W16(c) => self.run_w16(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

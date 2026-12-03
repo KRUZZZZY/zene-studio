@@ -138,6 +138,9 @@ mod hosting;
 /// W9: a layer instrument's parameters (`plugin.param_*` with plug-in `layer-<n>`).
 #[cfg(unix)]
 mod layers;
+// Wave 4, W16: the project notes.
+#[cfg(unix)]
+pub mod w16;
 
 #[cfg(unix)]
 pub use imp::*;

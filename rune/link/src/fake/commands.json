@@ -7662,6 +7662,9 @@
 },
 "project": {
 "type": "string"
+},
+"reload": {
+"type": "boolean"
 }
 },
 "required": [
@@ -7669,7 +7672,7 @@
 ],
 "type": "object"
 },
-"description": "Restore one revision of the project OVER the file on disk, by the `id` revisions.list reports (rev0..rev2, 'backup', 'autosave', 'autosave_prev' or 'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, so the restore is itself recoverable - control.undo puts the ",
+"description": "Restore one revision of the project OVER the file on disk, by the `id` revisions.list reports (rev0..rev2, 'backup', 'autosave', 'autosave_prev' or 'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, so the restore is itself recoverable - control.undo puts the replaced file back, or, when there was no file on disk yet, removes the one this call created. Refused, typed and without writing anything, when the id names no revision, when the source exceeds the policy's 8 MiB per-revision cap, or when the live file does (its rotation would have to be bounded by the same cap, and a truncated project is a corrupt revision). The session in memory is NOT reloaded unless 'reload' is true: without it, call project.open afterwards to work on the restored bytes ('session_reloaded' false says so). With 'reload' true - only for the project that is open - the restored file is then opened as project.open opens it, so the session IS the revision ('session_reloaded' true, 'opened' carries project.open's reply) and unsaved edits are discarded as any open discards them; that call records no undo step, and the replaced file comes back with revisions.restore of 'rev0' with reload again.",
 "group": "revisions",
 "id": "revisions.restore",
 "mutating": true,
@@ -7686,6 +7689,9 @@
 "id": {
 "type": "string"
 },
+"opened": {
+"type": "object"
+},
 "recovered_by": {
 "type": "string"
 },
@@ -7694,6 +7700,9 @@
 },
 "revisions": {
 "type": "object"
+},
+"session_reloaded": {
+"type": "boolean"
 },
 "sha256": {
 "type": "string"
@@ -19177,8 +19186,76 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The project notes - the free text a project carries (File > Project Notes): 'html' is the rich text as the project file holds it, 'text' the same without markup (one line per paragraph or line break) and 'empty' whether there is any text. Read-only.",
+"group": "project",
+"id": "project.notes_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"empty": {
+"type": "boolean"
+},
+"html": {
+"type": "string"
+},
+"text": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"html": {
+"type": "string"
+},
+"text": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Replace the project notes: give exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says whether they differ from what was there. Saved with the project, with or without the interface; one undo step.",
+"group": "project",
+"id": "project.notes_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"empty": {
+"type": "boolean"
+},
+"html": {
+"type": "string"
+},
+"text": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 495,
+"count": 497,
 "proto": 1
 }

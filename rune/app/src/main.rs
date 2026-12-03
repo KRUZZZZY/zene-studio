@@ -118,6 +118,23 @@ mod w10_help;
 mod w10_lib;
 mod w10_lib_ui;
 mod w10_more;
+// W16 (wave 4): the reusable table, the item lists, the shell's wave-4 panels.
+mod table;
+mod item_list;
+mod item_list_more;
+mod notes;
+mod w16;
+mod w16_ui;
+#[cfg(test)]
+mod w16_tests;
+#[cfg(all(test, unix))]
+mod w16_file_tests;
+#[cfg(all(test, unix))]
+mod w16_more_tests;
+#[cfg(all(test, unix))]
+mod real_w16_tests;
+#[cfg(all(test, unix))]
+mod real_w16_file_tests;
 #[cfg(test)]
 mod w10_tests;
 #[cfg(test)]
@@ -492,6 +509,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         let mut wants = crate::desk_ui::wants(app);
         wants.extend(crate::speech::desk_wants(app));
         wants.extend(crate::w10::wants(app));
+        wants.extend(crate::w16::wants(app));
         app.engine.desk_want(&wants);
         let wants = crate::proj_ui::wants(app);
         app.engine.proj_want(&wants);
@@ -566,9 +584,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let mut wants = crate::desk_ui::wants(s);
     wants.extend(crate::speech::desk_wants(s));
     wants.extend(crate::w10::wants(s));
+    wants.extend(crate::w16::wants(s));
     s.engine.desk_want(&wants);
     // W10: keep-on-top asked of the window, ended tasks said, the smooth-scroll follow.
     changed |= crate::w10::poll(s, tx);
+    changed |= crate::w16::poll(s);
     // The Project panel's shown view says which reads it needs (W5); a requested system file dialog
     // is handed to Rune with this frame's Tx.
     let wants = crate::proj_ui::wants(s);
@@ -777,6 +797,10 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.palette.is_some() {
         return ui::palette_key(s, ev, tx);
+    }
+    // W16: a focused table's keys are its own (`table.rs`), never a project shortcut.
+    if tx.focused().is_some_and(|k| k.starts_with("tbl-")) && table::owns(ev) {
+        return false;
     }
     // W10: F1 (Help for This), Shift+F1 (What's This?), and Escape out of What's This? or the tool menu.
     if crate::w10::on_key(s, ev, tx) {

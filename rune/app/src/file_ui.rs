@@ -43,6 +43,7 @@ fn op_words(op: &FileOp) -> String {
         FileOp::Open(p) => format!("opening {}", p.display()),
         FileOp::Recover => "opening the recovery copy".into(),
         FileOp::Revert => "reverting".into(),
+        FileOp::RestoreReopen(id) => format!("restoring revision {id}"),
         _ => "continuing".into(),
     }
 }

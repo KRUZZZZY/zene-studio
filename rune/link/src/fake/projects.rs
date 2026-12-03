@@ -266,9 +266,20 @@ fn restore(st: &mut State, a: &Value) -> Result<Value, (&'static str, String)> {
     let id = a["id"].as_str().unwrap_or("");
     let src = rev_paths(&f).into_iter().find(|r| r.0 == id).map(|r| r.1).ok_or(err("not_found", format!("no revision '{id}' of {}", f.display())))?;
     let bytes = std::fs::read(&src).map_err(|e| err("io", e.to_string()))?;
+    // As the engine: `reload` is only for the project that is open, refused before anything is written.
+    let reload = a["reload"] == true;
+    let open = st.project.file.clone();
+    if reload && open.as_deref() != Some(f.as_path()) {
+        return Err(err("invalid_args", format!("revisions.restore: 'reload' is for the project that is open ({}), not {}; nothing was written", open.map(|p| p.display().to_string()).unwrap_or_default(), f.display())));
+    }
     rotate(&f);
     std::fs::write(&f, &bytes).map_err(|e| err("io", e.to_string()))?;
-    Ok(json!({"restored": true, "id": id, "file": f.display().to_string(), "bytes": bytes.len()}))
+    let mut r = json!({"restored": true, "id": id, "file": f.display().to_string(), "bytes": bytes.len(), "session_reloaded": false});
+    if reload {
+        r["opened"] = super::files::handle(st, "project.open", &json!({"path": f}))?;
+        r["session_reloaded"] = json!(true);
+    }
+    Ok(r)
 }
 
 fn relink(st: &mut State, a: &Value) -> Reply {

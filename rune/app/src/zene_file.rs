@@ -172,6 +172,10 @@ impl FileLink {
                 _ => return self.fail(&op, "Save as New Version needs a file of its own: save the project first".into()),
             },
             FileOp::Switch(name) => ("project.alternative_switch", json!({"name": name, "save_current": false}), None),
+            FileOp::RestoreReopen(id) => match file {
+                Some(f) if self.recovered_from.is_none() => ("revisions.restore", json!({"id": id, "project": f, "reload": true}), Some(f.to_path_buf())),
+                _ => return self.fail(&op, "Restore and reopen needs the project's own file: save the project first".into()),
+            },
             FileOp::Recover => match self.recovery.offer.clone() {
                 Some(o) => ("project.open", json!({"path": o.copy}), Some(o.copy.clone())),
                 None => return self.fail(&op, "There is no recovery copy to open".into()),
@@ -231,7 +235,14 @@ impl FileLink {
         let p = self.pending.take().unwrap();
         let ms = p.sent.elapsed().as_secs_f32() * 1000.0;
         let target = p.path.clone().unwrap_or_default();
-        match &c.result {
+        // A restore with reload answers the restore, and carries the open's reply in `opened`.
+        let result = match (&p.op, &c.result) {
+            (FileOp::RestoreReopen(id), Ok(v)) if v["session_reloaded"] != true => Err(format!("revision {id} was put back over the file, but the engine did not reopen it: {}", v["note"].as_str().unwrap_or("it gave no reason"))),
+            (FileOp::RestoreReopen(_), Ok(v)) => Ok(v["opened"].clone()),
+            (_, Ok(v)) => Ok(v.clone()),
+            (_, Err(e)) => Err(reason(e)),
+        };
+        match &result {
             Ok(v) => {
                 match &p.op {
                     FileOp::Save | FileOp::SaveAs(_) | FileOp::SaveV2(_) | FileOp::SaveVersion => {
@@ -251,7 +262,7 @@ impl FileLink {
                             self.recovery.saved(p.prev.as_deref());
                         }
                     }
-                    FileOp::New | FileOp::Open(_) | FileOp::Revert | FileOp::Recover | FileOp::NewFrom(_) | FileOp::NewDocument(_) | FileOp::Switch(_) => {
+                    FileOp::New | FileOp::Open(_) | FileOp::Revert | FileOp::Recover | FileOp::NewFrom(_) | FileOp::NewDocument(_) | FileOp::Switch(_) | FileOp::RestoreReopen(_) => {
                         crate::zene::keep(&mut self.open_ms, ms);
                         self.replaced = true;
                         self.read_only = (v["partial"] == true).then(|| {
@@ -266,6 +277,7 @@ impl FileLink {
                             FileOp::Switch(n) => format!("Switched to the alternative {n} ({})", v["file"].as_str().unwrap_or("")),
                             FileOp::Recover => format!("Opened the recovery copy {}: Save asks where to put it", target.display()),
                             FileOp::Revert => format!("Reverted to {} as last saved", target.display()),
+                            FileOp::RestoreReopen(id) => format!("Put revision {id} back over {} and reopened it ({} tracks); the file it replaced is kept as revision rev0", target.display(), v["track_count"].as_i64().unwrap_or(0)),
                             _ => format!("Opened {} ({} tracks, {ms:.0} ms)", target.display(), v["track_count"].as_i64().unwrap_or(0)),
                         };
                         let undo = if undo_open { ". The replaced unsaved session is one engine undo step (Undo Open)" } else { "" };
@@ -298,7 +310,7 @@ impl FileLink {
                 self.refresh_recent(conn);
             }
             Err(e) => {
-                let mut why = reason(e);
+                let mut why = e.clone();
                 let hint = match &p.op {
                     FileOp::Save | FileOp::SaveAs(_) | FileOp::SaveV2(_) | FileOp::SaveVersion => write_hint(&target),
                     FileOp::Open(_) | FileOp::Revert | FileOp::Recover => read_hint(&target),
@@ -310,6 +322,7 @@ impl FileLink {
                 let what = match &p.op {
                     FileOp::Save | FileOp::SaveAs(_) | FileOp::SaveV2(_) | FileOp::SaveVersion => format!("Not saved: {why}. Nothing was written: the project and its file are as they were"),
                     FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_) => format!("No new project: {why}. The project is unchanged"),
+                    FileOp::RestoreReopen(_) => format!("Restore and reopen: {why}"),
                     _ => format!("Not opened: {why}. The project is unchanged"),
                 };
                 self.fail(&p.op, what);

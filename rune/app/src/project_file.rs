@@ -66,6 +66,9 @@ pub enum FileOp {
     /// W5: switch to an alternative of the project (`project.alternative_switch`, its own save
     /// question first, so `save_current` is false).
     Switch(String),
+    /// W16: put a revision back over the project's file and reopen it in one engine call
+    /// (`revisions.restore {id, reload: true}`): the session becomes the revision.
+    RestoreReopen(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]

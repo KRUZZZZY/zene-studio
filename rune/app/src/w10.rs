@@ -411,6 +411,8 @@ pub fn tab_name(t: DockTab) -> &'static str {
         DockTab::W10(Tab::Clock) => "Clock",
         DockTab::W10(Tab::Tracks) => "Track Manager",
         DockTab::W10(Tab::Library) => "Library",
+        DockTab::W16(crate::w16::Tab::Lists) => "Lists",
+        DockTab::W16(crate::w16::Tab::Notes) => "Project Notes",
         DockTab::Tasks => "Tasks",
         DockTab::History => "Undo History",
         _ => "The panel",

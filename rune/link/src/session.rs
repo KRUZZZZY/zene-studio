@@ -641,6 +641,12 @@ impl Session {
                     info.changed_since_save = false;
                     self.poll_pending = false; // reread file and flag at once
                 }
+                // W16: a restore with `reload` reopens the restored file, as project.open does (one
+                // event, measured on a483cb4c29); without it the session no longer matches its file.
+                "revisions.restore" if ev["args"]["reload"] == true => {
+                    info.changed_since_save = false;
+                    self.poll_pending = false;
+                }
                 // A seek is announced (and journalled) but changes nothing a save keeps: the
                 // engine reports `modified: false` and `unsaved_changes: "none"` after seeks
                 // (measured 2026-11-28), so it must not make closing ask about unsaved changes.

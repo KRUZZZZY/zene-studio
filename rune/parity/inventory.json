@@ -1,23 +1,23 @@
 {
  "schema": 1,
- "engine_version": "0.4.0-alpha.8823+a400ea3",
- "surface_captured_at": "2026-11-29T01:50:44+00:00",
+ "engine_version": "0.4.0-alpha.8838+db69d59",
+ "surface_captured_at": "2026-12-02T20:41:09+00:00",
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column. A command row marked the same way (the list fake_only_commands) is sent by a Rune panel that only fake-engine tests exercise.",
  "summary": {
   "group": {
-   "equivalent": 34,
-   "deferred": 40,
-   "blocked": 4
+   "equivalent": 35,
+   "deferred": 38,
+   "blocked": 6
   },
   "command": {
-   "equivalent": 700,
-   "deferred": 230,
-   "blocked": 18
+   "equivalent": 705,
+   "deferred": 185,
+   "blocked": 65
   },
   "qt_workflow": {
    "equivalent": 116,
-   "deferred": 14,
-   "blocked": 32
+   "deferred": 17,
+   "blocked": 29
   },
   "advertised": {
    "equivalent": 49,
@@ -185,16 +185,16 @@
   {
    "kind": "group",
    "id": "collab",
-   "status": "deferred",
+   "status": "blocked",
    "counts": {
     "equivalent": 8,
-    "deferred": 1,
-    "blocked": 0
+    "deferred": 0,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group collab"
    ],
-   "owner_accepted": false
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -216,8 +216,8 @@
    "status": "deferred",
    "counts": {
     "equivalent": 10,
-    "deferred": 3,
-    "blocked": 0
+    "deferred": 2,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group control"
@@ -552,7 +552,7 @@
    "status": "deferred",
    "counts": {
     "equivalent": 42,
-    "deferred": 16,
+    "deferred": 18,
     "blocked": 0
    },
    "evidence": [
@@ -602,6 +602,19 @@
   },
   {
    "kind": "group",
+   "id": "pattern",
+   "status": "equivalent",
+   "counts": {
+    "equivalent": 3,
+    "deferred": 0,
+    "blocked": 0
+   },
+   "evidence": [
+    "command rows of group pattern"
+   ]
+  },
+  {
+   "kind": "group",
    "id": "pdc",
    "status": "equivalent",
    "counts": {
@@ -646,7 +659,7 @@
    "id": "project",
    "status": "deferred",
    "counts": {
-    "equivalent": 29,
+    "equivalent": 31,
     "deferred": 9,
     "blocked": 0
    },
@@ -889,8 +902,8 @@
    "status": "deferred",
    "counts": {
     "equivalent": 0,
-    "deferred": 7,
-    "blocked": 1
+    "deferred": 2,
+    "blocked": 6
    },
    "evidence": [
     "command rows of group shortcuts"
@@ -928,16 +941,16 @@
   {
    "kind": "group",
    "id": "task",
-   "status": "deferred",
+   "status": "blocked",
    "counts": {
     "equivalent": 3,
-    "deferred": 1,
-    "blocked": 0
+    "deferred": 0,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group task"
    ],
-   "owner_accepted": false
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -1068,8 +1081,8 @@
    "status": "deferred",
    "counts": {
     "equivalent": 1,
-    "deferred": 43,
-    "blocked": 5
+    "deferred": 4,
+    "blocked": 44
    },
    "evidence": [
     "command rows of group window"
@@ -1093,7 +1106,9 @@
    "kind": "command",
    "id": "app.about",
    "group": "app",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "blocked",
    "blocked_by": "serve mode answers `requires` (the engine has no main window); Rune's About (Preferences > Help and About) shows app.version and Rune's own version instead (rune/app/src/prefs_engine_ui.rs:280)"
@@ -1118,7 +1133,8 @@
    "id": "app.help",
    "group": "app",
    "requires": [
-    "display"
+    "display",
+    "interface"
    ],
    "rune_use": "none",
    "status": "blocked",
@@ -1131,7 +1147,8 @@
    "group": "app",
    "requires": [
     "display",
-    "human"
+    "human",
+    "interface"
    ],
    "rune_use": "none",
    "status": "blocked",
@@ -1167,7 +1184,8 @@
    "id": "app.tour",
    "group": "app",
    "requires": [
-    "display"
+    "display",
+    "interface"
    ],
    "rune_use": "none",
    "status": "blocked",
@@ -1267,7 +1285,9 @@
    "kind": "command",
    "id": "arrangement.fit_tracks",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -1351,7 +1371,9 @@
    "kind": "command",
    "id": "arrangement.nudge",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
@@ -1378,7 +1400,9 @@
    "kind": "command",
    "id": "arrangement.scroll",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -1400,7 +1424,9 @@
    "kind": "command",
    "id": "arrangement.set_tool",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -1411,7 +1437,9 @@
    "kind": "command",
    "id": "arrangement.zoom",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -1422,7 +1450,9 @@
    "kind": "command",
    "id": "arrangement.zoom_back",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -1433,7 +1463,9 @@
    "kind": "command",
    "id": "arrangement.zoom_forward",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -1444,7 +1476,9 @@
    "kind": "command",
    "id": "arrangement.zoom_toggle",
    "group": "arrangement",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -1599,7 +1633,9 @@
    "kind": "command",
    "id": "automation.editor_mode",
    "group": "automation",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -2813,7 +2849,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:196",
+    "rune/app/src/proj_run.rs:201",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3668,12 +3704,12 @@
    "kind": "command",
    "id": "collab.show_panel",
    "group": "collab",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'collab.show_panel' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
@@ -3943,7 +3979,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/real_w8_rig.rs:38",
-    "rune/link/src/session.rs:921",
+    "rune/link/src/session.rs:927",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ],
@@ -3994,10 +4030,8 @@
    "group": "control",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode refuses it ('this instance has no GUI': the report compares the Qt window's actions with the command surface; measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json))"
   },
   {
    "kind": "command",
@@ -4323,7 +4357,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:185",
+    "rune/app/src/proj_run.rs:190",
     "test:real_engine_files_and_projects_complete",
     "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
    ],
@@ -4337,7 +4371,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:199",
+    "rune/app/src/proj_run.rs:204",
     "test:real_engine_files_and_projects_complete",
     "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
    ],
@@ -4507,7 +4541,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/session.rs:820",
+    "rune/link/src/session.rs:826",
     "rune/link/src/store/mod.rs:523",
     "test:real_engine_ui_follows_live_state_on_a_representative_project"
    ],
@@ -4930,7 +4964,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:209",
+    "rune/app/src/proj_run.rs:214",
     "test:real_engine_files_and_projects_complete",
     "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
    ],
@@ -4971,7 +5005,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:500",
-    "rune/app/src/proj_run.rs:188",
+    "rune/app/src/proj_run.rs:193",
     "test:real_engine_files_and_projects_complete",
     "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
    ],
@@ -6746,6 +6780,28 @@
   },
   {
    "kind": "command",
+   "id": "note.audition_start",
+   "group": "note",
+   "requires": [],
+   "rune_use": "none",
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "generic_form": true
+  },
+  {
+   "kind": "command",
+   "id": "note.audition_stop",
+   "group": "note",
+   "requires": [],
+   "rune_use": "none",
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "generic_form": true
+  },
+  {
+   "kind": "command",
    "id": "note.copy",
    "group": "note",
    "requires": [],
@@ -7640,6 +7696,54 @@
   },
   {
    "kind": "command",
+   "id": "pattern.get_state",
+   "group": "pattern",
+   "requires": [],
+   "rune_use": "none",
+   "status": "equivalent",
+   "generic_form": true,
+   "basis": "socket-only",
+   "evidence": [
+    "test:real_engine_every_command_has_a_form_and_safe_reads_answer",
+    "test:a_mutating_command_from_the_form_joins_the_history_and_the_store",
+    "test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown",
+    "rune/app/src/surface_ui.rs:161"
+   ]
+  },
+  {
+   "kind": "command",
+   "id": "pattern.track_add",
+   "group": "pattern",
+   "requires": [],
+   "rune_use": "none",
+   "status": "equivalent",
+   "generic_form": true,
+   "basis": "socket-only",
+   "evidence": [
+    "test:real_engine_every_command_has_a_form_and_safe_reads_answer",
+    "test:a_mutating_command_from_the_form_joins_the_history_and_the_store",
+    "test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown",
+    "rune/app/src/surface_ui.rs:161"
+   ]
+  },
+  {
+   "kind": "command",
+   "id": "pattern.track_remove",
+   "group": "pattern",
+   "requires": [],
+   "rune_use": "none",
+   "status": "equivalent",
+   "generic_form": true,
+   "basis": "socket-only",
+   "evidence": [
+    "test:real_engine_every_command_has_a_form_and_safe_reads_answer",
+    "test:a_mutating_command_from_the_form_joins_the_history_and_the_store",
+    "test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown",
+    "rune/app/src/surface_ui.rs:161"
+   ]
+  },
+  {
+   "kind": "command",
    "id": "pdc.report",
    "group": "pdc",
    "requires": [],
@@ -8413,7 +8517,8 @@
    "id": "plugin.selected_editor_open",
    "group": "plugin",
    "requires": [
-    "display"
+    "display",
+    "interface"
    ],
    "rune_use": "none",
    "status": "blocked",
@@ -8424,7 +8529,9 @@
    "kind": "command",
    "id": "plugin.selected_load",
    "group": "plugin",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "deferred",
    "owner_accepted": false,
@@ -8542,7 +8649,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:127",
+    "rune/app/src/proj_run.rs:132",
     "rune/app/src/ptools_lists.rs:142",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -8563,7 +8670,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:123",
+    "rune/app/src/proj_run.rs:128",
     "rune/app/src/ptools.rs:124",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -8606,7 +8713,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:142",
-    "rune/app/src/proj_ui.rs:287",
+    "rune/app/src/proj_ui.rs:288",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8637,8 +8744,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:162",
-    "rune/app/src/proj_run.rs:284",
+    "rune/app/src/proj_run.rs:167",
+    "rune/app/src/proj_run.rs:290",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8691,7 +8798,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:182",
+    "rune/app/src/proj_run.rs:187",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8712,7 +8819,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/session.rs:605",
-    "rune/link/src/session.rs:840",
+    "rune/link/src/session.rs:846",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8764,7 +8871,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:257",
+    "rune/app/src/proj_run.rs:263",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8784,7 +8891,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:179",
+    "rune/app/src/proj_run.rs:184",
     "rune/app/src/proj_ui2.rs:43",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -8826,7 +8933,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:254",
+    "rune/app/src/proj_run.rs:260",
     "rune/app/src/proj_ui2.rs:35",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -8879,7 +8986,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:448",
+    "rune/app/src/proj_run.rs:454",
     "rune/app/src/proj_ui.rs:150",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -8957,6 +9064,32 @@
   },
   {
    "kind": "command",
+   "id": "project.notes_get",
+   "group": "project",
+   "requires": [],
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/notes.rs:65",
+    "test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine",
+    "test:real_engine_notes_and_restore_reopen_w16"
+   ]
+  },
+  {
+   "kind": "command",
+   "id": "project.notes_set",
+   "group": "project",
+   "requires": [],
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/notes.rs:129",
+    "test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine",
+    "test:real_engine_notes_and_restore_reopen_w16"
+   ]
+  },
+  {
+   "kind": "command",
    "id": "project.open",
    "group": "project",
    "requires": [],
@@ -9016,8 +9149,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:148",
-    "rune/app/src/proj_run.rs:284",
+    "rune/app/src/proj_run.rs:153",
+    "rune/app/src/proj_run.rs:290",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -9069,7 +9202,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:248",
+    "rune/app/src/proj_run.rs:253",
     "rune/app/src/ptools.rs:121",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -9110,8 +9243,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:133",
-    "rune/app/src/proj_ui.rs:337",
+    "rune/app/src/proj_run.rs:138",
+    "rune/app/src/proj_ui.rs:338",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -9132,7 +9265,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:471",
-    "rune/app/src/proj_run.rs:135",
+    "rune/app/src/proj_run.rs:140",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -9225,7 +9358,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:150",
-    "rune/app/src/proj_ui.rs:335",
+    "rune/app/src/proj_ui.rs:336",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -9387,8 +9520,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/item_list_more.rs:270",
     "rune/app/src/xy_pad.rs:39",
-    "rune/app/src/xy_pad.rs:163",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -10064,7 +10197,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:216",
+    "rune/app/src/proj_run.rs:221",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10078,7 +10211,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:222",
+    "rune/app/src/proj_run.rs:227",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10092,7 +10225,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:225",
+    "rune/app/src/proj_run.rs:230",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10106,7 +10239,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:219",
+    "rune/app/src/proj_run.rs:224",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10135,7 +10268,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:213",
+    "rune/app/src/proj_run.rs:218",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10413,7 +10546,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:146",
-    "rune/app/src/proj_ui.rs:279",
+    "rune/app/src/proj_ui.rs:280",
     "test:real_engine_files_and_projects_complete",
     "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
@@ -10444,13 +10577,14 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:251",
+    "rune/app/src/zene_file.rs:176",
+    "rune/app/src/proj_run.rs:257",
     "rune/app/src/ptools_lists.rs:97",
+    "test:restore_and_reopen_makes_the_session_the_revision_in_one_engine_call",
+    "test:real_engine_notes_and_restore_reopen_w16",
     "test:real_engine_files_and_projects_complete",
-    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
-   ],
-   "generic_form": true
+   ]
   },
   {
    "kind": "command",
@@ -11832,43 +11966,45 @@
    "kind": "command",
    "id": "shortcuts.export",
    "group": "shortcuts",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.export' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   {
    "kind": "command",
    "id": "shortcuts.import",
    "group": "shortcuts",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.import' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   {
    "kind": "command",
    "id": "shortcuts.list",
    "group": "shortcuts",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.list' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   {
    "kind": "command",
    "id": "shortcuts.preset_apply",
    "group": "shortcuts",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.preset_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   {
    "kind": "command",
@@ -11885,23 +12021,23 @@
    "kind": "command",
    "id": "shortcuts.reset",
    "group": "shortcuts",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.reset' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   {
    "kind": "command",
    "id": "shortcuts.set",
    "group": "shortcuts",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   {
    "kind": "command",
@@ -12112,12 +12248,12 @@
    "kind": "command",
    "id": "task.show",
    "group": "task",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'task.show' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
@@ -12918,7 +13054,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_extra.rs:106",
-    "rune/app/src/w10_more.rs:203",
+    "rune/app/src/w10_more.rs:205",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -13226,7 +13362,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:404",
+    "rune/app/src/main.rs:421",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -14093,7 +14229,9 @@
    "kind": "command",
    "id": "video.window_show",
    "group": "video",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
@@ -14120,7 +14258,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w10_more.rs:140",
+    "rune/app/src/w10_more.rs:142",
     "test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines",
     "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
    ],
@@ -14230,12 +14368,12 @@
    "kind": "command",
    "id": "window.accessibility_report",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.accessibility_report' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
@@ -14252,162 +14390,164 @@
    "kind": "command",
    "id": "window.ask",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.ask' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.attach",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.attach' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.attach_all",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.attach_all' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.command_palette",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.command_palette' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.detach",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.detach' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.detach_all",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.detach_all' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.focus_panel",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.focus_panel' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.fullscreen",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.fullscreen' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
    "id": "window.get_state",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.get_state' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.header_get",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.header_get' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.header_set",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.header_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.input_meters",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.input_meters' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.item_list",
    "group": "window",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "follows",
+   "status": "blocked",
+   "blocked_by": "serve mode answers `not_found` for every surface (clips: 'there is no arranger: this instance has no interface'; measured on 0.4.0-alpha.8838, asserted by test:real_engine_item_lists_w16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)): the command opens the Qt window's own panel. Rune builds the six lists itself from the engine's reads (see item-list-panel)"
   },
   {
    "kind": "command",
    "id": "window.large_clock",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.large_clock' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.layout_apply",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -14424,10 +14564,12 @@
    "kind": "command",
    "id": "window.layout_project_apply",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_project_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -14444,10 +14586,12 @@
    "kind": "command",
    "id": "window.layout_project_save",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_project_save' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -14464,21 +14608,23 @@
    "kind": "command",
    "id": "window.layout_save",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_save' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
    "id": "window.livecode",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.livecode' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
@@ -14497,265 +14643,265 @@
    "kind": "command",
    "id": "window.mixer_zones",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.mixer_zones' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.modulators",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.modulators' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.note_editor_set",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.note_editor_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.phase_scope",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.phase_scope' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.pin",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.pin' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.progression",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.progression' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.sample_editor",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.sample_editor' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.screenshot",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.screenshot' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.select",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.select' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.set_view",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.set_view' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.settings",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.settings' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.shortcuts",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.shortcuts' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.start_hub",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.start_hub' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.stay_on_top",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.stay_on_top' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.step_grid",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.step_grid' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.tempo_map",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tempo_map' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.tidy",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tidy' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.toggle",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.toggle' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.tool_menu",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tool_menu' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.tuner",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.tuner' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.undo_history",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.undo_history' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.update_check",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.update_check' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.update_download_page",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.update_download_page' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
    "id": "window.whats_new",
    "group": "window",
-   "requires": [],
+   "requires": [
+    "interface"
+   ],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires`: \"command 'window.whats_new' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   {
    "kind": "command",
@@ -15406,9 +15552,9 @@
    "groups": [
     "window"
    ],
-   "status": "blocked",
-   "note": "W10: the footer's Tools button lists the tool windows; any dock panel floats in an in-window layer",
-   "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out)). Built: any dock panel floats in an in-window layer with attach (Float or Dock Panel), pins and Keep on Top for the window (test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again): Controller Rack (Devices > Control), Scales and Keymaps (Harmony), the piano roll and Perform Mode (Launcher) float that way. Rune can open secondary OS windows (App::window), but each has its own state and runtime and the panels are views of the one App state, so a panel in a second OS window was not built"
+   "status": "deferred",
+   "note": "W10: the footer's Tools button lists the tool windows; any dock panel floats in an in-window layer. Built: any dock panel floats in an in-window layer with attach (Float or Dock Panel), pins and Keep on Top for the window (test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again): Controller Rack (Devices > Control), Scales and Keymaps (Harmony), the piano roll and Perform Mode (Launcher) float that way. Rune can open secondary OS windows (App::window), but each has its own state and runtime and the panels are views of the one App state, so a panel in a second OS window was not built. W16: Project Notes is now a dock tab (Lists > Notes) that floats the same way. Not built: a panel in a second OS window",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -15888,13 +16034,14 @@
     "arrangement"
    ],
    "status": "equivalent",
-   "note": "W11: the Tools panel and menu (Ctrl+Shift+J). Revisions (restore asks first, compare with now), Clip List (the engine's own search; select, delete), Sections (select, edit, remove, add), Project Files (relink, collect media) as lists whose row actions are the engine's commands, as the Qt CommandListDialog; Next/Previous Transient, Collect Media, Save as Template, Import Tracks and Hand Off as the Project menu's entries (the '...' ones open the command's form, as in Qt). On a real engine every list equals the engine's read and a revision is compared and restored, a section removed. Measured: revisions.restore replaces the file and adds one undo step but leaves the session as it was (tempo unchanged) until the file is reopened",
+   "note": "W11: the Tools panel and menu (Ctrl+Shift+J). Revisions (restore asks first, compare with now), Clip List (the engine's own search; select, delete), Sections (select, edit, remove, add), Project Files (relink, collect media) as lists whose row actions are the engine's commands, as the Qt CommandListDialog; Next/Previous Transient, Collect Media, Save as Template, Import Tracks and Hand Off as the Project menu's entries (the '...' ones open the command's form, as in Qt). On a real engine every list equals the engine's read and a revision is compared and restored, a section removed. Measured: revisions.restore replaces the file and adds one undo step but leaves the session as it was (tempo unchanged) until the file is reopened. W16: Project > Versions also offers Restore and reopen (revisions.restore with reload: the engine reopens the restored file, so the session is the revision; asked first, unsaved changes named; test:restore_and_reopen_makes_the_session_the_revision_in_one_engine_call, test:real_engine_notes_and_restore_reopen_w16). The Tools list's Restore stays the plain restore, as the Qt list's",
    "evidence": [
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
     "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
     "test:every_row_action_button_and_entry_fits_its_commands_argument_schema",
     "rune/app/src/ptools_lists.rs:98",
-    "rune/app/src/ptools.rs:114"
+    "rune/app/src/ptools.rs:114",
+    "test:real_engine_notes_and_restore_reopen_w16"
    ]
   },
   {
@@ -16029,9 +16176,9 @@
     "video",
     "collab"
    ],
-   "status": "blocked",
-   "note": "W10 built the footer's Tools button (and Window > Tools): the Qt Tools menu's thirteen entries in its order, each opening where the tool lives in Rune: Controller Rack and Modulators (Devices), Scales and Keymaps, Progression and Tuner (Harmony), Classic Piano Roll, Undo History, Tempo Map (Arrangement), Large Clock, Video (Audio panel) (test:the_tools_button_lists_the_qt_tools_and_opens_their_panels). Live Code and Collaboration open W12's Studio views (wave-3 integration: one panel each; test:the_tools_menu_opens_live_code_and_collaboration_in_the_studio_panel). Not built: Project Notes, which says why it is missing",
-   "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
+   "status": "deferred",
+   "note": "W10 built the footer's Tools button (and Window > Tools): the Qt Tools menu's thirteen entries in its order, each opening where the tool lives in Rune: Controller Rack and Modulators (Devices), Scales and Keymaps, Progression and Tuner (Harmony), Classic Piano Roll, Undo History, Tempo Map (Arrangement), Large Clock, Video (Audio panel) (test:the_tools_button_lists_the_qt_tools_and_opens_their_panels). Live Code and Collaboration open W12's Studio views (wave-3 integration: one panel each; test:the_tools_menu_opens_live_code_and_collaboration_in_the_studio_panel). W16: Project Notes opens the Notes tab (project.notes_get/_set; test:the_tools_button_lists_the_qt_tools_and_opens_their_panels presses the entry and finds the Notes tab). All thirteen entries open a Rune panel; deferred because Project Notes is a plain-text editor (see project-notes) and the entries were pressed in the demo and against the fake engine only",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -17286,9 +17433,12 @@
    "area": "Projects",
    "title": "Project notes window",
    "source": "src/gui/ProjectNotes.cpp:52",
-   "groups": [],
-   "status": "blocked",
-   "blocked_by": "no engine command reads or writes the project notes: project.open reports /song/projectnotes as unclaimed (kept, not modelled) and control.commands_list has none (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #3)"
+   "groups": [
+    "project"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "built (W16, on the engine's new project.notes_get / project.notes_set): File > Project Notes and Tools > Project Notes open the Notes tab of the Lists dock: the project's notes read from the engine, typed in a multi-line editor, Save writes them as one engine undo step (named Project: Notes Set), Revert rereads; the editor follows undo, a reopened project and another connection's edit unless something unsaved is typed; notes are kept by the project file (test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine on the fake engine; test:real_engine_notes_and_restore_reopen_w16 on a real engine: one undo step, another connection's notes followed, undone twice, saved, and back after reopening a revision). Short of the Qt window (src/gui/ProjectNotes.cpp): the editor is plain text. Qt's has bold, italic, underline, font family and size, text colour, alignment and lists; Rune shows formatted notes as their text, says so, and asks before a save replaces the formatting with plain text. Two engine defects are worked around, not fixed: a notes_set with unchanged text leaves the journal refusing the next undo (never sent; reproduction ~/.cache/zene-tmp/rune-w16/probe/repro_notes.py) and text of 1,048,576 bytes, inside the documented limit, gets no reply (refused here above 1,000,000 bytes; reproduction ~/.cache/zene-tmp/rune-w16/probe/repro_notes_size.py)"
   },
   {
    "kind": "qt_workflow",
@@ -17423,10 +17573,17 @@
    "area": "Lists",
    "title": "Generic item list panel (clip list, markers)",
    "source": "src/gui/ItemListPanel.cpp:245",
-   "groups": [],
+   "groups": [
+    "window",
+    "clip",
+    "note",
+    "automation",
+    "comp",
+    "rack"
+   ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built: the Qt panel is an editable table beside a canvas for six surfaces (notes, controller points, XY pad, comp segments, clips, automation points; window.item_list belongs to the Qt window). Rune edits the same items on its drawn editors and through the track manager, but has no table view of them"
+   "note": "built (W16): a reusable table view (rune/app/src/table.rs: arrow keys, Home/End, Shift and Ctrl selection, F2 or typing edits a cell, Enter commits and moves down, Escape cancels, Insert and Delete, a status line that says each refusal) and the Lists dock tab (Window > Item List, Ctrl+Shift+B; one entry per surface) with the Qt panel's six surfaces, each built from the engine's reads and edited through the engine's commands, one undo step per edit: clips (track and name shown, start and length typed; clip.move, clip.resize, clip.add, clip.delete), notes of the open clip (position, length, key by name or number, velocity; note.edit, note.add, note.remove), automation points (position, value as a share of the range; automation.move_point, add_point, remove_point), controller points of the open clip's lane (clip.controllers_set), comp segments (comp.move_edge, comp.select), the XY pad's two macros (rack.macro_set). Tests: test:the_table_moves_selects_edits_steps_inserts_and_removes_from_the_keyboard, test:the_item_list_opens_from_the_window_menu_and_its_chord_and_is_a_named_grid, test:the_clip_list_types_steps_inserts_and_removes_and_shares_the_arrangers_selection, test:the_note_list_types_pitch_and_velocity_and_refuses_what_the_roll_refuses (demo and fake engine), test:the_automation_list_moves_points_by_position_and_share_of_the_range, test:the_controller_list_rewrites_the_lane_in_one_command_an_edit, test:the_comp_list_edits_segments_with_comp_select, test:the_xy_list_sets_each_axis_macro (fake engine); test:real_engine_item_lists_w16 (real engine: every list equals the engine's read, a typed cell is one undo step read afresh on a second connection). Short of the Qt panel (src/gui/ItemListPanel.cpp, ItemListSurfaceSources.cpp): no expression-lane column in the note list; positions are typed as bar.beat.tick only (Qt also takes ticks '768t' and time '0:08.5'); velocity is 1..127 (Qt 0..200); the list is opened from the Window menu or its shortcut, not from a List button on each canvas (Qt's Ctrl+Shift+L is Rune's Launcher); it is a dock tab, so it replaces the dock panel beside the canvas unless floated; the automation and controller lists do not share a selection with their canvas (clips and notes do); the engine's own window.item_list is the Qt window's (blocked row)"
   },
   {
    "kind": "qt_workflow",

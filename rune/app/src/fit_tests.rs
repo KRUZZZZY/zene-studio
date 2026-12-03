@@ -79,6 +79,8 @@ mod unix {
             v.extend([Panel::Launcher, Panel::Steps, Panel::Harmony, Panel::Takes, Panel::Sample, Panel::Audio, Panel::Capture].map(DockTab::W4));
             // W10: the manual, the large clock and the track manager.
             v.extend([crate::w10::Tab::Manual, crate::w10::Tab::Clock, crate::w10::Tab::Tracks, crate::w10::Tab::Library].map(DockTab::W10));
+            // W16 (wave 4): the item lists.
+            v.extend([crate::w16::Tab::Lists, crate::w16::Tab::Notes].map(DockTab::W16));
             v
         };
         for z in TEXT_SIZES {
