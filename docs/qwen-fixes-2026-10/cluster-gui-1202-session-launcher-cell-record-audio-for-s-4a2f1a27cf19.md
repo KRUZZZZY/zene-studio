@@ -99,6 +99,23 @@ to write.
   `src/core/SessionAudioRecorder.cpp:173-200`. The measurements are in §2 and §3.
 - Regression test: none, because no product change was made (FALSE-POSITIVE).
 - Product files changed: none. Only this report is committed.
+- ASK "the regression test FAILS reverted and PASSES with the fix": not applicable. There is no product change to
+  revert, because the verdict is FALSE-POSITIVE. The evidence is the code reference plus the A/B measurement, not a
+  red/green test.
+- ASK "the test is deterministic": no test was added. The A/B driver is an investigation tool, not a regression
+  test. It uses wall-clock playback, which is why it reports counts per arm rather than asserting.
+- ASK "the fix is at the cause and complete; callers and siblings checked": no fix. The sibling entry "Record Bars
+  with MIDI Clock Start/Stop..." (`SessionGridMenus.cpp:118`) runs the same `session.record_slot` and the same
+  `push`/`slotStarted`/`slotStopped` path. Its only extra step is the `MidiClock` capture calls
+  (`SessionAudioRecorder.cpp:152,166`), which were not measured.
+- ASK "no collateral damage": no product, test or data files changed (`git show --stat HEAD` lists only this
+  report), so projects and saved data load exactly as before.
+- ASK "FALSE-POSITIVE: the code (file:line) or contract that shows it": `src/core/AudioEngine.cpp:1136-1145`
+  counts every wall-clock overrun, playing or not. `src/core/SessionAudioRecorder.cpp:173-200` and
+  `include/SampleFrameRingBuffer.h:81-96` are the whole per-period recording cost: atomics and a bounded ring
+  copy. The measurement is in §2 (4 of 6 chunk late periods with the transport stopped) and §3 (0 vs 0 late
+  periods with the take fully recorded).
+- `submit_check.py` (`$L/submit-1.log`): EXIT=0, RESULT: PASS - submit.
 - Realtime, undo and commands: unchanged. No control command was added.
 - Not verified: behaviour on a real (non-Dummy) audio device and with `clock_sync` (MIDI clock) enabled. The
   experiment used the Dummy backend, and Steps without clock sync, as in the finding's first path.
