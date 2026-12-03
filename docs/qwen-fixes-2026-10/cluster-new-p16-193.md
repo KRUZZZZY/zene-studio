@@ -72,8 +72,8 @@ Gates: see the Self-check section.
   (it uses only the public RingBuffer API plus the separate pure header `RingBufferCursor.h`, which is not part of the
   reverted diff). The pure-helper slots check the new header directly and pass in both states by design.
 - Deterministic: no clock, sleep, thread or randomness. Inputs are fixed constants (ring of 1'000'003 frames, offsets
-  `f_cnt_t` max and max-1, synthetic capacities 6'000'000'007 and `SIZE_MAX - 10`); expected values are computed with
-  `unsigned __int128` arithmetic. Nothing above UINT_MAX is allocated.
+  `f_cnt_t` max and max-1, synthetic capacities 6'000'000'007 and `SIZE_MAX - 10`); expected values are portable precomputed
+  constants (no 128-bit types, so MSVC builds it). Nothing above UINT_MAX is allocated.
 - Cause and completeness: the cause is the 32-bit cursor plus summed offset/length arithmetic. Every sibling in
   RingBuffer.cpp was converted: `advance`, `pop`, `movePosition`, both `read` forms, `write`, `writeAdding`,
   `writeAddingMultiplied`, `writeSwappedAddingMultiplied` (the millisecond/float overloads delegate to the frame
@@ -90,6 +90,21 @@ Gates: see the Self-check section.
 - Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS (gates-2.log; the first run, gates-1.log, failed
   fork-sources/all-sources-reproduce only because the new files were still untracked). Completion check
   `submit_check.py` EXIT=0, RESULT: PASS (submit-1.log).
+
+## Round 2 (MSVC portability)
+
+The test used `__int128` for reference values, which MSVC does not support. All five uses are replaced by constants
+precomputed independently (350689, 324665, 675351, 350686, 350685 for a ring of 1'000'003 frames); every assertion is
+kept unchanged in meaning. Re-run (logs in `new-p16-193.r2/logs`):
+
+| step | command | EXIT |
+|---|---|---|
+| build | `cmake --build build --target RingBufferCursorTest RecordRingBufferTest MultitapEchoBoundsTest -- -j4` (build-green-1.log) | 0 |
+| family | `ctest -R "RingBufferCursorTest\|RecordRingBufferTest\|MultitapEchoBoundsTest"` (test-green-1.log) | 0, 3/3 passed |
+| revert product | `git apply -R fix.patch` (fix.patch = `git diff 8e48d6bd35 HEAD -- include/RingBuffer.h src/core/RingBuffer.cpp`, since the fix is already committed) | 0 |
+| rebuild + run reverted | `cmake --build build --target RingBufferCursorTest` / `ctest -R RingBufferCursorTest` (build-red-1.log, test-red-1.log) | 0 / 8 (the same two slots FAIL!) |
+| re-apply | `git apply fix.patch` | 0 |
+| rebuild + run fixed | build-green-2.log / test-green-2.log | 0 / 0 |
 
 ## Other findings
 

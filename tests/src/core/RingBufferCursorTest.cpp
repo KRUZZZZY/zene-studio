@@ -85,8 +85,8 @@ void RingBufferCursorTest::advanceCursorDoesNotWrapAboveUintMax()
 void RingBufferCursorTest::advanceCursorReducesHugeAmounts()
 {
 	const std::uint64_t top = std::numeric_limits<std::uint64_t>::max();
-	const auto expected = static_cast<std::size_t>(
-		(static_cast<unsigned __int128>(3) + top) % kOddSize);
+	// (3 + (2^64 - 1)) mod 1'000'003, precomputed independently of the code under test
+	constexpr std::size_t expected = 350'689;
 	QCOMPARE(ringbuffer::advanceCursor(3, top, kOddSize), expected);
 }
 
@@ -96,11 +96,11 @@ void RingBufferCursorTest::offsetCursorHandlesNegativeAndExtremeOffsets()
 	QCOMPARE(ringbuffer::offsetCursor(10, -10, kBig), std::size_t{0});
 	QCOMPARE(ringbuffer::offsetCursor(10, -11, kBig), kBig - 1);
 	const std::int64_t lowest = std::numeric_limits<std::int64_t>::min();
-	const __int128 reference = ((static_cast<__int128>(7) + lowest) % static_cast<__int128>(kOddSize)
-		+ static_cast<__int128>(kOddSize)) % static_cast<__int128>(kOddSize);
-	QCOMPARE(ringbuffer::offsetCursor(7, lowest, kOddSize), static_cast<std::size_t>(reference));
+	// (7 - 2^63) mod 1'000'003 and (7 + 2^63 - 1) mod 1'000'003, precomputed independently
+	constexpr std::size_t reference = 324'665;
+	QCOMPARE(ringbuffer::offsetCursor(7, lowest, kOddSize), reference);
 	const std::int64_t highest = std::numeric_limits<std::int64_t>::max();
-	const auto forward = static_cast<std::size_t>((static_cast<__int128>(7) + highest) % kOddSize);
+	constexpr std::size_t forward = 675'351;
 	QCOMPARE(ringbuffer::offsetCursor(7, highest, kOddSize), forward);
 }
 
@@ -151,8 +151,8 @@ void RingBufferCursorTest::writeWithOffsetNearFrameCountMaxLandsModuloSize()
 	const f_cnt_t offset = std::numeric_limits<f_cnt_t>::max();
 	rb.write(&marker, offset, 1);
 
-	const auto expected = static_cast<std::int64_t>(
-		(static_cast<unsigned __int128>(offset) + 0) % kOddSize);
+	// (2^64 - 1) mod 1'000'003, precomputed independently; read() is relative to the position
+	constexpr std::int64_t expected = 350'686;
 	SampleFrame out;
 	rb.read(&out, expected, 1);
 	QVERIFY2(sameFrame(out, 0.5f), "write with a huge offset must land at (position + offset) % size");
@@ -169,8 +169,8 @@ void RingBufferCursorTest::writeAddingWithHugeOffsetLandsModuloSize()
 	rb.writeAdding(&marker, offset, 1);
 	rb.writeAdding(&marker, offset, 1);
 
-	const auto expected = static_cast<std::int64_t>(
-		(static_cast<unsigned __int128>(offset)) % kOddSize);
+	// (2^64 - 2) mod 1'000'003, precomputed independently
+	constexpr std::int64_t expected = 350'685;
 	SampleFrame out;
 	rb.read(&out, expected, 1);
 	QVERIFY2(sameFrame(out, 0.5f), "writeAdding with a huge offset must land at (position + offset) % size");
