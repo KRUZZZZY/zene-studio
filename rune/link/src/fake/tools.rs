@@ -94,7 +94,7 @@ impl FTools {
     fn extra(&self, id: &str, k: &str) -> Option<&Value> {
         self.extras.get(id).and_then(|m| m.get(k))
     }
-    fn session_json(&self) -> Value {
+    pub(super) fn session_json(&self) -> Value {
         let cols: Vec<Value> = self.playing.iter().map(|(t, sc)| json!({"phase": "playing", "track": t, "scene": sc})).collect();
         let scenes: Vec<Value> = (0..self.grid.0).map(|i| json!({"scene": i, "name": self.scenes.get(&i).cloned().unwrap_or_default(), "follow_actions": self.scene_follow.get(&i).cloned().unwrap_or(json!([])), "tempo": 120, "tempo_enabled": false})).collect();
         json!({"columns": cols, "grid": {"scenes": self.grid.0, "tracks": self.grid.1, "clips": self.slots.len()}, "quantisation": if self.quant.is_empty() { "bar" } else { &self.quant }, "scenes": scenes, "slots": self.slots, "subscenes": [], "launch": {"transport_running": false}})

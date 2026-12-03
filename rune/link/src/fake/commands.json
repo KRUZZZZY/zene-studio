@@ -19894,8 +19894,561 @@
 "result_schema": {
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The product version string and the control protocol version.",
+"group": "control",
+"id": "control.version",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"proto": {
+"type": "integer"
+},
+"version": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The stable-id contract: every id family, its persistence, its form, the document element it lives on, and the current count.",
+"group": "control",
+"id": "control.id_contract",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"families": {
+"type": "array"
+},
+"index_derived": {
+"type": "integer"
+},
+"persistent": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The PCM audio stream between Zene instances: whether it runs, the address and port it listens on, the peer it sends to, and its counters (packets and frames each way, underruns, lost packets, buffer trims, buffered latency now and at most). This is an audio stream of our own, NOT Link transport sync (link.get_state) and NOT Ableton's LinkAudio. Read-only; no transaction (docs/LINK-AUDIO.md).",
+"group": "link",
+"id": "link.audio_get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bind_address": {
+"type": "string"
+},
+"bound_port": {
+"type": "integer"
+},
+"enabled": {
+"type": "boolean"
+},
+"error": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"latency_ms": {
+"type": "integer"
+},
+"listen_port": {
+"type": "integer"
+},
+"peer": {
+"type": "string"
+},
+"peer_port": {
+"type": "integer"
+},
+"receive": {
+"type": "boolean"
+},
+"running": {
+"type": "boolean"
+},
+"scope": {
+"type": "string"
+},
+"send": {
+"type": "boolean"
+},
+"stats": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bind_address": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+},
+"latency_ms": {
+"maximum": 200,
+"minimum": 5,
+"type": "integer"
+},
+"listen_port": {
+"maximum": 65535,
+"minimum": 0,
+"type": "integer"
+},
+"peer": {
+"type": "string"
+},
+"peer_port": {
+"maximum": 65535,
+"minimum": 1,
+"type": "integer"
+},
+"receive": {
+"type": "boolean"
+},
+"send": {
+"type": "boolean"
+}
+},
+"required": [
+"enabled"
+],
+"type": "object"
+},
+"description": "Start or stop the PCM audio stream. 'peer' (an IPv4 address, no name lookup) is where this instance sends its master mix (float32 stereo UDP; a peer implies sending, 'send' false turns it off). 'receive' (default true) adds the peer's stream to this instance's master mix through a jitter buffer of 'latency_ms' (5..200, default 20). It listens on 'bind_address' (default 127.0.0.1: loopback only - give a LAN address to reach another machine) port 'listen_port' (default 20810, 0 = any, reported as bound_port). Independent of Link: tempo, beat phase and start/stop sync are untouched, with Link on or off. Arguments not given keep their current value. The audio thread only touches preallocated buffers. Local network only, no encryption or authentication (docs/LINK-AUDIO.md).",
+"group": "link",
+"id": "link.audio_set_enabled",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bind_address": {
+"type": "string"
+},
+"bound_port": {
+"type": "integer"
+},
+"enabled": {
+"type": "boolean"
+},
+"error": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"latency_ms": {
+"type": "integer"
+},
+"listen_port": {
+"type": "integer"
+},
+"peer": {
+"type": "string"
+},
+"peer_port": {
+"type": "integer"
+},
+"receive": {
+"type": "boolean"
+},
+"running": {
+"type": "boolean"
+},
+"scope": {
+"type": "string"
+},
+"send": {
+"type": "boolean"
+},
+"stats": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [
+"scene",
+"tracks"
+],
+"type": "object"
+},
+"description": "Make a sub-scene: a named subset of one scene's cells - the cells of 'scene' in the columns 'tracks' - that launches on its own (session.subscene_launch). 'name' defaults to \"Sub-scene N\". Its number is its place in session.get_state's 'subscenes'. One undo step.",
+"group": "session",
+"id": "session.subscene_create",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"subscene": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"subscene",
+"name"
+],
+"type": "object"
+},
+"description": "Rename sub-scene 'subscene' to 'name'. One undo step.",
+"group": "session",
+"id": "session.subscene_rename",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"subscene": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"subscene"
+],
+"type": "object"
+},
+"description": "Delete sub-scene 'subscene' (the later ones move up one place); its cells are untouched. One undo step.",
+"group": "session",
+"id": "session.subscene_delete",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"trigger",
+"gate",
+"toggle",
+"repeat"
+],
+"type": "string"
+},
+"quantisation": {
+"enum": [
+"global",
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+},
+"subscene": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"subscene"
+],
+"type": "object"
+},
+"description": "Launch sub-scene 'subscene': each of its cells exactly as session.launch_scene launches it - with the scene's quantisation (the cell's own, Global meaning the session's), or 'quantisation' / 'mode' for all of them - so they land on the lines the whole scene would. The other columns play on, and the row is not marked as the launched scene (its scene chain does not fire). 'skipped' names the columns with nothing to launch. Not a project edit.",
+"group": "session",
+"id": "session.subscene_launch",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+},
+"description": "Launch, in 'scene', every cell of the tracks inside the folder track at column 'track' (its sub-folders too) - a group's cells as one. Not a project edit.",
+"group": "session",
+"id": "session.launch_group",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"position_ticks": {
+"maximum": 196608,
+"minimum": 0,
+"type": "integer"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene",
+"position_ticks"
+],
+"type": "object"
+},
+"description": "Move a playing cell: it continues from 'position_ticks' into its clip (192 a bar in 4/4), at once. A cell that is not playing is left alone. Not a project edit.",
+"group": "session",
+"id": "session.jump_slot",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+},
+"description": "Let go of a cell: the release half of a press, which stops a Gate cell and ends a Repeat cell's retriggering (Trigger and Toggle cells ignore it). Not a project edit.",
+"group": "session",
+"id": "session.release_slot",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bars": {
+"type": "number"
+},
+"clear": {
+"type": "boolean"
+},
+"loop": {
+"type": "boolean"
+},
+"scenes": {
+"type": "array"
+}
+},
+"required": [
+"scenes"
+],
+"type": "object"
+},
+"description": "Play 'scenes' one after another: each one's chain jumps to the next after 'bars' (the row's length when left out); the last stops, or with 'loop' goes back to the first. 'clear' takes the chains off those scenes instead. The chains are the scenes' own (session.set_scene follow_actions), armed at once. One undo step.",
+"group": "session",
+"id": "session.set_playlist",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read the launcher cell's audio recording back: 'state' (idle, armed - waiting for its launch, recording, finishing - stopped and running on to its length, done - ready for session.record_slot_land), the cell, the grid line it started on, the frames taken and the length it will have, the frames a starved writer dropped, the sample rate and the round trip it was shifted by, whether the take drives the MIDI clock ('clock_sync') and what 'clock' sent for it (the START and STOP ticks and the pulses between; 'refused' counts spans refused before START because earlier clock output had not yet left - such a take records unclocked). Read-only.",
+"group": "session",
+"id": "session.record_slot_status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Land a finished launcher-cell take: write it as a 24-bit WAV ('file', absolute; a new take in the user's Recordings folder when left out) and make it the cell's audio clip, named 'name' (the file's name when left out). Refused until session.record_slot_status says done. One undo step: it puts the cell back; the WAV stays on disk.",
+"group": "session",
+"id": "session.record_slot_land",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read Arrangement Record back: whether the tap is armed, how many events it has recorded, how many it dropped because the ring was full, how many are waiting, how many clips a land pass would write, and how many launches are still playing (which is what a land pass refuses on). 'pending' is a bounded estimate - the two ring indices are read separately, so a push landing between them is not counted. Read-only.",
+"group": "session",
+"id": "session.arrangement_record_status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"armed": {
+"type": "boolean"
+},
+"capacity": {
+"type": "integer"
+},
+"dropped": {
+"type": "integer"
+},
+"landable_pairs": {
+"type": "integer"
+},
+"open_starts": {
+"type": "integer"
+},
+"pending": {
+"type": "integer"
+},
+"recorded": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 515,
+"count": 531,
 "proto": 1
 }

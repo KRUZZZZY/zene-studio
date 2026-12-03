@@ -29,7 +29,9 @@ pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from
     ("livecode.get_state", Duration::from_millis(500)), ("link.get_state", Duration::from_millis(500)), ("clock.get_state", Duration::from_millis(500)),
     ("osc.get_state", Duration::from_millis(1000)), ("collab.get_state", Duration::from_millis(1000)), ("surface.mcu_state", Duration::from_millis(1000)),
     // W16: a running controller script's counters (the Workspace tab's Scripts view).
-    ("controller.script_state", Duration::from_millis(1000))];
+    ("controller.script_state", Duration::from_millis(1000)),
+    // W16: the launcher recorders' and the link audio stream's counters (the Workspace tab's Launcher and Sync views).
+    ("session.record_slot_status", Duration::from_millis(1000)), ("session.arrangement_record_status", Duration::from_millis(1000)), ("link.audio_get_state", Duration::from_millis(1000))];
 
 /// W10: the task indicator's `task.list` is read again on this period only while the last answer had a
 /// task running (the engine sends no task event; idle, nothing is polled).

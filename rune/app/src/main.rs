@@ -130,14 +130,20 @@ mod look;
 mod ws;
 mod ws_layouts;
 mod ws_scripts;
+mod ws_launch;
+mod ws_engine;
 #[cfg(all(test, unix))]
 mod ws_tests;
 #[cfg(all(test, unix))]
 mod lib_tree_tests;
 #[cfg(all(test, unix))]
+mod ws_more_tests;
+#[cfg(all(test, unix))]
 mod real_ws_tests;
 #[cfg(all(test, unix))]
 mod real_lib_tree_tests;
+#[cfg(all(test, unix))]
+mod real_ws_more_tests;
 #[cfg(test)]
 mod w16_tests;
 #[cfg(all(test, unix))]

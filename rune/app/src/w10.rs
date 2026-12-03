@@ -130,7 +130,9 @@ pub const ACTS: &[&str] = &["transport.time_format", "project.set_undo_history",
     "browser.browse", "browser.history_go", "browser.tag.add", "browser.tag.remove", "browser.category.set", "browser.category.clear", "browser.collection_save",
     "browser.collection_remove", "browser.remember_source", "browser.reindex", "browser.load", "browser.preview", "browser.preview_stop", "view.crosshair",
     // W16: the waveform task, where previews play, Save to Library (`lib_tree.rs`).
-    "browser.peaks_start", "browser.preview_output", "browser.save_clip"];
+    "browser.peaks_start", "browser.preview_output", "browser.save_clip",
+    // W16: tracks between projects (`ws_engine.rs`).
+    "project.copy_tracks", "project.paste_tracks"];
 /// This lane's reads, which need no catalogue enumerations (`zene_desk::pump`).
 pub const PLAIN: &[&str] = &["settings.get", "transport.time_format", "record.remaining", "task.list", "track.overview", "project.undo_history",
     "browser.roots", "browser.history", "browser.collections", "browser.tags", "browser.categories", "browser.sources", "browser.index_status", "browser.query",

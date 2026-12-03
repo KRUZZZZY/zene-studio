@@ -16,6 +16,8 @@ pub struct FW16 {
     pub shell: super::w16_shell::FShell,
     /// The browser's waveform analysis and preview output (`w16_browser.rs`).
     pub browser: super::w16_browser::FBrowser,
+    /// Sub-scenes and the link audio stream (`w16_session.rs`).
+    pub more: super::w16_session::FMore,
 }
 
 const ONE_OF: &str = "project.notes_set takes exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text; an empty one clears the notes)";
@@ -50,7 +52,7 @@ fn notes_json(h: &str) -> Value {
 }
 
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
-    if let Some(r) = super::w16_shell::read(p, cmd, a).or_else(|| super::w16_browser::read(p, cmd, a)) {
+    if let Some(r) = super::w16_shell::read(p, cmd, a).or_else(|| super::w16_browser::read(p, cmd, a)).or_else(|| super::w16_session::read(p, cmd, a)) {
         return Some(r);
     }
     (cmd == "project.notes_get").then(|| Ok(notes_json(&p.w16.notes_html)))
@@ -59,7 +61,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     if cmd != "project.notes_set" {
         // The shell's edits change no project content: `changed` is not theirs to give.
-        return super::w16_shell::edit(p, cmd, a).or_else(|| super::w16_browser::edit(p, cmd, a));
+        return super::w16_shell::edit(p, cmd, a).or_else(|| super::w16_browser::edit(p, cmd, a)).or_else(|| super::w16_session::edit(p, cmd, a));
     }
     let new = match (a.get("html"), a.get("text")) {
         (Some(h), None) => h.as_str().map(String::from).ok_or(("invalid_args", "html: expected string".to_string())),

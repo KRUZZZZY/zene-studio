@@ -650,6 +650,9 @@ pub static ACTIONS: &[Action] = &[
     act("window.layouts_engine", "Window Layouts", M::Window, None, "The engine's layout library: the saved layouts (apply, replace, remove) and the layout the project remembers", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("layouts")))),
     act("window.key_maps", "Key Maps", M::Window, None, "The shipped keyboard maps (accessibility, Ableton Live, FL Studio, Logic Pro) and a key that loads a plug-in", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("keys")))),
     act("window.controller_scripts", "Controller Scripts", M::Window, None, "Lua control-surface scripts on MIDI ports: start one, see what each running script received and sent, stop it", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("scripts")))),
+    act("window.launcher_tools", "Launcher: Sub-scenes and Playlist", M::Window, None, "The launcher's sub-scenes, scene playlist, cell gestures (launch group, jump, release), recording state and Clear Session", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("launcher")))),
+    act("file.other_projects", "Other Projects", M::File, None, "Switch to the last or a recent project (keeping this one as the reference if wanted) and copy or paste tracks between projects", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("projects")))),
+    act("window.sync_engine", "Link Audio, Quantum and Engine Facts", M::Window, None, "The link audio stream between instances, the Link quantum, and this engine's version, id families and file conventions", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("sync")))),
     act("window.item_list_xy", "Item List: XY Pad Axes", M::Window, None, "The XY pad's two axes as a table: each macro's value typed or stepped a hundredth", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Xy)))),
 ];
 

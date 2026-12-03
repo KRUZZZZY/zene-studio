@@ -1,6 +1,8 @@
 //! The Workspace dock tab (wave 4, W16, second part): the interface preferences the engine keeps,
 //! each a view of this one tab. Appearance (`look.rs`: Qt's Help > Appearance and Customise > Theme),
 //! Layouts and Key Maps (`ws_layouts.rs`: Qt's Window Layouts menu and the shipped keyboard maps).
+//! Scripts (`ws_scripts.rs`), the launcher's extras (`ws_launch.rs`), Other Projects and Sync
+//! (`ws_engine.rs`).
 //! Every control is one engine command; what the engine refuses without its own window is sent all
 //! the same and its refusal shown in its words, never faked here.
 
@@ -16,7 +18,7 @@ use crate::w16::{Tab, W16Cmd};
 
 /// The view chooser's slot in the desk's choices, and the views.
 pub const SLOT: &str = "ws-view";
-pub const VIEWS: &[(&str, &str)] = &[("look", "Appearance"), ("layouts", "Layouts"), ("keys", "Key Maps"), ("scripts", "Scripts")];
+pub const VIEWS: &[(&str, &str)] = &[("look", "Appearance"), ("layouts", "Layouts"), ("keys", "Key Maps"), ("scripts", "Scripts"), ("launcher", "Launcher"), ("projects", "Other Projects"), ("sync", "Sync")];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WsCmd {
@@ -153,6 +155,9 @@ pub fn side_text(s: &App) -> String {
         "layouts" => "The engine's layout library and the project's own layout".into(),
         "keys" => "The shipped keyboard maps and a key for a plug-in".into(),
         "scripts" => "Lua control-surface scripts: start, state, stop".into(),
+        "launcher" => "Sub-scenes, the scene playlist, cell gestures and recording state".into(),
+        "projects" => "Switch to another project; tracks between projects".into(),
+        "sync" => "The link audio stream, the Link quantum and this engine's facts".into(),
         _ => crate::look::side_text(s),
     }
 }
@@ -166,6 +171,9 @@ pub fn view(s: &App, t: &Theme) -> El {
         "layouts" => crate::ws_layouts::layouts(s, t, d),
         "keys" => crate::ws_layouts::keys(s, t, d),
         "scripts" => crate::ws_scripts::view(s, t, d),
+        "launcher" => crate::ws_launch::view(s, t, d),
+        "projects" => crate::ws_engine::projects(s, t, d),
+        "sync" => crate::ws_engine::sync(s, t, d),
         _ => crate::look::view(s, t, d),
     };
     row().key("ws-panel").role("region").label("Workspace").grow(1.0).min_h(0.0).w_full().fill(t.panel)

@@ -33,6 +33,8 @@ pub enum W16Cmd {
     Ws(crate::ws::WsCmd),
     /// The Library's folder tree, preview output and Save to Library (`lib_tree.rs`).
     Tree(crate::lib_tree::TreeCmd),
+    /// The Workspace tab's Launcher, Other Projects and Sync views (`ws_launch.rs`, `ws_engine.rs`).
+    More(crate::ws_launch::MoreCmd),
 }
 
 #[derive(Default)]
@@ -52,6 +54,7 @@ pub struct W16Ui {
     pub notes: crate::notes::NotesUi,
     pub ws: crate::ws::WsUi,
     pub tree: crate::lib_tree::TreeUi,
+    pub launch: crate::ws_launch::LaunchUi,
 }
 
 /// The surfaces a list exists for.
@@ -77,6 +80,7 @@ pub fn wants(s: &App) -> Vec<(String, serde_json::Value)> {
     w.extend(crate::notes::wants(s));
     w.extend(crate::ws::wants(s));
     w.extend(crate::lib_tree::wants(s));
+    w.extend(crate::ws_launch::wants(s));
     w
 }
 
@@ -154,6 +158,7 @@ impl App {
             W16Cmd::NotesSave(_) | W16Cmd::NotesRevert => self.run_notes(c),
             W16Cmd::Ws(c) => self.run_ws(c),
             W16Cmd::Tree(c) => self.run_tree(c),
+            W16Cmd::More(c) => self.run_ws_more(c),
         }
     }
 

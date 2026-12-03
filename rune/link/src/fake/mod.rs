@@ -143,6 +143,7 @@ mod layers;
 pub mod w16;
 #[cfg(unix)]
 pub mod w16_browser;
+pub mod w16_session;
 pub mod w16_shell;
 
 #[cfg(unix)]
@@ -903,13 +904,13 @@ mod imp {
         let reporting = super::clips::REPORTING.contains(&cmd) || super::arrange::REPORTING.contains(&cmd);
         let photo = reporting.then(|| super::clips::photo(&st.project));
         match cmd {
-            "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" | "project.save_version" | "project.new_document" | "project.alternative_switch" => {
+            "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" | "project.save_version" | "project.new_document" | "project.alternative_switch" | "project.switch" => {
                 let r = files::handle(&mut st, cmd, args);
                 drop(st);
                 if let Ok(v) = &r {
                     match cmd {
                         "project.save" | "project.save_version" => emit(sh, "edit", cmd, args.clone()),
-                        "project.open" | "project.new" | "project.new_document" | "project.alternative_switch" => emit(sh, "project_replaced", cmd, json!({"path": v["file"]})),
+                        "project.open" | "project.new" | "project.new_document" | "project.alternative_switch" | "project.switch" => emit(sh, "project_replaced", cmd, json!({"path": v["file"]})),
                         _ => {}
                     }
                 }
