@@ -89,7 +89,21 @@ directory` (test targets not built in this tree); I did not investigate it and i
 
 ## Self-check
 
-(submit_check items answered below once it has been run.)
+- **Red with the product change reverted, green with it:** `ctest -R SyncClockFormsTest` EXIT=8 with
+  `src/gui/CommandMetadata.cpp` and `src/gui/LibraryCommandMenus.cpp` reverted (`test-6-reverted-red.log`), EXIT=0
+  with them applied (`test-2-green.log`, and 5/5 in `test-7-restored-green.log`). The reverted build succeeded
+  (EXIT=0, `build-4-reverted.log`): the test uses only code present at the base, and fails on its behaviour assertion.
+- **Deterministic:** no timers, sleeps or event-loop waits. It reads the real menu actions, triggers them
+  synchronously (`formOpenedBy`), and reads label text; the only inputs are registration-time strings.
+- **Fix at the cause and complete:** the causes are the missing wording entry and the footer flag left at its
+  default; both are fixed for the two clock entries of the Sync menu (Follow and its sibling Send). Other callers
+  of `entry()` are unchanged (`entryNamesCommandInWords` is false for every other id), `MidiClockMenu.cpp` invokes
+  the command with no form, and the palette/Command Lists keep the id on purpose (table above).
+  `MidiClockDocsGate` still passes because the two entry source lines are untouched.
+- **No collateral damage:** no saved data, project format, command, schema or registry text changed
+  (`ControlCommandsClock.cpp` is untouched, so `commands_snapshot.json` and the canary do not move); no limit added;
+  nothing on the audio thread.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable, the verdict is FIXED.
 
 ## Other findings
 
