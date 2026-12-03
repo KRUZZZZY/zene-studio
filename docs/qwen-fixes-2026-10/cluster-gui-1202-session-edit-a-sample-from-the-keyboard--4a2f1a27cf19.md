@@ -55,6 +55,8 @@ Keyboard zoom, cursor and selection keys from the finding's control were not cha
 
 - Verdict has evidence: yes (red proof above, `test-red-proof.log`).
 - Test fails without the fix, passes with it: yes (EXIT 8 then 0, above).
+- Deterministic: the tests call `Engine::projectJournal()->undo()` synchronously and read `frames()` / `grab()` right after; no sleeps, timers or waits (signals are direct connections).
+- Cause and siblings: both causes fixed (see Fix); callers `apply`, `applyMono`, `SampleClipView` and `refreshTransients` checked.
 - Collateral: `loadSettings` now also announces `sampleChanged` for embedded-data clips on project load/paste; `SampleClip` family tests ClipSerialisationTest, ClipEditsTest, SampleClipWarpTest pass. The wider `ctest -R 'Sample|Clip'` run was mostly "Not Run" (targets not built here) so it is not evidence; unverified for the unbuilt tests.
 - No new control command, no audio-thread change, no new skip.
 
