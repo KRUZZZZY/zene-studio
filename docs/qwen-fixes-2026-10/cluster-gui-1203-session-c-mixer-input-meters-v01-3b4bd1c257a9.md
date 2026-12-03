@@ -165,6 +165,11 @@ full at the lower left of the window, where the finding's capture showed "ampl."
 - **The GUI entry point was driven and captured.** The test triggers the real menu action (not a control command) and
   the screenshot was taken by the product's `window.screenshot`; the GUI harness
   `tests/control-mixing-strip-features.py` passes (exit 0).
+- **The verdict is FIXED, not ALREADY-FIXED and not FALSE-POSITIVE.** The base tree's
+  `src/gui/InputChannelMeters.cpp:139-140` still had the mismatched budget (66 px into a 28 px rectangle): reverting
+  only that file's change makes the new test fail with the finding's own numbers (28 px painted of 63,
+  `test-12-red-without-fix.log`), and re-applying it makes it pass (`test-13-green-final.log`). Nothing in the base
+  tree already elided or widened the caption.
 
 ## Other findings
 
