@@ -148,6 +148,9 @@ after that interaction; the check reads the captured window's own size, so a win
   PASS, `RESULT: PASS`, unpiped exit 0 (`LOG/gates-4.log`, run after the commit; `LOG/gates-1.log` is the same table
   before the commit). The gate needed `tests/all-sources.txt` to carry the new test file too - committed with this
   change, one line inserted in C order - which is exactly what `all-sources-reproduce` checks.
+- **ALREADY-FIXED / FALSE-POSITIVE: not applicable.** The verdict is FIXED: the defect is in the shipped code on this
+  branch (`src/gui/MainWindow.cpp:216` requests a window the shell's layout minimum can exceed, and the layout pinned
+  that minimum on the window - `LOG/test-11-probe.log`), and the RED run above is that code with the fix reversed.
 - **Not verified.** This box cannot run the `xcb` platform (the sweep's own: `qt.qpa.plugin: From 6.5.0, xcb-cursor0
   or libxcb-cursor0 is needed`, `LOG/repro-xvnc-2.log` from an earlier attempt in this run's folder), so the sweep's
   exact X11 session could not be replayed here; the defect is reproduced over the offscreen platform with the same
