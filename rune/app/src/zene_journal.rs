@@ -440,7 +440,8 @@ impl Journal {
             }
             return match self.stack.last() {
                 Some(e) if e.what == What::Save => UndoTarget::Blocked(Self::blocked(e)),
-                _ if !d.can_undo => UndoTarget::Nothing,
+                // Counts read before the mirror's newest step say nothing of it: the step is there.
+                _ if !d.can_undo && !((self.dirty || self.read.is_some()) && !self.stack.is_empty()) => UndoTarget::Nothing,
                 // This UI's own steps (and its seeks) are unwound by its own step bookkeeping, as
                 // since Q050-509, so an undo and its redo stay symmetric; only another
                 // connection's step goes one engine step at a time.

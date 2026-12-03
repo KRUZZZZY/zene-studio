@@ -5,13 +5,13 @@
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column. A command row marked the same way (the list fake_only_commands) is sent by a Rune panel that only fake-engine tests exercise.",
  "summary": {
   "group": {
-   "equivalent": 48,
-   "deferred": 22,
+   "equivalent": 49,
+   "deferred": 21,
    "blocked": 10
   },
   "command": {
-   "equivalent": 821,
-   "deferred": 67,
+   "equivalent": 822,
+   "deferred": 66,
    "blocked": 76
   },
   "qt_workflow": {
@@ -157,16 +157,15 @@
   {
    "kind": "group",
    "id": "clip",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 50,
-    "deferred": 1,
+    "equivalent": 51,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group clip"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -1681,8 +1680,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:34",
-    "rune/app/src/arr13_clip.rs:240",
+    "rune/app/src/arr13_clip.rs:35",
+    "rune/app/src/arr13_clip.rs:243",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -2902,7 +2901,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:263",
+    "rune/app/src/arr13_clip.rs:266",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2924,7 +2923,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:34",
+    "rune/app/src/arr13_clip.rs:35",
     "rune/app/src/zene_tools.rs:227",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
@@ -2970,7 +2969,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:262",
+    "rune/app/src/arr13_clip.rs:265",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3083,8 +3082,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:30",
-    "rune/app/src/arr13_clip.rs:273",
+    "rune/app/src/arr13_clip.rs:31",
+    "rune/app/src/arr13_clip.rs:276",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3106,8 +3105,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:32",
-    "rune/app/src/arr13_clip.rs:48",
+    "rune/app/src/arr13_clip.rs:33",
+    "rune/app/src/arr13_clip.rs:49",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3129,7 +3128,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:54",
+    "rune/app/src/arr13_clip.rs:55",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3151,8 +3150,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7.rs:82",
-    "rune/app/src/zene_arrange.rs:264",
+    "rune/app/src/arr13_clip.rs:31",
+    "rune/app/src/arr13_clip.rs:216",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3241,8 +3240,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:30",
-    "rune/app/src/arr13_clip.rs:217",
+    "rune/app/src/arr13_clip.rs:31",
+    "rune/app/src/arr13_clip.rs:220",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3264,7 +3263,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:227",
+    "rune/app/src/arr13_clip.rs:230",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3308,7 +3307,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:226",
+    "rune/app/src/arr13_clip.rs:229",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3376,8 +3375,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:32",
-    "rune/app/src/arr13_clip.rs:194",
+    "rune/app/src/arr13_clip.rs:33",
+    "rune/app/src/arr13_clip.rs:195",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3733,9 +3732,12 @@
    "group": "clip",
    "requires": [],
    "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "W13: the Clip view's typed Snap point sends it (test:real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_lanes sets one and reads the engine's refusal for one outside the clip). Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): the engine now reads the snap point back (clip.get_state and clip.list carry `snap_ticks`; the reply says `changed`, and setting the value it has is no undo step; ~/.cache/zene-tmp/rune-w4int/probe/p6.py, output p6.out), which closes the gap this command was blocked on (~/.cache/zene-tmp/rune-w13/probe/repro-snap-point-no-read.py, on 0.4.0-alpha.8838). Deferred: Rune does not show the value yet (the Clip view still says the engine has no read of it), and the fake answers as the older engine did"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_lanes",
+    "test:an_audio_clips_pre_fades_snap_point_loop_source_and_beat_map"
+   ],
+   "note": "W13 built the Clip view's typed Snap point; at the wave-4 integration, on the engine built from 9366e3f4af (0.4.0-alpha.8854+0274469), the view reads the value back from clip.get_state's snap_ticks and shows it, and setting the value it has is no undo step (both asserted on the real engine and on the fake; ~/.cache/zene-tmp/rune-w4int/probe/p6.py). Was blocked on 0.4.0-alpha.8838 for having no read"
   },
   {
    "kind": "command",
@@ -3812,8 +3814,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:32",
-    "rune/app/src/arr13_clip.rs:200",
+    "rune/app/src/arr13_clip.rs:33",
+    "rune/app/src/arr13_clip.rs:201",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -14795,7 +14797,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arr13_clip.rs:208",
+    "rune/app/src/arr13_clip.rs:209",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -18624,7 +18626,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W16, on the engine's new project.notes_get / project.notes_set): File > Project Notes and Tools > Project Notes open the Notes tab of the Lists dock: the project's notes read from the engine, typed in a multi-line editor, Save writes them as one engine undo step (named Project: Notes Set), Revert rereads; the editor follows undo, a reopened project and another connection's edit unless something unsaved is typed; notes are kept by the project file (test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine on the fake engine; test:real_engine_notes_and_restore_reopen_w16 on a real engine: one undo step, another connection's notes followed, undone twice, saved, and back after reopening a revision). Short of the Qt window (src/gui/ProjectNotes.cpp): the editor is plain text. Qt's has bold, italic, underline, font family and size, text colour, alignment and lists; Rune shows formatted notes as their text, says so, and asks before a save replaces the formatting with plain text. Two engine defects are worked around, not fixed: a notes_set with unchanged text leaves the journal refusing the next undo (never sent; reproduction ~/.cache/zene-tmp/rune-w16/probe/repro_notes.py) and text of 1,048,576 bytes, inside the documented limit, gets no reply (refused here above 1,000,000 bytes; reproduction ~/.cache/zene-tmp/rune-w16/probe/repro_notes_size.py)"
+   "note": "built (W16, on the engine's new project.notes_get / project.notes_set): File > Project Notes and Tools > Project Notes open the Notes tab of the Lists dock: the project's notes read from the engine, typed in a multi-line editor, Save writes them as one engine undo step (named Project: Notes Set), Revert rereads; the editor follows undo, a reopened project and another connection's edit unless something unsaved is typed; notes are kept by the project file (test:project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine on the fake engine; test:real_engine_notes_and_restore_reopen_w16 on a real engine: one undo step, another connection's notes followed, undone twice, saved, and back after reopening a revision). Short of the Qt window (src/gui/ProjectNotes.cpp): the editor is plain text. Qt's has bold, italic, underline, font family and size, text colour, alignment and lists; Rune shows formatted notes as their text, says so, and asks before a save replaces the formatting with plain text. Engine limits, measured at the wave-4 integration on the engine built from 9366e3f4af: the stored notes may be at most 524,288 bytes (Rune refuses a longer text before sending and shows the engine's own refusal otherwise), and an unchanged text records nothing (Rune still never sends one; the two defects W16 worked around on 0.4.0-alpha.8838, ~/.cache/zene-tmp/rune-w16/probe/repro_notes.py and repro_notes_size.py, are gone)"
   },
   {
    "kind": "qt_workflow",

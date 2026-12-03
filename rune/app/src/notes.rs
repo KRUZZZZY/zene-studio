@@ -6,10 +6,10 @@
 //! plain text, so that Save asks first. Nothing is kept here but what is being typed and the HTML
 //! the editor was last filled from.
 //!
-//! Two engine behaviours shape the rules (measured, `~/.cache/zene-tmp/rune-w16/probe/`): a set
-//! that changes nothing leaves the engine's journal refusing the next undo (`repro_notes.py`), so
-//! an unchanged text is never sent; and a request line of 1 MiB or more gets no reply at all
-//! (`repro_notes_size.py`), so a text that long is refused here with the reason.
+//! Two rules come from the engine: an unchanged text is never sent (0.4.0-alpha.8838 left its
+//! journal refusing the next undo after one; the engine built from 9366e3f4af records nothing),
+//! and a text over the engine's limit of 524,288 stored bytes is refused here with the reason
+//! (a text just under it whose HTML form is over gets the engine's own refusal, shown as it is).
 
 use rune::{El, TextEdit, col, row, text_input};
 use serde_json::{Value, json};
@@ -21,8 +21,12 @@ use crate::theme::*;
 use crate::ui::label;
 use crate::w16::{Tab, W16Cmd};
 
-/// The longest notes sent: the engine answers 1,048,000 bytes of text and nothing at 1,048,576.
-pub const MAX_BYTES: usize = 1_000_000;
+/// The longest notes sent. The engine keeps at most 524,288 bytes of notes in the form it stores (the HTML:
+/// measured on the engine built from 9366e3f4af, where 524,281 typed bytes in one paragraph are kept and
+/// 524,288 refused; before it the bound was the 1 MiB request line). The command's schema publishes no limit, so
+/// the number is here. Text over it is refused before sending; text just under it whose stored form is over
+/// is refused by the engine, in its words.
+pub const MAX_BYTES: usize = 524_288;
 
 #[derive(Default)]
 pub struct NotesUi {
@@ -117,7 +121,7 @@ impl App {
                 } else if text == held["text"].as_str().unwrap_or("") {
                     self.w16.notes.said = "Nothing to save: the text is unchanged (its formatting is kept as it is)".into();
                 } else if text.len() > MAX_BYTES {
-                    self.w16.notes.said = format!("Not saved: the notes are {} bytes and the engine's control connection takes at most {MAX_BYTES} in one command", text.len());
+                    self.w16.notes.said = format!("Not saved: the notes are {} bytes and the engine keeps at most {MAX_BYTES}", text.len());
                 } else if formatted(held["html"].as_str().unwrap_or("")) && !sure {
                     self.w16.notes.asking = true;
                     self.w16.notes.said = "These notes carry formatting. Saving from this plain-text editor replaces it with plain text (one undo step). Save anyway?".into();

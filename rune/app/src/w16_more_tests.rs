@@ -306,11 +306,11 @@ fn project_notes_are_read_typed_saved_as_one_undo_step_and_follow_the_engine() {
     assert_eq!(notes_text(&r), "mine, unsaved");
     press(&mut r, "notes-revert");
     assert_eq!(notes_text(&r), "theirs");
-    // Longer than one command carries: refused here with the reason, nothing sent.
+    // Longer than the engine keeps (524,288 bytes): refused here with the reason, nothing sent.
     type_notes(&mut r, &"x".repeat(crate::notes::MAX_BYTES + 1));
     let sent = r.fe.count("project.notes_set");
     press(&mut r, "notes-save");
-    assert!(r.rt.state.w16.notes.said.starts_with("Not saved: the notes are 1000001 bytes"), "{}", &r.rt.state.w16.notes.said[..60]);
+    assert!(r.rt.state.w16.notes.said.starts_with("Not saved: the notes are 524289 bytes"), "{}", &r.rt.state.w16.notes.said[..60]);
     assert_eq!(r.fe.count("project.notes_set"), sent);
     let v = crate::a11y_tests::violations(&r.rt, "the notes panel");
     assert!(v.is_empty(), "{v:#?}");

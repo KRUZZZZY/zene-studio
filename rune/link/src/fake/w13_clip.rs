@@ -164,7 +164,7 @@ fn links(p: &mut FProject, cmd: &str, a: &Value) -> R {
 
 /// `clip.link_sync` that rewrote nothing makes no undo step (measured: depth 16 -> 16).
 pub fn noop(cmd: &str, r: &Value) -> bool {
-    (cmd == "clip.link_sync" && r["written_count"] == 0) || (cmd == "clip.pre_fade" && r["unchanged"] == true)
+    (cmd == "clip.link_sync" && r["written_count"] == 0) || (cmd == "clip.pre_fade" && r["unchanged"] == true) || (cmd == "clip.set_snap_point" && r["changed"] == false)
 }
 
 fn controllers(p: &mut FProject, cmd: &str, a: &Value) -> R {
@@ -266,8 +266,9 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
         }
         "clip.set_snap_point" => clip(p, a).and_then(|c| match a["ticks"].as_i64() {
             Some(t) if (0..=c.length).contains(&t) => {
-                p.w13c.snap.insert(c.id.clone(), t);
-                Ok(json!({"clip": c.id, "ticks": t}))
+                // As the engine built from 9366e3f4af: `changed`, and the value it has is no undo step (`noop`).
+                let was = p.w13c.snap.insert(c.id.clone(), t).unwrap_or(0);
+                Ok(json!({"clip": c.id, "ticks": t, "changed": was != t}))
             }
             Some(_) => Err(bad("the snap point must be inside the clip")),
             None => Err(bad("args: missing required property 'ticks'")),

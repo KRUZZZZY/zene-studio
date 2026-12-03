@@ -1,8 +1,8 @@
 //! The fake engine's W13 commands (wave 4): folder routing and summary clips, track versions,
 //! tracks on a new bus, the group comp and the Pattern Editor's own tracks. Shapes, refusals and
 //! which commands make an undo step copy the real engine's, measured on 0.4.0-alpha.8838
-//! (`~/.cache/zene-tmp/rune-w13/probe/p1.out`, `p2.out`, `p4.out`). Not copied: the real engine
-//! leaves an undo step behind a refused `track.set_routing` (reported as an engine gap).
+//! (`~/.cache/zene-tmp/rune-w13/probe/p1.out`, `p2.out`, `p4.out`). A refused `track.set_routing`
+//! leaves no undo step, as the engine built from 9366e3f4af (8838 left one; never copied here).
 
 use std::collections::{BTreeMap, BTreeSet};
 

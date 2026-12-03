@@ -279,7 +279,9 @@ pub fn clip_state(p: &FProject, c: &FClip) -> Value {
     let notes = p.notes.iter().filter(|n| n.clip == c.id).count();
     let mut v = json!({"clip": c.id, "id": c.id, "track": c.track, "track_type": tk, "position": c.start, "length": c.length, "offset": c.offset, "name": c.name, "muted": c.muted,
            "kind": c.kind, "gain_db": c.gain_db, "inverted": false, "transpose": 0, "note_count": if c.kind == "midi" { json!(notes) } else { Value::Null },
-           "path": c.path, "sample_rate": if c.path.is_some() { json!(44100) } else { Value::Null }});
+           "path": c.path, "sample_rate": if c.path.is_some() { json!(44100) } else { Value::Null },
+           // The snap point is read back since the engine built from 9366e3f4af (0 on a clip that has none).
+           "snap_ticks": p.w13c.snap.get(&c.id).copied().unwrap_or(0)});
     // W7: an audio clip's source frames, window start and channels, as the engine reports them.
     if let (Some(o), Value::Object(x)) = (v.as_object_mut(), super::w7::clip_fields(p, &c.id)) {
         for (k, val) in x {

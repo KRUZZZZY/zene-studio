@@ -310,6 +310,26 @@ mod unix {
         assert_eq!(r.fe.count("control.undo"), 1);
     }
 
+    /// Wave-4 integration: the race behind three sightings of the test above timing out with "Nothing
+    /// to undo in the engine's history". A step's journal event had arrived, its `control.undo_depth`
+    /// reread had not, and the counts from before the step still said nothing could be undone.
+    #[test]
+    fn undo_right_after_an_edit_does_not_wait_for_the_reread_of_the_engines_counts() {
+        let mut r = Rig::new(song(120));
+        r.until("the first counts", |r| r.link().journal.depth.is_some_and(|d| !d.can_undo) && !r.link().busy());
+        r.fe.hold_replies(Some("control.undo_depth"));
+        r.run(Command::SetLoop { start: 0, end: 2 * BAR });
+        r.until("set", |r| r.fe_loop().1 == 0 && r.fe_loop().2 == 384);
+        // Long enough for the reply and the step's event to arrive; the counts' reread stays unanswered.
+        r.frames(30);
+        r.run(Command::Undo);
+        assert!(r.rt.state.status.starts_with("Undo sent to the engine"), "{}", r.rt.state.status);
+        r.until("undone in the engine", |r| r.fe.count("control.undo") == 1);
+        r.fe.release_replies();
+        r.frames(10);
+        assert_eq!(r.fe.count("control.undo"), 1);
+    }
+
     #[test]
     fn a_ruler_drag_sets_the_loop_once_at_its_end() {
         let mut r = Rig::new(song(120));

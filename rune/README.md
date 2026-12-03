@@ -2101,6 +2101,9 @@ Engine gaps found (not fixed here; each has a script that reproduces it in the s
   (`repro-snap-point-no-read.py`). The field therefore shows no current value.
 - A link group whose reference clip has a controller lane stays "divergent" after every sync, and
   each sync makes another undo step (`repro-link-sync-controller-divergence.py`).
+  (All three were measured on `0.4.0-alpha.8838` and are gone on the engine built from `9366e3f4af`:
+  see "Gaps closed under the merge" in the wave-4 integration section. The snap field shows the
+  engine's value now.)
 - With no main window the engine refuses `arrangement.fit_tracks`, `scroll`, `set_tool`, `zoom`,
   `zoom_back`, `zoom_forward`, `zoom_toggle` and `window.select` (so `arrangement.select_clip` has no
   selection to step from): `repro-interface-gated-arrangement.py`. Rune has its own of each.
@@ -2271,13 +2274,14 @@ with both sections).
 ## Wave-4 integration (W16 + W13 + W15 + W14)
 
 Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine suite green after each
-(476, 494, 508, 520 passed). What the merge decided, beyond keeping both sides of every conflict:
+(476, 494, 508, 520 passed), then W16's second part (`83481116fb`, its section is below; 549 passed).
+What the merge decided, beyond keeping both sides of every conflict:
 
 - **One typed-field chain.** A field the desk does not know falls through to W13's `arr13::field_act`, and
   what that does not know to W15's `w15_fields::field_act` (and `w15_more`), which ends the chain with the
   one refusal. `desk::GROUPS` carries both lanes' groups.
-- **The catalogue is the union** (`fake/commands.json`, 579 real schemas; no command was cut by two lanes
-  differently). The two overrides both W16 and W14 wrote (`window.note_editor_set`, `window.tool_menu`) are
+- **The catalogue is the union** (`fake/commands.json`, 613 real schemas with W16's second part; no
+  command was cut by two lanes differently). The two overrides both W16 and W14 wrote (`window.note_editor_set`, `window.tool_menu`) are
   one blocked reason that cites both reproductions.
 - **One fake each** for the three commands that still had two, behaviour measured on the real engine
   (`0.4.0-alpha.8838+db69d59`, and again on `0.4.0-alpha.8846+a483cb4`):
@@ -2300,8 +2304,9 @@ Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine s
   the committed capture is of the engine built from `9366e3f4af` (it reports `0.4.0-alpha.8854+0274469`;
   964 ids in 80 groups: the lanes' 955 and `songcontroller.*` and `track.param_*`). `inventory.json` and
   `INVENTORY.md` are rebuilt, never merged by hand. `pattern.*` (W13) and
-  `note.audition_*` (W14) carry the lanes' real-engine and fake tests as evidence. `fake_only_commands` is
-  empty: each of the seven commands W15 took off it is driven on a real engine by
+  `note.audition_*` (W14) carry the lanes' real-engine and fake tests as evidence. `fake_only_commands`
+  holds W16's `surface.mcu_bank` and `controller.feedback` only: each of the seven commands W15 took off
+  it is driven on a real engine by
   `real_engine_rack_wrap_remove_chain_macro_targets_macro_set_and_receive` or
   `real_engine_typed_amounts_find_parameter_editor_options_and_a_clip_effects_typed_value`.
   `piano-roll-classic` is **deferred**, not equivalent: W14 closed the two gaps the row named, but
@@ -2324,9 +2329,14 @@ Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine s
   `controller-rack` stays blocked on renaming and reordering a song controller, no longer on adding,
   editing, removing or connecting one (`songcontroller.*`, which Rune does not drive: the six commands
   are deferred, listed under that row so the socket-only rule does not call them equivalent).
-  `clip.set_snap_point` is deferred (the engine reads the snap point back as `snap_ticks`; the Clip
-  view still says it cannot, and the fake still answers as the older engine: a follow-up, like a refused
-  `track.set_routing`, which leaves no undo step now, and the 512 KiB limit of `project.notes_set`).
+  `clip.set_snap_point` is equivalent: the engine reads the snap point back (`snap_ticks` in
+  `clip.get_state`), the Clip view shows it beside the field, and setting the value it has is no undo
+  step; the fake answers the same (`changed`, `snap_ticks`), and both the fake and the real-engine test
+  assert the read-back. A refused `track.set_routing` leaves no undo step now (asserted on the real
+  engine; the fake never left one). `project.notes_set` keeps at most 524,288 stored bytes: the Notes
+  tab refuses a longer text before sending (it refused above 1,000,000), the fake refuses in the
+  engine's words, and an unchanged text records nothing on this engine (Rune still never sends one).
+  The fake's `rack.get_state` has no `device_list` (nothing in Rune reads it).
   On the pattern tracks: since `0.4.0-alpha.8846` `track.get_state`, `track.rename` and
   `track.set_mute` answer for a Pattern Editor track (the engine's own refusal of `track.remove` names
   `track.set_solo` too), so W13's statement above that `track.*` cannot address one is true of the
@@ -2336,13 +2346,23 @@ Merged in that order on `55e60e5fa3`, one merge commit a lane, the fake-engine s
   yet, and the fake does not answer them for a pattern track (nothing in Rune sends them). The
   `pattern-editor` row stays blocked on what is still out of reach: the track's instrument
   (`plugin.load`) and its clips by `clip.list`.
-- **Counts.** `MIN_TESTS` is 177: `wincount.py` gives 176 on the merged tree and does not walk
-  `app/tests/snap_engine.rs` (one more); the same number as the lanes' additions on the base's 159
-  (W16 9, W13 4, W15 2, W14 3). Linux runs 521 tests and ignores 3. The dock has 27 tabs with an engine
-  (W16's Lists and Notes), and the shortcut-uniqueness test covers every chord of the four lanes.
-- **Not done here.** W16's commits after `d3473019db` are not in this branch. No Windows or macOS build
-  was made (no cross toolchain on this machine): hosted CI is the check for `MIN_TESTS` and the
-  `cfg(unix)` gating.
+- **Undo right after an edit.** Three lane runs saw `the_loop_is_engine_state_played_round_saved_and_undone`
+  time out with "Nothing to undo in the engine's history". It was a real race in the UI, not load: once a
+  step's journal event had arrived but the reread of `control.undo_depth` it triggers had not, the counts
+  from before the step still said `can_undo: false`, and Undo was answered "Nothing to undo" without
+  being sent (only when the engine's history was empty before the step, as right after a project is
+  opened; pressing Undo again a moment later worked). `Journal::target` now trusts the mirror's newest
+  step while the counts are being reread. Test, with the reread's reply held back so the window is
+  certain: `undo_right_after_an_edit_does_not_wait_for_the_reread_of_the_engines_counts` (it failed with
+  that status before the change). The Redo side has the same shape of check and was left as it is: no
+  failure of it was seen and no test of it was written.
+- **Counts.** `MIN_TESTS` is 182: `wincount.py` gives 181 on the merged tree and does not walk
+  `app/tests/snap_engine.rs` (one more). Linux runs 550 tests and ignores 3. The dock's tab counts are
+  those of W16's second part (Lists, Notes and Workspace), and the shortcut-uniqueness test covers every
+  chord of the four lanes.
+- **Not done here.** No Windows or macOS build was made (no cross toolchain on this machine): hosted CI
+  is the check for `MIN_TESTS` and the `cfg(unix)` gating. Rune still shows a parallel chain as a device
+  count, and drives neither `track.param_*` nor `songcontroller.*` (generic command form only).
 
 ### Workspace, Library tree, launcher extras and the list's lane column (W16, second part)
 

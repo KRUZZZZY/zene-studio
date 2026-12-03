@@ -68,6 +68,9 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         (None, Some(t)) => t.as_str().map(text_html).ok_or(("invalid_args", "text: expected string".to_string())),
         _ => Err(("invalid_args", ONE_OF.to_string())),
     };
+    // The engine's limit is on the stored form (measured on the engine built from 9366e3f4af: 524,288 bytes of
+    // HTML are kept, one more refused, in these words).
+    let new = new.and_then(|h| if h.len() > 524_288 { Err(("invalid_args", "project.notes_set: the notes are over 524288 bytes; nothing was written".to_string())) } else { Ok(h) });
     Some(new.map(|h| {
         let changed = h != p.w16.notes_html;
         p.w16.notes_html = h;
@@ -92,6 +95,12 @@ mod tests {
         assert_eq!(set(&mut p, json!({"html": "<p><b>Bold</b> &amp; plan</p><p>second<br/>line</p><ul><li>one</li></ul>"})).unwrap()["text"], "Bold & plan\nsecond\nline\none");
         assert_eq!(set(&mut p, json!({"html": "<p><b>Bold</b> &amp; plan</p><p>second<br/>line</p><ul><li>one</li></ul>"})).unwrap()["changed"], false);
         assert_eq!(set(&mut p, json!({"text": ""})).unwrap(), json!({"changed": true, "empty": true, "html": "", "text": ""}));
+        // The limit is on the stored HTML (measured: 524,281 typed bytes are kept, 524,288 refused; nothing is written).
+        assert_eq!(set(&mut p, json!({"text": "x".repeat(524_281)})).unwrap()["changed"], true);
+        assert_eq!(set(&mut p, json!({"text": "x".repeat(524_288)})).unwrap_err().1, "project.notes_set: the notes are over 524288 bytes; nothing was written");
+        assert_eq!(set(&mut p, json!({"html": "x".repeat(524_289)})).unwrap_err().0, "invalid_args");
+        assert_eq!(set(&mut p, json!({"html": "x".repeat(524_288)})).unwrap()["changed"], true);
+        assert_eq!(set(&mut p, json!({"text": ""})).unwrap()["changed"], true);
         assert_eq!(set(&mut p, json!({})).unwrap_err().0, "invalid_args");
         assert_eq!(set(&mut p, json!({"text": "a", "html": "b"})).unwrap_err().1, ONE_OF);
         assert_eq!(set(&mut p, json!({"text": 5})).unwrap_err().1, "text: expected string");

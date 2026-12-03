@@ -27,7 +27,8 @@ const DB_HI: f64 = 24.0;
 pub fn wants(s: &App) -> Vec<(String, Value)> {
     let Some((c, audio, _)) = sel_clip(s) else { return Vec::new() };
     let me = json!({"clip": c});
-    let mut w = vec![read("clip.link_get_state", me.clone()), read("clip.fade_curve", json!({"clip": c, "points": 64}))];
+    // `clip.get_state` for the snap point (`snap_ticks`, published since the engine built from 9366e3f4af).
+    let mut w = vec![read("clip.link_get_state", me.clone()), read("clip.fade_curve", json!({"clip": c, "points": 64})), read("clip.get_state", me.clone())];
     if audio {
         w.extend([read("clip.gain_envelope_get", me.clone()), read("clip.pre_fade", me.clone()), read("clip.source_get_state", me)]);
     } else if let Some(t) = s.focus_track() {
@@ -211,9 +212,11 @@ fn audio_col(s: &App, t: &Theme, d: &DeskView, clip: &str) -> El {
 
 fn common_col(s: &App, t: &Theme, d: &DeskView, clip: &str) -> El {
     let me = json!({"clip": clip});
+    // The engine's own value, where it publishes one (an older engine answered a snap point only when it was set).
+    let snap = d.get("clip.get_state", &me).and_then(|v| v["snap_ticks"].as_i64()).map(beats);
     let mut c = column(t, "c13-link", "Snap point and link group", Some(300.0))
-        .child(row().gap(4.0).center_y().child(label("Snap point", T_SMALL, t.text_dim).grow(1.0)).child(value(s, t, format!("c13-snap:{clip}"), "Snap point, beats from the clip's start (0: the start)", "set...".into(), "0".into(), 56.0)))
-        .child(note(t, "The engine answers a snap point when it is set and has no read of it: none is shown."));
+        .child(row().gap(4.0).center_y().child(label("Snap point", T_SMALL, t.text_dim).grow(1.0)).child(value(s, t, format!("c13-snap:{clip}"), "Snap point, beats from the clip's start (0: the start)", snap.clone().unwrap_or_else(|| "set...".into()), snap.clone().unwrap_or_else(|| "0".into()), 56.0)))
+        .child(note(t, if snap.is_some() { "The snap point is the engine's (0: the clip's start)." } else { "This engine does not report the clip's snap point: none is shown." }));
     let Some(v) = d.get("clip.link_get_state", &me) else { return c.child(note(t, "Reading the link group...")) };
     if v["linked"] != true {
         return c.child(note(t, "This clip is in no link group (Clip > Link Clips makes one)."));

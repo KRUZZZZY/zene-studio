@@ -135,6 +135,7 @@ fn real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks
     let empty_routing = press(&mut r, &mut steps, "f13-routing");
     let refusal = r.rt.state.status.clone();
     assert!(refusal.contains("a routing folder needs at least one child to sum"), "{refusal}");
+    assert_eq!(empty_routing, 0, "a refused routing edit leaves no undo step (0.4.0-alpha.8838 left one; the engine built from 9366e3f4af leaves none)");
     for t in [&bass, &keys] {
         show(&mut r, Some(t), "folder");
         assert_eq!(press(&mut r, &mut steps, &format!("f13-to-{f}")), 1);
@@ -273,8 +274,9 @@ fn real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_l
     let keys = id_of(&r.call("track.add", json!({"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"})));
     let m1 = r.call("clip.add", json!({"track": keys, "position": 0, "length": 768}))["clip"].as_str().unwrap().to_string();
     let m2 = r.call("clip.add", json!({"track": keys, "position": 768, "length": 768}))["clip"].as_str().unwrap().to_string();
-    // The controller lane is on a clip outside the link group: a group whose reference has a lane
-    // stays divergent after every sync (engine gap: repro-link-sync-controller-divergence.py).
+    // The controller lane is on a clip outside the link group: on 0.4.0-alpha.8838 a group whose reference had a
+    // lane stayed divergent after every sync (repro-link-sync-controller-divergence.py); the engine lane states
+    // that fixed in 1b49b50c51. Not measured again here, so the lane stays outside the group.
     let m3 = r.call("clip.add", json!({"track": keys, "position": 1536, "length": 768}))["clip"].as_str().unwrap().to_string();
     r.call("clip.controllers_set", json!({"clip": m3, "lane": "cc:1", "points": [{"tick": 0, "value": 0}, {"tick": 96, "value": 127}]}));
     r.call("clip.link_create", json!({"clip": m1, "clips": [m2]}));
@@ -306,14 +308,20 @@ fn real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_l
     assert_eq!(env(&r).len(), n);
     assert_eq!(press(&mut r, &mut steps, "c13-env-clear"), 1);
     assert!(env(&r).is_empty());
-    // Pre-fades, the snap point (answered on set only), the loop source read, the beat map.
+    // Pre-fades, the snap point, the loop source read, the beat map.
     assert_eq!(step(&mut r, &mut steps, "typed pre-fade in", |r| typed(r, &format!("c13-pre-in:{a}"), "1")), 1);
     assert_eq!(r.call("clip.pre_fade", json!({"clip": a}))["fade_in"].as_i64(), Some(48));
     assert_eq!(step(&mut r, &mut steps, "pre-fade above the limit", |r| typed(r, &format!("c13-pre-in:{a}"), "100")), 0);
     assert!(r.rt.state.status.contains("above the maximum 3840"), "{}", r.rt.state.status);
-    step(&mut r, &mut steps, "typed snap point", |r| typed(r, &format!("c13-snap:{a}"), "0.5"));
+    // Wave-4 integration, engine built from 9366e3f4af: the snap point is one step, is read back (`snap_ticks`), the
+    // panel holds the same read, and the value it has is no step (0.4.0-alpha.8838 had no read and made a step).
+    assert_eq!(step(&mut r, &mut steps, "typed snap point", |r| typed(r, &format!("c13-snap:{a}"), "0.5")), 1);
     let snap_status = r.rt.state.status.clone();
     assert!(!snap_status.contains("refused") && !snap_status.contains("The engine"), "{snap_status}");
+    assert_eq!(r.call("clip.get_state", json!({"clip": a}))["snap_ticks"].as_i64(), Some(24));
+    r.settle();
+    assert_eq!(r.rt.state.engine.desk().and_then(|d| d.get("clip.get_state", &json!({"clip": a})).cloned()).unwrap_or_default()["snap_ticks"].as_i64(), Some(24), "the panel reads the engine's snap point");
+    assert_eq!(step(&mut r, &mut steps, "the same snap point again", |r| typed(r, &format!("c13-snap:{a}"), "0.5")), 0);
     step(&mut r, &mut steps, "snap point outside the clip", |r| typed(r, &format!("c13-snap:{a}"), "9999"));
     let snap_refusal = r.rt.state.status.clone();
     let src = r.rt.state.engine.desk().and_then(|d| d.get("clip.source_get_state", &json!({"clip": a})).cloned()).unwrap_or_default();
@@ -343,7 +351,7 @@ fn real_engine_clip_gain_envelope_pre_fades_snap_beat_map_links_and_controller_l
     assert!(r.rt.state.status.contains("'lane' is cc:<0..127>, got 'wheel'"), "{}", r.rt.state.status);
     let d = r.reconcile();
     assert!(d.is_empty(), "{d:#?}");
-    r.finish("clips.mmpz", &json!({"steps": steps, "clip_ticks": len, "snap": {"set": snap_status, "outside": snap_refusal, "note": "0.4.0-alpha.8838 had no read of a snap point (repro-snap-point-no-read.py); 0.4.0-alpha.8854 answers it as snap_ticks in clip.get_state, which Rune does not show yet"},
+    r.finish("clips.mmpz", &json!({"steps": steps, "clip_ticks": len, "snap": {"set": snap_status, "outside": snap_refusal, "note": "0.4.0-alpha.8838 had no read of a snap point (repro-snap-point-no-read.py); the engine built from 9366e3f4af answers it as snap_ticks in clip.get_state, which the Clip view shows"},
         "beat_map": {"undo_steps": beat_map, "status": map_status, "tempo_map": map}}));
 }
 

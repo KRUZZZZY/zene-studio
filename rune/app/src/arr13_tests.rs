@@ -364,6 +364,13 @@ fn an_audio_clips_pre_fades_snap_point_loop_source_and_beat_map() {
     assert_eq!(r.fe.undo_depth(), d0 + 2, "the same length again makes no undo step");
     typed(&mut r, &format!("c13-snap:{c}"), "0.5");
     assert_eq!((last(&r, "clip.set_snap_point"), r.fe.project().w13c.snap.get(&c).copied()), (json!({"clip": c, "ticks": 24}), Some(24)));
+    // Wave-4 integration (engine built from 9366e3f4af): the snap point is read back and shown, and the value it
+    // has is no undo step.
+    r.settle();
+    assert_eq!(get(&r, "clip.get_state", json!({"clip": c}))["snap_ticks"].as_i64(), Some(24), "the panel reads the engine's snap point");
+    let d1 = r.fe.undo_depth();
+    typed(&mut r, &format!("c13-snap:{c}"), "0.5");
+    assert_eq!(r.fe.undo_depth(), d1, "the same snap point again makes no undo step");
     typed(&mut r, &format!("c13-snap:{c}"), "9999");
     assert!(r.rt.state.status.contains("must be inside the clip"), "{}", r.rt.state.status);
     typed(&mut r, &format!("c13-snap:{c}"), "soon");
