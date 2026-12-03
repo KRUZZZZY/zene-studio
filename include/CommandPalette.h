@@ -67,8 +67,10 @@ struct PaletteEntry
 	bool irreversible = false;
 };
 /*! Every enabled, visible, non-separator action under @a bar, recursively, with its menu
- *  path. Menus that rebuild on show (View) are asked to rebuild first. */
-LMMS_EXPORT QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar);
+ *  path. Menus that rebuild on show (View) are asked to rebuild first. With @a includeDisabled the
+ *  greyed-out actions are listed too (the shortcut map: a key belongs to Redo while nothing can be
+ *  redone); the palette leaves them out, because it runs what it lists. */
+LMMS_EXPORT QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar, bool includeDisabled = false);
 
 /*! The registry's commands that take no required argument, declare no `requires`, and are
  *  not already one of @a menuEntries' declared commands. One with optional arguments is a form
