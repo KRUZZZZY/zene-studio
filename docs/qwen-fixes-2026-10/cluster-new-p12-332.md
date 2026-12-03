@@ -69,7 +69,11 @@ Final `git status --short` after the green run was empty (checked).
 
 ## Self-check
 
-(filled in below after running the gates)
+- Test fails with the change reverted, passes with it: no product change this round, so I reverted the already-landed checks instead (`unfix.patch`): RED `ctest -R ReverbSC` EXIT=8 (4 of 6 failed, `ReverbSCInitTest` SEGFAULT); GREEN EXIT=0 (6 of 6 passed). Logs: `test-red.log`, `test-green.log`.
+- Deterministic: the tests use a counting or one-shot failing allocator seam (`reverbscTestFailNextMalloc` / `reverbscTestFailNextCalloc` in `ReverbSCCreateTestAllocator.c`, malloc renamed in `ReverbSCInitTest.cpp`). They have no timing, sleeps or threads.
+- Complete: callers and siblings checked. `sp_create` delegates to `sp_createn` (`base.c:7`). The only consumers are `sp_revsc_init` (`revsc.c:81`) and `ReverbSC.cpp` `createState` (`:73-107`, used by the constructor `:57` and `changeSampleRate` `:207`). `dcblock.c` was handled by new-p9-115. The audio thread allocates and frees nothing: `processImpl` only swaps pointers (`ReverbSC.cpp:152-156`).
+- No collateral damage: no product code changed in this round, so saved projects load exactly as before.
+- ALREADY-FIXED evidence: code table above (`base.c:23-38`, `165-185`; `revsc.c:52-60`, `81-90`; `ReverbSC.cpp:73-107`, `152-156`, `207-213`) plus the red/green runs.
 
 ## Other findings
 
