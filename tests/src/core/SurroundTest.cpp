@@ -50,6 +50,8 @@
 #include "Engine.h"
 #include "HardwareOutputBus.h"
 #include "Mixer.h"
+#include "MixerOptions.h"
+#include "MixerStrip.h"
 #include "MixerSurround.h"
 #include "SampleFrame.h"
 
@@ -197,6 +199,47 @@ QStringList roleLabels(const QJsonObject& state)
 	for (const QJsonValue& value : state.value(QStringLiteral("channel_roles")).toArray()) { labels << value.toString(); }
 	return labels;
 }
+
+//! A 5.1 channel with unit planes (Ls, Rs: planes 4 and 5) run through the side-channel stage, and the
+//! gain each of those two planes ended with at frame @a frame.
+void runSideStage(MixerChannel& channel, f_cnt_t frames, float* ls, float* rs, f_cnt_t frame = 0,
+	std::vector<float>* lsAll = nullptr)
+{
+	ChannelSurround& side = channel.m_surround;
+	for (int c = 2; c < 6; ++c) { std::fill(side.plane(c), side.plane(c) + frames, 1.f); }
+	side.markWritten();
+	surround::processChannel(channel, frames);
+	*ls = side.plane(4)[frame];
+	*rs = side.plane(5)[frame];
+	if (lsAll != nullptr) { lsAll->assign(side.plane(4), side.plane(4) + frames); }
+	side.clearPeriod();
+}
+
+//! Move the channel's pan to @a value and let its ramp finish: a period's buffer is only recomputed when the
+//! model's buffer is read in a new period, so read it in a few. True once the pan reads as a held value.
+bool settlePan(MixerChannel& channel, float value)
+{
+	channel.m_panModel.setValue(value);
+	for (int i = 0; i < 3; ++i)
+	{
+		AutomatableModel::incrementPeriodCounter();
+		channel.m_panModel.valueBuffer();
+	}
+	return channel.m_panModel.valueBuffer() == nullptr;
+}
+
+//! Restores what the pan-law tests change on channel 3, even when an assertion returns early.
+struct PanLawGuard
+{
+	MixerChannel* channel;
+	~PanLawGuard()
+	{
+		MixerOptions::instance().setPanLaw(PanLaw::Balance);
+		channel->m_panModeModel.setValue(static_cast<int>(mixerstrip::PanMode::Balance));
+		settlePan(*channel, 0.f);
+		channel->m_surround.reset();
+	}
+};
 
 } // namespace
 
@@ -400,6 +443,85 @@ private slots:
 
 		sidePan.setValue(0.f);
 		period(mixer);
+	}
+
+	//! The project pan law reaches a surround channel's side planes as it reaches its stereo pair: a centred
+	//! channel under a centre-cut law takes the cut on Ls and Rs, and the centre and LFE planes stay at unity.
+	void aSideChannelPanFollowsTheProjectPanLaw()
+	{
+		Mixer* mixer = Engine::mixer();
+		MixerChannel* channel = mixer->mixerChannel(3);
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const PanLawGuard guard{channel};
+		QVERIFY(format(3, "5.1"));
+		QVERIFY(settlePan(*channel, 0.f));
+		channel->m_panModeModel.setValue(static_cast<int>(mixerstrip::PanMode::Balance));
+		float ls = 0.f;
+		float rs = 0.f;
+
+		MixerOptions::instance().setPanLaw(PanLaw::Balance);  // the default: a centred signal is not cut
+		runSideStage(*channel, frames, &ls, &rs);
+		QCOMPARE(ls, 1.f);
+		QCOMPARE(rs, 1.f);
+
+		const PanLaw cuts[] = {PanLaw::ConstantPower, PanLaw::Compromise, PanLaw::Linear};
+		for (const PanLaw law : cuts)
+		{
+			MixerOptions::instance().setPanLaw(law);
+			float expectedLeft = 1.f;
+			float expectedRight = 1.f;
+			MixerOptions::gains(law, 0.f, &expectedLeft, &expectedRight);
+			QVERIFY(expectedLeft < 1.f);  // a centre cut: the stereo pair is attenuated at the centre
+			runSideStage(*channel, frames, &ls, &rs);
+			QVERIFY2(std::abs(ls - expectedLeft) < 1e-6f, qPrintable(QStringLiteral("law %1: Ls %2, expected %3").arg(static_cast<int>(law)).arg(ls).arg(expectedLeft)));
+			QVERIFY2(std::abs(rs - expectedRight) < 1e-6f, qPrintable(QStringLiteral("law %1: Rs %2, expected %3").arg(static_cast<int>(law)).arg(rs).arg(expectedRight)));
+		}
+
+		// Off the centre the law's own curve applies: hard left leaves Ls at full gain and silences Rs.
+		MixerOptions::instance().setPanLaw(PanLaw::ConstantPower);
+		QVERIFY(settlePan(*channel, -1.f));
+		runSideStage(*channel, frames, &ls, &rs);
+		QVERIFY(std::abs(ls - 1.f) < 1e-6f && std::abs(rs) < 1e-6f);
+
+		// Dual and Width place the pair by their own stage, which never used the law: the sides keep the balance.
+		QVERIFY(settlePan(*channel, 0.f));
+		for (const auto mode : {mixerstrip::PanMode::Dual, mixerstrip::PanMode::Width})
+		{
+			channel->m_panModeModel.setValue(static_cast<int>(mode));
+			runSideStage(*channel, frames, &ls, &rs);
+			QCOMPARE(ls, 1.f);
+			QCOMPARE(rs, 1.f);
+		}
+	}
+
+	//! The same law on an automated pan: every frame of the side plane takes the law's gain for that frame's pan.
+	void aSideChannelPanLawFollowsItsValueBuffer()
+	{
+		Mixer* mixer = Engine::mixer();
+		MixerChannel* channel = mixer->mixerChannel(3);
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const PanLawGuard guard{channel};
+		QVERIFY(format(3, "5.1"));
+		channel->m_panModeModel.setValue(static_cast<int>(mixerstrip::PanMode::Balance));
+		MixerOptions::instance().setPanLaw(PanLaw::ConstantPower);
+		QVERIFY(settlePan(*channel, 0.f));  // settle the centred value before moving it
+
+		channel->m_panModel.setValue(-1.f);
+		const ValueBuffer* panValues = channel->m_panModel.valueBuffer();
+		QVERIFY(panValues != nullptr);
+		float ls = 0.f;
+		float rs = 0.f;
+		std::vector<float> seen;
+		runSideStage(*channel, frames, &ls, &rs, 0, &seen);
+		int mismatches = 0;
+		for (f_cnt_t f = 0; f < frames; ++f)
+		{
+			float left = 1.f;
+			float right = 1.f;
+			MixerOptions::gains(PanLaw::ConstantPower, panValues->values()[f], &left, &right);
+			mismatches += std::abs(seen[f] - left) > 1e-5f;
+		}
+		QCOMPARE(mismatches, 0);
 	}
 
 	void aSurroundPannedSendWakesOnlyItsNonzeroStereoChannel()
