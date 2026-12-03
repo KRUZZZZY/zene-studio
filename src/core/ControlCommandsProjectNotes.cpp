@@ -157,8 +157,11 @@ using namespace control;
 namespace
 {
 
-//! A project's notes are a page or two; the bound keeps one call from parking megabytes in the undo stack.
-constexpr int MaxNotesBytes = 1024 * 1024;
+//! A project's notes are a page or two; the bound keeps one call from parking megabytes in the undo stack. It is
+//! HALF the control server's request-line cap (ControlServer::MaxRequestLineBytes, 1 MiB) on purpose: at the cap
+//! itself (as it was) notes near the limit could not arrive at all - the server refuses the LINE (invalid_args,
+//! id -1) before any command sees it - so this command's own refusal, under the caller's id, was unreachable.
+constexpr int MaxNotesBytes = 512 * 1024;
 
 //! What the last project.notes_set gave and what the notes then read as. The notes editor rewrites markup into its
 //! own document form, so with the interface the text just written does not compare equal to the text read back.
@@ -265,9 +268,12 @@ void registerProjectNotesCommands(ControlRegistry& registry)
 	set.verb = QStringLiteral("notes_set");
 	set.description = QStringLiteral("Replace the project notes: give exactly one of 'html' (rich text, as "
 		"project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; "
-		"an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and "
-		"'changed' says whether they differ from what was there. Saved with the project, with or without the "
-		"interface; one undo step, none when nothing changed.");
+		"an empty one clears the notes). The html given is at most 512 KiB (524288 bytes; a plain text counts as "
+		"the one escaped <p> it is stored as); over that the call is refused invalid_args and nothing is written. The whole "
+		"request line is bounded at 1 MiB by the server, which answers a longer one with invalid_args under id -1 "
+		"and closes the connection. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says "
+		"whether they differ from what was there. Saved with the project, with or without the interface; one undo "
+		"step, none when nothing changed.");
 	set.argsSchema = objectSchema({{QStringLiteral("html"), stringProperty()}, {QStringLiteral("text"), stringProperty()}});
 	set.resultSchema = notesResultSchema(true);
 	set.mutating = true;

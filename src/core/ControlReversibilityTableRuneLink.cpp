@@ -65,7 +65,7 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"interface): it writes nothing",
 		"no write: project.notes_set is the writer", ""),
 	R("project.notes_set", RC::TrueInverse, true,
-		"the notes are one bounded text (at most 1 MiB) and the previous text is held by the recorded step",
+		"the notes are one bounded text (at most 512 KiB) and the previous text is held by the recorded step",
 		"action checkpoint (control::addUndoStep): the recorded undo step writes the previous notes back; the "
 		"recorded inverse is project.notes_set with the previous html", ""),
 	R("note.audition_start", RC::NotMutating, false,

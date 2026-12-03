@@ -25933,7 +25933,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Replace the project notes: give exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; an empty one clears the notes). At most 1 MiB. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says whether they differ from what was there. Saved with the project, with or without the interface; one undo step, none when nothing changed.",
+      "description": "Replace the project notes: give exactly one of 'html' (rich text, as project.notes_get reports it) and 'text' (plain text, stored as one escaped paragraph with its line breaks; an empty one clears the notes). The html given is at most 512 KiB (524288 bytes; a plain text counts as the one escaped <p> it is stored as); over that the call is refused invalid_args and nothing is written. The whole request line is bounded at 1 MiB by the server, which answers a longer one with invalid_args under id -1 and closes the connection. The reply reads the notes back ('html', 'text', 'empty') and 'changed' says whether they differ from what was there. Saved with the project, with or without the interface; one undo step, none when nothing changed.",
       "group": "project",
       "id": "project.notes_set",
       "mutating": true,

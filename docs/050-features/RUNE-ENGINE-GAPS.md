@@ -239,3 +239,10 @@ against the interface build and `zene --engine`.
   so the undo of the last real change was blocked until another edit. With the interface the notes editor rewrites
   markup into its own document form; the command remembers what its last write gave and what the notes then read
   as, so the same text again is no change there either. Test: `notes-unchanged-undo`.
+- **`project.notes_set`'s limit is 512 KiB** (524288 bytes of the html given; it was 1 MiB) (W16). The control
+  server caps a request LINE at 1 MiB and answers a longer one `invalid_args` under id -1 before any command sees
+  it, then closes the connection (by design: `tests/control-oversized-request-line.py`). At 1 MiB the notes limit
+  was the same number, so notes near it could only get that id -1 answer - which a client matching replies by id
+  reads as silence - and the command's own refusal was unreachable. Now notes at the limit are written, one byte
+  over is refused `invalid_args` under the caller's id, and the description names both bounds. A client should
+  still treat an id -1 reply as the answer to the line it just sent. Test: `notes-size`.
