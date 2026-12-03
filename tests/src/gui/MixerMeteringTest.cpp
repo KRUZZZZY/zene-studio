@@ -46,9 +46,13 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
+#include <QHelpEvent>
+#include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalSpy>
+#include <QToolTip>
 #include <QWindow>
 
 #include "AccessibleWidgets.h"
@@ -94,6 +98,34 @@ namespace
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
+}
+
+//! The tooltip label Qt built for the last showText (a QTipLabel; the offscreen platform has no active window, so it
+//! is not mapped, but it is the real label with the real text and size), or null if no tip was ever built.
+QWidget* visibleTipLabel()
+{
+	for (QWidget* widget : QApplication::allWidgets())
+	{
+		if (QLatin1String(widget->metaObject()->className()) == QLatin1String("QTipLabel")) { return widget; }
+	}
+	return nullptr;
+}
+
+//! Evidence: with MIXER_PEAK_PROOF_PNG set, the master strip and the tooltip its peak number shows are written side by side.
+bool savePeakTooltipProof(QWidget* strip, QWidget* tip)
+{
+	const QString path = qEnvironmentVariable("MIXER_PEAK_PROOF_PNG");
+	if (path.isEmpty()) { return true; }
+	if (tip == nullptr) { return false; }
+	const QPixmap stripShot = strip->grab();
+	const QPixmap tipShot = tip->grab();
+	QPixmap out(stripShot.width() + tipShot.width() + 8, qMax(stripShot.height(), tipShot.height()));
+	out.fill(Qt::black);
+	QPainter painter(&out);
+	painter.drawPixmap(0, 0, stripShot);
+	painter.drawPixmap(stripShot.width() + 8, 0, tipShot);
+	painter.end();
+	return out.save(path, "PNG");
 }
 
 //! The view's half-second sync, now: a count change rebuilds the strips, the next pass applies the options.
@@ -1075,6 +1107,31 @@ private slots:
 		QVERIFY2(indicator.toolTip().contains(QStringLiteral("6.0 dBFS")), qPrintable(indicator.toolTip()));
 		indicator.resetPeakToMinusInf();
 		QVERIFY2(indicator.toolTip().contains(QStringLiteral("-inf dBFS")), qPrintable(indicator.toolTip()));
+	}
+
+	//! D-VAL1 through the real strip: the master strip's peak number, hovered, shows a tooltip naming dBFS. The hover is
+	//! the ToolTip event Qt sends when the pointer rests on the label, delivered to the strip's own PeakIndicator.
+	void hoveringTheMasterStripsPeakNumberShowsItsUnit()
+	{
+		syncMixer();
+		MixerChannelView* master = getGUI()->mixerView()->channelView(0);
+		QVERIFY(master != nullptr);
+		auto* indicator = master->findChild<PeakIndicator*>();
+		QVERIFY(indicator != nullptr);
+		indicator->resetPeakToMinusInf();
+		master->fader()->setPeak_L(2.0f);  // +6.0 dBFS, told apart from the fader's own -x.xx dB
+		QCOMPARE(indicator->text(), QStringLiteral("6.0"));
+		const bool fading = QApplication::isEffectEnabled(Qt::UI_FadeTooltip);
+		QApplication::setEffectEnabled(Qt::UI_FadeTooltip, false);  // no fade animation: the tip appears at once
+		QToolTip::hideText();
+		QHelpEvent help(QEvent::ToolTip, QPoint(4, 4), indicator->mapToGlobal(QPoint(4, 4)));
+		QApplication::sendEvent(indicator, &help);
+		QApplication::processEvents();
+		QVERIFY2(QToolTip::text().contains(QStringLiteral("6.0 dBFS")), qPrintable(QToolTip::text()));
+		const bool saved = savePeakTooltipProof(master, visibleTipLabel());
+		QToolTip::hideText();
+		QApplication::setEffectEnabled(Qt::UI_FadeTooltip, fading);
+		QVERIFY(saved);
 	}
 
 	//! A non-finite channel peak must not latch the strip's meter either: the strip reads on from the next finite peak.
