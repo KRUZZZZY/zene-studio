@@ -6305,3 +6305,6 @@ src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommands
 src/core/CMakeLists.txt	Rune engine gaps (2026-12-02): adds core/ControlCommandsPattern.cpp.
 README.md	Rune engine gaps (2026-12-02): canary 955 ids / 79 groups (project.notes_*, note.audition_*, pattern.*).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-02): A16 histogram re-taken for the seven new rows (964 in the reference configuration).
+src/core/CMakeLists.txt	Rune engine gaps (2026-12-03): adds core/ControlCommandsTrackParams.cpp.
+README.md	Rune engine gaps (2026-12-03): canary 958 ids / 79 groups (track.param_list, track.param_get, track.param_set).
+docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-03): A16 histogram re-taken for the three new rows (967 in the reference configuration).

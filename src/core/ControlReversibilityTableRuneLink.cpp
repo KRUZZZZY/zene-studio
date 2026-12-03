@@ -85,6 +85,16 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"the track's XML (its clips and notes included) is captured before the delete",
 		"action checkpoint (control::addUndoStep): the recorded undo step builds the track again in the Pattern "
 		"Editor from its captured XML, at its row (new ids)", ""),
+	// Rune engine gaps, third list (2026-12-03).
+	R("track.param_list", RC::NotMutating, false,
+		"a read of a track's own knobs (volume, panning, pitch and the rest): it writes nothing",
+		"no write: track.param_set is the writer", ""),
+	R("track.param_get", RC::NotMutating, false,
+		"a read of one of a track's own knobs: it writes nothing", "no write: track.param_set is the writer", ""),
+	R("track.param_set", RC::TrueInverse, true,
+		"each knob is an AutomatableModel of the track, a JournallingObject, and the write changes that one model",
+		"ProjectJournal (the model's checkpoint, taken before the write; the recorded inverse is track.param_set "
+		"with the previous value)", ""),
 };
 
 #undef R

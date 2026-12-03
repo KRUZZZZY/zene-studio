@@ -272,3 +272,9 @@ against the interface build and `zene --engine`.
   the count. Chain 0 is the channel's own chain. Not done: addressing a parallel chain's device from
   `plugin.param_set` / `plugin.bypass` (an optional `chain` in the shared device resolver; about forty commands
   use it). Test: `rack-chain-devices`.
+- **A track's own knobs: `track.param_list` / `track.param_get` / `track.param_set`**: an instrument track's
+  volume, panning, pitch, pitch range, base note, first and last key and master-pitch switch, and a sample
+  track's volume and panning, by the names the project file uses (`vol`, `pan`, `pitch`, `pitchrange`,
+  `basenote`, `firstkey`, `lastkey`, `usemasterpitch`). A write is one undo step (the model's journal checkpoint),
+  none when the value is the one it has; a value outside the range is refused. Pattern Editor tracks are reached
+  too. Not done: the envelope / LFO tab, arpeggio and chord stacking, the MIDI CC knobs. Test: `track-params`.

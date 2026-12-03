@@ -4306,3 +4306,5 @@ src/core/ControlCommandsNoteAudition.cpp
 src/core/ControlCommandsPattern.cpp
 # 2026-12-03 (Rune engine lane 2): the third list of engine-gap checks (fork-NEW).
 tests/control-rune-engine-gaps3.py
+# 2026-12-03 (Rune engine lane 2): track.param_list / param_get / param_set - a track's own knobs (fork-NEW).
+src/core/ControlCommandsTrackParams.cpp

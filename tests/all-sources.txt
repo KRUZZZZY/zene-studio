@@ -1931,6 +1931,7 @@ src/core/ControlCommandsTrackFolderShared.h
 src/core/ControlCommandsTrackLooks.cpp
 src/core/ControlCommandsTrackMidiOut.cpp
 src/core/ControlCommandsTrackOffset.cpp
+src/core/ControlCommandsTrackParams.cpp
 src/core/ControlCommandsTrackPresets.cpp
 src/core/ControlCommandsTrackRole.cpp
 src/core/ControlCommandsTrackRouting.cpp

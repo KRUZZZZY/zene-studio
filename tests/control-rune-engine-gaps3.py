@@ -27,6 +27,9 @@ audio, a throwaway HOME, nothing audible, nothing beyond the machine. Every chec
                           alone; a command that restructures (track.remove, track.move) still refuses, and says why.
  7. rack-chain-devices    rack.get_state lists each chain's devices (`device_list`, the rows dsp.get_state reports),
                           a parallel chain's included (W3: only a count per chain was readable).
+ 8. track-params          track.param_list / track.param_get / track.param_set: an instrument track's and a sample
+                          track's own knobs (volume, panning, pitch and the rest of the track's automatable models)
+                          are listed, read and written, one undo step a write (nothing reached them).
 
 Usage: control-rune-engine-gaps3.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -401,6 +404,86 @@ def check_rack_chain_devices(session, recorder, instance):
     rack_own_chain_and_undo(session, recorder, channel, lists[0], own)
 
 
+def knobs(session, track):
+    return {row.get("param"): row for row in session.result("track.param_list", {"track": track}).get("params", [])}
+
+
+def track_param_write(session, recorder, keys):
+    """A write is one step, read back; the value it has is none; undo and redo move it."""
+    base = depth(session)
+    written = session.call("track.param_set", {"track": keys, "param": "vol", "value": 55})
+    read = session.result("track.param_get", {"track": keys, "param": "vol"})
+    recorder.check("track-params: track.param_set writes the volume (one step), track.param_get reads it back",
+                   [res(written).get("value"), res(written).get("previous"), res(written).get("changed"), read.get("value"),
+                    depth(session)] == [55, 100, True, 55, base + 1], "set=%r get=%r" % (written, read))
+    again = session.result("track.param_set", {"track": keys, "param": "vol", "value": 55})
+    state = session.result("control.undo_depth")
+    recorder.check("track-params: the value it has is no undo step, and says so",
+                   [again.get("changed"), state.get("depth"), undo_open(state)] == [False, base + 1, True], "%r" % (again,))
+    session.result("control.undo")
+    undone = knobs(session, keys).get("vol", {}).get("value")
+    session.result("control.redo")
+    recorder.check("track-params: control.undo puts the previous value back and control.redo writes it again",
+                   [undone, knobs(session, keys).get("vol", {}).get("value")] == [100, 55], "undone=%r" % (undone,))
+    saved = session.result("track.get_state", {"track": keys})
+    recorder.check("track-params: the track is otherwise as it was", [saved.get("muted"), saved.get("name")] == [False, "Keys"],
+                   "%r" % (saved,))
+
+
+def track_param_kinds(session, recorder, keys):
+    """A whole-number knob, a switch, and the refusals: nothing is clamped or rounded."""
+    replies = [session.call("track.param_set", {"track": keys, "param": param, "value": value}) for param, value in
+               (("pitchrange", 12), ("usemasterpitch", 0), ("pan", -30.5))]
+    now = knobs(session, keys)
+    recorder.check("track-params: an int knob, a switch and a float knob are written",
+                   [r.get("ok") for r in replies] + [now.get(p, {}).get("value") for p in ("pitchrange", "usemasterpitch", "pan")]
+                   == [True, True, True, 12, 0, -30.5], "%r" % ([res(r).get("value") for r in replies],))
+    base = depth(session)
+    bad = [session.call("track.param_set", {"track": keys, "param": param, "value": value}) for param, value in
+           (("vol", 500), ("pitchrange", 2.5), ("usemasterpitch", 2), ("vol", "loud"))]
+    recorder.check("track-params: out of range, a fraction for an int knob and a non-number are refused (invalid_args)",
+                   [refused(r, "invalid_args") for r in bad] + [depth(session), knobs(session, keys).get("vol", {}).get("value")]
+                   == [True, True, True, True, base, 55], "%r" % ([r.get("error") for r in bad],))
+    missing = [session.call("track.param_get", {"track": keys, "param": "cutoff"}),
+               session.call("track.param_get", {"track": "trk-99999", "param": "vol"})]
+    recorder.check("track-params: a name the track does not have, and a track there is not, are not_found",
+                   [refused(missing[0], "not_found", "vol, pan"), refused(missing[1], "not_found")] == [True, True],
+                   "%r" % (missing,))
+
+
+def check_track_params(session, recorder, instance):
+    """A track's own knobs are listed, read and written over the socket."""
+    keys = track_id(session.result("track.add", {"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"}))
+    audio = track_id(session.result("track.add", {"type": "sample", "name": "Audio"}))
+    listed = session.call("track.param_list", {"track": keys})
+    names = [row.get("param") for row in res(listed).get("params", [])]
+    recorder.check("track-params: track.param_list lists an instrument track's knobs",
+                   names == ["vol", "pan", "pitch", "pitchrange", "basenote", "firstkey", "lastkey", "usemasterpitch"],
+                   "%r" % (listed if not names else names,))
+    vol = knobs(session, keys).get("vol", {})
+    recorder.check("track-params: a row carries the value, range, step, default and type",
+                   [vol.get(k) for k in ("type", "value", "min", "max", "default", "automated")]
+                   == ["float", 100, 0, 200, 100, False], "%r" % (vol,))
+    recorder.check("track-params: a sample track has volume and panning; a folder has none",
+                   [sorted(knobs(session, audio)),
+                    sorted(knobs(session, track_id(session.result("track.add", {"type": "folder", "name": "F"}))))]
+                   == [["pan", "vol"], []], "%r" % (sorted(knobs(session, audio)),))
+    track_param_write(session, recorder, keys)
+    track_param_kinds(session, recorder, keys)
+    kick = session.result("pattern.track_add", {"name": "Kick", "instrument": "tripleoscillator"})
+    session.result("track.param_set", {"track": kick.get("track"), "param": "vol", "value": 80})
+    recorder.check("track-params: a Pattern Editor track's knobs are reached too",
+                   knobs(session, kick.get("track")).get("vol", {}).get("value") == 80, "")
+    path = os.path.join(instance.tmp, "knobs.mmp")
+    session.result("project.save", {"path": path})
+    session.result("project.new")
+    session.result("project.open", {"path": path})
+    reopened = [t["id"] for t in session.result("track.list")["tracks"] if t.get("name") == "Keys"] + [""]
+    recorder.check("track-params: save and open keep what was written",
+                   [knobs(session, reopened[0]).get(p, {}).get("value") for p in ("vol", "pitchrange", "pan")]
+                   == [55, 12, -30.5], "%r" % (knobs(session, reopened[0]),))
+
+
 CHECKS = [
     ("notes-unchanged-undo", check_notes_unchanged_undo),
     ("notes-size", check_notes_size),
@@ -409,6 +492,7 @@ CHECKS = [
     ("link-sync-controllers", check_link_sync_controllers),
     ("pattern-track-commands", check_pattern_track_commands),
     ("rack-chain-devices", check_rack_chain_devices),
+    ("track-params", check_track_params),
 ]
 
 

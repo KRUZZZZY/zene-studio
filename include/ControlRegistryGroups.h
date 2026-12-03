@@ -1034,6 +1034,9 @@ LMMS_EXPORT void registerNoteAuditionCommands(ControlRegistry& registry);
 //! Rune engine gaps (2026-12-02): pattern.get_state / track_add / track_remove - the Pattern Editor's own tracks
 //! (ControlCommandsPattern.cpp).
 LMMS_EXPORT void registerPatternCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-03): track.param_list / param_get / param_set - a track's own knobs
+//! (ControlCommandsTrackParams.cpp).
+LMMS_EXPORT void registerTrackParamCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

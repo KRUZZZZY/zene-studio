@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-03T01:17:25Z",
+  "captured_at": "2026-12-03T01:35:33Z",
   "commands": [
     {
       "args_schema": {
@@ -37069,6 +37069,184 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "param": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "track",
+          "param"
+        ],
+        "type": "object"
+      },
+      "description": "One of a track's own knobs, by the name track.param_list gives it: its value, range, step, default and whether it is automated. A name the track does not have is not_found. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+      "group": "track",
+      "id": "track.param_get",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "automated": {
+            "type": "boolean"
+          },
+          "default": {
+            "type": "number"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "max": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "param": {
+            "type": "string"
+          },
+          "step": {
+            "type": "number"
+          },
+          "track": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "float",
+              "int",
+              "bool"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "track"
+        ],
+        "type": "object"
+      },
+      "description": "A track's own knobs - not its instrument's or its effects' (plugin.param_get) and not its mixer channel's (mixer.get_state). An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. They are the names the project file saves them under. Each row: `param`, `display_name`, `type` (float, int, bool), `value`, `min`, `max`, `step`, `default` and `automated`. A track type with no knobs of its own answers an empty list. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+      "group": "track",
+      "id": "track.param_list",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "params": {
+            "type": "array"
+          },
+          "track": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "param": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "track",
+          "param",
+          "value"
+        ],
+        "type": "object"
+      },
+      "description": "Set one of a track's own knobs. An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. They are the names the project file saves them under. 'value' is a number inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and `changed`. One undo step (the model's journal checkpoint); none when the knob already has that value. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+      "group": "track",
+      "id": "track.param_set",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "automated": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "default": {
+            "type": "number"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "max": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "param": {
+            "type": "string"
+          },
+          "previous": {
+            "type": "number"
+          },
+          "step": {
+            "type": "number"
+          },
+          "track": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "float",
+              "int",
+              "bool"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
           "path": {
             "type": "string"
           },
@@ -43689,7 +43867,7 @@
       }
     }
   ],
-  "count": 955,
+  "count": 958,
   "instance": {
     "binary": null,
     "binary_bytes": null,
@@ -43697,15 +43875,15 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-6cifzjhm/zene.sock",
-    "version": "0.4.0-alpha.8846+a483cb4"
+    "source_socket": "/tmp/zctl-run-anmc7b2t/zene.sock",
+    "version": "0.4.0-alpha.8853+f6af6cf"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 79,
-    "id_count": 955,
-    "ids_sha256": "b2c6bca733bd697e85b7081ebc1b0f48ab04cb55ef13fc4b1097a63622ead9aa"
+    "id_count": 958,
+    "ids_sha256": "a9a4b119003c2662c5dddba32b483ba0c3de5a88d7d2cab4064f1e0abca8623b"
   }
 }

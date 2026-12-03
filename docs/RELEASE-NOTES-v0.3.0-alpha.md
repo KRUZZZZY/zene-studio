@@ -1157,8 +1157,10 @@ after merging `050/m0-train-26`, 2026-11-12): `record.midi_capture_commit` adds 
 
 **Rune engine gaps, second list** (2026-12-02): `project.notes_set`, `pattern.track_add` and `pattern.track_remove` add three `true_inverse` rows (an action step holding the previous notes; the created track's saved document; the removed track's captured XML) and `project.notes_get`, `note.audition_start`, `note.audition_stop` and `pattern.get_state` four `not_mutating` rows (two reads, and a sounding note, which is playback state) - `rows=964 true_inverse=474 snapshot=42 irreversible=24 not_mutating=424` in the block's reference configuration.
 
+**Rune engine gaps, third list** (2026-12-03): `track.param_set` adds one `true_inverse` row (the track model's own journal checkpoint) and `track.param_list` and `track.param_get` two `not_mutating` rows (reads) - `rows=967 true_inverse=475 snapshot=42 irreversible=24 not_mutating=426` in the block's reference configuration.
+
 <!-- A16-HISTOGRAM-BEGIN
-     measured: rows=964 true_inverse=474 snapshot=42 irreversible=24 not_mutating=424
+     measured: rows=967 true_inverse=475 snapshot=42 irreversible=24 not_mutating=426
      configuration: telemetry.status wasm.load session.get_state stem.get_state app.update_check_get
      option telemetry.status rows=2 not_mutating=2
      option wasm.load rows=9 true_inverse=1 snapshot=3 not_mutating=5
