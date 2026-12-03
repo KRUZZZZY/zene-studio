@@ -255,7 +255,8 @@ fork-sources and all-sources-reproduce gates both pass, which is the registratio
 - **Gate status:** all eight rows PASS, `FEATURECHECK_EXIT=0` (`feature-check-2.log`, the
   run that includes this report).
 - **Pre-submit check:** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5183-port`
-  -> `RESULT: PASS - submit`, `SUBMIT_CHECK_EXIT=0` (`submit-check.log`). Its five ASK
+  -> `RESULT: PASS - submit`, `SUBMIT_CHECK_EXIT=0` (`submit-check-3.log`, the run on the
+  final tree; `submit-check.log` and `submit-check-2.log` gave the same result). Its five ASK
   items are the five bullets above: the red/green exit codes, the deterministic in-memory
   seam and its injected values, the caller/sibling check, the collateral-damage cases, and
   the ALREADY-FIXED/FALSE-POSITIVE evidence (not applicable: the verdict is FIXED, and the
