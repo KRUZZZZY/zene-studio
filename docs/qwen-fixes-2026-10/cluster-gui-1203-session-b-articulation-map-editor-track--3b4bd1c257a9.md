@@ -252,6 +252,11 @@ so nothing was added to `tests/upstream-modifications.txt`.
 - **Registration and gates.** `feature_check.py` **EXIT=0**, all eight rows PASS (`gate-1-feature-check.log`);
   no new file, so no manifest changed; the branch's two changed files are the report and the two product/test
   files.
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  gui-1203-session-b-articulation-map-editor-track--3b4bd1c257a9` **EXIT=0**, `RESULT: PASS - submit`
+  (`submit-check-1.log`): commits on the branch, working tree clean, this report, the changed test and the gates
+  all PASS, and no FAIL row. The five ASK items are the bullets above, in their order, with the log names and exit
+  codes they cite.
 
 ## Other findings (not fixed here)
 
