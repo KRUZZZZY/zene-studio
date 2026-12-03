@@ -166,21 +166,43 @@ GUI harness (the changed entry point in use) — the two driver runs above, `DRI
 
 ## Self-check
 
-* **ASK: does the fix address the reported state, not another one?** Yes — `selected-clip.png` is the sweep's
-  own control: the same fixture (`stereo-loop.wav`), imported into a sample track and SELECTED with
-  `clip.select`, captured with `window.screenshot`. `name-before.png` and `name-after.png` are the same
-  pixel box of that state before and after the fix.
-* **ASK: is the name legible where handles and a loud waveform overlap it?** The name starts right of the
-  fade-in handle (test assertion 1; visible in `name-after.png`), and where the band reaches the name
-  (`loud-name-after.png`) the plate carries the letters at 5.98:1 — measured, not assumed
-  (`measure-contrast.log`).
-* **ASK: does the regression fail without the product change and pass with it?** `TEST_REVERTED_EXIT=1` with
-  the failure quoted above, `TEST_RESTORED_EXIT=0`; both after a rebuild of the same target.
-* **ASK: does behaviour outside the bug change?** Only sample clips take the new name path; MIDI, pattern and
-  automation clips still use `ClipView::paintTextLabel`. A clip with no sample file gets no plate
-  (`SampleClipView.cpp:292`). The clip family tests still pass (`test-25-family.log`).
-* **ASK: registration and gates?** No new product file this round; the test lives in an already-registered
-  fork source (`tests/fork-sources.txt`), and every gate row is PASS (`gate-feature-check.log`).
+Answers to the completion check's five ASK items.
+
+* **ASK - the regression FAILS with the product change reverted and PASSES with it (exit codes).**
+  `TEST_REVERTED_EXIT=1` (`test-24-red-proof.log`: `FAIL! : ... 'besideHandle == 0' returned FALSE. (1 letters
+  are drawn at or left of the fade-in handle (columns 2..6))`, `Loc: [SampleClipContextMenuTest.cpp(481)]`)
+  and `TEST_RESTORED_EXIT=0` (`test-25-restored.log`: `PASS : ...aSelectedClipsNameStaysLegibleOverItsWaveform()`),
+  each after `cmake --build build --target SampleClipContextMenuTest -j4` on the same tree: `BUILD_REVERTED_EXIT=0`,
+  `BUILD_RESTORED_EXIT=0`; the `git apply -R` / `git apply` of `logs/fix.patch` were `REVERT_EXIT=0` /
+  `RESTORE_EXIT=0`. The whole proof cycle is in `logs/proof-exits.txt`.
+* **ASK - the test is deterministic: no wall-clock timing, sleeps or races.**
+  It reads no clock and sleeps nowhere: no `QTest::qWait`, no timer, no thread. Its inputs are fixed (a
+  constant 16-bit WAV written byte for byte into a `QTemporaryDir`, one bar at 160 px per bar, the clip put in
+  the SELECTED state through `SampleClipView::setSelected`), and it renders the view synchronously with
+  `QWidget::render` and reads the pixels back. The one synchronisation hook is
+  `QCoreApplication::processEvents()` after the clip is created, the same seam the other cases in this file use
+  so that `TrackView` has built the clip's view; it waits for an event-loop turn, not for a duration.
+* **ASK - the fix is at the cause and complete: every caller and sibling checked.**
+  The handle box now has one owner: `fadeHandleRect` (`include/SampleClipOverlays.h:118`,
+  `src/gui/clips/SampleClipOverlays.cpp:289`) is what `paintFades` draws (`:305`) and what `labelPlateRect`
+  lays the name out around (`src/gui/clips/SampleClipView.cpp:298-301`), so paint and layout cannot disagree.
+  The name's plate and letters are drawn from the same `clipNameLayout` rectangle (`:288`, `:311`, `:790`) in
+  one paint pass, plate before the overlays and letters after them (`:772-790`). A clip with no sample file
+  returns an empty layout (`:292`), so no plate appears on it. Sibling clip types (MIDI, pattern, automation)
+  still go through `ClipView::paintTextLabel`; that path is untouched. The other GUI test that reads a clip
+  view's pixels, `ClipWaveformEditTest`, still passes in the family run (`test-25-family.log`).
+* **ASK - no collateral damage.** Nothing about the project file changes: the fix is paint code plus one
+  exported geometry helper, no model field, no save/load path, no undo step and no control command, so old
+  projects load exactly as before. No limit or check was added, so no caller can be newly rejected. The clip
+  family tests (`ClipEditsMenuTest`, `ClipEffectsDialogTest`, `SampleClipWarpModeMenuTest`,
+  `ClipWaveformEditTest`, `SampleClipContextMenuTest`) pass in the gate run and the family run
+  (`test-25-family.log`: `100% tests passed out of 1`, `SampleClipContextMenuTest` #616).
+* **ASK - ALREADY-FIXED/FALSE-POSITIVE evidence.** The verdict here is FIXED, so this item has no claim. For
+  the record, the round-1 FALSE-POSITIVE answer to the finding's original sentence ("an empty decoded sample is
+  painted as a normal clip") rests on `src/gui/clips/SampleClipView.cpp:191-199` (the setter keeps whatever
+  buffer `SampleBuffer::fromFile` produced, so a real fixture yields a real buffer) and the round-1
+  measurements of the imported clip's drawn band; the reviewer accepted that, and the remaining defect - the
+  illegible name - is what this round fixes.
 
 ## Other findings (not fixed here)
 
