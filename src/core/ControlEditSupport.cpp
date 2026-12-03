@@ -396,6 +396,8 @@ void insertClipLockAndLoop(QJsonObject* entry, const Clip* clip, const Track* tr
 	entry->insert(QStringLiteral("loop_start_frame"), static_cast<double>(edits.audioLoopStart));
 	entry->insert(QStringLiteral("loop_frames"), static_cast<double>(edits.audioLoopFrames));
 	entry->insert(QStringLiteral("loop_offset_frames"), static_cast<double>(edits.audioLoopOffset));
+	// Rune W13: the point inside the clip that lands on the grid when it is dragged (clip.set_snap_point), 0: its start.
+	entry->insert(QStringLiteral("snap_ticks"), edits.snapTicks);
 }
 
 QJsonObject noteState(const Note* note, int index)

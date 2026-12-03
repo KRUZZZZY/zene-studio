@@ -15,6 +15,8 @@ audio, a throwaway HOME, nothing audible, nothing beyond the machine. Every chec
                           the whole request line, so notes near it could only ever get the id -1 answer.
  3. routing-refusal-step  track.set_routing refused on a folder with no child (W13) leaves no undo step and keeps
                           the redo stack (the handler recorded its step before the folder refused).
+ 4. snap-point            clip.set_snap_point (W13): clip.get_state and clip.list report `snap_ticks`, a set to the
+                          value the clip already has is no undo step, and control.undo puts the previous one back.
 
 Usage: control-rune-engine-gaps3.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -174,10 +176,50 @@ def check_routing_refusal_step(session, recorder, instance):
                    session.result("track.folder_get_state", {"track": folder}).get("routing") is False, "")
 
 
+def snap_of(session, clip):
+    return session.result("clip.get_state", {"clip": clip}).get("snap_ticks")
+
+
+def snap_point_undo(session, recorder, clip, base):
+    """Each real set is one step; the undo of each puts the previous point back."""
+    session.result("clip.set_snap_point", {"clip": clip, "ticks": 96})
+    session.result("control.undo")
+    recorder.check("snap-point: control.undo puts the previous snap point back", snap_of(session, clip) == 48, "")
+    session.result("control.undo")
+    recorder.check("snap-point: and the one before that", [depth(session), snap_of(session, clip)] == [base, 0],
+                   "depth=%r snap=%r" % (depth(session), snap_of(session, clip)))
+    outside = session.call("clip.set_snap_point", {"clip": clip, "ticks": 768})
+    recorder.check("snap-point: a point outside the clip is still refused (invalid_args)",
+                   refused(outside, "invalid_args"), "%r" % (outside,))
+
+
+def check_snap_point(session, recorder, instance):
+    """The snap point is readable where the clip is read, and setting the value it has is not an edit."""
+    track = track_id(session.result("track.add", {"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"}))
+    clip = session.result("clip.add", {"track": track, "position": 0, "length": 768})["clip"]
+    recorder.check("snap-point: clip.get_state reports snap_ticks, 0 for a new clip", snap_of(session, clip) == 0,
+                   "snap_ticks=%r" % (snap_of(session, clip),))
+    base = depth(session)
+    first = session.result("clip.set_snap_point", {"clip": clip, "ticks": 48})
+    listed = [row.get("snap_ticks") for row in session.result("clip.list", {"track": track}).get("clips", [])
+              if clip in (row.get("clip"), row.get("id"))]
+    recorder.check("snap-point: a set is one step and clip.get_state / clip.list read it back",
+                   [first.get("ticks"), first.get("changed"), depth(session), snap_of(session, clip), listed]
+                   == [48, True, base + 1, 48, [48]],
+                   "reply=%r depth %r -> %r get_state=%r list=%r" % (first, base, depth(session), snap_of(session, clip), listed))
+    again = session.result("clip.set_snap_point", {"clip": clip, "ticks": 48})
+    state = session.result("control.undo_depth")
+    recorder.check("snap-point: the same value again is no undo step, and says so",
+                   [again.get("ticks"), again.get("changed"), state.get("depth"), undo_open(state)]
+                   == [48, False, base + 1, True], "reply=%r depth=%r can_undo=%r" % (again, state.get("depth"), state.get("can_undo")))
+    snap_point_undo(session, recorder, clip, base)
+
+
 CHECKS = [
     ("notes-unchanged-undo", check_notes_unchanged_undo),
     ("notes-size", check_notes_size),
     ("routing-refusal-step", check_routing_refusal_step),
+    ("snap-point", check_snap_point),
 ]
 
 

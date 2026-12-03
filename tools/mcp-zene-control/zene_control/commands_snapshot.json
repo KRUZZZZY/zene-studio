@@ -5883,6 +5883,9 @@
           "selected": {
             "type": "boolean"
           },
+          "snap_ticks": {
+            "type": "integer"
+          },
           "start_frame": {
             "type": [
               "integer",
@@ -7362,7 +7365,7 @@
         ],
         "type": "object"
       },
-      "description": "Set the point inside a clip, 'ticks' from its start, that lands on the grid when the clip is dragged - a sample's downbeat after a pickup (0 snaps by the start, as before). Saved with the clip. Reversible through the ProjectJournal (Clip checkpoint).",
+      "description": "Set the point inside a clip, 'ticks' from its start, that lands on the grid when the clip is dragged - a sample's downbeat after a pickup (0 snaps by the start, as before). Read back as `snap_ticks` by clip.get_state and clip.list. `changed` is false, and there is no undo step, when the clip already has that point. Saved with the clip. Reversible through the ProjectJournal (Clip checkpoint).",
       "group": "clip",
       "id": "clip.set_snap_point",
       "mutating": true,

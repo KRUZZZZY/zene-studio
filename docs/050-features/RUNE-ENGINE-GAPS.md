@@ -250,3 +250,6 @@ against the interface build and `zene --engine`.
   refused ("a routing folder needs at least one child to sum"), so the refusal cost an undo step and emptied the
   redo stack. The refusal known up front is now made first (`TrackFolder::routingRefusal`); one only the attempt
   can find (the mixer gives no channel) takes the recorded step back. Test: `routing-refusal-step`.
+- **`clip.set_snap_point` is readable** (W13): `clip.get_state` and each `clip.list` row carry `snap_ticks` (0: the
+  clip's start). A set to the point the clip already has is no undo step; the reply's new `changed` says which.
+  Test: `snap-point`.

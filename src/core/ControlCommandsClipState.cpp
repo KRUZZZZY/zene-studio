@@ -244,6 +244,7 @@ QJsonObject clipStateResultSchema()
 		{QStringLiteral("locked"), booleanProperty()}, {QStringLiteral("track_locked"), booleanProperty()},
 		{QStringLiteral("loop_ticks"), integerProperty()}, {QStringLiteral("loop_start_frame"), numberProperty()},
 		{QStringLiteral("loop_frames"), numberProperty()}, {QStringLiteral("loop_offset_frames"), numberProperty()},
+		{QStringLiteral("snap_ticks"), integerProperty()},  // Rune W13: clip.set_snap_point's read-back
 	});
 }
 
