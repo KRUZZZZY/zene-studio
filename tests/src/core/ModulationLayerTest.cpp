@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <new>
@@ -704,6 +705,70 @@ private slots:
 		QCOMPARE(layer.modulator(0)->routes.front().chain, 0);
 		QCOMPARE(layer.modulator(0)->routes.front().effect, 0);
 		QCOMPARE(layer.modulator(0)->routes.front().track, -1);
+	}
+
+	//! Cluster 5183: a trigger track that is present and is not a number is a
+	//! corrupt block. toInt() returned 0 for the text, and 0 is a REAL track id,
+	//! so a project carrying trigger="bad" loaded as a modulator that restarts on
+	//! track 0's notes (the publisher stamps every modulator whose trigger track
+	//! equals the track the note started on). Nobody authored that.
+	void aMalformedTriggerTrackIsRefused_data()
+	{
+		QTest::addColumn<QString>("text");
+		QTest::newRow("word") << QStringLiteral("bad");
+		QTest::newRow("fraction") << QStringLiteral("3.5");
+		QTest::newRow("overflow") << QStringLiteral("2147483648");
+	}
+
+	void aMalformedTriggerTrackIsRefused()
+	{
+		QFETCH(QString, text);
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement bad = doc.createElement(QStringLiteral("modulator"));
+		bad.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		bad.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+		bad.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		bad.setAttribute(QStringLiteral("trigger"), text);
+		root.appendChild(bad);
+		ModulationLayer layer;
+		QCOMPARE(layer.loadSettings(root), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! What the writer emits still loads: the track it names, track 0 when the
+	//! user picked track 0 (a real trigger, not a missing one), -1 when the
+	//! attribute is absent, and a negative value still meaning "no track".
+	void aTriggerTrackLoadsAsWritten()
+	{
+		struct Case
+		{
+			const char* name;
+			const char* trigger;  //!< nullptr: the attribute is absent
+			int expected;
+		};
+		const Case cases[] = {{"Follows", "7", 7}, {"TrackZero", "0", 0},
+			{"Free", nullptr, -1}, {"Negative", "-5", -1}};
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		for (const Case& one : cases)
+		{
+			QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), QString::fromLatin1(one.name));
+			modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			if (one.trigger != nullptr) { modulator.setAttribute(QStringLiteral("trigger"), QString::fromLatin1(one.trigger)); }
+			root.appendChild(modulator);
+		}
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(root));
+		QCOMPARE(layer.modulatorCount(), static_cast<int>(std::size(cases)));
+		for (std::size_t i = 0; i < std::size(cases); ++i)
+		{
+			QCOMPARE(layer.modulator(static_cast<int>(i))->source.triggerTrack, cases[i].expected);
+		}
 	}
 
 
