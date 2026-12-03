@@ -92,7 +92,6 @@
  */
 
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -292,12 +291,12 @@ ControlResult handleMasteringRun(const QJsonObject& args)
 
 	// ONE run at a time. A second render cannot see the first, so queueing it
 	// would be queueing behind work the caller knows nothing about; the refusal
-	// says which verb reports the run that is already going.
+	// names the surface that reports the run that is already going.
 	if (masteringPendingRun() != nullptr)
 	{
 		return ControlResult::failure(ControlErrorKind::Busy,
-			QStringLiteral("a mastering run is already in flight in this instance: poll "
-				"mastering.get_state until its `state` leaves \"running\", then ask again"));
+			QStringLiteral("a mastering render is already running in this session: Project Tools > "
+				"Mastering Status follows it, and another run can start once it has finished"));
 	}
 
 	// The inverse is captured BEFORE the first write; an oversized capture is a
@@ -375,8 +374,6 @@ ControlResult handleMasteringRun(const QJsonObject& args)
 	});
 
 	setMasteringRunState(QStringLiteral("running"));
-	const QString stamp = QStringLiteral("%1-%2").arg(QCoreApplication::applicationPid())
-		.arg(QDateTime::currentMSecsSinceEpoch());
 
 	QJsonObject ack;
 	ack.insert(QStringLiteral("state"), QStringLiteral("running"));
@@ -388,15 +385,13 @@ ControlResult handleMasteringRun(const QJsonObject& args)
 	// The A16 record travels with the REPLY (ControlRegistry records it there),
 	// so the ACK carries it with the one fact it cannot have yet declared.
 	ack.insert(QStringLiteral("__transaction"), masteringRunInverse(outDir, QStringList(), before, false));
+	// This note is shown as it is in the message area (resultSummary), so it is written for the person who
+	// ran the render: no command id, no reply key, no internal reference (cluster gui-1203, UX T04).
 	ack.insert(QStringLiteral("note"),
-		QStringLiteral("ACCEPTED, not finished: the render runs in a child process and this reply "
-			"is the acknowledgement, so the control surface stays answerable for as long as the "
-			"render takes (a blocking reply was DEFECT-D3, measured 2026-09-24). Poll "
-			"`mastering.get_state`: `state` is \"running\" now and becomes \"completed\" with the "
-			"run's own document in `last_run` (or \"failed\", with the child's reason in `error`). "
-			"Nothing has been written yet and no inverse has been recorded, so `control.undo` "
-			"must not be asked to take this run back until `state` leaves \"running\". The session "
-			"is not modified. Run id %1.").arg(stamp));
+		QStringLiteral("ACCEPTED, not finished: the render carries on in the background, and Project "
+			"Tools > Mastering Status follows it - running while it renders, then completed with its "
+			"report, or failed with the reason. Nothing is undoable until the run finishes, and then "
+			"Undo takes the files it wrote back out; the session itself is not changed."));
 	return ControlResult::success(ack);
 }
 

@@ -548,6 +548,31 @@ QString percentText(double percent)
 namespace
 {
 
+//! True for the result fields whose value IS another command's id: an asynchronous reply names the verb a
+//! caller polls (`poll`, src/core/ControlCommandsMasteringRun.cpp:383), and that is the only field the registry
+//! writes a command reference into that resultSummary renders - a transaction's, a help context's or a list
+//! row's `command` is a nested record or a cell, never this line. Keeping the set explicit and small is what
+//! leaves USER data alone: a channel, clip or file named after a command stays that name (cluster gui-1203).
+bool namesACommand(const QString& key)
+{
+	static const QSet<QString> fields{QStringLiteral("poll")};
+	return fields.contains(key);
+}
+
+/*! @a value read as a command's NAME when @a key is a field that carries a command reference and the value IS a
+ *  registered command's id, else empty. A reply that points a person at a verb carries the id a script would
+ *  call ("Poll: mastering.get_state"), and an id is not a name the interface speaks (UX heuristics T04, cluster
+ *  gui-1203): the line reads with the name the palette and the forms give that command. The reply itself is
+ *  untouched - the socket, MCP and the Copy Result button keep the id - so only the reading changes.
+ */
+QString commandIdName(const QString& key, const QJsonValue& value)
+{
+	if (!namesACommand(key) || !value.isString()) { return QString(); }
+	const QString id = value.toString();
+	if (ControlRegistry::instance()->command(id) == nullptr) { return QString(); }
+	return commandName(id);
+}
+
 //! One result field as a summary line reads it: a nested list or record by its size, a number with its unit.
 QString summaryValue(const QString& key, const QJsonValue& value)
 {
@@ -560,6 +585,8 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 	{
 		return QCoreApplication::translate("CommandMetadata", "%n value(s)", nullptr, static_cast<int>(value.toObject().size()));
 	}
+	const QString name = commandIdName(key, value);
+	if (!name.isEmpty()) { return name; }
 	const QString unit = value.isDouble() ? fieldUnit(key) : QString();
 	// A percentage with its unit reads at the precision a person reads it (cluster gui-1201): "0.1 %", not
 	// the round-trip digits of the measured float. Every other value keeps valueText's exact reading.
