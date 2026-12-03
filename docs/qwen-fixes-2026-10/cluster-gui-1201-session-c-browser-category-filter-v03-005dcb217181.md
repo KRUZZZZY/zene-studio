@@ -6,68 +6,87 @@ FIXED
 
 REAL. Luna's symptom is right (wrapped rows drawn over each other in a short Browser pane) but the cause it names
 is not the one that acts. `BrowserSearchRow::minimumSize()` (src/gui/BrowserSearchRow.cpp:161) does report only the
-tallest single row, but nothing reads it for the contents: `SideBarWidget` puts its contents widget in place with
-`m_contents->setGeometry(...)` from `resizeEvent` (src/gui/SideBarWidget.cpp:94-102 before the fix), and Qt sets a
-non-window widget's minimum size from its layout only for windows (QLayout::activate, `SetDefaultConstraint`).
-So the contents were always exactly the view's height; when that is less than the wrapped rows need,
-`QVBoxLayout` squeezes the rows' allotment below their `heightForWidth` while `BrowserSearchRow::setGeometry`
-still places every button, so the tempo/key row starts at y=63 while the filter row still has a control at y=64.
-Fixing `minimumSize()` alone cannot help (I tried it first: the failing geometry was identical).
+tallest single row, but nothing reads it: `SideBarWidget` puts its contents widget in place with
+`m_contents->setGeometry(...)` from `resizeEvent` (src/gui/SideBarWidget.cpp:94-102), and Qt derives a non-window
+widget's minimum size from its layout only for windows (QLayout::activate, `SetDefaultConstraint`). The contents are
+always exactly the pane's height; when that is less than the wrapped rows need, the `QVBoxLayout` squeezes the rows'
+allotment below their `heightForWidth` while `BrowserSearchRow::setGeometry` still places every button, so the
+tempo/key row starts at y=160 while the filter row still has a control at y=151. Fixing `minimumSize()` alone cannot
+help (tried in round 1: the failing geometry was identical).
 
-## Fix
+## Round 2: what changed and why
 
-`SideBarWidget::keepContentsWhole(bool)` (include/SideBarWidget.h, src/gui/SideBarWidget.cpp `placeContents`):
-opt-in; the contents get at least `layout()->minimumHeightForWidth(width)` (the wrapped height) as their minimum
-height, so a pane shorter than that clips the contents' bottom instead of squeezing rows into each other. It
-refits when the contents get a LayoutRequest (a row wrapping or unwrapping). Off by default: every other
-SideBarWidget places its contents exactly as before (`placeContents` is the old geometry code). Only
-`BrowserSearchView` turns it on (src/gui/BrowserSearchView.cpp, first line of the constructor).
-The minimum is set to the need (not the resulting height), so shrinking or growing the pane never ratchets it.
+Round 1 made the contents taller than the pane and clipped the rest (SideBarWidget::keepContentsWhole). A reviewer
+showed that at the shell's 1600x1000 window in accessible mode that pushed the Results list off the pane with
+nothing to scroll. **That change is reverted** (include/SideBarWidget.h and src/gui/SideBarWidget.cpp are back to the
+base; their upstream-modifications entries are removed).
+
+Now (new `BrowserFilterScroll`, include/BrowserFilterScroll.h, src/gui/BrowserFilterScroll.cpp): the three wrapping
+rows (filters, tempo/key, action buttons) sit in a `QScrollArea` inside the view (src/gui/BrowserSearchView.cpp,
+`m_filterRows`). Its `sizeHint()` asks for the height the rows wrap to at its width (QScrollArea's own hint is capped
+at a few lines), its `minimumSizeHint()` is the rows' own minimum, and `widgetResizable` makes the rows' host take the
+viewport's width and, wrapped, their whole height (QScrollArea honours a height-for-width layout). A short pane
+therefore gives part of that height to the results list (which stays on screen) and scrolls the rest of the rows,
+each at its own whole size: nothing is squeezed, nothing is pushed off. A tall pane shows all rows as before. The
+search field, status lines, collections list and results stay in the view's own column, unchanged.
 
 ## Evidence (commands and EXIT codes, from the logs)
 
-Test: `BrowserSearchRowsTest::aShortNarrowPanelDoesNotOverlapTheRows` (tests/src/gui/BrowserSearchRowsTest.cpp):
-the real view, chromeless, 220 px x 200 px; no two visible controls/labels may overlap.
-It tests through `BrowserSearchView`/`SideBarWidget` that exist on the base: no new API is called.
+Test: `BrowserSearchRowsTest::aShortNarrowPanelKeepsTheRowsWholeAndTheResultsReachable`
+(tests/src/gui/BrowserSearchRowsTest.cpp): the real view, chromeless, 220 px x 500 px. It requires (1) no two visible
+controls/labels overlap (a control's rectangle is cut to the scroll viewport it sits in), (2) the results list is on
+the pane with at least 60 px, and (3) every row control scrolled with `ensureWidgetVisible` lies whole inside the
+viewport. It uses no API this change adds (it finds a `QScrollArea` generically), so it builds against the base.
+Product files for the proof: include/BrowserFilterScroll.h, src/gui/BrowserFilterScroll.cpp, include/BrowserSearchView.h,
+src/gui/BrowserSearchView.cpp, src/gui/CMakeLists.txt, taken as `git diff 8e48d6bd35 HEAD -- <those>` (against the base,
+so the round-1 change and its reversal are both covered).
 
-- RED (without fix), `cmake --build build --target BrowserSearchRowsTest -j4` EXIT=0 (logs/build-red.log),
-  `cd build/tests && ctest -R BrowserSearchRows --output-on-failure` EXIT=8 (logs/test-red.log):
-  `FAIL! : BrowserSearchRowsTest::aShortNarrowPanelDoesNotOverlapTheRows() ... browserSearchRoot (0,64 151x27) overlaps browserSearchTempoMin (44,63 114x30)`.
-- GREEN: build EXIT=0 (logs/build-green.log), `ctest -R BrowserSearchRows` EXIT=0 (logs/test-green.log).
-- 4b, product files only (`git diff -- src/gui/SideBarWidget.cpp include/SideBarWidget.h src/gui/BrowserSearchView.cpp > logs/fix.patch && git apply -R logs/fix.patch`) EXIT=0;
-  rebuild EXIT=0 (logs/build-red2.log); `ctest -R BrowserSearchRows` EXIT=8 (logs/test-red2.log), same FAIL line as above;
-  `git apply logs/fix.patch` EXIT=0; rebuild `--target BrowserSearchRowsTest zene` EXIT=0 (logs/build-green2.log);
-  `ctest` again passes BrowserSearchRowsTest (logs/test-green2.log, ctest EXIT=8 only because BrowserFeaturesWindowTest and AccessibleShellSizingTest were not built in that run - Not Run, not failed; the final run below builds and passes them).
-- Other users of the header: `cmake --build build --target BrowserFeaturesWindowTest AccessibleShellSizingTest FileBrowserPreviewTeardownTest BrowserSearchRowsTest zene -j4` EXIT=0 (logs/build-final.log); `cd build/tests && ctest -R "BrowserFeaturesWindow|AccessibleShellSizing|FileBrowserPreviewTeardown|BrowserSearchRows|ControlBrowserSearchRows|ControlAccessibleShell"` EXIT=0, 6/6 passed (logs/test-final.log), including the new ControlBrowserSearchRows registration.
-- GUI harness: `QT_QPA_PLATFORM=offscreen python3 tests/control-browser-search-rows.py build/zene logs/shots` EXIT=0 (logs/driver-1.log);
-  screenshot logs/shots/browser-search-rows.png, sha256 9c54bcfb98906547d45ec80c90969e35a92a5e4499a7640f9ec8340d45befdfe.
-  It shows the real Search view in accessible mode in the shell's Browser column: every row whole, none over another, the
-  view's bottom (Results header) clipped at the pane's edge. The socket has no command that types into the view or sizes a
-  pane, so the driver records the state it can drive; the short-pane overlap itself is held by the Qt test.
-- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS (logs/gate-1.log).
+- RED (product reversed): `git apply -R logs/fix.patch` EXIT=0; `cmake --build build --target BrowserSearchRowsTest -j4`
+  EXIT=0 (logs/build-red.log); `cd build/tests && ctest -R BrowserSearchRows --output-on-failure` EXIT=8 (logs/test-red.log):
+  `FAIL! : ...aShortNarrowPanelKeepsTheRowsWholeAndTheResultsReachable() 'noneOverlap(content, shown, why)' returned FALSE. (browserSearchMetadata (0,151 143x18) overlaps browserSearchTempoMin (44,160 114x30))`, Loc BrowserSearchRowsTest.cpp(306); 5 passed, 1 failed.
+- GREEN: `git apply logs/fix.patch` EXIT=0; `cmake --build build --target BrowserSearchRowsTest BrowserFeaturesWindowTest AccessibleShellSizingTest FileBrowserPreviewTeardownTest zene -j4` EXIT=0 (logs/build-green.log);
+  `ctest -R "BrowserFeaturesWindow|AccessibleShellSizing|FileBrowserPreviewTeardown|BrowserSearchRows|ControlBrowserSearchRows|ControlAccessibleShell"` EXIT=0, 6/6 passed (logs/test-green.log).
+  An earlier green run of `BrowserSearchRowsTest` + `ControlBrowserSearchRows`: logs/test-g2.log EXIT=0.
+- Not verified: that the *results-list* and *scroll-to-reach* assertions (2) and (3) fail on the round-1 clipping build;
+  the red above stops at assertion (1) on the base. They hold on this build.
+- GUI harness: `QT_QPA_PLATFORM=offscreen python3 tests/control-browser-search-rows.py build/zene logs/shots` EXIT=0
+  (logs/driver-1.log); screenshot logs/shots/browser-search-rows.png, sha256
+  8aacb811b273160266b7587ae234bab0439632f49015b2c87fb359007fde0435 (accessible mode, 1600x1000 window). I opened it: the
+  filter rows show whole with a scrollbar at their right edge (Back..Clean Up Selected visible, Rescan Library and
+  Gallery reached by scrolling), the "No library index yet" line is whole under them, and the Results list header
+  (Name / Kind / Size) is on the pane below it (about 70 px of list). Nothing draws over anything. The driver cannot
+  type a search or size a pane (no control command does), so it is a capture of the state it can drive, not the proof:
+  the proof is BrowserSearchRowsTest (red at EXIT=8 on the reverted product). The driver also passes on the reverted
+  product; it is a harness, not the regression.
+- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS (logs/gate-2.log). The first run (gate-1.log)
+  failed on tests/all-sources.txt, which must list the two new files; I regenerated it with the recipe in its own
+  header (diff: those two lines only).
 
 ## Test matrix
 
-normal (tall pane: existing three cases in the test file still pass, wide panel unchanged); short pane at the 220 px
-floor (new case); reconfiguration (resize re-runs `placeContents`, LayoutRequest refit, minimum set to the need so it
-does not ratchet); audio thread: GUI-only, nothing realtime touched; platforms: plain Qt widget API (QLayout::minimumHeightForWidth,
-QWidget::setMinimumHeight) valid in Qt 5 and 6. Not covered: Windows/macOS rendering (not available here).
+normal (tall pane: the three existing cases pass, wide panel unchanged); short pane at the 220 px floor (new case:
+rows whole, results on pane, every control scrollable into view); reconfiguration (a width change re-asks the scroll
+area's hint via `resizeEvent` -> `updateGeometry`; the rows' hfw is re-read on each layout pass); audio thread: GUI
+only, nothing realtime touched; undo/commands: none; platforms: plain Qt widget API (QScrollArea,
+heightForWidth), identical in Qt 5 and Qt 6. Not covered: Windows/macOS rendering.
 
 ## Self-check
 
-1. Red/green: with the three product files reverted the test fails (ctest EXIT=8, logs/test-red2.log: browserSearchRoot (0,64 151x27) overlaps browserSearchTempoMin (44,63 114x30)); with them it passes (EXIT=0, logs/test-green.log, logs/test-final.log).
-2. Deterministic: no timers, sleeps or races. It resizes the real view to a fixed 220x200, calls `layout()->activate()` and `processEvents()` once, and compares widget rectangles; the fix's refit is synchronous in `resizeEvent`, not event-timed.
-3. Cause and siblings: the cause is that `SideBarWidget::resizeEvent` fixed the contents' height to the view's regardless of the layout's wrapped need. `keepContentsWhole` is called only by BrowserSearchView (the only view built from BrowserSearchRow, which has three rows: filters, tempo/key, actions - all inside the one contents layout the fix covers). The other SideBarWidget subclasses leave `m_keepWhole` false, and `placeContents` computes the same rectangles the old `resizeEvent` did for them (chromeless: rect() adjusted 4; otherwise 6/46 margins), so they are unchanged; FileBrowserPreviewTeardownTest, AccessibleShellSizingTest, BrowserFeaturesWindowTest pass.
-4. No collateral: GUI layout only, no saved data, no limit added; a tall pane lays out exactly as before (existing three cases of the test pass; ControlAccessibleShell passes). Nothing runs on the audio thread and no control command was added.
+1. Red/green: with the five product files reverted the test fails (ctest EXIT=8, logs/test-red.log: browserSearchMetadata overlaps browserSearchTempoMin); with them it passes (EXIT=0, logs/test-green.log).
+2. Deterministic: no timers or sleeps; the view is resized to a fixed 220x500, laid out with `activate()` + one `processEvents()`, and rectangles are compared; `ensureWidgetVisible` is synchronous. No wall-clock input.
+3. Cause and siblings: the cause is that the pane, not the rows' wrapped need, decided the rows' height (the contents' geometry is set directly). All three `BrowserSearchRow` users (filters, tempo/key, actions) are in the one scroll area; no other view uses `BrowserSearchRow`. `SideBarWidget` and every other sidebar are unchanged from the base. BrowserSearchViewMedia.cpp, BrowserPanel (which moves the search field out of the view) and the tests that find widgets with `findChild` still work (they search descendants): BrowserFeaturesWindowTest, FileBrowserPreviewTeardownTest, AccessibleShellSizingTest pass.
+4. No collateral: GUI layout only, no saved data and no limit added; tall panes lay out as before (existing three test cases and ControlAccessibleShell pass). Nothing runs on the audio thread and no control command was added.
 5. Not applicable: the verdict is FIXED.
 
 ## Other findings
 
-- `BrowserSearchRow::minimumSize()` still reports only the tallest row. That is the Qt convention for a height-for-width
-  layout and is not read for the contents, so it was left alone.
+- `BrowserSearchRow::minimumSize()` still reports only the tallest row. That is the Qt convention for a
+  height-for-width layout and it is not read by anything for the contents, so it was left alone.
 - The shell's Browser column cannot be sized or typed into over the control socket, so no harness can drive the exact
-  short-pane state of the finding end to end.
+  short-pane search state of the finding end to end.
+- With a very short pane (shorter than the view's other fixed parts: status lines, collections list, results minimum)
+  the view's column itself can still squeeze those; that is outside this finding.
 
-Delegation: Haiku built and ran the RED, GREEN and revert-proof sequences and the final related-target build/test run
-(and reported the logs); DeepSeek tried to run the GUI driver but its sandbox could not write the log folder, so I ran
-it myself.
+Delegation: Haiku ran every build and ctest step (the green runs, the product-only reverse/restore red proof and the
+related-target family) and reported the logs; DeepSeek was not used this round. I wrote the code, the test, and ran the
+gates, the GUI driver and the screenshot check myself.
