@@ -569,6 +569,15 @@ void Song::processNextBuffer()
 	// Ensure playback begins within the loop if it is enabled (a correction, not a wrap: a seek or a
 	// start put the position outside the loop)
 	if (loopEnabled) { enforceLoop(timeline.loopBegin(), timeline.loopEnd(), false); }
+	// A clip played with its own loop (Song::playMidiClip, the piano roll's play button) has that loop
+	// enforced in the tick loop with wrapping on, because a tick that played on to the clip's end is a
+	// wrap. A position a seek or a start put at or past that end is not one (loopWraps: "not a seek"),
+	// so it is corrected here first, with the same call the timeline's own loop gets above.
+	else if (m_playMode == PlayMode::MidiClip && m_loopMidiClip && m_midiClipToPlay)
+	{
+		enforceLoop(-m_midiClipToPlay->startTimeOffset(),
+			m_midiClipToPlay->length() - m_midiClipToPlay->startTimeOffset(), false);
+	}
 
 	const auto framesPerTick = Engine::framesPerTick();
 	const auto framesPerPeriod = Engine::audioEngine()->framesPerPeriod();
