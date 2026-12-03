@@ -254,6 +254,21 @@ QColor mostCommon(const QImage& image, const QRect& area)
 	return common;
 }
 
+//! Where the name's ink appears in @a area, for a failure message: "x,y #rrggbb" per pixel, at most 8.
+QString inkPixelsReport(const QImage& image, const QRect& area, const QColor& ink)
+{
+	QStringList found;
+	const QRect inside = area.intersected(image.rect());
+	for (int y = inside.top(); y <= inside.bottom() && found.size() < 8; ++y)
+	{
+		for (int x = inside.left(); x <= inside.right() && found.size() < 8; ++x)
+		{
+			if (image.pixelColor(x, y) == ink) { found << QStringLiteral("%1,%2 %3").arg(x).arg(y).arg(ink.name()); }
+		}
+	}
+	return found.join(QStringLiteral(" | "));
+}
+
 //! The rows of column @a x that share the column's most common colour: the waveform's own band, which a
 //! single dashed gain-line row does not break (drawnBandHalfHeight stops at that row instead).
 int bandRows(const QImage& image, int x)
@@ -822,12 +837,15 @@ private slots:
 			qPrintable(QStringLiteral("the fade-in handle measures %1 px").arg(fadeIn.size())));
 		const QVector<int> fadeOut = fadeOutProbe;
 
-		// 1. No letter is drawn at or left of the fade-in handle: the handle cannot obscure the name.
-		const QRect beforeHandle(band.left(), band.top(), fadeIn.first() - band.left(), band.height());
+		// 1. No letter is drawn at or left of the fade-in handle: the handle cannot obscure the name. The
+		//    clip's own border columns are not the name (the ink colour can be the border's own black).
+		const QRect beforeHandle(ClipView::BORDER_WIDTH, band.top(),
+			fadeIn.first() - ClipView::BORDER_WIDTH, band.height());
 		const int besideHandle = inkedPixels(image, beforeHandle, ink);
 		QVERIFY2(besideHandle == 0, qPrintable(QStringLiteral(
-			"%1 name pixels are drawn at or left of the fade-in handle (columns %2..%3)")
-			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())));
+			"%1 name pixels are drawn at or left of the fade-in handle (columns %2..%3): %4")
+			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())
+			.arg(inkPixelsReport(image, beforeHandle, ink))));
 
 		// 2. The name sits on ONE plate between the handles, and that plate reaches AA against the ink.
 		const QRect plateArea(fadeIn.last() + 4, band.top() + 1, 50, band.height() - 2);
