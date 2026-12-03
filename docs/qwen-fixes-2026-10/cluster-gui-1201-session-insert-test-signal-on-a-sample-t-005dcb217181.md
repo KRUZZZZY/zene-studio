@@ -95,7 +95,7 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-insert-test-
 | `cd build/tests && ctest -R 'ClipWaveform|SampleClip|SampleThumb|TakeWaveform|ClipView|DevicePanel|SampleEditor'` (`test-green-family.log`: 20/20 passed) | 0 |
 | `./ClipWaveformEditTest` on the fixed build (`test-green-full-2.log`: 13 passed, 0 failed) | 0 |
 | driver on the reversed build then the fixed build (`drive-before.log`, `drive-after.log`) | 0, 0 |
-| `python3 .../feature_check.py <worktree>` (`gates-2.log`; an earlier run, `gates-1.log`, failed file-length on `ClipWaveformEditTest.cpp` and is why the test moved to its own file) | 0 |
+| `python3 .../feature_check.py <worktree>` (`gates-4.log`, all PASS). Earlier runs: `gates-1.log` failed file-length on `ClipWaveformEditTest.cpp` (why the test moved to its own file); `gates-3.log` failed fork-sources/all-sources-reproduce after the first commit because `tests/all-sources.txt` lacked the new test file, which the follow-up commit added | 0 |
 
 Nothing reported above was piped.
 
