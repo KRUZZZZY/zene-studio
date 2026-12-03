@@ -254,6 +254,17 @@ QColor mostCommon(const QImage& image, const QRect& area)
 	return common;
 }
 
+//! The rows of column @a x that share the column's most common colour: the waveform's own band, which a
+//! single dashed gain-line row does not break (drawnBandHalfHeight stops at that row instead).
+int bandRows(const QImage& image, int x)
+{
+	QHash<QRgb, int> counts;
+	for (int y = 2; y < image.height() - 1; ++y) { ++counts[image.pixel(x, y)]; }
+	int best = 0;
+	for (auto it = counts.constBegin(); it != counts.constEnd(); ++it) { best = std::max(best, it.value()); }
+	return best;
+}
+
 //! Whether @a pixel is @a plate, @a ink, or a blend of the two - which is what a glyph's antialiased
 //! edge is. Anything else shows that something is drawn under or over the name's plate.
 bool plateOrGlyph(const QColor& pixel, const QColor& plate, const QColor& ink)
@@ -799,15 +810,17 @@ private slots:
 		const QRect band = nameBand(m_view);
 		// The content the name has to survive: the constant signal fills the clip, and the band is still
 		// drawn beside the name (the plate is the letters' own width, not the clip's).
-		const int bandHalf = drawnBandHalfHeight(image, image.width() - 12);
-		QVERIFY2(bandHalf >= 8,
-			qPrintable(QStringLiteral("the test clip draws no loud band (half-height %1)").arg(bandHalf)));
+		const QVector<int> fadeOutProbe = handleColumns(m_view, m_clip, FadeHandle::Out);
+		QVERIFY2(!fadeOutProbe.isEmpty(), "the fade-out handle is not where its press is taken");
+		const int bandHalf = bandRows(image, fadeOutProbe.first() - 8);
+		QVERIFY2(bandHalf >= 10,
+			qPrintable(QStringLiteral("the test clip draws no loud band beside the name (%1 rows)")
+				.arg(bandHalf)));
 
 		const QVector<int> fadeIn = handleColumns(m_view, m_clip, FadeHandle::In);
-		const QVector<int> fadeOut = handleColumns(m_view, m_clip, FadeHandle::Out);
 		QVERIFY2(fadeIn.size() >= 7,
 			qPrintable(QStringLiteral("the fade-in handle measures %1 px").arg(fadeIn.size())));
-		QVERIFY2(!fadeOut.isEmpty(), "the fade-out handle is not where its press is taken");
+		const QVector<int> fadeOut = fadeOutProbe;
 
 		// 1. No letter is drawn at or left of the fade-in handle: the handle cannot obscure the name.
 		const QRect beforeHandle(band.left(), band.top(), fadeIn.first() - band.left(), band.height());
