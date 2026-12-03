@@ -8333,6 +8333,16 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
+	# gui-1203 B17: a bounced audio clip is left out of a DAWproject export; the reply counts it
+	# (the number File > Export DAWproject turns into its notice), driven on the real windowed binary.
+	add_test(NAME ControlDawProjectExportLoss
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-dawproject-export-loss.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlDawProjectExportLoss PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
 	# Structural undo (0.3.0, feature row 75 / task #664): track add / remove /
 	# move and effect add / remove are journalled, and ONE control.undo restores
 	# them - INCLUDING a deleted track WITH ITS CLIPS. It is driven END TO END
