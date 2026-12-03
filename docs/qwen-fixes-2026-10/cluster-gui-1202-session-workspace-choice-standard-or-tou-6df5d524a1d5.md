@@ -101,6 +101,16 @@ Not verified: a real display. Everything ran under `QT_QPA_PLATFORM=offscreen`.
   nothing in the app.* handlers). Their registrations, schemas and replies are unchanged; `ControlCommandsSnapshot`
   (which lists every command) passes, EXIT=0 in `test-family-3.log`.
 
+## After the train merge
+
+The queue merged `050/m0-train-62` into this branch (`8515a43012`); it added 15 lines to
+`tests/src/gui/WorkspaceAccessTest.cpp` and touched none of the eight product files. On the merged tree:
+`cmake --build build --target zene WorkspaceAccessTest AppearanceStartupTest TouchLayoutTest TrackGripContrastTest SessionGridViewTest SessionGridRecordTest TouchWorkspaceTest AccessibleShellSizingTest AgentSurfaceReportTest TouchInstrumentSurfaceTest -j4 > build-merge-1.log` EXIT=0; the same family plus `TouchWorkspaceTest` (13 tests)
+`ctest -R ... > test-merge-1.log` EXIT=0, 13 of 13 passed; `feature_check.py > gates-3.log` EXIT=0, RESULT: PASS.
+I opened all three driver screenshots: the Standard shots show the compact launcher (Stop row at y=312, Scene 1 at
+y=247), the Touch shot the taller one (Stop row at y=346, Scene 1 at y=254), and Standard-again matches Standard
+apart from the CPU meter in the excluded status bar.
+
 ## Other findings
 
 - `window.toggle` takes `editor`, not `panel` (`window.toggle {"panel": "launcher"}` answers invalid_args); noted while
