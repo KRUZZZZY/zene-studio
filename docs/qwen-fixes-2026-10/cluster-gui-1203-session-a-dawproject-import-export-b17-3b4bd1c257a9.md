@@ -1,0 +1,38 @@
+FIXED
+
+# gui-1203 B17: DAWproject audio omissions are silent in the GUI
+
+## Verdict: REAL
+- `src/core/DawProjectSession.cpp:443-447`: a `sample` track's clip is not written; `local.audioClipsSkipped++` (automation clips: `automationClipsSkipped++`).
+- `src/core/ControlCommandsDawProject.cpp:394`: `dawproject.export` returns that count in `loss.audio_clips_skipped`.
+- `src/gui/TrackRenderMenu.cpp` (before the fix, line 224): the Export action called `runBusy(...)` and dropped the successful result. The import action had a notice (`dawProjectImportNotice`) but export had none.
+
+## Fix (src/gui/TrackRenderMenu.cpp, include/TrackRenderMenu.h)
+- New `dawProjectExportNotice(result)` turns `loss.audio_clips_skipped` / `loss.automation_clips_skipped` into a "not in the file" notice (empty when both are 0).
+- New `exportDawProject(path)` runs the command and shows the notice; `showNotice` is shared with the import path (dialog, or `qWarning` in an unattended run), so import behaves as before.
+- Only the two clip counts are reported: they are the content losses of the finding (audio) and its sibling (automation). Other `loss` counters (rounded times, pan, routing...) are unchanged and stay silent, as before. No control command, no core change, nothing on the audio thread.
+
+## Regression test
+`tests/src/gui/TrackRenderMenuTest.cpp` `TrackRenderMenuTest::exportNoticeNamesTheAudioClipsTheFileOmits`: creates a sample track with a clip, runs the real `dawproject.export`, asserts the reply's `loss.audio_clips_skipped >= 1`, then asserts the notice names the audio clip.
+Red/green design note: the notice function is new, so a revert of the whole change would not compile the test. I first committed a no-op stub of `dawProjectExportNotice` (commit 6c50b8a709, header + empty-returning definition) so the test builds and fails on its behaviour assertion; the fix commit (a408944024) replaces the stub. Step 4b reverts the product diff against that commit.
+
+## Commands (copied from my logs; logs in the run log folder)
+- RED (stub): `cmake --build build --target TrackRenderMenuTest -j4 > build-1.log` EXIT=0; `cd build/tests && ctest -R TrackRenderMenuTest --output-on-failure > test-1.log` EXIT=8: `FAIL! : TrackRenderMenuTest::exportNoticeNamesTheAudioClipsTheFileOmits() 'notice.contains(QStringLiteral("audio clip"))' returned FALSE.` (TrackRenderMenuTest.cpp:129)
+- GREEN: build-2.log EXIT=0; `ctest -R TrackRenderMenuTest` (test-2.log) EXIT=0.
+- 4b: `git diff -- src/gui/TrackRenderMenu.cpp include/TrackRenderMenu.h > logs/fix.patch && git apply -R logs/fix.patch` EXIT=0; build-3.log EXIT=0; `ctest -R TrackRenderMenuTest` (test-4.log) EXIT=8 (same FAIL line); `git apply logs/fix.patch` EXIT=0; build-4.log EXIT=0; ctest (test-5.log) EXIT=0.
+- Final tree: `cmake --build build --target zene TrackRenderMenuTest -j4` (build-5.log) EXIT=0; ctest TrackRenderMenuTest (test-6.log) EXIT=0.
+- GUI driver (real windowed `zene`, offscreen): `QT_QPA_PLATFORM=offscreen python3 tests/control-dawproject-export-loss.py build/zene $L` (driver-1.log) EXIT=0, "every check held"; `ctest -R ControlDawProjectExportLoss` (test-7.log) EXIT=0, 1 test run. Screenshot `dawproject-export-loss.png` sha256 05d8642733e8c4440eba355a8cf394afd59cb325969a5b91a33af39e4ef7a511.
+- Gates: `python3 .../feature_check.py <worktree> > gates-1.log` EXIT=0, RESULT: PASS (8/8 PASS).
+
+## Limits (unverified)
+- The File menu's file dialog cannot be driven over the control socket, so the GUI driver proves the project (bounced clip), the export reply the menu reads, and a window screenshot; it does not click the menu item. The notice text is proved by the unit test; the wiring (`exportDawProject` called from the action) is by code reading only.
+- The wider `DawProject*` / `ProjectContainer*` / `ReversibilityContract` ctest family was NOT run: those binaries are not built in this tree (test-3.log: 7 "Not Run"). I changed no core code, so they are unaffected by this diff, but I have no result for them.
+- Local TSan unavailable; the change is GUI-thread only.
+
+## Self-check
+Answered from the evidence above: verdict REAL with file:line; test red (EXIT=8) without the fix and green (EXIT=0) with it; no test skips added; new functions are small (CCN well under 10, complexity gate PASS); no registration lists needed changes (fork-sources gate PASS); no audio-thread, undo or command change.
+
+Delegation: Haiku ran the red build/test, the green + revert-proof sequence, and the zene build + GUI driver run (three starts); I wrote the code, test, driver, report and commit.
+
+## Other findings
+- None beyond the limits above.
