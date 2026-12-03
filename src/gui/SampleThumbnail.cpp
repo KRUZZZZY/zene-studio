@@ -35,7 +35,7 @@ namespace {
 	constexpr auto AggregationPerZoomStep = 10;
 
 	constexpr auto BodyInkShare = 0.45;  //!< gui-1201: the share of the pen's alpha a column's body keeps
-	constexpr int MinOutlinedSpan = 4;   //!< gui-1201: columns shorter than this stay one plain ink
+	constexpr int MinOutlinedSpan = 12;  //!< Narrow peaks retain the full-contrast ink instead of a translucent body
 
 	//! gui-1201: the two inks of an outlined column: the soft body and the full-strength edge.
 	struct ColumnInk
