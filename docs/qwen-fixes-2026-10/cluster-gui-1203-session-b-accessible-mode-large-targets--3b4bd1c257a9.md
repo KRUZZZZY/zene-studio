@@ -107,7 +107,7 @@ minimum (949x858 at that width) does not fit either, so the test fails here for 
 | 4b: rebuild | `cmake --build build --target zene MainWindowScreenFitTest -j4` | 0 | `build-20-green-final.log` |
 | 4b: **GREEN** | `ctest -R '^MainWindowScreenFitTest$' --output-on-failure` | **0** | `test-19-green-final.log` (100% out of 1) |
 | GUI harness (changed entry point: the main window at startup) | `python3 LOG/proof_driver.py build/zene LOG/proof/accessible-window-1600x1000.png` (needs `ZENE_WORKTREE=<worktree>`) | **0** | `gui-harness-3.log`: `the process started in accessible mode ok; the note editor is docked in the lower panel ok; the window is no larger than the 1600x1000 display it opened on ok; the screenshot was written ok` |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped) | 0 | `gates-1.log`: 8/8 PASS, `RESULT: PASS` |
+| gates, after the commit | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped) | 0 | `gates-4.log`: 8/8 PASS, `RESULT: PASS` (the first run before the commit, `gates-1.log`, also passed; it could not see the new file, so the post-commit run is the one that counts) |
 
 `window.screenshot` of the driven state - the real binary in accessible mode, the docked note editor open, on the
 sweep's 1600x1000 display: `LOG/proof/accessible-window-1600x1000.png`, 1600x1000, sha256
@@ -145,7 +145,9 @@ after that interaction; the check reads the captured window's own size, so a win
   play path; no undo step and no control command was added, so the `ControlCommandsSnapshot` canary is untouched.
 - **Registration and gates.** `tests/src/gui/MainWindowScreenFitTest.cpp` is in `tests/CMakeLists.txt` (target, with
   its own `main()`) and `tests/fork-sources.txt` (new block at the end, with this report). `feature_check.py`: 8/8
-  PASS, `RESULT: PASS`, unpiped exit 0 (`LOG/gates-1.log`).
+  PASS, `RESULT: PASS`, unpiped exit 0 (`LOG/gates-4.log`, run after the commit; `LOG/gates-1.log` is the same table
+  before the commit). The gate needed `tests/all-sources.txt` to carry the new test file too - committed with this
+  change, one line inserted in C order - which is exactly what `all-sources-reproduce` checks.
 - **Not verified.** This box cannot run the `xcb` platform (the sweep's own: `qt.qpa.plugin: From 6.5.0, xcb-cursor0
   or libxcb-cursor0 is needed`, `LOG/repro-xvnc-2.log` from an earlier attempt in this run's folder), so the sweep's
   exact X11 session could not be replayed here; the defect is reproduced over the offscreen platform with the same
