@@ -1133,7 +1133,10 @@ void SampleClip::loadSettings( const QDomElement & _this )
 		else { Engine::getSong()->collectError(QString("%1: %2").arg(tr("Sample not found"), srcFile)); }
 	}
 
-	if( sampleFile().isEmpty() && _this.hasAttribute( "data" ) )
+	// gui-1202: the embedded-data branch replaces the source without setSampleFile()'s announcement, so an
+	// undo (a journal restore) left every view of the audio - the open Sample Editor - on the edited source.
+	const bool embedded = sampleFile().isEmpty() && _this.hasAttribute("data");
+	if (embedded)
 	{
 		// BUG 6 (cluster new-p12-204): a stated rate that is not positive - "0",
 		// a negative one, or any text QString::toInt() reads back as 0 - would
@@ -1219,6 +1222,8 @@ void SampleClip::loadSettings( const QDomElement & _this )
 	loadClipEffects(_this);
 	// Q050-093: reset on absence, so a checkpoint taken before the import's analysis takes it back.
 	m_loopSource = loopwarp::loadLoopSource(_this);
+	// Last, so a listener reads the finished clip (length, window and playback settings restored).
+	if (embedded) { emit sampleChanged(); }
 }
 
 
