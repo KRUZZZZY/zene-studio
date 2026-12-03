@@ -81,6 +81,26 @@ QStringList names(const QString& target)
 	return result;
 }
 
+//! A local effect: the journal's load step runs without any discovered plugin module.
+class LoadUndoEffect final : public Effect
+{
+public:
+	explicit LoadUndoEffect(EffectChain* parent) : Effect{&s_descriptor, parent, nullptr} {}
+	EffectControls* controls() override { return nullptr; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, f_cnt_t) override { return ProcessStatus::Continue; }
+
+private:
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor LoadUndoEffect::s_descriptor
+{
+	"loadundotest", "Load undo test effect", "Effect used by DeviceMovesUndoTest", "Zene Studio",
+	0x0100, Plugin::Type::Effect, nullptr, nullptr, nullptr
+};
+
 } // namespace
 
 class DeviceMovesUndoTest : public QObject
@@ -100,6 +120,33 @@ private slots:
 	{
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	//! gui-1203: undoing an effect load takes the chain's only device off, which switches the chain's enabled model off.
+	//! That switch must not record a checkpoint of its own: it would sit on the undo stack above the history the undo
+	//! is unwinding, so the next Ctrl+Z would undo the chain's switch instead of the edit before the load.
+	void anEffectLoadUndoWritesNoCheckpointOfItsOwn()
+	{
+		while (Engine::mixer()->numChannels() <= 1) { Engine::mixer()->createChannel(); }
+		EffectChain* chain = &Engine::mixer()->mixerChannel(1)->m_fxChain;
+		QVERIFY(chain->effects().empty());
+		Effect* loaded = new LoadUndoEffect(chain);
+		chain->appendEffect(loaded);
+		QVERIFY(chain->isEnabled());
+		ControlDeviceEntry entry;
+		entry.name = QStringLiteral("unavailable_effect_module");
+		entry.format = QStringLiteral("builtin");
+		entry.kind = QStringLiteral("effect");
+		entry.loadable = true;
+		control::journalEffectLoad(chain, loaded, entry, 0);
+
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depth = journal->undoDepth();
+		journal->undo();  // the editor's Ctrl+Z
+		QVERIFY(chain->effects().empty());
+		QVERIFY2(!chain->isEnabled(), "the chain stays switched on with no device");
+		QVERIFY2(journal->canRedo(), "the undo left no redo entry");
+		QCOMPARE(journal->undoDepth(), depth - 1);  // the undo wrote no checkpoint of its own
 	}
 
 	void recreationWithoutAChainReturnsNoIds()
