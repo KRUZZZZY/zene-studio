@@ -839,6 +839,7 @@ docs/qwen-fixes-2026-10/train-56-record-tools.md
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
+tests/src/core/RingBufferCursorTest.cpp
 tests/src/core/SamplePlayHandleRetireTest.cpp
 tests/src/core/UpnpMapperFakeRouterTestParts1.h
 tests/src/core/VideoTrackTestParts1.h
@@ -1409,6 +1410,7 @@ include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
 include/RevisionComparisonText.h
 include/RevisionTimeline.h
+include/RingBufferCursor.h
 include/RoutingChainNodes.h
 include/RoutingGraph.h
 include/RoutingNode.h
@@ -4362,3 +4364,5 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster new-p16-193 (2026-12): RingBuffer cursor and span arithmetic must not wrap (size_t cursor, subtraction bounds).
+docs/qwen-fixes-2026-10/cluster-new-p16-193.md

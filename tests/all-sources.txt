@@ -817,6 +817,7 @@ include/RetroMidiRing.h
 include/RevisionComparisonText.h
 include/RevisionTimeline.h
 include/RingBuffer.h
+include/RingBufferCursor.h
 include/RmsHelper.h
 include/RoutingChainNodes.h
 include/RoutingGraph.h
@@ -3310,6 +3311,7 @@ tests/src/core/RevisionTimelineTest.cpp
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
+tests/src/core/RingBufferCursorTest.cpp
 tests/src/core/RoutingGraphLiveTest.cpp
 tests/src/core/RoutingGraphScheduleTest.cpp
 tests/src/core/RoutingGraphTest.cpp
