@@ -160,6 +160,7 @@ void TakeLaneModel::loadSettings(const QDomElement& element)
 	}
 	sortSegments();
 	mergeSegments();
+	reindexSegments();
 }
 
 
