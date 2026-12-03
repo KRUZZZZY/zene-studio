@@ -89,7 +89,8 @@ one has both the band and its name.
 | `QT_QPA_PLATFORM=offscreen timeout 280 python3 <logs>/drive_dwav_probe3.py build/zene <fixtures>/stereo-loop.wav <logs>/evidence > <logs>/probe-3.log 2>&1` | 0 |
 | `python3 <logs>/measure_dwav.py evidence/both.png 582 766 372 402 1a2c42 evidence/both.png 900 1055 372 402 1a2c42 <sweep>/chunk-07/shot-100.png 540 688 404 434 1a2c42 > <logs>/measure-dwav.log 2>&1` | 0 |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gate-feature-check.log 2>&1` | 0 (`RESULT: PASS`, 0 changed files) |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-b-split-to-stems-quality-menu-d--4a2f1a27cf19 > <logs>/submit-check-1.log 2>&1` | 1 (before the report existed: "report ... missing" and the items that follow from it; re-run after the commit, `logs/submit-check-2.log`) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-b-split-to-stems-quality-menu-d--4a2f1a27cf19 > <logs>/submit-check-1.log 2>&1` | 1 (before the report existed: "report ... missing" and the items that follow from it) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1202-session-b-split-to-stems-quality-menu-d--4a2f1a27cf19 > <logs>/submit-check-2.log 2>&1` | 0 (`RESULT: PASS - submit`; every item PASS) |
 
 `<logs>` is `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-b-split-to-stems-quality-menu-d--4a2f1a27cf19.r1/logs`,
 `<fixtures>` is `/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-60/fixtures`,
