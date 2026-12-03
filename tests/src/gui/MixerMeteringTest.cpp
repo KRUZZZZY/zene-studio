@@ -1063,6 +1063,20 @@ private slots:
 		QCOMPARE(indicator.text(), QStringLiteral("6.0"));
 	}
 
+	//! D-VAL1 (gui-1201 session-a-mixer-fader-and-meter): the bare number above the fader is the held peak, and it
+	//! was read as the fader's value. Hovering it names the quantity and its unit, for -inf and for a finite peak.
+	void thePeakNumberBesideTheFaderNamesItsUnitOnHover()
+	{
+		PeakIndicator indicator(nullptr);
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("dBFS")), qPrintable(indicator.toolTip()));
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("-inf")), qPrintable(indicator.toolTip()));
+		indicator.updatePeak(2.0f);
+		QCOMPARE(indicator.text(), QStringLiteral("6.0"));  // the visible text is unchanged
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("6.0 dBFS")), qPrintable(indicator.toolTip()));
+		indicator.resetPeakToMinusInf();
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("-inf dBFS")), qPrintable(indicator.toolTip()));
+	}
+
 	//! A non-finite channel peak must not latch the strip's meter either: the strip reads on from the next finite peak.
 	void anInfiniteChannelPeakDoesNotLatchTheStripMeter()
 	{
