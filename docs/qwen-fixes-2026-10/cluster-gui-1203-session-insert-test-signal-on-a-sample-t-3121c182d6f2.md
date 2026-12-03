@@ -12,7 +12,7 @@ same line." Both halves are in the repository, and neither half is on this branc
 
 | Revision | `src/gui/SampleThumbnail.cpp` lines 33-40 | How it got there |
 |---|---|---|
-| `HEAD` = `bugs/qwen-gui-1203-…` = `050/m0-train-62` tip (`8e48d6bd35`) | `namespace {`, `MaxSampleThumbnailCacheSize`, `AggregationPerZoomStep = 10`, `}`, blank, **`namespace lmms::gui {`** - no outline code | base of this branch |
+| this branch's base `8e48d6bd35` (the tip of `050/m0-train-62`, i.e. `bugs/qwen-gui-1203-…` before this report) | `namespace {`, `MaxSampleThumbnailCacheSize`, `AggregationPerZoomStep = 10`, `}`, blank, **`namespace lmms::gui {`** - no outline code | base of this branch |
 | `050/m0-train-62-attempt-1796296175` (the failed revision) | `BodyInkShare = 0.45` (line 37), **`constexpr int MinOutlinedSpan = 4;` (line 38)** | `fdde7245d2` merged into the attempt |
 | `050/m0-train-63` (the train's current tip) | `BodyInkShare = 0.45` (line 37), **`constexpr int MinOutlinedSpan = 12;` (line 38)** | train repair `937e79e8d4`, cherry-picked as `56899963eb` (`Repair-Id: repair-1796321218637617146`) |
 
