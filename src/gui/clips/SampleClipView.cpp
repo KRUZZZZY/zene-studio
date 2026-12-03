@@ -65,12 +65,69 @@
 #include "StemSplitController.h"
 #endif
 #include "StringPairDrag.h"
+#include "WcagContrast.h"
 #include "TextFloat.h"
 #include "TrackContainerView.h"
 #include "TrackView.h"
 
 namespace lmms::gui
 {
+
+namespace
+{
+
+//! gui-1202: the name's plate is held this far clear of a fade handle, and the letters this far inside
+//! their own plate.
+constexpr int LabelHandleGap = 2;
+constexpr int LabelTextInset = 3;
+//! gui-1202: the narrowest plate worth a name. Below it the name is unreadable anyway and the clip's
+//! tooltip still carries it (SampleClipView::updateSample).
+constexpr int LabelMinWidth = 24;
+//! gui-1202: what the name is held to against its plate - the AA bar the theme's own text pairs use
+//! (tokens::contrastPairs, held by DesignTokensTest), measured with the one implementation of it.
+constexpr qreal LabelContrastTarget = 4.5;
+
+//! gui-1202: the widget's own font, fully hinted - the font the shared ClipView::paintTextLabel uses.
+QFont labelFont(const QWidget& widget)
+{
+	QFont font = widget.font();
+	font.setHintingPreference(QFont::PreferFullHinting);
+	return font;
+}
+
+/*! gui-1202: the opaque plate the clip's name is drawn on. It starts as the clip's own body colour and
+ *  is moved away from the ink until the name reaches the AA ratio, so the letters read on the body of a
+ *  selected or muted clip too (both are darker) and on any theme whose body is too close to its ink. */
+QColor labelPlateColour(const QColor& body, const QColor& ink)
+{
+	QColor plate = body;
+	plate.setAlpha(255);
+	const bool lighter = a11y::relativeLuminance(ink) < a11y::relativeLuminance(plate);
+	while (!a11y::meetsTextContrast(plate, ink, LabelContrastTarget)
+		&& plate.lightness() > 4 && plate.lightness() < 251)
+	{
+		plate = lighter ? plate.lighter(110) : plate.darker(110);
+	}
+	if (a11y::meetsTextContrast(plate, ink, LabelContrastTarget)) { return plate; }
+	// A body no shade of which reaches the bar (a degenerate sheet): the far end of the scale always does.
+	return a11y::contrastRatio(Qt::white, ink) >= a11y::contrastRatio(Qt::black, ink) ? QColor(Qt::white)
+		: QColor(Qt::black);
+}
+
+/*! gui-1202: where the name's plate goes - from just right of the fade-in handle to just left of the
+ *  fade-out one, one text line tall under the clip's top border. Empty when no name fits between the
+ *  handles, which is exactly when a name could only be drawn under a handle. */
+QRect labelPlateRect(const ClipOverlayFrame& frame, const QFontMetrics& metrics, const QRect& fadeIn,
+	const QRect& fadeOut)
+{
+	const int left = fadeIn.right() + 1 + LabelHandleGap;
+	const int right = std::min(fadeOut.left() - 1 - LabelHandleGap,
+		frame.xOrigin + frame.width - ClipView::BORDER_WIDTH - 1);
+	if (right - left + 1 < LabelMinWidth) { return QRect(); }
+	return QRect(left, frame.top, right - left + 1, metrics.height() + 1);
+}
+
+} // namespace
 
 
 
@@ -226,6 +283,54 @@ ClipOverlayFrame SampleClipView::overlayFrame(int xOrigin)
 {
 	const int spacing = BORDER_WIDTH + 1;
 	return {pixelsPerTickNow(), xOrigin, rect().width(), spacing, height() - 2 * spacing};
+}
+
+void SampleClipView::clipNameLayout(QRect* plate, QString* shown)
+{
+	plate->setRect(0, 0, 0, 0);
+	shown->clear();
+	const QString name = PathUtil::cleanName(m_clip->m_sample.sampleFile());
+	if (name.trimmed().isEmpty()) { return; }  // no sample file: nothing to name, and nothing to cover
+	const ClipOverlayFrame frame = overlayFrame(static_cast<int>(-m_paintPixmapXPosition));
+	const int ticks = m_clip->length().getTicks();
+	const ClipEdits& edits = shownEdits();
+	const QFontMetrics metrics(labelFont(*this));
+	const QRect strip = labelPlateRect(frame, metrics,
+		fadeHandleRect(FadeHandle::In, edits, ticks, frame),
+		fadeHandleRect(FadeHandle::Out, edits, ticks, frame));
+	if (strip.isEmpty()) { return; }
+	const QString elided = metrics.elidedText(name, Qt::ElideMiddle,
+		strip.width() - 2 * LabelTextInset);
+	if (elided.trimmed().isEmpty()) { return; }
+	// The plate hugs the letters: the waveform keeps its room everywhere the name does not reach.
+	const int width = std::min(strip.width(), metrics.horizontalAdvance(elided) + 2 * LabelTextInset);
+	*plate = QRect(strip.left(), strip.top(), width, strip.height());
+	*shown = elided;
+}
+
+void SampleClipView::paintNamePlate(QPainter& p, const QColor& body)
+{
+	QRect plate;
+	QString shown;
+	clipNameLayout(&plate, &shown);
+	if (plate.isEmpty()) { return; }
+	p.fillRect(plate, labelPlateColour(body, textColor()));
+}
+
+void SampleClipView::paintNameLabel(QPainter& p)
+{
+	QRect plate;
+	QString shown;
+	clipNameLayout(&plate, &shown);
+	if (plate.isEmpty()) { return; }
+	const QFont font = labelFont(*this);
+	const QRect text = plate.adjusted(LabelTextInset, 0, -LabelTextInset, 0);
+	p.setRenderHint(QPainter::TextAntialiasing, true);
+	p.setFont(font);
+	p.setPen(textShadowColor());
+	p.drawText(text.translated(1, 1), Qt::AlignLeft | Qt::AlignVCenter, shown);
+	p.setPen(textColor());
+	p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, shown);
 }
 
 const std::vector<int>& SampleClipView::transientTicks()
@@ -670,6 +775,11 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 		// Q050-063: a warped clip draws each stretch between markers at its own width (SampleClipWarpEdit.cpp).
 		if (!paintWarpedWaveform(p, viewPortRect, spacing, -m_paintPixmapXPosition)) { m_sampleThumbnail.visualize(param, p); }
 	}
+	// gui-1202 (flip b-split-to-stems-quality-menu, D-WAV "illegible name"): the name's plate lies over the
+	// waveform BEFORE the overlays, so the clip's own content never runs under the letters while the fade
+	// and gain handles stay on top of it - and stay grabbable where they are drawn. The letters follow the
+	// overlays below, so a gain line or a warp guide cannot bury them.
+	paintNamePlate(p, c);
 	// The gain envelope, the clip-gain line and handle, the fades and their handles (SampleClipOverlays.cpp).
 	const ClipOverlayFrame frame = overlayFrame(static_cast<int>(-m_paintPixmapXPosition));
 	paintClipGain(p, shownEdits(), frame, textColor());  // Q050-125: the level line and its drag handle
@@ -679,8 +789,7 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 	paintSnapPoint(p, shownEdits(), frame, textColor());  // ED-022
 	paintWarpGuides(p, shownWarpGuides(), frame, QColor(0xff, 0xb0, 0x00), m_warpDrag);  // Q050-063
 
-	QString name = PathUtil::cleanName(m_clip->m_sample.sampleFile());
-	paintTextLabel(name, p);
+	paintNameLabel(p);
 
 	// disable antialiasing for borders, since its not needed
 	p.setRenderHint( QPainter::Antialiasing, false );
