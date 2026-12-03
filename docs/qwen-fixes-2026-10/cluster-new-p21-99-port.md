@@ -156,6 +156,10 @@ Gates:
   that could reject a caller. `zene` relinks and builds (build-6.log EXIT=0), and the related
   control-shutdown/server tests pass (test-9.log EXIT=0).
 - ALREADY-FIXED / FALSE-POSITIVE item: not applicable, the verdict is FIXED.
+- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+  <worktree> new-p21-99-port` -> submit-1.log, EXIT=0, `RESULT: PASS - submit` (commits on the
+  branch, clean tree, report, changed tests, gates all PASS), with every ASK item above answered
+  here.
 
 ## Other findings
 
