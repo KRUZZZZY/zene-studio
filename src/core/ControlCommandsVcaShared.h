@@ -65,6 +65,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include <QString>
@@ -253,7 +254,16 @@ inline int moveLockedClip(LockedEditResult* out, Track* track, Clip* clip, tick_
 	// (ControlRegistry::runHandler), which is what makes a many-track lock one
 	// Ctrl+Z and not one per member.
 	clip->addJournalCheckPoint();
-	clip->movePosition(TimePos(from + delta));
+	// The destination is computed in 64 bits and clamped into tick_t. The clip's
+	// own start is not bounded by MaxSongLength - both loaders read `pos` with
+	// toInt and guard only the sign (SampleClip::loadSettings, MidiClip::
+	// loadSettings) - so for a clip near tick_t's top a positive delta leaves the
+	// type, and the sum then wrapped to tick 0: the far end of the timeline
+	// instead of the destination. The clamp only ever fires on a destination the
+	// type cannot carry, so every representable move is unchanged.
+	const qint64 destination = static_cast<qint64>(from) + static_cast<qint64>(delta);
+	clip->movePosition(TimePos(static_cast<tick_t>(std::clamp<qint64>(destination, 0,
+		static_cast<qint64>(std::numeric_limits<tick_t>::max())))));
 
 	QJsonObject move;
 	move.insert(QStringLiteral("track"), control::trackIdOf(track));
