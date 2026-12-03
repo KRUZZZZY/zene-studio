@@ -13,6 +13,8 @@ audio, a throwaway HOME, nothing audible, nothing beyond the machine. Every chec
                           own id, and a request LINE over the server's cap is answered too (`invalid_args`, id -1,
                           then the connection closes) - never silence. The limit was 1 MiB, the same as the cap on
                           the whole request line, so notes near it could only ever get the id -1 answer.
+ 3. routing-refusal-step  track.set_routing refused on a folder with no child (W13) leaves no undo step and keeps
+                          the redo stack (the handler recorded its step before the folder refused).
 
 Usage: control-rune-engine-gaps3.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -141,9 +143,41 @@ def check_notes_size(session, recorder, instance):
                    held("512 KiB" in described[0], "request line" in described[0]), "%r" % (described[0],))
 
 
+def check_routing_refusal_step(session, recorder, instance):
+    """A refused track.set_routing changes nothing: no undo step, and the redo stack is kept."""
+    folder = track_id(session.result("track.add", {"type": "folder", "name": "Fold"}))
+    session.result("track.rename", {"track": folder, "name": "Renamed"})
+    session.result("control.undo")   # one step on the redo stack
+    before = session.result("control.undo_depth")
+    reply = session.call("track.set_routing", {"track": folder, "routing": True})
+    after = session.result("control.undo_depth")
+    recorder.check("routing-refusal-step: a folder with no child is refused (refused)",
+                   refused(reply, "refused", "at least one child"), "%r" % (reply,))
+    recorder.check("routing-refusal-step: the refusal left no undo step",
+                   after.get("depth") == before.get("depth"), "depth %r -> %r" % (before.get("depth"), after.get("depth")))
+    recorder.check("routing-refusal-step: the refusal kept the redo stack",
+                   [before.get("can_redo"), after.get("can_redo")] == [True, True],
+                   "can_redo %r -> %r" % (before.get("can_redo"), after.get("can_redo")))
+    redone = session.call("control.redo")
+    recorder.check("routing-refusal-step: control.redo still redoes the rename",
+                   held(res(redone).get("redone") is True,
+                        session.result("track.get_state", {"track": folder}).get("name") == "Renamed"), "%r" % (redone,))
+    child = track_id(session.result("track.add", {"type": "sample", "name": "Child"}))
+    session.result("track.set_folder", {"track": child, "folder": folder})
+    base = depth(session)
+    routed = session.result("track.set_routing", {"track": folder, "routing": True})
+    recorder.check("routing-refusal-step: with a child the switch still works and is one step",
+                   [routed.get("routing"), depth(session)] == [True, base + 1], "reply=%r depth %r -> %r"
+                   % (routed, base, depth(session)))
+    session.result("control.undo")
+    recorder.check("routing-refusal-step: and its undo switches the mode back",
+                   session.result("track.folder_get_state", {"track": folder}).get("routing") is False, "")
+
+
 CHECKS = [
     ("notes-unchanged-undo", check_notes_unchanged_undo),
     ("notes-size", check_notes_size),
+    ("routing-refusal-step", check_routing_refusal_step),
 ]
 
 

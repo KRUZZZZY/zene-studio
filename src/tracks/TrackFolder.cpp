@@ -405,12 +405,18 @@ bool TrackFolder::alreadyRouted( Track * child ) const
  *  makes "the children's output summed through the folder" ride the existing
  *  model rather than a new one.
  */
+QString TrackFolder::routingRefusal() const
+{
+	if( m_mode == Mode::Routing || !children().empty() ) { return QString(); }
+	return QStringLiteral( "a routing folder needs at least one child to sum" );
+}
+
 bool TrackFolder::enableRouting( QString * error )
 {
 	if( m_mode == Mode::Routing ) { return true; }
-	if( children().empty() )
+	if( const QString refusal = routingRefusal(); !refusal.isEmpty() )
 	{
-		refuse( error, "a routing folder needs at least one child to sum" );
+		if( error != nullptr ) { *error = refusal; }
 		return false;
 	}
 	if( m_mixerChannel < 0 )

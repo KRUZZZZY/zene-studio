@@ -246,3 +246,7 @@ against the interface build and `zene --engine`.
   reads as silence - and the command's own refusal was unreachable. Now notes at the limit are written, one byte
   over is refused `invalid_args` under the caller's id, and the description names both bounds. A client should
   still treat an id -1 reply as the answer to the line it just sent. Test: `notes-size`.
+- **A refused `track.set_routing` leaves no undo step** (W13). The handler recorded its step before the folder
+  refused ("a routing folder needs at least one child to sum"), so the refusal cost an undo step and emptied the
+  redo stack. The refusal known up front is now made first (`TrackFolder::routingRefusal`); one only the attempt
+  can find (the mixer gives no channel) takes the recorded step back. Test: `routing-refusal-step`.

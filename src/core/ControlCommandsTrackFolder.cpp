@@ -43,6 +43,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackContainer.h"
@@ -257,6 +258,15 @@ ControlResult setRouting(const QJsonObject& args)
 	// action that switches the mode back through the same call, which restores
 	// the mode AND every child's channel as one undo.
 	// The folder by its stable id, found again when the step runs (see reparent()).
+	// A refusal known up front (a folder with no child to sum) comes BEFORE the step is recorded: a refused command
+	// changes nothing, so it leaves no undo step and keeps the redo stack (Rune W13: the step was recorded first).
+	if (routing)
+	{
+		if (const QString upFront = folder->routingRefusal(); !upFront.isEmpty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, upFront);
+		}
+	}
 	const QJsonObject where{{QStringLiteral("track"), control::trackIdOf(folder)}};
 	control::addUndoStep(
 		[where, previous]() { setLiveMode(where, previous); },
@@ -266,6 +276,9 @@ ControlResult setRouting(const QJsonObject& args)
 	const QJsonArray before = childChannels(folder);
 	if (!folder->setMode(routing ? TrackFolder::Mode::Routing : TrackFolder::Mode::Group, &refusal))
 	{
+		// A refusal only the attempt could find (the mixer gave no channel): nothing changed, so the step recorded
+		// above is taken back.
+		if (ProjectJournal* journal = Engine::projectJournal()) { journal->withdrawTopStep(journal->topStepSerial()); }
 		return ControlResult::failure(ControlErrorKind::Refused, refusal);
 	}
 
