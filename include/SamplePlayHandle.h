@@ -40,6 +40,7 @@
 #include "AudioStretcher.h"
 #include "RubberBandStretch.h"
 #include "ClipEdits.h"
+#include "CompSlip.h"
 #include "SampleWindow.h"
 #include "WarpMarkers.h"
 #include "PlayHandle.h"
@@ -367,14 +368,13 @@ private:
 	//! Silences the frames outside the selected spans, with a short ramp at the
 	//! edges of each contiguous run of this lane (a lane switch or the comp's end),
 	//! not at an internal same-lane seam. Only run when m_comped.
-	void applyComp(SampleFrame* buffer, f_cnt_t frames) const;
+	void applyComp(SampleFrame* buffer, f_cnt_t frames);
 	//! Lock-free active-take gate; comp playback bypasses this selection entirely.
 	void applyActiveTakeGate(SampleFrame* buffer, f_cnt_t frames) const;
-	//! How many selected spans of this clip's own lane one handle can hold. This is the
-	//! composite's per-lane budget (TakeLaneModel::MaxCompositeSpansPerLane), which the
-	//! comp's authoring paths enforce, so a rendered comp is never silently cut. A fixed
-	//! array keeps applyComp() allocation-free and bounded on the render path.
-	static constexpr int MaxCompSpans = TakeLaneModel::MaxCompositeSpansPerLane;
+	//! How many runs of this clip's own lane the handle's window holds at once (TakeLaneModel::MaxCompositeSpansPerLane).
+	//! The handle holds a window of at most this many runs and refills it as playback passes the last one, so a loaded
+	//! over-budget composite still plays every span. A fixed window keeps applyComp() allocation-free and bounded.
+	static constexpr int MaxCompSpans = CompSpanWindow::Capacity;
 	static constexpr f_cnt_t CompRampFrames = 64;
 	bool m_comped = false;
 	int m_takeGroupId = -1;
@@ -383,8 +383,9 @@ private:
 	const std::atomic<bool>* m_playAllTakes = nullptr;
 	//! 0.5.0 L05 (ED-177): an automatic fade applies to this neutral clip.
 	bool m_autoFaded = false;
-	int m_compSpanCount = 0;
-	std::array<std::pair<f_cnt_t, f_cnt_t>, MaxCompSpans> m_compSpans{};
+	CompSpanWindow m_compWindow;
+	//! The composite the window refills from (null for an auditioned lane); owned by the clip's track.
+	const TakeLaneModel* m_compModel = nullptr;
 	//! 0.5.0 E2: the reads of this take's SLIPPED spans (include/CompSlip.h); null - and nothing extra runs - when
 	//! the clip's lane has no slipped span, or the clip does not render linearly at its own pitch.
 	std::unique_ptr<CompSlipReaders> m_compSlip;

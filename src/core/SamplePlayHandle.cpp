@@ -622,61 +622,38 @@ void SamplePlayHandle::snapshotComp(const SampleClip* clip)
 	const int end = clip->endPosition().getTicks();
 	const int lane = clip->laneIndex();
 	m_comped = true;
-	m_compSpanCount = 0;
+	m_compWindow.configure(lane, start, end, fpt);
 	// Auditioning a lane (comp.audition) replaces the composite: that lane's
 	// takes sound whole and every other lane is silent.
 	if (comp.auditionLane() >= 0)
 	{
-		if (lane == comp.auditionLane())
-		{
-			m_compSpans[0] = {0, static_cast<f_cnt_t>(std::llround((end - start) * fpt))};
-			m_compSpanCount = 1;
-		}
+		if (lane == comp.auditionLane()) { m_compWindow.setWhole(static_cast<f_cnt_t>(std::llround((end - start) * fpt))); }
 		return;
 	}
 	// 0.5.0 E2: a slipped span reads the take slipped - linear clips at their own pitch (include/CompSlip.h).
 	if (m_rendersLinearly && !m_preservePitch) { m_compSlip = CompSlipReaders::create(comp, *clip, m_window.sourceIn, fpt); }
-	for (const TakeLaneSegment& segment : comp.segments())
-	{
-		if (segment.laneIndex != lane || m_compSpanCount >= MaxCompSpans) { continue; }
-		const int from = std::max(segment.beginTick, start);
-		const int to = std::min(segment.endTick, end);
-		if (to <= from) { continue; }
-		m_compSpans[static_cast<std::size_t>(m_compSpanCount++)] = {
-			static_cast<f_cnt_t>(std::llround((from - start) * fpt)),
-			static_cast<f_cnt_t>(std::llround((to - start) * fpt))};
-	}
-	// Fold contiguous spans of THIS lane for the gate. The model keeps a same-lane pair
-	// apart when their slips differ (a seam in what the take reads), but the take itself
-	// is one continuous run there: ramping at their shared tick would fade the take out
-	// and back in although its lane never changed. Genuine lane switches stay holes between
-	// runs and keep their ramps at the run's edges. In place in the fixed array: bounded,
-	// allocation-free, lock-free.
-	int kept = 0;
-	for (int i = 0; i < m_compSpanCount; ++i)
-	{
-		if (kept > 0 && m_compSpans[static_cast<std::size_t>(kept - 1)].second
-			== m_compSpans[static_cast<std::size_t>(i)].first)
-		{
-			m_compSpans[static_cast<std::size_t>(kept - 1)].second
-				= m_compSpans[static_cast<std::size_t>(i)].second;
-			continue;
-		}
-		m_compSpans[static_cast<std::size_t>(kept++)] = m_compSpans[static_cast<std::size_t>(i)];
-	}
-	m_compSpanCount = kept;
+	// The window folds contiguous same-lane spans and holds at most MaxCompSpans runs; applyComp refills it.
+	m_compModel = &comp;
+	m_compWindow.fill(comp.segments(), 0);
 }
 
-void SamplePlayHandle::applyComp(SampleFrame* buffer, f_cnt_t frames) const
+void SamplePlayHandle::applyComp(SampleFrame* buffer, f_cnt_t frames)
 {
 	const f_cnt_t base = m_envelopeStart + m_frame;
 	for (f_cnt_t f = 0; f < frames; ++f)
 	{
 		const f_cnt_t at = base + f;
+		// Refill: playback passed the last run of the window while the composite holds more. This runs on the
+		// audio thread and reads the composite the way snapshotComp already does when the handle is constructed
+		// in SampleTrack::play. Every composite mutation runs under the AudioEngine change guard
+		// (TakeLane.cpp changeLockForEdit), so it never runs mid-period. The model is owned by m_track, which
+		// play() already dereferences. It is bounded, does not allocate and does not lock, and it runs only when
+		// the composite had more runs than the window holds.
+		if (m_compModel != nullptr && m_compWindow.needsRefill(at)) { m_compWindow.fill(m_compModel->segments(), at); }
 		float gain = 0.0f;
-		for (int i = 0; i < m_compSpanCount; ++i)
+		for (int i = 0; i < m_compWindow.count(); ++i)
 		{
-			const auto [from, to] = m_compSpans[static_cast<std::size_t>(i)];
+			const auto [from, to] = m_compWindow.span(i);
 			if (at < from || at >= to) { continue; }
 			// A linear ramp over CompRampFrames at each edge of a contiguous run of this
 			// lane: a run's edges are lane switches or the comp's ends, so the crossfade is
