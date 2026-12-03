@@ -31,7 +31,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QColor>
 #include <QDir>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -155,6 +157,19 @@ std::vector<std::pair<qint64, qint64>> agentMapOf(const Clip* clip)
 	return map;
 }
 
+//! How many rows of pixel column @a x of the clip carry the warp guide's amber.
+int amberRowsAt(const QImage& image, int x)
+{
+	int rows = 0;
+	if (x < 0 || x >= image.width()) { return 0; }
+	for (int y = 0; y < image.height(); ++y)
+	{
+		const QColor c = image.pixelColor(x, y);
+		if (c.red() > 0xe0 && c.green() > 0x90 && c.green() < 0xc8 && c.blue() < 0x40) { ++rows; }
+	}
+	return rows;
+}
+
 } // namespace
 
 class SampleClipWarpRefusalTest : public QObject
@@ -239,6 +254,23 @@ private slots:
 		QCoreApplication::processEvents();
 		QCOMPARE(m_clip->warpMarkers().size(), std::size_t{1});
 		QVERIFY2(floated().isEmpty(), qPrintable(QStringLiteral("an add that landed still reported: '%1'").arg(floated())));
+	}
+
+	//! GUI SWEEP 050/m0-train-61: once edit mode has painted the clip (filling its cached image), a double-click that
+	//! adds a marker must repaint it, so the amber line is on screen and not only in the marker map.
+	void aMarkerAddedAfterTheClipPaintedInEditModeShowsAsALine()
+	{
+		QVERIFY(triggerInSubmenu(m_view, QStringLiteral("Warp markers"), QStringLiteral("Edit warp markers")));
+		const int x = pixelOfTick(100);
+		QCOMPARE(amberRowsAt(m_view->grab().toImage(), x), 0);  // painted once in edit mode, no marker yet
+
+		doubleClickAt(x);
+		QCoreApplication::processEvents();
+		QCOMPARE(m_clip->warpMarkers().size(), std::size_t{1});
+
+		const int markerX = pixelOfTick(static_cast<int>(m_clip->warpMarkers()[0].offsetTicks));
+		QVERIFY2(amberRowsAt(m_view->grab().toImage(), markerX) > m_view->height() / 2,
+			"the added marker is not drawn: the clip painted from a stale cached image");
 	}
 
 private:
