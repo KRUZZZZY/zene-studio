@@ -37,12 +37,17 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QDataStream>
+#include <QFile>
+#include <QFontMetrics>
+#include <QHash>
 #include <QPainter>
 #include <QImage>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QTemporaryDir>
 
+#include "WcagContrast.h"
 #include "ArrangerOverlays.h"
 #include "ArrangementEdits.h"
 #include "ClipEdits.h"
@@ -160,6 +165,108 @@ int drawnBandHalfHeight(const QImage& image, int x)
 		if (++misses > 1) { break; }
 	}
 	return half;
+}
+
+//! gui-1202 (flip b-split-to-stems-quality-menu, check D-WAV "illegible name"): a 16-bit mono WAV of
+//! @a frames samples all at one level. The clip's waveform is then a band that fills the wave rect,
+//! which is the content the clip's name has to stay legible over.
+bool writeConstantWave(const QString& path, int frames, int sampleRate, qint16 level)
+{
+	QByteArray samples(frames * 2, 0);
+	for (int frame = 0; frame < frames; ++frame)
+	{
+		samples[frame * 2] = static_cast<char>(level & 0xff);
+		samples[frame * 2 + 1] = static_cast<char>((level >> 8) & 0xff);
+	}
+	QByteArray wav;
+	QDataStream out(&wav, QIODevice::WriteOnly);
+	out.setByteOrder(QDataStream::LittleEndian);
+	out.writeRawData("RIFF", 4);
+	out << quint32(36 + samples.size());
+	out.writeRawData("WAVEfmt ", 8);
+	out << quint32(16) << quint16(1) << quint16(1) << quint32(sampleRate) << quint32(sampleRate * 2)
+		<< quint16(2) << quint16(16);
+	out.writeRawData("data", 4);
+	out << quint32(samples.size());
+	out.writeRawData(samples.constData(), samples.size());
+	QFile file(path);
+	return file.open(QIODevice::WriteOnly) && file.write(wav) == wav.size();
+}
+
+//! The rows the clip's name is drawn in: the top text line under the clip's border, where
+//! ClipView::paintTextLabel puts its text.
+QRect nameBand(const QWidget* view)
+{
+	return QRect(0, ClipView::BORDER_WIDTH + 1, view->width(), QFontMetrics(view->font()).height());
+}
+
+//! The columns a fade handle's square covers: the box fadeHandleAt() takes the press in, which is where
+//! paintFades draws the handle. A zero-length fade's square is its whole hit box.
+QVector<int> handleColumns(SampleClipView* view, SampleClip* clip, FadeHandle which)
+{
+	const ClipOverlayFrame frame = view->warpOverlayFrame(0);
+	const int ticks = clip->length().getTicks();
+	QVector<int> columns;
+	for (int x = 0; x < view->width(); ++x)
+	{
+		if (fadeHandleAt(clip->clipEdits(), ticks, frame, QPoint(x, frame.top + 3)) == which)
+		{
+			columns.append(x);
+		}
+	}
+	return columns;
+}
+
+//! How many pixels of @a area are exactly the name's ink colour.
+int inkedPixels(const QImage& image, const QRect& area, const QColor& ink)
+{
+	int count = 0;
+	const QRect inside = area.intersected(image.rect());
+	for (int y = inside.top(); y <= inside.bottom(); ++y)
+	{
+		for (int x = inside.left(); x <= inside.right(); ++x)
+		{
+			if (image.pixelColor(x, y) == ink) { ++count; }
+		}
+	}
+	return count;
+}
+
+//! The colour @a area shows most: the name's plate, once the name has one.
+QColor mostCommon(const QImage& image, const QRect& area)
+{
+	QHash<QRgb, int> counts;
+	const QRect inside = area.intersected(image.rect());
+	for (int y = inside.top(); y <= inside.bottom(); ++y)
+	{
+		for (int x = inside.left(); x <= inside.right(); ++x) { ++counts[image.pixel(x, y)]; }
+	}
+	int best = 0;
+	QColor common = Qt::transparent;
+	for (auto it = counts.constBegin(); it != counts.constEnd(); ++it)
+	{
+		if (it.value() > best)
+		{
+			best = it.value();
+			common = QColor::fromRgba(it.key());
+		}
+	}
+	return common;
+}
+
+//! Whether @a pixel is @a plate, @a ink, or a blend of the two - which is what a glyph's antialiased
+//! edge is. Anything else shows that something is drawn under or over the name's plate.
+bool plateOrGlyph(const QColor& pixel, const QColor& plate, const QColor& ink)
+{
+	const int channels[3] = {pixel.red(), pixel.green(), pixel.blue()};
+	const int plateChannels[3] = {plate.red(), plate.green(), plate.blue()};
+	const int inkChannels[3] = {ink.red(), ink.green(), ink.blue()};
+	for (int i = 0; i < 3; ++i)
+	{
+		if (channels[i] < std::min(plateChannels[i], inkChannels[i]) - 3) { return false; }
+		if (channels[i] > std::max(plateChannels[i], inkChannels[i]) + 3) { return false; }
+	}
+	return true;
 }
 
 //! A fresh sample track holding ONE clip made by `sample.generate` - the tone the track's
@@ -664,6 +771,77 @@ private slots:
 		QVERIFY2(faint * 2 < loud, qPrintable(QStringLiteral(
 			"the centre column measures %1 px at unity and %2 px at -24 dB in a %3x%4 view: the drawn"
 			" band is not the clip's samples").arg(loud).arg(faint).arg(tone.width()).arg(tone.height())));
+	}
+
+	/*! gui-1202 (flip b-split-to-stems-quality-menu, check D-WAV "illegible name"): the name of a clip
+	 *  whose audio fills the wave rect is drawn on its own plate - right of the fade-in handle and clear of
+	 *  the fade-out one - and that plate reaches the AA ratio the theme's own text pairs are held to
+	 *  (DesignTokensTest's "clip name on a sample clip", WcagContrast.h). The SELECTED state is the one
+	 *  the sweep captured, and its darker body is where a dark name was hardest to read. */
+	void theClipNameIsLegibleOverItsWaveform()
+	{
+		const QString wav = m_home.filePath(QStringLiteral("legible-name.wav"));
+		QVERIFY2(writeConstantWave(wav, 44100, 44100, 19660), "the fixture WAV could not be written");
+		m_clip->setSampleFile(wav);
+		m_clip->setAutoResize(false);
+		m_clip->changeLength(TimePos(Bar));
+		m_view->setSelected(true);
+		QVERIFY2(m_view->isSelected(), "the clip could not be put in the reported selected state");
+		QCoreApplication::processEvents();
+
+		QImage image;
+		m_view->setNeedsUpdate(true);
+		renderView(m_view, &image);
+		QVERIFY2(image.width() > 80 && image.height() > 20,
+			qPrintable(QStringLiteral("no clip to draw a name on (%1x%2)").arg(image.width()).arg(image.height())));
+
+		const QColor ink = m_view->textColor();
+		const QRect band = nameBand(m_view);
+		// The content the name has to survive: the constant signal fills the clip's middle column.
+		const int bandHalf = drawnBandHalfHeight(image, image.width() / 2);
+		QVERIFY2(bandHalf >= 8,
+			qPrintable(QStringLiteral("the test clip draws no loud band (half-height %1)").arg(bandHalf)));
+
+		const QVector<int> fadeIn = handleColumns(m_view, m_clip, FadeHandle::In);
+		const QVector<int> fadeOut = handleColumns(m_view, m_clip, FadeHandle::Out);
+		QVERIFY2(fadeIn.size() >= 7,
+			qPrintable(QStringLiteral("the fade-in handle measures %1 px").arg(fadeIn.size())));
+		QVERIFY2(!fadeOut.isEmpty(), "the fade-out handle is not where its press is taken");
+
+		// 1. No letter is drawn at or left of the fade-in handle: the handle cannot obscure the name.
+		const QRect beforeHandle(band.left(), band.top(), fadeIn.first() - band.left(), band.height());
+		const int besideHandle = inkedPixels(image, beforeHandle, ink);
+		QVERIFY2(besideHandle == 0, qPrintable(QStringLiteral(
+			"%1 name pixels are drawn at or left of the fade-in handle (columns %2..%3)")
+			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())));
+
+		// 2. The name sits on ONE plate between the handles, and that plate reaches AA against the ink.
+		const QRect plateArea(fadeIn.last() + 4, band.top() + 1, 60, band.height() - 2);
+		QVERIFY2(plateArea.right() < fadeOut.first(),
+			qPrintable(QStringLiteral("no room for a name between the handles (plate ends at %1, the"
+				" fade-out handle starts at %2)").arg(plateArea.right()).arg(fadeOut.first())));
+		const QColor plate = mostCommon(image, plateArea);
+		const qreal ratio = a11y::contrastRatio(plate, ink);
+		QVERIFY2(ratio >= 4.5, qPrintable(QStringLiteral(
+			"the name's plate %1 reaches only %2:1 against the ink %3 (AA asks 4.5:1)")
+			.arg(plate.name()).arg(ratio, 0, 'f', 2).arg(ink.name())));
+
+		// 3. Nothing but the plate and the letters (and their antialiased edges) shows through: the
+		//    waveform does not run under the name.
+		for (int y = plateArea.top(); y <= plateArea.bottom(); ++y)
+		{
+			for (int x = plateArea.left(); x <= plateArea.right(); ++x)
+			{
+				const QColor pixel = image.pixelColor(x, y);
+				QVERIFY2(plateOrGlyph(pixel, plate, ink), qPrintable(QStringLiteral(
+					"something other than the plate and the letters shows through at %1,%2: %3 over %4")
+					.arg(x).arg(y).arg(pixel.name(), plate.name())));
+			}
+		}
+
+		// 4. A name is actually drawn on that plate.
+		const int glyphs = inkedPixels(image, plateArea, ink);
+		QVERIFY2(glyphs >= 6, qPrintable(QStringLiteral("only %1 name pixels on the plate").arg(glyphs)));
 	}
 
 private:
