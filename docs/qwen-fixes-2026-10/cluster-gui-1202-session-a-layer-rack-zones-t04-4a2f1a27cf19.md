@@ -158,6 +158,24 @@ RESULT: PASS
   label text and a display flag), undo is untouched, and no control command was added or
   changed - the command snapshot canary is unmoved.
 
+## Pre-submit check
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+gui-1202-session-a-layer-rack-zones-t04-4a2f1a27cf19` (`logs/submit-check-2.log`), unpiped
+EXIT=0:
+
+```
+PASS  commits on the branch
+PASS  working tree clean
+PASS  report docs/qwen-fixes-2026-10/cluster-gui-1202-session-a-layer-rack-zones-t04-4a2f1a27cf19.md
+PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The gate table after the report commit is `logs/feature-check-2.log` (1 changed file, RESULT:
+PASS, EXIT=0).
+
 ## Other findings
 
 - The list's `Add Zone...` entry (`src/gui/InstrumentCommandMenus.cpp:117`) still prints a
