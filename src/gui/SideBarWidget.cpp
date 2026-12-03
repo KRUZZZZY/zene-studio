@@ -93,15 +93,42 @@ void SideBarWidget::paintEvent( QPaintEvent * )
 
 void SideBarWidget::resizeEvent( QResizeEvent * )
 {
-	if (m_chromeless)
-	{
-		m_contents->setGeometry(rect().adjusted(4, 4, -4, -4));
-		return;
-	}
+	placeContents();
+	if (m_chromeless) { return; }
 	const int MARGIN = 6;
-	m_contents->setGeometry( MARGIN, 40 + MARGIN, width() - MARGIN * 2,
-						height() - MARGIN * 2 - 40 );
 	m_closeBtn->move(m_contents->geometry().width() - MARGIN - 5, 5);
+}
+
+void SideBarWidget::placeContents()
+{
+	const int MARGIN = 6;
+	const QRect area = m_chromeless ? rect().adjusted(4, 4, -4, -4)
+		: QRect(MARGIN, 40 + MARGIN, width() - MARGIN * 2, height() - MARGIN * 2 - 40);
+	int tall = area.height();
+	if (m_keepWhole)
+	{
+		// Setting the minimum is what makes the contents taller than the widget: a widget's
+		// geometry is clamped to it. Same value again changes nothing, so no event loop.
+		const int need = m_contents->layout()->minimumHeightForWidth(area.width());
+		m_contents->setMinimumHeight(need);
+		tall = qMax(tall, need);
+	}
+	m_contents->setGeometry(area.x(), area.y(), area.width(), tall);
+}
+
+void SideBarWidget::keepContentsWhole(bool on)
+{
+	m_keepWhole = on;
+	m_contents->setMinimumHeight(0);
+	if (on) { m_contents->installEventFilter(this); } else { m_contents->removeEventFilter(this); }
+	placeContents();
+}
+
+bool SideBarWidget::eventFilter(QObject* watched, QEvent* event)
+{
+	// A row that wraps or unwraps, a label that gains a line: the contents' needs changed.
+	if (m_keepWhole && watched == m_contents && event->type() == QEvent::LayoutRequest) { placeContents(); }
+	return QWidget::eventFilter(watched, event);
 }
 
 

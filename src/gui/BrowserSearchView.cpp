@@ -101,6 +101,7 @@ QPushButton* button(QWidget* parent, const QString& text, const char* command)
 BrowserSearchView::BrowserSearchView(QWidget* parent) :
 	SideBarWidget(tr("Search"), embed::getIconPixmap("zoom"), parent)
 {
+	keepContentsWhole(true);  // gui-1201: a short pane clips the bottom, it does not squeeze the wrapped rows
 	auto* top = new BrowserSearchRow;  // gui-1129: the filters' row, which wraps
 	m_search = new QLineEdit(contentParent());
 	m_search->setPlaceholderText(tr("Search: kick OR snare, -loop, tag:drums, kind:audio, \"bass drum\""));

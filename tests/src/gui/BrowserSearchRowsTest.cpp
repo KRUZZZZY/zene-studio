@@ -34,6 +34,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLabel>
 #include <QCoreApplication>
 #include <QLineEdit>
 #include <QPushButton>
@@ -55,6 +56,8 @@ namespace
 constexpr int PanelFloor = 220;
 //! Tall enough that the rows have room however many they need.
 constexpr int PanelHeight = 900;
+//! Shorter than the wrapped rows need at the floor width.
+constexpr int ShortPanelHeight = 200;
 
 QString rectText(const QRect& rect)
 {
@@ -124,6 +127,24 @@ bool liesWhole(QWidget* content, QWidget* control, QString& why)
 		why = QStringLiteral("%1 is covered at %2 by %3").arg(nameOf(control)).arg(at.center().y())
 			.arg(hit != nullptr ? nameOf(hit) : QStringLiteral("nothing"));
 		return false;
+	}
+	return true;
+}
+
+//! No two of @a controls share a pixel (a control and its own child may).
+bool noneOverlap(QWidget* content, const QList<QWidget*>& controls, QString& why)
+{
+	for (int a = 0; a < controls.size(); ++a)
+	{
+		for (int b = a + 1; b < controls.size(); ++b)
+		{
+			const QRect first(controls.at(a)->mapTo(content, QPoint(0, 0)), controls.at(a)->size());
+			const QRect second(controls.at(b)->mapTo(content, QPoint(0, 0)), controls.at(b)->size());
+			if (!first.intersects(second)) { continue; }
+			why = QStringLiteral("%1 %2 overlaps %3 %4").arg(nameOf(controls.at(a)), rectText(first),
+				nameOf(controls.at(b)), rectText(second));
+			return false;
+		}
 	}
 	return true;
 }
@@ -217,6 +238,28 @@ private slots:
 		QVERIFY2(metadata->isChecked(), "'Search file metadata' did not take the click at its place in a 280 px panel");
 		QTest::mouseClick(metadata, Qt::LeftButton);
 		QVERIFY(!metadata->isChecked());
+	}
+
+	//! gui-1201: in a short panel the wrapped rows keep every row of their height: the parent
+	//! may not squeeze a row that wrapped to one row's height, or its buttons overlap the
+	//! labels (Results, library index) under it.
+	void aShortNarrowPanelDoesNotOverlapTheRows()
+	{
+		BrowserSearchView view(nullptr);
+		view.setChromeless(true);
+		QWidget* content = contentOf(view);
+		QVERIFY(content != nullptr);
+		view.resize(PanelFloor, ShortPanelHeight);
+		view.show();
+		content->layout()->activate();
+		QCoreApplication::processEvents();
+		QList<QWidget*> shown = rowControls(view, content);
+		for (QLabel* label : content->findChildren<QLabel*>())
+		{
+			if (label->isVisibleTo(content) && !label->text().isEmpty()) { shown.append(label); }
+		}
+		QString why;
+		QVERIFY2(noneOverlap(content, shown, why), qPrintable(why));
 	}
 
 	//! A wide view needs no wrapping: the filters share one row as before, and the search field
