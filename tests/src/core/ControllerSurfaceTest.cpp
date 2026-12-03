@@ -698,6 +698,42 @@ private slots:
 		QCOMPARE(restored->midiPort().inputController(), 22);
 	}
 
+	/*! controller.soft_takeover records a PAIRED COMMAND inverse (the crash.enable /
+	 *  crash.disable shape), so control.undo restores the captured flag and target
+	 *  instead of refusing and leaving the record as the newest transaction. A second
+	 *  control.undo reverses the first (the inverse records its own transaction). */
+	void SoftTakeoverChangesAreUndoneByControlUndo()
+	{
+		FloatModel knob(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Undo Knob"));
+		MidiController* controller = bindThroughMidiLearn(&knob, 12, 41);
+		QVERIFY(controller != nullptr);
+		controller->setSoftTakeoverEnabled(true);
+		controller->setSoftTakeoverTarget(0.6f);
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString name = knob.fullDisplayName();
+		const ControlResult changed = registry->invoke(QStringLiteral("controller.soft_takeover"),
+			{{QStringLiteral("control"), name}, {QStringLiteral("enabled"), false},
+				{QStringLiteral("target"), 0.2}});
+		QVERIFY2(changed.ok, qPrintable(changed.errorMessage));
+		QVERIFY(!controller->softTakeoverEnabled());
+		QCOMPARE(controller->softTakeoverTarget(), 0.2f);
+
+		const ControlResult undone = registry->invoke(QStringLiteral("control.undo"), {});
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(controller->softTakeoverEnabled(), "control.undo must restore the captured flag");
+		QCOMPARE(controller->softTakeoverTarget(), 0.6f);
+		QCOMPARE(undone.result.value(QStringLiteral("undone_command")).toString(),
+			QStringLiteral("controller.soft_takeover"));
+
+		// The undo is itself a recorded command: undoing it re-applies the change.
+		const ControlResult redone = registry->invoke(QStringLiteral("control.undo"), {});
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QVERIFY(!controller->softTakeoverEnabled());
+		QCOMPARE(controller->softTakeoverTarget(), 0.2f);
+	}
+
 	/*! Two bound controls that share a fullDisplayName() are AMBIGUOUS, and an
 	 *  ambiguous name must be refused rather than resolved to whichever
 	 *  ControllerConnection happens to come first in the list. The same

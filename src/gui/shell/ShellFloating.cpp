@@ -133,6 +133,24 @@ QRect fitInto(QRect geometry, const QRect& area)
 	return MainWindow::clampToVisibleArea(geometry, area);
 }
 
+/*! The size a panel's window @a own opens at: @a wanted grown to what the panel's own controls need and to the
+ *  height its layout asks for at the width it gets, never larger than @a area. The height matters because a minimum
+ *  size hint answers for the width the panel had, not the width the window gets: the Mixer's mode bar wraps onto a
+ *  second row at a narrow width and needs more height than the hint says (MixerModeBarLayout.h), and a window short
+ *  of it squeezes the panel - or Qt grows the window after it is shown, off the screen it was fitted to
+ *  (cluster gui-1202, review ux05 B09). */
+QSize popOutSize(QWidget* own, const QSize& wanted, const QRect& area)
+{
+	const QSize needed = own->minimumSizeHint();
+	QSize size = wanted.expandedTo(area.isEmpty() ? needed : needed.boundedTo(area.size()));
+	if (!area.isEmpty()) { size = size.boundedTo(area.size()); }  // the width it gets, settled first
+	const bool wraps = own->layout() != nullptr && own->layout()->hasHeightForWidth();
+	const int wrappedHeight = wraps ? own->heightForWidth(size.width()) : -1;
+	if (wrappedHeight <= size.height()) { return size; }
+	size.setHeight(wrappedHeight);
+	return area.isEmpty() ? size : size.boundedTo(area.size());  // a screen too short: the panel scrolls
+}
+
 QScreen* screenNamed(const QString& name)
 {
 	for (QScreen* screen : QGuiApplication::screens())
@@ -270,8 +288,7 @@ bool Shell::detachPanel(const QString& id, QString* reason)
 	QRect wanted = asked.isValid() ? asked : QRect(at, floatSize(frame));
 	const QScreen* screen = asked.isValid() ? toolwindows::screenFor(QString(), wanted.center()) : this->screen();
 	const QRect area = screen != nullptr ? screen->availableGeometry() : QRect();
-	const QSize needed = own->minimumSizeHint();
-	wanted.setSize(wanted.size().expandedTo(area.isEmpty() ? needed : needed.boundedTo(area.size())));
+	wanted.setSize(popOutSize(own, wanted.size(), area));
 	own->setGeometry(toolwindows::fitted(wanted, area));
 	own->show();
 	syncFloatButton(id);

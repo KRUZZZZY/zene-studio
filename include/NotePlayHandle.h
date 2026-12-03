@@ -503,6 +503,8 @@ private:
 	float m_unpitchedFrequency;
 
 	BaseDetuning* m_baseDetuning;
+	//! The root note's own detuning, stored inline so starting a note allocates nothing (sub-notes point at the root's).
+	std::optional<BaseDetuning> m_ownBaseDetuning;
 	TimePos m_songGlobalParentOffset;
 
 	int m_midiChannel;

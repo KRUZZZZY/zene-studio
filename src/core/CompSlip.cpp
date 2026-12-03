@@ -36,6 +36,74 @@
 namespace lmms
 {
 
+void CompSpanWindow::configure(int lane, int clipStartTick, int clipEndTick, double framesPerTick) noexcept
+{
+	m_lane = lane;
+	m_startTick = clipStartTick;
+	m_endTick = clipEndTick;
+	m_framesPerTick = framesPerTick;
+	m_count = 0;
+	m_hasMore = false;
+}
+
+void CompSpanWindow::setWhole(f_cnt_t frames) noexcept
+{
+	m_spans[0] = {0, frames};
+	m_count = 1;
+	m_hasMore = false;
+}
+
+bool CompSpanWindow::segmentFrames(const TakeLaneSegment& segment, f_cnt_t& frameFrom, f_cnt_t& frameTo) const noexcept
+{
+	if (segment.laneIndex != m_lane) { return false; }
+	const int from = std::max(segment.beginTick, m_startTick);
+	const int to = std::min(segment.endTick, m_endTick);
+	if (to <= from) { return false; }
+	frameFrom = static_cast<f_cnt_t>(std::llround((from - m_startTick) * m_framesPerTick));
+	frameTo = static_cast<f_cnt_t>(std::llround((to - m_startTick) * m_framesPerTick));
+	return true;
+}
+
+bool CompSpanWindow::appendRun(const Span& run, f_cnt_t fromFrame) noexcept
+{
+	if (run.second <= fromFrame) { return true; }  // already played past
+	if (m_count >= Capacity)
+	{
+		m_hasMore = true;
+		return false;
+	}
+	m_spans[static_cast<std::size_t>(m_count++)] = run;
+	return true;
+}
+
+void CompSpanWindow::fill(const std::vector<TakeLaneSegment>& segments, f_cnt_t fromFrame) noexcept
+{
+	m_count = 0;
+	m_hasMore = false;
+	// Fold contiguous spans of THIS lane for the gate. The model keeps a same-lane pair apart when their slips
+	// differ (a seam in what the take reads), but the take itself is one continuous run there: ramping at their
+	// shared tick would fade the take out and back in although its lane never changed. Genuine lane switches stay
+	// holes between runs and keep their ramps at the run's edges. A run is appended only once complete, so the
+	// capacity never cuts a stored run short.
+	Span pending{};
+	bool hasPending = false;
+	for (const TakeLaneSegment& segment : segments)
+	{
+		f_cnt_t frameFrom = 0;
+		f_cnt_t frameTo = 0;
+		if (!segmentFrames(segment, frameFrom, frameTo)) { continue; }
+		if (hasPending && pending.second == frameFrom)
+		{
+			pending.second = frameTo;
+			continue;
+		}
+		if (hasPending && !appendRun(pending, fromFrame)) { return; }
+		pending = {frameFrom, frameTo};
+		hasPending = true;
+	}
+	if (hasPending) { appendRun(pending, fromFrame); }
+}
+
 std::unique_ptr<CompSlipReaders> CompSlipReaders::create(const TakeLaneModel& comp, const SampleClip& clip,
 	f_cnt_t sourceIn, double outputFramesPerTick)
 {

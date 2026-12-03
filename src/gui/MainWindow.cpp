@@ -111,6 +111,7 @@
 #include "ShellChrome.h"
 #include "ShellPanel.h"
 #include "ShellSelection.h"
+#include "Song.h"
 #include "TransportReadouts.h"
 #include "SongEditor.h"
 #include "SubWindow.h"
@@ -158,6 +159,22 @@ QAction* windowToggleAction(QMenu* menu, const QPixmap& icon, const QString& tex
 	QAction* action = menu->addAction(icon, text, menu, [name]() { dispatchWindowToggle(name); });
 	action->setProperty("controlCommand", QStringLiteral("window.toggle"));
 	return action;
+}
+
+//! The transport toggle a Space press runs when no Editor has played yet (gui-1201-session-transport-space):
+//! the same two commands the header's Play and Stop buttons dispatch, so the key and the button are one
+//! implementation. Shift+Space pauses, as it does in an Editor, and a paused transport is resumed (as
+//! SongEditorWindow::play() resumes it) instead of restarted from the play-start position.
+void toggleShellTransport(bool pauseKey)
+{
+	Song* song = Engine::getSong();
+	if (song == nullptr) { return; }
+	if (pauseKey || (!song->isPlaying() && song->playMode() == Song::PlayMode::Song))
+	{
+		song->togglePause();
+		return;
+	}
+	dispatchShellCommand(song->isPlaying() ? QStringLiteral("transport.stop") : QStringLiteral("transport.play"));
 }
 
 } // namespace
@@ -885,8 +902,14 @@ bool MainWindow::mayChangeProject(bool stopPlayback)
 		| QMessageBox::Discard
 		| QMessageBox::Cancel;
 
-	auto mb = QMessageBox{QMessageBox::Question, title, text, buttons, this};
-	int answer = mb.exec();
+	int answer = QMessageBox::Cancel;
+	{
+		auto mb = QMessageBox{QMessageBox::Question, title, text, buttons, this};
+		answer = mb.exec();
+	}
+	// A closed modal box leaves no active window, and the application-wide Undo shortcut only fires
+	// while one of the application's windows is active: hand focus back before anything else runs.
+	activateWindow();
 
 	if( answer == QMessageBox::Save )
 	{
@@ -1049,6 +1072,10 @@ void MainWindow::openProjectFile(const QString& path)
 	{
 		QMessageBox::warning( this, tr( "Project not opened" ), refusal );
 	}
+	// The load can raise windows of its own (the missing-devices notice shows itself and takes the
+	// active window; the refusal box above does the same): the shortcut for Undo only reaches the
+	// displaced session while this window is the active one, so every open path ends here.
+	activateWindow();
 }
 
 
@@ -1058,17 +1085,28 @@ void MainWindow::openProject()
 {
 	if( mayChangeProject(false) )
 	{
-		FileDialog ofd( this, tr( "Open Project" ), "", tr( "Zene Studio (*.mmp *.mmpz)" ) );
+		// The dialog lives only inside this lambda: it is gone before focus is handed back below.
+		const QString file = [this]() -> QString
+		{
+			FileDialog ofd( this, tr( "Open Project" ), "", tr( "Zene Studio (*.mmp *.mmpz)" ) );
 
-		ofd.setDirectory( ConfigManager::inst()->userProjectsDir() );
-		ofd.setFileMode( FileDialog::ExistingFiles );
-		if( ofd.exec () == QDialog::Accepted &&
-						!ofd.selectedFiles().isEmpty() )
+			ofd.setDirectory( ConfigManager::inst()->userProjectsDir() );
+			ofd.setFileMode( FileDialog::ExistingFiles );
+			if( ofd.exec() == QDialog::Accepted && !ofd.selectedFiles().isEmpty() )
+			{
+				return ofd.selectedFiles()[0];
+			}
+			return QString();
+		}();
+		// Chosen or cancelled, the closed file dialog leaves no active window: Ctrl+Z (the displaced
+		// session after an Open, or the previous edit after a cancel) needs this window active.
+		activateWindow();
+		if( !file.isEmpty() )
 		{
 			Song *song = Engine::getSong();
 
 			song->stop();
-			openProjectFile( ofd.selectedFiles()[0] );
+			openProjectFile( file );
 		}
 	}
 }
@@ -1823,6 +1861,14 @@ void MainWindow::keyPressEvent( QKeyEvent * _ke )
 			{
 				if (m_keyMods.m_shift) { Editor::lastPlayedEditor()->togglePause(); }
 				else { Editor::lastPlayedEditor()->togglePlayStop(); }
+			}
+			else
+			{
+				// gui-1201-session-transport-space: a panel of this window that is not an Editor
+				// (the note editor among them) has no editor to play through, and the header's
+				// Play button starts the transport through transport.play without ever setting
+				// lastPlayedEditor(). The key therefore runs the header's own transport here.
+				toggleShellTransport( m_keyMods.m_shift );
 			}
 			break;
 		}

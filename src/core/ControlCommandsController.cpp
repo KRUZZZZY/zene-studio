@@ -308,6 +308,32 @@ void registerControllerSurfaceState(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+//! The transaction whose inverse is the paired command, `applies: command` (the
+//! crash.enable / crash.disable shape): the ControllerConnection is not a
+//! JournallingObject, so no journal step holds the previous flag and target, and
+//! control.undo dispatches controller.soft_takeover with the captured values.
+QJsonObject softTakeoverTransaction(const QString& control, bool wasEnabled, float wasTarget)
+{
+	QJsonObject transaction = transactionPayload(
+		QJsonObject{{QStringLiteral("control"), control},
+			{QStringLiteral("soft_takeover"), wasEnabled},
+			{QStringLiteral("takeover_target"), static_cast<double>(wasTarget)}},
+		QStringLiteral("controller.soft_takeover"),
+		QJsonObject{{QStringLiteral("control"), control},
+			{QStringLiteral("enabled"), wasEnabled},
+			{QStringLiteral("target"), static_cast<double>(wasTarget)}},
+		true,
+		QStringLiteral("the flag is serialized in the project through the model's own "
+			"<connection> element; the ControllerConnection is not a JournallingObject, "
+			"so no ProjectJournal checkpoint holds the previous value and the inverse "
+			"is the paired command controller.soft_takeover carrying the captured flag "
+			"and target, which control.undo dispatches"));
+	QJsonObject inverse = transaction.value(QStringLiteral("inverse")).toObject();
+	inverse.insert(QStringLiteral("applies"), QStringLiteral("command"));
+	transaction.insert(QStringLiteral("inverse"), inverse);
+	return transaction;
+}
+
 void registerControllerSoftTakeover(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -334,9 +360,9 @@ void registerControllerSoftTakeover(ControlRegistry& registry)
 	cmd.resultSchema = softTakeoverSchema();
 	// SPEC A16: the flag is serialized in the project (MidiController::saveSettings
 	// writes the 'softtakeover' attribute into the model's <connection> element), so
-	// the command IS mutating - but the ControllerConnection is not a
-	// JournallingObject, so no checkpoint holds the previous flag and the row is a
-	// snapshot with reversible=false (ControlReversibilityTableController.cpp).
+	// the command IS mutating - and the ControllerConnection is not a
+	// JournallingObject, so the row is a snapshot whose inverse is the paired
+	// command (applies=command, softTakeoverTransaction above).
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
@@ -374,19 +400,7 @@ void registerControllerSoftTakeover(ControlRegistry& registry)
 
 		QJsonObject result = controlState(bound);
 		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("soft_takeover"), wasEnabled},
-					{QStringLiteral("takeover_target"), static_cast<double>(wasTarget)}},
-				QStringLiteral("controller.soft_takeover"),
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("enabled"), wasEnabled},
-					{QStringLiteral("target"), static_cast<double>(wasTarget)}},
-				false,
-				QStringLiteral("the flag is serialized in the project through the model's own "
-					"<connection> element; the ControllerConnection is not a JournallingObject, "
-					"so no ProjectJournal checkpoint holds the previous value and the inverse "
-					"is the recorded command, not control.undo")));
+			softTakeoverTransaction(bound.name, wasEnabled, wasTarget));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

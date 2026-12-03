@@ -34,15 +34,26 @@
 namespace lmms
 {
 
+static_assert(PlayHandle::InlineBufferFrames == DEFAULT_BUFFER_SIZE, "the engine's period always fits the inline buffer");
+
 PlayHandle::PlayHandle(const Type type, f_cnt_t offset) :
 		m_type(type),
 		m_offset(offset),
 		m_affinity(QThread::currentThread()),
-		m_playHandleBuffer(BufferManager::acquire()),
 		m_bufferReleased(true),
 		m_usesBuffer(true),
 		m_audioBusHandle(nullptr)
 {
+	const f_cnt_t frames = BufferManager::framesPerPeriod();
+	if (frames <= InlineBufferFrames)
+	{
+		m_playHandleBuffer = std::span<SampleFrame>(m_playHandleStorage).first(frames);
+	}
+	else
+	{
+		m_playHandleOverflow.resize(frames);
+		m_playHandleBuffer = m_playHandleOverflow;
+	}
 }
 
 

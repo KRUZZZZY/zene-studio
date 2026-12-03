@@ -304,6 +304,115 @@ void ArrangerTimelineTest::theBarRulerHasAUsableHeightAndSeeksWhereItIsDragged()
 	QVERIFY2(std::abs(Engine::getSong()->getPlayPos().getTicks() - 4 * Bar) <= Bar / 8,
 		qPrintable(QStringLiteral("a drag to bar 5 left the play position at tick %1").arg(Engine::getSong()->getPlayPos().getTicks())));
 }
+void ArrangerTimelineTest::aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace() {
+	TimeLineWidget* ruler = m_editor->timeLine();
+	Timeline& arrangement = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	Timeline& transport = Engine::getSong()->getTimeline(Song::PlayMode::None);
+	OneBarLoopAtExit loopPutBack{arrangement};
+	QVERIFY2(!Engine::getSong()->isPlaying(), "the transport is not stopped");
+
+	QVERIFY(run(QStringLiteral("arrangement.zoom"),
+		{{QStringLiteral("pixels_per_bar"), 4}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok);
+	QCoreApplication::processEvents();
+	QVERIFY2(ruler->markerX(TimePos(Bar)) - ruler->markerX(TimePos(0)) == 4,
+		qPrintable(QStringLiteral("the ruler is not at its minimum zoom: one bar is %1 px")
+			.arg(ruler->markerX(TimePos(Bar)) - ruler->markerX(TimePos(0)))));
+
+	// The brace a project starts with: one bar long, at the ruler's start, disabled. Bar 2's line is
+	// 4 px from that start and bar 3's is 8 px out, inside the 6 px a loop handle reaches.
+	for (const tick_t tick : {Bar, 2 * Bar}) {
+		arrangement.setLoopPoints(TimePos(0), TimePos(Bar));
+		arrangement.setLoopEnabled(false);
+		QTest::mouseClick(ruler, Qt::LeftButton, Qt::NoModifier,
+			QPoint(ruler->markerX(TimePos(tick)), ruler->height() / 2));
+		QVERIFY2(arrangement.ticks() == tick, qPrintable(QStringLiteral(
+			"a ruler click at tick %1 left the arrangement playhead at tick %2").arg(tick).arg(arrangement.ticks())));
+		QVERIFY2(transport.ticks() == tick, qPrintable(QStringLiteral(
+			"a ruler click at tick %1 left the transport at tick %2").arg(tick).arg(transport.ticks())));
+	}
+
+	// The presses were seeks, not loop edits.
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{0});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{Bar});
+	QVERIFY(!arrangement.loopEnabled());
+
+	// The proof pictures the report names, off by default like BITINVADER_PROOF_PNG
+	// (tests/src/gui/BitInvaderViewLengthTest.cpp:103-107): the ruler as the seeks left it, and the
+	// window around it through the product's own screenshot command.
+	if (qEnvironmentVariableIsSet("GUI_1201_PROOF_PNG"))
+	{
+		const QString base = qEnvironmentVariable("GUI_1201_PROOF_PNG");
+		// The header refreshes its position field on the main window's periodic update, which has not
+		// run since the clicks here: one tick shows what the seeks left instead of a stale reading.
+		if (auto* readouts = getGUI()->mainWindow()->findChild<TransportReadouts*>()) { readouts->tick(); }
+		QVERIFY2(ruler->grab().save(base + QStringLiteral("-ruler.png"), "PNG"), qPrintable(base));
+		QVERIFY2(run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), base + QStringLiteral("-window.png")}}).ok,
+			qPrintable(base));
+	}
+}
+void ArrangerTimelineTest::aLoopBraceWideEnoughKeepsItsPlainDrag() {
+	TimeLineWidget* ruler = m_editor->timeLine();
+	Timeline& arrangement = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	OneBarLoopAtExit loopPutBack{arrangement};
+	// Four bars of brace at 40 px per bar: room for a handle at each edge. It is disabled, as a fresh
+	// project's is, because a disabled brace is what the owner's plain drag was added for.
+	arrangement.setLoopPoints(TimePos(4 * Bar), TimePos(8 * Bar));
+	arrangement.setLoopEnabled(false);
+	const int y = ruler->height() / 2;
+	QTest::mousePress(ruler, Qt::LeftButton, Qt::NoModifier, QPoint(ruler->markerX(TimePos(4 * Bar)), y));
+	const QPoint dragTo(ruler->markerX(TimePos(5 * Bar)), y);
+	QMouseEvent drag(QEvent::MouseMove, QPointF(dragTo), QPointF(ruler->mapToGlobal(dragTo)), Qt::NoButton,
+		Qt::LeftButton, Qt::NoModifier);
+	QCoreApplication::sendEvent(ruler, &drag);
+	QTest::mouseRelease(ruler, Qt::LeftButton, Qt::NoModifier, dragTo);
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{5 * Bar});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{8 * Bar});
+}
+void ArrangerTimelineTest::aNarrowLoopBraceStillMovesUnderAPlainDrag() {
+	TimeLineWidget* ruler = m_editor->timeLine();
+	Timeline& arrangement = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	OneBarLoopAtExit loopPutBack{arrangement};
+	QVERIFY(run(QStringLiteral("arrangement.zoom"),
+		{{QStringLiteral("pixels_per_bar"), 4}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok);
+	QCoreApplication::processEvents();
+	const int y = ruler->height() / 2;
+
+	// Disabled, as a fresh project's brace is: at 4 px per bar a one-bar brace is 4 px wide, narrower than
+	// its two 6 px handles. A drag of the begin three bars to the left still moves the loop's begin.
+	arrangement.setLoopPoints(TimePos(8 * Bar), TimePos(9 * Bar));
+	arrangement.setLoopEnabled(false);
+	const QPoint beginDragTo(ruler->markerX(TimePos(5 * Bar)), y);
+	dragOnRuler(ruler, QPoint(ruler->markerX(TimePos(8 * Bar)), y), beginDragTo);
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{5 * Bar});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{9 * Bar});
+
+	// A one-bar drag is only four pixels at this zoom and must still move the edge.
+	arrangement.setLoopPoints(TimePos(8 * Bar), TimePos(9 * Bar));
+	dragOnRuler(ruler, QPoint(ruler->markerX(TimePos(8 * Bar)), y),
+		QPoint(ruler->markerX(TimePos(7 * Bar)), y));
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{7 * Bar});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{9 * Bar});
+
+	// Enabled this time, and the end's edge: its handle starts 6 px left of the brace's end (2 px inside the
+	// 4 px brace), so a press 4 px past the end picks the end, and three bars to the right drags the end.
+	arrangement.setLoopPoints(TimePos(8 * Bar), TimePos(9 * Bar));
+	arrangement.setLoopEnabled(true);
+	const QPoint endPress(ruler->markerX(TimePos(9 * Bar)) + 4, y);
+	const QPoint endDragTo(ruler->markerX(TimePos(13 * Bar)), y);
+	dragOnRuler(ruler, endPress, endDragTo);
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{8 * Bar});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{13 * Bar});
+
+	// The proof picture the report names, off by default like BITINVADER_PROOF_PNG
+	// (tests/src/gui/BitInvaderViewLengthTest.cpp:103-107): the brace as the two drags left it.
+	if (qEnvironmentVariableIsSet("GUI_1201_PROOF_PNG"))
+	{
+		const QString path = qEnvironmentVariable("GUI_1201_PROOF_PNG") + QStringLiteral("-narrow-drag.png");
+		QVERIFY2(ruler->grab().save(path, "PNG"), qPrintable(path));
+	}
+}
 void ArrangerTimelineTest::theRulerHasAUsableLayoutHeight() {
 	TimeLineWidget* ruler = m_editor->timeLine();
 	QCoreApplication::processEvents();

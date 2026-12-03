@@ -439,6 +439,8 @@ set(LMMS_SRCS
 	core/ControlCommandsPluginParams.cpp
 	core/ControlCommandsPluginPreset.cpp
 	core/ControlCommandsPluginState.cpp
+# Cluster 2896: the host's own "absolute path" rule (plugin.state_save).
+core/ControlPathRules.cpp
 	# The crash reporter's agent surface (feature row 54) and the plugin scan
 	# cache + quarantine group (feature row 46: the read half, then the edit
 	# half). Separate translation units for the reason the automation and warp
@@ -1337,6 +1339,7 @@ set(LMMS_SRCS
 	core/TimePos.cpp
 	core/TakeLane.cpp
 	core/TakeLanePersistence.cpp
+	core/TakeLaneLookup.cpp
 	core/CompSlip.cpp
 	core/ToolPlugin.cpp
 	core/Track.cpp

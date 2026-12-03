@@ -288,6 +288,8 @@ set(LMMS_TESTS
 	# file-length ratchet, so it is its own binary now - same registry read,
 	# same picker comparison, same built-in amplifier naming Zene Studio.
 	src/core/ControlDeviceVendorTest.cpp
+# Cluster 2896: the absolute-path rule control commands share (Windows drive/UNC vs POSIX).
+src/core/ControlPathRulesTest.cpp
 	# Cluster stress-3: plug-ins whose bus layout is not one stereo in + one stereo out (an odd channel
 	# count: mono x4 mixers, a mono side-chain) are hosted; one with no audio port is refused with why.
 	src/core/ControlHostedBusLayoutTest.cpp
@@ -398,6 +400,12 @@ set(LMMS_TESTS
 	# it pushed no undo step. Needs a real Engine: the checkpoints are the
 	# Track/Clip journal steps ProjectJournal owns.
 	src/core/ControlSampleOperatorTest.cpp
+	# cluster new-p17-25: sample.generate's ignored arguments - silence accepts
+	# the amplitude and frequency it never reads (one undo step, all-zero
+	# frames), while the tone/white/pink kinds keep the typed 0..1 refusal with
+	# no undo step. A second binary because the file-length ratchet is not
+	# moved for a fix.
+	src/core/ControlSampleGenerateArgsTest.cpp
 	# The sample bakers' NaN and non-finite guards (new-p22-66): NaN gain_db and
 	# target_db, a subnormal peak whose scale overflows float, and an infinite
 	# source sample - each refused before any checkpoint, with no undo step.
@@ -626,6 +634,8 @@ set(LMMS_TESTS
 	src/core/MixerBusFreezeTest.cpp
 	src/core/AudioBusPlayHandleQueueTest.cpp
 	src/core/AutomationRenderAllocationTest.cpp
+	# cluster gui-1201: starting a note (play handle buffer, base detuning, session tuning) allocates nothing on the render thread.
+	src/core/NoteStartAllocationTest.cpp
 	# new-p16-295: the scratch builds its clip and value lists in O(N log N) relocations, not O(N^2).
 	src/core/AutomationScratchWorkTest.cpp
 	src/core/SlicerTPlayheadTest.cpp
@@ -1116,6 +1126,9 @@ set(LMMS_TESTS
 	src/core/PluginHostMetadataTest.cpp
 	# The record tool commands on an instance with NO audio engine: typed refusals, no null deref.
 	src/core/RecordToolsNoEngineTest.cpp
+	# Cluster new-p9-78: the config-only audio/midi device commands answer with NO engine (the engine-bound
+	# sibling still refuses), so the registry gate no longer blocks the next-start configuration.
+	src/core/SettingsNoEngineTest.cpp
 	# Cluster stress-1 (2026-10-27): a default SampleBuffer and the metronome samples with no engine and no data dir.
 	src/core/SampleBufferNoEngineTest.cpp
 	# Cluster new-p15-181: the engine's render-path disposal of a heap-backed sample play handle.
@@ -1360,6 +1373,11 @@ set(LMMS_TESTS
 	# opens there (the pop-out fit selects the screen under the drop), while a bottom-region pop-out still fits the
 	# shell's own screen. Two offscreen screens, written by the test's own main() before QApplication.
 	src/gui/ShellSecondScreenTest.cpp
+	# cluster gui-1202 (review ux05 B09): the Mixer popped out of the bottom region on the sweep's 1600x1000
+	# display, through its own Pop out button - the window opens wholly on the display with the height its own
+	# layout asks for at the width it gets, so its master strip's bottom stays above the edge. One offscreen
+	# screen, written by the test's own main() before QApplication.
+	src/gui/MixerPopOutFitTest.cpp
 	# 0.5.0 wave 3 themes 8/22: region tabs, footer/header overflow, the Tools home, personal vs project layouts
 	src/gui/ShellHomesTest.cpp
 	# The design tokens: every declared text/surface pair AA, the generated stylesheet AA, the
@@ -1521,6 +1539,8 @@ set(LMMS_TESTS
 	src/gui/FolderSummaryLaneTest.cpp
 	# 0.5.0 L06 (Q050-022): a lane is drawn as a collapsible child under its owner in the arranger.
 	src/gui/AutomationLaneChildGuiTest.cpp
+	# gui-1202 (UX B18): an undone removal draws the restored rows back at their own place, not at the end.
+	src/gui/AutomationLaneUndoOrderGuiTest.cpp
 	# 0.5.0 L04 (Q050-283.1): the Song Editor's Add neutral track button makes a drawn neutral row.
 	src/gui/HybridTrackGuiTest.cpp
 	# 0.5.0 L04 (Q050-283.2): the row's Actions menu assigns an instrument, makes it neutral and restores it.
@@ -2226,6 +2246,12 @@ set(ZENE_NAM_EIGEN_OPTIONS "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-W
 # control (qwen/negctl.py) cannot read its name out of ctest -N (see the note under the last append).
 list(APPEND LMMS_TESTS src/core/SmfNoteReadTest.cpp)
 
+# cluster new-p14-10: clip.import_file's end-of-song check, in an executable of its own because
+# ClipImportFileTest (the command's own test) is at the 500-code-line file-length cap. Appended here with
+# the same reason as the append above: a test numbered below 100 is printed as "Test   #4:" by ctest -N,
+# which the mechanical negative control (qwen/negctl.py) cannot parse.
+list(APPEND LMMS_TESTS src/core/ClipImportSongLimitTest.cpp)
+
 # cluster new-p9-503: the string model's oversampling count (VibratingString) is never zero.
 # The test compiles the Vibed plug-in's string sources, the same shape as the Vibed tests below.
 list(APPEND LMMS_TESTS src/plugins/VibratingStringTest.cpp)
@@ -2395,6 +2421,12 @@ list(APPEND LMMS_TESTS src/gui/InspectorAddInsertCaptureTest.cpp)
 # real Window menu's own "Track Manager..." entry, the shared list it opens, and its CPU (%) column rendered by
 # the product's window.screenshot command (the dialogs the sweep's screenshots show, driven from the product).
 list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
+# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the AudioFileProcessor view's
+# ATTACK / RELEASE / VOICES captions, rendered by the real view and held to WCAG AA between each
+# caption's ink and the backdrop it was drawn on. Registered LAST for the same reason as the tests
+# above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
+# only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -3210,6 +3242,9 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# Q050-156: the sampler-take tests load the real AudioFileProcessor and SlicerT modules.
 		OR LMMS_TEST_NAME STREQUAL "SamplerTakeTest"
 		OR LMMS_TEST_NAME STREQUAL "SamplerTakeGuiTest"
+		# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the caption-contrast
+		# regression renders the real AudioFileProcessor view, so it loads that module too.
+		OR LMMS_TEST_NAME STREQUAL "AudioFileProcessorViewTest"
 		# Q050-263: the per-slice test loads the real SlicerT module.
 		OR LMMS_TEST_NAME STREQUAL "SlicerTSliceControlsTest"
 		# Cluster new-p12-315: the playhead regression loads the audiofileprocessor module to render a note.
@@ -3229,6 +3264,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# 0.5.0 Q050-141: the touch-layout geometry test creates an instrument automation lane.
 		OR LMMS_TEST_NAME STREQUAL "TouchLayoutTest"
 		OR LMMS_TEST_NAME STREQUAL "UnmuteChaseTest"
+		# cluster gui-1201: the note-start allocation test plays a real instrument (tripleoscillator).
+		OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest"
 		OR LMMS_TEST_NAME STREQUAL "ClipTransposeTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditingCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditRangeTest"
@@ -3238,6 +3275,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# 0.5.0 L06 (Q050-022): the lane-child tests load a real instrument's parameter.
 		OR LMMS_TEST_NAME STREQUAL "AutomationLaneChildrenTest"
 		OR LMMS_TEST_NAME STREQUAL "AutomationLaneChildGuiTest"
+		# gui-1202: the undone-removal row order loads a real instrument, whose parameter the lane takes.
+		OR LMMS_TEST_NAME STREQUAL "AutomationLaneUndoOrderGuiTest"
 		# 0.5.0 W3 engine: post-fader inserts and chain.receive load the build's amplifier and receiver modules.
 		OR LMMS_TEST_NAME STREQUAL "W3EngineTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTest"
@@ -3405,8 +3444,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# Q050-040: the unmute-chase tests play a real instrument (tripleoscillator) on their tracks,
 	# so a targeted build has to bring that module up first.
-	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest")
+	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
+	endif()
+	# cluster gui-1201: the reported-session case adds a ReverbSC to the master channel and loads the
+	# repository's own kick sample, found by the compiled-in source root.
+	if(LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
+		add_dependencies(${LMMS_TEST_NAME} reverbsc)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 	endif()
 	# WF-033: UndoHistoryPersistenceTest's full undo round-trip needs the real instrument
 	# in its baseline, so a targeted build must provide the module before ctest runs.
@@ -3478,6 +3523,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "ScriptDawBindingTest")
 		add_dependencies(${LMMS_TEST_NAME} bassbooster amplifier)
+	endif()
+
+	# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the caption-contrast case
+	# renders the build's own audiofileprocessor module, so a targeted build of the test must build it -
+	# otherwise the view cannot be created and the case would fail for a reason unrelated to the captions.
+	if(LMMS_TEST_NAME STREQUAL "AudioFileProcessorViewTest" AND TARGET audiofileprocessor)
+		add_dependencies(${LMMS_TEST_NAME} audiofileprocessor)
 	endif()
 
 	# Q050-020: the MIDI export test loads the midiexport module through the plug-in factory.
@@ -8291,6 +8343,16 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
+	# gui-1203 B17: a bounced audio clip is left out of a DAWproject export; the reply counts it
+	# (the number File > Export DAWproject turns into its notice), driven on the real windowed binary.
+	add_test(NAME ControlDawProjectExportLoss
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-dawproject-export-loss.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlDawProjectExportLoss PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
 	# Structural undo (0.3.0, feature row 75 / task #664): track add / remove /
 	# move and effect add / remove are journalled, and ONE control.undo restores
 	# them - INCLUDING a deleted track WITH ITS CLIPS. It is driven END TO END
@@ -9405,6 +9467,10 @@ set_tests_properties(ControlRecordingRoutesTest PROPERTIES
 # plugin even though nothing opens a window.
 set_tests_properties(ControlSampleOperatorTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p17-25: same shape - a real Engine, a real track/clip journal and
+# control.undo, so it wants a real Qt platform plugin though it opens no window.
+set_tests_properties(ControlSampleGenerateArgsTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControlSampleBakeGuardTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Cluster new-p12-63-port: the default retrospective take path is driven through
@@ -9421,6 +9487,8 @@ set_tests_properties(JournalBeginGuardTest PROPERTIES
 set_tests_properties(ControlSampleStereoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ClipImportFileTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p14-10: the import's end-of-song check drives clip.import_file on a real Engine.
+set_tests_properties(ClipImportSongLimitTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LoopImportWarpTest LoopDropWarpTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The warp.* group edits a SampleClip created through track.add/clip.add, which
 # also wants a real Qt platform plugin even though nothing opens a window.
@@ -10751,3 +10819,12 @@ endforeach()
 # the command names the function, so it runs exactly that case and nothing else is duplicated.
 add_test(NAME SelectedTrackLoadFormTest COMMAND CommandFormTest theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms)
 set_tests_properties(SelectedTrackLoadFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# cluster gui-1201-session-a-layer-rack-zones-t04: the two forms the sweep read as a command interface (a layer
+# zone's Edit... and the Inspector sends' Add Send...) are judged by one case each, in the binary that already
+# drives its surface. Same reason as the entry above: numbered here, ctest prints the number with one space, so
+# the mechanical negative control (qwen/negctl.py) can read the names it has to judge.
+add_test(NAME LayerZoneEditFormTest COMMAND InstrumentSetupUiTest theZoneEditFormReadsInWordsWithoutTheIdFooter)
+set_tests_properties(LayerZoneEditFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME AddSendFormTest COMMAND InspectorChannelRoutingTest theAddSendFormReadsInWordsWithoutTheWireTerms)
+set_tests_properties(AddSendFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

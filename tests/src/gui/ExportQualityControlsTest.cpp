@@ -31,11 +31,14 @@
 
 #include <limits>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QPointer>
+#include <QPushButton>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -150,6 +153,46 @@ private slots:
 		// A second dialog opens on the selection, not on the defaults.
 		ExportProjectDialog again(QStringLiteral("/tmp/unused.wav"), ExportProjectDialog::Mode::ExportProject);
 		QCOMPARE(comboNamed(again, QStringLiteral("Resampling"))->currentData().toString(), QStringLiteral("sinc_best"));
+	}
+
+	/*! Cluster 2252: the quality controls must not change an active render. Dither and Resampling set
+	 *  process-wide settings (export.set_dither / export.set_src_quality) that an in-flight render uses and
+	 *  that ProjectRenderer's destructor later restores, so once Start is clicked the Render quality group
+	 *  has to be disabled. onStartButtonClicked runs synchronously inside click(), so the check needs no
+	 *  event loop; the render is aborted (and its thread joined) before anything is asserted. */
+	void theQualityControlsLockWhileRendering()
+	{
+		ExportRenderSettings::reset();
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		ExportProjectDialog dialog(dir.filePath(QStringLiteral("locked.wav")), ExportProjectDialog::Mode::ExportProject);
+
+		QCheckBox* report = dialog.findChild<QCheckBox*>(QStringLiteral("exportLoudnessReport"));
+		QVERIFY(report != nullptr);
+		report->setChecked(false);
+
+		QComboBox* dither = comboNamed(dialog, QStringLiteral("Dither"));
+		QComboBox* resampling = comboNamed(dialog, QStringLiteral("Resampling"));
+		QVERIFY(dither != nullptr && resampling != nullptr);
+		QVERIFY(dither->isEnabled() && resampling->isEnabled());
+
+		QPushButton* start = nullptr;
+		for (QPushButton* candidate : dialog.findChildren<QPushButton*>())
+		{
+			if (candidate->text() == QStringLiteral("Start")) { start = candidate; }
+		}
+		QVERIFY2(start != nullptr, "the dialog has no Start button");
+
+		start->click();
+		const bool ditherEnabled = dither->isEnabled();
+		const bool resamplingEnabled = resampling->isEnabled();
+
+		// reject() is private in ExportProjectDialog; it aborts the render and waits for its thread.
+		static_cast<QDialog&>(dialog).reject();
+		ExportRenderSettings::reset();
+
+		QVERIFY2(!resamplingEnabled, "the Resampling combo is still enabled while a render runs");
+		QVERIFY2(!ditherEnabled, "the Dither combo is still enabled while a render runs");
 	}
 
 	void compressionLevelStaysInItsLegalRange()

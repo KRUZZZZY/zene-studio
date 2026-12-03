@@ -344,6 +344,7 @@ include/ControlMixerSupport.h
 include/ControlModulationSupport.h
 include/ControlNoteRecord.h
 include/ControlNoteShared.h
+include/ControlPathRules.h
 include/ControlProjectAssets.h
 include/ControlProjectMedia.h
 include/ControlProjectTransplant.h
@@ -1966,11 +1967,13 @@ src/core/ControlEventHub.cpp
 src/core/ControlExportPresetSupport.cpp
 src/core/ControlGrooveSupport.cpp
 src/core/ControlHardwareIoSupport.cpp
+src/core/ControlHistoryWalk.h
 src/core/ControlMasteringSupport.cpp
 src/core/ControlMixerSupport.cpp
 src/core/ControlModulationSupport.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlNoteShared.cpp
+src/core/ControlPathRules.cpp
 src/core/ControlProjectAssets.cpp
 src/core/ControlProjectAssetsDocument.cpp
 src/core/ControlProjectAssetsRelink.cpp
@@ -2345,6 +2348,7 @@ src/core/StepRecorder.cpp
 src/core/StripMeters.cpp
 src/core/SurroundExport.cpp
 src/core/TakeLane.cpp
+src/core/TakeLaneLookup.cpp
 src/core/TakeLanePersistence.cpp
 src/core/TakeRecorder.cpp
 src/core/TaskCenter.cpp
@@ -2932,6 +2936,7 @@ tests/src/core/ClipEffectsTest.cpp
 tests/src/core/ClipFadesRenderTest.cpp
 tests/src/core/ClipGainEnvelopeTest.cpp
 tests/src/core/ClipImportFileTest.cpp
+tests/src/core/ClipImportSongLimitTest.cpp
 tests/src/core/ClipJoinRippleTest.cpp
 tests/src/core/ClipLinkPersistenceTest.cpp
 tests/src/core/ClipLinkTest.cpp
@@ -2978,6 +2983,7 @@ tests/src/core/ControlNoteExpressionCommandsTest.cpp
 tests/src/core/ControlNoteNoOpUndoTest.cpp
 tests/src/core/ControlNoteScaleVerbsTest.cpp
 tests/src/core/ControlOscServerTest.cpp
+tests/src/core/ControlPathRulesTest.cpp
 tests/src/core/ControlPluginBusesTest.cpp
 tests/src/core/ControlProjectArchiveTest.cpp
 tests/src/core/ControlProjectMediaTest.cpp
@@ -2994,6 +3000,7 @@ tests/src/core/ControlResultSchemaTest.cpp
 tests/src/core/ControlRoomTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
+tests/src/core/ControlSampleGenerateArgsTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlSampleStereoTest.cpp
 tests/src/core/ControlServerDrainTest.cpp
@@ -3059,6 +3066,7 @@ tests/src/core/EngineRenderBenchmarkTest.cpp
 tests/src/core/EnvelopeAndLfoParametersTest.cpp
 tests/src/core/ExportDitherTest.cpp
 tests/src/core/ExportNoiseShaperTest.cpp
+tests/src/core/ExportWavDitherInterleavedTest.h
 tests/src/core/ExportWavDitherTest.cpp
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/ExternalMidiDeviceTest.cpp
@@ -3204,6 +3212,7 @@ tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/NoteRandomTest.cpp
 tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
+tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
 tests/src/core/NoteToolsValidationTest.cpp
 tests/src/core/NoteTransformTest.cpp
@@ -3358,6 +3367,7 @@ tests/src/core/SessionSubSceneTest.cpp
 tests/src/core/SessionTransitionsTest.cpp
 tests/src/core/SessionTuningPublicationTest.cpp
 tests/src/core/SessionTuningTest.cpp
+tests/src/core/SettingsNoEngineTest.cpp
 tests/src/core/SidechainInputsTest.cpp
 tests/src/core/SlicerTPlayheadTest.cpp
 tests/src/core/SlideNotesTest.cpp
@@ -3466,11 +3476,13 @@ tests/src/gui/ArrangerTimelineTestParts4.h
 tests/src/gui/ArrangerZoomBoundTest.cpp
 tests/src/gui/ArticulationMapEditorTest.cpp
 tests/src/gui/AuHostingTest.cpp
+tests/src/gui/AudioFileProcessorViewTest.cpp
 tests/src/gui/AudioOutputNoticeTest.cpp
 tests/src/gui/AudioOutputStatusBoxTest.cpp
 tests/src/gui/AutomationClipDisconnectTest.cpp
 tests/src/gui/AutomationEditorEditingTest.cpp
 tests/src/gui/AutomationLaneChildGuiTest.cpp
+tests/src/gui/AutomationLaneUndoOrderGuiTest.cpp
 tests/src/gui/AutomationModeMenuTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp
 tests/src/gui/BitInvaderViewLengthTest.cpp
@@ -3578,6 +3590,7 @@ tests/src/gui/MixerMeteringTest.cpp
 tests/src/gui/MixerModeVisibilityTestSupport.h
 tests/src/gui/MixerModesTest.cpp
 tests/src/gui/MixerPinnedStripsTest.cpp
+tests/src/gui/MixerPopOutFitTest.cpp
 tests/src/gui/MixerSelectionIdentityTest.cpp
 tests/src/gui/MixerSendsOnFadersTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp

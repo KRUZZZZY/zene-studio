@@ -25,23 +25,82 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QApplication>
 #include <QFile>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
 #include <QTemporaryDir>
 
+#include "CommandListDialog.h"
+#include "CommandLists.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "HelpTasks.h"
 #include "MainWindow.h"
+#include "MenuTestSupport.h"
+#include "ShellCommandMenus.h"
 #include "ShortcutsPage.h"
 
 using namespace lmms;
 using namespace lmms::gui;
+using lmms::test::menuAction;
+
+namespace
+{
+
+//! The list dialog on screen now - the Customise entry shows one, and it deletes itself on close.
+CommandListDialog* visibleCommandList()
+{
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		auto* dialog = qobject_cast<CommandListDialog*>(widget);
+		if (dialog != nullptr && dialog->isVisible()) { return dialog; }
+	}
+	return nullptr;
+}
+
+//! The keys @a dialog's own table shows for the MENU action running @a command (a panel's binding of the
+//! same command is a row of its own, and the shipped maps never touch it).
+QString listedKeys(const CommandListDialog* dialog, const QString& command)
+{
+	for (int row = 0; row < dialog->rowCount(); ++row)
+	{
+		const QJsonObject item = dialog->row(row);
+		if (item.value(QStringLiteral("scope")).toString().isEmpty()
+			&& item.value(QStringLiteral("command")).toString() == command)
+		{
+			return item.value(QStringLiteral("keys")).toString();
+		}
+	}
+	return QString();
+}
+
+//! The menu button @a dialog carries (the shipped maps, in the Customise list), or nullptr.
+QPushButton* menuButton(CommandListDialog* dialog)
+{
+	for (QPushButton* button : dialog->findChildren<QPushButton*>())
+	{
+		if (button->menu() != nullptr) { return button; }
+	}
+	return nullptr;
+}
+
+//! The entry a shipped map is chosen by - named by the map's own id, never by its position in the menu.
+QAction* presetAction(QMenu* menu, const QString& id)
+{
+	for (QAction* action : menu->actions())
+	{
+		if (action->objectName() == QStringLiteral("shortcutPreset_") + id) { return action; }
+	}
+	return nullptr;
+}
+
+} // namespace
 
 class ShortcutsPageTest : public QObject
 {
@@ -144,6 +203,43 @@ private slots:
 		QVERIFY(found);
 	}
 
+	//! gui-1202: the OTHER window titled Keyboard Shortcuts - Project tools > Customise > Keyboard Shortcuts,
+	//! the editable table (CommandListDialog over CommandLists::shortcuts()) - offers the shipped maps too.
+	//! The sweep opened this one and found no Presets control, so Accessibility, Ableton Live, FL Studio and
+	//! Logic Pro could only be chosen from the page it had not opened. Choosing a map here runs the same
+	//! registered command the page's menu runs, and this list re-reads its own table after it.
+	void theCustomiseListOffersTheShippedKeyboardMaps()
+	{
+		QMenu customise;
+		ShellCommandMenus::populateCustomise(&customise);
+		QAction* entry = menuAction(&customise, {QStringLiteral("Keyboard Shortcuts...")});
+		QVERIFY2(entry != nullptr, "Customise has no Keyboard Shortcuts... entry");
+		entry->trigger();
+		CommandListDialog* dialog = nullptr;
+		QTRY_VERIFY_WITH_TIMEOUT((dialog = visibleCommandList()) != nullptr, 3000);
+		QVERIFY2(dialog->windowTitle() == QStringLiteral("Keyboard Shortcuts"), qPrintable(dialog->windowTitle()));
+		auto* presets = menuButton(dialog);
+		QVERIFY2(presets != nullptr, "the customizable Keyboard Shortcuts list has no Presets... control");
+		QCOMPARE(presets->text(), QStringLiteral("Presets..."));
+		QVERIFY2(presets->menu() != nullptr, "Presets... opens no menu");
+		QCOMPARE(presets->menu()->actions().size(), 4);
+		QAction* ableton = presetAction(presets->menu(), QStringLiteral("ableton-live"));
+		QAction* accessibility = presetAction(presets->menu(), QStringLiteral("accessibility"));
+		QVERIFY2(ableton != nullptr && accessibility != nullptr, "Presets... does not name the shipped maps");
+		QCOMPARE(ableton->property("controlCommand").toString(), QStringLiteral("shortcuts.preset_apply"));
+		QCOMPARE(ableton->text(), QStringLiteral("Ableton Live"));
+		QVERIFY2(listedKeys(dialog, QStringLiteral("transport.record")) != QStringLiteral("F9"),
+			"the list already reads Ableton's key before that map was chosen");
+		ableton->trigger();
+		QCOMPARE(listedKeys(dialog, QStringLiteral("transport.record")), QStringLiteral("F9"));
+		accessibility->trigger();
+		QCOMPARE(listedKeys(dialog, QStringLiteral("transport.record")), QStringLiteral("Ctrl+R"));
+		// Each map replaced the one before it and wrote a timestamped backup of it first; the reply names the file.
+		QVERIFY2(dialog->resultsText().contains(QStringLiteral("shortcuts-backup-")), qPrintable(dialog->resultsText()));
+		QVERIFY2(capture(dialog), "the list with its Presets... control could not be captured");
+		dialog->close();
+	}
+
 	//! gui-1201 B08: the page is a window of its own and a session's windows need not be decorated (a
 	//! tiling or kiosk desktop, and this product's own automation screen): Escape only reaches a window
 	//! that holds the keyboard, so the page ends itself from a control inside it - with rows shown and
@@ -213,6 +309,24 @@ private slots:
 	}
 
 private:
+	//! Render @a dialog - its Presets... control and the keys the chosen map gave its table - with the product's
+	//! own window.screenshot command when this platform reports the dialog as the active window, else with the
+	//! dialog's own grab(); both paint the real widget. `ZENE_SHORTCUTS_LIST_SHOT` names the PNG; unset, nothing
+	//! is captured and the case stays hermetic.
+	bool capture(CommandListDialog* dialog)
+	{
+		const QString path = qEnvironmentVariable("ZENE_SHORTCUTS_LIST_SHOT");
+		if (path.isEmpty()) { return true; }
+		dialog->resize(1040, 640);  // the whole button row, Presets... included, in one picture
+		dialog->raise();
+		dialog->activateWindow();
+		QCoreApplication::processEvents();
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QApplication::activeWindow() == dialog) { return true; }
+		return dialog->grab().save(path, "PNG");
+	}
+
 	QTemporaryDir m_home;
 };
 

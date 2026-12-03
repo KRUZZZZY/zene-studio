@@ -53,15 +53,49 @@ QString pick(const QString& filter)
 	return QFileDialog::getOpenFileName(QApplication::activeWindow(), QMenu::tr("Session Tuning"), QString(), filter);
 }
 
+//! The words a refused entry says: the entry's own name, never the control command's id, which means
+//! nothing to whoever clicked - and one sentence that offers a way forward. A status bar elides a line
+//! wider than the window, so it gets this pair and nothing else; the registry's own reason - a path and
+//! the parser's detail - belongs in the warning box, which wraps it (gui-1202).
+struct RefusalWords
+{
+	QString what;
+	QString forward;
+};
+
+//! The pair for @a command, the control command an entry of this menu dispatches. Every entry
+//! addSessionTuningMenu() adds is named here, so no refusal reaches the screen as a command id.
+RefusalWords refusalWords(const QString& command)
+{
+	if (command == QLatin1String("mts.load_scale"))
+	{
+		return {QMenu::tr("Could not load the Scala scale"),
+			QMenu::tr("Choose a valid .scl file; the current tuning is unchanged.")};
+	}
+	if (command == QLatin1String("mts.load_keymap"))
+	{
+		return {QMenu::tr("Could not load the keymap"),
+			QMenu::tr("Choose a valid .kbm file; the current tuning is unchanged.")};
+	}
+	if (command == QLatin1String("mts.reset"))
+	{
+		return {QMenu::tr("Could not reset the session tuning"),
+			QMenu::tr("Try again; the current tuning is unchanged.")};
+	}
+	return {QMenu::tr("Could not publish over MTS-ESP"), QMenu::tr("Install the MTS-ESP library, then try again.")};
+}
+
 //! The warning box a refused entry raises: a real dialog, so the whole reason is read (a status bar
 //! elides a long one), shown but never exec()'ed - an agent instance has nobody to click it and a nested
 //! loop there is a wait that never comes back (UnattendedRun.h, task #625) - and raised to the keyboard
 //! the way ClipEffectsDialog and SafeStartPrompt raise theirs, so it is noticed over the window the menu
-//! closed back to (gui-1201).
-void showRefusalBox(QWidget* parent, const QString& reason)
+//! closed back to (gui-1201). @a forward is its informative line: what went wrong is the reason, what to
+//! do about it is the second line, and a reason on its own is not actionable (gui-1202).
+void showRefusalBox(QWidget* parent, const QString& reason, const QString& forward)
 {
 	auto* box = new QMessageBox(QMessageBox::Warning, QMenu::tr("Session Tuning"), reason, QMessageBox::Ok, parent);
 	box->setObjectName(QStringLiteral("sessionTuningRefusal"));
+	box->setInformativeText(forward);
 	box->setAttribute(Qt::WA_DeleteOnClose);
 	box->setWindowModality(Qt::NonModal);
 	box->show();
@@ -72,21 +106,28 @@ void showRefusalBox(QWidget* parent, const QString& reason)
 //! A refusal in an instance driven by an agent: the reason is logged, raised as the warning box the
 //! expected use names, and said in the main window's status bar - where it can still be read once the
 //! box is gone, as ControlCommandsShell says the refusals of its own menu actions (gui-1129, gui-1201).
-void sayUnattendedRefusal(const QString& command, const QString& reason)
+//! The status bar says @a words only: the id @a command and the reason @a reason are the log's and the
+//! box's, and putting them on that line is what left it clipped and unactionable (gui-1202).
+void sayUnattendedRefusal(const QString& command, const RefusalWords& words, const QString& reason)
 {
 	qWarning("%s refused: %s", qPrintable(command), qPrintable(reason));
 	MainWindow* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
 	if (window == nullptr) { return; }
-	showRefusalBox(window, reason);
-	window->statusBar()->showMessage(QMenu::tr("Could not run %1: %2").arg(command, reason), 8000);
+	showRefusalBox(window, reason, words.forward);
+	window->statusBar()->showMessage(QStringLiteral("%1. %2").arg(words.what, words.forward), 8000);
 }
 
 void run(const QString& command, const QJsonObject& args = QJsonObject{})
 {
 	const ControlResult result = ControlRegistry::instance()->invoke(command, args);
 	if (result.ok) { return; }
-	if (isUnattendedRun()) { sayUnattendedRefusal(command, result.errorMessage); }
-	else { QMessageBox::warning(QApplication::activeWindow(), QMenu::tr("Session Tuning"), result.errorMessage); }
+	const RefusalWords words = refusalWords(command);
+	if (isUnattendedRun()) { sayUnattendedRefusal(command, words, result.errorMessage); }
+	else
+	{
+		QMessageBox::warning(QApplication::activeWindow(), QMenu::tr("Session Tuning"),
+			QStringLiteral("%1.\n\n%2\n\n%3").arg(words.what, result.errorMessage, words.forward));
+	}
 }
 
 struct TuningItems

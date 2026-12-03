@@ -59,6 +59,25 @@ QJsonObject state(const char* command)
 	return ControlRegistry::instance()->invoke(QString::fromLatin1(command), QJsonObject{}).result;
 }
 
+//! The refusal line this row shows a person, verbatim (`say()`): the label it is announced
+//! under, found by that role so the recorded count beside it is not read as part of it.
+QString refusalLine(SessionTransportBar& bar)
+{
+	for (QLabel* label : bar.findChildren<QLabel*>())
+	{
+		if (label->accessibleName() == QLatin1String("Last refused command")) { return label->text(); }
+	}
+	return QString();
+}
+
+//! True when @a text names @a control and carries neither a command id nor a snake_case key:
+//! the shape T04 asks of a refusal a person reads in this row.
+bool saysControlNotKey(const QString& text, const char* control)
+{
+	return text.contains(QLatin1String(control)) && !text.contains(QStringLiteral("session."))
+		&& !text.contains(QStringLiteral("_"));
+}
+
 } // namespace
 
 class SessionTransportBarTest : public QObject
@@ -128,6 +147,45 @@ private slots:
 		}
 		QVERIFY2(shown.join(QStringLiteral(" | ")).contains(QStringLiteral("have not stopped yet")),
 			qPrintable(shown.join(QStringLiteral(" | "))));
+	}
+
+	//! T04: the row shows a refusal verbatim, so every refusal has to speak the names of the
+	//! controls a person presses, not the command keys a script calls. Both refusals Land can
+	//! answer with are driven here: an open launch, and an empty ring - the two the sweep saw.
+	void aRefusalSaysWhichControlToPressNotTheCommandKey()
+	{
+		SessionTransportBar bar;
+		QToolButton* record = controlFor(bar, "session.arrangement_record_arm");
+		QToolButton* land = controlFor(bar, "session.arrangement_record_land");
+		QVERIFY(record && land);
+		SessionArrangementRecorder& recorder = Engine::getSong()->sessionScheduler().arrangementRecorder();
+		SessionArrangementRecorder::Event ignored;
+		while (recorder.pop(ignored)) {}  // whatever a neighbour test left in the ring
+		if (!record->isChecked()) { record->click(); }  // arm through the row's own toggle
+		QVERIFY(state("session.arrangement_record_status").value(QStringLiteral("armed")).toBool());
+		// A launch with no stop yet: the audio thread would push this while performing.
+		QVERIFY(recorder.recordStart(0, 0, 0));
+		bar.refresh();
+		QVERIFY(land->isEnabled());  // something is recorded now
+		land->click();
+
+		const QString openLaunch = refusalLine(bar);
+		QVERIFY2(saysControlNotKey(openLaunch, "Stop all"), qPrintable(openLaunch));
+		QVERIFY2(saysControlNotKey(openLaunch, "Back to arrangement"), qPrintable(openLaunch));
+
+		// The launch ends and the same click lands it, so the ring is drained and the refusal
+		// clears - and the next press, with nothing left to land, shows the empty-ring hint.
+		QVERIFY(recorder.recordStop(0, 0, 96));
+		land->click();
+		QVERIFY2(refusalLine(bar).isEmpty(), qPrintable(refusalLine(bar)));
+		land->click();
+		const QString emptyRing = refusalLine(bar);
+		QVERIFY2(saysControlNotKey(emptyRing, "Record to arrangement"), qPrintable(emptyRing));
+
+		// The row is left as this test found it, for its neighbours.
+		while (recorder.pop(ignored)) {}
+		if (record->isChecked()) { record->click(); }
+		QVERIFY(!state("session.arrangement_record_status").value(QStringLiteral("armed")).toBool());
 	}
 };
 

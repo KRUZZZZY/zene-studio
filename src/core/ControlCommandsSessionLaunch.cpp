@@ -58,6 +58,7 @@
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "SessionModel.h"
+#include "SessionPlayback.h"
 #include "SessionScheduler.h"
 #include "Song.h"
 
@@ -93,13 +94,22 @@ QJsonObject launchOne(SessionScheduler& scheduler, const SessionClockContext& ct
  *  #597). Without this a launch would still only take its track over and render
  *  nothing. The whole grid goes over rather than only the cell being launched,
  *  because a Follow Action chain fires on the audio thread and can choose a cell
- *  this command never named. One queue push per cell; the grid is small. */
+ *  this command never named. One queue push per NON-EMPTY cell; launchFitsQueue() has
+ *  already refused the launch if the bounded queue cannot take them (4927). */
 void publishContentBeforeLaunch(Song* song)
 {
 	if (song != nullptr)
 	{
 		publishSessionSlotContent(song->sessionScheduler(), song->sessionModel());
 	}
+}
+
+//! The columns 0..@a columns - 1, as launchCells takes them.
+std::vector<int> firstColumns(int columns)
+{
+	std::vector<int> all(static_cast<std::size_t>(std::max(columns, 0)));
+	for (int track = 0; track < columns; ++track) { all[static_cast<std::size_t>(track)] = track; }
+	return all;
 }
 
 //! The columns a scene launch can actually take over: the session grid may be
@@ -159,6 +169,7 @@ void registerLaunchSlot(ControlRegistry& registry)
 					"position in the song's track list, and this song has %2")
 					.arg(track).arg(song->tracks().size()));
 		}
+		if (!launchFitsQueue(*model, *song, 1, &error)) { return error; }
 		const LaunchRequest request = launchRequestOf(*model, model->slot(track, scene), args);
 		const SessionClockContext ctx = clockOf(*song);
 		publishContentBeforeLaunch(song);
@@ -177,8 +188,7 @@ void registerLaunchSlot(ControlRegistry& registry)
 QJsonArray launchRow(const SessionModel& model, Song& song, int scene, int columns,
 	const QJsonObject& args, int* syncTick, bool* inSync)
 {
-	std::vector<int> all(static_cast<std::size_t>(std::max(columns, 0)));
-	for (int track = 0; track < columns; ++track) { all[static_cast<std::size_t>(track)] = track; }
+	const std::vector<int> all = firstColumns(columns);
 	LaunchQuantisation rowQuantisation = LaunchQuantisation::None;
 	const QJsonArray launched = launchCells(model, song, scene, all, columns, args, syncTick, inSync, &rowQuantisation);
 	if (!launched.isEmpty()) { song.sessionScheduler().requestSceneLaunch(scene, rowQuantisation); }
@@ -223,6 +233,9 @@ void registerLaunchScene(ControlRegistry& registry)
 					.arg(scene).arg(model->sceneCount()));
 		}
 		const int columns = launchableColumns(*model, *song);
+		// The presses launchCells will issue, plus the scene marker only when one is (requestSceneLaunch).
+		const std::size_t presses = launchRequestCount(*model, scene, firstColumns(columns), columns);
+		if (!launchFitsQueue(*model, *song, presses + (presses > 0 ? 1 : 0), &error)) { return error; }
 		const SessionClockContext ctx = clockOf(*song);
 		int syncTick = 0;
 		bool inSync = true;
@@ -307,6 +320,22 @@ void registerStopAll(ControlRegistry& registry)
 
 } // namespace
 
+//! The one rule for which columns a launch skips, shared by launchCells and launchRequestCount.
+static bool launchesCell(const SessionModel& model, int track, int scene, int launchable)
+{
+	return track >= 0 && track < launchable && !model.slot(track, scene).isEmpty();
+}
+
+std::size_t sessioncontrol::launchRequestCount(const SessionModel& model, int scene, const std::vector<int>& columns, int launchable)
+{
+	std::size_t presses = 0;
+	for (const int track : columns)
+	{
+		if (launchesCell(model, track, scene, launchable)) { ++presses; }
+	}
+	return presses;
+}
+
 QJsonArray sessioncontrol::launchCells(const SessionModel& model, Song& song, int scene, const std::vector<int>& columns,
 	int launchable, const QJsonObject& args, int* syncTick, bool* inSync, LaunchQuantisation* quantisation)
 {
@@ -315,8 +344,8 @@ QJsonArray sessioncontrol::launchCells(const SessionModel& model, Song& song, in
 	publishContentBeforeLaunch(&song);
 	for (const int track : columns)
 	{
+		if (!launchesCell(model, track, scene, launchable)) { continue; }
 		const ClipSlot& slot = model.slot(track, scene);
-		if (track < 0 || track >= launchable || slot.isEmpty()) { continue; }
 		const LaunchRequest request = launchRequestOf(model, slot, args);
 		const QJsonObject entry = launchOne(song.sessionScheduler(), ctx, track, scene, request);
 		const int at = entry.value(QStringLiteral("scheduled_tick")).toInt();
@@ -329,6 +358,18 @@ QJsonArray sessioncontrol::launchCells(const SessionModel& model, Song& song, in
 		launched.append(entry);
 	}
 	return launched;
+}
+
+bool sessioncontrol::launchFitsQueue(const SessionModel& model, Song& song, std::size_t launches, ControlResult* error)
+{
+	const std::size_t needed = sessionContentCommandCount(model) + launches;
+	const std::size_t space = song.sessionScheduler().commandQueueSpace();
+	if (needed <= space) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::Busy,
+		QStringLiteral("the launch queue cannot take this launch: the grid's clips and the launch need %1 queue "
+			"entries and %2 are free. Nothing was launched; retry, or session.stop_all and clear cells to shrink the grid")
+			.arg(needed).arg(space));
+	return false;
 }
 
 int sessioncontrol::launchableColumnCount(const SessionModel& model, Song& song)

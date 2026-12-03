@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <new>
 #include <sstream>
@@ -191,6 +192,12 @@ void DrumSynth::GetEnv(int env, const char* sec, const char* key, QString ini)
 	// be safe!
 	en[255] = 0;
 	s[0] = 0;
+
+	// The parse state is thread local and outlives one file, so a row must not keep the points
+	// of an earlier one. Every point this envelope carries is written below; a point it does
+	// not carry stays at zero instead of the value the previous file left there.
+	std::fill(std::begin(envpts[env][0]), std::end(envpts[env][0]), 0.f);
+	std::fill(std::begin(envpts[env][1]), std::end(envpts[env][1]), 0.f);
 
 	while (en[i] != 0)
 	{
