@@ -152,6 +152,10 @@ command). Both PNGs are written by the product's own `window.screenshot` command
   hosted Qt 5 / MSVC build.
 - **ALREADY-FIXED or FALSE-POSITIVE evidence.** Not applicable: the verdict is REAL, and the quote of the old
   `data/manual/index.html:60` line above (kept verbatim in `fix.patch`) is the code that shows the defect.
+- **The completion check has no FAIL.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  gui-1202-session-manual-quick-start-section-with--4a2f1a27cf19` → `submit-check-2.log`, EXIT=0,
+  `RESULT: PASS - submit` (commits on the branch, working tree clean, report present, tests changed, gates PASS). Every
+  ASK item it lists is one of the bullets above.
 
 ## Other findings
 
