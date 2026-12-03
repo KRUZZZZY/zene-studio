@@ -157,7 +157,7 @@ test target, `tests/src/gui/StemSplitBackgroundTest.cpp`, driven through the rea
   could download fails here.
 
 They are declared before the cases that run a job because a successful backend probe is remembered
-for the process (`src/core/ControlStemSupport.cpp:145-160`). Each case sets and restores its own
+for the process (`src/core/ControlStemSupport.cpp:151-160`). Each case sets and restores its own
 environment through an RAII helper, so no case leaks "no model" into another. After the second one,
 `prepareBackendForLaterCases()` puts the committed stub model at the path the surface's separator
 holds - `OnnxRuntimeStemSeparator` fixes `StemModelStore::defaultModelPath()` in its constructor
