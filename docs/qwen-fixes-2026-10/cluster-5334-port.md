@@ -77,11 +77,48 @@ installed through `ScriptMidiOut::setClientForTest`. Test matrix:
 | 4b-green | `git apply .../logs/fix.patch` | 0 |
 | 07 | `cmake --build build --target zene ScriptMidiOutTest -j4` | 0 |
 | 08 | `cd build/tests && ctest -R ScriptMidiOutTest --output-on-failure`: `100% tests passed out of 1` | 0 |
-| 09 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`: all 8 gates PASS, `RESULT: PASS` | 0 |
+| 09 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before commit, new files untracked): all 8 gates PASS | 0 |
+| 10 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5334-port` after the first commit: FAIL on `fork-sources` / `all-sources-reproduce` (`tests/all-sources.txt` lacked the 3 new paths) and on the missing Self-check | 1 |
+| reg | `bash .../logs/regen-all-sources.sh <worktree> <logs>`: runs the header's "Regenerate with" recipe verbatim over `tests/all-sources.txt` and adds exactly the 3 new paths | 0 |
+| 11 | `bash tests/all-sources-reproduce.sh`: `REPRODUCES` | 0 |
+| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`: all 8 gates PASS, `RESULT: PASS` | 0 |
 
 The reverted product change in 4b is the `ScriptEngine.cpp` wiring, the only call site of the new module.
 Without it, the four slots fail at `ScriptMidiOutTest.cpp(144)`, `(175)`, `(192)` and `(203)` (logs
 06). After the reapply, `git diff -- src/core/ScriptEngine.cpp` was byte-identical to `fix.patch`.
+
+## Self-check
+
+- **The regression test fails with the product change reverted and passes with it.** Yes.
+  - Reverted: `git apply -R .../logs/fix.patch` (EXIT 0), rebuild (EXIT 0), then
+    `ctest -R 'ScriptMidiOutTest|ScriptEngineTest'` gives EXIT 8, `ScriptMidiOutTest ... Failed`,
+    `Totals: 2 passed, 4 failed` (log 06).
+  - Reapplied: `git apply .../logs/fix.patch` (EXIT 0), rebuild (EXIT 0), then `ctest -R ScriptMidiOutTest`
+    gives EXIT 0, `100% tests passed out of 1` (log 08).
+- **The test is deterministic.** It has no sleeps, no timing and no threads. The client is injected
+  through the `ScriptMidiOut::setClientForTest()` seam as a `RecordingClient` with a configurable `accept`
+  flag. Commands are queued by `LuaMidiOut` and applied synchronously by `ScriptEngine::processCommands()`
+  on the test thread. All values are literals (ch2 key67 vel111, and so on).
+- **The fix is at the cause and complete.**
+  - The only producer of `EmitMidiNote` is `LuaMidiOut::noteOn/noteOff` (`src/core/ScriptBindings.cpp:1172`,
+    `:1182`). Its only consumer is the `applyCommand` case, which now sends.
+  - Both note-on and note-off go through the same `ScriptMidiOut::send()`, so they stay consistent.
+  - Sibling output paths were left unchanged: the track MIDI audio path (`processOutEvent`) and the
+    clock's off-audio sender, whose entry point (`sendFromNonAudioThread`) is shared and unmodified.
+  - The Lua API surface is unchanged: no new binding and no control command.
+  - Siblings that are not fixed here are listed under Other findings: MIDI-in is never fed, and the clock
+    port has no name.
+- **No collateral damage.**
+  - Nothing is serialised: the port is runtime-only and created only when a script first emits a note, so
+    old projects and saved data load exactly as before.
+  - The mirror log line is byte-identical, and `ScriptBindingsTest` (which pins it) passes (log 04).
+  - The new range check (channel 0-15, key 0-127, velocity 0-127) applies only to the new send. The mirror
+    line is still logged for any value, so the old behaviour for out-of-range scripts is kept, plus one
+    refusal line.
+  - Nothing new runs on the audio thread.
+  - `ScriptEngineTest`'s one failure is identical with and without the fix (logs 04 and 06).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable. The verdict is FIXED, and the REAL evidence
+  is at the top (base `src/core/ScriptEngine.cpp:605-611` only logged).
 
 ## Other findings
 

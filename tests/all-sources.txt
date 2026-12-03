@@ -863,6 +863,7 @@ include/ScriptEngine.h
 include/ScriptImport.h
 include/ScriptLuaQtTypes.h
 include/ScriptMemoryBudget.h
+include/ScriptMidiOut.h
 include/ScriptPackage.h
 include/SendButtonIndicator.h
 include/SerializingObject.h
@@ -2316,6 +2317,7 @@ src/core/ScriptDawEffects.cpp
 src/core/ScriptEngine.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
+src/core/ScriptMidiOut.cpp
 src/core/ScriptPackage.cpp
 src/core/SerializingObject.cpp
 src/core/SessionAudioBake.cpp
@@ -3345,6 +3347,7 @@ tests/src/core/ScriptDawRemovalUndoTest.cpp
 tests/src/core/ScriptEngineTest.cpp
 tests/src/core/ScriptImportTest.cpp
 tests/src/core/ScriptMemoryBudgetTest.cpp
+tests/src/core/ScriptMidiOutTest.cpp
 tests/src/core/ScriptStabilisationTest.cpp
 tests/src/core/SerializingObjectHookTest.cpp
 tests/src/core/SessionArrangementRecordTest.cpp
