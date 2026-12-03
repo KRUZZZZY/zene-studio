@@ -780,7 +780,7 @@ private slots:
 	 *  the sweep captured, and its darker body is where a dark name was hardest to read. */
 	void theClipNameIsLegibleOverItsWaveform()
 	{
-		const QString wav = m_home.filePath(QStringLiteral("legible-name.wav"));
+		const QString wav = m_home.filePath(QStringLiteral("legible-name-clip.wav"));
 		QVERIFY2(writeConstantWave(wav, 44100, 44100, 19660), "the fixture WAV could not be written");
 		m_clip->setSampleFile(wav);
 		m_clip->setAutoResize(false);
@@ -816,7 +816,7 @@ private slots:
 			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())));
 
 		// 2. The name sits on ONE plate between the handles, and that plate reaches AA against the ink.
-		const QRect plateArea(fadeIn.last() + 4, band.top() + 1, 60, band.height() - 2);
+		const QRect plateArea(fadeIn.last() + 4, band.top() + 1, 50, band.height() - 2);
 		QVERIFY2(plateArea.right() < fadeOut.first(),
 			qPrintable(QStringLiteral("no room for a name between the handles (plate ends at %1, the"
 				" fade-out handle starts at %2)").arg(plateArea.right()).arg(fadeOut.first())));

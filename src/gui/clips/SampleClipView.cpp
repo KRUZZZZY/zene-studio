@@ -285,33 +285,46 @@ ClipOverlayFrame SampleClipView::overlayFrame(int xOrigin)
 	return {pixelsPerTickNow(), xOrigin, rect().width(), spacing, height() - 2 * spacing};
 }
 
-QRect SampleClipView::namePlateRect()
+void SampleClipView::clipNameLayout(QRect* plate, QString* shown)
 {
+	plate->setRect(0, 0, 0, 0);
+	shown->clear();
+	const QString name = PathUtil::cleanName(m_clip->m_sample.sampleFile());
+	if (name.trimmed().isEmpty()) { return; }  // no sample file: nothing to name, and nothing to cover
 	const ClipOverlayFrame frame = overlayFrame(static_cast<int>(-m_paintPixmapXPosition));
 	const int ticks = m_clip->length().getTicks();
 	const ClipEdits& edits = shownEdits();
-	return labelPlateRect(frame, QFontMetrics(labelFont(*this)),
+	const QFontMetrics metrics(labelFont(*this));
+	const QRect strip = labelPlateRect(frame, metrics,
 		fadeHandleRect(FadeHandle::In, edits, ticks, frame),
 		fadeHandleRect(FadeHandle::Out, edits, ticks, frame));
+	if (strip.isEmpty()) { return; }
+	const QString elided = metrics.elidedText(name, Qt::ElideMiddle,
+		strip.width() - 2 * LabelTextInset);
+	if (elided.trimmed().isEmpty()) { return; }
+	// The plate hugs the letters: the waveform keeps its room everywhere the name does not reach.
+	const int width = std::min(strip.width(), metrics.horizontalAdvance(elided) + 2 * LabelTextInset);
+	*plate = QRect(strip.left(), strip.top(), width, strip.height());
+	*shown = elided;
 }
 
 void SampleClipView::paintNamePlate(QPainter& p, const QColor& body)
 {
-	const QRect plate = namePlateRect();
+	QRect plate;
+	QString shown;
+	clipNameLayout(&plate, &shown);
 	if (plate.isEmpty()) { return; }
 	p.fillRect(plate, labelPlateColour(body, textColor()));
 }
 
 void SampleClipView::paintNameLabel(QPainter& p)
 {
-	const QString name = PathUtil::cleanName(m_clip->m_sample.sampleFile());
-	const QRect plate = namePlateRect();
-	if (name.trimmed().isEmpty() || plate.isEmpty()) { return; }
+	QRect plate;
+	QString shown;
+	clipNameLayout(&plate, &shown);
+	if (plate.isEmpty()) { return; }
 	const QFont font = labelFont(*this);
-	const QFontMetrics metrics(font);
 	const QRect text = plate.adjusted(LabelTextInset, 0, -LabelTextInset, 0);
-	const QString shown = metrics.elidedText(name, Qt::ElideMiddle, text.width());
-	if (shown.trimmed().isEmpty()) { return; }
 	p.setRenderHint(QPainter::TextAntialiasing, true);
 	p.setFont(font);
 	p.setPen(textShadowColor());
