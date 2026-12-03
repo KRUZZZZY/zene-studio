@@ -51,6 +51,7 @@
 
 #include "BrowserCatalog.h"
 #include "BrowserResults.h"
+#include "BrowserFilterScroll.h"
 #include "BrowserSearchRow.h"
 #include "BrowserTagMenu.h"
 #include "ControlRegistry.h"
@@ -101,7 +102,6 @@ QPushButton* button(QWidget* parent, const QString& text, const char* command)
 BrowserSearchView::BrowserSearchView(QWidget* parent) :
 	SideBarWidget(tr("Search"), embed::getIconPixmap("zoom"), parent)
 {
-	keepContentsWhole(true);  // gui-1201: a short pane clips the bottom, it does not squeeze the wrapped rows
 	auto* top = new BrowserSearchRow;  // gui-1129: the filters' row, which wraps
 	m_search = new QLineEdit(contentParent());
 	m_search->setPlaceholderText(tr("Search: kick OR snare, -loop, tag:drums, kind:audio, \"bass drum\""));
@@ -145,12 +145,15 @@ BrowserSearchView::BrowserSearchView(QWidget* parent) :
 	// their labels. The field takes a line of its own and the filters below it wrap, so every
 	// control keeps its whole size on whichever row the panel's width gives it.
 	addContentWidget(m_search);
+	auto* filters = new BrowserFilterScroll(contentParent());  // gui-1201: the rows below scroll in a short pane
+	addContentWidget(filters);
+	m_filterRows = filters->rows();
 	top->addUnit({m_kind});
 	top->addUnit({m_root});
 	top->addUnit({m_category});
 	top->addUnit({m_indexed});
 	top->addUnit({m_probe});
-	addContentLayout(top);
+	m_filterRows->addLayout(top);
 
 	buildTempoKeyRow();
 	buildActionRow();
@@ -262,7 +265,7 @@ void BrowserSearchView::buildTempoKeyRow()
 	row->addUnit({label, m_tempoMin});
 	row->addUnit({to, m_tempoMax});
 	row->addUnit({m_key});
-	addContentLayout(row);
+	m_filterRows->addLayout(row);
 }
 
 void BrowserSearchView::buildActionRow()
@@ -283,7 +286,7 @@ void BrowserSearchView::buildActionRow()
 	auto* gallery = button(contentParent(), tr("Gallery"), "browser.thumbnail");  // WF-018
 	gallery->setCheckable(true);
 	for (QPushButton* each : {back, forward, save, media, m_unused, m_cleanup, rescan, gallery}) { actions->addUnit({each}); }
-	addContentLayout(actions);
+	m_filterRows->addLayout(actions);
 	connect(back, &QPushButton::clicked, this, [this] { goHistory(-1); });
 	connect(forward, &QPushButton::clicked, this, [this] { goHistory(1); });
 	connect(save, &QPushButton::clicked, this, &BrowserSearchView::saveCollection);

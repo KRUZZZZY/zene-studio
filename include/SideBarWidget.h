@@ -62,15 +62,9 @@ signals:
 protected:
 	void paintEvent( QPaintEvent * _pe ) override;
 	void resizeEvent( QResizeEvent * _re ) override;
-	bool eventFilter(QObject* watched, QEvent* event) override;
 	void contextMenuEvent( QContextMenuEvent * ) override
 	{
 	}
-
-	//! gui-1201: never give the contents less height than their layout needs at their width (its rows
-	//! may wrap): where the widget is shorter than that the contents' bottom is clipped, instead of
-	//! the layout squeezing its rows into each other. Off by default.
-	void keepContentsWhole(bool on);
 
 	QWidget * contentParent()
 	{
@@ -88,9 +82,6 @@ protected:
 	}
 
 private:
-	//! Put the contents where the widget's chrome leaves room (and tall enough, with keepContentsWhole).
-	void placeContents();
-
 	QWidget * m_contents;
 	QVBoxLayout * m_layout;
 	QString m_title;
@@ -98,7 +89,6 @@ private:
 	QPushButton * m_closeBtn;
 	const QSize m_buttonSize;
 	bool m_chromeless = false;
-	bool m_keepWhole = false;
 
 } ;
 
