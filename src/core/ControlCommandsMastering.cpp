@@ -95,27 +95,23 @@ QJsonArray candidateSetJson()
 	return candidates;
 }
 
-/*! Where the wave-1 candidate set comes from and what it is NOT. The numbers
- *  are quoted from the engine's own records (MasteringJob::defaultCandidates
- *  carries the same sentences per target), and the absence of a ranking is the
- *  doc's finding rather than this group's choice.
+/*! Where the wave-1 candidate set comes from and what it is NOT. The numbers are quoted from the engine's
+ *  own records (each candidate carries the same sentences per target), and the absence of a ranking is the
+ *  doc's finding rather than this group's choice. A reply's note is shown as it is (resultSummary), so it is
+ *  written for the person reading it: no command id, no reply key, no engine class (cluster gui-1203).
  */
 QString candidateSetNote()
 {
 	return QStringLiteral(
-		"wave 1's candidate set, read from the engine (MasteringJob::defaultCandidates) rather "
-		"than restated here: it varies target loudness (-14 and -16 LUFS-I, -23 for EBU R 128), "
-		"the true-peak ceiling (-1 and -2 dBTP) and the dynamics stage, so the candidates are "
-		"objectively distinguishable. Every number is a measurement against a NAMED target: EBU "
-		"R 128's published -23 LUFS-I +/- 0.5 LU and -1 dBTP, and a -14 LUFS-I streaming "
-		"CONVENTION with the +/- 1.0 LU tolerance this project chose and states (no service "
-		"publishes one). NOTHING RANKS THESE CANDIDATES: no candidate is preferred, none is "
-		"called best and no score is attached to any of them - no validated preference scorer "
-		"exists for master variants of one song (docs/AUTO-MASTERING.md section 8), so the "
-		"choice is the user's. Mastering them writes files: see mastering.run. The accepted values for "
-		"mastering.run's `genre` (a CLOSED, lower-case set, matched exactly with no case folding: the "
-		"`genres` field) and `delivery_target` (the `delivery_targets` field) are published alongside "
-		"this set, and the GUI form offers the genre set as a choice.");
+		"Wave 1's candidate set comes from the engine rather than being restated here: it varies the target "
+		"loudness (-14 and -16 LUFS-I, -23 for EBU R 128), the true-peak ceiling (-1 and -2 dBTP) and the "
+		"dynamics stage, so the candidates are objectively distinguishable. Every number is a measurement "
+		"against a named target: EBU R 128's published -23 LUFS-I +/- 0.5 LU and -1 dBTP, and a -14 LUFS-I "
+		"streaming convention with the +/- 1.0 LU tolerance this project chose and states (no service "
+		"publishes one). Nothing ranks these candidates: none is preferred, none is called best and no score "
+		"is attached to any of them - no validated preference scorer exists for master variants of one song, "
+		"so the choice is yours. Mastering them writes files. The genre and delivery target they take are "
+		"published with this set, and the Auto-Master form offers both as choices.");
 }
 
 //! Every output path the last run reported, source render first.
@@ -181,21 +177,11 @@ ControlResult handleMasteringGetState()
 	result.insert(QStringLiteral("files_present"), present);
 	result.insert(QStringLiteral("session_empty"), song == nullptr || song->isEmpty());
 	result.insert(QStringLiteral("note"),
-		QStringLiteral("`state` is what a caller polls: mastering.run STARTS the render and "
-			"answers with an acknowledgement, so `running` means a run is in flight and its "
-			"document is not here yet; `completed` means `last_run` holds it; `failed` means the "
-			"last run produced no candidate set and `error` carries the child's own reason; "
-			"`idle` means no run has been asked for in this process. `last_run` is the document "
-			"the last completed mastering.run in THIS process produced - the same measurements "
-			"the run reports, including its `files`, `created` and `replaced_count` - so a "
-			"`completed` state here is the run's own answer, not a summary of it. `files` is the "
-			"LIVE state of the files it wrote, hashed now, so a candidate set that was edited or "
-			"deleted after the run is visible as such. It is not project state and is not saved "
-			"or restored with a project: a fresh instance has no last run (has_run false, state "
-			"idle). `session_empty` is the pre-flight fact mastering.run refuses on. `candidates` is `last_run`'s "
-				"own rows, verbatim (empty before a run; each carries the run's `genre` and "
-				"`delivery_target`), added so the Mastering Report list reads the same measurements an "
-				"agent reads."));
+		QStringLiteral("A run reports itself here: running while it renders, then completed with the run's "
+			"own report - its candidates, the files it wrote and the count it replaced - or failed with the "
+			"reason the render gave. The files are read from the folder now, so a candidate set edited or "
+			"deleted after the run shows as such. None of this is project state: it is not saved with the "
+			"project, and a fresh session has no last run."));
 	return ControlResult::success(result);
 }
 

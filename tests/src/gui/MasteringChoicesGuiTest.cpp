@@ -35,13 +35,19 @@
 #include <QtTest>
 
 #include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+
+#include <memory>
+#include <vector>
 
 #include "CommandForm.h"
 #include "CommandListDialog.h"
@@ -50,10 +56,18 @@
 #include "ControlMasteringSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "ListTable.h"
+#include "MainWindow.h"
 #include "MenuTestSupport.h"
+#include "SampleBuffer.h"
+#include "SampleClip.h"
+#include "SampleTrack.h"
 #include "ShellCommandMenus.h"
+#include "Song.h"
+#include "TextFloat.h"
+#include "TimePos.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -140,6 +154,49 @@ QStringList masteringDescriptions()
 	return out;
 }
 
+//! The labels of the floating messages over @a window, one text per line: how the interface tells a person
+//! what a command answered (announce floats a reply's summary over the window the entry was asked from).
+QString messagesShown(QWidget* window)
+{
+	QString text;
+	for (TextFloat* message : window->findChildren<TextFloat*>())
+	{
+		for (QLabel* label : message->findChildren<QLabel*>()) { text += label->text() + QLatin1Char('\n'); }
+	}
+	return text;
+}
+
+//! The notice @a action floats over @a window - the earlier ones cleared first, so only its own is read.
+QString noticeOf(QWidget* window, QAction* action)
+{
+	qDeleteAll(window->findChildren<TextFloat*>());
+	if (action == nullptr) { return QString(); }
+	action->trigger();
+	return messagesShown(window);
+}
+
+//! The `Note:` line of @a notice - a reply's note as the message area shows it - or empty.
+QString noteLine(const QString& notice)
+{
+	for (const QString& line : notice.split(QLatin1Char('\n')))
+	{
+		if (line.startsWith(QStringLiteral("Note: "))) { return line; }
+	}
+	return QString();
+}
+
+//! A run stands in as "in flight" for as long as this object lives: the busy fact IS the pending slot, and a
+//! second run is refused on it before anything is rendered. The slot is cleared and the stand-in deleted on the
+//! way out, so a failed assertion cannot leave a phantom run behind for the next test.
+struct PendingRunInFlight
+{
+	PendingRunInFlight() : run(new control::MasteringPendingRun()) { control::setMasteringPendingRun(run); }
+	~PendingRunInFlight() { control::setMasteringPendingRun(nullptr); delete run; }
+	PendingRunInFlight(const PendingRunInFlight&) = delete;
+	PendingRunInFlight& operator=(const PendingRunInFlight&) = delete;
+	control::MasteringPendingRun* run;
+};
+
 } // namespace
 
 class MasteringChoicesGuiTest : public QObject
@@ -148,6 +205,10 @@ class MasteringChoicesGuiTest : public QObject
 
 private:
 	QTemporaryDir m_home;
+	//! The folder a run in these tests writes into: a template with no dot in it, so the path the message area
+	//! shows is only a path (a dotted one would read as a command id to implementationMarkers).
+	QTemporaryDir m_outDir{QDir::tempPath() + QStringLiteral("/mastering-out-XXXXXX")};
+	QString m_mechanism;     //!< how the last capture was produced (window.screenshot, or the widget's own grab)
 
 private slots:
 	void initTestCase()
@@ -301,6 +362,127 @@ private slots:
 			QVERIFY2(!description.contains(QStringLiteral("MasteringJob")) && !description.contains(QStringLiteral("defaultCandidates")),
 				qPrintable(QStringLiteral("a mastering description names the engine's class: %1").arg(description.left(90))));
 		}
+	}
+
+	/*! cluster gui-1203 (GUI sweep T04): the mastering family's own messages read to the person who asked for
+	 *  them. A reply's note is shown verbatim (resultSummary), so it names what a person sees - the report, the
+	 *  files, the folder - and never a command id, a reply key or an engine class. Before the fix the candidate
+	 *  set's note opened "read from the engine (MasteringJob::defaultCandidates)" and the status note read
+	 *  "`state` is what a caller polls: mastering.run STARTS the render ...". */
+	void theMasteringMessagesReadAsProseNotAsApi()
+	{
+		const ControlResult candidates = run(QStringLiteral("mastering.list_candidates"));
+		QVERIFY(candidates.ok);
+		const ControlResult status = run(QStringLiteral("mastering.get_state"));
+		QVERIFY(status.ok);
+		for (const QString& reading : {resultSummary(candidates.result), resultSummary(status.result)})
+		{
+			QVERIFY2(!reading.contains(QLatin1Char('`')), qPrintable(reading));
+			const QStringList markers = implementationMarkers(reading);
+			QVERIFY2(markers.isEmpty(), qPrintable(QStringLiteral("a mastering message shows implementation or "
+				"control API prose (%1): %2").arg(markers.join(QStringLiteral(", ")), reading)));
+		}
+		// The facts a person acts on stay in the words they are said in (the note is what the reply says; the
+		// message area shows its first 199 characters, where the set and its measurements are named).
+		QVERIFY2(candidates.result.value(QStringLiteral("note")).toString().contains(QStringLiteral("preferred")),
+			"the candidate set no longer says that nothing prefers a candidate");
+		QVERIFY2(resultSummary(status.result).contains(QStringLiteral("report")),
+			"the status message no longer says where a run's measurements are");
+		// The entry itself: what a person reads over the window after Project Tools > Mastering Status.
+		QMenu menu(getGUI()->mainWindow());
+		ShellCommandMenus::populateProject(&menu);
+		const QString notice = noticeOf(getGUI()->mainWindow(), lmms::test::menuAction(&menu, {QStringLiteral("Mastering Status")}));
+		QVERIFY2(!notice.isEmpty(), "Mastering Status floated no message");
+		QVERIFY2(implementationMarkers(notice).isEmpty(), qPrintable(notice));
+	}
+
+	/*! cluster gui-1203 (GUI sweep T04, the observed control): Auto-Master's acknowledgement is read in the wide
+	 *  message area, and it points a person at the place the run reports itself, by that place's NAME - never at
+	 *  a command id or a reply key. The render's OUTCOME is not asserted here: the ACK is what the person reads
+	 *  before it, and a render with audio is the core mastering test's job. */
+	void theAcknowledgementReadsAsProseInTheMessageArea()
+	{
+		QVERIFY(m_outDir.isValid());
+		silentClipOnANewTrack();
+		// Only the acknowledgement is read below: the earlier messages' floats are cleared first (they outlive the
+		// test that showed them, and a notice is read for as long as it is on screen).
+		qDeleteAll(getGUI()->mainWindow()->findChildren<TextFloat*>());
+		QMenu menu(getGUI()->mainWindow());
+		ShellCommandMenus::populateProject(&menu);
+		QAction* entry = lmms::test::menuAction(&menu, {QStringLiteral("Auto-Master...")});
+		QVERIFY2(entry != nullptr, "Project Tools has no Auto-Master entry");
+		entry->trigger();
+		QPointer<CommandForm> form;
+		QTRY_VERIFY_WITH_TIMEOUT((form = visible<CommandForm>()) != nullptr, 3000);
+		QVERIFY2(form->setField(QStringLiteral("out_dir"), m_outDir.path()), "the form refused an absolute folder");
+		clickRun(form);
+		// A change closes the form with its outcome floated over the window (UX 96); a refusal keeps it open.
+		QTRY_VERIFY_WITH_TIMEOUT(form == nullptr || !form->errorText().isEmpty(), 15000);
+		QVERIFY2(form == nullptr, qPrintable(QStringLiteral("Auto-Master was refused: %1")
+			.arg(form ? form->errorText() : QString())));
+		QTRY_VERIFY_WITH_TIMEOUT(!messagesShown(getGUI()->mainWindow()).isEmpty(), 5000);
+		const QString notice = messagesShown(getGUI()->mainWindow());
+		QVERIFY2(notice.contains(QStringLiteral("ACCEPTED")), qPrintable(notice));
+		QVERIFY2(notice.contains(QStringLiteral("Poll: %1").arg(commandName(QStringLiteral("mastering.get_state")))),
+			qPrintable(notice));
+		QVERIFY2(!notice.contains(QStringLiteral("mastering.get_state")), qPrintable(notice));
+		const QString note = noteLine(notice);
+		QVERIFY2(!note.isEmpty(), qPrintable(notice));
+		QVERIFY2(!note.contains(QLatin1Char('`')), qPrintable(note));
+		const QStringList markers = implementationMarkers(note);
+		QVERIFY2(markers.isEmpty(), qPrintable(QStringLiteral("the acknowledgement shows implementation or control "
+			"API prose (%1): %2").arg(markers.join(QStringLiteral(", ")), note)));
+		QVERIFY2(note.contains(QStringLiteral("Mastering Status")), qPrintable(note));
+		const QString shot = captureMessageArea();
+		QVERIFY2(!shot.isEmpty(), qPrintable(QStringLiteral("the acknowledgement could not be captured (%1)").arg(m_mechanism)));
+		qInfo().noquote() << "captured the Auto-Master acknowledgement:" << shot << "via" << m_mechanism;
+		// The run this ACK started has to finish before this class takes its engine down.
+		QTRY_VERIFY_WITH_TIMEOUT(control::masteringPendingRun() == nullptr, 30000);
+	}
+
+	//! cluster gui-1203 (T04), the family's other message: a second run's refusal names the surface that reports
+	//! the first one, never the poll verb. A run in flight is all the busy fact needs, so nothing is rendered.
+	void aSecondRunIsToldWhereTheFirstOneReportsItself()
+	{
+		silentClipOnANewTrack();  // the pre-flight refuses an empty session before it reads the busy fact
+		PendingRunInFlight inFlight;
+		const ControlResult refused = run(QStringLiteral("mastering.run"), {{QStringLiteral("out_dir"), m_outDir.path()}});
+		QVERIFY2(!refused.ok, "a second run was accepted while one was in flight");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Busy);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("Mastering Status")), qPrintable(refused.errorMessage));
+		QVERIFY2(!refused.errorMessage.contains(QStringLiteral("mastering.get_state")), qPrintable(refused.errorMessage));
+		QVERIFY2(implementationMarkers(refused.errorMessage).isEmpty(), qPrintable(refused.errorMessage));
+	}
+
+private:
+	//! A session with something in it: a silent clip on its own sample track, so a run's pre-flight (an empty
+	//! session is refused) passes. It makes no sound, so nothing here waits for audio to be rendered.
+	void silentClipOnANewTrack()
+	{
+		Song* song = Engine::getSong();
+		auto* track = new SampleTrack(song);
+		auto* clip = new SampleClip(track);
+		std::vector<SampleFrame> frames(1000);
+		clip->setSampleBuffer(std::make_shared<const SampleBuffer>(std::move(frames), 44100));
+		clip->movePosition(TimePos(0));
+		song->updateLength();
+	}
+
+	//! The product's own window.screenshot of the main window with the acknowledgement floating in it; when even
+	//! that cannot write the PNG the window's own grab() does, and @a m_mechanism records which one it was.
+	QString captureMessageArea()
+	{
+		const QString path = QDir::current().absoluteFilePath(QStringLiteral("mastering-acknowledgement.png"));
+		MainWindow* window = getGUI()->mainWindow();
+		QCoreApplication::processEvents();
+		const ControlResult taken = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}});
+		if (taken.ok && QFileInfo(path).size() > 0)
+		{
+			m_mechanism = QStringLiteral("window.screenshot of the main window");
+			return path;
+		}
+		m_mechanism = QStringLiteral("the main window's own grab()");
+		return window->grab().save(path, "PNG") && QFileInfo(path).size() > 0 ? path : QString();
 	}
 };
 

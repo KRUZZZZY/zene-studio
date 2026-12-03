@@ -1214,6 +1214,24 @@ private slots:
 		QTest::mouseClick(close, Qt::LeftButton);
 		QVERIFY2(!dialog.isVisible(), "Close left the customizable Keyboard Shortcuts list open");
 	}
+
+	/*! cluster gui-1203 (UX heuristics T04): a reply field whose value IS a registered command's id is the
+	 *  verb the reply points a person at - the Auto-Master acknowledgement's "Poll: mastering.get_state" -
+	 *  and it reads by that command's name, never the wire id. Only the READING changes: the reply keeps the
+	 *  id, so the socket, MCP and the Copy Result button hand over exactly what they did. */
+	void theSummaryNamesACommandInsteadOfPrintingItsId()
+	{
+		const QString id = QStringLiteral("mastering.get_state");
+		QVERIFY2(ControlRegistry::instance()->hasCommand(id), "the mastering status command is not registered");
+		const QString summary = resultSummary({{QStringLiteral("poll"), id}});
+		QCOMPARE(summary, QStringLiteral("Poll: %1").arg(commandName(id)));
+		QVERIFY2(!summary.contains(id), qPrintable(summary));
+		// A dotted value that names no registered command is data: it stays exactly what the reply said.
+		QCOMPARE(resultSummary({{QStringLiteral("name"), QStringLiteral("take.01.wav")}}),
+			QStringLiteral("Name: take.01.wav"));
+		// A number keeps the unit reading this formatter has always given it.
+		QCOMPARE(resultSummary({{QStringLiteral("gain_db"), -3}}), QStringLiteral("Gain (dB): -3 dB"));
+	}
 };
 
 QTEST_MAIN(CommandFormTest)
