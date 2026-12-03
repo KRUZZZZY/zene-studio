@@ -162,3 +162,63 @@ python3 …/qwen/feature_check.py <worktree>            (gates-3-final.log) EXIT
 - The GUI entry "Comp These Tracks Together..." prefills `tracks` with the single context track
   (`src/gui/shell/ShellCommandMenus.cpp:280`), so "together" is one track unless the user edits the
   form's `tracks`. That is a UX question outside this finding; not changed here.
+
+## Self-check
+
+Each ASK item from `submit_check.py`, answered from a result in this session.
+
+**The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+`fix.patch` holds only the product diff. Reversed: `git apply -R …/logs/fix.patch` → `EXIT=0`,
+`cmake --build build --target zene RecordToolsTest -j4` → `BUILD_EXIT=0`,
+`cd build/tests && ctest -R '^RecordToolsTest$' --output-on-failure` → `CTEST_EXIT=8` with
+`FAIL! : RecordToolsTest::aGroupedChoiceRefusesWhereATrackHasNoTakeCover() … Actual 0 /
+Expected (ControlErrorKind::Refused) 5`, `Loc: [RecordToolsTestParts2.h(42)]`
+(`logs/build-7-red-final.log`, `logs/test-7-red-final.log`). Re-applied: `git apply …/logs/fix.patch`
+→ `EXIT=0`, build → `BUILD_EXIT=0`, `ctest -R '^(RecordToolsTest|TakeLaneCompTest|TakeLaneTest)$'`
+→ `CTEST_EXIT=0`, 3/3 passed (`logs/build-8-green-final.log`, `logs/test-8-green-final.log`).
+
+**The test is deterministic: no wall-clock timing, sleeps or races.** It drives the registry with
+injected tick values (`begin`/`end`/`lane` literals), builds its takes with fixed
+`addTake(track, lane, start, length)` calls, and asserts on `segments()` and on
+`control.undo_depth` (a counter) — no timers, no sleeps, no playback, no threads. The only
+synchronisation is the command's own synchronous return.
+
+**The fix is at the cause and complete: every caller and sibling checked.** The cause is the missing
+coverage question in `selectGroup`'s preflight, and the fix is that question, asked with the helper
+the family already uses (`takeReaches`), before any checkpoint. Callers: the GUI entry
+(`ShellCommandMenus.cpp:280`) and the wire surface (unchanged snapshot) now receive the typed
+refusal. Siblings in the changed command files, one by one:
+
+| command | consistent with the fix |
+|---|---|
+| `comp.assign` (`ControlCommandsComp.cpp`) | tags a clip's lane, writes no composite — unaffected |
+| `comp.audition` (`ControlCommandsCompEdits.cpp:331-373`) | monitoring state only, composite untouched — unaffected |
+| `comp.cycle` | walks the existing segment under a tick to the next lane and back (`RecordingPassTest.cpp:26-27`); it re-lanes a segment the user already owns, adds no coverage rule — unchanged |
+| `comp.get_state` (`ControlCommandsCompEdits.cpp:303-325`) | read-only — unaffected |
+| `comp.lane_add` / `comp.lane_list` / `comp.lane_remove` | lane list only; removal re-points segments to the base lane by the model's own rule — unchanged |
+| `comp.move_edge` | already refuses with the same `takeReaches` — consistent by construction |
+| `comp.play_all_takes` | a track flag, no composite — unaffected |
+| `comp.rebuild` | normalises/clamps and fills gaps with the base lane by design — unchanged |
+| `comp.select` | single track, explicit range, no coverage check on purpose (evidence in "Callers and siblings" above: an existing test comps a lane with no takes, and the strip passes the dragged range) |
+| `comp.select_group` | the command fixed here |
+| `comp.split_passes` | selects only `min(loop, last piece)` and every lane it names is a fresh take it just made — consistent |
+| `comp.take_select` | chooses an active pass of a recorded group, no composite write — unaffected |
+
+**No collateral damage: old projects load as before; the new check does not hit legitimate
+callers.** The check lives in one command handler; it reads `takeLanes()` and the track's clips and
+writes nothing, so saved files and their loader are untouched (no serialisation code changed, no
+`Track::loadTrack`, no element shape). A saved composite that already names an uncovered lane still
+loads and still reports `unresolved` (`resolvedState()`), because the refusal is at authoring time
+only. The only callers that can now be refused are `comp.select_group` calls that name a range a
+named track's lane never covers — exactly the calls the command's own description promises to
+refuse; the lane/range/span-budget refusals keep their kind, order and message (the existing
+`lane 5` refusal case still passes).
+
+**Verdict path:** the verdict is FIXED, so no ALREADY-FIXED/FALSE-POSITIVE evidence is owed; the
+REAL evidence is in "Verdict and evidence" above (the pre-fix preflight
+`git show 8e48d6bd35:src/core/ControlCommandsCompGroup.cpp:228-239`, the model's clip-agnostic
+`canSelect` at `src/core/TakeLane.cpp:376-392`, the sibling's `takeReaches`, and the command's
+declared contract in `commands_snapshot.json`).
+
+**Gates re-run after the report and test were final:** `feature_check.py` → `EXIT=0`,
+`RESULT: PASS` (`logs/gates-4-final.log`, all eight rows PASS).
