@@ -128,6 +128,13 @@ Vst3HostTest Vst3ChunkProbeTest Vst3EditorTest Vst3InstrumentTest vst3effect cla
 The area's existing tests (`test-6-family.log`, `EXIT=0`, 7/7 passed):
 `cd build/tests && ctest -R "^PluginHostChunkingTest$|^ClapHostTest$|^ClapLoaderErrorTest$|^Vst3HostTest$|^Vst3ChunkProbeTest$|^Vst3EditorTest$|^Vst3InstrumentTest$" --output-on-failure`.
 
+The control surface the total is reported on (`plugin.host_chunking` is one of its rows):
+`cmake --build build --target ControlSurfaceReferenceTest -j4` → `BUILD_EXIT=0`
+(`build-8-surface-sanity.log`) and
+`cd build/tests && ctest -R "^ControlSurfaceReferenceTest$" --output-on-failure` → `EXIT=0`,
+1/1 passed (`test-8-surface-sanity.log`). (The first attempt was `Not Run` — `Could not
+find executable`, i.e. the binary was simply not built in this tree, `test-7-surface-sanity.log`.)
+
 Registration:
 - `bash tests/all-sources-reproduce.sh` → `EXIT=0`,
   `REPRODUCES: the entry list in all-sources.txt is the recipe's own output.`
