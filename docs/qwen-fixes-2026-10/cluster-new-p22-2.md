@@ -83,6 +83,7 @@ Test matrix (the area has no exhaustion or reconfiguration path of its own):
 | `ctest -R 'Reversibility\|UnmuteChase' --output-on-failure` (fix restored) | `CTEST_EXIT=0` (6/6) | `test-7-green-proof.log` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `GATES_EXIT=0`, `RESULT: PASS` | `gates-1.log` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-2` (before the commit and this report) | `SUBMIT_EXIT=1` | `submit-1.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-2` (after the commit, with this report) | `SUBMIT_EXIT=0`, `RESULT: PASS` | `submit-2.log` |
 
 The RED-proof run (fix reverted) failed exactly on the shadowing, not on a compile error:
 
