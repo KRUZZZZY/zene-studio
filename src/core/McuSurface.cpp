@@ -266,6 +266,7 @@ void McuSurface::send(const MidiEvent& event)
 void McuSurface::sendLed(mcu::Kind kind, int strip, bool lit)
 {
 	const MidiEvent event = mcu::ledEvent(kind, strip, lit);
+	if (event.type() != MidiNoteOn) { return; }  // a kind with no button has no LED to send
 	if (m_sentLeds.contains(event.key()) && m_sentLeds.value(event.key()) == lit) { return; }
 	m_sentLeds.insert(event.key(), lit);
 	send(event);

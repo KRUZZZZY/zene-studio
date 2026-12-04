@@ -74,6 +74,9 @@ LMMS_EXPORT float faderLevel(int position);
 //! The motor-fader event that moves strip @a strip (0..8) to @a position.
 LMMS_EXPORT MidiEvent faderEvent(int strip, int position);
 //! The LED event for button @a kind of strip @a strip (strip ignored for global buttons).
+//! A @a kind that is no button (None, Fader, FaderTouch, VPot, Jog) has no LED and gets no
+//! event: the result is not a note (type() != MidiNoteOn, key() == -1), so an encoder sends
+//! nothing rather than lighting another button's LED.
 LMMS_EXPORT MidiEvent ledEvent(Kind kind, int strip, bool lit);
 
 } // namespace lmms::mcu
