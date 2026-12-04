@@ -44,8 +44,8 @@
  *
  * The subject module is modules/wasm/gain.wasm (built into WASM_MODULE_DIR):
  * stereo, out[i] = in[i] * host_get_param(0), and the render drives parameter 0
- * with 0.5 - so a correct render is 0.5 * the stimulus and a render that
- * dropped or reordered blocks is visible in the samples.
+ * with 0.5 - so a correct render is 0.5 * the stimulus and a render that dropped
+ * a block or served one twice is visible in the samples.
  */
 
 #include <QtTest>
@@ -106,11 +106,11 @@ void observeAudioEndpointEntry(void* context)
 }
 
 //! The stimulus: a rising ramp inside every block, scaled by a per-block level,
-//! so no two blocks carry the same samples. A block that was dropped, doubled or
-//! reordered is then a displaced sample at every frame of the moved block. A
-//! pattern that repeats in every block cannot show a reordering: swapping two of
-//! them leaves the audio bit-identical, which is what the old comment here
-//! claimed was visible (testTheStimulusRevealsBlockReordering holds this).
+//! so no two blocks carry the same samples. A block that was dropped, served
+//! twice or overwritten by the one before it is then a displaced sample at every
+//! frame of the moved block. A pattern that repeats in every block cannot show
+//! that: swapping two of them leaves the samples identical, which is what the old
+//! comment here claimed was visible (the sequencing test holds this).
 std::vector<float> stimulus(std::uint32_t frames, float scale = StimulusGain)
 {
 	const std::uint32_t blocks = (frames + TestBlockFrames - 1) / TestBlockFrames;
@@ -126,18 +126,11 @@ std::vector<float> stimulus(std::uint32_t frames, float scale = StimulusGain)
 	return out;
 }
 
-//! Swap the samples of two TestBlockFrames-long blocks of \p samples.
-void swapBlocks(std::vector<float>& samples, std::uint32_t first, std::uint32_t second)
-{
-	const std::size_t a = static_cast<std::size_t>(first) * TestBlockFrames;
-	const std::size_t b = static_cast<std::size_t>(second) * TestBlockFrames;
-	std::swap_ranges(samples.data() + a, samples.data() + a + TestBlockFrames, samples.data() + b);
-}
-
 //! The WHOLE output sequence, not a stride through it: every frame of \p run must
 //! be RenderParam0 * \p input. Empty when it is; otherwise one line naming the
-//! first frame that is not, so a dropped, doubled or reordered block - a
-//! displaced sample - is reported where it happens. A sample that is not within
+//! first frame that is not, so a block that was dropped, served twice or
+//! overwritten by the one before it - a displaced sample - is reported where it
+//! happens. A sample that is not within
 //! 1e-6 of the input is reported, and that includes a NaN, which no ordered
 //! comparison accepts.
 QString firstDisplacedFrame(const OfflineRender& run, const std::vector<float>& input,
@@ -359,7 +352,7 @@ private slots:
 	void testOfflineRenderIsDeterministicWithinTheMeasuredFloor();
 	void testComparatorDetectsADifference();
 	void testADifferentStimulusRendersDifferently();
-	void testTheStimulusRevealsBlockReordering();
+	void testTheFullSequenceCheckReportsASequencingFault();
 	void testTheFullSequenceCheckReportsNaNSamples();
 
 private:
@@ -961,7 +954,7 @@ void WasmWorkerPoolTest::testOfflineRenderIsDeterministicWithinTheMeasuredFloor(
 
 	// The render itself is right: out = 0.5 * in, EVERY frame, not a stride
 	// through the buffer. With a stimulus that is distinct block to block, a
-	// dropped, doubled or reordered block is a displaced sample, and the whole
+	// dropped, doubled or overwritten block is a displaced sample, and the whole
 	// sequence is what makes that measurable - a stride can step over a moved
 	// block. This is also what stops a "deterministic" verdict from being earned
 	// by silence.
@@ -1057,44 +1050,30 @@ void WasmWorkerPoolTest::testADifferentStimulusRendersDifferently()
 	QVERIFY(second.deterministic);
 }
 
-// The finding (BUG 11): the stimulus repeated the same ramp in every block, so a
-// pool that returned blocks in the wrong order produced audio indistinguishable
-// from a correct render - the test could pass over a reordering. This drives the
-// same render twice, with two blocks swapped in the input, and requires the swap
-// to survive into the samples.
-void WasmWorkerPoolTest::testTheStimulusRevealsBlockReordering()
+// The sequencing fault an offline render can express: a block overwritten by the
+// one before it (a block served twice, or a module that did not advance). The
+// render itself keeps one block in flight - WasmOfflineRender.h:152-156, "a block
+// is always collected before the next is submitted, so a module's own state
+// advances in block order and no block can be reordered or dropped" - so what is
+// held here is the ORACLE and the stimulus, and it holds only while the stimulus
+// is distinct block to block: with a repeated ramp this overwrite is invisible,
+// because block 2 then carries exactly the samples it is expected to carry.
+void WasmWorkerPoolTest::testTheFullSequenceCheckReportsASequencingFault()
 {
-	const std::vector<float> ordered = stimulus(TestFrames);
-	std::vector<float> swapped = ordered;
-	swapBlocks(swapped, 1, 2);
-	QVERIFY2(ordered != swapped,
-		"the stimulus is the same in every block: swapping two blocks does not change it, "
-		"so block order cannot be judged from a render of it");
+	const std::vector<float> input = stimulus(TestFrames);
+	OfflineRender run;
+	run.output.resize(input.size());
+	std::transform(input.begin(), input.end(), run.output.begin(),
+		[](float sample) { return RenderParam0 * sample; });
+	QVERIFY2(firstDisplacedFrame(run, input, TestFrames).isEmpty(),
+		"a correct render was reported as displaced");
 
-	const OfflineRenderOutcome orderedOutcome =
-		renderOffline(m_module, TestFrames, TestBlockFrames, 2, TestSampleRate, ordered);
-	const OfflineRenderOutcome swappedOutcome =
-		renderOffline(m_module, TestFrames, TestBlockFrames, 2, TestSampleRate, swapped);
-	QVERIFY2(orderedOutcome.ok, orderedOutcome.error.c_str());
-	QVERIFY2(swappedOutcome.ok, swappedOutcome.error.c_str());
-	QCOMPARE(orderedOutcome.runs.size(), std::size_t{2});
-	QCOMPARE(swappedOutcome.runs.size(), std::size_t{2});
-
-	const RenderDifference difference =
-		compareRenders(orderedOutcome.runs[0].output, swappedOutcome.runs[0].output);
-	QVERIFY2(difference.differingFrames >= 2 * TestBlockFrames,
-		qPrintable(QStringLiteral("a two-block swap moved only %1 of %2 frames (max |d| %3): "
-								  "the rendered audio cannot reveal block order")
-					   .arg(difference.differingFrames)
-					   .arg(difference.frames)
-					   .arg(difference.maxAbsDifference)));
-
-	// Each render is still the module's gain applied to its own input, sample for
-	// sample, so the difference is the swap and not a broken render.
-	const QString orderedMismatch = firstDisplacedFrame(orderedOutcome.runs[0], ordered, TestFrames);
-	QVERIFY2(orderedMismatch.isEmpty(), qPrintable(orderedMismatch));
-	const QString swappedMismatch = firstDisplacedFrame(swappedOutcome.runs[0], swapped, TestFrames);
-	QVERIFY2(swappedMismatch.isEmpty(), qPrintable(swappedMismatch));
+	// Block 2 (frames 256-511) overwritten with block 1 (frames 0-255).
+	std::copy_n(run.output.begin(), TestBlockFrames, run.output.begin() + TestBlockFrames);
+	const QString reported = firstDisplacedFrame(run, input, TestFrames);
+	QVERIFY2(reported.contains(QStringLiteral("frame 256")),
+		qPrintable(QStringLiteral("the overwritten block was reported as %1, not at frame 256")
+					   .arg(reported.isEmpty() ? QStringLiteral("a match") : reported)));
 }
 
 // The full-sequence check must reject exactly what the stride loop's assertion
