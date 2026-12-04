@@ -84,6 +84,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-134.r1/logs
 | GREEN build | `cmake --build build --target zene MidiCommandBindingsTest MidiCommandBindingsGuiTest MidiWorkflowBindingsTest RecordingPassTest PerformViewTest -j4` | `build-3-green.log` | 0 |
 | GREEN run | `ctest -R '^MidiCommandBindingsTest$' --output-on-failure` | `test-2-green.log` | 0 (1/1 passed) |
 | family build (the missing GUI target) | `cmake --build build --target MidiWorkflowBindingsGuiTest -j4` | `build-4-family.log` | 0 |
+| family run before that build (5 passed, 1 "Not Run": binary absent) | `ctest -R '^(MidiCommandBindingsTest\|MidiCommandBindingsGuiTest\|MidiWorkflowBindingsTest\|MidiWorkflowBindingsGuiTest\|RecordingPassTest\|PerformViewTest)$' --output-on-failure` | `test-3-family.log` | 8 - see the note below |
 | family run | `ctest -R '^(MidiCommandBindingsTest\|MidiCommandBindingsGuiTest\|MidiWorkflowBindingsTest\|MidiWorkflowBindingsGuiTest\|RecordingPassTest\|PerformViewTest)$' --output-on-failure` | `test-4-family.log` | 0 (6/6 passed) |
 | 4b patch | `git diff -- src/core/LaunchBindings.cpp src/core/ControlCommandsLaunchBindings.cpp > .../logs/fix.patch` | `fix.patch` (49 lines) | 0 |
 | 4b reverse | `git apply -R /home/kruzzzzy/.config/kads/zene/state/runs/new-p23-134.r1/logs/fix.patch` | `4b-revert.log` | 0 |
@@ -93,9 +94,11 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-134.r1/logs
 | 4b GREEN build | `cmake --build build --target zene MidiCommandBindingsTest MidiCommandBindingsGuiTest MidiWorkflowBindingsTest MidiWorkflowBindingsGuiTest RecordingPassTest PerformViewTest -j4` | `build-6-restored.log` | 0 |
 | 4b GREEN run | `ctest -R '^MidiCommandBindingsTest$' --output-on-failure` | `test-6-green-restored.log` | 0 (1/1 passed) |
 | 4b GREEN family | same `ctest -R` family as above | `test-7-family-restored.log` | 0 (6/6 passed) |
+| slot-by-slot GREEN run of the binary | `cd build/tests && ./MidiCommandBindingsTest` | `test-8-slots-green.log` | 0 (15 passed, 0 failed) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log`, `gates-2-precommit.log` | 0 (8/8 PASS, both runs) |
 | completion check before the commit (expected FAILs: nothing committed, no report) | `python3 .../submit_check.py <worktree> new-p23-134` | `submit-check-0-prewrite.log` | 1 |
-| completion check after commit `e18f794d1b6f9c14234de7569c9b124601ea0cbb` | `python3 .../submit_check.py <worktree> new-p23-134` | `submit-check-1.log` | 0 (`RESULT: PASS - submit`) |
+| completion check at the fix commit `e18f794d1b6f9c14234de7569c9b124601ea0cbb` | `python3 .../submit_check.py <worktree> new-p23-134` | `submit-check-1.log` | 0 (`RESULT: PASS - submit`) |
+| completion check at the report commit `ef75d59942a251e63a126d9a5a04a77457e54c65`; the commits after it are report-only and change no product code | `python3 .../submit_check.py <worktree> new-p23-134` | `submit-check-2.log` | 0 (`RESULT: PASS - submit`) |
 
 Failing assertions, RED run without the product change (`test-1-red.log` and `test-5-red-reverted.log` are identical):
 
@@ -111,7 +114,13 @@ Totals: 13 passed, 2 failed, 0 skipped, 0 blacklisted, 1152ms
 ```
 
 The reverted tree held only `M tests/src/core/MidiCommandBindingsTest.cpp`, so the failing run has no product change in
-it (`4b-revert.log`). With the patch restored all three new slots pass, and 13/13 slots of the binary pass.
+it (`4b-revert.log`). With the patch restored the binary reports `Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted`
+(`test-8-slots-green.log`, run directly from `build/tests`, exit 0), including the three new slots.
+
+One intermediate family run is in the logs and failed for a build reason, not a product one: `test-3-family.log`
+(exit 8) ran six tests before `MidiWorkflowBindingsGuiTest` was built in this tree, so ctest reported that target as
+"Not Run - Could not find executable". After `build-4-family.log` (exit 0) built it, the same six tests passed
+(`test-4-family.log`, exit 0, 6/6).
 
 Gates (`gates-1.log`): fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology,
 doc-figures, complexity ("no new item in your files") and file-length ("no new item in your files") - `RESULT: PASS`,
