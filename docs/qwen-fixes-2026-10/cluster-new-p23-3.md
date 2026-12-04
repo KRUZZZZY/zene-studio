@@ -132,11 +132,18 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-3.r1/logs`.
   `<markers>` element were not modified.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable; the verdict is
   FIXED, with the RED run above showing the no-op step before the change.
-- **Sibling commands in the changed command file (`marker.*`).** `marker.list` and
-  `marker.jump` are `NotMutating` rows and never call `recorded()`; `marker.add`
-  always adds a marker with its own id (a real change); `marker.remove` refuses an
-  absent id before `recorded()`; `marker.set` is the fixed path. All five keep
-  their behaviour for a real change.
+- **Sibling commands in the changed command file (`marker.*`, and the `transport.*`
+  commands this file reaches).** `marker.list` and `marker.jump` are `NotMutating`
+  rows and never call `recorded()`; `marker.add` always adds a marker with its own
+  id (a real change); `marker.remove` refuses an absent id before `recorded()`;
+  `marker.set` is the fixed path. All five keep their behaviour for a real change.
+  `transport.*` appears in this file only as a command a marker can RUN
+  (`marker.jump` invokes `transport.seek` at `:237`; a marker action such as
+  `transport.set_tempo` is stored and validated by `readMarkerAction`/`actionArgsAreRunnable`).
+  The fix only decides whether the marker-list edit itself records a step; it does
+  not touch those handlers, their arguments or how they are invoked, so every
+  `transport.*` sibling is unaffected (`SessionPerformTest` and `marker.jump` in
+  `ProjectMarkersTest` still pass: `test-green-1.log`, 5/5).
 - **Realtime.** Nothing here runs on the audio thread: `marker.*` handlers are
   registered `mutating` with `requiresEngine`, are invoked from the control thread
   (the registry's dispatch), and the added comparison allocates nothing (two
