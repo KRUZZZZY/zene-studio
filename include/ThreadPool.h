@@ -37,6 +37,7 @@
 #include <future>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace lmms {
 //! A thread pool that can be used for asynchronous processing.
@@ -54,7 +55,9 @@ public:
 		using StoredCallable = std::decay_t<Fn>;
 		using CallableReference = std::conditional_t<std::is_lvalue_reference_v<Fn>, StoredCallable&, StoredCallable&&>;
 		using ArgumentTuple = decltype(std::make_tuple(std::declval<Args>()...));
-		using ReturnType = decltype(std::apply(std::declval<CallableReference>(), std::declval<ArgumentTuple&&>()));
+		using ArgumentIndexes = std::index_sequence_for<Args...>;
+		using ReturnType = decltype(invokeStored<Args...>(std::declval<CallableReference>(),
+			std::declval<ArgumentTuple&>(), ArgumentIndexes{}));
 
 		auto promise = std::make_shared<std::promise<ReturnType>>();
 		auto task = std::packaged_task<void()>{[promise, fn = std::forward<Fn>(fn),
@@ -64,11 +67,11 @@ public:
 			{
 				if constexpr (std::is_lvalue_reference_v<Fn>)
 				{
-					return std::apply(fn, std::move(args));
+					return invokeStored<Args...>(fn, args, ArgumentIndexes{});
 				}
 				else
 				{
-					return std::apply(std::move(fn), std::move(args));
+					return invokeStored<Args...>(std::move(fn), args, ArgumentIndexes{});
 				}
 			};
 
@@ -106,6 +109,31 @@ public:
 	static auto instance() -> ThreadPool&;
 
 private:
+	//! The category an argument enqueued as `Arg` and stored as `Stored` is passed back in:
+	//! an lvalue when it was enqueued as one and the stored value still has that category,
+	//! otherwise an rvalue, so a move-only argument is still moved into the callable.
+	template <typename Arg, typename Stored>
+	using StoredArgumentForward = std::conditional_t<std::is_lvalue_reference_v<Arg>
+			&& std::is_same_v<std::remove_cvref_t<Arg>, Stored>,
+		Arg, Stored&&>;
+
+	//! Invokes `fn` with the arguments stored in `args`. A callable that accepts them as rvalues
+	//! gets them moved; one that does not (an ordinary copied argument taken by non-const lvalue
+	//! reference, say) gets each argument back in the category it was enqueued with.
+	template <typename... Args, typename Callable, typename Tuple, size_t... I>
+	static auto invokeStored(Callable&& fn, Tuple& args, std::index_sequence<I...>) -> decltype(auto)
+	{
+		if constexpr (std::is_invocable_v<Callable, std::tuple_element_t<I, Tuple>&&...>)
+		{
+			return std::apply(std::forward<Callable>(fn), std::move(args));
+		}
+		else
+		{
+			return std::invoke(std::forward<Callable>(fn),
+				static_cast<StoredArgumentForward<Args, std::tuple_element_t<I, Tuple>>>(std::get<I>(args))...);
+		}
+	}
+
 	//! The worker count a pool may run with. Hardware concurrency is allowed to report zero,
 	//! and a pool without workers would never run its queued tasks.
 	static auto workerCount(size_t hardwareConcurrency) -> size_t
