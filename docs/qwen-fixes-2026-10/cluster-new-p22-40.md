@@ -73,6 +73,8 @@ was run this session; exit codes are copied from the logs or from the shell that
 | Rebuild after restore | `cmake --build build --target ControlNoteExpressionCommandsTest -j4 > .../build-4-restored.log 2>&1` | `BUILD_EXIT=0`; recompiles `ControlCommandsNoteExpression.cpp.o` |
 | Slot after restore | `./ControlNoteExpressionCommandsTest expressionStreamRefusesBooleanTickAndValue` | `SLOT_EXIT=0` (`test-6-slot-restored.log`) |
 | Family after restore | `ctest -R ControlNoteExpressionCommandsTest --output-on-failure` | `CTEST_EXIT=0`, 1/1 passed (`test-7-family-restored.log`) |
+| Scope gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-40 > .../feature-check-1.log 2>&1` | `EXIT=0`; all eight rows PASS (`feature-check-1.log`) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-40 new-p22-40 > .../submit-check-1.log 2>&1` | `EXIT=0`; `RESULT: PASS - submit` (`submit-check-1.log`, at commit `2210ecbf8a`) |
 
 There is no product patch to reverse for procedure step 4b, because the verdict is not-real and no
 product line changed. I proved the test can fail instead by injecting the code shape the finding
