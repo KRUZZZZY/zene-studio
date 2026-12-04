@@ -80,6 +80,12 @@ private slots:
 	void initTestCase()
 	{
 		QVERIFY2(m_dir.isValid(), "no temporary directory for the browser fixtures");
+		// Point the store at a file inside the temporary tree BEFORE any case tags
+		// anything: the default path is the user's own browser-tags.json, and a tag
+		// written there outlives the run with a dead temporary path in it.
+		QVERIFY2(BrowserTagStore::instance().openAt(
+			QDir(m_dir.path()).filePath(QStringLiteral("browser-tags.json"))),
+			qPrintable(BrowserTagStore::instance().lastError()));
 		m_wave = writeFixture(m_dir.path(), QStringLiteral("kick_48k.wav"), WaveSpec());
 		writeText(QDir(m_dir.path()).filePath(QStringLiteral("notes.txt")),
 			QStringLiteral("not audio"));
@@ -91,6 +97,23 @@ private slots:
 		// Leave the store pointed at a file inside the temporary tree, so nothing
 		// outside it is read or written by the rest of this process.
 		BrowserTagStore::instance().openAt(QDir(m_dir.path()).filePath(QStringLiteral("done.json")));
+	}
+
+	//! Every tag and category this file writes belongs to the temporary tree.
+	//! A case that tags before the store is redirected files the tag in the
+	//! user's own browser-tags.json, where an entry for a dead temporary path
+	//! outlives the run - so the redirect is asserted before any case tags.
+	void theStoreFileIsInsideTheTemporaryTree()
+	{
+		const QString storePath = BrowserTagStore::instance().storePath();
+		QVERIFY2(storePath != browserTagStorePath(),
+			"the fixture points the tag store at the user's own file");
+		QCOMPARE(QFileInfo(storePath).absolutePath(), m_dir.path());
+		// The redirect is live: a tag written now reaches that file, so the cases
+		// that follow have somewhere inside the temporary tree to persist to.
+		QString why;
+		QVERIFY2(BrowserTagStore::instance().add(m_wave, QStringLiteral("guard"), &why), qPrintable(why));
+		QVERIFY2(QFileInfo::exists(storePath), "the tag was not written to the fixture's store");
 	}
 
 	//! A query matches on the name, on a tag and - with 'probe' - on the embedded
