@@ -58,6 +58,7 @@ struct WheelGesture
 	QElapsedTimer since;
 	double remainder = 0.0;
 	bool remembered = false;
+	int startValue = 0;  //!< the zoom the gesture started at, in the walk while remembered
 };
 WheelGesture s_wheel;
 
@@ -161,12 +162,21 @@ void zoomAround(SongEditor* editor, int value, tick_t anchor)
 namespace
 {
 
-//! Record the extent the gesture's first effective turn started from, once per gesture.
-void recordWheelStart(int before)
+//! Record the extent the gesture's first effective turn started from, once per gesture. A gesture that comes
+//! back to that extent leaves nothing to go back to, so its entry comes off again: without this, a notch in and
+//! a notch out would make arrangement.zoom_back answer the zoom the view is already at (new-p14-396).
+void recordWheelStart(int before, int after)
 {
-	if (s_wheel.remembered) { return; }
+	if (s_wheel.remembered)
+	{
+		if (s_wheel.startValue != after) { return; }
+		if (!s_history.isEmpty() && s_history.last() == s_wheel.startValue) { s_history.removeLast(); }
+		s_wheel.remembered = false;
+		return;
+	}
 	remember(before);
 	s_wheel.remembered = true;
+	s_wheel.startValue = before;
 }
 
 //! One wheel turn, @a idleMs after this gesture's previous turn: WheelBurstMs or more of it ends the gesture.
@@ -184,7 +194,7 @@ void wheelTurn(SongEditor* editor, int delta, bool fine, tick_t anchor, int idle
 	IntModel* model = editor->zoomingModel();
 	const int before = model->value();
 	zoomAround(editor, std::clamp(before + whole, model->minValue(), model->maxValue()), anchor);
-	if (model->value() != before) { recordWheelStart(before); }
+	if (model->value() != before) { recordWheelStart(before, model->value()); }
 }
 
 //! The milliseconds since this gesture's previous turn; a gesture yet to turn reads as a pause.
