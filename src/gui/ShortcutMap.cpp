@@ -86,7 +86,7 @@ QList<Binding> bindings(QMenuBar* bar)
 {
 	const QJsonObject chosen = overrides();
 	QList<Binding> out;
-	for (const PaletteEntry& entry : paletteMenuEntries(bar))
+	for (const PaletteEntry& entry : paletteMenuEntries(bar, true))
 	{
 		if (entry.action.isNull()) { continue; }
 		Binding binding;
@@ -107,7 +107,7 @@ QList<Binding> bindings(QMenuBar* bar)
 void apply(QMenuBar* bar)
 {
 	const QJsonObject chosen = overrides();
-	for (const PaletteEntry& entry : paletteMenuEntries(bar))
+	for (const PaletteEntry& entry : paletteMenuEntries(bar, true))
 	{
 		if (!entry.action.isNull()) { applyTo(entry, chosen); }
 	}
