@@ -224,6 +224,27 @@ list file still ends with a newline.
    Not applicable: the verdict is FIXED, and the defect was measured before the change
    (test-1.log, test-3.log) and after reverting the fix (test-7.log).
 
+## Pre-submit check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-237`
+(EXIT 0, `logs/submit-1.log`), copied:
+
+```text
+PRE-SUBMIT CHECK for new-p16-237
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p16-237.md
+  PASS  tests added or changed - tests/src/gui/BrowserDragUrlTest.cpp
+  PASS  gates (feature_check.py)
+ASK (answer each in the report's 'Self-check' section, with the evidence):
+  ?     The regression test FAILS with your product change reverted and PASSES with it (exit codes).   -> Self-check 1
+  ?     The test is deterministic: no wall-clock timing, sleeps or races ...                            -> Self-check 2
+  ?     The fix is at the cause and complete: every caller and sibling ...                             -> Self-check 3
+  ?     No collateral damage: old projects and saved data still load as before ...                     -> Self-check 4
+  ?     If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) ...                   -> Self-check 5
+RESULT: PASS - submit
+```
+
 ## Other findings
 
 - Six in-tree plug-in views keep their own hand-rolled copy of the old gate instead of calling
