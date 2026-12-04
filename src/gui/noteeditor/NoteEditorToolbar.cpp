@@ -385,8 +385,16 @@ void NoteEditor::buildLaneChooser()
 	m_laneBox->setToolTip(m_laneBox->currentText());
 	connect(m_laneBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
 		[this](int index) {
-			m_laneBox->setToolTip(m_laneBox->itemText(index));
 			const QVariant data = m_laneBox->itemData(index);
+			// A separator carries no data, so it names neither a lane's number nor a controller's id: an index
+			// that lands on one (or on no item at all) is not a lane change. Keep the lane as it is and put the
+			// box back on the item that shows it, so the box never draws a blank where the editor reports a lane.
+			if (!data.isValid())
+			{
+				setControllerLane(m_state.controllerLane);
+				return;
+			}
+			m_laneBox->setToolTip(m_laneBox->itemText(index));
 			if (data.userType() == QMetaType::QString) { setControllerLane(data.toString()); return; }
 			setControllerLane(QString());
 			setLane(static_cast<NoteLane>(data.toInt()));
