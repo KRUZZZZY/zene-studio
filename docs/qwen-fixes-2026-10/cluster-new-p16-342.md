@@ -35,6 +35,11 @@ Cases: finite scale still builds 1 span/1 reader (control); NaN, +inf, -inf, 1e3
 - Not verified: TSan (not available locally); `-Wconversion` etc. beyond what the build showed.
 
 ## Self-check
+- RED/GREEN: with the fix reverted the test FAILED (ctest EXIT=8, red-test-1.log); with it applied it PASSED (EXIT=0, green-test-2.log). Both builds exit 0, so the red is a behaviour failure, not a build failure.
+- Deterministic: no clock, sleep, thread or race; fixed doubles (NaN, +-inf, 1e300, 100.0) injected straight into `create()`/`configure()`, a temp WAV fixture, offscreen engine.
+- Complete: callers of `create()` = SamplePlayHandle.cpp:634 only; siblings of the same `llround` conversion in CompSlip.cpp (`addSpan`, `segmentFrames`) share one helper; `configure`/`setWhole` store values only. SamplePlayHandle.cpp:630 is listed under Other findings.
+- No collateral: no saved data or project format touched; the check only rejects a scale that is non-finite, <= 0 (already rejected) or whose tick product is >= 2^62 or negative, which no real clip reaches (ticks are int, scale is frames per tick); a sane scale is covered by the control case and the 4 neighbouring tests.
+- Verdict is REAL, so no ALREADY-FIXED/FALSE-POSITIVE reference is needed.
 - Reachability: whether the engine can currently produce a NaN `framesPerTick` was not established; the fix is at the function's contract, which is what the finding asks.
 - Realtime: no new allocation, lock, wait or logging; `create()` (control thread) and the helper only do arithmetic.
 - Registration: new test in fork-sources.txt/all-sources.txt/CMakeLists; list files end with a newline.
