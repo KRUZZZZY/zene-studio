@@ -110,10 +110,20 @@ void streamLine(const QString& line)
 
 void ScriptEngine::logMessage(const QString& message)
 {
+	bool streamMessage = false;
 	bool reportCaptureLimit = false;
 	{
 		QMutexLocker locker(&m_stateMutex);
+		// Read before the append: the line that trips the limit is still output,
+		// the notice follows it, and nothing after the notice is. Without this
+		// the console would carry the whole flood the limit exists to stop, one
+		// line at a time, into Qt's message handler.
+		streamMessage = !m_logCapture.limitReached();
 		reportCaptureLimit = m_logCapture.append(m_logMessages, message);
+	}
+	if (!streamMessage)
+	{
+		return;
 	}
 	emit logged(message);
 	// The console is the part a script author sees while debugging: without it

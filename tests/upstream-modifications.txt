@@ -99,7 +99,9 @@ include/MixerView.h	040/m3-registry-actions (2026-09-29, M3.7): refreshVcaStrips
 include/RetroMidiRing.h	BUG-MIDI-004: snapshot writer quiescence prevents non-atomic slot races; covered by RetroMidiRingTest.
 plugins/Eq/EqFilter.h	new-p9-120: clamp peak EQ coefficient calculation below Nyquist and bypass unsafe sine/hyperbolic cases so audio coefficients stay finite at the rate boundary; the regression is tests/src/plugins/EqFilterTest.cpp
 include/ScriptConsole.h	cluster new-p10-365: add the per-run CaptureBuffer interface for bounded retained script output
+include/ScriptConsole.h	cluster new-p14-287: expose limitReached() so the console stops streaming once the capture buffer has dropped a line, instead of carrying output the limit exists to stop
 src/core/ScriptConsole.cpp	cluster new-p10-365: enforce capture character/line limits, add one truncation notice, and route ScriptEngine log messages through the console
+src/core/ScriptConsole.cpp	cluster new-p14-287: ScriptEngine::logMessage stops emitting and streaming at the truncation notice, so the output limits limit the streamed output too; covered by ScriptStabilisationTest
 src/gui/RowTableView.cpp	BUG new-p9-399: use the row delegate as the table default so rows inserted after setModel keep its painting and focus behavior; covered by tests/src/gui/RowTableViewTest.cpp.
 src/core/midi/MidiAlsaSeq.cpp	BUG-MIDI-003: drain ALSA output only on sequencer thread; covered by MidiOutQueueTest. Q3244: the refused push (the queue's only failure) is handled and documented instead of being folded into the wake condition; the note-off it used to lose is kept by MidiOutQueue's note-off reserve, covered by MidiOutQueueTest.
 include/MidiAlsaRaw.h	Q050-488: atomic quit flag (was volatile bool), the wake self-pipe, and the protected stopWorker()/private close helpers the cooperative shutdown uses; covered by MidiAlsaRawShutdownTest.

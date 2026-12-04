@@ -57,6 +57,9 @@ public:
 	void reset();
 	//! Append a line or the truncation notice; true only for the first dropped line.
 	bool append(QStringList& messages, const QString& line);
+	//! True once a line has been dropped, after which every later line is dropped
+	//! too: the console stops streaming at the notice, as the buffer stops here.
+	bool limitReached() const { return m_limitReached; }
 	static const QString& truncationNotice();
 	//! The per-run character limit; the single source for the capture cap.
 	static constexpr qsizetype characterLimit() { return 1024 * 1024; }

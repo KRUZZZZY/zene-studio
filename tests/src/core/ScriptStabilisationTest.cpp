@@ -42,6 +42,8 @@
 #include <QDir>
 #include <QFile>
 #include <QMutex>
+
+#include <atomic>
 #include <QMutexLocker>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -294,6 +296,58 @@ assert(string.match(lmms.version(), '^%3%.%4$') ~= nil, 'version is not major.mi
 		// Turning the console off loses nothing but the streamed copy.
 		const QStringList captured = ScriptEngine::instance()->takeLogMessages();
 		QVERIFY2(captured.contains(QStringLiteral("muted-line")), qPrintable(captured.join('|')));
+	}
+
+	/*! The capture limit is the console's limit too: once the buffer has had to
+	 *  drop a line, nothing more is streamed. Otherwise the flood the limit
+	 *  exists to stop still reaches Qt's message handler, line by line.
+	 *
+	 *  Both halves of the output are counted - the installed message handler and
+	 *  the engine's own `logged` signal - so a fix cannot cover only one.
+	 */
+	void streamedOutputStopsAtTheCaptureLimit()
+	{
+		using namespace lmms;
+		LogCapture capture;
+		// DirectConnection runs the slot where logMessage() runs, the script
+		// worker, so the counter is atomic.
+		std::atomic<int> signalled{0};
+		const auto connection = QObject::connect(ScriptEngine::instance(), &ScriptEngine::logged,
+			ScriptEngine::instance(), [&signalled](const QString&) { signalled.fetch_add(1); },
+			Qt::DirectConnection);
+
+		// Far more lines than the capture holds, so the notice is reached inside
+		// the run and what follows it is the output a stream must drop.
+		QString error;
+		const auto result = ScriptEngine::instance()->runString(
+			QStringLiteral("for i = 1, 5000 do print('line ' .. i) end"), &error);
+		const QStringList captured = ScriptEngine::instance()->takeLogMessages();
+		// A new run resets the budget, so streaming has to come back.
+		QString freshError;
+		const auto fresh = ScriptEngine::instance()->runString(
+			QStringLiteral("print('streaming resumed')"), &freshError);
+		QObject::disconnect(connection);
+
+		QVERIFY2(result == ScriptEngine::RunResult::Ok, qPrintable(error));
+		QVERIFY2(fresh == ScriptEngine::RunResult::Ok, qPrintable(freshError));
+		// Premise: the limit really was reached - the buffer ends with the notice.
+		QVERIFY2(!captured.isEmpty()
+				&& captured.last() == ScriptConsole::CaptureBuffer::truncationNotice(),
+			qPrintable(captured.join('|')));
+
+		QStringList console;
+		for (const QString& message : capture.messages())
+		{
+			if (message.startsWith(QStringLiteral("lua: "))) { console << message; }
+		}
+		// Every retained line was streamed as it was appended, so was the line
+		// whose append produced the notice instead, and the fresh run's one.
+		const int expected = static_cast<int>(captured.size()) + 2;
+		QCOMPARE(static_cast<int>(console.size()), expected);
+		QCOMPARE(signalled.load(), expected);
+		QCOMPARE(static_cast<int>(console.count(QStringLiteral("lua: ")
+				+ ScriptConsole::CaptureBuffer::truncationNotice())), 1);
+		QCOMPARE(console.last(), QStringLiteral("lua: streaming resumed"));
 	}
 
 	// -----------------------------------------------------------------------
