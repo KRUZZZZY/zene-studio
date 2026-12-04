@@ -1975,6 +1975,8 @@ ENDIF()
 # Ableton Link (WF-051, docs/LINK-SYNC.md): the follower's beat-grid arithmetic and its
 # realtime rule. Every build: the follower compiles against the stub session without Link.
 LIST(APPEND LMMS_TESTS src/core/LinkPhaseLockTest.cpp)
+# Cluster 5088: the engine phase LinkSyncEngine reports is in quarter-note beats outside 4/4 too.
+LIST(APPEND LMMS_TESTS src/core/LinkEnginePhaseTest.cpp)
 # Q050-024 (docs/LINK-AUDIO.md): the PCM stream between instances - codec, ring, loopback exchange,
 # the audio thread's allocation count, a 3 s two-thread stress, the registered commands. Loopback only.
 LIST(APPEND LMMS_TESTS src/core/LinkAudioStreamTest.cpp)

@@ -476,12 +476,13 @@ double LinkSyncEngine::enginePhaseBeats() const
 	{
 		return 0.0;
 	}
-	const int ticksPerBar = song->ticksPerBar() > 0 ? song->ticksPerBar() : DefaultTicksPerBar;
-	const qint64 ticks = static_cast<qint64>(song->getPlayPos().getTicks());
-	const double bars = static_cast<double>(ticks % ticksPerBar) / ticksPerBar;
-	// Bars to beats at this model's rate (include/LinkSync.h, BeatsPerBar),
-	// then wrapped into the quantum.
-	return wrapPhase(bars * link::BeatsPerBar, static_cast<double>(m_quantum));
+	// A Link beat is a quarter note (DefaultTicksPerBar / 4 ticks), whatever the
+	// song's time signature: count quarter notes from the playhead, not a
+	// fraction of the song bar (a 3/4 bar is three beats, not four), then wrap
+	// into the quantum - the same arithmetic as AbletonLinkBridge::enginePhase.
+	constexpr double TicksPerBeat = DefaultTicksPerBar / 4.0;
+	const double beats = static_cast<double>(song->getPlayPos().getTicks()) / TicksPerBeat;
+	return wrapPhase(beats, static_cast<double>(m_quantum));
 }
 
 void LinkSyncEngine::ensureTransport()
