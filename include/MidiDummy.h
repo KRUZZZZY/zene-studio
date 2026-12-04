@@ -54,6 +54,12 @@ public:
 		return QString(); // no configuration settings
 	}
 
+	//! No device behind this client: sendByte() discards every byte (MidiClient::hasOutputDevice).
+	bool hasOutputDevice() const override
+	{
+		return false;
+	}
+
 
 protected:
 	void sendByte( const unsigned char ) override

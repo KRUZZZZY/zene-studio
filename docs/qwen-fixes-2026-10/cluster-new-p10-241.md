@@ -1,152 +1,150 @@
-FALSE-POSITIVE
+FIXED
 
-# Cluster new-p10-241: "the dummy MIDI client can report the clock as ready"
+# Cluster new-p10-241: the dummy MIDI client reported the clock as ready
 
 Branch `bugs/qwen-new-p10-241`, base `8e48d6bd35`. Finding: BUG 5, "The dummy MIDI client can report the clock as
-ready", `src/core/MidiClock.cpp:221` (historical line numbers), confidence medium, tier `new:needs_context`.
+ready", `src/core/MidiClock.cpp:221` (historical line numbers), confidence medium, tier `new:needs_context`. Round 1
+of this lane returned FALSE-POSITIVE and was sent back: the reviewer was right, and this round fixes the defect.
 
-## The code the finding points at, as this branch has it
+## Verdict and root cause
 
-- `src/core/MidiClock.cpp:250-268` (`masterPortReady()`): false when there is no output port or it is disabled
-  (`:253`); **true for any raw client** (`:258-261`, `if (midi->isRaw()) { return true; }`); otherwise true only
-  when one of the port's writable destinations is subscribed (`:262-267`).
-- `src/core/MidiClock.cpp:167-232` (`setMasterEnabled()`): refuses only when `client()` is null (`:174-184`) or the
-  client cannot take an output port (`:185-194`); any non-null client is accepted, which is what the finding
-  reports.
-- `include/MidiDummy.h:41-61`: the dummy's `name()` is "Dummy (no MIDI support)", `probeDevice()` is empty and
-  `sendByte()` discards the byte, so no byte it is handed leaves the machine. The finding's factual observation is
-  correct.
-- `src/core/AudioEngine.cpp:802-806`: a render-only engine (every headless run and every `Engine::init(true)` test)
-  installs `MidiDummy`, and `tryMidiClients()` falls back to it when no backend opens
-  (`src/core/AudioEngine.cpp:2414-2429`). The dummy is not an accident: it is the client a no-MIDI build has.
+REAL. `MidiClock::masterPortReady()` (`src/core/MidiClock.cpp:250-271`) treated `isRaw()` as "this client has a
+device": any raw client with an enabled port was ready. `MidiDummy` inherits `MidiClientRaw`, and its `sendByte()`
+discards every byte (`include/MidiDummy.h:59-61`) while `probeDevice()` is empty (`:47-50`) - there is no device. On
+a build with no MIDI backend the engine installs exactly that client (`src/core/AudioEngine.cpp:802-806`, and
+`tryMidiClients()`'s fallback at `:2414-2429`), so:
 
-## Why the reported value is the intended contract, not a defect
+- `clock.get_state` and the `clock.master_set` reply reported `master.port_ready: true` with nothing able to leave
+  the machine (`src/core/MidiClockState.cpp:73`, `src/core/ControlCommandsClock.cpp:295`); and
+- `clockSyncProblem()` (`src/core/ControlCommandsSessionAudioRecord.cpp:186-200`) admitted a `clock_sync` take,
+  arming a recording that claims to drive an external device's START/STOP with no device present.
 
-1. **`port_ready` is published as a subscription report, not a delivery claim.**
-   `src/core/ControlCommandsClock.cpp:248-250` (the text `clock.get_state` carries in
-   `tools/mcp-zene-control/zene_control/commands_snapshot.json:6844`) defines it as "the port it sends on and
-   **whether that port is subscribed to a client destination**". `include/MidiClock.h:323-324` says the same:
-   "True when an output port exists AND it is subscribed to a client port."
-2. **The raw rule is stated, and names the dummy.** `include/MidiClock.h:325-332`: "A RAW client (ALSA Raw-MIDI,
-   JACK, OSS, sndio, the dummy) has ONE device and no destination ports to name, so any name is accepted there:
-   that is the rule `masterPortReady()` already applies to a raw port". The implementation is the sentence beside
-   it (`src/core/MidiClock.cpp:254-260`). The finder read the same branch; the disagreement is about what the
-   field means, and the field's own documentation says "subscribed", not "delivered".
-3. **The delivery limit the finding describes is stated in the product's docs, next to this feature.**
-   `docs/KNOWN-LIMITATIONS.md:1300-1302`: "**the bytes reach a MIDI device only where a real backend is open** — a
-   headless run reports what the engine PRODUCED (the message counters and the bounded monitor `clock.get_state`
-   returns ...), NOT what an external instrument received". `clock.get_state` carries exactly those
-   (`src/core/MidiClockState.cpp:75-89`: `emitted_total`, `emitted`, `last_emitted`, `monitor`).
-4. **The no-device fact is reported, by the command that owns it.** `midi.device_list` returns `client`
-   (`src/core/ControlCommandsSettings.cpp:414-430`) and its own description says: "With no MIDI backend open the
-   client is the dummy one and both port lists are empty, which is reported as such rather than as an error"
-   (`:414-417`). So "no output device" is already answerable from the agent surface; it is simply not what
-   `master.port_ready` is for.
-5. **`setMasterEnabled()` accepting any non-null client is the documented contract, and the dummy is the intended
-   fallback client.** `include/MidiClock.h:308-311`: it "Answers false ... when the engine has no MIDI client to
-   send through" — the absence of a client, not the capability of the client. `include/MidiDummy.h:41-49` exists so
-   an engine without MIDI still runs, and `src/core/MidiClock.cpp:167-232` creates its output port on it.
+Round 1 argued the value was the published "subscribed" contract. That reading does not survive its consumer:
+readiness is the admission test for telling an external device to start and stop, so a client that cannot send must
+not report it.
 
-## What the proposed fix would change outside the bug (checked, not assumed)
+## The fix (at the cause)
 
-The proposed change is that the dummy "reports the master as unavailable". Every consumer of
-`masterPortReady()` was read:
+| File | Change |
+|---|---|
+| `include/MidiClient.h:98-109` | new `virtual bool hasOutputDevice() const { return true; }` - whether a client can carry output to a device at all, which `isRaw()` cannot answer because the dummy shares raw with the device-backed clients. Comment says why. |
+| `include/MidiDummy.h:57-61` | `hasOutputDevice()` override `false`: no device, `sendByte()` discards. |
+| `src/core/MidiClock.cpp:250-271` | `masterPortReady()` asks it FIRST (`:254-259`): `if (midi != nullptr && !midi->hasOutputDevice()) { return false; }`, then keeps the raw-with-a-device rule and the sequencer subscription rule unchanged. A subscribed NAME on the dummy does not bypass it (the check is before the writable-port loop). |
+| `include/MidiClock.h:323-334` | the contract text now says what the function does: false on a client with no device; the raw rule applies to raw clients that HAVE one, and naming no destinations (the dummy included) is about configuration memory, not readiness. |
+| `src/core/ControlCommandsSessionAudioRecord.cpp:186-212` | the refusal now tells the two reasons apart: no output device says so and points at `settings.set audioengine/mididev` (what `midi.device_list` reports); a client that can send but has nothing subscribed keeps the existing "name the external synth's port" text. No new command, no schema change. |
 
-| Consumer | file:line | what a flipped value does |
+Callers and siblings checked (grep over `src/`, `include/`): `hasOutputDevice()` has exactly these two product call
+sites; `masterPortReady()` has exactly two consumers - the state report (`src/core/MidiClockState.cpp:73`, which the
+Edit-menu line reads, `src/gui/MidiClockMenu.cpp:187-199`) and the clock-sync admission above. `setMasterEnabled`,
+`restoreMaster`, `masterPortProblem` and `clock.master_set` are unchanged, so a recorded undo step still restores a
+name, and `midi.device_list` (`src/core/ControlCommandsSettings.cpp:407-430`) is untouched. The other 42 `session.*`
+commands (`session.record_slot_land/_status`, `stop_slot`, `launch_slot`, …) never read readiness or the client
+capability; only `session.record_slot`'s `clock_sync` arm does, through `clockSyncProblem()`.
+
+## Behaviour preserved (definition of done, item 4)
+
+- **A raw client with a device stays ready**: ALSA Raw-MIDI, JACK, OSS and sndio all keep `hasOutputDevice() ==
+  true` (base) and the raw branch, so an enabled port is ready there exactly as before -
+  `MidiClockCaptureOutputTest::aRawClientWithAnOutputDeviceIsReportedReady`.
+- **Destination names are unchanged**: the dummy still accepts and stores any name (`clock.master_set` answers ok,
+  `masterPort()` and `masterSubscribedTo()` agree) - `MidiClockCaptureOutputTest::aRawClientKeepsANameItHasNoDestinationsFor`
+  untouched and passing, plus the name half of the new dummy slot.
+- **A sequencer client that offers a destination stays ready once it is the clock's client**: the existing slot keeps
+  both halves and now reads the reply against the client the clock actually keeps
+  (`anUnknownMasterDestinationIsRefusedRatherThanEnabled`).
+- **No saved data changes**: nothing is persisted by this path; no project field, no save format, no command id,
+  description or schema (`ControlCommandsSnapshot` passes unchanged).
+- **Undo**: `clock.master_set` still records one step restoring the flag and the subscription; the refused clock-sync
+  take records nothing (it returns before `control::addUndoStep`, as before).
+- **Realtime**: nothing added to the audio thread - `hasOutputDevice()` is a constant query read from
+  `masterPortReady()`/`clockSyncProblem()`, both control-thread; the render path (`emitMessage`/`emitPulses`) is not
+  touched, so no allocation, lock, wait or log was added anywhere on it.
+
+## Test matrix
+
+| Path | Case | Where |
 |---|---|---|
-| `clock.master_set` reply / `clock.get_state` | `src/core/MidiClockState.cpp:73`, `src/core/ControlCommandsClock.cpp:295` | the reply's own `port_ready` becomes false on every no-MIDI machine |
-| Edit > MIDI Clock status line | `src/gui/MidiClockMenu.cpp:187-199` | "Clock sending" becomes "Clock sending, no output port" — a text that is wrong in the other direction, because the port exists |
-| `session.record_slot {clock_sync:true}` | `src/core/ControlCommandsSessionAudioRecord.cpp:186-200` | `clockSyncProblem()` refuses the take: clock-synced recording stops working on every machine with no MIDI backend, which is a behaviour change in another feature, not a report change |
-| tests that pin today's behaviour | `tests/src/core/SessionAudioRecordTest.cpp:104-112` (`MasterOn`) and its seven `clock_sync` slots at `:305, :348, :379, :427, :452, :480, :518`; `tests/src/core/MidiClockCaptureOutputTest.cpp:361-381` (`aRawClientKeepsANameItHasNoDestinationsFor`) | they run on `Engine::init(true)`, i.e. on the dummy (`AudioEngine.cpp:805-806`), and pass only while the dummy reads ready; `:361-365` states the raw/dummy rule as the contract |
+| normal (device) | a raw client WITH a device reports ready, through the API and through `clock.get_state` | new `MidiClockCaptureOutputTest::aRawClientWithAnOutputDeviceIsReportedReady` |
+| failure (no device) | the dummy is never ready - enabled port, then an explicitly subscribed name, and the `clock.master_set` reply - while the name is still stored | new `MidiClockCaptureOutputTest::theDummyClientIsNeverReportedReady` |
+| the consumer | with the dummy, `session.record_slot {clock_sync:true}` is REFUSED, the message names the missing output device, and the recorder stays `idle` (nothing armed) | new `SessionAudioRecordTest::aClockSyncedTakeIsRefusedWhenTheClientHasNoOutputDevice` |
+| device-capable feature path | the seven existing clock-sync slots keep every assertion, now through a raw client with a device (`MasterOn`) | `SessionAudioRecordTest` fixture, `:109-143` |
+| GUI path into the same command | the grid's clock-synced steps entry still arms and lands the take, same assertions, fixture attaches the device client | `SessionGridRecordTest::theClockSyncedStepsEntryStartsAndStopsTheClockAndTheGridLandsTheTake` |
+| reconfiguration | destination switching and undo/redo of the subscription unchanged | `MidiClockTest::changingTheClockDestinationUnsubscribesTheOldOne`, `::masterRedoKeepsThePortTheCallKept` (green) |
+| exhaustion | none on this path: no buffer, counter or queue is involved; the check reads one bool | — |
+| audio thread | control-thread queries only; the render path is untouched | `src/core/MidiClock.cpp:250-268` read in full |
+| platforms | `bool` only, no Qt-6-only API, no new file; `MidiDummy` is compiled on every platform | — |
+| saved data | nothing persisted; old projects load and render as before | `src/core/MidiClockState.cpp` is read-only |
 
-Two of those are not cosmetic: the recording refusal and the seven pinned slots. Making the dummy un-ready also
-needs something this lane does not have — a way to give the engine a *device-capable* client inside a test.
-`MidiClock::swapClientForTesting()` swaps the clock's own pointer only (`include/MidiClock.h:388-390`), while
-`setMasterEnabled()`/`outputPort()` build the port on `Engine::audioEngine()->midiClient()`
-(`src/core/MidiClock.cpp:143-165`), and `AudioEngine` has no setter (`include/AudioEngine.h:290-298`). So the
-honest fix here is not "flip the flag": it is a new engine test seam plus a decision to refuse clock-synced takes
-on a no-MIDI build — an owner decision, not a bug fix.
+Fixtures updated without weakening an assertion: `SessionAudioRecordTest::MasterOn` and
+`SessionGridRecordTest`'s clock-synced slot now attach a `RawDeviceClient : MidiClientRaw` (raw, one device) through
+the clock's own `swapClientForTesting()` seam after enabling, because the render-only engine's own client is the
+dummy; and `anUnknownMasterDestinationIsRefusedRatherThanEnabled` keeps its accepted+subscribed half and asserts the
+reply's readiness against both clients (false on the device-less dummy, true on the client that offers the
+destination - two assertions where there was one).
 
-## Test matrix (what a fix would have to satisfy; this branch adds no test because nothing changes)
-
-| Path | Case | Where it lives today |
-|---|---|---|
-| normal | an enabled master on a real backend reports ready (`port_ready:true`) | `MidiClockCaptureOutputTest::anUnknownMasterDestinationIsRefusedRatherThanEnabled`, second half (`:347-358`) |
-| failure | a destination the client does not offer is refused (`not_found`), nothing applied | same slot, first half |
-| exhaustion | none on this path: no buffer, counter or queue is involved in `masterPortReady()` | — |
-| reconfiguration | switching destination unsubscribes the old one; undo replays the subscription | `MidiClockTest::changingTheClockDestinationUnsubscribesTheOldOne`, `::masterRedoKeepsThePortTheCallKept` |
-| raw/dummy | the dummy keeps a name and its port stays enabled | `MidiClockCaptureOutputTest::aRawClientKeepsANameItHasNoDestinationsFor` (`:366-381`) |
-| audio thread | nothing: `masterPortReady()`, `setMasterEnabled()`, `stateJson()` are control-thread calls; the render path only sends | `src/core/MidiClock.cpp:250-268` read in full |
-| platforms | no new API: `bool`/`QString` only, nothing Qt-6-only | — |
-| saved data | nothing persisted by this path; no project field | `src/core/MidiClockState.cpp` is read-only |
-
-## Commands run in this session (all logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-241.r1/logs`)
+## Commands and exit codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-241.r2/logs`)
 
 | Step | Command | EXIT | Log |
 |---|---|---|---|
-| build | `timeout 2700 cmake --build build --target zene SessionAudioRecordTest MidiClockCaptureOutputTest -j4` (from the worktree) | **0** | `build-1.log` |
-| the two tests that pin this behaviour | `cd build/tests && timeout 2400 ctest -R '^(SessionAudioRecordTest\|MidiClockCaptureOutputTest)$' --output-on-failure` | **0** (2/2 passed) | `test-1.log` |
-| gates, base tree | `timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gates-1.log` — every row PASS, `RESULT: PASS` (0 changed files) |
-| gates, with this report | the same command | **0** | `gates-2.log` — every row PASS, `RESULT: PASS` (1 changed file) |
-| completion check | `timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-241` | **0** | `submit-1.log` — `RESULT: PASS - submit`, no FAIL row |
+| RED build | `timeout 2700 cmake --build build --target zene MidiClockCaptureOutputTest SessionAudioRecordTest SessionGridRecordTest -j4` | **0** | `build-red-1.log` |
+| **RED** (test only, product unfixed) | `cd build/tests && timeout 1800 ctest -R '^(MidiClockCaptureOutputTest\|SessionAudioRecordTest\|SessionGridRecordTest)$' --output-on-failure` | **8** | `test-red-1.log`: `theDummyClientIsNeverReportedReady` fails at `MidiClockCaptureOutputTest.cpp(413)` (`'!clock->masterPortReady()' returned FALSE`), `aClockSyncedTakeIsRefusedWhenTheClientHasNoOutputDevice` fails at `SessionAudioRecordTest.cpp(340)`; the device-path and the name slot pass, 2 of 3 binaries red |
+| GREEN build | the same build command | **0** | `build-green-1.log` |
+| GREEN run 1 | the same `ctest -R` | **8** | `test-green-1.log`: the two new slots pass; `anUnknownMasterDestinationIsRefusedRatherThanEnabled` fails at `:373` because the reply is now honestly false on the device-less client - the fixture was made consistent with the new contract (see above) |
+| GREEN build 2 | the same build command | **0** | `build-green-2.log` |
+| **GREEN** | the same `ctest -R` | **0** | `test-green-2.log`: 3/3 passed |
+| family build | `timeout 2700 cmake --build build --target zene MidiClockTest MidiClockSourceTest MidiClockMenuTest SessionAudioRecorderTest -j4` | **0** | `build-family-1.log` |
+| family run | `ctest -R '^(MidiClockTest\|MidiClockCaptureOutputTest\|MidiClockSourceTest\|MidiClockMenuTest\|MidiClockDocsGate\|MidiClockDocsGateSelfTest\|SessionAudioRecordTest\|SessionAudioRecorderTest\|SessionGridRecordTest\|ControlClockCommands\|ControlCommandsSnapshot)$'` | **0** | `test-family-2.log`: 11/11 passed (includes the live `ControlClockCommands` transcript and the `ControlCommandsSnapshot` canary) |
+| Proof: save product patch | `git diff -- include/MidiClient.h include/MidiDummy.h include/MidiClock.h src/core/MidiClock.cpp src/core/ControlCommandsSessionAudioRecord.cpp > logs/fix.patch` | **0** | `fix.patch`, 127 lines |
+| Proof: reverse | `git apply -R logs/fix.patch` | **0** | — |
+| Proof: rebuild reversed | the same build command | **0** | `build-proof-red.log` |
+| **Proof: RED again** | the same `ctest -R` | **8** | `test-proof-red.log`: the two new slots and the reply half fail, the raw-device and name slots pass |
+| Proof: restore | `git apply logs/fix.patch` | **0** | — |
+| Proof: rebuild fixed | the same build command | **0** | `build-proof-green.log` |
+| **Proof: GREEN again** | the same `ctest -R` | **0** | `test-proof-green.log`: 3/3 passed |
+| Gates | `timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gates-1.log` and, after the last comment fix, `gates-2.log`: every row PASS, `RESULT: PASS` |
+| Final family run (after the last comment fix; the report text changed after it) | the family `ctest -R` above | **0** | `test-final-1.log`: 11/11 passed |
 
-`test-1.log` is the evidence that the current value is load-bearing, not an oversight: on the fix branch the
-render-only engine is the dummy (`Engine::init(true)`, `tests/src/core/SessionAudioRecordTest.cpp:139`), and its
-`clock_sync` pairs pass, which requires `MidiClock::masterPortReady()` to be true on the dummy through the raw
-branch at `src/core/MidiClock.cpp:260`. `MidiClockCaptureOutputTest::aRawClientKeepsANameItHasNoDestinationsFor`
-(`:366-381`) additionally pins the dummy as an accepted clock client, and also passed.
-
-Re-run on the committed tree at `7742b28dbe` (this report is the only file the branch adds):
-`timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT **0**
-(`gates-3.log`, every row PASS, `RESULT: PASS`) and
-`timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-241`
-EXIT **0**, `RESULT: PASS - submit`, no FAIL row (`submit-2.log`). The sentence you are reading was added after
-those two runs; it is the only change since, and the same two checks were run once more on the final commit so
-the tree a reviewer opens is one they passed on.
+`build-1.log`/`test-1.log` in the round-1 log folder are the earlier evidence that these slots were green before the
+change; this round's RED/GREEN pair above is the proof required by step 4b.
 
 ## Self-check
 
-- **The regression test FAILS with your product change reverted and PASSES with it.** Not applicable: no product
-  change is made. The verdict is FALSE-POSITIVE, so the closure is a claim-only one (`submit_check.py` accepts it
-  as "claim-only closure: independent QA must verify its cited code/contract"). Nothing was weakened: no test,
-  assertion, gate or ratchet is touched, and `gates-1.log` (base tree, 0 changed files) and `gates-2.log` (with
-  this report) both show every gate PASS, `RESULT: PASS`, EXIT **0**. `submit-1.log` ends `RESULT: PASS - submit`,
-  EXIT **0**, with no FAIL row.
-- **The test is deterministic.** No test was added. The two runs cited above are the existing deterministic tests
-  that pin the behaviour, run once in this session (`test-1.log`, `EXIT=0`).
-- **The fix is at the cause and complete.** No fix. The check performed instead was completeness of the *reason*:
-  every consumer of `masterPortReady()` was read (table above: `MidiClockState.cpp:73`,
-  `MidiClockMenu.cpp:187-199`, `ControlCommandsSessionAudioRecord.cpp:186-200`) plus both pinned tests, and every
-  producer of the value (`MidiClock.cpp:250-268`) and every client-side fact (`MidiDummy.h:41-61`,
-  `AudioEngine.cpp:805-806`, `ControlCommandsSettings.cpp:414-430`) before concluding the value is intended.
-- **No collateral damage.** No limit or check was added, so no caller can be newly rejected. If the strict reading
-  were implemented instead, the concrete collateral is the table above: `clock_sync` takes refused on a no-MIDI
-  build and seven green `SessionAudioRecordTest` slots red.
-- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
-  it.** The intended contract is carried, in the tree, by `include/MidiClock.h:323-332` (readiness = an enabled
-  port, with the raw-client rule that names the dummy), `src/core/ControlCommandsClock.cpp:248-250` and
-  `tools/mcp-zene-control/zene_control/commands_snapshot.json:6844` (`port_ready` = "whether that port is
-  subscribed to a client destination"), and `docs/KNOWN-LIMITATIONS.md:1300-1302` (bytes reach a device only where
-  a real backend is open; a headless run reports what the engine produced). The behaviour is not accidental: it is
-  what `src/core/MidiClock.cpp:254-260` documents and what `tests/src/core/MidiClockCaptureOutputTest.cpp:361-365`
-  pins. The dummy's own identity and the empty port lists are reported by `midi.device_list`
-  (`src/core/ControlCommandsSettings.cpp:414-430`), so "there is no output device" is answerable without changing
-  this field.
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Yes, run both ways
+  this session: reverted (`git apply -R logs/fix.patch`, rebuild `build-proof-red.log` EXIT 0) the run is
+  **EXIT 8** with `theDummyClientIsNeverReportedReady` at `MidiClockCaptureOutputTest.cpp(413)` and
+  `aClockSyncedTakeIsRefusedWhenTheClientHasNoOutputDevice` at `SessionAudioRecordTest.cpp(340)`
+  (`test-proof-red.log`); restored (`git apply logs/fix.patch`, rebuild `build-proof-green.log` EXIT 0) the same run is
+  **EXIT 0**, 3/3 passed (`test-proof-green.log`).
+- **The test is deterministic.** No wall-clock timing, sleep or race: both slots assert the value of pure queries on
+  the clock (`masterPortReady()`, `clock.get_state`) and one command refusal; the device-capable path injects the
+  client through the existing `MidiClock::swapClientForTesting()` seam (`include/MidiClock.h:388-390`) and the
+  device-less path uses the engine's own client, asserted to be the dummy by `midiClientName() == MidiDummy::name()`.
+  No thread, timer or device is waited for; the counters the fixture slots assert are the clock's own monitor.
+- **The fix is at the cause and complete.** The cause is `isRaw()` standing in for "has a device"; the fix is a
+  capability query answered by the one client that has none, asked before the raw rule, and every consumer of the
+  value was walked (table above: state report, GUI line, clock-sync admission) with the admission message split so it
+  names the real reason. Siblings listed by the pre-submit check are the 43 `session.*` commands; only
+  `session.record_slot`'s `clock_sync` arm reads readiness (`ControlCommandsSessionAudioRecord.cpp:195` via
+  `clockSyncProblem()` at `:187`), and every other one is unchanged.
+- **No collateral damage.** Nothing persisted changed, so old projects load as before. The only callers that could be
+  newly refused are clock-synced takes on a build with no MIDI output device - which is the defect, not a legitimate
+  caller: on a client that has a device (every real backend, and the fixtures' `RawDeviceClient`) the same take still
+  arms, proven by the seven green clock-sync slots and the grid slot. A destination name is still accepted and stored
+  on every client.
+- **Skip policy.** No test was skipped: no `QSKIP`, `QEXPECT_FAIL`, `GTEST_SKIP`, `pytest.skip`, `xfail` or `@skip`
+  was added, and the only conditional in the new tests is an assertion.
 
 ## Other findings
 
-1. **Two descriptions of one field disagree.** `tests/control-clock-commands.py:307` calls `port_ready` "whether
-   its port can actually emit", while the command's own description (`src/core/ControlCommandsClock.cpp:249`) and
-   the header (`include/MidiClock.h:323`) say "subscribed". The test only asserts the JSON type
-   (`:307-309`), so nothing enforces the stricter wording; the command description and the header are the
-   published contract. Not changed here — the sentence is another lane's test prose and rewording it would not
-   alter behaviour.
-2. **The comment at `src/core/MidiClock.cpp:254` ("the dummy ... writes to its one device") is literally false for
-   `MidiDummy`**, whose `sendByte()` is empty (`include/MidiDummy.h:59-61`) and whose `probeDevice()` is empty
-   (`:47-50`). The classification (`MidiDummy : MidiClientRaw`) and the behaviour are right; the rationale
-   sentence lumps the dummy in with the device-backed raw clients. A comment-only correction, unrelated to any
-   behaviour, and not made here (this lane changes no product file).
-3. **UX, not a defect:** on a no-MIDI box the Edit > MIDI Clock line reads "Clock sending" while nothing can leave
-   the machine (`src/gui/MidiClockMenu.cpp:192-199`). A third branch naming the dummy backend would be an
-   improvement, but it is a new feature of the status line, it would need the running client in
-   `clock.get_state`, and it is not what this finding reports (which is the value of `port_ready`).
+1. **`ControlReversibilityTranscript` is red in this environment and predates this change.**
+   `test-revtranscript-1.log`: it dies at `tests/control-reversibility-transcript.py:343` on
+   `plugin.load` → `not_found: "the LADSPA host plugin 'ladspaeffect' is not in this build"`, before any clock
+   command; this build tree has no LADSPA host plugin. It was red in the round-1 lane record too
+   (`docs/qwen-fixes-2026-10/cluster-new-p8-151.md`, "Other findings" 2).
+2. **The Edit > MIDI Clock line still says "sending, no output port"** on a device-less client
+   (`src/gui/MidiClockMenu.cpp:196-197`). It is no longer a false claim of delivery, but "no output device" would say
+   it better; that is a wording change to a GUI entry point, needs its own screenshot proof, and is outside this
+   finding.
+3. **`tests/control-clock-commands.py:307` calls `port_ready` "whether its port can actually emit".** With this fix
+   that prose is finally true; before it, only the JSON type was asserted (`:307-309`), which is why the defect went
+   unnoticed by that check. Not changed here.

@@ -37,6 +37,7 @@
 #include <QTemporaryDir>
 #include <QToolButton>
 
+#include <atomic>
 #include <cmath>
 #include <vector>
 
@@ -47,6 +48,7 @@
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "MenuTestSupport.h"
+#include "MidiClient.h"
 #include "MidiClock.h"
 #include "SampleFrame.h"
 #include "SessionScheduler.h"
@@ -65,6 +67,21 @@ ControlResult run(const QString& id, const QJsonObject& args = QJsonObject())
 {
 	return ControlRegistry::instance()->invoke(id, args);
 }
+
+//! A RAW client that HAS an output device (the shape ALSA Raw-MIDI, JACK, OSS and sndio have): raw, one device, no
+//! destination ports to name. The engine's own client in this render-only run is the dummy, which has no device and
+//! is never reported ready (cluster new-p10-241), so the clock-synced slot attaches this one through the clock's own
+//! test seam before it arms the take.
+class RawDeviceClient : public MidiClientRaw
+{
+public:
+	std::atomic<int> bytes{0};
+
+protected:
+	void sendByte(const unsigned char) override { bytes.fetch_add(1); }
+};
+
+RawDeviceClient s_rawDeviceClient;
 
 QString takeState()
 {
@@ -160,6 +177,9 @@ private slots:
 	{
 		QString error;
 		QVERIFY2(MidiClock::instance()->setMasterEnabled(true, QString(), &error), qPrintable(error));
+		// The engine's own client is the dummy here (no output device, never ready), so the clock reads a raw client
+		// with a device through its own seam; the messages and the counters this slot asserts are the clock's own.
+		MidiClient* previousClient = MidiClock::instance()->swapClientForTesting(&s_rawDeviceClient);
 		SessionGridView view;
 		view.refresh();
 		QMenu menu;
@@ -210,6 +230,7 @@ private slots:
 		const ClipSlot& slot = Engine::getSong()->sessionModel().slot(0, 0);
 		QVERIFY(slot.type() == ClipSlot::Type::Audio);
 		QVERIFY(QFileInfo::exists(slot.audioSource()));
+		MidiClock::instance()->swapClientForTesting(previousClient);
 		MidiClock::instance()->setMasterEnabled(false, QString(), nullptr);
 	}
 

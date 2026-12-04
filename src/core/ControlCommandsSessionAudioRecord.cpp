@@ -46,6 +46,7 @@
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "MidiClient.h"
 #include "MidiClock.h"
 #include "RetroAudioCapture.h"
 #include "SampleBuffer.h"
@@ -193,6 +194,17 @@ QString clockSyncProblem()
 	}
 	if (!clock->masterPortReady())
 	{
+		// Two different reasons, told apart rather than folded into one: a client with no output device (the engine's
+		// dummy) cannot be fixed by naming a port, and telling the caller to name one would send it round in circles.
+		AudioEngine* audio = Engine::audioEngine();
+		MidiClient* client = audio != nullptr ? audio->midiClient() : nullptr;
+		if (client != nullptr && !client->hasOutputDevice())
+		{
+			return QStringLiteral("'clock_sync': this instance has no MIDI output device - the engine's MIDI client is the "
+				"dummy one, whose output is discarded - so START and STOP would reach nobody. Choose a real MIDI client "
+				"(settings.set audioengine/mididev; midi.device_list reports the one running) and name the external "
+				"synth's port with clock.master_set 'port', then record again");
+		}
 		return QStringLiteral("'clock_sync': the MIDI clock master has no destination subscribed, so START and STOP would reach "
 			"nobody: name the external synth's port with clock.master_set 'port'");
 	}
