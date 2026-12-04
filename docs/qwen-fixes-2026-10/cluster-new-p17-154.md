@@ -80,6 +80,11 @@ The run passed while comparing nothing. That is the defect.
   a run can point the comparison at a different file. That seam only *chooses*
   the file; it cannot make an absent reference pass.
 
+The patch in step 4b is `git diff -- tests/src/core/RoutingGraphLiveTest.cpp`:
+no `src/` file is involved because the defect is in the equivalence test itself,
+and that file is the whole of the behaviour the guard protects (the patch was
+compared byte-for-byte with the staged commit, `cmp` exit 0).
+
 `tests/src/core/RoutingGraphLiveReferenceGuardTest.cpp` (new, 170 lines) is the
 regression test. It re-runs the live test binary's guarded slot as a child
 (precedent: `tests/src/gui/TrackGripContrastTest.cpp:574-616` does the same) and
@@ -172,7 +177,7 @@ equivalence slot it was introduced for (checked with the fff grep on the tree).
 Siblings of the pattern: `tests/src/core/RoutingGraphScheduleTest.cpp:474-490`
 already fails on a missing reference (`QTest::qVerify(false, …)`) and is
 unchanged and still green (test-3/test-5, `RoutingGraphScheduleTest` Passed);
-`tests/src/core/MixerAbRegressionTest.cpp:186-199` still has the old
+`tests/src/core/MixerAbRegressionTest.cpp:189-200` still has the old
 warn-and-return shape for a *different* asset (`tests/reference/mixer-ab-render.raw`)
 — it is a separate finding, listed under Other findings, not touched here.
 `docs/ROUTING-GRAPH-LIVE.md` states no bootstrap behaviour, so nothing there
@@ -195,7 +200,7 @@ reproduction quoted above.
 
 ## Other findings
 
-* `tests/src/core/MixerAbRegressionTest.cpp:186-199` has the same defect for a
+* `tests/src/core/MixerAbRegressionTest.cpp:189-200` has the same defect for a
   different asset: an absent `tests/reference/mixer-ab-render.raw` prints
   `AB_EVIDENCE reference MISSING ... (bootstrap capture)` and passes. Same cause,
   different reference; out of scope for this cluster (it is a separate finding,
