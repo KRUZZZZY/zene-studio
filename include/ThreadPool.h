@@ -115,7 +115,7 @@ private:
 	template <typename Arg, typename Stored>
 	using StoredArgumentForward = std::conditional_t<std::is_lvalue_reference_v<Arg>
 			&& std::is_same_v<std::remove_cvref_t<Arg>, Stored>,
-		Arg, Stored&&>;
+		Stored&, Stored&&>;
 
 	//! Invokes `fn` with the arguments stored in `args`. A callable that accepts them as rvalues
 	//! gets them moved; one that does not (an ordinary copied argument taken by non-const lvalue

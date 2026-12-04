@@ -181,6 +181,14 @@ private slots:
 		QCOMPARE(value, 41);
 	}
 
+	void enqueuesConstLvalueCopyByReference()
+	{
+		const auto value = 41;
+		auto future = lmms::ThreadPool::instance().enqueue([](int& number) { return ++number; }, value);
+		QCOMPARE(future.get(), 42);
+		QCOMPARE(value, 41);
+	}
+
 	// An lvalue-reference argument and a move-only argument in one call: each one keeps the
 	// category it was enqueued with, so the reference binds and the unique_ptr is still moved.
 	void enqueuesLvalueReferenceAndMoveOnlyArgument()
