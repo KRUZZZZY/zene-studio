@@ -87,11 +87,12 @@ Run from the worktree; every log is in
 | Build the area's test target | `cmake --build build --target LibraryMenusTest -j4 > logs/build-1.log 2>&1` | 0 (`BUILD_EXIT=0`) |
 | Run it (from `build/tests`) | `ctest -R LibraryMenusTest --output-on-failure > logs/test-1.log 2>&1` | 0 (`CTEST_EXIT=0`, "100% tests passed out of 1") |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 (`RESULT: PASS`, 8 gates PASS) |
-| Completion check, before this commit | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-215 > logs/submit-check-1.log 2>&1` | see `logs/submit-check-1.log` |
+| Gates, after the report commit | same command `> logs/gates-2.log 2>&1` | 0 (`RESULT: PASS`, "1 changed files") |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-215 > logs/submit-check-1.log 2>&1` | 0 (`RESULT: PASS - submit`, all five checks PASS) |
 
 The gate run logged in `gates-1.log` was made before this report was committed, so it reports "0 changed
-files"; the run after the commit is `logs/gates-2.log`, and the final completion check is
-`logs/submit-check-2.log`.
+files"; `gates-2.log` is the same command after the commit. `submit-check-1.log` is the completion check on
+that commit; the run made after this text was committed is `logs/submit-check-2.log`.
 
 ## Self-check
 
