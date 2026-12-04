@@ -14,10 +14,11 @@
  *
  * WHAT IS FAITHFUL AND WHAT IS NOT. The type names, the field names the port
  * reads (Next, AdapterName, FirstUnicastAddress, Address.lpSockaddr,
- * iSockaddrLength), the GAA_* flags and the documented return codes are the
- * SDK's. The structs are the SDK's layouts for the fields above but carry no
- * other Windows field, and the calling convention decoration (WINAPI) is
- * omitted because it only means something on 32-bit Windows.
+ * iSockaddrLength, OperStatus), the IF_OPER_STATUS values, the GAA_* flags and
+ * the documented return codes are the SDK's. The structs are the SDK's layouts
+ * for the fields above but carry no other Windows field, and the calling
+ * convention decoration (WINAPI) is omitted because it only means something on
+ * 32-bit Windows.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -69,6 +70,21 @@ typedef struct _IP_ADAPTER_UNICAST_ADDRESS
   SOCKET_ADDRESS Address;
 } IP_ADAPTER_UNICAST_ADDRESS, *PIP_ADAPTER_UNICAST_ADDRESS;
 
+// The adapter's operational status, from the SDK's ifdef.h (which iptypes.h
+// includes, so <iphlpapi.h> is enough for both the type and the field). The
+// values are the SDK's, including IfOperStatusUp == 1.
+typedef enum _IF_OPER_STATUS
+{
+  IfOperStatusUp = 1,
+  IfOperStatusDown,
+  IfOperStatusTesting,
+  IfOperStatusUnknown,
+  IfOperStatusDormant,
+  IfOperStatusNotPresent,
+  IfOperStatusLowerLayerDown
+} IF_OPER_STATUS;
+
+// The SDK's field order: OperStatus follows FirstUnicastAddress.
 typedef struct _IP_ADAPTER_ADDRESSES
 {
   ULONGLONG Length;
@@ -76,6 +92,7 @@ typedef struct _IP_ADAPTER_ADDRESSES
   struct _IP_ADAPTER_ADDRESSES* Next;
   PCHAR AdapterName;
   PIP_ADAPTER_UNICAST_ADDRESS FirstUnicastAddress;
+  IF_OPER_STATUS OperStatus;
 } IP_ADAPTER_ADDRESSES, *PIP_ADAPTER_ADDRESSES;
 
 // The script the test drives the API with. One entry per call, in order, so a
