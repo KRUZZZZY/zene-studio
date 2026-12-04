@@ -201,9 +201,11 @@ registered in `tests/fork-sources.txt:3061`), so neither list needed a new line.
 
 ## Other findings
 
-- `src/gui/editors/PianoRoll.cpp:4529` (this session's `multi_grep`) reads the punch gate from
-  `song->getTimeline(song->playMode())`, while the command, the save path and the audio gate use
-  `PlayMode::Song`. Noticed while checking callers; not changed here (outside this finding's scope).
+- `src/gui/editors/PianoRoll.cpp:4529-4530` (this session's `multi_grep`) reads the punch gate from
+  `song->getTimeline(song->playMode())`, while every punch command addresses
+  `Song::PlayMode::Song` (`songTransport()` at `src/core/ControlCommandsPunch.cpp:103-106`). Whether
+  a region set for the song should gate a MIDI-clip-mode recording is a design question I did not
+  settle; not changed here (outside this finding's scope).
 
 ## Self-check
 
