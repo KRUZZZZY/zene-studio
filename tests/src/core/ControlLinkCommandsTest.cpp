@@ -254,16 +254,25 @@ private slots:
 	}
 
 	/*! THE RECEIPT BELONGS TO THE ATTEMPT, not to the transport's lifetime
-	 *  (cluster new-p17-86): a start that measured something, a stop that ends
-	 *  the measurement, and a start that fails in socket setup must report no
-	 *  receipt rather than the previous attempt's. The socket that takes the
-	 *  group port and every report assertion live in
-	 *  tests/src/core/LinkTransportProbeTestSupport.h, so this slot stays a call.
+	 *  (cluster new-p17-86), in its two halves. A start that measured a delivery,
+	 *  then a stop: the measurement ended with the socket, so the report carries
+	 *  no receipt. The controlled socket outcomes and every report assertion live
+	 *  in tests/src/core/LinkTransportProbeTestSupport.h, so these slots stay
+	 *  calls.
 	 */
+	void aStopEndsTheReceipt()
+	{
+		QString problem;
+		QVERIFY2(linkprobetest::aStopEndsTheReceipt(&problem), qPrintable(problem));
+	}
+
+	//! The finding's `when`: the next start fails in socket setup, and the report
+	//! must not show the previous attempt's delivered receipt for it.
 	void aFailedStartDoesNotReportThePreviousProbe()
 	{
 		QString problem;
-		QVERIFY2(linkprobetest::stoppedAndFailedAttemptsReportNoProbe(&problem), qPrintable(problem));
+		QVERIFY2(linkprobetest::aFailedStartDoesNotReportThePreviousProbe(&problem),
+			qPrintable(problem));
 	}
 
 	/*! A newer declaration is adopted and an older one is NOT - including the

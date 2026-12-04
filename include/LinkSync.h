@@ -280,6 +280,9 @@ public:
 
 private:
 	friend struct LinkSyncEngineTestAccess;
+	//! Reaches the one transport, so a test can drive its receipt lifecycle with
+	//! controlled socket outcomes (tests/src/core/LinkTransportProbeTestSupport.h).
+	friend struct LinkTransportProbeTestAccess;
 
 	/*! One peer in the fixed table: its last announcement verbatim, plus when
 	 *  this process read it. Keeping the packet rather than unpacking it is
@@ -352,10 +355,30 @@ private:
 	quint64 m_publishedCount = 0;
 };
 
+/*! The socket outcomes a TEST may drive instead of the real ones, so the
+ *  transport's receipt lifecycle can be exercised without owning the session's
+ *  UDP port and without depending on this host's multicast delivery (cluster
+ *  new-p17-86). Null - the shipped path, and every caller but a test - runs the
+ *  real socket code and the real measurement. The transport reads both fields at
+ *  each start(), so a test can make one attempt measure a delivery and the next
+ *  fail in socket setup. The seam path neither binds the session port nor sends a
+ *  datagram, so a test that uses it touches no shared state. */
+class LinkUdpTransportTestSeam
+{
+public:
+	//! What the next start()'s socket setup (bind + group join) reports.
+	bool socketSetupSucceeds = true;
+	//! What the next start()'s delivery measurement reports, when setup succeeded.
+	bool probeDelivered = true;
+};
+
 //! Create the UDP multicast transport this build ships. Never null: a platform
 //! without the POSIX socket API gets a stub that reports itself unavailable and
 //! says why, so the model above still answers and is still testable there.
-LMMS_EXPORT LinkPeerTransport* createLinkUdpTransport(QObject* parent);
+//! \a seam is for tests only (LinkUdpTransportTestSeam above); the product passes
+//! null and gets the real socket code.
+LMMS_EXPORT LinkPeerTransport* createLinkUdpTransport(QObject* parent,
+	const LinkUdpTransportTestSeam* seam = nullptr);
 
 } // namespace lmms
 

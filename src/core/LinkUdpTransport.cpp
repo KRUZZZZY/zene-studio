@@ -117,7 +117,8 @@ QString socketFailure(const QString& what)
 class LinkUdpTransport : public QObject, public LinkPeerTransport
 {
 public:
-	explicit LinkUdpTransport(QObject* parent = nullptr) : QObject(parent) {}
+	LinkUdpTransport(QObject* parent, const LinkUdpTransportTestSeam* seam)
+		: QObject(parent), m_seam(seam) {}
 	~LinkUdpTransport() override { stop(); }
 
 	LinkUdpTransport(const LinkUdpTransport&) = delete;
@@ -195,9 +196,23 @@ private:
 	/*! Bind the group port and join the group on \a fd. \a why receives the
 	 *  failing step's reason when it is not null. ONE definition: the real
 	 *  socket and the probe socket below must be configured identically, or the
-	 *  measurement would be of a different socket than the one that travels. */
-	static bool joinGroup(int fd, QString* why)
+	 *  measurement would be of a different socket than the one that travels.
+	 *
+	 *  With a test seam (LinkUdpTransportTestSeam) the outcome is the seam's and
+	 *  no socket is touched, which is how the receipt lifecycle is driven without
+	 *  owning the session port. */
+	bool joinGroup(int fd, QString* why)
 	{
+		if (m_seam != nullptr)
+		{
+			if (m_seam->socketSetupSucceeds) { return true; }
+			if (why != nullptr)
+			{
+				*why = QStringLiteral("bind(%1): refused by the test seam, so no socket was touched")
+					.arg(endpointString());
+			}
+			return false;
+		}
 		int on = 1;
 		/* Two instances on ONE host both bind this port, so SO_REUSEADDR is
 		 * required rather than tidy. macOS and the BSDs want SO_REUSEPORT for
@@ -250,16 +265,34 @@ private:
 	 *
 	 *  bind() and IP_ADD_MEMBERSHIP() succeeding says nothing about this: a
 	 *  host can accept both and still deliver nothing, which is why the probe
-	 *  exists and why `available()` is derived from its verdict. */
+	 *  exists and why `available()` is derived from its verdict.
+	 *
+	 *  The RESULT is recorded here, once, for the real socket pair and for a test
+	 *  seam alike: only where the verdict comes from differs, so a seam-driven
+	 *  attempt lands in the same four fields a real one does. */
 	bool measureLoopback(int fd)
 	{
 		m_probe = LoopbackProbe();
 		m_probe.attempted = true;
 		m_probe.boundMs = LoopbackProbeBoundMs;
 
+		int elapsedMs = 0;
+		const bool delivered = m_seam != nullptr ? m_seam->probeDelivered
+			: measureOnSockets(fd, &elapsedMs);
+		m_probe.delivered = delivered;
+		m_probe.elapsedMs = delivered ? elapsedMs : -1;
+		return delivered;
+	}
+
+	/*! The real measurement: open the SECOND socket, send one probe datagram from
+	 *  \a fd to the group and require it to arrive here inside the bound.
+	 *  \a elapsedMs receives the arrival time when one arrived. */
+	bool measureOnSockets(int fd, int* elapsedMs)
+	{
 		const int probeFd = ::socket(AF_INET, SOCK_DGRAM, 0);
 		if (probeFd < 0)
 		{
+			// No bound was ever waited: say so rather than claiming the whole one.
 			m_probe.boundMs = 0;
 			return false;
 		}
@@ -286,8 +319,7 @@ private:
 			// announcement, which is a peer: keep waiting for ours.
 			delivered = QByteArray(buffer, static_cast<int>(read)) == LoopbackProbePayload;
 		}
-		m_probe.delivered = delivered;
-		m_probe.elapsedMs = delivered ? static_cast<int>(clock.elapsed()) : -1;
+		if (delivered) { *elapsedMs = static_cast<int>(clock.elapsed()); }
 		::close(probeFd);
 		return delivered;
 	}
@@ -362,6 +394,9 @@ private:
 	sockaddr_in m_group{};
 	//! The receive measurement `available()` is derived from (start()).
 	LoopbackProbe m_probe;
+	//! Test-only: the socket outcomes a seam drives (LinkUdpTransportTestSeam).
+	//! Null in the product, which is what runs the real socket code above.
+	const LinkUdpTransportTestSeam* m_seam = nullptr;
 };
 
 #else // Q_OS_WIN and anything else without the POSIX datagram API
@@ -372,7 +407,9 @@ private:
 class LinkUdpTransport : public QObject, public LinkPeerTransport
 {
 public:
-	explicit LinkUdpTransport(QObject* parent = nullptr) : QObject(parent) {}
+	//! The seam is accepted and ignored: this platform has no probe to drive, and
+	//! the report must never claim a measurement it did not make.
+	LinkUdpTransport(QObject* parent, const LinkUdpTransportTestSeam*) : QObject(parent) {}
 
 	bool start() override { return false; }
 	void stop() override {}
@@ -392,9 +429,9 @@ public:
 
 } // namespace
 
-LinkPeerTransport* createLinkUdpTransport(QObject* parent)
+LinkPeerTransport* createLinkUdpTransport(QObject* parent, const LinkUdpTransportTestSeam* seam)
 {
-	return new LinkUdpTransport(parent);
+	return new LinkUdpTransport(parent, seam);
 }
 
 } // namespace lmms

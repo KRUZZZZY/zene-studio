@@ -10,15 +10,25 @@
  * start that fails in socket setup - before anything is measured - must not
  * carry the previous attempt's verdict.
  *
+ * HOW THE REGRESSION IS DETERMINISTIC. It does not race anyone for UDP port
+ * 20808 and does not depend on this host delivering multicast: the engine's one
+ * transport is replaced (through the friend LinkTransportProbeTestAccess) by a
+ * real LinkUdpTransport built with a LinkUdpTransportTestSeam, whose two fields
+ * stand in for the socket setup and the delivery verdict. A measured attempt, a
+ * stop and an early failed start are therefore three seam settings, not three
+ * guesses about the machine. The receiving path, the recording of the four
+ * fields and the report are the production ones; only the verdict's source is
+ * controlled. The seam path binds no port and sends nothing.
+ *
+ * On Windows the transport is the stub, which never measures: there the test
+ * asserts what that stub must keep true - the report never carries a receipt -
+ * and the seam is accepted and ignored by the stub (src/core/LinkUdpTransport.cpp).
+ *
  * WHY A HEADER. The regression is a slot of ControlLinkCommandsTest, whose file
  * carries the link.* surface and sits close to its own file-length ratchet; the
- * socket blocker and the report assertions are stateless helpers, so they live
- * here and the slot stays a call. This is the shape ClipLinkTestSupport.h and
+ * fixtures and report assertions are stateless helpers, so they live here and the
+ * slot stays a call. This is the shape ClipLinkTestSupport.h and
  * LinkAudioStreamTestSupport.h already have.
- *
- * WHAT IT DOES NOT DO. It never asserts whether this host can deliver multicast:
- * that is the host's fact, and the probe's own value is what the regression is
- * about.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -43,21 +53,32 @@
 #ifndef LMMS_TEST_LINK_TRANSPORT_PROBE_TEST_SUPPORT_H
 #define LMMS_TEST_LINK_TRANSPORT_PROBE_TEST_SUPPORT_H
 
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
 
 #include "ControlRegistry.h"
+#include "LinkPeerTransport.h"
 #include "LinkSync.h"
 
-#if !defined(Q_OS_WIN)
-#include <cerrno>
-#include <cstring>
+namespace lmms
+{
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
+/*! Reaches the engine's ONE transport, so a test can drive the receipt lifecycle
+ *  with controlled socket outcomes instead of the machine's port ownership
+ *  (include/LinkSync.h, friend declaration). The engine keeps ownership of
+ *  whatever is installed when the fixture ends. */
+struct LinkTransportProbeTestAccess
+{
+	static LinkPeerTransport* replaceTransport(LinkPeerTransport* transport)
+	{
+		LinkPeerTransport* previous = LinkSyncEngine::instance()->m_transport;
+		LinkSyncEngine::instance()->m_transport = transport;
+		return previous;
+	}
+};
+
+} // namespace lmms
 
 namespace linkprobetest
 {
@@ -113,6 +134,43 @@ inline bool probeIs(const QJsonObject& report, bool attempted, bool delivered, i
 	return false;
 }
 
+/*! A receipt that says "this attempt measured": attempted, the verdict it reached,
+ *  and a positive bound it waited on. */
+inline bool probeIsMeasured(const QJsonObject& report, bool delivered, const QString& when,
+	QString* problem)
+{
+	const QJsonObject probe = probeOf(report);
+	if (!probe.value(QStringLiteral("attempted")).toBool())
+	{
+		*problem = QStringLiteral("%1: the report carries no receipt from this attempt (%2)")
+			.arg(when, QString::fromUtf8(QJsonDocument(probe).toJson(QJsonDocument::Compact)));
+		return false;
+	}
+	if (probe.value(QStringLiteral("delivered")).toBool() != delivered)
+	{
+		*problem = QStringLiteral("%1: delivered is %2, expected %3")
+			.arg(when).arg(probe.value(QStringLiteral("delivered")).toBool()).arg(delivered);
+		return false;
+	}
+	if (probe.value(QStringLiteral("bound_ms")).toInt() <= 0)
+	{
+		*problem = QStringLiteral("%1: a measurement reports bound_ms %2, expected a positive bound")
+			.arg(when).arg(probe.value(QStringLiteral("bound_ms")).toInt());
+		return false;
+	}
+	return true;
+}
+
+//! The transport must report itself available with no reason, or *problem says so.
+inline bool transportIsAvailable(const QJsonObject& report, const QString& when, QString* problem)
+{
+	const QJsonObject transport = report.value(QStringLiteral("transport")).toObject();
+	if (transport.value(QStringLiteral("available")).toBool()) { return true; }
+	*problem = QStringLiteral("%1: the transport reports itself unavailable: %2")
+		.arg(when, transport.value(QStringLiteral("reason")).toString());
+	return false;
+}
+
 //! The transport must report itself unavailable, with a reason, or *problem says so.
 inline bool transportIsUnavailable(const QJsonObject& report, const QString& when, QString* problem)
 {
@@ -133,91 +191,116 @@ inline bool transportIsUnavailable(const QJsonObject& report, const QString& whe
 }
 
 #if !defined(Q_OS_WIN)
-/*! Takes the session's group port the way an application that knows nothing
- *  about Link does: bound WITHOUT SO_REUSEADDR, so the transport's own bind -
- *  which asks for it - is refused with EADDRINUSE. That is a start failure in
- *  socket setup, before anything has been measured. The destructor releases the
- *  port, so a failed assertion cannot leave it taken for the next test. */
-class GroupPortBlocker
+/*! Installs a transport whose socket outcomes the seam controls for as long as
+ *  this object lives, and puts the engine's own transport back after. The seam
+ *  object must outlive the fixture; the transport is deleted here. */
+class SeamTransportFixture
 {
 public:
-	GroupPortBlocker()
+	explicit SeamTransportFixture(LinkUdpTransportTestSeam& seam)
+		: m_transport(createLinkUdpTransport(nullptr, &seam))
+		, m_previous(LinkTransportProbeTestAccess::replaceTransport(m_transport))
 	{
-		m_fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-		if (m_fd < 0)
-		{
-			m_reason = QString::fromLocal8Bit(std::strerror(errno));
-			return;
-		}
-		sockaddr_in local{};
-		local.sin_family = AF_INET;
-		local.sin_addr.s_addr = htonl(INADDR_ANY);
-		local.sin_port = htons(link::DefaultPort);
-		if (::bind(m_fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0)
-		{
-			m_reason = QString::fromLocal8Bit(std::strerror(errno));
-			::close(m_fd);
-			m_fd = -1;
-		}
 	}
-	~GroupPortBlocker()
+	~SeamTransportFixture()
 	{
-		if (m_fd >= 0) { ::close(m_fd); }
+		LinkTransportProbeTestAccess::replaceTransport(m_previous);
+		delete m_transport;
 	}
-	GroupPortBlocker(const GroupPortBlocker&) = delete;
-	GroupPortBlocker& operator=(const GroupPortBlocker&) = delete;
-
-	//! Whether the port is this object's, i.e. the transport's next bind fails.
-	bool taken() const { return m_fd >= 0; }
-	//! Why it could not be taken, when it could not.
-	QString reason() const { return m_reason; }
+	SeamTransportFixture(const SeamTransportFixture&) = delete;
+	SeamTransportFixture& operator=(const SeamTransportFixture&) = delete;
 
 private:
-	int m_fd = -1;
-	QString m_reason;
+	LinkPeerTransport* m_transport = nullptr;
+	LinkPeerTransport* m_previous = nullptr;
 };
-#endif
 
-//! The blocked-start half: with the port taken, a start fails before measuring.
-inline bool startReportsNoProbeWhenSocketSetupFails(const QString& when, QString* problem)
+//! A start whose seam says the socket setup worked and the probe was DELIVERED.
+inline bool startMeasured(QString* problem)
 {
-#if !defined(Q_OS_WIN)
-	GroupPortBlocker blocker;
-	if (!blocker.taken())
+	if (!setEnabled(true, problem)) { return false; }
+	if (!transportIsAvailable(registryState(), QStringLiteral("after a measured start"), problem))
 	{
-		*problem = QStringLiteral("the link group port is held by another process already (%1); "
-			"this regression needs it free").arg(blocker.reason());
 		return false;
 	}
-#endif
-	// On Windows there is no datagram transport at all (src/core/LinkUdpTransport.cpp),
-	// so the start below fails for that reason instead; either way nothing is
-	// measured and the report must carry no receipt.
-	if (!setEnabled(true, problem)) { return false; }
-	const QJsonObject report = registryState();
-	return transportIsUnavailable(report, when, problem)
-		&& probeIs(report, false, false, 0, when, problem);
+	return probeIsMeasured(registryState(), true, QStringLiteral("after a measured start"), problem);
 }
 
-/*! The whole receipt lifetime, in the order the finding describes it: a start
- *  that measured something, a stop that ends the measurement, and a start that
- *  fails in socket setup and must therefore report nothing at all. */
-inline bool stoppedAndFailedAttemptsReportNoProbe(QString* problem)
+//! The stop half: the measurement ends with the socket.
+inline bool stopEndsTheReceipt(QString* problem)
+{
+	// A slot above may have left the session enabled (its own skip returns before
+	// it disables), and setEnabled(true) is a no-op then: normalise first.
+	if (!setEnabled(false, problem)) { return false; }
+	LinkUdpTransportTestSeam seam;
+	SeamTransportFixture fixture(seam);
+	if (!startMeasured(problem)) { return false; }
+	if (!setEnabled(false, problem)) { return false; }
+	return probeIs(registryState(), false, false, 0, QStringLiteral("after a stop"), problem);
+}
+
+//! The finding's `when`: the receipt of the measured attempt must not be shown
+//! for a LATER start that fails in socket setup (no assertion on the stop here,
+//! so this half is red on its own).
+inline bool failedStartReportsNothing(QString* problem)
+{
+	if (!setEnabled(false, problem)) { return false; }
+	LinkUdpTransportTestSeam seam;
+	SeamTransportFixture fixture(seam);
+	if (!startMeasured(problem)) { return false; }
+	if (!setEnabled(false, problem)) { return false; }
+	seam.socketSetupSucceeds = false;
+	seam.probeDelivered = false;
+	if (!setEnabled(true, problem)) { return false; }
+	if (!transportIsUnavailable(registryState(), QStringLiteral("after a failed start"), problem))
+	{
+		return false;
+	}
+	if (!probeIs(registryState(), false, false, 0, QStringLiteral("after a failed start"), problem))
+	{
+		return false;
+	}
+	return setEnabled(false, problem);
+}
+#else
+/*! This platform's contract: the stub never measures, so it must never report a
+ *  receipt - before or after a stop, and whatever a seam asks for. */
+inline bool stubNeverReportsAReceipt(QString* problem)
 {
 	if (!setEnabled(true, problem)) { return false; }
-	const QJsonObject measured = registryState();
-	if (!probeOf(measured).value(QStringLiteral("attempted")).toBool())
+	if (!transportIsUnavailable(registryState(), QStringLiteral("the Windows stub"), problem))
 	{
-		*problem = QStringLiteral("the first start did not reach the delivery measurement, so a "
-			"stale receipt could not be told from a fresh one");
+		return false;
+	}
+	if (!probeIs(registryState(), false, false, 0, QStringLiteral("the Windows stub"), problem))
+	{
 		return false;
 	}
 	if (!setEnabled(false, problem)) { return false; }
-	if (!probeIs(registryState(), false, false, 0, QStringLiteral("after a stop"), problem))
-	{
-		return false;
-	}
-	return startReportsNoProbeWhenSocketSetupFails(QStringLiteral("after a failed start"), problem);
+	return probeIs(registryState(), false, false, 0,
+		QStringLiteral("the Windows stub after a stop"), problem);
+}
+#endif
+
+//! Slot 1: a stop ends the measurement, so the report carries no receipt.
+inline bool aStopEndsTheReceipt(QString* problem)
+{
+#if defined(Q_OS_WIN)
+	return stubNeverReportsAReceipt(problem);
+#else
+	return stopEndsTheReceipt(problem);
+#endif
+}
+
+//! Slot 2: a later start that fails in socket setup reports no receipt either,
+//! instead of the previous attempt's delivered one (the finding's `when`).
+inline bool aFailedStartDoesNotReportThePreviousProbe(QString* problem)
+{
+#if defined(Q_OS_WIN)
+	return stubNeverReportsAReceipt(problem);
+#else
+	return failedStartReportsNothing(problem);
+#endif
 }
 
 } // namespace linkprobetest
