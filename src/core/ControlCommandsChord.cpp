@@ -314,14 +314,14 @@ void registerChordCommands(ControlRegistry& registry)
 		cmd.argsSchema = objectSchema({
 			{QStringLiteral("clip"), stringProperty()},
 			{QStringLiteral("window_ticks"), integerProperty(0, DefaultTicksPerBar)},
-			{QStringLiteral("min_pitch_classes"), integerProperty(1, 13)},
+			{QStringLiteral("min_pitch_classes"), integerProperty(1, MaxPitchClasses)},
 		}, {QStringLiteral("clip")});
 		cmd.resultSchema = objectSchema({
 			{QStringLiteral("clip"), stringProperty()},
 			{QStringLiteral("track"), stringProperty()},
 			{QStringLiteral("count"), integerProperty(0, MaxSchemaInteger)},
 			{QStringLiteral("window_ticks"), tickProperty()},
-			{QStringLiteral("min_pitch_classes"), integerProperty(1, 13)},
+			{QStringLiteral("min_pitch_classes"), integerProperty(1, MaxPitchClasses)},
 			{QStringLiteral("chords"), arrayProperty()},
 			{QStringLiteral("key"), chordKeySchema()},
 		});
