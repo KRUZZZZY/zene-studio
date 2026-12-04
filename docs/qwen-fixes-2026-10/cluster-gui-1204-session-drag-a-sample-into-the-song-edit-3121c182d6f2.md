@@ -23,6 +23,11 @@ Finding: `src/core/MixerStrip.cpp:340` (050/m0-train-62, use `a-add-sample-to-so
 
 - Regression test: none, because the verdict is FALSE-POSITIVE and no product code changed.
 - No skips added; no new functions; no new files in `src/`; no control commands added; nothing on the audio thread changed.
+- Regression test fails without / passes with the fix: not applicable, no fix (FALSE-POSITIVE). The existing `MixerStripTest` passes unchanged (EXIT=0).
+- Determinism: nothing new added; the cited pin at `MixerStripTest.cpp:195` uses injected buffers, no timing.
+- Fix at the cause / siblings: no change made; the sibling readers (`ControlCommandsMixerStrip.cpp:270`, `ChannelLevelMeter.cpp:100`, `MixerWindows.cpp:93`) all read the same per-period RMS by design.
+- Collateral damage: none, no product or saved-data change.
+- Contract for the verdict: `include/Mixer.h:154-157`, `src/core/MixerStrip.cpp:335-341`, `tests/src/core/MixerStripTest.cpp:195`.
 - Unverified: the kick's duty cycle, and any replay of the sweep.
 
 Delegation: Haiku built `MixerStripTest` and ran its ctest. Reading the data, the verdict and this report were mine.
