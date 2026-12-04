@@ -1,4 +1,6 @@
-FIXED — deleting the custom theme's `style.css` now puts the default token stylesheet back (cluster new-p14-153, BUG 7).
+FIXED
+
+Deleting the custom theme's `style.css` now puts the default token stylesheet back (cluster new-p14-153, BUG 7).
 
 ## The defect
 
