@@ -36,6 +36,15 @@ No product change was made, so no new test or fix.patch applies; the existing te
 - Verdict backed by evidence seen this session: code lines above were read this session; red/green runs are in the logs.
 - No product code, header, command or test changed; nothing for registration, realtime, or undo.
 - No skips in tests (none added).
+- Test fails without the fix / passes with it: with the sort line removed `ctest -R WarpQuantize` EXIT=8 (test-red.log,
+  warp.size() 1 vs 4 and 1 vs 2); with it present EXIT=0 (test-green.log, test-restored.log). The product change is reverted via the
+  mutation, not via git history, because b11a696f1e does not reverse-apply cleanly (later edits in the file).
+- Deterministic: `aReversedClipKeepsEveryTransientInOrder` uses a synthetic burst buffer (`clicks(true)`) and direct
+  `warp.quantize` calls; no timers, sleeps or threads.
+- Complete: the only consumer of `playFrameFor` in the quantise path is this loop (SampleClip.cpp:806 maps the same way for
+  `clipTransientFrames`); forward clips have play frame == source frame, so their marker set is unchanged.
+- No collateral damage: no code changed in this job; saved projects load as before.
+- ALREADY-FIXED evidence: ControlCommandsWarpQuantize.cpp:75-78 and :92, SampleClip.cpp:996-1008 (see Evidence above).
 
 ## Other findings
 None.
