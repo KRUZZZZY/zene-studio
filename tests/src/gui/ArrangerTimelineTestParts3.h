@@ -366,3 +366,42 @@ void ArrangerTimelineTest::oversizedScrollPositionsReachTheEndOfTheArranger()
 	QVERIFY(result.ok);
 	QCOMPARE(scrollbar->value(), scrollbar->maximum());
 }
+
+
+/*! Cluster new-p15-247: a ruler lane hit names the tick under the pointer - the arranger's own start plus the
+ *  pointer's pixel offset. A song that reaches the tick limit (a project imported through the DAWproject
+ *  interchange may carry a clip at exactly tick_t's last tick: DawProjectSession.cpp's LastTick) puts the
+ *  scroll bar on the last bar line the range holds, 127 ticks under that limit. Summed in tick_t, one bar's
+ *  worth of pointer offset passes the limit and wraps negative: the hit test then names no tick at all, so a
+ *  click on the chord in that very bar did nothing. The offset and the sum are taken in a wider type now and
+ *  saturate at the range's last tick, where the chord still sounds. */
+void ArrangerTimelineTest::aRulerLaneClickAtTheTickLimitNamesTheChordThere()
+{
+	auto* lanes = m_editor->findChild<ArrangerRulerLanes*>();
+	QVERIFY(lanes != nullptr);
+	using Lane = ArrangerRulerLanes::Lane;
+
+	// Material ending on the last whole bar line: the arranger's scroll bar reaches that line and no further.
+	const tick_t maxTick = std::numeric_limits<tick_t>::max();
+	const tick_t lastBarLine = (maxTick / Bar) * Bar;
+	clipAt(m_track, lastBarLine - Bar, Bar);
+	QCOMPARE(Engine::getSong()->length(), maxTick / Bar);
+	QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), maxTick}}).ok);
+	QCOMPARE(m_editor->currentPosition().getTicks(), lastBarLine);
+
+	// One bar of chord in that last bar: a hit one and a half bars right of the view's start is past the
+	// chord's start and inside the bar it sounds.
+	QVERIFY(run(QStringLiteral("chord.set"), {{QStringLiteral("pos"), lastBarLine}, {QStringLiteral("chord"), QStringLiteral("Major")},
+		{QStringLiteral("root"), 7}, {QStringLiteral("length"), Bar}}).ok);
+	lanes->relayout();
+	const QRect lane = lanes->laneRect(Lane::Chords);
+	QVERIFY2(!lane.isEmpty(), "the chord lane is not drawn");
+
+	const int contentLeft = m_editor->timeLine()->markerX(m_editor->currentPosition());
+	const int x = contentLeft + static_cast<int>(1.5 * Bar * m_editor->pixelsPerBar() / TimePos::ticksPerBar());
+	const QPoint at(x, lane.center().y());
+	QVERIFY2(lanes->rect().contains(at), qPrintable(QStringLiteral("the click at %1,%2 is outside the %3x%4 ruler lanes")
+		.arg(at.x()).arg(at.y()).arg(lanes->width()).arg(lanes->height())));
+	QTest::mouseClick(lanes, Qt::LeftButton, Qt::NoModifier, at);
+	QCOMPARE(Engine::getSong()->getPlayPos().getTicks(), lastBarLine);
+}
