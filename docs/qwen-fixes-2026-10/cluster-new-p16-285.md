@@ -29,8 +29,8 @@ covers black (`=== clear-cousin ===`), so applying it would create a new defect.
   "The overlay is a transparent child of the viewport it watches, and repainting it repaints that viewport, so an
   unconditional update() here would feed itself forever." That is the same mechanism that clears the old guides. The
   two established siblings also never clear their own area: `ArrangerEditPreview` (`src/gui/ArrangerEditPreview.cpp:83`
-  sets `WA_NoSystemBackground`, its `paintEvent` at `:176` draws and never fills) and `ArrangerRangeOverlay`
-  (`src/gui/ArrangerOverlays.cpp:59`).
+  sets `WA_NoSystemBackground`, its `paintEvent` at `:176` draws its ghost, effects and snap and never fills) and
+  `ArrangerRangeOverlay` (`src/gui/ArrangerOverlays.cpp:59`; its `paintEvent` at `:158` fills only the rows it marks).
 
 ### Measured: real Qt 6, real backing store
 
@@ -104,7 +104,7 @@ not appear in the commit.
   geometry and its paint logic. The probe injects the three frame states directly (guide at x=10, at x=100, pointer
   outside) instead of moving a real pointer.
 - **The fix is at the cause and complete; callers and siblings checked.** Nothing was changed in product code. The
-  overlay has one construction path, `installArrangerAids` (`src/gui/ArrangerAids.cpp:168-181`), called from
+  overlay has one construction path, `installArrangerAids` (`src/gui/ArrangerAids.cpp:168-182`), called from
   `src/gui/WorkspaceMenus.cpp:252` and from tests; its two siblings in the same arranger use the same transparent-child
   pattern (`ArrangerEditPreview.cpp:83,176`, `ArrangerOverlays.cpp:59,94-95`) and were read to confirm the contract.
 - **No collateral damage.** No product, saved-data, limit or check changed; the commit is one test slot and this
