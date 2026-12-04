@@ -1908,6 +1908,10 @@ src/core/ControlPathRulesTest.cpp
 	# a call that changed nothing records no transaction, so the journal's top is
 	# still the last REAL edit. Its own target, so the proof is one suite.
 	src/core/ControlNoteNoOpUndoTest.cpp
+	# cluster new-p22-17: controller.soft_takeover and controller.feedback recorded a
+	# transaction and marked the project modified even when the control already held
+	# the requested flag and target - the mixer.cue_send rule they were missing.
+	src/core/ControlControllerNoOpTest.cpp
 	# cluster new-p10-505: the frame total AudioSampleRecorder::createSampleBuffer() sizes its
 	# destination with. The recorder is abstract and holds its blocks privately, so the wide,
 	# checked sum is a public static seam - the INT_MAX and size_t boundaries are reachable

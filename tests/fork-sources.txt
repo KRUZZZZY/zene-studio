@@ -3692,6 +3692,10 @@ tests/src/core/SessionMalformedAttributeTest.cpp
 # note edits skip undo checkpoints and successful mutations dirty the project.
 # This fork-NEW regression source is the proof of both rules.
 tests/src/core/ControlNoteNoOpUndoTest.cpp
+# cluster new-p22-17 (2026-10): controller.soft_takeover and controller.feedback recorded a
+# transaction and marked the project modified even when the control already held the flag and
+# target the call asked for. This fork-NEW regression source is the proof of both rules.
+tests/src/core/ControlControllerNoOpTest.cpp
 # cluster 908 (2026-10): white-box regression test for the Zyn instrument's audio path, plugin lock and MIDI hand-off (fork-NEW).
 tests/src/plugins/ZynAddSubFxInstrumentTest.cpp
 # cluster 908 (2026-10): fix and verification report for the ZynAddSubFx plugin mutex, hand-off and hosting getters.

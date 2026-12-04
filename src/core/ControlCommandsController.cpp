@@ -23,6 +23,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
+#include <algorithm>
 #include <initializer_list>
 #include <utility>
 
@@ -254,6 +255,7 @@ QJsonObject controlStateSchema(std::initializer_list<std::pair<QString, QJsonObj
 		{QStringLiteral("takeover_target"), numberProperty()},
 		{QStringLiteral("feedback"), booleanProperty()},
 		{QStringLiteral("value"), numberProperty()},
+		{QStringLiteral("changed"), booleanProperty()},
 		{QStringLiteral("output_events_offered"), integerProperty(0, MaxSongLength)},
 		{QStringLiteral("output_events_written"), integerProperty(0, MaxSongLength)},
 	});
@@ -334,6 +336,52 @@ QJsonObject softTakeoverTransaction(const QString& control, bool wasEnabled, flo
 	return transaction;
 }
 
+/*! What a soft-takeover call asks the control for, read BEFORE anything is
+ *  written: the flag, whether the call would write the takeover point at all,
+ *  and the point it would leave the control on. Comparing this with the control
+ *  is what makes a call the control already satisfies a no-op - the rule
+ *  mixer.cue_send states as `if (after == before)` and comp.play_all_takes as
+ *  `if (previous != enabled)`. Reading the request first is what lets the two
+ *  commands below decide before the write instead of after it. */
+struct SoftTakeoverRequest
+{
+	bool enabled = true;
+	//! Whether the call writes the point: an explicit 'target', or the model's
+	//! own value when the call turns the gate on. Otherwise the point is kept.
+	bool retarget = false;
+	float target = 0.0f;
+};
+
+SoftTakeoverRequest readSoftTakeoverRequest(const QJsonObject& args, const BoundControl& bound)
+{
+	SoftTakeoverRequest request;
+	// No 'enabled' means "turn it on": the deterministic reading of a command
+	// whose subject is the feature itself.
+	request.enabled = args.contains(QStringLiteral("enabled"))
+		? args.value(QStringLiteral("enabled")).toBool() : true;
+	request.retarget = args.contains(QStringLiteral("target"))
+		|| (request.enabled && bound.model != nullptr);
+	if (!request.retarget) { return request; }
+
+	if (args.contains(QStringLiteral("target")))
+	{
+		// The clamp MidiController::setSoftTakeoverTarget applies, so what is
+		// compared below is the value a write would actually leave behind.
+		request.target = std::clamp(
+			static_cast<float>(args.value(QStringLiteral("target")).toDouble()), 0.0f, 1.0f);
+		return request;
+	}
+
+	// The value the model holds now, mapped onto the controller's 0..1 domain.
+	// The model's own range is what the fader position means, so normalising by
+	// min/max is the takeover point a user is aiming at. The accessors are
+	// templates (AutomatableModel::value<T>()).
+	const float span = bound.model->maxValue<float>() - bound.model->minValue<float>();
+	request.target = span > 0.0f
+		? (bound.model->value<float>() - bound.model->minValue<float>()) / span : 0.0f;
+	return request;
+}
+
 void registerControllerSoftTakeover(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -372,35 +420,29 @@ void registerControllerSoftTakeover(ControlRegistry& registry)
 
 		const bool wasEnabled = bound.controller->softTakeoverEnabled();
 		const float wasTarget = bound.controller->softTakeoverTarget();
+		const SoftTakeoverRequest request = readSoftTakeoverRequest(args, bound);
 
-		// No 'enabled' means "turn it on": the deterministic reading of a command
-		// whose subject is the feature itself.
-		const bool wanted = args.contains(QStringLiteral("enabled"))
-			? args.value(QStringLiteral("enabled")).toBool() : true;
-		bound.controller->setSoftTakeoverEnabled(wanted);
-
-		if (args.contains(QStringLiteral("target")))
+		// A call the control already satisfies changes nothing, so it marks the
+		// project nothing and records no transaction: the before-state it would
+		// carry is the state it finds, and a record for it would be a reversible
+		// no-op on top of the last real change (BUG 12's rule, the one
+		// ControlRegistry::changedNothing() applies to a snapshot row).
+		const bool changed = request.enabled != wasEnabled
+			|| (request.retarget && request.target != wasTarget);
+		if (changed)
 		{
-			bound.controller->setSoftTakeoverTarget(
-				static_cast<float>(args.value(QStringLiteral("target")).toDouble()));
+			bound.controller->setSoftTakeoverEnabled(request.enabled);
+			if (request.retarget) { bound.controller->setSoftTakeoverTarget(request.target); }
+			if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
 		}
-		else if (wanted && bound.model != nullptr)
-		{
-			// The value the model holds now, mapped onto the controller's 0..1
-			// domain. The model's own range is what the fader position means, so
-			// normalising by min/max is the takeover point a user is aiming at.
-			// The accessors are templates (AutomatableModel::value<T>()).
-			const float span = bound.model->maxValue<float>() - bound.model->minValue<float>();
-			const float normalized = span > 0.0f
-				? (bound.model->value<float>() - bound.model->minValue<float>()) / span : 0.0f;
-			bound.controller->setSoftTakeoverTarget(normalized);
-		}
-
-		if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
 
 		QJsonObject result = controlState(bound);
-		result.insert(QStringLiteral("__transaction"),
-			softTakeoverTransaction(bound.name, wasEnabled, wasTarget));
+		result.insert(QStringLiteral("changed"), changed);
+		if (changed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				softTakeoverTransaction(bound.name, wasEnabled, wasTarget));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -449,29 +491,42 @@ void registerControllerFeedback(ControlRegistry& registry)
 
 		const bool wanted = args.contains(QStringLiteral("enabled"))
 			? args.value(QStringLiteral("enabled")).toBool() : true;
-		bound.controller->setFeedbackEnabled(wanted);
-
-		if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
+		// A call the control already satisfies writes nothing - no feedback
+		// control-change the hardware did not ask for, no dirty mark and no
+		// transaction. The port mode is part of what this command owns: enabling
+		// borrows it (MidiPort::Mode::Duplex), so a call that leaves the flag
+		// alone but finds a port that cannot carry the write is still a change.
+		const bool changed = wanted != wasEnabled
+			|| (wanted && !bound.controller->midiPort().isOutputEnabled());
+		if (changed)
+		{
+			bound.controller->setFeedbackEnabled(wanted);
+			if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
+		}
 
 		const quint64 writesAfter = bound.controller->midiPort().outputEventsWritten();
 
 		QJsonObject result = controlState(bound);
+		result.insert(QStringLiteral("changed"), changed);
 		result.insert(QStringLiteral("written"), writesAfter > writesBefore);
 		result.insert(QStringLiteral("mode"),
 			bound.controller->midiPort().mode() == MidiPort::Mode::Duplex
 				? QStringLiteral("duplex") : QStringLiteral("not-duplex"));
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("feedback"), wasEnabled},
-					{QStringLiteral("port_mode"), static_cast<int>(wasMode)}},
-				QStringLiteral("controller.feedback"),
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("enabled"), wasEnabled}},
-				false,
-				QStringLiteral("the flag and the port mode are serialized in the project "
-					"through the model's own <connection> element; neither is inside a "
-					"ProjectJournal checkpoint, so the inverse is the recorded command")));
+		if (changed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(
+					QJsonObject{{QStringLiteral("control"), bound.name},
+						{QStringLiteral("feedback"), wasEnabled},
+						{QStringLiteral("port_mode"), static_cast<int>(wasMode)}},
+					QStringLiteral("controller.feedback"),
+					QJsonObject{{QStringLiteral("control"), bound.name},
+						{QStringLiteral("enabled"), wasEnabled}},
+					false,
+					QStringLiteral("the flag and the port mode are serialized in the project "
+						"through the model's own <connection> element; neither is inside a "
+						"ProjectJournal checkpoint, so the inverse is the recorded command")));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
