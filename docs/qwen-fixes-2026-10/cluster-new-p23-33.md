@@ -72,10 +72,12 @@ code was put back exactly as HEAD has it, the test passed.
 ## Gates
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` →
-`logs/feature-check-1.log`, unfiltered:
+`logs/feature-check-2.log` (all three changed files in the tree: the two test files and this report),
+unfiltered. An earlier run with only the two test files, `logs/feature-check-1.log`, passed the same
+eight rows.
 
 ```
-feature-check kads-new-p23-33 (base 8e48d6bd3, 2 changed files; logs in .../build/feature-check)
+feature-check kads-new-p23-33 (base 8e48d6bd3, 3 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
