@@ -27,7 +27,9 @@ FIXED
 - GREEN: `cmake --build build --target compressor CompressorExternalSidechainMidSideTest CompressorVisualizerTest -j4` EXIT=0 (green-build-1.log); `ctest -R "CompressorExternalSidechainMidSideTest|CompressorVisualizerTest"` EXIT=0, 2/2 passed (green-test-2.log). (green-test-1.log used the pattern `Compressor`, which also matched SfzCompressorStereoLinkTest, a test whose binary is not built in this tree: "Not Run", EXIT=8, unrelated.)
 - Family: `cmake --build build --target PhaseDSidechainTest -j4` EXIT=0; `ctest -R PhaseDSidechainTest` EXIT=0 (phased-build-1.log, phased-test-1.log): the sidechain tilt cases still pass.
 - 4b: `git diff -- plugins/Compressor > logs/fix.patch && git apply -R logs/fix.patch` EXIT=0; rebuild EXIT=0 (rev-build-1.log); `ctest -R CompressorExternalSidechainMidSideTest` EXIT=8, same two FAIL! lines (rev-test-1.log). `git apply logs/fix.patch` EXIT=0; rebuild EXIT=0 (reapply-build-1.log); ctest EXIT=0 (reapply-test-1.log).
-- Gates: `python3 .../feature_check.py <worktree>`: see below.
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT=0 (gates-2.log):
+  PASS fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity (no new item in your files), file-length (no new item in your files). RESULT: PASS. (gates-1.log failed fork-sources/all-sources-reproduce only because the new test was not yet staged.)
+- `submit_check.py` EXIT=0, RESULT: PASS (submit-1.log).
 
 ## Realtime / save compatibility
 
@@ -35,6 +37,15 @@ No new audio-thread allocation, lock, wait or log. No saved parameter changes; o
 
 ## Self-check
 
-(filled after the completion check)
+- Red/green: with `fix.patch` (Compressor.cpp/.h) reverted, `ctest -R CompressorExternalSidechainMidSideTest` EXIT=8 with `left 0.108271, expected 0.4995` twice (rev-test-1.log); with it applied EXIT=0 (reapply-test-1.log). The red run is a behaviour failure, not a build break: the test only uses code present on the branch base (EffectChain, Effect::instantiate, restoreState XML).
+- Deterministic: constant program and key signals, a fixed 12 blocks of 256 frames, stereo link off; no clock, sleep, thread or random input. The seam is the chain's own sidechain argument (`EffectChain::processAudioBuffer(buffer, &sidechain)`).
+- Cause and completeness: the cause is the detector input of the external branch (Compressor.cpp `processImpl`), fixed in one place (`externalKey()`); left/right mode, the internal path, tilt filter state per channel and the key filter are unchanged. Siblings (Gate, Vocoder, Receiver) have no mid/side mode; `tests/reference/Compressor` is a frozen reference copy.
+- Collateral: no saved parameter or file format touched; Mid/Side off gives the exact old detector input; the tilt is still applied once per channel before the key filter. No limit or check added.
+- Verdict is FIXED, not ALREADY-FIXED / FALSE-POSITIVE.
+
+## Other findings
+
+- The internal detector applies Input Balance after the mid/side transform; the external key has never applied it (left as is: a separate behaviour, not in this finding).
+- SfzCompressorStereoLinkTest is registered but its binary is not built in this tree (ctest "Not Run"); unrelated to this change.
 
 Delegation: Haiku was unavailable (plan limit). DeepSeek was asked to build and run the RED test; it reported "No rule to make target" (the new test target was not configured yet; it correctly did not reconfigure) and could not write to the log folder, so I did all builds, runs and the fix myself.
