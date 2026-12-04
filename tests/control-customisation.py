@@ -218,6 +218,9 @@ def check_screen_argument(session, recorder):
                    kind(too_large) == "invalid_args" and kind(too_small) == "invalid_args"
                    and floating(session, "browser") is False,
                    "screen:2147483648=%r screen:-2147483649=%r" % (too_large, too_small))
+    named = [((reply.get("error") or {}).get("message") or "") for reply in (too_large, too_small)]
+    recorder.check("the refusal names the screen that was asked for, not the -1 a failed conversion gives back",
+                   "2147483648" in named[0] and "-2147483649" in named[1], "messages=%r" % named)
 
 
 def header_button(session, name):
