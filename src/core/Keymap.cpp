@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 #include <QDomElement>
 
@@ -150,6 +151,11 @@ void Keymap::loadSettings(const QDomElement &element)
 
 	m_firstKey	= std::clamp(element.attribute("first_key").toInt(), 0, NumKeys - 1);
 	m_lastKey	= std::clamp(element.attribute("last_key").toInt(), 0, NumKeys - 1);
+	// A reversed pair would make getDegree() reject every key and silence the
+	// whole instrument. The .kbm loader refuses such a file (SessionTuningScala's
+	// keyBoundsOf), but a project element has no refusal path here, so the two
+	// endpoints of the one range are read in order instead of dropped.
+	if (m_firstKey > m_lastKey) {std::swap(m_firstKey, m_lastKey);}
 	m_middleKey	= std::clamp(element.attribute("middle_key").toInt(), 0, NumKeys - 1);
 	m_baseKey	= std::clamp(element.attribute("base_key").toInt(), 0, NumKeys - 1);
 	m_baseFreq	= element.attribute("base_freq").toDouble();
