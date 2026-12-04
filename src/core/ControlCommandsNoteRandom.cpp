@@ -68,6 +68,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include <QJsonObject>
 #include <QString>
@@ -96,6 +97,17 @@ namespace
 //! (NoteRandom::velocityFactor uses salt 1), so a velocity roll here does not
 //! move the probability roll of the same note.
 constexpr uint32_t kTimingSalt = 2;
+
+/*! The whole of the engine's seed type (Song::midiSeed, NoteRandom::rollUnit).
+ *
+ *  A seed argument travels over the whole of it, because a PROJECT's seed can: the
+ *  header's "midiseed" is read with QString::toUInt() (NoteRandom::readProjectSeed),
+ *  so a saved project may carry a seed above INT_MAX and note.random_seed_get
+ *  reports it exactly. The bound is enforced in readSeed rather than in the schema
+ *  because the schema subset's integerProperty(minimum, maximum) takes two ints, so
+ *  a schema that capped the argument could not reach above INT_MAX and would refuse
+ *  the seed the setter's own inverse has to carry back. */
+constexpr uint32_t kMaxSeed = std::numeric_limits<uint32_t>::max();
 
 /*! A note position after a position-jitter roll: \a unit in [0, 1) mapped to
  *  [-jitter, +jitter] ticks. Summed in 64 bits and kept in 0..MaxSongLength,
@@ -167,9 +179,12 @@ MidiClip* resolveRollClip(const QJsonObject& args, ClipRef* ref, ControlResult* 
 /*! A seed argument, if the caller named one.
  *
  *  Absent (`*present` false) means "roll from the project's own seed". A value
- *  outside 0..INT_MAX is refused rather than truncated: the engine's seed is a
+ *  outside 0..UINT32_MAX is refused rather than truncated: the engine's seed is a
  *  32-bit unsigned, and a truncated seed would be a DIFFERENT roll reported as the
- *  one that was asked for.
+ *  one that was asked for. The whole of that range is accepted, so the value
+ *  note.random_seed_get reports for a project (and the `previous` seed
+ *  note.random_seed_set hands back as its inverse) is a value these verbs take
+ *  back: kMaxSeed states why the bound lives here and not in the schema.
  */
 bool readSeed(const QJsonObject& args, uint32_t* out, bool* present, ControlResult* error)
 {
@@ -178,11 +193,11 @@ bool readSeed(const QJsonObject& args, uint32_t* out, bool* present, ControlResu
 	const QJsonValue value = args.value(QStringLiteral("seed"));
 	const double number = value.toDouble(-1.0);
 	if (!value.isDouble() || !std::isfinite(number) || number < 0.0
-		|| number > static_cast<double>(kMaxSchemaInteger))
+		|| number > static_cast<double>(kMaxSeed))
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-			QStringLiteral("'seed' is %1; the roll is a pure function of it and of each note's own "
-				"identity, so it is a whole number in 0..%2").arg(number).arg(kMaxSchemaInteger));
+			QStringLiteral("'seed' is %1; the engine's seed is a 32-bit unsigned, so it is a "
+				"whole number in 0..%2").arg(number).arg(kMaxSeed));
 		return false;
 	}
 	*out = static_cast<uint32_t>(number);
@@ -443,13 +458,15 @@ void registerNoteRandomCommands(ControlRegistry& registry)
 		cmd.description = QStringLiteral("Set the project's MIDI seed: the PERSISTED half of the "
 			"seed pair. Every later note.randomize that names no seed rolls from this value, and "
 			"the save path writes it into the project header, so a take you liked is reproducible "
-			"after a save and a re-open. The seed travels as a whole number in 0..2147483647 (the "
-			"engine's is a 32-bit unsigned; a larger one cannot be spelled in this schema subset "
-			"and is refused rather than truncated). Reversible: a recorded action step on the "
+			"after a save and a re-open. The seed travels as a whole number in 0..4294967295, the "
+			"whole of the engine's 32-bit unsigned range (a larger one is refused rather than "
+			"truncated, and the seed a project already carries - reported by "
+			"note.random_seed_get - is always a value this verb takes back). Reversible: a "
+			"recorded action step on the "
 			"engine's own undo stack restores the previous seed, so Ctrl+Z and control.undo are "
 			"one history.");
 		cmd.argsSchema = objectSchema({
-			{QStringLiteral("seed"), integerProperty(0, kMaxSchemaInteger)},
+			{QStringLiteral("seed"), integerProperty()},
 		}, {QStringLiteral("seed")});
 		cmd.resultSchema = objectSchema({
 			{QStringLiteral("seed"), numberProperty()},
@@ -483,7 +500,7 @@ void registerNoteRandomCommands(ControlRegistry& registry)
 			{QStringLiteral("clip"), stringProperty()},
 			{QStringLiteral("velocity_jitter"), numberProperty()},
 			{QStringLiteral("position_jitter"), numberProperty()},
-			{QStringLiteral("seed"), integerProperty(0, kMaxSchemaInteger)},
+			{QStringLiteral("seed"), integerProperty()},
 			{QStringLiteral("scope"), enumProperty({QStringLiteral("clip"),
 				QStringLiteral("selection")})},
 		}, {QStringLiteral("clip"), QStringLiteral("velocity_jitter")});

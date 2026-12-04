@@ -52,6 +52,8 @@
 
 #include <cmath>
 #include <cfenv>
+#include <cstdint>
+#include <limits>
 
 #include <QDomDocument>
 #include <QJsonArray>
@@ -300,6 +302,76 @@ private slots:
 		// A missing seed is refused, not defaulted.
 		const ControlResult noSeed = run(QStringLiteral("note.random_seed_set"));
 		QCOMPARE(noSeed.errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	//! Luna cluster new-p10-51: the project seed is a uint32_t. A project can carry one
+	//! above INT_MAX (NoteRandom::readProjectSeed reads the header with toUInt()) and
+	//! note.random_seed_get reports it exactly, while note.random_seed_set's schema and
+	//! handler stopped at kMaxSchemaInteger - so the setter advertised an inverse it
+	//! then refused to take back. The inverse must be reissuable, the whole engine range
+	//! must be settable, and one past it must be refused rather than truncated.
+	void aSeedAboveIntMaxComesBackThroughTheReturnedInverse()
+	{
+		Song* song = Engine::getSong();
+		const uint32_t original = song->midiSeed();
+		const uint32_t large = 3000000000u;  // above INT_MAX, inside the engine's uint32_t
+		song->setMidiSeed(large);            // the state a project's "midiseed" loads as
+
+		// The premise the finding rests on: the getter reports such a seed exactly.
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), static_cast<double>(large));
+
+		const ControlResult set = run(QStringLiteral("note.random_seed_set"),
+			QJsonObject{{QStringLiteral("seed"), 424242}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QCOMPARE(set.result.value(QStringLiteral("previous")).toDouble(),
+			static_cast<double>(large));
+
+		// The inverse the call ADVERTISED carries the previous seed; reissuing it must
+		// put that seed back instead of being refused by the setter's own schema.
+		const QJsonObject transaction = stateOf(QStringLiteral("note.random_seed_set"));
+		QVERIFY2(!transaction.isEmpty(),
+			"note.random_seed_set recorded no transaction to reissue");
+		const QJsonObject inverse = transaction.value(QStringLiteral("inverse")).toObject();
+		const QString inverseOp = inverse.value(QStringLiteral("op")).toString();
+		const QJsonObject inverseArgs = inverse.value(QStringLiteral("args")).toObject();
+		QCOMPARE(inverseArgs.value(QStringLiteral("seed")).toDouble(),
+			static_cast<double>(large));
+		const ControlResult replayed = run(inverseOp, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(QStringLiteral("the advertised inverse '%1' refused "
+			"the seed the project held: %2").arg(inverseOp, replayed.errorMessage)));
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), static_cast<double>(large));
+
+		// The whole engine range is the setter's domain, and one past it is refused with
+		// the project's seed left where it was rather than truncated to a different one.
+		const ControlResult widest = run(QStringLiteral("note.random_seed_set"),
+			QJsonObject{{QStringLiteral("seed"),
+				static_cast<double>(std::numeric_limits<uint32_t>::max())}});
+		QVERIFY2(widest.ok, qPrintable(widest.errorMessage));
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), 4294967295.0);
+		const ControlResult tooLarge = run(QStringLiteral("note.random_seed_set"),
+			QJsonObject{{QStringLiteral("seed"), 4294967296.0}});
+		QCOMPARE(tooLarge.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), 4294967295.0);
+
+		// The sibling path into the same seed reader: note.randomize names the seed it
+		// rolls from, so a take rolled from a large project seed is reproducible by
+		// naming that seed. It reports the seed it used, so it has to take it back.
+		Fixture fixture;
+		QVERIFY2(makeFixture(&fixture), "could not build a track + clip fixture");
+		QVERIFY2(addRollFixtureNotes(fixture.clip), "could not add the roll fixture's notes");
+		const ControlResult named = run(QStringLiteral("note.randomize"),
+			QJsonObject{{QStringLiteral("clip"), fixture.clip},
+				{QStringLiteral("velocity_jitter"), 1.0},
+				{QStringLiteral("seed"), static_cast<double>(large)}});
+		QVERIFY2(named.ok, qPrintable(named.errorMessage));
+		QCOMPARE(named.result.value(QStringLiteral("seed")).toDouble(),
+			static_cast<double>(large));
+
+		song->setMidiSeed(original);  // leave the engine's seed as this test found it
 	}
 
 	//! W3: THE REPEATABILITY PAIR. Same seed -> identical take (exactly); different
