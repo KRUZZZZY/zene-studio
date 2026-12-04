@@ -170,8 +170,10 @@ Answers to the pre-submit check's ASK items. Logs are in
   before each case. No sleeps, no clock reads, no threads, no timers were added.
 - **The fix is at the cause and complete: every caller and sibling was checked.** The count now comes from
   the same function that writes (`moveChannel`, `:271-281`) using the same "did it move" test as the
-  no-op guard (`movesChannel`, `:251-259`), so reply and write cannot disagree. The diff touches only
-  `:239-307` of the product file (one hunk, `git show HEAD -- src/core/ControlCommandsMixerTools.cpp`).
+  no-op guard (`movesChannel`, `:251-259`), so reply and write cannot disagree. The diff is two hunks
+  covering `:239-307` of the product file and nothing else (`git show HEAD~1 --
+  src/core/ControlCommandsMixerTools.cpp`, hunk headers `@@ -239,19 +239,47 @@` and
+  `@@ -270,14 +298,13 @@`).
   One registration (`:567`), one handler; the GUI entry (`src/gui/shell/ShellCommandMenus.cpp:427-434`)
   ignores the reply object; the published schema is a bare object
   (`tools/mcp-zene-control/zene_control/commands_snapshot.json:14427-14429`), so no snapshot moved and
