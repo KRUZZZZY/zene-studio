@@ -148,32 +148,33 @@ bash tests/file-length-gate.sh --check                                          
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Yes, both cycles:
+- **ASK: "The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Both cycles:
   reverted `ctest -R PortMappingCodecTest` → `EXIT=8` and each new test run alone → `EXIT=1`
   (`test-7-reverted.log`, `4b-final.log`); restored → `EXIT=0` per test and `EXIT=0` for the family
   (`test-8-reapplied.log`, `test-8-individual.log`, `4b-final.log`). The RED failure messages are quoted above.
-- **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values).** The tests
+- **ASK: "The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses)."** The tests
   drive the existing fake gateway — a `QUdpSocket` bound on 127.0.0.1 whose port is the only network seam
   (`PmpMapper::setServer(LocalHost, m_gateway.localPort())`, `setRetrySchedule({100, 100})`) — and synchronise on
   `QSignalSpy::wait` for `PmpMapper::finished` (an event, not a sleep). What the gateway grants is injected data:
   `m_grantedLifetime` and `m_grantedExternalPort` (defaults 7200 / -1 keep every existing test's bytes identical),
   and the request path is chosen by `Gateway::Pcp` / `Gateway::PmpOnly`. No `QTest::qSleep`, no `QTRY_*` polling
   added, no thread, no timer expiry relied upon.
-- **The fix is at the cause and complete: every caller and sibling checked and consistent.** `PmpMapper` has one
+- **ASK: "The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent."** `PmpMapper` has one
   caller (`PortMapping::onPmpFinished`), which already treats `ok == false` as "report the failure, try UPnP";
   `handlePcp` falls back the same way a PCP error result does; `handlePmp` fails once without retrying. The UPnP
   sibling keeps its own lease semantics (`PortMappingUpnp.cpp:224,234`), and `PortMapping::succeed`'s renewal rule
   (`PortMapping.cpp:192`) is now never fed a zero PCP/NAT-PMP lifetime. `PortMappingOrchestratorTest` (which injects
   results straight into `PortMapping`, including the permanent UPnP lease) and `UpnpMapperFakeRouterTest` still pass
   (`test-11-family.log`, 3/3).
-- **No collateral damage: old projects and saved data still load as before, and the new check does not hit callers
-  that legitimately exceed it.** No save/load, project or command-surface file changed; `MappingResult::toJson`
+- **ASK: "No collateral damage: old projects and saved data still load as before, and any limit or check you added
+  does not hit other callers that legitimately exceed it."** No save/load, project or command-surface file changed; `MappingResult::toJson`
   keeps its shape. The new check is gated on `requestedLifetime != 0`, so `PmpMapper::map(port, 0, 0)` (the codec's
   documented deletion request) and `unmap()`'s deletes stay valid — proven by the second half of
   `pcpZeroLeaseIsNotAMapping`, which asserts a deletion answer with lifetime 0 / port 0 is still `ok` over PCP.
   Every pre-existing test in the file keeps its byte-exact expectations (`pcpSuccess` now formats 7200 as
   `be32(7200)`, the same `00001c20`; `grantedPort()` returns the recorded port unless a test injects one).
-- **Verdict evidence for a non-fix verdict.** Not applicable: the verdict is FIXED, with the pre-fix code quoted at
+- **ASK: "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
+  shows it."** Not applicable: the verdict is FIXED, with the pre-fix code quoted at
   `src/core/PortMappingPmp.cpp:221-228` and `:236-248`, the contract at `include/PortMapping.h:58`, and the
   no-renewal consequence at `src/core/PortMapping.cpp:192-197`.
 - **Realtime / undo / commands.** Nothing here runs on the audio thread (the mapper is a `QObject` on the main thread
