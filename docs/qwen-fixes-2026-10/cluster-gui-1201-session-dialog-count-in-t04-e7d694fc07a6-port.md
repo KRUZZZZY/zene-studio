@@ -132,6 +132,7 @@ fields still there (`count_in_bars`, `pre_roll_bars`, `mode`); and the title is 
 | 25 | the same family `ctest -R` as step 8 (final) | 0 (7/7) | `test-12-family-final.log` |
 | 26 | `cd <wt>/tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py <wt>/build/zene <logs>/shots` (the GUI harness, real `zene` over the control socket) | 0 (every check held) | `gui-1-shell.log` |
 | 27 | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 (`RESULT: PASS`, 8 PASS / 0 FAIL) | `gates-1.log` |
+| 28 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1201-session-dialog-count-in-t04-e7d694fc07a6-port` | 0 (`RESULT: PASS - submit`, 5 PASS / 0 FAIL) | `submit-2.log` |
 
 Step 7 is an incident, for honesty: I named `ControlCommandsSnapshot` as a build target in the first family
 build, but it is a ctest (a Python driver), not a CMake target, so that build stopped with `make: *** No rule to
