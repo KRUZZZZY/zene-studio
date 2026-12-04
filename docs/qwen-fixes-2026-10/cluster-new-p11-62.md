@@ -5,7 +5,7 @@ ALREADY-FIXED
 ## Verdict
 ALREADY-FIXED on this branch. The reported defect (ascending-only marker rule dropping all but the first transient of a
 reversed clip) was fixed in commit b11a696f1e ("fix(warp): a reversed clip keeps every transient, in order"), an ancestor of
-HEAD 8e48d6bd35 (`git merge-base --is-ancestor b11a696f1e HEAD` -> exit 0).
+HEAD 1da5f2b760 (and of 8e48d6bd35) (`git merge-base --is-ancestor b11a696f1e HEAD` -> exit 0).
 
 ## Evidence (code)
 - `src/core/ControlCommandsWarpQuantize.cpp:75-78`: each transient is paired with `clip.playFrameFor(frame)` and the pairs are
@@ -18,7 +18,7 @@ HEAD 8e48d6bd35 (`git merge-base --is-ancestor b11a696f1e HEAD` -> exit 0).
 - Existing regression tests: `tests/src/core/WarpQuantizeTest.cpp:205` `aReversedClipKeepsEveryTransientInOrder` (4 transients,
   expects 4 markers, strictly increasing in tick and frame) and `:241` `aTrimmedReversedClipQuantisesTheAudioItPlays`.
 
-## Evidence (runs; logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-62.r1/logs)
+## Evidence (runs; logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-62.r2/logs)
 1. Current code, `cmake --build build --target WarpQuantizeTest -j4 > build-green.log 2>&1` EXIT=0;
    `cd build/tests && ctest -R WarpQuantize --output-on-failure > test-green.log 2>&1` EXIT=0 ("100% tests passed out of 1").
 2. Mutation proving the tests catch the reported bug: I temporarily deleted the `std::sort(ordered.begin(), ordered.end());` line
@@ -48,5 +48,7 @@ No product change was made, so no new test or fix.patch applies; the existing te
 
 ## Other findings
 None.
+
+Round 2 (re-run in the r2 log folder after r1 ended without a commit): all three cycles were re-run this session; logs build-green/test-green, build-red/test-red (EXIT=8, warp.size() 1 vs 4 at WarpQuantizeTest.cpp:215 and 1 vs 2 at :254), build-restored/test-restored (EXIT=0), mutation reverted with `git apply -R mutation.patch` EXIT=0. `feature_check.py` gates.log: RESULT PASS, GATES_EXIT=0.
 
 Delegation: Haiku ran the three build+ctest cycles (green, mutated/red, restored) and reported exit codes and failing assertions, which I verified in the logs; I made and reverted the mutation and wrote this report myself.
