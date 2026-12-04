@@ -47,6 +47,7 @@
 #include "AutomatableModel.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "TimePos.h"
 #include "Track.h"
@@ -897,6 +898,95 @@ private slots:
 
 		removeAll(name);
 		mixer->deleteChannel(other);
+	}
+
+	//! Asking for the mixer channel a track ALREADY plays into changes nothing, so it must cost
+	//! nothing: the handler took its journal checkpoint before it compared the value, so the
+	//! no-op left a step that restored the value it already had. One control.undo (or Ctrl+Z)
+	//! then unwound that step, and the route the caller meant to take back stayed in place. The
+	//! positive control is in the same slot: the real change before it still costs exactly the
+	//! one step the undo at the end takes back.
+	void aNoOpMixerChannelSetCostsNoUndoStep()
+	{
+		const QString name = QStringLiteral("n-noop-channel");
+		Track* track = addTrack(Track::Type::Instrument, name);
+		QVERIFY(track != nullptr);
+		IntModel* model = track->mixerChannelModel();
+		QVERIFY(model != nullptr);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		Mixer* mixer = Engine::mixer();
+		const int other = mixer->createChannel();
+		QVERIFY(other > 0);
+		const QString otherId = control::channelIdOf(mixer->mixerChannel(other));
+		const int home = model->value();
+		QVERIFY2(home != other, "the fixture track already plays into the channel this test names");
+
+		const QJsonObject route{{QStringLiteral("track"), control::trackIdOf(track)},
+			{QStringLiteral("channel"), otherId}};
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_mixer_channel"), route).ok,
+			"routing the fixture track to another channel was refused");
+		QCOMPARE(model->value(), other);
+
+		const int depth = journal->undoDepth();
+		const int records = ControlRegistry::instance()->transactionCount();
+		const ControlResult noop = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_mixer_channel"), route);
+		QVERIFY2(noop.ok, qPrintable(noop.errorMessage));
+		QCOMPARE(noop.result.value(QStringLiteral("channel")).toString(), otherId);
+		QCOMPARE(noop.result.value(QStringLiteral("previous")).toString(), otherId);
+		QVERIFY2(journal->undoDepth() == depth, "a no-op mixer-channel set cost an undo step");
+		// A reversible record with no step behind it is one the next undo refuses, so a call that
+		// changed nothing must record nothing at all.
+		QCOMPARE(ControlRegistry::instance()->transactionCount(), records);
+
+		const ControlResult undone = ControlRegistry::instance()->invoke(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(QStringLiteral("control.undo failed after a no-op mixer-channel set: ")
+			+ undone.errorMessage));
+		QCOMPARE(model->value(), home);
+
+		removeAll(name);
+		mixer->deleteChannel(other);
+	}
+
+	//! The other path into the same decision: a routed child naming the folder's OWN channel is
+	//! a no-op the command allows on purpose (it is how a child that was routed gets back), so it
+	//! must not leave a step either - the routing switch beneath it must still be one undo away.
+	void aRoutedChildNamedToItsFoldersChannelCostsNoUndoStep()
+	{
+		const QString name = QStringLiteral("n-noop-routed");
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		QVERIFY(folder != nullptr && child != nullptr);
+		child->setParentFolder(folder);
+		// The switch is made the way a client makes it (one recorded step), not through setMode
+		// directly: the undo below has to have a real step to take back.
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_routing"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)},
+				{QStringLiteral("routing"), true}}).ok,
+			"track.set_routing failed to put the folder into routing mode");
+		QVERIFY(folder->isRouting());
+		const int channel = static_cast<int>(folder->mixerChannel());
+		QVERIFY(channel > 0);
+		QCOMPARE(child->mixerChannelModel()->value(), channel);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+
+		const int depth = journal->undoDepth();
+		const ControlResult noop = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_mixer_channel"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)},
+				{QStringLiteral("channel"), control::channelIdOf(Engine::mixer()->mixerChannel(channel))}});
+		QVERIFY2(noop.ok, qPrintable(noop.errorMessage));
+		QCOMPARE(child->mixerChannelModel()->value(), channel);
+		QVERIFY2(journal->undoDepth() == depth, "naming the folder's own channel cost an undo step");
+
+		const ControlResult undone = ControlRegistry::instance()->invoke(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(QStringLiteral("control.undo failed after a routed child named its "
+			"folder's channel: ") + undone.errorMessage));
+		QVERIFY(!folder->isRouting());
+
+		removeAll(name);
 	}
 
 	//! A routing folder's mixer channel is NAMED after it, and the name is shown on

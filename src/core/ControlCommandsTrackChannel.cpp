@@ -81,6 +81,22 @@ ControlResult setMixerChannel(const QJsonObject& args)
 	}
 	const int previous = model->value();
 	const QString channelNameBefore = channel->m_name;
+	const QString previousId = channelIdOf(Engine::mixer()->mixerChannel(previous));
+	if (previous == channel->index())
+	{
+		// The track already plays into the channel it was asked for: nothing changes, so nothing is
+		// written and NO checkpoint is taken. The checkpoint used to be taken before this
+		// comparison, so a no-op left a journal step that restored the value it already had - one
+		// Ctrl+Z (or control.undo) unwound that step and the route the caller meant to take back
+		// stayed in place. The reply carries no `__transaction` either: a reversible record with no
+		// step behind it is downgraded to irreversible (ControlRegistry::recordTransactionOf) and
+		// the next control.undo refuses it, so the honest answer for a call that changed nothing is
+		// the one the registry already reads as unchanged (ControlRegistry::changedNothing): the
+		// fields the schema promises, and no inverse.
+		return ControlResult::success(QJsonObject{{QStringLiteral("track"), trackId},
+			{QStringLiteral("channel"), previousId}, {QStringLiteral("index"), channel->index()},
+			{QStringLiteral("previous"), previousId}});
+	}
 	// The track's channel is an IntModel - a JournallingObject - so the checkpoint is an exact
 	// inverse of the one value this changes, as track.set_mute's is.
 	model->addJournalCheckPoint();
@@ -89,7 +105,6 @@ ControlResult setMixerChannel(const QJsonObject& args)
 	model->setRange(0, static_cast<float>(Engine::mixer()->numChannels() - 1));
 	model->setValue(static_cast<float>(channel->index()));
 
-	const QString previousId = channelIdOf(Engine::mixer()->mixerChannel(previous));
 	QJsonObject result{{QStringLiteral("track"), trackId}, {QStringLiteral("channel"), channelIdOf(channel)},
 		{QStringLiteral("index"), channel->index()}, {QStringLiteral("previous"), previousId}};
 	// Q050-212: routing back to the channel made for this track gave it the track's name (Track::
