@@ -31,6 +31,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <string>
 
 #include "lmms_math.h"
 // Expose only Lfo's state in this translation unit so tests can seed it
@@ -184,6 +185,73 @@ private slots:
 		QVERIFY2(process.waitForFinished(), qPrintable(process.errorString()));
 		QCOMPARE(process.exitStatus(), QProcess::NormalExit);
 		QCOMPARE(process.exitCode(), 0);
+	}
+
+	//! Adjacent floats are one ULP apart, which is hundreds of times F_EPSILON
+	//! at ordinary magnitudes. The helper must treat them as approximately
+	//! equal there (cluster new-p9-230).
+	void ApproximatelyEqualAdjacentFloatsTest()
+	{
+		using namespace lmms;
+		const float magnitudes[] = {1.0e-4f, 1.0e-3f, 0.1f, 0.5f, 1.0f, 2.0f,
+			3.5f, 440.0f, 48000.0f, 1.0e6f, -1.0f, -440.0f};
+		for (const float value : magnitudes)
+		{
+			const float up = std::nextafter(value, std::numeric_limits<float>::infinity());
+			const float down = std::nextafter(value, -std::numeric_limits<float>::infinity());
+			const std::string what = "neighbour of " + std::to_string(value);
+			QVERIFY2(approximatelyEqual(value, up), what.c_str());
+			QVERIFY2(approximatelyEqual(up, value), what.c_str());
+			QVERIFY2(approximatelyEqual(value, down), what.c_str());
+			QVERIFY2(approximatelyEqual(down, value), what.c_str());
+		}
+	}
+
+	//! A widened tolerance must not swallow real parameter steps: values more
+	//! than a few ULPs apart stay distinct (cluster new-p9-230).
+	void ApproximatelyEqualKeepsDistinctValuesTest()
+	{
+		using namespace lmms;
+		const struct { float a; float b; } distinct[] = {
+			{1.0f, 1.001f},           // 0.001 at 1.0
+			{1.0f, 1.0f + 1.0e-5f},   // ~84 ULPs at 1.0
+			{440.0f, 440.001f},       // 0.001 Hz
+			{1.0e6f, 1.0e6f + 1.0f},  // 16 ULPs at 1e6
+			{0.0f, 1.0e-9f},          // above the absolute floor
+			{1.0f, 2.0f},
+			{-1.0f, 1.0f},
+		};
+		for (const auto& pair : distinct)
+		{
+			const std::string what = std::to_string(pair.a) + " vs " + std::to_string(pair.b);
+			QVERIFY2(!approximatelyEqual(pair.a, pair.b), what.c_str());
+			QVERIFY2(!approximatelyEqual(pair.b, pair.a), what.c_str());
+		}
+		// The absolute floor near zero is part of the contract and is unchanged.
+		QVERIFY(approximatelyEqual(0.0f, 1.0e-11f));
+		QVERIFY(approximatelyEqual(-0.0f, 0.0f));
+	}
+
+	//! Non-finite operands and the ends of the float range (cluster new-p9-230).
+	void ApproximatelyEqualNonFiniteValuesTest()
+	{
+		using namespace lmms;
+		const auto nan = std::numeric_limits<float>::quiet_NaN();
+		const auto inf = std::numeric_limits<float>::infinity();
+		const auto max = std::numeric_limits<float>::max();
+		QVERIFY(approximatelyEqual(inf, inf));
+		QVERIFY(approximatelyEqual(-inf, -inf));
+		QVERIFY(!approximatelyEqual(inf, -inf));
+		// A relative tolerance must not make every huge value equal to infinity.
+		QVERIFY(!approximatelyEqual(inf, max));
+		QVERIFY(!approximatelyEqual(max, inf));
+		QVERIFY(!approximatelyEqual(nan, nan));
+		QVERIFY(!approximatelyEqual(nan, 1.0f));
+		QVERIFY(!approximatelyEqual(1.0f, nan));
+		// The largest finite float still has a neighbour one ULP away.
+		QVERIFY(approximatelyEqual(max, std::nextafter(max, 0.0f)));
+		// Denormal neighbours are already below the absolute floor.
+		QVERIFY(approximatelyEqual(0.0f, std::numeric_limits<float>::denorm_min()));
 	}
 };
 
