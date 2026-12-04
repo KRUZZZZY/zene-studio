@@ -134,11 +134,15 @@ public:
 		return toWrite;
 	}
 
-	//! Consumer: read up to \a frames frames into \a dst, which must hold at
-	//! least frames * channels() floats. Returns the number of frames read.
-	//! Realtime-safe (it runs on the render thread, where the same rule holds).
-	//! \a width, when given, receives the width the frames were read at.
-	std::size_t read(float* dst, std::size_t frames, int* width = nullptr) noexcept
+	//! Consumer: read up to \a frames frames into \a dst, which holds \a dstFloats
+	//! floats. Returns the number of frames read: only whole frames that fit in
+	//! \a dstFloats are read, and the rest stay in the ring. The width is the
+	//! ring's at the time of the read, which the caller cannot know beforehand (the
+	//! producer may adoptWidth() a wider one between the caller's channels() and this
+	//! call), so the bound is the destination's size, not channels() (cluster
+	//! new-p18-35). Realtime-safe (it runs on the render thread, where the same rule
+	//! holds). \a width, when given, receives the width the frames were read at.
+	std::size_t read(float* dst, std::size_t dstFloats, std::size_t frames, int* width = nullptr) noexcept
 	{
 		if (dst == nullptr) { return 0; }
 		const auto readPos = m_readPos.load(std::memory_order_relaxed);
@@ -148,8 +152,8 @@ public:
 		const int channels = m_channels.load(std::memory_order_relaxed);
 		if (width != nullptr) { *width = channels; }
 		const auto available = writePos - readPos;
-		const auto toRead = std::min(frames, static_cast<std::size_t>(available));
 		const auto widthFloats = static_cast<std::size_t>(channels);
+		const auto toRead = std::min({ frames, static_cast<std::size_t>(available), dstFloats / widthFloats });
 		for (std::size_t frame = 0; frame < toRead; ++frame)
 		{
 			const auto srcBase = ((readPos + frame) & m_mask) * widthFloats;

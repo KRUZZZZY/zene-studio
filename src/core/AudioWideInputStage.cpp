@@ -118,7 +118,8 @@ void AudioWideInputStage::drain(f_cnt_t maxFrames) noexcept
 	}
 
 	int width = 0;
-	const auto read = m_stage->read(m_buffers[static_cast<std::size_t>(m_read)].data(), frames, &width);
+	auto& buffer = m_buffers[static_cast<std::size_t>(m_read)];
+	const auto read = m_stage->read(buffer.data(), buffer.size(), frames, &width);
 	m_frames[m_read] = static_cast<f_cnt_t>(read);
 	m_channels[m_read] = read > 0 ? width : 0;
 }
