@@ -180,14 +180,17 @@ bool asksForAMove(const QJsonObject& args, ControlResult* error)
 
 /*! Where a call wants the point at local @a ticks of its clip: the local destination tick, the value
  *  the reply reports there, and the value the time map stores. 'new_value' left out keeps the point's
- *  own value - the exact double the reply reports for it - so the destination a call that asks for no
- *  change resolves to is recognised as one, without a scale round trip to blur it. */
+ *  own value, so the destination resolves to the double the reply already reports for it. A call asks
+ *  for no change when its destination is the point's own tick and either reports the value the point
+ *  already has or converts to the float it already stores: a requested value that rounds onto the
+ *  stored one rewrites the same node, and journalling it would spend a Ctrl+Z on nothing (review
+ *  round 2). */
 struct MoveDestination
 {
 	tick_t to;
 	double value;
 	float inValue;
-	bool unchanged;  // the point's own tick, holding the value it already has
+	bool unchanged;  // own tick, and the value it holds - as reported, or as stored
 };
 
 MoveDestination destinationOf(const QJsonObject& args, const AutomatableModel* model, tick_t ticks, tick_t toSong,
