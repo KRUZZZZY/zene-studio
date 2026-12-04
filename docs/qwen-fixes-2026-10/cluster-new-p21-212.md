@@ -34,9 +34,9 @@ was changed.
   (`addReplace(menu->addMenu(QMenu::tr("Replace")), names)` and the two `addNamed(...)`
   calls) - `QMenu::addMenu(const QString&)`, a submenu the menu owns. Their entries are
   made with `sub->addAction` / `addCommandAction(sub, ...)`
-  (`src/gui/LayoutMenu.cpp:91-96`, `:110-115`, `src/gui/CommandRun.cpp:152-163`), so they
+  (`src/gui/LayoutMenu.cpp:89-101` (entries at `:95`), `:107-115` (at `:112`), `src/gui/CommandRun.cpp:152-163`), so they
   are children of the submenu. The other entries are `menu->addAction(...)`
-  (`src/gui/LayoutMenu.cpp:69-74`, `:120-127`) - children of the menu, which line 52
+  (`src/gui/LayoutMenu.cpp:76-81`, `:124-140` (at `:128`)) - children of the menu, which line 52
   deletes.
 - Qt's ownership rules, from the Qt 6 documentation
   (https://doc.qt.io/qt-6/qmenu.html#addMenu-1, https://doc.qt.io/qt-6/qwidget.html#addAction,
