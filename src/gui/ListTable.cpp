@@ -126,6 +126,9 @@ void ListTable::redraw(int keep)
 	}
 	horizontalHeader()->setSortIndicatorShown(m_sortColumn >= 0);
 	if (m_sortColumn >= 0) { horizontalHeader()->setSortIndicator(m_sortColumn, m_ascending ? Qt::AscendingOrder : Qt::DescendingOrder); }
+	// Every column as wide as the cells it shows, so a whole value reads (an ISO time, a path) instead of the style's
+	// default width eliding it; the last column keeps the window's free width (setStretchLastSection in the constructor).
+	resizeColumnsToContents();
 	applyFilter();
 	selectDataRow(keep);
 }
