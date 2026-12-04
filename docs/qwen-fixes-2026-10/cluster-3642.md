@@ -172,6 +172,17 @@ EXIT=0    PASS fork-sources, all-sources-reproduce, no-upstream-regression,
 - **Portability.** C++20 only; the one new include is `QTemporaryDir` (Qt 5.15
   and MSVC safe); no platform-specific API, no absolute-path assumption in the
   test (the missing module lives in a `QTemporaryDir`).
+- **Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE**, so the fifth ASK
+  (evidence for a not-real verdict) does not apply. For the record, the pre-fix
+  code is quoted at the top: `src/wasm/WasmWorkerPool.cpp:217-222` added 1 per
+  worker pass while `src/wasm/WasmWorker.cpp:265-297` ran every queued block,
+  against the contract at `src/wasm/WasmWorkerPool.h:102-103` — and the red run
+  measured it (1 counted for 4 processed).
+- **Pre-submit check.**
+  `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 3642`
+  → `EXIT=0`, `RESULT: PASS - submit`, with every mechanical item PASS
+  (commits on the branch, working tree clean, report, tests changed, gates).
+  The five ASK items are answered by the bullets above.
 
 ## What could not be run here, and why
 
