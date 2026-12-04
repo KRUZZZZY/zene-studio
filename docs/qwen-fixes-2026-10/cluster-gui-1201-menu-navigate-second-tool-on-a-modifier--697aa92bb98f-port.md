@@ -124,6 +124,7 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-menu-navigate-second
 | the new case alone + the picture | `cd <wt>/build/tests && ZENE_SECOND_TOOL_FORM_SHOT=<logs>/shots/second-tool-form.png ./CommandFormTest theSecondToolFormNamesItselfWithoutTheRawCommandId > logs/test-6-shot.log` | **0** (3 passed, 0 failed, 0 skipped; PNG 28884 bytes) |
 | GUI harness (control socket) | `cd <logs> && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<wt>/tests python3 <logs>/gui-drive.py <wt>/build/zene <logs>/shots <wt>/tests > logs/gui-1.log` | **0** (2/2 checks) |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > logs/gates-1.log` | 0, `RESULT: PASS` (8 PASS, 0 FAIL) |
+| Completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1201-menu-navigate-second-tool-on-a-modifier--697aa92bb98f-port > logs/submit-1.log` | 0, `RESULT: PASS - submit` (5 PASS, 0 FAIL, 5 ASK answered below) |
 
 `<wt>` is this worktree, `<logs>` the log folder above.
 
@@ -174,6 +175,10 @@ then photographed by the test's own env-gated grab. The running app is photograp
   registration line; the inherited test file is recorded with its reason in `tests/upstream-modifications.txt` (one
   new line, the file ends with a newline). `feature_check.py` on this worktree: `RESULT: PASS`, 8 PASS / 0 FAIL
   (`logs/gates-1.log`, EXIT=0).
+- **Completion check.** `logs/submit-1.log` (EXIT=0) reads `RESULT: PASS - submit`: commits on the branch PASS,
+  working tree clean PASS, the report PASS, tests added or changed PASS, `feature_check.py` PASS. All five ASK
+  items are the five bullets above; the last (ALREADY-FIXED / FALSE-POSITIVE evidence) does not apply to a FIXED
+  verdict, which is itself backed by the RED run cited in the first bullet.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED, and `logs/test-1-red.log` is the
   reproduction on this branch before any product edit.
 - **Port note.** The ported commit is `b736f5b25c` on the source lane; this branch's tree differs around it (three
