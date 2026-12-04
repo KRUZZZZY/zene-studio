@@ -57,6 +57,25 @@ EXIT=0, RESULT: PASS (8 PASS, 0 FAIL: fork-sources, all-sources-reproduce, no-up
 check-namespace, no-tautology, doc-figures, complexity, file-length). It ran with 0 changed product files,
 since this session adds a report only.
 
+## Re-run in a second session (fresh logs, `-s2-`)
+
+A later session re-verified the verdict and re-ran the proof with `revert-fix.patch` (the by-hand revert
+described above). Logs are in the same folder; EXIT codes as seen.
+
+| Step | Command | EXIT |
+|---|---|---|
+| RED apply | `git apply $L/revert-fix.patch` (only `src/core/ControlCommandsNoteShape.cpp` changed) | 0 |
+| RED build | `cmake --build build --target zene NoteShapeValidationTest -j4` > build-s2-red.log | 0 |
+| RED test | `cd build/tests && ctest -R '^NoteShapeValidationTest$' --output-on-failure` > test-s2-red.log | 8 (`NoteShapeValidationTest.cpp(297)`: transform({}, "transpose", 2147483648.0) returned 0, expected InvalidArgs 3) |
+| restore | `git apply -R $L/revert-fix.patch`; `git status --short` empty | 0 |
+| GREEN build | `cmake --build build --target zene NoteShapeValidationTest NoteEditingCommandsTest NoteTransformTest -j4` > build-s2-green.log | 0 |
+| GREEN test | `ctest -R '^NoteShapeValidationTest$'` > test-s2-green.log | 0 (1/1 passed) |
+| GREEN family | `ctest -R '^(NoteEditingCommandsTest\|NoteTransformTest)$'` > test-s2-family.log | 0 (2/2 passed) |
+| gates | `python3 -I .../feature_check.py <worktree>` > feature-check-2.log | 0, RESULT: PASS (8 PASS) |
+
+I re-read `readAmount` (`src/core/ControlCommandsNoteShape.cpp:527-543`, called at `:559`) and
+`transposedKey` / `offsetVolume` (`src/core/NoteTransform.cpp:98-110`) in this session; they match the table above.
+
 ## Self-check
 
 `submit_check.py` (submit-check-1.log, EXIT=0) printed `RESULT: PASS` with five ASK items, answered here.
@@ -72,7 +91,8 @@ since this session adds a report only.
 - New command: none added; the ControlCommandsSnapshot canary is untouched.
 
 Delegation: Haiku ran the green and red builds and ctest runs and the gates (3 task runs; its first red
-attempt hit a patch that no longer applies, so I made the red edit myself and had it rebuild and run).
+attempt hit a patch that no longer applies, so I made the red edit myself and had it rebuild and run). In the
+second session Haiku ran the whole RED/restore/GREEN cycle once; I checked the logs and `git status` myself.
 
 ## Other findings
 
