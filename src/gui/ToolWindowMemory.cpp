@@ -25,6 +25,7 @@
 #include "ToolWindowMemory.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include <QEvent>
@@ -89,12 +90,34 @@ private:
 
 const QScreen* screenFor(const QString& name, const QPoint& centre)
 {
-	for (const QScreen* screen : QGuiApplication::screens())
+	const QList<QScreen*> screens = QGuiApplication::screens();
+	for (const QScreen* screen : screens)
 	{
 		if (screen->name() == name) { return screen; }
 	}
 	const QScreen* under = QGuiApplication::screenAt(centre);
-	return under != nullptr ? under : QGuiApplication::primaryScreen();
+	if (under != nullptr) { return under; }
+	// The saved screen is gone and no screen holds the centre: the connected screen NEAREST where the window was,
+	// so a tool left on a monitor that was unplugged opens beside it instead of on the primary one (the contract
+	// ToolWindowMemory.h and MainWindowGeometry.h state). The primary answers only when no screen is left.
+	const QScreen* nearest = nullptr;
+	double nearestDistance = 0.0;
+	for (const QScreen* screen : screens)
+	{
+		const QRect area = screen->geometry();
+		// qint64: a corrupt saved coordinate at the end of int's range must not overflow the gap.
+		const qint64 dx = std::max<qint64>({static_cast<qint64>(area.left()) - centre.x(),
+			static_cast<qint64>(centre.x()) - area.right(), 0});
+		const qint64 dy = std::max<qint64>({static_cast<qint64>(area.top()) - centre.y(),
+			static_cast<qint64>(centre.y()) - area.bottom(), 0});
+		const double distance = std::hypot(static_cast<double>(dx), static_cast<double>(dy));
+		if (nearest == nullptr || distance < nearestDistance)
+		{
+			nearest = screen;
+			nearestDistance = distance;
+		}
+	}
+	return nearest != nullptr ? nearest : QGuiApplication::primaryScreen();
 }
 
 QString keyOf(const QWidget* content)

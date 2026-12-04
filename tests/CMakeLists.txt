@@ -1372,6 +1372,8 @@ src/core/ControlPathRulesTest.cpp
 	# cluster gui-1129-session-a-accessibility-knob-keyboard review round 2: a panel dragged onto a second monitor
 	# opens there (the pop-out fit selects the screen under the drop), while a bottom-region pop-out still fits the
 	# shell's own screen. Two offscreen screens, written by the test's own main() before QApplication.
+	# cluster new-p17-188: a tool window left on a monitor that is gone opens on the connected screen nearest where
+	# it was, not the primary one - the real View > Project Notes entry, over the same two screens.
 	src/gui/ShellSecondScreenTest.cpp
 	# cluster gui-1202 (review ux05 B09): the Mixer popped out of the bottom region on the sweep's 1600x1000
 	# display, through its own Pop out button - the window opens wholly on the display with the height its own

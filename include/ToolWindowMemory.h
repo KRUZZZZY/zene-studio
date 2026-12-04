@@ -71,8 +71,9 @@ LMMS_EXPORT QJsonObject remembered();
 //! @a saved moved and shrunk as little as it takes to lie inside @a area; @a saved itself for an empty area.
 LMMS_EXPORT QRect fitted(const QRect& saved, const QRect& area);
 
-//! The connected screen called @a name, else the one under @a centre, else the primary one (the main window's
-//! remembered place uses the same rule, MainWindowGeometry.h).
+//! The connected screen called @a name, else the one under @a centre, else the connected one nearest @a centre -
+//! the primary only when there is no screen at all (the main window's remembered place uses the same rule,
+//! MainWindowGeometry.h).
 LMMS_EXPORT const QScreen* screenFor(const QString& name, const QPoint& centre);
 
 } // namespace toolwindows

@@ -27,22 +27,41 @@
  *  shell's monitor instead of opening at the drop. A drop (and a restored layout place) selects the screen under its
  *  own rectangle now; a plain pop-out still fits the shell's screen - the bottom-region mixer case the fit exists
  *  for. Both are driven here over TWO real screens: the offscreen platform's configfile (screens 800x800, "one" at
- *  0,0 and "two" at 900,0, a 100 px gap between), written before QApplication so the platform makes them. No wall clock, no sleeps. */
+ *  0,0 and "two" at 900,0, a 100 px gap between), written before QApplication so the platform makes them. No wall clock, no sleeps.
+ *
+ *  Cluster new-p17-188 (theme 22): a tool window's remembered place names the screen it was left on. When that
+ *  screen is gone and no connected screen holds the saved window centre, the window opens on the CONNECTED SCREEN
+ *  NEAREST that centre - never on the primary one (ToolWindowMemory.h, MainWindowGeometry.h). Driven here over the
+ *  same two screens, through the real View > Project Notes entry (MainWindow::floatingWindowActions) and through
+ *  mainwindowgeometry::placement, the main window's place, which calls the same toolwindows::screenFor. */
 
 #include <algorithm>
 
+#include <QAction>
 #include <QApplication>
 #include <QFile>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMenu>
+#include <QPixmap>
 #include <QScreen>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QtTest>
 
 #include "ConfigManager.h"
+#include "ControlRegistry.h"
+#include "Engine.h"
+#include "GuiApplication.h"
+#include "GuiTestApplication.h"
+#include "MainWindow.h"
+#include "MainWindowGeometry.h"
+#include "ProjectNotes.h"
 #include "Shell.h"
 #include "ShellPanel.h"
 #include "ShellTearOff.h"
+#include "ToolWindowMemory.h"
 
 using namespace lmms::gui;
 
@@ -100,6 +119,49 @@ ShellTearOff* tearOffOf(ShellPanel* frame)
 //! Where a header is held while it is dragged: the same grip ShellTest uses, and the drop is placed by it.
 const QPoint kGrip(60, 10);
 
+//! Room the product keeps above a placed window for its title bar (ToolWindowMemory.cpp's kTitleRoom).
+constexpr int kTitleRoom = 32;
+
+//! A saved place: the screen it named and the rectangle the window had there.
+QJsonObject placeOn(const QString& screen, const QRect& rect)
+{
+	return {{QStringLiteral("screen"), screen}, {QStringLiteral("x"), rect.x()},
+		{QStringLiteral("y"), rect.y()}, {QStringLiteral("width"), rect.width()},
+		{QStringLiteral("height"), rect.height()}};
+}
+
+//! What the tool-window memory keeps for the project notes: {"project_notes": place} (toolwindows::remembered).
+QString notesPlace(const QString& screen, const QRect& rect)
+{
+	return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("project_notes"), placeOn(screen, rect)}})
+		.toJson(QJsonDocument::Compact));
+}
+
+//! The real View menu's Project Notes entry: the QAction MainWindow::floatingWindowActions puts in the menu.
+QAction* projectNotesEntry(MainWindow* window)
+{
+	for (QAction* action : window->findChildren<QAction*>())
+	{
+		if (action->property("floatingWindow").toString() != QLatin1String("project_notes")) { continue; }
+		for (QMenu* menu : window->findChildren<QMenu*>())
+		{
+			if (menu->actions().contains(action)) { return action; }
+		}
+	}
+	return nullptr;
+}
+
+//! The room a window may use on @a screen: the product's rule (toolwindows::fitted, title room kept above it).
+QRect roomOn(const QScreen* screen) { return screen->availableGeometry().adjusted(0, kTitleRoom, 0, 0); }
+
+//! The two screens as one desktop: the offscreen platform draws children of a screen in that screen and has no
+//! compositor, but one grab of the union of both screens renders a window at its global place on either (probed
+//! in this session), which is what a person sees across the two monitors.
+QPixmap desktopImage(QScreen* screen, const QRect& desktop)
+{
+	return screen->grabWindow(0, desktop.x(), desktop.y(), desktop.width(), desktop.height());
+}
+
 } // namespace
 
 class ShellSecondScreenTest : public QObject
@@ -110,13 +172,24 @@ private slots:
 	void initTestCase()
 	{
 		QCOMPARE(QGuiApplication::screens().size(), 2);
-		for (const QScreen* screen : QGuiApplication::screens())
+		for (QScreen* screen : QGuiApplication::screens())
 		{
-			if (screen->name() == QLatin1String("one")) { m_one = screen->availableGeometry(); }
-			if (screen->name() == QLatin1String("two")) { m_two = screen->availableGeometry(); }
+			if (screen->name() == QLatin1String("one")) { m_oneScreen = screen; m_one = screen->availableGeometry(); }
+			if (screen->name() == QLatin1String("two")) { m_twoScreen = screen; m_two = screen->availableGeometry(); }
 		}
 		QVERIFY2(!m_one.isEmpty() && !m_two.isEmpty(), "the two offscreen screens named one and two are not there");
 		QVERIFY2(!m_one.intersects(m_two), "the two screens overlap: the test cannot tell them apart");
+		// The real application for the tool-window slots (new-p17-188): the View menu's entries are its own.
+		guitest::startGui(m_home);
+		QVERIFY(getGUI() != nullptr);
+		QVERIFY(getGUI()->mainWindow() != nullptr);
+		lmms::ControlRegistry::setReady(true);
+	}
+
+	void cleanupTestCase()
+	{
+		lmms::ControlRegistry::setReady(false);
+		lmms::Engine::destroy();
 	}
 
 	void init()
@@ -124,6 +197,8 @@ private slots:
 		// A first-run layout: no persisted ui/shell.layout and no personal layout to restore panels from.
 		lmms::ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("shell.layout"), QString());
 		lmms::ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("shell.personal"), QString());
+		// No tool window was placed before this case (new-p17-188): its own saved place is written by the case.
+		lmms::ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("tools.geometry"), QString());
 	}
 
 	//! The reviewer's regression: a panel dragged onto the second monitor opens THERE, fitted to that monitor's
@@ -229,9 +304,83 @@ private slots:
 		QCOMPARE(shown.topLeft(), fittedPlace(was, shown.size(), m_one));
 	}
 
+	//! new-p17-188: the notes were left on a monitor that is gone, 200 px right of screen "two", so no connected
+	//! screen holds their centre and "two" is the nearest. The real View > Project Notes entry brings them back on
+	//! "two", fitted there - not on the primary screen.
+	void aToolWindowOnARemovedMonitorOpensOnTheNearestScreen()
+	{
+		const QRect was(m_twoScreen->geometry().right() + 200, m_twoScreen->geometry().top() + 160, 420, 320);
+		QVERIFY2(QGuiApplication::screenAt(was.center()) == nullptr, "the saved centre is on a screen: the fallback is not driven");
+		lmms::ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("tools.geometry"),
+			notesPlace(QStringLiteral("HDMI-3"), was));
+		QAction* entry = projectNotesEntry(getGUI()->mainWindow());
+		QVERIFY2(entry != nullptr, "the View menu has no Project Notes entry");
+		entry->trigger();
+		QWidget* notes = getGUI()->getProjectNotes();
+		QVERIFY(notes != nullptr && notes->isVisible() && notes->isWindow());
+		QVERIFY(QTest::qWaitForWindowExposed(notes));
+		// Evidence, not an assertion: each screen as it renders, the window included at the place it took.
+		shoot();
+		QScreen* landed = QGuiApplication::screenAt(notes->geometry().center());
+		QVERIFY2(landed != nullptr, "the window opened outside every screen");
+		QCOMPARE(landed, m_twoScreen);
+		QCOMPARE(notes->geometry(), toolwindows::fitted(was, roomOn(m_twoScreen)));
+	}
+
+	//! The rule itself: no connected screen holds the centre, so the nearest one is chosen - never the primary.
+	void theNearestConnectedScreenWinsOverThePrimary()
+	{
+		const QPoint was = m_twoScreen->geometry().topRight() + QPoint(150, 300);
+		QVERIFY(QGuiApplication::screenAt(was) == nullptr);
+		QCOMPARE(toolwindows::screenFor(QStringLiteral("a monitor that was unplugged"), was), m_twoScreen);
+		QCOMPARE(toolwindows::screenFor(QString(), was), m_twoScreen);  // no name at all: the same fallback
+	}
+
+	//! A screen that is still connected is used before any neighbour, and a centre under a screen opens there.
+	void aConnectedScreenIsUsedBeforeItsNeighbour()
+	{
+		const QPoint overOne = m_oneScreen->geometry().center();
+		QCOMPARE(toolwindows::screenFor(QStringLiteral("two"), overOne), m_twoScreen);  // the remembered screen wins
+		QCOMPARE(toolwindows::screenFor(QStringLiteral("HDMI-3"), overOne), m_oneScreen);  // the screen under it
+	}
+
+	//! The rule does not always pick the non-primary screen: a centre beside "one" opens on "one".
+	void aPlaceNearerThePrimaryStillUsesThePrimary()
+	{
+		const QPoint beside = m_oneScreen->geometry().topLeft() + QPoint(-240, 120);
+		QVERIFY(QGuiApplication::screenAt(beside) == nullptr);
+		QCOMPARE(toolwindows::screenFor(QStringLiteral("HDMI-3"), beside), m_oneScreen);
+	}
+
+	//! The main window's remembered place is placed by the same function (mainwindowgeometry::placement): a place
+	//! left over a monitor that is gone is fitted into the nearest connected screen, not the primary.
+	void theMainWindowsPlaceTakesTheSameNearestScreen()
+	{
+		const QRect was(m_twoScreen->geometry().right() + 300, m_twoScreen->geometry().top() + 200, 360, 260);
+		QVERIFY(QGuiApplication::screenAt(was.center()) == nullptr);
+		QJsonObject saved = placeOn(QStringLiteral("DP-9"), was);
+		saved.insert(QStringLiteral("maximized"), false);
+		const QRect placed = mainwindowgeometry::placement(saved);
+		QCOMPARE(placed, toolwindows::fitted(was, roomOn(m_twoScreen)));
+		QVERIFY2(!m_oneScreen->availableGeometry().contains(placed), "the main window was placed on the primary screen");
+	}
+
 private:
+	//! Evidence, behind an env var so it never decides the result: $ZENE_TOOL_WINDOW_SHOT is the two screens as one
+	//! desktop PNG, screen "one" on the left and "two" on the right - where the window opened is visible in it.
+	void shoot()
+	{
+		const QString path = qEnvironmentVariable("ZENE_TOOL_WINDOW_SHOT");
+		if (path.isEmpty()) { return; }
+		const QRect desktop = m_oneScreen->geometry().united(m_twoScreen->geometry());
+		QVERIFY2(desktopImage(m_twoScreen, desktop).save(path, "PNG"), qPrintable(path));
+	}
+
+	QTemporaryDir m_home;
 	QRect m_one;
 	QRect m_two;
+	QScreen* m_oneScreen = nullptr;
+	QScreen* m_twoScreen = nullptr;
 };
 
 int main(int argc, char** argv)
