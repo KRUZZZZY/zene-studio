@@ -93,7 +93,9 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-134.r1/logs
 | 4b GREEN build | `cmake --build build --target zene MidiCommandBindingsTest MidiCommandBindingsGuiTest MidiWorkflowBindingsTest MidiWorkflowBindingsGuiTest RecordingPassTest PerformViewTest -j4` | `build-6-restored.log` | 0 |
 | 4b GREEN run | `ctest -R '^MidiCommandBindingsTest$' --output-on-failure` | `test-6-green-restored.log` | 0 (1/1 passed) |
 | 4b GREEN family | same `ctest -R` family as above | `test-7-family-restored.log` | 0 (6/6 passed) |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 (8/8 PASS) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log`, `gates-2-precommit.log` | 0 (8/8 PASS, both runs) |
+| completion check before the commit (expected FAILs: nothing committed, no report) | `python3 .../submit_check.py <worktree> new-p23-134` | `submit-check-0-prewrite.log` | 1 |
+| completion check after commit `e18f794d1b6f9c14234de7569c9b124601ea0cbb` | `python3 .../submit_check.py <worktree> new-p23-134` | `submit-check-1.log` | 0 (`RESULT: PASS - submit`) |
 
 Failing assertions, RED run without the product change (`test-1-red.log` and `test-5-red-reverted.log` are identical):
 
@@ -147,6 +149,17 @@ exit 0. The three changed files (`src/core/LaunchBindings.cpp`, `src/core/Contro
   renamed, so the `ControlCommandsSnapshot` canary does not move.
 - **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED, and the base code with the `0` defaults is
   quoted above with file:line.
+- **Sibling commands in the command file I changed (`workflow.list`, `workflow.record_start`, `workflow.record_stop`,
+  `workflow.remove`, `workflow.resume`, `workflow.run`, `workflow.save`, `workflow.set_scope`, `workflow.status`).** None
+  of them reads the binding stores: they are registered and handled in `src/gui/ControlCommandsMacros.cpp` (for example
+  `workflow.save` at `:140` and `:153`) and work on the workflow library, and a `LaunchBindings` search across `src/`,
+  `include/` and `tests/` matches only `src/core/LaunchBindings.cpp`, `src/core/ControlCommandsLaunchBindings.cpp`,
+  `include/LaunchBindings.h` and the binding tests. Their only contact with this patch is a binding whose target is
+  `workflow`: it is stored in `midi/commandbindings`, pruned by `commandBindingsWithout` (`toInt(-1)` already) and fired by
+  `runWorkflow` (`LaunchBindings.cpp:146-150`), all unchanged. `bindCommand`'s launcher prune - one of the four lines this
+  patch fixes - runs for a note binding whatever its target, so it now leaves a keyless launcher entry alone for a
+  workflow target exactly as it does for a command target. The three new test slots cover this path with a command
+  target; no workflow-specific behaviour changed, so no workflow test needed a new expectation.
 
 ## Other findings
 
