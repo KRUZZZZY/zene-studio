@@ -25,7 +25,10 @@
  *  (browser-collections.json) or nothing. A write the kernel cuts short (RLIMIT_FSIZE, so it is deterministic) is
  *  refused, and the store on disk keeps what it had.
  *  cluster new-p17-270: a collection name is trimmed by save, run and remove alike, so the name a
- *  collection was saved with always runs and removes it. */
+ *  collection was saved with always runs and removes it.
+ *  cluster new-p17-263: this command-level browser suite also holds the query-argument regression, because
+ *  ControlBrowserCommandsTest sits exactly at the file-length gate's 500-code-line ceiling and the blank-'root'
+ *  rule is shared with browser.collection_save, which lives here. */
 
 #include <QtTest>
 
@@ -276,6 +279,35 @@ private slots:
 #else
 		QSKIP("RLIMIT_FSIZE is POSIX-only, so a store write cannot be cut short here");
 #endif
+	}
+
+	//! cluster new-p17-263: a PRESENT but empty 'root' is a REFUSAL, not "no root given" -
+	//! in browser.query and in every other path through the same argument reader. The
+	//! caller named a root and named nothing, so a roots-wide answer would search every
+	//! root instead of the one asked for, silently. An ABSENT key still walks every root,
+	//! and a real root id still narrows. Before this, 'root' was trimmed and an empty
+	//! result meant "no filter", so the invalid explicit filter broadened the query.
+	void aBlankRootFilterIsRefusedNotBroadened()
+	{
+		QVERIFY2(run(QStringLiteral("browser.query")).ok, "an omitted root no longer walks every root");
+		const ControlResult blank = run(QStringLiteral("browser.query"), {{QStringLiteral("root"), QString()}});
+		QCOMPARE(blank.ok, false);
+		QCOMPARE(blank.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(blank.errorMessage.contains(QStringLiteral("root")));
+		QCOMPARE(run(QStringLiteral("browser.query"), {{QStringLiteral("root"), QStringLiteral("   ")}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		QVERIFY2(run(QStringLiteral("browser.query"), {{QStringLiteral("root"), QStringLiteral("samples")}}).ok,
+			"a real root id was refused");
+
+		// A saved search runs through the same reader: a collection whose root is blank
+		// could only ever run as a roots-wide search, so it is refused at save and the
+		// store gains nothing.
+		const QString probe = QStringLiteral("Blank Root Probe");
+		const ControlResult saved = run(QStringLiteral("browser.collection_save"),
+			{{QStringLiteral("name"), probe}, {QStringLiteral("root"), QString()}});
+		QCOMPARE(saved.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(run(QStringLiteral("browser.collection_run"), {{QStringLiteral("name"), probe}}).errorKind,
+			ControlErrorKind::NotFound);
 	}
 
 private:
