@@ -87,15 +87,16 @@ two-screen prerequisite already is. New slots and helpers:
 | GREEN - the case alone, with the evidence picture | `cd build/tests && ZENE_TOOL_WINDOW_SHOT=<L>/shots/tool-window-nearest-screen-after.png ./ShellSecondScreenTest aToolWindowOnARemovedMonitorOpensOnTheNearestScreen > <L>/test-6-shot-after.log` | **0** (3 passed) |
 | Build the final product change (the per-axis gap computed in `qint64`) | `cmake --build build --target zene ShellSecondScreenTest ShellHomesTest MainWindowGeometryTest ShellTest ShellFloatButtonTest ShellLayoutTest -j4 > <L>/build-11-final.log` | 0 |
 | GREEN on the final fix | `cd build/tests && ZENE_TOOL_WINDOW_SHOT=<L>/shots/tool-window-nearest-screen-after.png ./ShellSecondScreenTest aToolWindowOnARemovedMonitorOpensOnTheNearestScreen > <L>/test-11-final-green.log` | **0** (3 passed) |
-| 4b diff (final) | `git diff -- src/gui/ToolWindowMemory.cpp include/ToolWindowMemory.h > <L>/fix.patch` | DIFF_EXIT=**0** (65 lines) |
+| Test comment corrected; test rebuilt and re-run | `cmake --build build --target ShellSecondScreenTest -j4 > <L>/build-14-comment.log`; `... ./ShellSecondScreenTest aToolWindowOnARemovedMonitorOpensOnTheNearestScreen > <L>/test-15-comment-green.log`; family `> <L>/test-16-family.log` | 0; **0** (3 passed); **0** (6/6) |
+| 4b diff (final) | `git diff 8e48d6bd35..HEAD -- src/gui/ToolWindowMemory.cpp include/ToolWindowMemory.h > <L>/fix.patch` | DIFF_EXIT=**0** (65 lines; product files only) |
 | 4b revert | `git apply -R <L>/fix.patch` | REVERT_EXIT=**0** |
-| 4b build without the fix | `cmake --build build --target zene ShellSecondScreenTest -j4 > <L>/build-12-reverted.log` | 0 |
-| 4b run without the fix | `cd build/tests && ZENE_TOOL_WINDOW_SHOT=<L>/shots/tool-window-nearest-screen-before.png ./ShellSecondScreenTest aToolWindowOnARemovedMonitorOpensOnTheNearestScreen > <L>/test-12-reverted-red.log` | **1** (`landed` != `m_twoScreen`, `Loc: ShellSecondScreenTest.cpp(326)`) |
+| 4b build without the fix | `cmake --build build --target zene ShellSecondScreenTest -j4 > <L>/build-17-reverted.log` | 0 |
+| 4b run without the fix | `cd build/tests && ZENE_TOOL_WINDOW_SHOT=<L>/shots/tool-window-nearest-screen-before.png ./ShellSecondScreenTest aToolWindowOnARemovedMonitorOpensOnTheNearestScreen > <L>/test-17-reverted-red.log` | **1** (`landed` != `m_twoScreen`, `Loc: ShellSecondScreenTest.cpp(326)`) |
 | 4b reapply | `git apply <L>/fix.patch` | APPLY_EXIT=**0** |
-| 4b build with the fix | `cmake --build build --target zene ShellSecondScreenTest ShellHomesTest MainWindowGeometryTest -j4 > <L>/build-13-reapplied.log` | 0 |
-| 4b run with the fix | `cd build/tests && ZENE_TOOL_WINDOW_SHOT=<L>/shots/tool-window-nearest-screen-after.png ./ShellSecondScreenTest aToolWindowOnARemovedMonitorOpensOnTheNearestScreen > <L>/test-13-final-green.log` | **0** (3 passed) |
+| 4b build with the fix | `cmake --build build --target zene ShellSecondScreenTest ShellHomesTest MainWindowGeometryTest -j4 > <L>/build-18-reapplied.log` | 0 |
+| 4b run with the fix | `cd build/tests && ZENE_TOOL_WINDOW_SHOT=<L>/shots/tool-window-nearest-screen-after.png ./ShellSecondScreenTest aToolWindowOnARemovedMonitorOpensOnTheNearestScreen > <L>/test-18-green.log` | **0** (3 passed) |
 | Family targets | `cmake --build build --target ShellTest ShellFloatButtonTest ShellLayoutTest -j4 > <L>/build-10-family-targets.log` | 0 |
-| Family run (final tree) | `cd build/tests && ctest -R '^(ShellSecondScreenTest\|ShellHomesTest\|ShellLayoutTest\|ShellTest\|ShellFloatButtonTest\|MainWindowGeometryTest)$' --output-on-failure > <L>/test-14-family.log` | **0** (`100% tests passed out of 6`) |
+| Family run (final tree) | `cd build/tests && ctest -R '^(ShellSecondScreenTest\|ShellHomesTest\|ShellLayoutTest\|ShellTest\|ShellFloatButtonTest\|MainWindowGeometryTest)$' --output-on-failure > <L>/test-19-family.log` | **0** (`100% tests passed out of 6`) |
 | GUI harness (the real app, socket) | `cd <L> && ZENE_TESTS_DIR=<wt>/tests python3 gui-drive-toolwindow.py <wt>/build/zene <L>/shots > <L>/gui-1.log` | **0** (5/5 checks) |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <L>/gates-1.log` | **0**, `RESULT: PASS` (8 PASS, 0 FAIL) |
 
@@ -110,11 +111,11 @@ triggered, behind `ZENE_TOOL_WINDOW_SHOT`.
   `0c4982eff2217c1c5f1d9d6c04e264abac3732b925523e5390626312993d2fcf`) - WITH the fix: the Project Notes window
   ("Enter project notes here", the notes toolbar) sits at x = 1280, in the right half, screen "two". Driver:
   `cd build/tests && ZENE_TOOL_WINDOW_SHOT=<L>/shots/tool-window-nearest-screen-after.png ./ShellSecondScreenTest
-  aToolWindowOnARemovedMonitorOpensOnTheNearestScreen`, EXIT 0 (`test-13-final-green.log`).
+  aToolWindowOnARemovedMonitorOpensOnTheNearestScreen`, EXIT 0 (`test-18-green.log`).
 - `shots/tool-window-nearest-screen-before.png` (1700 x 800, sha256
   `87caaae9b1d29d959c25c6b4055dfa3db26c6e7d2c17fa3d468c6e4d7209a711`) - the SAME test and picture with only the
   product hunks reversed (`fix.patch`): the window sits at x = 380, in the left half, the primary screen - the
-  finding. Driver as above with `...-before.png`, EXIT 1 (`test-12-reverted-red.log`).
+  finding. Driver as above with `...-before.png`, EXIT 1 (`test-17-reverted-red.log`).
 - `shots/tool-window-project-notes-app.png` (420 x 320, sha256
   `e5d8faaaa91af2c8a4b8c9c71097f2cf2ed3ef821fba0256f1beed29a772a421`) - the real `zene` over the control socket,
   rendered by the product's own `window.screenshot` (`window: "active"`): after `settings.set
@@ -129,17 +130,20 @@ geometry, and adding one for a bug fix is forbidden).
 
 ## Self-check
 
-Answered against `python3 .../submit_check.py <wt> new-p17-188` in this session (output in `submit-1.log`).
+Answered against `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> new-p17-188`, run on this branch
+after every commit of this job; each run printed every mechanical item PASS and `RESULT: PASS - submit` (the run
+folder's `submit-*.log`).
 
 - **ASK: the regression test FAILS with the product change reverted and PASSES with it (exit codes).**
   RED without any product edit: `test-1-red.log` EXIT=1; with the picture: `test-2-red.log` EXIT=1
   (`Actual (landed): QScreen/0x563880550ec0`, `Expected (m_twoScreen): QScreen/0x563880551340`,
   `Loc: [../../tests/src/gui/ShellSecondScreenTest.cpp(318)]`). 4b with only the product hunks reversed
-  (`git apply -R fix.patch`, REVERT_EXIT=0, rebuilt `build-12-reverted.log` EXIT=0): `test-12-reverted-red.log`
-  EXIT=1 at line 326. Restored (`git apply fix.patch`, APPLY_EXIT=0, rebuilt `build-13-reapplied.log` EXIT=0):
-  `test-13-final-green.log` EXIT=0, and the whole family `test-14-family.log` EXIT=0, 6/6. The fix was rebuilt
-  and re-proven once after a `qint64` hardening of the same expression (`build-11-final.log` EXIT=0,
-  `test-11-final-green.log` EXIT=0); the RED/GREEN runs above are the final product code.
+  (`git apply -R fix.patch`, REVERT_EXIT=0, rebuilt `build-17-reverted.log` EXIT=0): `test-17-reverted-red.log`
+  EXIT=1 at line 326. Restored (`git apply fix.patch`, APPLY_EXIT=0, rebuilt `build-18-reapplied.log` EXIT=0):
+  `test-18-green.log` EXIT=0, and the whole family `test-19-family.log` EXIT=0, 6/6. The fix itself was rebuilt and
+  re-proven after a `qint64` hardening of the same expression and after a test comment correction
+  (`build-11-final.log`/`test-11-final-green.log`, `build-14-comment.log`/`test-15-comment-green.log`, all EXIT 0);
+  the RED/GREEN pair above is the final committed product code and test file.
 - **ASK: the test is deterministic - no wall-clock timing, sleeps or races (name the seam or injected values it
   uses).** No clock, sleep, timer or thread: `QAction::trigger()` runs the View menu entry's lambda synchronously
   (`MainWindow.cpp:1479` -> `dispatchWindowToggle` -> `ControlRegistry::invoke` -> `toggleWindow` ->

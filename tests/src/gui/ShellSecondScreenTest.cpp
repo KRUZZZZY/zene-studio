@@ -319,7 +319,7 @@ private slots:
 		QWidget* notes = getGUI()->getProjectNotes();
 		QVERIFY(notes != nullptr && notes->isVisible() && notes->isWindow());
 		QVERIFY(QTest::qWaitForWindowExposed(notes));
-		// Evidence, not an assertion: each screen as it renders, the window included at the place it took.
+		// Evidence, not an assertion: the two screens as one desktop, the window at the place it took.
 		shoot();
 		QScreen* landed = QGuiApplication::screenAt(notes->geometry().center());
 		QVERIFY2(landed != nullptr, "the window opened outside every screen");
