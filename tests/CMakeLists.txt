@@ -2293,6 +2293,13 @@ endif()
 # the mechanical negative control (qwen/negctl.py) can see its name in `ctest -N`.
 list(APPEND LMMS_TESTS src/plugins/CompressorVisualizerTest.cpp)
 
+# cluster new-p16-340: the compressor's external sidechain key follows the mid/side detector
+# transform. The test dlopen()s the built compressor module (PhaseDSidechainTest precedent),
+# which a Windows test host cannot do, so it is not registered there.
+if(NOT WIN32)
+	list(APPEND LMMS_TESTS src/plugins/CompressorExternalSidechainMidSideTest.cpp)
+endif()
+
 # cluster new-p12-56: Controller::triggerFrameCounter() ran on the render thread and emitted a
 # Qt signal there, which posted an allocated queued event per controller per period into the GUI
 # thread's queue. The regression drives the control thread's replacement timer through its
@@ -4407,6 +4414,15 @@ target_compile_definitions(PhaseDSidechainTest PRIVATE
 # ScriptEngineTest and PluginScanCacheTest set this). Without it the load fails
 # with "undefined symbol: _ZTIN4lmms16AutomatableModelE".
 set_target_properties(PhaseDSidechainTest PROPERTIES ENABLE_EXPORTS ON)
+
+# cluster new-p16-340: CompressorExternalSidechainMidSideTest loads the built compressor module,
+# so it needs the module built first and the lmms:: core symbols exported to it.
+if(TARGET CompressorExternalSidechainMidSideTest)
+	add_dependencies(CompressorExternalSidechainMidSideTest compressor)
+	target_compile_definitions(CompressorExternalSidechainMidSideTest PRIVATE
+		COMPRESSOR_LIBRARY="$<TARGET_FILE:compressor>")
+	set_target_properties(CompressorExternalSidechainMidSideTest PROPERTIES ENABLE_EXPORTS ON)
+endif()
 
 # ---------------------------------------------------------------------------
 # RoutingGraph on the mixer channel's effect chain (docs/ROUTING-GRAPH-LIVE.md).

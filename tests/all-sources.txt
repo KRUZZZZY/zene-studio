@@ -3723,6 +3723,7 @@ tests/src/plugins/ClapInstrumentViewTest.cpp
 tests/src/plugins/ClapLoaderErrorTest.cpp
 tests/src/plugins/ClapNoteQueueTest.cpp
 tests/src/plugins/ClapTestInstrumentUnitTest.cpp
+tests/src/plugins/CompressorExternalSidechainMidSideTest.cpp
 tests/src/plugins/CompressorVisualizerTest.cpp
 tests/src/plugins/ConvolutionFftwPlanScopeTest.cpp
 tests/src/plugins/CrossoverEQMuteHistoryTest.cpp

@@ -26,6 +26,7 @@
 #ifndef COMPRESSOR_H
 #define COMPRESSOR_H
 
+#include <array>
 #include <atomic>
 
 #include "AudioPlugin.h"
@@ -81,6 +82,11 @@ private:
 	float msToCoeff(float ms);
 
 	inline void calcTiltFilter(sample_t inputSample, sample_t &outputSample, int filtNum);
+
+	//! The external sidechain key as the detectors see it: tilted per left/right channel, then
+	//! converted to mid/side when Mid/Side is on, exactly as the channel signal is, so detector 0
+	//! and 1 are the channels that receive gain 0 and 1.
+	std::array<float, 2> externalKey(float left, float right, bool midside);
 
 	//! 0.5.0 L09 (MX-057): the detector's key filter. calcKeyFilter() designs it wherever a knob moves
 	//! and posts it to the mailbox; the audio thread adopts it before a block (catch-up W3).

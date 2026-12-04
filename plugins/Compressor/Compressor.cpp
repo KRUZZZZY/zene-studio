@@ -264,6 +264,20 @@ void CompressorEffect::calcMix()
 
 
 
+std::array<float, 2> CompressorEffect::externalKey(float left, float right, bool midside)
+{
+	// Tilt per left/right channel, the same filter state the internal path would use.
+	if (m_tiltVal)
+	{
+		calcTiltFilter(left, left, 0);
+		calcTiltFilter(right, right, 1);
+	}
+	// The same mid/side conversion as the channel signal in processImpl().
+	return midside ? std::array<float, 2>{(left + right) * 0.5f, left - right} : std::array<float, 2>{left, right};
+}
+
+
+
 ProcessStatus CompressorEffect::processImpl(InterleavedBufferView<float, 2> inOut)
 {
 	m_cleanedBuffers = false;
@@ -312,7 +326,7 @@ ProcessStatus CompressorEffect::processImpl(InterleavedBufferView<float, 2> inOu
 
 		// Calculate tilt filters, to bias the sidechain to the low or high frequencies.
 		// With an external sidechain the detector reads that signal instead of s (below),
-		// so the tilt is applied to the sidechain there, not here: one filter state per
+		// so the tilt is applied to the sidechain in externalKey(), not here: one filter state per
 		// channel, on whichever signal the detector actually listens to.
 		if (m_tiltVal && !scBuffer)
 		{
@@ -333,15 +347,16 @@ ProcessStatus CompressorEffect::processImpl(InterleavedBufferView<float, 2> inOu
 		m_gainResult[0] = 0;
 		m_gainResult[1] = 0;
 
+		// With an external sidechain the detectors listen to the key, in the same channel
+		// domain (left/right or mid/side) as the signal that receives their gains.
+		const auto key = scBuffer ? externalKey(sc0[f], sc1[f], midside) : std::array<float, 2>{};
+
 		for (int i = 0; i < 2; i++)
 		{
 			float inputValue;
 			if (scBuffer)
 			{
-				// external sidechain key input, biased by the tilt filter just like
-				// the channel signal is above
-				inputValue = (i == 0) ? sc0[f] : sc1[f];
-				if (m_tiltVal) { calcTiltFilter(inputValue, inputValue, i); }
+				inputValue = key[i];
 			}
 			else
 			{
