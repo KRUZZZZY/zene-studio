@@ -39,6 +39,16 @@ No product change was made, so there is no new regression test and no fix.patch.
 
 ## Self-check
 - Verdict backed by file:line and by a mutation run in this session (above).
+- Test fails reverted / passes with fix: no product change is made, so the "fix" is already in place. The
+  existing tests fail with the reported behaviour reinstated (test-2.log, ctest EXIT=8) and pass with the
+  branch code (test-3.log ctest EXIT=0, direct run EXIT=0).
+- Determinism: the tests push `MidiEventIn` values with explicit `frameOffset`s into a `MidiQueue` and call
+  `drainMidiIntoEventList` synchronously; no clocks, sleeps or threads.
+- Callers/siblings: sole product caller of `apply` is Vst3MidiEvent.cpp:199; `defer`/`flush` and
+  `sliceParameterChanges` (Vst3MidiMapping.cpp:87-173) all keep offsets. Non-controller events keep the
+  inherited `clamp(frameOffset, 0, frames)` rule (Vst3MidiEvent.cpp:207).
+- Collateral damage: none, nothing changed.
+- ALREADY-FIXED proof: Vst3MidiMapping.cpp:82 and Vst3MidiEvent.cpp:199-200 (above).
 - No product or test file changed; no registration, complexity or file-length impact.
 - Delegation: Haiku ran the three build + ctest runs; I made and reverted the temporary mutation myself.
 
