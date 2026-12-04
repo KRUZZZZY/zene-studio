@@ -271,6 +271,33 @@ private slots:
 		QCOMPARE(mixerviewoptions::options().filter, QStringLiteral("all"));
 	}
 
+	//! new-p23-174: the Show combo never loses its selection, because the bar is never handed a filter it
+	//! has no row for - every name filterNames() lists has one, and window.mixer_view refuses any other
+	//! before it reaches the options (MixerViewOptions.cpp:294 through pick, :77). So the -1 row a bare
+	//! findData() can return (MixerModeBar.cpp:298) cannot reach setCurrentIndex.
+	void everyFilterNameHasItsRowAndNoUnknownOneIsAccepted()
+	{
+		QComboBox* filter = bar()->filterBox();
+		QCOMPARE(filter->count(), static_cast<int>(mixerviewoptions::filterNames().size()));
+		for (const QString& name : mixerviewoptions::filterNames())
+		{
+			QVERIFY2(filter->findData(name) >= 0, qPrintable(name));  // a row for every name it can hold
+			QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("filter"), name}}).ok);
+			syncMixer();
+			QCOMPARE(mixerviewoptions::options().filter, name);
+			QCOMPARE(filter->currentIndex(), filter->findData(name));  // and the row for it is the one shown
+		}
+		// The one way to hand the bar a name it does not know is refused, typed, before the options change.
+		const ControlResult unknown = run(QStringLiteral("window.mixer_view"), {{QStringLiteral("filter"), QStringLiteral("everything")}});
+		QVERIFY2(!unknown.ok, "an unknown filter was accepted");
+		QVERIFY2(unknown.errorKind == ControlErrorKind::InvalidArgs, qPrintable(unknown.errorMessage));
+		syncMixer();
+		QCOMPARE(mixerviewoptions::options().filter, mixerviewoptions::filterNames().last());
+		QVERIFY(filter->currentIndex() >= 0);  // the combo still shows it
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("filter"), QStringLiteral("all")}}).ok);
+		syncMixer();
+	}
+
 	//! gui-1030: a mixer narrower than the bar's one row wraps its controls onto more rows - every one,
 	//! Routing Matrix... last, stays inside the mixer, whole (never squeezed below the width its words
 	//! need) and clear of the others - and a wide one keeps them
