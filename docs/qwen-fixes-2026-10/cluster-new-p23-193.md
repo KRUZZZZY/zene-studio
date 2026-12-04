@@ -49,11 +49,11 @@ edit — the "a test that passes without the fix is a wrong test" case the proce
 | Command | Log | EXIT |
 |---|---|---|
 | `cmake --build build --target NoteEditorTest -j4` | `build-1.log` | 0 |
-| `cd build/tests && ctest -R "^NoteEditorTest$" --output-on-failure` | `test-1.log` (1/1 Passed, 2.35 s) | 0 |
+| `ctest -R "^NoteEditorTest$" --output-on-failure` (run in `build/tests`) | `test-1.log` (1/1 Passed, 2.35 s) | 0 |
 | `cmake --build build --target NoteEditorTest -j4` (with the temporary probe) | `build-2.log` | 0 |
 | `cd build/tests && QT_QPA_PLATFORM=offscreen ./NoteEditorTest probeScaleReport` | `test-2-probe.log` | 0 |
 | `git checkout -- tests/src/gui/NoteEditorTest.cpp && git status --porcelain` (probe removed; no output) | — | 0 |
-| `python3 .../qwen/feature_check.py <worktree>` | `gates-1.log` (`RESULT: PASS`) | 0 |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` (`RESULT: PASS`) | 0 |
 
 The gate table, unpiped:
 
