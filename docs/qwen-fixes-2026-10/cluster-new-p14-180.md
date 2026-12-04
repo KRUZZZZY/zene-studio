@@ -42,3 +42,15 @@ The two new behaviour tests drive `MidiWinMMDeviceWatch::poll()` with scripted n
 - Devices that fail `midiInOpen` (in use elsewhere) are in the probe but not in `m_inputDevices`; they are retried on the next real list change only.
 
 Delegation: none. Haiku was unavailable (plan limit); the builds, test runs and edits were small and done directly. DeepSeek was not used.
+
+## Gates
+
+`feature_check.py` EXIT=0, RESULT PASS (`gate-2.log`). The first run (`gate-1.log`, EXIT=1) failed `fork-sources`/`all-sources-reproduce` only because `include/MidiWinMMDeviceWatch.h` was sorted one entry too late in `tests/all-sources.txt`; fixed by a follow-up commit (sort order only).
+
+## Self-check
+
+- Red/green: with `fix.patch` (the `MidiWinMM.h` and `MidiWinMM.cpp` wiring) reversed, the test run exits 8 with `clientPollsTheWatchAndRefreshes` failing on its content assertion (`test-5-reversed.log`); with it applied, exit 0 (`test-6-green.log`). The test builds on the base: it only needs `MidiWinMMDeviceWatch.h` (committed with the tests) and `MidiWinMMOutput`. Limit: the new behaviour tests (`steadyDeviceListDoesNotRefresh`, `deviceListChangeRefreshesAndKeepsRoutes`) pass without the wiring because the watch is new code; the only red-failing test is the source-wiring check. Round 1's subscription tests failed on the base (r1 logs).
+- Deterministic: the watch is driven by calling `poll()` with scripted name lists, the output with the non-threaded `drainForTesting()` pump; handles are fixed integers and ports fixed fake pointers. No timers, sleeps, threads or waits. The 2 s QTimer exists only in the Windows client and is not run by any test.
+- Cause and completeness: both causes covered (subscription clears in `closeDevices()`/`clearDevices()`, and no caller for `updateDeviceList()`). `updateDeviceList()` has exactly one caller now (the watch refresh); `clearDevices()` has one production caller (`closeDevices()`); the destructor stops the timer before closing. The Windows body only type-checks against a stub (`build-2-winmm-typecheck.log` EXIT=0); not built or run on Windows, and live hot-plug behaviour of `midiInGetNumDevs()` is unverified.
+- No collateral damage: no project or saved-data format involved, no limit or check added; a steady device list does nothing, so existing behaviour is unchanged until the list actually changes. `MidiWinMMShortMessageTest` (19 cases) and `MidiInputGateTest` pass. No audio-thread code changed (`processOutEvent` untouched); no control command added.
+- Verdict is FIXED (not ALREADY-FIXED / FALSE-POSITIVE).
