@@ -183,6 +183,14 @@ The `patcher` group has two ids, `patcher.get_state` and `patcher.set_wiring`.
   its schema, its error kinds and its refusal sentence are untouched, and that sentence already read as
   user-facing prose. No wiring behaviour changed, so no undo step and no journal entry changed.
 
+**GUI evidence: no screenshot, and why.** No file under `src/gui/` changes in this fix - the canvas
+already paints the note from the reason it is handed, and the defect was that sentence. A picture of the
+canvas window is not reachable over the control socket: `window.screenshot` captures the main window and the
+socket has no menu-trigger command, so the Rack > Chain Canvas... action cannot be driven from a script
+(the same limit is recorded in `docs/qwen-fixes-2026-10/cluster-gui-1203-session-a-dawproject-import-export-b17-3b4bd1c257a9.md`).
+The driven evidence is the test, which builds the real `PatcherCanvasWindow`, reads its `patcherNote`
+label and prints the sentence it now carries (`test-4-green-note-text.log`, `test-6-green-restored.log`).
+
 ## Other findings (not fixed here)
 
 - `routing.get_state`'s `note` (`src/core/ControlCommandsRouting.cpp:196-207`) still names
