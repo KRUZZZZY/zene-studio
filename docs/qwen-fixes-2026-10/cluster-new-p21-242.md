@@ -82,7 +82,8 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-242.r1/logs
 
 The gate table (`gate-1.log`) reports `0 changed files`, every gate `PASS`, `RESULT: PASS`.
 
-`ItemListButtonsTest` on the unmodified tree: "100% tests passed, 0 tests failed out of 1" (test-7.log), so the
+`ItemListButtonsTest` on the unmodified tree: "1/1 Test #490: ItemListButtonsTest .............. Passed" and
+"100% tests passed out of 1" (test-7.log), so the
 existing announcement-menu assertions are green without any change.
 
 ## Test matrix (for the verdict, no fix)
