@@ -45,7 +45,11 @@ runs under `requestChangeInModel`.
 
 ## Self-check
 
-Answered below after running submit_check.py.
+1. Red/green: reversed fix → ctest EXIT=8 (FAIL at test line 732); fix present → EXIT=0 (table above; logs/test-red.log, logs/test-1.log, logs/test-green2.log).
+2. Deterministic: the test loads a fixed XML string through `Mixer::loadSettings`; no timers, sleeps, threads or clocks. Order dependence is the point of the fixture (document order of the sends).
+3. Cause and siblings: `shouldAutoFlagFeedbackRoute` has a single caller, `createRoute` (Mixer.cpp:1757), which is the only place that auto-flags; `createSidechainSend` does not use feedback flags. Both the programmatic load path (`loadSettings`) and the interactive path go through that one predicate; the persisted-flag path (Mixer.cpp:3136-3139) is the only flag source while loading.
+4. Collateral: files without `feedback` attributes load with no flags, as before (mode off, nothing auto-flagged; with mode off the old code also never auto-flagged). Interactive adds outside `loadSettings` are unchanged since `m_loadingSettings` is false there. One deliberate side effect of the existing fix: `loadSettings` resets `m_feedbackMode` to false before loading, so the loaded file alone decides the mode (Mixer.cpp:2946).
+5. ALREADY-FIXED evidence: Mixer.cpp:1776-1780, 2946-2947, 3136-3139 and the passing/failing runs above.
 
 Delegation: Haiku was unavailable (plan limit). DeepSeek ran one green/red/green cycle; its reported logs did not exist
 at the paths it named, so I discarded its claims and reran the whole cycle myself (results above come from my own runs).
