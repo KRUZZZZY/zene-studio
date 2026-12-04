@@ -144,6 +144,7 @@ Every command ran inside the worktree; test commands from `build/tests`.
 | 19 | `cmake --build build --target zene ControlBrowserCommandsTest -j4` (restored) | 0 | `build-12-green-final2.log` |
 | 20 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` (restored) | 0 - 15 passed | `test-15-green-final2.log` |
 | 21 | `ctest -R '^(ControlBrowserCommandsTest\|BrowserTempoKeyTest\|BrowserCatalogTest\|BrowserCollectionStoreWriteTest\|LibraryBrowserTest\|LibraryMenusTest)$' --output-on-failure` | 0 - 6/6 passed | `test-12-family-final.log` |
+| 21b | the same family command, after the `folderAt` split (the final product code) | 0 - 6/6 passed | `test-16-family-final2.log` |
 | 22 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (final) | 0 - every gate PASS (table below) | `gates-5.log` |
 
 Steps 14-20 use `HEAD~1` because the fix was committed (#10) before the reverse proof was repeated;
