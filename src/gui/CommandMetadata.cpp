@@ -548,13 +548,11 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 }
 
 //! True for a reply key that is not a line of the person's answer: the nested "summary" object is read
-//! first (resultSummary), and `poll` names the command a CLIENT calls next, never something a person
-//! acts on. An asynchronous acknowledgement's run is still going and a form printed that route as
-//! "Poll: mastering.get_state" over the person's own run (cluster gui-1204); the reply's `note` says in
-//! words where a person finds the result instead.
+//! first (resultSummary). Auto-Master's `poll` route is for clients; its note tells a person where to
+//! find the result instead. Other commands keep their existing summaries.
 bool isReplyBookkeeping(const QString& key, const QJsonValue& value)
 {
-	if (key == QLatin1String("poll")) { return true; }
+	if (key == QLatin1String("poll") && value.toString() == QLatin1String("mastering.get_state")) { return true; }
 	return key == QLatin1String("summary") && value.isObject();
 }
 
