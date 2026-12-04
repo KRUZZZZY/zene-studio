@@ -84,10 +84,11 @@ on a no-MIDI build — an owner decision, not a bug fix.
 
 | Step | Command | EXIT | Log |
 |---|---|---|---|
-| build | `cmake --build build --target zene SessionAudioRecordTest MidiClockCaptureOutputTest -j4` (from the worktree) | **0** | `build-1.log` |
-| the two tests that pin this behaviour | `cd build/tests && ctest -R '^(SessionAudioRecordTest\|MidiClockCaptureOutputTest)$' --output-on-failure` | **0** (2/2 passed) | `test-1.log` |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gates-1.log` — every row PASS, `RESULT: PASS` |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-241` | see `submit-1.log` / `submit-2.log` | — |
+| build | `timeout 2700 cmake --build build --target zene SessionAudioRecordTest MidiClockCaptureOutputTest -j4` (from the worktree) | **0** | `build-1.log` |
+| the two tests that pin this behaviour | `cd build/tests && timeout 2400 ctest -R '^(SessionAudioRecordTest\|MidiClockCaptureOutputTest)$' --output-on-failure` | **0** (2/2 passed) | `test-1.log` |
+| gates, base tree | `timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gates-1.log` — every row PASS, `RESULT: PASS` (0 changed files) |
+| gates, with this report | the same command | **0** | `gates-2.log` — every row PASS, `RESULT: PASS` (1 changed file) |
+| completion check | `timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-241` | **0** | `submit-1.log` — `RESULT: PASS - submit`, no FAIL row |
 
 `test-1.log` is the evidence that the current value is load-bearing, not an oversight: on the fix branch the
 render-only engine is the dummy (`Engine::init(true)`, `tests/src/core/SessionAudioRecordTest.cpp:139`), and its
@@ -100,7 +101,9 @@ branch at `src/core/MidiClock.cpp:260`. `MidiClockCaptureOutputTest::aRawClientK
 - **The regression test FAILS with your product change reverted and PASSES with it.** Not applicable: no product
   change is made. The verdict is FALSE-POSITIVE, so the closure is a claim-only one (`submit_check.py` accepts it
   as "claim-only closure: independent QA must verify its cited code/contract"). Nothing was weakened: no test,
-  assertion, gate or ratchet is touched, and `gates-1.log` shows 0 changed files with every gate PASS.
+  assertion, gate or ratchet is touched, and `gates-1.log` (base tree, 0 changed files) and `gates-2.log` (with
+  this report) both show every gate PASS, `RESULT: PASS`, EXIT **0**. `submit-1.log` ends `RESULT: PASS - submit`,
+  EXIT **0**, with no FAIL row.
 - **The test is deterministic.** No test was added. The two runs cited above are the existing deterministic tests
   that pin the behaviour, run once in this session (`test-1.log`, `EXIT=0`).
 - **The fix is at the cause and complete.** No fix. The check performed instead was completeness of the *reason*:
