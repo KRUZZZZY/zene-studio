@@ -128,7 +128,7 @@
 #     tests/src/core/OutOfProcessHostSupport.h tests/zene-api-boundary.py \
 #     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/HydrogenImportLocalFileMngTest.cpp ; \
-#     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp tests/src/gui/PianoViewFocusTest.cpp tests/src/gui/RecordingRecoveryMenuTest.cpp ; \
+#     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp tests/src/gui/PianoViewFocusTest.cpp tests/src/gui/RecordingRecoveryMenuTest.cpp tests/src/gui/CommandPaletteFocusTest.cpp ; \
 #     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp \
 #     tests/src/plugins/ReverbScAllocationTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-livecode-commands.py ; \
@@ -3237,6 +3237,10 @@ tests/src/gui/RecordingRecoveryMenuTest.cpp
 # 2026-10-23 (cluster Q050-146, unit Q050-094): the Record Mode menu and Rec mode readout test - a fork-new GUI test,
 # named by hand like its neighbour above.
 tests/src/gui/RecordModeMenuTest.cpp
+# gui-1203 B19: the palette's own focus regression - a fork-new GUI test, named by hand like its
+# neighbours above (the current core-test keep-list does not cover tests/src/gui). Its own executable
+# because CommandPaletteTest.cpp is at the 500-code-line file-length cap.
+tests/src/gui/CommandPaletteFocusTest.cpp
 tests/src/gui/TaskIndicatorTest.cpp
 # 2026-10-20 (cluster Q050-141): the touch-first layout's rendered targets and touch selection.
 tests/src/gui/TouchLayoutTest.cpp
