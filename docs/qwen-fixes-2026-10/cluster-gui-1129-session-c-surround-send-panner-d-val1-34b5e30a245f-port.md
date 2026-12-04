@@ -134,6 +134,10 @@ state the same slider was driven into.
   `valueChanged` slot on the GUI thread: no allocation, lock, wait or log on the audio path, no new
   command (so `ControlCommandsSnapshot` is untouched), and the commit path is unchanged — one
   `mixer.surround_pan` call per release or keyboard step.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not this verdict — it is FIXED. The code that carries the fix
+  is `src/gui/SurroundPanner.cpp:247-253` (one text to label, tooltip and accessible description),
+  put in the window by the rows at `:380-381`; the half that was still missing came from
+  `3be1276ecd`, which is not an ancestor of HEAD (`git merge-base --is-ancestor` → 1).
 - **Proof fits the claim.** The manifest carries a `regression-test` artifact for
   `tests/src/gui/SurroundPannerTest.cpp` naming `aSliderShowsItsValueWithAUnit` and
   `aSliderReadoutFollowsTheHandle`, `red_exit` 8 (`09-test-reverted.log`, the reversed new hunk) and
