@@ -2972,6 +2972,7 @@ tests/src/core/ControlDeviceVendorTest.cpp
 tests/src/core/ControlEditCommandsTest.cpp
 tests/src/core/ControlEditCommandsTestParts1.h
 tests/src/core/ControlEditCommandsTestParts2.h
+tests/src/core/ControlEffectStateIdentityTest.cpp
 tests/src/core/ControlEventHubTest.cpp
 tests/src/core/ControlGrooveCommandsTest.cpp
 tests/src/core/ControlHostedBusLayoutTest.cpp
