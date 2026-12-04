@@ -177,6 +177,20 @@ private slots:
 		QCOMPARE(run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{9}}}).errorKind, ControlErrorKind::InvalidArgs);
 	}
 
+	//! An explicit negative 'bars' is not a duration: it is refused and no chain is written (cluster 2981).
+	void aNegativePlaylistLengthIsRefused()
+	{
+		const ControlResult negative = run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{0, 1}}, {QStringLiteral("bars"), -1}});
+		QVERIFY(!negative.ok);
+		QCOMPARE(negative.errorKind, ControlErrorKind::InvalidArgs);
+		const SessionModel& model = Engine::getSong()->sessionModel();
+		QVERIFY(model.scene(0).followActions().empty());
+		QVERIFY(model.scene(1).followActions().empty());
+		// A left-out 'bars' still links the chain to the row's length.
+		QVERIFY(run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{0, 1}}}).ok);
+		QVERIFY(model.scene(0).followActions().front().linked);
+	}
+
 	void theSetlistIsAPreference()
 	{
 		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{QStringLiteral("/tmp/a.mmpz"), QStringLiteral("/tmp/b.mmpz")}}}).ok);
