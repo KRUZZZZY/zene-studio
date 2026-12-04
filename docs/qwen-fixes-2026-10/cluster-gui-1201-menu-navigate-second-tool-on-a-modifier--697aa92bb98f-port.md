@@ -178,7 +178,9 @@ then photographed by the test's own env-gated grab. The running app is photograp
 - **Completion check.** `logs/submit-1.log` (EXIT=0) reads `RESULT: PASS - submit`: commits on the branch PASS,
   working tree clean PASS, the report PASS, tests added or changed PASS, `feature_check.py` PASS. All five ASK
   items are the five bullets above; the last (ALREADY-FIXED / FALSE-POSITIVE evidence) does not apply to a FIXED
-  verdict, which is itself backed by the RED run cited in the first bullet.
+  verdict, which is itself backed by the RED run cited in the first bullet. The check was run again after this
+  report was committed (`logs/submit-2.log`, EXIT=0, same `RESULT: PASS - submit`), and `git status --porcelain`
+  is empty at the commit the proof manifest names.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED, and `logs/test-1-red.log` is the
   reproduction on this branch before any product edit.
 - **Port note.** The ported commit is `b736f5b25c` on the source lane; this branch's tree differs around it (three
