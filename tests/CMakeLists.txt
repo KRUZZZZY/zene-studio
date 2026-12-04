@@ -906,6 +906,11 @@ src/core/ControlPathRulesTest.cpp
 	# allocation and mutex are gone, and every period of a repeated wake delivers its jobs.
 	src/core/AudioWorkerWakeTest.cpp
 	src/core/RoutingGraphLiveTest.cpp
+	# cluster new-p17-154 (BUG 13): the equivalence proof above must FAIL when
+	# the committed reference render is absent, instead of warning and passing.
+	# This guard runs that binary with the reference pointed at a path that does
+	# not exist and requires the run to fail (its control run uses the asset).
+	src/core/RoutingGraphLiveReferenceGuardTest.cpp
 	src/core/RoutingGraphScheduleTest.cpp
 	src/core/RoutingGraphTest.cpp
 	src/core/PdcMixerTest.cpp
@@ -4419,6 +4424,25 @@ set_target_properties(PhaseDSidechainTest PROPERTIES ENABLE_EXPORTS ON)
 target_compile_definitions(RoutingGraphLiveTest PRIVATE
 	ROUTING_GRAPH_LIVE_REFERENCE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/reference/routing-graph-live-render.raw"
 )
+
+# ---------------------------------------------------------------------------
+# cluster new-p17-154 (BUG 13): the equivalence proof above is only a proof
+# while the committed reference is there to compare against - it used to warn
+# "bootstrap capture" and pass when the asset was absent. The guard re-runs that
+# binary's comparison slot with the reference pointed at a file that does not
+# exist, through the seam the live test reads (LMMS_ROUTING_GRAPH_REFERENCE_FILE),
+# and requires the run to FAIL; its control run uses the committed asset and
+# requires it to pass. $<TARGET_FILE:> plus the dependency keeps the child from
+# ever being a missing or stale binary.
+# ---------------------------------------------------------------------------
+target_compile_definitions(RoutingGraphLiveReferenceGuardTest PRIVATE
+	ROUTING_GRAPH_LIVE_REFERENCE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/reference/routing-graph-live-render.raw"
+	ROUTING_GRAPH_LIVE_TEST_BINARY="$<TARGET_FILE:RoutingGraphLiveTest>"
+)
+add_dependencies(RoutingGraphLiveReferenceGuardTest RoutingGraphLiveTest)
+set_tests_properties(RoutingGraphLiveReferenceGuardTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 300)
 
 # VcaGroupTest (#622) constructs a full Engine and drives Mixer::masterMix()
 # synchronously, the same shape as the Phase D harnesses.
