@@ -456,6 +456,16 @@ bool previousRunExitedCleanly()
 	// still describes the run that just ended - and nothing in this session
 	// (clear(), endSession()) rewrites that latch while the session lives.
 	const State& s = state();
+	if (!s.installed)
+	{
+		// No working directory, so no marker location: there is no file whose
+		// absence could mean "the previous run exited cleanly". Reporting one was
+		// an all-clear with nothing behind it (cluster new-p9-397). install()'s
+		// contract is that every predicate below it answers false when it fails
+		// (include/SafeStart.h), and this module's failure rule reads a marker it
+		// cannot check as the SAFE reading: "did not exit cleanly".
+		return false;
+	}
 	if (!s.sessionBegun) { return !markerExists(); }
 	return !s.previousRunMarkerFound;
 }

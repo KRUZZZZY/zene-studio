@@ -216,6 +216,10 @@ bool acknowledged();
 //! was found at beginSession(), whatever the cause - a signal, SIGKILL, a power
 //! cut.) Answerable before beginSession() too: it then means "is a marker on
 //! disk", which is the same question asked before the marker is rewritten.
+//! False when install() has not succeeded: with no marker location there is no
+//! file to read, and the safe reading of a marker this module cannot check is
+//! "did not exit cleanly" (see install(), and the failure rule in the file
+//! header comment of src/core/SafeStart.cpp).
 bool previousRunExitedCleanly();
 //! Is THIS session a safe start? True only when the previous run left a marker
 //! and no acknowledgement was consumed. This is the flag the predicate reads.

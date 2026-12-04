@@ -981,8 +981,49 @@ private slots:
 		QVERIFY2(!install(crashedDir.path().toStdString() + "/definitely-not-a-directory"),
 			"install() into a path that does not exist must fail");
 		QVERIFY2(!isInstalled(), "a failed install leaves the module uninstalled");
+		// Not installed is not the same question as "the disk is clean": with no
+		// working directory there is no marker to read, so the module reports the
+		// SAFE reading (include/SafeStart.h: every predicate below install() is
+		// false when it fails). The stale snapshot must not answer either - a
+		// fresh install into an untouched directory answers from THAT directory.
+		QVERIFY2(!previousRunExitedCleanly(),
+			"with no working directory there is no marker to read, so the previous run is not reported clean");
+		QTemporaryDir cleanDir;
+		QVERIFY2(cleanDir.isValid(), "could not create a temporary working directory");
+		QVERIFY2(install(cleanDir.path().toStdString()), "a fresh install into an existing directory must succeed");
+		QVERIFY2(!markerExists(), "the directory a fresh install points at holds no marker");
 		QVERIFY2(previousRunExitedCleanly(),
 			"the stale snapshot of a session that no longer exists must not answer after a failed install");
+	}
+
+	// -----------------------------------------------------------------------
+	// 11. NOT INSTALLED AT ALL. There is no marker location, so the module has
+	//     nothing to read; include/SafeStart.h promises that a failed install()
+	//     leaves "every predicate below" false, and the module's failure rule
+	//     reads a marker it cannot check as the SAFE reading ("the previous run
+	//     did not exit cleanly"). Reporting "clean" here was a false all-clear
+	//     with no file behind it (cluster new-p9-397).
+	// -----------------------------------------------------------------------
+	void uninstalledModuleDoesNotReportThePreviousRunClean()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+
+		// The route the finding names: install() with a nonexistent directory.
+		QVERIFY2(!install(dir.path().toStdString() + "/definitely-not-a-directory"),
+			"install() into a path that does not exist must fail");
+		QVERIFY2(!isInstalled(), "a failed install leaves the module uninstalled");
+		QVERIFY2(markerPath().empty(), "an uninstalled module has no marker location to check");
+		QVERIFY2(!markerExists(), "an uninstalled module cannot see a marker");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"an empty marker path is not a clean previous run: the answer must be the safe reading");
+
+		// The other route into the same state: an empty working directory. The
+		// answer must not depend on which failed install produced it.
+		QVERIFY2(!install(std::string()), "install() with an empty directory must fail");
+		QVERIFY2(!isInstalled(), "an empty directory leaves the module uninstalled");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"an uninstalled module must not report the previous run as clean");
 	}
 
 };
