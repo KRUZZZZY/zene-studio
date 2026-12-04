@@ -50,8 +50,8 @@ includes the header was rebuilt (`SampleEditorUndoKeyTest`, `SampleEditorDialogT
 
 | case | drives | asserts |
 |---|---|---|
-| `ctrlZFromTheRangeStartFieldUndoesAFade` (`:191`) | the real Fade In button, then the editor's own "Range start" field, then the real Edit > Undo shortcut | the audio is the original again, `view()->frames()` is 44100, and the drawn view equals an explicit `setClip` redraw of the restored source |
-| `ctrlZFromTheRangeStartFieldRestoresADeletedRange` (`:213`) | the real Delete button, then the same field and shortcut | the clip is back at 44100 frames, `view()->frames()` matches, and the view equals the explicit redraw |
+| `ctrlZFromTheRangeStartFieldUndoesAFade` (`:199`) | the real Fade In button, then the editor's own "Range start" field, then the real Edit > Undo shortcut | the audio is the original again, `view()->frames()` is 44100, and the drawn view equals an explicit `setClip` redraw of the restored source |
+| `ctrlZFromTheRangeStartFieldRestoresADeletedRange` (`:221`) | the real Delete button, then the same field and shortcut | the clip is back at 44100 frames, `view()->frames()` matches, and the view equals the explicit redraw |
 
 Deterministic: no sleeps, timers or wall-clock checks. The journal undo is synchronous; the only waits
 are `QTest::qWaitForWindowExposed` for the real windows; the images are `QWidget::grab()` of the open
@@ -108,6 +108,42 @@ The control socket has no key-injection command (`tools/mcp-zene-control/zene_co
 lists none) and adding one for a bug fix is not allowed, so the GUI harness for this entry point is the
 Qt test that drives the real widgets, and the image comes from that run.
 
+## Round 4: the Qt 5 guard, and the regression re-proved with it
+
+Review round 4 was right that the new test used `QKeyCombination` unguarded: that type arrived in Qt 6
+and the hosted CI also builds with Qt 5. The branch now carries the QA repair
+`60b44ac4e7` ("support Qt 5 shortcut decoding", `tests/src/gui/SampleEditorUndoKeyTest.cpp` only, +9/-1):
+`QKeyCombination` is used inside `#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)`
+(`tests/src/gui/SampleEditorUndoKeyTest.cpp:144-147`) and the Qt 5 branch decodes the stored combination
+with the integer pattern this tree already uses (`const int combined = action->shortcut()[0];` with
+`~Qt::KeyboardModifierMask`, `:148-151`), the same shape as
+`tests/src/gui/AutomationLaneUndoOrderGuiTest.cpp:145-158`. That commit changes nothing else in the test.
+
+Checked this session, on top of that commit:
+
+| what | command | EXIT |
+|---|---|---|
+| `QKeyCombination` is only inside the guard | `grep` of the file: the single hit is `:145`, guard at `:144` (no `position()` or other Qt-6-only call in the file) | - |
+| rebuild | `cmake --build build --target SampleEditorUndoKeyTest SampleEditorDialogTest -j4 > $L4/build-1.log 2>&1` | 0 |
+| the focused test, green with the guard | `cd build/tests && ZENE_SAMPLE_EDITOR_UNDO_SHOT=$L4/after-undo-range-start.png ./SampleEditorUndoKeyTest > $L4/test-1-green.log 2>&1` | 0 (`Totals: 4 passed, 0 failed`; screenshot sha256 `19a66b9e...`, the same image as round 3) |
+| family | `cd build/tests && ctest -R "^(SampleEditorDialogTest\|SampleEditorDocsTest\|SampleEditorUndoKeyTest)$" --output-on-failure > $L4/test-2-family.log 2>&1` | 0 (3/3 passed) |
+| product diff of the fix, from its commit | `git show 544a645d30 -- include/SampleRangeFields.h src/gui/SampleRangeFields.cpp > $L4/fix.patch` (67 lines) | 0 |
+| reverse it (checked first) | `git apply -R --check $L4/fix.patch` then `git apply -R $L4/fix.patch` | 0, 0 |
+| rebuild without the fix | `cmake --build build --target SampleEditorUndoKeyTest -j4 > $L4/build-2-red.log 2>&1` | 0 |
+| the guarded test must fail | `cd build/tests && ./SampleEditorUndoKeyTest > $L4/test-3-red.log 2>&1` | **2** (`sameSamples(...)` FALSE at `:212`; Delete `:229` 40100 vs 44100) |
+| restore it | `git apply $L4/fix.patch` | 0 |
+| rebuild with the fix | `cmake --build build --target SampleEditorUndoKeyTest -j4 > $L4/build-3-green.log 2>&1` | 0 |
+| the guarded test must pass | `cd build/tests && ./SampleEditorUndoKeyTest > $L4/test-4-green.log 2>&1` | 0 |
+| gates | `python3 .../feature_check.py <worktree> > $L4/gates-1.log 2>&1` | 0 |
+| completion check | `python3 .../submit_check.py <worktree> gui-1202-...-port > $L4/submit-1.log 2>&1` | 0 (`RESULT: PASS - submit`) |
+
+`$L4` is the round-4 log folder
+`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port.r4/logs`.
+
+The reviewer also mentioned an untracked `Testing/` directory: this worktree has none (`ls -d Testing`
+-> "No such file or directory") and `git status --short` was empty before this round's work. CTest is
+run from `build/tests` here, which is why it stays absent.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
@@ -116,6 +152,9 @@ Qt test that drives the real widgets, and the image comes from that run.
   'sameSamples(samplesOf(m_clip), original)' returned FALSE` and `FAIL! ...
   ctrlZFromTheRangeStartFieldRestoresADeletedRange()` (40100 vs 44100). Restored with
   `git apply $L/fix.patch`, rebuilt (`$L/build-8-green.log`, EXIT=0) and ran: `$L/test-7-green.log`,
+  EXIT=0, `Totals: 4 passed, 0 failed`. Re-proved in round 4 with the Qt 5 guard in place (see the
+  round-4 section): reversed build `$L4/build-2-red.log` EXIT=0 then the test `$L4/test-3-red.log`
+  **EXIT=2**; restored build `$L4/build-3-green.log` EXIT=0 then the test `$L4/test-4-green.log`
   EXIT=0, `Totals: 4 passed, 0 failed`.
 - **The test is deterministic.** No wall-clock timing, sleeps or races: it clicks the real buttons
   with `QTest::mouseClick`, focuses the real field, sends the action's own key combination with
