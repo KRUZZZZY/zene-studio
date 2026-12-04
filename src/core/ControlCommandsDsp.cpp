@@ -80,6 +80,15 @@ QJsonObject chainJson(const ControlTarget& target)
 	return out;
 }
 
+//! Whether @a target carries a device at all: an effect in its chain or a loaded instrument - the same
+//! two things chainJson() builds an entry's contents from (the fx-<n> list and the 'inst' entry). An
+//! instrument track whose instrument was never loaded, or was removed, carries neither.
+bool carriesDevice(const ControlTarget& target)
+{
+	if (!target.chain->effects().empty()) { return true; }
+	return target.instrumentTrack != nullptr && target.instrumentTrack->instrument() != nullptr;
+}
+
 void appendTrackChains(QJsonArray* chains, bool withDevicesOnly)
 {
 	const TrackContainer::TrackList& tracks = Engine::getSong()->tracks();
@@ -88,11 +97,7 @@ void appendTrackChains(QJsonArray* chains, bool withDevicesOnly)
 		ControlTarget target;
 		ControlResult ignored;
 		if (!resolveControlTarget(control::trackIdOf(tracks[i]), &target, &ignored)) { continue; }
-		if (withDevicesOnly && target.chain->effects().empty() &&
-			target.instrumentTrack == nullptr)
-		{
-			continue;
-		}
+		if (withDevicesOnly && !carriesDevice(target)) { continue; }
 		chains->append(chainJson(target));
 	}
 }

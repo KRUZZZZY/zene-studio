@@ -51,6 +51,7 @@
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
 #include "Mixer.h"
 #include "ParameterAliases.h"
 #include "Plugin.h"
@@ -114,6 +115,24 @@ QList<QString> idsOf(const QJsonObject& entry)
 		ids << device.toObject().value(QStringLiteral("id")).toString();
 	}
 	return ids;
+}
+
+//! The chains the project-wide dsp.get_state (no 'target') reports; *ok is false when it refused.
+QJsonArray projectWideChains(bool* ok)
+{
+	const ControlResult all = run(QStringLiteral("dsp.get_state"));
+	*ok = all.ok;
+	return all.result.value(QStringLiteral("chains")).toArray();
+}
+
+//! The chain @a id is listed as, or an empty object when it is not listed at all.
+QJsonObject chainOf(const QJsonArray& chains, const QString& id)
+{
+	for (const QJsonValue& chain : chains)
+	{
+		if (chain.toObject().value(QStringLiteral("id")).toString() == id) { return chain.toObject(); }
+	}
+	return QJsonObject();
 }
 
 bool setParameter(const QString& target, const QString& plugin, const QString& name, double value)
@@ -223,6 +242,41 @@ private slots:
 		QVERIFY2(found == 1,
 			"the post-fader insert's device was omitted from the project-wide dsp.get_state");
 		QCOMPARE(all.result.value(QStringLiteral("device_count")).toInt(), devices);
+	}
+
+	//! Cluster new-p12-17: a chain is listed only when it carries a device. An instrument track whose
+	//! instrument was never loaded (or was removed) has an empty effect chain and a null instrument, so
+	//! the project-wide dsp.get_state listed it as a chain carrying nothing at all: no fx-<n>, no 'inst'.
+	void anEmptyInstrumentTrackIsNotADeviceChain()
+	{
+		auto* empty = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(empty != nullptr);
+		QVERIFY2(empty->instrument() == nullptr, "the fixture needs an instrument track with no instrument");
+		QVERIFY2(empty->audioBusHandle()->effects()->effects().empty(), "the fixture needs an empty effect chain");
+		const QString id = control::trackIdOf(empty);
+
+		bool ok = false;
+		const QJsonArray chains = projectWideChains(&ok);
+		QVERIFY2(ok, "the project-wide dsp.get_state refused");
+		QVERIFY2(chainOf(chains, id).isEmpty(),
+			qPrintable(QStringLiteral("%1 carries no device (no effect, no instrument) and must not be a chain")
+				.arg(id)));
+
+		// The track still owns its (empty) chain: an explicit target reads it, as it does any empty chain.
+		const ControlResult one = run(QStringLiteral("dsp.get_state"), {{QStringLiteral("target"), id}});
+		QVERIFY2(one.ok, qPrintable(one.errorMessage));
+		const QJsonObject entry = one.result.value(QStringLiteral("chains")).toArray().first().toObject();
+		QCOMPARE(entry.value(QStringLiteral("count")).toInt(), 0);
+		QVERIFY(!entry.contains(QStringLiteral("instrument")));
+
+		// And a track that does carry a device is still a chain: its loaded instrument is the one it carries.
+		QVERIFY(empty->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr);
+		const QJsonArray withInstrument = projectWideChains(&ok);
+		QVERIFY2(ok, "the project-wide dsp.get_state refused");
+		const QJsonObject listed = chainOf(withInstrument, id);
+		QVERIFY2(!listed.isEmpty(), qPrintable(QStringLiteral(
+			"%1 carries a loaded instrument, so it is a device chain and must be listed").arg(id)));
+		QVERIFY(listed.contains(QStringLiteral("instrument")));
 	}
 
 	//! MX-080: the delta of a device that changes nothing is silence; of one that doubles the level,
