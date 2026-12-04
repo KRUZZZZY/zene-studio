@@ -105,6 +105,13 @@ bool referenceOf(const Keymap& keymap, const std::vector<Interval>& intervals,
 //! reach the audio thread as infinity.
 constexpr double MaxTableFrequency = std::numeric_limits<float>::max();
 
+//! A positive double too small for a float narrows to 0, which noteToFreq() reports as "unmapped",
+//! so the note would go silent. True when this value would do that.
+bool underflowsToUnmapped(double frequency)
+{
+	return frequency > 0.0 && static_cast<float>(frequency) == 0.0f;
+}
+
 //! The cap's content rule for ONE snapshot entry: 0 is the unmapped marker,
 //! everything else must be a finite non-negative number. Decided here so
 //! setState() is a loop and a commit, not a boolean expression tower.
@@ -112,7 +119,8 @@ bool entryIsFrequency(const QJsonValue& value)
 {
 	if (!value.isDouble()) { return false; }
 	const double frequency = value.toDouble(-1.0);
-	return std::isfinite(frequency) && frequency >= 0.0 && frequency <= MaxTableFrequency;
+	return std::isfinite(frequency) && frequency >= 0.0 && frequency <= MaxTableFrequency
+		&& !underflowsToUnmapped(frequency);
 }
 
 //! The documented source cap, checked at every mutating entry point: commit()
@@ -344,7 +352,7 @@ bool SessionTuning::setState(const QJsonObject& state, QString* error)
 		{
 			if (error != nullptr)
 			{
-				*error = QStringLiteral("frequency %1 is not a finite number >= 0 - "
+				*error = QStringLiteral("frequency %1 is not a finite number >= 0 that a float keeps non-zero - "
 					"nothing was written").arg(key);
 			}
 			return false;
@@ -370,9 +378,10 @@ bool SessionTuning::setNoteFrequency(int key, double frequency, const QString& s
 		if (error != nullptr) { *error = QStringLiteral("note %1 is outside 0..%2").arg(key).arg(TableSize - 1); }
 		return false;
 	}
-	if (!std::isfinite(frequency) || frequency <= 0.0 || frequency > MaxTableFrequency)
+	if (!std::isfinite(frequency) || frequency <= 0.0 || frequency > MaxTableFrequency
+		|| underflowsToUnmapped(frequency))
 	{
-		if (error != nullptr) { *error = QStringLiteral("frequency %1 must be a finite positive Hz value a float can hold").arg(frequency); }
+		if (error != nullptr) { *error = QStringLiteral("frequency %1 must be a finite positive Hz value a float can hold (not 0 after narrowing)").arg(frequency); }
 		return false;
 	}
 	if (!sourceFitsCap(source, error)) { return false; }
