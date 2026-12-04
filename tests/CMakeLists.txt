@@ -8229,6 +8229,15 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
+	# gui-1201: the Browser Search view's wrapped rows keep their height (the view in accessible mode, rendered).
+	add_test(NAME ControlBrowserSearchRows
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-browser-search-rows.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlBrowserSearchRows PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
 	# Q050-217.2: a MIDI binding that targets a SAVED WORKFLOW, driven over the socket - the target
 	# stored and read back with whether it resolves, the library in use (shared vs project) followed,
 	# and the binding surviving a real restart of the binary.
