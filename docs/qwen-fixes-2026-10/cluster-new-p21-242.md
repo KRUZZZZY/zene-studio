@@ -129,5 +129,7 @@ existing announcement-menu assertions are green without any change.
 
 - The finding's suggested fix would break `View > Screen Reader Announcements` after the first View-menu rebuild
   (see Evidence 4). Anyone changing `addAnnouncementsMenu` must keep the add outside the creation branch.
+- The finding text ends "TOTAL: 2 bugs" but the brief carries only BUG 2, so this report gives one verdict. BUG 1 is
+  not in this job's scope and was not looked for.
 - Unrelated and left alone: nothing else. The temporary probe slot lived only in this session's build of
   `ItemListButtonsTest` and is gone from the tree.
