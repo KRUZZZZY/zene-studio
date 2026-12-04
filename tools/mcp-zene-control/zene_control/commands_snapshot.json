@@ -9037,7 +9037,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The crash reporter's state: whether it is installed, where its report directory is, every report it holds (path, existence, size, last-written time), whether a report is still pending an offer, whether the offered sentinel is present, whether a session marker says the previous run exited uncleanly, its two hard bounds, and the upload policy. Read-only, and it answers in every configuration.",
+      "description": "The crash reporter's state: whether it is installed, where its report directory is, every report it holds (path, existence, size, last-written time, and the crash context read from the file: signal, thread_id, fault_address, program_counter, frames with their module attribution, the module rows, version, platform and project), whether a report is still pending an offer, whether the offered sentinel is present, whether a session marker says the previous run exited uncleanly, its two hard bounds, and the upload policy. Read-only, and it answers in every configuration.",
       "group": "crash",
       "id": "crash.list_reports",
       "mutating": false,

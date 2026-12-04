@@ -102,9 +102,23 @@ SESSION_MARKER_NAME = "zene-session-open.marker"
 MAX_REPORT_BYTES = 4096
 MAX_PROJECT_PATH_BYTES = 512
 #: A plausible report body, in the module's own format (writeReportIfIdle).
-REPORT_BODY = ("Zene Studio crash report v1\nsignal=SIGSEGV(11)\nfault_addr=0x0\npc=0x0\n"
-               "thread=1\npid=0\ntime_unix=0\nversion=0.3.0-alpha\n"
-               "platform=test machine\ncompiler=test\nproject=(none)\n")
+REPORT_BODY = ("Zene Studio crash report v1\nsignal=SIGSEGV(11)\nfault_addr=0xdeadbeef\npc=0x400123\n"
+               "thread=4242\npid=77\ntime_unix=1700000000\nversion=0.3.0-alpha\n"
+               "platform=test machine\ncompiler=test\nproject=(none)\n"
+               "frames=3\nframe[0]=0x400123\nframe[1]=0x7f0801\nframe[2]=0x900000\n"
+               "modules=2\nmodule[0]=0x400000 0x401000 0x400000 /opt/zene/bin/zene\n"
+               "module[1]=0x7f0000 0x7f2000 0x7f0000 /usr/lib/libfoo.so.1\n")
+#: The crash context the read must hand back for that body (Q050-224.4): the
+#: handler's thread id, fault address and frames, each frame attributed to the
+#: module row that covers it (frame 2 is covered by none).
+EXPECTED_CONTEXT = {"context_parsed": True, "signal": 11, "signal_name": "SIGSEGV",
+                    "fault_address": "0xdeadbeef", "program_counter": "0x400123",
+                    "thread_id": 4242, "process_id": 77, "time_unix": 1700000000,
+                    "version": "0.3.0-alpha", "frame_count": 3, "module_count": 2,
+                    "resolved": False}
+#: (address, attributed, module, offset) of each frame, in order.
+EXPECTED_FRAMES = [("0x400123", True, "zene", "0x123"), ("0x7f0801", True, "libfoo.so.1", "0x801"),
+                   ("0x900000", False, "", "")]
 
 
 #: The state a run that has crashed nothing reports.
@@ -250,7 +264,35 @@ def check_planted_report(session, instance, problems):
     problems.require(state.get("pending") is True and state.get("offered") is False,
                      "an offered marker that is not there means pending: %r/%r"
                      % (state.get("pending"), state.get("offered")))
+    check_report_context(entry, problems)
     return path
+
+
+def check_report_context(entry, problems):
+    """The entry carries the crash context read from the file (Q050-224.4)."""
+    got = subset(entry, EXPECTED_CONTEXT.keys())
+    problems.require(got == EXPECTED_CONTEXT,
+                     "the report entry must expose the crash context it holds: %r" % (got,))
+    frames = [(f.get("address"), f.get("attributed"), f.get("module"), f.get("offset"))
+              for f in entry.get("frames") or []]
+    problems.require(frames == EXPECTED_FRAMES,
+                     "each frame must be attributed to its module row: %r" % (frames,))
+    modules = [(m.get("start"), m.get("end"), m.get("bias"), m.get("path"))
+               for m in entry.get("modules") or []]
+    problems.require(modules == [("0x400000", "0x401000", "0x400000", "/opt/zene/bin/zene"),
+                                 ("0x7f0000", "0x7f2000", "0x7f0000", "/usr/lib/libfoo.so.1")],
+                     "the module rows must be listed as the report holds them: %r" % (modules,))
+
+
+def check_list_is_read_only(session, problems):
+    """crash.list_reports stays not_mutating: registered so, and it records no transaction."""
+    listed = session.result("control.commands_list").get("commands") or []
+    entry = [c for c in listed if c.get("id") == "crash.list_reports"]
+    problems.require(len(entry) == 1 and entry[0].get("mutating") is False,
+                     "crash.list_reports must stay registered read-only: %r" % (entry,))
+    records = [r for r in session.result("control.transactions").get("transactions") or []
+               if r.get("command") == "crash.list_reports"]
+    problems.require(records == [], "reading the reports must record no transaction: %r" % (records,))
 
 
 def check_acknowledge(session, problems, report_path):
@@ -515,6 +557,7 @@ def main(argv):
                 check_discard(session, problems, report_path)
                 check_discard_reads_back(session, problems, report_path)
             check_transactions(session, problems)
+            check_list_is_read_only(session, problems)
             check_arm_pair(session, instance, problems)
             check_arm_transactions(session, problems)
             check_quit(session, instance, problems)

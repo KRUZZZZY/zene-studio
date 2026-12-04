@@ -223,6 +223,8 @@ set(LMMS_SRCS
 	# Q050-224.3: module attribution for the frames (table outside signals, rows in
 	# the handler, names in the next process).
 	core/CrashReporterModules.cpp
+	# Q050-224.4: the report text read back as data, for crash.list_reports.
+	core/CrashReporterContext.cpp
 	core/CrashReporterWindows.cpp
 	# Safe-start mode after a crash (feature row 77, board task #666): the crash
 	# MARKER and the load-time predicate. Beside the crash reporter because it is
@@ -449,6 +451,9 @@ core/ControlPathRules.cpp
 	# The reporter's ARM pair (crash.enable / crash.disable, feature row 54, board
 	# task #643), in its own TU: ControlCommandsCrash.cpp is at 476 lines.
 	core/ControlCommandsCrashControl.cpp
+	# Q050-224.4: the crash context (thread, fault address, frames, modules) in a
+	# crash.list_reports entry.
+	core/ControlCommandsCrashContext.cpp
 	core/ControlCommandsPluginScan.cpp
 	core/ControlCommandsPluginScanEdit.cpp
 	# Q050-090: the background rescan's three commands (scan_start /

@@ -1000,7 +1000,20 @@ library's file name and the offset inside it, and an address that no listed modu
 <code>unresolved</code> - it is never dropped and never guessed. The name is a file name, not a function: the
 offset is what a maintainer resolves against this build's debug symbols. A report from an older version, or one
 without raw stack addresses, is left exactly as it was. Nothing is sent anywhere, the report is never uploaded, and no report is
-written by a run that exits normally.
+written by a run that exits normally.</p>
+
+<p><b>Reading a crash report from an agent.</b> The same context is available over the control socket and the MCP
+bridge, read-only: <code>crash.list_reports</code> lists the report with its path, size and time, and now also
+what the file says - <code>signal</code>, <code>thread_id</code>, <code>process_id</code>,
+<code>fault_address</code> and <code>program_counter</code> (as <code>0x</code> text, so a 64-bit address is not
+rounded), <code>version</code>, <code>platform</code> and <code>project</code>, a <code>frames</code> list (each with its
+<code>address</code>, and the <code>module</code> file name, <code>module_path</code> and <code>offset</code> of the listed
+module that covers it, or <code>attributed: false</code>) and the <code>modules</code> rows. The attribution is
+worked out from the report's own module rows, so it is the same before and after the next start has rewritten the
+file; <code>resolved</code> says whether that rewrite has happened. A file that is not a Zene report gives
+<code>context_parsed: false</code> and empty values. Reading changes nothing and records no undo step; a report from
+an older version simply lists fewer frames or none. Clean shutdown is unchanged: a run that exits normally still
+leaves no report and no marker.</p>
 
 <h2 id="agents">Scripts, agents and controllers</h2>
 <p>Every command is reachable over the control socket (JSON-RPC) and from the MCP bridge; Lua scripts

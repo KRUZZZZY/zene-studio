@@ -325,6 +325,7 @@ include/ControlChordSupport.h
 include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
 include/ControlCommandDef.h
+include/ControlCommandsCrashContext.h
 include/ControlCompSupport.h
 include/ControlCues.h
 include/ControlDetectSupport.h
@@ -387,6 +388,7 @@ include/Controls.h
 include/CpuDiagnosticsDialog.h
 include/CrashReportMenu.h
 include/CrashReporter.h
+include/CrashReporterContext.h
 include/CrashReporterFormat.h
 include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
@@ -1728,6 +1730,7 @@ src/core/ControlCommandsControllerMap.cpp
 src/core/ControlCommandsControllerScripts.cpp
 src/core/ControlCommandsControllerTemplates.cpp
 src/core/ControlCommandsCrash.cpp
+src/core/ControlCommandsCrashContext.cpp
 src/core/ControlCommandsCrashControl.cpp
 src/core/ControlCommandsCueMix.cpp
 src/core/ControlCommandsDawProject.cpp
@@ -2067,6 +2070,7 @@ src/core/ControllerConnection.cpp
 src/core/ControllerScript.cpp
 src/core/ControllerSurface.cpp
 src/core/CrashReporter.cpp
+src/core/CrashReporterContext.cpp
 src/core/CrashReporterFormat.cpp
 src/core/CrashReporterModules.cpp
 src/core/CrashReporterWindows.cpp
@@ -3030,6 +3034,7 @@ tests/src/core/ControllerFrameNotificationTest.cpp
 tests/src/core/ControllerScriptTest.cpp
 tests/src/core/ControllerSurfaceTest.cpp
 tests/src/core/CrashReporterArmTest.cpp
+tests/src/core/CrashReporterContextTest.cpp
 tests/src/core/CrashReporterFramesTest.cpp
 tests/src/core/CrashReporterModulesTest.cpp
 tests/src/core/CrashReporterTest.cpp

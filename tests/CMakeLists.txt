@@ -2359,6 +2359,11 @@ list(APPEND LMMS_TESTS src/core/CrashReporterFramesTest.cpp)
 # real fault names its own binary and a shared library, an uncovered address is
 # written "unresolved", and a report without frame data reads back unchanged.
 list(APPEND LMMS_TESTS src/core/CrashReporterModulesTest.cpp)
+# Q050-224.4: the report's context (thread id, fault address, frames, module attribution)
+# read back as data - the reader behind crash.list_reports. A real fault's own frame 0 names
+# the test binary; text that is not a report, cut rows, overflowing numbers and hostile
+# module names stay bounded and inert.
+list(APPEND LMMS_TESTS src/core/CrashReporterContextTest.cpp)
 
 # Q050-054.1: MIDI takes recorded on armed instrument tracks by transport.record - the capture queue,
 # plain and loop passes, undo/redo, the active-take model and save/load (core); the Record menu entry
