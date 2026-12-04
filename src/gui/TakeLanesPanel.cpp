@@ -28,8 +28,10 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
@@ -216,11 +218,40 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	m_status = new QLabel(this);
 	m_status->setAccessibleName(tr("Take lanes status"));
 	outer->addWidget(m_status);
+	// The single-window shell floats this panel as a bare top-level window whose frame (and its close
+	// button) belongs to a hidden wrapper, so the panel offers its own way out while it is a window.
+	m_close = new QPushButton(this);
+	m_close->setObjectName(QStringLiteral("takeLanesClose"));
+	m_close->setText(tr("Close"));
+	m_close->setAccessibleName(tr("Close take lanes"));
+	m_close->setFocusPolicy(Qt::StrongFocus);
+	m_close->setVisible(false);
+	connect(m_close, &QPushButton::clicked, this, &QWidget::close);
+	outer->addWidget(m_close, 0, Qt::AlignRight);
 	outer->addStretch();
 
 	connect(&m_timer, &QTimer::timeout, this, &TakeLanesPanel::refresh);
 	m_timer.start(RefreshMs);
 	refresh();
+}
+
+
+void TakeLanesPanel::showEvent(QShowEvent* event)
+{
+	QWidget::showEvent(event);
+	m_close->setVisible(isWindow());
+	layout()->activate();  // room for the button before the first paint
+}
+
+
+void TakeLanesPanel::keyPressEvent(QKeyEvent* event)
+{
+	if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier && isWindow())
+	{
+		close();
+		return;
+	}
+	QWidget::keyPressEvent(event);
 }
 
 
