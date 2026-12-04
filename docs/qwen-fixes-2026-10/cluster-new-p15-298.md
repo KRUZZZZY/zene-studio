@@ -152,10 +152,12 @@ above.
 
 ## Other findings
 
-- A new test *target* cannot be added in this lane: `cmake -S . -B build` is refused by the build guard
+- A new test *target* was not added in this lane: a direct `cmake -S . -B build` is refused by the build guard
   ("bunny-guard: configuring is the parent's job; the lane build tree is already configured"), EXIT 97
-  (`logs/build-4-configure.log`). The GUI capture case therefore lives in the existing real-GUI test that
-  already owns the form a track header opens, instead of a separate harness binary.
+  (`logs/build-4-configure.log`), and the first build attempt for a not-yet-configured target failed with
+  `make: *** No rule to make target 'CommandFormFixedRowCaptureTest'` (`logs/build-3-capture.log`). The GUI
+  capture case therefore lives in the existing real-GUI test that already owns the form a track header opens,
+  instead of a separate harness binary; no `tests/CMakeLists.txt` change is in the commit.
 - Not fixed here (outside this finding): `src/gui/MixerChannelView.cpp:224` and `src/gui/MixerSendsBanner.cpp:60`
   explicitly choose `Qt::RichText` for their own composed text; they compose it themselves, so they are not the
   same defect, but they are the same class worth a look by whoever owns those views.
