@@ -42,8 +42,8 @@ The wire is unchanged where it is a contract: `state`, `out_dir`, `genre`, `deli
 `mastering.run` is still asynchronous - that shape is by design (AGENTS.md "Verified facts": `mastering.run`'s
 async ack). Only what a person reads changed.
 
-Why the note is short: the notice a change floats (`src/gui/CommandRun.cpp:511`) caps the whole text at
-400 characters and each value at 200 (`src/gui/CommandRun.cpp:105`, `src/gui/CommandMetadata.cpp:545`), so
+Why the note is short: the notice a change floats (`src/gui/CommandRun.cpp:120`) caps the whole text at
+400 characters and each value at 200 (`src/gui/CommandRun.cpp:118`, `src/gui/CommandMetadata.cpp:532`), so
 the sentence is written to fit the value cap whole - the first version of the fix was cut at "shows the
 measurements w..." and the test below is what caught it.
 
@@ -51,7 +51,7 @@ measurements w..." and the test below is what caught it.
 
 - **The two paths into the form's text.** The about paragraph reads `commandDescriptionInWords`
   (`src/gui/CommandForm.cpp:103`), the answer reads `resultSummary` (`src/gui/CommandForm.cpp:339` for the
-  panel, `src/gui/CommandRun.cpp:511` for the notice). Both were checked; the notice is the path a
+  panel, `src/gui/CommandRun.cpp:120` for the notice). Both were checked; the notice is the path a
   successful Auto-Master run takes (the command mutates, so `keepsOpen()` is false and `accept()` floats
   the result), and the panel is what a run that keeps the form open shows. One formatter, both fixed.
 - **The `poll` rule is this reply's alone.** `grep "insert(QStringLiteral(\"poll\")"` over `src/` finds
@@ -208,7 +208,7 @@ Answers to `submit_check.py`'s ASK items, each with the artifact that shows it.
   state (`control::masteringRunState()`) instead of sleeping. The wire half is the suite's existing
   bounded polling (`tests/control-mastering-run-bound.py`), unchanged.
 - **The fix is at the cause and complete: every caller and sibling of what you changed was checked and
-  stays consistent.** The two person-facing paths (`CommandForm.cpp:339`, `CommandRun.cpp:511`) both read
+  stays consistent.** The two person-facing paths (`CommandForm.cpp:339`, `CommandRun.cpp:120`) both read
   `resultSummary`, which is where the `Poll:` line was produced; the description path is
   `commandDescriptionInWords` (`CommandForm.cpp:103`). Both product strings and the busy refusal are
   fixed; the wire fields are untouched (`:381-388`, `resultSchema` `:443-450`) and the `ACCEPTED` token is
