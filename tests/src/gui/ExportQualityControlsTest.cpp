@@ -78,7 +78,9 @@ QFormLayout* formatSettingsLayout(QWidget& root)
 	for (QFormLayout* candidate : root.findChildren<QFormLayout*>())
 	{
 		if (candidate->rowCount() == 0) { continue; }
-		const auto* label = qobject_cast<QLabel*>(itemWidget(candidate->itemAt(0, QFormLayout::LabelRole)));
+		auto* item = candidate->itemAt(0, QFormLayout::LabelRole);
+		static_assert(!std::is_const_v<std::remove_pointer_t<decltype(item)>>, "Qt 5 requires a mutable layout item");
+		const auto* label = qobject_cast<QLabel*>(itemWidget(item));
 		if (label != nullptr && label->text() == QStringLiteral("File format:")) { return candidate; }
 	}
 	return nullptr;
@@ -90,7 +92,9 @@ QStringList pageRows(QFormLayout& layout)
 	QStringList labels;
 	for (auto row = 1; row < layout.rowCount(); ++row)
 	{
-		const auto* label = qobject_cast<QLabel*>(itemWidget(layout.itemAt(row, QFormLayout::LabelRole)));
+		auto* item = layout.itemAt(row, QFormLayout::LabelRole);
+		static_assert(!std::is_const_v<std::remove_pointer_t<decltype(item)>>, "Qt 5 requires a mutable layout item");
+		const auto* label = qobject_cast<QLabel*>(itemWidget(item));
 		labels << (label != nullptr ? label->text() : QString());
 	}
 	return labels;
