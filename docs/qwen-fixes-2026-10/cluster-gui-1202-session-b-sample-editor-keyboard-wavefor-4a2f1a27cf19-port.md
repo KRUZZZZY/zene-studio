@@ -146,8 +146,10 @@ Qt test that drives the real widgets, and the image comes from that run.
   workaround), and the field class had no `ShortcutOverride` handling at all before this fix - now
   `src/gui/SampleRangeFields.cpp:296-313`; the red runs above show the key doing nothing without it.
 - **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
-  <worktree> gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port` - see the round-3
-  submit log; the five ASK items are the five bullets above.
+  <worktree> gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port > $L/submit-1.log 2>&1`
+  - EXIT=0, `RESULT: PASS - submit`, no FAIL rows: commits on the branch, working tree clean, the report,
+  `tests added or changed - tests/src/gui/SampleEditorUndoKeyTest.cpp`, `new test files registered in
+  tests/CMakeLists.txt`, and the gates. The five ASK items are the five bullets above.
 
 ## Other findings
 
