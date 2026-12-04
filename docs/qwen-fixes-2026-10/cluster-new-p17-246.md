@@ -2,7 +2,7 @@ FIXED
 
 # cluster new-p17-246: the query test writes tags to the default user store
 
-Verdict: REAL, fixed in the test fixture. Branch `bugs/qwen-new-p17-246`, base `8e48d6bd35`. `$W` is the worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p17-246`; `$L` is the log folder `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-246.r1/logs`. The only changed file is `tests/src/core/BrowserCatalogQueryTest.cpp`; no product code, schema, saved data or control command changes.
+Verdict: REAL, fixed in the test fixture. Branch `bugs/qwen-new-p17-246`, base `8e48d6bd35`. `$W` is the worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p17-246`; `$L` is the log folder `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-246.r1/logs`. The only changed source file is `tests/src/core/BrowserCatalogQueryTest.cpp` (this report is the second file in the commit); no product code, schema, saved data or control command changes.
 
 ## (a) The finding (verbatim)
 
