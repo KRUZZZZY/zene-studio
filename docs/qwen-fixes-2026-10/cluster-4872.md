@@ -40,4 +40,9 @@ the unfixed code (a save takes longer than 1 ms), so it was replaced.
 Delegation: Haiku ran every build and ctest (red, green, revert/reapply, family) and reported exit codes; I read the log lines myself and wrote the fix and test.
 
 ## Self-check
-(filled in after running submit_check.py)
+- Red/green: with the product change reverted the test fails (ctest EXIT=8, test-revert2.log, clobberedDecoys 2 vs 0); with it applied it passes (EXIT=0, test-green2.log and test-reapply2.log).
+- Deterministic: no sleeps, no timing assertion. The seam is the decoy files: every name the old scheme can produce in a 4000 ms window is pre-created in a TMPDIR-redirected scratch dir, so a snapshot that reuses a clock-derived name hits a taken name regardless of scheduling. The window is only an upper bound; a stall longer than it could only make the unfixed code pass, never the fixed code fail.
+- Cause and completeness: `ControlCommandsRenderQueue.cpp` renderSource() is the only place that names a queue snapshot (searched `zene-queue-` and `tempPath()` across the render command files). Its callers queueSessionRender -> queued() are the only path; the removal sites (lines 120/127, RenderQueue.cpp:268/530) delete job.source only when ownsSource, now a unique file per job. Bounce commands (ControlCommandsRenderBounce.cpp) do not build snapshot names.
+- Collateral: the snapshot is a temp file deleted with its job and never saved or loaded in projects; only its file name changed. The `project` argument path is untouched. No limit added, no command added, no audio-thread code touched.
+- Verdict is FIXED, so no ALREADY-FIXED/FALSE-POSITIVE evidence is needed.
+- Sibling commands (app.*, mastering.*) in ControlCommandsRenderQueue.cpp: unchanged by this fix; only renderSource() (used by render.queue_add) was edited.
