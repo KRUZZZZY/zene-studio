@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <limits>
 #include <cstring>
+#include <thread>
 #include <utility>
 #include <limits>
 #include <limits>
@@ -222,6 +223,7 @@ private slots:
 	void testTheEditorEmbedsOnEveryWindowSystem();
 	void testThePluginResizesItsOwnEditorOnEveryWindowSystem();
 	void testAResizeTheEmbeddingWindowRefusesIsRefused();
+	void testAResizeRequestedFromAnotherThreadIsAppliedOnTheMainThread();
 	void testAnEditorThatCannotEmbedIsRefusedByName();
 	void testCocoaIsNeverAskedToScale();
 
@@ -1711,6 +1713,44 @@ void lmms::clap::ClapHostTest::testAResizeTheEmbeddingWindowRefusesIsRefused()
 		QCOMPARE(height, each.expectedHeight);
 		plugin.closeEditor();
 	}
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+}
+
+/*! Cluster 5540: request_resize is [thread-safe] in CLAP, so a plug-in may make it from any thread. The fixture
+ *  makes it from a thread of its own (and joins it before returning). The host only takes the request there; the
+ *  window handler (a main-thread GUI call) and the plug-in's set_size run later, on the thread that services the
+ *  plug-in, and a window that refuses puts the plug-in back at its old size (CLAP: the host reverts with set_size). */
+void lmms::clap::ClapHostTest::testAResizeRequestedFromAnotherThreadIsAppliedOnTheMainThread()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	const struct { bool accept; int expectedWidth; int expectedHeight; } cases[] = {{true, 520, 390}, {false, 400, 300}};
+	for (const auto& each : cases)
+	{
+		qputenv("CLAP_TEST_GAIN_REQUEST_RESIZE", "520x390");
+		qputenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD", "1");
+		HostedPlugin plugin;
+		QString error;
+		QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error), qPrintable(error));
+		QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+		int calls = 0;
+		std::thread::id handlerThread;
+		plugin.setEditorResizeHandler([&](int, int) {
+			++calls;
+			handlerThread = std::this_thread::get_id();
+			return each.accept;
+		});
+		QVERIFY2(plugin.openEditor(standInWindow, &error), qPrintable(error));
+		plugin.serviceMainThread();  // the plug-in's callback makes its request from another thread
+		QCOMPARE(calls, 1);
+		QVERIFY2(handlerThread == std::this_thread::get_id(), "the window was resized on the plug-in's request thread");
+		int width = 0;
+		int height = 0;
+		plugin.editorSize(&width, &height);
+		QCOMPARE(width, each.expectedWidth);
+		QCOMPARE(height, each.expectedHeight);
+		plugin.closeEditor();
+	}
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD");
 	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
 }
 

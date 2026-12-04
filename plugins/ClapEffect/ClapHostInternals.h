@@ -277,6 +277,11 @@ struct HostedPlugin::Impl
 	//! Cluster 5540: the window that embeds the editor, told the size the plug-in asked for (main thread).
 	//! True when it took the size; empty when nothing embeds the editor (the plug-in's own size is all there is).
 	std::function<bool(int, int)> editorResize;
+	//! A request_resize made off the main thread (CLAP: it may come from any thread, the audio thread among them),
+	//! packed width << 32 | height; kNoResize when there is none. The latest one wins. Only an atomic store happens
+	//! on the calling thread - the plug-in's GUI and the window are touched by serviceMainThread alone.
+	static constexpr std::uint64_t kNoResize = ~std::uint64_t{0};
+	std::atomic<std::uint64_t> pendingResize{kNoResize};
 	//! 0.5.0 L10 (MX-094): the zoom the editor is created at (clap.gui set_scale), the device's option.
 	double editorScale = 1.0;
 	//! Q050-490: the window system a test asked for (HostedPlugin::setEditorWindowSystem); unset, the running one.
@@ -321,28 +326,50 @@ struct HostedPlugin::Impl
 	// --- clap.gui, the host half (R4.3) ---------------------------------------
 	static void CLAP_ABI guiResizeHintsChanged(const clap_host_t*) {}
 
-	//! The plug-in asks for a new size: granted when the plug-in takes it (set_size) and the window that embeds
-	//! the editor follows it (editorResize); a window that refuses puts the plug-in back at its old size and the
-	//! request is refused - the plug-in is never told a size was granted that the host window does not show.
-	static auto CLAP_ABI guiRequestResize(const clap_host_t* host, std::uint32_t width, std::uint32_t height) -> bool
+	//! Main thread: the plug-in's size and the window that embeds the editor follow a request. Granted when the
+	//! plug-in takes the size (set_size) and the window takes it too (editorResize); a window that refuses puts the
+	//! plug-in back at its old size, so the plug-in is never told a size was granted that the host window does not show.
+	auto applyResize(std::uint32_t width, std::uint32_t height) -> bool
 	{
-		auto* self = static_cast<Impl*>(host->host_data);
-		self->guiRequestedWidth = width;
-		self->guiRequestedHeight = height;
-		const auto* gui = self->guiExt();
-		if (gui == nullptr || !self->guiCreated) { return false; }
+		guiRequestedWidth = width;
+		guiRequestedHeight = height;
+		const auto* gui = guiExt();
+		if (gui == nullptr || !guiCreated) { return false; }
 		std::uint32_t oldWidth = 0;
 		std::uint32_t oldHeight = 0;
-		const bool hadOldSize = gui->get_size(self->plugin, &oldWidth, &oldHeight);
-		if (!gui->set_size(self->plugin, width, height)) { return false; }
+		const bool hadOldSize = gui->get_size(plugin, &oldWidth, &oldHeight);
+		if (!gui->set_size(plugin, width, height)) { return false; }
 		constexpr auto maxInt = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
-		if (!self->editorResize
-			|| (width <= maxInt && height <= maxInt && self->editorResize(static_cast<int>(width), static_cast<int>(height))))
+		if (!editorResize || (width <= maxInt && height <= maxInt && editorResize(static_cast<int>(width), static_cast<int>(height))))
 		{
 			return true;
 		}
-		if (hadOldSize) { gui->set_size(self->plugin, oldWidth, oldHeight); }
+		if (hadOldSize) { gui->set_size(plugin, oldWidth, oldHeight); }
 		return false;
+	}
+
+	//! Any thread, the audio thread included: record the request and acknowledge it (CLAP: off the main thread the
+	//! return only says the request was taken). No GUI call, allocation or lock here; serviceMainThread applies it
+	//! and, when the window cannot take it, calls set_size to put the plug-in back.
+	auto queueResize(std::uint32_t width, std::uint32_t height) -> bool
+	{
+		constexpr auto maxInt = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
+		if (width == 0 || height == 0 || width > maxInt || height > maxInt) { return false; }
+		pendingResize.store((std::uint64_t{width} << 32) | height, std::memory_order_release);
+		return true;
+	}
+
+	//! Main thread: apply the request queueResize took, if any.
+	void servicePendingResize()
+	{
+		const std::uint64_t packed = pendingResize.exchange(kNoResize, std::memory_order_acquire);
+		if (packed != kNoResize) { applyResize(static_cast<std::uint32_t>(packed >> 32), static_cast<std::uint32_t>(packed)); }
+	}
+
+	static auto CLAP_ABI guiRequestResize(const clap_host_t* host, std::uint32_t width, std::uint32_t height) -> bool
+	{
+		auto* self = static_cast<Impl*>(host->host_data);
+		return t_isMainThread ? self->applyResize(width, height) : self->queueResize(width, height);
 	}
 
 	static auto CLAP_ABI guiRequestShow(const clap_host_t*) -> bool { return true; }

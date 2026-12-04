@@ -40,6 +40,8 @@
 #include "SampleTrack.h"
 #include "Song.h"
 
+#include <cmath>
+#include <limits>
 #include <utility>
 
 #include <QCloseEvent>
@@ -184,6 +186,14 @@ void sizeWindowTo(QWidget* window, QWidget* view, const QWidget* header, int wid
 	window->resize(width, height + (header != nullptr ? header->sizeHint().height() : 0));
 }
 
+//! Whether @a window can hold a @a width x @a height view and the host header above it (its maximum is QWIDGETSIZE_MAX
+//! unless something lowered it): a view that does not fit must not be reported as granted.
+bool windowCanHold(const QWidget* window, const QWidget* header, int width, int height)
+{
+	const qint64 windowHeight = qint64{height} + (header != nullptr ? header->sizeHint().height() : 0);
+	return width <= window->maximumWidth() && windowHeight <= window->maximumHeight();
+}
+
 //! The window sized to the plug-in's view plus the host header above it.
 void sizeToView(QWidget* window, QWidget* view, const QWidget* header, const PluginNativeEditor::Hooks& hooks)
 {
@@ -272,15 +282,35 @@ bool PluginNativeEditor::open(Hooks hooks, const QString& title, QString* error,
 }
 
 
+int PluginNativeEditor::logicalLength(int apiLength, qreal devicePixelRatio, bool apiUnitsAreLogical)
+{
+	if (apiUnitsAreLogical) { return apiLength; }
+	if (!(devicePixelRatio > 0.0)) { devicePixelRatio = 1.0; }
+	const double logical = std::round(static_cast<double>(apiLength) / devicePixelRatio);
+	return logical > static_cast<double>(std::numeric_limits<int>::max()) ? 0 : static_cast<int>(logical);
+}
+
+
 bool PluginNativeEditor::resizeView(int width, int height)
 {
-	// QWIDGETSIZE_MAX: a bigger request is not a size a widget can take.
-	constexpr int maxSide = 16777215;
-	if (m_window.isNull() || m_view.isNull() || width <= 0 || height <= 0 || width > maxSide || height > maxSide)
-	{
-		return false;
-	}
-	sizeWindowTo(m_window, m_view, m_header, width, height);
+	return resizeViewAt(width, height, 0.0);
+}
+
+
+bool PluginNativeEditor::resizeViewAt(int width, int height, qreal devicePixelRatio)
+{
+	if (m_window.isNull() || m_view.isNull() || width <= 0 || height <= 0) { return false; }
+#ifdef Q_OS_MACOS
+	constexpr bool apiUnitsAreLogical = true;  // clap.gui "cocoa": logical size
+#else
+	constexpr bool apiUnitsAreLogical = false;  // clap.gui "x11" and "win32": physical size
+#endif
+	if (!(devicePixelRatio > 0.0)) { devicePixelRatio = m_window->devicePixelRatioF(); }
+	const int viewWidth = logicalLength(width, devicePixelRatio, apiUnitsAreLogical);
+	const int viewHeight = logicalLength(height, devicePixelRatio, apiUnitsAreLogical);
+	if (viewWidth <= 0 || viewHeight <= 0) { return false; }
+	if (!windowCanHold(m_window, m_header, viewWidth, viewHeight)) { return false; }
+	sizeWindowTo(m_window, m_view, m_header, viewWidth, viewHeight);
 	return true;
 }
 

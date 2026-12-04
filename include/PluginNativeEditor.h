@@ -73,10 +73,16 @@ public:
 	bool open(Hooks hooks, const QString& title, QString* error, Owner owner = {});
 	void close();
 	bool isOpen() const { return !m_window.isNull(); }
-	//! The plug-in asks for a @a width x @a height view (clap.gui request_resize): the window follows, with the host
-	//! header above it. False - and the window untouched - when no editor window is open or the size is not one a
-	//! widget can take, so the caller does not tell the plug-in a refused size was granted.
+	//! The plug-in asks for a @a width x @a height view (clap.gui request_resize), in the plug-in API's own units:
+	//! physical pixels on X11 and Windows, logical points on Cocoa. The window follows, with the host header above
+	//! it. False - and the window untouched - when no editor window is open or the window cannot hold the view and
+	//! its header, so the caller does not tell the plug-in a refused size was granted. Main thread.
 	bool resizeView(int width, int height);
+	//! resizeView with the device pixel ratio the physical units are converted by (0: the window's own).
+	bool resizeViewAt(int width, int height, qreal devicePixelRatio);
+	//! @a apiLength in Qt's logical (device-independent) units: Cocoa's are already logical, the others' are physical
+	//! and are divided by @a devicePixelRatio (rounded to the nearest unit); 0 or less when the result is not a size.
+	static int logicalLength(int apiLength, qreal devicePixelRatio, bool apiUnitsAreLogical);
 
 private:
 	Hooks m_hooks;

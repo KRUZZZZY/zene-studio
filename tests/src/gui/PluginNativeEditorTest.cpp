@@ -32,6 +32,8 @@
 
 #include <QtTest>
 
+#include <limits>
+
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -492,6 +494,48 @@ private slots:
 		QCOMPARE(window->height(), 600 + hostHeaderHeight(window));
 		QVERIFY(captureEditorWindow(window, shotPath(m_home.path(), QStringLiteral("editor-after-resize.png"))));
 		effect->closeNativeEditor();
+	}
+
+	/*! Cluster 5540: a request the window cannot hold - its view plus the host header above it - is refused with the
+	 *  window and the plug-in left as they were. 16777215 is the tallest a widget can be: the view alone fits, the
+	 *  view and the header do not. The refusal reaches the plug-in as a revert (the host puts its size back). */
+	void aPluginsResizeRequestTheWindowCannotHoldIsRefused()
+	{
+		Effect* effect = clapFixtureEffect();
+		QVERIFY2(effect != nullptr, "the CLAP effect fixture is not built or not hosted by this build");
+		const FixtureEnv request("CLAP_TEST_GAIN_REQUEST_RESIZE", "800x16777215");
+		QString error;
+		QVERIFY2(effect->openNativeEditor(&error), qPrintable(error));
+		QWidget* window = editorWindow(effect->displayName());
+		QVERIFY(window != nullptr && hostHeaderHeight(window) > 0);
+		const QSize before = window->size();
+
+		QVERIFY(QMetaObject::invokeMethod(effect->controls(), "poll", Qt::DirectConnection));
+
+		QCOMPARE(window->size(), before);
+		effect->closeNativeEditor();
+	}
+
+	/*! Cluster 5540: clap.gui sizes are physical pixels on X11 and Windows and logical points on Cocoa, while a
+	 *  widget's are device-independent: 800x600 at a device pixel ratio of 2 is a 400x300 view, not a 1600x1200 one. */
+	void aResizeRequestIsConvertedFromPhysicalPixels()
+	{
+		Calls calls;
+		PluginNativeEditor editor;
+		QString error;
+		QVERIFY(editor.open(hooksFor(&calls, 320, 200), QStringLiteral("Scaled editor"), &error));
+		QWidget* window = editorWindow(QStringLiteral("Scaled editor"));
+		QVERIFY(window != nullptr && editor.resizeViewAt(800, 600, 2.0));
+#ifdef Q_OS_MACOS
+		QCOMPARE(window->size(), QSize(800, 600));
+#else
+		QCOMPARE(window->size(), QSize(400, 300));
+#endif
+		QVERIFY(!editor.resizeViewAt(16777216, 600, 1.0));  // not a width a widget can have
+		editor.close();
+		QCOMPARE(PluginNativeEditor::logicalLength(801, 1.5, false), 534);
+		QCOMPARE(PluginNativeEditor::logicalLength(800, 2.0, true), 800);  // cocoa: already logical
+		QCOMPARE(PluginNativeEditor::logicalLength(std::numeric_limits<int>::max(), 0.5, false), 0);
 	}
 
 	void aChainIsAddressedByTheTrackOrChannelThatOwnsIt()

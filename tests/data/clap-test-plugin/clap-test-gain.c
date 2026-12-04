@@ -15,6 +15,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include <clap/clap.h>
 
 #include "clap-test-gesture.h"
@@ -832,6 +838,47 @@ static void gain_request_rescan(gain_plugin_t* self, const char* kind)
 	}
 }
 
+typedef struct resize_call
+{
+	const clap_host_t* host;
+	const clap_host_gui_t* gui;
+	uint32_t width;
+	uint32_t height;
+} resize_call_t;
+
+#ifdef _WIN32
+static DWORD WINAPI resize_thread_main(LPVOID arg)
+{
+	resize_call_t* call = (resize_call_t*)arg;
+	call->gui->request_resize(call->host, call->width, call->height);
+	return 0;
+}
+
+static void request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
+{
+	resize_call_t call = {host, gui, width, height};
+	HANDLE thread = CreateThread(NULL, 0, resize_thread_main, &call, 0, NULL);
+	if (thread == NULL) { return; }
+	WaitForSingleObject(thread, INFINITE);
+	CloseHandle(thread);
+}
+#else
+static void* resize_thread_main(void* arg)
+{
+	resize_call_t* call = (resize_call_t*)arg;
+	call->gui->request_resize(call->host, call->width, call->height);
+	return NULL;
+}
+
+static void request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
+{
+	resize_call_t call = {host, gui, width, height};
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, resize_thread_main, &call) != 0) { return; }
+	pthread_join(thread, NULL);
+}
+#endif
+
 static void gain_on_main_thread(const clap_plugin_t* plugin)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
@@ -845,7 +892,16 @@ static void gain_on_main_thread(const clap_plugin_t* plugin)
 		const uint32_t resize_height = *end == 'x' ? (uint32_t)strtoul(end + 1, NULL, 10) : 0u;
 		const clap_host_gui_t* resizeGui =
 			(const clap_host_gui_t*)self->host->get_extension(self->host, CLAP_EXT_GUI);
-		if (resizeGui != NULL) { resizeGui->request_resize(self->host, resize_width, resize_height); }
+		if (resizeGui != NULL)
+		{
+			/* CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD: the request comes from another thread, as CLAP allows
+			   (request_resize is [thread-safe]); the thread is joined before this returns. */
+			if (getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD") != NULL)
+			{
+				request_resize_from_thread(self->host, resizeGui, resize_width, resize_height);
+			}
+			else { resizeGui->request_resize(self->host, resize_width, resize_height); }
+		}
 		return;
 	}
 	/* CLAP_TEST_GAIN_CLOSE_GUI: the plug-in closes its OWN editor from the editor's side, the way a
