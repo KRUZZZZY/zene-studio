@@ -145,6 +145,8 @@ Every command ran inside the worktree; test commands from `build/tests`.
 | 8 | `cmake --build build --target zene BrowserTempoKeyTest -j4` (restored) | 0 | `build-3-green.log` |
 | 9 | `ctest -R '^(BrowserTempoKeyTest\|ControlBrowserCommandsTest\|BrowserCatalogTest\|BrowserCollectionStoreWriteTest\|LibraryBrowserTest\|LibraryMenusTest)$' --output-on-failure` | 0 - 6/6 passed | `test-3-green.log` |
 | 10 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 - every gate PASS (table below) | `gates-1.log` |
+| 11 | `python3 ~/.local/share/zene-bunny-fix/qwen/kads_submit_extra.py --base 8e48d6bd35 --worktree <worktree>` (the check that sent round 1 back) | 0 - `weakening, registration and ratchet checks pass against base 8e48d6bd35` | `submit-extra-1.log` |
+| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-275` | 0 - `RESULT: PASS - submit` | `submit-check-1.log` |
 
 The product code is the same as round 1's; only the test's home changed. Round 1's proof against
 the same product patch is kept at `new-p17-275.r1/logs/proof-4b-final2.log` (EXIT 8 reverted,
@@ -225,7 +227,11 @@ EXIT=0
 - **Round-1 weakening finding.** `tests/src/core/ControlBrowserCommandsTest.cpp` is byte-identical
   to the base (`git diff 8e48d6bd35 -- tests/src/core/ControlBrowserCommandsTest.cpp` is empty), so
   no assertion was removed from it; the moved slot and its companion file are gone. The regression
-  lives in `BrowserTempoKeyTest.cpp`, where nothing was removed.
+  lives in `BrowserTempoKeyTest.cpp`, where nothing was removed. The external check that raised the
+  finding now passes: `kads_submit_extra.py --base 8e48d6bd35` -> EXIT 0, "weakening, registration
+  and ratchet checks pass against base 8e48d6bd35" (`logs/submit-extra-1.log`).
+- **Completion check.** `submit_check.py <worktree> new-p17-275` -> `RESULT: PASS - submit`, EXIT 0
+  (`logs/submit-check-1.log`).
 - **ALREADY-FIXED / FALSE-POSITIVE does not apply.** The verdict is FIXED; the pre-fix code is quoted
   above and the RED run is the reproduction.
 - **Audio thread.** Nothing added runs on it: the change is in a control-command argument reader on
