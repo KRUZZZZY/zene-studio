@@ -36,7 +36,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import control_socket_harness as H  # noqa: E402  (path set above)
+# The wasm.list root rules (cluster 4953) live in the sibling that owns their fixture;
+# tests/control_wasm_unlistable_root.py says why the directory is mode 0000.
+import control_socket_harness as H, control_wasm_unlistable_root as roots  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -584,7 +586,7 @@ def main(argv):
         # .wat for the same reason.
         render_module = os.path.join(module_dir(argv[1]) or "", "gain.wasm")
         for check in (check_registered, check_no_module, check_listing, check_list_refusals,
-                      check_load_example, check_param, check_process_block,
+                      roots.check_unlistable_root, check_load_example, check_param, check_process_block,
                       check_process_arguments,
                       functools.partial(check_caller_sample_arrays, render_module=render_module),
                       check_non_finite_output, check_probes,

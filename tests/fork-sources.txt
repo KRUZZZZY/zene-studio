@@ -2690,6 +2690,9 @@ tests/control_socket_flows.py
 tests/control_clock_capture_checks.py
 tests/control_socket_harness.py
 tests/control_vendor_libs.py
+# cluster 4953: the wasm.list root-fixture half of tests/control-wasm-sandbox.py, split out so
+# neither file passes the code-line target (the transcript was at 540 with it inline).
+tests/control_wasm_unlistable_root.py
 # Q050-145: product-new static documentation gate - re-verifies the README's
 # current no-tier/no-activation wording against LICENSE.txt and the narrowed
 # product-source search on every run (ctest DocPricingModelGate).
