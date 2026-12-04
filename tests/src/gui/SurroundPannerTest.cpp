@@ -109,6 +109,21 @@ void closePanner(QWidget* window)
 	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
+//! The number a send slider shows beside it: its value with the percent unit both sends use (D-VAL1).
+QString readoutText(int value)
+{
+	return QStringLiteral("%1 %").arg(value);
+}
+
+//! The readout must keep its unit at both ends of the range, not go blank (D-VAL1).
+void checkSliderEnds(QSlider* slider, QLabel* readout)
+{
+	slider->setValue(slider->minimum());
+	QCOMPARE(readout->text(), QStringLiteral("0 %"));
+	slider->setValue(slider->maximum());
+	QCOMPARE(readout->text(), QStringLiteral("100 %"));
+}
+
 } // namespace
 
 class SurroundPannerTest : public QObject
@@ -318,6 +333,61 @@ private slots:
 			{QStringLiteral("to"), m_channels[3]}}).ok);
 		QVERIFY(run(QStringLiteral("mixer.channel_format"), {{QStringLiteral("channel"), m_channels[3]},
 			{QStringLiteral("format"), QStringLiteral("stereo")}}).ok);
+	}
+
+	//! D-VAL1: the LFE and Spread sliders show their value with a unit beside them, and say the same on hover.
+	void aSliderShowsItsValueWithAUnit()
+	{
+		QVERIFY(setPan(m_channels[0], 0.0, 0.0, 0.45, 0.3));
+		showSurroundPanner(m_channels[0]);
+		QWidget* window = pannerWindow();
+		QVERIFY(window != nullptr);
+		auto* lfe = childNamed<QSlider>(window, QStringLiteral("LFE send"));
+		auto* spread = childNamed<QSlider>(window, QStringLiteral("Spread"));
+		QLabel* lfeValue = readoutNamed(window, "surroundLfeValue");
+		QLabel* spreadValue = readoutNamed(window, "surroundSpreadValue");
+		QVERIFY2(lfe != nullptr && spread != nullptr, "the panner has no LFE send or Spread slider");
+		QVERIFY2(lfeValue != nullptr && spreadValue != nullptr, "a surround send slider shows no value readout");
+		QCOMPARE(lfeValue->text(), QStringLiteral("45 %"));
+		QCOMPARE(spreadValue->text(), QStringLiteral("30 %"));
+		QCOMPARE(lfe->toolTip(), QStringLiteral("45 %"));
+		QCOMPARE(spread->toolTip(), QStringLiteral("30 %"));
+		QCOMPARE(lfe->accessibleDescription(), QStringLiteral("45 %"));
+		QCOMPARE(spread->accessibleDescription(), QStringLiteral("30 %"));
+		closePanner(window);
+	}
+
+	//! D-VAL1: the readout follows the handle on a click and while it is held, so no step goes without it.
+	void aSliderReadoutFollowsTheHandle()
+	{
+		QVERIFY(setPan(m_channels[0], 0.0, 0.0, 0.45, 0.3));
+		showSurroundPanner(m_channels[0]);
+		QWidget* window = pannerWindow();
+		QVERIFY(window != nullptr);
+		auto* lfe = childNamed<QSlider>(window, QStringLiteral("LFE send"));
+		QLabel* lfeValue = readoutNamed(window, "surroundLfeValue");
+		QVERIFY(lfe != nullptr);
+		QVERIFY2(lfeValue != nullptr, "the LFE send slider shows no value readout");
+		// A click past the handle steps the value up; the readout follows whichever step the style takes.
+		QTest::mouseClick(lfe, Qt::LeftButton, Qt::NoModifier, QPoint(lfe->width() * 9 / 10, lfe->height() / 2));
+		QVERIFY2(lfe->value() > 45, "a click past the handle did not step the LFE send up");
+		QCOMPARE(lfeValue->text(), readoutText(lfe->value()));
+		QCOMPARE(lfe->toolTip(), readoutText(lfe->value()));
+		// While the handle is held the value under it is read out, before any commit.
+		lfe->setSliderDown(true);
+		lfe->setValue(80);
+		QCOMPARE(lfeValue->text(), QStringLiteral("80 %"));
+		QCOMPARE(lfe->toolTip(), QStringLiteral("80 %"));
+		lfe->setSliderDown(false);
+		if (qEnvironmentVariableIsSet("SURROUND_PANNER_PROOF_PNG"))
+		{
+			const QString path = qEnvironmentVariable("SURROUND_PANNER_PROOF_PNG");
+			QVERIFY2(window->grab().save(path, "PNG"), qPrintable(path));
+		}
+		checkSliderEnds(lfe, lfeValue);
+		const QString atTop = lfeValue->text();
+		closePanner(window);
+		QCOMPARE(atTop, QStringLiteral("100 %"));
 	}
 
 private:

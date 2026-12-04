@@ -244,7 +244,13 @@ PercentControl percentControl(const QString& name, double value, QWidget* parent
 	readout->setObjectName(name);
 	readout->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 	readout->setMinimumWidth(readout->fontMetrics().horizontalAdvance(QStringLiteral("100 %")));
-	const auto describe = [slider, readout] { readout->setText(QObject::tr("%1 %").arg(slider->value())); };
+	//! The number is on screen, on hover and to a screen reader: one text, so none of them can go stale (D-VAL1).
+	const auto describe = [slider, readout] {
+		const QString text = QObject::tr("%1 %").arg(slider->value());
+		readout->setText(text);
+		slider->setToolTip(text);
+		slider->setAccessibleDescription(text);
+	};
 	QObject::connect(slider, &QSlider::valueChanged, readout, describe);
 	describe();
 	return {slider, readout};
