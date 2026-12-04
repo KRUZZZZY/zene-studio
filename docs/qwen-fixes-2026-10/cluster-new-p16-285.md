@@ -94,6 +94,9 @@ EXIT=0). It bites: with the finding's clear applied to `paintEvent`, it FAILS at
 No product file changed; the mutant edit to `src/gui/ArrangerAids.cpp` was reverted with `git checkout --` and does
 not appear in the commit.
 
+Nothing under `src/gui` changed, so there is no changed GUI entry point to drive and no harness screenshot to take;
+the picture evidence here is the backing-store pixel frames in `probe-1-frames.log`.
+
 ## Self-check
 
 - **The regression test FAILS with your product change reverted and PASSES with it.** The verdict is FALSE-POSITIVE:
