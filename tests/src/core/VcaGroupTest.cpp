@@ -990,6 +990,69 @@ private slots:
 		QCOMPARE(loaded->editTracks().front(), 4821);
 	}
 
+	//! A present but non-numeric `parent` names no group. Group 0 IS a group
+	//! (VcaGroup.h:150), and QString::toInt() answers 0 for a value it cannot
+	//! convert, so the loader used to put the group inside group 0 and scale
+	//! its members by group 0's fader (Luna cluster new-p18-59). The file only
+	//! ever records a parent the model held, so the valid value must still load.
+	void invalidParentAttributeLoadsAsNoParent()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* outer = makeGroup(mixer, {2}, QStringLiteral("Outer"));
+		VcaGroup* inner = makeGroup(mixer, {7}, QStringLiteral("Inner"));
+		QVERIFY(outer != nullptr);
+		QVERIFY(inner != nullptr);
+		QCOMPARE(outer->id(), 0);
+		QCOMPARE(inner->id(), 1);
+		outer->vcaModel()->setValue(0.5f);
+		inner->setParentId(outer->id());
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		QDomElement innerDom = root.firstChildElement(QStringLiteral("vcagroup"))
+			.nextSiblingElement(QStringLiteral("vcagroup"));
+		QVERIFY(!innerDom.isNull());
+		QVERIFY2(innerDom.attribute(QStringLiteral("parent")) == QStringLiteral("0"),
+			qPrintable(QStringLiteral("the fixture saved parent=%1")
+				.arg(innerDom.attribute(QStringLiteral("parent")))));
+
+		// The value the application itself writes: the nesting loads, and
+		// outer's fader scales inner's member.
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QCOMPARE(mixer->vcaGroup(1)->parentId(), 0);
+		QVERIFY(bitEqual(mixer->mixerChannel(7)->vcaGain(), 0.5f));
+
+		// Present and not a number: no group is named, so no parent.
+		innerDom.setAttribute(QStringLiteral("parent"), QStringLiteral("bad"));
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QVERIFY2(mixer->vcaGroup(1)->parentId() == VcaGroup::NoParent,
+			qPrintable(QStringLiteral("parent=\"bad\" loaded as parent %1")
+				.arg(mixer->vcaGroup(1)->parentId())));
+		QVERIFY2(bitEqual(mixer->mixerChannel(7)->vcaGain(), 1.0f),
+			qPrintable(QStringLiteral("group 0's fader reached a group it does not hold: gain %1")
+				.arg(mixer->mixerChannel(7)->vcaGain())));
+		QVERIFY(bitEqual(mixer->mixerChannel(2)->vcaGain(), 0.5f));
+
+		// A number no int can hold is not a group id either, and an absent
+		// attribute is still "no parent".
+		innerDom.setAttribute(QStringLiteral("parent"), QStringLiteral("99999999999"));
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QCOMPARE(mixer->vcaGroup(1)->parentId(), VcaGroup::NoParent);
+		innerDom.removeAttribute(QStringLiteral("parent"));
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QCOMPARE(mixer->vcaGroup(1)->parentId(), VcaGroup::NoParent);
+		QVERIFY(bitEqual(mixer->mixerChannel(7)->vcaGain(), 1.0f));
+		evidence(QStringLiteral("parent_load valid_0=0 bad=NoParent huge=NoParent"
+			" absent=NoParent gain_after_bad=1"));
+	}
+
 	//! A pre-#622 project has no <vcagroup>; it must load to no groups, publish
 	//! unity everywhere, gain no group element when saved again, and render
 	//! deterministically. (The pre-change *behaviour* comparison is the CLI
