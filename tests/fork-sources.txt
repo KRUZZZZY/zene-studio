@@ -3048,6 +3048,9 @@ tests/src/core/ProjectToolsTest.cpp
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-headless-no-audio-device.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-link-sync.py tests/control-link-interop.py tests/link_sync_evidence.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/control-export-settings.py tests/control-commands-snapshot.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-retro-capture.py tests/control-clock-commands.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-detect-commands.py tests/control-session-api-proof.py ; \
 
 tests/src/core/ProvenanceSectionTest.cpp
+# Cluster new-p10-324: the provenance target must come from an address field, not from a track NAME
+# that merely spells one. Split into a companion header so ProvenanceSectionTest.cpp keeps its measured length.
+tests/src/core/ProvenanceTargetTest.h
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/RackMacrosTest.cpp
 tests/src/core/RackTestSupport.h
@@ -4362,3 +4365,5 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster new-p10-324: the <z:change> target must come from an address field, never from a track name that spells one.
+docs/qwen-fixes-2026-10/cluster-new-p10-324.md
