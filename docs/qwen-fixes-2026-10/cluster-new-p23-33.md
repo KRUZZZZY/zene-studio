@@ -37,8 +37,9 @@ describes has never existed in this history. No product code was changed.
 - History: `git show cb056c3d59:src/core/ControlCommandsTrackLooks.cpp` (the commit that added the
   command) has the same body **without** any `knowsIcon` call, and
   `git show b34f580c14 -- include/TrackLooks.h` shows `knowsIcon` introduced later with the
-  `name.isEmpty() ||` short-circuit already in it. So there is no commit in which the reported
-  refusal exists.
+  `name.isEmpty() ||` short-circuit already in it. `git log -S knowsIcon --
+  src/core/ControlCommandsTrackLooks.cpp` lists that one commit only, so the check was never added
+  without the empty-name case, and there is no commit in which the reported refusal exists.
 
 ## The pinning test (added, so the contract cannot quietly regress)
 
@@ -101,9 +102,10 @@ EXIT=0
   sets its own starting icon (`drums`) so it does not depend on what the previous case left, and
   checks undo/redo by reading `TrackLooks::instance().icon()`. Every value is asserted, not timed.
 - **The fix is at the cause and complete (every caller and sibling checked):** there is no fix.
-  `knowsIcon` is called from one place only (`src/core/ControlCommandsTrackLooks.cpp:175`);
-  `TrackLooks::setIcon` is called from that handler (`:181-182`), from the header's repaint path
-  (`src/gui/WorkspaceMenus.cpp:245` installs `repaintTrackHeaders`) and from tests. The sibling
+  `knowsIcon` is called from one place only (`src/core/ControlCommandsTrackLooks.cpp:175`).
+  `TrackLooks::setIcon` has exactly one product caller, that handler (`:181-182`); the interface only
+  reads the icon (`src/gui/tracks/TrackLabelButton.cpp:226` through `applyTrackIcon`) and repaints
+  the headers when it changes (`src/gui/WorkspaceMenus.cpp:245`); tests call it directly. The sibling
   `track.set_color` clears the same way (`src/core/ControlCommandsTrackLooks.cpp:127-147`, an empty
   colour becomes `std::nullopt` at `:139`), and `track.set_visible` has no removal case. `track.set_icon`'s
   registration text, the header comment and the reversibility row all say "empty removes it", so the
