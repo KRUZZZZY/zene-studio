@@ -96,7 +96,7 @@ contracts as well, which is why the RED stage is a compile failure.
 | Sibling shapes, fixed header | `g++ -std=c++20 -I include -Wall -Wextra -fsyntax-only .../logs/call-shapes-check.cpp > .../logs/13-call-shapes-green.log 2>&1` | 0 | no output, no warnings |
 | Sibling shapes, fix reverted | `git apply -R .../logs/fix.patch; g++ -std=c++20 -I include -fsyntax-only .../logs/call-shapes-check.cpp > .../logs/14-call-shapes-red.log 2>&1; git apply .../logs/fix.patch` | 1 / 0 | only the two lvalue-reference call sites fail |
 | Final build of every target including the header | `cd <wt> && cmake --build build --target zene ThreadPoolTest --parallel 4 > .../logs/16-build-final.log 2>&1` | 0 | `16-build-final.log` |
-| Affected ctest family | `cd build/tests && ctest -R 'ThreadPool\|FileSearch' --output-on-failure > .../logs/19-ctest-family.log 2>&1` | 0 | 2/2 passed (`ThreadPoolTest`, `FileSearchJobTest`; the latter is the other GUI user of the header) |
+| Affected ctest family | `cd build/tests && ctest -R 'ThreadPool\|FileSearch' --output-on-failure > .../logs/19-ctest-family.log 2>&1` | 0 | 2/2 passed (`ThreadPoolTest`, `FileSearchJobTest`; the latter links the object built from `src/gui/FileSearchJob.cpp`, the only caller of `enqueue`) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > .../logs/15-feature-check.log 2>&1` | 0 | `RESULT: PASS`, all eight gates PASS |
 
 `logs/11-call-shapes-green.log` and `logs/12-call-shapes-green.log` are earlier runs of the same scratch
