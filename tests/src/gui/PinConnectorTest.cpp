@@ -31,6 +31,8 @@
 
 #include <QTemporaryDir>
 
+#include <array>
+
 #include <QtTest>
 
 #include <QMdiArea>
@@ -71,6 +73,87 @@ protected:
 QPoint firstPin()
 {
 	return QPoint{6, 6};
+}
+
+//! Pin (0, 0)'s square, in a matrix widget's own coordinates: the cell starts at BorderWidth + line
+//! thickness (1 + 1), then the one-pixel inner margin, and the square is s_pinSize (13) pixels wide,
+//! so it spans pixels 3..15. Pixels 2 and 16 are its inner margins and 17 the next grid line.
+constexpr int pinFirstPixel = 3;
+constexpr int pinLastPixel = pinFirstPixel + 12;
+constexpr int pinMiddlePixel = 9;
+constexpr int pinLeadingMargin = pinFirstPixel - 1;
+constexpr int pinTrailingMargin = pinLastPixel + 1;
+
+//! Every pin of the 2x2 test model, in and out, so a press that reaches the wrong cell shows too.
+using PinState = std::array<bool, 8>;
+
+PinState pinsOf(const AudioPortsModel& model)
+{
+	PinState state{};
+	for (int channel = 0; channel < 2; ++channel)
+	{
+		for (int processorChannel = 0; processorChannel < 2; ++processorChannel)
+		{
+			state[channel * 2 + processorChannel] = model.in().enabled(channel, processorChannel);
+			state[4 + channel * 2 + processorChannel] = model.out().enabled(channel, processorChannel);
+		}
+	}
+	return state;
+}
+
+//! A left-button press at @a position, in @a view's own coordinates.
+void pressAt(QWidget* view, const QPoint& position)
+{
+	QMouseEvent press{QEvent::MouseButtonPress, QPointF{position}, QPointF{view->mapToGlobal(position)},
+		Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+	QApplication::sendEvent(view, &press);
+}
+
+//! A hover (no button held) at @a position, in @a view's own coordinates.
+void hoverAt(QWidget* view, const QPoint& position)
+{
+	QMouseEvent hover{QEvent::MouseMove, QPointF{position}, QPointF{view->mapToGlobal(position)},
+		Qt::MouseButton::NoButton, Qt::MouseButton::NoButton, Qt::KeyboardModifier::NoModifier};
+	QApplication::sendEvent(view, &hover);
+}
+
+//! Presses and hovers each of pin (0, 0)'s four one-pixel margins. A margin is empty, so no pin may
+//! change and no hand may appear. Called with the pin off and again with it on, so a stray toggle in
+//! either direction shows.
+void marginsMustNotTouchThePin(QWidget* view, const AudioPortsModel& model)
+{
+	const QList<QPoint> margins{
+		QPoint{pinLeadingMargin, pinMiddlePixel}, QPoint{pinTrailingMargin, pinMiddlePixel},
+		QPoint{pinMiddlePixel, pinLeadingMargin}, QPoint{pinMiddlePixel, pinTrailingMargin}};
+	const PinState before = pinsOf(model);
+	for (const QPoint& margin : margins)
+	{
+		pressAt(view, margin);
+		QVERIFY2(pinsOf(model) == before, "a click in a pin cell's margin toggled that pin");
+		hoverAt(view, margin);
+		QVERIFY2(view->cursor().shape() != Qt::CursorShape::PointingHandCursor,
+			"a hover in a pin cell's margin offers the hand, so the pin reads as clickable there");
+	}
+}
+
+//! Presses pin (0, 0)'s own square, and requires that the view's own matrix answers it.
+void pressPinSquare(QWidget* view, const AudioPortsModel& model)
+{
+	const PinState before = pinsOf(model);
+	pressAt(view, QPoint{pinMiddlePixel, pinMiddlePixel});
+	QVERIFY2(pinsOf(model) != before, "the pin's own square no longer toggles the pin");
+}
+
+//! No theme in this tree sets MatrixView's pin colours, so a pin paints black whether it is on or
+//! off and a picture could not show which are on. Set the two properties the theme leaves unset, for
+//! the captures only; nothing asserted in this file reads them.
+void showPinColours(const QList<QWidget*>& views)
+{
+	for (QWidget* view : views)
+	{
+		view->setProperty("enabledColor", QColor{0, 200, 120});
+		view->setProperty("disabledColor", QColor{62, 64, 70});
+	}
 }
 
 //! The connector's own pin matrices, as the widgets they are (the class is private to PinConnector,
@@ -190,6 +273,30 @@ private slots:
 		}
 	}
 
+	/*! The click target is the pin's own square, not the cell it sits in: a one-pixel inner margin
+	 *  surrounds the square inside its cell, and neither a press nor a hover in it reaches a pin. */
+	void aClickInACellMarginDoesNotToggleThePin()
+	{
+		TestAudioPortsModel model{2, 2, false};
+		PinConnector connector{&model};
+		const QList<QWidget*> views = matrices(connector);
+		QVERIFY2(views.size() == 2, "the connector's two matrices are missing, so this proves nothing");
+
+		// The four captures below are written only when PINCONNECTOR_MARGIN_SHOT names a path, and they
+		// run in the same order as the drives: a margin press must leave the window identical (2 = 1),
+		// the square press must change it (3 != 2), and the margin presses on the pins it changed must
+		// leave it identical again (4 = 3).
+		captureStage(views, "1-before");
+		for (QWidget* view : views) { marginsMustNotTouchThePin(view, model); }
+		captureStage(views, "2-margins");
+
+		for (QWidget* view : views) { pressPinSquare(view, model); }
+		captureStage(views, "3-square");
+
+		for (QWidget* view : views) { marginsMustNotTouchThePin(view, model); }
+		captureStage(views, "4-margins");
+	}
+
 	/**
 	 * Cluster 23: a pin edit rewrites the routing matrices and their caches, and the
 	 * render thread reads exactly those while it owns the engine's model-change guard
@@ -259,13 +366,28 @@ private slots:
 	}
 
 private:
-	//! With PINCONNECTOR_SHOT set to an absolute path, a PNG of the window the click opened (evidence for the report):
-	//! the product's own window.screenshot with window=active when that window has focus (the offscreen platform
-	//! keeps no active-window bookkeeping of its own), else the window's own grab(). Without it nothing is written.
+	//! With PINCONNECTOR_SHOT set to an absolute path, a PNG of the window the click opened (evidence for the report).
 	void captureOpenedWindow(QWidget* window)
 	{
 		const QString path = qEnvironmentVariable("PINCONNECTOR_SHOT");
-		if (path.isEmpty()) { return; }
+		if (!path.isEmpty()) { captureWindow(window, path); }
+	}
+
+	//! With PINCONNECTOR_MARGIN_SHOT naming a path, a PNG of the matrices' window as evidence, with
+	//! @a stage appended to the name: one file per drive of aClickInACellMarginDoesNotToggleThePin.
+	void captureStage(const QList<QWidget*>& views, const char* stage)
+	{
+		const QString base = qEnvironmentVariable("PINCONNECTOR_MARGIN_SHOT");
+		if (base.isEmpty()) { return; }
+		showPinColours(views);
+		captureWindow(views.first()->window(), base + QLatin1Char('-') + stage + QStringLiteral(".png"));
+	}
+
+	//! A PNG of @a window at @a path: the product's own window.screenshot with window=active when that
+	//! window has focus (the offscreen platform keeps no active-window bookkeeping of its own), else the
+	//! window's own grab().
+	void captureWindow(QWidget* window, const QString& path)
+	{
 		window->activateWindow();
 		QCoreApplication::processEvents();
 		if (QApplication::activeWindow() == window)

@@ -632,12 +632,16 @@ auto PinConnector::MatrixView::getPin(const QPoint& mousePos) -> std::optional<s
 	int xIdx = mousePosAdj.x() / cellSize();
 	int yIdx = mousePosAdj.y() / cellSize();
 
-	// Check if within margin
-	int relPos = mousePosAdj.x() - xIdx * cellSize();
-	if (relPos >= (cellSize() - s_lineThickness) || relPos < 0) { return std::nullopt; }
-
-	relPos = mousePosAdj.y() - yIdx * cellSize();
-	if (relPos >= (cellSize() - s_lineThickness) || relPos < 0) { return std::nullopt; } // NOLINT
+	// Only the pin's own square takes the click: the square starts s_pinInnerMargin into the cell and
+	// is s_pinSize wide, so the one-pixel inner margin on each side of it, and the grid line after it,
+	// are empty and belong to no pin.
+	const int relX = mousePosAdj.x() - xIdx * cellSize();
+	const int relY = mousePosAdj.y() - yIdx * cellSize();
+	if (relX < s_pinInnerMargin || relX >= s_pinInnerMargin + s_pinSize
+		|| relY < s_pinInnerMargin || relY >= s_pinInnerMargin + s_pinSize)
+	{
+		return std::nullopt;
+	}
 
 	assert(xIdx >= 0);
 	assert(yIdx >= 0);
