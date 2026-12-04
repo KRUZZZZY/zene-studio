@@ -95,6 +95,8 @@ builds of the test source after its final edit.
 
 ## Gates
 
+Before the commit (base `8e48d6bd3`, 1 changed file):
+
 ```
 feature-check kads-Q050-343-port (base 8e48d6bd3, 1 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
@@ -109,8 +111,8 @@ RESULT: PASS
 EXIT=0
 ```
 
-(`gate-1.log`, unpiped exit 0; the recorded run predates this record, and the gate table re-run on the
-committed tree is in `gate-2.log`.)
+(`gate-1.log`.) On the committed tree the same command reports `3 changed files` and the identical
+table, `RESULT: PASS`, `EXIT=0` (`gate-2.log`); both exits are unpiped.
 
 ## Self-check
 
