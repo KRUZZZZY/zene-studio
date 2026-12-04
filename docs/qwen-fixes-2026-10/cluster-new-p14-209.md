@@ -129,7 +129,9 @@ final tree. `git status` after the cycle: only the four intended files modified.
   check was added, so no other caller can be refused. `AccessibilityWalkTest` (the R8.5 walk that holds the
   accessible names) passes in the same run (row 11).
 - **Verdict evidence.** REAL, cited above: `include/NStateButton.h:46-49` and
-  `src/gui/widgets/NStateButton.cpp:74-84` before the fix, plus the RED log's `Actual ...: ""`.
+  `src/gui/widgets/NStateButton.cpp:73-86` (the text is set only at :80-81) before the fix, plus the RED log's
+  `Actual ...: ""`. The verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE, so the conditional item does not
+  apply; the same evidence is what makes it real.
 - **Sibling commands.** No command file changed, so no command siblings apply; no undo step is added or moved.
 
 ## Other findings
