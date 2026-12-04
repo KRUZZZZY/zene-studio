@@ -137,6 +137,25 @@ private slots:
 		QCOMPARE(spans(other), (QList<QPair<int, int>>{{3 * Bar, 4 * Bar}}));
 	}
 
+	//! Cluster 2068: with ripple 'all' the covered tracks and the rippled others are ONE checkpoint, so a
+	//! single control.undo puts both back (it used to restore only the others, leaving the cut gone).
+	void rippleAllDeleteIsOneUndoStep()
+	{
+		Track* other = Track::create(Track::Type::Instrument, Engine::getSong());
+		Clip* clip = other->createClip(TimePos(3 * Bar));
+		clip->changeLength(TimePos(Bar));
+		clip->setAutoResize(false);
+		arrangement::Modes ripple = arrangement::modes();
+		ripple.ripple = arrangement::Ripple::All;
+		arrangement::setModes(ripple);
+		QVERIFY(run(QStringLiteral("range.delete")).ok);
+		QCOMPARE(spans(m_track), (QList<QPair<int, int>>{{0, Bar}, {Bar, 2 * Bar}}));
+		QCOMPARE(spans(other), (QList<QPair<int, int>>{{2 * Bar, 3 * Bar}}));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(spans(m_track), (QList<QPair<int, int>>{{0, 3 * Bar}}));
+		QCOMPARE(spans(other), (QList<QPair<int, int>>{{3 * Bar, 4 * Bar}}));
+	}
+
 	void cropAndInsertTime()
 	{
 		QVERIFY(run(QStringLiteral("range.crop")).ok);
