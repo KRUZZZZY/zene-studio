@@ -38,6 +38,11 @@ Normal path: chromeless true/false geometry (covered). Failure path: override th
 ## Self-check
 - Test fails without the fix and passes with it: test-3.log (EXIT=8) against test-4.log (EXIT=0).
 - Header changed: rebuilt zene, BrowserSearchRowsTest and LibraryMenusTest (the other test that includes it). Unverified: a full rebuild of every target.
+- Red/green exit codes: red EXIT=8 (test-3.log, product change reverted), green EXIT=0 (test-4.log).
+- Deterministic: no timers, sleeps or races. The test never shows the widget or runs the event loop. The seam is a test subclass of SideBarWidget whose resizeEvent counts null events, and the fixed size is resize(300, 400).
+- Complete: the only production caller of setChromeless is src/gui/shell/BrowserPanel.cpp:283. The only other user of the old behaviour was resizeEvent itself, whose body now lives in layoutContents(). No other code calls resizeEvent(nullptr).
+- No collateral damage: pure widget layout, nothing is saved or loaded, no limit or check added. Geometry for chromeless and normal mode is identical to before (asserted in the test).
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable, the verdict is FIXED.
 - No QSKIP/QEXPECT_FAIL added. No new function over CCN 10 (complexity gate PASS). No new file.
 
 Delegation: Haiku ran the RED build and test, the green build and test, and the 4b revert/reapply sequence with the GUI driver. I checked its results against the log files and `git diff`.
