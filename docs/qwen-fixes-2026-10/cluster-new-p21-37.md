@@ -75,6 +75,8 @@ The new tests need no plugin module and no fixture plugin: they use `project.new
 | 4b green again build | `cmake --build build --target zene DeviceMovesUndoTest -j4` (build-5-reapplied.log) | 0 |
 | 4b green again test | `cd build/tests && ctest -R '^DeviceMovesUndoTest$' --output-on-failure` (test-5-green-reapplied.log) | 0 (100% passed out of 1) |
 | gates (step 5) | `FEATURE_CHECK_LOG_DIR=logs/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (gates-1.log) | 0 |
+| gates again on the committed tree | the same command (gates-2-final.log, "3 changed files", every row PASS) | 0 |
+| completion check (step 8) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-37` (submit-3-final.log, "RESULT: PASS - submit", no FAIL) | 0 |
 
 Gate table (gates-1.log):
 
@@ -101,6 +103,7 @@ shares the guarded line, and none reads the flag `chain.clean` writes, so the fi
 - **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract.** The verdict is REAL, so this does not apply; the part of the finding that is not real (the undo step) is evidenced above by `src/core/ControlDeviceMoves.cpp:132-166` plus `src/core/ControlRegistry.cpp:322-333` and by the undo-depth assertions that already passed in the RED run.
 - **Realtime.** `chain.clean` is a registry command on the control/UI thread; the diff adds no allocation, lock, wait, signal or I/O to any audio-path function (the changed line only calls `Song::setModified()` conditionally). No header changed, so no target needed rebuilding beyond `zene` and the tests above.
 - **Registration.** Both changed files are already listed in `tests/fork-sources.txt` (`:1866` `src/core/ControlCommandsMixerTools.cpp`, `:2908` `tests/src/core/DeviceMovesUndoTest.cpp`); no new file was added, so no list file changed and its trailing newline is untouched. `fork-sources` and `all-sources-reproduce` gates PASS.
+- **Completion check (step 8).** `submit_check.py <worktree> new-p21-37` printed `RESULT: PASS - submit`, EXIT=0, with no FAIL row (submit-3-final.log) and the gate row PASS; every ASK item above is answered here with the log names and exit codes. The proof manifest is `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-37.r1/logs/proof.json` (unit, worktree, the commit that holds the product code, the two regression tests with `red_exit` 8 / `green_exit` 0, and the fixed line).
 
 ## Other findings
 
