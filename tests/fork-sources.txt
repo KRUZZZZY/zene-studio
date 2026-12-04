@@ -3736,6 +3736,7 @@ docs/qwen-fixes-2026-10/cluster-new-p17-202-port.md
 docs/qwen-fixes-2026-10/cluster-5284-port-port.md
 # cluster 5564 / new-p14-454 / new-p14-455: the palette's independent menu-confirmation, fallback-warning and list-focused Shift+Enter regressions.
 tests/src/gui/CommandPaletteTest.cpp
+tests/src/gui/CommandPaletteTestSupport.h
 # cluster 5564 / new-p14-454 / new-p14-455: the combined fix report and its red/green evidence.
 docs/qwen-fixes-2026-10/cluster-5564.md
 # cluster 5110 batch (2026-10): startup-scale, dump/compress and session-marker regressions.

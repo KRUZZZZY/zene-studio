@@ -60,11 +60,13 @@
 #include "CommandForm.h"
 #include "CommandMetadata.h"
 #include "CommandPalette.h"
+#include "CommandPaletteTestSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "MainWindow.h"
+
 #include "ShellSelection.h"
 #include "Song.h"
 #include "Track.h"
@@ -72,166 +74,7 @@
 using namespace lmms;
 using namespace lmms::gui;
 
-namespace
-{
-
-class PaletteWarningTranslator : public QTranslator
-{
-public:
-	QString translate(const char* context, const char* sourceText, const char* disambiguation, int n) const override
-	{
-		Q_UNUSED(disambiguation)
-		Q_UNUSED(n)
-		if (qstrcmp(context, "CommandMetadata") == 0 && qstrcmp(sourceText, "This cannot be undone.") == 0)
-		{
-			return QStringLiteral("translated irreversible warning");
-		}
-		return {};
-	}
-};
-
-int g_noopRuns = 0;
-QJsonObject g_lastArgs;  // the arguments the command that ran was handed
-
-void registerFakes()
-{
-	ControlRegistry* registry = ControlRegistry::instance();
-	auto add = [registry](const char* id, QJsonObject args, QStringList needs, bool counts, bool refuses = false) {
-		ControlCommand cmd;
-		cmd.id = QLatin1String(id);
-		cmd.group = cmd.id.section(QLatin1Char('.'), 0, 0);
-		cmd.verb = cmd.id.section(QLatin1Char('.'), 1);
-		cmd.description = QStringLiteral("A fake for the palette test. It does nothing else.");
-		cmd.argsSchema = args;
-		cmd.resultSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}};
-		cmd.requiresDecl = needs; cmd.requiresEngine = false;
-		cmd.handler = [counts, refuses](const QJsonObject& given) {
-			g_lastArgs = given;
-			if (refuses) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the fake refuses on purpose")); }
-			if (counts) { ++g_noopRuns; }
-			return ControlResult::success(QJsonObject());
-		};
-		if (!registry->hasCommand(cmd.id)) { registry->registerCommand(cmd); }  // a real command is used as it is
-	};
-	const QJsonObject none{{QStringLiteral("type"), QStringLiteral("object")}}; add("palettetest.noop", none, {}, true);
-	add("palettetest.needs_arg", QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-		{QStringLiteral("properties"), QJsonObject{{QStringLiteral("x"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}}}}, {QStringLiteral("required"), QJsonArray{QStringLiteral("x")}}}, {}, false);
-	add("palettetest.needs_human", none, {QStringLiteral("human")}, false);
-	add("palettetest.in_a_menu", none, {}, false);
-	add("palettetest.optional", QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-		{QStringLiteral("properties"), QJsonObject{{QStringLiteral("level"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}}}}}, {}, true);
-	// A command that runs and refuses: the palette has to keep its reason on screen.
-	add("palettetest.fails", none, {}, false, true);
-	// new-p14-453: a required argument the selection fills and an optional one that declares its own default.
-	add("palettetest.defaults", QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-		{QStringLiteral("properties"), QJsonObject{{QStringLiteral("track"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
-			{QStringLiteral("mode"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("default"), QStringLiteral("auto")}}}}},
-		{QStringLiteral("required"), QJsonArray{QStringLiteral("track")}}}, {}, true);
-	// A real id the reversibility table classes irreversible (the registry already has it): the flag comes from the table.
-	add("safestart.clear", none, {}, false);
-}
-
-bool hasLabel(const QList<PaletteEntry>& entries, const QString& label)
-{
-	return std::any_of(entries.begin(), entries.end(), [&](const PaletteEntry& e) { return e.label == label; });
-}
-
-bool hasCommand(const QList<PaletteEntry>& entries, const QString& id)
-{
-	return std::any_of(entries.begin(), entries.end(), [&](const PaletteEntry& e) { return e.command == id; });
-}
-
-PaletteEntry entryFor(const QList<PaletteEntry>& entries, const QString& id)
-{
-	const auto found = std::find_if(entries.begin(), entries.end(), [&](const PaletteEntry& e) { return e.command == id; });
-	return found != entries.end() ? *found : PaletteEntry();
-}
-
-//! The product's own View > Command Palette... entry, found by the command it declares. The View menu
-//! rebuilds itself on show (MainWindow::updateViewMenu), so it is asked to rebuild first - the way the
-//! palette's own walk does - and the live action is returned.
-QAction* paletteEntry(QMenuBar* bar)
-{
-	for (QAction* top : bar->actions())
-	{
-		QMenu* menu = top->menu();
-		if (menu == nullptr) { continue; }
-		QMetaObject::invokeMethod(menu, "aboutToShow");
-		for (QAction* entry : menu->actions())
-		{
-			if (entry->property("controlCommand").toString() == QStringLiteral("window.command_palette")) { return entry; }
-		}
-	}
-	return nullptr;
-}
-
-//! The palette on screen, or nullptr when none is visible (a closed one is deleted).
-CommandPalette* openPalette()
-{
-	for (QWidget* widget : QApplication::topLevelWidgets())
-	{
-		auto* palette = qobject_cast<CommandPalette*>(widget);
-		if (palette != nullptr && palette->isVisible()) { return palette; }
-	}
-	return nullptr;
-}
-
-//! The list row whose ID column is @a id, or -1.
-int rowOfId(const QTreeWidget* list, const QString& id)
-{
-	for (int row = 0; row < list->topLevelItemCount(); ++row)
-	{
-		if (list->topLevelItem(row)->text(3) == id) { return row; }
-	}
-	return -1;
-}
-
-//! The palette's own result line - the one place a refused, declined or failed run says why.
-QString statusText(const CommandPalette& palette)
-{
-	for (QLabel* label : palette.findChildren<QLabel*>()) { if (label->accessibleName() == QStringLiteral("Last result")) { return label->text(); } }
-	return QString();
-}
-
-//! Runs @a action and answers the modal confirmation it asks with @a answer, from inside the question's own
-//! event loop (a zero-delay timer, so nothing waits on wall-clock time). Answers whether anything was asked.
-bool answerWhileRunning(QObject* owner, const std::function<void()>& action, QMessageBox::StandardButton answer)
-{
-	bool asked = false;
-	QTimer timer; timer.setSingleShot(true);
-	QObject::connect(&timer, &QTimer::timeout, owner, [&asked, answer] {
-		auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-		if (box == nullptr) { return; }
-		if (QAbstractButton* button = box->button(answer)) { asked = true; button->click(); }
-	});
-	timer.start(0);
-	action();
-	timer.stop();
-	return asked;
-}
-
-//! A palette over @a bar (parented to @a host) filtered by @a query, shown, with Return pressed on its top
-//! row with @a mods - what the person's key does. Answers whether it is STILL on screen, and in @a line the
-//! result line it leaves; false also when the query matched nothing.
-bool enterOnTopRow(QMenuBar* bar, QWidget* host, const QString& query, Qt::KeyboardModifiers mods, QString* line)
-{
-	CommandPalette palette(bar, host);
-	palette.setQuery(query);
-	QLineEdit* filter = palette.findChild<QLineEdit*>();
-	if (palette.shown().isEmpty() || filter == nullptr) { return false; }
-	palette.show(); QTest::keyClick(filter, Qt::Key_Return, mods);
-	if (line != nullptr) { *line = statusText(palette); }
-	return palette.isVisible();
-}
-
-//! How many steps the project's journal can undo right now (`control.undo_depth`'s `depth`).
-int undoDepth()
-{
-	return ControlRegistry::instance()->invoke(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(-1);
-}
-
-} // namespace
-
+using namespace lmms::gui::commandpalettetest;
 
 class CommandPaletteTest : public QObject
 {
@@ -256,13 +99,18 @@ private slots:
 		m_save->setProperty("controlCommand", QStringLiteral("project.save"));
 		file->addAction(QStringLiteral("Save &As..."));
 		file->addSeparator();
-		QMenu* recent = file->addMenu(QStringLiteral("&Recent")); recent->addAction(QStringLiteral("song.mmp"));
-		QAction* disabled = file->addAction(QStringLiteral("Disabled thing")); disabled->setEnabled(false);
-		QAction* hidden = file->addAction(QStringLiteral("Hidden thing")); hidden->setVisible(false);
+		QMenu* recent = file->addMenu(QStringLiteral("&Recent"));
+		recent->addAction(QStringLiteral("song.mmp"));
+		QAction* disabled = file->addAction(QStringLiteral("Disabled thing"));
+		disabled->setEnabled(false);
+		QAction* hidden = file->addAction(QStringLiteral("Hidden thing"));
+		hidden->setVisible(false);
 		QMenu* view = m_bar.addMenu(QStringLiteral("&View"));
-		QAction* inMenu = view->addAction(QStringLiteral("Export")); inMenu->setProperty("controlCommand", QStringLiteral("palettetest.in_a_menu"));
+		QAction* inMenu = view->addAction(QStringLiteral("Export"));
+		inMenu->setProperty("controlCommand", QStringLiteral("palettetest.in_a_menu"));
 		// Qt writes a literal ampersand as '&&': the palette must show one '&', not none.
-		QMenu* tools = m_bar.addMenu(QStringLiteral("&Tools")); tools->addAction(QStringLiteral("Cut && Paste"));
+		QMenu* tools = m_bar.addMenu(QStringLiteral("&Tools"));
+		tools->addAction(QStringLiteral("Cut && Paste"));
 	}
 
 	void cleanupTestCase()
@@ -274,13 +122,19 @@ private slots:
 	void menuEntriesCarryTheirPathShortcutAndCommand()
 	{
 		const QList<PaletteEntry> entries = paletteMenuEntries(&m_bar);
-		QVERIFY(hasLabel(entries, QStringLiteral("Save"))); QVERIFY(hasLabel(entries, QStringLiteral("Save As...")));
+		QVERIFY(hasLabel(entries, QStringLiteral("Save")));
+		QVERIFY(hasLabel(entries, QStringLiteral("Save As...")));
 		QVERIFY(hasLabel(entries, QStringLiteral("song.mmp")));
 		QVERIFY2(!hasLabel(entries, QStringLiteral("Disabled thing")), "a disabled action was listed");
 		QVERIFY2(!hasLabel(entries, QStringLiteral("Hidden thing")), "a hidden action was listed");
 		for (const PaletteEntry& entry : entries)
 		{
-			if (entry.label == QStringLiteral("Save")) { QCOMPARE(entry.path, QStringLiteral("File")); QCOMPARE(entry.command, QStringLiteral("project.save")); QVERIFY(!entry.shortcut.isEmpty()); }
+			if (entry.label == QStringLiteral("Save"))
+			{
+				QCOMPARE(entry.path, QStringLiteral("File"));
+				QCOMPARE(entry.command, QStringLiteral("project.save"));
+				QVERIFY(!entry.shortcut.isEmpty());
+			}
 			if (entry.label == QStringLiteral("song.mmp")) { QCOMPARE(entry.path, QStringLiteral("File ▸ Recent")); }
 		}
 	}
@@ -300,7 +154,8 @@ private slots:
 	void registryEntriesAreTheArgumentFreeUnclaimedOnes()
 	{
 		const QList<PaletteEntry> entries = paletteRegistryEntries(paletteMenuEntries(&m_bar));
-		QVERIFY(hasCommand(entries, QStringLiteral("palettetest.noop"))); QVERIFY2(!hasCommand(entries, QStringLiteral("palettetest.needs_arg")), "a command with a required argument was listed");
+		QVERIFY(hasCommand(entries, QStringLiteral("palettetest.noop")));
+		QVERIFY2(!hasCommand(entries, QStringLiteral("palettetest.needs_arg")), "a command with a required argument was listed");
 		QVERIFY2(!hasCommand(entries, QStringLiteral("palettetest.needs_human")), "a command that requires a human was listed");
 		QVERIFY2(!hasCommand(entries, QStringLiteral("palettetest.in_a_menu")), "a command a menu already carries was listed twice");
 	}
@@ -324,7 +179,8 @@ private slots:
 	{
 		const QList<PaletteEntry> entries = paletteMenuEntries(&m_bar);
 		const QList<PaletteEntry> sav = paletteMatches(entries, QStringLiteral("sav"));
-		QVERIFY(sav.size() >= 2); QVERIFY(sav.at(0).label.startsWith(QStringLiteral("Save")));
+		QVERIFY(sav.size() >= 2);
+		QVERIFY(sav.at(0).label.startsWith(QStringLiteral("Save")));
 		QVERIFY(sav.at(1).label.startsWith(QStringLiteral("Save")));
 		QCOMPARE(paletteMatches(entries, QStringLiteral("exp")).first().label, QStringLiteral("Export"));
 		QVERIFY(paletteMatches(entries, QStringLiteral("zzqq")).isEmpty());
@@ -336,7 +192,8 @@ private slots:
 	void runningAnEntryTriggersTheRealActionOrCommand()
 	{
 		QSignalSpy triggered(m_save, &QAction::triggered);
-		CommandPalette palette(&m_bar); palette.setQuery(QStringLiteral("save"));
+		CommandPalette palette(&m_bar);
+		palette.setQuery(QStringLiteral("save"));
 		QCOMPARE(palette.shown().first().label, QStringLiteral("Save"));
 		QVERIFY(palette.activateRow(0));
 		QCOMPARE(triggered.count(), 1);
@@ -352,11 +209,13 @@ private slots:
 	void anIrreversibleMenuActionRequiresConfirmation()
 	{
 		const PaletteEntry entry = entryFor(paletteMenuEntries(&m_bar), QStringLiteral("project.new"));
-		QVERIFY(!entry.action.isNull()); QVERIFY(entry.irreversible);
+		QVERIFY(!entry.action.isNull());
+		QVERIFY(entry.irreversible);
 		QSignalSpy triggered(entry.action, &QAction::triggered);
 
 		ControlRegistry* registry = ControlRegistry::instance();
-		const bool wasHeadless = registry->isHeadless(); registry->setHeadless(false);
+		const bool wasHeadless = registry->isHeadless();
+		registry->setHeadless(false);
 		QWidget host;
 		QString answered;
 		bool asked = answerWhileRunning(this, [&] { answered = paletteActivate(entry, &host); }, QMessageBox::No);
@@ -386,9 +245,11 @@ private slots:
 		QCOMPARE(noop.command, QStringLiteral("palettetest.noop"));
 		QVERIFY2(noop.detail.contains(QStringLiteral("It does nothing else.")), "the whole description, not its first sentence");
 		QCOMPARE(commandName(QStringLiteral("transport.set_tempo")), QStringLiteral("Set Tempo"));
-		QCOMPARE(commandName(QStringLiteral("track.remove")), QStringLiteral("Remove Track")); QCOMPARE(commandName(QStringLiteral("transport.tempo_map_add")), QStringLiteral("Add Tempo Map"));
+		QCOMPARE(commandName(QStringLiteral("track.remove")), QStringLiteral("Remove Track"));
+		QCOMPARE(commandName(QStringLiteral("transport.tempo_map_add")), QStringLiteral("Add Tempo Map"));
 		QCOMPARE(commandName(QStringLiteral("transport.get_state")), QStringLiteral("Show Transport State"));
-		QCOMPARE(commandName(QStringLiteral("interchange.smf_export")), QStringLiteral("Export MIDI File")); QCOMPARE(commandCategory(QStringLiteral("safestart.clear")), QStringLiteral("Safe Start"));
+		QCOMPARE(commandName(QStringLiteral("interchange.smf_export")), QStringLiteral("Export MIDI File"));
+		QCOMPARE(commandCategory(QStringLiteral("safestart.clear")), QStringLiteral("Safe Start"));
 		// The id still finds it: a script writer types what they know.
 		QCOMPARE(paletteMatches({noop}, QStringLiteral("palettetest.noop")).size(), 1);
 		CommandPalette palette(&m_bar);
@@ -402,12 +263,14 @@ private slots:
 	{
 		const QList<PaletteEntry> entries = paletteRegistryEntries(paletteMenuEntries(&m_bar));
 		const PaletteEntry optional = entryFor(entries, QStringLiteral("palettetest.optional"));
-		QVERIFY2(optional.form, "a command with optional arguments ran without asking"); QVERIFY(!entryFor(entries, QStringLiteral("palettetest.noop")).form);
+		QVERIFY2(optional.form, "a command with optional arguments ran without asking");
+		QVERIFY(!entryFor(entries, QStringLiteral("palettetest.noop")).form);
 		QWidget host;
 		const int before = g_noopRuns;
 		QVERIFY(paletteActivate(optional, &host).contains(QStringLiteral("form")));
 		QCOMPARE(g_noopRuns, before);
-		auto* form = host.findChild<CommandForm*>(); QVERIFY(form != nullptr);
+		auto* form = host.findChild<CommandForm*>();
+		QVERIFY(form != nullptr);
 		QCOMPARE(form->fields(), QStringList{QStringLiteral("level")});
 		QVERIFY(paletteCanRunWithDefaults(optional));
 		const QString ran = paletteRunWithDefaults(optional, &host);
@@ -415,7 +278,8 @@ private slots:
 		QCOMPARE(g_noopRuns, before + 1);
 		// A required argument the selection does not fill: no "Run with defaults", and asking for it says why.
 		const PaletteEntry needs = entryFor(paletteFormEntries(paletteMenuEntries(&m_bar)), QStringLiteral("palettetest.needs_arg"));
-		QVERIFY(!paletteCanRunWithDefaults(needs)); QVERIFY(paletteRunWithDefaults(needs, &host).contains(QStringLiteral("Configure")));
+		QVERIFY(!paletteCanRunWithDefaults(needs));
+		QVERIFY(paletteRunWithDefaults(needs, &host).contains(QStringLiteral("Configure")));
 		QVERIFY2(!paletteCanRunWithDefaults(entryFor(entries, QStringLiteral("palettetest.noop"))), "a command with nothing to configure");
 	}
 
@@ -452,8 +316,10 @@ private slots:
 		const QList<PaletteEntry> entries = paletteRegistryEntries(paletteMenuEntries(&m_bar));
 		QVERIFY(entryFor(entries, QStringLiteral("safestart.clear")).irreversible);
 		QVERIFY(!entryFor(entries, QStringLiteral("palettetest.noop")).irreversible);
-		QVERIFY(commandIsIrreversible(QStringLiteral("project.new"))); QVERIFY(!commandIsIrreversible(QStringLiteral("palettetest.noop")));
-		QVERIFY(commandUndoWarning(QStringLiteral("project.new")).contains(QStringLiteral("cannot be undone"))); QVERIFY(commandUndoWarning(QStringLiteral("palettetest.noop")).isEmpty());
+		QVERIFY(commandIsIrreversible(QStringLiteral("project.new")));
+		QVERIFY(!commandIsIrreversible(QStringLiteral("palettetest.noop")));
+		QVERIFY(commandUndoWarning(QStringLiteral("project.new")).contains(QStringLiteral("cannot be undone")));
+		QVERIFY(commandUndoWarning(QStringLiteral("palettetest.noop")).isEmpty());
 		// Headless there is nobody to ask, so the run goes ahead (confirmAction answers yes): the command itself answers -
 		// here refusing, as there is no crash marker to clear - rather than the question cancelling it.
 		const QString outcome = paletteActivate(entryFor(entries, QStringLiteral("safestart.clear")));
@@ -465,8 +331,10 @@ private slots:
 		QVERIFY(commandUndoWarning(QStringLiteral("plugin.load")).contains(QStringLiteral("Undo may not fully reverse this.")));
 		CommandPalette palette(&m_bar);
 		palette.setQuery(QStringLiteral("plugin.load"));
-		QTreeWidget* list = palette.findChild<QTreeWidget*>(); QVERIFY(list != nullptr);
-		const int row = rowOfId(list, QStringLiteral("plugin.load")); QVERIFY(row >= 0);
+		QTreeWidget* list = palette.findChild<QTreeWidget*>();
+		QVERIFY(list != nullptr);
+		const int row = rowOfId(list, QStringLiteral("plugin.load"));
+		QVERIFY(row >= 0);
 		const QString label = list->topLevelItem(row)->text(0);
 		QVERIFY2(!label.contains(QStringLiteral("cannot be undone")), qPrintable(label));
 		QVERIFY2(label.contains(QStringLiteral("may not fully reverse")), qPrintable(label));
@@ -482,7 +350,8 @@ private slots:
 		const int row = list != nullptr ? rowOfId(list, QStringLiteral("project.new")) : -1;
 		const QString label = row >= 0 ? list->topLevelItem(row)->text(0) : QString();
 		QCoreApplication::removeTranslator(&translator);
-		QVERIFY(installed); QVERIFY(!label.isEmpty());
+		QVERIFY(installed);
+		QVERIFY(!label.isEmpty());
 		QVERIFY2(label.contains(QStringLiteral("cannot be undone")), qPrintable(label));
 		QVERIFY2(!label.contains(QStringLiteral("may not fully reverse")), qPrintable(label));
 	}
@@ -492,7 +361,8 @@ private slots:
 		const int before = g_noopRuns;
 		CommandPalette palette(&m_bar);
 		palette.setQuery(QStringLiteral("palettetest.optional"));
-		QTreeWidget* list = palette.findChild<QTreeWidget*>(); QVERIFY(list != nullptr);
+		QTreeWidget* list = palette.findChild<QTreeWidget*>();
+		QVERIFY(list != nullptr);
 		QCOMPARE(palette.shown().first().command, QStringLiteral("palettetest.optional"));
 		palette.show();
 		list->setFocus();
