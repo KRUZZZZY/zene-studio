@@ -8,43 +8,49 @@ from a file in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-359.r1/logs/
 
 ## Round 2: the visual proof, replaced
 
-Round 1 attached a `window.screenshot` of the mixer with the master fader moved, which shows a value control but
-not the pending flag this fix changes; the driver itself said the announcement is not rendered offscreen. That
-proof is withdrawn. Round 2 attaches the state the finding is about, drawn by executing the decision itself:
+Round 1 attached a `window.screenshot` of the mixer with the master fader moved: it shows a value control, not the
+pending flag this fix changes, and the driver itself said the announcement is not rendered offscreen. That proof is
+withdrawn. Round 2 attaches the state the finding is about, drawn by executing the decision itself, through the
+product's own `window.screenshot`:
 
 - `LOGS2/proof/before-fix/value-announcement-pending-state.png` (sha256
-  `22ad51fd469b69f6004a4695e40ff46c8c7fb9c39a965beb037a180c19f75b6f`) - product hunk reverted: step 1
-  `B/A settling true -> Defer, pending after true`, step 2 `C/A settling false -> Announce, pending after true`.
+  `d7fca9b091dc59e5e2ef0195fec1058285b44aac3a2c4ead904654369d252e32`) - product hunk reverted: step 1
+  `B/A settling true -> Defer, pending after true`; step 2 `C/A settling false -> Announce, pending after true`.
 - `LOGS2/proof/after-fix/value-announcement-pending-state.png` (sha256
-  `aeecdcbbd720cdea36cd71fe5222007185c276730deb18a0c24664c8d3fc88a0`) - with the fix: the same two steps, step 2
+  `a51cb91cc0eedaa21e0d9a6e599d5a736f09062af83996549835cadfaa6796be`) - with the fix: the same two steps, step 2
   `Announce, pending after false`.
 
-Both pictures are produced by `window.screenshot` from a test that drives the real `valueChangeAction()`
-(`tests/src/gui/MainWindowTest.cpp:190`, `theAnnouncementDecisionLeavesNothingPending`), records what the helper
-really returned and left (`recordAnnouncementDecision`, `:131`), and only then asserts. The record is drawn
-*before* the assertion, so a run without the fix still keeps its picture. The two images are the same window, same
-steps, same code path; the only difference between them is the line the fix adds.
+Both are produced by `tests/src/gui/MainWindowTest.cpp` (`theAnnouncementDecisionLeavesNothingPending`, `:168`;
+the record helper `recordAnnouncementDecision`, `:110`). The test calls the real `valueChangeAction()` for both
+steps, appends what it returned and the flag it left to the record rows, draws them in a monospace label
+(`QGridLayout` was replaced by one label to keep the file inside the length ratchet), and only then asserts. The
+caption line names the function and file. The record is drawn *before* the assertion, so the reverted build still
+keeps its picture. Same window, same steps, same code path in both images; the difference is the line the fix adds.
 
-Two earlier attempts at the capture are on record and shaped this: `LOGS2/test-1-green-capture.log` **EXIT=8** -
-the record first lived in `ItemListPanelTest`, which runs headless (`Engine::init(true)`), and
-`window.screenshot` refuses there ("this instance has no main window", `ItemListPanelTest.cpp:149`). That is why
-the record moved to `MainWindowTest`, which starts the real GUI and has the main window the command draws. The
-first `MainWindowTest` capture then failed on a folder that did not exist yet
-(`LOGS2/test-3-red-without-fix.log`, "the window could not be rendered to .../before-fix/..."); the helper now
-creates it with `QDir().mkpath(dir)`, like `captureWindowShot` already does.
+Two capture attempts are on record and shaped this. `LOGS2/test-1-green-capture.log` **EXIT=8**: the record first
+lived in `ItemListPanelTest`, which runs headless (`Engine::init(true)`), and `window.screenshot` refuses there
+("this instance has no main window", `ItemListPanelTest.cpp:149`). That is why the record moved to
+`MainWindowTest`, which starts the real GUI and has the main window the command draws. Then
+`LOGS2/test-3-red-without-fix.log` (both tests red) also failed the capture on a folder that did not exist yet; the
+helper now creates it with `QDir().mkpath(dir)`, like `captureWindowShot` already does.
+
+Gate episode, in the open: the first (grid) record pushed `tests/src/gui/MainWindowTest.cpp` to 509 code lines, and
+`submit_check.py` returned `FAIL gates (feature_check.py) - NEW: new file over 500 lines`
+(`LOGS2/submit-1.log`, EXIT=1). The compact one-label record brings it back under the limit:
+`LOGS2/gate-filelength-3.log` `PASS (check mode: no regressions; baseline not written)`, `GATE_EXIT=0`.
 
 `Testing/`: `git status --porcelain` and `git status --ignored --porcelain` show no `Testing/` directory in the
-worktree now (`!! build/`, `!! tests/__pycache__/` only). Nothing in either round created it; the tree is clean.
+worktree now (`!! build/`, `!! tests/__pycache__/` only). Neither round created it; the tree is clean.
 
 ## Verdict: REAL, fixed
 
 The finding's line is exactly the pre-fix `return ValueChangeAction::Announce;` of `valueChangeAction`
-(`src/gui/ValueAnnouncementState.h:52` before this change; the fix adds a comment line above the function, so it is
-`:55` now). The pre-fix function set `pending` on its `Defer` branch (`:49`) and cleared it on its `NoChange`
-branch (`:44`), and returned `Announce` with the flag untouched - the state it returns disagreed with its own
-output flag, as the finding describes.
+(`src/gui/ValueAnnouncementState.h:52` before this change; the fix adds three lines above it, so it is `:55` now).
+The pre-fix function set `pending` on its `Defer` branch (`:49`) and cleared it on its `NoChange` branch (`:44`),
+and returned `Announce` with the flag untouched - the state it returns disagreed with its own output flag, as the
+finding describes.
 
-How far the symptom reaches today, stated as the reviewer put it: the one production caller,
+How far the symptom reaches today, as the reviewer put it: the one production caller,
 `ValueAnnouncer::noteChange` (`src/gui/AccessibleWidgets.cpp:90-93`), calls `announce()`, and `announce()` clears
 `m_pending` itself (`:98`), so the defect is latent in the current caller - no user-visible announcement repeats
 today. The finding's second fix option ("make the caller's required reset explicit in the API") was not taken,
@@ -91,7 +97,7 @@ outside the bug moves. Two branches (CCN 3), under the limit of 10.
 | Exhaustion | none reachable: two `QString` comparisons and three flag writes, no allocation, no size, no count |
 | Reconfiguration | `Defer` followed by `Announce` is the reconfiguration path; the same two pairs cover it, and `NoChange` after `Defer` stays covered by `returningToLastAnnouncedValueCancelsPendingAnnouncement` |
 | Audio thread | not on it: the helper runs from a widget paint event filter on the GUI thread; the change adds one `bool` assignment, no allocation, lock, wait, log or signal |
-| Platform | header-only, Qt 5.15/Qt 6 and MSVC safe: `QString` comparison and `bool` assignment only; the record uses `QGridLayout`/`QLabel`/`QTest::qWaitForWindowExposed`, all Qt 5 and 6 |
+| Platform | header-only, Qt 5.15/Qt 6 and MSVC safe: `QString` comparison and `bool` assignment only; the record uses `QLabel`/`QFont`/`QTest::qWaitForWindowExposed`, all Qt 5 and 6 |
 
 Seam: the helper takes `bool& pending`, so the tests inject the settling and pending state directly. No timer, no
 wall clock, no sleep, no thread.
@@ -100,11 +106,11 @@ wall clock, no sleep, no thread.
 
 Round 1, before any product change (LOGS1): build `EXIT=0`, then
 `ctest -R '^ItemListPanelTest$' --output-on-failure` **EXIT=8** with
-`FAIL! ItemListPanelTest::announcingASettledValueClearsThePendingFlag() '!pending' returned FALSE ... (ItemListPanelTest.cpp(567))`.
-After the fix: `EXIT=0`, and the restored run with `KnobKeyboardTest` was 2/2 passed, `EXIT=0`.
+`FAIL! ItemListPanelTest::announcingASettledValueClearsThePendingFlag() '!pending' returned FALSE ... (ItemListPanelTest.cpp(567))`;
+after the fix `EXIT=0`.
 
-Round 2 re-ran the removal proof with the record, because the product hunk is now committed (round 1 was made
-against an uncommitted hunk), so the patch comes from the commit itself:
+Round 2 re-ran the removal proof with the record. The product hunk is committed now (round 1's was not), so the
+patch comes from its own commit:
 
 ```text
 git show c26e956d4b -- src/gui/ValueAnnouncementState.h > LOGS2/fix.patch; echo SHOW_EXIT=$?
@@ -115,32 +121,42 @@ cmake --build build --target zene ItemListPanelTest MainWindowTest -j4 > LOGS2/b
 EXIT=0
 cd build/tests && ZENE_GUI_PROOF_DIR=LOGS2/proof/before-fix ctest -R '^(ItemListPanelTest|MainWindowTest)$' --output-on-failure > LOGS2/test-3-red-without-fix.log 2>&1; echo EXIT=$?
 EXIT=8
+```
+
+`test-3-red-without-fix.log`: 0/2 passed, `FAIL! ItemListPanelTest::announcingASettledValueClearsThePendingFlag() '!pending' returned FALSE ... (ItemListPanelTest.cpp(567))`
+and the same assertion in `MainWindowTest::theAnnouncementDecisionLeavesNothingPending` (`MainWindowTest.cpp(204)`).
+
+The record was then compacted (gate above) and the final pair was re-run end to end:
+
+```text
+cmake --build build --target zene MainWindowTest -j4 > LOGS2/build-10.log 2>&1; echo EXIT=$?
+EXIT=0
+cd build/tests && ZENE_GUI_PROOF_DIR=LOGS2/proof/before-fix ctest -R '^MainWindowTest$' --output-on-failure > LOGS2/test-9-red-capture.log 2>&1; echo EXIT=$?
+EXIT=8
 git apply LOGS2/fix.patch; echo APPLY_EXIT=$?
 APPLY_EXIT=0
-cmake --build build --target zene ItemListPanelTest MainWindowTest KnobKeyboardTest -j4 > LOGS2/build-6.log 2>&1; echo EXIT=$?
+cmake --build build --target zene MainWindowTest ItemListPanelTest KnobKeyboardTest -j4 > LOGS2/build-11.log 2>&1; echo EXIT=$?
 EXIT=0
-cd build/tests && ZENE_GUI_PROOF_DIR=LOGS2/proof/after-fix ctest -R '^(ItemListPanelTest|MainWindowTest|KnobKeyboardTest)$' --output-on-failure > LOGS2/test-5-green-restored.log 2>&1; echo EXIT=$?
+cd build/tests && ZENE_GUI_PROOF_DIR=LOGS2/proof/after-fix ctest -R '^(ItemListPanelTest|MainWindowTest|KnobKeyboardTest)$' --output-on-failure > LOGS2/test-10-green-restored.log 2>&1; echo EXIT=$?
 EXIT=0
 ```
 
-- `test-3-red-without-fix.log`: `FAIL! ItemListPanelTest::announcingASettledValueClearsThePendingFlag() '!pending' returned FALSE ... (ItemListPanelTest.cpp(567))` and the same assertion in
-  `MainWindowTest::theAnnouncementDecisionLeavesNothingPending` (`MainWindowTest.cpp(204)`); 0/2 passed.
-- `test-4-red-capture.log` (**EXIT=8**, `ctest -R '^MainWindowTest$'` with the proof folder after the `mkpath`
-  fix) wrote the before-fix record and failed on the same assertion: that run is the source of the
-  `pending after true` picture.
-- `test-5-green-restored.log`: `100% tests passed out of 3` - `ItemListPanelTest`, `MainWindowTest`,
-  `KnobKeyboardTest` - **EXIT=0**; it wrote the after-fix record.
+- `test-9-red-capture.log`: `FAIL! MainWindowTest::theAnnouncementDecisionLeavesNothingPending() '!pending' returned FALSE`, and it wrote the `pending after true` picture.
+- `test-10-green-restored.log`: `100% tests passed out of 3` (`ItemListPanelTest`, `MainWindowTest`,
+  `KnobKeyboardTest`), and it wrote the `pending after false` picture.
 
 ## Gates
 
 ```text
-python3 .../feature_check.py /home/.../kads-new-p14-359 > LOGS2/gates-1.log 2>&1; echo EXIT=$?
+python3 .../feature_check.py /home/.../kads-new-p14-359 > LOGS2/gates-3.log 2>&1; echo EXIT=$?
 EXIT=0
 ```
 
-`gates-1.log` (5 changed files): `PASS fork-sources`, `PASS all-sources-reproduce`, `PASS no-upstream-regression`,
+`gates-3.log` (6 changed files): `PASS fork-sources`, `PASS all-sources-reproduce`, `PASS no-upstream-regression`,
 `PASS check-namespace`, `PASS no-tautology`, `PASS doc-figures`, `PASS complexity`, `PASS file-length`,
-`RESULT: PASS`.
+`RESULT: PASS`. The file-length gate was also run on its own after each record revision:
+`gate-filelength-1.log`, `-2.log`, `-3.log`, all `EXIT=0`, the last with `PASS (check mode: no regressions;
+baseline not written)`.
 
 ## Registration
 
@@ -155,14 +171,15 @@ Each ASK item of `submit_check.py`, answered:
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
    Reverted: `LOGS2/test-3-red-without-fix.log` **EXIT=8**, `'!pending' returned FALSE` in both
-   `ItemListPanelTest.cpp(567)` and `MainWindowTest.cpp(204)`. Restored: `LOGS2/test-5-green-restored.log`
+   `ItemListPanelTest.cpp(567)` and `MainWindowTest.cpp(204)`. Restored: `LOGS2/test-10-green-restored.log`
    **EXIT=0**, 3/3 passed. Round 1's first red run (`LOGS1/test-1-red.log`, **EXIT=8**) is the same failure without
-   any capture code in the picture.
+   any capture code.
 2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses)."**
    The seam is the helper's signature: `valueChangeAction(value, said, settling, pending)` takes the settling flag
    and the pending flag by reference, so both tests inject "deferred" and "settled" directly. No timer, no
-   `QTest::qWait`, no sleep, no thread, no wall clock. The record's only wait is `QTRY_VERIFY(QApplication::activeWindow() == &record)`
-   for the screenshot's active-window target, outside the assertions.
+   `QTest::qWait`, no sleep, no thread, no wall clock. The record's only wait is
+   `QTRY_VERIFY(QApplication::activeWindow() == &record)` for the screenshot's active-window target, outside the
+   assertions.
 3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent."**
    One caller, three owners, one sibling path - listed under "Completeness" above; all consistent, and the caller's
    own reset is kept where it remains necessary (the timer path).
@@ -175,7 +192,8 @@ Each ASK item of `submit_check.py`, answered:
    Not applicable: the verdict is FIXED (REAL), pre-fix code at `src/gui/ValueAnnouncementState.h:52`.
 
 Also: no control command was added or changed (`ControlCommandsSnapshot` untouched); nothing runs on the audio
-thread; no undo step, because no model, clip or project state is written.
+thread; no undo step, because no model, clip or project state is written. `submit_check.py` was re-run after the
+compaction and reports PASS on every mechanical item.
 
 ## Other findings
 

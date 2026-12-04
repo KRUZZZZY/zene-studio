@@ -104,15 +104,29 @@ void clickBottomTab(const QString& id, const QString& expectedPanel)
 	QVERIFY(!shell->model().isVisible(QStringLiteral("detail")));
 }
 
-//! One driven step of the accessible-value decision (src/gui/ValueAnnouncementState.h), and what it answered.
-struct AnnouncementStep
+//! The review record of the steps the test drives: the action the decision returned and the pending flag it left,
+//! drawn only when ZENE_GUI_PROOF_DIR names a folder (a no-op otherwise, like captureProof), through the product's
+//! own window.screenshot of the record window.
+void recordAnnouncementDecision(const QStringList& rows)
 {
-	QString value;
-	QString said;
-	bool settling = false;
-	lmms::a11y::detail::ValueChangeAction action = lmms::a11y::detail::ValueChangeAction::NoChange;
-	bool pending = false;
-};
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+	if (dir.isEmpty()) { return; }
+	QDir().mkpath(dir);
+	QStringList text = rows;
+	text.append(QStringLiteral("src/gui/ValueAnnouncementState.h - valueChangeAction()"));
+	QLabel record(text.join(QLatin1Char('\n')));
+	record.setFont(QFont(QStringLiteral("monospace")));
+	record.setStyleSheet(QStringLiteral("color: #101010; background: #ffffff;"));
+	record.setMargin(16);
+	record.show();
+	record.activateWindow();
+	QVERIFY(QTest::qWaitForWindowExposed(&record));
+	QTRY_VERIFY(QApplication::activeWindow() == &record);
+	const ControlResult shot = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), QDir(dir).filePath(QStringLiteral("value-announcement-pending-state.png"))},
+			{QStringLiteral("window"), QStringLiteral("active")}});
+	QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+}
 
 QString actionName(lmms::a11y::detail::ValueChangeAction action)
 {
@@ -123,42 +137,6 @@ QString actionName(lmms::a11y::detail::ValueChangeAction action)
 		case ValueChangeAction::Defer: return QStringLiteral("Defer");
 		default: return QStringLiteral("Announce");
 	}
-}
-
-//! The review record of the steps the test drives: the action the decision returned and the pending flag it left,
-//! drawn only when ZENE_GUI_PROOF_DIR names a folder (a no-op otherwise, like captureProof), through the product's
-//! own window.screenshot of the record window.
-void recordAnnouncementDecision(const QVector<AnnouncementStep>& steps)
-{
-	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
-	if (dir.isEmpty()) { return; }
-	QDir().mkpath(dir);
-	QWidget record;
-	record.setWindowTitle(QStringLiteral("valueChangeAction() - the pending flag after each step"));
-	auto* grid = new QGridLayout(&record);
-	grid->setContentsMargins(16, 16, 16, 16);
-	const QStringList headers{QStringLiteral("step"), QStringLiteral("value"), QStringLiteral("said"),
-		QStringLiteral("settling"), QStringLiteral("action"), QStringLiteral("pending after")};
-	for (int column = 0; column < headers.size(); ++column) { grid->addWidget(new QLabel(headers.at(column)), 0, column); }
-	int row = 1;
-	for (const AnnouncementStep& step : steps)
-	{
-		const QStringList cells{QString::number(row), step.value, step.said,
-			step.settling ? QStringLiteral("true") : QStringLiteral("false"), actionName(step.action),
-			step.pending ? QStringLiteral("true") : QStringLiteral("false")};
-		for (int column = 0; column < cells.size(); ++column) { grid->addWidget(new QLabel(cells.at(column)), row, column); }
-		++row;
-	}
-	grid->addWidget(new QLabel(QStringLiteral("src/gui/ValueAnnouncementState.h - valueChangeAction()")), row, 0, 1, 6);
-	record.adjustSize();
-	record.show();
-	record.activateWindow();
-	QVERIFY(QTest::qWaitForWindowExposed(&record));
-	QTRY_VERIFY(QApplication::activeWindow() == &record);
-	const ControlResult shot = run(QStringLiteral("window.screenshot"),
-		{{QStringLiteral("path"), QDir(dir).filePath(QStringLiteral("value-announcement-pending-state.png"))},
-			{QStringLiteral("window"), QStringLiteral("active")}});
-	QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
 }
 
 } // namespace
@@ -192,15 +170,17 @@ private slots:
 		using a11y::detail::ValueChangeAction;
 		using a11y::detail::valueChangeAction;
 		bool pending = false;
-		QVector<AnnouncementStep> steps;
+		QStringList rows{QStringLiteral("step  value  said  settling  action    pending after")};
 		const auto decide = [&](const QString& value, const QString& said, bool settling) {
 			const ValueChangeAction action = valueChangeAction(value, said, settling, pending);
-			steps.append({value, said, settling, action, pending});
+			rows.append(QStringLiteral("%1     %2      %3     %4        %5  %6").arg(rows.size())
+				.arg(value, said, settling ? QStringLiteral("true") : QStringLiteral("false"), actionName(action),
+					pending ? QStringLiteral("true") : QStringLiteral("false")));
 			return action;
 		};
 		QCOMPARE(decide(QStringLiteral("B"), QStringLiteral("A"), true), ValueChangeAction::Defer);
 		const ValueChangeAction announcement = decide(QStringLiteral("C"), QStringLiteral("A"), false);
-		recordAnnouncementDecision(steps);  // before the assertion, so a run without the fix keeps its picture
+		recordAnnouncementDecision(rows);  // before the assertion, so a run without the fix keeps its picture
 		QCOMPARE(announcement, ValueChangeAction::Announce);
 		QVERIFY2(!pending, "the announcement consumes the deferred change, so nothing stale may stay pending");
 	}
