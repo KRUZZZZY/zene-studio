@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QByteArray>
 #include <QHash>
@@ -33,6 +34,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 
+#include "DeprecationHelper.h"
 #include "ScriptDawBindings.h"
 #include "ScriptEngine.h"
 
@@ -199,12 +201,23 @@ void pushNumber(lua_State* L, double d)
 	else { lua_pushnumber(L, d); }
 }
 
+//! Qt 6 keeps an integer QJsonValue's bits exactly, but only for a read through toInteger()
+//! (qjsonvalue.html, QJsonValue(qint64)); toDouble() rounds anything above 2^53, and pushNumber()
+//! cannot recover what is gone (BUG 8, cluster new-p15-183). Read the integer form first.
+void pushJsonNumber(lua_State* L, const QJsonValue& value)
+{
+	constexpr qint64 NotAnInteger = std::numeric_limits<qint64>::min();
+	const qint64 integer = jsonInteger(value, NotAnInteger);
+	if (integer != NotAnInteger) { lua_pushinteger(L, static_cast<lua_Integer>(integer)); return; }
+	pushNumber(L, value.toDouble());
+}
+
 void pushJson(lua_State* L, const QJsonValue& value)
 {
 	switch (value.type())
 	{
 	case QJsonValue::Bool: lua_pushboolean(L, value.toBool()); return;
-	case QJsonValue::Double: pushNumber(L, value.toDouble()); return;
+	case QJsonValue::Double: pushJsonNumber(L, value); return;
 	case QJsonValue::String: pushString(L, value.toString()); return;
 	case QJsonValue::Array: pushArray(L, value.toArray()); return;
 	case QJsonValue::Object: pushObject(L, value.toObject()); return;
