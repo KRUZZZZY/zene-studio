@@ -40,6 +40,8 @@
  */
 
 #include <QtTest>
+#include <QProcess>
+#include <QProcessEnvironment>
 
 #include <cmath>
 #include <functional>
@@ -107,6 +109,25 @@ private slots:
 			: QStringLiteral("this host did not deliver a multicast datagram on 224.76.78.75:20808 "
 				"between two sockets (attempted=%1, elapsed_ms=%2, bound_ms=%3): %4")
 				.arg(measured.attempted).arg(measured.elapsedMs).arg(measured.boundMs).arg(probe->reason());
+		if (qEnvironmentVariableIsSet("ZENE_TEST_LINK_NO_MULTICAST"))
+		{
+			m_multicastReason = QStringLiteral("simulated unavailable multicast");
+		}
+	}
+
+	void unavailableMulticastStopsTheTest()
+	{
+		QProcess child;
+		auto environment = QProcessEnvironment::systemEnvironment();
+		environment.insert(QStringLiteral("ZENE_TEST_LINK_NO_MULTICAST"), QStringLiteral("1"));
+		child.setProcessEnvironment(environment);
+		child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("twoParticipantsFormOneSession")});
+		QVERIFY(child.waitForFinished());
+		const QByteArray output = child.readAllStandardOutput();
+		QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+		QCOMPARE(child.exitCode(), 0);
+		QVERIFY(output.contains("SKIP"));
+		QVERIFY(output.contains("simulated unavailable multicast"));
 	}
 
 	//! The pin is the one README.lmms records, and the library is in this build.
@@ -121,7 +142,8 @@ private slots:
 	//! Two participants discover each other and form ONE session.
 	void twoParticipantsFormOneSession()
 	{
-		joinBoth();
+		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
+		QVERIFY2(joinBoth(), qPrintable(discoveryFailure()));
 		// At least one: a Link application elsewhere on the network is a legitimate
 		// member of the same session, so the count is a lower bound, never exact.
 		QVERIFY(m_a->numPeers() >= 1);
@@ -132,7 +154,8 @@ private slots:
 	//! one way, the audio-thread commit the other.
 	void tempoTravelsBothWays()
 	{
-		joinBoth();
+		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
+		QVERIFY2(joinBoth(), qPrintable(discoveryFailure()));
 		m_a->appSetTempo(133.5);
 		QVERIFY2(waitFor([this] { return sameTempo(m_b->appCapture(Quantum).tempo, 133.5); }, PropagationTimeoutMs),
 			qPrintable(QStringLiteral("B still reads %1 BPM").arg(m_b->appCapture(Quantum).tempo)));
@@ -147,7 +170,8 @@ private slots:
 	//! Both sides read the same phase at the same host time: the shared beat grid.
 	void phaseIsSharedAtTheSameHostTime()
 	{
-		joinBoth();
+		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
+		QVERIFY2(joinBoth(), qPrintable(discoveryFailure()));
 		// Let the clock offset estimate settle after the tempo changes above.
 		QTest::qWait(300);
 		const std::int64_t at = m_a->clockMicros() + 50000;
@@ -163,7 +187,8 @@ private slots:
 	//! of one reaches the other, and so does the stop.
 	void startStopTravelsWhenShared()
 	{
-		joinBoth();
+		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
+		QVERIFY2(joinBoth(), qPrintable(discoveryFailure()));
 		m_a->enableStartStopSync(true);
 		m_b->enableStartStopSync(true);
 		LinkAudioChange start;
@@ -183,7 +208,8 @@ private slots:
 	 *  eighth period, allocate nothing on this thread. */
 	void audioPeriodDoesNotAllocate()
 	{
-		joinBoth();
+		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
+		QVERIFY2(joinBoth(), qPrintable(discoveryFailure()));
 		m_b->resetHostTimeFilter();
 		const std::int64_t base = m_b->clockMicros();
 		double beats = 0.0;
@@ -208,11 +234,9 @@ private slots:
 	}
 
 private:
-	//! Both participants enabled and in one session, or a skip that names the
-	//! measurement that made discovery impossible on this host.
-	void joinBoth()
+	//! Enable both participants and report whether they join one session.
+	bool joinBoth()
 	{
-		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
 		if (!m_a)
 		{
 			m_a = std::make_unique<AbletonLinkSession>(120.0);
@@ -220,10 +244,14 @@ private:
 			m_a->enable(true);
 			m_b->enable(true);
 		}
-		QVERIFY2(waitFor([this] { return m_a->numPeers() >= 1 && m_b->numPeers() >= 1; }, DiscoveryTimeoutMs),
-			qPrintable(QStringLiteral("the multicast probe was delivered, yet the two Link participants "
-				"did not find each other in %1 ms (A sees %2, B sees %3)")
-				.arg(DiscoveryTimeoutMs).arg(m_a->numPeers()).arg(m_b->numPeers())));
+		return waitFor([this] { return m_a->numPeers() >= 1 && m_b->numPeers() >= 1; }, DiscoveryTimeoutMs);
+	}
+
+	QString discoveryFailure() const
+	{
+		return QStringLiteral("the multicast probe was delivered, yet the two Link participants "
+			"did not find each other in %1 ms (A sees %2, B sees %3)")
+			.arg(DiscoveryTimeoutMs).arg(m_a->numPeers()).arg(m_b->numPeers());
 	}
 
 	QString m_multicastReason;
