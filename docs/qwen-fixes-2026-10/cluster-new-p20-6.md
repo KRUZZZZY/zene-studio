@@ -66,7 +66,7 @@ So the fix has to remove both: the step **and** the reversible claim.
 
 ## Fix
 
-`src/core/ControlCommandsTrackChannel.cpp:82-96` — the handler reads `previous`, derives the
+`src/core/ControlCommandsTrackChannel.cpp:89-106` — the handler reads `previous`, derives the
 previous channel id once, and returns the schema's four fields without a checkpoint, without a
 write and without `__transaction` when `previous == channel->index()`:
 
@@ -100,6 +100,15 @@ Choices:
   check runs before it, unchanged.
 - The real-change path is byte-for-byte what it was: one checkpoint, `setRange`, `setValue`, the
   Q050-212 channel-name branch, and the same `control.undo` transaction.
+
+### Keeping the complexity ratchet
+
+The new comparison took `setMixerChannel` from CCN 10 to 11, which the complexity gate reports as a
+new over-target function (`logs/0021-submit-check.log`). The function's two existing
+`parentFolder()`/`routingOwner()` ternaries were therefore moved, unchanged, into a small helper
+(`routingOwnerOf`, `src/core/ControlCommandsTrackChannel.cpp:48-51`, CCN 2), which the guard uses.
+Same expression, same order, same refusal; the handler is back at CCN 10 and
+`bash tests/complexity-gate.sh --check` exits 0 (`logs/0022-complexity.log`).
 
 ### Callers and siblings checked
 
@@ -158,6 +167,11 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p20-6.r1/logs`.
 | 18 | `cmake --build build --target zene TrackFolderTest -j4` | `0017-build-4b-green.log` | 0 |
 | 19 | `ctest -R "TrackFolder" --output-on-failure` — GREEN again | `0018-test-family-after-restore.log` | 0 |
 | 20 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `0019-gates.log` | 0 |
+| 21 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-6` — caught the CCN rise | `0021-submit-check.log` | 1 |
+| 22 | `bash tests/complexity-gate.sh --check` (after moving the ternaries into `routingOwnerOf`) | `0022-complexity.log` | 0 |
+| 23 | `cmake --build build --target zene TrackFolderTest -j4` (final code) | `0023-build-final.log` | 0 |
+| 24 | `ctest -R "TrackFolder" --output-on-failure` (final code) | `0024-test-family-final.log` | 0 |
+| 25 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (final code) | `0025-gates-final.log` | 0 |
 
 Step 16 output (the failing half of 4b), from `0015-test-4b-red.log`:
 
@@ -184,10 +198,10 @@ EXIT=0
 code in this environment, with no output) both before and after this change; it is not a skip added
 by this job, and no test was weakened, skipped or removed here.
 
-Gates (`0019-gates.log`):
+Gates, final code (`0025-gates-final.log`):
 
 ```
-feature-check kads-new-p20-6 (base 8e48d6bd3, 3 changed files)
+feature-check kads-new-p20-6 (base 8e48d6bd3)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -199,6 +213,10 @@ feature-check kads-new-p20-6 (base 8e48d6bd3, 3 changed files)
 RESULT: PASS
 EXIT=0
 ```
+
+The same table passed before the final commit (`0019-gates.log`, EXIT=0). The pre-submit check's
+own gate run (`0021-submit-check.log`, EXIT=1) is what surfaced the CCN 11 item, after which the
+ternaries were moved into `routingOwnerOf`; `0022` and `0025` are the re-measured results.
 
 ## Registration
 
@@ -217,9 +235,10 @@ Not fixed here (different commands, outside this job's scope):
 2. **`track.set_routing`'s no-op reply records a step-less reversible transaction.**
    `src/core/ControlCommandsTrackFolder.cpp:236-250` returns early (no step) but still inserts
    `__transaction`; `ControlRegistry::recordTransactionOf` (`src/core/ControlRegistry.cpp:662-668`)
-   downgrades it to irreversible, so the next `control.undo` refuses with `irreversible`
+   downgrades it to irreversible, so the next `control.undo` is refused with `irreversible`
    (`src/core/ControlCommandsControl.cpp:436-438`) even though the routing switch beneath is a real
-   step. This job's command now avoids that shape; the sibling was left alone.
+   step. Read from those two code paths, not measured: the only assertion of that shape lives in the
+   dead helper of item 3. This job's command now avoids that shape; the sibling was left alone.
 3. **A test helper that never runs.** `tests/src/core/TrackFolderTest.cpp` has a private member
    `aNoOpRoutingReportsReversibleWithoutStealingTheNextUndo()` declared below `private:`, i.e. it is
    not a slot and never executes: `./build/tests/TrackFolderTest aNoOpRoutingReportsReversibleWithoutStealingTheNextUndo`
@@ -228,4 +247,55 @@ Not fixed here (different commands, outside this job's scope):
 
 ## Self-check
 
-(filled in from the completion check below)
+Answers to every ASK item of `submit_check.py` (`logs/0021-submit-check.log`).
+
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+   Yes, proven in step 4b. Reverted: `git diff -- src/core/ControlCommandsTrackChannel.cpp >
+   .../fix.patch` EXIT=0, `git apply -R .../fix.patch` EXIT=0, `cmake --build build --target zene
+   TrackFolderTest -j4` EXIT=0 (`0014-build-4b-red.log`), `ctest -R "^TrackFolderTest$"
+   --output-on-failure` **EXIT=8** (`0015-test-4b-red.log`: both new slots fail on
+   `journal->undoDepth() == depth`). Restored: `git apply .../fix.patch` EXIT=0
+   (`0016-patch-restore.log`), rebuild EXIT=0 (`0017-build-4b-green.log`), `ctest -R TrackFolder`
+   **EXIT=0** (`0018-test-family-after-restore.log`). The final code (with `routingOwnerOf`) was
+   rebuilt and rerun: EXIT=0 (`0024-test-family-final.log`).
+2. **The test is deterministic.** No sleeps, timers, threads or wall-clock reads. Both slots drive
+   `ControlRegistry::instance()->invoke(...)` synchronously on the test thread and read state that is
+   already there when the call returns: `Engine::projectJournal()->undoDepth()`,
+   `ControlRegistry::transactionCount()`, `IntModel::value()`, `TrackFolder::isRouting()`. The
+   undo depth and the record count are the seams; nothing is polled or waited for.
+3. **The fix is at the cause and complete.** `src/core/ControlCommandsTrackChannel.cpp:89-106` returns
+   before the checkpoint and before the write when the requested channel is the current one; the
+   real-change path below it is unchanged. Callers checked: the GUI channel menu
+   (`src/gui/shell/InspectorPanel.cpp:240-247`, reads only `.ok`), `tests/control-workflow-models.py:155`,
+   `tests/control-engine-wiring.py:91-95`, `tests/control-mixing-routing.py`,
+   `tests/ImportTrackIoTest.cpp:105`, `tests/src/gui/TrackRouteDropTest.cpp` — all name a different
+   channel, so their reply is unchanged. The same handler has one other path into the comparison (a
+   routed child naming its folder's channel), covered by the second slot. Siblings in this command
+   file: `ControlCommandsTrackChannel.cpp` registers exactly one command
+   (`track.set_mixer_channel`); the neighbouring folder commands (`track.set_routing`,
+   `track.set_pinned`, `track.set_folder`, `track.folder_set_collapsed`) live in
+   `ControlCommandsTrackFolder.cpp` and are unaffected by this edit — the two with their own no-op
+   shape are listed under Other findings, unchanged. The BUG-4535/4536 refusal runs first and its
+   regression still passes. `bash tests/complexity-gate.sh --check` EXIT=0 after the extraction.
+4. **No collateral damage.** No persistence code, save format or load path is touched: the command
+   writes the existing `IntModel` and nothing about the project file or the `<z:provenance>` journal
+   changes. The reply keeps all four schema fields (`track`, `channel`, `index`, `previous`); it only
+   stops advertising an inverse for a call that changed nothing. No limit or check was added, so
+   nothing can reject a caller that legitimately exceeds one; the refusal path is untouched and
+   `TrackFolderTest::reassigningARoutedChildsMixerChannelIsRefused` still passes. The family run
+   covers `TrackFolderTest`, `TrackFolderMenuTest` and `ControlTrackFolderTranscript`
+   (`0024-test-family-final.log`; the transcript is skipped by its own driver in this environment,
+   as before this change).
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, and the defect
+   was reproduced on this branch before the change (`0015-test-4b-red.log`, plus the pre-fix line
+   evidence above).
+
+Sibling-command note (the command family this file belongs to): the `track.*` group has 56
+registered commands (`tools/mcp-zene-control/zene_control/commands_snapshot.json`), and
+`ControlCommandsTrackChannel.cpp` registers exactly one of them (`track.set_mixer_channel`). The
+other 55 live in other files and none reads this handler or the reordered `previousId`. The closest
+by object are `track.set_mute` (whose IntModel checkpoint this handler's comment cites) and the
+folder commands `track.set_routing` / `track.set_pinned` / `track.set_folder` /
+`track.folder_set_collapsed`; the first is untouched, and the two folder ones with their own no-op
+shape are recorded under Other findings rather than changed, so this patch stays inside the
+reported behaviour.

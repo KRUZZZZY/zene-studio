@@ -42,6 +42,14 @@ using namespace control;
 namespace
 {
 
+//! The routing folder that owns @a track's channel: the nearest routing folder ABOVE it, not only
+//! its direct parent - a track inside a group folder nested in a routing one is summed through the
+//! outer folder (BUG 4535) - or nullptr when no folder above it is routing.
+TrackFolder* routingOwnerOf(Track* track)
+{
+	return track->parentFolder() != nullptr ? track->parentFolder()->routingOwner() : nullptr;
+}
+
 ControlResult setMixerChannel(const QJsonObject& args)
 {
 	ControlResult error;
@@ -66,7 +74,7 @@ ControlResult setMixerChannel(const QJsonObject& args)
 	// for a child already routed and the way a child left off it gets back.
 	// BUG 4535: the owner is the nearest routing folder ABOVE the track, not only its direct parent -
 	// a track inside a group folder nested in a routing one is summed through the outer folder.
-	TrackFolder* const owner = track->parentFolder() != nullptr ? track->parentFolder()->routingOwner() : nullptr;
+	TrackFolder* const owner = routingOwnerOf(track);
 	const int folderChannel = owner != nullptr ? owner->mixerChannel() : -1;
 	if (folderChannel > 0 && folderChannel < static_cast<int>(Engine::mixer()->numChannels())
 		&& channel->index() != folderChannel)
