@@ -22,9 +22,14 @@ finding quotes; the caller is answered with `InvalidArgs`:
 `readCrossovers` (`src/core/ControlCommandsDeviceTools.cpp:109`) has one caller, `rackSplit`
 (`src/core/ControlCommandsDeviceTools.cpp:157`), which is registered once and never called directly
 (`src/core/ControlCommandsDeviceTools.cpp:414-422`): the only way in is `ControlRegistry::dispatch`, whose
-`validateArgs` call is not conditional on the in-process flag (`src/core/ControlRegistry.cpp:240-259`). So line 111
-only ever sees a validated array, or the key absent — and absent is the intended "no crossovers":
-`RackSplit::crossover()` spreads the bands in octaves (`src/core/RackSplit.cpp:61-68`).
+`validateArgs` call is not conditional on the in-process flag (`src/core/ControlRegistry.cpp:240-259`). The registry's
+`handler` pointer is called outside `dispatch` in only four places, none of which can carry a caller's JSON to
+`rack.split`: the validated `runHandler` (`src/core/ControlRegistry.cpp:463`), a batch that validates each call first
+(`src/core/ControlCommandsNoteAcross.cpp:99,258`), `handlerOf` used only for `transport.punch_set`/`punch_clear`
+(`src/core/ControlCommandsRecordTools.cpp:71,115-131`) and `project.open` given a path the command builds itself
+(`src/core/ControlCommandsSessionPerform.cpp:268`). So line 111 only ever sees a validated array, or the key absent —
+and absent is the intended "no crossovers": `RackSplit::crossover()` spreads the bands in octaves
+(`src/core/RackSplit.cpp:61-68`).
 
 The other two ways a crossover list can enter the program are safe too: the GUI dialog parses each typed part and
 builds a `QJsonArray` (`src/gui/RackMenu.cpp:123-137`), and a saved project's `crossovers` attribute is read value
@@ -114,8 +119,10 @@ including complexity and file-length ("no new item in your files").
   `ControlRegistry::invoke` with fixed JSON values. `test-1.log` and `test-2.log` show `0 skipped`.
 - **At the cause and complete.** The cause of the finding's premise is the schema declaration
   (`src/core/ControlCommandsDeviceTools.cpp:421`) plus `checkType`'s `isArray()` (`src/core/ControlSchema.cpp:56`);
-  both are exercised. `readCrossovers`'s only caller and the single registration of `rack.split` were checked
-  (above), as were the GUI (`src/gui/RackMenu.cpp:123-137`) and save-file (`src/core/RackSplit.cpp:81-94`) paths.
+  both are exercised. `readCrossovers`'s only caller and the single registration of `rack.split` were checked, as
+  were the four places the registry's `handler` pointer is called outside `dispatch` (none reaches `rack.split` with
+  caller JSON — see above), the GUI (`src/gui/RackMenu.cpp:123-137`) and save-file (`src/core/RackSplit.cpp:81-94`)
+  paths.
   Sibling commands: a search of `src/` for `crossovers` finds only this one args declaration — the other hits are the
   split report (`src/core/ControlRackSupport.cpp:222-232`, `rack.get_state` reads it, it does not take it as an
   argument), the reversibility row's description, `Rack`/`RackSplit` storage and the GUI dialog. `rack.split` is the
