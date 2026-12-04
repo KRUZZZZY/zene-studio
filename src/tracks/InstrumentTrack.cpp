@@ -1540,7 +1540,8 @@ bool requestWasMet(const Instrument* candidate, const QString& request)
  *  device, its settings and, on the next save, the project's copy of them: a refused replacement is not a
  *  replacement. So the candidate is built and judged FIRST, with the live instrument still in place and still
  *  playing, and only a device that was asked for is adopted. A refusal leaves the instrument, its state, the track's
- *  name, m_preservedInstrument, the stream and the reported latency exactly as they were.
+ *  name, m_preservedInstrument, the stream and the reported latency exactly as they were, and loadInstrument()
+ *  answers that unchanged instrument.
  *
  *  Building the candidate first has two costs, both paid here and not in the instruments: a hosted instrument
  *  registers its InstrumentPlayHandle in its constructor and sweeps the track's instrument handles in its
@@ -1607,16 +1608,17 @@ void InstrumentTrack::adoptInstrument(Instrument * candidate)
 
 Instrument * InstrumentTrack::refuseLoad()
 {
-	// A track that has no instrument at all has nothing to keep, and every reader needs one it can dereference: it
-	// gets the empty placeholder a project with an unavailable device opens with, exactly as a refused first load
-	// always did, and that placeholder is the answer.
+	// The answer is the instrument the track has after the call, as it always was: the kept one, never a null that a
+	// caller would dereference (the file browser and the instrument window load a file into it). A track that has no
+	// instrument at all has nothing to keep and gets the empty placeholder a project with an unavailable device opens
+	// with, exactly as a refused first load always did. Callers tell a refusal from a success by what they got
+	// (ControlCommandsPlugin.cpp:231 and InstrumentLayers.cpp:225 compare its descriptor name with the request).
 	if (m_instrument == nullptr)
 	{
 		m_instrument = new DummyInstrument( this );
 		emit instrumentChanged();
-		return m_instrument;
 	}
-	return nullptr;
+	return m_instrument;
 }
 
 

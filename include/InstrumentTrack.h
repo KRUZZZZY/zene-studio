@@ -275,10 +275,12 @@ public:
 
 	/*! load instrument whose name matches given one.
 	 *  Q050-359: the instrument is built BEFORE the track's own is touched. A module that cannot be created (an
-	 *  unknown name, a host with no runtime, a plug-in binary that is not installed) is refused: nullptr comes back
-	 *  and the track keeps its instrument, its state, its name, its stream and its reported latency. A track
+	 *  unknown name, a host with no runtime, a plug-in binary that is not installed) is refused: the track keeps its
+	 *  instrument, its state, its name, its stream and its reported latency, and the answer is that unchanged
+	 *  instrument - never null, so a caller that loads a file into the result cannot dereference a null. A track
 	 *  with no instrument at all has nothing to keep: it gets the empty placeholder (descriptor "dummy"), which is
-	 *  the answer, as it always was. An empty name asks for that placeholder and is honoured. */
+	 *  the answer, as it always was. A caller tells a refusal by what it got: its descriptor name is not the one
+	 *  it asked for. An empty name asks for the placeholder and is honoured. */
 	Instrument * loadInstrument(const QString & _instrument_name,
 				const Plugin::Descriptor::SubPluginFeatures::Key* key = nullptr,
 				bool keyFromDnd = false);

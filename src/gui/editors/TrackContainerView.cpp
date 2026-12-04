@@ -78,7 +78,6 @@ void InstrumentLoaderThread::run()
 {
 	Instrument *i = m_it->loadInstrument(m_name, nullptr,
 										 true /*always DnD*/);
-	if (i == nullptr) { return; }  // Q050-359: a refused load keeps the track's instrument and answers nullptr
 	QObject *parent = i->parent();
 	i->setParent( 0 );
 	i->moveToThread( m_containerThread );
@@ -614,7 +613,7 @@ void TrackContainerView::dropEvent( QDropEvent * _de )
 		PluginFactory::PluginInfoAndKey piakn =
 			getPluginFactory()->pluginSupportingExtension(FileItem::extension(value));
 		Instrument * i = it->loadInstrument(piakn.info.name(), &piakn.key);
-		if (i != nullptr) { i->loadFile( value ); }  // Q050-359: a refused load answers nullptr
+		i->loadFile( value );
 		control::assignNewTrackChannel(it);  // after the load: the channel takes the name the file gave the track
 		//it->toggledInstrumentTrackButton( true );
 		_de->accept();

@@ -33,8 +33,9 @@
  *  candidates are the build's own "lb302" (registers a stream, does not sweep) and a module name nobody ships.
  *
  *  Pinned:
- *    - a refused load returns nullptr and leaves the instrument, the track's name, the live instrument's stream and its
- *      reported latency exactly as they were;
+ *    - a refused load answers the track's unchanged instrument (never null: the file browser and the instrument
+ *      window load a file into the answer) and leaves the instrument, the track's name, the live instrument's stream
+ *      and its reported latency exactly as they were;
  *    - a refused load on a track with no instrument installs and answers the empty placeholder, as it always did;
  *    - an accepted replacement keeps ITS stream across the old instrument's sweeping teardown, and the old stream goes;
  *    - an empty request still clears the instrument to the placeholder (the pattern-store path relies on it). */
@@ -102,6 +103,12 @@ protected:
 	void playNoteImpl(NotePlayHandle*, std::span<SampleFrame>) override {}
 };
 
+//! Whether @a instrument is the hosted-shaped fixture (by name, so a stand-in answered in its place is told apart).
+bool isHosted(const Instrument* instrument)
+{
+	return instrument != nullptr && QString::fromUtf8(instrument->descriptor()->name) == QStringLiteral("q050359hosted");
+}
+
 //! The empty stand-in every reader can dereference (DummyInstrument; Plugin gives it the descriptor named "dummy").
 bool isPlaceholder(const Instrument* instrument)
 {
@@ -155,8 +162,10 @@ private slots:
 		QVERIFY(hosted != nullptr);
 		track.setName(QStringLiteral("Lead"));
 
-		QVERIFY(track.loadInstrument(kRefused) == nullptr);
+		Instrument* const answered = track.loadInstrument(kRefused);
 
+		QVERIFY(isHosted(answered));
+		QVERIFY(answered == hosted);
 		QVERIFY(track.instrument() == hosted);
 		QCOMPARE(track.name(), QStringLiteral("Lead"));
 	}
@@ -166,7 +175,7 @@ private slots:
 		InstrumentTrack track{Engine::getSong()};
 		QVERIFY(installHosted(track) != nullptr);
 
-		QVERIFY(track.loadInstrument(kRefused) == nullptr);
+		QVERIFY(isHosted(track.loadInstrument(kRefused)));
 
 		QCOMPARE(streamsOf(track), 1);
 		QCOMPARE(track.audioBusHandle()->sourceLatencyFrames(), kHostedLatencyFrames);
