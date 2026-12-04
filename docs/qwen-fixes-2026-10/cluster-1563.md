@@ -61,6 +61,14 @@ runs on the GUI thread (a Qt signal handler), so no new audio-thread concern.
 - Regression test fails without the fix and passes with it: yes (test-4-reverted.log vs test-5-restored.log above).
 - Complexity / file length: gates-1.log `complexity` and `file-length` PASS.
 - No skips added to any test.
+- Deterministic: the tests inject transport positions with `Song::setPlayPos` and emit `midiNoteOn`/`midiNoteOff` directly; no
+  sleeps, timers or wall-clock values.
+- Cause and siblings: the cause is that the end was never bounded (only the start was gated). `finishRecordNote` is the one
+  place a live note is built; the only other consumers of the length are `replaceOverlapped` (now fed the clipped note) and
+  the step recorder, which the punch gate never applied to by design (comment at PianoRoll.cpp startRecordNote). Both
+  `PlayMode::Song` (clip-relative offset) and `MidiClip` mode are handled by `clipNoteToPunchEnd`.
+- Limits: the clip only shortens a note that crosses an armed punch-out and never below 1 tick, so legitimate notes inside the
+  region, and every pass with no armed punch, record exactly as before.
 - Old projects / saved data: nothing serialised changes; behaviour only differs while a punch region is armed and a held
   note crosses punch-out.
 
