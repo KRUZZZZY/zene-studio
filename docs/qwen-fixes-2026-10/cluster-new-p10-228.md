@@ -119,8 +119,8 @@ the run).
    unchanged, `plugins/LOMM/LOMMControls.cpp:162-271`), so old projects load exactly as before. No limit or check was
    added, so nothing can reject a caller that exceeds a bound. The only behaviour change is the returned integer.
 5. **ALREADY-FIXED/FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, and the pre-fix code is cited above
-   (`plugins/LOMM/LOMMControls.h:49-54`, `return 49;` at `git show HEAD:plugins/LOMM/LOMMControls.h` before this
-   commit) with the 50 members at `LOMMControls.h:76-125`.
+   (`plugins/LOMM/LOMMControls.h:49-54`, `return 49;` at `git show 8e48d6bd35:plugins/LOMM/LOMMControls.h`, the branch's
+   base commit) with the 50 members at `LOMMControls.h:76-125`.
 
 ## Other findings
 
