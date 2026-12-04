@@ -22,6 +22,7 @@
 
 #include "BasicFilters.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -41,6 +42,8 @@ private slots:
     void zeroCutoffLowpassStaysFinite();
     void zeroCutoffHighpassStaysFinite();
     void unsetTypeDefaultsToLowpass();
+    void aboveNyquistLowpassIsClamped();
+    void aboveNyquistHighpassIsClamped();
 };
 
 void BasicFiltersSampleRateTest::zeroSampleRatePoisonsCoeffs()
@@ -176,6 +179,52 @@ void BasicFiltersSampleRateTest::unsetTypeDefaultsToLowpass()
     }
     QVERIFY( produced );
 }
+
+namespace
+{
+
+// Impulse, then DC, then a Nyquist-rate alternation: enough to excite an
+// unstable or NaN-producing filter. Returns the peak and fills `out`.
+float aboveNyquistRun( float cutoff, bool lowpass, std::array<float, 256>& out )
+{
+    LinkwitzRiley<2> filter( 8000.0f );
+    if ( lowpass ) { filter.setLowpass( cutoff ); }
+    else { filter.setHighpass( cutoff ); }
+
+    float peak = 0.0f;
+    for ( std::size_t i = 0; i < out.size(); ++i )
+    {
+        const float in = i == 0 ? 1.0f : ( i < 128 ? 1.0f : ( i % 2 ? 1.0f : -1.0f ) );
+        out[i] = filter.update( in, 0 );
+        peak = std::max( peak, std::abs( out[i] ) );
+    }
+    return peak;
+}
+
+// 8 kHz rate: Nyquist is 4 kHz, so the 5 kHz default band 3/4 crossover and
+// the 20 kHz model maximum are both out of range and must give one and the
+// same, finite, bounded filter.
+void checkAboveNyquist( bool lowpass )
+{
+    std::array<float, 256> a{};
+    std::array<float, 256> b{};
+    const float peakA = aboveNyquistRun( 5000.0f, lowpass, a );
+    const float peakB = aboveNyquistRun( 20000.0f, lowpass, b );
+    QVERIFY( std::isfinite( peakA ) );
+    QVERIFY( peakA < 4.0f );
+    QVERIFY( peakB < 4.0f );
+    for ( std::size_t i = 0; i < a.size(); ++i )
+    {
+        QVERIFY( std::isfinite( a[i] ) );
+        QVERIFY( a[i] == b[i] );
+    }
+}
+
+} // namespace
+
+void BasicFiltersSampleRateTest::aboveNyquistLowpassIsClamped() { checkAboveNyquist( true ); }
+
+void BasicFiltersSampleRateTest::aboveNyquistHighpassIsClamped() { checkAboveNyquist( false ); }
 
 QTEST_GUILESS_MAIN(BasicFiltersSampleRateTest)
 #include "BasicFiltersSampleRateTest.moc"
