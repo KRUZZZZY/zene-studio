@@ -127,6 +127,7 @@ signal on the audio thread (the changed code runs in a GUI click slot).
 | 15 | `cd <build>/tests && ./InstrumentSetupUiTest theRackStatusNamesTheActionNotTheCommand` (GREEN again) | **0** | `test-7-green-restored.log` |
 | 16 | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 | `gates-1.log` |
 | 17 | `git merge-base --is-ancestor 5de89ffc1a HEAD` | 0 | - |
+| 18 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> gui-1201-session-a-layer-rack-zones-t04-005dcb217181-port` | 0 | `submit-1.log` (`RESULT: PASS - submit`) |
 
 Step 2 and step 12 are the same binary in the same test, with and without the product diff; steps 11 and 14 are
 their builds (EXIT=0 each), so the red is a test failure, not a build failure. Step 16 prints 8/8 PASS,
