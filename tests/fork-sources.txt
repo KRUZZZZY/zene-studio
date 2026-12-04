@@ -3785,6 +3785,9 @@ tests/src/plugins/OscilloscopeControlsPersistenceTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p23-187.md
 # Q050-288: fork-authored proof that the Sample Editor docs and agent descriptions match the GUI/registry.
 tests/src/gui/SampleEditorDocsTest.cpp
+# gui-1202: Ctrl+Z typed in a Sample Editor range field must reach Edit > Undo (one journal step) and the
+# waveform must redraw the restored source.
+tests/src/gui/SampleEditorUndoKeyTest.cpp
 tests/control-mixing-strip-features.py
 # Q050-055.1 stage 1 (2026-10-22): panel-scoped shortcuts - the four contexts' action table and key
 # router, the automation editor's edit-mode command (stage 1's one new command), the GUI test that

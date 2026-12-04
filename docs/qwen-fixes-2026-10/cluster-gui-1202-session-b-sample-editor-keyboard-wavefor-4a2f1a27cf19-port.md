@@ -1,98 +1,88 @@
-ALREADY-FIXED
+FIXED
 
 # Cluster gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port - Sample Editor waveform stays stale after Ctrl+Z
 
-Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port.r2/logs` (below, `$L`).
+Logs: round 3 `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port.r3/logs` (`$L`),
+round 2 `...port.r2/logs` (`$L2`).
 
-## Decision: ALREADY-FIXED on this branch
+## Decision: REAL, and fixed here at the keyboard
 
-The finding is the bug the sibling cluster `gui-1202-session-edit-a-sample-from-the-keyboard--4a2f1a27cf19`
-fixed and this branch already carries that fix, unmodified:
+Round 2 found the redraw path already present on this branch (`SampleEditorDialog` follows
+`SampleClip::sampleChanged`, `src/gui/SampleEditorDialog.cpp:133`; `loadSettings` announces the
+embedded-`data` restore, `src/core/SampleClip.cpp:1230`). Review round 2 sent that back with the
+remaining defect, and it reproduces: **the key never arrives.**
 
-- `src/gui/SampleEditorDialog.cpp:131-135` - the constructor connects the clip to the view, so a source change
-  made anywhere (Ctrl+Z, `sample.edit_range` over the socket) redraws the open editor:
-  `connect(clip, &SampleClip::sampleChanged, this, [this] { if (!m_clip.isNull()) { m_view->setClip(m_clip); } });`
-  (`:133`). Before the fix the dialog refreshed only after its own `apply()` / `applyMono()`.
-- `src/core/SampleClip.cpp:1142` marks the branch that replaces the source without `setSampleFile()`'s
-  announcement: `const bool embedded = sampleFile().isEmpty() && _this.hasAttribute("data");`, and
-  `src/core/SampleClip.cpp:1229-1230` announces it once at the end of `loadSettings`:
-  `// Last, so a listener reads the finished clip (length, window and playback settings restored).`
-  `if (embedded) { emit sampleChanged(); }`. An undo is a journal restore, and the clip holds an in-memory
-  buffer after an edit, so that restore goes through the `data` branch.
-- `src/gui/SampleSelectionView.cpp:59-77` is the consumer: `setClip` rebuilds the thumbnail snapshot
-  (`:74`, `m_thumbnail = ... SampleThumbnail(clip->sample())`) and re-draws (`:75 update()`), while the same
-  clip at the same length keeps its selection and zoom (`:66`), so a fade/gain keeps the range and a length
-  change resets it - the two behaviours the two regression tests check.
+Edit > Undo / Redo are application shortcuts ( `QKeySequence::Undo` / `Redo`, `Qt::ApplicationShortcut`,
+`src/gui/MainWindow.cpp:418-427`). A key press is offered to the focus widget as a `ShortcutOverride`
+first, and the Sample Editor's three range fields are `QSpinBox`es (`SampleFrameField`,
+`include/SampleRangeFields.h:81`). A spin box hands that override to its internal `QLineEdit`, which
+claims Ctrl+Z and Ctrl+Y for its own text history - the same mechanism the chord panel had already
+worked around for its octave box (`src/gui/ChordProgressionPanel.cpp:91-108`, "those keys therefore
+never reached Edit > Undo / Redo"). Nothing declined it for the range fields, so with the focus in
+Start, End or Length the undo never ran: the journal step stayed, the clip kept the edit and the editor
+kept the edited waveform - the finding.
 
-Proof that the fix is in this history and in this tree, not just in the report of the sibling cluster:
+Red-first evidence with the real widgets: `$L/test-1-red.log` and the final `$L/test-6-red.log`
+(EXIT=2). With the real Fade In button clicked, the focus in the editor's "Range start" field and the
+real Undo shortcut sent to `QApplication::focusWidget()`, the clip's audio still differs from the
+original (`'sameSamples(...)' returned FALSE`) and the Delete case still reads 40100 frames where
+44100 is expected.
 
-- `git merge-base --is-ancestor a1177bd452 HEAD` -> EXIT=0. `a1177bd452` is "fix(gui-1202): redraw the open
-  Sample Editor when the clip's audio changes, so undo shows the restored waveform".
-- `git show a1177bd452 -- src/core/SampleClip.cpp src/gui/SampleEditorDialog.cpp > $L/fix.patch` (52 lines)
-  then `git apply -R --check $L/fix.patch` -> EXIT=0: both product hunks reverse-apply exactly to the current
-  tree, so nothing has moved, reverted or conflicted since.
+## Fix
 
-The bug is nevertheless real on the pre-fix tree, and it is reproduced here by reversing exactly those hunks:
-the regression tests fail (delete test: `m_dialog->view()->frames()` 40100, expected 44100; fade test:
-`afterUndo != faded` returned FALSE) and the real binary leaves every capture of the open editor identical
-(`$L/gui-driver-red.log`). Restored, both pass.
+- `include/SampleRangeFields.h:90` - `SampleFrameField` declares `bool event(QEvent*) override`.
+- `src/gui/SampleRangeFields.cpp:296-313` - that override declines Qt's `ShortcutOverride` for
+  `QKeySequence::Undo` / `QKeySequence::Redo` (`event->ignore(); return true;`), so the application
+  shortcut takes the key. Everything else is untouched: typing, Up/Down, Ctrl+A, copy and paste in the
+  field still go to the line edit, and no other widget or shortcut changes.
+- Callers and siblings: the three range fields are all built as `SampleFrameField`
+  (`SampleEditorDialog::buildFields`, Start / End / Length), so one class-level override covers all of
+  them; `SampleFrameField` has no other instantiation or subclass in the tree. The chord panel's spin
+  box keeps its own `UndoShortcutPassthrough` filter, unchanged.
 
-## Cause (for the record)
+No header/definition drift: the declaration and definition are changed together and every target that
+includes the header was rebuilt (`SampleEditorUndoKeyTest`, `SampleEditorDialogTest`, `zene`).
 
-`SampleSelectionView` draws a `SampleThumbnail` snapshot taken when `setClip` runs
-(`src/gui/SampleSelectionView.cpp:74`). Before the fix the dialog called `setClip` only after its own
-buttons (`SampleEditorDialog.cpp` `apply()`, `applyMono()`), and `SampleClip::loadSettings`' `data` branch
-replaced `m_sample` without announcing it, so Ctrl+Z left the snapshot - the drawn waveform and the frame
-count - on the edited source.
+## Regression test
 
-## Test matrix and what I ran
+`tests/src/gui/SampleEditorUndoKeyTest.cpp` (new, registered in `tests/CMakeLists.txt`,
+`tests/all-sources.txt` and `tests/fork-sources.txt`):
 
-| path | test | evidence |
+| case | drives | asserts |
 |---|---|---|
-| normal (length changes): Delete over a range, then journal undo | `SampleEditorDialogTest::undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength` | `$L/test-2.log`, `$L/test-4-green.log`, `$L/test-7-green.log` all EXIT=0; `$L/test-3-red.log` EXIT=2 with `Actual 40100 / Expected 44100` |
-| same length (pixels change): Fade In, then journal undo; the view must equal an explicit redraw of the restored clip | `SampleEditorDialogTest::undoOfAFadeRedrawsTheOpenWaveform` | same logs; red run: `'afterUndo != faded' returned FALSE` |
-| real user path (whole app, real Ctrl+Z command, real screenshots) | `tests/control-sample-editor-undo.py` against `build/zene` | `$L/gui-driver-green.log` EXIT=0 (7/7 checks), `$L/gui-driver-green-2.log` EXIT=0, `$L/gui-driver-red.log` EXIT=1 |
-| undo of an edit made over the socket (not by the dialog's own button) | the driver's `sample.edit_range` + `control.undo` pair | included in the driver runs above |
-| failure/refusal paths of the undo itself | not exercised by this finding: nothing in the fix adds a refusal, and `ProjectJournal::undo()` on an empty journal is untouched (`Engine::projectJournal()->undo()` in the tests does a real undo) | code read, not run - stated as unverified |
-| exhaustion (sample too long for a frame count) | untouched by the fix: `SampleSelectionView::setClip` keeps `m_unsupportedFrameCount` (`SampleSelectionView.cpp:73`) and the dialog still reports it (`SampleEditorDialog.cpp:137-139`) | pre-existing `SampleEditorDialogTest` functions pass in `$L/test-1.log` |
-| reconfiguration (file-backed source) | the `src` branch already announced through `setSampleFile` (`src/core/SampleClip.cpp:523`); the new emit is additive and the extra `setClip` is idempotent | code read; `ClipSerialisationTest`, `ClipEditsTest` pass (`$L/test-9-collateral.log`) |
-| audio thread | no change: `loadSettings` runs on the GUI thread from a journal restore; the emit and `setClip` are not on the render path | code read; no diff in this branch, `$L/gates-1.log` PASS |
-| supported platforms | plain `QObject::connect` and `QImage`/`QWidget::grab`; no Qt-6-only API, no POSIX path, no `windows.h` | code read of the three hunks |
+| `ctrlZFromTheRangeStartFieldUndoesAFade` (`:191`) | the real Fade In button, then the editor's own "Range start" field, then the real Edit > Undo shortcut | the audio is the original again, `view()->frames()` is 44100, and the drawn view equals an explicit `setClip` redraw of the restored source |
+| `ctrlZFromTheRangeStartFieldRestoresADeletedRange` (`:213`) | the real Delete button, then the same field and shortcut | the clip is back at 44100 frames, `view()->frames()` matches, and the view equals the explicit redraw |
+
+Deterministic: no sleeps, timers or wall-clock checks. The journal undo is synchronous; the only waits
+are `QTest::qWaitForWindowExposed` for the real windows; the images are `QWidget::grab()` of the open
+view and are compared with an explicit redraw, not with a previous frame. The audio comparison is on
+the sample buffers (exact float equality of a restored buffer, which the diagnostic at
+`$L/test-3-diag.log` shows is byte-identical: `differing=0`).
 
 ## Commands and exit codes
 
-`$L` is the log folder above.
+`$L` is the round-3 log folder above.
 
 | what | command | EXIT |
 |---|---|---|
-| fix is in this history | `git merge-base --is-ancestor a1177bd452 HEAD` | 0 |
-| the fix's product hunks are in this tree byte-for-byte | `git show a1177bd452 -- src/core/SampleClip.cpp src/gui/SampleEditorDialog.cpp > $L/fix.patch` (52 lines) | 0 |
-| ... checked in reverse | `git apply -R --check $L/fix.patch` | 0 |
-| build the regression target | `cmake --build build --target SampleEditorDialogTest -j4 > $L/build-1.log 2>&1` | 0 |
-| GREEN baseline (whole test, ctest) | `cd build/tests && ctest -R SampleEditorDialogTest --output-on-failure > $L/test-1.log 2>&1` | 0 (1/1 passed) |
-| GREEN baseline (the two tests, direct) | `cd build/tests && ./SampleEditorDialogTest undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength undoOfAFadeRedrawsTheOpenWaveform > $L/test-2.log 2>&1` | 0 (Totals: 4 passed, 0 failed) |
-| RED: revert the fix's product hunks | `git apply -R $L/fix.patch` | 0 |
-| rebuild | `cmake --build build --target SampleEditorDialogTest -j4 > $L/build-2.log 2>&1` | 0 |
-| RED: the two tests must fail | `cd build/tests && ./SampleEditorDialogTest undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength undoOfAFadeRedrawsTheOpenWaveform > $L/test-3-red.log 2>&1` | **2** (`Totals: 2 passed, 2 failed`) |
-| restore the fix | `git apply $L/fix.patch` | 0 |
-| rebuild test + app | `cmake --build build --target SampleEditorDialogTest zene -j4 > $L/build-3.log 2>&1` | 0 |
-| GREEN again | `cd build/tests && ./SampleEditorDialogTest undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength undoOfAFadeRedrawsTheOpenWaveform > $L/test-4-green.log 2>&1` | 0 |
-| family, first attempt | `cd build/tests && ctest -R SampleEditor --output-on-failure > $L/test-5-family.log 2>&1` | 8 - `SampleEditorDocsTest (Not Run)`: its binary was not built in this tree |
-| build it | `cmake --build build --target SampleEditorDocsTest -j4 > $L/build-4.log 2>&1` | 0 |
-| family, again | `cd build/tests && ctest -R SampleEditor --output-on-failure > $L/test-6-family.log 2>&1` | 0 (2/2 passed) |
-| real app, fix present | `cd tests && python3 control-sample-editor-undo.py ../build/zene $L/shots-green > $L/gui-driver-green.log 2>&1` | 0 (7/7 checks) |
-| RED: revert the fix, rebuild the app | `git apply -R $L/fix.patch` then `cmake --build build --target zene SampleEditorDialogTest -j4 > $L/build-5.log 2>&1` | 0 |
-| RED: real app | `cd tests && python3 control-sample-editor-undo.py ../build/zene $L/shots-red > $L/gui-driver-red.log 2>&1` | **1** (all three captures identical: `original=faded=restored=58b2885a...`) |
-| restore, rebuild | `git apply $L/fix.patch` then `cmake --build build --target zene SampleEditorDialogTest -j4 > $L/build-6.log 2>&1` | 0 |
-| GREEN: the two tests, after the final restore | `cd build/tests && ./SampleEditorDialogTest undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength undoOfAFadeRedrawsTheOpenWaveform > $L/test-7-green.log 2>&1` | 0 |
-| GREEN: real app, after the final restore | `cd tests && python3 control-sample-editor-undo.py ../build/zene $L/shots-green2 > $L/gui-driver-green-2.log 2>&1` | 0 (7/7 checks) |
-| collateral tests | `cmake --build build --target ClipSerialisationTest ClipEditsTest -j4 > $L/build-7.log 2>&1` | 0 |
-| collateral run, first attempt (my regex also matched the unbuilt `LinkedClipEditsTest`) | `cd build/tests && ctest -R "ClipSerialisationTest\|ClipEditsTest\|SampleEditor" --output-on-failure > $L/test-8-collateral.log 2>&1` | 8 (`LinkedClipEditsTest (Not Run)`), not a product failure - see `## Other findings` |
-| collateral run, anchored | `cd build/tests && ctest -R "^(ClipSerialisationTest\|ClipEditsTest\|SampleEditorDialogTest\|SampleEditorDocsTest)$" --output-on-failure > $L/test-9-collateral.log 2>&1` | 0 (4/4 passed) |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/gates-1.log 2>&1` | 0 |
+| configure the new target | `cmake --build build --target rebuild_cache > $L/build-2.log 2>&1` | 0 |
+| build the new test | `cmake --build build --target SampleEditorUndoKeyTest -j4 > $L/build-2.log 2>&1` | 0 |
+| RED, before any product change | `cd build/tests && ./SampleEditorUndoKeyTest > $L/test-1-red.log 2>&1` | **2** (`Totals: 2 passed, 2 failed`) |
+| fix (header + source), rebuild | `cmake --build build --target SampleEditorUndoKeyTest SampleEditorDialogTest zene -j4 > $L/build-3.log 2>&1` | 0 |
+| GREEN | `cd build/tests && ./SampleEditorUndoKeyTest > $L/test-4-green.log 2>&1` | 0 (`Totals: 4 passed, 0 failed`) |
+| 4b: product diff of the fix | `git diff -- include/SampleRangeFields.h src/gui/SampleRangeFields.cpp > $L/fix.patch` (51 lines) | 0 |
+| 4b: reverse it | `git apply -R $L/fix.patch` | 0 |
+| 4b: rebuild without the fix | `cmake --build build --target SampleEditorUndoKeyTest -j4 > $L/build-7-red.log 2>&1` | 0 |
+| 4b: the test must fail | `cd build/tests && ./SampleEditorUndoKeyTest > $L/test-6-red.log 2>&1` | **2** (both cases fail) |
+| 4b: restore it | `git apply $L/fix.patch` | 0 |
+| 4b: rebuild with the fix | `cmake --build build --target SampleEditorUndoKeyTest SampleEditorDialogTest zene -j4 > $L/build-8-green.log 2>&1` | 0 |
+| 4b: the test must pass | `cd build/tests && ZENE_SAMPLE_EDITOR_UNDO_SHOT=$L/after-undo-range-start.png ./SampleEditorUndoKeyTest > $L/test-7-green.log 2>&1` | 0 (`Totals: 4 passed, 0 failed`) |
+| family | `cd build/tests && ctest -R "^(SampleEditorDialogTest\|SampleEditorDocsTest\|SampleEditorUndoKeyTest)$" --output-on-failure > $L/test-8-family.log 2>&1` | 0 (3/3 passed) |
+| the app's own undo driver, still green | `cd tests && python3 control-sample-editor-undo.py ../build/zene $L/shots-driver > $L/gui-driver-1.log 2>&1` | 0 (7/7 checks; restored `58b2885a...` = original, faded `b9ce4b07...`) |
+| gates, first run (new test file not yet in the index, so the manifests did not derive it) | `python3 .../feature_check.py <worktree> > $L/gates-1.log 2>&1` | **1** (`fork-sources` and `all-sources-reproduce` exit 1 - see Other findings) |
+| gates, after `git add` of the new test and the manifests | `python3 .../feature_check.py <worktree> > $L/gates-2.log 2>&1` | 0 |
 
-Gates table (`$L/gates-1.log`, base `8e48d6bd3`, 0 changed files at the time of the run; `$L/gates-2.log`
-is the same run on the committed tree, 1 changed file - this report - and the same eight PASS rows, EXIT=0):
+Gates (`$L/gates-2.log`, base `8e48d6bd3`, 7 changed files):
 
 ```
   PASS  fork-sources            exit 0
@@ -108,60 +98,70 @@ RESULT: PASS
 
 ## The picture
 
-`$L/shots-green2/2-faded.png` (sha256 `b9ce4b0725446c6782fafce40915e8fe6684361724b17bd1f91542c145c6a75e`)
-shows the open Sample Editor with a linear fade ramp after the Fade operation;
-`$L/shots-green2/3-restored.png` (sha256 `58b2885af7d7d71eedaf828319bfdd6c79d525fed2e8182587a451dc3590771c`)
-shows the same editor after Ctrl+Z with the full-amplitude source back - the same bytes as
-`$L/shots-green2/1-original.png`. In the RED run (`$L/shots-red/`, all three
-`58b2885af7d7d71eedaf828319bfdd6c79d525fed2e8182587a451dc3590771c`) the editor never changes at all.
+`$L/after-undo-range-start.png` (sha256 `19a66b9ef3e5a70e9359fa5be77c8b38fc5c1ea051e5dd381f0d4065c9dd5f27`)
+is the Sample Editor as the test left it right after Ctrl+Z in the focused "Range start" field (its
+border is the focus ring): the waveform is the full tone again, no fade ramp, Start 0 smp / Length
+44100 smp, with the status line still reading the fade's own message. It was captured by the same run
+that asserted the audio and the redraw, with `ZENE_SAMPLE_EDITOR_UNDO_SHOT` naming the file.
+
+The control socket has no key-injection command (`tools/mcp-zene-control/zene_control/commands_snapshot.json`
+lists none) and adding one for a bug fix is not allowed, so the GUI harness for this entry point is the
+Qt test that drives the real widgets, and the image comes from that run.
 
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-  Reverted `a1177bd452`'s product hunks (this branch's fix) with `git apply -R $L/fix.patch`, rebuilt, ran
-  the two tests: `$L/test-3-red.log`, EXIT=2, `FAIL! ... undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength`
-  (`Actual 40100`, `Expected 44100`) and `FAIL! ... undoOfAFadeRedrawsTheOpenWaveform`
-  (`'afterUndo != faded' returned FALSE`). Restored, rebuilt, same command: `$L/test-4-green.log` and
-  `$L/test-7-green.log`, both EXIT=0, `Totals: 4 passed, 0 failed`. The same pair through the real binary:
-  `$L/gui-driver-red.log` EXIT=1 vs `$L/gui-driver-green-2.log` EXIT=0. No test was changed by this report.
-- **The test is deterministic: no wall-clock timing, sleeps or races.** Both tests drive the real widgets
-  (`QTest::mouseClick` on the "Delete" and "Fade In" buttons found by text) and then call
-  `Engine::projectJournal()->undo()`, which restores synchronously on the same thread; the assertions read
-  `m_dialog->view()->frames()`, `m_clip->sample().sampleSize()` and `QWidget::grab()` images immediately after
-  the undo returns. No `qWait`, no sleeps, no timers; the only wait is the pre-existing
-  `QTest::qWaitForWindowExposed` in `init()` of the test class, which is not part of any assertion.
-- **The fix is at the cause and complete: every caller and sibling checked.** Two paths into
-  `SampleSelectionView::setClip`: the dialog's own `apply()`/`applyMono()` (now a second, idempotent refresh -
-  same clip and same length keeps the selection, `SampleSelectionView.cpp:66`) and the new `sampleChanged`
-  connection (`SampleEditorDialog.cpp:133`). The announcer: the `data` branch of `loadSettings`
-  (`SampleClip.cpp:1142`, `:1230`); the `src` branch already announced through `setSampleFile`
-  (`SampleClip.cpp:523`). Other listeners of the same signal stay consistent: `SampleClipView`
-  (`src/gui/clips/SampleClipView.cpp:87`) and `refreshTransients` (`SampleClip.cpp:95`, `:153`) - both are
-  idempotent repaints/recomputations. The control path the buttons use, `sample.edit_range`
-  (`ControlCommandsSampleEdit.cpp`), is the same one the driver calls, and it now repaints the open editor.
-  `window.sample_editor`'s zoom handlers (`src/gui/ControlCommandsSampleEditor.cpp`) only view, never sample.
-- **No collateral damage.** The added `emit sampleChanged()` changes no stored state: it fires only when the
-  embedded-`data` branch ran, after the clip is fully restored, and its only effect is the repaint/recompute
-  listed above. Old projects still load the same way: `ClipSerialisationTest` and `ClipEditsTest` pass
-  (`$L/test-9-collateral.log`, EXIT=0, 4/4), and `loadSettings` reads every attribute in the same order with
-  the same values. No limit or check was added.
-- **Verdict evidence (ALREADY-FIXED).** `src/gui/SampleEditorDialog.cpp:133` (the connection),
-  `src/core/SampleClip.cpp:1142` and `:1229-1230` (the announcement), consumer
-  `src/gui/SampleSelectionView.cpp:59-77` (snapshot rebuild at `:74`); `git merge-base --is-ancestor
-  a1177bd452 HEAD` EXIT=0 and `git apply -R --check $L/fix.patch` EXIT=0 (the fix is in this tree
-  byte-for-byte), with the reverted tree failing the regression runs above.
-- **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
-  gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port > $L/submit-1.log 2>&1` -> EXIT=0,
-  `RESULT: PASS - submit`, no FAIL rows: commits on the branch, working tree clean, report present,
-  tests/claim-only closure (`claim-only closure: independent QA must verify its cited code/contract`),
-  gates PASS. The five ASK items of that check are the five bullets above.
+  Reverted with `git apply -R $L/fix.patch`, rebuilt (`$L/build-7-red.log`, EXIT=0) and ran:
+  `$L/test-6-red.log`, **EXIT=2** - `FAIL! ...ctrlZFromTheRangeStartFieldUndoesAFade()
+  'sameSamples(samplesOf(m_clip), original)' returned FALSE` and `FAIL! ...
+  ctrlZFromTheRangeStartFieldRestoresADeletedRange()` (40100 vs 44100). Restored with
+  `git apply $L/fix.patch`, rebuilt (`$L/build-8-green.log`, EXIT=0) and ran: `$L/test-7-green.log`,
+  EXIT=0, `Totals: 4 passed, 0 failed`.
+- **The test is deterministic.** No wall-clock timing, sleeps or races: it clicks the real buttons
+  with `QTest::mouseClick`, focuses the real field, sends the action's own key combination with
+  `QTest::keyClick` to `QApplication::focusWidget()` (so Qt runs its ShortcutOverride phase exactly as
+  for a typed key), and then calls `Engine::projectJournal()`-driven state through the action. Every
+  assertion is read synchronously after the send; the image comparison is against an explicit
+  `setClip` redraw of the same widget, and the audio comparison is exact buffer equality. The only
+  waits are the pre-existing `QTest::qWaitForWindowExposed` calls.
+- **The fix is at the cause and complete.** The cause is the spin box's line edit claiming Undo/Redo;
+  the fix is one override on `SampleFrameField` (`include/SampleRangeFields.h:90`,
+  `src/gui/SampleRangeFields.cpp:296`), which is the class of all three range fields
+  (`SampleEditorDialog::buildFields`), so Start, End and Length all get it. Checked:
+  `SampleFrameField` has no other users or subclasses; the chord panel's spin box has its own filter
+  and is unchanged; the dialog's other widgets (the Units combo, the buttons) do not claim the key;
+  the round-2 redraw path (`SampleEditorDialog.cpp:133`, `SampleClip.cpp:1230`) is untouched and
+  still passes its own tests in `$L/test-8-family.log`.
+- **No collateral damage.** Only `SampleFrameField::event` is added; every other key and shortcut in
+  the field and the dialog behaves as before, and no state, format or limit changed - old projects and
+  saved data load exactly as before (the code path is a key event, not serialization). The application
+  undo is still one honest step: the test asserts the clip and the view after a single Ctrl+Z, and the
+  app driver still shows one undo restoring the source (`$L/gui-driver-1.log`). Nothing new runs on the
+  audio thread: the change is GUI-thread event handling, no allocation, lock or I/O added.
+  `SampleEditorDialogTest`, `SampleEditorDocsTest` and the new test all pass (`$L/test-8-family.log`,
+  EXIT=0); `ClipSerialisationTest` and `ClipEditsTest` passed in round 2 with the same redraw path
+  (`$L2/test-9-collateral.log`, EXIT=0).
+- **Verdict evidence (REAL).** `src/gui/MainWindow.cpp:418-427` (application-wide Undo/Redo shortcut),
+  `src/gui/ChordProgressionPanel.cpp:91-108` (the same claim documented for a spin box, with the
+  workaround), and the field class had no `ShortcutOverride` handling at all before this fix - now
+  `src/gui/SampleRangeFields.cpp:296-313`; the red runs above show the key doing nothing without it.
+- **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+  <worktree> gui-1202-session-b-sample-editor-keyboard-wavefor-4a2f1a27cf19-port` - see the round-3
+  submit log; the five ASK items are the five bullets above.
 
 ## Other findings
 
-- `ctest -R SampleEditor` first failed with `SampleEditorDocsTest (Not Run)` because the `zene` target does
-  not build the test binaries, and my regex `ClipEditsTest` also matched the unbuilt `LinkedClipEditsTest`
-  (`$L/test-5-family.log` EXIT=8, `$L/test-8-collateral.log` EXIT=8). Both are build-tree coverage, not
-  product defects; anchoring the regex and building the target makes them green
-  (`$L/test-6-family.log`, `$L/test-9-collateral.log`, both EXIT=0).
-- In the RED state the open editor did not redraw even the fade that `sample.edit_range` applied over the
-  socket (`$L/gui-driver-red.log`), which is the same cause the fix addresses; no separate defect.
+- The scope manifests are derived from a recipe that reads tracked paths, so a brand-new test file has
+  to be `git add`-ed before `fork-sources` and `all-sources-reproduce` can pass (`$L/gates-1.log`,
+  EXIT=1: "a scope manifest does not reproduce from its own header recipe"). Registering the file in
+  `tests/all-sources.txt` / `tests/fork-sources.txt` and staging it made both green (`$L/gates-2.log`,
+  EXIT=0). Nothing was hand-edited beyond adding the entries in their alphabetical place.
+- A first version of the new test also compared the post-undo image with the image captured *before*
+  the fade and failed even with the fix in place, while the restored buffer was byte-identical
+  (`$L/test-3-diag.log`: `DIAG differing=0 biggest=0 size=44100 view=44100 from=0 to=44100`) - the
+  first `grab()` of a freshly shown view is not pixel-stable, so the test now asserts the restored
+  buffer exactly and compares the view with an explicit redraw of the same widget instead. That is the
+  assertion the finding is about and it fails on the reverted build (`$L/test-6-red.log`).
+- `SampleEditorDialog`'s status line keeps saying "Fade In applied ... Undo (Ctrl+Z) reverts it." after
+  an undo (visible in `$L/after-undo-range-start.png`); the dialog does not hear about an undo that
+  did not come from its own buttons. Cosmetic, not part of this finding.

@@ -87,6 +87,7 @@ public:
 	void setLengthStart(qint64 at) { m_at = at; }
 
 protected:
+	bool event(QEvent* event) override;
 	QString textFromValue(int value) const override;
 	int valueFromText(const QString& text) const override;
 	QValidator::State validate(QString& text, int& pos) const override;
