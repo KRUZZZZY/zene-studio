@@ -259,7 +259,8 @@ bool ClapInstrument::handleMidiEvent(const MidiEvent& event, const TimePos&,
 	// the MIDI/GUI thread for live input. Nothing here allocates or locks.
 	if (!m_plugin.acceptsNotes()) { return true; }
 
-	const auto channel = static_cast<std::uint8_t>(std::clamp<int>(event.channel(), 0, 15));
+	// Not clamped: the host refuses a channel outside 0..15 rather than play it on another one.
+	const auto channel = static_cast<std::uint8_t>(event.channel());
 	// LMMS' offset is in frames from the start of the current period, which is
 	// exactly what clap_event_note's header.time means inside the block the
 	// event is delivered with.

@@ -36,6 +36,7 @@
 #include "PluginHostNotes.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 
@@ -75,6 +76,30 @@ auto HostedPlugin::noteCounters() const -> NoteCounters
 	return counters;
 }
 
+namespace
+{
+
+constexpr int kMaxNoteChannel = 15; //! CLAP's note channel is a MIDI channel: 0..15
+constexpr int kMaxNoteKey = 127;    //! and its key a MIDI key: 0..127
+
+//! An identity the plug-in can address: a channel 0..15 and a key 0..127. The key is -1 ("every key")
+//! only for a note expression, which says so with @a wildcardKey. Anything else names no note.
+bool isValidNoteIdentity(int channel, int key, bool wildcardKey = false)
+{
+	const bool keyOk = (key >= 0 && key <= kMaxNoteKey) || (wildcardKey && key == -1);
+	return channel >= 0 && channel <= kMaxNoteChannel && keyOk;
+}
+
+//! An event with an invalid identity is refused and counted, like every event with nowhere to go. It
+//! is never clamped: that would queue a DIFFERENT note (another pitch or channel) than the one asked.
+void countRefusedNote(std::atomic<std::uint32_t>& dropped)
+{
+	dropped.fetch_add(1, std::memory_order_relaxed);
+	control::clapHostNoteCounters().recordDrop();
+}
+
+} // namespace
+
 void HostedPlugin::setNoteOn(std::uint8_t channel, std::int16_t key, double velocity,
 	std::int32_t frameOffset)
 {
@@ -84,16 +109,15 @@ void HostedPlugin::setNoteOn(std::uint8_t channel, std::int16_t key, double velo
 	// converting it to the queue's int16 velocity is undefined, so the
 	// event is refused and counted - like every event with nowhere to go -
 	// instead of queueing a malformed note that would start a voice.
-	if (std::isnan(velocity))
+	if (std::isnan(velocity) || !isValidNoteIdentity(channel, key))
 	{
-		m_impl->notesDropped.fetch_add(1, std::memory_order_relaxed);
-		control::clapHostNoteCounters().recordDrop();
+		countRefusedNote(m_impl->notesDropped);
 		return;
 	}
 	NoteEventIn event;
 	event.type = CLAP_EVENT_NOTE_ON;
-	event.channel = static_cast<std::uint8_t>(std::min<int>(channel, 15));
-	event.key = static_cast<std::int16_t>(std::clamp<int>(key, 0, 127));
+	event.channel = channel;
+	event.key = key;
 	// Kept as the double CLAP asks for: rounding it to a MIDI-scale integer here and dividing by
 	// 127 again on the way out would hand the plug-in 63/127 for a velocity of 0.5.
 	event.velocity = std::clamp(velocity, 0.0, 1.0);
@@ -103,10 +127,11 @@ void HostedPlugin::setNoteOn(std::uint8_t channel, std::int16_t key, double velo
 
 void HostedPlugin::setNoteOff(std::uint8_t channel, std::int16_t key, std::int32_t frameOffset)
 {
+	if (!isValidNoteIdentity(channel, key)) { countRefusedNote(m_impl->notesDropped); return; }
 	NoteEventIn event;
 	event.type = CLAP_EVENT_NOTE_OFF;
-	event.channel = static_cast<std::uint8_t>(std::min<int>(channel, 15));
-	event.key = static_cast<std::int16_t>(std::clamp<int>(key, 0, 127));
+	event.channel = channel;
+	event.key = key;
 	event.velocity = 0;
 	event.frameOffset = frameOffset;
 	pushNote(event);
@@ -114,10 +139,11 @@ void HostedPlugin::setNoteOff(std::uint8_t channel, std::int16_t key, std::int32
 
 void HostedPlugin::setNoteChoke(std::uint8_t channel, std::int16_t key, std::int32_t frameOffset)
 {
+	if (!isValidNoteIdentity(channel, key)) { countRefusedNote(m_impl->notesDropped); return; }
 	NoteEventIn event;
 	event.type = CLAP_EVENT_NOTE_CHOKE;
-	event.channel = static_cast<std::uint8_t>(std::min<int>(channel, 15));
-	event.key = static_cast<std::int16_t>(std::clamp<int>(key, 0, 127));
+	event.channel = channel;
+	event.key = key;
 	event.velocity = 0;
 	event.frameOffset = frameOffset;
 	pushNote(event);
@@ -271,9 +297,10 @@ void HostedPlugin::setNoteExpression(std::uint8_t channel, std::int16_t key, std
 	double value, std::int32_t frameOffset)
 {
 	// Audio thread or the MIDI thread, like setNoteOn: one bounded push, no allocation.
+	if (!isValidNoteIdentity(channel, key, true)) { countRefusedNote(m_impl->notesDropped); return; }
 	NoteEventIn event;
 	event.type = CLAP_EVENT_NOTE_EXPRESSION;
-	event.channel = static_cast<std::uint8_t>(std::min<int>(channel, 15));
+	event.channel = channel;
 	event.key = key;
 	event.expressionId = expressionId;
 	event.value = value;
@@ -285,11 +312,12 @@ void HostedPlugin::setNoteParamMod(std::uint8_t channel, std::int16_t key, std::
 	std::int32_t frameOffset)
 {
 	if (!std::isfinite(amount)) { return; }
+	if (!isValidNoteIdentity(channel, key)) { countRefusedNote(m_impl->notesDropped); return; }
 
 	NoteEventIn event;
 	event.type = CLAP_EVENT_PARAM_MOD;
-	event.channel = static_cast<std::uint8_t>(std::min<int>(channel, 15));
-	event.key = static_cast<std::int16_t>(std::clamp<int>(key, 0, 127));
+	event.channel = channel;
+	event.key = key;
 	event.paramId = paramId;
 	event.value = amount;
 	event.frameOffset = frameOffset;
