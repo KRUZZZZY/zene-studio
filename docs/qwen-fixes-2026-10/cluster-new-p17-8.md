@@ -80,7 +80,8 @@ ctest -R 'ControlRenderPresets|ControlChainPresets|ControlReversibilityTranscrip
 git apply logs/fix.patch                                                                          EXIT=0
 cmake --build build --target zene -j4 > logs/build-3-reapplied.log 2>&1                           EXIT=0
 ctest -R ControlRenderPresets -V > logs/test-8-reapplied-green.log 2>&1                           EXIT=0
-python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1      EXIT=0
+python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1      EXIT=0   (2 changed files)
+python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-2.log 2>&1      EXIT=0   (3 changed files, this report included)
 ```
 
 `logs/test-7-reverted-red.log` reverted `src/core/ControlCommandsExportPresets.cpp` only; the test
@@ -97,7 +98,7 @@ environment failures, not a consequence of this change.
 ## Gates
 
 `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` printed every row PASS and
-`RESULT: PASS` (`logs/gate-1.log`, EXIT=0), including `fork-sources` and `all-sources-reproduce` (no
+`RESULT: PASS` twice - `logs/gate-1.log` before the report and `logs/gate-2.log` with it (EXIT=0 each), including `fork-sources` and `all-sources-reproduce` (no
 new product file: one product source and one already-registered fork test driver changed) and
 `complexity` / `file-length` ("no new item in your files"; `sameSelection` is CCN 7).
 
@@ -140,6 +141,26 @@ new product file: one product source and one already-registered fork test driver
   a limit that another caller could hit.
 - **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE ..."** Not applicable: the verdict is FIXED,
   and the pre-fix code is quoted above (`git show HEAD:...:383`).
+- **"Sibling commands in the command files you changed - confirm each is consistent (or say why it is
+  not affected)."** Only `export.preset_apply` moved; everything else in the two files is untouched:
+  - `export.preset_list` (`src/core/ControlCommandsExportPresets.cpp:178-236`) READS the store and the
+    selection. It reports the same `applied_preset`/`settings` a no-op apply now leaves exactly as they
+    were, and the regression test reads it.
+  - `export.preset_add` (`:238-343`) writes a document and never moves the selection
+    (`tests/src/gui/ExportProjectDialogPresetTest.cpp:765`, "saving did not move the applied selection"),
+    so "already in force" cannot arise there. A re-add of an identical document without `overwrite` is a
+    typed refusal BEFORE any step (`writePresetDocument`, `:186-192`); with `overwrite` it writes bytes,
+    which is a real change.
+  - `export.preset_remove` (`:446-538`) records its step only after the document is really unlinked
+    (`:496-509`), so its refusals already leave no step; a removal always changes the store, so it has no
+    "unchanged" case that could be skipped. Removing the APPLIED preset deliberately leaves the selection
+    alone (`:452-458`), which is a statement about the selection, not about the step.
+  - `export.set_dither` / `export.set_src_quality` / `export.set_loudness_report`
+    (`src/core/ControlCommandsExport.cpp:118`, `:199`, `:273`) write `ExportRenderSettings`, a different
+    holder that no preset apply touches, and keep their own always-record behaviour; the no-op step that
+    `export.set_dither` shares with this bug is recorded under "Other findings" and left alone on purpose.
+  - `export.get_settings` (`src/core/ControlCommandsExport.cpp:83-116`) READS those scalars plus the
+    effective preset settings; nothing it reports changed.
 
 ## Other findings
 
