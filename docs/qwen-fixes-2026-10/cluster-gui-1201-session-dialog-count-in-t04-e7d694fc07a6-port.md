@@ -76,7 +76,7 @@ changed; `commands_snapshot.json` is byte-identical and `ControlCommandsSnapshot
 
 ## Regression test
 
-`tests/src/gui/RecordModeMenuTest.cpp:239-282`, `theCountInFormReadsInWordsWithoutTheCommandId` - the file
+`tests/src/gui/RecordModeMenuTest.cpp:239-287`, `theCountInFormReadsInWordsWithoutTheCommandId` - the file
 that already installs the real Record menu on a `QMenuBar` exactly as the shell does and triggers its actions.
 It asserts the registry keeps its text (the description still contains `count_in_bars` and `comp.take_select`),
 builds the menu, finds the entry by its label, checks `controlCommand` is `transport.record_options` and that it
@@ -207,7 +207,7 @@ lives in:
 
 - **Record > Metronome Sound and Level...** (`src/gui/RecordLaunchMenus.cpp:141`, command
   `transport.metronome_options`) is the same class of defect: its form keeps the `Command ID:` footer and its
-  registry text (`src/core/ControlCommandsRecordTools.cpp:285-290`) names the argument keys and the dotted id
+  registry text (`src/core/ControlCommandsRecordTools.cpp:285-291`) names the argument keys and the dotted id
   `transport.set_metronome`. It is a different command with its own wording and was not the row the sweep
   reported, so it is left for its own fix.
 - The Record menu's other form entries (**Record From the Master or a Channel...**, **Record a Workflow**'s
