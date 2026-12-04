@@ -2,60 +2,43 @@ FIXED
 
 # Cluster new-p14-180: WinMM device refresh drops active subscriptions
 
-## Verdict: REAL
+## Verdict: REAL (two defects, both fixed)
 
-- `src/core/midi/MidiWinMM.cpp` (`updateDeviceList()` = `closeDevices()` + `openDevices()`): `closeDevices()` did `m_inputSubs.clear()` and called `MidiWinMMOutput::clearDevices()`, which did `m_subscriptions.clear()` (`include/MidiWinMMOutput.h`, `clearDevices()`). `openDevices()` / `setDevices()` rebuild only the device lists, so after a refresh no port was routed to any device although the port still showed its selection.
-- Subscriptions are keyed by device *name* (`m_inputSubs[dest]`, `m_subscriptions[dest]`), not by handle, and routes are built from devices x subscriptions (`publishRoutes()`), so keeping the maps is enough to serve the reopened handles. `removePort()` / `applyPortMode()` still drop a port's entries, so a destroyed or mode-changed port is not kept.
-- Note: nothing in the tree connects a signal to `updateDeviceList()` (private, no caller found with fff grep in `src/core/midi`), so today it is only reachable through that method; the defect is in the method and fixed there.
+1. **Subscriptions dropped by the refresh** (round 1, commit 2731571c43). `updateDeviceList()` = `closeDevices()` + `openDevices()` (`src/core/midi/MidiWinMM.cpp`); `closeDevices()` cleared `m_inputSubs` and `MidiWinMMOutput::clearDevices()` cleared `m_subscriptions` (`include/MidiWinMMOutput.h`), and reopening never restored them. Both maps are keyed by device *name*, so they now survive; `removePort()`/`applyPortMode()` still drop a port's entries.
+2. **No path ever called the refresh** (round 2, review point `missing-path`). `updateDeviceList()` is private (`include/MidiWinMM.h`) and had no caller, so a device-list change was never noticed and the refresh could not run at all.
 
-## Fix
+## Round 2 fix (notification -> refresh)
 
-- `include/MidiWinMMOutput.h`: `clearDevices()` no longer clears `m_subscriptions` (still refuses submits, bumps the generation, waits out in-flight sends, empties the device list, republishes).
-- `src/core/midi/MidiWinMM.cpp`: `closeDevices()` no longer clears `m_inputSubs`. This Windows-only half is not compiled on Linux (`LMMS_HAVE_WINMM`), so no test drives it; it is the same one-line removal and is unverified by a build here.
-- Subscriptions to a device that is absent after a refresh stay stored and become active again when that device name returns (tested). Explicit unsubscribe after a refresh still works (tested).
-- No audio-thread change: `processOutEvent` is untouched; `m_subscriptions` is only touched on the GUI thread as before. No control command added. TSan does not run here; reasoning only.
-- `tests/mutations/new-p9-276/{allocating-search,inline-send,no-generation-bump,no-inflight-wait}.patch`: only hunk offsets / one context line (`m_subscriptions.clear();` -> `publishRoutes();`) updated so the same mutations still apply (`git apply --check` EXIT 0 for all seven patches). The mutations themselves are unchanged.
+WinMM has no device-change callback, so the client polls (a WM_DEVICECHANGE hook would need a native window/event filter, which cannot be tested here):
 
-## Test matrix
+- `include/MidiWinMMDeviceWatch.h` (new, portable): `MidiWinMMDeviceWatch(probe, refresh)`. `prime()` remembers the list the client just opened; `poll()` compares a fresh reading with it and calls `refresh` once on a difference, nothing on an identical list (so a steady list never closes a device or discards queued output).
+- `include/MidiWinMM.h` / `src/core/midi/MidiWinMM.cpp`: `MidiWinMM` owns the watch and a `QTimer` (`DeviceWatchIntervalMs` = 2000). The constructor primes the watch after `openDevices()` and polls it from the timer; the destructor stops the timer before `closeDevices()`. The probe `probeDeviceNames()` returns `in:`/`out:` prefixed names of every WinMM device (prefixes so a name moving between input and output counts as a change); the refresh is `updateDeviceList()`, which then emits `readablePortsChanged()`/`writablePortsChanged()` as before.
+- Safe refresh: everything runs on the GUI thread that owns the timer (the same thread that already runs `subscribe*`/`removePort`); nothing runs on the audio thread. `openDevices()` now calls `midiInStart` only after the device map is complete (previously each input was started while later ones were still being inserted into `m_inputDevices`, which the WinMM callback thread reads); with refreshes now happening while MIDI flows, that window is closed. TSan does not run here: this is reasoning, not a measurement.
 
-Tests: `MidiWinMMShortMessageTest::subscriptionSurvivesDeviceRefresh` and `::subscriptionFollowsDeviceAcrossRefresh` (bodies in the companion header `tests/src/core/MidiWinMMSubscriptionRefreshTest.h`, because the test file was at 485/500 lines). They drive the production `MidiWinMMOutput` with the non-threaded test pump (no sleeps, no timing).
+## Test matrix (`tests/src/core/MidiWinMMShortMessageTest.cpp`, bodies in `tests/src/core/MidiWinMMSubscriptionRefreshTest.h`)
 
-| Path | Case |
+| Path | Test |
 | --- | --- |
-| normal | subscribe, refresh (clearDevices + setDevices with new handle), event reaches the new handle |
-| reconfiguration | device absent -> nothing sent; device returns -> sent to new handle; unsubscribe -> nothing sent |
-| failure/exhaustion | unchanged queue-full tests still pass (14 pre-existing cases) |
-| audio thread | `submissionIsAllocationFree` still passes |
-| platform | Windows input half compiled out here; not built |
+| subscription survives refresh (round 1, kept) | `subscriptionSurvivesDeviceRefresh` |
+| device gone / returns / explicit unsubscribe (round 1, kept) | `subscriptionFollowsDeviceAcrossRefresh` |
+| steady list: no refresh, queued output kept | `steadyDeviceListDoesNotRefresh` |
+| notification -> refresh -> route kept, event on the new handle | `deviceListChangeRefreshesAndKeepsRoutes` |
+| real client owns the watch, polls it from a timer, refreshes via `updateDeviceList()`, primes it | `clientPollsTheWatchAndRefreshes` |
 
-## Commands
+The two new behaviour tests drive `MidiWinMMDeviceWatch::poll()` with scripted name lists on a `ScriptedClient` (probe = a name list the test sets, refresh = `clearDevices()` + `setDevices()` on the production `MidiWinMMOutput`, non-threaded pump): no timers, sleeps or threads. `MidiWinMM.cpp` is compiled out on Linux (`LMMS_HAVE_WINMM`), so `clientPollsTheWatchAndRefreshes` is a source-wiring check (whitespace-stripped text of `MidiWinMM.cpp` via `ZENE_SOURCE_DIR`, the shape p14-179 used). It is the only test that fails on the red run, and it fails on its content assertion; the behaviour tests cannot fail on the base because the watch is new code, which is the honest limit of the red proof.
 
-RED (test added, fix not applied):
-- `cmake --build build --target MidiWinMMShortMessageTest -j4` EXIT=0 (`build-1-red.log`)
-- `cd build/tests && ctest -R '^MidiWinMMShortMessageTest$' --output-on-failure` EXIT=8 (`test-1-red.log`): `FAIL! subscriptionSurvivesDeviceRefresh() ... Actual (output.drainForTesting()): 0 Expected: 1`, same for `subscriptionFollowsDeviceAcrossRefresh()`; 14 passed, 2 failed.
+## Commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-180.r2/logs`)
 
-GREEN:
-- `cmake --build build --target zene MidiWinMMShortMessageTest -j4` EXIT=0 (`build-2-green.log`)
-- `ctest -R '^MidiWinMMShortMessageTest$'` EXIT=0 (`test-2-green.log`)
-
-4b (`git diff -- include src > logs/fix.patch`):
-- `git apply -R logs/fix.patch` EXIT=0; build EXIT=0 (`build-3-red-reversed.log`); ctest EXIT=8 (`test-3-red-reversed.log`, 14 passed, 2 failed)
-- `git apply logs/fix.patch` EXIT=0; build `zene MidiWinMMShortMessageTest` EXIT=0 (`build-4-green.log`); ctest EXIT=0 (`test-4-green.log`)
-
-Gates: see `gate-*.log` in the log folder; results are recorded in the Self-check section.
+- RED (watch header + tests present, `MidiWinMM.{h,cpp}` not yet wired): `cmake --build build --target MidiWinMMShortMessageTest -j4` EXIT=0 (`build-1-red.log`); `cd build/tests && ctest -R '^MidiWinMMShortMessageTest$' --output-on-failure` EXIT=8 (`test-1-red.log`): `FAIL! clientPollsTheWatchAndRefreshes() 'text.contains(...m_deviceWatch([this]{returnprobeDeviceNames();}...)' returned FALSE`; 18 passed, 1 failed.
+- Windows body type check against a stub of `windows.h`/`mmsystem.h` (`winmm-shim/`, flags from compile_commands.json, `-DLMMS_HAVE_WINMM -fsyntax-only`): EXIT=0 (`build-2-winmm-typecheck.log`, empty). Weak evidence: a stub, not a Windows build.
+- GREEN: `cmake --build build --target zene MidiWinMMShortMessageTest -j4` EXIT=0 (`build-3-green.log`); `cmake --build build --target MidiInputGateTest -j4` EXIT=0 (`build-4-gate.log`); `cd build/tests && ctest -R 'MidiWinMM|MidiInputGate' --output-on-failure` EXIT=0, 2/2 passed (`test-4-green.log`). A first run (`test-3-green.log`) exited 8 only because `MidiInputGateTest` was not built yet ("Not Run").
+- 4b (`git diff -- include/MidiWinMM.h src > logs/fix.patch`): `git apply -R logs/fix.patch` EXIT=0; build EXIT=0 (`build-5-reversed.log`); ctest EXIT=8 (`test-5-reversed.log`, 18 passed, 1 failed: `clientPollsTheWatchAndRefreshes`); `git apply logs/fix.patch` EXIT=0; build `zene MidiWinMMShortMessageTest` EXIT=0 (`build-6-green.log`); ctest EXIT=0 (`test-6-green.log`).
+- Round-1 evidence (kept, other log folder `new-p14-180.r1`): the subscription tests failed on the base (exit 8, `drainForTesting()` 0, expected 1) and passed with the fix.
 
 ## Other findings
 
-- `MidiWinMM::handleInputEvent` runs on the WinMM callback thread while the GUI thread mutates `m_inputSubs` (already reported as BLOCKED in cluster new-p9-277); not changed here.
-- `updateDeviceList()` in `MidiWinMM` has no trigger at all (never connected), so device hot-plug is not detected on Windows; not changed here.
+- WinMM may not report hot-plugged devices to a running process until its handles are closed or the process restarts on some Windows versions; whether `midiInGetNumDevs()` changes live was not verified (no Windows host). If it does not, the poll sees no change and behaves as before.
+- `MidiWinMM::handleInputEvent` (WinMM callback thread) still reads `m_inputSubs` while the GUI thread edits it (cluster new-p9-277, BLOCKED there); not changed.
+- Devices that fail `midiInOpen` (in use elsewhere) are in the probe but not in `m_inputDevices`; they are retried on the next real list change only.
 
-Delegation: none. Haiku was unavailable (plan limit) and the DeepSeek worker was not used; the builds, test runs and edits were small enough to do directly.
-
-## Self-check
-
-- Red/green: with the product diff reversed the test run exits 8 (2 failed: `test-3-red-reversed.log`); with it applied exit 0 (`test-4-green.log`). The first RED (before any fix) was also exit 8 (`test-1-red.log`). The test builds and fails on its behaviour assertion (`drainForTesting()` 0, expected 1), not on a missing helper: it only uses `MidiWinMMOutput` API that exists on the base.
-- Deterministic: `MidiWinMMOutput(sink, false)` is the non-threaded test pump; the test calls `drainForTesting()` itself. No sleeps, timestamps, threads or waits; port identities are fixed fake pointers that are never dereferenced.
-- Cause and completeness: both stores of the subscriptions were checked: `m_inputSubs` (`MidiWinMM.cpp`, `closeDevices()`) and `m_subscriptions` (`MidiWinMMOutput.h`, `clearDevices()`); `clearDevices()` has one production caller (`closeDevices()`) and the destructor path (`~MidiWinMM` -> `closeDevices()`) just destroys the members afterwards. `removePort()` and `applyPortMode()` still remove a port's entries. The input half is Windows-only and not built or run here (unverified).
-- No collateral damage: no saved-data or project format involved; no limit added. `clearDevices()` still refuses submits, bumps the generation, waits out in-flight sends and empties the device list, so the p9-276 tests (`clearDevicesDiscardsQueuedCommandsAndStopsSends`, `clearDevicesWaitsForInFlightSink`) still pass (14 pre-existing cases pass). The p9-276 mutation patches still apply (`git apply --check` EXIT 0).
-- Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED.
-- Gates: `feature_check.py` EXIT=0, RESULT PASS (`gate-2.log`); the first run failed only because the new header was untracked.
+Delegation: none. Haiku was unavailable (plan limit); the builds, test runs and edits were small and done directly. DeepSeek was not used.

@@ -484,6 +484,9 @@ private slots:
 	//! Cluster new-p14-180: a device refresh keeps the selected output subscriptions.
 	void subscriptionSurvivesDeviceRefresh() { winmm_refresh_test::subscriptionSurvivesRefresh(); }
 	void subscriptionFollowsDeviceAcrossRefresh() { winmm_refresh_test::subscriptionFollowsDeviceAcrossRefreshes(); }
+	void steadyDeviceListDoesNotRefresh() { winmm_refresh_test::steadyDeviceListDoesNotRefresh(); }
+	void deviceListChangeRefreshesAndKeepsRoutes() { winmm_refresh_test::deviceListChangeRefreshesAndKeepsRoutes(); }
+	void clientPollsTheWatchAndRefreshes() { winmm_refresh_test::clientPollsTheWatchAndRefreshes(); }
 };
 
 QTEST_GUILESS_MAIN(MidiWinMMShortMessageTest)

@@ -42,11 +42,18 @@ MidiWinMM::MidiWinMM() :
 	MidiClient(),
 	m_outputSink(),
 	m_output( m_outputSink, true ),
+	m_deviceWatch( [this] { return probeDeviceNames(); }, [this] { updateDeviceList(); } ),
 	m_inputDevices(),
 	m_outputDevices(),
 	m_inputSubs()
 {
 	openDevices();
+
+	// Cluster new-p14-180: nothing used to call updateDeviceList(), so a device change was
+	// never noticed. The list just opened is the baseline; a later difference refreshes.
+	m_deviceWatch.prime();
+	connect( &m_deviceTimer, &QTimer::timeout, this, [this] { m_deviceWatch.poll(); } );
+	m_deviceTimer.start( DeviceWatchIntervalMs );
 }
 
 
@@ -54,6 +61,7 @@ MidiWinMM::MidiWinMM() :
 
 MidiWinMM::~MidiWinMM()
 {
+	m_deviceTimer.stop();
 	closeDevices();
 }
 
@@ -214,6 +222,27 @@ void MidiWinMM::handleInputEvent( HMIDIIN hm, DWORD ev )
 
 
 
+QStringList MidiWinMM::probeDeviceNames() const
+{
+	QStringList names;
+	for( unsigned int i = 0; i < midiInGetNumDevs(); ++i )
+	{
+		MIDIINCAPSW c = {};
+		const bool ok = midiInGetDevCapsW( i, &c, sizeof( c ) ) == MMSYSERR_NOERROR;
+		names << QStringLiteral( "in:" ) + ( ok ? QString::fromWCharArray( c.szPname ) : QString::number( i ) );
+	}
+	for( unsigned int i = 0; i < midiOutGetNumDevs(); ++i )
+	{
+		MIDIOUTCAPSW c = {};
+		const bool ok = midiOutGetDevCapsW( i, &c, sizeof( c ) ) == MMSYSERR_NOERROR;
+		names << QStringLiteral( "out:" ) + ( ok ? QString::fromWCharArray( c.szPname ) : QString::number( i ) );
+	}
+	return names;
+}
+
+
+
+
 void MidiWinMM::updateDeviceList()
 {
 	closeDevices();
@@ -259,6 +288,8 @@ void MidiWinMM::closeDevices()
 void MidiWinMM::openDevices()
 {
 	m_inputDevices.clear();
+	// Started only once the map is complete: a callback reads it from the WinMM thread.
+	std::vector<HMIDIIN> started;
 	for( unsigned int i = 0; i < midiInGetNumDevs(); ++i )
 	{
 		MIDIINCAPSW c;
@@ -270,8 +301,12 @@ void MidiWinMM::openDevices()
 		if( res == MMSYSERR_NOERROR )
 		{
 			m_inputDevices[hm] = QString::fromWCharArray(c.szPname);
-			midiInStart( hm );
+			started.push_back( hm );
 		}
+	}
+	for( const HMIDIIN hm : started )
+	{
+		midiInStart( hm );
 	}
 
 	m_outputDevices.clear();

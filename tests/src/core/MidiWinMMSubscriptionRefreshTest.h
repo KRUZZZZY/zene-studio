@@ -11,10 +11,15 @@
 
 #include <QtTest>
 
+#include <QFile>
+#include <QRegularExpression>
+#include <QStringList>
+
 #include <cstdint>
 #include <vector>
 
 #include "MidiPort.h"
+#include "MidiWinMMDeviceWatch.h"
 #include "MidiWinMMOutput.h"
 
 namespace winmm_refresh_test
@@ -83,6 +88,98 @@ inline void subscriptionFollowsDeviceAcrossRefreshes()
 	output.subscribeWritablePort(refreshPort(1), name, false);
 	output.processOutEvent(refreshPort(1), 3u);
 	QCOMPARE(output.drainForTesting(), std::size_t{0});
+}
+
+
+//! The scripted machine: what MidiWinMM does with a device list, minus the Windows handles. The
+//! "driver" is a list of names; each refresh opens the names with fresh handles, exactly the
+//! clearDevices() + setDevices() pair closeDevices() + openDevices() perform.
+class ScriptedClient
+{
+public:
+	ScriptedClient() :
+		m_output(m_sink, false),
+		m_watch([this] { return m_names; }, [this] { reopen(); })
+	{
+		m_names = {QStringLiteral("Synth:out")};
+		reopen();
+		m_watch.prime();
+	}
+
+	void setNames(const QStringList& names) { m_names = names; }
+	bool poll() { return m_watch.poll(); }
+	int refreshes() const { return m_refreshes; }
+	lmms::MidiWinMMOutput& output() { return m_output; }
+	CollectingSink& sink() { return m_sink; }
+
+private:
+	void reopen()
+	{
+		++m_refreshes;
+		lmms::MidiWinMMOutput::DeviceList devices;
+		for (const QString& name : std::as_const(m_names))
+		{
+			devices.emplace_back(name, 0x100u * static_cast<unsigned>(m_refreshes) + devices.size());
+		}
+		refreshDevices(m_output, std::move(devices));
+	}
+
+	CollectingSink m_sink;
+	lmms::MidiWinMMOutput m_output;
+	lmms::MidiWinMMDeviceWatch m_watch;
+	QStringList m_names;
+	int m_refreshes = 0;
+};
+
+//! A steady list never refreshes, and does not discard output that is already queued.
+inline void steadyDeviceListDoesNotRefresh()
+{
+	ScriptedClient client;
+	client.output().subscribeWritablePort(refreshPort(1), QStringLiteral("Synth:out"), true);
+	client.output().processOutEvent(refreshPort(1), 7u);
+
+	QVERIFY(!client.poll());
+	QVERIFY(!client.poll());
+	QCOMPARE(client.refreshes(), 1);
+	QCOMPARE(client.output().drainForTesting(), std::size_t{1});
+	QCOMPARE(client.sink().sent.size(), std::size_t{1});
+}
+
+//! A change noticed by the watch reopens the devices and the selected port keeps its route.
+inline void deviceListChangeRefreshesAndKeepsRoutes()
+{
+	ScriptedClient client;
+	const QString name = QStringLiteral("Synth:out");
+	client.output().subscribeWritablePort(refreshPort(1), name, true);
+
+	client.setNames({QStringLiteral("Other:out"), name});
+	QVERIFY(client.poll());
+	QCOMPARE(client.refreshes(), 2);
+	QVERIFY(!client.poll());
+
+	client.output().processOutEvent(refreshPort(1), 0x903C64u);
+	QCOMPARE(client.output().drainForTesting(), std::size_t{1});
+	QCOMPARE(client.sink().sent.size(), std::size_t{1});
+	QCOMPARE(client.sink().sent[0].first, std::uintptr_t{0x201u});
+}
+
+//! MidiWinMM.cpp is Windows-only, so this is the one check that the real client owns a watch,
+//! polls it from a timer, and refreshes through updateDeviceList() (not driven on Linux).
+inline void clientPollsTheWatchAndRefreshes()
+{
+	QFile file(QStringLiteral(ZENE_SOURCE_DIR "/src/core/midi/MidiWinMM.cpp"));
+	QVERIFY(file.open(QIODevice::ReadOnly));
+	QString text = QString::fromUtf8(file.readAll());
+	text.remove(QRegularExpression(QStringLiteral("\\s+")));
+
+	QVERIFY2(text.contains(QStringLiteral("m_deviceWatch([this]{returnprobeDeviceNames();},[this]{updateDeviceList();})")),
+		"MidiWinMM does not build its watch from a device probe and updateDeviceList()");
+	QVERIFY2(text.contains(QStringLiteral("QTimer::timeout,this,[this]{m_deviceWatch.poll();}")),
+		"MidiWinMM does not poll the watch from a timer");
+	QVERIFY2(text.contains(QStringLiteral("m_deviceWatch.prime();")),
+		"MidiWinMM does not prime the watch with the list it opened");
+	QVERIFY2(text.contains(QStringLiteral("m_deviceTimer.start(")),
+		"MidiWinMM never starts the device timer");
 }
 
 } // namespace winmm_refresh_test

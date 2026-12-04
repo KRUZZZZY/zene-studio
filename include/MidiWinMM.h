@@ -31,9 +31,13 @@
 #include <windows.h>
 #include <mmsystem.h>
 
+#include <QStringList>
+#include <QTimer>
+
 #include "MidiClient.h"
 #include "MidiInputGate.h"
 #include "MidiPort.h"
+#include "MidiWinMMDeviceWatch.h"
 #include "MidiWinMMOutput.h"
 
 
@@ -131,7 +135,12 @@ public:
 
 
 private:// slots:
+	//! Closes and reopens every device; the subscriptions are kept (cluster new-p14-180).
+	//! Reached from the device watch's timer on the GUI thread.
 	void updateDeviceList();
+
+	//! "in:" / "out:" prefixed names of every WinMM device, in index order: the watch's probe.
+	QStringList probeDeviceNames() const;
 
 
 private:
@@ -161,6 +170,12 @@ private:
 	MidiWinMMOutput m_output;
 
 	MidiInputGate m_inputGate;
+
+	//! WinMM sends no device-change notification, so the list is polled (GUI thread) and a
+	//! change calls updateDeviceList(). Cluster new-p14-180.
+	static constexpr int DeviceWatchIntervalMs = 2000;
+	MidiWinMMDeviceWatch m_deviceWatch;
+	QTimer m_deviceTimer;
 	QMap<HMIDIIN, QString> m_inputDevices;
 	QMap<HMIDIOUT, QString> m_outputDevices;
 
