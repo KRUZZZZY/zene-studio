@@ -1335,6 +1335,17 @@ private slots:
 			QVERIFY2(!caption.contains(QChar(0x2026)), qPrintable(caption));  // elidedText's mark of a cut
 			QVERIFY2(names.contains(caption), qPrintable(caption));           // and it is the whole name
 		}
+		// A knob paints its label inside its own rectangle (Knob::drawLabel), so the whole name has to fit the
+		// knob: a width below the label's advance cuts the caption even when the string itself is whole.
+		for (Knob* knob : shown.first()->findChildren<Knob*>())
+		{
+			const int room = QFontMetrics(knob->font()).horizontalAdvance(knob->getLabel());
+			QVERIFY2(knob->width() >= room, qPrintable(QStringLiteral("%1: the knob is %2 px wide for a %3 px caption")
+				.arg(knob->getLabel()).arg(knob->width()).arg(room)));
+		}
+		// Every parameter the card drew contributes exactly one caption: none is skipped (a cut caption on a
+		// widget the collector does not know would hide the defect above).
+		QCOMPARE(static_cast<int>(captions.size()), shown.first()->shownParameters());
 		QVERIFY2(captionsWiderThanACell(captions) >= 2,
 			"no caption needs more room than a cell: this is not the card the finding describes");
 		ShellSelection::instance()->setTrack(nullptr);
