@@ -134,6 +134,9 @@ feature-check kads-new-p12-17 (base 8e48d6bd3, 3 changed files; logs in .../buil
 RESULT: PASS
 ```
 
+Re-run after this report was added to the tree - `gate-2.log`, `4 changed files`, `RESULT: PASS`, unpiped `EXIT=0` -
+and again through the pre-submit check, whose own `gates (feature_check.py)` row reads PASS (`submit-2.log`, `EXIT=0`).
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reverted:
