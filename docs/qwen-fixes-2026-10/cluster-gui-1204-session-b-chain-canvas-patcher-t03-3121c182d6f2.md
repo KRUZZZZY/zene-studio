@@ -14,11 +14,12 @@ real window and fails on the old text.
 - `src/core/ControlCommandsPatcher.cpp:215-220` (pre-fix) built `editable.reason` as
   `"this chain does not render through its routing graph, ... such a chain keeps its plain effect loop
   (EffectChain::rebuildRoutingGraph)"`. `EffectChain::rebuildRoutingGraph` is the engine's own C++
-  method (`src/core/EffectChainPatcher.cpp:119`), so the explanation leaked an implementation name.
-- `src/gui/PatcherGraph.cpp:73-75` copies that field into the model the canvas draws:
+  method (`src/core/EffectChainPatcher.cpp:120`), so the explanation leaked an implementation name.
+- `src/gui/PatcherGraph.cpp:70-71` copies that field into the model the canvas draws:
   `graph.reason = editability.value("reason").toString()`.
-- `src/gui/PatcherCanvas.cpp:452-455` shows it verbatim in the persistent, read-only label
-  (`objectName` `patcherNote`): `tr("The cables are shown but cannot be changed here: %1").arg(graph.reason)`.
+- `src/gui/PatcherCanvas.cpp:444` creates the persistent, read-only label (`objectName` `patcherNote`) and
+  `:449-455` (`showNote`) prints the reason into it verbatim at `:452`:
+  `tr("The cables are shown but cannot be changed here: %1").arg(graph.reason)`.
   The label is the "persistent note at the bottom" the finding names, and the reason is used for every
   non-routable chain, the built-in master chain the repro used included.
 - Reproduced by execution this session: with the product change reverted, the new test fails and prints
@@ -41,7 +42,7 @@ real window and fails on the old text.
   it was handed; sanitising in the widget would have hidden the same developer phrasing from the next
   caller (the Rack > Chain Wiring dialog shows the same JSON).
 - No control command added or removed. The `patcher.get_state` **description** in
-  `ControlCommandsPatcher.cpp:293-300` never contained the reason/note text, so
+  `ControlCommandsPatcher.cpp:292-297` never contained the reason/note text, so
   `tools/mcp-zene-control/zene_control/commands_snapshot.json` and its canary are unchanged.
 - No audio-path code is touched: both strings are built in a control-thread command handler
   (`patcherStateJson`, called from `getState`). Undo is not involved (read-only command, one honest step
@@ -51,7 +52,7 @@ real window and fails on the old text.
 
 - `patcher.get_state` - the only producer of `reason` and `note` (`editabilityJson` is used at
   `ControlCommandsPatcher.cpp:256` and nowhere else, checked with fff `grep editabilityJson`).
-- `patcher.set_wiring` - its refusal text lives in `src/core/EffectChainPatcher.cpp:105-113` and names
+- `patcher.set_wiring` - its refusal text lives in `src/core/EffectChainPatcher.cpp:106-115` and names
   no C++ symbol ("the wiring could not be applied to this chain's graph - a reference or a port the
   graph refuses ..."); left as is, it is already in the fixed shape.
 - `PatcherGraph::fromState` and `PatcherCanvasWindow` read the field generically; no other reader of
@@ -136,8 +137,8 @@ feature-check kads-gui-1204-session-b-chain-canvas-patcher-t03-3121c182d6f2 (bas
 RESULT: PASS
 ```
 
-Registration: `src/core/ControlCommandsPatcher.cpp` is a fork-owned file (already in
-`tests/fork-sources.txt`), `tests/src/gui/PatcherCanvasTest.cpp` is registered there too
+Registration: `src/core/ControlCommandsPatcher.cpp` is a fork-owned file (already listed at
+`tests/fork-sources.txt:1897`), `tests/src/gui/PatcherCanvasTest.cpp` is registered there too
 (`tests/fork-sources.txt:3602`), so no list entry is added and both gates above pass on it.
 
 ## Self-check
@@ -150,16 +151,16 @@ before any fix existed (`test-1-red.log`, EXIT=8).
 **ASK: the test is deterministic - no wall-clock timing, sleeps or races.**
 It uses no timer and no sleep. The fixture (`freshChain(0)`, `tests/src/gui/PatcherCanvasTest.cpp:374`)
 creates one instrument track with zero devices, and `routesThroughGraph()` is false for a chain with no
-effects (`src/core/EffectChainPatcher.cpp:127-130`, the `m_effects.empty()` early return), so the
+effects (`src/core/EffectChainPatcher.cpp:131`, the `m_effects.empty()` early return), so the
 non-routable reason is the deterministic state, not a race. The note is filled synchronously: the window
-constructor calls `showNote()` (`src/gui/PatcherCanvas.cpp:449-457`) and `QApplication::processEvents()`
+constructor calls `showNote()` (`src/gui/PatcherCanvas.cpp:449-455`) and `QApplication::processEvents()`
 in the fixture has already run. No injected timestamps are needed because nothing depends on time.
 
 **ASK: the fix is at the cause and complete - every caller and sibling checked and consistent.**
 Cause: the `reason` literal (`ControlCommandsPatcher.cpp:215-220`) is the only place the canvas explanation
 comes from; `PatcherGraph::fromState` and the label are generic readers. Sibling: the `note` field of the
 same object (`:257-264`) carried the same name and is reworded; `patcher.set_wiring`'s refusal
-(`EffectChainPatcher.cpp:105-113`) already named no C++ symbol, so it stays. Both fields are produced by
+(`EffectChainPatcher.cpp:106-115`) already named no C++ symbol, so it stays. Both fields are produced by
 `patcherStateJson`, whose only caller is `getState` for `patcher.get_state`. `editabilityJson` has no other
 caller (fff `grep editabilityJson`: definition `:207`, use `:256`).
 
@@ -184,7 +185,7 @@ The `patcher` group has two ids, `patcher.get_state` and `patcher.set_wiring`.
 
 ## Other findings (not fixed here)
 
-- `routing.get_state`'s `note` (`src/core/ControlCommandsRouting.cpp:198-210`) still names
+- `routing.get_state`'s `note` (`src/core/ControlCommandsRouting.cpp:196-207`) still names
   `EffectChain::rebuildRoutingGraph` and cites `src/core/EffectChain.cpp:89`, `include/AudioPlugin.h:462`
   and `include/RoutingGraph.h`. That is a different command's agent-facing engineering note (it is written
   as a measured report with file:line references), not the canvas explanation this finding is about, so it
