@@ -88,6 +88,28 @@ No build or ctest was run: no product or test code was changed, so there is noth
 - Skips added to tests: none.
 - Proof manifest: not required for NEEDS-CONTEXT (per the brief).
 
+Completion check (`python3 .../qwen/submit_check.py <worktree> <unit> > logs/submit-1.log 2>&1; echo EXIT=$?` → `EXIT=1`):
+PASS on commits, clean tree, report and gates. FAIL on **"tests added or changed"**. The check only
+exempts claim-only verdicts that match `ALREADY-FIXED|FALSE-POSITIVE` (submit_check.py:146-149).
+NEEDS-CONTEXT is not matched, and this verdict has no product change to test. A test added now would
+pass without any fix, which is exactly the "wrong test" the brief forbids, so I left this FAIL standing
+rather than pad it. It clears once someone supplies the context above and a real fix lands with its
+red/green test.
+
+ASK items:
+- *Regression test fails with the product change reverted, passes with it:* not applicable. There is
+  no product change (`git diff --stat 8e48d6bd35..HEAD` touches only this report).
+- *Test is deterministic:* not applicable, no test. This is also why the verdict is NEEDS-CONTEXT: the
+  only signal is a wall-clock overrun count (AudioEngineProfiler.cpp:49), which a deterministic test
+  cannot reproduce without a known cause to inject.
+- *Fix at the cause, callers and siblings checked:* no fix. I checked the measuring path end to end:
+  `noteLatePeriod` (AudioEngine.cpp:1138-1147) → `LatePeriodLog::record` (RenderDiagnostics.cpp:66) →
+  the `cpu.load` reader (ControlCommandsTrackLooks.cpp:221-235). It measures correctly. The missing
+  piece is attribution data, not a code defect I could identify.
+- *No collateral damage:* nothing changed. No product, test, project or serialisation file was touched.
+- *ALREADY-FIXED / FALSE-POSITIVE code reference:* not those verdicts. The code references for the
+  NEEDS-CONTEXT reasoning are listed above.
+
 Delegation: a Haiku agent computed the per-chunk playing/stopped late-period table across all 14
 chunks and checked PERF.md, perf-summary.json and sweep.log for audio-device and period-size data
 (there was none). I re-ran the split myself into analysis-3.log, and its numbers match Haiku's.
