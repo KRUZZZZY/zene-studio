@@ -9,9 +9,9 @@ announces is derived from that fallback only when the current state has no toolt
 
 - `include/NStateButton.h:46-49` before the fix: `inline void setGeneralToolTip( const QString & _tooltip ) { m_generalToolTip = _tooltip; }`
   - the setter changes the input but never the derived value.
-- `src/gui/widgets/NStateButton.cpp:74-84` before the fix: `changeState()` is the only place that runs
-  `setToolTip(tooltip.isEmpty() ? m_generalToolTip : tooltip)` and `setAccessibleName(toolTip())`, and its
-  guard `state != m_curState` means it does nothing for the state already shown.
+- `src/gui/widgets/NStateButton.cpp:73-86` before the fix: `changeState()` is the only place that sets the
+  text - `setToolTip(tooltip.isEmpty() ? m_generalToolTip : tooltip)` at :80 and `setAccessibleName(toolTip())`
+  at :81 - and its guard `state != m_curState` (:75) means it does nothing for the state already shown.
 
 So after `addState(pixmap)` (state 0, no state tooltip) then `setGeneralToolTip("Loop points")`, the button
 kept `toolTip() == ""` and `accessibleName() == ""` until its state changed - which the RED run below shows
@@ -70,10 +70,12 @@ which is written only when `ZENE_PROOF_SCREENSHOT` names a path.
 `theTimelineLoopButtonFollowsAGeneralToolTipChange` with `ZENE_PROOF_SCREENSHOT=<png>` writes the tooltip chip
 the real toolbar button shows after the general tooltip changed: 174x23 PNG reading
 `Loop points of the play range` (I opened it), sha256 `f3be837bcd4aefdc8958465b0933111ea38137d725a626126cfbdd35682f2e4c`.
-The chip is grabbed itself because the product's `window.screenshot` cannot reach it: the handler grabs the
-main window or `QApplication::activeWindow()` (`src/gui/ControlCommandsShell.cpp:410-419`), and Qt's tooltip is a
-parentless top-level with `Qt::ToolTip | WA_ShowWithoutActivating`, which can never be the active window and is
-not a child of any captured window. The main window in the same build, driven over the control socket, is
+The chip is grabbed itself because the product's `window.screenshot` cannot reach it: the button's tooltip is a
+separate top-level window of type `Qt::ToolTip` (the test finds it in `QApplication::topLevelWidgets()` by that
+window type), while the handler grabs the main window or `QApplication::activeWindow()`
+(`src/gui/ControlCommandsShell.cpp:406-419`) - this test constructs no `MainWindow`, so the command answers
+`noInterface` there, and a tooltip window is not the active one. The main window in the same build, driven over
+the control socket, is
 `logs/loop-points-timeline.png` (1600x1000, `window.screenshot`, sha256
 `6361ede86b40e50f4cadd11b4b83853c85e4316cce7249f95e3a32c72941a76f`): it shows the Arranger whose toolbar holds
 the button, and nothing about it changes with this fix - the chip is the changed label.
