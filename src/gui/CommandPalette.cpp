@@ -475,6 +475,16 @@ bool CommandPalette::runRow(int row, bool withDefaults)
 	return true;
 }
 
+//! The field the palette exists for takes the keyboard the moment the palette opens. `setFocus()` records
+//! it as the window's focus widget even while the window is still inactive, and Qt hands it the keys when
+//! the platform activates the window; without it a window nobody focused has no focus widget, so the key
+//! typed at the freshly opened palette reached the dialog itself and the query was lost (gui-1203 B19).
+void CommandPalette::showEvent(QShowEvent* event)
+{
+	QDialog::showEvent(event);
+	m_filter->setFocus();
+}
+
 bool CommandPalette::eventFilter(QObject* watched, QEvent* event)
 {
 	if ((watched == m_filter || watched == m_list) && event->type() == QEvent::KeyPress)
