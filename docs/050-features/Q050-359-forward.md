@@ -23,10 +23,11 @@ of the instrument that must survive it.
 - `include/Instrument.h`, `src/core/Instrument.cpp` - the instrument records its own reported latency and writes the
   track's source latency only while it is the track's instrument (or the track has none).
 
-A refusal answers the track's unchanged instrument (the placeholder on a track that has none), never null, so the
-unchanged GUI callers (`FileBrowser`, `InstrumentTrackWindow`, the arranger drop) keep working; the control-surface
-callers tell a refusal by the descriptor name (`ControlCommandsPlugin.cpp:231`, `InstrumentLayers.cpp:225`).
-No control command was added; no saved data changed.
+A refusal answers the track's unchanged instrument (the placeholder on a track that has none), never null, and says so through
+`loadInstrument`'s optional `bool* refused` out-parameter. Round 2: the readers use that outcome instead of the answer - the file
+browser, the instrument window, the arranger drop, the preset previewer, `browser.load` and the drum-rack pad loader load a file
+only when `!refused` (an AudioFileProcessor kept by a refusal keeps its sample), and `plugin.load` reports a refusal even when the
+kept instrument and the requested device share a host module (two CLAP devices). No control command was added; no saved data changed.
 
 ## Acceptance
 
@@ -37,3 +38,6 @@ No control command was added; no saved data changed.
 | 3 - an accepted load keeps its own stream across the old hosted teardown | `InstrumentLoadRefusalTest::anAcceptedLoadKeepsItsOwnStreamAcrossTheOldTeardown`, `InstrumentLatencyPdcTest` | green 0 (mutation without the retention: SIGSEGV and FAIL) |
 | 4 - a refused first load still answers a placeholder; an empty request still clears | `aRefusedFirstLoadStillAnswersAPlaceholder`, `anEmptyRequestStillClearsTheInstrument` | green 0 |
 | 5 - no new control command, no audio-thread allocation or lock | not applicable / reasoned (see the report) | - |
+| 6 - a refused replacement does not load the file into the kept instrument (browser, instrument window) | `InstrumentLoadRefusalGuiTest::aRefusedDropLeavesTheSamplersSample`, `aRefusedBrowserLoadLeavesTheSamplersSample` | red 8 without the round-2 diff, green 0 with it |
+| 7 - `plugin.load` reports a refusal for a device of the kept instrument's own module | `InstrumentLoadRefusalGuiTest::pluginLoadReportsARefusalForTheSameModule` | red 8 / green 0 |
+| 8 - an accepted load still delivers the file to the new instrument | `InstrumentLoadRefusalGuiTest::anAcceptedBrowserLoadStillReachesTheModule` | green 0 |

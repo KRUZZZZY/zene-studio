@@ -3,146 +3,152 @@ Verdict: IMPLEMENTED (FIXED is this finding's verdict; the completion check read
 
 # Q050-359-forward: a refused instrument load keeps the current instrument, and an accepted one keeps its own stream
 
+Two rounds. Round 1 (commits `a85bf4fd73`, `c1dab1c14a`) made the swap safe. Round 2 (this send-back) closes two holes that
+round 1 left in the readers of a refusal: the file-loading GUI paths loaded the requested file into the instrument a refusal kept,
+and `plugin.load` could call a refusal a success. Round 2 logs: `/home/kruzzzzy/.config/kads/zene/state/runs/Q050-359-forward.r2/logs`.
+
 ## Verdict: REAL (and not on this branch yet)
 
-`InstrumentTrack::loadInstrument` on this branch (base `8e48d6bd35`) still destroyed the track's instrument first and
-instantiated the requested module afterwards (old `src/tracks/InstrumentTrack.cpp:1490-1506`: `silenceAllNotes(true)`,
-`destroyInstrument()`, then `Instrument::instantiate`). `git merge-base --is-ancestor 2e56348fb6 HEAD` exits 1: the first
-Q050-359 fix is not an ancestor of this branch, so the forward fix is written here directly on the old order, with the lesson
-of that first attempt built in.
+`InstrumentTrack::loadInstrument` on this branch (base `8e48d6bd35`) destroyed the track's instrument first and instantiated the
+requested module afterwards. `git merge-base --is-ancestor 2e56348fb6 HEAD` exits 1: the first Q050-359 fix is not an ancestor of
+this branch, so the forward fix is written here directly, with the lesson of that first attempt built in.
 
-## What was wrong with the first attempt (reproduced, not assumed)
+## Round 1 - the swap (unchanged in round 2)
 
 A hosted instrument registers its `InstrumentPlayHandle` in its constructor and sweeps *every* instrument handle of its track in
-its destructor (`plugins/Vst3Instrument/Vst3Instrument.cpp:164,191`, `plugins/ClapInstrument/ClapInstrument.cpp:179,206`,
-`plugins/Sf2Player/Sf2Player.cpp:261,269`, `plugins/ZynAddSubFx/ZynAddSubFx.cpp:141,156`, `plugins/Vestige/Vestige.cpp:162,185`).
-So "build the candidate first" means the OLD instrument's teardown (`silenceAllNotes(true)` and the old destructor) removes the
-CANDIDATE's stream. Reproduced by mutation (log `mutation-test.log`, run on the fix before its last small contract change; the
-retention code is unchanged since): with the candidate's stream not retained, `InstrumentLatencyPdcTest` dies with
-`SIGSEGV ... accessing address 0x178` after `clapInstrumentLatencyAlignsTheOtherTracks: 'm_base >= 0' returned FALSE (the
-reference instrument rendered no sound)`, and `InstrumentLoadRefusalTest::anAcceptedLoadKeepsItsOwnStreamAcrossTheOldTeardown`
-fails. That is exactly the finding.
+its destructor (`plugins/Vst3Instrument/Vst3Instrument.cpp`, `ClapInstrument.cpp`, `Sf2Player.cpp`, `ZynAddSubFx.cpp`,
+`Vestige.cpp`). Building the candidate first therefore lets the OLD instrument's teardown remove the CANDIDATE's stream: with the
+candidate's stream not retained, `InstrumentLatencyPdcTest` dies with SIGSEGV (round-1 `mutation-test.log`).
 
-## The fix (control thread; one relaxed atomic load on the audio thread; no allocation, no lock)
+* `src/tracks/InstrumentTrack.cpp`, `include/InstrumentTrack.h` - `loadInstrument` = `trialInstrument` (build and judge the candidate
+  with the LIVE instrument still playing) then `adoptInstrument` or `refuseLoad`. A request is refused when `Instrument::instantiate`
+  answered a `DummyInstrument` or the candidate's `unavailableReason()` is set. A refusal leaves instrument, state, name, stream and
+  latency alone and answers that unchanged instrument (the placeholder on a track that has none). An empty request still asks for the
+  placeholder and gets it.
+* `retainStreamOf` / `retainsStreamOf` / `suspendsStreamOf` - an RAII `StreamRetention` keeps the play handles of the instrument that
+  must survive the step out of the track's removal sweeps. `src/core/InstrumentPlayHandle.cpp`: `isFromTrack` skips the retained
+  handle (by address); `play` returns early while the track retains another instrument's stream (one relaxed atomic load).
+* `include/Instrument.h`, `src/core/Instrument.cpp` - an instrument writes the track's source latency only while it is the track's
+  instrument (`drivesTrackLatency`).
 
-* `include/InstrumentTrack.h`, `src/tracks/InstrumentTrack.cpp` - `loadInstrument` is now `trialInstrument` (build and judge the
-  candidate with the LIVE instrument still playing) then `adoptInstrument` (swap; only the old instrument's handles are removed)
-  or `refuseLoad`. A request is refused when `Instrument::instantiate` answered with a `DummyInstrument` (module missing, Carla
-  host with no runtime) or the candidate's `unavailableReason()` is set (VST/VST3 binary missing). A refusal leaves the
-  instrument, its state, the track's name, `m_preservedInstrument`, its stream and its latency alone and ANSWERS THAT UNCHANGED
-  INSTRUMENT. An empty request still asks for the placeholder and gets it (the pattern-store path); a track with no instrument
-  gets the placeholder and it is the answer, as before.
-* `retainStreamOf` / `retainsStreamOf` / `suspendsStreamOf` (`include/InstrumentTrack.h`) - an RAII `StreamRetention` names the
-  instrument whose play handles must survive the step: the LIVE one while the candidate is built or thrown away, the CANDIDATE
-  while the old one is torn down.
-* `src/core/InstrumentPlayHandle.cpp` - `isFromTrack` (only used by `AudioEngine::removePlayHandlesOfTypes`, AudioEngine.cpp
-  1917/1950/1974) skips the retained instrument's handle (compared by address, never dereferenced); `play` stays silent while
-  the track retains ANOTHER instrument's stream, so the candidate's and the live instrument's streams never process the track's
-  effect chain concurrently during the trial.
-* `include/Instrument.h`, `src/core/Instrument.cpp` - an instrument records what it reported (`lastReportedLatencyFrames`) and
-  writes the track's source latency only while it is the track's instrument or the track has none (`drivesTrackLatency`), so a
-  candidate cannot move the live instrument's latency and a refused candidate's destructor cannot zero it; the swap publishes the
-  adopted instrument's value after the old destructor zeroed the track's (`InstrumentTrack::adoptInstrument`, `setInstrumentForTest`).
-* Callers (every one of the 18 `loadInstrument(` call sites was read). Why the answer is never null: the file browser
-  (`src/gui/FileBrowser.cpp:1023`), the instrument window (`src/gui/instrument/InstrumentTrackWindow.cpp:606`), the arranger drop
-  (`src/gui/editors/TrackContainerView.cpp:79,615`) dereference the answer and load a file into it, so a null would crash them. The
-  control-surface callers tell a refusal by the descriptor name (`ControlCommandsPlugin.cpp:230-232`, `InstrumentLayers.cpp:224-225`)
-  or by `nodeName` (`ControlCommandsAudioSlice.cpp:229`); the rest run on fresh tracks (placeholder, as before) or ignore the result.
-  No file under `src/gui` changed. (An earlier commit on this branch, `a85bf4fd73`, answered `nullptr` and null-guarded those three
-  GUI files; `c1dab1c14a` replaced that with this contract so that no GUI entry point changes.)
-* No control command added (ControlCommandsSnapshot untouched). `loadInstrument` records no undo step, before or after.
+## Round 2 - what the send-back found, and the fix
 
-## Regression test
+1. **[crash-or-data-loss] a refused replacement overwrote the kept instrument's data.** The file browser
+   (`src/gui/FileBrowser.cpp`, handleFile / `LoadByPlugin`) and the instrument window (`src/gui/instrument/InstrumentTrackWindow.cpp`,
+   `dropEvent` "pluginpresetfile") called `loadFile` on whatever `loadInstrument` answered. After a refusal that is the OLD instrument,
+   so an `AudioFileProcessor` loaded a file only the refused module opens and replaced its saved sample
+   (`plugins/AudioFileProcessor/AudioFileProcessor.cpp` `loadFile`/`setAudioFile`).
+2. **[not-fixed] `plugin.load` reported a refusal as a success** when the kept instrument and the requested device share a host
+   module (two CLAP devices both answer descriptor name `clapinstrument`): `ControlCommandsPlugin.cpp` compared only
+   `descriptor()->name` with the requested module name.
 
-`tests/src/tracks/InstrumentLoadRefusalTest.cpp` (registered in `tests/CMakeLists.txt`, `tests/fork-sources.txt`,
-`tests/all-sources.txt`). The old instrument is a hosted-shaped fixture (latency, stream, sweeping destructor); the candidate is
-the build's own `lb302` or a module nobody ships. No clock, sleep or race: it renders periods synchronously with
-`AudioEngine::renderNextPeriod()`. It uses only API that exists on the base (`loadInstrument`, `setInstrumentForTest`, `playHandles`,
-`sourceLatencyFrames`), so the reversed tree builds it and it fails on behaviour.
+Fix - an unambiguous outcome instead of inferring it from the answer:
 
-| test function | pins | RED (fix reversed) | GREEN |
+* `InstrumentTrack::loadInstrument(name, key, keyFromDnd, bool* refused = nullptr)` sets `*refused` to true exactly when the load was
+  refused (candidate missing, a Dummy, or `unavailableReason()` set) and to false otherwise. The answer is unchanged (never null; the
+  kept instrument or the placeholder), so every existing caller keeps working; no new control command, no new type. A refusal also
+  hands the module's own `unavailableReason()` to `pluginload::noteInstantiationFailure`, so `plugin.load` can say why.
+* `src/core/ControlCommandsPlugin.cpp` - refusal is `refused || instrument == nullptr || name != pluginName`; the reply is the existing
+  `Refused` error with the host's reason appended.
+* `FileBrowser.cpp`, `InstrumentTrackWindow.cpp`, `TrackContainerView.cpp`, `PresetPreviewPlayHandle.cpp`,
+  `ControlCommandsDrumRack.cpp`, `ControlCommandsBrowserMedia.cpp` - every caller that loads a file into the answer now does so only
+  when `!refused` (the previewer and the preset drop treat a refusal as "nothing to load"). All 18 `loadInstrument(` call sites were
+  re-read; the remaining ones run on fresh tracks (a placeholder is the only possible answer), ignore the result, or compare nodeName.
+* Test seam: `FileBrowserTreeWidget::handleFileForTest` under `#ifdef LMMS_TESTING` (commit `105dc79ee4`) forwards to the real
+  `handleFile`; nothing else is exposed.
+
+### Regression tests (round 2)
+
+`tests/src/gui/InstrumentLoadRefusalGuiTest.cpp` + the test-subject module `tests/src/plugins/Q359RefuserTestInstrument.cpp`
+(registered in `tests/CMakeLists.txt`, `tests/fork-sources.txt`, `tests/all-sources.txt`, `tests/upstream-modifications.txt`). The
+module opens `.q359` files and declines (`unavailableReason()`) when its instance is built while `Q359_REFUSE=1`; `loadFile` records the
+file (saved as attribute `lastfile`). It is built into its own directory and copied, with the build's `audiofileprocessor`, into a
+private plug-in directory the test points `LMMS_PLUGIN_DIR` at in-process (`qputenv`, never globally). The test uses only API the base
+already had (the plugin.load command, a real `QDropEvent` on the real instrument window, the file browser through its seam), so with
+the round-2 diff reversed it builds and fails on behaviour. Nothing is timed.
+
+| test function | pins | RED (round-2 diff reversed) | GREEN |
 | --- | --- | --- | --- |
-| aRefusedLoadKeepsTheInstrumentAndItsName | a refusal answers the kept instrument, name kept | FAIL `isHosted(answered)` | PASS |
-| aRefusedLoadLeavesTheLiveStreamAndLatency | live stream and 128-frame latency kept | FAIL `isHosted(track.loadInstrument(kRefused))` | PASS |
-| aRefusedFirstLoadStillAnswersAPlaceholder | no-instrument track: placeholder, as before | PASS (guard) | PASS |
-| anAcceptedLoadKeepsItsOwnStreamAcrossTheOldTeardown | the candidate's stream survives the sweeping old teardown | PASS (old order tears down first) | PASS; FAILS, and `InstrumentLatencyPdcTest` SIGSEGVs, without the retention (mutation) |
-| anEmptyRequestStillClearsTheInstrument | an empty request still installs the placeholder | PASS (guard) | PASS |
+| pluginLoadReportsARefusalForTheSameModule | a refused device of the SAME module as the kept instrument is a `Refused` error, the kept instance keeps its file | FAIL `'!loaded.ok' returned FALSE (plugin.load reported a load that the module refused)` | PASS |
+| aRefusedDropLeavesTheSamplersSample | a preset-file drop refused by its module leaves the AudioFileProcessor's `src` | FAIL `Compared values are not the same` (:244) | PASS |
+| aRefusedBrowserLoadLeavesTheSamplersSample | the file browser's load through `handleFile` does the same | FAIL `Compared values are not the same` (:262) | PASS |
+| anAcceptedBrowserLoadStillReachesTheModule | when the module does not refuse, the file reaches the new instrument (guard against over-blocking) | PASS | PASS |
 
-## Commands (copied from the logs in `/home/kruzzzzy/.config/kads/zene/state/runs/Q050-359-forward.r1/logs`)
+Round 1's `tests/src/tracks/InstrumentLoadRefusalTest.cpp` (5 slots) is untouched and green, as are `InstrumentLatencyPdcTest` and
+`InstrumentTrackRenderPathTest`.
+
+## Commands (round 2; logs in `.../Q050-359-forward.r2/logs`)
 
 | step | command | EXIT | evidence |
 | --- | --- | --- | --- |
-| generate the test target | `cmake --build build --target zene` (red-regen.log; a direct `cmake .` is refused by the bunny-guard) | 0 | target `InstrumentLoadRefusalTest` appears in `cmake --build build --target help` |
-| RED, final product diff vs the base | `git diff 8e48d6bd35 -- include/Instrument.h include/InstrumentTrack.h src/core/Instrument.cpp src/core/InstrumentPlayHandle.cpp src/tracks/InstrumentTrack.cpp > fix.patch` (297 lines); `git apply -R fix.patch` (REVERSE_EXIT=0); `cmake --build build --target zene InstrumentLoadRefusalTest <22 family targets> -j4` (4bf-red-build.log); `cd build/tests && ctest -R "^InstrumentLoadRefusalTest$" --output-on-failure` (4bf-red-test.log) | reverse 0, build 0, **test 8** | `FAIL! aRefusedLoadKeepsTheInstrumentAndItsName 'isHosted(answered)' returned FALSE`, `FAIL! aRefusedLoadLeavesTheLiveStreamAndLatency 'isHosted(track.loadInstrument(kRefused))' returned FALSE`; `Totals: 5 passed, 2 failed` |
-| restore | `git apply fix.patch` (APPLY_EXIT=0, `git status --short` empty); same build command (4bf-green-build.log); same `ctest -R "^InstrumentLoadRefusalTest$"` (4bf-green-test.log) | apply 0, build 0, **test 0** | `1/1 Test #819: InstrumentLoadRefusalTest Passed` |
-| family, fix restored | `ctest -R "^(<24 tests>)$" --output-on-failure -j2` (4bf-family-test.log) | 8 | 22 of 24 pass, among them `InstrumentLatencyPdcTest` (#238), `InstrumentTrackRenderPathTest` (#696), `HybridTrackInstrumentRoleTest`, `ArrangingSpacerReferenceTest`, `OpulenZLifetimeTest`, `Vst3InstrumentIntegrationTest`, `ScriptBindingsTest`, `InstrumentLayersCommandsTest`, `DrumRackPadsTest`, `NotePlaybackTest`; the two failing are below |
-| mutation (earlier fix state, retention code unchanged) | `StreamRetention keepCandidate(*this, candidate)` -> `nullptr`, build, `ctest -R "^(InstrumentLoadRefusalTest\|InstrumentLatencyPdcTest)$"`, then restored (mutation.sh; `RESTORED_IDENTICAL` = `cmp` of the product diff with fix.patch) | build 0, **test 8** | `InstrumentLatencyPdcTest (SEGFAULT)`, `anAcceptedLoadKeepsItsOwnStreamAcrossTheOldTeardown` FAIL |
-| earlier RED/GREEN pair on the nullptr contract (superseded by the rows above) | `4b-red-test.log` (EXIT 8), `4b-green-test.log` (EXIT 0) | 8 / 0 | same two refusal tests failed/passed |
+| regenerate, build the product | `cmake --build build --target zene -j4` (build-zene.log) | 0 | new test target generated |
+| build the new test | `cmake --build build --target InstrumentLoadRefusalGuiTest -j4` (build-gui-test.log) | 0 | fixture module and test linked |
+| the round-2 product diff | `git diff HEAD -- <9 product files> > fix.patch` (231 lines; regenerated after the plugin.load helper split that the complexity gate asked for, and RED/GREEN re-run on it) | - | `fix.patch` |
+| RED | `git apply -R fix.patch`; `cmake --build build --target zene InstrumentLoadRefusalGuiTest -j4` (build-red.log); `cd build/tests && ctest -R "^InstrumentLoadRefusalGuiTest$" --output-on-failure` (red-gui-test.log) | reverse 0, build 0, **test 8** | `Totals: 3 passed, 3 failed` - the three refusal slots fail, the guard and init/cleanup pass |
+| restore, GREEN | `git apply fix.patch` (the product diff is `cmp`-identical to `fix.patch`); `cmake --build build --target zene InstrumentLoadRefusalGuiTest InstrumentLoadRefusalTest InstrumentLatencyPdcTest InstrumentTrackRenderPathTest -j4` (build-green.log); `ctest -R "^(InstrumentLoadRefusalGuiTest\|InstrumentLoadRefusalTest\|InstrumentLatencyPdcTest\|InstrumentTrackRenderPathTest)$"` (green-tests.log) | apply 0, build 0, **test 0** | 4 of 4 passed (#238, #696, #819, #820) |
+| family | `ctest -R "^(ControlPluginBusesTest\|ControlBrowserCommandsTest\|SamplerTakeTest\|MissingDevicesPreserveTest\|MissingDevicesRound2Test\|InstrumentLayersCommandsTest\|DrumRackPadsTest\|ScriptBindingsTest\|HybridTrackInstrumentRoleTest\|SamplerTakeGuiTest\|SlicerTSampleSwapGuiTest\|DrumRackPanelTest)$" -j2` (family.log; build-family.log EXIT 0) | **0** | 12 of 12 passed |
+| GUI harness + screenshot | `Q359_SCREENSHOT=<logs>/refused-drop-instrument-window.png ctest -R "^InstrumentLoadRefusalGuiTest$" --output-on-failure` (gui-harness.log) | **0** | PNG written by the product's `window.screenshot` (sha256 `a93c680b8fd228dd7a767890bfab2893e8e50ea61da334abeb372c8e0e5041e8`): the instrument window after the refused drop still shows the AudioFileProcessor and its own `kept.wav` (sample length 2000 ms), not the dropped `dropped.q359` |
 
-### The two failing family tests are not caused by this change
-
-`ArrangingCatchUpTest::newDocumentsCarryTheirTypesTemplate` ("the mastering template could not be written to
-/home/kruzzzzy/.cache/ArrangingCatchUpTest/...") and four `PluginPortsMigrationTest` functions (`malletsVoiceLimit*`,
-`slice8PluginsAreLiveAndExact`: malletsstk rendered silence; `nonRealtimeLadspaEffectsAreInvalid`: SWH Decimator fixture not
-loaded) fail identically with the whole product change reversed and rebuilt (`4b-baseline-family.log`, ctest EXIT 8, the same five
-FAIL lines) and with it applied (`4bf-family-test.log`). They are environment failures on this box (cache directory, missing
-STK/SWH data), not regressions. `InstrumentTrackRenderPathTest` failed (7 slots) in my first family run because it relies on a
-refused FIRST load answering a placeholder; that contract is kept and it passes (`4bf-family-test.log`). No existing test was edited.
+Round-1 evidence (the swap itself) is in `.../Q050-359-forward.r1/logs`: RED `InstrumentLoadRefusalTest` exit 8 / GREEN exit 0, the
+mutation (candidate stream not retained -> `InstrumentLatencyPdcTest` SIGSEGV and
+`anAcceptedLoadKeepsItsOwnStreamAcrossTheOldTeardown` FAIL), and the 24-test family (22 pass; `ArrangingCatchUpTest` and
+`PluginPortsMigrationTest` fail on this box with the whole change reversed too - cache directory, missing STK/SWH data - not regressions).
 
 ## Gates
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`, unpiped; see the end of this report for the
-final run (`gates-3.log`). The first run (`gates-1.log`, EXIT=1) failed only because the new test file and this report were not
-yet tracked.
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`, unpiped; the final run is in
+`gates-final.log` and `submit_check.py` in `submit-check.log` (results at the end of this report).
 
 ## Self-check
 
-1. **Each new test FAILS with the product change reverted, then PASSES restored.** Reversed (`git apply -R fix.patch`, rebuilt):
-   `ctest -R "^InstrumentLoadRefusalTest$"` EXIT=8, two FAIL lines (`4bf-red-test.log`). Restored (`git apply fix.patch`, rebuilt):
-   EXIT=0 (`4bf-green-test.log`). The three other slots are guards that pass in both states and say so in the table.
-2. **Every acceptance criterion has a test I ran.** Refusal keeps instrument and name: `aRefusedLoadKeepsTheInstrumentAndItsName`
-   (red 8 / green 0). Refusal keeps stream and latency: `aRefusedLoadLeavesTheLiveStreamAndLatency` (red 8 / green 0). Accepted load
-   keeps its own stream: `anAcceptedLoadKeepsItsOwnStreamAcrossTheOldTeardown` and `InstrumentLatencyPdcTest` (green 0; mutation: fail
-   and SIGSEGV). First-load placeholder and empty request: two guard slots (green 0).
-3. **Undo and commands.** No command added or changed, and `loadInstrument` records no journal step before or after (it is the engine
-   operation under `plugin.load`, whose own step is unchanged). Nothing here has a reversibility class to declare.
-4. **Audio thread.** The only audio-path function touched is `InstrumentPlayHandle::play` (src/core/InstrumentPlayHandle.cpp): it gains
-   `instrumentTrack->suspendsStreamOf(m_instrument)`, one relaxed atomic load and a compare, then returns early. No allocation, free,
-   lock, wait, I/O or signal. `isFromTrack`, `retainStreamOf`, `trialInstrument`, `adoptInstrument`, `Instrument::reportLatency` and
-   `~Instrument` run on the control/GUI thread (the latency stores are atomics the audio thread only reads, as before). Local TSan does
-   not run on this box; the argument is: the retention pointer has one writer (the control thread), the audio thread only reads it
-   relaxed and only compares it, so a stale read lets one more period of the old stream play or silences the candidate one period early.
-5. **Old projects and saved data.** Untouched: project load/preset load (`loadTrackSpecificSettings`, `replaceInstrument`) call
-   `Instrument::instantiate` directly and never `loadInstrument`; no format, XML attribute or default changed, so there is nothing new to
-   round-trip. `HybridTrackInstrumentRoleTest`, `ScriptBindingsTest`, `InstrumentLayersCommandsTest`, `ControlPluginBusesTest`,
-   `SessionTuningTest` pass (4bf-family-test.log).
-6. **Edge cases walked.** Refused with a live instrument; refused first load; empty request; accepted replacement over a hosted
-   instrument whose destructor sweeps the track's streams (the finding's case); a refused candidate that is a real plug-in (its
-   destructor sweep is held off by the live instrument's retention, any leftover stream is removed); latency of the live instrument
-   through a refusal and of the candidate through an adoption; the 18 call sites. Not exercised for lack of a module that declines in
-   this build: a real plug-in candidate with `unavailableReason()` set (covered by the same `requestWasMet` branch the Dummy takes, but
-   not driven), and the GUI file-drop paths (no GUI file changed).
-7. **GUI test.** Not applicable: no file under `src/gui` or any `*View|Dialog|Widget|Editor|Gui` plug-in file changed (the commit
-   `a85bf4fd73` that did was superseded by `c1dab1c14a`). The check reports it as a warning for a Q050-* unit; the user-facing action
-   (Replace Instrument) reaches `loadInstrument` through `plugin.load` (`ControlCommandsPlugin.cpp:230`), unchanged.
-8. **Portability.** `std::atomic`, `dynamic_cast`, RAII only; no Qt-6-only API, no windows.h, no std::filesystem. The test uses
-   `qputenv`, `QTest`, `QString::fromUtf8` (Qt 5.15 has all of them).
+1. **Each new test FAILS with the product change reverted, then PASSES restored.** Reversed round-2 diff, rebuilt:
+   `ctest -R "^InstrumentLoadRefusalGuiTest$"` EXIT=8, three FAIL lines (`red-gui-test.log`). Restored: EXIT=0 (`green-tests.log`). The
+   fourth slot is a guard that passes in both states and says so in the table. The round-1 test pair is unchanged (red 8 / green 0).
+2. **Every acceptance criterion has a test I ran.** Refusal keeps instrument, name, stream, latency: `InstrumentLoadRefusalTest` (round 1).
+   Accepted load keeps its own stream: `anAcceptedLoadKeepsItsOwnStreamAcrossTheOldTeardown`, `InstrumentLatencyPdcTest`. A refused
+   replacement does not overwrite the kept instrument's data: `aRefusedDropLeavesTheSamplersSample`,
+   `aRefusedBrowserLoadLeavesTheSamplersSample` (red 8 / green 0). `plugin.load` reports a refusal for a same-module device:
+   `pluginLoadReportsARefusalForTheSameModule` (red 8 / green 0). The accepted path is not broken:
+   `anAcceptedBrowserLoadStillReachesTheModule`.
+3. **Undo and commands.** No command added or changed in its schema; `plugin.load` keeps its `reversible:false` snapshot-only
+   transaction and now reaches it only on a real success. `loadInstrument` records no journal step before or after. No reversibility
+   class changes.
+4. **Audio thread.** Round 2 touches no audio-thread code. The only audio-path function changed in the unit is still
+   `InstrumentPlayHandle::play` (round 1): one relaxed atomic load and a compare, then an early return; no allocation, free, lock,
+   wait, I/O or signal. The new `refused` out-parameter is written and read on the control/GUI thread inside `loadInstrument`, and
+   `noteInstantiationFailure` is a control-thread call (as it already was for the Audio Unit path).
+5. **Old projects and saved data.** Untouched: project and preset load call `Instrument::instantiate` directly, never `loadInstrument`;
+   no format, attribute or default changed. The fixture module's `lastfile` attribute is test-only and never installed.
+6. **Edge cases walked.** Refused with a live instrument; refused first load (placeholder, `refused` true); empty request (honoured,
+   `refused` false); accepted replacement over a sweeping hosted instrument; the same-module refusal (the finding's two-CLAP case,
+   built as two instances of one module name); refused drop onto the real window; refused browser load; accepted browser load.
+   Not exercised: a real CLAP/VST3 binary missing from disk (the fixture drives the same `unavailableReason()` branch those wrappers
+   use) and a drop through a real mouse drag (the test sends the same `QDragEnterEvent`/`QDropEvent` the platform delivers).
+7. **GUI test.** `src/gui` changed, so: `InstrumentLoadRefusalGuiTest` drives the real `InstrumentTrackWindow` with a drop event and
+   the real `FileBrowserTreeWidget::handleFile` (through the `LMMS_TESTING` seam), and saves a screenshot of the instrument window
+   after the refused drop (`refused-drop-instrument-window.png`, sha256 in the proof manifest). It runs under the offscreen platform.
+8. **Portability.** `std::atomic`, RAII and an optional out-parameter only; the test uses `qputenv`, `QDropEvent`, `QDomDocument`
+   and the `QTemporaryDir`/`QFile::copy` plug-in directory pattern, with module file names matched with and without the `lib` prefix
+   so it also works where plug-ins are `.dll` or `.dylib`.
 
 ## Other findings
 
-* `loadInstrument(piakn.info.name(), ...)` in `FileBrowser.cpp:1023`, `TrackContainerView.cpp:615` and `InstrumentTrackWindow.cpp:606` is
-  called with an EMPTY name when no plug-in supports the dropped file's extension; an empty request is honoured (it is what the pattern
-  store asks for), so that GUI path still replaces the live instrument with the placeholder. It is the same class of bug but needs a GUI
-  change (check `piakn.info.isNull()` first), so it was left out of this unit.
-* `ArrangingCatchUpTest` and `PluginPortsMigrationTest` fail on this box with or without this change (see above).
+* `loadInstrument(piakn.info.name(), ...)` in `FileBrowser.cpp`, `TrackContainerView.cpp` and `InstrumentTrackWindow.cpp` is called
+  with an EMPTY name when no plug-in supports the dropped file's extension; an empty request is honoured (the pattern store depends
+  on it), so that GUI path still replaces the live instrument with the placeholder. Same class of bug, different trigger (no refusal
+  involved); left out of this unit.
+* `ArrangingCatchUpTest` and `PluginPortsMigrationTest` fail on this box with or without this change.
 * A candidate built beside the live instrument still shares the track's `InstrumentOutputBuses`/mixer registration with it for the
-  duration of the trial; none of the in-tree hosted instruments was observed to misbehave (InstrumentLatencyPdcTest, Vst3InstrumentIntegrationTest).
+  duration of the trial; none of the in-tree hosted instruments was observed to misbehave.
+* `Q359_SCREENSHOT` (an absolute `.png` path) is read only by the new GUI test; unset, it does nothing.
 
-Delegation: Haiku ran the first RED build/test attempts (it found that the new test target had not been generated, then ran the build
-and the RED test); I used four of its five starts on those first runs and did the later long rebuild-and-run loops directly.
+Delegation: round 2 used no Haiku start and no DeepSeek call - the builds, the RED/GREEN runs, the family run and the screenshot were
+all run directly. Round 1 used Haiku only for its first RED/GREEN build-and-test attempts (see the round-1 logs); no DeepSeek call was
+made in either round.
 
 ## Final gate run
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-3.log 2>&1; echo EXIT=$?` printed `EXIT=0`:
-fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS,
-complexity PASS (no new item in my files), file-length PASS (no new item in my files); `RESULT: PASS`.
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-final.log 2>&1; echo EXIT=$?` printed `EXIT=0`:
+fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity (no new item; the
+first run, EXIT=1, flagged `loadInstrument` in `ControlCommandsPlugin.cpp` at CCN 11, fixed by splitting out `loadWasRefused` and
+`instrumentRefusal`) and file-length all PASS; `RESULT: PASS`. `submit_check.py`: see `submit-check.log` (run after the commits).
