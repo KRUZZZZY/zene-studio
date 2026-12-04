@@ -37,6 +37,7 @@
 #include "Engine.h"
 #include "MidiClient.h"
 #include "MidiPort.h"
+#include "ShellSelection.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackMixModels.h"
@@ -286,6 +287,10 @@ void McuSurface::sendStrip(int strip)
 	sendLed(mcu::Kind::Mute, strip, track != nullptr && track->isMuted());
 	sendLed(mcu::Kind::Solo, strip, track != nullptr && track->isSolo());
 	sendLed(mcu::Kind::Rec, strip, track != nullptr && routeArmed(track));
+	// The Select LED shows the selection the Select button itself sets: window.select writes the
+	// Inspector's selection, and a click on a track header writes the same one, so the surface keeps
+	// no idea of its own about what is selected.
+	sendLed(mcu::Kind::Select, strip, track != nullptr && gui::ShellSelection::instance()->track() == track);
 }
 
 void McuSurface::sendFeedback()

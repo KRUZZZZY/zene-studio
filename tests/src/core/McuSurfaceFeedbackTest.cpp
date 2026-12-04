@@ -40,6 +40,7 @@
 #include "McuSurface.h"
 #include "MidiEvent.h"
 #include "MultiTrackRecorder.h"
+#include "ShellSelection.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackMixModels.h"
@@ -53,6 +54,15 @@ mcu::Input press(mcu::Kind kind, int strip = -1, int value = 0) { return mcu::In
 
 int eventsOut(const McuSurface* surface) { return surface->state().value(QStringLiteral("events_out")).toInt(); }
 int eventsIn(const McuSurface* surface) { return surface->state().value(QStringLiteral("events_in")).toInt(); }
+
+//! The feedback pass the timer would run on its next tick, run here instead of waited for. No event
+//! loop turns inside a test slot, so the 40 ms timer cannot interleave and a count of what changed is
+//! exact. The returned count is the surface's events_out after the pass.
+int settle(McuSurface* surface)
+{
+	surface->sendFeedback();
+	return eventsOut(surface);
+}
 
 } // namespace
 
@@ -88,6 +98,8 @@ private slots:
 
 	void cleanup()
 	{
+		// The selection is application-wide state: leave none behind for the next test.
+		gui::ShellSelection::instance()->setTrack(nullptr);
 		McuSurface::disconnect();
 		qDeleteAll(m_tracks);
 		m_tracks.clear();
@@ -262,6 +274,47 @@ private slots:
 		const int afterLed = eventsOut(m_surface);
 		QTest::qWait(150);
 		QCOMPARE(eventsOut(m_surface), afterLed);
+	}
+
+	//! The Select button's LED follows the selection the Inspector follows: set here exactly as a
+	//! track-header click, window.select and the surface's own Select button set it. One LED changes
+	//! when the selection moves - the one lit strip goes dark and the next lights - and nothing is
+	//! sent while the selection stays put.
+	void theSelectLedFollowsTheSelection()
+	{
+		Track* const first = m_surface->stripTrack(1);
+		Track* const second = m_surface->stripTrack(2);
+		QVERIFY(first != nullptr && second != nullptr);
+		gui::ShellSelection* const selection = gui::ShellSelection::instance();
+		selection->setTrack(nullptr);
+		const int sent = settle(m_surface);  // every strip's state once
+		QCOMPARE(settle(m_surface), sent);   // then quiet: nothing changed, nothing sent
+		selection->setTrack(first);
+		QCOMPARE(settle(m_surface), sent + 1);  // strip 1's Select LED, lit
+		QCOMPARE(settle(m_surface), sent + 1);  // and it stays lit without another event
+		selection->setTrack(second);
+		QCOMPARE(settle(m_surface), sent + 3);  // strip 1 dark, strip 2 lit
+		selection->setTrack(nullptr);
+		QCOMPARE(settle(m_surface), sent + 4);  // the lit LED goes dark again
+	}
+
+	//! A bank move re-sends every strip, and the Select LED lands on the strip the selected track moved
+	//! to: after paging, the selection is one strip left of where the same track was, so moving it one
+	//! track on changes two LEDs, not none.
+	void theSelectLedFollowsTheTrackAcrossABankMove()
+	{
+		Track* const second = m_surface->stripTrack(1);
+		Track* const third = m_surface->stripTrack(2);
+		QVERIFY(second != nullptr && third != nullptr);
+		gui::ShellSelection* const selection = gui::ShellSelection::instance();
+		selection->setTrack(second);
+		settle(m_surface);
+		m_surface->setBank(1);  // strip 0 now drives `second`
+		QVERIFY(m_surface->stripTrack(0) == second);
+		const int sent = settle(m_surface);  // the bank change re-sends every strip, LED included
+		QCOMPARE(settle(m_surface), sent);   // and then it stays quiet: the LED is already right
+		selection->setTrack(third);
+		QCOMPARE(settle(m_surface), sent + 2);  // strip 0 dark, strip 1 lit
 	}
 
 	void theStateNamesTheConnectedPortsAndStrips()
