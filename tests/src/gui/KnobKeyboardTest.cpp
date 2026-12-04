@@ -976,6 +976,53 @@ private slots:
 		QVERIFY(!readout->isVisible());
 	}
 
+	//! The QPixmap overload's knob is the handle: its height decides where a press grabs the knob instead of setting
+	//! the level. A 100 px knob grabs at a y that the default 30 px knob and a short 8 px one leave below them, so a
+	//! constructor that never takes the pixmap's size (m_knobSize kept at the default) grabs nowhere (new-p23-92).
+	void aCustomKnobPixmapSizesTheFadersHandle()
+	{
+		const QPoint press(10, 95);  // near the bottom of the 116 px fader, inside a 100 px knob
+		QPixmap tallKnob(12, 100);
+		tallKnob.fill(Qt::white);
+		QPixmap shortKnob(12, 8);
+		shortKnob.fill(Qt::white);
+
+		FloatModel tallLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Tall"));
+		FloatModel shortLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Short"));
+		FloatModel plainLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Plain"));
+		QWidget window;
+		auto* tall = new Fader(&tallLevel, QStringLiteral("Tall"), &window, tallKnob);
+		auto* shortFader = new Fader(&shortLevel, QStringLiteral("Short"), &window, shortKnob);
+		auto* plain = new Fader(&plainLevel, QStringLiteral("Plain"), &window);
+		int x = 0;
+		for (Fader* fader : {tall, shortFader, plain})
+		{
+			fader->setGeometry(x, 0, 23, 116);
+			x += 30;
+		}
+		window.resize(x, 116);
+		window.show();
+		QApplication::processEvents();
+
+		QTest::mousePress(tall, Qt::LeftButton, Qt::NoModifier, press);
+		QTest::mouseRelease(tall, Qt::LeftButton, Qt::NoModifier, press);
+		QCOMPARE(tallLevel.value(), 1.f);  // on the knob: the press grabs it and only a drag moves the value
+
+		for (Fader* fader : {shortFader, plain})
+		{
+			QTest::mousePress(fader, Qt::LeftButton, Qt::NoModifier, press);
+			QTest::mouseRelease(fader, Qt::LeftButton, Qt::NoModifier, press);
+		}
+		QVERIFY2(shortLevel.value() < 1.f, "a press below the short knob sets the level");
+		QVERIFY2(plainLevel.value() < 1.f, "the default knob still leaves this press below it");
+
+		// The evidence picture for proof.json, enlarged 4x and taken only when the harness asks for it.
+		if (const QByteArray shot = qgetenv("ZENE_TEST_FADER_SHOT"); !shot.isEmpty())
+		{
+			window.grab().scaled(window.width() * 4, window.height() * 4).save(QString::fromLocal8Bit(shot));
+		}
+	}
+
 private:
 	static SimpleTextFloat* visibleTextFloat()
 	{
