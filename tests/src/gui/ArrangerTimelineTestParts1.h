@@ -444,6 +444,50 @@ void ArrangerTimelineTest::theChordTrackIsDrawnInItsLane() {
 	QTRY_VERIFY(lanes->laneRect(Lane::Chords).isEmpty());
 	QTRY_COMPARE(lanes->height(), without);
 }
+/*! Cluster new-p17-214: the description a screen reader reads for the ruler lanes named sections, markers and tempo
+ *  and their actions, but never the chord lane or its click-to-seek. The text names the chords and what a click on
+ *  one does; the click itself moves the play position to where the chord starts. Like the other three lanes the
+ *  chords stay described while the lane takes no room or is hidden: the description says what the widget can show,
+ *  and the lanes' menu brings it back. */
+void ArrangerTimelineTest::theChordLaneIsInTheAccessibleDescription() {
+	auto* lanes = m_editor->findChild<ArrangerRulerLanes*>();
+	QVERIFY(lanes != nullptr);
+	using Lane = ArrangerRulerLanes::Lane;
+	const int without = lanes->height();
+	QVERIFY(run(QStringLiteral("chord.set"), {{QStringLiteral("pos"), 2 * Bar}, {QStringLiteral("chord"), QStringLiteral("Major")},
+		{QStringLiteral("root"), 7}, {QStringLiteral("length"), 2 * Bar}}).ok);
+	QTRY_VERIFY(!lanes->laneRect(Lane::Chords).isEmpty());
+	QTRY_COMPARE(lanes->height(), without + lanes->laneRect(Lane::Chords).height());
+
+	const QString description = lanes->accessibleDescription();
+	QVERIFY2(description.contains(QStringLiteral("chord"), Qt::CaseInsensitive), qPrintable(description));
+	QVERIFY2(description.contains(QStringLiteral("play position")), qPrintable(description));
+	for (const char* named : {"section", "marker", "tempo"}) { QVERIFY2(description.contains(QLatin1String(named), Qt::CaseInsensitive), qPrintable(description)); }
+
+	// What the description promises: a click on a chord moves the play position to where the chord starts.
+	const QRect lane = lanes->laneRect(Lane::Chords);
+	const int x = m_editor->timeLine()->markerX(TimePos(3 * Bar));
+	QTest::mouseClick(lanes, Qt::LeftButton, Qt::NoModifier, QPoint(x, lane.center().y()));
+	QCOMPARE(Engine::getSong()->getPlayPos().getTicks(), 2 * Bar);
+	// The proof picture the report names, off by default like GUI_1201_PROOF_PNG: the lane the finding is about.
+	if (qEnvironmentVariableIsSet("GUI_P17_214_PROOF_PNG"))
+	{
+		const QString path = qEnvironmentVariable("GUI_P17_214_PROOF_PNG");
+		QVERIFY2(lanes->grab().save(path, "PNG"), qPrintable(path));
+	}
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the seek
+
+	// An empty chord track takes the lane's room, not its description: the reader is told what may appear.
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the chord
+	QTRY_VERIFY(lanes->laneRect(Lane::Chords).isEmpty());
+	QCOMPARE(lanes->accessibleDescription(), description);
+
+	// Hiding the lane is the preference, not the description: it still names the lane the menu brings back.
+	QVERIFY(run(QStringLiteral("arrangement.ruler_lanes"), {{QStringLiteral("chords"), false}}).ok);
+	QVERIFY(lanes->laneRect(Lane::Chords).isEmpty());
+	QCOMPARE(lanes->accessibleDescription(), description);
+	QVERIFY(run(QStringLiteral("arrangement.ruler_lanes"), {{QStringLiteral("chords"), true}}).ok);
+}
 void ArrangerTimelineTest::aRulerWithEveryLaneHiddenKeepsItsContextMenuReachable() {
 	auto* lanes = m_editor->findChild<ArrangerRulerLanes*>();
 	QVERIFY(lanes != nullptr);

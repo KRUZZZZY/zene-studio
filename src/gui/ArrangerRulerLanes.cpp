@@ -131,7 +131,7 @@ ArrangerRulerLanes::ArrangerRulerLanes(SongEditor* editor) :
 {
 	setObjectName(QStringLiteral("arrangerRulerLanes"));
 	setAccessibleName(tr("Ruler lanes"));
-	setAccessibleDescription(tr("Sections, markers and tempo along the song; click a section to select it, drag it to move its material on every track, click a marker to jump there; double-click either to zoom to it"));
+	setAccessibleDescription(tr("Sections, markers, tempo and chords along the song; click a section to select it, drag it to move its material on every track, click a marker to jump there, click a chord to move the play position to where it starts; double-click a section or a marker to zoom to it"));
 	setFocusPolicy(Qt::NoFocus);
 	setMouseTracking(true);
 	if (auto* box = qobject_cast<QVBoxLayout*>(editor->layout())) { box->insertWidget(box->indexOf(editor->timeLine()) + 1, this); }

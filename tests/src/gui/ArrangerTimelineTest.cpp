@@ -272,6 +272,11 @@ private slots:
 	//! chord, follows a chord set and an undo without a signal, and a click on a chord seeks there.
 	void theChordTrackIsDrawnInItsLane();
 
+	//! Cluster new-p17-214: the lanes' accessible description named sections, markers and tempo only, so a
+	//! screen reader user with the chord lane on screen was told nothing about the lane or its click. It names
+	//! the chords and what a click on one does, and a click really moves the play position there.
+	void theChordLaneIsInTheAccessibleDescription();
+
 	//! Hiding every lane keeps the ruler on screen as a strip: its context menu is the only in-UI way to show a lane
 	//! again, and a hidden ruler takes no right-click.
 	void aRulerWithEveryLaneHiddenKeepsItsContextMenuReachable();
