@@ -39,10 +39,15 @@ The assignment is therefore a trivially copyable, fixed-size copy of about 3.6 K
 comment already accounts for a copy of this size on the audio thread (`include/TempoMap.h:280-281`, "one
 fixed 128-event copy (about 3 KiB on the stack)").
 
-## Evidence run this session
+## Evidence run this session (round 2)
+
+Round 1 was sent back because its second session ended without a commit. The verdict is unchanged. In
+round 2 every file:line cited in this report was re-read on the branch and still matches. The checks
+below were rerun into the r2 log folder (`logs/` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-231.r2/logs`).
+This commit carries the refreshed report.
 
 The compile-time check is a scratch file in the log folder and is not committed:
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-231.r1/logs/trivial_check.cpp`. It checks
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-231.r2/logs/trivial_check.cpp`. It checks
 `std::is_trivially_copyable_v` for `TempoMapEvent` and `TempoMap`, and
 `is_trivially_copy_assignable_v`, `is_trivially_destructible_v` and `is_nothrow_copy_assignable_v` for
 `TempoMap`.
@@ -108,9 +113,10 @@ RESULT: PASS
   - Compile-time proof of `std::is_trivially_copyable_v<TempoMap>` (logs `01-trivial-check.log` EXIT=0,
     `02-trivial-check-negative.log` EXIT=1).
 
-Delegation: Haiku ran `feature_check.py` and returned its table, which I checked against the log tail.
-Sonnet and DeepSeek were not used. This verdict needed no test, fix or build. The work was reading three
-code regions and one 8-line compile check, which was smaller than writing a request for it.
+Delegation: in round 2, Haiku ran `feature_check.py` into `logs/03-feature-check.log` and returned EXIT=0 with
+an all-PASS table, which I checked against the log tail myself. Sonnet and DeepSeek were not used. This verdict
+needed no test, fix or build. The work was re-reading the cited lines and rerunning one 8-line compile check
+and its negative control, which was smaller than writing a request for it.
 
 ## Other findings
 
