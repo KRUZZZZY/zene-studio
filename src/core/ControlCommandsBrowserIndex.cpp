@@ -55,6 +55,18 @@ namespace
 //! Files a caller who waits may have measured; a background scan measures up to BrowserIndex::MaxAnalysed.
 constexpr int WaitAnalysed = 500;
 
+//! The one folder a 'path' names, validated: an existing absolute directory.
+bool folderAt(const QString& path, QStringList* dirs, ControlResult* error)
+{
+	if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isDir())
+	{
+		*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("'path' must be an existing absolute folder"));
+		return false;
+	}
+	*dirs << QDir(path).absolutePath();
+	return true;
+}
+
 //! The folders @a args names: 'path', a root's id ('root'), or every library root that exists.
 bool foldersOf(const QJsonObject& args, QStringList* dirs, ControlResult* error)
 {
@@ -70,16 +82,7 @@ bool foldersOf(const QJsonObject& args, QStringList* dirs, ControlResult* error)
 			QStringLiteral("'path' and 'root' both name a folder: give one selector, or neither to scan every root that exists"));
 		return false;
 	}
-	if (!path.isEmpty())
-	{
-		if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isDir())
-		{
-			*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("'path' must be an existing absolute folder"));
-			return false;
-		}
-		*dirs << QDir(path).absolutePath();
-		return true;
-	}
+	if (!path.isEmpty()) { return folderAt(path, dirs, error); }
 	for (const BrowserRoot& each : browserRoots())
 	{
 		if (each.exists && (root.isEmpty() || each.id == root)) { *dirs << each.path; }

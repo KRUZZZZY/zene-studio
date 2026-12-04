@@ -17,7 +17,7 @@ Pre-fix code on this branch (base `8e48d6bd3`):
 - `src/core/ControlCommandsBrowserIndex.cpp:59-70` (before): `foldersOf()` read `path`, and when it
   was non-empty it validated it and `return true;` - the `root` was only read after that branch
   (`:69` old), so it was never consulted when a path was given.
-- `src/core/ControlCommandsBrowserIndex.cpp:101` (before: `:95`): `reindex()` validates nothing else;
+- `src/core/ControlCommandsBrowserIndex.cpp:104` (before: `:95`): `reindex()` validates nothing else;
   the first thing it does is `foldersOf(args, &dirs, &error)`, so the pair went straight to a scan of
   the folder.
 - `src/core/ControlCommandsBrowserIndex.cpp:235-238`: both keys are optional strings in the schema
@@ -37,13 +37,18 @@ FAIL!  : ControlBrowserCommandsTest::reindexRefusesTwoFolderSelectors() Compared
 
 ## The fix
 
-`src/core/ControlCommandsBrowserIndex.cpp:59-73` (one check, at the cause):
+`src/core/ControlCommandsBrowserIndex.cpp:71-90` (one check, at the cause):
 
 - `root` is read before the early return, and a request that names BOTH selectors is refused with
   `ControlErrorKind::InvalidArgs` and a message naming both keys
-  (`"'path' and 'root' both name a folder: give one selector, or neither to scan every root that exists"`).
-  The check runs before either selector is resolved, so a refused request scans nothing, validates
-  neither folder nor root, and leaves the index exactly as it was.
+  (`"'path' and 'root' both name a folder: give one selector, or neither to scan every root that exists"`,
+  `:77-84`). The check runs before either selector is resolved, so a refused request scans nothing,
+  validates neither folder nor root, and leaves the index exactly as it was.
+- The single-folder validation moved one function out, `folderAt()`
+  (`src/core/ControlCommandsBrowserIndex.cpp:58-67`, unchanged logic and message): the added branch
+  took `foldersOf()` from CCN 9 to CCN 11, over the gate's target of 10
+  (`logs/submit-check-1.log`), and the extraction puts it back at 9 while `folderAt()` is CCN 3.
+  Behaviour is identical: same validation, same `NotFound` message, same absolute path.
 - Everything else is unchanged: `path` alone scans that folder (validated as before), `root` alone
   scans that root (unknown id still `NotFound`), neither scans every existing root. The schema and
   the command description are untouched, so the `ControlCommandsSnapshot` canary does not move and
@@ -51,7 +56,7 @@ FAIL!  : ControlBrowserCommandsTest::reindexRefusesTwoFolderSelectors() Compared
 
 ## Siblings and callers checked
 
-- `foldersOf()` has exactly one caller, `reindex()` (`src/core/ControlCommandsBrowserIndex.cpp:101`).
+- `foldersOf()` has exactly one caller, `reindex()` (`src/core/ControlCommandsBrowserIndex.cpp:104`).
 - The GUI calls `browser.reindex` with `features` only (`src/gui/BrowserSearchView.cpp:281`, `:293`);
   no GUI path can name both selectors, so the new refusal cannot fire on a user action.
 - Every existing test call to `browser.reindex` uses `path` alone (`LibraryBrowserTest.cpp:362,372`,
@@ -107,7 +112,9 @@ The slot lives in a new companion file because the slot pushed
 pattern - declarations in the test class, definitions in a companion header included at its end -
 brings it back under the limit with margin; the small pre-existing index slot
 `indexQueryRejectsNonStringTags` moved with it (same library-index command family). The new file is
-registered in `tests/fork-sources.txt:806`.
+registered in both scope manifests, `tests/fork-sources.txt:806` and `tests/all-sources.txt:2964`
+(each is the byte-exact output of its own `git ls-files` recipe; a file added to one only fails the
+reproduction gate, which the first `submit_check.py` run showed).
 
 ## Commands and exit codes
 
@@ -120,28 +127,39 @@ Every command ran inside the worktree; test commands from `build/tests`.
 | 2 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` (RED) | **8** - `reindexRefusesTwoFolderSelectors` fails on `both.ok: 1` | `test-1-red.log` |
 | 3 | `cmake --build build --target ControlBrowserCommandsTest -j4` (after the fix) | 0 | `build-2.log` |
 | 4 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` (GREEN) | 0 - 15 passed | `test-2-green.log` |
-| 5 | `git diff -- src/core/ControlCommandsBrowserIndex.cpp > <logs>/fix.patch` | 0 (`DIFF_EXIT=0`) | `proof-4b-final.log` |
-| 6 | `git apply -R <logs>/fix.patch` | 0 (`APPLY_REVERSE_EXIT=0`) | `proof-4b-final.log` |
-| 7 | `cmake --build build --target ControlBrowserCommandsTest -j4` (reverted) | 0 | `build-8-red-final.log` |
-| 8 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` (reverted) | **8** - `FAIL!` at `ControlBrowserCommandsTestParts1.h(41)`, `both.ok: 1` | `test-10-red-final.log` |
-| 9 | `git apply <logs>/fix.patch` | 0 (`APPLY_FORWARD_EXIT=0`) | `proof-4b-final.log` |
-| 10 | `cmake --build build --target zene ControlBrowserCommandsTest -j4` (restored) | 0 - `zene` relinked (binary 10:23:54, object 10:23:48) | `build-9-green-final.log` |
-| 11 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` (restored) | 0 | `test-11-green-final.log` |
-| 12 | `ctest -R '^(ControlBrowserCommandsTest\|BrowserTempoKeyTest\|BrowserCatalogTest\|BrowserCollectionStoreWriteTest\|LibraryBrowserTest\|LibraryMenusTest)$' --output-on-failure` | 0 - 6/6 passed | `test-12-family-final.log` |
-| 13 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 - every gate PASS (table below) | `gates-3.log` |
+| 5 | `cmake --build build --target ControlBrowserCommandsTest BrowserCatalogQueryTest BrowserTempoKeyTest BrowserCatalogTest LibraryBrowserTest LibraryMenusTest BrowserCollectionStoreWriteTest -j4` | 0 | `build-3-tests.log` |
+| 6 | `ctest -R 'Browser\|Library' --output-on-failure` (family, first run) | 8 - the six reindex callers pass; `BrowserCatalogQueryTest` fails on the tag store (pre-existing, see Other findings) | `test-4-family.log` |
+| 7 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (first) | 1 - `file-length` NEW: `ControlBrowserCommandsTest.cpp` 528 code lines | `gates-1.log` |
+| 8 | same, after moving the slot alone | 1 - 502 code lines | `gates-2.log` |
+| 9 | same, after moving the small index slot too | 0 - every gate PASS | `gates-3.log` |
+| 10 | `git commit` of the fix, test, registration and report (`7a062e9c4`) | 0 | `commit-1.log` |
+| 11 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-275` (first) | 1 - complexity CCN 11 on `foldersOf`, and the new header missing from `tests/all-sources.txt` | `submit-check-1.log` |
+| 12 | `cmake --build build --target zene ControlBrowserCommandsTest -j4` (after the `folderAt` split and the manifest entry) | 0 | `build-10-refactor.log` |
+| 13 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` | 0 | `test-13-refactor-green.log` |
+| 14 | `git diff HEAD~1 -- src/core/ControlCommandsBrowserIndex.cpp > <logs>/fix.patch` | 0 (`DIFF_FROM_PREFIX_EXIT=0`) | `proof-4b-final2.log` |
+| 15 | `git apply -R <logs>/fix.patch` (pre-fix product code) | 0 (`APPLY_REVERSE_EXIT=0`) | `proof-4b-final2.log` |
+| 16 | `cmake --build build --target ControlBrowserCommandsTest -j4` (reverted) | 0 | `build-11-red-final2.log` |
+| 17 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` (reverted) | **8** - `FAIL!` at `ControlBrowserCommandsTestParts1.h(41)`, `both.ok: 1` | `test-14-red-final2.log` |
+| 18 | `git apply <logs>/fix.patch` (restored) | 0 (`APPLY_FORWARD_EXIT=0`) | `proof-4b-final2.log` |
+| 19 | `cmake --build build --target zene ControlBrowserCommandsTest -j4` (restored) | 0 | `build-12-green-final2.log` |
+| 20 | `ctest -R '^ControlBrowserCommandsTest$' --output-on-failure` (restored) | 0 - 15 passed | `test-15-green-final2.log` |
+| 21 | `ctest -R '^(ControlBrowserCommandsTest\|BrowserTempoKeyTest\|BrowserCatalogTest\|BrowserCollectionStoreWriteTest\|LibraryBrowserTest\|LibraryMenusTest)$' --output-on-failure` | 0 - 6/6 passed | `test-12-family-final.log` |
+| 22 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (final) | 0 - every gate PASS (table below) | `gates-5.log` |
 
-Steps 5-11 were run twice: once with the slot inline (`proof-4b.log`, `build-4-reverted.log`,
-`test-6-red-reverted.log` EXIT 8, `build-5-restored.log`, `test-7-green-restored.log` EXIT 0) and
-again after the Parts split, so the recorded proof matches the final files. In the reverted run of
-step 8 the slot fails at the first assertion (`both.ok` was 1), not at a build error: the test
-compiles against both versions.
+Steps 14-20 use `HEAD~1` because the fix was committed (#10) before the reverse proof was repeated;
+`git diff` alone would have reversed only the later `folderAt` split, not the refusal itself. The
+patch still covers the whole product change: reversing it restores the pre-fix `foldersOf()` with
+its early `return true;` (verified in the worktree before the RED build), and the RED slot fails on
+the first assertion, not on a build error. Earlier passes of the same proof are kept as
+`proof-4b.log` (slot inline), `proof-4b-final.log` (after the Parts split) and their builds/tests,
+so every stage the test went through has its own RED/GREEN pair.
 
 ## Gate table
 
-`python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` - exit 0 (`logs/gates-3.log`):
+`python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` - exit 0 (`logs/gates-5.log`):
 
 ```
-feature-check kads-new-p17-275 (base 8e48d6bd3, 4 changed files; logs in .../build/feature-check)
+feature-check kads-new-p17-275 (base 8e48d6bd3, 7 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -156,10 +174,11 @@ EXIT=0
 
 ## Files
 
-- `src/core/ControlCommandsBrowserIndex.cpp` (the fix)
+- `src/core/ControlCommandsBrowserIndex.cpp` (the fix: the pair refusal and the `folderAt` split)
 - `tests/src/core/ControlBrowserCommandsTest.cpp` (declaration + include of the companion)
 - `tests/src/core/ControlBrowserCommandsTestParts1.h` (new: the regression slot and the moved index slot)
-- `tests/fork-sources.txt` (registers the new test file)
+- `tests/fork-sources.txt` (registers the new test file in the fork scope)
+- `tests/all-sources.txt` (registers it in the whole-tree scope; both manifests derive from `git ls-files`)
 - `docs/qwen-fixes-2026-10/cluster-new-p17-275.md` (this report)
 
 ## Other findings (not fixed here)
@@ -183,24 +202,29 @@ EXIT=0
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-  Reverted (`git apply -R <logs>/fix.patch`, `APPLY_REVERSE_EXIT=0`), rebuilt (`build-8-red-final.log`
-  EXIT 0), `ctest -R '^ControlBrowserCommandsTest$'` -> **EXIT 8**, the slot fails with
-  `Actual (both.ok): 1 / Expected (false): 0` at `ControlBrowserCommandsTestParts1.h(41)`
-  (`logs/test-10-red-final.log`). Restored (`git apply <logs>/fix.patch`,
-  `APPLY_FORWARD_EXIT=0`), rebuilt (`build-9-green-final.log` EXIT 0), the same ctest ->
-  **EXIT 0** (`logs/test-11-green-final.log`).
+  Reverted (`git diff HEAD~1 -- src/core/ControlCommandsBrowserIndex.cpp > <logs>/fix.patch`
+  `DIFF_FROM_PREFIX_EXIT=0`; `git apply -R <logs>/fix.patch` `APPLY_REVERSE_EXIT=0`), rebuilt
+  (`build-11-red-final2.log` EXIT 0), `ctest -R '^ControlBrowserCommandsTest$'` -> **EXIT 8**, the
+  slot fails with `Actual (both.ok): 1 / Expected (false): 0` at
+  `ControlBrowserCommandsTestParts1.h(41)` (`logs/test-14-red-final2.log`). Restored
+  (`git apply <logs>/fix.patch` `APPLY_FORWARD_EXIT=0`), rebuilt (`build-12-green-final2.log`
+  EXIT 0), the same ctest -> **EXIT 0**, 15 passed (`logs/test-15-green-final2.log`). The
+  `HEAD~1` base is deliberate: the fix was committed before this pass, so a plain `git diff` would
+  have reversed only the later `folderAt` split (see the note under the command table).
 - **The test is deterministic; no wall-clock, sleep or race.** It sends `wait: true`, which scans
   synchronously in the calling thread, and compares `browser.index_status`'s `entries`, `built_ms`
   and `running` before and after the refused calls. No timestamps are injected because none are
   compared; no thread, poll or timer is involved. It passed on every run of the fixed binary.
 - **The fix is at the cause and complete; every caller and sibling checked.** `foldersOf()` has one
-  caller (`reindex()` at `ControlCommandsBrowserIndex.cpp:101`), and no internal caller sends both
+  caller (`reindex()` at `ControlCommandsBrowserIndex.cpp:104`), and no internal caller sends both
   selectors. The only sibling that takes both selectors is `browser.query`, whose `path`-instead-of-
   roots precedence is defined in `readQueryPath()` (`ControlBrowserSupport.cpp:121-160`) and
   `directoriesFor()` (`BrowserCatalog.cpp:405-424`); it is a different command, its stored
   collections are data, and it is left unchanged (Other findings #2). The other 28 `browser.*`
   commands take a file path, a name or no folder at all (`browser.query` alone is the selector
-  sibling); none routes into `foldersOf()`.
+  sibling); none routes into `foldersOf()`. The gate's complexity ratchet was met by moving the
+  single-folder validation into `folderAt()` (`:58-67`), so `foldersOf()` stays at its base CCN 9
+  instead of 11 - the first `submit_check.py` run is what surfaced it (`logs/submit-check-1.log`).
 - **No collateral damage.** The schema and description are untouched (both selectors remain legal;
   only the illegal pair is refused), so `commands_snapshot.json` does not move, and no saved project,
   index or collection changes: the index file format is untouched. `path` alone, `root` alone,
