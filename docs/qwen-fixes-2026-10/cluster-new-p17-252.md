@@ -85,7 +85,8 @@ Every log is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-252.r1/logs
 | dependent targets incl. `zene` | `cmake --build build --target zene CollabPolicyTest CollabPanelTest -j4` | build-6-family.log | 0 |
 | collab family | `ctest -R "^CollabTransportTest$|^CollabPolicyTest$|^CollabPanelTest$" --output-on-failure` | test-5-family.log | 0 (3/3 passed) |
 | end-to-end leave through the control socket | `ctest -R "^ControlCollab$" --output-on-failure` | test-6-controlcollab.log | 0 (1/1 passed; it drives `collab.leave` at tests/control-collab.py:176,182) |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gate-1-feature_check.log | 0 (`RESULT: PASS`; all eight gates PASS) |
+| gates, working tree | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gate-1-feature_check.log | 0 (`RESULT: PASS`; all eight gates PASS) |
+| gates, committed tree | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gate-2-post-commit.log | 0 (`RESULT: PASS`, 4 changed files, all eight gates PASS) |
 
 ## Self-check
 
@@ -118,6 +119,10 @@ Answers to the `submit_check.py` ASK items.
 
 Also checked for the Definition of done: no control command added (the `ControlCommandsSnapshot` canary is
 untouched), one honest undo step (no undo code touched), and no audio-thread code path is involved.
+
+The gates were run twice: on the working tree before the commit (`gate-1-feature_check.log`) and again on the
+committed tree (`gate-2-post-commit.log`); both printed `RESULT: PASS` with exit 0. `submit_check.py` reports
+`RESULT: PASS - submit` (submit-check-1.log).
 
 ## Other findings (not fixed here)
 
