@@ -120,7 +120,7 @@ The suite-wide run with this change keeps them identical — no new failure. My 
 
 ### Gates
 
-`FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-check.log` — **EXIT=0**:
+`FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-check.log` — **EXIT=0**, and again on the committed tree with this report in place (`.../gate-feature-check-2.log`, **EXIT=0**, same table):
 
 ```
   PASS  fork-sources            exit 0
