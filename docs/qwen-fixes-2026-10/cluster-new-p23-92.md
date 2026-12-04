@@ -82,7 +82,9 @@ case: the constructor every in-tree caller uses must keep its 30 px metrics.
 | 4b, GREEN again (log `test-5-green-restored.log`) | `cd build/tests && ctest -R KnobKeyboardTest --output-on-failure` | 0 |
 | the new slot alone, with the evidence picture (log `test-3-green-slot.log`) | `cd build/tests && ZENE_TEST_FADER_SHOT=.../logs/fader-custom-knob.png QT_QPA_PLATFORM=offscreen ./KnobKeyboardTest aCustomKnobPixmapSizesTheFadersHandle` | 0 |
 | GUI harness, the real binary (log `gui-1-mix.log`) | `QT_QPA_PLATFORM=offscreen python3 .../logs/gui-fader-driver.py $PWD/build/zene .../logs/gui-mix` | 0 |
-| gates (log `gates-1-feature-check.log`) | `FEATURE_CHECK_LOG_DIR=.../logs/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 |
+| gates, first pass (log `gates-1-feature-check.log`) | `FEATURE_CHECK_LOG_DIR=.../logs/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 |
+| gates, final tree (log `gates-2-feature-check.log`) | `FEATURE_CHECK_LOG_DIR=.../logs/feature-check-2 python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 |
+| completion check (log `submit-1.log`) | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-92` | 0 |
 
 What the RED runs printed (`test-1-red.log`, `test-4-red-reverted.log`):
 
@@ -96,9 +98,10 @@ The GREEN runs (`test-2-green.log`, `test-5-green-restored.log`) print `1/1 Test
 .... Passed` and `100% tests passed out of 1`; the slot-only run prints
 `PASS : KnobKeyboardTest::aCustomKnobPixmapSizesTheFadersHandle()` with `Totals: 3 passed, 0 failed`.
 
-Gates (`gates-1-feature-check.log`), every row PASS:
+Gates (`gates-1-feature-check.log` with the three code files, `gates-2-feature-check.log` with the
+report added), every row PASS:
 
-    feature-check kads-new-p23-92 (base 8e48d6bd3, 3 changed files; logs in .../logs/feature-check)
+    feature-check kads-new-p23-92 (base 8e48d6bd3, 4 changed files; logs in .../logs/feature-check-2)
       PASS  fork-sources            exit 0
       PASS  all-sources-reproduce   exit 0
       PASS  no-upstream-regression  exit 0
@@ -108,6 +111,16 @@ Gates (`gates-1-feature-check.log`), every row PASS:
       PASS  complexity              no new item in your files
       PASS  file-length             no new item in your files
     RESULT: PASS
+
+The completion check (`submit-1.log`), EXIT 0:
+
+    PRE-SUBMIT CHECK for new-p23-92
+      PASS  commits on the branch
+      PASS  working tree clean
+      PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-92.md
+      PASS  tests added or changed - tests/src/gui/KnobKeyboardTest.cpp
+      PASS  gates (feature_check.py)
+    RESULT: PASS - submit
 
 ## GUI evidence (the change is under src/gui)
 
