@@ -99,6 +99,8 @@ contracts as well, which is why the RED stage is a compile failure.
 | Affected ctest family | `cd build/tests && ctest -R 'ThreadPool\|FileSearch' --output-on-failure > .../logs/19-ctest-family.log 2>&1` | 0 | 2/2 passed (`ThreadPoolTest`, `FileSearchJobTest`; the latter links the object built from `src/gui/FileSearchJob.cpp`, the only caller of `enqueue`) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > .../logs/15-feature-check.log 2>&1` | 0 | `RESULT: PASS`, all eight gates PASS |
 
+`logs/17-ctest-family.log` is the same ctest family run before `FileSearchJobTest` had ever been built on this tree; it reports that target `Not Run` (exit 8) because its binary did not exist yet. `logs/18` built it (exit 0) and `logs/19` is the valid run.
+
 `logs/11-call-shapes-green.log` and `logs/12-call-shapes-green.log` are earlier runs of the same scratch
 check that failed on two dereferences in my own scratch `return` expression (`*future.get()`), not in
 the header; `logs/13` is the valid run.
