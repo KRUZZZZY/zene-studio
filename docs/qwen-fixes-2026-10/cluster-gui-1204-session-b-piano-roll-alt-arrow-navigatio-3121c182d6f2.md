@@ -106,7 +106,7 @@ product (`describe()`), not from the test.
 | GREEN test | `ctest -R NoteEditorAccessibleSchemaTest --output-on-failure` | **0** | `logs/test-8-green.log` |
 | family test (11 neighbours + the new one) | `ctest -R "TouchLayoutTest\|NoteEditorTest\|NoteGridTest\|ControlResultSchemaTest\|ControlNoteEditor\|ControlStepGrid\|StepGridPanelTest\|LaneReadoutTest\|NoteEditorFlTest\|NoteEditorStepInputTest\|AccessibilityWalkTest\|NoteEditorAccessibleSchemaTest" --output-on-failure` | **0** (12/12) | `logs/test-9-family.log` |
 | commands snapshot ctest (id surface unchanged) | `ctest -R "^ControlCommandsSnapshot$" --output-on-failure` | **0** | `logs/test-10-snapshot.log` |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** (8/8 PASS) | `logs/gates-3.log` |
+| gates (all gates, final tree) | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** (8/8 PASS) | `logs/gates-4.log` (an earlier run of the same tree staged without this report: `logs/gates-3.log`, EXIT 0, 8/8) |
 
 Earlier in the same session, before the standalone file existed, the same assertions ran as a slot of
 `tests/src/gui/TouchLayoutTest.cpp`: RED `logs/test-1-red.log` EXIT 8, GREEN `logs/test-2-green.log` EXIT 0,
@@ -144,7 +144,7 @@ image and checked it before naming it here.
 - The two inherited manifest files I changed are declared in `tests/upstream-modifications.txt` with their
   reasons (`tests/CMakeLists.txt`, `tests/all-sources.txt`); the two are the last lines of that file.
 - `src/gui/ControlCommandsNoteEditor.cpp` is already a fork source in `tests/fork-sources.txt`; no entry
-  changed. Gate `fork-sources` and `all-sources-reproduce` pass (`logs/gates-3.log` EXIT 0).
+  changed. Gate `fork-sources` and `all-sources-reproduce` pass (`logs/gates-4.log` EXIT 0).
 
 ## Self-check
 
