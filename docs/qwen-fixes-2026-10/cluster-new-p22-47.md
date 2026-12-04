@@ -116,6 +116,8 @@ test - and it is also the positive proof that the defect is not real.
 | 4 | `./OutOfProcessHostTest familiesAreClassifiedHonestly restartWithoutAClientIsRefused aFamilyWithNoClientIsRefusedTyped` (from `build/tests`) | `test-3.log` | 0 - 5 passed, 0 failed, 0 skipped |
 | 5 | gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1.log` | 0 - `RESULT: PASS`, all eight rows PASS |
 | 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-47` | `submit-check-1.log` | 0 - `RESULT: PASS - submit` (5 PASS, 0 FAIL) |
+| 7 | gates again, on the committed branch state (1 changed file, this report) | `gate-2.log` | 0 - `RESULT: PASS`, all eight rows PASS |
+| 8 | `submit_check.py` again, on the committed branch state | `submit-check-2.log` | 0 - `RESULT: PASS - submit` (5 PASS, 0 FAIL) |
 
 `git diff --stat -- src include plugins` is empty (0 lines of product diff), so step 4b
 (the reverse-patch red/green proof) has nothing to revert: there is no product change to
