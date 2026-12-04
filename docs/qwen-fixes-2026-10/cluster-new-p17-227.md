@@ -21,7 +21,7 @@ is marked incompatible and is rejected by every automation application path:
   remains in this file.
 - `src/core/AutomationLatency.cpp:284-287` - `refreshClips()` stamps that value per clip into the inactive bank
   from a mutex-held `objectsSnapshot()` copy, then publishes the bank once.
-- `include/AutomationLatency.h:56-60` - the contract: a negative clip latency marks incompatible target timing;
+- `include/AutomationLatency.h:48,62` - the contract: a negative clip latency marks incompatible target timing;
   consumers must skip that whole clip.
 - Consumers that honour it (all automation application paths found by searching `readTime(`, `shiftBlock(`,
   `latencyFrames(`):
@@ -95,7 +95,7 @@ no-tautology, doc-figures, complexity, file-length), `RESULT: PASS`.
   report). With compensation off, `sharedTargetLatency` returns 0 for every clip (AutomationLatency.cpp:138), so old
   projects (which load with compensation off, AutomationLatency.cpp:376) render exactly as before.
 - **ALREADY-FIXED evidence:** `src/core/AutomationLatency.cpp:136-148` (every target checked, mixed -> -1),
-  `include/AutomationLatency.h:56-60` (contract: negative latency = skip the whole clip), consumers above; fixing
+  `include/AutomationLatency.h:48,62` (contract: negative latency = skip the whole clip), consumers above; fixing
   commit `8308c28836` is an ancestor of HEAD (`git merge-base --is-ancestor` exit 0).
 
 Delegation: Haiku (2 starts) built `zene` + `W3EngineTest`, ran the green ctest/single-function runs, then the
