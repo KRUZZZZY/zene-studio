@@ -45,6 +45,7 @@
 #include <vector>
 
 #include <QAbstractSlider>
+#include <QAccessible>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QMenu>
