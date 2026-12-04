@@ -183,6 +183,10 @@ edit; `include/ArrangerZoom.h`, `src/gui/ArrangerZoom.cpp` and
 
 ## Self-check
 
+`submit_check.py new-p14-396` at commit `8db530c5ce`: commits on the branch PASS, working tree clean
+PASS, report PASS, tests added or changed PASS, gates PASS, `RESULT: PASS - submit`
+(`logs/submit-30-check.log`, `SUBMIT_EXIT=0`). Its five items, answered:
+
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reverted
   (rows 8-10): `git apply -R fix.patch` exit 0, build exit 0, `ctest` **exit 8** —
   `Actual (arrangerzoom::historySize()): 6` vs `Expected (history): 5`,
