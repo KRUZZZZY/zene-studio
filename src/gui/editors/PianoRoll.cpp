@@ -258,7 +258,9 @@ PianoRoll::PianoRoll() :
 	connect( markChordAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::MarkCurrentChord); });
 	connect( unmarkAllAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::UnmarkAll); });
 	connect( copyAllNotesAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::CopyAllNotesOnKey); });
-	connect(ConfigManager::inst(), &ConfigManager::valueChanged,
+	// Cluster 1563: `this` is the context object, so the connection ends with the roll (a roll destroyed before
+	// the next valueChanged left a lambda writing to freed memory - the crash a second record test hit).
+	connect(ConfigManager::inst(), &ConfigManager::valueChanged, this,
 		[this](QString const& cls, QString const& attribute, QString const& value)
 		{
 			if (!(cls == "midi" && attribute == "autoquantize"))
