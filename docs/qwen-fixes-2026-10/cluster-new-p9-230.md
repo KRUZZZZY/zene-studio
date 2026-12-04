@@ -174,6 +174,20 @@ An unnamed full build was refused by the build guard, so the dependent rebuild n
 EXIT=97: "bunny-guard: build a named target: cmake --build build --target <zene|SomeTest> (full builds are the
 parent's job)"). That log is the guard's answer, not a build result; `build-6-dependents.log` is the real build.
 
+The same gate table was reproduced **after** the commit, so `no-upstream-regression` sees the committed ledger
+entries rather than only the working tree (`gates-2-postcommit.log`, 4 changed files, `RESULT: PASS`, EXIT=0), and
+`submit_check.py` ran clean (`submit-check-1.log`, EXIT=0):
+
+```
+PRE-SUBMIT CHECK for new-p9-230
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p9-230.md
+  PASS  tests added or changed - tests/src/core/MathTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
 `tests/upstream-modifications.txt` gets one line for `include/lmms_math.h` (already listed twice for earlier
 clusters) and one for `tests/src/core/MathTest.cpp`, both naming cluster new-p9-230.
 
