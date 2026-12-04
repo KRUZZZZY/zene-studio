@@ -257,8 +257,10 @@ ControlResult handleScanCacheList()
 	appendStatusCounts(cache->records(), entries, result);
 	result.insert(QStringLiteral("note"),
 		QStringLiteral("a record means \"this file was looked at\", not \"this file is a plugin\": status "
-			"'not-a-plugin' and 'load-failed' records are kept on purpose so a scan does not repeat a load "
-			"that already failed. has_sub_plugin_features true means the record can never be SERVED (rebuilding "
+			"'not-a-plugin' records are kept on purpose so a scan does not repeat a load that found no plugin; "
+			"a 'load-failed' record is only the last error text, and the load is retried every scan because the "
+			"cause (a missing dependency, a permission) can be fixed without touching the file. "
+			"has_sub_plugin_features true means the record can never be SERVED (rebuilding "
 			"those needs the library), so that file is loaded again next scan whatever this list says"));
 	return ControlResult::success(result);
 }

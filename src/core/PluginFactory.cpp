@@ -249,7 +249,7 @@ void PluginFactory::discoverPlugins()
 
 	QHash<QString, ScanPlan> plans;
 	QSet<QFileInfo> toLoad;
-	planPluginScan(files, m_scanCache, plans, toLoad, m_scanStats, m_errors);
+	planPluginScan(files, m_scanCache, plans, toLoad, m_scanStats);
 
 	preloadPluginLibraries(toLoad);
 

@@ -190,10 +190,18 @@ inline PluginLoadOutcome loadPluginDescriptor(const QFileInfo& file)
 	return outcome;
 }
 
-//! What the remembered record says this run should do with one candidate.
+/*!
+ * What the remembered record says this run should do with one candidate.
+ * A remembered load failure is never trusted: the fingerprint (path, size,
+ * mtime) says nothing about the cause, and a missing dependency that was
+ * installed or a permission that was fixed leaves the plugin file untouched.
+ * The failing dlopen is repeated every scan instead; a load that hangs is the
+ * quarantine list's job, not this cache's.
+ */
 inline ScanPlan planForCandidate(const PluginScanRecord* record)
 {
 	if (record == nullptr) { return ScanPlan::Load; }
+	if (record->status == PluginScanRecord::Status::LoadFailed) { return ScanPlan::Load; }
 	if (record->status != PluginScanRecord::Status::HasDescriptor) { return ScanPlan::Skip; }
 	return cacheRecordServes(*record) ? ScanPlan::Serve : ScanPlan::Load;
 }
@@ -206,7 +214,7 @@ inline ScanPlan planForCandidate(const PluginScanRecord* record)
  */
 inline void planPluginScan(const QSet<QFileInfo>& files, const PluginScanCache& cache,
 	QHash<QString, ScanPlan>& plans, QSet<QFileInfo>& toLoad,
-	PluginFactory::ScanStats& stats, QHash<QString, QString>& errors)
+	PluginFactory::ScanStats& stats)
 {
 	for (const QFileInfo& file : files)
 	{
@@ -220,12 +228,6 @@ inline void planPluginScan(const QSet<QFileInfo>& files, const PluginScanCache& 
 			break;
 		case ScanPlan::Skip:
 			stats.negativeFromCache++;
-			if (record != nullptr && record->status == PluginScanRecord::Status::LoadFailed)
-			{
-				// Same error text the failed load produced last time, so
-				// Plugin::instantiate() still explains itself.
-				errors[file.baseName()] = record->error;
-			}
 			break;
 		case ScanPlan::Load:
 			stats.scanned++;

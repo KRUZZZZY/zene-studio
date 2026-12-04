@@ -41,7 +41,8 @@
  *   - a warm cache serves the descriptor without loading the library, and the
  *     library still loads on first use (QLibrary::resolve)
  *   - a changed plugin file is re-scanned
- *   - a file remembered as "no plugin"/"does not load" is not opened again
+ *   - a file remembered as "no plugin" is not opened again; one that failed to
+ *     load is tried again on every scan (its cause may have been repaired)
  *   - the quarantine list hides a plugin from discovery and survives a reload
  *   - a corrupt / missing cache file degrades to a full scan, never to an
  *     empty plugin list
@@ -796,7 +797,7 @@ private slots:
 		QVERIFY(clean.removeFromQuarantine(pluginPath()));
 		QVERIFY(clean.save());
 	}
-	void testKnownBadFileIsNotLoadedAgain()
+	void testFailedLoadIsRetriedOnRescan()
 	{
 		using namespace lmms;
 
@@ -820,20 +821,21 @@ private slots:
 		QCOMPARE(first.scanStats().scanned, 2);
 		QVERIFY(!first.errorString("libnotaplugin").isEmpty());
 
-		// Second scan: the real plugin comes from the cache, the broken file is
-		// left alone - neither one is opened.
+		// Second scan: the real plugin comes from the cache; the broken file is
+		// opened again, because a remembered load failure says nothing about
+		// whether its cause (a missing dependency, a permission) is still there.
 		hideFixtureFromSearchPaths();
 		PluginFactory second;
 		pinFixtureAndRescan(second);
 		QCOMPARE(second.scanStats().candidateFiles, 2);
-		QCOMPARE(second.scanStats().scanned, 0);
+		QCOMPARE(second.scanStats().scanned, 1);
 		QCOMPARE(second.scanStats().servedFromCache, 1);
-		QCOMPARE(second.scanStats().negativeFromCache, 1);
+		QCOMPARE(second.scanStats().negativeFromCache, 0);
 		QVERIFY(!second.pluginInfo("tripleoscillator").isNull());
 		QVERIFY2(!second.errorString("libnotaplugin").isEmpty(),
-			"the remembered load failure must still explain itself");
+			"the retried load failure must still explain itself");
 
-		// A changed bad file is tried again (the fingerprint, not the name, decides).
+		// A changed bad file is tried again too.
 		QFile file(badFile);
 		QVERIFY(file.open(QIODevice::Append));
 		file.write("and now it is longer\n");
@@ -845,6 +847,36 @@ private slots:
 		QCOMPARE(third.scanStats().scanned, 1);
 
 		QVERIFY(QFile::remove(badFile)); // leave the fixture as the other tests expect it
+	}
+	/*! The finding's scenario with nothing else in the way: a file whose load fails is
+	    unchanged on disk (same path, size, mtime), so a rescan must try the load again
+	    instead of replaying the remembered failure - the cause may have been repaired. */
+	void testUnchangedLoadFailureIsNotReplayedFromTheCache()
+	{
+		using namespace lmms;
+
+		const QString badFile = m_pluginDir->filePath("libnotaplugin.so");
+		{
+			QFile file(badFile);
+			QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			file.write("this file is not a shared object\n");
+		}
+		const QString cacheFile = cachePath("retry-failed");
+		qputenv("LMMS_PLUGIN_SCAN_CACHE", cacheFile.toLocal8Bit());
+
+		hideFixtureFromSearchPaths();
+		PluginFactory first;
+		pinFixtureAndRescan(first, cacheFile);
+		QVERIFY(!first.errorString("libnotaplugin").isEmpty());
+
+		hideFixtureFromSearchPaths();
+		PluginFactory second;
+		pinFixtureAndRescan(second);
+		QCOMPARE(second.scanStats().negativeFromCache, 0);
+		QVERIFY2(second.scanStats().scanned >= 1, "the failed file must be loaded again");
+		QVERIFY(!second.errorString("libnotaplugin").isEmpty());
+
+		QVERIFY(QFile::remove(badFile));
 	}
 	void testCacheDisabledBehavesLikeAColdCache()
 	{

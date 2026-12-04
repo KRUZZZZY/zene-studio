@@ -225,7 +225,7 @@ void PluginFactory::prepareBackgroundScan()
 	QSet<QFileInfo> toLoad;
 	m_backgroundErrors.clear();
 	planPluginScan(QSet<QFileInfo>(remaining.begin(), remaining.end()), m_scanCache,
-		plans, toLoad, m_backgroundStats, m_backgroundErrors);
+		plans, toLoad, m_backgroundStats);
 	m_backgroundPreloadRemaining = QList<QFileInfo>(toLoad.begin(), toLoad.end());
 	std::sort(m_backgroundPreloadRemaining.begin(), m_backgroundPreloadRemaining.end(),
 		[](const QFileInfo& left, const QFileInfo& right) {
@@ -326,10 +326,8 @@ void PluginFactory::scanBackgroundFile(const QFileInfo& file)
 		entry.name = record->name;
 		break;
 	case ScanPlan::Skip:
-		entry.status = record != nullptr
-				&& record->status == PluginScanRecord::Status::LoadFailed
-			? QStringLiteral("load-failed")
-			: QStringLiteral("not-a-plugin");
+		// Only a not-a-plugin record is skipped: a failed load is retried.
+		entry.status = QStringLiteral("not-a-plugin");
 		if (record != nullptr) { entry.error = record->error; }
 		break;
 	case ScanPlan::Load:
