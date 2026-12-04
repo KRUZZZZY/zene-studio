@@ -87,6 +87,9 @@ the index exactly where it is.
   `1/1 Test #480: ShellHomesTest ... Passed` (`logs/test-1.log`).
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> EXIT=0, all
   eight rows PASS (`logs/gates-1.log`).
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-372` ->
+  EXIT=0, every row PASS and `RESULT: PASS - submit`, including its own re-run of the gates on this
+  commit (`logs/submit-check-2.log`).
 
 RED: none. The reported symptom (a stale selection visible in the strip) does not occur, so there is no
 failing assertion to write: the observation test returns `stripVisible=0` on the unfixed code, which is
