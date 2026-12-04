@@ -302,6 +302,8 @@ static const clap_plugin_params_t s_params = {
      mono-sidechain    inputs: 0 = main stereo, 1 = MONO side-chain (three input channels, an odd count:
                        ZAM's ZamCompX2); one stereo output (cluster stress-3)
      no-audio          no audio port at all, the shape of a note-only plug-in (Stochas; cluster stress-3)
+     huge-sidechain    inputs: 0 = main stereo, 1 = side-chain whose channel_count is UINT32_MAX, a value
+                       an int cannot hold (cluster new-p10-557); one stereo output
    Each process() copies the main input to the main output (scaled by the gain), and when the ports do
    not match the expected indices it writes nothing, so a misrouted buffer reads back as silence. */
 static const char* gain_layout(void) { return getenv("CLAP_TEST_GAIN_LAYOUT"); }
@@ -309,7 +311,7 @@ static const char* gain_layout(void) { return getenv("CLAP_TEST_GAIN_LAYOUT"); }
 static uint32_t gain_main_index(bool is_input)
 {
 	const char* layout = gain_layout();
-	if (layout == NULL || strcmp(layout, "mono-sidechain") == 0) { return 0; }
+	if (layout == NULL || strcmp(layout, "mono-sidechain") == 0 || strcmp(layout, "huge-sidechain") == 0) { return 0; }
 	if (strcmp(layout, "zero-output") == 0) { return is_input ? 0 : 1; }
 	return is_input ? 1 : 0;
 }
@@ -345,7 +347,8 @@ static bool gain_audio_ports_get(const clap_plugin_t* plugin, uint32_t index, bo
 	}
 	info->flags = index == gain_main_index(is_input) ? CLAP_AUDIO_PORT_IS_MAIN : 0;
 	const bool mono = layout != NULL && is_input && index == 1 && strcmp(layout, "mono-sidechain") == 0;
-	info->channel_count = empty ? 0 : (mono ? 1 : 2);
+	const bool huge = layout != NULL && is_input && index == 1 && strcmp(layout, "huge-sidechain") == 0;
+	info->channel_count = huge ? UINT32_MAX : (empty ? 0 : (mono ? 1 : 2));
 	info->port_type = empty ? NULL : (mono ? CLAP_PORT_MONO : CLAP_PORT_STEREO);
 	info->in_place_pair = CLAP_INVALID_ID;
 	return true;

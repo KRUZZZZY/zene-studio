@@ -6297,6 +6297,38 @@ if(TARGET lmms_clap)
 		CLAP_TEST_INSTRUMENT_PATH="$<TARGET_FILE:clap-test-instrument>")
 	add_dependencies(ClapHostTest clap-test-gain clap-test-instrument)
 
+	# cluster new-p10-557: a port channel count above INT_MAX must not reach the layout as a negative int.
+	add_executable(ClapHostPortCountTest
+		src/plugins/ClapHostPortCountTest.cpp
+		${LMMS_CLAP_EFFECT_DIR}/ClapBusMap.cpp
+		${LMMS_CLAP_EFFECT_DIR}/ClapHost.cpp
+		${CMAKE_SOURCE_DIR}/src/core/PluginEditorHost.cpp
+		${LMMS_CLAP_EFFECT_DIR}/ClapHostLifecycle.cpp
+		${LMMS_CLAP_EFFECT_DIR}/ClapHostNotes.cpp
+		${LMMS_CLAP_EFFECT_DIR}/ClapHostParams.cpp
+		${LMMS_CLAP_EFFECT_DIR}/ClapHostGui.cpp
+		${LMMS_CLAP_EFFECT_DIR}/ClapLoader.cpp
+		${CMAKE_SOURCE_DIR}/src/core/PluginHostChunking.cpp
+		${CMAKE_SOURCE_DIR}/src/core/PluginHostNotes.cpp
+	)
+	add_test(NAME ClapHostPortCountTest COMMAND ClapHostPortCountTest)
+	target_compile_definitions(ClapHostPortCountTest PRIVATE LMMS_STATIC_DEFINE
+		CLAP_TEST_PLUGIN_PATH="$<TARGET_FILE:clap-test-gain>")
+	target_include_directories(ClapHostPortCountTest PRIVATE
+		${CMAKE_BINARY_DIR}
+		${CMAKE_BINARY_DIR}/src
+		${CMAKE_SOURCE_DIR}/include
+		${LMMS_CLAP_EFFECT_DIR}
+	)
+	target_compile_features(ClapHostPortCountTest PRIVATE cxx_std_20)
+	target_link_libraries(ClapHostPortCountTest PRIVATE
+		${QT_LIBRARIES}
+		${QT_QTTEST_LIBRARY}
+		lmms_clap
+		${CMAKE_DL_LIBS}
+	)
+	add_dependencies(ClapHostPortCountTest clap-test-gain)
+
 	# White-box checks for the instrument fixture's state and process callbacks.
 	add_executable(ClapTestInstrumentUnitTest src/plugins/ClapTestInstrumentUnitTest.cpp)
 	add_test(NAME ClapTestInstrumentStateTest COMMAND ClapTestInstrumentUnitTest state)
