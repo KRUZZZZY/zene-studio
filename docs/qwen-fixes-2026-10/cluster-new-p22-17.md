@@ -176,7 +176,17 @@ caller that legitimately exceeded the range is rejected — the value is stored 
 (the template store is files outside the project and has its own `created > 0` / `existed` rules —
 unaffected), `controller.map` / `controller.unmap` (they write a binding through `bindTo()`, never
 through these handlers, and have their own single-step undo; their own unconditional `setModified` is a
-different finding — see Other findings). No other command in `controller.*` reads `changed`.
+different finding — see Other findings), `controller.script_start` / `controller.script_stop` /
+`controller.script_state` (a different translation unit, `ControlCommandsControllerScripts.cpp`: device
+state, not project state, `mutating = false`, no `setModified` and no transaction — they were not
+touched and cannot be affected by a guard inside the two handlers' bodies). No other command in
+`controller.*` reads `changed`.
+
+**If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code.**
+Not applicable — the verdict is FIXED. The code that shows the defect is quoted at the top of this
+report (`src/core/ControlCommandsController.cpp:399/402/454/463` at `8e48d6bd35`), and it was measured,
+not inferred: `logs/test-8-reverted.log` fails on the unfixed product code and
+`logs/test-9-restored.log` passes on the fixed one.
 
 **Undo is one honest step and the reversibility class is unchanged.**
 `controller.soft_takeover` stays `RC::Snapshot, reversible=true` with the paired-command inverse
