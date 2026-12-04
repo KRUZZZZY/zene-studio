@@ -3286,8 +3286,6 @@ tests/src/plugins/MpeTestConsumer.cpp
 tests/src/tracks/SampleClipWindowTest.cpp
 # cluster new-p10-116: the anchored-name regression for favourite effects in the picker.
 tests/src/gui/EffectSelectDialogFilterTest.cpp
-# cluster new-p18-30: the picker's format column holds each label in full, clicked button by button.
-tests/src/gui/EffectSelectDialogButtonsTest.cpp
 tests/stem_commands_lib.py
 # cluster Q050-062.1 (2026-10): the stem-separation quality checks control-stem-commands.py runs,
 # and the QtTest of the quality table and hop formula the backends share.

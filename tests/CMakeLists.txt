@@ -2428,14 +2428,6 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
-# cluster new-p18-30: the effect picker's format column drew each button as a 50 x 50 square, so
-# "Zene Studio" (and "LADSPA") were elided - the native-plug-in filter could not be read. The real
-# dialog is opened over the build's own plug-in modules, every button is read against the width its
-# own label needs, each one is clicked, and the picker is rendered by the product's window.screenshot
-# command. Registered LAST for the same reason as the tests above: the mechanical negative control
-# (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and only the high-numbered ones are visible.
-list(APPEND LMMS_TESTS src/gui/EffectSelectDialogButtonsTest.cpp)
-
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)
@@ -3160,9 +3152,6 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "DevicePanelTest"
 		# The rack's "Add effect" adds one real effect from the device picker.
 		OR LMMS_TEST_NAME STREQUAL "EffectRackAddTest"
-		# cluster new-p18-30: the effect picker lists the build's own effects, so its format column
-		# carries the labels a person reads rather than an empty list.
-		OR LMMS_TEST_NAME STREQUAL "EffectSelectDialogButtonsTest"
 		# cluster gui-1129: the Inspector's "Add Insert..." loads one real effect from the device picker.
 		OR LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest"
 		OR LMMS_TEST_NAME STREQUAL "InspectorAddInsertCaptureTest"
@@ -3334,13 +3323,6 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
-	# cluster new-p18-30: the picker lists the build's own effects, so a targeted build brings the
-	# amplifier module it reads beside the test binary - the format column is the subject, one native
-	# row is the state behind it.
-	if(LMMS_TEST_NAME STREQUAL "EffectSelectDialogButtonsTest" AND TARGET amplifier)
-		add_dependencies(${LMMS_TEST_NAME} amplifier)
-	endif()
-
 	# SfzPlayerTest exercises sfizz's state saver directly, including its Abseil dependencies.
 	if(LMMS_TEST_NAME STREQUAL "SfzPlayerTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
@@ -3426,6 +3408,12 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# Q050-087: the canvas test adds the build's amplifier module through the picker.
 	if(LMMS_TEST_NAME STREQUAL "PatcherCanvasTest")
+		add_dependencies(${LMMS_TEST_NAME} amplifier)
+	endif()
+
+	# cluster new-p18-30: the picker the rack opens must list the build's own effect, so its Format column
+	# carries the native word ("Built-in") rather than an empty list - build the amplifier module with it.
+	if(LMMS_TEST_NAME STREQUAL "EffectRackAddTest" AND TARGET amplifier)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
@@ -4539,7 +4527,6 @@ set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_
 set_tests_properties(InspectorAddInsertCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackManagerCpuColumnCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-set_tests_properties(EffectSelectDialogButtonsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(Lv2ViewBaseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
