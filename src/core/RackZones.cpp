@@ -217,9 +217,16 @@ void RackZones::saveSettings(QDomDocument& doc, QDomElement& rackElement) const
 		zoneElement.setAttribute(QStringLiteral("chain"), zone.chain);
 		// Written only when the zone has one, so a project that never names a
 		// sample does not grow an empty attribute it never carried.
+		// A zone whose sample LOADED is written by the reference the engine stores for it
+		// (loadRackZoneSample: PathUtil::toShortestRelative, as every sample owner stores
+		// one), never by a `local:` reference: that one resolves against whichever file
+		// the document is read from, so a copy written elsewhere - render.stems' temporary
+		// snapshot, a save-as into another folder - lost the sample (cluster new-p17-28).
+		// A reference that did not load is kept exactly as it was read.
 		if (!zone.sample.isEmpty())
 		{
-			zoneElement.setAttribute(QStringLiteral("sample"), zone.sample);
+			zoneElement.setAttribute(QStringLiteral("sample"),
+				zone.loaded != nullptr ? zone.loaded->audioFile() : zone.sample);
 		}
 		rackElement.appendChild(zoneElement);
 	}
