@@ -26,6 +26,12 @@ The finding's line 188 is still the guard it names.
   and `hostFor()` (`:319`) returns no host at all for a closed region. `openIn()` is defined as "empty
   when the region is closed" (`include/ShellLayout.h:101-102`), so both states the finding names leave
   the host - and with it the strip - hidden.
+- That gives the invariant, not just an observation: a region host is on screen only when `apply()`
+  placed a docked, offered, non-centre panel into it (`:330-340`), and for a side host that is exactly
+  the panel `openIn(region)` returns (`hostFor`, `:319`), so the open panel is always one of `ids`
+  whenever the strip is on screen, and the guard at `ShellRegionTabs.cpp:188` always finds it and sets
+  the index. The two writes happen in the same call - `host->setVisible` at `:339`, the tab sync at
+  `:346` - with no event loop in between, so the strip is never painted with the old index.
 - Observed this session with a temporary test (`logs/scratch-test.patch`, run output in
   `logs/scratch-observe-2.log`, EXIT=0). Closing the open bottom panel through the strip's own Hide
   button, then floating the open one through `Shell::detachPanel`:
