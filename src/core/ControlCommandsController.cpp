@@ -497,7 +497,10 @@ void registerControllerFeedback(ControlRegistry& registry)
 		// borrows it (MidiPort::Mode::Duplex), so a call that leaves the flag
 		// alone but finds a port that cannot carry the write is still a change.
 		const bool changed = wanted != wasEnabled
-			|| (wanted && !bound.controller->midiPort().isOutputEnabled());
+			|| (wanted && (!bound.controller->midiPort().isOutputEnabled()
+				|| (bound.controller->midiPort().inputChannel() > 0
+					&& bound.controller->midiPort().outputChannel()
+						!= bound.controller->midiPort().inputChannel())));
 		if (changed)
 		{
 			bound.controller->setFeedbackEnabled(wanted);

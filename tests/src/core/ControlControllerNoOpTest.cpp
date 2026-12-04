@@ -247,6 +247,28 @@ private slots:
 		QVERIFY(controller->feedbackEnabled());
 	}
 
+	void feedbackRealignsAnOutputChannelAfterInputChannelChanges()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Feedback Channel Knob"));
+		MidiController* controller = bindKnob(&knob, 5, 41);
+		QVERIFY(controller != nullptr);
+		const QJsonObject args{{QStringLiteral("control"), knob.fullDisplayName()},
+			{QStringLiteral("enabled"), true}};
+		QVERIFY(run(QStringLiteral("controller.feedback"), args).ok);
+		controller->midiPort().setInputChannel(6);
+		QCOMPARE(controller->midiPort().outputChannel(), 5);
+		clearModified();
+		const int before = transactionCount();
+		const ControlResult result = run(QStringLiteral("controller.feedback"), args);
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(controller->midiPort().outputChannel(), 6);
+		QVERIFY(result.result.value(QStringLiteral("changed")).toBool());
+		QVERIFY(result.result.value(QStringLiteral("written")).toBool());
+		QCOMPARE(transactionCount(), before + 1);
+		QVERIFY(Engine::getSong()->isModified());
+	}
+
 	/*! The harm the no-op record does: with it on top, control.undo replays it and
 	 *  the REAL change underneath stays applied while the reply names a command as
 	 *  undone. The no-op must record nothing, so undo still reaches the real change. */
