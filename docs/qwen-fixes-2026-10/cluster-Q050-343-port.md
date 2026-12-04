@@ -81,6 +81,8 @@ or GUI file changed; nothing new runs on the audio thread.
 | Its ctest family | `ctest -R '^SampleEditorDocsTest$' --output-on-failure` (`build/tests`) | 0 (1/1) | `test-8-ctest-family.log` |
 | All covering tests together | `ctest -R '^(ControlRegistryTest\|ControlSampleOperatorTest\|DevicePanelTest\|ControlCommandsSnapshot\|SampleEditorDocsTest)$' --output-on-failure` (`build/tests`) | 0 (5/5) | `test-9-family-final.log` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (8/8 PASS) | `gate-1.log` |
+| Gates on the committed tree | the same command | 0 (8/8 PASS) | `gate-2.log` |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> Q050-343-port` | 0 (`RESULT: PASS - submit`) | `submit-1.log` |
 
 `fix.patch` here records the **pre-port** state of the two documents, because the port has no product
 code to change: this unit's "fix" is the documentation the accepted commit already carries. The
@@ -116,60 +118,88 @@ table, `RESULT: PASS`, `EXIT=0` (`gate-2.log`); both exits are unpiped.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** This
-  unit has no product change to revert - the product documentation is already committed by
-  `d8f566b660`. The dependency was proved on the documentation itself: with `fix.patch` applied (the
-  pre-port manual and limits page) the slot fails, `EXIT=1`, `test-5-red-preported.log`; with it
-  reversed (the accepted text) it passes, `EXIT=0`, `test-4-green-accepted.log` and
-  `test-6-green-restored.log`.
-- **The test is deterministic.** It reads two files from the source tree with `QFile` and compares
-  strings. No clock, sleep, thread, timer or injected timestamp is involved; nothing is
-  order-dependent, and an unreachable file is a reported failure, not a skip.
-- **The fix is at the cause and complete; every caller and sibling checked.** The route text is
-  asserted where it lives: the registry description (`ControlRegistryTest`), the snapshot
-  (`ControlCommandsSnapshot`), the five `sample.*` descriptions and the GUI menu action
-  (`SampleEditorDocsTest`, `DevicePanelTest`), and now both user-facing documents. The four bakers'
-  Process-menu route was read (`ControlCommandsSampleEdit.cpp:31-35`) and its description test
-  passes (5/5 family, `test-9-family-final.log`).
-- **No collateral damage.** No product file changed in this unit, so old projects, saved data, the
-  command set, the undo model and the audio thread are untouched; the snapshot is unchanged. The new
-  slot rejects nothing but the stale claim, and its command surface is read-only.
-- **ALREADY-FIXED evidence.** The code and contract that show it are listed under "Verdict" above
-  (`src/core/ControlCommandsSample.cpp:212-215`, `docs/KNOWN-LIMITATIONS.md:2540-2543`,
-  `data/manual/index.html:187-191`, `commands_snapshot.json:28875`), plus the ancestry check
-  (`git merge-base --is-ancestor d8f566b660 HEAD` -> 0).
-- **Every acceptance criterion is proven by a test I ran.** Route in the registered help:
-  `ControlRegistryTest` (ctest exit 0). Route in the snapshot: `ControlCommandsSnapshot` (exit 0).
-  Route reachable by a click: `DevicePanelTest` (exit 0). Route in the documents: the new slot
-  (exit 0; exit 1 on the pre-port documents).
-- **Each edit is ONE undo step; no command or reversibility row changed.** This unit adds a docs
-  assertion; `control.undo` and the `true_inverse` row of `sample.generate` are untouched, and the
-  existing `ControlSampleOperatorTest::generateMakesAClipPerKindAndOneUndoRemovesIt` still passes
-  (exit 0, `test-9-family-final.log`).
-- **Nothing added runs on the audio thread.** No file under `src/` or `include/` changed. The added
-  helper runs inside a QtTest slot that reads files on the test thread; it never touches the engine.
-- **Old projects load and render as before; new data round-trips.** No serialisation, project or
-  engine code changed (`git status --porcelain` after the run listed only the test and the two
-  reports).
-- **Completeness through the REAL user path and the agent path.** User path: `DevicePanelTest`
-  triggers the real **More > Insert Test Signal...** action, checks `controlCommand ==
-  "sample.generate"`, the form's fixed track and defaults `0`/`192`/`tone`, one `control.undo`, and
-  that an instrument track offers no such entry (exit 0). Agent path: `ControlCommandsSnapshot`
-  reads the committed snapshot's `sample.generate` entry (exit 0). Documents: the new slot (exit 0).
-  Edge checked: a track of another type has no entry; a missing or unreachable document fails the
-  slot instead of passing silently.
-- **GUI test drives the visible control (WARN acknowledged).** No GUI file changed in this unit, so
-  there is no new GUI entry point to drive. The GUI route the finding is about is driven by the
-  existing `DevicePanelTest::theSampleGeneratorsMenuActionOpensItsFormAndMakesAClip`; the new slot is
-  a documentation test and deliberately clicks nothing. The submit-check WARN about "a GUI test
-  clicks, triggers or types" refers to my added lines in `tests/src/gui/`, not to a GUI change.
-- **Submit-check WARN "no command file changed" / "user manual not updated".** Both are true and
-  intended: the command surface and the manual were already updated by the accepted commit
-  `d8f566b660`; this port's only change is the test that now pins them, so re-touching
-  `data/manual/index.html` would be an unrequested edit.
-- **Qt 5.15 / MSVC / macOS portability.** The additions are `QStringList`, `std::initializer_list`,
-  `QLatin1String`, `QStringLiteral` and `QVERIFY2` - all Qt 5.15-era API. No Qt-6-only call, no
-  `windows.h` macro name, no `std::filesystem`.
+Proof manifest: `/home/kruzzzzy/.config/kads/zene/state/runs/Q050-343-port.r1/logs/proof.json`.
+
+### WARN items from submit_check
+
+All four WARNs are "nothing to change here" rows of the feature heuristic; no FAIL was left
+(`submit-1.log`, `RESULT: PASS - submit`, EXIT=0):
+
+- **"a GUI path for the user-facing action - no GUI file changed."** True and intended: this unit
+  adds no GUI. The entry point the finding is about already exists in
+  `src/gui/shell/ShellCommandMenus.cpp` and is unchanged; the port pins its documentation.
+- **"agent command for the user-facing action - no command file changed."** True: `sample.generate`
+  and the four bakers already exist with their schemas, and the committed snapshot
+  (`tools/mcp-zene-control/zene_control/commands_snapshot.json:28875`) carries the corrected
+  description. Adding or renaming a command would move the ControlCommandsSnapshot canary, which a
+  docs port must not do.
+- **"user manual updated (data/manual/index.html)."** The manual was updated by the accepted commit
+  `d8f566b660` (its `:187-191`); this port's test now reads it. Re-editing it would be an
+  unrequested product change.
+- **"the GUI test clicks, triggers or types into the real widget."** Raised because the file I changed
+  lives under `tests/src/gui/`; my added lines read two documents and click nothing, by design. The
+  clicking GUI test for this route is the pre-existing
+  `DevicePanelTest::theSampleGeneratorsMenuActionOpensItsFormAndMakesAClip`, which passes (exit 0).
+
+### ASK items
+
+**? Each new test FAILS with my product change reverted (reverse the non-test hunks, rebuild, run:
+exit code?), then PASSES restored.** This unit has no product code to revert: the whole accepted
+change is already committed (`d8f566b660`, ancestry exit 0). The dependency was proved on the product
+*documentation*, which is what this unit is about: with the pre-port documents applied (`fix.patch`,
+`git apply` exit 0) the slot fails, `EXIT=1`, `test-5-red-preported.log`; with them reversed to the
+committed text (`git apply -R` exit 0) it passes, `EXIT=0`, `test-4-green-accepted.log` and
+`test-6-green-restored.log`. The binary is identical in both legs; only the two documents differ. The
+builds of the test source after its final edit are `build-3.log` and `build-4.log`, both exit 0.
+
+**? Every acceptance criterion is proven by a test I ran myself (name the test and its exit code per
+criterion).**
+
+| Criterion | Test I ran | Exit |
+|---|---|---:|
+| Route in the registered help | `ctest -R '^ControlRegistryTest$'` | 0 |
+| Route in the agent snapshot | `ctest -R '^ControlCommandsSnapshot$'` | 0 |
+| Route reachable by a click, one undo | `ctest -R '^DevicePanelTest$'` | 0 |
+| Route, defaults and stale-claim guard in both documents | `./SampleEditorDocsTest theManualAndTheLimitsPageDocumentTheTestSignalRoute` | 0 |
+| All of them together | `ctest -R '^(ControlRegistryTest\|ControlSampleOperatorTest\|DevicePanelTest\|ControlCommandsSnapshot\|SampleEditorDocsTest)$'` | 0 |
+
+(`test-1-family.log`, `test-9-family-final.log`.)
+
+**? Each edit is ONE undo step, and every new or changed command has an honest reversibility class.**
+No command, schema, handler or reversibility row changed; `sample.generate`'s `true_inverse` row and
+`control.undo` are untouched. The existing
+`ControlSampleOperatorTest::generateMakesAClipPerKindAndOneUndoRemovesIt` still passes (exit 0,
+`test-9-family-final.log`).
+
+**? Nothing I added runs on the audio thread and allocates, frees, locks, waits, does I/O or emits a
+signal.** Nothing under `src/` or `include/` changed (`git diff --name-only 8e48d6bd3..HEAD` lists the
+test and two report files). The added helper and slot run on the QtTest thread and read two files with
+`QFile`; the audio path, engine, mixer and note-play code are untouched.
+
+**? Old projects still load and render exactly as before; new data round-trips through save and
+load.** No serialisation, project, command or engine file changed, so saved projects, the snapshot and
+the undo journal are byte-identical; the only behavioural addition is a test assertion.
+
+**? Completeness: each acceptance criterion through the REAL user path and the agent path, and which
+edge case I tried.** User path:
+`DevicePanelTest::theSampleGeneratorsMenuActionOpensItsFormAndMakesAClip` triggers the real
+**More > Insert Test Signal...** action, requires `controlCommand == "sample.generate"`, the form's
+fixed track and defaults `0`/`192`/`tone`, and one `control.undo` back to the same clip count (exit 0).
+Agent path: `ControlCommandsSnapshot` reads the committed snapshot's `sample.generate` entry (exit 0).
+Documents: the new slot (exit 0). Edges tried: an instrument track offers no such entry
+(`DevicePanelTest.cpp:605`, exit 0); an unreachable document fails the new slot with its path instead
+of passing silently; the stale `socket-only, no interface` wording is rejected.
+
+**? The GUI test drives the visible control (click/trigger/type) and checks that the SAME registered
+command ran (undo depth +1); a GUI that writes the model directly, or a test that calls the handler, is
+sent back.** No GUI code changed in this unit. The test that drives the visible control for this route
+is the pre-existing `DevicePanelTest` slot named above: it finds the real menu action, triggers it,
+compares `controlCommand` with the registry id, accepts the form and checks one `control.undo` restores
+the count - it passes (exit 0). My new slot is a documentation test and deliberately does not click.
+
+**? Qt 5.15 / MSVC / macOS < 10.15 portability.** The additions are `QStringList`,
+`std::initializer_list`, `QLatin1String`, `QStringLiteral`, `QFile` and `QVERIFY2`, all Qt 5.15-era API;
+no Qt-6-only call, no `windows.h` macro name, no `std::filesystem`.
 
 ## Other findings
 
