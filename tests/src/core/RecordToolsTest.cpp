@@ -53,6 +53,7 @@
 #include "MetronomeOptions.h"
 #include "Mixer.h"
 #include "MountNamespaceTestSupport.h"
+#include "ProjectJournal.h"
 #include "RecorderTaps.h"
 #include "SamplePlayHandle.h"
 #include "SampleTrack.h"
@@ -200,6 +201,13 @@ private slots:
 	//! overflows, so the clamp picked a negative end and the region came out one tick wide.
 	void punchInEndsAtTheSongEnd();
 
+	//! Cluster new-p14-45: repeating transport.punch_set with the range and arm state the
+	//! transport already holds used to checkpoint the timeline anyway, so the repeat cost an
+	//! undo step (and a record) for a write that changed nothing - one control.undo then spent
+	//! itself restoring the identical region. A call that asks for the state the transport is
+	//! in writes nothing; a call that changes any of the three values still checkpoints.
+	void aRepeatedPunchSetCostsNoUndoStep();
+
 	void aRouteTakesTheMasterOrAChannel();
 
 	//! Cluster new-p17-141: the tap table is read by the mixer workers and the render thread (channelAt(),
@@ -255,6 +263,66 @@ private:
 
 #include "RecordToolsTestParts1.h"
 #include "RecordToolsTestParts2.h"
+
+// The punch verbs' own regression lives here, not in the companion header: it is one test of a
+// command whose reply and undo step this file's harness already reads, and the header is at the
+// file-length ratchet's limit.
+void RecordToolsTest::aRepeatedPunchSetCostsNoUndoStep() {
+	Timeline& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	ProjectJournal* const journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	// A known start. clearPunch() is the Timeline's own write, not a command: it leaves no step.
+	timeline.clearPunch();
+	const int depth = journal->undoDepth();
+	const QJsonObject range{{QStringLiteral("start"), 192}, {QStringLiteral("end"), 384},
+		{QStringLiteral("enabled"), true}};
+
+	// The normal path: a range the transport does not hold is one Timeline checkpoint.
+	QVERIFY(run(QStringLiteral("transport.punch_set"), range).ok);
+	QCOMPARE(timeline.punchBegin(), tick_t{192});
+	QCOMPARE(timeline.punchEnd(), tick_t{384});
+	QVERIFY(timeline.punchEnabled());
+	QCOMPARE(journal->undoDepth(), depth + 1);
+
+	// The repeat: the range and the arm flag are exactly the ones the transport already holds,
+	// so this call asks for no change. It must not put a second checkpoint (and a second
+	// transaction record) on top of the one that describes the real edit.
+	const ControlResult repeat = run(QStringLiteral("transport.punch_set"), range);
+	QVERIFY2(repeat.ok, qPrintable(repeat.errorMessage));
+	QCOMPARE(repeat.result.value(QStringLiteral("punch_begin")).toInt(), 192);
+	QCOMPARE(repeat.result.value(QStringLiteral("punch_end")).toInt(), 384);
+	QVERIFY(repeat.result.value(QStringLiteral("punch_enabled")).toBool());
+	QCOMPARE(timeline.punchBegin(), tick_t{192});
+	QCOMPARE(timeline.punchEnd(), tick_t{384});
+	QVERIFY(timeline.punchEnabled());
+	// THE DEFECT: before the fix the repeat checkpointed the timeline, so the depth grew by one.
+	QCOMPARE(journal->undoDepth(), depth + 1);
+
+	// ONE honest step, and it is the first call's: undo takes the region back off instead of
+	// spending itself on the no-op and leaving the range in place.
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(journal->undoDepth(), depth);
+	QCOMPARE(timeline.punchBegin(), tick_t{0});
+	QCOMPARE(timeline.punchEnd(), tick_t{0});
+	QVERIFY(!timeline.punchEnabled());
+
+	// The guard is about the state, not about the arguments repeating: each of the three values
+	// the region holds still earns a checkpoint when it changes.
+	QVERIFY(run(QStringLiteral("transport.punch_set"), range).ok);
+	QCOMPARE(journal->undoDepth(), depth + 1);
+	QVERIFY(run(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), 192},
+		{QStringLiteral("end"), 384}, {QStringLiteral("enabled"), false}}).ok);
+	QCOMPARE(journal->undoDepth(), depth + 2);
+	QCOMPARE(timeline.punchBegin(), tick_t{192});
+	QCOMPARE(timeline.punchEnd(), tick_t{384});
+	QVERIFY(!timeline.punchEnabled());
+	QVERIFY(run(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), 192},
+		{QStringLiteral("end"), 576}, {QStringLiteral("enabled"), false}}).ok);
+	QCOMPARE(journal->undoDepth(), depth + 3);
+
+	// A range and arm state a project that never punched would have, so later slots start clean.
+	timeline.clearPunch();
+}
 
 int main(int argc, char* argv[])
 {
