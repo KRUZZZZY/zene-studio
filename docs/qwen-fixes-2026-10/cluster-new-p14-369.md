@@ -88,8 +88,8 @@ The log folder's `fix.patch` reverts the three fix hunks and keeps both regressi
 | 022 | `FEATURE_CHECK_LOG_DIR=logs/feature-check python3 .../feature_check.py <worktree>` | 0 | 8/8 PASS; every row `PASS`, ratchets "no new item in your files" |
 | 023 | final rebuild (after aligning the comments with the contract) | 0 | |
 | 024 | final `./WasmWorkerPoolTest` | 0 | `24 passed, 0 failed, 0 skipped` |
-| 025 | provenance assertion over `logs/proof.json` | 0 | every `path` in the manifest starts with this run's log directory |
-| 026 | `python3 .../submit_check.py <worktree> new-p14-369` | 0 | `RESULT: PASS - submit`; the ASK list is answered below |
+| 025 | `python3 .../submit_check.py <worktree> new-p14-369` | 0 | `RESULT: PASS - submit`; the ASK list is answered below |
+| 026 | provenance assertion over `logs/proof.json` | 0 | every `path` in the manifest starts with this run's log directory |
 
 Step 4b is logs 005-010: the reversal (005 exit 0) makes the regression fail (007 exit 2), the restore
 (008 exit 0) makes it pass (010 exit 0). Round 2's 4b is in that run's folder; this run's is the one
@@ -154,8 +154,9 @@ The test source is already registered in `tests/all-sources.txt:3849`; no new fi
 - **ALREADY-FIXED / FALSE-POSITIVE.** Not the verdict: the repeated ramp and the stride were real at the
   base commit (`:108-118`, `:910-920` there) and are fixed here. Only the finding's harm mechanism is
   false, and that is recorded above rather than used as a verdict.
-- **Provenance.** `logs/proof.json` lists only artifacts under this run's log directory (`025` exit 0
-  checks it before submission); no r1 or r2 path appears.
+- **Provenance.** `logs/proof.json` lists only artifacts under this run's log directory, and `026`
+  (exit 0) asserts that property over the manifest itself before submission; no r1 or r2 path appears
+  in it.
 
 ## Other findings
 
