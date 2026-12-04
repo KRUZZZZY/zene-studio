@@ -169,6 +169,35 @@ private slots:
 	}
 
 
+	//! Cluster 1563: quantization that rounds a start DOWN below punch-in must not widen Replace to before the
+	//! region either: the pre-pass note ending just before punch-in survives and the note keeps its start.
+	void quantizedStartBelowPunchInKeepsItsStart()
+	{
+		const QString old = ConfigManager::inst()->value("midi", "autoquantize");
+		Q_EMIT ConfigManager::inst()->valueChanged("midi", "autoquantize", "1");
+		RecordOptionsGuard guard;
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		const int beforeId = m_clip->addNote(Note(TimePos(12), TimePos(SecondPassStart - 10), Pitch), false)->id();
+		auto* song = Engine::getSong();
+		Timeline& timeline = song->getTimeline(Song::PlayMode::MidiClip);
+		timeline.setPunchRange(SecondPassStart + 3, PunchOut);
+		timeline.setPunchEnabled(true);
+		m_window->record();
+		Note held(TimePos(0), TimePos(0), Pitch);
+		song->setPlayPos(SecondPassStart + 3, Song::PlayMode::MidiClip);
+		Q_EMIT dynamic_cast<InstrumentTrack*>(m_track)->midiNoteOn(held);
+		held.setLength(TimePos(100));
+		song->setPlayPos(SecondPassStart + 103, Song::PlayMode::MidiClip);
+		Q_EMIT dynamic_cast<InstrumentTrack*>(m_track)->midiNoteOff(held);
+		Q_EMIT ConfigManager::inst()->valueChanged("midi", "autoquantize", old);
+		timeline.clearPunch();
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 2);
+		for (const Note* note : m_clip->notes())
+		{
+			if (note->id() != beforeId) { QCOMPARE(static_cast<int>(note->pos()), static_cast<int>(SecondPassStart + 3)); }
+		}
+	}
+
 	void aStopDuringAHeldNoteLeavesNoStartForTheNextPass()
 	{
 		auto* instrument = dynamic_cast<InstrumentTrack*>(m_track);

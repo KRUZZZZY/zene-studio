@@ -78,3 +78,43 @@ and the screenshot and wrote the code, tests and report myself.
 ## Other findings
 
 - `MidiTakeRecorder` (control-surface MIDI takes) ignores the punch region entirely; not touched here.
+
+## Round 2: quantized note starts at / below the punch boundary
+
+Review found that automatic quantization (`finishRecordNote`: `quantizePos`) could round a valid note-on (e.g. tick
+959) onto punch-out (960); `clipNoteToPunch` then had zero room, the 1-tick minimum length put the note and its Replace
+interval at [960, 961), outside the region, and Replace erased a pre-pass note there. The QA commit `215d5d2be1` kept the
+original start only for the punch-out side. Round 2 (`src/gui/editors/PianoRoll.cpp`, `keepStartInsidePunch` +
+`clipNoteToPunch`):
+
+- the rule is now symmetric: if quantization moved a start that was inside the armed region [begin, end) to outside it
+  (onto/after punch-out, or below punch-in), the original start is kept; the end is then clipped to punch-out as before;
+- `quantizedStartAtPunchOutStaysInsidePunch` (QA commit) covers the punch-out side; the new
+  `quantizedStartBelowPunchInKeepsItsStart` covers punch-in (punch begin 483, start 483 rounds to 480; the pre-pass note
+  ending at 482 must survive Replace and the recorded note must start at 483).
+- Latent bug found and fixed because the second quantization test needs it (commit `fbbff0554e`): the `PianoRoll`
+  constructor connected `ConfigManager::valueChanged` to a lambda capturing `this` with no context object, so after any
+  roll was destroyed the next `valueChanged("midi","autoquantize")` wrote into freed memory (SIGSEGV in
+  `quantizedStartBelowPunchInKeepsItsStart` at the first run, test-1 of the previous attempt, SEGV_MAPERR). The
+  connection now uses `this` as context. In the app the roll lives for the whole session, so behaviour there is unchanged.
+
+### Round 2 commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/1563.r2/logs)
+
+| Step | Command | EXIT | Result |
+|---|---|---|---|
+| green | `cmake --build build --target PianoRollRecordTest -j4` / `ctest -R PianoRollRecordTest --output-on-failure` | 0 / 0 | build-1-green.log, test-1-green.log |
+| revert refinement (`fix.patch`: `git diff -- src/gui/editors/PianoRoll.cpp` = this round's change; `git apply -R`) | same build / ctest | 0 / 8 | test-2-rev1.log: `quantizedStartBelowPunchInKeepsItsStart` FAIL, notes().size() Actual 1, Expected 2; 12 passed, 1 failed |
+| revert whole quantization fix (`fix-full.patch` = diff against f2b59c5eaa minus the lifetime hunk; `git apply -R`) | same build / ctest | 0 / 8 | test-3-rev2.log: both `quantizedStartAtPunchOutStaysInsidePunch` and `quantizedStartBelowPunchInKeepsItsStart` FAIL (Actual 1, Expected 2); 11 passed, 2 failed |
+| restore both patches | `git apply` | 0 | |
+| restored | build / ctest | 0 / 0 | build-4-restored.log, test-4-restored.log |
+| gates | `feature_check.py <worktree>` | 0 | gates-1.log, RESULT: PASS |
+
+The lifetime fix was committed separately first, so the revert runs fail on the test assertions, not on the crash.
+Not run: the full suite; TSan unavailable locally (the change is GUI-thread only, no audio-thread code).
+
+Self-check additions for round 2: the new tests inject play positions only (deterministic); the quantization siblings
+checked are `quantizePos` (start) and `quantizeLength` (end; the end is clipped after it); the Song-mode offset is applied
+to both begin and end of the region.
+
+Delegation (round 2): Haiku ran the green build/test and both revert-and-restore proofs; a first Haiku run exposed the
+SIGSEGV, which I root-caused in the PianoRoll constructor myself.
