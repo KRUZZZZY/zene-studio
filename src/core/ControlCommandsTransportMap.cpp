@@ -165,6 +165,16 @@ bool editMapWithUndo(Song* song, const TempoMap& before, Fn&& fn)
 	return true;
 }
 
+/*! True when \a args name a `ramp` with no `bpm` to move. The ramp is a property of
+ *  the tempo half (TempoMapEvent::ramp) and eventFromArgs reads it inside the `bpm`
+ *  branch, so a time-signature-only event would take the flag and store a holding
+ *  event without a word. The schema cannot say "ramp needs bpm", so the handler
+ *  refuses it here instead of dropping it silently (Luna cluster new-p11-55). */
+bool rampWithoutTempo(const QJsonObject& args)
+{
+	return args.contains(QStringLiteral("ramp")) && !args.contains(QStringLiteral("bpm"));
+}
+
 //! The event \a args describe, or false when they describe neither half.
 bool eventFromArgs(const QJsonObject& args, TempoMapEvent* event)
 {
@@ -334,6 +344,12 @@ void registerAddCommand(ControlRegistry& registry)
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		Song* song = Engine::getSong();
+		if (rampWithoutTempo(args))
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("`ramp` needs a `bpm`: a time-signature-only event has no "
+					"tempo to move"));
+		}
 		TempoMapEvent event;
 		if (!eventFromArgs(args, &event)) { return refusalForEvent(event); }
 		if (!TempoMap::validEvent(event)) { return refusalForEvent(event); }
