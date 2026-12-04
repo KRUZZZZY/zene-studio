@@ -4385,3 +4385,8 @@ tests/src/gui/ArrangerKeysNavigatorTestParts1.h
 # real application in accessible mode over a 1366x768 screen).
 tests/src/gui/MainWindowScreenFitTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1203-session-b-accessible-mode-large-targets--3b4bd1c257a9.md
+# cluster gui-1201-session-c-browser-category-filter-v03-005dcb217181 (2026-12): a short Browser pane scrolls the Search view's filter rows instead of squeezing the wrapped rows together or pushing the results off the pane.
+docs/qwen-fixes-2026-10/cluster-gui-1201-session-c-browser-category-filter-v03-005dcb217181.md
+tests/control-browser-search-rows.py
+include/BrowserFilterScroll.h
+src/gui/BrowserFilterScroll.cpp
