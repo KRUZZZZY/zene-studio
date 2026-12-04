@@ -99,7 +99,7 @@ The two existing oop tests were built and run this session:
 | exhaustion | the crash-loop bound | covered by `OutOfProcessHostClientLoopTest` (three deaths, then a typed refusal) - green |
 | reconfiguration | a build option that empties an `AlwaysSeparate` family's client | none exists: `buildFamilies()` has no conditional (`OutOfProcessHosting.cpp:77-140`) |
 | audio thread | n/a | the handler runs on the control thread and this report changes no code; nothing new can run anywhere |
-| platform builds | n/a | no change; the touched-free code is plain `QString`/`QVector`, already built for Qt 5.15 and Qt 6 |
+| platform builds | n/a | no code changed; the code involved is plain `QString`/`QVector` and already builds with Qt 5.15 and Qt 6 |
 
 The prerequisite for a red test is a `Family{AlwaysSeparate, client=""}`. The product
 cannot build one, so a test asserting the finding's behaviour would pass before and after
@@ -138,8 +138,10 @@ sibling-command question, which the check only asks when a command file changed)
    the evidence that it is not a live defect.
 2. **Determinism:** no test added; nothing here depends on time, sleeps or races. The
    tests run as evidence are the existing deterministic ones: `OutOfProcessHostTest`
-   (2.10 s) and `OutOfProcessHostClientLoopTest` (1.83 s), both with the crash bound
-   driven by explicit tracker notifications, not by timing (`logs/test-2.log`).
+   (2.10 s) and `OutOfProcessHostClientLoopTest` (1.83 s). The crash bound is reached by
+   counting real client exits and the wait for a live pid is the test's own
+   `QTRY_VERIFY_WITH_TIMEOUT` poll (`OutOfProcessHostClientLoopTest.cpp:144`), not a fixed
+   sleep added by this session (`logs/test-2.log`).
 3. **Cause and completeness:** the guard's two siblings in the same file (`oop.set_mode`'s
    `NoClientInBuild` refusal at `:155-158` and its `AlwaysSeparate` refusal at `:165-170`),
    the read side (`hostedDeviceState`, `hostedDeviceJson`, `familyRecord` in
