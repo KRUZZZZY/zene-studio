@@ -174,11 +174,14 @@ private slots:
 	void cleanup()
 	{
 		LaunchBindings::disconnect();
+		// Undo FIRST, then empty: a step's undo writes its stored lists back, so emptying before undoing
+		// would let a case's bindings reappear after the reset - and a case that failed early leaves its
+		// step behind, so the next one would start on a dirty store.
+		while (run(QStringLiteral("control.undo")).result.value(QStringLiteral("undone")).toBool()) {}
 		LaunchBindings::setBindings({});
 		LaunchBindings::setCommandBindings({});
 		Counter::reset();
 		// Nothing this test bound is left on the undo stack for the next one to trip over.
-		while (run(QStringLiteral("control.undo")).result.value(QStringLiteral("undone")).toBool()) {}
 	}
 
 	//! Criterion 1, note half: one dispatch per press, none on the release, and the dispatch is a

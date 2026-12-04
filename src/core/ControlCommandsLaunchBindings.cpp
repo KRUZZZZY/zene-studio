@@ -118,20 +118,55 @@ QString workflowTarget(const QString& name, ControlResult* error)
 	return trimmed;
 }
 
+/*! @a list with @a binding in the slot @a matches names, keeping the list's ORDER: the FIRST entry the
+ *  predicate names is REPLACED where it stands (so an unchanged repeat leaves the list exactly as it was
+ *  - the handler writes nothing and records no undo step), any later entry naming the same slot - a
+ *  duplicate from a hand-edited config - is dropped, and a list that names no such slot gets @a binding
+ *  appended. Replacing in place rather than removing and appending is what makes "the same binding again"
+ *  compare equal to the stored list (cluster new-p23-6, BUG 9): a re-bind must not reorder the user's
+ *  bindings, and must not push an entry to the end where nothing then matches. */
+template <typename Matches>
+QJsonArray withBindingInPlace(const QJsonArray& list, const QJsonObject& binding, Matches matches)
+{
+	QJsonArray out;
+	bool placed = false;
+	for (const QJsonValue& value : list)
+	{
+		const QJsonObject old = value.toObject();
+		if (!matches(old))
+		{
+			out.append(old);
+			continue;
+		}
+		if (!placed)
+		{
+			out.append(binding);
+			placed = true;
+		}
+	}
+	if (!placed) { out.append(binding); }
+	return out;
+}
+
+//! Whether @a binding is the command binding @a trigger names: the same note (on a channel) or the same CC.
+bool sameCommandTrigger(const QJsonObject& binding, const QJsonObject& trigger)
+{
+	const bool control = trigger.value(QStringLiteral("trigger")).toString() == QLatin1String("cc");
+	const int channel = trigger.value(QStringLiteral("channel")).toInt(-1);
+	const bool sameKind = (binding.value(QStringLiteral("trigger")).toString() == QLatin1String("cc")) == control;
+	const bool sameNumber = control ? binding.value(QStringLiteral("controller")).toInt(-1) == trigger.value(QStringLiteral("controller")).toInt()
+									: binding.value(QStringLiteral("key")).toInt(-1) == trigger.value(QStringLiteral("key")).toInt();
+	return sameKind && sameNumber && binding.value(QStringLiteral("channel")).toInt(-1) == channel;
+}
+
 //! The stored command bindings without the one a trigger names: the same note (on a channel) or the same CC.
 QJsonArray commandBindingsWithout(const QJsonObject& trigger)
 {
 	QJsonArray out;
-	const bool control = trigger.value(QStringLiteral("trigger")).toString() == QLatin1String("cc");
-	const int channel = trigger.value(QStringLiteral("channel")).toInt(-1);
 	for (const QJsonValue& value : LaunchBindings::commandBindings())
 	{
 		const QJsonObject binding = value.toObject();
-		const bool sameKind = (binding.value(QStringLiteral("trigger")).toString() == QLatin1String("cc")) == control;
-		const bool sameNumber = control ? binding.value(QStringLiteral("controller")).toInt(-1) == trigger.value(QStringLiteral("controller")).toInt()
-										: binding.value(QStringLiteral("key")).toInt(-1) == trigger.value(QStringLiteral("key")).toInt();
-		const bool sameChannel = binding.value(QStringLiteral("channel")).toInt(-1) == channel;
-		if (!(sameKind && sameNumber && sameChannel)) { out.append(binding); }
+		if (!sameCommandTrigger(binding, trigger)) { out.append(binding); }
 	}
 	return out;
 }
@@ -202,9 +237,9 @@ ControlResult storeBothBindings(const QJsonArray& launcher, const QJsonArray& co
 {
 	const QJsonArray launcherBefore = LaunchBindings::bindings();
 	const QJsonArray before = LaunchBindings::commandBindings();
-	if (launcher == launcherBefore && command.size() == before.size() && before.contains(command.last()))
+	if (launcher == launcherBefore && command == before)
 	{
-		return ControlResult::success({{QStringLiteral("bindings"), before}});
+		return ControlResult::success({{QStringLiteral("bindings"), command}});
 	}
 	LaunchBindings::setBindings(launcher);
 	LaunchBindings::setCommandBindings(command);
@@ -236,8 +271,8 @@ ControlResult bindCommand(const QJsonObject& args)
 			&& (channel < 0 || old.value(QStringLiteral("channel")).toInt(-1) == channel);
 		if (!same) { launcher.append(old); }
 	}
-	QJsonArray next = commandBindingsWithout(trigger);
-	next.append(binding);
+	QJsonArray next = withBindingInPlace(LaunchBindings::commandBindings(), binding,
+		[&trigger](const QJsonObject& old) { return sameCommandTrigger(old, trigger); });
 	return storeBothBindings(launcher, next);
 }
 
@@ -346,14 +381,11 @@ ControlResult bind(const QJsonObject& args)
 	const int channel = args.value(QStringLiteral("channel")).toInt(-1);
 	binding.insert(QStringLiteral("key"), key);
 	binding.insert(QStringLiteral("channel"), channel);
-	QJsonArray next = without(key, channel);
-	next.append(binding);
-	const QJsonArray before = LaunchBindings::bindings();
-	if (next.size() == before.size() && before.contains(binding))
-	{
-		return ControlResult::success({{QStringLiteral("bindings"), before}});
-	}
-	return storeBindings(next);
+	return storeBindings(withBindingInPlace(LaunchBindings::bindings(), binding,
+		[key, channel](const QJsonObject& old)
+		{
+			return old.value(QStringLiteral("key")).toInt() == key && old.value(QStringLiteral("channel")).toInt(-1) == channel;
+		}));
 }
 
 ControlResult unbind(const QJsonObject& args)

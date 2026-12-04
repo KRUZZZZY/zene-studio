@@ -957,6 +957,9 @@ src/core/ControlPathRulesTest.cpp
 	# Q050-217.1: a MIDI note or control-change bound to an argument-free built-in command - one
 	# dispatch per activation through the registry, read back, replaced, and undone as one step.
 	src/core/MidiCommandBindingsTest.cpp
+	# cluster new-p23-6: the binding STORE's undo rule - one edit one step, a repeat none, the
+	# list order kept - split out of the dispatch test above to stay under the file-length ratchet.
+	src/core/MidiBindingUndoTest.cpp
 	# Q050-217.2: the same bindings targeting a SAVED WORKFLOW - a note and a CC each run it once
 	# through workflow.run, read back, surviving a config reload and resolving the library in use.
 	src/core/MidiWorkflowBindingsTest.cpp
