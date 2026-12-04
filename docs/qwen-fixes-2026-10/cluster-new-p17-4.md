@@ -135,8 +135,8 @@ Answers to the submission check's ASK items.
    clips built by the same fixture, not two moments in time.
 3. **The fix is at the cause and complete.** The cause is the missing inserts in
    `grooveApply`'s `result` (`:264`); the fix adds exactly the three values the schema
-   declares and the transaction target already carries (`:259-261`). Siblings of the
-   changed command, all in the same file, checked and unchanged:
+   declares and the transaction target already carries (`:260-262`). Siblings of the
+   changed command, checked and unchanged:
    - `groove.quantize` — already reports its jitter (`humanise_ticks`, `humanise_velocity`,
      `seed`, `:378-380`); consistent, no edit needed.
    - `groove.list` / `groove.extract` — read and pool-capture verbs, no jitter arguments;
@@ -155,6 +155,22 @@ Answers to the submission check's ASK items.
 5. **Verdict is FIXED, not ALREADY-FIXED / FALSE-POSITIVE**, so no code citation is owed
    for a claim; the evidence that the bug was real is run 2/run 10 above (the reply had no
    `random_ticks`, `random_velocity` or `seed`).
+6. **Sibling commands in the changed command file** — `src/core/ControlCommandsGrooveEdit.cpp`
+   registers `groove.apply` and `groove.quantize`; the group's other ids live in
+   `ControlCommandsGroove.cpp` and `ControlCommandsGroovePool.cpp`. Each, in the order the
+   check lists them:
+   - `groove.apply` — the verb fixed here: its reply now carries the three jitter keys.
+   - `groove.extract` — no jitter argument; reports `clip`, `track`, `notes_read`,
+     `replaced`, `groove` and the pool state, all inserted. Unaffected.
+   - `groove.list` — read-only; reports the pool state and, with `name`, `groove`. Unaffected.
+   - `groove.quantize` — its own seeded jitter was already reported (`humanise_ticks`,
+     `humanise_velocity`, `seed`, `:378-380`); this is the contract `groove.apply` now
+     matches. No edit needed.
+   - `groove.remove` — reports `removed`, `groove`, pool state; no jitter argument. Unaffected.
+   - `groove.rename` — reports `renamed`, `renamed_to`, `groove`, pool state. Unaffected.
+   - `groove.set` — reports `replaced`, `groove`, pool state. Unaffected.
+   None of them shares `grooveApply` (`groove.apply`'s handler is the only caller, `:427`), so
+   none can observe the change beyond the reply's three new keys.
 
 ## Other findings
 
