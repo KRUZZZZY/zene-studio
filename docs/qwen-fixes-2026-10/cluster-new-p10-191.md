@@ -122,10 +122,10 @@ apply: there is no product change to revert.
   widget font's is 71 px at 12 px (`measure-1-caption-metrics.log`), so `std::max(...)` always picks the
   value the code used before `da48346fe1`. It only matters if a caller sets a smaller font on the widget.
   It is not this finding, and I left it alone.
-- The legacy box is **16 x 14 logical pixels**, under the 24 px click target the shell holds its own
-  controls to (`include/DesignTokens.h:118-128`, `size::target`; `LedCheckBox` never consults
-  `tokens::tapTargetSize()`). That is a real accessibility gap in the same widget, unrelated to caption
-  clipping, and out of scope for this finding.
+- The legacy checkbox is **14 logical pixels tall** (its LED box is 16 x 14), under the 24 px click target
+  the shell holds its own controls to (`include/DesignTokens.h:118-128`, `size::target`; `LedCheckBox`
+  never consults `tokens::tapTargetSize()`). That is a real accessibility gap in the same widget,
+  unrelated to caption clipping, and out of scope for this finding.
 - Tests that construct a `LedCheckBox` without a `GuiApplication` have no `artwork:` search path (it is
   added at `src/gui/GuiApplication.cpp:148-150`, or by a test itself as
   `tests/src/core/PluginLogoResourceTest.cpp:93-95` does), so `embed::getIconPixmap` falls back to its 1 x 1
