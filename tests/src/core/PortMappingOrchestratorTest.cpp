@@ -135,7 +135,9 @@ private slots:
 		QVERIFY(renew->isActive());
 		QCOMPARE(renew->interval(), 3600 * 1000);
 		QCOMPARE(mapping.toJson().value(QStringLiteral("external_port")).toInt(), 40000);
-		QVERIFY(mapping.toJson().value(QStringLiteral("reachable_from_internet")).toBool());
+		// The address is public, and that is all the router's answer established: no probe ran, so no reachability.
+		QVERIFY(mapping.toJson().value(QStringLiteral("public_address")).toBool());
+		QVERIFY(!mapping.toJson().value(QStringLiteral("reachable_from_internet")).toBool());
 
 		// A short lease renews at its half.
 		emit pmp->finished(success(QStringLiteral("pcp"), QStringLiteral("8.8.8.8"), 40001, 600));
@@ -158,12 +160,56 @@ private slots:
 		QVERIFY(result.ok);
 		QVERIFY2(result.message.contains(QStringLiteral("not a public one")), qPrintable(result.message));
 		QVERIFY(result.message.contains(QStringLiteral("192.168.50.2")));
+		QVERIFY(!mapping.toJson().value(QStringLiteral("public_address")).toBool());
 		QVERIFY(!mapping.toJson().value(QStringLiteral("reachable_from_internet")).toBool());
 
 		MappingResult unknown = success(QStringLiteral("nat-pmp"), QString(), 40000, 7200);
 		emit pmp->finished(unknown);
 		result = finished.takeLast().first().value<MappingResult>();
 		QVERIFY(result.message.contains(QStringLiteral("unknown")));
+	}
+
+	//! A public address is what the router reported, not proof that inbound connections arrive: an ISP firewall or
+	//! another filter upstream can still drop them. So the JSON reports the address as public and leaves "reachable"
+	//! false, because nothing here probed the port from outside (PortMapping.h: no server, so no probe).
+	void aPublicRouterAddressIsReportedAsPublicAndNotAsReachable()
+	{
+		// A router that accepted the mapping and reports a public address: public, unverified, not reachable.
+		const QJsonObject publicAnswer = success(QStringLiteral("nat-pmp"), QStringLiteral("8.8.8.8"), 40000, 7200).toJson();
+		QCOMPARE(publicAnswer.value(QStringLiteral("ok")).toBool(), true);
+		QCOMPARE(publicAnswer.value(QStringLiteral("reachable_from_internet")).toBool(), false);
+		QCOMPARE(publicAnswer.value(QStringLiteral("verified_from_outside")).toBool(), false);
+		QCOMPARE(publicAnswer.value(QStringLiteral("public_address")).toBool(), true);
+
+		// No mapping at all (a failed or exhausted attempt): neither claim holds.
+		const QJsonObject failed = MappingResult().toJson();
+		QCOMPARE(failed.value(QStringLiteral("reachable_from_internet")).toBool(), false);
+		QCOMPARE(failed.value(QStringLiteral("public_address")).toBool(), false);
+
+		// The same through UPnP's answer, whose external address comes from the router's own GetExternalIPAddress.
+		const QJsonObject upnpAnswer = success(QStringLiteral("upnp"), QStringLiteral("8.8.4.4"), 5000, 0).toJson();
+		QCOMPARE(upnpAnswer.value(QStringLiteral("reachable_from_internet")).toBool(), false);
+		QCOMPARE(upnpAnswer.value(QStringLiteral("public_address")).toBool(), true);
+
+		// A private address (another NAT in front): not public either.
+		const QJsonObject privateAnswer = success(QStringLiteral("nat-pmp"), QStringLiteral("192.168.50.2"), 40000, 7200).toJson();
+		QCOMPARE(privateAnswer.value(QStringLiteral("reachable_from_internet")).toBool(), false);
+		QCOMPARE(privateAnswer.value(QStringLiteral("public_address")).toBool(), false);
+	}
+
+	//! The host's JSON, which collab.state hands out, carries the same honest pair after a real router answer.
+	void theHostsMappingJsonDoesNotClaimReachabilityForAPublicAddress()
+	{
+		PortMapping mapping;
+		auto* pmp = mapping.findChild<PmpMapper*>();
+		QVERIFY(pmp != nullptr);
+		emit pmp->finished(success(QStringLiteral("nat-pmp"), QStringLiteral("8.8.8.8"), 40000, 7200));
+
+		const QJsonObject json = mapping.toJson();
+		QCOMPARE(json.value(QStringLiteral("ok")).toBool(), true);
+		QCOMPARE(json.value(QStringLiteral("reachable_from_internet")).toBool(), false);
+		QCOMPARE(json.value(QStringLiteral("verified_from_outside")).toBool(), false);
+		QCOMPARE(json.value(QStringLiteral("public_address")).toBool(), true);
 	}
 
 	void aPermanentUpnpLeaseNeverRenews()

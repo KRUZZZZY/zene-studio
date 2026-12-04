@@ -36,11 +36,18 @@ namespace lmms::portmap
 
 QJsonObject MappingResult::toJson() const
 {
+	// Nothing here probes the port from outside (that would need a server, which this design does not have), so a
+	// router that accepted the mapping and reports a public address has told us one thing: the address. Whether
+	// inbound connections arrive through it is a separate question - an ISP firewall or another upstream filter can
+	// still drop them. "public_address" reports the address classification; "reachable_from_internet" and
+	// "verified_from_outside" are reserved for a successful external probe, so both stay false.
+	const bool verifiedFromOutside = false;
 	return QJsonObject{{QStringLiteral("ok"), ok}, {QStringLiteral("method"), method},
 		{QStringLiteral("external_address"), externalAddress.isNull() ? QString() : externalAddress.toString()},
 		{QStringLiteral("external_port"), externalPort}, {QStringLiteral("lifetime_s"), static_cast<double>(lifetime)},
-		{QStringLiteral("reachable_from_internet"), ok && isPublicIPv4(externalAddress)},
-		{QStringLiteral("verified_from_outside"), false}, {QStringLiteral("message"), message}};
+		{QStringLiteral("public_address"), ok && isPublicIPv4(externalAddress)},
+		{QStringLiteral("reachable_from_internet"), ok && verifiedFromOutside},
+		{QStringLiteral("verified_from_outside"), verifiedFromOutside}, {QStringLiteral("message"), message}};
 }
 
 PmpMapper::PmpMapper(QObject* parent) :
