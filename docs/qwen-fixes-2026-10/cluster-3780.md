@@ -107,7 +107,7 @@ that command wrote into its own log; none were piped.
 | **RED**: both slots, old product code | `cd <worktree>/build/tests && ctest -R ControlChordCommandsTest --output-on-failure > LOGS/test-2-red.log 2>&1; echo EXIT=$?` | **8** — `'!tooMany.ok' returned FALSE` at `:243`; `13 vs 12` at `:287` |
 | Build with the fix (`zene` relinked, header changed) | `cd <worktree> && cmake --build build --target zene ControlChordCommandsTest -j4 > LOGS/build-3-green.log 2>&1; echo EXIT=$?` | 0 |
 | **GREEN** | `cd <worktree>/build/tests && ctest -R ControlChordCommandsTest --output-on-failure > LOGS/test-3-green.log 2>&1; echo EXIT=$?` | **0** |
-| The two slots by name | `cd <worktree>/build/tests && ./ControlChordCommandsTest thePitchClassMinimumCannotExceedTheTwelvePitchClasses thePitchClassBoundIsPublishedAsTwelve` | **0** — `Totals: 4 passed, 0 failed` |
+| The two slots by name | `cd <worktree>/build/tests && ./ControlChordCommandsTest thePitchClassMinimumCannotExceedTheTwelvePitchClasses thePitchClassBoundIsPublishedAsTwelve > LOGS/test-10-slots.log 2>&1; echo EXIT=$?` | **0** — `Totals: 4 passed, 0 failed` |
 | Build the chord family | `cd <worktree> && cmake --build build --target ChordDetectTest ChordTrackTest ChordProgressionTest ControlChordWriteTest ChordProgressionPanelTest -j4 > LOGS/build-4-family.log 2>&1; echo EXIT=$?` | 0 |
 | Chord family (`ctest -R Chord`) | `cd <worktree>/build/tests && ctest -R Chord --output-on-failure > LOGS/test-6-family.log 2>&1; echo EXIT=$?` | 0 — **7/7 passed** |
 | Live binary vs committed snapshot schemas | `cd LOGS && QT_QPA_PLATFORM=offscreen python3 live-schema-check.py > live-schema-check.log 2>&1; echo EXIT=$?` | **0** — three entries `maximum 12`, `schema identical: True` |
@@ -151,7 +151,8 @@ files" PASS, file-length "no new item in your files" PASS, `RESULT: PASS`, EXIT=
 
 ## Self-check
 
-Answers to the five ASK items of `submit_check.py` for a fix.
+Answers to the six ASK items of `submit_check.py` for a fix (`submit-1.log`: `RESULT: PASS - submit`,
+EXIT=0). The fifth applies only to an ALREADY-FIXED or FALSE-POSITIVE verdict; it is answered as such.
 
 1. **The regression test FAILS with the product change reverted and PASSES with it.** Reverted
    (`git apply -R LOGS/fix.patch`, REVERSE_EXIT=0; rebuild `build-5-reverted.log` EXIT=0):
