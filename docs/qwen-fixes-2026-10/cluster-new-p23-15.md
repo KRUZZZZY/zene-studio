@@ -160,6 +160,13 @@ GATES_EXIT=0
 RESULT: PASS
 ```
 
+### Commands snapshot canary (no new command, no description change)
+
+```
+$ cd build/tests && ctest -R "^ControlCommandsSnapshot$" --output-on-failure > logs/test-9-snapshot-canary.log 2>&1
+EXIT=0
+```
+
 Registration: `src/core/ControlCommandsPlugin.cpp` is an inherited file and was already in
 `tests/upstream-modifications.txt`; this cluster's reason is appended there (a new line,
 tab-separated, file ends with a newline). `tests/src/core/ReversibilityUndoDeviceTest.cpp`
@@ -204,8 +211,9 @@ test-order dependence (it creates its own track and effect and removes the effec
   reports the state read back after the write.
 
 **ASK 4 — no collateral damage.** No save/load, project-file or data-format code touched;
-no new command, no schema, no description change (so `commands_snapshot.json` and the
-snapshot canary do not move). A real bypass records exactly what it recorded before —
+no new command, no schema, no description change — the registered surface is unchanged and
+the canary agrees: `ctest -R "^ControlCommandsSnapshot$"` → `EXIT=0`
+(`logs/test-9-snapshot-canary.log`). A real bypass records exactly what it recorded before —
 `ReversibilityUndoTest`, `ReversibilityContractTest` (table anti-drift),
 `ReversibilityUndoDeviceTest` (7 passed), `ClipEffectsTest` (drives `plugin.bypass` true then
 false on clip chains), `ControlRegistryTest`, `ControlRegistryObserverTest` and
