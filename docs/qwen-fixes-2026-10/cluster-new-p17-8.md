@@ -149,7 +149,7 @@ new product file: one product source and one already-registered fork test driver
   - `export.preset_add` (`:238-343`) writes a document and never moves the selection
     (`tests/src/gui/ExportProjectDialogPresetTest.cpp:765`, "saving did not move the applied selection"),
     so "already in force" cannot arise there. A re-add of an identical document without `overwrite` is a
-    typed refusal BEFORE any step (`writePresetDocument`, `:186-192`); with `overwrite` it writes bytes,
+    typed refusal BEFORE any step (`writePresetDocument`, `:153-161`); with `overwrite` it writes bytes,
     which is a real change.
   - `export.preset_remove` (`:446-538`) records its step only after the document is really unlinked
     (`:496-509`), so its refusals already leave no step; a removal always changes the store, so it has no
