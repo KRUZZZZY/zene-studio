@@ -124,6 +124,22 @@ verdicts are what the two logs are for: `ControlControllerNoOpTest` **Failed** r
 restored, and `ControllerSurfaceTest` / `ControlSuccessPathsTest` are byte-identical in both runs
 (17/1 and 15/3, same assertions, same lines).
 
+The same proof, with ONE command whose exit code is the verdict (run last, against the committed tree):
+
+```
+git apply -R $LOG/fix.patch                                                      EXIT=0
+cmake --build build --target ControlControllerNoOpTest -j4      logs/build-10-red-single.log   EXIT=0
+cd build/tests && ctest -R '^ControlControllerNoOpTest$' --output-on-failure
+                                                                logs/test-10-red-single.log    EXIT=8   RED
+git apply $LOG/fix.patch                                                         EXIT=0
+cmake --build build --target zene ControlControllerNoOpTest -j4 logs/build-11-green-single.log EXIT=0
+cd build/tests && ctest -R '^ControlControllerNoOpTest$' --output-on-failure
+                                                                logs/test-11-green-single.log  EXIT=0   GREEN
+```
+
+Red: `***Failed`, `Totals: 3 passed, 4 failed` — the four no-op cases listed in the test matrix above.
+Green: `Passed`, `100% tests passed out of 1`. `git status` is clean after the round trip.
+
 Gates:
 
 ```
