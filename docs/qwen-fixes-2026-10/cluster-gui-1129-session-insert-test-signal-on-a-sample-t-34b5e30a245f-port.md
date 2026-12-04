@@ -156,7 +156,8 @@ Logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-insert-tes
 | `ZENE_PROBE_SOCK=/dev/shm/gui1129.sock python3 logs/probe/drive.py <worktree>` | `probe-drive.log` | EXIT=0 |
 | `python3 logs/probe/measure.py logs/probe` | `probe/measure.log` | EXIT=0 |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | GATES_EXIT=0 |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-insert-test-signal-on-a-sample-t-34b5e30a245f-port` | `submit-1.log` | see the Self-check below |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-insert-test-signal-on-a-sample-t-34b5e30a245f-port` (before the commit) | `submit-1-precommit.log` | SUBMIT_EXIT=1 - the three FAILs are the uncommitted state (no commit on the branch, dirty tree, the test change not in the committed diff) |
+| the same command after the commit `3f45457b6a` | `submit-2.log` | **SUBMIT_EXIT=0, `RESULT: PASS - submit`** (every mechanical row PASS, no FAIL left) |
 
 The gate table (`gates-1.log`, base `8e48d6bd3`, 2 changed files):
 
