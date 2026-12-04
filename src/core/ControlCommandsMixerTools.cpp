@@ -239,17 +239,45 @@ float gainFromDb(double db)
 	return gain < static_cast<double>(std::numeric_limits<float>::max()) ? static_cast<float>(gain) : std::numeric_limits<float>::max();
 }
 
+//! The fader and pan @a channel lands at after a move by @a factor and @a panDelta: exactly the values
+//! the write stores, clamped to the channel's own range.
+void movedValues(const MixerChannel& channel, float factor, float panDelta, float* volume, float* pan)
+{
+	const FloatModel& fader = channel.m_volumeModel;
+	*volume = std::clamp(fader.value() * factor, fader.minValue(), fader.maxValue());
+	*pan = std::clamp(channel.m_panModel.value() + panDelta, -1.f, 1.f);
+}
+
+//! Whether the move lands @a channel at other values than it holds: a fader already at its top whose
+//! pan is at a stop stays put, so it is not one of the channels the reply reports as adjusted (BUG 2).
+bool movesChannel(const MixerChannel& channel, float factor, float panDelta)
+{
+	float volume = 0.f;
+	float pan = 0.f;
+	movedValues(channel, factor, panDelta, &volume, &pan);
+	return volume != channel.m_volumeModel.value() || pan != channel.m_panModel.value();
+}
+
 //! Whether the write would move any channel: a no-op adjust is reported as 0 and records no undo step.
 bool adjustWouldChange(const std::vector<MixerChannel*>& channels, float factor, float panDelta)
 {
-	for (MixerChannel* channel : channels)
+	for (const MixerChannel* channel : channels)
 	{
-		const FloatModel& volume = channel->m_volumeModel;
-		const float adjustedVolume = std::clamp(volume.value() * factor, volume.minValue(), volume.maxValue());
-		const float adjustedPan = std::clamp(channel->m_panModel.value() + panDelta, -1.f, 1.f);
-		if (adjustedVolume != volume.value() || adjustedPan != channel->m_panModel.value()) { return true; }
+		if (movesChannel(*channel, factor, panDelta)) { return true; }
 	}
 	return false;
+}
+
+//! Write the move into @a channel and say whether it ended at other values than it stood at.
+bool moveChannel(MixerChannel& channel, float factor, float panDelta)
+{
+	const bool moves = movesChannel(channel, factor, panDelta);
+	float volume = 0.f;
+	float pan = 0.f;
+	movedValues(channel, factor, panDelta, &volume, &pan);
+	channel.m_volumeModel.setValue(volume);
+	channel.m_panModel.setValue(pan);
+	return moves;
 }
 
 ControlResult adjust(const QJsonObject& args)
@@ -270,14 +298,13 @@ ControlResult adjust(const QJsonObject& args)
 	QVector<JournallingObject*> models;
 	for (MixerChannel* channel : channels) { models << &channel->m_volumeModel << &channel->m_panModel; }
 	addUndoStep(models);
+	int adjusted = 0;
 	for (MixerChannel* channel : channels)
 	{
-		FloatModel& volume = channel->m_volumeModel;
-		volume.setValue(std::clamp(volume.value() * factor, volume.minValue(), volume.maxValue()));
-		channel->m_panModel.setValue(std::clamp(channel->m_panModel.value() + panDelta, -1.f, 1.f));
+		if (moveChannel(*channel, factor, panDelta)) { ++adjusted; }
 	}
 	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("adjusted"), static_cast<int>(channels.size())}});
+	return ControlResult::success({{QStringLiteral("adjusted"), adjusted}});
 }
 
 //! The channels' persistent ids in mixer order (master first).

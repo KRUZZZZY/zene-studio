@@ -106,7 +106,9 @@ private slots:
 		channel(2)->m_volumeModel.setValue(0.5f);
 		const ControlResult result = adjust(QJsonArray{ch(1), ch(2)}, 1e308, 0.0);
 		QVERIFY2(result.ok, qPrintable(result.errorMessage));
-		QCOMPARE(result.result.value(QStringLiteral("adjusted")).toInt(), 2);
+		// BUG 2: 'adjusted' counts the channels the move left at other values. The zero fader stayed
+		// silent, so this move changed one channel (channel 2), not the two it was handed.
+		QCOMPARE(result.result.value(QStringLiteral("adjusted")).toInt(), 1);
 		QVERIFY2(std::isfinite(channel(1)->m_volumeModel.value()), "a zero fader turned by 1e308 dB became NaN");
 		QVERIFY2(std::isfinite(channel(2)->m_volumeModel.value()), "a fader turned by 1e308 dB became NaN");
 		QCOMPARE(channel(1)->m_volumeModel.value(), 0.f);  // silence stays silence
@@ -137,6 +139,46 @@ private slots:
 		QVERIFY(adjust(QJsonArray{ch(1), ch(2)}, 40.0, 0.0).ok);
 		QVERIFY(std::abs(channel(1)->m_volumeModel.value() - 0.1f) < 1e-4f);
 		QCOMPARE(channel(2)->m_volumeModel.value(), 2.f);  // 1 * 100 is past the top, so it lands there
+	}
+
+	//! BUG 2 regression, on the same command: 'adjusted' named every channel the call was handed. A
+	//! ganged move upward where one fader already sits at its top and its pan at the right stop cannot
+	//! move that channel, so the reply must say one channel changed, not two.
+	void theCountNamesOnlyTheChannelsTheMoveChanged()
+	{
+		MixerChannel* pinned = channel(1);
+		MixerChannel* movable = channel(2);
+		pinned->m_volumeModel.setValue(pinned->m_volumeModel.maxValue());
+		pinned->m_panModel.setValue(1.f);
+		movable->m_volumeModel.setValue(0.5f);
+		movable->m_panModel.setValue(0.f);
+		const ControlResult moved = adjust(QJsonArray{ch(1), ch(2)}, 6.0, 0.5);
+		const bool pinnedStayedPut = pinned->m_volumeModel.value() == pinned->m_volumeModel.maxValue()
+			&& pinned->m_panModel.value() == 1.f;
+		const bool movableMoved = movable->m_volumeModel.value() > 0.5f && movable->m_panModel.value() == 0.5f;
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QVERIFY2(pinnedStayedPut, "a fader at its top and a pan at its stop must stay where they are");
+		QVERIFY2(movableMoved, "the channel that can still move must have moved");
+		QCOMPARE(moved.result.value(QStringLiteral("adjusted")).toInt(), 1);
+	}
+
+	//! The other side of the same count: two channels that both move are both reported, and a channel
+	//! named twice in one call is still one channel - the list de-duplicates the same way the write does.
+	void theCountNamesEveryChannelThatMoved()
+	{
+		channel(1)->m_volumeModel.setValue(0.25f);
+		channel(2)->m_volumeModel.setValue(0.5f);
+		channel(1)->m_panModel.setValue(0.f);
+		channel(2)->m_panModel.setValue(0.f);
+		const ControlResult both = adjust(QJsonArray{ch(1), ch(2)}, 6.0, 0.5);
+		const ControlResult twice = adjust(QJsonArray{ch(1), ch(1)}, 6.0, 0.5);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY2(both.ok, qPrintable(both.errorMessage));
+		QCOMPARE(both.result.value(QStringLiteral("adjusted")).toInt(), 2);
+		QVERIFY2(twice.ok, qPrintable(twice.errorMessage));
+		QCOMPARE(twice.result.value(QStringLiteral("adjusted")).toInt(), 1);
 	}
 };
 
