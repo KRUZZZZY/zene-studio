@@ -189,9 +189,69 @@ private slots:
 		QCOMPARE(g.rowCount(), 3);
 		QCOMPARE(g.rows().front(), 67);
 		g.setUsedKeys({});
-		// Nothing to fold to: every key is shown rather than an empty editor.
+		// Nothing to fold to: every key is shown rather than an empty editor, and the grid reports the
+		// fold it shows - none - not the one that did not take (cluster new-p23-192).
 		QCOMPARE(g.rowCount(), 128);
-		QCOMPARE(g.fold(), NoteFold::Used);
+		QCOMPARE(g.fold(), NoteFold::None);
+	}
+
+	//! cluster new-p23-192: a fold with nothing to fold to shows every key, so the grid reports no fold
+	//! rather than a folded view of all 128 keys. All three fold modes have that fallback.
+	void aFoldWithNothingToFoldToReportsNoFold()
+	{
+		NoteGrid scale;
+		scale.setFold(NoteFold::Scale);  // no scale set
+		QCOMPARE(scale.rowCount(), 128);
+		QCOMPARE(scale.fold(), NoteFold::None);
+		QCOMPARE(scale.rows().front(), 127);
+		QCOMPARE(scale.rowOfKey(127), 0);
+		QCOMPARE(scale.rowOfKey(0), 127);  // every key keeps its own row, not the folded keys only
+
+		NoteGrid used;
+		used.setFold(NoteFold::Used);  // an empty clip
+		QCOMPARE(used.rowCount(), 128);
+		QCOMPARE(used.fold(), NoteFold::None);
+		QCOMPARE(used.rowOfKey(61), used.rowOfKey(60) - 1);
+
+		NoteGrid drums;
+		drums.setFold(NoteFold::Drums);  // an empty clip, no named keys
+		QCOMPARE(drums.rowCount(), 128);
+		QCOMPARE(drums.fold(), NoteFold::None);
+	}
+
+	//! The other side of the same rule: a fold that has something to show takes and is reported, so the
+	//! fallback is a fallback and not a fold that never works (cluster new-p23-192).
+	void aFoldWithSomethingToShowStillTakes()
+	{
+		const std::array<bool, 12> major{true, false, true, false, true, true, false, true, false, true, false, true};
+		NoteGrid scale;
+		scale.setFold(NoteFold::Scale);  // nothing to fold to yet
+		QCOMPARE(scale.fold(), NoteFold::None);
+		scale.setScaleMask(major, 0);  // a scale arrives: the grid keeps showing every key, unfolded
+		QCOMPARE(scale.rowCount(), 128);
+		QCOMPARE(scale.fold(), NoteFold::None);
+		scale.setFold(NoteFold::Scale);  // asked again, now that there is a scale: it takes
+		QCOMPARE(scale.rowCount(), 75);
+		QCOMPARE(scale.fold(), NoteFold::Scale);
+
+		NoteGrid used;
+		used.setFold(NoteFold::Used);
+		QCOMPARE(used.fold(), NoteFold::None);
+		used.setFold(NoteFold::Used);
+		used.setUsedKeys({60, 64, 67});
+		QCOMPARE(used.rowCount(), 128);
+		QCOMPARE(used.fold(), NoteFold::None);
+		used.setFold(NoteFold::Used);
+		QCOMPARE(used.rowCount(), 3);
+		QCOMPARE(used.fold(), NoteFold::Used);
+
+		// A fold that loses what it was showing - the scale cleared under it - falls back and says so.
+		scale.setScaleMask({}, 0);
+		QCOMPARE(scale.rowCount(), 128);
+		QCOMPARE(scale.fold(), NoteFold::None);
+		used.setUsedKeys({});
+		QCOMPARE(used.rowCount(), 128);
+		QCOMPARE(used.fold(), NoteFold::None);
 	}
 
 	void foldingKeepsTheCentreKeyCentred()

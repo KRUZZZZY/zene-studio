@@ -202,13 +202,13 @@ void NoteGrid::rebuildRows()
 		m_rows.push_back(key);
 	}
 	// An empty fold (no scale set, or an empty clip) would leave nothing to draw into: show
-	// every key instead, which is what the user has before choosing anything to fold to.
+	// every key instead, which is what the user has before choosing anything to fold to. The fold
+	// did not take, so the grid reports none (fold()) rather than the one that was asked for; asking
+	// again once there is something to show folds it (cluster new-p23-192).
 	if (m_rows.empty() && m_fold != NoteFold::None)
 	{
-		const NoteFold keep = m_fold;
 		m_fold = NoteFold::None;
 		rebuildRows();
-		m_fold = keep;
 		return;
 	}
 	clampScrollY();

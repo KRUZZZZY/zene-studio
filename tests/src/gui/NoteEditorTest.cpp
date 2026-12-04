@@ -29,6 +29,7 @@
 #include <QHash>
 #include <QImage>
 #include <QJsonArray>
+#include <QMenu>
 #include <QPainter>
 #include <QStyle>
 #include <QStyleOptionComboBox>
@@ -51,6 +52,7 @@
 #include "Shell.h"
 #include "ShellChrome.h"
 #include "ShellLayout.h"
+#include "ShellOverflow.h"
 #include "MenuTestSupport.h"
 #include "Song.h"
 #include "StepRecorderWidget.h"
@@ -408,6 +410,36 @@ private slots:
 		m_editor->setFold(NoteFold::None);
 		QCOMPARE(m_editor->state().grid.rowCount(), 128);
 		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	//! cluster new-p23-192: folding to the used keys of an EMPTY clip has nothing to fold to, so the grid
+	//! shows every key - and the header says so: the button unchecks itself, and the state the editor
+	//! reports is none, not a folded view of all 128 keys. Driven through the button a user clicks.
+	void foldingToTheUsedKeysOfAnEmptyClipShowsEveryKeyAndReportsNone()
+	{
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		empty->changeLength(TimePos(192));
+		m_editor->resize(1600, 800);  // room for the whole header, so the button is on screen
+		m_editor->setClip(empty);
+		QCoreApplication::processEvents();  // the header's reflow
+		NoteGrid& g = m_editor->state().grid;
+		QCOMPARE(g.rowCount(), 128);
+		QCOMPARE(g.fold(), NoteFold::None);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to used keys"));
+		QVERIFY2(fold != nullptr, "the toolbar has no Fold to used keys button");
+		QVERIFY2(fold->isVisible(), "the toolbar shows the Fold to used keys button");
+		QTest::mouseClick(fold, Qt::LeftButton, Qt::NoModifier, fold->rect().center());
+		QCOMPARE(g.rowCount(), 128);
+		QCOMPARE(g.fold(), NoteFold::None);
+		QVERIFY2(!fold->isChecked(), "the button reports no fold when every key is shown");
+		QCOMPARE(m_editor->describe().value(QStringLiteral("fold")).toString(), QStringLiteral("none"));
+		// Evidence for the report's screenshot, not an assertion: the header's own fold entries, where a
+		// narrow editor keeps them, with no fold checked.
+		const QString shot = qEnvironmentVariable("ZENE_FOLD_SHOT");
+		if (!shot.isEmpty()) { QVERIFY(saveFoldMenu(shot)); }
+		m_editor->setClip(m_clip);
+		delete empty;
 	}
 
 	void theVelocityLaneDrawsAndIsOneUndo()
@@ -1327,6 +1359,22 @@ private:
 			if (button->defaultAction() != nullptr && button->defaultAction()->text() == text) { return button; }
 		}
 		return nullptr;
+	}
+
+	//! cluster new-p23-192 evidence, not an assertion: the toolbar's own More menu - which keeps the fold
+	//! entries once the editor is narrow - painted to @a path, so the report can show what they report.
+	bool saveFoldMenu(const QString& path)
+	{
+		auto* row = m_editor->findChild<ShellOverflowRow*>();
+		if (row == nullptr) { return false; }
+		m_editor->resize(520, 700);  // narrow enough that the fold buttons move into the More menu
+		QCoreApplication::processEvents();
+		QMenu* menu = row->moreButton()->menu();
+		menu->popup(m_editor->mapToGlobal(QPoint(40, 40)));
+		QCoreApplication::processEvents();
+		const bool saved = menu->grab().save(path);
+		menu->hide();
+		return saved;
 	}
 
 	QPoint point(int tick, int key) const

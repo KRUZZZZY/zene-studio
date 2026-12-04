@@ -107,6 +107,8 @@ public:
 	void setFold(NoteFold fold);
 	//! Scroll so @a key's row - or the nearest shown row - is in the middle of the view.
 	void centreOnKey(int key);
+	//! The fold the rows show: None when the fold had nothing to fold to (no scale set, an empty
+	//! clip) and every key is shown instead - the fold did not take, so the grid does not report it.
 	NoteFold fold() const { return m_fold; }
 
 	//! Visible keys, top row first (descending pitch).

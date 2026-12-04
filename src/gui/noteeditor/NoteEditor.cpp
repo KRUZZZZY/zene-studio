@@ -309,8 +309,12 @@ void NoteEditor::setFold(NoteFold fold)
 {
 	if (fold == NoteFold::Drums) { refresh(); }  // the track's names may have changed since the clip did
 	m_state.grid.setFold(fold);
+	// The grid shows every key when the fold has nothing to fold to (no scale set, an empty clip) and
+	// reports no fold then: the header shows what the rows show, not the fold that did not take
+	// (cluster new-p23-192).
+	const NoteFold shown = m_state.grid.fold();
 	const QList<QAction*> actions = m_folds->actions();
-	for (QAction* a : actions) { a->setChecked(a->data().toInt() == static_cast<int>(fold)); }
+	for (QAction* a : actions) { a->setChecked(a->data().toInt() == static_cast<int>(shown)); }
 	emit stateChanged();
 }
 

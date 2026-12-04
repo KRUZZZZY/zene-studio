@@ -292,11 +292,11 @@ void NoteEditor::addFoldControls(QWidget* bar, ShellOverflowRow* row)
 	for (QAction* action : {foldScale, foldUsed, foldDrums})
 	{
 		m_folds->addAction(action);
-		connect(action, &QAction::toggled, this, [this, foldDrums]() {
+		// One path for a click and for the socket: setFold also unchecks the button when the fold it was
+		// asked for has nothing to fold to and the grid shows every key instead (cluster new-p23-192).
+		connect(action, &QAction::toggled, this, [this]() {
 			QAction* on = m_folds->checkedAction();
-			if (on == foldDrums) { refresh(); }
-			m_state.grid.setFold(on != nullptr ? static_cast<NoteFold>(on->data().toInt()) : NoteFold::None);
-			emit stateChanged();
+			setFold(on != nullptr ? static_cast<NoteFold>(on->data().toInt()) : NoteFold::None);
 		});
 		row->addButton(toolButton(bar, action));
 	}

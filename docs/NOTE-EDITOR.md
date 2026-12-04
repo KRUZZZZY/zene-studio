@@ -184,8 +184,10 @@ project.
   outside the column (gui-1201).
 - **Fold to scale:** shows only those keys. **Fold to used keys:** shows only the keys the clip
   plays. Folding hides rows, never notes. A fold with nothing to show, such as no scale set or an
-  empty clip, shows every key instead. A drag in a folded view moves by visible rows, so a move
-  stays in the scale.
+  empty clip, shows every key instead and is reported as no fold - `window.get_state`'s
+  `note_editor.fold` is `none` and the header's fold button is unchecked, since the fold did not
+  take; ask again once there is something to show. A drag in a folded view moves by visible rows, so
+  a move stays in the scale.
 - **Ghost notes:** the other MIDI clips on the same track are drawn as outlines at their
   arrangement offset.
 
