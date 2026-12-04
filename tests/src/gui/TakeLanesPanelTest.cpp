@@ -36,9 +36,11 @@
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QJsonArray>
+#include <QGuiApplication>
 #include <QMdiArea>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QStringList>
@@ -651,9 +653,10 @@ private slots:
 		QVERIFY(close != nullptr);
 		QVERIFY(close->isVisible());
 		QCoreApplication::processEvents();  // the layout makes room for the button the show revealed
-		keepFloatedShot(panel);
+		keepScreenShot(QStringLiteral("take-lanes-close-1-open"));
 		QTest::mouseClick(close, Qt::LeftButton);
 		QVERIFY(!panel->isVisible());
+		keepScreenShot(QStringLiteral("take-lanes-close-2-closed"));
 	}
 
 	//! Escape closes the floated panel, whichever of its controls holds the keyboard.
@@ -663,8 +666,11 @@ private slots:
 		QMdiArea area;
 		const QPointer<TakeLanesPanel> panel = openFloatedPanel(area);
 		QVERIFY(panel->isWindow());
+		QCoreApplication::processEvents();
+		keepScreenShot(QStringLiteral("take-lanes-escape-1-open"));
 		QTest::keyClick(panel->addLaneButton(), Qt::Key_Escape);
 		QVERIFY(!panel->isVisible());
+		keepScreenShot(QStringLiteral("take-lanes-escape-2-closed"));
 	}
 
 	//! Docked in the Inspector (not a window) the panel shows no Close button and Escape leaves it open.
@@ -688,11 +694,13 @@ private:
 			.result.value(QStringLiteral("track")).toString();
 	}
 
-	//! Evidence, not an assertion: with ZENE_GUI_SHOT_DIR set, keep a picture of the floated panel as it opens.
-	static void keepFloatedShot(const QPointer<TakeLanesPanel>& panel)
+	//! Evidence, not an assertion: with ZENE_GUI_SHOT_DIR set, keep a picture of the whole screen, so the
+	//! floated window shows while it is open and is gone once it is closed.
+	static void keepScreenShot(const QString& name)
 	{
 		const QString dir = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
-		if (!dir.isEmpty()) { panel->grab().save(QDir(dir).filePath(QStringLiteral("take-lanes-floated.png"))); }
+		if (dir.isEmpty()) { return; }
+		QGuiApplication::primaryScreen()->grabWindow(0).save(QDir(dir).filePath(name + QStringLiteral(".png")));
 	}
 
 	//! The panel as the track menu opens it: a SubWindow around it, shown while the shell floats windows.
