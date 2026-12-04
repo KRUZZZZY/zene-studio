@@ -157,22 +157,33 @@ the root window.
   with the pre-fix strings (`test-04-red-reverted.log`). Restored (`git apply L/fix.patch`, exit 0) → rebuilt
   (`build-04-reapplied.log`, exit 0) → the same command exits **0**, `Totals: 4 passed, 0 failed`
   (`test-05-green-restored.log`). The first RED run, before any fix, exits 8 for the same assertions
-  (`test-01-red.log`).
+  (`test-01-red.log`). Round 2 repeats the proof on the final tree: `git apply -R R/fix2.patch` (exit 0) →
+  rebuilt (`build-05-reverted.log`, exit 0) → `test-06-red-cases.log` exit **1** at `DevicePanelTest.cpp:1388`;
+  `git apply R/fix2.patch` (exit 0) → rebuilt (`build-06-restored.log`, exit 0) → `test-07-green-cases.log`
+  exit **0**, `Totals: 4 passed, 0 failed`, and `test-08-green-family.log` exit 0.
 - **The test is deterministic.** It uses fixed positions (one created channel, `rack.add_chain` returns 1, the
   same effect at index 0 on both chains), no sleeps, no wall-clock, no timers and no threads. It reads
   `QLabel::toolTip()` synchronously after `DevicePanel::rebuild()` + one `processEvents()`, exactly as the
-  neighbouring panel tests do. The only timing code is in the screenshot driver, which is not the test.
+  neighbouring panel tests do. The round-2 panel path is the same shape: a shown `DevicePanel` plus one
+  `QCoreApplication::processEvents()`, no wait loop and no sleep. The only timing code is in the screenshot
+  driver, which is not the test.
 - **The fix is at the cause and complete.** `targetTip` is the only builder of a target line's text, and
   `DevicePanel::addModulators` (`src/gui/shell/DevicePanel.cpp:353`) is its only construction site. The fields
   it now reads are the ones `modulationRouteJson` publishes (`ControlModulationSupport.cpp:232-238`). The
   sibling display of the same address, `RackMenu::unbindTargetText` (`src/gui/RackMenu.cpp:273-280`), already
   names the chain and now agrees in substance; `ModulatorPanel`'s target table is a separate widget and is
-  listed under Other findings rather than changed here.
+  listed under Other findings rather than changed here. Round 2 completes the other half: the card had no
+  construction site for a track route at all, and `DevicePanel::addInstrumentCard` is the branch that owns the
+  instrument's own parameters (`rebuild`, `:461-465`), so the card is placed there for exactly the routes whose
+  `track` equals that card's target. `m_modulators` keeps one card per modulator, as before.
 - **No collateral damage.** Only a `QLabel` tooltip string changed: no save format, no command, no schema, no
   limit or check. The whole `DevicePanelTest` family passes (`test-03-green-family.log`, exit 0; the same run
   before this fix was 38 passed / 2 failed, so the 38 other entries — the 36 pre-existing cases plus
   `initTestCase`/`cleanupTestCase` — still pass) and `ModulatorPanelTest` passes
-  (`test-06-sibling-family.log`). Old projects are untouched by construction.
+  (`test-06-sibling-family.log`). Old projects are untouched by construction. Round 2 adds no interface, no
+  file format and no check: it only draws a card that was missing, through the same `place()`/`m_modulators`
+  path the panel already uses, so a project without instrument routes draws exactly what it drew before
+  (`test-08-green-family.log`, exit 0).
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED.
 - **Round 2 — the missing entry point.** `panel.describe()` lists the modulator and a shown `ModulatorCard`
   carries its tooltip (`DevicePanelTest.cpp:1388-1398`), failing at `:1388` without the panel change
