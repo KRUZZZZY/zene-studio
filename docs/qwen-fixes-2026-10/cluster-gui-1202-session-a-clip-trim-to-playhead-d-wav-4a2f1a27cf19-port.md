@@ -140,6 +140,35 @@ lighter plate right of the pair; the default one is the round-2 picture unchange
   mute and name are read exactly as before; only what the label *looks* like changed, and only where it previously
   drew nothing or drew under a handle.
 
+## Round 4 re-verification
+
+The round-3 review point (met fade handles suppress the name) is already addressed on this branch by `80c9a49703`
+(`labelPlateRect` candidate search, `SampleClipView.cpp:152`; the comment now describes the fallback, `:144-151`;
+the deviation from `5c1b04f204` is recorded above) and `be52799fe7` (test builds without the product change).
+Round 4 changed no product code; it re-ran the proof from a fresh log folder
+(`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-a-clip-trim-to-playhead-d-wav-4a2f1a27cf19-port.r4/logs`):
+
+```
+bash logs/proof-4b.sh   (fix.patch = git diff 33a4b0482c HEAD, 4 product files, 193 lines)
+git-diff 0, git-apply-reverse 0, build-without-fix 0, test-without-fix 1, git-apply 0, build-with-fix 0,
+test-with-fix 0, build-zene 0
+RED : FAIL! aMetFadeHandlesNameIsStillDrawnClearOfThem 'shown.stems >= 2' ... (left strip 2..75: 1 stems,
+      right strip 83..157: 0 stems)   Totals: 3 passed, 1 failed
+GREEN: Totals: 4 passed, 0 failed
+ctest -R <8-test clip/contrast family> (test-family.log)          EXIT=0  100% passed out of 8
+python3 feature_check.py <worktree> (gates-1.log)                  EXIT=0  RESULT: PASS
+drive_met_fade.py / drive_default_name.py (real binary)            EXIT=0 / 0
+```
+
+Screenshots (`logs/evidence`, sha256 in `logs/sha256.log`): `met-fade-after.png`
+`4f16687f4b1e747a81d100060491dd47275ac22efd0e4f88ef7595000d8aff90`, `met-fade-after-crop.png`
+`0c9154185b5f2eb76dd37e1620dc9f64a61fdbc6e3b40c4201b659db53cd7636` (I opened it: the two handle squares meet at
+the top, `tone-440` sits on its own lighter plate right of the pair), `default-fade-after.png`
+`8103ea62e33371ef7df95d2bca22468fdc4c2647be1e777a91c6b6532a423697`.
+
+Delegation: Haiku ran proof-4b.sh, the family ctest and the gates and reported exit codes; I checked the logs'
+step file and the screenshots myself.
+
 ## Self-check
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
