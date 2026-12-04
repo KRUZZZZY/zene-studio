@@ -26,6 +26,7 @@
 #define LMMS_GUI_PLUGIN_BROWSER_H
 
 #include <QPixmap>
+#include <QPoint>
 
 #include "SideBarWidget.h"
 #include "Plugin.h"
@@ -94,6 +95,10 @@ protected:
 #endif
 	void leaveEvent( QEvent * _e ) override;
 	void mousePressEvent( QMouseEvent * _me ) override;
+	void mouseMoveEvent( QMouseEvent * _me ) override;
+	void mouseReleaseEvent( QMouseEvent * _me ) override;
+	//! A double click on the row loads its instrument on a new track, as Enter on the tree's current row does.
+	void mouseDoubleClickEvent( QMouseEvent * _me ) override;
 	void paintEvent( QPaintEvent * _pe ) override;
 	void contextMenuEvent(QContextMenuEvent* e) override;
 
@@ -103,6 +108,8 @@ private:
 	PluginKey m_pluginKey;
 	QPixmap m_logo;
 	QString m_details;
+	QPoint m_pressPos;  //!< where the left press landed: the point the drag must move away from
+	bool m_leftPressed = false;
 
 	bool m_mouseOver;
 	bool m_current = false;
