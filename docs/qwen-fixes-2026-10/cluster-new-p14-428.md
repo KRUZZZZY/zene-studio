@@ -84,6 +84,17 @@ clock, sleep or skip.
 
 - REAL verdict evidence: `CarlaMidiHandoff.h:76-100` (pre-fix staging in drain order) and `CarlaPluginLV2.cpp:4024-4029` (Carla clamps an out-of-order event late).
 - Test fails without the fix and passes with it: `test-red.log` EXIT 8 and `test-green.log` EXIT 0, from the 4b commands above.
+- The test is deterministic. It runs one thread, and the offsets are injected through `CarlaMidiHandoff::enqueue(event, offset)`. Queue exhaustion comes from a small fixed `Capacity` (4) and refused enqueues, not from contention. The `process` seam is a capturing lambda. There are no clocks, sleeps, threads or races.
+- The fix is at the cause and complete:
+  - The ordering is fixed where the staged array is built (`CarlaMidiHandoff.h:129`, `:147`).
+  - The only consumer is `Carla.cpp:554`, which is unchanged. The only producer is `Carla.cpp:573` (`enqueue`), which is unchanged.
+  - The overflow cut path is a sibling inside the same function, and I changed it consistently (`stageCut`).
+  - The VST3 sibling already sorts (`Vst3MidiEvent.cpp:180-190`).
+  - No other code builds `NativeMidiEvent` input arrays. A search for `NativeMidiEvent` outside the vendored Carla tree found only the handoff and two host write-back callbacks.
+  - `drainMidi` and the other hosts that use it are not changed.
+- No collateral damage: no saved data, project format, command or undo path is touched. No limit or check was added, and the capacity and caps are unchanged. Periods whose events already arrive in time order and contain no cut pass through unchanged, because the sort moves nothing. The existing `CarlaMidiHandoffTest`, `MidiHandoffQueueTest` and `CarlaRenderBuffersTest` pass (`test-2.log`, 4/4).
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable, the verdict is REAL/FIXED.
+- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-428` gave `RESULT: PASS - submit` with exit 0 (`submit-1.log`).
 - No skips: the new test has no `QSKIP` or `QEXPECT_FAIL`.
 - Every function has CCN <= 10, and every file is under 500 lines: the gates report complexity and file-length PASS with "no new item in your files". The new test file is about 140 lines.
 - Registration: the new test file is in `tests/fork-sources.txt` and `tests/all-sources.txt`, and both gates pass. `CarlaMidiHandoff.h` is already a fork file (`tests/fork-sources.txt:1561`). `tests/CMakeLists.txt` is already listed in `tests/upstream-modifications.txt`.
