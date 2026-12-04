@@ -232,7 +232,7 @@ private slots:
 		// child lanes, as one all-or-nothing group.
 		const QJsonObject tx = lastTransaction(QStringLiteral("track.remove"));
 		QCOMPARE(tx.value(QStringLiteral("reversible")).toBool(), true);
-		QVERIFY2(tx.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("op")).toString()
+		QVERIFY2(tx.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("describes")).toString()
 			.contains(QStringLiteral("child automation lanes")),
 			"track.remove's inverse does not name the lanes it captures");
 		QVERIFY2(tx.value(QStringLiteral("mechanism")).toString().contains(QStringLiteral("automation lanes")),

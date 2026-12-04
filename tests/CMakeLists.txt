@@ -1055,6 +1055,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/AutomationLanesTest.cpp
 	# 0.5.0 L06 (Q050-022): automation lanes as track children - ownership, folding, delete-with-owner.
 	src/core/AutomationLaneChildrenTest.cpp
+	# cluster 980: the inverse track.remove reports is a command that restores the track.
+	src/core/TrackRemoveInverseTest.cpp
 	# 0.5.0 L04 (Q050-283.1): the neutral track - track.add, move, undo, save/load, clone, no clips.
 	src/core/HybridTrackRoundTripTest.cpp
 	# 0.5.0 L04 (Q050-283.2): track.set_role - a neutral row given an instrument and back, kept role, save/load.
