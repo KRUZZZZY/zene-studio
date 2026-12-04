@@ -53,10 +53,12 @@ Callers and siblings checked (nothing else changed):
   `if (screen >= 0)` (`:226`) makes an accepted `-1` skip the move exactly as an omitted key does.
 - `window.attach` reaches `movePanel` with a literal `-1` and never reads `screen` (`:238`) — unaffected.
 - The GUI routes that pass a screen pass a real index: the header's "Move to Screen" menu loops
-  `i = 0 .. screens.size()-1` (`src/gui/shell/ShellTearOff.cpp:405-425`) and the pop-out button calls
-  `detachPanel` without one (`src/gui/shell/ShellFloating.cpp:245-254`) — neither can send `-1`.
-- `Shell::moveFloatingToScreen` (`include/Shell.h:150-153`, `src/gui/shell/ShellFloating.cpp:302-313`) and
-  `window.detach_all` (`src/gui/ControlCommandsShell.cpp:487`, no arguments) were not touched.
+  `i = 0 .. screens.size()-1` and invokes `window.detach` with it (`src/gui/shell/ShellTearOff.cpp:407-428`),
+  and the pop-out button/key route invokes `window.detach` with the panel only
+  (`src/gui/shell/ShellFloating.cpp:240-250`, `detachPanel` at `:256-264`) — neither can send `-1`.
+- `Shell::moveFloatingToScreen` (`include/Shell.h:150-153`, `src/gui/shell/ShellFloating.cpp:334-345`) still
+  refuses `index < 0` at `:338`, so an accepted `-1` cannot even reach a move; `window.detach_all`
+  (`src/gui/ControlCommandsShell.cpp:487`, no arguments) was not touched.
 - No header, no schema, no command id and no description changed, so the command catalogue and its committed
   snapshot are byte-identical: `ControlCommandsSnapshot` passes (`logs/test-11-canary.log`, EXIT=0). The published
   description stays true — it describes what a screen index does; `-1` is now the absent key by another spelling.
@@ -145,9 +147,9 @@ browser floating after: True
 - **The fix is at the cause and complete: every caller and sibling checked.** `screenArg` (`:210-218`) is called
   once, from `movePanel` (`:238`), and its result is consumed once, in `detachTo` (`:226`). `window.attach` passes a
   literal `-1` and never reads the argument (`:238`). The GUI routes pass real indices
-  (`ShellTearOff.cpp:405-425`, `ShellFloating.cpp:245-254`). `Shell::moveFloatingToScreen` and `window.detach_all`
-  (`ControlCommandsShell.cpp:487`) are untouched. No header changed, so no other target had to be rebuilt; the only
-  rebuilt product target is `zene`.
+  (`ShellTearOff.cpp:407-428`, `ShellFloating.cpp:240-250`). `Shell::moveFloatingToScreen` (`ShellFloating.cpp:334-345`)
+  and `window.detach_all` (`ControlCommandsShell.cpp:487`) are untouched. No header changed, so no other target had
+  to be rebuilt; the only rebuilt product target is `zene`.
 - **No collateral damage.** The only behaviour that changed is the one input the finding names: `-1` used to be
   refused and now means what the absent key means. `0..count-1` still moves the window, `-2`/`>= count` still get
   the same `invalid_args` message, so no caller that legitimately passes an index is hit and the check is not
