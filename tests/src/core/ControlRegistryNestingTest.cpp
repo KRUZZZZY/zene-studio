@@ -573,32 +573,9 @@ private slots:
 			QStringLiteral("mixer.set_volume"));
 	}
 
-	//! A non-mutating wrapper that runs only a non-mutating child ran no mutating command, so it holds
-	//! no record to flush: it writes no transaction and no provenance change. The flush is asked for
-	//! under `!m_nestedRecords.isEmpty()` (ControlRegistry.cpp:597), so an empty flush never reaches
-	//! recordAggregate - which would write a zero-child aggregate named for the wrapper.
-	void aWrapperWithNoMutatingChildRecordsNothing()
-	{
-		ControlRegistry* registry = ControlRegistry::instance();
-		ProjectJournal* journal = Engine::projectJournal();
-		QVERIFY(journal != nullptr);
-		registry->clearTransactions();
-		const ControlCommand read = describedCommand(QStringLiteral("test.empty_wrap_read"), false, QString());
-		registry->registerCommand(read);
-		ControlCommand wrapper = describedCommand(QStringLiteral("test.empty_wrap"), false, QString());
-		wrapper.handler = [read](const QJsonObject& args) {
-			return ControlRegistry::instance()->invoke(read.id, args);
-		};
-		registry->registerCommand(wrapper);
-
-		const provenance::Section& section = provenance::Section::instance();
-		const int changesBefore = section.size();
-		const int undoBefore = journal->undoDepth();
-		QVERIFY(registry->invoke(wrapper.id).ok);
-		QVERIFY2(registry->transactions().isEmpty(), "a wrapper that ran no mutating child recorded a transaction");
-		QCOMPARE(section.size(), changesBefore);
-		QCOMPARE(journal->undoDepth(), undoBefore);
-	}
+	//! Defined in ControlRegistryWrapperRecordsTest.h (the file-length ratchet): a non-mutating
+	//! wrapper that runs no mutating child holds no record to flush and writes nothing.
+	void aWrapperWithNoMutatingChildRecordsNothing();
 
 	//! destroy() ends the instance the application had told "the model is up". The
 	//! instance that instance() builds next has not been told, so it must not report
@@ -644,6 +621,8 @@ private slots:
 
 
 };
+
+#include "ControlRegistryWrapperRecordsTest.h"
 
 QTEST_GUILESS_MAIN(ControlRegistryNestingTest)
 #include "ControlRegistryNestingTest.moc"

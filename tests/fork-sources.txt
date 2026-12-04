@@ -2888,6 +2888,9 @@ tests/src/core/ControlSampleBakeGuardTest.cpp
 tests/src/core/ControlSampleGenerateArgsTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlRegistryNestingTest.cpp
+# cluster new-p22-103: the wrapper-records regression is a companion file, assertions unchanged
+# (file-length ratchet).
+tests/src/core/ControlRegistryWrapperRecordsTest.h
 tests/src/core/ControlRegistryObserverTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
