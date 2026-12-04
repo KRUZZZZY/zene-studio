@@ -3,11 +3,18 @@ FIXED
 # cluster gui-1204-session-a-mastering-run-t03 - Auto-Master exposes implementation and defect-tracking text
 
 Verdict: **FIXED**. The product code is `src/core/ControlCommandsMasteringRun.cpp` (the run's registered
-description, its acknowledgement and its busy refusal) and `src/gui/CommandMetadata.cpp` (the person's
-reading of a reply). The regression is
+description, its acknowledgement and its busy refusal), `src/gui/CommandMetadata.cpp` (the person's reading
+of a reply, and this command's wording override) and `src/gui/shell/ShellCommandMenus.cpp` (the Auto-Master
+entry's call, so its form carries no command id). The regression is
 `MasteringChoicesGuiTest::theAcknowledgementReadsAsProseNotAsMachinery` plus the strengthened
 `MasteringChoicesGuiTest::autoMasterFormReadsAsProseNotAsApi`, with the wire half in
 `tests/control-mastering-run-bound.py`.
+
+This file covers two rounds. Round 1 fixed the description and the acknowledgement and was accepted
+("the reported Auto-Master text is corrected and the regression fails with the product changes
+reversed"); the review then sent back three points - the unscoped `poll` suppression, the form's remaining
+command-ID footer, and API-oriented wording in the form's paragraph. The round-2 section below answers
+each with this round's logs; the Self-check section at the end carries every command and exit code.
 
 ## The defect, reproduced on this branch before any change
 
@@ -34,7 +41,7 @@ form shows, and the sweep's four items are all there.
 | `src/core/ControlCommandsMasteringRun.cpp:299-301` | the busy refusal told the caller to "poll mastering.get_state until its `state` leaves \"running\"" | "a mastering run is already going: wait for the render that is running now to finish, then run it again" - the refusal a person reads in the form's error line, still the way forward (T13) |
 | `src/core/ControlCommandsMasteringRun.cpp:392-397` | the ACK's note named the child process, the control surface, DEFECT-D3 and the date it was measured, two verb ids, `last_run`/`state`/`error`, and the recorded inverse | one sentence in a person's words that fits the notice whole: "ACCEPTED, not finished: nothing is written yet, so undo must wait for the run to finish. Project Tools > Mastering Report... shows the measurements when it finishes. Run id %1." |
 | `src/core/ControlCommandsMasteringRun.cpp:419-429` | two specification headings, `ASYNCHRONOUS:` and `REVERSIBLE:`, over wire phrasing ("answers with `state: \"running\"` in milliseconds", "never waits for it") | the same two facts as sentences: the render starts at once and the answer comes back before it has finished; undo takes the files out and writes the revisions back, bounded, recorded at completion |
-| `src/gui/CommandMetadata.cpp:555-559, 584` | `resultSummary` printed every reply key, so the ACK's `poll` route became a `Poll: mastering.get_state` line in the notice and the answer panel | `isReplyBookkeeping` keeps the route out of the person's answer; the note says where the result appears |
+| `src/gui/CommandMetadata.cpp:577-581, 605-607` | `resultSummary` printed every reply key, so the ACK's `poll` route became a `Poll: mastering.get_state` line in the notice and the answer panel | `isReplyBookkeeping` keeps the route out of the person's answer, and only when the value is exactly `mastering.get_state` (QA's scope, `1c59cb3f2c`: another command's `poll`, `workflow.status`, still prints); the note says where the result appears |
 
 The wire is unchanged where it is a contract: `state`, `out_dir`, `genre`, `delivery_target`, `poll` and
 `since_submit_seconds` are still the ACK's fields (`:381-388`, `resultSchema` at `:443-450`), the
@@ -46,6 +53,64 @@ Why the note is short: the notice a change floats (`src/gui/CommandRun.cpp:120`)
 400 characters and each value at 200 (`src/gui/CommandRun.cpp:118`, `src/gui/CommandMetadata.cpp:532`), so
 the sentence is written to fit the value cap whole - the first version of the fix was cut at "shows the
 measurements w..." and the test below is what caught it.
+
+## Round 2 (review): the three points, and what answers each
+
+The branch this round starts at QA's `1c59cb3f2c` (round 1's `e136cc4b12` plus the poll-scope repair).
+Every command below was run in this round and logged whole in
+`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1204-session-a-mastering-run-t03-3121c182d6f2.r2/logs`,
+because the round-1 log folder was read-only during review.
+
+1. **Sent back: the formatter suppressed every `poll` field, including `workflow.status`
+   (`src/gui/WorkflowRun.cpp:188`).** Not re-introduced. `isReplyBookkeeping`
+   (`src/gui/CommandMetadata.cpp:577-581`) drops the line only when the key is `poll` and the value is
+   exactly `mastering.get_state`; the workflow acknowledgement's polling summary is asserted present by
+   `tests/src/gui/CommandFormTest.cpp:838-839` (`resultSummary({poll: "workflow.status"})` contains
+   `workflow.status`), and `CommandFormTest` passes in the family run below (EXIT=0). The opposite
+   direction is asserted for this command: `theAcknowledgementReadsAsProseNotAsMachinery` requires the
+   Auto-Master notice to carry no `mastering.get_state` line.
+2. **Sent back: the captured form kept the generic command-ID footer.** The Project Tools entry now builds
+   its own call with the id hidden - `src/gui/shell/ShellCommandMenus.cpp:529-533`, the
+   Grid Size.../Add Insert... rule (`src/gui/SessionGridMenus.cpp:309-315`, gui-1129): where the entry's
+   label is already the person's word for the dialog, the form leaves the command id out of its foot.
+   `MasteringChoicesGuiTest::autoMasterFormReadsAsProseNotAsApi` asserts
+   `form->findChild<QLabel*>("commandFormId") == nullptr`, and the captured form
+   (`mastering-ack-form.png`) shows the paragraph, the fields and Run/Cancel with no "Command ID:" line.
+3. **Sent back: API-oriented wording in the form's paragraph.** The form reads
+   `commandDescriptionInWords` (`src/gui/CommandForm.cpp:103`), and `descriptionWordings()` is the
+   documented GUI-side override, so `mastering.run` now has a paragraph written for the musician who runs
+   it (`src/gui/CommandMetadata.cpp:195-217`): the work and the folder, the session unchanged, the
+   acknowledgement is not the result, where the report appears, the second-run refusal, the undo bound and
+   when the step is recorded, no best candidate, and that genre and delivery target are labels only. The
+   registered text is untouched, so `control.commands_list`, MCP and the help centre still get the spec.
+   Before the fix the same paragraph read "out dir is required and absolute ... the status answer's last
+   run once its state leaves \"running\" ... refused with busy rather than queued".
+
+Commands of this round, in order (all unpiped; `EXIT` is the shell's, from the log's last line):
+
+| # | command | EXIT | log |
+| --- | --- | --- | --- |
+| 1 | `git apply -R <logs>/fix.patch` (product reverted, test kept) | 0 | `revert-1.log` |
+| 2 | `cmake --build build --target MasteringChoicesGuiTest -j4` | 0 | `build-2-red.log` |
+| 3 | `ctest -R '^MasteringChoicesGuiTest$' --output-on-failure` | **8** | `test-2-red.log` |
+| 4 | `cmake --build build --target MasteringChoicesGuiTest -j4` (marker widened) | 0 | `build-3-red.log` |
+| 5 | `ctest -R '^MasteringChoicesGuiTest$' --output-on-failure` | **8** | `test-3-red.log` |
+| 6 | `git apply <logs>/fix.patch` | 0 | `apply-2.log` |
+| 7 | `cmake --build build --target zene MasteringChoicesGuiTest CommandFormTest MasteringReleaseGuiTest OscServerMenuTest -j4` | 0 | `build-4-green.log` |
+| 8 | `MASTERING_ACK_PROOF_PNG=<logs>/mastering-ack ctest -R 'MasteringChoicesGuiTest\|MasteringReleaseGuiTest\|CommandFormTest\|OscServerMenuTest' --output-on-failure` | 0 (4/4) | `test-4-green.log` |
+| 9 | `ctest -R '^ControlMasteringRunBound$' -V`, run from `build/tests` | 0 (17 checks) | `test-6-bound.log` |
+| 10 | `QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene <logs>/gui`, from `tests/` | 0 (PASS) | `gui-harness.log` |
+| 11 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (PASS) | `gate-1-feature-check.log` |
+
+Run 3 failed on the footer (`'form->findChild<QLabel*>("commandFormId") == nullptr' returned FALSE`), and
+run 5 - the same product state, with the marker set widened - failed on the paragraph
+(`the Auto-Master form shows implementation or control API prose: out dir`). The widening was needed
+because `proseText` already spaces a snake_case key: the round-1 marker set (snake_case only) could not
+see "out dir is required", so it passed that assertion and failed only on the footer. The markers now
+match the wire words as words (`state`, `busy`, `error`, `last run`, `out dir`), and the fixed paragraph
+has none of them. Run 9's first invocation used `--test-dir` from the worktree root and the guard refused
+it (`bunny-guard: run ctest from <lane>/build/tests`, EXIT=97, `test-5-bound.log`); the table's run 9 is
+the corrected invocation from `build/tests`.
 
 ## Cause, not symptom; siblings and callers checked
 
@@ -153,11 +218,26 @@ Both values are `sha256sum`'s own output for the files in the log folder (`maste
 Both were opened and read before being named here: the notice is the state the finding describes (the
 form was run), and the paragraph is the text the finding quotes.
 
+**Round 2's images** are the same two renders from the GREEN run `test-4-green.log` (the capture reads
+`MASTERING_ACK_PROOF_PNG=<logs>/mastering-ack`, so the test writes them; `<logs>` is the r2 folder):
+
+| file | size | sha256 | what it shows |
+| --- | --- | --- | --- |
+| `<logs>/mastering-ack-form.png` | 85245 B | `4d807a7ac696c146434607ab89ff473a0fa419fefcfef06367c18ecfe2cf4ad6` | Project Tools > Auto-Master... opened by the real menu action, filled, before Run: the paragraph says "the folder you choose", "the run renders a copy of it", "the undo step is recorded when the run finishes", "Names no best candidate", "genre and the delivery target ... labels only" - no `state`, `busy`, `last run`, `out dir`, no ASYNCHRONOUS/REVERSIBLE heading - and the foot is Run/Cancel with no "Command ID: mastering.run" line |
+| `<logs>/mastering-ack-notice.png` | 29975 B | `e64602827c347d4812fbad71c7c309317f83432b06ef403f4a5121ebe42a8956` | the notice the same form floats after Run: "Note: ACCEPTED, not finished: nothing is written yet, so undo must wait for the run to finish. Project Tools > Mastering Report... shows the measurements when it finishes. Run id ..." with the run's out dir - no defect reference, no process, no `Poll:` line |
+
+Both were opened again this round and checked against the two rejected items: the footer is gone, and the
+paragraph no longer says `out dir` or `last run` (the test's assertion fails on exactly those words when
+the product change is reverted, `test-3-red.log`). The remaining "Out dir *" field label and the notice's
+`Label: value` lines are the shared form/reply rendering, not this command's strings; they are recorded
+under Other findings rather than changed here.
+
 ## Gates and registration
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` - unpiped EXIT=0,
 `gate-2-feature-check-final.log`; `gate-1-feature-check.log` is the same gate before the formatter was
-refactored and is where the complexity item failed first:
+refactored and is where the complexity item failed first. Round 2 re-ran the same gate on the round-2 tree
+(`<r2-logs>/gate-1-feature-check.log`, unpiped EXIT=0, "8 changed files", every item PASS):
 
 ```
   PASS  fork-sources            exit 0
@@ -182,9 +262,14 @@ no registration line was added; both test files are registered too. No new file 
   "ASYNCHRONOUS REPLY" paragraph with `DEFECT-D3`. Those are the read verb's own help text and the undo
   record's mechanism (agent-facing `control.reversibility`), not the Auto-Master form this finding names;
   changing them is a separate wording job.
-- The notice's `Delivery target:`/`Genre:` lines print empty for an out_dir-only run, and
-  `Since submit (s): 0 s` is a raw zero on a person's screen (T16, not T03). Left alone: neither is
-  implementation or defect-tracking text.
+- The notice's `Delivery target:`/`Genre:` lines print empty for an out_dir-only run and
+  `Since submit (s): 0 s` is a raw zero on a person's screen (T16, not T03), and the "Out dir *" field
+  label is the schema's own name. They stay because they are the shared rendering, not this command's
+  strings: `resultSummary` prints every reply key as `fieldLabel(key): value` for every form, and the field
+  label comes from the argument's name in `CommandForm`. Suppressing or renaming them for this command
+  alone would need a per-command reply-field table - the same class of change the review rejected in round
+  1 as out of scope, in the other direction - so it is a separate wording job for the summary formatter and
+  the schema-driven field labels, not the Auto-Master strings this finding names.
 - The committed `commands_snapshot.json` still carries the pre-fix description text until the train
   recaptures it; `ControlCommandsSnapshot` compares ids only (it passes), so nothing gates the text.
 
@@ -192,49 +277,60 @@ no registration line was added; both test files are registered too. No new file 
 
 Answers to `submit_check.py`'s ASK items, each with the artifact that shows it.
 
-- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-  `revert-apply-2.log` EXIT=0 (`git apply -R <logs>/fix.patch`), then `build-12-red-final.log` EXIT=0,
-  `test-14-red-final.log` **EXIT=8** (`MasteringChoicesGuiTest`: the paragraph shows ASYNCHRONOUS,
-  REVERSIBLE; the acknowledgement has no "Mastering Report"), `test-15-python-red-final.log` **EXIT=8**
-  (three failed wire checks). Restored by `reapply-apply-2.log` EXIT=0, product bytes verified equal to
-  the patch (`product-diff-compare.log` EXIT=0), `build-13-green-final.log` EXIT=0,
-  `test-16-green-final.log` EXIT=0 (4/4), `test-17-python-green-final.log` EXIT=0 (17 checks, the three
-  new ones `ok`).
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** This
+  round's patch is the round-2 product change alone (`<r2-logs>/fix.patch`, two hunks:
+  `src/gui/CommandMetadata.cpp` and `src/gui/shell/ShellCommandMenus.cpp`). `git apply -R` EXIT=0
+  (`revert-1.log`) -> `cmake --build build --target MasteringChoicesGuiTest -j4` EXIT=0 (`build-2-red.log`)
+  -> `ctest -R '^MasteringChoicesGuiTest$'` **EXIT=8** (`test-2-red.log`: "the Auto-Master form's foot
+  prints the command id"). The same reverted product with the widened marker set: `build-3-red.log`
+  EXIT=0, `test-3-red.log` **EXIT=8** ("shows implementation or control API prose: out dir"). Restored:
+  `git apply` EXIT=0 (`apply-2.log`), `build-4-green.log` EXIT=0 (zene and the four test targets),
+  `test-4-green.log` EXIT=0, 4/4 (`MasteringChoicesGuiTest`, `MasteringReleaseGuiTest`, `CommandFormTest`,
+  `OscServerMenuTest`). The wire suite re-ran green this round: `test-6-bound.log` EXIT=0,
+  `ControlMasteringRunBound`, "PASS: 17 checks, every one a measured number". Round 1's RED/GREEN for the
+  description, the acknowledgement and the busy refusal is under `## Tests`; this round did not weaken or
+  edit any of it.
 - **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
-  uses).** No sleep and no clock comparison anywhere in the new GUI test: it waits with
-  `QTRY_VERIFY_WITH_TIMEOUT` on widget/reply state, `MASTERING_ACK_PROOF_PNG` is the only environment seam
-  (it only writes the two PNGs), and the asynchronous child is the test binary itself, which exits at once
-  on the `master` argv (`child-probe-1.log`, 0.11 s), with the test then waiting for the terminal run
-  state (`control::masteringRunState()`) instead of sleeping. The wire half is the suite's existing
-  bounded polling (`tests/control-mastering-run-bound.py`), unchanged.
+  uses).** No sleep, no timer and no clock comparison was added: the test waits on widget and reply state
+  with `QTRY_VERIFY_WITH_TIMEOUT` (the form after the menu action, the notice after `accept()`), never on a
+  duration. The asynchronous child the ACK starts is the test binary itself, which exits at once on the
+  `master` argv (round-1 probe, 0.11 s: the test binary is the "zene" of that run), and the test waits for
+  the terminal run state instead of sleeping. The only environment seam is `MASTERING_ACK_PROOF_PNG`, which
+  only saves the two PNGs. The wire half is the suite's existing bounded polling
+  (`tests/control-mastering-run-bound.py`), unchanged, and no test carries `QSKIP`/`QEXPECT_FAIL`.
 - **The fix is at the cause and complete: every caller and sibling of what you changed was checked and
-  stays consistent.** The two person-facing paths (`CommandForm.cpp:339`, `CommandRun.cpp:120`) both read
-  `resultSummary`, which is where the `Poll:` line was produced; the description path is
-  `commandDescriptionInWords` (`CommandForm.cpp:103`). Both product strings and the busy refusal are
-  fixed; the wire fields are untouched (`:381-388`, `resultSchema` `:443-450`) and the `ACCEPTED` token is
-  kept for `tests/control-mastering-run-bound.py:126-128`. `poll` has one producer in `src/` (this ACK),
-  so the formatter rule reaches no other reply; `ControlMasteringChoices` and `ControlCommandsSnapshot`
-  pass (`test-18-siblings.log` EXIT=0); the rest of the mastering description family is unchanged and
-  still asserted by the existing family loop. `mastering.get_state`'s own ASYNCHRONOUS sentence is
-  reported under Other findings as out of this finding's scope.
+  stays consistent.** Three changes, each at the producer of the string or the call:
+  1. the form's paragraph: `descriptionWordings()` is the one GUI-side override consulted by
+     `commandDescriptionInWords` (`src/gui/CommandMetadata.cpp:195-217`); the registry text stays for
+     `control.commands_list`, MCP and the help centre, and the form is the only new reader
+     (`src/gui/CommandForm.cpp:103`);
+  2. the foot: `showCommandId = false` is a field of the call the entry builds
+     (`src/gui/shell/ShellCommandMenus.cpp:529-533`), so it hides the id for this dialog and no other -
+     `CommandFormTest` still asserts another form's foot contains its id
+     (`tests/src/gui/CommandFormTest.cpp:833`);
+  3. the reply line: `isReplyBookkeeping` is value-scoped (`src/gui/CommandMetadata.cpp:577-581`), so the
+     suppression reaches no other command; QA's assertion keeps `workflow.status` printing
+     (`tests/src/gui/CommandFormTest.cpp:838-839`) and `OscServerMenuTest` (which reads eight summary lines
+     of `osc.get_state`) passes in the family run.
+  The functions I touched keep CCN <= 10 (the gate reports "no new item in your files").
 - **No collateral damage: old projects and saved data still load as before, and any limit or check you
   added does not hit other callers that legitimately exceed it.** No save/load code, schema, handler,
-  reply field, limit or check was touched - the diff is string literals plus one presentation predicate
-  (see the four hunks in `<logs>/fix.patch`, 91 lines). The 64 MiB capture bound and every refusal are
-  byte-for-byte unchanged; `file-length` and `complexity` gates report "no new item in your files", and
-  the 4-test GUI family plus the two mastering suites pass unchanged.
+  reply field, limit or check was touched this round - the patch is one string table entry and one call
+  site. No new limit exists, so nothing can reject a caller that exceeds one. The mastering suite
+  (`ControlMasteringRunBound`, 17 checks, EXIT=0) drives the real handler over the socket, the GUI family
+  passes unchanged (4/4), `CommandFormTest` proves the generic summary formatter still prints other
+  commands' lines, and the gate is all PASS (EXIT=0).
 - **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
-  shows it.** Not applicable: the verdict is FIXED, and `repro-1.log` (EXIT=0) shows the pre-fix text the
-  sweep reported coming out of `build/zene` itself.
+  shows it.** Not applicable: the verdict is FIXED. The pre-fix text was produced by `build/zene` itself in
+  round 1 (`repro-1.log`), and this round the reverted product makes the new assertions fail (EXIT=8), so
+  the defect is still real and still caught.
 - **Sibling commands in the command files you changed** - each one, and why it is consistent or is not
   affected:
 
   | sibling | consistent? | evidence |
   | --- | --- | --- |
-  | `mastering.run` | fixed | the form's paragraph (`src/core/ControlCommandsMasteringRun.cpp:419-437`), its ACK note (`:392-397`) and its busy refusal (`:299-301`); asserted by the new GUI test and `check_ack_words` |
-  | `mastering.get_state` | unchanged, and not on this finding's screen | `src/core/ControlCommandsMastering.cpp:238-247` is the read verb's own help text (help centre and palette; the Mastering Status entry runs it with no form). It names no defect, no class and no process handle, but it does say "mastering.run is ASYNCHRONOUS" and "the child's own reason" once - the same wording class as this finding, on another screen, so it is reported under Other findings and not changed here (scope) |
-  | `mastering.list_candidates` | not affected | `src/core/ControlCommandsMastering.cpp:208-217`: the candidate set, its targets and the published `genre`/`delivery_target` lists; no defect reference, no process, no engine class |
-  | `mastering.sequence_list` | not affected | `src/core/ControlCommandsMasteringSequence.cpp:342-347`: release order, the fields a song carries and the document type, ending "Read-only." |
-  | `mastering.song_add`, `mastering.song_set`, `mastering.song_move`, `mastering.song_remove` | not affected | `src/core/ControlCommandsMasteringSequence.cpp:348-360`: one sentence each of what changes, what is kept, and "One undo step."; no machinery and no defect text |
-
-
+  | `mastering.run` | fixed | the form's paragraph (`src/gui/CommandMetadata.cpp:195-217`), its foot (`src/gui/shell/ShellCommandMenus.cpp:529-533`), its ACK note (`src/core/ControlCommandsMasteringRun.cpp:392-397`) and its busy refusal (`:299-301`); asserted by `autoMasterFormReadsAsProseNotAsApi`, `theAcknowledgementReadsAsProseNotAsMachinery` and `check_ack_words` |
+  | `mastering.get_state` | not affected | `src/core/ControlCommandsMastering.cpp:238-247` is the read verb's own help text; the Mastering Status entry runs it with no form (`ShellCommandMenus.cpp:534`), so neither the override nor `showCommandId` reaches it. Its "ASYNCHRONOUS" sentence is another screen and is under Other findings (scope) |
+  | `mastering.list_candidates` | not affected | `src/core/ControlCommandsMastering.cpp:208-217`: the candidate set, its targets and the published `genre`/`delivery_target` lists; no form, no reply summary of this family |
+  | `mastering.sequence_list` | not affected | `src/core/ControlCommandsMasteringSequence.cpp:342-347`: release order, the fields a song carries, the document type, "Read-only."; run through the list dialog, not a form |
+  | `mastering.song_add`, `mastering.song_set`, `mastering.song_move`, `mastering.song_remove` | not affected | `src/core/ControlCommandsMasteringSequence.cpp:348-360`: one sentence each of what changes, what is kept, "One undo step."; none of them is `mastering.run`, so no override entry and no hidden id applies. Their suites are outside this lane's build; the ids and schemas are untouched, so their behaviour is unchanged by a string table entry keyed to `mastering.run` |

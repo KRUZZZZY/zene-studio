@@ -137,13 +137,17 @@ QStringList publishedList(const QJsonObject& published, const char* key)
 }
 
 /*! The implementation and control-surface prose a form must not show (UX heuristics T03/T04): a C++
- *  scope or call, the C++ null words, a raw "group.verb" command id, and the two specification
- *  headings the paragraph used to carry. Each of them names the machinery or the wire where the
- *  person should be told what happens.
+ *  scope or call, the C++ null words, a raw "group.verb" command id, a wire word said as one (the
+ *  reply's `state`, the refusal's `busy`, the status answer's `last_run`), and the two specification
+ *  headings the paragraph used to carry. Each of them names the machinery or the wire where the person
+ *  should be told what happens. (proseText has already spaced any snake_case key, so the wire words are
+ *  matched as words: the form read "arrives in the status answer's last run ... refused with busy".)
  */
 QStringList implementationMarkers(const QString& text)
 {
 	static const QRegularExpression commandId(QStringLiteral("[a-z][a-z0-9_]+\\.[a-z][a-z0-9_]+"));
+	static const QRegularExpression snakeWord(QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	static const QRegularExpression wireWord(QStringLiteral("\\b(state|busy|error)\\b|\\blast run\\b|\\bout dir\\b"));
 	QStringList found;
 	for (const char* marker : {"::", "()", "nullptr", "undefined", "NaN", "MasteringJob", "defaultCandidates",
 		"ASYNCHRONOUS", "REVERSIBLE", "DEFECT", "child process", "control surface"})
@@ -151,6 +155,8 @@ QStringList implementationMarkers(const QString& text)
 		if (text.contains(QLatin1String(marker))) { found.append(QLatin1String(marker)); }
 	}
 	if (const QRegularExpressionMatch id = commandId.match(text); id.hasMatch()) { found.append(id.captured(0)); }
+	if (const QRegularExpressionMatch key = snakeWord.match(text); key.hasMatch()) { found.append(key.captured(0)); }
+	if (const QRegularExpressionMatch wire = wireWord.match(text); wire.hasMatch()) { found.append(wire.captured(0)); }
 	return found;
 }
 
@@ -320,10 +326,11 @@ private slots:
 
 	/*! The Auto-Master form explains the run to a musician, not to the machinery. The form shows the
 	 *  display-formatted command description, so that paragraph is what this checks: no C++ class name or call, no
-	 *  raw command id, no C++ null word - and still the facts a person acts on, the candidates, the
+	 *  raw command id, no wire key, no C++ null word - and still the facts a person acts on, the candidates, the
 	 *  folder they go in and the undo bound. Before the fix it read "branch every candidate of
 	 *  MasteringJob::defaultCandidates() off that one render ... the control surface (control.ping
-	 *  included) stays answerable ... appears in `mastering.get_state`'s `last_run`". */
+	 *  included) stays answerable ... appears in `mastering.get_state`'s `last_run`", and the form's foot
+	 *  printed "Command ID: mastering.run" (gui-1204-session-a-mastering-run-t03). */
 	void autoMasterFormReadsAsProseNotAsApi()
 	{
 		QMenu menu;
@@ -345,6 +352,9 @@ private slots:
 		{
 			QVERIFY2(text.contains(word), qPrintable(QStringLiteral("the paragraph never says '%1'").arg(word)));
 		}
+		// The foot names the command by the entry a person clicked, not by its wire id.
+		QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+			"the Auto-Master form's foot prints the command id");
 		form->close();
 		// The rest of the family reads the same way: no description in it names the engine's C++ class
 		// (the help window shows these descriptions, and the candidate list's is one of them).
