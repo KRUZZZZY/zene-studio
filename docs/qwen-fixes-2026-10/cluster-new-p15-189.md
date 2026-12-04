@@ -26,6 +26,9 @@ FIXED
 - Test fails without the fix, passes with it: see RED EXIT=8 / GREEN EXIT=0 above.
 - Registration: `SessionAudioBake.cpp` is already in tests/fork-sources.txt:2295; the test file already has a tests/upstream-modifications.txt entry (line 4969); no new files.
 - Old projects load as before: no loader change; sane settings keep identical lengths (test asserts 2000 frames at speed 0.5; existing warp tests pass).
+- Deterministic: the test calls pure functions with fixed injected BakeParams values; no timing, sleeps or threads.
+- Callers/siblings: the only caller of `bakeClip` is `variant()` (SessionAudioCells.cpp:222), which already falls back to the original on an empty result; both size_t casts in the file (`stretched`, `repitched`) and the non-finite pitch case are covered.
+- Limit hits no legitimate caller: 2^30 frames is ~6.2 hours at 48 kHz of output; larger bakes would need 8 GiB.
 - Unverified: ctest family beyond `SessionAudioCellPlayback*` (only that one test matched); TSan not run (no new shared state; pure functions).
 
 ## Other findings
