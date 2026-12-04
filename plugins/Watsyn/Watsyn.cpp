@@ -985,7 +985,7 @@ WatsynView::WatsynView( Instrument * _instrument,
 	m_triWaveButton -> setInactiveGraphic( PLUGIN_NAME::getIconPixmap( "tri_inactive" ) );
 	m_triWaveButton->setToolTip(tr("Triangle wave"));
 
-	m_sawWaveButton = new PixmapButton( this, tr( "Triangle wave" ) );
+	m_sawWaveButton = new PixmapButton( this, tr( "Saw wave" ) );
 	m_sawWaveButton -> move ( 230, 212 );
 	m_sawWaveButton -> setActiveGraphic( PLUGIN_NAME::getIconPixmap( "saw_active" ) );
 	m_sawWaveButton -> setInactiveGraphic( PLUGIN_NAME::getIconPixmap( "saw_inactive" ) );

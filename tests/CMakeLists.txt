@@ -582,6 +582,9 @@ src/core/ControlPathRulesTest.cpp
 	# wavetable half rewritten must render the last complete published wave, never the
 	# half-written one.
 	src/plugins/WatsynWaveSnapshotTest.cpp
+	# cluster new-p17-206: Watsyn's four wave-preset buttons are announced with the waveform each
+	# draws, read from the real editor's controls the way assistive technology reads them.
+	src/plugins/WatsynViewNameTest.cpp
 	# The LIVE loudness tap (feature row 24 of docs/FEATURE-LIST-0.3.0.md, the
 	# `meter.*` group's live half): what an armed tap reads, the three negative
 	# controls that keep it honest - silence reads the sentinel, 10 dB more input
@@ -3309,7 +3312,9 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "WidePinRoutingTest"
 		OR LMMS_TEST_NAME STREQUAL "WidePinRoutingGuiTest"
 		# Q050-296.1: the build's amplifier module on the speaker pairs.
-		OR LMMS_TEST_NAME STREQUAL "SurroundDevicePathTest")
+		OR LMMS_TEST_NAME STREQUAL "SurroundDevicePathTest"
+		# cluster new-p17-206: the Watsyn editor's wave buttons are read from the build's own watsyn module.
+		OR LMMS_TEST_NAME STREQUAL "WatsynViewNameTest")
 		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
 			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
@@ -3337,6 +3342,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# Q050-059.1: the modular instrument tests load the build's modularsynth module.
 	if((LMMS_TEST_NAME STREQUAL "ModularSynthTest" OR LMMS_TEST_NAME STREQUAL "ModularSynthViewTest") AND TARGET modularsynth)
 		add_dependencies(${LMMS_TEST_NAME} modularsynth)
+	endif()
+	# cluster new-p17-206: the Watsyn editor's wave buttons are the build's own watsyn module's, and the
+	# view is shown without a window manager.
+	if(LMMS_TEST_NAME STREQUAL "WatsynViewNameTest")
+		if(TARGET watsyn)
+			add_dependencies(${LMMS_TEST_NAME} watsyn)
+		endif()
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "SfzFilePoolTest")
 		# The block below links Threads::Threads directly, so it must be able to resolve
