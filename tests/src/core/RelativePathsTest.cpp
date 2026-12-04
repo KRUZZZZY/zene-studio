@@ -27,6 +27,7 @@
 #include <QtTest>
 
 #include "ConfigManager.h"
+#include "Engine.h"
 #include "PathUtil.h"
 
 class RelativePathsTest : public QObject
@@ -64,6 +65,42 @@ private slots:
 		QCOMPARE(PathUtil::cleanName(""), empty);
 		QCOMPARE(PathUtil::toAbsolute(""), empty);
 		QCOMPARE(PathUtil::toShortestRelative(""), empty);
+	}
+
+	//! toAbsolute() reports the outcome of the call through its optional error
+	//! pointer, so every return has to write it. The empty-input early return did
+	//! not, which left the caller's value in place: a stale `true` survived a
+	//! call that returned normally. An empty path has nothing to resolve and
+	//! stays empty by contract (see PathUtilComparisonTests), so it is not a
+	//! resolution failure.
+	void EmptyPathClearsTheErrorFlag()
+	{
+		using namespace lmms::PathUtil;
+
+		bool error = true;
+		QCOMPARE(toAbsolute(QString(), &error), QString());
+		QVERIFY(!error);
+
+		error = false;
+		QCOMPARE(toAbsolute(QStringLiteral(""), &error), QString());
+		QVERIFY(!error);
+
+		// The defaulted pointer stays usable.
+		QCOMPARE(toAbsolute(QString()), QString());
+	}
+
+	//! Clearing the flag for an empty input must not stop a base that really
+	//! cannot be resolved from setting it: a local: path with no project open.
+	void UnresolvableLocalBaseStillSetsTheErrorFlag()
+	{
+		using namespace lmms::PathUtil;
+
+		QVERIFY2(lmms::Engine::getSong() == nullptr, "this case needs a run with no project open");
+
+		bool error = false;
+		const QString resolved = toAbsolute(QStringLiteral("local:__zene_relativepaths_local_287.wav"), &error);
+		QVERIFY(error);
+		QVERIFY(!resolved.isEmpty());
 	}
 
 	//! A relative path that names no file in any of the special bases still has
