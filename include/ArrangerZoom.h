@@ -72,6 +72,12 @@ LMMS_EXPORT void zoomAround(SongEditor* editor, int value, tick_t anchor);
  *  less than WheelBurstMs apart are one gesture: it joins the history arrangement.zoom_back walks once, as a pinch
  *  does. The model's bounds are the limits (4 to 400 pixels a bar). */
 LMMS_EXPORT void wheelZoom(SongEditor* editor, int delta, bool fine, tick_t anchor);
+#ifdef LMMS_TESTING
+//! The same turn as wheelZoom, @a idleMs after this gesture's previous turn. The regression test hands a burst
+//! its idle times this way, so whether two turns are one gesture is not read off the wall clock (a test seam: a
+//! shipping build carries no such symbol).
+LMMS_EXPORT void wheelZoomAfterIdle(SongEditor* editor, int delta, bool fine, tick_t anchor, int idleMs);
+#endif
 constexpr int WheelNotchSteps = 5;
 constexpr int WheelBurstMs = 400;
 

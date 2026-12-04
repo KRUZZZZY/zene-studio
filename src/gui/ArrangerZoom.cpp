@@ -158,14 +158,25 @@ void zoomAround(SongEditor* editor, int value, tick_t anchor)
 	keepInPlace(editor, anchor, before, start);
 }
 
-void wheelZoom(SongEditor* editor, int delta, bool fine, tick_t anchor)
+namespace
+{
+
+//! Record the extent the gesture's first effective turn started from, once per gesture.
+void recordWheelStart(int before)
+{
+	if (s_wheel.remembered) { return; }
+	remember(before);
+	s_wheel.remembered = true;
+}
+
+//! One wheel turn, @a idleMs after this gesture's previous turn: WheelBurstMs or more of it ends the gesture.
+void wheelTurn(SongEditor* editor, int delta, bool fine, tick_t anchor, int idleMs)
 {
 	// A pause ends the gesture; a turn the other way keeps it but not the leftover of the turn before.
 	const double steps = delta / WheelNotch * (fine ? 1 : WheelNotchSteps);
-	const bool newGesture = !s_wheel.since.isValid() || s_wheel.since.elapsed() > WheelBurstMs;
+	const bool newGesture = idleMs > WheelBurstMs;
 	if (newGesture) { s_wheel.remembered = false; }
 	if (newGesture || s_wheel.remainder * steps < 0) { s_wheel.remainder = 0.0; }
-	s_wheel.since.start();
 	s_wheel.remainder += steps;
 	const int whole = static_cast<int>(std::trunc(s_wheel.remainder));
 	if (whole == 0) { return; }
@@ -173,12 +184,30 @@ void wheelZoom(SongEditor* editor, int delta, bool fine, tick_t anchor)
 	IntModel* model = editor->zoomingModel();
 	const int before = model->value();
 	zoomAround(editor, std::clamp(before + whole, model->minValue(), model->maxValue()), anchor);
-	if (model->value() != before && !s_wheel.remembered)
-	{
-		remember(before);
-		s_wheel.remembered = true;
-	}
+	if (model->value() != before) { recordWheelStart(before); }
 }
+
+//! The milliseconds since this gesture's previous turn; a gesture yet to turn reads as a pause.
+int wheelIdleMs()
+{
+	const int idle = s_wheel.since.isValid() ? static_cast<int>(s_wheel.since.elapsed()) : WheelBurstMs + 1;
+	s_wheel.since.start();
+	return idle;
+}
+
+} // namespace
+
+void wheelZoom(SongEditor* editor, int delta, bool fine, tick_t anchor)
+{
+	wheelTurn(editor, delta, fine, anchor, wheelIdleMs());
+}
+
+#ifdef LMMS_TESTING
+void wheelZoomAfterIdle(SongEditor* editor, int delta, bool fine, tick_t anchor, int idleMs)
+{
+	wheelTurn(editor, delta, fine, anchor, idleMs);
+}
+#endif
 
 void remember(int value)
 {
