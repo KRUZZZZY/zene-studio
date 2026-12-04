@@ -114,7 +114,8 @@ RESULT: PASS
 | normal | jittered apply reports `random_ticks`/`random_velocity`/`seed` equal to the arguments, and the jitter moved the take | `applyReportsTheJitterItUsed` PASS |
 | reconfiguration / default | an apply with no jitter arguments reports `0 / 0 / 0` (the values it used), not missing keys | same test PASS |
 | sufficiency | a second clip's apply driven only by the reply's numbers reproduces the first take | same test PASS |
-| failure | refusals still change nothing: bad groove name `NotFound`, empty clip `Refused`, out-of-range `random_velocity`/`seed` `InvalidArgs` | `refusalsChangeNothing` in the same file, PASS in run 6 |
+| failure | refusals still change nothing: a missing groove name `NotFound`, a clip with no notes `Refused`, `strength` outside 0..1 `InvalidArgs` | `refusalsAreTypedAndChangeNothing` in the same file, PASS in run 6 |
+| argument bounds | `random_ticks` 0..192, `random_velocity` 0..200 and `seed` 0..2147483647 are enforced by the declared `argsSchema` before the handler (`ControlRegistry.cpp:255`) and again by `readGrooveRandom` (`:176-209`); this change touches neither, and the new test asserts the in-range values, not a new limit | unchanged |
 | exhaustion | no unbounded resource: the reply carries three declared integers; sizes are still bounded by the schema (0..192, 0..200, 0..2147483647) and by `note_count` | n/a — nothing allocated or grown |
 | audio thread | the handler is a control-thread command (`ControlRegistry::invoke`); the added lines are three `QJsonObject::insert` in that handler, never on the audio path | verified by reading the call path; no realtime code touched |
 | platforms | only `QJsonObject::insert`, `QJsonValue::toInt(int)`, `QString::arg` — Qt 5 and Qt 6 API, no Qt-6-only call added | portability unchanged |
