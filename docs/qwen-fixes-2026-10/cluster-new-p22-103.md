@@ -9,7 +9,7 @@ falls through to `recordAggregate` with zero children, writing a spurious transa
 change. The body does read that way (`src/core/ControlRegistryRecords.cpp:64-88`): after the
 `held.size() == 1` branch, `recordAggregate(wrapperId, wrapper, step, held, nestedIds)` runs
 (`:87`), and with an empty vector it would record `commands = 0`, `inverse.children = []`, a class of
-`aggregateClassOf({})` = empty (`:41-58`), and a `provenance::recordChange` (`ControlRegistryRecords.cpp:156`).
+`aggregateClassOf({})` = empty (`:41-58`), and a `provenance::recordChange` (`:156`).
 
 It cannot be reached with an empty vector. The only caller refuses the empty case:
 
@@ -24,11 +24,18 @@ prevents the defect: with the guard temporarily removed, the test fails; on the 
 
 ## The test
 
-`tests/src/core/ControlRegistryNestingTest.cpp`, slot `aWrapperWithNoMutatingChildRecordsNothing`
-(added; the file already registered in `tests/fork-sources.txt`). It registers `test.empty_wrap`, a
-non-mutating wrapper whose handler invokes only `test.empty_wrap_read`, a non-mutating child, then
-asserts the registry recorded no transaction, the provenance section gained no change, and the
-journal undo depth did not move.
+`aWrapperWithNoMutatingChildRecordsNothing`, defined in `tests/src/core/ControlRegistryWrapperRecordsTest.h`
+and declared in the slots of `tests/src/core/ControlRegistryNestingTest.cpp` (which includes the
+companion before `QTEST_GUILESS_MAIN`). It registers `test.empty_wrap`, a non-mutating wrapper whose
+handler invokes only `test.empty_wrap_read`, a non-mutating child, then asserts the registry recorded
+no transaction, the provenance section gained no change, and the journal undo depth did not move.
+
+The slot was first written inline in `ControlRegistryNestingTest.cpp`; the file-length gate then read
+that file at 519 code lines (`logs/filelength-1.log` EXIT=1, `REGRESSION: new file over 500 lines:
+tests/src/core/ControlRegistryNestingTest.cpp (519)`), so the body was moved to the companion header,
+assertions unchanged, following the train's own WAV-dither split. The companion is registered in
+`tests/fork-sources.txt` and `tests/all-sources.txt`; the file-length row is clean again in
+`logs/gates-3.log`.
 
 ## Commands and exit codes
 
@@ -38,33 +45,38 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-103.r1/logs
 | --- | --- | --- |
 | baseline build | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-1.log 2>&1; echo EXIT=$?` | EXIT=0 |
 | baseline test (branch, before the new slot) | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-1.log 2>&1; echo EXIT=$?` | EXIT=0 |
-| build with the new slot | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-2.log 2>&1; echo EXIT=$?` | EXIT=0 |
-| GREEN on the branch | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-2.log 2>&1; echo EXIT=$?` | EXIT=0 |
-| RED preparation: drop the caller guard (not committed) | `git diff -- src/core/ControlRegistry.cpp > logs/guard-removed.patch; echo $?` | 0 (patch in `logs/guard-removed.patch`) |
-| RED build | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-3.log 2>&1; echo EXIT=$?` | EXIT=0 |
-| RED, full family | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-3.log 2>&1; echo EXIT=$?` | EXIT=8 |
-| RED, the slot alone | `cd build/tests && ./ControlRegistryNestingTest aWrapperWithNoMutatingChildRecordsNothing > logs/test-3-single.log 2>&1; echo EXIT=$?` | EXIT=1 |
-| restore | `git apply -R logs/guard-removed.patch; echo $?` | 0 |
-| GREEN rebuild | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-4.log 2>&1; echo EXIT=$?` | EXIT=0 |
-| GREEN, full family | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-4.log 2>&1; echo EXIT=$?` | EXIT=0 |
-| GREEN, the slot alone | `cd build/tests && ./ControlRegistryNestingTest aWrapperWithNoMutatingChildRecordsNothing > logs/test-4-single.log 2>&1; echo EXIT=$?` | EXIT=0 |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS` |
+| build, first (inline) version | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-2.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| GREEN, inline version | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-2.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| file-length gate, inline parent | `bash tests/file-length-gate.sh --check > logs/filelength-1.log 2>&1; echo EXIT=$?` | EXIT=1, `new file over 500 lines: tests/src/core/ControlRegistryNestingTest.cpp (519)` |
+| build, split version | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-5.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| GREEN, split version, family | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-7.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| GREEN, split version, slot alone | `cd build/tests && ./ControlRegistryNestingTest aWrapperWithNoMutatingChildRecordsNothing > logs/test-7-single.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| RED preparation: drop the caller guard (not committed) | `git diff -- src/core/ControlRegistry.cpp > logs/guard-removed-2.patch; echo $?` | 0 (`DIFF_EXIT=0` in the patch file) |
+| RED build | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-6.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| RED, family | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-8.log 2>&1; echo EXIT=$?` | EXIT=8 |
+| RED, the slot alone | `cd build/tests && ./ControlRegistryNestingTest aWrapperWithNoMutatingChildRecordsNothing > logs/test-8-single.log 2>&1; echo EXIT=$?` | EXIT=1 |
+| restore | `git apply -R logs/guard-removed-2.patch; echo $?` | 0 |
+| GREEN rebuild | `cmake --build build --target ControlRegistryNestingTest -j4 > logs/build-7.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| GREEN, family | `cd build/tests && ctest -R ControlRegistryNestingTest --output-on-failure > logs/test-9.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| GREEN, the slot alone | `cd build/tests && ./ControlRegistryNestingTest aWrapperWithNoMutatingChildRecordsNothing > logs/test-9-single.log 2>&1; echo EXIT=$?` | EXIT=0 |
+| gates, before the split was committed | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-2.log 2>&1; echo EXIT=$?` | EXIT=1: `fork-sources` and `all-sources-reproduce` exit 1 because the new header was untracked (`git ls-files` / the `HEAD` recipe cannot see it); file-length and complexity PASS |
+| gates, after commit `c2655a1e5e` | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-3.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS` |
 
-RED output (`logs/test-3-single.log`):
-`FAIL!  : ControlRegistryNestingTest::aWrapperWithNoMutatingChildRecordsNothing() 'registry->transactions().isEmpty()' returned FALSE. (a wrapper that ran no mutating child recorded a transaction)` at `ControlRegistryNestingTest.cpp(598)`. The same build also failed `throwingHandlerRestoresDispatchDepth` (2 transactions, 1 expected) and `foldedNestedChangeIsNotClaimedReversible` (2, 1 expected) - the guard protects every top-level non-mutating call, not only the failing one.
+RED output (`logs/test-8-single.log`):
+`FAIL!  : ControlRegistryNestingTest::aWrapperWithNoMutatingChildRecordsNothing() 'registry->transactions().isEmpty()' returned FALSE. (a wrapper that ran no mutating child recorded a transaction)` at `ControlRegistryWrapperRecordsTest.h(48)`. The same build also failed `throwingHandlerRestoresDispatchDepth` and `foldedNestedChangeIsNotClaimedReversible` (each 2 transactions, 1 expected): the guard protects every top-level non-mutating call, not only the failing one.
 
-After the reverse apply, `git status --short` shows only `M tests/src/core/ControlRegistryNestingTest.cpp`: no product file is part of this commit.
+After the reverse apply, `git status --short` showed only the test-side files: no product file is part of these commits.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it:** there is no product fix in this commit, so the proof is against the code that prevents the defect. With the caller guard removed (`git apply -R logs/guard-removed.patch` applied to `src/core/ControlRegistry.cpp`, build-3 EXIT=0), the slot fails: `test-3-single.log` EXIT=1 and `test-3.log` EXIT=8. Restored (build-4 EXIT=0), `test-4-single.log` EXIT=0 and `test-4.log` EXIT=0. The guard is the only change between the two runs.
+- **The regression test FAILS with the product change reverted and PASSES with it:** there is no product fix in these commits, so the proof is against the code that prevents the defect. With the caller guard removed (`git apply -R logs/guard-removed-2.patch` applied to `src/core/ControlRegistry.cpp`, build-6 EXIT=0), the slot fails: `test-8-single.log` EXIT=1 and `test-8.log` EXIT=8. Restored (build-7 EXIT=0), `test-9-single.log` EXIT=0 and `test-9.log` EXIT=0. The guard is the only change between the two runs.
 - **Deterministic:** no sleeps, no wall-clock and no threads. The test drives the registry in-process (`ControlRegistry::invoke`), compares counts taken in the same call (`section.size()`, `journal->undoDepth()`, `registry->transactions()`), and injects nothing time-based.
 - **Fix at the cause, callers and siblings checked:** there is no defect to fix in the current code. The one caller of `flushNestedRecords` (`ControlRegistry.cpp:597`) guards the empty vector; `recordCall` (`:574-598`) is its only writer and only appends for a call inside a wrapper that records its own step (`:585-590`); the declaration is private (`include/ControlRegistry.h:352-355`). Siblings in the same file were read: `extendForMergedStep` (`ControlRegistryRecords.cpp:90`) and `recordAggregate` (`:121`), both reached only from `flushNestedRecords` after its `size() == 1` / `>= 2` split, so both always see at least one child.
-- **No collateral damage:** no product file changed, so loaded projects, saves and the journal behave exactly as on the branch tip. The test-only change adds one slot to an existing fork test file (already registered), with no limit or check added anywhere.
-- **Not-real evidence:** the code citations are above - `ControlRegistry.cpp:379-382` (`recordsItsOwnStep`), `:585-590` (append only in a wrapper frame), `:597` (the guarded call), `include/ControlRegistry.h:352-355` (private), `ControlRegistryRecords.cpp:64-88` (the flush body) and `:121` (`recordAggregate`); the history evidence is `git log -S'!m_nestedRecords.isEmpty()' -- src/core/ControlRegistry.cpp` -> `46e1c56e2d`.
+- **No collateral damage:** no product file changed, so loaded projects, saves and the journal behave exactly as on the branch tip. The test-side change adds one slot, its companion header and the two manifest entries; the assertions were moved verbatim, not weakened, and no limit or check was added anywhere. The file-length ratchet is the reason for the companion file, and `logs/gates-3.log` shows the parent no longer flagged.
+- **Not-real evidence:** the code citations are above - `ControlRegistry.cpp:379-382` (`recordsItsOwnStep`), `:585-590` (append only in a wrapper frame), `:597` (the guarded call), `include/ControlRegistry.h:352-355` (private), `ControlRegistryRecords.cpp:64-88` (the flush body), `:121` (`recordAggregate`); the history evidence is `git log -S'!m_nestedRecords.isEmpty()' -- src/core/ControlRegistry.cpp` -> `46e1c56e2d`.
 - **Realtime, undo, commands:** no product code changed, so nothing new runs on the audio thread, undo gains no step (the test asserts the undo depth does not move), and no control command is added or changed.
-- **Registration:** no new product or test file; `tests/fork-sources.txt` and `tests/upstream-modifications.txt` are unchanged, and the fork-sources gate passes.
-- **Gates:** `logs/gates-1.log` - fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures all `exit 0`; complexity and file-length `no new item in your files`; `RESULT: PASS`, EXIT=0.
+- **Registration:** the new header is in `tests/fork-sources.txt` and `tests/all-sources.txt`; both manifest gates pass in `logs/gates-3.log`, and both list files end with a newline.
+- **Gates:** `logs/gates-3.log` - fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures all `exit 0`; complexity and file-length `no new item in your files`; `RESULT: PASS`, EXIT=0.
 
 ## Other findings
 
