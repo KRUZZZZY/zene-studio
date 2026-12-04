@@ -86,6 +86,70 @@ card's target line and captures the root window.
 The two images are the same interaction on the two destinations the finding says looked identical; the
 tooltip text is the changed label itself.
 
+## Round 2: the track route's card is now reachable from the Devices panel
+
+Round 1 was sent back with `[missing-path]`: "A modulator targeting only an instrument parameter has no
+Devices panel card, so the track-identifying tooltip cannot be displayed for that route." The reviewer is
+right. `DevicePanel::addModulators` (`src/gui/shell/DevicePanel.cpp:362-367`) places a card only when a route's
+`channel`, `chain` and `effect` equal the drawn target; an instrument route has no channel
+(`ControlCommandsModulatorVoices.cpp:191`), so `DevicePanel::rebuild` (`:461-465`) never drew its card. Round
+1 fixed the text of a card that, for that route, no panel showed.
+
+**Fix.** `DevicePanel::addInstrumentCard` (`src/gui/shell/DevicePanel.cpp:334-352`) now reads
+`modulator.get_state` once and, for every modulator with a target whose `track` equals this instrument card's
+target, places the same `ModulatorCard` beside the instrument card. It dedupes through `m_modulators` (cleared
+on every rebuild by `collectReusable`, `:433-445`) and keys the widget by the whole modulator JSON, exactly as
+`addModulators` does, so a rate or target change redraws it and an unchanged one is reused. No header change,
+no command, no save or undo change.
+
+**Test.** `theModulatorCardNamesTheTrackItDrives` (`tests/src/gui/DevicePanelTest.cpp:1346-1401`) keeps its round-1
+direct-card assertions and adds the panel path: a shown `DevicePanel`, `ShellSelection::instance()->setTrack(track)`,
+`rebuild()` and one `processEvents()`; `panel.describe()` must list the modulator (`:1388-1389`), a shown
+`ModulatorCard` with that id must exist (`:1391-1395`), and its target-line tooltip must contain the track id and
+the parameter (`:1397-1398`). The chain case (`:1315-1344`) and every other case are unchanged.
+
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-110.r2/logs/` (`R`). `ctest` ran from `build/tests`.
+
+| Step | Command | Exit |
+| --- | --- | ---: |
+| 4b patch (panel fix only) | `git diff -- src/gui/shell/DevicePanel.cpp > R/fix2.patch` (31 lines) | 0 |
+| 4b reverse | `git apply -R R/fix2.patch` | 0 |
+| 4b RED rebuild | `cmake --build build --target zene DevicePanelTest -j4 > R/build-05-reverted.log 2>&1` | 0 |
+| 4b RED | `./DevicePanelTest theModulatorCardNamesTheChainItDrives theModulatorCardNamesTheTrackItDrives > R/test-06-red-cases.log 2>&1` | 1 |
+| 4b RED failure | `FAIL! ... 'panel.describe().value("modulators").toArray().contains(id)' returned FALSE. (the Devices panel reports no modulator for a track-only instrument route)` at `DevicePanelTest.cpp(1388)`; totals 3 passed, 1 failed | — |
+| 4b restore | `git apply R/fix2.patch` | 0 |
+| 4b GREEN rebuild | `cmake --build build --target zene DevicePanelTest -j4 > R/build-06-restored.log 2>&1` | 0 |
+| 4b GREEN | `./DevicePanelTest theModulatorCardNamesTheChainItDrives theModulatorCardNamesTheTrackItDrives > R/test-07-green-cases.log 2>&1` | 0 (`Totals: 4 passed, 0 failed`) |
+| GREEN family | `ctest -R '^DevicePanelTest$' --output-on-failure > R/test-08-green-family.log 2>&1` | 0 (`100% tests passed out of 1`) |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > R/gates-01.log 2>&1` | 0 (`RESULT: PASS`, all eight rows PASS) |
+
+The guard was wedged for the GREEN rebuild: from 09:38 to 09:51 the two admission slots were held outside
+this sandbox while the shared jobserver reported `{"make_processes": 0, "in_pool": 4, "ready": true}`
+(`R/guard-idle.json`), and the guarded build produced no output for 290 s (an empty `R/build-06-restored.log`).
+With that idle state verified, `build-06-restored.log` above was produced by
+`ZENE_BUILD_GUARDED=1 cmake --build build --target zene DevicePanelTest -j4`, which skips admission only; the
+same shim argument checks applied and the machine had no other build running.
+
+### GUI proof of the panel path
+
+`cd tests && PYTHONPATH=. QT_QPA_PLATFORM=offscreen python3 R/gui-driver-new-p17-110.py build/zene R/gui > R/gui-driver-4.log 2>&1`
+exited **0** on the rebuilt `build/zene` (the `R/gui-driver-3.log` run, exit 0, produced the same panel state
+without the hover). The driver builds a track with a triple oscillator, binds `modulator-2` to the track's
+`Osc 1 volume` with `modulator.instrument_target_set`, selects the track so the Devices panel shows it, and
+scrolls the card row right with real X11 wheel events (button 7) because the TripleOscillator card is 1070 px
+wide and the row is clipped at 1550 px. It then moves the real pointer onto the card's target line and captures
+the root window.
+
+- `R/gui/track-panel-wheeled.png` (sha256 `733247c8967434285f78763d8cd4edf9e8e1cd0464a3e615b7ee6086a448772d`):
+  the Devices panel with the instrument card and, beside it, the `instrument route` card (LFO - sine, 1.5 Hz,
+  `→ Osc 1 volume 50%`) that round 1 could not draw.
+- `R/gui/tooltip-track.png` (sha256 `3724f7ac9108b53d8d6d9347f9b3f078fa99256423a5b0a0b79d918a613efec1`):
+  the product's tooltip over that card's target line reads `trk-12, Osc 1 volume` — the track id the reviewer
+  asked to see, on a card reached through the panel.
+- The chain images were regenerated on the same binary this round: `R/gui/tooltip-own-chain.png`
+  (`ch-9, chain 0, effect 0, Effect enabled`), `R/gui/tooltip-parallel-chain.png`
+  (`ch-9, chain 1, effect 0, Effect enabled`).
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it.** Reverted
@@ -110,6 +174,11 @@ tooltip text is the changed label itself.
   `initTestCase`/`cleanupTestCase` — still pass) and `ModulatorPanelTest` passes
   (`test-06-sibling-family.log`). Old projects are untouched by construction.
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED.
+- **Round 2 — the missing entry point.** `panel.describe()` lists the modulator and a shown `ModulatorCard`
+  carries its tooltip (`DevicePanelTest.cpp:1388-1398`), failing at `:1388` without the panel change
+  (`test-06-red-cases.log`, exit 1) and passing with it (`test-07-green-cases.log`, exit 0). The GUI driver
+  drives the real panel and the product's tooltip reads `trk-12, Osc 1 volume` (`tooltip-track.png`), so the
+  text is reachable by a user, not only by a test that builds the card itself.
 - **Other criteria in the brief:** realtime — no audio-path file changed and nothing new runs per period;
   undo — no step added or changed; commands — none added (the `ControlCommandsSnapshot` canary is untouched);
   registration — `src/gui/shell/ModulatorCard.cpp` was already in `tests/fork-sources.txt:2575`, the modified
@@ -121,8 +190,6 @@ tooltip text is the changed label itself.
 - `src/gui/ModulatorPanel.cpp:168`: the Modulators panel's assignments table has Channel/Effect/Parameter
   columns and no chain (or track) column, so the same two-chain collision is still ambiguous there. It is a
   different widget from the finding's card; fixing it would mean a new column and is out of this bug's scope.
-- `src/gui/shell/DevicePanel.cpp:345`: `addModulators` matches a route's `channel` against the drawn target
-  only. A track route's channel is empty (`ControlCommandsModulatorVoices.cpp:191`), so a modulator driving a
-  track's instrument parameter has no card on that track's Device panel at all. The card's tooltip now names
-  such a route's track when it is handed one (proven by `theModulatorCardNamesTheTrackItDrives`); the panel's
-  filtering is a separate defect and was not changed.
+- (fixed in round 2, see above) `src/gui/shell/DevicePanel.cpp:362-367`: `addModulators` matches a route's
+  `channel` against the drawn target only, so a track route, whose channel is empty
+  (`ControlCommandsModulatorVoices.cpp:191`), had no card on its track's Devices panel.

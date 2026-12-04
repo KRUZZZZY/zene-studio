@@ -1345,7 +1345,9 @@ private slots:
 
 	//! cluster new-p17-110: an instrument route addresses a parameter of the track's instrument, so its
 	//! channel/chain/effect fields are unused ("channel" is empty). The tooltip names the TRACK: made of a
-	//! channel that does not exist and an effect index, the old text named no destination at all.
+	//! channel that does not exist and an effect index, the old text named no destination at all. The card
+	//! must be reachable where a user sees it: the Devices panel draws it beside the instrument card
+	//! (addModulators matches rack routes only and cannot place a route that carries no channel).
 	void theModulatorCardNamesTheTrackItDrives()
 	{
 		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
@@ -1373,6 +1375,29 @@ private slots:
 		QVERIFY2(tip.contains(control::trackIdOf(track)), qPrintable(tip));
 		QVERIFY2(tip.contains(parameter), qPrintable(tip));
 		QVERIFY2(!tip.startsWith(QLatin1Char(',')), qPrintable(tip));
+
+		// The same destination through the path a user takes: the selected track's Devices panel must draw
+		// the card, and its target line must name the track.
+		{
+			DevicePanel panel;
+			panel.resize(1200, 300);
+			panel.show();
+			ShellSelection::instance()->setTrack(track);
+			panel.rebuild();
+			QCoreApplication::processEvents();
+			QVERIFY2(panel.describe().value(QStringLiteral("modulators")).toArray().contains(id),
+				"the Devices panel reports no modulator for a track-only instrument route");
+			ModulatorCard* shown = nullptr;
+			for (ModulatorCard* candidate : shownChildren<ModulatorCard>(&panel))
+			{
+				if (candidate->modulatorId() == id) { shown = candidate; }
+			}
+			QVERIFY2(shown != nullptr, "the Devices panel draws no card for a track-only instrument route");
+			const QString shownTip = targetLineTip(*shown, parameter);
+			QVERIFY2(shownTip.contains(control::trackIdOf(track)), qPrintable(shownTip));
+			QVERIFY2(shownTip.contains(parameter), qPrintable(shownTip));
+		}
+		ShellSelection::instance()->setTrack(nullptr);
 	}
 
 	//! 0.5.0 L10 (W3): a channel's level beside its heading (MX-101); a parameter's alias captions its

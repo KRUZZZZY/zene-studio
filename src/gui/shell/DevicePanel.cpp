@@ -331,6 +331,26 @@ void DevicePanel::addInstrumentCard(InstrumentTrack* track)
 	place(cardKey("inst", instrument, spec.target, spec.title, names), [this, spec, parameters] {
 		return new DeviceCard(spec, parameters, m_row);
 	});
+	// MX-120: a route that addresses one of the instrument's own parameters carries no channel (the
+	// layer otherwise addresses a mixer channel's rack), so addModulators' rack matcher cannot place its
+	// card. The instrument is the device it drives, so its card goes beside the instrument card.
+	const QJsonArray modulators = invoke(QStringLiteral("modulator.get_state"), {}).result
+		.value(QStringLiteral("modulators")).toArray();
+	for (const QJsonValue& value : modulators)
+	{
+		const QJsonObject modulator = value.toObject();
+		bool drives = false;
+		for (const QJsonValue& t : modulator.value(QStringLiteral("targets")).toArray())
+		{
+			drives = drives || t.toObject().value(QStringLiteral("track")).toString() == spec.target;
+		}
+		const QString id = modulator.value(QStringLiteral("id")).toString();
+		if (!drives || m_modulators.contains(id)) { continue; }
+		m_modulators << id;
+		// Its whole description is its key: a changed rate or target makes a new card, an unchanged one stays.
+		const QString key = QStringLiteral("mod:") + QString::fromUtf8(QJsonDocument(modulator).toJson(QJsonDocument::Compact));
+		place(key, [this, modulator] { return new ModulatorCard(modulator, m_row); });
+	}
 }
 
 void DevicePanel::addModulators(const QJsonArray& modulators, const QString& target, int chainIndex, int effectIndex)
