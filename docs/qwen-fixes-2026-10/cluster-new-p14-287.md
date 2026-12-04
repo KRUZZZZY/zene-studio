@@ -37,19 +37,22 @@ Measured on the untouched tree (log `test-1-red.log`): a script printing **5000*
 short lines put **5002** `lua:` messages through the installed Qt message handler
 (5001 from that run — 5000 lines plus the notice — and 1 from a follow-up run),
 while the capture buffer held 4096 entries (4095 lines + the notice; line cap
-`CaptureLineLimit = 4096`, `src/core/ScriptConsole.cpp:47`). So 3905 lines the
-buffer refused were still written to Qt's log, which is exactly the flood the
-limit exists to stop.
+`CaptureLineLimit = 4096`, `src/core/ScriptConsole.cpp:47`). So the 905 lines the
+buffer refused were still written to Qt's log — and what that streamed copy holds
+is bounded only by the instruction budget, not by the capture limit: a script
+allowed 5,000,000 instructions can push tens of thousands of refused lines past
+the limit, each one up to the 1 MiB a single `print()` may assemble. That is the
+flood the limit exists to stop.
 
 ## 2. The fix (at the cause)
 
-`src/core/ScriptConsole.cpp:111-139` now asks the buffer whether it has already
+`src/core/ScriptConsole.cpp:111-138` now asks the buffer whether it has already
 dropped a line, under the same `m_stateMutex` it already takes, and returns before
 emitting or streaming when it has:
 
 ```
-119:         // Read before the append: the line that trips the limit is still output,
-120:         // the notice follows it, and nothing after the notice is. ...
+117-120:     // Read before the append: the line that trips the limit is still
+             // output, the notice follows it, and nothing after the notice is.
 121:         streamMessage = !m_logCapture.limitReached();
 122:         reportCaptureLimit = m_logCapture.append(m_logMessages, message);
 ...
@@ -74,7 +77,7 @@ Behaviour, stated exactly:
   in step with each other and with the retained buffer.
 
 **Callers and siblings checked.** `logMessage` is the only producer for both
-outputs: callers are the Lua `print` (`src/core/ScriptEngine.cpp:294`), `LuaLog`
+outputs: callers are the Lua `print` (`src/core/ScriptEngine.cpp:289`), `LuaLog`
 info/warn/error/write (`src/core/ScriptBindings.cpp:1123-1138`) and the two
 "queue full" refusals (`src/core/ScriptBindings.cpp:573`,
 `src/core/ScriptDawBindings.cpp:649`) — all script-side or apply-side, all now
@@ -216,7 +219,7 @@ notice`) fails loudly if 5000 lines stop being enough to reach the limit.
 Cause: `logMessage` could not distinguish "captured" from "already limited"
 (`src/core/ScriptConsole.cpp:116` at base, `append`'s early `return false` at
 `:62-65`). Callers of `logMessage`: Lua `print`
-(`src/core/ScriptEngine.cpp:294`), `LuaLog::info/warn/error/write`
+(`src/core/ScriptEngine.cpp:289`), `LuaLog::info/warn/error/write`
 (`src/core/ScriptBindings.cpp:1123-1138`), the two queue-full refusals
 (`src/core/ScriptBindings.cpp:573`, `src/core/ScriptDawBindings.cpp:649`) — all
 now stop at the notice, which is what the capture buffer already did, so the two
