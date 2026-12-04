@@ -115,7 +115,7 @@ test - and it is also the positive proof that the defect is not real.
 | 3 | `ctest -R 'OutOfProcessHostTest\|OutOfProcessHostClientLoopTest' --output-on-failure` (from `build/tests`) | `test-2.log` | 0 - 2/2 passed |
 | 4 | `./OutOfProcessHostTest familiesAreClassifiedHonestly restartWithoutAClientIsRefused aFamilyWithNoClientIsRefusedTyped` (from `build/tests`) | `test-3.log` | 0 - 5 passed, 0 failed, 0 skipped |
 | 5 | gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1.log` | 0 - `RESULT: PASS`, all eight rows PASS |
-| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-47` | `submit-check-1.log` | filled in below after the run |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-47` | `submit-check-1.log` | 0 - `RESULT: PASS - submit` (5 PASS, 0 FAIL) |
 
 `git diff --stat -- src include plugins` is empty (0 lines of product diff), so step 4b
 (the reverse-patch red/green proof) has nothing to revert: there is no product change to
@@ -123,7 +123,8 @@ prove. `git status --porcelain` is empty after the report commit.
 
 ## Self-check
 
-The completion check's questions for a fix, answered in order:
+The completion check's five questions for a fix, answered in order (item 6 answers the
+sibling-command question, which the check only asks when a command file changed):
 
 1. **Regression test red/green:** not applicable, and deliberately so. This report
    changes no product code (`git diff` against the base has no `src/`, `include/` or
