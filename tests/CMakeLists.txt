@@ -2710,6 +2710,12 @@ list(APPEND LMMS_TESTS src/core/ControlSessionRecordLandPlaybackTest.cpp)
 if(TARGET lb302)
 	list(APPEND LMMS_TESTS src/tracks/InstrumentLoadRefusalTest.cpp)
 endif()
+# Q050-359 forward fix, round 2: nothing is loaded into the instrument a refused load kept (the instrument window's
+# preset-file drop, the file browser's load, and plugin.load for a device of the module the track already holds).
+# It copies the build's audiofileprocessor module and the Q359 refuser fixture module into a plug-in directory of its own.
+if(TARGET audiofileprocessor)
+	list(APPEND LMMS_TESTS src/gui/InstrumentLoadRefusalGuiTest.cpp)
+endif()
 
 # cluster gui-1129-session-c-multichannel-surround-device-c-34b5e30a245f: the Inspector's own
 # "Add Insert..." opened the generic plugin.load command form (its help, 'fx-<n>' and "Command ID:
@@ -4306,6 +4312,28 @@ target_compile_definitions(ImportFilterTest PRIVATE
 add_dependencies(ImportFilterTest throwing_import_filter_test_plugin)
 set_tests_properties(ImportFilterTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Q050-359 round 2: a TEST SUBJECT module that opens ".q359" files and can decline to load (tests/src/plugins/
+# Q359RefuserTestInstrument.cpp). It is built into a directory of its own and never installed; the GUI test copies it
+# into the plug-in directory it assembles, beside the build's audiofileprocessor module.
+if(TARGET InstrumentLoadRefusalGuiTest)
+	add_library(q359_refuser_test_instrument MODULE src/plugins/Q359RefuserTestInstrument.cpp)
+	target_include_directories(q359_refuser_test_instrument PRIVATE
+		$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	)
+	target_link_libraries(q359_refuser_test_instrument PRIVATE zene ${QT_LIBRARIES})
+	target_compile_features(q359_refuser_test_instrument PRIVATE cxx_std_20)
+	target_compile_definitions(q359_refuser_test_instrument PRIVATE PLUGIN_NAME=q359_refuser_test_instrument)
+	set_target_properties(q359_refuser_test_instrument PROPERTIES
+		LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/q359-refuser"
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/q359-refuser"
+	)
+	set_target_properties(InstrumentLoadRefusalGuiTest PROPERTIES ENABLE_EXPORTS ON)
+	target_compile_definitions(InstrumentLoadRefusalGuiTest PRIVATE
+		LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins"
+		LMMS_Q359_REFUSER_DIR="${CMAKE_CURRENT_BINARY_DIR}/q359-refuser")
+	add_dependencies(InstrumentLoadRefusalGuiTest audiofileprocessor q359_refuser_test_instrument)
+endif()
 
 # A source-contract check for the spectrum view's first-paint decay state. The
 # view needs GuiApplication to construct, so this test checks the initializer

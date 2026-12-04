@@ -4687,5 +4687,7 @@ tests/src/core/MidiWinMMSubscriptionRefreshTest.h
 tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-180.md
 tests/src/tracks/InstrumentLoadRefusalTest.cpp
+tests/src/gui/InstrumentLoadRefusalGuiTest.cpp
+tests/src/plugins/Q359RefuserTestInstrument.cpp
 docs/qwen-fixes-2026-10/cluster-Q050-359-forward.md
 docs/050-features/Q050-359-forward.md
