@@ -524,7 +524,13 @@ void populateProject(QMenu* menu)
 	menu->addSeparator();
 	list(menu, "Mastering Release...", [] { return CommandLists::masteringSequence(); });  // Q050-317.1
 	list(menu, "Mastering Report...", [] { return CommandLists::masteringReport(); });
-	add(menu, "Auto-Master...", "mastering.run", {}, true);
+	// gui-1204-session-a-mastering-run-t03: a person's dialog, titled Auto-Master. The entry names the command
+	// in words, so the form leaves its id out of the foot - the Grid Size.../Add Insert... rule (gui-1129).
+	addCommandAction(menu, tr("Auto-Master..."), QStringLiteral("mastering.run"), [] {
+		CommandCall run{QStringLiteral("mastering.run"), {}, {}, tr("Auto-Master"), true};
+		run.showCommandId = false;
+		return run;
+	});
 	add(menu, "Mastering Status", "mastering.get_state", {}, false, {}, true);
 	choices(menu, "Loudness Meter", "meter.arm", "enabled", {});
 	add(menu, "Loudness Reading", "meter.get_state", {}, false, {}, true);
