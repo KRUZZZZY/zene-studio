@@ -88,6 +88,7 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-162.r1/logs/` (`LOGS`
 | Run it from `build/tests` | `ctest -R "^PerformViewTest$" --output-on-failure > LOGS/test-1.log 2>&1; echo EXIT=$? >> LOGS/test-1.log` | **0** — `1/1 Test #653: PerformViewTest ... Passed`, `100% tests passed out of 1` |
 | End to end, real binary | `python3 LOGS/probe-fractional-tempo.py > LOGS/probe-1.log 2>&1; echo EXIT=$? >> LOGS/probe-1.log` | **0** — the transcript in §2 |
 | Gates, with this report in the tree | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py WT > LOGS/gate-2.log 2>&1; echo EXIT=$?` | **0** — `RESULT: PASS` (`gate-2.log`) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py WT new-p16-162 > LOGS/submit-check-1.log 2>&1; echo EXIT=$?` | **0** — five PASS rows, `RESULT: PASS - submit` (`submit-check-1.log`) |
 
 Product code changed by this cluster: **none**. The report is the only file added, so there is no
 red/green pair to show: a FALSE-POSITIVE has no fix to revert, and `submit_check.py` accepts a
