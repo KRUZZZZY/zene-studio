@@ -147,6 +147,10 @@ set(LMMS_TESTS
 	# the same files, the wire form, an old index store, typed refusals and a
 	# collection that keeps the facets. Headless: writes its own index store.
 	src/core/BrowserTempoKeyTest.cpp
+	# cluster new-p14-424: `ext:` answers the compound preset extension the browser
+	# itself lists (*.cs.xml), so `ext:cs.xml` finds standard.cs.xml - and the final
+	# dot-part still answers, so `ext:xml` finds it as before. Headless, like its siblings.
+	src/core/BrowserSearchTest.cpp
 	src/core/BrowserCatalogTest.cpp
 	# The trim half of a bounce (the render half is a child process, so it is not
 	# reachable from a test): a range copied to another file, and the refusal

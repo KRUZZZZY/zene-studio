@@ -2923,6 +2923,7 @@ tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserPreviewWindowTest.cpp
+tests/src/core/BrowserSearchTest.cpp
 tests/src/core/BrowserTempoKeyTest.cpp
 tests/src/core/BrowserTestSupport.h
 tests/src/core/CapturePublisherTest.cpp
