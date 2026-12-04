@@ -214,7 +214,9 @@ ControlResult bindCommand(const QJsonObject& args)
 	for (const QJsonValue& value : LaunchBindings::bindings())
 	{
 		const QJsonObject old = value.toObject();
-		const bool same = note && old.value(QStringLiteral("key")).toInt() == trigger.value(QStringLiteral("key")).toInt()
+		// A binding without a key binds no note: -1 never equals the trigger's key (0..127), where
+		// toInt()'s default of 0 would read a hand-edited entry as key 0 and remove it.
+		const bool same = note && old.value(QStringLiteral("key")).toInt(-1) == trigger.value(QStringLiteral("key")).toInt()
 			&& (channel < 0 || old.value(QStringLiteral("channel")).toInt(-1) == channel);
 		if (!same) { launcher.append(old); }
 	}
@@ -316,7 +318,8 @@ QJsonArray without(int key, int channel)
 	for (const QJsonValue& value : LaunchBindings::bindings())
 	{
 		const QJsonObject binding = value.toObject();
-		if (binding.value(QStringLiteral("key")).toInt() != key || binding.value(QStringLiteral("channel")).toInt(-1) != channel) { out.append(binding); }
+		// A binding without a key is not the binding on key 0: -1 names no note (as in commandBindingsWithout).
+		if (binding.value(QStringLiteral("key")).toInt(-1) != key || binding.value(QStringLiteral("channel")).toInt(-1) != channel) { out.append(binding); }
 	}
 	return out;
 }
