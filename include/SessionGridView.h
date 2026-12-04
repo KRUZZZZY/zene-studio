@@ -74,6 +74,7 @@ class LMMS_EXPORT SessionGridView : public QWidget
 	Q_OBJECT
 public:
 	explicit SessionGridView(QWidget* parent = nullptr);
+	~SessionGridView() override;
 
 	//! Re-reads session.get_state and redraws; the timer calls it. Public for tests.
 	void refresh();
@@ -131,6 +132,10 @@ private:
 	QJsonObject undoMark() const;
 	void stopColumn(int track);
 	QToolButton* makeButton(const QString& command);
+	//! A launcher button's real hit rectangle for the workspace in force (tokens::tapTargetSize).
+	static void sizeButton(QToolButton* button);
+	//! The workspace changed (Appearance.h): size every button already built again, in either direction.
+	void applyTapTargets();
 	void readColumns(const QJsonArray& columns);
 	//! A cell's Ctrl+click or Ctrl+Space: true when @a event on @a button was one (the selection changed).
 	bool selectOnCell(QToolButton* button, QEvent* event);
