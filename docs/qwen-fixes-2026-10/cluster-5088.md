@@ -43,3 +43,28 @@ sixEightPhaseCountsQuarterNotes, fourFourPhaseIsUnchanged, phaseWrapsAtTheQuantu
 ## Other findings
 
 - `link::BeatsPerBar` (include/LinkSync.h:79) is no longer used by enginePhaseBeats; left in place (not removed in this fix).
+
+## Gates
+
+`python3 .../feature_check.py <worktree>` (gates-3.log): EXIT=0, all eight rows PASS (an earlier run, gates-1/2.log,
+failed fork-sources / all-sources-reproduce because tests/all-sources.txt did not yet list the new test; added it).
+`submit_check.py <worktree> 5088` (submit-1.log): EXIT=0, RESULT PASS.
+
+## Self-check
+
+- Red/green: with src/core/LinkSync.cpp reverted via `git apply -R fix.patch`, `ctest -R LinkEnginePhaseTest` EXIT=8
+  (3 behavioural failures, `Actual 1.3333 / Expected 1`); with the patch re-applied EXIT=0. The test builds in both states
+  (it only uses code on the base branch: friend accessor, Song/Timeline setters).
+- Deterministic: no clocks, sleeps or threads. It injects the time signature (`MeterModel::setNumerator/Denominator`) and the
+  playhead (`Song::setPlayPos`) and reads `enginePhaseBeats()` through the existing `friend struct LinkSyncEngineTestAccess`.
+- Complete: `enginePhaseBeats()` is called only from `LinkSyncEngine::report()` (LinkSyncWire.cpp:210), which feeds
+  `phaseErrorBeats` and `link.get_state`'s `engine_phase_beats` (ControlCommandsLink.cpp:155). The sibling
+  `AbletonLinkBridge::enginePhase` (AbletonLinkBridge.cpp:233) already used quarter-note ticks, as do LinkPhaseLock.cpp:45 and
+  LinkAudioFollower.cpp:46; the fix makes the fallback agree. ControlLinkCommandsTest and LinkPhaseLockTest still pass.
+- No collateral: read-only UI-thread computation; no saved-data, wire-format, command, header or audio-thread change. 4/4 with the
+  default quantum gives the same values as before; only the wrong results (non-4/4, or 4/4 with a quantum above 4, which reset
+  every bar) change. No limit or check added. The python two-instance test `ControlLinkSync` was not run here (unverified).
+- Verdict is REAL, not ALREADY-FIXED / FALSE-POSITIVE: n/a.
+
+Delegation: Haiku was started once to build and run the new test; it hit the configure guard (`bunny-guard`, cmake EXIT 97) and
+reported the target missing, so I ran the builds and test runs myself after a `--target zene` build regenerated the tree.
