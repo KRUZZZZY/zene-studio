@@ -195,6 +195,24 @@ bool targetOf(const QJsonObject& args, QJsonObject* out, ControlResult* error)
 	return true;
 }
 
+/*! Write BOTH stores as ONE undo step - a note bound to a command takes the launcher's binding with
+ *  it - or record nothing when they already hold exactly this (the same edit made twice would leave an
+ *  empty step on top; see storeBindings). Answers the command bindings. */
+ControlResult storeBothBindings(const QJsonArray& launcher, const QJsonArray& command)
+{
+	const QJsonArray launcherBefore = LaunchBindings::bindings();
+	const QJsonArray before = LaunchBindings::commandBindings();
+	if (launcher == launcherBefore && command == before)
+	{
+		return ControlResult::success({{QStringLiteral("bindings"), command}});
+	}
+	LaunchBindings::setBindings(launcher);
+	LaunchBindings::setCommandBindings(command);
+	addUndoStep([launcherBefore, before]() { LaunchBindings::setBindings(launcherBefore); LaunchBindings::setCommandBindings(before); },
+		[launcher, command]() { LaunchBindings::setBindings(launcher); LaunchBindings::setCommandBindings(command); });
+	return ControlResult::success({{QStringLiteral("bindings"), command}});
+}
+
 ControlResult bindCommand(const QJsonObject& args)
 {
 	QJsonObject target;
@@ -220,13 +238,7 @@ ControlResult bindCommand(const QJsonObject& args)
 	}
 	QJsonArray next = commandBindingsWithout(trigger);
 	next.append(binding);
-	const QJsonArray launcherBefore = LaunchBindings::bindings();
-	const QJsonArray before = LaunchBindings::commandBindings();
-	LaunchBindings::setBindings(launcher);
-	LaunchBindings::setCommandBindings(next);
-	addUndoStep([launcherBefore, before]() { LaunchBindings::setBindings(launcherBefore); LaunchBindings::setCommandBindings(before); },
-		[launcher, next]() { LaunchBindings::setBindings(launcher); LaunchBindings::setCommandBindings(next); });
-	return ControlResult::success({{QStringLiteral("bindings"), next}});
+	return storeBothBindings(launcher, next);
 }
 
 ControlResult unbindCommand(const QJsonObject& args)
@@ -304,6 +316,10 @@ bool actionOf(const QJsonObject& args, QJsonObject* out, ControlResult* error)
 ControlResult storeBindings(const QJsonArray& next)
 {
 	const QJsonArray before = LaunchBindings::bindings();
+	// The binding the store already holds changes nothing, so it records nothing: an empty step would
+	// put back exactly what is there, and the Ctrl+Z that should take the binding away would instead
+	// undo nothing at all (cluster new-p23-6, BUG 9).
+	if (next == before) { return ControlResult::success({{QStringLiteral("bindings"), before}}); }
 	LaunchBindings::setBindings(next);
 	addUndoStep([before]() { LaunchBindings::setBindings(before); }, [next]() { LaunchBindings::setBindings(next); });
 	return ControlResult::success({{QStringLiteral("bindings"), next}});
