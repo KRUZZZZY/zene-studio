@@ -77,6 +77,26 @@ Delegation: Haiku ran the feature_check gate and reported the table and exit cod
 log. I did the diagnosis myself: a handful of fff searches and one `git log -S`, which was smaller than writing
 a request. No product code changed, so there was no test or fix to give Sonnet or DeepSeek.
 
+## Self-check
+
+- **Regression test fails without the fix and passes with it:** not applicable. The verdict is
+  FALSE-POSITIVE and no product file changed (`git show --stat HEAD` lists only this report). With nothing to
+  revert there is no red/green pair, and no test can reach the reported code because the shipping program
+  never builds the widget (see Verdict).
+- **Test is deterministic:** not applicable. No test was added or changed.
+- **Fix at the cause and complete; callers and siblings checked:** nothing was changed. I checked every
+  subscriber to the signal: `nextAudioBuffer` appears only at `src/core/AudioEngine.cpp:1213` (emit),
+  `src/gui/widgets/Oscilloscope.cpp:97,106` (the unreachable widget) and the test lambdas at
+  `tests/src/core/AudioDeviceDiagnosticsTest.cpp:153` and `tests/src/core/AudioEngineTeardownTest.cpp:585,620`.
+  The sibling scope, the Oscilloscope effect plugin (`plugins/Oscilloscope/`), does not use `nextAudioBuffer`.
+- **No collateral damage:** no product code, data format or limit changed. Projects and saved data are
+  untouched. The gate run gave RESULT: PASS, EXIT=0 (`logs/02-feature-check.log`).
+- **FALSE-POSITIVE evidence (file:line):** the widget class is declared at `include/Oscilloscope.h:44` and its
+  constructor is at `src/gui/widgets/Oscilloscope.cpp:42`. There is no construction site in the tree; the only
+  includer is `src/gui/editors/SongEditor.cpp:71`, which does not use it. The construction
+  (`new Oscilloscope( vc_w )`) was removed in commit `68acfcd27c`, at lines 126-137 of
+  `logs/01-songeditor-removal.diff`. `git log -S"new Oscilloscope" -- src/gui` shows nothing has added it back.
+
 ## Other findings
 
 - `lmms::gui::Oscilloscope` (`include/Oscilloscope.h`, `src/gui/widgets/Oscilloscope.cpp`) and the
