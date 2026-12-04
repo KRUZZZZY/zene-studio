@@ -96,6 +96,8 @@ logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-enable
 | 4 | `cd build/tests && ctest -R '^ControlMeterCommands$' --output-on-failure` | `test-2.log` | 8 — could not run: "this build has no loadable `audiofileprocessor` module" |
 | 5 | `cmake --build <worktree>/build --target audiofileprocessor -j4` | `build-2.log` | 0 |
 | 6 | `cd build/tests && ctest -R '^ControlMeterCommands$' --output-on-failure` | `test-3.log` | 0 (1/1 passed, 13.82 s) |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (re-run on the committed tree: "1 changed files", the report) | `gates-2.log` | 0 (`RESULT: PASS`, all eight rows PASS) |
+| 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1203-session-enable-the-loudness-meter-on-a-m-3121c182d6f2` | `submit-1.log` | 0 (`RESULT: PASS - submit`, no FAIL row; the five ASKs are answered in the Self-check below) |
 
 What each run establishes:
 
@@ -117,8 +119,9 @@ reason; run 5 built that module and run 6 then passed. Both runs and both exit c
 
 - **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Not
   applicable: the verdict is FALSE-POSITIVE and no product file changed (`git diff` for `src/`, `include/`,
-  `plugins/` is empty, and `feature_check.py` reports "0 changed files"). There is no fix to revert. The proof
-  is a code reference plus the runs above; `proof.json` records kind `code-reference` for this claim.
+  `plugins/` is empty; `feature_check.py` reported "0 changed files" before the report commit, run 3, and
+  "1 changed files" — the report — in run 7). There is no fix to revert. The proof is a code reference plus the
+  runs above; `proof.json` records kind `code-reference` for this claim.
 - **"The test is deterministic: no wall-clock timing, sleeps or races."** The three unit tests that were run are
   deterministic: `StripMeterModeTest` feeds synthetic sample blocks itself (the engine's device processing is
   stopped in `initTestCase`), `MixerStripTest` and `MeterTapTest` feed fixed buffers. Nothing in them injects
