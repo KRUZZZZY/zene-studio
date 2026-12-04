@@ -10854,3 +10854,9 @@ add_test(NAME LayerZoneEditFormTest COMMAND InstrumentSetupUiTest theZoneEditFor
 set_tests_properties(LayerZoneEditFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME AddSendFormTest COMMAND InspectorChannelRoutingTest theAddSendFormReadsInWordsWithoutTheWireTerms)
 set_tests_properties(AddSendFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# cluster gui-1201-session-c-midi-clock-source-menus: the Sync > Follow/Send MIDI Clock... forms are judged by one case
+# in the binary that already drives the command form. Numbered here for the same reason as the entries above
+# (qwen/negctl.py reads "Test #<n>:" with one space).
+add_test(NAME SyncClockFormsTest COMMAND CommandFormTest theSyncClockFormsReadInWordsWithoutTheWireTerms)
+set_tests_properties(SyncClockFormsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
