@@ -324,6 +324,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ControlRenderOutputPathTest.cpp
 	src/core/RenderChildConfigTest.cpp
 	src/core/ControlRegistryTest.cpp
+	# cluster 4999: the command-count ratchet asserted in the configuration every
+	# lane builds (the OFF-only assertion in ControlRegistryTest cannot see a
+	# measurement go stale) and the measured figure both files read.
+	src/core/ControlRegistryCommandCountTest.cpp
 	# gui-1105: the 'display' requirement follows the platform, not the agent flag.
 	src/core/ControlRegistryDisplayTest.cpp
 	# The rules a caller's sample array has to satisfy before a render or a

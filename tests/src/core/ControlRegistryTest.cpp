@@ -26,6 +26,7 @@
 
 #include "lmmsconfig.h"
 #include "ControlRegistry.h"
+#include "ControlRegistryCommandCount.h"
 #ifdef ZENE_TELEMETRY_ENABLED
 #include "ConfigManager.h"
 #include <QJsonDocument>
@@ -666,21 +667,16 @@ private slots:
 		{
 			QVERIFY2(!id.startsWith(QStringLiteral("telemetry.")), qPrintable(id));
 		}
-		// MEASUREMENT (Q050-156, round 6): the whole registry of a telemetry-OFF
-		// build of the Q050-156 branch (`-DZENE_TELEMETRY=OFF`, ControlRegistryTest
-		// run from its build tree) reported 842 commands while its live snapshot
-		// held 837 ids. Integrated onto 050/m0-train-16 the live snapshot holds 853
-		// ids (16 more train ids, none of them telemetry.*), so the same build
-		// reports 842 + 16 = 858; the 4 record.sampler_capture* ids are in it. The
-		// older hand-summed figure (85 + 7 + 5 + 5 + 5 + 3 + 3 + 7 + 4 = 124) had
-		// stopped matching long before. A mismatch at the tip = finding: the merge
-		// train must re-measure.
-		// Q050-317.1 adds the mastering release sequence's five ids
-		// (mastering.sequence_list and the four mastering.song_* verbs), so the
-		// telemetry-OFF count moves 858 -> 863. Measured on this branch: the live
-		// snapshot (telemetry ON) holds 883 ids, and telemetry.consent/status are
-		// the two the option removes.
-		QCOMPARE(registry->commandCount(), 863);
+		// The count half of the contract, in the configuration that removes the
+		// group. The figure is the measurement recorded in
+		// ControlRegistryCommandCount.h (938 there, 940 with the client), and
+		// ControlRegistryCommandCountTest asserts the same number in the release
+		// configuration every lane builds - it used to be checked only here, in
+		// a configuration no gate builds, so the 0.5.0 command groups left it
+		// stale with nothing failing (cluster 4999).
+		// A mismatch at the tip is a finding: re-measure and update the numbers
+		// in that header, not the assertions.
+		QCOMPARE(registry->commandCount(), kTelemetryOffCommandCount);
 	}
 #endif
 };

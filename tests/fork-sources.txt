@@ -2878,6 +2878,10 @@ tests/src/core/ControlProjectTemplateTest.cpp
 tests/src/core/ControlRecordingRoutesTest.cpp
 tests/src/core/ControlRegistryDisplayTest.cpp
 tests/src/core/ControlRoomTest.cpp
+# cluster 4999: the command-count ratchet in the configuration every lane builds,
+# with its measured figure in one header both registry tests share.
+tests/src/core/ControlRegistryCommandCount.h
+tests/src/core/ControlRegistryCommandCountTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlSuccessPathsTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
