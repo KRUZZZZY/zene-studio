@@ -112,6 +112,7 @@ public:
 
 private:
 	friend class RubberBandPool;
+	friend class RubberBandRecycler;  // adopts a claimed voice whose pool is destroyed (new-p9-398)
 	enum State : int { Ready = 0, InUse = 1, Dirty = 2 };
 
 	//! The first render's setup: pitch, ratio, start pad, start delay.
@@ -153,6 +154,11 @@ private:
  *  options are fixed at construction and a live handle must never see its
  *  voice destroyed under it. The unused pools' voices are simply never
  *  claimed.
+ *
+ *  Cluster new-p9-398: the same holds when the pool itself goes. A voice still
+ *  claimed when the pool is destroyed (its handle retired but not yet freed,
+ *  or not in the engine at all) is handed to the recycler, which frees it once
+ *  the handle releases it; only the unclaimed voices die with the pool.
  */
 class LMMS_EXPORT RubberBandPool
 {

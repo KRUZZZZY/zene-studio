@@ -117,17 +117,30 @@ public:
 		}
 	}
 
+	/*! Takes \a pool out of the registry, and adopts every voice of it a play
+	 *  handle still holds (cluster new-p9-398): a handle's claim outlives the
+	 *  pool - a retired handle waits for a control tick before its destructor
+	 *  releases the voice - so a claimed voice is freed here once released, never
+	 *  with its pool. The rest die with the pool. Control thread, as the pool's
+	 *  destruction is; no claim can race it, the pool being unreachable by now. */
 	void remove(RubberBandPool* pool)
 	{
 		std::lock_guard lock(m_mutex);
 		m_pools.erase(std::remove(m_pools.begin(), m_pools.end(), pool), m_pools.end());
+		for (auto& voice : pool->m_voices)
+		{
+			if (voice && voice->m_state.load(std::memory_order_acquire) == RubberBandVoice::InUse)
+			{
+				m_orphans.push_back(std::move(voice));
+			}
+		}
 	}
 
 	void recycleAll()
 	{
 		s_dirtyPending.exchange(false, std::memory_order_acquire);
 		std::lock_guard lock(m_mutex);
-		for (RubberBandPool* pool : m_pools) { pool->recycleDirty(); }
+		recycleLocked();
 	}
 
 private:
@@ -150,13 +163,25 @@ private:
 			m_wake.wait_for(lock, std::chrono::milliseconds(4));
 			if (m_stop) { break; }
 			if (!s_dirtyPending.exchange(false, std::memory_order_acquire)) { continue; }
-			for (RubberBandPool* pool : m_pools) { pool->recycleDirty(); }
+			recycleLocked();
 		}
+	}
+
+	//! Resets the registered pools' dirty voices and frees the released orphans. Holds m_mutex.
+	void recycleLocked()
+	{
+		for (RubberBandPool* pool : m_pools) { pool->recycleDirty(); }
+		// release() is the holder's last touch of the voice, so a voice past InUse is free to go.
+		m_orphans.erase(std::remove_if(m_orphans.begin(), m_orphans.end(), [](const auto& voice)
+			{ return voice->m_state.load(std::memory_order_acquire) != RubberBandVoice::InUse; }),
+			m_orphans.end());
 	}
 
 	std::mutex m_mutex;
 	std::condition_variable m_wake;
 	std::vector<RubberBandPool*> m_pools;
+	//! Voices whose pool is gone while a handle still held them; freed once released.
+	std::vector<std::unique_ptr<RubberBandVoice>> m_orphans;
 	std::thread m_thread;
 	bool m_stop = false;
 };

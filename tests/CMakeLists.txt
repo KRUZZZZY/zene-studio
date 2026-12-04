@@ -1868,6 +1868,8 @@ src/core/ControlPathRulesTest.cpp
 	src/tracks/TakeLaneCompPlaybackTest.cpp
 	# Owner decision 12: the optional Rubber Band stretch mode, through the same clip path.
 	src/tracks/SampleClipRubberBandTest.cpp
+	# new-p9-398: a claimed Rubber Band voice outlives the pool (or clip) that built it.
+	src/tracks/RubberBandPoolLifetimeTest.cpp
 	# Q050-036: the specified warp mode set (Beats, Tones, Texture, Re-Pitch,
 	# Complex) - selection through the command, one render per mode, and a
 	# project-file round trip with different modes on separate clips.
@@ -9500,7 +9502,7 @@ set_tests_properties(ControlWarpCommandsTest PROPERTIES
 # opens a window. AudioStretcherTest needs no Engine (it is pure DSP), but it is
 # built from the same objects; it is listed here only to keep the pair together
 # in one place whose reason is written down.
-set_tests_properties(SampleClipStretchTest SampleClipRubberBandTest SampleClipWarpModesTest SampleClipTransientRepeatTest SampleClipTransientRepeatSafetyTest
+set_tests_properties(SampleClipStretchTest SampleClipRubberBandTest RubberBandPoolLifetimeTest SampleClipWarpModesTest SampleClipTransientRepeatTest SampleClipTransientRepeatSafetyTest
 	TakeLaneCompPlaybackTest AudioStretcherTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The link.* group drives the process-wide session model (and the Song's tempo,

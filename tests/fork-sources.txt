@@ -3260,6 +3260,8 @@ tests/src/gui/ArticulationMapEditorTest.cpp
 tests/src/plugins/ExprSynthTest.cpp
 # BUG 16 (new-p10-136): file manager discovery falls back when the MIME query returns nothing.
 tests/src/gui/FileRevealerTest.cpp
+# cluster new-p9-398: a claimed Rubber Band voice outlives its pool.
+tests/src/tracks/RubberBandPoolLifetimeTest.cpp
 tests/src/tracks/SampleClipRubberBandTest.cpp
 # Q050-036: the specified warp mode set - selection through the command, one
 # deterministic render per mode, and a project-file round trip across clips.
