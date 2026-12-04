@@ -2421,6 +2421,10 @@ list(APPEND LMMS_TESTS src/gui/InspectorAddInsertCaptureTest.cpp)
 # real Window menu's own "Track Manager..." entry, the shared list it opens, and its CPU (%) column rendered by
 # the product's window.screenshot command (the dialogs the sweep's screenshots show, driven from the product).
 list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
+# cluster new-p23-196: the note editor's lane chooser capture harness - the real box taken to a separator's
+# index inside the main window, and the lane and chooser the handler keeps, rendered by the product's
+# window.screenshot command (the review asked for that interaction itself, not an ordinary lane selection).
+list(APPEND LMMS_TESTS src/gui/NoteEditorLaneChooserCaptureTest.cpp)
 # cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the AudioFileProcessor view's
 # ATTACK / RELEASE / VOICES captions, rendered by the real view and held to WCAG AA between each
 # caption's ink and the backdrop it was drawn on. Registered LAST for the same reason as the tests
@@ -4520,6 +4524,7 @@ set_tests_properties(DevicePanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=off
 set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InspectorAddInsertCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackManagerCpuColumnCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(NoteEditorLaneChooserCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
