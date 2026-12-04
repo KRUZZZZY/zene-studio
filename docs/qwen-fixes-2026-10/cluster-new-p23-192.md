@@ -260,7 +260,7 @@ rows), then opens an empty clip on the same track - the switch the reviewer repo
   `test-9-fold-menu-shot.log`, **EXIT=0**): none of Fold to scale, Fold to used keys or Drum view is
   checked, while Ghost notes is checked in the same menu.
 
-### Self-check for this round (the five ASK items, round-3 evidence)
+### Self-check: the five ASK items, answered with this round's evidence
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** The
   isolated control above: the ledger command **EXIT=1** with only the toolbar sync reverted
