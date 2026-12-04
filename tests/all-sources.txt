@@ -3525,6 +3525,7 @@ tests/src/gui/EffectEditorTeardownTest.cpp
 tests/src/gui/EffectHostingMenuTest.cpp
 tests/src/gui/EffectPickerOrganiserTest.cpp
 tests/src/gui/EffectRackAddTest.cpp
+tests/src/gui/EffectSelectDialogButtonsTest.cpp
 tests/src/gui/EffectSelectDialogFilterTest.cpp
 tests/src/gui/EnvelopeGraphTest.cpp
 tests/src/gui/EqCurveTest.cpp

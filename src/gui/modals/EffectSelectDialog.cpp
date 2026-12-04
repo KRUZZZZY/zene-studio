@@ -122,7 +122,10 @@ EffectSelectDialog::EffectSelectDialog(QWidget* parent) :
 	favourites->setToolTip(tr("Favourites only"));
 	favourites->setAccessibleName(favourites->toolTip());  // not the star's own character name
 	favourites->setCheckable(true);  // pressed while the list shows favourites only
-	favourites->setFixedSize(50, 50);
+	// cluster new-p18-30: the column is as wide as its widest label. A fixed 50 px square elided
+	// "Zene Studio" (99 px of label) and "LADSPA", so the native-plug-in filter could not be read.
+	favourites->setFixedHeight(50);
+	favourites->setMinimumWidth(50);
 	favourites->setFocusPolicy(Qt::NoFocus);
 	leftSectionLayout->addWidget(favourites);
 	connect(favourites, &QPushButton::toggled, this, [this](bool on) {
@@ -138,7 +141,9 @@ EffectSelectDialog::EffectSelectDialog(QWidget* parent) :
 		const QString& searchString = buttonSearchString[i];
 
 		QPushButton* button = new QPushButton(label, this);
-		button->setFixedSize(50, 50);
+		// cluster new-p18-30: 50 px tall as before, but wide enough for its own label (see above).
+		button->setFixedHeight(50);
+		button->setMinimumWidth(50);
 		button->setFocusPolicy(Qt::NoFocus);
 		leftSectionLayout->addWidget(button);
 
