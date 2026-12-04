@@ -124,13 +124,32 @@ MixerView::MixerView(Mixer* mixer) :
 	outer->addWidget(m_sendsBanner);
 
 	// Q050-227.1: the body is one horizontal splitter of dockable regions, so every boundary is a
-	// separator the user can drag. The channels' own dock keeps the scrolling area and the add
-	// buttons together, which is why a separator never falls between them.
+	// separator the user can drag. The channels' own dock holds the channels' scrolling area and the
+	// pinned strips, so a separator never falls between them; the add buttons sit beside the splitter
+	// (gui-1204), which is what keeps them on screen while the strips scroll.
 	m_zoneSplitter = new QSplitter(Qt::Horizontal, this);
 	m_zoneSplitter->setObjectName(QStringLiteral("mixerZones"));
 	m_zoneSplitter->setChildrenCollapsible(false);
 	m_zoneSplitter->setHandleWidth(3);
-	outer->addWidget(m_zoneSplitter, 1);
+	// gui-1204: a strip is a column of 44 px targets in accessible mode, so the strips' own minimum
+	// height used to become the panel's - and with it the main window's - minimum. That minimum could
+	// not fit a 1000 px screen, and a window shown maximised kept it, putting the footer below the
+	// edge. The zones therefore scroll vertically, as the device panel's cards do (DevicePanel.cpp):
+	// a panel shorter than one strip scrolls to it instead of growing the window, and a panel with the
+	// room shows no scroll bar at all.
+	auto* zoneScroll = new QScrollArea(this);
+	zoneScroll->setObjectName(QStringLiteral("mixerZoneScroll"));
+	zoneScroll->setFrameShape(QFrame::NoFrame);
+	zoneScroll->setWidgetResizable(true);
+	zoneScroll->setFocusPolicy(Qt::NoFocus);  // Tab and F6 go to the strips, which the area scrolls into view
+	zoneScroll->setWidget(m_zoneSplitter);
+	// The New channel and Return buttons are the mixer's chrome, not part of the strips: they stay in place
+	// while the zones scroll (gui-1030: they stay on screen in a narrow panel).
+	auto* bodyRow = new QHBoxLayout();
+	bodyRow->setContentsMargins(0, 0, 0, 0);
+	bodyRow->setSpacing(0);
+	bodyRow->addWidget(zoneScroll, 1);
+	outer->addLayout(bodyRow, 1);
 	m_zoneParking = new QWidget(this);
 	m_zoneParking->setObjectName(QStringLiteral("mixerZoneParking"));
 	m_zoneParking->hide();
@@ -269,7 +288,7 @@ MixerView::MixerView(Mixer* mixer) :
 	m_pinnedArea->hide();
 	ml->addWidget(m_pinnedArea, 0);
 	ml->addWidget(channelArea, 1);
-	ml->addWidget(addColumn, 0);
+	bodyRow->addWidget(addColumn, 0);
 	m_zoneHosts.insert(QStringLiteral("vca"), dockHost(QStringLiteral("vca"), m_vcaArea));
 
 	// add the stacked layout for the effect racks of mixer channels
