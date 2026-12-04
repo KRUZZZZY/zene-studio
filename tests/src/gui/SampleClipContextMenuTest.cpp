@@ -39,6 +39,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QDataStream>
+#include <QFile>
+#include <QFontMetrics>
+#include <QHash>
 #include <QImage>
 #include <QMenu>
 #include <QPainter>
@@ -50,6 +54,7 @@
 #include <memory>
 #include <vector>
 
+#include "ClipEdits.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -57,6 +62,7 @@
 #include "MainWindow.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
+#include "SampleClipOverlays.h"
 #include "SampleClipView.h"
 #include "SampleEditorDialog.h"
 #include "SampleFrame.h"
@@ -66,6 +72,7 @@
 #include "SongEditor.h"
 #include "TimePos.h"
 #include "Track.h"
+#include "WcagContrast.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -200,6 +207,139 @@ void saveEvidence(const QImage& menuImage, const QImage& editorImage)
 	combined.save(QString::fromLocal8Bit(path), "PNG");
 }
 
+void renderView(SampleClipView* view, QImage* image)
+{
+	*image = QImage(view->size(), QImage::Format_ARGB32_Premultiplied);
+	image->fill(Qt::transparent);
+	QPainter painter(image);
+	view->render(&painter);
+	painter.end();
+}
+
+//! gui-1202 (flip b-split-to-stems-quality-menu, check D-WAV "illegible name"): a 16-bit mono WAV of
+//! @a frames samples all at one level. The clip's waveform is then a band that fills the wave rect,
+//! which is the content the clip's name has to stay legible over.
+bool writeConstantWave(const QString& path, int frames, int sampleRate, qint16 level)
+{
+	QByteArray samples(frames * 2, 0);
+	for (int frame = 0; frame < frames; ++frame)
+	{
+		samples[frame * 2] = static_cast<char>(level & 0xff);
+		samples[frame * 2 + 1] = static_cast<char>((level >> 8) & 0xff);
+	}
+	QByteArray wav;
+	QDataStream out(&wav, QIODevice::WriteOnly);
+	out.setByteOrder(QDataStream::LittleEndian);
+	out.writeRawData("RIFF", 4);
+	out << quint32(36 + samples.size());
+	out.writeRawData("WAVEfmt ", 8);
+	out << quint32(16) << quint16(1) << quint16(1) << quint32(sampleRate) << quint32(sampleRate * 2)
+		<< quint16(2) << quint16(16);
+	out.writeRawData("data", 4);
+	out << quint32(samples.size());
+	out.writeRawData(samples.constData(), samples.size());
+	QFile file(path);
+	return file.open(QIODevice::WriteOnly) && file.write(wav) == wav.size();
+}
+
+//! The rows the clip's name is drawn in: the top text line under the clip's border, where
+//! ClipView::paintTextLabel puts its text.
+QRect nameBand(const QWidget* view)
+{
+	return QRect(0, ClipView::BORDER_WIDTH + 1, view->width(), QFontMetrics(view->font()).height());
+}
+
+//! The columns a fade handle's square covers: the box fadeHandleAt() takes the press in, which is where
+//! paintFades draws the handle. A zero-length fade's square is its whole hit box.
+QVector<int> handleColumns(SampleClipView* view, SampleClip* clip, FadeHandle which)
+{
+	const ClipOverlayFrame frame = view->warpOverlayFrame(0);
+	const int ticks = clip->length().getTicks();
+	QVector<int> columns;
+	for (int x = 0; x < view->width(); ++x)
+	{
+		if (fadeHandleAt(clip->clipEdits(), ticks, frame, QPoint(x, frame.top + 3)) == which)
+		{
+			columns.append(x);
+		}
+	}
+	return columns;
+}
+
+//! The colour @a area shows most: the name's plate, once the name has one.
+QColor mostCommon(const QImage& image, const QRect& area)
+{
+	QHash<QRgb, int> counts;
+	const QRect inside = area.intersected(image.rect());
+	for (int y = inside.top(); y <= inside.bottom(); ++y)
+	{
+		for (int x = inside.left(); x <= inside.right(); ++x) { ++counts[image.pixel(x, y)]; }
+	}
+	int best = 0;
+	QColor common = Qt::transparent;
+	for (auto it = counts.constBegin(); it != counts.constEnd(); ++it)
+	{
+		if (it.value() > best)
+		{
+			best = it.value();
+			common = QColor::fromRgba(it.key());
+		}
+	}
+	return common;
+}
+
+int colourDistance(const QColor& a, const QColor& b)
+{
+	return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+}
+
+//! How many pixels of @a area are nearer the ink than the plate: the letters' own strokes, antialiased or
+//! not (at 11 px a glyph's core is often a blend, never exactly the ink).
+int glyphPixels(const QImage& image, const QRect& area, const QColor& plate, const QColor& ink)
+{
+	int count = 0;
+	const QRect inside = area.intersected(image.rect());
+	for (int y = inside.top(); y <= inside.bottom(); ++y)
+	{
+		for (int x = inside.left(); x <= inside.right(); ++x)
+		{
+			const QColor pixel = image.pixelColor(x, y);
+			if (pixel != plate && colourDistance(pixel, ink) < colourDistance(pixel, plate)) { ++count; }
+		}
+	}
+	return count;
+}
+
+//! The columns of @a area holding a letter STROKE: @a minRows or more pixels nearer the ink than the
+//! plate (a glyph's stem, antialiased or not). A single-row overlay dash is not a letter.
+int glyphColumns(const QImage& image, const QRect& area, const QColor& plate, const QColor& ink, int minRows)
+{
+	int columns = 0;
+	const QRect inside = area.intersected(image.rect());
+	for (int x = inside.left(); x <= inside.right(); ++x)
+	{
+		int rows = 0;
+		for (int y = inside.top(); y <= inside.bottom(); ++y)
+		{
+			const QColor pixel = image.pixelColor(x, y);
+			if (pixel != plate && colourDistance(pixel, ink) < colourDistance(pixel, plate)) { ++rows; }
+		}
+		if (rows >= minRows) { ++columns; }
+	}
+	return columns;
+}
+
+//! The rows of column @a x that share the column's most common colour: the waveform's own band, which a
+//! single dashed gain-line row does not break.
+int bandRows(const QImage& image, int x)
+{
+	QHash<QRgb, int> counts;
+	for (int y = 2; y < image.height() - 1; ++y) { ++counts[image.pixel(x, y)]; }
+	int best = 0;
+	for (auto it = counts.constBegin(); it != counts.constEnd(); ++it) { best = std::max(best, it.value()); }
+	return best;
+}
+
 } // namespace
 
 class SampleClipContextMenuTest : public QObject
@@ -291,8 +431,70 @@ private slots:
 		QCOMPARE(probe.command, sibling->property("controlCommand").toString());
 	}
 
-private:
-	QTemporaryDir m_home;
+	/*! gui-1202 (flip b-split-to-stems-quality-menu, check D-WAV "illegible name"): the name of a clip
+	 *  whose audio fills the wave rect is drawn on its own plate - right of the fade-in handle and clear of
+	 *  the fade-out one - and that plate reaches the AA ratio the theme's own text pairs are held to
+	 *  (DesignTokens' "clip name on a sample clip", include/WcagContrast.h). The SELECTED state is the one
+	 *  the sweep captured, and its darker body is where a dark name was hardest to read. */
+	void aSelectedClipsNameStaysLegibleOverItsWaveform()
+	{
+		const QString wav = m_home.filePath(QStringLiteral("legible-name-clip.wav"));
+		QVERIFY2(writeConstantWave(wav, 44100, 44100, 19660), "the fixture WAV could not be written");
+		m_clip->setSampleFile(wav);
+		m_clip->setAutoResize(false);
+		m_clip->changeLength(TimePos(Bar));
+		m_view->setSelected(true);
+		QVERIFY2(m_view->isSelected(), "the clip could not be put in the reported selected state");
+		QCoreApplication::processEvents();
+
+		QImage image;
+		m_view->setNeedsUpdate(true);
+		renderView(m_view, &image);
+		QVERIFY2(image.width() > 80 && image.height() > 20,
+			qPrintable(QStringLiteral("no clip to draw a name on (%1x%2)").arg(image.width()).arg(image.height())));
+
+		const QColor ink = m_view->textColor();
+		const QRect band = nameBand(m_view);
+		// The content the name has to survive: the constant signal still paints its band beside the name.
+		const QVector<int> fadeOut = handleColumns(m_view, m_clip, FadeHandle::Out);
+		QVERIFY2(!fadeOut.isEmpty(), "the fade-out handle is not where its press is taken");
+		const int bandHalf = bandRows(image, fadeOut.first() - 8);
+		QVERIFY2(bandHalf >= 10,
+			qPrintable(QStringLiteral("the test clip draws no loud band beside the name (%1 rows)").arg(bandHalf)));
+
+		const QVector<int> fadeIn = handleColumns(m_view, m_clip, FadeHandle::In);
+		QVERIFY2(fadeIn.size() >= 7, qPrintable(QStringLiteral("the fade-in handle measures %1 px").arg(fadeIn.size())));
+
+		// The plate the name is drawn on: the colour the strip right of the handle shows most. It is read
+		// from the image, so the checks below hold whatever the theme's own colours are.
+		const QRect plateArea(fadeIn.last() + 4, band.top() + 1, 50, band.height() - 2);
+		QVERIFY2(plateArea.right() < fadeOut.first(),
+			qPrintable(QStringLiteral("no room for a name between the handles (plate ends at %1, the"
+				" fade-out handle starts at %2)").arg(plateArea.right()).arg(fadeOut.first())));
+		const QColor plate = mostCommon(image, plateArea);
+
+		// 1. No letter is drawn at or left of the fade-in handle: the handle cannot obscure the name. The
+		//    clip's own border columns are skipped (the ink colour can be a border's black too).
+		const QRect beforeHandle(ClipView::BORDER_WIDTH, band.top(),
+			fadeIn.first() - ClipView::BORDER_WIDTH, band.height());
+		const int besideHandle = glyphColumns(image, beforeHandle, plate, ink, 3);
+		QVERIFY2(besideHandle == 0, qPrintable(QStringLiteral(
+			"%1 letters are drawn at or left of the fade-in handle (columns %2..%3)")
+			.arg(besideHandle).arg(beforeHandle.left()).arg(beforeHandle.right())));
+
+		// 2. That plate reaches AA against the name's ink - the bar the theme holds its own pairs to.
+		const qreal ratio = a11y::contrastRatio(plate, ink);
+		QVERIFY2(ratio >= 4.5, qPrintable(QStringLiteral(
+			"the name's plate %1 reaches only %2:1 against the ink %3 (AA asks 4.5:1)")
+			.arg(plate.name()).arg(ratio, 0, 'f', 2).arg(ink.name())));
+
+		// 3. A name is actually drawn on that plate.
+		const int glyphs = glyphPixels(image, plateArea, plate, ink);
+		QVERIFY2(glyphs >= 6, qPrintable(QStringLiteral("only %1 letter pixels on the plate %2 (the ink is %3)")
+			.arg(glyphs).arg(plate.name(), ink.name())));
+	}
+
+private:	QTemporaryDir m_home;
 	SampleTrack* m_track = nullptr;
 	SampleClip* m_clip = nullptr;
 	SampleClipView* m_view = nullptr;
