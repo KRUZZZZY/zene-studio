@@ -37,6 +37,7 @@
 #include <clap/clap.h>
 
 #include <cmath>
+#include <utility>
 
 namespace lmms::clap
 {
@@ -144,6 +145,11 @@ auto HostedPlugin::openEditor(void* parentWindow, QString* error) -> bool
 void HostedPlugin::setEditorWindowSystem(PluginWindowSystem system)
 {
 	m_impl->editorWindowSystem = system;
+}
+
+void HostedPlugin::setEditorResizeHandler(std::function<bool(int width, int height)> handler)
+{
+	m_impl->editorResize = std::move(handler);
 }
 
 void HostedPlugin::setEditorScale(double scale)

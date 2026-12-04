@@ -177,6 +177,13 @@ QWidget* hostHeader(QWidget* parent, const PluginNativeEditor::Owner& owner)
 	return header;
 }
 
+//! The window sized to a @a width x @a height view plus the host header above it.
+void sizeWindowTo(QWidget* window, QWidget* view, const QWidget* header, int width, int height)
+{
+	view->setMinimumSize(width, height);
+	window->resize(width, height + (header != nullptr ? header->sizeHint().height() : 0));
+}
+
 //! The window sized to the plug-in's view plus the host header above it.
 void sizeToView(QWidget* window, QWidget* view, const QWidget* header, const PluginNativeEditor::Hooks& hooks)
 {
@@ -184,8 +191,7 @@ void sizeToView(QWidget* window, QWidget* view, const QWidget* header, const Plu
 	int height = 0;
 	if (hooks.size) { hooks.size(&width, &height); }
 	if (width <= 0 || height <= 0) { return; }
-	view->setMinimumSize(width, height);
-	window->resize(width, height + (header != nullptr ? header->sizeHint().height() : 0));
+	sizeWindowTo(window, view, header, width, height);
 }
 
 //! The window: a close from the window manager detaches the editor first.
@@ -250,6 +256,10 @@ bool PluginNativeEditor::open(Hooks hooks, const QString& title, QString* error,
 	view->setAttribute(Qt::WA_NativeWindow);
 	column->addWidget(view, 1);
 	const WId id = view->winId();
+	// The window exists while the view attaches: a plug-in may ask for a size from inside its own show().
+	m_window = window;
+	m_view = view;
+	m_header = header;
 	if (!hooks.attach || !hooks.attach(reinterpret_cast<void*>(id), error))
 	{
 		delete window;
@@ -257,8 +267,20 @@ bool PluginNativeEditor::open(Hooks hooks, const QString& title, QString* error,
 	}
 	sizeToView(window, view, header, hooks);
 	m_hooks = std::move(hooks);
-	m_window = window;
 	window->show();
+	return true;
+}
+
+
+bool PluginNativeEditor::resizeView(int width, int height)
+{
+	// QWIDGETSIZE_MAX: a bigger request is not a size a widget can take.
+	constexpr int maxSide = 16777215;
+	if (m_window.isNull() || m_view.isNull() || width <= 0 || height <= 0 || width > maxSide || height > maxSide)
+	{
+		return false;
+	}
+	sizeWindowTo(m_window, m_view, m_header, width, height);
 	return true;
 }
 

@@ -39,6 +39,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -272,6 +274,9 @@ struct HostedPlugin::Impl
 	std::uint32_t guiRequestedWidth = 0;
 	std::uint32_t guiRequestedHeight = 0;
 	bool guiClosedByPlugin = false;
+	//! Cluster 5540: the window that embeds the editor, told the size the plug-in asked for (main thread).
+	//! True when it took the size; empty when nothing embeds the editor (the plug-in's own size is all there is).
+	std::function<bool(int, int)> editorResize;
 	//! 0.5.0 L10 (MX-094): the zoom the editor is created at (clap.gui set_scale), the device's option.
 	double editorScale = 1.0;
 	//! Q050-490: the window system a test asked for (HostedPlugin::setEditorWindowSystem); unset, the running one.
@@ -316,14 +321,28 @@ struct HostedPlugin::Impl
 	// --- clap.gui, the host half (R4.3) ---------------------------------------
 	static void CLAP_ABI guiResizeHintsChanged(const clap_host_t*) {}
 
-	//! The plug-in asks for a new size: granted (the embedding window follows the view).
+	//! The plug-in asks for a new size: granted when the plug-in takes it (set_size) and the window that embeds
+	//! the editor follows it (editorResize); a window that refuses puts the plug-in back at its old size and the
+	//! request is refused - the plug-in is never told a size was granted that the host window does not show.
 	static auto CLAP_ABI guiRequestResize(const clap_host_t* host, std::uint32_t width, std::uint32_t height) -> bool
 	{
 		auto* self = static_cast<Impl*>(host->host_data);
 		self->guiRequestedWidth = width;
 		self->guiRequestedHeight = height;
 		const auto* gui = self->guiExt();
-		return gui != nullptr && self->guiCreated && gui->set_size(self->plugin, width, height);
+		if (gui == nullptr || !self->guiCreated) { return false; }
+		std::uint32_t oldWidth = 0;
+		std::uint32_t oldHeight = 0;
+		const bool hadOldSize = gui->get_size(self->plugin, &oldWidth, &oldHeight);
+		if (!gui->set_size(self->plugin, width, height)) { return false; }
+		constexpr auto maxInt = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
+		if (!self->editorResize
+			|| (width <= maxInt && height <= maxInt && self->editorResize(static_cast<int>(width), static_cast<int>(height))))
+		{
+			return true;
+		}
+		if (hadOldSize) { gui->set_size(self->plugin, oldWidth, oldHeight); }
+		return false;
 	}
 
 	static auto CLAP_ABI guiRequestShow(const clap_host_t*) -> bool { return true; }

@@ -33,6 +33,7 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -47,6 +48,7 @@
 #include "ControlVocabulary.h"
 #include "Effect.h"
 #include "EffectChain.h"
+#include "EffectControls.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
@@ -134,6 +136,46 @@ struct EngineNotReady
 	EngineNotReady() { ControlRegistry::setReady(false); }
 	~EngineNotReady() { ControlRegistry::setReady(true); }
 };
+
+//! An environment variable the fixture plug-in reads, set for one scope and cleared even when a check fails.
+struct FixtureEnv
+{
+	FixtureEnv(const char* name, const char* value) : m_name(name) { qputenv(m_name, value); }
+	~FixtureEnv() { qunsetenv(m_name); }
+	const char* m_name;
+};
+
+//! The height the host header takes above the plug-in's view in an editor window (0 with no header).
+int hostHeaderHeight(const QWidget* window)
+{
+	const auto* header = window->findChild<QWidget*>(QStringLiteral("pluginHostHeader"));
+	return header != nullptr ? header->sizeHint().height() : 0;
+}
+
+//! The product's window.screenshot of the editor window (window=active), else the window's own grab() when this
+//! platform keeps no active window; the PNG goes to @a path (absolute), where the evidence is kept.
+bool captureEditorWindow(QWidget* window, const QString& path)
+{
+	window->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == window)
+	{
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QSize(taken.result.value(QStringLiteral("width")).toInt(), taken.result.value(QStringLiteral("height")).toInt()) == window->size())
+		{
+			return true;
+		}
+	}
+	return window->grab().save(path, "PNG");
+}
+
+//! Where the editor window's screenshots go: PLUGIN_EDITOR_SHOT_DIR when set (kept as evidence), else @a fallback.
+QString shotPath(const QString& fallback, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("PLUGIN_EDITOR_SHOT_DIR", fallback);
+	return QDir(dir).absoluteFilePath(name);
+}
 
 } // namespace
 
@@ -426,6 +468,30 @@ private slots:
 		const QString expected = QStringLiteral("cannot embed on %1 (CLAP window API %2)").arg(pluginWindowSystemName(system),
 			QLatin1String(api));
 		QVERIFY2(elsewhere.reasonShown && elsewhere.reason.contains(expected), qPrintable(elsewhere.reason));
+	}
+
+	/*! Cluster 5540: the plug-in asks (clap.gui request_resize, from its main-thread callback) for 800x600. The host
+	 *  window that embeds the editor follows - before, only the plug-in's own set_size ran and the window stayed at
+	 *  its old size and clipped the editor. The fixture's main-thread call is driven through the controls' own poll(). */
+	void aPluginsResizeRequestResizesTheEditorWindow()
+	{
+		Effect* effect = clapFixtureEffect();
+		QVERIFY2(effect != nullptr, "the CLAP effect fixture is not built or not hosted by this build");
+		const FixtureEnv request("CLAP_TEST_GAIN_REQUEST_RESIZE", "800x600");
+		QString error;
+		QVERIFY2(effect->openNativeEditor(&error), qPrintable(error));
+		QWidget* window = editorWindow(effect->displayName());
+		QVERIFY(window != nullptr);
+		QVERIFY(window->width() < 800);
+		QVERIFY(window->height() < 600 + hostHeaderHeight(window));
+		QVERIFY(captureEditorWindow(window, shotPath(m_home.path(), QStringLiteral("editor-before-resize.png"))));
+
+		QVERIFY(QMetaObject::invokeMethod(effect->controls(), "poll", Qt::DirectConnection));
+
+		QCOMPARE(window->width(), 800);
+		QCOMPARE(window->height(), 600 + hostHeaderHeight(window));
+		QVERIFY(captureEditorWindow(window, shotPath(m_home.path(), QStringLiteral("editor-after-resize.png"))));
+		effect->closeNativeEditor();
 	}
 
 	void aChainIsAddressedByTheTrackOrChannelThatOwnsIt()

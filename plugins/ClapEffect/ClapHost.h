@@ -26,6 +26,7 @@
 #define LMMS_CLAP_HOST_H
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -180,6 +181,10 @@ public:
 	//! Q050-490: the window system the next openEditor() embeds in, instead of the running one, so a
 	//! test proves the Windows and macOS selection on any machine. Nothing in the product calls it.
 	void setEditorWindowSystem(PluginWindowSystem system);
+	//! Cluster 5540, main thread: the window that embeds the editor. The plug-in's request_resize is granted
+	//! only when this takes the size (it resizes the window and returns true), so the host window follows the
+	//! editor instead of clipping it. Unset, nothing embeds the editor and the plug-in's own set_size is all.
+	void setEditorResizeHandler(std::function<bool(int width, int height)> handler);
 	void closeEditor();
 	auto editorOpen() const -> bool;
 	//! The plug-in adjusts the size to what it can take (adjust_size), then applies it.

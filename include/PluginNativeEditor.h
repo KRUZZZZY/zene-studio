@@ -73,10 +73,16 @@ public:
 	bool open(Hooks hooks, const QString& title, QString* error, Owner owner = {});
 	void close();
 	bool isOpen() const { return !m_window.isNull(); }
+	//! The plug-in asks for a @a width x @a height view (clap.gui request_resize): the window follows, with the host
+	//! header above it. False - and the window untouched - when no editor window is open or the size is not one a
+	//! widget can take, so the caller does not tell the plug-in a refused size was granted.
+	bool resizeView(int width, int height);
 
 private:
 	Hooks m_hooks;
 	QPointer<QWidget> m_window;
+	QPointer<QWidget> m_view;
+	QPointer<QWidget> m_header;
 };
 
 /*! R4.4's button, for an instrument's generated control view: "Show plugin editor" runs

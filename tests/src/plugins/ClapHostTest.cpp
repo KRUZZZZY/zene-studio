@@ -221,6 +221,7 @@ private slots:
 	void testTheWindowSystemFollowsThePlatform();
 	void testTheEditorEmbedsOnEveryWindowSystem();
 	void testThePluginResizesItsOwnEditorOnEveryWindowSystem();
+	void testAResizeTheEmbeddingWindowRefusesIsRefused();
 	void testAnEditorThatCannotEmbedIsRefusedByName();
 	void testCocoaIsNeverAskedToScale();
 
@@ -1676,6 +1677,40 @@ void lmms::clap::ClapHostTest::testThePluginResizesItsOwnEditorOnEveryWindowSyst
 		plugin.closeEditor();
 	}
 	qunsetenv("CLAP_TEST_GAIN_GUI_API");
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+}
+
+/*! Cluster 5540: the embedding window is asked for the size the plug-in requested, and the request is granted only
+ *  when it takes it - one it refuses leaves the plug-in at the size it had, not at a size no window shows. */
+void lmms::clap::ClapHostTest::testAResizeTheEmbeddingWindowRefusesIsRefused()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	const struct { bool accept; int expectedWidth; int expectedHeight; } cases[] = {{true, 520, 390}, {false, 400, 300}};
+	for (const auto& each : cases)
+	{
+		qputenv("CLAP_TEST_GAIN_REQUEST_RESIZE", "520x390");
+		HostedPlugin plugin;
+		QString error;
+		QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error), qPrintable(error));
+		QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+		int askedWidth = 0;
+		int askedHeight = 0;
+		plugin.setEditorResizeHandler([&](int width, int height) {
+			askedWidth = width;
+			askedHeight = height;
+			return each.accept;
+		});
+		QVERIFY2(plugin.openEditor(standInWindow, &error), qPrintable(error));
+		plugin.serviceMainThread();  // the plug-in asks for 520x390 from its main-thread callback
+		QCOMPARE(askedWidth, 520);
+		QCOMPARE(askedHeight, 390);
+		int width = 0;
+		int height = 0;
+		plugin.editorSize(&width, &height);
+		QCOMPARE(width, each.expectedWidth);
+		QCOMPARE(height, each.expectedHeight);
+		plugin.closeEditor();
+	}
 	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
 }
 
