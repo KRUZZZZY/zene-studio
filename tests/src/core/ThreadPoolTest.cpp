@@ -181,12 +181,25 @@ private slots:
 		QCOMPARE(value, 41);
 	}
 
+	// A copied argument enqueued from a const lvalue is still the pool's own mutable copy, so a
+	// callback may take it by mutable reference; the caller's const variable is untouched.
 	void enqueuesConstLvalueCopyByReference()
 	{
 		const auto value = 41;
 		auto future = lmms::ThreadPool::instance().enqueue([](int& number) { return ++number; }, value);
 		QCOMPARE(future.get(), 42);
 		QCOMPARE(value, 41);
+	}
+
+	// The same const lvalue beside a move-only argument: the stored copy of the const lvalue is a
+	// mutable lvalue for the reference, and the unique_ptr is still moved.
+	void enqueuesConstLvalueCopyAndMoveOnlyArgument()
+	{
+		const auto value = 40;
+		auto future = lmms::ThreadPool::instance().enqueue(
+			[](int& number, std::unique_ptr<int> increment) { return number + *increment; },
+			value, std::make_unique<int>(2));
+		QCOMPARE(future.get(), 42);
 	}
 
 	// An lvalue-reference argument and a move-only argument in one call: each one keeps the

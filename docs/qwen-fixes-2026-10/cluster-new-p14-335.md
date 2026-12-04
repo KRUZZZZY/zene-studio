@@ -38,10 +38,14 @@ as rvalues; every call that compiled before keeps the exact all-rvalue invocatio
     applies the tuple exactly as the buggy code did (`std::apply(fn, std::move(args))`, line 128), so
     mutable / move-only / ref-qualified callables and move-only arguments are untouched. Otherwise each
     element is passed back through `StoredArgumentForward` (line 133).
-  - `StoredArgumentForward<Arg, Stored>` (`:115-118`): an element enqueued as an lvalue is passed as
-    that lvalue when the stored type still has that category, otherwise as an rvalue — so a mixed call
+  - `StoredArgumentForward<Arg, Stored>` (`:115-118`): an element enqueued as an lvalue is passed as a
+    **mutable lvalue of the stored copy** (`Stored&`, not `Arg`) when the stored type still has that
+    category, otherwise as an rvalue — so a copied argument from a `const int` lvalue reaches an `int&`
+    parameter (the copy in the tuple is the pool's own, never the caller's object), a mixed call
     (`int&` plus `std::unique_ptr`) binds the reference and still moves the pointer, and an argument
     that decayed on storage (a string literal to `const char*`) keeps the rvalue it has today.
+    Round 1 forwarded `Arg` here, which kept the source `const` and rejected `const int` lvalues; see
+    "Round 2 correction" below.
 - `include/ThreadPool.h:40` — `#include <utility>` for `std::index_sequence` / `std::forward`.
 - No change to `src/core/ThreadPool.cpp`: the queue, the worker loop, the drain-on-shutdown behaviour
   and the exception path are untouched, and `enqueue` still takes the same lock and push as before.
@@ -52,7 +56,9 @@ as rvalues; every call that compiled before keeps the exact all-rvalue invocatio
 |---|---|---|
 | Normal | nullary callable, mutable callable, move-only capture, move-only argument, rvalue- and lvalue-qualified callables | `ThreadPoolTest` (`enqueuesMutableCallable`, `enqueuesMoveOnlyCallable`, `enqueuesMoveOnlyArgument`, `enqueuesRvalueQualifiedCallable`, `enqueuesLvalueQualifiedCallable`) — all still pass |
 | The bug | copied argument taken by non-const lvalue reference: compiles, receives the stored copy as an lvalue, caller's variable untouched | new `enqueuesLvalueReferenceArgument` (`tests/src/core/ThreadPoolTest.cpp:176-182`) |
-| The bug, mixed pack | `int&` plus move-only `unique_ptr` in one call: reference binds, pointer is still moved | new `enqueuesLvalueReferenceAndMoveOnlyArgument` (`:186-193`) |
+| The bug, mixed pack | `int&` plus move-only `unique_ptr` in one call: reference binds, pointer is still moved | new `enqueuesLvalueReferenceAndMoveOnlyArgument` (`:199-207`) |
+| The bug, const source (round 2) | argument copied from a `const int` lvalue reaching an `int&` parameter: compiles, mutates the pool's copy only | new `enqueuesConstLvalueCopyByReference` (`:186-193`) |
+| The bug, const source in a mixed pack (round 2) | `const int` lvalue plus a move-only `unique_ptr` in one call | new `enqueuesConstLvalueCopyAndMoveOnlyArgument` (`:196`) |
 | Failure | callable throws: exception reaches the caller through `future::get()`, worker stays usable | `throwingTaskCompletesItsFutureAndKeepsThePoolUsable` — unchanged and passing |
 | Exhaustion / reconfiguration | zero worker request, zero hardware concurrency (child process), partial worker startup failure (pthread interposition child), destruction draining queued tasks | `zeroWorkerRequestStillRunsTasks`, `zeroHardwareConcurrencyStillRunsTasks`, `partialStartupFailureStopsStartedWorkers`, `destructionDrainsQueuedTasks` — unchanged and passing |
 | Other call shapes (no collateral damage) | lvalue to by-value, `std::string&&`, `const&`, string literal (decayed array), move-only rvalue, nullary, reference-returning callable, `std::future<int&>` result type | scratch compile check `logs/call-shapes-check.cpp`: green `logs/13-call-shapes-green.log` exit 0; with the fix reverted `logs/14-call-shapes-red.log` exit 1 fails **only** on the two lvalue-reference lines, so nothing else changed category |
@@ -65,18 +71,41 @@ Dependencies confirmed before editing: the test target exists and is registered 
 
 ## Regression test
 
-`tests/src/core/ThreadPoolTest.cpp:174-193`, two slots:
+`tests/src/core/ThreadPoolTest.cpp:174-207`, four slots:
 
 - `enqueuesLvalueReferenceArgument` — `enqueue([](int& number) { return ++number; }, value)` returns 42
   and leaves the caller's `value` at 41.
 - `enqueuesLvalueReferenceAndMoveOnlyArgument` — `enqueue([](int&, std::unique_ptr<int>) {...}, value,
   std::make_unique<int>(2))` returns 42.
+- `enqueuesConstLvalueCopyByReference` — the same call with `const auto value = 41;` (the round-2 case):
+  returns 42 and leaves the caller's const variable at 41.
+- `enqueuesConstLvalueCopyAndMoveOnlyArgument` — the `const int` lvalue beside `std::make_unique<int>(2)`
+  in one call: returns 42.
 
 Deterministic: no sleep, no wall clock, no race. The assertion is the value the callback returns from
-the stored copy; the pool's `future::get()` is the only synchronisation. Both slots are compile-time
-contracts as well, which is why the RED stage is a compile failure.
+the stored copy; the pool's `future::get()` is the only synchronisation. All four slots are compile-time
+contracts as well, which is why each RED stage is a compile failure.
 
-## Commands and exit codes (all seen this session)
+## Round 2 correction
+
+Round 1 forwarded the *enqueued* type (`Arg`), so an argument copied from a `const int` lvalue was handed
+back as `const int&` while the stored element is a plain mutable `int`. A callback declared `(int&)` could
+not bind that, which the reviewer reproduced as
+`error: no matching function for call to 'invoke(<lambda(int&)>, const int&)'` (this session's
+`new-p14-335.r2/logs/01-build-red.log`, exit 2). It is the same defect family as the reported one and it
+compiled before `22e0e8a6c8`: the pre-port code applied the tuple as an lvalue, and `std::get` on a
+`std::tuple<int>` yields `int&` — mutable, because the tuple holds the pool's own copy, never the caller's
+object.
+
+The correction is commit `b298fefc75` ("qa-fix(new-p14-335): pass copied const lvalues as mutable
+storage"), one line in `include/ThreadPool.h:118`: the lvalue branch forwards `Stored&` instead of `Arg`.
+The decision to treat the argument as an lvalue still comes from `Arg` (and the decay guard still excludes
+a string literal), but the reference type comes from the stored element, which is what the callable
+actually receives. Verified this session: RED at `01-build-red.log` exit 2 with that exact error, GREEN at
+`04`/`05` (16 passed, 0 skipped, both const slots `PASS`), and the two const call sites are the only ones
+the one-line revert breaks in the scratch shape check (`06`/`07`).
+
+## Commands and exit codes, round 1 (log folder `new-p14-335.r1/logs`)
 
 | Step | Exact command | Exit | Log |
 |---|---|---:|---|
@@ -109,33 +138,72 @@ Registration: `tests/upstream-modifications.txt` gained one entry for `include/T
 inherited file this change touches) naming both new test slots; `tests/fork-sources.txt` already lists
 `tests/src/core/ThreadPoolTest.cpp:3154`.
 
+## Commands and exit codes, round 2 (log folder `new-p14-335.r2/logs`)
+
+Round 2's product change is already committed (`b298fefc75`), so the 4b patch is the commit's own header
+hunk rather than a working-tree diff.
+
+| Step | Exact command | Exit | Log |
+|---|---|---:|---|
+| Round-2 product patch | `cd <wt> && git diff b298fefc75~1 b298fefc75 -- include/ThreadPool.h > .../new-p14-335.r2/logs/fix.patch` | 0 | 13 lines, `include/ThreadPool.h` only |
+| RED apply | `cd <wt> && git apply -R .../new-p14-335.r2/logs/fix.patch` | 0 | line 118 back to `Arg` |
+| RED build (const slots present) | `cd <wt> && rm -f build/tests/ThreadPoolTest && cmake --build build --target ThreadPoolTest --parallel 4 > .../logs/01-build-red.log 2>&1` | 2 | `01-build-red.log`: `ThreadPool.h:132:43: error: no matching function for call to 'invoke(<lambda(int&)>, const int&)'` for both const slots |
+| RED test | `cd build/tests && ctest -R '^ThreadPoolTest$' --output-on-failure > .../logs/02-ctest-red.log 2>&1` | 8 | `Could not find executable .../build/tests/ThreadPoolTest` |
+| GREEN apply | `cd <wt> && git apply .../logs/fix.patch` | 0 | line 118 back to `Stored&` |
+| GREEN build (`zene` + test) | `cd <wt> && cmake --build build --target zene ThreadPoolTest --parallel 4 > .../logs/03-build-green.log 2>&1` | 0 | `03-build-green.log` |
+| GREEN test | `cd build/tests && ctest -R '^ThreadPoolTest$' --output-on-failure > .../logs/04-ctest-green.log 2>&1` | 0 | 100% tests passed out of 1 |
+| GREEN verbose | `cd build/tests && ./ThreadPoolTest -v1 > .../logs/05-test-green-verbose.log 2>&1` | 0 | 16 passed, 0 failed, 0 skipped; both const slots `PASS` |
+| Sibling shapes, fixed header | `g++ -std=c++20 -I include -Wall -Wextra -fsyntax-only .../logs/call-shapes-check.cpp > .../logs/06-call-shapes-green.log 2>&1` | 0 | 13 shapes (const and non-const lvalues, mixed, by-value, `T&&`, `const&`, literal, move-only, nullary, `future<int&>`) compile with no warnings |
+| Sibling shapes, one-line revert | `git apply -R .../logs/fix.patch; g++ -std=c++20 -I include -fsyntax-only .../logs/call-shapes-check.cpp > .../logs/07-call-shapes-red.log 2>&1; git apply .../logs/fix.patch` | 1 / 0 | only the two `const int` -> `int&` call sites fail |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > .../logs/08-feature-check.log 2>&1` | 0 | `RESULT: PASS`, all eight gates PASS |
+
+Registration: `tests/upstream-modifications.txt` gained one entry for `include/ThreadPool.h` in round 1
+naming the two lvalue slots, and one in round 2 naming the const-lvalue correction and its two slots;
+`tests/fork-sources.txt` already lists `tests/src/core/ThreadPoolTest.cpp:3154`.
+
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** RED:
-  `git apply -R logs/fix.patch` (exit 0) → `cmake --build build --target ThreadPoolTest` exit **2**
-  (`logs/06-build-red-after-revert.log`) → `ctest -R '^ThreadPoolTest$'` exit **8**
-  (`logs/07-ctest-red-after-revert.log`, executable absent because the test cannot compile). GREEN:
-  `git apply logs/fix.patch` (exit 0) → build exit **0** (`logs/08`), `ctest` exit **0** (`logs/09`,
-  1/1 passed), direct `./ThreadPoolTest -v1` exit **0** with 14 passed / 0 skipped (`logs/10`), including
-  `PASS: ThreadPoolTest::enqueuesLvalueReferenceArgument()` and
-  `PASS: ThreadPoolTest::enqueuesLvalueReferenceAndMoveOnlyArgument()`.
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  Round 1 (whole fix reverted): `git apply -R logs/fix.patch` (exit 0) → `cmake --build build --target
+  ThreadPoolTest` exit **2** (`new-p14-335.r1/logs/06-build-red-after-revert.log`) → `ctest -R
+  '^ThreadPoolTest$'` exit **8** (`07`, executable absent because the test cannot compile); restored:
+  build exit **0** (`08`), `ctest` exit **0** (`09`, 1/1), `./ThreadPoolTest -v1` exit **0** with 14
+  passed / 0 skipped (`10`), including `PASS: enqueuesLvalueReferenceArgument()` and
+  `PASS: enqueuesLvalueReferenceAndMoveOnlyArgument()`.
+  Round 2 (the const-lvalue correction reverted; `new-p14-335.r2/logs`): `git apply -R logs/fix.patch`
+  (exit 0) → build exit **2** (`01-build-red.log`, `ThreadPool.h:132:43: error: no matching function for
+  call to 'invoke(<lambda(int&)>, const int&)'` for `enqueuesConstLvalueCopyByReference` and
+  `enqueuesConstLvalueCopyAndMoveOnlyArgument`) → `ctest` exit **8** (`02`); restored: build exit **0**
+  (`03`, targets `zene` and `ThreadPoolTest`), `ctest` exit **0** (`04`, 1/1), `./ThreadPoolTest -v1`
+  exit **0** with 16 passed / 0 skipped (`05`), including `PASS: enqueuesConstLvalueCopyByReference()`
+  and `PASS: enqueuesConstLvalueCopyAndMoveOnlyArgument()`.
 - **The test is deterministic: no wall-clock timing, sleeps or races.** The only synchronisation is
   `std::future::get()` on the returned task; the assertion is an integer the callback computes from the
   stored copy (`41 -> 42`, `40 + 2 = 42`). No timer, no sleep, no injected clock, no detached thread.
-- **The fix is at the cause and complete: every caller and sibling checked.** The cause is the rvalue
-  tuple in `enqueue` itself; the fix is inside `enqueue`'s invocation path (`include/ThreadPool.h:57-60`,
-  `:79-91`, `:111-134`) rather than at any call site. Callers: `src/gui/FileSearchJob.cpp:57` is the only
+- **The fix is at the cause and complete: every caller and sibling checked.** Round 2 closed the one
+  sibling the round-1 helper got wrong: the reference type now comes from the stored element, so a copy
+  taken from a `const` lvalue is passed as a mutable lvalue (the pool's own copy) instead of `const T&`
+  (`include/ThreadPool.h:118`), which is what the pre-port `std::apply(fn, args)` did for every element.
+  The cause is still the rvalue tuple in `enqueue` itself; both corrections sit inside `enqueue`'s
+  invocation path (`include/ThreadPool.h:57-60`, `:66-76`, `:111-135`) rather than at any call site. Callers: `src/gui/FileSearchJob.cpp:57` is the only
   product call (`enqueue(std::move(fn))`, no arguments) and still compiles; `zene` rebuilt from the
   changed header (exit 0). Siblings of the invocation: the callable's own category
   (lvalue/rvalue-qualified callables) is unchanged, the return type is still the callable's exact result
   type including references (scratch `static_assert(std::is_same_v<decltype(f), std::future<int&>>)`),
-  the exception path is unchanged, and the other argument shapes are compiler-checked in
-  `logs/13-call-shapes-green.log` (exit 0) and shown unchanged in `logs/14-call-shapes-red.log`.
+  the exception path is unchanged, and the other argument shapes are compiler-checked in round 1
+  (`new-p14-335.r1/logs/13-call-shapes-green.log`, exit 0; `14-call-shapes-red.log` shows the shapes that
+  were already legal) and again in round 2 with the const cases added
+  (`new-p14-335.r2/logs/06-call-shapes-green.log`, exit 0; `07-call-shapes-red.log` fails only on the two
+  `const int` -> `int&` sites).
 - **No collateral damage.** No project, preset or saved data is involved: this is a compile-time
   contract of a header, and no file format, limit or check was added. Every call shape that compiled
   before still compiles with the identical invocation: the helper's first branch is textually the old
   `std::apply(..., std::move(args))` and is chosen whenever the callable is invocable with rvalues, and
-  `logs/14-call-shapes-red.log` shows the sibling shapes were already legal before the fix. Old projects
+  `14-call-shapes-red.log` (round 1) shows the sibling shapes were already legal before the fix. Round 2's
+  one-line correction changes exactly one case: with it reverted, the const shapes
+  `const int -> int&` and `const int + unique_ptr` are the only compile failures in
+  `07-call-shapes-red.log`, while a const lvalue to by-value, `T&&`, `const&`, a string literal, a
+  move-only rvalue, a nullary callable and a `std::future<int&>` result all still compile. Old projects
   are untouched — `ThreadPool` has no serializer and `zene` builds and links unchanged.
 - **ALREADY-FIXED / FALSE-POSITIVE code evidence.** Not applicable: the verdict is FIXED, and the RED
   runs above show the defect on this branch.
