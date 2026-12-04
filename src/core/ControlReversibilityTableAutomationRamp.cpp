@@ -71,14 +71,16 @@
  *      reported per parameter (`refused_knots` in automation.ramp_get) so the
  *      fallback is observable, never silent;
  *   5. a loop wrap or a seek that lands inside a block is NOT a limit any more
- *      (new-p11-66): Song::rebaseAutomationRampsAfterJump() splices the curve at
- *      the position jumped to into the block's ramp from the frame it lands on,
- *      and a clip the jump leaves holds its value from there. The jump check
- *      runs before every stretch of the block and once after the last one, so a
- *      seek after the last tick boundary is rebased over the last stretch. A
- *      target with no ramp at the block start gets the destination curve after
- *      the jump and holds its pre-jump value before it. AutomationRampJumpTest
- *      covers wraps and seeks.
+ *      (new-p11-66): a seek takes effect at the next stretch of the block (a tick
+ *      start) at its destination, and one made during the last stretch at the
+ *      next block. Song::rebaseAutomationRampsAfterJump() holds the models given
+ *      a ramp this block from the landing frame, by walking a list those
+ *      deliveries kept, without touching a clip; the destination curve is
+ *      spliced inside the per-tick read's existing clip lock
+ *      (Song::spliceAutomationRampLocked). A target with no ramp at the block
+ *      start gets the destination curve from the jump frame and keeps its
+ *      ordinary per-sample output before it. AutomationRampJumpTest covers wraps
+ *      and AutomationRampSeekTest covers seeks.
  */
 namespace lmms
 {

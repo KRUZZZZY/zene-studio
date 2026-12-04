@@ -4243,3 +4243,6 @@ tests/src/core/RenderQueueFreezeRefusalTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-51.md
 # cluster new-p11-66 (2026-11-29): a transport jump inside a block rebuilds the published automation ramps (fork-NEW regression).
 tests/src/core/AutomationRampJumpTest.cpp
+# cluster new-p11-66 (round 3): the seek regressions and the shared fixture of the automation ramp jump tests (fork-NEW).
+tests/src/core/AutomationRampJumpSupport.h
+tests/src/core/AutomationRampSeekTest.cpp

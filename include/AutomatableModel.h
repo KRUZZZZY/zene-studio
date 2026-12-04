@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cmath>
 #include <QMap>
 #include <QMutex>
@@ -273,19 +274,29 @@ public:
 	void publishAutomationRamp(const AutomationRamp& ramp) noexcept;
 
 	/*! new-p11-66: the transport jumped at @a frame of the period being
-	 *  rendered (a loop wrap). The ramp published for this period keeps its
-	 *  frames before the jump; from @a frame on it follows @a tail (a ramp
-	 *  built at the position jumped to, frame 0 = @a frame) or, for nullptr,
-	 *  holds the value it had on the frame before the jump. A model with no
-	 *  ramp for this period that is given a tail gets one, its frames before
-	 *  @a frame holding the value it had before the jump; with no tail it is
-	 *  left on its ordinary path. Audio thread; a fixed-size edit, no
-	 *  allocation, no lock. */
+	 *  rendered (a loop wrap, or a seek). The ramp published for this period
+	 *  keeps its frames before the jump; from @a frame on it follows @a tail (a
+	 *  ramp built at the position jumped to, frame 0 = @a frame) or, for
+	 *  nullptr, holds the value it had on the frame before the jump. A model
+	 *  with no ramp for this period that is given a tail gets one that starts
+	 *  at @a frame; its frames before it stay on the model's ordinary
+	 *  per-sample path (nothing is captured here, the value buffer is filled
+	 *  at render time); with no tail it is left on its ordinary path. Audio
+	 *  thread; a fixed-size edit, no allocation, no lock. */
 	void rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept;
 
 	/*! The ramp published for the period being rendered, or nullptr when this
 	 *  parameter is not sample-accurately automated right now. */
 	const AutomationRamp* automationRamp() const noexcept;
+
+	/*! new-p11-66: a render-thread-only intrusive list of the models a block's
+	 *  ramps were delivered to, so a jump inside the block can hold them
+	 *  without reading any clip. Links this model into the list at @a head
+	 *  unless it is already in the list of @a generation; true when it was
+	 *  linked. Audio thread; two stores, no allocation, no lock. */
+	bool linkRampTarget(AutomatableModel*& head, std::uint64_t generation) noexcept;
+	//! The next model of the list linkRampTarget() builds, nullptr at its end.
+	AutomatableModel* nextRampTarget() const noexcept { return m_nextRampTarget; }
 
 	template<class T>
 	T initValue() const
@@ -582,8 +593,18 @@ private:
 	void publishValuePair(float oldValue, float newValue) noexcept;
 	void consumePublishedValuePair() noexcept;
 	void invalidateValueBufferCache() noexcept;
-	//! rebaseAutomationRamp() for a model with no ramp this period: @a tail from @a frame on, the model's own value before.
+	//! rebaseAutomationRamp() for a model with no ramp this period: @a tail from @a frame on.
 	void beginAutomationRampAt(f_cnt_t frame, const AutomationRamp& tail) noexcept;
+	//! The ordinary value-buffer path (controllers, interpolation); every non-ramp case runs it unchanged.
+	void fillValueBufferOrdinary(bool skipLinkedControllerLookup);
+	//! Scales a controller's buffer into the model's own (the scale-type switch).
+	void fillFromControllerBuffer(const ValueBuffer& source);
+	//! The model's own controller, when it is sample-exact; true when it filled the buffer.
+	bool fillFromOwnController();
+	//! A linked model's sample-exact controller; true when it filled the buffer.
+	bool fillFromLinkedController(bool skipLinkedControllerLookup);
+	//! The published ramp's frames from m_automationRampFrom on (the earlier ones keep the ordinary path).
+	void writeAutomationRampBuffer(bool skipLinkedControllerLookup);
 	void invalidateLinkedValueBufferCaches() noexcept;
 	ValueBuffer* cachedValueBuffer() noexcept;
 	static std::uint64_t packValuePair(float oldValue, float newValue) noexcept;
@@ -684,10 +705,13 @@ private:
 	AutomationRamp m_automationRamp;
 	//! The period m_automationRamp belongs to; -1 = nothing published.
 	long m_automationRampPeriod = -1;
-	//! Frames before this one are not the ramp's: a ramp that began at a jump inside the block.
+	//! Frames before this one are not the ramp's: a ramp that began at a jump inside the block. They keep
+	//! the model's ordinary per-sample output (prepareValueBufferForRender).
 	f_cnt_t m_automationRampFrom = 0;
-	//! The value the frames before m_automationRampFrom hold.
-	float m_automationRampPrefixValue = 0.0f;
+	//! Render-thread-only list hook of linkRampTarget(): the next model that got a ramp this block.
+	AutomatableModel* m_nextRampTarget = nullptr;
+	//! The list generation this model is linked into; 0 = none (a list's first generation is 1).
+	std::uint64_t m_rampTargetGeneration = 0;
 
 	bool m_hasSampleExactData;
 

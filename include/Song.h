@@ -62,6 +62,7 @@
 namespace lmms
 {
 
+class AutomatableModel;
 class AutomationTrack;
 class DataFile;
 class Keymap;
@@ -79,6 +80,29 @@ const bpm_t MinTempo = 10;
 const bpm_t DefaultTempo = 140;
 const bpm_t MaxTempo = 999;
 const tick_t MaxSongLength = 9999 * DefaultTicksPerBar;
+
+//! new-p11-66: the models a block's ramps were delivered to, linked through AutomatableModel::linkRampTarget().
+//! Render thread only. A reset (head = nullptr, ++generation) empties it without touching a model.
+struct RampTargetList
+{
+	AutomatableModel* head = nullptr;
+	std::uint64_t generation = 0;
+};
+
+//! new-p11-66: a transport jump inside a block asks the next per-tick read of the song to splice the
+//! destination's ramp for the frames left, inside the clip lock that read already holds.
+struct AutomationRampSplice
+{
+	f_cnt_t atFrame = 0;          //!< the frame of the period the jump landed on
+	f_cnt_t frames = 0;           //!< the frames left of the period from atFrame on
+	double framesPerTick = 0.0;
+	int frameOffsetInTick = 0;
+	bool active = false;
+	RampTargetList* targets = nullptr; //!< the list every model that gets the spliced ramp is linked into
+	//! The song's global automation track: the per-tick read gathers it, the block build does not, so
+	//! its clips get no spliced ramp either (the next block would not carry one on).
+	const Track* skipTrack = nullptr;
+};
 
 
 class LMMS_EXPORT Song : public TrackContainer
@@ -225,12 +249,19 @@ public:
 	//! The same publish against one pinned AutomationLatency snapshot; an audio period passes its own.
 	void buildAutomationRamps(const TrackList& trackList, const TimePos& blockStart,
 		f_cnt_t frames, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot);
-	/*! new-p11-66: a transport jump (a loop wrap, or a seek made since the period started) landed at
-	 *  @a atFrame of the period, so the play position is no longer @a expectedTicks. Rebuilds the ramps buildAutomationRamps() published for the
-	 *  period from that frame on, at the position jumped to; returns at once when nothing jumped. The
-	 *  same realtime contract as buildAutomationRamps(): no allocation, and no clip lock waited for. */
-	void rebaseAutomationRampsAfterJump(const TrackList& trackList, tick_t expectedTicks, f_cnt_t atFrame,
-		f_cnt_t framesPerPeriod, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot);
+	/*! new-p11-66: a transport jump (a loop wrap, or a seek taking effect at a stretch's first frame) landed at
+	 *  @a atFrame of the period, so the play position is no longer @a expectedTicks. Every model given a ramp this
+	 *  period (the list buildAutomationRamps() and the splices keep) holds from that frame on, without reading a
+	 *  clip, and a request is recorded for the next per-tick read of the song to splice the destination's ramp for
+	 *  the frames left inside the clip lock it already holds (spliceAutomationRampLocked). Returns at once when
+	 *  nothing jumped. Realtime: no allocation, no lock, no wait; it takes no clip lock of its own. */
+	void rebaseAutomationRampsAfterJump(tick_t expectedTicks, f_cnt_t atFrame, f_cnt_t framesPerPeriod,
+		int frameOffsetInTick);
+	/*! new-p11-66: the clip-locked half of the jump's splice, called by TrackContainer::collectAutomatedValues()
+	 *  with @a clip's RenderLock held. Does nothing for a null or inactive @a splice, or a clip that publishes no
+	 *  ramp; otherwise builds @a clip's ramp at @a time for the frames left and splices it into its targets. */
+	static void spliceAutomationRampLocked(AutomationClip* clip, TimePos time, const AutomationRampSplice* splice,
+		const AutomationLatency::ReadSnapshot& snapshot);
 #ifdef LMMS_TESTING
 	/*! new-p11-66 test seam: @a probe is called on the render thread at the end of every stretch of
 	 *  processNextBuffer()'s tick loop (after the tracks played it, before the frame counters move on)
@@ -827,6 +858,12 @@ private:
 	bool holdOverflowingAutomationTick() noexcept;
 	void processAutomations(const TrackList& tracks, TimePos timeStart, f_cnt_t frames,
 		const AutomationLatency::ReadSnapshot& latencySnapshot);
+	//! container->fillAutomatedValues(); for the song's own read a jump's splice request rides along (new-p11-66).
+	void fillAutomatedValuesSpliced(TrackContainer* container, AutomationRenderScratch& level,
+		AutomationRenderScratch* inner, TimePos time, int clipNum, const AutomationLatency::ReadSnapshot& snapshot,
+		const AutomationRampSplice* splice) const;
+	//! The end of a tick-loop stretch: the frame offset moves on unless a seek landed in it (new-p11-66).
+	void settleStretchFrameOffset(tick_t stretchTicks, float frameOffsetInTick);
 	void noteRecordedModel(const AutomatableModel* model);
 	/*! Applies the automation writes the render thread queued in the clips
 	 *  (cluster 5388). Control thread; the render thread may not edit a clip's
@@ -998,6 +1035,10 @@ private:
 	AutomationRenderScratch m_automationLevel{AutomationRenderScratch::RenderCapacity};
 	AutomationRenderScratch m_automationInner{AutomationRenderScratch::RenderCapacity};
 	AutomationRenderScratch m_automationRecordClips{AutomationRenderScratch::RenderCapacity};
+	//! new-p11-66: the models the period's ramps went to (render thread only), and the jump's pending splice
+	//! request, which the next per-tick read consumes. Both are reset by buildAutomationRamps().
+	RampTargetList m_rampTargets;
+	AutomationRampSplice m_pendingRampSplice;
 	std::vector<const AutomatableModel*> m_recordedModels;
 	std::atomic<std::uint64_t> m_automationScratchOverflows{0};
 	//! Set by the render path when it held an overflowing tick; cleared by growAutomationScratchIfShort.

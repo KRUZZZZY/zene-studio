@@ -103,16 +103,21 @@ Stated here rather than left to be discovered, and carried in the A16 row's own 
    tick boundary plus the block's ends — about 400 BPM with a 512-frame block at 44.1 kHz and 192 ticks
    per bar. Beyond that the surplus knots are refused (`refused_knots` in `automation.ramp_get`) and the
    ramp interpolates over the knots it kept. Nothing allocates.
-5. **A loop wrap or a seek inside a block is rebuilt from the frame it lands on** (new-p11-66,
-   2026-11-29; corrected from "read with the block's own ramp"). `Song::processNextBuffer()` compares
-   the play position with the one the ramps assume before every stretch of the block and once after
-   the last one, and `Song::rebaseAutomationRampsAfterJump()` splices each clip's curve at the position
-   jumped to into the published ramp for the frames left; a clip that does not cover that position
-   holds the value it had on the frame before the jump. A seek the control or GUI thread made while the
-   block rendered is rebased the same way: a seek after the last tick boundary is rebased over the last
-   stretch, from the frame offset it started at. A target with no ramp at the block start gets the
-   destination curve after the jump and holds its pre-jump value before it. `AutomationRampJumpTest`
-   covers wraps and seeks.
+5. **A loop wrap or a seek inside a block follows the destination from the frame it lands on** (new-p11-66,
+   2026-11-29, round 3). `Song::processNextBuffer()` compares the play position with the one the ramps
+   assume before every stretch of the block. A seek made while a stretch rendered takes effect at the
+   NEXT stretch, a tick start, at its destination itself (the offset `Timeline::setTicks` gave it is
+   kept, so no extra tick is transferred); a seek made during the last stretch takes effect at the next
+   block, which starts at the destination at frame offset 0 and keeps this block's curve for every frame
+   of it. On a jump `Song::rebaseAutomationRampsAfterJump()` holds every model that was given a ramp
+   this block from the landing frame on, by walking an intrusive list those deliveries kept: it reads no
+   clip and takes no lock. The destination curve is spliced by the per-tick read of the song that
+   follows, inside the clip lock that read already holds (`Song::spliceAutomationRampLocked()`, asked
+   for through an optional argument of `TrackContainer::collectAutomatedValues()`), so a clip that does
+   not cover the destination leaves its models holding. A target with no ramp at the block start gets
+   the destination curve from the jump frame on and keeps its ordinary per-sample output before it (the
+   value buffer is filled by the ordinary path first, then the ramp overwrites the frames from the
+   jump). `AutomationRampJumpTest` covers wraps and `AutomationRampSeekTest` covers seeks.
 
 ## The proof
 

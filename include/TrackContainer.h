@@ -41,6 +41,7 @@ namespace lmms
 
 class AutomationClip;
 class AutomationRenderScratch;
+struct AutomationRampSplice;
 class InstrumentTrack;
 
 namespace gui
@@ -273,9 +274,11 @@ protected:
 
 	//! Adds \a track's clips for a read at \a time (the pattern editor's \a clipNum, or every clip up to it).
 	static void gatherAutomationClips(AutomationRenderScratch& level, Track* track, TimePos time, int clipNum);
-	//! Turns the clips gathered in \a level into its values: absolute clips, then pattern clips, then relative ones.
+	/*! Turns the clips gathered in \a level into its values: absolute clips, then pattern clips, then relative ones.
+	 *  \a splice (new-p11-66, the song's own read only) is a transport jump's request to splice each clip's
+	 *  destination ramp, inside the clip lock the read already holds (Song::spliceAutomationRampLocked). */
 	static void collectAutomatedValues(AutomationRenderScratch& level, AutomationRenderScratch* inner, TimePos time,
-		const AutomationLatency::ReadSnapshot& snapshot);
+		const AutomationLatency::ReadSnapshot& snapshot, const AutomationRampSplice* splice = nullptr);
 
 	mutable QReadWriteLock m_tracksMutex;
 
