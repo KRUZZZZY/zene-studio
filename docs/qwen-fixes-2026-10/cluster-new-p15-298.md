@@ -15,10 +15,11 @@ is exactly the name the project holds.
 |---|------|----------|
 | 1 | The fixed row is a `QLabel` built from `formfield::fixedText(key, value)`, with no text format set (before the fix) | `src/gui/CommandForm.cpp:128-133` (the label is created at :128; before this change it set only `objectName` and `setTextInteractionFlags`) |
 | 2 | `fixedText` is not the raw value: it resolves the id to a **name from the project** and appends the id | `src/gui/CommandFormFields.cpp:594-599` — `nameOf(value.toString())`, `"%1  (%2)"` |
-| 3 | `nameOf` reads those names out of the project's own data: the song's tracks, the mixer's channels, the selected clip's name | `src/gui/CommandFormFields.cpp:170-177`; `projectTracks()` at `src/gui/CommandFormFields.cpp:126-131` (`Engine::getSong()->tracks()`, `track->name()`), `mixerChannels()` at :133-141 (`mixerChannel(i)->m_name`) |
+| 3 | `nameOf` reads those names out of the project's own data: the song's tracks, the mixer's channels, the selected clip's name | `src/gui/CommandFormFields.cpp:170-177`; `projectTracks()` at `src/gui/CommandFormFields.cpp:126-133` (`Engine::getSong()->tracks()`, `track->name()`), `mixerChannels()` at :135-145 (`mixerChannel(i)->m_name`) |
 | 4 | A `QLabel`'s default format is `Qt::AutoText`, i.e. `Qt::mightBeRichText()` decides, so `<b>Muted</b>` renders bold without its tags | Qt's `QLabel::textFormat` property, default `Qt::AutoText` (`QLabel::setTextFormat`/`textFormat`, Qt 6 `qlabel.cpp`); confirmed by the RED run below: the label's `textFormat()` was not `Qt::PlainText` and the row rendered the name as rich text |
 
-The finding's line 126 is this loop; line numbers moved by two with the comment the fix adds.
+The finding's line 126 is this loop on the untouched tree (`for` at :125, the label created at :128); after the
+fix the loop runs :125-135 and the label is still created at :128.
 
 Reproduced this session before any product change:
 
