@@ -113,6 +113,27 @@ PASS (no new item in your files), file-length PASS (no new item in your files).
   layouts created around that same height.
 - **Test proves the bug:** the test fails with the product change reversed (exit 2) and passes with it
   (exit 0), same binary path, same command.
+- **ASK "the regression test fails with the product change reverted and passes with it":** yes -
+  `TEST_RED_EXIT=2` with `git apply -R $L/fix.patch` in place (`test-4-red-4b.log`), `TEST_GREEN_EXIT=0`
+  after `git apply $L/fix.patch` (`test-5-green-4b.log`), both re-built first
+  (`build-5-red.log`, `build-6-green-4b.log`, both `EXIT=0`).
+- **ASK "the test is deterministic":** it injects the artwork instead of waiting for anything - the seam
+  is Qt's `artwork` search path (`QDir::addSearchPath("artwork", <QTemporaryDir>)` plus
+  `QPixmapCache::clear()`), filled with a fixed 16 x 4 PNG written by the test, and `Engine::init(true)`
+  for the models. No timer, no sleep, no thread, no file in the source tree, no wall-clock value; the
+  only measurement is ink-row counting on `QWidget::grab()` output.
+- **ASK "the fix is at the cause and complete":** both halves of the cause are fixed - the size
+  (`onTextUpdated()`) and the paint rect (`paintLegacy()`), so a box that is tall enough is also
+  painted in. The callers list above is exhaustive for this widget (`LedCheckBox::onTextUpdated()` is
+  the only sizing site; `paintLegacy()`/`paintNonLegacy()` are the only paint sites), and the
+  non-legacy branch is untouched.
+- **ASK "no collateral damage":** no project file, save format or serialisation is touched, so old
+  projects load exactly as before. No limit or check was added. The only behaviour that changes is a
+  legacy box whose theme artwork is shorter than the 12 px caption line, which previously clipped; for
+  the shipped 16 x 14 artwork the height is still 14 px and every layout stays where it was.
+- **ASK "ALREADY-FIXED or FALSE-POSITIVE evidence":** not applicable - the verdict is FIXED on this
+  branch by commit `4a2b558735`, and the round-1 FALSE-POSITIVE is retracted above with the code that
+  contradicts it (`SetupDialog.cpp:901`, `GuiApplication.cpp:148`).
 - **No weakened check, no skip:** the new test contains no `QSKIP`/`QEXPECT_FAIL`/`GTEST_SKIP`, and its
   QTest totals read "5 passed, 0 failed, 0 skipped".
 - **Registration:** new product file `tests/src/gui/LedCheckBoxLegacyCaptionTest.cpp` is in
