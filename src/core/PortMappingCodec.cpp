@@ -162,6 +162,9 @@ struct DescriptionScan
 void finishService(DescriptionScan& scan)
 {
 	if (!isWanService(scan.currentType)) { return; }
+	// A service without a <controlURL> cannot be addressed: resolving the empty relative URL yields the
+	// description itself, so the SOAP requests would go to rootDesc.xml instead of the connection service.
+	if (scan.currentControl.isEmpty()) { return; }
 	// WANIPConnection wins over WANPPPConnection; otherwise the first one found is kept.
 	const bool better = !scan.best.serviceType.contains(QLatin1String("WANIPConnection"));
 	if (scan.best.serviceType.isEmpty() || (better && scan.currentType.contains(QLatin1String("WANIPConnection"))))
@@ -309,7 +312,7 @@ IgdService parseIgdDescription(const QByteArray& xml, const QUrl& location)
 		if (token == QXmlStreamReader::StartElement) { scanElement(reader, scan); }
 		else if (token == QXmlStreamReader::EndElement && reader.name() == QLatin1String("service")) { finishService(scan); }
 	}
-	if (scan.best.serviceType.isEmpty()) { return IgdService(); }
+	if (scan.best.serviceType.isEmpty() || scan.bestControl.isEmpty()) { return IgdService(); }
 	const QUrl base = scan.urlBase.isEmpty() ? location : QUrl(scan.urlBase);
 	const QUrl controlUrl = base.resolved(QUrl(scan.bestControl));
 	if (!isRouterHttpUrl(controlUrl, location)) { return IgdService(); }
