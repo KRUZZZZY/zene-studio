@@ -60,6 +60,30 @@ QJsonObject point(int tick, double db)
 	return {{QStringLiteral("tick"), tick}, {QStringLiteral("gain_db"), db}};
 }
 
+//! A fresh project holding one 192-tick sample clip: what the undo-step cases below edit.
+Clip* envelopeClip()
+{
+	Song* song = Engine::getSong();
+	song->clearProject();
+	auto* track = new SampleTrack(song);
+	Clip* clip = track->createClip(TimePos(0));
+	clip->changeLength(TimePos(192));
+	return clip;
+}
+
+//! One clip.gain_envelope_set call, so each case reads as the call it makes.
+ControlResult setPoints(const QString& clipId, const QJsonArray& points)
+{
+	return run(QStringLiteral("clip.gain_envelope_set"),
+		{{QStringLiteral("clip"), clipId}, {QStringLiteral("points"), points}});
+}
+
+//! How many presses control.undo would take a real edit back: one per honest step.
+int undoDepth()
+{
+	return run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+}
+
 } // namespace
 
 class ClipGainEnvelopeTest : public QObject
@@ -220,6 +244,81 @@ private slots:
 		Clip* midi = instrument->createClip(TimePos(0));
 		QCOMPARE(run(QStringLiteral("clip.gain_envelope_set"), {{QStringLiteral("clip"), control::clipIdOf(midi)},
 			{QStringLiteral("points"), QJsonArray()}}).errorKind, ControlErrorKind::Refused);
+	}
+
+	//! Luna cluster new-p22-7: a replace with the points the clip already has publishes no edit at
+	//! all, so it must leave no step on the undo stack - the rule ControlRegistry::changedNothing
+	//! states and note.resize (ControlCommandsNotes.cpp:367-385) already follows. Before the fix the
+	//! handler checkpointed first and compared never, so one Ctrl+Z took back nothing.
+	void aRepeatedEnvelopePublishesNoUndoStep()
+	{
+		Clip* clip = envelopeClip();
+		const QString id = control::clipIdOf(clip);
+		const QJsonArray points{point(0, -12), point(96, -6)};
+		QVERIFY2(setPoints(id, points).ok, "seeding the envelope failed");
+		const int depth = undoDepth();
+		QVERIFY(depth >= 1);
+		const ClipEdits seeded = clip->clipEdits();
+		const ControlResult again = setPoints(id, points);
+		QVERIFY2(again.ok, qPrintable(again.errorMessage));
+		QCOMPARE(undoDepth(), depth);
+		QVERIFY(clip->clipEdits() == seeded);
+		QVERIFY2(!again.result.contains(QStringLiteral("__transaction")),
+			"a replace that changed nothing still described an inverse");
+	}
+
+	//! The same points in another wire order are the same envelope: the handler sorts before it
+	//! compares, so a reordered replace is a no-op too.
+	void aReorderedButEqualEnvelopePublishesNoUndoStep()
+	{
+		Clip* clip = envelopeClip();
+		const QString id = control::clipIdOf(clip);
+		QVERIFY(setPoints(id, {point(0, -12), point(96, -6)}).ok);
+		const int depth = undoDepth();
+		QVERIFY(setPoints(id, {point(96, -6), point(0, -12)}).ok);
+		QCOMPARE(undoDepth(), depth);
+	}
+
+	//! The Process menu's "Clear Gain Envelope" (ShellCommandMenus.cpp:221) sends [] for any clip,
+	//! including one that has no envelope: an empty replace of an empty envelope is not an edit.
+	void clearingAnEmptyEnvelopePublishesNoUndoStep()
+	{
+		Clip* clip = envelopeClip();
+		const QString id = control::clipIdOf(clip);
+		const int depth = undoDepth();
+		QVERIFY(setPoints(id, QJsonArray()).ok);
+		QCOMPARE(undoDepth(), depth);
+		QCOMPARE(clip->clipEdits().envelopeCount, 0);
+	}
+
+	//! A real change is still ONE step and undo takes it back: the guard must not swallow edits.
+	void aRealEnvelopeChangeStillRecordsOneStep()
+	{
+		Clip* clip = envelopeClip();
+		const QString id = control::clipIdOf(clip);
+		QVERIFY(setPoints(id, {point(0, -12), point(96, -6)}).ok);
+		const int depth = undoDepth();
+		const ClipEdits before = clip->clipEdits();
+		const ControlResult changed = setPoints(id, {point(0, -3)});
+		QVERIFY2(changed.ok, qPrintable(changed.errorMessage));
+		QCOMPARE(undoDepth(), depth + 1);
+		QCOMPARE(clip->clipEdits().envelopeCount, 1);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(clip->clipEdits() == before);
+		QCOMPARE(undoDepth(), depth);
+	}
+
+	//! Two points on one tick are a jump in the order given, so swapping them is a real change even
+	//! though the clip holds the same ticks at the same gains in total.
+	void swappingTheJumpAtOneTickIsARealChange()
+	{
+		Clip* clip = envelopeClip();
+		const QString id = control::clipIdOf(clip);
+		QVERIFY(setPoints(id, {point(48, 0), point(48, -6)}).ok);
+		const int depth = undoDepth();
+		QVERIFY(setPoints(id, {point(48, -6), point(48, 0)}).ok);
+		QCOMPARE(undoDepth(), depth + 1);
+		QCOMPARE(clip->clipEdits().envelope[0].gainDb, -6.f);
 	}
 };
 
