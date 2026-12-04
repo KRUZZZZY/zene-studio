@@ -67,6 +67,7 @@
 #include "NoteEditor.h"
 #include "NotePlayHandle.h"
 #include "ShellChrome.h"
+#include "ShellOverflow.h"
 #include "ShellSelection.h"
 #include "Song.h"
 #include "SongEditor.h"
@@ -123,6 +124,29 @@ QList<QWidget*> visibleRow(QWidget* parent)
 	}
 	std::sort(row.begin(), row.end(), [](QWidget* a, QWidget* b) { return a->x() < b->x(); });
 	return row;
+}
+
+//! The widest gap the row's layout holds (its stretch asks for no width, the gaps addSpacing made ask for theirs).
+int widestGap(const QWidget* row)
+{
+	int widest = 0;
+	for (int i = 0; i < row->layout()->count(); ++i)
+	{
+		const QSpacerItem* spacer = row->layout()->itemAt(i)->spacerItem();
+		widest = spacer == nullptr ? widest : std::max(widest, spacer->sizeHint().width());
+	}
+	return widest;
+}
+
+//! Render the driven toolbar to $QWEN_CAPTURE_DIR when the run asks for a picture, and the window around it with the
+//! product's own window.screenshot; the row's figures go to the log beside them.
+void captureNarrowToolbarIfAsked(QWidget* bar, ShellOverflowRow* row)
+{
+	const QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+	if (dir.isEmpty()) { return; }
+	qInfo("CAPTURE bar=%d row=%d more=%d/%d gap=%d", bar->width(), row->width(), row->moreButton()->width(), row->moreButton()->sizeHint().width(), widestGap(row));
+	QVERIFY2(bar->grab().save(dir + QStringLiteral("/new-p16-225-toolbar-narrow.png"), "PNG"), qPrintable(dir));
+	QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), dir + QStringLiteral("/new-p16-225-window.png")}}).ok, "window.screenshot refused");
 }
 
 //! The least horizontal gap between neighbouring widgets of @a row, in @a ancestor's coordinates.
@@ -529,6 +553,36 @@ private slots:
 		QVERIFY2(operations->rect().contains(target),
 			qPrintable(QStringLiteral("the %1x%2 automation target at %3..%4 is clipped by a %5 px column")
 				.arg(target.width()).arg(target.height()).arg(target.left()).arg(target.right()).arg(operations->width())));
+	}
+
+	//! new-p16-225: the note editor narrowed to its own minimum leaves its toolbar row narrower than the gaps it adds
+	//! between its tool groups plus its More button. The gaps are decoration and give way there, so More keeps its room
+	//! and the grid, scale and notes controls beside it keep theirs. The rendered toolbar and the window are written to
+	//! $QWEN_CAPTURE_DIR when the run asks for a picture.
+	void aNarrowEditorKeepsTheToolbarsMoreButton()
+	{
+		NoteEditor editor;
+		editor.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&editor));
+		auto* bar = editor.findChild<QWidget*>(QStringLiteral("noteEditorToolbar"));
+		QVERIFY2(bar != nullptr, "no note editor toolbar");
+		auto* row = bar->findChild<ShellOverflowRow*>();
+		QVERIFY2(row != nullptr, "the toolbar has no overflow row");
+		// Narrow the real editor, as a person drags its edge; it stops at its own minimum width.
+		for (int width = editor.width(); width >= 140; width -= 20)
+		{
+			editor.resize(width, editor.height());
+			QCoreApplication::processEvents();
+			if (widestGap(row) == 0) { break; }
+		}
+		const int wanted = row->moreButton()->sizeHint().width();
+		captureNarrowToolbarIfAsked(bar, row);
+		QVERIFY2(widestGap(row) == 0 && row->moreButton()->isVisible(), "the row kept its gaps, or More is hidden");
+		QVERIFY2(row->moreButton()->width() >= wanted && row->rect().contains(row->moreButton()->geometry()),
+			qPrintable(QStringLiteral("More is %1 px of the %2 it asks for, at %3,%4 on a %5 px row")
+				.arg(row->moreButton()->width()).arg(wanted).arg(row->moreButton()->x())
+				.arg(row->moreButton()->y()).arg(row->width())));
+		QVERIFY2(leastGapWithin(row, visibleRow(row)) >= 8, "the collapsed row keeps its targets apart");
 	}
 
 private:

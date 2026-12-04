@@ -80,30 +80,44 @@ feature-check kads-new-p16-225 (base 8e48d6bd3, 3 changed files; logs in .../log
 RESULT: PASS
 ```
 
-## GUI artifact and its limitation
+## GUI artifact: the driven narrow row (round 2)
 
-`shots/new-p16-225-shell.png` (1600x1000, 63809 bytes, sha256
-`cd27c1deedf9141c3d29b6506ac8de80fe5bf7145d1bed3aa18e111b9704fdb0`) is the product's own `window.screenshot` of the
-real `build/zene` window, driven over the control socket (`window.get_state` then `window.screenshot`), from the GUI
-harness above. It renders the shell with the changed entry point - the footer's switch row - in it, at 1600x1000.
+The finding's state is a row narrower than its gaps plus More. Two drivers ran, both logged:
 
-What it cannot show, and why: the state this fix changes only exists in a row narrower than its gaps plus More
-(a row at or below ~64 px for the footer's three `space::lg` gaps). The full window never hands a row that little, and
-the control surface has no window-resize command (the `window.*` ids in
-`tools/mcp-zene-control/zene_control/commands_snapshot.json` are listed by `window.get_state`, `window.screenshot`,
-`window.toggle`, ... - none resizes the window). Three attempts were made and are recorded here rather than hidden:
+- **The real note editor's toolbar row** (`TouchLayoutTest::aNarrowEditorKeepsTheToolbarsMoreButton`, added this round):
+  the case narrows a real `NoteEditor` in 20 px steps, as a person drags its edge, until its toolbar row is narrower
+  than the group gaps it added plus its More button; the editor stops at its own minimum (466 px with the fix, 498 px
+  without it, because the row's minimum used to claim the gaps) and the row's fitting gives the gaps up.
+  `shots/after/new-p16-225-toolbar-narrow.png` (466x52, sha256
+  `ca0147c37f69cd24324f3f15572577f11dde29a7c364649695d950d107e167db`) is that toolbar, opened and checked: the grid
+  field (1/16), NO SCALE and NOTES keep their size and the More button (the chevron, 48 px, in its focus ring) is
+  visible at full width on a 318 px row whose group gaps are gone - `CAPTURE bar=466 row=318 more=48/48 gap=0`.
+- **The same driver with the product change reversed** (`gui-capture-before-2.log`, EXIT 1):
+  `shots/before/new-p16-225-toolbar-narrow.png` (498x52, sha256
+  `84344be0d3273a1de58c89322328f06bf947e57d175c0b82a7241e253771aa7b`) - the editor cannot get narrower than 498 px and
+  the gaps are still there (`CAPTURE bar=498 row=350 more=48/48 gap=8`), then
+  `'widestGap(row) == 0 && row->moreButton()->isVisible()' returned FALSE` fails. That is the state the fix changes.
+- **The product's own `window.screenshot`** of the real window, taken by the same test run through the control
+  registry: `shots/after/new-p16-225-window.png` (1600x1000, sha256
+  `43cdbe4d421428f10bdbc46f1e723de832fabce6f2dfb3df2066e789d4bc0322`).
 
-1. A widget-level capture of the driven row inside `ShellHomesTest` rendered unthemed (a near-blank strip: that suite
-   has no `GuiApplication`, so the shell palette is not applied). It was removed rather than offered as proof.
-2. A new real-GUI test target could not be built: the lane build tree refuses reconfiguration -
-   `cmake -S . -B build` -> `bunny-guard: configuring is the parent's job; the lane build tree is already configured.`
-   (`configure-1.log`, EXIT 97).
-3. Driving the layout-managed toolbar row inside `TouchLayoutTest` (a real `GuiApplication`) does not hold: the
-   toolbar's layout restores the row before it renders - the captured row was 1152x44, not the 44 px it was set to -
-   so that case would have passed without the fix. It was reverted, not shipped.
+Why the toolbar bar and not the whole window: the main window clamps at 949 px (`PROBE window=949 row=630 more=100/48
+gap=12`, `probe-1.log`) and a bare `Shell` at 689 px (`PROBE2 shell=689 row=370 ... gap=12`, `probe-2.log`), so a
+resizable window never gives the footer's switch row less than ~370 px. The note editor is the surface whose row
+reaches the finding's state; its 466 px width is the editor's own minimum, reached by dragging the editor's edge.
 
-The behaviour itself is proven by the regression test above (red/green exit codes) and by the same row being the one
-the footer and the note editor's toolbar build (`ShellChrome.cpp:474-493`, `NoteEditorToolbar.cpp:177`).
+## Round-2 commands and exit codes
+
+| Step | Command | EXIT | Log |
+|---|---|---|---|
+| GUI driver, green | `QWEN_CAPTURE_DIR=.../shots/after ./TouchLayoutTest aNarrowEditorKeepsTheToolbarsMoreButton` | 0 | `gui-capture-green-3.log` |
+| GUI driver, product change reversed | `git apply -R .../logs/fix.patch` then rebuild, same run into `shots/before` | 1 (1 case FAIL) | `gui-capture-before-2.log` |
+| restore | `git apply .../logs/fix.patch` | 0 | `gui-capture-before-2.log` |
+| rebuild after restore | `cmake --build build --target TouchLayoutTest ShellHomesTest AccessibleShellSizingTest -j4` | 0 | `build-12-green.log` |
+| family | `ctest -R '^(ShellHomesTest\|AccessibleShellSizingTest\|TouchLayoutTest\|ShellTest)$' --output-on-failure` (from `build/tests`) | 0 (4/4) | `test-family-2.log` |
+| whole TouchLayoutTest binary, three runs | `./TouchLayoutTest` | 0, 0, 0 (13 cases) | `test-touch-mine-1..3.log` |
+| whole cycle re-run on the final file | `bash .../logs/run-red-green.sh` | 0 | `run-red-green-2.log` |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (8/8 PASS) | `gates-1.log` |
 
 ## Self-check
 
@@ -133,6 +147,13 @@ the footer and the note editor's toolbar build (`ShellChrome.cpp:474-493`, `Note
 - **Realtime.** No audio-thread code is touched: the change is `src/gui/shell/ShellOverflow.cpp` layout code, on the
   GUI thread, in `resizeEvent`. No allocation, lock, wait, log or signal is added anywhere on a render path.
 - **ALREADY-FIXED / FALSE-POSITIVE.** Not claimed: the verdict is FIXED, with the failing run above as the evidence.
+- **The GUI artifact shows the driven state (round 2).** The driver is the new `TouchLayoutTest` case
+  `aNarrowEditorKeepsTheToolbarsMoreButton`: it narrows the real note editor (real chrome, real theme,
+  `GuiApplication`) until its toolbar row is narrower than its gaps plus More, then asserts (gaps given up, More
+  visible, More at its full size and inside the row, targets still 8 px apart) and renders. Both pictures were opened and checked: the fixed one shows the row's controls
+  adjacent (no group gaps) with the More chevron at its full 48 px on a 318 px row; the reversed one, same driver,
+  stops 32 px wider with the gaps still present (`gap=8`) and fails. The measured figures are in the logs
+  (`CAPTURE ...`). The whole window cannot reach the state - probed: main window 949 px floor, bare shell 689 px floor.
 
 ## Other findings
 
