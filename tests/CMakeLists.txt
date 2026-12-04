@@ -2906,6 +2906,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		endif()
 	endif()
 
+	# cluster new-p16-315: the seed-contract regression reads the header, the command
+	# description and the two documents that restate the promise by their compiled-in
+	# source root, the shape MidiWinMMShortMessageTest established.
+	if(LMMS_TEST_NAME STREQUAL "ChordProgressionTest")
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+	endif()
+
 	target_compile_features(${LMMS_TEST_NAME} PRIVATE cxx_std_20)
 	if(LMMS_TEST_NAME STREQUAL "PatmanLoadTest")
 		target_sources(${LMMS_TEST_NAME} PRIVATE

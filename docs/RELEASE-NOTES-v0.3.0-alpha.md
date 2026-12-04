@@ -2399,10 +2399,11 @@ window's, next to the MIDI half's `docs/MIDI-RETRO-CAPTURE.md`.
   thirds and names it from the table (`I-V-vi-IV` in C major is Major / Major / minor / Major),
   then lays it out as block, arpeggio up, arpeggio down or broken, into a clip. The draws —
   voicing, timing, velocity — are `NoteRandom::rollUnit` over the seed and each chord's own
-  identity, so **the same request with the same seed reproduces the take note for note and a
-  different seed gives a different one** (the repeatability pair, asserted in
-  `ChordProgressionTest` and again through the surface in `ControlChordCommandsTest`), while
-  `variation` 0 draws nothing and the seed decides nothing. `chord.track_write` turns the chord
+  identity, so **the same request with the same seed reproduces the take note for note**, and a
+  different seed usually gives a different take — uniqueness is NOT guaranteed, because the draws'
+  space is finite (a one-chord, one-tick take at a small `variation` has three outcomes) — while
+  `variation` 0 draws nothing and the seed decides nothing. The repeatability pair is asserted in
+  `ChordProgressionTest` and again through the surface in `ControlChordCommandsTest`. `chord.track_write` turns the chord
   track's own chords into notes under the same layout.
 - **Nine ids, all drivable, each with an A16 row.** `chord.get_state`, `chord.detect`,
   `chord.progression_list` (reads); `chord.set`, `chord.remove`, `chord.clear`,

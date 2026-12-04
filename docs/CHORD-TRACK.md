@@ -114,8 +114,11 @@ its root, the step length). Therefore:
   keys, velocities) — asserted by `ChordProgressionTest::theSameSeedIsTheSameTake` and by
   `ControlChordCommandsTest::theGeneratorIsSeededAndRepeatable`, which generates into two clips
   and compares the two note lists off the wire;
-* **the same request with a different seed is a different take** — asserted by the same pair of
-  tests;
+* **the same request with a different seed usually gives a different take, and that is not a
+  guarantee**: the draws' space is finite, so uniqueness is NOT guaranteed — one block chord on a
+  one-tick step at `variation` 0.01 rounds both jitters to zero and leaves three voicings, and
+  `ChordProgressionTest::degenerateDrawsCollideButStillRepeat` measures two seeds that share a
+  take. What the seed buys is the reproducibility above: a caller that liked a take keeps the seed;
 * **`variation` 0 draws nothing at all**: the take is the progression itself, exactly on the
   grid, at one velocity, and the seed decides nothing. That is stated in the command's own
   description rather than left to be discovered.

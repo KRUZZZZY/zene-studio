@@ -304,7 +304,9 @@ void registerChordWriteCommands(ControlRegistry& registry)
 			"REPEATABLE: 'variation' (0..1, default 0) opens the draws - each chord's "
 			"voicing, its position and its velocity - and every draw is a pure function of "
 			"'seed' and that chord's own identity, so the same request reproduces the same "
-			"take note for note and a different seed gives a different one. With 'variation' "
+			"take note for note and a different seed usually gives a different one - but "
+			"uniqueness is NOT guaranteed, because the draws' space is finite (a one-chord, "
+			"one-tick take at a small 'variation' has three outcomes). With 'variation' "
 			"0 nothing is drawn and the seed decides nothing. Reversible through the "
 			"ProjectJournal (MidiClip checkpoint).");
 		cmd.argsSchema = objectSchema({
