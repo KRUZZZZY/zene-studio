@@ -228,16 +228,24 @@ QString runNow(const PaletteEntry& entry, const QJsonObject& args, QWidget* pare
 	return outcomeOf(entry.label, ControlRegistry::instance()->invoke(entry.command, args), ran);
 }
 
-//! The required arguments of @a id the selection fills, and in @a missing the labels of those it does not.
-QJsonObject requiredFromSelection(const QString& id, QStringList* missing)
+/*! The arguments @a id runs with when nothing is typed: the selection's value for a required argument, and every
+ *  property's DECLARED default beside it - the pair CommandForm::applyDefaults() starts the form from (the call's
+ *  defaults, i.e. the selection, then the schema's own default), so Run with Defaults runs what Configure would.
+ *  In @a missing the labels of the required arguments neither fills, a declared default counting as filled. */
+QJsonObject defaultArguments(const QString& id, QStringList* missing)
 {
 	const QJsonObject selection = selectionContext(id);
 	const QJsonObject properties = commandProperties(id);
 	QJsonObject args;
+	for (auto it = properties.begin(); it != properties.end(); ++it)
+	{
+		const QJsonValue declared = it.value().toObject().value(QStringLiteral("default"));
+		if (!declared.isUndefined()) { args.insert(it.key(), declared); }
+	}
 	for (const QString& key : commandRequired(id))
 	{
 		if (selection.contains(key)) { args.insert(key, selection.value(key)); }
-		else { missing->append(fieldLabel(key, properties.value(key).toObject())); }
+		else if (!args.contains(key)) { missing->append(fieldLabel(key, properties.value(key).toObject())); }
 	}
 	return args;
 }
@@ -277,7 +285,7 @@ QString activate(const PaletteEntry& entry, bool withDefaults, QWidget* parent, 
 	if (!entry.form) { return runNow(entry, {}, parent, ran); }
 	if (!withDefaults) { return openForm(entry, parent, ran); }
 	QStringList missing;
-	const QJsonObject args = requiredFromSelection(entry.command, &missing);
+	const QJsonObject args = defaultArguments(entry.command, &missing);
 	if (!missing.isEmpty())
 	{
 		return QObject::tr("%1 needs %2: use Configure").arg(entry.label, missing.join(QStringLiteral(", ")));
@@ -297,7 +305,7 @@ bool paletteCanRunWithDefaults(const PaletteEntry& entry)
 {
 	if (!entry.form || !entry.action.isNull() || entry.command.isEmpty()) { return false; }
 	QStringList missing;
-	requiredFromSelection(entry.command, &missing);
+	defaultArguments(entry.command, &missing);
 	return missing.isEmpty();
 }
 

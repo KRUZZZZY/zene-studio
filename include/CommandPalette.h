@@ -91,13 +91,14 @@ LMMS_EXPORT QList<PaletteEntry> paletteMatches(const QList<PaletteEntry>& entrie
  *  shows (empty for an action, which shows its own result). */
 LMMS_EXPORT QString paletteActivate(const PaletteEntry& entry, QWidget* formParent = nullptr);
 
-//! Whether @a entry offers "Run with defaults": a form entry whose required arguments (if any)
-//! the shell selection fills.
+//! Whether @a entry offers "Run with defaults": a form entry whose required arguments (if any) the shell
+//! selection or the property's own declared default fills.
 LMMS_EXPORT bool paletteCanRunWithDefaults(const PaletteEntry& entry);
 
-/*! The SECONDARY action of a form entry: dispatch it with no argument but the required ones the
- *  selection fills, asking first when it cannot be undone. Refused, with what is missing, when the
- *  selection does not fill a required argument. Any other entry runs as paletteActivate does. */
+/*! The SECONDARY action of a form entry: dispatch it with no argument the person typed - the required ones the
+ *  selection fills and each property's declared default, the pair CommandForm::applyDefaults() starts the form
+ *  from - asking first when it cannot be undone. Refused, with what is missing, when neither fills a required
+ *  argument. Any other entry runs as paletteActivate does. */
 LMMS_EXPORT QString paletteRunWithDefaults(const PaletteEntry& entry, QWidget* parent = nullptr);
 
 /*! The palette window: a filter line over the list (name, where it lives, shortcut, and the
