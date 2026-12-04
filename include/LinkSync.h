@@ -173,7 +173,9 @@ struct LinkSessionReport
 	 *  measurement. `transportProbeAttempted == false` means this transport
 	 *  cannot answer - never that the measurement passed - so a reader can tell
 	 *  "we measured and it works" from "nobody measured" (docs/LINK-SYNC.md
-	 *  section 3). */
+	 *  section 3). No attempt in flight is also "nobody measured": a stopped
+	 *  transport, and a start that returned false before it measured, carry no
+	 *  receipt from an earlier attempt. */
 	bool transportProbeAttempted = false;
 	bool transportProbeDelivered = false;
 	int transportProbeElapsedMs = -1;   //!< -1 when nothing arrived inside the bound

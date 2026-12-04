@@ -129,6 +129,13 @@ public:
 		{
 			return true;
 		}
+		/* A probe belongs to ONE attempt, so clear the previous one BEFORE the
+		 * first step that can fail. Without this, a start that returns false in
+		 * socket() or in configure() - at bind() or the group join, both before
+		 * measureLoopback() records anything - leaves the last attempt's
+		 * measurement in place, and link.get_state reports that start's
+		 * transportProbeDelivered as this one's (cluster new-p17-86). */
+		m_probe = LoopbackProbe();
 		const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
 		if (fd < 0)
 		{
@@ -158,6 +165,10 @@ public:
 			::close(m_fd);
 			m_fd = -1;
 		}
+		/* The measurement ended with the socket: a stopped transport has no
+		 * delivery receipt to report, so the report says nobody measured rather
+		 * than repeating the last start that worked. */
+		m_probe = LoopbackProbe();
 		m_reason = QStringLiteral("not started (link.set_enabled starts it)");
 	}
 

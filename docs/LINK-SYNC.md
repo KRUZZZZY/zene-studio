@@ -243,7 +243,12 @@ returns this build's implementation:
   * **The answer travels with the claim.** `transport.loopback_probe`
     (`{attempted, delivered, elapsed_ms, bound_ms}`) is the receipt for
     `transport.available`, so a client can CHECK it; `attempted: false` is "this
-    transport cannot answer", never "the probe passed".
+    transport cannot answer", never "the probe passed". The receipt is the
+    ATTEMPT's, not the transport's lifetime (defect fix, cluster new-p17-86): a
+    `stop()` ends the measurement, and a `start()` that returns false in socket
+    setup - before the measurement runs - reports no receipt rather than the
+    last attempt's, so `transportProbeDelivered: true` can only describe a start
+    that actually measured a delivery.
   * **The cost is bounded and paid once.** A host that can deliver does so in
     well under a millisecond (measured on loopback: 0.1 ms for the raw
     two-socket probe, 0 ms inside the transport, §6), so a healthy host pays

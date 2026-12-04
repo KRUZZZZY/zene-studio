@@ -56,6 +56,7 @@
 #include "ControlReversibility.h"
 #include "Engine.h"
 #include "LinkSync.h"
+#include "LinkTransportProbeTestSupport.h"
 
 using namespace lmms;
 
@@ -250,6 +251,19 @@ private slots:
 		QVERIFY2(off.ok, qPrintable(off.errorMessage));
 		QCOMPARE(off.result.value(QStringLiteral("enabled")).toBool(), false);
 		QCOMPARE(state().value(QStringLiteral("peer_count")).toInt(), 0);
+	}
+
+	/*! THE RECEIPT BELONGS TO THE ATTEMPT, not to the transport's lifetime
+	 *  (cluster new-p17-86): a start that measured something, a stop that ends
+	 *  the measurement, and a start that fails in socket setup must report no
+	 *  receipt rather than the previous attempt's. The socket that takes the
+	 *  group port and every report assertion live in
+	 *  tests/src/core/LinkTransportProbeTestSupport.h, so this slot stays a call.
+	 */
+	void aFailedStartDoesNotReportThePreviousProbe()
+	{
+		QString problem;
+		QVERIFY2(linkprobetest::stoppedAndFailedAttemptsReportNoProbe(&problem), qPrintable(problem));
 	}
 
 	/*! A newer declaration is adopted and an older one is NOT - including the

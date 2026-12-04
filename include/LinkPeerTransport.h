@@ -69,8 +69,10 @@ public:
 	 *  by measuring (docs/LINK-SYNC.md section 3) and reports the measurement
 	 *  here, so a client can check the claim rather than believe it.
 	 *
-	 *  `attempted == false` is the answer for a transport that does not probe
-	 *  (the unavailable Windows stub), never a silent "it worked".
+	 *  `attempted == false` means nothing was measured for the attempt in
+	 *  question - the transport that does not probe (the unavailable Windows
+	 *  stub), a stopped transport, or a start that returned false before it
+	 *  measured - never a silent "it worked".
 	 */
 	struct LoopbackProbe
 	{
