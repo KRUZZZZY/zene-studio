@@ -522,6 +522,18 @@ Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap identityOf(
 	return attributes;
 }
 
+//! The reason a document's hosted_id (a LADSPA label, the "plugin" key attribute)
+//! is not the device's, or an empty string when it is or the document has none.
+QString hostedIdMismatch(const QDomElement& root,
+	const Plugin::Descriptor::SubPluginFeatures::Key& key)
+{
+	const QString hostedId = root.attribute(QStringLiteral("hosted_id"));
+	const QString deviceId = key.attributes.value(QStringLiteral("plugin"));
+	if (hostedId.isEmpty() || hostedId == deviceId) { return QString(); }
+	return QStringLiteral("the state file holds hosted plugin '%1'; this device is '%2'")
+		.arg(hostedId, deviceId);
+}
+
 //! An empty string when a state document names the hosted plugin \a key, else
 //! the reason it names another one.
 //!
@@ -580,13 +592,11 @@ ControlResult controlRestoreEffectState(Effect* effect, const QByteArray& xml)
 			QStringLiteral("the state file holds '%1' state; this device is '%2'")
 				.arg(root.attribute(QStringLiteral("plugin")), plugin));
 	}
-	const QString hostedId = root.attribute(QStringLiteral("hosted_id"));
 	const Plugin::Descriptor::SubPluginFeatures::Key& key = effect->key();
-	if (!hostedId.isEmpty() && hostedId != key.attributes.value(QStringLiteral("plugin")))
+	const QString hostedIdMessage = hostedIdMismatch(root, key);
+	if (!hostedIdMessage.isEmpty())
 	{
-		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("the state file holds hosted plugin '%1'; this device is '%2'")
-				.arg(hostedId, key.attributes.value(QStringLiteral("plugin"))));
+		return ControlResult::failure(ControlErrorKind::Refused, hostedIdMessage);
 	}
 	// An LV2 device is identified by its URI, and every LV2 effect shares the
 	// descriptor name "lv2effect" - so without this check a state file written
