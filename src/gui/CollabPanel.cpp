@@ -193,10 +193,9 @@ void CollabPanel::refresh()
 {
 	const QJsonObject state = collab::CollabSession::instance()->state();
 	const QString mode = state.value(QStringLiteral("mode")).toString();
-	if (state.value(QStringLiteral("peer")).toObject().value(QStringLiteral("state")).toString() == QLatin1String("joined"))
-	{
-		m_invite->clear();
-	}
+	const bool peerJoined = state.value(QStringLiteral("peer")).toObject().value(QStringLiteral("state")).toString()
+		== QLatin1String("joined");
+	if (peerJoined) { m_invite->clear(); }
 	const bool idle = mode == QLatin1String("idle");
 	const bool hosting = mode == QLatin1String("hosting");
 	m_host->setEnabled(idle);
@@ -207,7 +206,9 @@ void CollabPanel::refresh()
 	m_copyLan->setEnabled(hosting);
 	m_role->setEnabled(hosting);
 	m_leave->setEnabled(mode == QLatin1String("joined"));
-	m_resync->setEnabled(!idle);
+	// Re-sync asks the other copy to be sent again: a host always can ask its peers, a peer only once it has
+	// joined - CollabSession::resync refuses a peer that is still connecting, or whose join failed.
+	m_resync->setEnabled(hosting || (mode == QLatin1String("joined") && peerJoined));
 	m_status->setText(tr("Collaboration is %1. %2").arg(mode, state.value(QStringLiteral("last_notice")).toString()));
 	fillPeers(state);
 }

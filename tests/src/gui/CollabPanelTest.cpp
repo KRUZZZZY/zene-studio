@@ -37,6 +37,7 @@
 #include <QLineEdit>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -85,6 +86,49 @@ QAction* collaborateAction(QWidget* window)
 			&& action->text() == MainWindow::tr("Collaborate...")) { return action; }
 	}
 	return nullptr;
+}
+
+//! The collaboration panel shown over the real main window (collab.show_panel), or nullptr.
+CollabPanel* shownCollabPanel()
+{
+	ControlRegistry* registry = ControlRegistry::instance();
+	const bool headless = registry->isHeadless();
+	registry->setHeadless(false);
+	const ControlResult shown = registry->invoke(QStringLiteral("collab.show_panel"));
+	registry->setHeadless(headless);
+	if (!shown.ok) { return nullptr; }
+	return getGUI()->mainWindow()->findChild<CollabPanel*>();
+}
+
+//! The peer's own client state ("connecting", "joined", "failed"), or an empty string when this instance hosts.
+QString peerState(collab::CollabSession* session)
+{
+	return session->state().value(QStringLiteral("peer")).toObject().value(QStringLiteral("state")).toString();
+}
+
+//! An invite to a port nothing listens on, so the join is attempted and then fails.
+QString unreachableInvite()
+{
+	QTcpServer probe;
+	if (!probe.listen(QHostAddress::LocalHost, 0)) { return QString(); }
+	const quint16 port = probe.serverPort();
+	probe.close();
+	collab::Invite invite;
+	invite.address = QHostAddress::LocalHost;
+	invite.port = port;
+	invite.key = QByteArray(collab::InviteKeyBytes, 'x');
+	return invite.encode();
+}
+
+//! Spins the event loop until the peer's own state is @a wanted, on the session's `changed` signal (a
+//! synchronisation hook, not a clock: the timeout only turns a hang into a failure).
+bool waitForPeerState(collab::CollabSession* session, QSignalSpy* changed, const QString& wanted)
+{
+	while (peerState(session) != wanted)
+	{
+		if (!changed->wait(2000)) { return false; }
+	}
+	return true;
 }
 
 } // namespace
@@ -250,6 +294,60 @@ private slots:
 		QTRY_COMPARE_WITH_TIMEOUT(collab::CollabSession::instance()->state().value(QStringLiteral("peer")).toObject()
 			.value(QStringLiteral("state")).toString(), QStringLiteral("failed"), 5000);
 		QCOMPARE(inviteField->text(), inviteText);
+	}
+
+	//! new-p17-259: Re-sync was live for every non-idle mode, so it was live for a peer that was still connecting
+	//! or whose join had failed - states in which CollabSession::resync refuses ("not connected to a session",
+	//! src/core/CollabSession.cpp:287-291). The button is now offered for a host, or for a peer whose client state
+	//! is joined: exactly the states the command accepts. Every click below is the panel's own button.
+	void resyncIsOfferedOnlyWhenTheSessionCanResync()
+	{
+		collab::CollabSession* session = collab::CollabSession::instance();
+		CollabPanel* panel = shownCollabPanel();
+		QVERIFY2(panel != nullptr, "collab.show_panel did not show the collaboration panel");
+		QPushButton* resync = buttonOf(panel, QStringLiteral("Re-sync"));
+		QPushButton* join = buttonOf(panel, QStringLiteral("Join"));
+		QPushButton* leave = buttonOf(panel, QStringLiteral("Leave"));
+		QLineEdit* inviteField = panel->findChild<QLineEdit*>();
+		QVERIFY(resync != nullptr && join != nullptr && leave != nullptr && inviteField != nullptr);
+		const auto cleanup = qScopeGuard([panel, session] {
+			if (session->mode() == collab::CollabSession::Mode::Joined) { session->leave(); }
+			panel->close();
+		});
+
+		// idle: there is nothing to re-sync, and resync() says so
+		QVERIFY(session->mode() == collab::CollabSession::Mode::Idle);
+		QVERIFY(!resync->isEnabled());
+		QVERIFY(!session->resync().ok);
+
+		// a peer that is still connecting: resync() refuses, so the button must be off (it was on: the bug)
+		const QString invite = unreachableInvite();
+		QVERIFY(!invite.isEmpty());
+		inviteField->setText(invite);
+		QSignalSpy changed(session, &collab::CollabSession::changed);
+		join->click();
+		QCOMPARE(peerState(session), QStringLiteral("connecting"));
+		QVERIFY2(!resync->isEnabled(), "Re-sync is live while the peer is still connecting, which resync() refuses");
+		QVERIFY2(!session->resync().ok, "resync() accepted a peer that is still connecting: the test asserts the wrong state");
+
+		// a peer whose join failed: the same
+		QVERIFY2(waitForPeerState(session, &changed, QStringLiteral("failed")), "the join to a closed port never failed");
+		QVERIFY2(!resync->isEnabled(), "Re-sync is live after the join failed, which resync() refuses");
+		QVERIFY2(!session->resync().ok, "resync() accepted a peer whose join failed: the test asserts the wrong state");
+
+		// leaving returns to idle, and there is nothing to re-sync again
+		leave->click();
+		QVERIFY(session->mode() == collab::CollabSession::Mode::Idle);
+		QVERIFY(!resync->isEnabled());
+
+		// a host can always ask its peers for their copy, so the button stays on
+		const ControlResult hosted = session->host(0, false, QStringLiteral("panel test"));
+		QVERIFY2(hosted.ok, qPrintable(hosted.errorMessage));
+		QVERIFY(session->mode() == collab::CollabSession::Mode::Hosting);
+		QVERIFY2(resync->isEnabled(), "Re-sync is off for a host, which resync() accepts");
+		QVERIFY(session->resync().ok);
+		session->stop();
+		QVERIFY(!resync->isEnabled());
 	}
 
 private:
