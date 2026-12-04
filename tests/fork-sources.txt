@@ -3702,6 +3702,8 @@ docs/qwen-fixes-2026-10/cluster-Q050-167.md
 # the real SampleClipView - the GUI half of the on-waveform editing wave, held by the drawn waveform's
 # own pixels (fork-NEW; under tests/src/gui, which the recipe's pathspec does not cover, so named here).
 tests/src/gui/ClipWaveformEditTest.cpp
+# gui-1201: the Insert Test Signal tone clip is drawn with a peak envelope (fork-NEW test).
+tests/src/gui/ClipWaveformOutlineTest.cpp
 # cluster Q050-125 (2026-10): the clip gain handle, envelope points and polarity on the waveform - the unit's
 # report (fork-NEW).
 docs/qwen-fixes-2026-10/cluster-Q050-125.md
