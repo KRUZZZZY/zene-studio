@@ -32,9 +32,25 @@ Real VST3/CLAP bundles were not loaded (the test uses keys of the same shape); T
 ## Delegation
 DeepSeek ran the first red build+test (its logs went to a sandbox path I cannot see, so I re-ran red myself for the logged evidence). Haiku was unavailable (plan limit). All final builds/tests were run by me.
 
+## Round 2: VST2 vendor metadata (reviewer regression)
+Round 1 compared every key attribute except `name`, so a VST2 key whose `maker` differed (`ControlDeviceVst2.cpp:136` writes `maker` = `pluginvendors::vendorOf(...)`, display metadata that can change between builds) refused state for the same file and plugin ID. Commit 014b0ad7d7 drops `maker` as well as `name` in `identityOf` (`src/core/ControlDeviceSupport.cpp:516-523`); identity stays file + uniqueid + binary for VST2, file + class for VST3, file + id for CLAP. The original mismatch checks (hosted_file, hosted_id, hosted_uri, embedded key) are unchanged. Test: `restoreAcceptsChangedVst2Maker` (same file/uniqueid, different maker, must restore).
+Commands (round-2 logs in /home/kruzzzzy/.config/kads/zene/state/runs/4983.r2/logs, from `run-proof.sh`, output `proof-run.log`):
+- GREEN HEAD: build `build-1-green.log` EXIT=0; `ctest -R ControlEffectStateIdentityTest --output-on-failure > test-1-green.log` EXIT=0.
+- RED (maker change only reverted: `git diff 014b0ad7d7~1 014b0ad7d7 -- src/core/ControlDeviceSupport.cpp > fix-maker.patch; git apply -R`): build EXIT=0; ctest `test-2-red-maker.log` **EXIT=8**, `Totals: 8 passed, 1 failed`, failing `restoreAcceptsChangedVst2Maker`.
+- RED (whole product diff reverted: `git diff 8e48d6bd35 HEAD -- src/core/ControlDeviceSupport.cpp > fix.patch; git apply -R`): build EXIT=0; ctest `test-3-red-full.log` **EXIT=8**, `Totals: 5 passed, 4 failed` (the four restoreRefusesAnotherHostedPlugin rows). Both patches reapplied (EXIT=0), `git status` clean.
+- Family rebuilt (`build-4-green.log` EXIT=0) and `ctest -R '^(ReversibilityUndoDeviceTest|ControlChainPresetTest|ScriptDawRemovalUndoTest|UndoHistoryPersistenceTest|ScriptDawModelRegistrationTest|ConsoleStripTest|ControlPathRulesTest|ControlEffectStateIdentityTest)$'` `test-4-family.log` EXIT=0, 8/8.
+- Gates: `feature_check.py <worktree> > gates-1.log` EXIT=0, all eight PASS.
+- The stray `Testing/` directory the reviewer mentioned does not exist in this worktree (`git status` clean).
+Not verified: real VST3/CLAP/VST2 bundles were not loaded (keys of the same shape are used).
+
+## Other findings
+None.
+
+Delegation: Haiku ran the red/green/family script (`run-proof.sh`) and reported the exit codes; I re-read the failing test names from the logs and the tree state myself.
+
 ## Self-check
 - Red/green: with the product diff reversed `ctest -R ControlEffectStateIdentityTest` EXIT=8 (4 failed, `test-6-red.log`); with it applied EXIT=0 (`test-7-green.log`, 8/8 in the family).
 - Deterministic: the test builds its effects in memory with fixed key strings and calls the save/restore functions synchronously; no timers, sleeps, threads, files or plugin loading.
 - Complete: the one restore function (`controlRestoreEffectState`) is the single path for plugin.state_load, device copy, tools, wasm edit and undo replay; all callers listed under Fix go through it. The undo-document pre-check (`deviceDocumentIsUsable`) already compares the whole key. Bundle and class (VST3), file and id (CLAP) are covered through `hosted_file` and the embedded key; AU/LADSPA/LV2 keys are covered by the same embedded-key comparison.
-- No collateral damage: documents without `hosted_file` or without an embedded `<key>` are not held to the missing field (test `restoreAcceptsADocumentWithoutTheNewIdentity`); the same plugin still restores (`restoreAcceptsTheSameHostedPlugin`); `name` is excluded from the comparison so a renamed display name does not block a restore; non-hosted devices are unchanged; the family tests (undo, chain preset, script, console, path rules) pass. No size limit added.
+- No collateral damage (incl. VST2 `maker` changes, `restoreAcceptsChangedVst2Maker`): documents without `hosted_file` or without an embedded `<key>` are not held to the missing field (test `restoreAcceptsADocumentWithoutTheNewIdentity`); the same plugin still restores (`restoreAcceptsTheSameHostedPlugin`); `name` is excluded from the comparison so a renamed display name does not block a restore; non-hosted devices are unchanged; the family tests (undo, chain preset, script, console, path rules) pass. No size limit added.
 - Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
