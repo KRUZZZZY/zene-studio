@@ -294,6 +294,89 @@ private slots:
 			"a slide flag that was already set marked the project modified");
 	}
 
+	//! Moving a note to the tick it ALREADY stands on changes nothing: no undo
+	//! step, no transaction, no dirty flag (cluster new-p22-44). The move handler
+	//! took its MidiClip checkpoint before it knew whether the tick differed, so
+	//! the no-op left a step that undoes nothing on top of the real edit behind it.
+	void aMoveToTheCurrentTickTakesNoUndoStep()
+	{
+		freshClip();
+		// freshClip's lead note (key 60) stands at tick 0: asking for tick 0 again is no move.
+		const QString noteId = firstNote();
+		const QStringList before = shape(*m_clip);
+		ProjectJournal* project = journal();
+		QVERIFY(project != nullptr);
+		const quint64 serialBefore = project->topStepSerial();
+		const int transactionsBefore = recordedTransactions();
+		clearModifiedFlag();
+
+		const ControlResult moved = run(QStringLiteral("note.move"),
+			QJsonObject{{QStringLiteral("clip"), clip()}, {QStringLiteral("note"), noteId},
+				{QStringLiteral("position"), 0}});
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(moved.result.value(QStringLiteral("position")).toInt(), 0);
+		QCOMPARE(project->topStepSerial(), serialBefore);
+		QCOMPARE(recordedTransactions(), transactionsBefore);
+		QVERIFY2(!moved.result.contains(QStringLiteral("__transaction")),
+			"a move that changed nothing still advertised an undo");
+		QVERIFY2(!Engine::getSong()->isModified(),
+			"a move that changed nothing marked the project modified");
+		QCOMPARE(shape(*m_clip), before);
+	}
+
+	//! The same no-op has a second cost: the unconditional checkpoint CLEARED the
+	//! redo stack, so the move the caller had just undone could not be redone.
+	void aNoOpMoveKeepsTheRedoStack()
+	{
+		freshClip();
+		const QString noteId = firstNote();
+		const QStringList before = shape(*m_clip);
+		ProjectJournal* project = journal();
+		QVERIFY(project != nullptr);
+		QVERIFY2(run(QStringLiteral("note.move"),
+			QJsonObject{{QStringLiteral("clip"), clip()}, {QStringLiteral("note"), noteId},
+				{QStringLiteral("position"), 48}}).ok, "the real move was refused");
+		QVERIFY2(shape(*m_clip) != before, "the real move did not move the note");
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(shape(*m_clip), before);
+		QCOMPARE(project->redoDepth(), 1);
+
+		QVERIFY2(run(QStringLiteral("note.move"),
+			QJsonObject{{QStringLiteral("clip"), clip()}, {QStringLiteral("note"), noteId},
+				{QStringLiteral("position"), 0}}).ok, "the no-op move was refused");
+		QCOMPARE(project->redoDepth(), 1);
+
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QVERIFY2(shape(*m_clip) != before, "the redo did not put the move back");
+	}
+
+	//! The control for the two above: a move that DOES change the tick still takes
+	//! exactly one step, so the no-op rule did not cost the real edits their undo.
+	void aRealMoveStillTakesExactlyOneUndoStep()
+	{
+		freshClip();
+		const QString noteId = firstNote();
+		const QStringList before = shape(*m_clip);
+		ProjectJournal* project = journal();
+		QVERIFY(project != nullptr);
+		const int depthBefore = project->undoDepth();
+
+		const ControlResult moved = run(QStringLiteral("note.move"),
+			QJsonObject{{QStringLiteral("clip"), clip()}, {QStringLiteral("note"), noteId},
+				{QStringLiteral("position"), 48}});
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(moved.result.value(QStringLiteral("position")).toInt(), 48);
+		QCOMPARE(project->undoDepth(), depthBefore + 1);
+		QVERIFY2(shape(*m_clip) != before, "the move did not move the note");
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(shape(*m_clip), before);
+	}
+
 	//! The NEGATIVE CONTROL: a real change still takes exactly ONE step, and one
 	//! undo puts the notes back. The no-op rule must not cost the real edits
 	//! their undo step.
