@@ -252,10 +252,48 @@ ControlResult headerState(const QJsonObject&)
 	return ControlResult::success(result);
 }
 
+//! Why @a value cannot be one of the header's added buttons, or empty: window.header_get's own form,
+//! an object whose 'command' is a string ('label', when it has one, the text the button shows).
+QString extraButtonProblem(const QJsonValue& value)
+{
+	if (!value.isObject()) { return QStringLiteral("each added header button is an object {'command', 'label'}"); }
+	const QJsonObject button = value.toObject();
+	if (!button.value(QStringLiteral("command")).isString())
+	{
+		return QStringLiteral("an added header button needs a 'command' naming a registry command");
+	}
+	const QJsonValue label = button.value(QStringLiteral("label"));
+	if (!label.isUndefined() && !label.isString())
+	{
+		return QStringLiteral("an added header button's 'label' is the string it shows");
+	}
+	return QString();
+}
+
+//! Why @a args' 'hidden' and 'extra' cannot be stored, or empty: every hidden entry is a button name (a
+//! string) and every added button is extraButtonProblem's form. A choice that is not a button name hides
+//! or adds nothing, so it would sit in the config file having no effect.
+QString headerChoicesProblem(const QJsonObject& args)
+{
+	for (const QJsonValue& name : args.value(QStringLiteral("hidden")).toArray())
+	{
+		if (!name.isString()) { return QStringLiteral("'hidden' holds a value that is not a button name"); }
+	}
+	for (const QJsonValue& value : args.value(QStringLiteral("extra")).toArray())
+	{
+		if (const QString why = extraButtonProblem(value); !why.isEmpty()) { return why; }
+	}
+	return QString();
+}
+
 ControlResult setHeader(const QJsonObject& args)
 {
 	gui::Shell* s = shell();
 	if (s == nullptr) { return noInterface(QStringLiteral("window.header_set")); }
+	if (const QString why = headerChoicesProblem(args); !why.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, why);
+	}
 	for (const QJsonValue& value : args.value(QStringLiteral("extra")).toArray())
 	{
 		const QString command = value.toObject().value(QStringLiteral("command")).toString();

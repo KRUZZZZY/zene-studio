@@ -226,6 +226,39 @@ def check_header(session, recorder):
     session.result("window.header_set", {"extra": []})
 
 
+def check_header_arguments(session, recorder):
+    """BUG 6 (new-p17-2): a header choice that names no button is refused before it is written.
+
+    The header's own menu sends only names (src/gui/shell/ShellChrome.cpp:392-415), so a value that is
+    not a button name reaches window.header_set on the socket alone. Kept, it hides nothing and stays in
+    the config file for good; each case below must be invalid_args and leave the choices as they were."""
+    session.result("window.header_set", {"hidden": ["metronome"], "extra": []})
+    not_name = session.call("window.header_set", {"hidden": ["metronome", False]})
+    kept = session.result("window.header_get").get("hidden")
+    recorded = header_button(session, "metronome").get("visible") is False
+    recorder.check("a hidden entry that is not a button name is refused and the choices are kept",
+                   kind(not_name) == "invalid_args" and kept == ["metronome"] and recorded,
+                   "reply=%r hidden=%r" % (not_name, kept))
+    not_object = session.call("window.header_set", {"extra": [False]})
+    no_command = session.call("window.header_set", {"extra": [{"label": "Halt"}]})
+    recorder.check("an added button that is not an object, or names no command, is refused",
+                   kind(not_object) == "invalid_args" and kind(no_command) == "invalid_args",
+                   "not_object=%r no_command=%r" % (not_object, no_command))
+    bad_label = session.call("window.header_set", {"extra": [{"command": "transport.stop", "label": 5}]})
+    bad_command = session.call("window.header_set", {"extra": [{"command": 5, "label": "Five"}]})
+    recorder.check("an added button whose command or label is not a string is refused and nothing is added",
+                   kind(bad_label) == "invalid_args" and kind(bad_command) == "invalid_args"
+                   and not header_button(session, "extra_transport.stop"),
+                   "label=%r command=%r buttons=%r" % (bad_label, bad_command,
+                                                       session.result("window.header_get").get("buttons")))
+    good = session.call("window.header_set", {"hidden": [], "extra": [{"command": "transport.stop", "label": "Halt"}]})
+    added = header_button(session, "extra_transport.stop").get("command") == "transport.stop"
+    recorder.check("after the refusals a real choice still applies: the button comes back and the hide is undone",
+                   good.get("ok") is True and added and header_button(session, "metronome").get("visible") is True,
+                   "reply=%r buttons=%r" % (good, session.result("window.header_get").get("buttons")))
+    session.result("window.header_set", {"hidden": [], "extra": []})
+
+
 def track_count(session):
     return session.result("track.list").get("count") or 0
 
@@ -471,6 +504,7 @@ def main(argv):
         check_layouts(session, recorder)
         check_floating(session, recorder)
         check_header(session, recorder)
+        check_header_arguments(session, recorder)
         check_project_layout(session, recorder, instance.tmp)
         check_workflows(session, recorder)
         check_workflow_recording(session, recorder)
