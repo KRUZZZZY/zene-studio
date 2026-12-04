@@ -28,6 +28,7 @@
 #include "DeprecationHelper.h"
 
 #include <QDebug>
+#include <QDesktopServices>
 #include <QDir>
 #include <QAbstractScrollArea>
 #include <QFileInfo>
@@ -121,7 +122,8 @@ HelpCenter::HelpCenter(QWidget* parent) :
 	connect(m_context, &QLabel::linkActivated, this, [this](const QString& link) { follow(QUrl(link)); });
 	layout->addWidget(m_context);
 	layout->addWidget(m_tabs);
-	m_manual->setOpenExternalLinks(true);
+	m_manual->setOpenLinks(false);  // every manual link is followed here: a tour, a section of it, or outside
+	connect(m_manual, &QTextBrowser::anchorClicked, this, &HelpCenter::followManualLink);
 	const QString manual = dataPath(QStringLiteral("manual/index.html"));
 	if (QFileInfo::exists(manual)) { m_manual->setSource(QUrl::fromLocalFile(manual)); }
 	else
@@ -210,6 +212,31 @@ void HelpCenter::follow(const QUrl& url)
 	if (url.scheme() != QLatin1String("topic")) { return; }
 	m_manual->scrollToAnchor(url.path());
 	m_tabs->setCurrentIndex(0);
+}
+
+void HelpCenter::followManualLink(const QUrl& url)
+{
+	if (url.scheme() == QLatin1String("tour"))  // Q050-323: a task's tour is a link, so it starts the tour
+	{
+		QString error;
+		QWidget* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+		if (GuidedTour::start(url.path(), window, &error) == nullptr)
+		{
+			qWarning() << "the manual's tour link" << url.toString() << "started no tour:" << error;
+			return;
+		}
+		hide();  // the tour points at the window this dialog was covering
+		return;
+	}
+	if (url.scheme() == QLatin1String("topic")) { follow(url); return; }
+	if (!url.scheme().isEmpty() && url.scheme() != QLatin1String("file"))
+	{
+		QDesktopServices::openUrl(url);  // a page outside the manual, opened where it belongs
+		return;
+	}
+	// A link inside the manual: another section of its page, or another page of it.
+	if (!url.fragment().isEmpty()) { m_manual->scrollToAnchor(url.fragment()); return; }
+	m_manual->setSource(url);
 }
 
 void HelpCenter::showContext(const QJsonObject& context)
