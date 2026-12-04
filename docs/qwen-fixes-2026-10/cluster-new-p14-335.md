@@ -7,9 +7,10 @@ as rvalues; every call that compiled before keeps the exact all-rvalue invocatio
 
 ## Verdict evidence (code, this branch)
 
-- `include/ThreadPool.h:59-60` (before this fix) derived `ReturnType` from
+- Before this fix, `include/ThreadPool.h:57` (at `e2517b5418~1`) derived `ReturnType` from
   `std::apply(std::declval<CallableReference>(), std::declval<ArgumentTuple&&>())` and the task closure
-  invoked `std::apply(fn_or_move, std::move(args))`, so every stored element reached the callable as
+  invoked `std::apply(fn, std::move(args))` (or `std::apply(std::move(fn), std::move(args))` when the
+  callable itself was an rvalue), so every stored element reached the callable as
   `T&&`. A callback declared `(int&)` cannot bind that, and `std::apply` performs the INVOKE inside its
   body, so the failure is a hard error, not a substitution failure: the translation unit does not
   compile.
@@ -136,6 +137,13 @@ inherited file this change touches) naming both new test slots; `tests/fork-sour
   are untouched — `ThreadPool` has no serializer and `zene` builds and links unchanged.
 - **ALREADY-FIXED / FALSE-POSITIVE code evidence.** Not applicable: the verdict is FIXED, and the RED
   runs above show the defect on this branch.
+- **Undo, commands and the audio thread.** No control command was added or changed (the
+  ControlCommandsSnapshot canary is untouched: `git diff --name-only` lists only
+  `include/ThreadPool.h`, `tests/src/core/ThreadPoolTest.cpp`, `tests/upstream-modifications.txt` and
+  this report), no model or song state is touched, so undo depth is unchanged. `enqueue` is called from
+  `src/gui/FileSearchJob.cpp:57` only; the diff adds no allocation, lock, wait, I/O, logging or signal to
+  any audio-path function, and the branch selection is `if constexpr` (compile time), so nothing new runs
+  during rendering.
 
 ## Other findings
 
