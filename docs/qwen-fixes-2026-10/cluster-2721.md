@@ -22,62 +22,57 @@ so the round-trip comparisons (`:268`, `:306` at the base commit) could not see 
 clip's own id, and the file's comment claimed a strength it did not have (`:36-39`, "The comparisons
 below neutralise the id and then compare byte for byte, which is the strongest available form").
 
-## Round 2: the reviewer's blocking item (the normalisers themselves)
+## Round 3 (this session): each normaliser claim is observed failing on its own
 
-Sent back: *"The submitted focused tests pass when both normalizers are reverted to their original
-patterns, so they do not detect a recurrence of the normalization defect itself."* Correct - the
-round-trip slots compare two real clips whose ids agree, so they stay green under a broad regex.
+The round-2 RED failed the literal half of the normaliser slot first and returned from the slot, so
+the serialised-bytes half was never observed failing - the same "test proves nothing" shape the
+review sent back. Both halves are now separate slots in both files:
 
-An automatic `qa-fix(2721)` commit on this branch (`c8f3363057`) had already added a first version of
-the missing check. This round makes it load-bearing and shape-faithful, in **both** files that define
-a normaliser:
+- `tests/src/core/ClipSerialisationTest.cpp:268-273` `normalisationPreservesStableIdOnALiteral`, and
+  `:279-297` `normalisationPreservesStableIdOnSerialisedBytes`;
+- `tests/src/core/ClipWarpPersistenceTest.cpp:176-181` and `:187-205`.
 
-- `tests/src/core/ClipSerialisationTest.cpp:264-292` `normalisationPreservesStableId`, moved after
-  `initTestCase` (it now uses the engine) and extended:
-  - on a literal, `withoutJournallingIds()` must return the element with `id="42"` **kept** and the
-    journalling child `id="N"` (`:268-270`);
-  - on the bytes `Clip::saveState()` really writes, two elements that differ **only** in the clip
-    element's id must **not** compare equal (`:279-282`), and two that differ **only** in the
-    journalling child's id must (`:284-289`).
-- `tests/src/core/ClipWarpPersistenceTest.cpp:172-200`: the same three checks through that file's own
-  copy of the helper (`makeClip`, `:181-189`).
+With both normalisers reverted to `id="[0-9]+"`, **all four** fail independently (ctest **8**,
+`test-6-split-red.log`):
 
-Nothing else changed: the normalisers stay journalling-only
-(`tests/src/core/ClipSerialisationTest.cpp:141-147`, `tests/src/core/ClipWarpPersistenceTest.cpp:122-128`),
-the round-trip slots keep their by-value id assertions (`:320`, `:360`; sibling `:230`, `:271`), and
-`aRestoredClipsStableIdIsWrittenBackOnTheNextSave` (`:373`) and
-`aClipsStableIdSurvivesAProjectSaveAndReopen` (`:719`) are untouched from round 1.
+```
+FAIL! : ClipSerialisationTest::normalisationPreservesStableIdOnALiteral()            Loc: ...(272)
+FAIL! : ClipSerialisationTest::normalisationPreservesStableIdOnSerialisedBytes()     Loc: ...(289)
+FAIL! : ClipWarpPersistenceTest::normalisationPreservesStableIdOnALiteral()          Loc: ...(180)
+FAIL! : ClipWarpPersistenceTest::normalisationPreservesStableIdOnSerialisedBytes()   Loc: ...(197)
+0% tests passed, 2 tests failed out of 2
+```
 
-**RED / GREEN on the defect itself** (this is the pair the reviewer asked for):
+and with the normalisers restored the tree at `09a79702fe` is green: ctest **0**
+(`test-8-head-green.log`), 16 passed / 0 failed and 10 passed / 0 failed with both slots `PASS`
+(`test-9-slots-a.log`, `test-9-slots-b.log`).
 
-| Step | Command | Exit |
-|---|---|---|
-| RED | both normalisers reverted to `id="[0-9]+"` (`logs/normaliser-revert.patch`, 4 lines), build, then `ctest -R '^(ClipSerialisationTest\|ClipWarpPersistenceTest)$' --output-on-failure` | build 0, **ctest 8** - `0% tests passed, 2 tests failed out of 2`; both slots report `withoutJournallingIds(xml)` = `"<sampleclip id=\"N\"><journallingObject id=\"N\"/></sampleclip>"` against the expected `id="42"` (`logs/test-2-red.log`) |
-| GREEN | `git apply -R logs/normaliser-revert.patch` (exit 0), build, same ctest | build 0, **ctest 0** - `100% tests passed out of 2` (`logs/test-3-green.log`) |
+## Round 2: the normalisers themselves are pinned
 
-Per-slot proof in the committed tree: `ClipSerialisationTest` 15 passed / 0 failed and
-`ClipWarpPersistenceTest` 9 passed / 0 failed, with `PASS : ...::normalisationPreservesStableId()`
-in both (`logs/test-4-slots-a.log`, `logs/test-4-slots-b.log`).
+- On a literal: `withoutJournallingIds()` must return the element with `id="42"` **kept** and the
+  journalling child `id="N"`.
+- On the bytes `Clip::saveState()` really writes: two elements that differ **only** in the clip
+  element's id must **not** compare equal (`ClipSerialisationTest.cpp:287-289`), and two that differ
+  **only** in the journalling child's id must (`:291-296`).
+- Both normalisers stay journalling-only (`ClipSerialisationTest.cpp:141-147`,
+  `ClipWarpPersistenceTest.cpp:122-128`); the round-trip slots keep their by-value id assertions
+  (`:327`, `:367`; sibling `:237`, `:278`).
 
-## Round 1: the lost-id detection (kept, and its nuance stated)
+## Round 1: the lost-id detection (and its measured nuance)
 
-- `withoutJournallingIds()` now rewrites only `<journallingObject id="N"`; the clip's own `id` stays
-  in the compared bytes.
-- Both round-trip slots assert the clip element's id by value (`:320`, `:360`; sibling `:230`,
-  `:271`).
-- `aRestoredClipsStableIdIsWrittenBackOnTheNextSave` (`:373-400`): a fresh clip wears a different id,
-  `restoreState()` hands the authored one back, the next save writes it again.
-- `aClipsStableIdSurvivesAProjectSaveAndReopen` (`:719-741`): the id is set to 1000, the project is
+- `aRestoredClipsStableIdIsWrittenBackOnTheNextSave` (`ClipSerialisationTest.cpp:380-407`): a fresh
+  clip wears a different id, `restoreState()` hands the authored one back, the next save writes it
+  again.
+- `aClipsStableIdSurvivesAProjectSaveAndReopen` (`:726-748`): the id is set to 1000, the project is
   saved, the file states `id="1000"`, and the clip that comes back from `Song::loadProject()` answers
   with 1000. 1000 is a value the loader cannot re-derive (a load resets the counter,
-  `src/core/Song.cpp:2188`), and the slot is last in the class on purpose.
-
-Nuance, measured and reported rather than hidden: with the finding's own product regression injected
-(`Clip::restoreState()` no longer handing the id back), the **pre-fix** test also fails - an id drift
-changes the content fingerprint (`src/core/ProjectIds.cpp:133-170` hashes every attribute except
-`rev`/`writer`) and `ProjectIds::writeRevision()` (`:336-351`) then stamps `rev`/`writer`, which the
-same comparisons do see. So the escape was latent; with round 2 the defect that caused it (the broad
-regex) is now caught directly, without depending on the revision feature.
+  `src/core/Song.cpp:2188`); the slot is last in the class on purpose.
+- Nuance, measured rather than hidden: with the finding's own product regression injected
+  (`Clip::restoreState()` no longer handing the id back) the **pre-fix** test also fails - an id drift
+  changes the content fingerprint (`src/core/ProjectIds.cpp:133-170` hashes every attribute except
+  `rev`/`writer`), and `ProjectIds::writeRevision()` (`:336-351`) then stamps `rev`/`writer`, which
+  the same comparisons do see. The escape was latent; the normaliser pins above catch the defect
+  directly, without depending on the revision feature.
 
 ## Test matrix (procedure step 3)
 
@@ -85,8 +80,8 @@ regex) is now caught directly, without depending on the revision feature.
 |---|---|
 | Normal round trip, element boundary | `untrimmedClipSerialisesExactlyAsBefore`, `trimmedWindowRoundTrips`, `aRestoredClipsStableIdIsWrittenBackOnTheNextSave` |
 | Normal round trip, project boundary | `aClipsStableIdSurvivesAProjectSaveAndReopen`; `wholeProjectWithAWindowRoundTrips` (window values) |
-| Failure: the normaliser rewrites the clip's id | RED run above - both `normalisationPreservesStableId` slots fail (ctest 8) |
-| Failure: `restoreState()` drops the id | round-1 mutant run, `logs/test-8-red.log` (ctest 8, 4 slots) |
+| Failure: normaliser rewrites the clip's id | RED run `test-6-split-red.log` - all four normaliser slots fail (ctest 8) |
+| Failure: `restoreState()` drops the id | round-1 mutant, `state/runs/2721.r1/logs/test-8-red.log` (ctest 8, 4 slots) |
 | Exhaustion | not applicable: the stable id is a per-project counter with no cap and the assertions compare equality, not a bound. `ProjectIds` saturation stays covered by `StableTrackIdsTest` / `control-stable-ids*.py`, untouched |
 | Reconfiguration (legacy element with no `id`) | product untouched; `Clip::restoreState()`'s `noteLoadAssignment()` branch (`src/core/Clip.cpp:234-236`) and `Song::loadProject`'s id-less clip path (`src/core/Song.cpp:2344-2346`) are unchanged, covered end to end by `tests/control-stable-ids.py` (`ids_assigned`) |
 | Audio thread | no product code changed; nothing added to any render path; the only edits are QtTest sources |
@@ -94,27 +89,30 @@ regex) is now caught directly, without depending on the revision feature.
 
 ## Commands and their EXIT codes
 
-Logs of this round: `/home/kruzzzzy/.config/kads/zene/state/runs/2721.r2/logs`;
-round-1 logs: `/home/kruzzzzy/.config/kads/zene/state/runs/2721.r1/logs`.
+This round's logs: `/home/kruzzzzy/.config/kads/zene/state/runs/2721.r2/logs`;
+round 1: `.../state/runs/2721.r1/logs`.
 
 | # | Command | Exit |
 |---|---|---|
-| 1 | `cmake --build build --target ClipSerialisationTest ClipWarpPersistenceTest -j4`, then `ctest -R '^(ClipSerialisationTest\|ClipWarpPersistenceTest)$' --output-on-failure` (fixed normalisers, new checks) | 0 and 0 (`build-1-green.log`, `test-1-green.log`) |
-| 2 | same build and ctest with both normalisers reverted to `id="[0-9]+"` (patch written by `git diff` to `normaliser-revert.patch`) | 0 and **8** (`build-2-red.log`, `test-2-red.log`) |
+| 1 | `cmake --build build --target ClipSerialisationTest ClipWarpPersistenceTest -j4`, then `ctest -R '^(ClipSerialisationTest\|ClipWarpPersistenceTest)$' --output-on-failure` (after the split, fixed normalisers) | 0 and 0 (`build-5-split-green.log`, `test-5-split-green.log`) |
+| 2 | same build and ctest with both normalisers reverted to `id="[0-9]+"` | 0 and **8** (`build-6-split-red.log`, `test-6-split-red.log`) - four slots fail |
 | 3 | `git apply -R .../normaliser-revert.patch` | 0 |
-| 4 | same build and ctest, normalisers restored | 0 and **0** (`build-3-green.log`, `test-3-green.log`) |
-| 5 | `./build/tests/ClipSerialisationTest` and `./build/tests/ClipWarpPersistenceTest` (per-slot evidence) | 0 (15 passed) and 0 (9 passed) (`test-4-slots-a.log`, `test-4-slots-b.log`) |
-| 6 | round 1, product mutant of the finding's regression, new test | build 0, ctest **8** (`2721.r1/logs/build-7-red.log`, `test-8-red.log`) |
-| 7 | round 1, product restored | build 0, ctest **0** (`2721.r1/logs/build-8-green.log`, `test-9-green.log`) |
-| 8 | round 1, pre-fix test against the same mutant (the nuance) | build 0, ctest **8** (`2721.r1/logs/build-4-mutant-oldtest.log`, `test-5-mutant-oldtest.log`) |
-| 9 | round 1, both tests family run | build 0, ctest 0 (`2721.r1/logs/build-9-family.log`, `test-10-family.log`) |
-| 10 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | see the gate table below / `gates-2.log` |
-| 11 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 2721` | see `submit-check-2.log` |
+| 4 | same build and ctest, normalisers restored | 0 and **0** (`build-7-split-green.log`, `test-7-split-green.log`) |
+| 5 | commit `09a79702fe`, then regenerate `normaliser-revert.patch` against it (helper-only, `git apply -R --check` = 0) and reverse it again | patch write 0, reverse-check 0, reverse-apply 0 |
+| 6 | `cmake --build ... -j4` + `ctest ...` at `09a79702fe` | 0 and **0** (`build-8-head-green.log`, `test-8-head-green.log`) |
+| 7 | `./build/tests/ClipSerialisationTest`, `./build/tests/ClipWarpPersistenceTest` (per slot) | 0 (16 passed) and 0 (10 passed) (`test-9-slots-a.log`, `test-9-slots-b.log`) |
+| 8 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0, eight PASS rows (`gates-3.log`, table below) |
+| 9 | round 2: normalisers reverted, pre-split slot | build 0, ctest **8** (`build-2-red.log`, `test-2-red.log`) |
+| 10 | round 2: restored | build 0, ctest **0** (`build-3-green.log`, `test-3-green.log`) |
+| 11 | round 1: product mutant of the finding's regression | build 0, ctest **8** (`2721.r1/logs/build-7-red.log`, `test-8-red.log`) |
+| 12 | round 1: product restored | build 0, ctest **0** (`build-8-green.log`, `test-9-green.log`) |
+| 13 | round 1: pre-fix test against the same mutant (the nuance) | build 0, ctest **8** (`build-4-mutant-oldtest.log`, `test-5-mutant-oldtest.log`) |
+| 14 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 2721` | run after the commit that carries this report; log `submit-check-3.log` |
 
 ## Gates
 
 ```
-feature-check kads-2721 (base 8e48d6bd3, 4 changed files)
+feature-check kads-2721 (base 8e48d6bd3, 3 changed files)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -127,36 +125,35 @@ RESULT: PASS
 ```
 
 `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> **exit 0**
-(`logs/gates-2.log`).
+(`gates-3.log`).
 
 ## Self-check
 
 **1. The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-This is a test-side fix, so there is no product hunk to reverse; the "product change" here is the
-normaliser itself, which is the code the finding names. Reverting both normalisers to
-`id="[0-9]+"` - the pre-fix code - makes `ctest -R '^(ClipSerialisationTest|ClipWarpPersistenceTest)$'`
-exit **8** (`0% tests passed, 2 tests failed out of 2`, both slots showing `id="N"` on the clip
-element: `test-2-red.log`); restoring them makes it exit **0** (`test-3-green.log`). Round 1 adds the
-second, independent negative control on the product side: `Clip::restoreState()` made to drop the id
-gives ctest **8** with 4 failing slots (`2721.r1/logs/test-8-red.log`) and **0** when restored
-(`test-9-green.log`).
+This is a test-side fix, so the "product change" is the normaliser itself - the code the finding
+names. With both normalisers reverted to `id="[0-9]+"`,
+`ctest -R '^(ClipSerialisationTest|ClipWarpPersistenceTest)$'` exits **8** and all four normaliser
+slots fail (`test-6-split-red.log`); with them restored it exits **0** (`test-7-split-green.log`), and
+again **0** at the committed HEAD `09a79702fe` (`test-8-head-green.log`). The patch is helper-only
+(32 lines) and `git apply -R --check` against that commit exits 0, so the red is replayable. Round 1
+adds the product-side control: `Clip::restoreState()` made to drop the id gives ctest **8** with 4
+failing slots (`2721.r1/logs/test-8-red.log`) and **0** restored (`test-9-green.log`).
 
-**2. The test is deterministic.** No wall clock, no sleeps, no threads, no sockets. The normaliser
-slot injects its own values: a literal element (`id="42"`, journal `id="123"`), and a real clip from
-`Clip::saveState()` cloned with `id = clip->id() + 1` (stable-id case) or with the journalling child's
-id incremented (journal case). The round-trip slots use `setSampleStartFrame`/`setSamplePlayLength`
-and `setId(1000)` against a `QTemporaryDir`. Every assertion compares a value the test authored.
+**2. The test is deterministic.** No wall clock, no sleeps, no threads, no sockets. The literal slot
+compares a fixed string; the serialised-bytes slot clones a real `Clip::saveState()` element and
+changes exactly one attribute (`id = clip->id() + 1`, or the journalling child's id incremented); the
+round-trip slots inject `setSampleStartFrame`/`setSamplePlayLength` and `setId(1000)` against a
+`QTemporaryDir`. Every assertion compares a value the test authored.
 
 **3. The fix is at the cause and complete.** The cause is the two normaliser bodies; both now match
-only the journalling child (`ClipSerialisationTest.cpp:141-147`,
-`ClipWarpPersistenceTest.cpp:122-128`), and both are pinned by their own slot
-(`:264`, `:172`). All four uses of the helpers were checked (two comparison slots per file) and all
-four now assert the clip element's id by value as well. `grep` over `tests/` finds exactly these two
-definitions - no third copy exists.
+only the journalling child (`ClipSerialisationTest.cpp:141-147`, `ClipWarpPersistenceTest.cpp:122-128`)
+and both are pinned by two slots each. All four uses of the helpers were checked (two comparison
+slots per file) and all four assert the clip element's id by value. `grep` over `tests/` finds exactly
+these two definitions - there is no third copy.
 
-**4. No collateral damage.** No product file changed (`git diff --stat` for the whole branch names
-`tests/src/core/ClipSerialisationTest.cpp`, `tests/src/core/ClipWarpPersistenceTest.cpp` and the
-report), so old projects load and render exactly as before; the clip's legacy id-less path is
+**4. No collateral damage.** No product file changed (the branch names
+`tests/src/core/ClipSerialisationTest.cpp`, `tests/src/core/ClipWarpPersistenceTest.cpp` and this
+report), so old projects load and render exactly as before; the legacy id-less clip path is
 untouched. The new assertions add equality checks on values the product already writes; no limit,
 validator or command was added, and no test was skipped or weakened.
 
@@ -172,4 +169,4 @@ the round-1 RED run has the nuance the finding did not state.
 - `ProjectIds::writeRevision` (`src/core/ProjectIds.cpp:336`) is a second detector of an id drift
   through the `rev`/`writer` attributes. Not a defect - it is why the mask was latent.
 - The first version of the normaliser check was added by an automatic `qa-fix(2721)` commit
-  (`c8f3363057`); it is kept, extended and verified here rather than replaced.
+  (`c8f3363057`); it is kept, split and verified here rather than replaced.
