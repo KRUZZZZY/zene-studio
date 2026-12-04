@@ -77,6 +77,21 @@ No product or test file was changed, so there is no regression test and no fix p
 - Gates: feature_check exit 0, all PASS (logs/gates-1.log).
 - Realtime/undo/control commands: untouched; no control command added.
 - Registration: no new or modified product file, so no fork-sources/upstream-modifications entry is needed.
+- ASK "regression test fails without the fix, passes with it": not applicable. There is no fix and no
+  product change to revert, and submit_check reports "claim-only closure".
+- ASK "test is deterministic": not applicable, because no test was added.
+- ASK "fix at the cause and complete, every caller and sibling checked": no fix. For the verdict I
+  checked the siblings that also serialise the session to the temporary directory (render.render
+  `src/core/ControlCommandsProject.cpp:457-460`, render queue `src/core/ControlCommandsRenderQueue.cpp:100-103`,
+  mastering run `src/core/ControlCommandsMasteringRun.cpp:215`, bounce-in-place
+  `src/core/BounceInPlace.cpp:202`). They all use the same `saveProjectFile` path, and evidence points 3-5
+  cover them the same way.
+- ASK "no collateral damage": nothing changed, so old projects load exactly as before.
+- ASK "FALSE-POSITIVE: the code (file:line)": evidence points 1-7 above, mainly
+  `src/core/PathUtil.cpp:222`, `src/core/SampleBuffer.cpp:116`, `src/core/Song.cpp:2096` and
+  `src/core/ControlCommandsRenderStems.cpp:395` with `include/Song.h` default `withResources = false`.
+- submit_check: `python3 .../submit_check.py <worktree> new-p17-28 > .../logs/submit-1.log 2>&1; echo EXIT=$?`
+  gave `EXIT=0`, `RESULT: PASS - submit`.
 - Unverified: I did not run an empirical end-to-end check (a project with a `local:` sample, rendered
   through `render.stems`). The verdict rests on the code path above.
 
