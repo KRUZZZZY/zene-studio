@@ -181,9 +181,15 @@ struct Segmenter
 
 	void close(f_cnt_t at)
 	{
-		if (open && at - current.start >= minFrames) { current.end = at; notes.push_back(current); }
+		// A boundary estimate or a silence edge can precede the open note's start: clamp, so the unsigned
+		// duration never wraps and a note never ends before it starts.
+		const f_cnt_t end = std::max(at, current.start);
+		if (open && end - current.start >= minFrames) { current.end = end; notes.push_back(current); }
 		open = false;
 	}
+
+	//! A boundary estimate may land before the open note began: the next note never starts earlier than that.
+	f_cnt_t notBeforeOpenNote(f_cnt_t frames) const { return open ? std::max(frames, current.start) : frames; }
 
 	f_cnt_t onsetFor(int key, float hz, f_cnt_t at, const float* mono, std::size_t count, std::size_t frame, float gate,
 		int rate, int factor) const
@@ -242,7 +248,8 @@ std::vector<PitchNote> detectNotes(const float* mono, std::size_t count, int rat
 		const float hz = level > gate ? pitchAt(low.data(), total, frame, window, rate / factor) : 0.f;
 		const int key = hz > 30.f && hz < 2000.f ? keyOf(hz) : -1;
 		const f_cnt_t at = static_cast<f_cnt_t>(frame) * factor;
-		const f_cnt_t onset = segmenter.onsetFor(key, hz, at, low.data(), total, frame, gate, rate, factor);
+		const f_cnt_t onset = segmenter.notBeforeOpenNote(
+				segmenter.onsetFor(key, hz, at, low.data(), total, frame, gate, rate, factor));
 		segmenter.feed(key, level, at, onset, hz);
 	};
 

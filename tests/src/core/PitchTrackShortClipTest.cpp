@@ -48,6 +48,18 @@ std::vector<float> tone(double hz, int rate, double seconds)
 	}
 	return out;
 }
+//! Back-to-back tones of @a length frames each, cycling through four pitches, at the analysis rate (no decimation).
+std::vector<float> shortTones(std::size_t length, std::size_t count)
+{
+	constexpr double pitches[] = {220.0, 330.0, 247.0, 392.0};
+	std::vector<float> out(length * count);
+	for (std::size_t i = 0; i < out.size(); ++i)
+	{
+		const double hz = pitches[(i / length) % 4];
+		out[i] = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * hz * static_cast<double>(i) / 11025.0));
+	}
+	return out;
+}
 } // namespace
 
 class PitchTrackShortClipTest : public QObject
@@ -86,6 +98,23 @@ private slots:
 		const std::vector<pitchtrack::PitchNote> notes = pitchtrack::detectNotes(audio.data(), audio.size(), rate);
 		QCOMPARE(notes.size(), std::size_t{1});
 		QCOMPARE(notes.front().key, 69);
+	}
+
+	//! Cluster new-p14-218: a pitch boundary or a silence edge can lie before the open note's start. The
+	//! unsigned duration wrapped, the minimum-length check passed, and a note with end < start came out.
+	void noNoteEndsBeforeItStarts()
+	{
+		for (std::size_t length = 200; length <= 2000; length += 100)
+		{
+			const std::vector<float> audio = shortTones(length, 24);
+			const std::vector<pitchtrack::PitchNote> notes
+				= pitchtrack::detectNotes(audio.data(), audio.size(), 11025, 0.02f, 1);
+			for (const pitchtrack::PitchNote& note : notes)
+			{
+				QVERIFY2(note.end >= note.start, qPrintable(QStringLiteral("length %1: note %2..%3")
+					.arg(length).arg(static_cast<qulonglong>(note.start)).arg(static_cast<qulonglong>(note.end))));
+			}
+		}
 	}
 };
 
