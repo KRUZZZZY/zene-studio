@@ -161,7 +161,7 @@ same field text and the same unchecked boxes with no row.
   empty-include-list case changed. No project, config or save data is read or written, no command,
   undo step, mixer or audio-path code is touched, and nothing was added that could reject a caller -
   `cancel()` is a no-op without a scan, and the branch is entered only when the include list is empty.
-  The three pre-existing tests in the file (`clearingTheQueryCancelsItsScan`,
+  The two pre-existing tests in the file (`clearingTheQueryCancelsItsScan`,
   `queuedResultFromAnOlderSearchIsDiscarded`) and the browser family
   (`BrowserTagMenuTest`, `BrowserDragUrlTest`, `FileBrowserPreviewTeardownTest`) still pass
   (`test-10-green-final-family.log`, 4/4).
