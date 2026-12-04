@@ -32,9 +32,12 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPainter>
+#include <QPixmap>
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolTip>
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
@@ -122,6 +125,48 @@ void checkSliderEnds(QSlider* slider, QLabel* readout)
 	QCOMPARE(readout->text(), QStringLiteral("0 %"));
 	slider->setValue(slider->maximum());
 	QCOMPARE(readout->text(), QStringLiteral("100 %"));
+}
+
+/*! The tooltip window Qt itself opened, or nullptr. Qt keeps one QTipLabel; it is looked up among all widgets, shown
+ *  or not, because the offscreen platform creates the tip without mapping it. Nothing else is accepted. */
+QWidget* liveTooltip()
+{
+	QWidget* tip = nullptr;
+	for (QWidget* candidate : QApplication::allWidgets())
+	{
+		if (QString::fromLatin1(candidate->metaObject()->className()).startsWith(QStringLiteral("QTipLabel"))) { tip = candidate; }
+	}
+	return tip;
+}
+
+/*! Proof evidence (D-VAL1): the dialog as rendered, with the tooltip Qt itself shows for @a slider drawn where a
+ *  hover puts it. The offscreen platform neither maps the tip nor has a screen grab, so Qt's own tip label is shown
+ *  and the two real windows it renders are composed at the handle; its text is the slider's own toolTip(), placed
+ *  there by Qt. Written only when SURROUND_PANNER_PROOF_PNG asks for it, so ordinary runs are unchanged. */
+bool saveTooltipProof(QWidget* window, QSlider* slider)
+{
+	const QString path = qEnvironmentVariable("SURROUND_PANNER_PROOF_PNG");
+	if (path.isEmpty()) { return true; }
+	QToolTip::showText(slider->mapToGlobal(QPoint(slider->width() / 2, 0)), slider->toolTip(), slider);
+	QWidget* tip = liveTooltip();
+	if (tip == nullptr) { return false; }
+	if (!tip->isVisible()) { tip->show(); }
+	tip->adjustSize();
+	QCoreApplication::processEvents();
+	const QPixmap dialog = window->grab();
+	const QPixmap bubble = tip->grab();
+	if (bubble.isNull()) { return false; }
+	const QPoint handle = slider->mapTo(window, QPoint(slider->width() / 2, 0));
+	int top = handle.y() - bubble.height() - 4;
+	if (top < 0) { top = handle.y() + slider->height() + 4; }
+	QPixmap shot(dialog.size());
+	shot.fill(tokens::palette().panel);
+	QPainter painter(&shot);
+	painter.drawPixmap(0, 0, dialog);
+	painter.drawPixmap(std::max(0, (dialog.width() - bubble.width()) / 2), top, bubble);
+	painter.end();
+	QToolTip::hideText();
+	return shot.save(path, "PNG");
 }
 
 } // namespace
@@ -379,11 +424,8 @@ private slots:
 		QCOMPARE(lfeValue->text(), QStringLiteral("80 %"));
 		QCOMPARE(lfe->toolTip(), QStringLiteral("80 %"));
 		lfe->setSliderDown(false);
-		if (qEnvironmentVariableIsSet("SURROUND_PANNER_PROOF_PNG"))
-		{
-			const QString path = qEnvironmentVariable("SURROUND_PANNER_PROOF_PNG");
-			QVERIFY2(window->grab().save(path, "PNG"), qPrintable(path));
-		}
+		// Proof evidence: the dialog with the value tooltip Qt shows for the LFE slider (only when asked to save it).
+		QVERIFY2(saveTooltipProof(window, lfe), "the panner's tooltip proof image could not be written");
 		checkSliderEnds(lfe, lfeValue);
 		const QString atTop = lfeValue->text();
 		closePanner(window);

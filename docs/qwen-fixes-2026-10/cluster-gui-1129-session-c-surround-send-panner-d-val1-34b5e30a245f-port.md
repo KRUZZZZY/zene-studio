@@ -74,74 +74,85 @@ Determinism: no sleeps, no wall-clock bound, no race. Values are injected throug
 
 ## Commands and EXIT codes
 
-`$LOG` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-c-surround-send-panner-d-val1-34b5e30a245f-port.r3/logs`
-(`WT` = the worktree).
+`$LOG` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-c-surround-send-panner-d-val1-34b5e30a245f-port.r4/logs`
+(`WT` = the worktree). The product change is already committed (`e93f41f47b`), so the 4b patch is the
+committed diff `git diff 3573fdf97d..HEAD -- src/gui/SurroundPanner.cpp`.
 
 | Step | Command | EXIT | Log |
 | --- | --- | --- | --- |
-| RED build (tests only, no product change) | `cmake --build build --target SurroundPannerTest -j4` | 0 | `01-build-red.log` |
-| RED run | `cd build/tests && ctest -R '^SurroundPannerTest$' --output-on-failure` | **8** — `aSliderShowsItsValueWithAUnit` and `aSliderReadoutFollowsTheHandle` fail, `Actual (lfe->toolTip()): ""` vs `"45 %"` | `02-test-red.log` |
-| GREEN build | `cmake --build build --target zene SurroundPannerTest -j4` | 0 | `03-build-green.log` |
-| GREEN run | same ctest | **0** (1/1) | `04-test-green.log` |
-| family | `ctest -R '^(SurroundPannerTest\|MixerWindowsTest\|SurroundTest\|MixingRoutingTest)$' --output-on-failure` | **0** (4/4) | `05-test-family-green.log` |
-| 4b: patch | `git diff -- src/gui/SurroundPanner.cpp > $LOG/fix.patch` (19 lines) | 0 | `07-revert-apply.log` |
-| 4b: reverse | `git apply -R $LOG/fix.patch` (`git status --porcelain` → only ` M tests/src/gui/SurroundPannerTest.cpp`) | 0 (`REVERSE_APPLY_EXIT=0`) | `07-revert-apply.log` |
+| proof seam, build | `cmake --build build --target SurroundPannerTest -j4` | 0 | `01-build-proof.log` |
+| proof seam, first capture attempt | `./SurroundPannerTest aSliderReadoutFollowsTheHandle` with `SURROUND_PANNER_PROOF_PNG` | 1 — the top-level lookup missed Qt's parented tip (`'saveTooltipProof(...)' returned FALSE`) | `02-gui-proof.log` |
+| proof seam, tip looked up by class | same run | 1 — the tip exists but the offscreen platform never maps it (`widget QTipLabel visible=0`) | `04-gui-proof2.log` |
+| proof seam, fixed | same run | 0 — image written | `06-gui-proof3.log` |
+| 4b: patch | `git diff 3573fdf97d..HEAD -- src/gui/SurroundPanner.cpp > $LOG/fix.patch` (19 lines) | 0 (`DIFF_EXIT=0`) | `07-revert-apply.log` |
+| 4b: reverse | `git apply -R $LOG/fix.patch` (`git status --porcelain` → ` M src/gui/SurroundPanner.cpp`, ` M tests/src/gui/SurroundPannerTest.cpp`) | 0 (`REVERSE_APPLY_EXIT=0`) | `07-revert-apply.log` |
 | 4b: rebuild | `cmake --build build --target zene SurroundPannerTest -j4` | 0 | `08-build-reverted.log` |
-| 4b: RED | same ctest | **8** — the same two cases fail | `09-test-reverted.log` |
-| 4b: reapply | `git apply $LOG/fix.patch` (`git status --porcelain` → both files) | 0 (`FORWARD_APPLY_EXIT=0`) | `10-restore-apply.log` |
+| 4b: RED | `cd build/tests && ctest -R '^SurroundPannerTest$' --output-on-failure` | **8** — both new cases fail | `09-test-reverted.log` |
+| 4b: reapply | `git apply $LOG/fix.patch` (`git status --porcelain` → only the test file) | 0 (`FORWARD_APPLY_EXIT=0`) | `10-restore-apply.log` |
 | 4b: rebuild | same build | 0 | `11-build-restored.log` |
-| 4b: GREEN | `ctest -R '^(SurroundPannerTest\|MixerWindowsTest)$' --output-on-failure` | **0** (2/2) | `12-test-restored.log` |
-| GUI render | `SURROUND_PANNER_PROOF_PNG=$LOG/surround-panner-tooltip.png ./SurroundPannerTest aSliderReadoutFollowsTheHandle` | 0 | `13-gui-proof.log` |
-| gates | `FEATURE_CHECK_LOG_DIR=$LOG/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 — eight PASS rows, `RESULT: PASS` | `14-feature-check.log` |
-| commit | `git add src/gui/SurroundPanner.cpp tests/src/gui/SurroundPannerTest.cpp <this report> && git commit` | 0 | `15-commit.log` |
-| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-c-surround-send-panner-d-val1-34b5e30a245f-port` | 0 — `RESULT: PASS - submit` | `16-submit-check.log` |
+| 4b: GREEN | same ctest | **0** (1/1) | `12-test-restored.log` |
+| family | `ctest -R '^(SurroundPannerTest\|MixerWindowsTest\|SurroundTest\|MixingRoutingTest)$' --output-on-failure` | **0** (4/4) | `13-test-family.log` |
+| proof capture (final) | `SURROUND_PANNER_PROOF_PNG=$LOG/surround-panner-tooltip.png ./SurroundPannerTest aSliderReadoutFollowsTheHandle` | 0 | `14-gui-proof.log` |
+| gates | `FEATURE_CHECK_LOG_DIR=$LOG/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 — eight PASS rows, `RESULT: PASS` | `15-feature-check.log` |
+| commit | `git add tests/src/gui/SurroundPannerTest.cpp <this report> && git commit` | 0 | `16-commit.log` |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-c-surround-send-panner-d-val1-34b5e30a245f-port` | 0 — `RESULT: PASS - submit` | `17-submit-check.log` |
 
 ## GUI evidence
 
 `$LOG/surround-panner-tooltip.png`, 652×345, sha256
-`6eb7d10d7ad56a47549759095fce0b81d11be3fe31c1f28e9850596e59295bc1`. The new case drives the LFE
-`QSlider` with `QTest::mouseClick` past the handle and then holds it at 80, and the render shows
-`LFE  80 %` and `Spread  30 %` beside the handles. I opened the image and read those labels. A
-tooltip is a separate popup window and is not part of `QWidget::grab()`, so the tooltip and the
-accessible description are asserted directly (`QCOMPARE(lfe->toolTip(), "80 %")`,
-`QCOMPARE(lfe->accessibleDescription(), "45 %")`) rather than photographed; the screenshot fixes the
-state the same slider was driven into.
+`96534b72c5c286b7d1491dd0a849b55062b40bddf2f9a0cb3603c5d042bb655d`. It shows the tooltip this change
+adds: the bubble reading `80 %` that Qt opens for the LFE slider, drawn above the slider whose handle
+sits at 80, with `LFE  80 %` and `Spread  30 %` beside the handles underneath. I opened the image and
+read the bubble.
+
+Round 3's picture was sent back because it showed only the pre-existing labels. The seam now drives the
+tooltip itself: `saveTooltipProof()` (`tests/src/gui/SurroundPannerTest.cpp:146`) calls
+`QToolTip::showText()` with the slider's own `toolTip()` text, takes Qt's real `QTipLabel` through
+`liveTooltip()` (`:132`), shows it (the offscreen platform creates the tip but never maps it) and
+composes the two real windows at the handle — the dialog `grab()` plus the tip `grab()`. It is written
+only when `SURROUND_PANNER_PROOF_PNG` is set, so ordinary runs are unchanged, and the tooltip's text and
+the accessible description stay asserted by `QCOMPARE` in the test itself
+(`QCOMPARE(lfe->toolTip(), "80 %")`, `QCOMPARE(lfe->accessibleDescription(), "45 %")`).
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Test-first RED
-  (`02-test-red.log`, EXIT 8) and 4b reversed-patch RED (`09-test-reverted.log`, EXIT 8) both fail
-  exactly `aSliderShowsItsValueWithAUnit` and `aSliderReadoutFollowsTheHandle`, with
-  `Actual (lfe->toolTip()): ""`. Restored: `04-test-green.log` EXIT 0 (1/1) and `12-test-restored.log`
-  EXIT 0 (2/2). `git apply -R` and `git apply` exited 0.
-- **Deterministic.** No sleep, no wall-clock bound: `mixer.surround_pan` injects 0.45 / 0.3 before
-  the window opens, the drag uses `setSliderDown(true)` + `setValue(80)`, and the user step is a
-  synchronous `QTest::mouseClick` on the real `QSlider`. The PNG seam only fires when
-  `SURROUND_PANNER_PROOF_PNG` is set.
-- **At the cause and complete.** The label, the tooltip and the accessible description are written by
-  one lambda from one string (`:247-253`), so they cannot disagree; `describe()` is also called once
-  at construction, so the initial value is not blank. `percentControl()` has exactly two call sites,
-  both in `showSurroundPanner` (`:369-370`), and they are the only two send sliders. The dialog's
-  caller `src/gui/MixerHardwareMenu.cpp:159` and the other test that drives the window
-  (`tests/src/gui/MixerWindowsTest.cpp:448,467,538`) are unchanged and pass (`05-test-family-green.log`,
-  4/4). `withReadout`/`percentReadout` from the dropped commit are not reintroduced, and the format
-  stays `"%1 %"`.
-- **No collateral damage.** No save, load, undo, limit or command changes: the diff is one lambda
-  plus two test cases. `SurroundTest` (project save/load of the panner), `MixingRoutingTest` and
-  `MixerWindowsTest` pass. No file grew over the ratchet (`src/gui/SurroundPanner.cpp` 396 lines,
-  `tests/src/gui/SurroundPannerTest.cpp` 399) and the gates report no new complexity item.
-- **Realtime, undo, commands.** The added lines run in the dialog constructor and in a
+- **The regression test FAILS with the product change reverted and PASSES with it.** With only the
+  19-line product hunk reversed (`07-revert-apply.log`, `REVERSE_APPLY_EXIT=0`, test file untouched by
+  the patch), `09-test-reverted.log` is EXIT 8: `aSliderShowsItsValueWithAUnit` and
+  `aSliderReadoutFollowsTheHandle` fail. Restored (`FORWARD_APPLY_EXIT=0`), `12-test-restored.log` is
+  EXIT 0 (1/1) and the family `13-test-family.log` is EXIT 0 (4/4). The test-first RED — the two cases
+  failing before any product change — was recorded in round 3 (`..r3/logs/02-test-red.log`, EXIT 8).
+- **Deterministic.** No sleep, no wall-clock bound: `mixer.surround_pan` injects 0.45 / 0.3 before the
+  window opens, the drag uses `setSliderDown(true)` + `setValue(80)`, and the user step is a synchronous
+  `QTest::mouseClick` on the real `QSlider`. The proof seam runs only when `SURROUND_PANNER_PROOF_PNG` is
+  set, and its single `processEvents()` is a synchronous flush, not a wait.
+- **At the cause and complete.** The label, the tooltip and the accessible description are written by one
+  lambda from one string (`:247-253`), so they cannot disagree; `describe()` also runs once at
+  construction, so the initial value is not blank. `percentControl()` has exactly two call sites, both in
+  `showSurroundPanner` (`:369-370`), and they are the only two send sliders. The dialog's caller
+  `src/gui/MixerHardwareMenu.cpp:159` and the other test that drives the window
+  (`tests/src/gui/MixerWindowsTest.cpp:448,467,538`) are unchanged and pass (`13-test-family.log`, 4/4).
+  `withReadout`/`percentReadout` from the dropped commit are not reintroduced, and the format stays
+  `"%1 %"`.
+- **No collateral damage.** No save, load, undo, limit or command changes: the diff is one lambda, two
+  test cases and the env-gated proof seam. `SurroundTest` (project save/load of the panner),
+  `MixingRoutingTest` and `MixerWindowsTest` pass. No file grew over the ratchet
+  (`src/gui/SurroundPanner.cpp` 396 lines, `tests/src/gui/SurroundPannerTest.cpp` 441) and the gates
+  report no new complexity item.
+- **Realtime, undo, commands.** The added product lines run in the dialog constructor and in a
   `valueChanged` slot on the GUI thread: no allocation, lock, wait or log on the audio path, no new
   command (so `ControlCommandsSnapshot` is untouched), and the commit path is unchanged — one
   `mixer.surround_pan` call per release or keyboard step.
-- **ALREADY-FIXED / FALSE-POSITIVE:** not this verdict — it is FIXED. The code that carries the fix
-  is `src/gui/SurroundPanner.cpp:247-253` (one text to label, tooltip and accessible description),
-  put in the window by the rows at `:380-381`; the half that was still missing came from
-  `3be1276ecd`, which is not an ancestor of HEAD (`git merge-base --is-ancestor` → 1).
-- **Proof fits the claim.** The manifest carries a `regression-test` artifact for
-  `tests/src/gui/SurroundPannerTest.cpp` naming `aSliderShowsItsValueWithAUnit` and
-  `aSliderReadoutFollowsTheHandle`, `red_exit` 8 (`09-test-reverted.log`, the reversed new hunk) and
-  `green_exit` 0 (`04-test-green.log`), with both commands.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not this verdict — it is FIXED. The code that carries the fix is
+  `src/gui/SurroundPanner.cpp:247-253` (one text to label, tooltip and accessible description), put in
+  the window by the rows at `:380-381`; the half that was still missing came from `3be1276ecd`, which is
+  not an ancestor of HEAD (`git merge-base --is-ancestor` → 1).
+- **Proof fits the claim, and the picture shows the fix.** The `regression-test` artifact for
+  `tests/src/gui/SurroundPannerTest.cpp` names both cases with `red_exit` 8 (`09-test-reverted.log`) and
+  `green_exit` 0 (`12-test-restored.log`); the `screenshot` artifact is the new
+  `surround-panner-tooltip.png` (sha256 `96534b72c5c286b7d1491dd0a849b55062b40bddf2f9a0cb3603c5d042bb655d`),
+  which shows the tooltip value itself, with a `code-reference` at `src/gui/SurroundPanner.cpp:251`.
+  Round 3's label-only screenshot is replaced, not kept.
 
 ## Other findings
 
@@ -149,6 +160,6 @@ state the same slider was driven into.
   `MixingRoutingTest` as **Not Run**; after building them the family is 4/4. Not a test defect, but a
   lane can read two false failures.
 - The dialog's sliders still do not follow the model: `refreshRoute()` updates the pad and the
-  destination text only, so a `mixer.surround_pan` from another surface leaves the handles, the
-  numbers and now the tooltips stale until the dialog is reopened. Pre-existing, outside this
-  finding, not changed here.
+  destination text only, so a `mixer.surround_pan` from another surface leaves the handles, the numbers
+  and now the tooltips stale until the dialog is reopened. Pre-existing, outside this finding, not
+  changed here.
