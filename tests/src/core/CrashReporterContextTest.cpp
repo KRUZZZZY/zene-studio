@@ -183,6 +183,7 @@ private slots:
 			"module[1]=0x2000 0x3000 0x2000 /a/second\n";
 		const ReportContext context = parseReportContext(synthetic(
 			"frames=2\nframe[0]=0x2000\nframe[1]=0x2000\n", modules));
+		QCOMPARE(int(context.frames.size()), 2);
 		QCOMPARE(QString::fromStdString(context.frames[0].module), QStringLiteral("second"));
 		QCOMPARE(QString::fromStdString(context.frames[1].module), QStringLiteral("first"));
 	}
@@ -196,6 +197,7 @@ private slots:
 		const ReportContext after = parseReportContext(annotated);
 		QVERIFY(!before.resolved);
 		QVERIFY(after.resolved);
+		QCOMPARE(int(before.frames.size()), 1);
 		QCOMPARE(int(after.frames.size()), 1);
 		QCOMPARE(after.frames[0].address, before.frames[0].address);
 		QCOMPARE(after.frames[0].module, before.frames[0].module);
