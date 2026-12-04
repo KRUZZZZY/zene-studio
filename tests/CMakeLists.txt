@@ -4313,6 +4313,19 @@ target_compile_definitions(ControlHostedDeviceCatalogueTest PRIVATE
 	LMMS_FAKE_HOSTS_DIR="${CMAKE_CURRENT_BINARY_DIR}/fake-hosts")
 set_target_properties(ControlHostedDeviceCatalogueTest PROPERTIES ENABLE_EXPORTS ON)
 
+# Supply a valid LADSPA effect even on machines without system LADSPA plugins.
+add_library(catalogue_ladspa_fixture MODULE src/plugins/PartialInitFailureLadspa.cpp)
+target_include_directories(catalogue_ladspa_fixture PRIVATE "${CMAKE_SOURCE_DIR}/include")
+if(MSVC)
+	target_link_options(catalogue_ladspa_fixture PRIVATE /EXPORT:ladspa_descriptor)
+endif()
+set_target_properties(catalogue_ladspa_fixture PROPERTIES
+	LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/catalogue-ladspa-fixture"
+	RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/catalogue-ladspa-fixture")
+target_compile_definitions(ControlHostedDeviceCatalogueTest PRIVATE
+	CATALOGUE_LADSPA_FIXTURE_PATH="$<TARGET_FILE:catalogue_ladspa_fixture>")
+add_dependencies(ControlHostedDeviceCatalogueTest catalogue_ladspa_fixture)
+
 # The proof's own wiring: the fixture directory it points LMMS_PLUGIN_DIR at,
 # the module built before ctest runs, and the exports a plug-in module
 # resolves its LMMS symbols from at load time (the zene executable and the
