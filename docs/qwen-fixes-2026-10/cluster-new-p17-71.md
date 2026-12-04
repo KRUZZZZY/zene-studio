@@ -123,7 +123,7 @@ file is changed by this unit.
   on the window being normal *before* the click (and on gdb's backtrace of who restored it).
 - **The fix is at the cause and complete: every caller and sibling of what you changed was checked and
   stays consistent.** Nothing is changed. For the record, the code does not lack a restore pattern
-  elsewhere: `src/gui/shell/ShellFloating.cpp:324-331` (`Shell::raiseFloating`) calls `showNormal()` on a
+  elsewhere: `src/gui/shell/ShellFloating.cpp:323-332` (`Shell::raiseFloating`) calls `showNormal()` on a
   minimized floating panel before `show()/raise()/activateWindow()`, so the sibling contract the finding
   asks for already exists in this tree where a floating window really can be minimized.
 - **No collateral damage: old projects and saved data still load as before, and any limit or check you
