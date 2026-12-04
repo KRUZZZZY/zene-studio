@@ -141,9 +141,9 @@ RESULT: PASS
 
 The first run (`gates-1.log`, GATES_EXIT=1) failed file-length with `NEW: new file over 500 lines:
 tests/src/gui/ArrangerTimelineTestParts1.h (501)`; after moving the test to Parts2 the file-length gate passed alone
-(`gates-6-file-length.log`, EXIT 0) and the full table above passed. Registration: no product file was added and no
-inherited file changed (the touched product file is a fork file already in `tests/fork-sources.txt`), so the list files
-are untouched.
+(`gates-6-file-length.log`, EXIT 0) and the full table above passed. The same table was run again on the committed tree
+(`gates-8.log`): every gate PASS, `GATES_EXIT=0`. Registration: no product file was added and no inherited file changed
+(the touched product file is a fork file already in `tests/fork-sources.txt`), so the list files are untouched.
 
 ## Self-check
 
@@ -162,6 +162,9 @@ are untouched.
   description string plus the test. Old projects load exactly as before; nothing that could reject another caller was
   added.
 - **ALREADY-FIXED / FALSE-POSITIVE item.** Not applicable: the verdict is FIXED.
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <WT> new-p17-214`: every item PASS,
+  `RESULT: PASS - submit`, `SUBMIT_EXIT=0` (`submit-2.log`); commits on the branch, working tree clean, the report's
+  verdict, the changed tests and the gates are the items it checked, and the five ASK items are the bullets above.
 
 ## Other findings
 
