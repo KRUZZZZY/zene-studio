@@ -181,6 +181,21 @@ so neither list file changed.
 
 ## Self-check
 
+Completion check (`logs/submit-1.log`, committed as this report's first revision):
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT new-p8-95   # EXIT=0
+PRE-SUBMIT CHECK for new-p8-95
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p8-95.md
+  PASS  tests added or changed - tests/src/core/UndoBoundsTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The five ASK items that check printed, answered in order:
+
 1. **The regression test FAILS with the product change reverted and PASSES with it.**
    Reverted (`git apply -R logs/fix.patch`, EXIT=0, rebuilt EXIT=0, `logs/test-9.log`): **EXIT=8** with
    `FAIL! : UndoBoundsTest::anAbsentCoalescingTargetIsNotTheValueZero() … (plugin.param_set:ch-1:fx-2:0:0
