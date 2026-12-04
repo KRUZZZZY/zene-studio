@@ -36,7 +36,7 @@ stored label is not the text the button shows. The junk stays in the config file
 - `src/gui/ControlCommandsLayouts.cpp:273-287` - `headerChoicesProblem(const QJsonObject&)`: every
   `hidden` entry is a string, and every `extra` entry passes `extraButtonProblem`.
 - `src/gui/ControlCommandsLayouts.cpp:293-296` - `setHeader` returns `invalid_args` with that reason
-  before it reads or writes anything (`got through`).
+  before it reads or writes anything.
 
 Kept deliberately:
 
@@ -137,6 +137,10 @@ binary.
   PASS  file-length             no new item in your files
 RESULT: PASS
 ```
+
+This table is `gate-01-feature-check.log`, run before the report file existed. After the commit,
+`submit_check.py` re-ran the same gates and reported `PASS gates (feature_check.py)`
+(`logs/submit-02-after-commit.log`, SUBMIT_EXIT=0).
 
 Registration: `src/gui/ControlCommandsLayouts.cpp` is already fork-new in `tests/fork-sources.txt:2396`;
 `tests/control-customisation.py` is an existing fork test (no new file). No `tests/upstream-modifications.txt`
