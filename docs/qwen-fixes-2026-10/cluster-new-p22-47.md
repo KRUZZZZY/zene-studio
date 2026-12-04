@@ -39,14 +39,14 @@ Evidence (every line read this session, at `HEAD` = `8e48d6bd35`, the branch com
    `include/OutOfProcessHosting.h:108` `QString client; //!< client executable name, empty
    when the family has none`.
 2. **The only table.** `src/core/OutOfProcessHosting.cpp:77` `buildFamilies()` is one
-   unconditional initializer list (`:79` `return {` ... `:136` `};`), with no
+   unconditional initializer list (`:79` `return {` ... `:139` `};`, function closes at `:140`), with no
    preprocessor conditional anywhere in it (checked this session). Exactly two rows are
    `AlwaysSeparate`, and both name a client executable:
    `:87` and `:92` `Availability::AlwaysSeparate, QString::fromLatin1(Vst2ClientToken)`,
    with `Vst2ClientToken = "RemoteVstPlugin"` at `:67`. The one `ClientAvailable` row
    names `"RemoteZynAddSubFx"` (`:81`). Every other row is `NoClientInBuild` with
    `QString()`. So `AlwaysSeparate` and an empty client never co-occur in the table.
-3. **The only readers of that table.** `families()` (`:168-172`) returns it;
+3. **The only readers of that table.** `families()` (`:168-173`) returns it;
    `familyFor()` (`:175-192`) either returns a row unchanged (`:179`) or builds
    `Family unknown;` (`:185`), sets `availability = NoClientInBuild` (`:188`) and leaves
    `client` default-constructed, i.e. empty. There is no setter and no other producer of
@@ -56,7 +56,7 @@ Evidence (every line read this session, at `HEAD` = `8e48d6bd35`, the branch com
    `availability == NoClientInBuild` (`:155-158`) and refuses the in-process direction for
    `AlwaysSeparate` (`:165-170`). The read side only consults the crash record when the
    client is non-empty (`src/core/ControlCommandsOutOfProcessSupport.cpp:239`, `:262`,
-   `:301`), reports `RefusedNoClient` only for `NoClientInBuild` (`:250-253`), and
+   `:301`), reports `RefusedNoClient` only for `NoClientInBuild` (`:249-252`), and
    `familyRecord()` returns a default record for an empty client (`:102-107`). No caller
    in the group pairs `AlwaysSeparate` with an empty client.
 5. **Even in the hypothetical, nothing unsafe happens.** With an empty client,
@@ -75,14 +75,14 @@ also why no regression test can exist for it (see the test matrix).
 
 The two existing oop tests were built and run this session:
 
-- `tests/src/core/OutOfProcessHostTest.cpp:146-187` `familiesAreClassifiedHonestly` -
+- `tests/src/core/OutOfProcessHostTest.cpp:146-190` `familiesAreClassifiedHonestly` -
   asserts that each `AlwaysSeparate` (VST2) family carries `Vst2Client` (`:158-163`) and
   that each empty-client family is `NoClientInBuild` (`:167-180`). PASS, and it reports
   15 classified families (`logs/test-3.log`).
-- `tests/src/core/OutOfProcessHostTest.cpp:353-361` `restartWithoutAClientIsRefused` -
+- `tests/src/core/OutOfProcessHostTest.cpp:343-361` `restartWithoutAClientIsRefused` -
   drives `oop.restart` on a device whose family has no client and asserts
   `errorKind == Refused`. PASS, not skipped (`logs/test-3.log`).
-- `tests/src/core/OutOfProcessHostTest.cpp:292-341` `aFamilyWithNoClientIsRefusedTyped` -
+- `tests/src/core/OutOfProcessHostTest.cpp:292-339` `aFamilyWithNoClientIsRefusedTyped` -
   the same refusal through `oop.set_mode`, quoting the family's own reason. PASS
   (`logs/test-3.log`).
 - `tests/src/core/OutOfProcessHostClientLoopTest.cpp` - the normal path: a real
@@ -97,7 +97,7 @@ The two existing oop tests were built and run this session:
 | failure (no client) | a device whose family ships none | `restartWithoutAClientIsRefused` - green, `logs/test-3.log`; the refusal names the family |
 | the finding's state (`AlwaysSeparate` + empty client) | a way to make `familyFor()` answer that pair | **missing by construction**: the table has no such row (`OutOfProcessHosting.cpp:87`, `:92` carry the token), the fallback is `NoClientInBuild` (`:188`), and nothing outside `families()`/`familyFor()` creates a `Family`. A test would have to edit the product's family table to create the state, which is the bug being tested - not a regression test |
 | exhaustion | the crash-loop bound | covered by `OutOfProcessHostClientLoopTest` (three deaths, then a typed refusal) - green |
-| reconfiguration | a build option that empties an `AlwaysSeparate` family's client | none exists: `buildFamilies()` has no conditional (`OutOfProcessHosting.cpp:77-136`) |
+| reconfiguration | a build option that empties an `AlwaysSeparate` family's client | none exists: `buildFamilies()` has no conditional (`OutOfProcessHosting.cpp:77-140`) |
 | audio thread | n/a | the handler runs on the control thread and this report changes no code; nothing new can run anywhere |
 | platform builds | n/a | no change; the touched-free code is plain `QString`/`QVector`, already built for Qt 5.15 and Qt 6 |
 
@@ -152,7 +152,7 @@ sibling-command question, which the check only asks when a command file changed)
    `ControlCommandsSnapshot` canary is untouched (no command added or changed).
 5. **FALSE-POSITIVE evidence:** `include/OutOfProcessHosting.h:92-97` and `:108` (the
    contract), `src/core/OutOfProcessHosting.cpp:67`, `:87`, `:92` (the token on both
-   `AlwaysSeparate` rows), `:77-136` (no conditionals in the table), `:175-192` (the
+   `AlwaysSeparate` rows), `:77-140` (no conditionals in the table), `:175-192` (the
    fallback is `NoClientInBuild`), `src/core/ControlCommandsOutOfProcessEdit.cpp:226-230`
    (the guard), plus the passing runtime checks `familiesAreClassifiedHonestly` and
    `restartWithoutAClientIsRefused` (`logs/test-3.log`).
