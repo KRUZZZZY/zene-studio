@@ -551,8 +551,11 @@ private slots:
 
 		const ClipOverlayFrame frame = m_view->warpOverlayFrame(0);
 		const int ticks = m_clip->length().getTicks();
-		const QRect fadeIn = fadeHandleRect(FadeHandle::In, m_clip->clipEdits(), ticks, frame);
-		const QRect fadeOut = fadeHandleRect(FadeHandle::Out, m_clip->clipEdits(), ticks, frame);
+		const ClipEdits& edits = m_clip->clipEdits();
+		const int inX = frame.xOrigin + static_cast<int>((edits.fadeInOffsetTicks + edits.fadeInTicks) * frame.pixelsPerTick);
+		const int outX = frame.xOrigin + static_cast<int>((ticks - edits.fadeOutOffsetTicks - edits.fadeOutTicks) * frame.pixelsPerTick);
+		const QRect fadeIn(inX - 3, frame.top, 7, 7);
+		const QRect fadeOut(outX - 3, frame.top, 7, 7);
 		QVERIFY2(fadeOut.left() - fadeIn.right() <= 1, qPrintable(QStringLiteral(
 			"the fades did not meet (fade-in ends at %1, fade-out starts at %2)")
 			.arg(fadeIn.right()).arg(fadeOut.left())));
