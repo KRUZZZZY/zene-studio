@@ -835,6 +835,8 @@ private slots:
 		QVERIFY2(risky.warningText().contains(QStringLiteral("cannot be undone")), qPrintable(risky.warningText()));
 		QVERIFY(resultSummary({{QStringLiteral("gain_db"), -3}, {QStringLiteral("rows"), QJsonArray{QJsonObject{}}}})
 			.contains(QStringLiteral("Gain (dB): -3 dB")));
+		QVERIFY(resultSummary({{QStringLiteral("poll"), QStringLiteral("workflow.status")}})
+			.contains(QStringLiteral("workflow.status")));
 	}
 
 	void theListDialogMapsARowOntoAnotherCommand()
