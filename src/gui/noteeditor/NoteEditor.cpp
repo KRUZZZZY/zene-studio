@@ -256,6 +256,7 @@ void NoteEditor::cancelGestures()
 
 void NoteEditor::refresh()
 {
+	const NoteFold previousFold = m_state.grid.fold();
 	std::vector<int> used;
 	if (m_state.clip != nullptr)
 	{
@@ -268,6 +269,12 @@ void NoteEditor::refresh()
 		for (const int key : TrackKeyNames::instance().names(m_state.clip->getTrack()->id()).keys()) { named.push_back(key); }
 	}
 	m_state.grid.setNamedKeys(named);
+	// Both lists contribute to drum rows; do not lose the fold between updating them.
+	if (previousFold == NoteFold::Drums && m_state.grid.fold() == NoteFold::None)
+	{
+		m_state.grid.setFold(NoteFold::Drums);
+	}
+	if (previousFold != m_state.grid.fold()) { setFold(m_state.grid.fold()); }
 	showClipTitle(m_clipLabel, m_state.clip);  // a rename is a dataChanged too
 	m_canvas->clipChanged();
 	emit stateChanged();

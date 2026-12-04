@@ -442,6 +442,58 @@ private slots:
 		delete empty;
 	}
 
+	void switchingToAnEmptyClipClearsTheActiveFoldButton()
+	{
+		m_editor->resize(1600, 800);
+		QCoreApplication::processEvents();
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to used keys"));
+		QVERIFY(fold != nullptr);
+		QTest::mouseClick(fold, Qt::LeftButton);
+		QVERIFY(fold->isChecked());
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Used);
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		m_editor->setClip(empty);
+		QCOMPARE(m_editor->state().grid.rowCount(), 128);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::None);
+		QVERIFY(!fold->isChecked());
+		m_editor->setClip(m_clip);
+		delete empty;
+	}
+
+	void drumFoldSurvivesWhenNamedKeysArriveAsTheClipChanges()
+	{
+		m_editor->setFold(NoteFold::Drums);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Drums);
+		const QString track = control::trackIdOf(m_track);
+		QVERIFY(invoke(QStringLiteral("key_names.preset"), {{QStringLiteral("track"), track}, {QStringLiteral("preset"), QStringLiteral("gm_drums")}}).ok);
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		m_editor->setClip(empty);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Drums);
+		QCOMPARE(m_editor->state().grid.rowCount(), 47);
+		m_editor->setClip(m_clip);
+		delete empty;
+		QVERIFY(invoke(QStringLiteral("key_names.preset"), {{QStringLiteral("track"), track}, {QStringLiteral("preset"), QStringLiteral("none")}}).ok);
+	}
+
+	void clearingTheScaleClearsTheActiveFoldButton()
+	{
+		QVERIFY(invoke(QStringLiteral("scale.set"), {{QStringLiteral("scale"), QStringLiteral("Major")}}).ok);
+		QTimer* tick = nullptr;
+		for (QTimer* timer : m_editor->findChildren<QTimer*>()) { if (timer->interval() == 33) { tick = timer; } }
+		QVERIFY(tick != nullptr);
+		QMetaObject::invokeMethod(tick, "timeout");
+		m_editor->setFold(NoteFold::Scale);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to scale"));
+		QVERIFY(fold != nullptr);
+		QVERIFY(fold->isChecked());
+		QVERIFY(invoke(QStringLiteral("scale.set"), {{QStringLiteral("scale"), QString()}}).ok);
+		QMetaObject::invokeMethod(tick, "timeout");
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::None);
+		QVERIFY(!fold->isChecked());
+	}
+
 	void theVelocityLaneDrawsAndIsOneUndo()
 	{
 		m_editor->setLane(NoteLane::Velocity);

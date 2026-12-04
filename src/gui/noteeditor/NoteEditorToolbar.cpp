@@ -442,7 +442,9 @@ void NoteEditor::readScale()
 	std::array<bool, 12> bits{};
 	for (int i = 0; i < 12 && i < mask.size(); ++i) { bits[static_cast<std::size_t>(i)] = mask.at(i) == QLatin1Char('1'); }
 	const bool set = state.value(QStringLiteral("scale_set")).toBool();
+	const NoteFold previousFold = m_state.grid.fold();
 	m_state.grid.setScaleMask(set ? bits : std::array<bool, 12>{}, state.value(QStringLiteral("root")).toInt());
+	if (previousFold != m_state.grid.fold()) { setFold(m_state.grid.fold()); }
 	m_state.scaleName = set ? QStringLiteral("%1 %2").arg(state.value(QStringLiteral("root_name")).toString(),
 		state.value(QStringLiteral("scale")).toString()) : QString();
 	emit stateChanged();
