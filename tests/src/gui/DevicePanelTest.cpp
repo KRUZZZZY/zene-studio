@@ -114,18 +114,65 @@ ControlResult run(const QString& id, const QJsonObject& args = QJsonObject{})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-//! Load the first effect this host can load onto @a target; its fx-<n>, or empty.
-QString loadAnEffect(const QString& target)
+//! Load the first effect this host can load onto @a target (parallel chain @a chain of a channel's rack);
+//! its fx-<n>, or empty.
+QString loadAnEffect(const QString& target, int chain = 0)
 {
 	for (const QJsonValue& device : run(QStringLiteral("plugin.list"), {{QStringLiteral("kind"), QStringLiteral("effect")},
 		{QStringLiteral("loadable_only"), true}}).result.value(QStringLiteral("devices")).toArray())
 	{
-		const ControlResult loaded = run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), target},
-			{QStringLiteral("device"), device.toObject().value(QStringLiteral("id")).toString()}});
+		QJsonObject args{{QStringLiteral("target"), target},
+			{QStringLiteral("device"), device.toObject().value(QStringLiteral("id")).toString()}};
+		if (chain > 0) { args.insert(QStringLiteral("chain"), chain); }
+		const ControlResult loaded = run(QStringLiteral("plugin.load"), args);
 		if (loaded.ok) { return loaded.result.value(QStringLiteral("id")).toString(); }
 	}
 	return QString();
 }
+
+//! A modulator made over the command surface: its modulator-<n> id, or empty when refused.
+QString newModulator(const QString& name)
+{
+	return run(QStringLiteral("modulator.create"), {{QStringLiteral("name"), name}, {QStringLiteral("rate"), 2.0}})
+		.result.value(QStringLiteral("modulator")).toString();
+}
+
+//! modulator.get_state's entry for @a id, or an empty object.
+QJsonObject modulatorState(const QString& id)
+{
+	for (const QJsonValue& value : run(QStringLiteral("modulator.get_state")).result
+		.value(QStringLiteral("modulators")).toArray())
+	{
+		if (value.toObject().value(QStringLiteral("id")).toString() == id) { return value.toObject(); }
+	}
+	return {};
+}
+
+//! The tooltip @a card shows on its @a parameter line: what a hover there says.
+QString targetLineTip(const ModulatorCard& card, const QString& parameter)
+{
+	for (const QLabel* line : card.findChildren<QLabel*>())
+	{
+		if (line->text().contains(parameter) && !line->toolTip().isEmpty()) { return line->toolTip(); }
+	}
+	return {};
+}
+
+//! What a test made in the song: removes its modulators and its track when it goes out of scope, so a
+//! failing QVERIFY cannot leave them behind for the next case.
+struct ModulationTidy
+{
+	QStringList modulators;
+	Track* track = nullptr;
+	~ModulationTidy()
+	{
+		for (const QString& id : modulators)
+		{
+			run(QStringLiteral("modulator.remove"), {{QStringLiteral("modulator"), id}});
+		}
+		delete track;
+	}
+};
 
 QJsonArray cards(const DevicePanel& panel) { return panel.describe().value(QStringLiteral("cards")).toArray(); }
 
@@ -1241,6 +1288,91 @@ private slots:
 		QCoreApplication::processEvents();
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 1 : 2);
 		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster new-p17-110: a target line's tooltip names the CHAIN it drives, not just the channel, the
+	//! effect index and the parameter. Two parallel chains can hold the same effect index and parameter
+	//! name (the collision RackMenu's unbindTargetText already names the chain for), and then the old tip
+	//! gave both destinations the same text.
+	void theModulatorCardNamesTheChainItDrives()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString id = control::channelIdOf(channel);
+		QVERIFY2(!loadAnEffect(id).isEmpty(), "DevicePanelTest must load the amplifier module built for this test");
+		const ControlResult added = run(QStringLiteral("rack.add_chain"), {{QStringLiteral("channel"), id}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		const int parallel = added.result.value(QStringLiteral("chain")).toInt();
+		QCOMPARE(parallel, 1);
+		QVERIFY2(!loadAnEffect(id, parallel).isEmpty(), "the parallel chain needs the same effect");
+		const QList<AutomatableModel*> own = controlEffectParameters(channel->m_fxChain.effects().front());
+		const QList<AutomatableModel*> beside = controlEffectParameters(channel->m_rack.chain(parallel)->effects().front());
+		QVERIFY(!own.isEmpty() && !beside.isEmpty());
+		const QString parameter = own.front()->displayName();
+		QCOMPARE(beside.front()->displayName(), parameter);  // the collision the finding describes
+		const QString first = newModulator(QStringLiteral("own chain"));
+		const QString second = newModulator(QStringLiteral("parallel chain"));
+		QVERIFY2(!first.isEmpty() && !second.isEmpty(), "modulator.create was refused");
+		ModulationTidy tidy;
+		tidy.modulators << first << second;
+		QVERIFY(run(QStringLiteral("modulator.target_set"), {{QStringLiteral("modulator"), first},
+			{QStringLiteral("channel"), id}, {QStringLiteral("chain"), 0}, {QStringLiteral("effect"), 0},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("depth"), 0.25}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"), {{QStringLiteral("modulator"), second},
+			{QStringLiteral("channel"), id}, {QStringLiteral("chain"), parallel}, {QStringLiteral("effect"), 0},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("depth"), 0.25}}).ok);
+
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(id);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<ModulatorCard*> cards = shownChildren<ModulatorCard>(&panel);
+		QCOMPARE(cards.size(), 2);
+		QString ownTip;
+		QString besideTip;
+		for (const ModulatorCard* card : cards)
+		{
+			if (card->modulatorId() == first) { ownTip = targetLineTip(*card, parameter); }
+			if (card->modulatorId() == second) { besideTip = targetLineTip(*card, parameter); }
+		}
+		QVERIFY2(ownTip.contains(QStringLiteral("chain 0")), qPrintable(ownTip));
+		QVERIFY2(besideTip.contains(QStringLiteral("chain %1").arg(parallel)), qPrintable(besideTip));
+		QVERIFY2(ownTip != besideTip, "two destinations on different chains read the same");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster new-p17-110: an instrument route addresses a parameter of the track's instrument, so its
+	//! channel/chain/effect fields are unused ("channel" is empty). The tooltip names the TRACK: made of a
+	//! channel that does not exist and an effect index, the old text named no destination at all.
+	void theModulatorCardNamesTheTrackItDrives()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		track->loadInstrument(QStringLiteral("tripleoscillator"));
+		QVERIFY2(track->instrument() != nullptr, "DevicePanelTest must load the triple oscillator module built for this test");
+		const QList<AutomatableModel*> parameters = controlInstrumentParameters(track->instrument());
+		QVERIFY(!parameters.isEmpty());
+		const QString parameter = parameters.front()->displayName();
+		const QString id = newModulator(QStringLiteral("instrument"));
+		QVERIFY2(!id.isEmpty(), "modulator.create was refused");
+		ModulationTidy tidy;
+		tidy.modulators << id;
+		tidy.track = track;
+		const ControlResult bound = run(QStringLiteral("modulator.instrument_target_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("target"), control::trackIdOf(track)}, {QStringLiteral("parameter"), parameter},
+			{QStringLiteral("depth"), 0.5}});
+		QVERIFY2(bound.ok, qPrintable(bound.errorMessage));
+		const QJsonObject state = modulatorState(id);
+		QVERIFY(!state.isEmpty());
+		QCOMPARE(state.value(QStringLiteral("targets")).toArray().first().toObject().value(QStringLiteral("track")).toString(),
+			control::trackIdOf(track));
+		ModulatorCard card(state);
+		const QString tip = targetLineTip(card, parameter);
+		QVERIFY2(tip.contains(control::trackIdOf(track)), qPrintable(tip));
+		QVERIFY2(tip.contains(parameter), qPrintable(tip));
+		QVERIFY2(!tip.startsWith(QLatin1Char(',')), qPrintable(tip));
 	}
 
 	//! 0.5.0 L10 (W3): a channel's level beside its heading (MX-101); a parameter's alias captions its

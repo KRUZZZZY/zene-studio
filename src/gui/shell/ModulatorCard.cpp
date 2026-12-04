@@ -53,11 +53,19 @@ QString sourceCaption(const QJsonObject& source)
 	return source.value(QStringLiteral("active")).toBool(true) ? caption : ModulatorCard::tr("%1 (off)").arg(caption);
 }
 
-//! A target line's tooltip: the whole destination (channel, effect, parameter) and whether it resolves.
+//! A target line's tooltip: the whole destination and whether it resolves.
+//! The chain belongs in a rack route's address: two parallel chains can hold the same effect index
+//! and parameter name, and without it the two destinations read alike (the collision RackMenu's
+//! unbindTargetText names the chain for). An instrument route addresses a parameter of the track's
+//! instrument - its channel, chain and effect are unused - so the track is its whole address.
 QString targetTip(const QJsonObject& target)
 {
-	const QString where = ModulatorCard::tr("%1, effect %2, %3").arg(target.value(QStringLiteral("channel")).toString())
-		.arg(target.value(QStringLiteral("effect")).toInt()).arg(target.value(QStringLiteral("parameter")).toString());
+	const QString parameter = target.value(QStringLiteral("parameter")).toString();
+	const QString track = target.value(QStringLiteral("track")).toString();  // MX-120: set for a track route
+	const QString where = !track.isEmpty() ? ModulatorCard::tr("%1, %2").arg(track, parameter)
+		: ModulatorCard::tr("%1, chain %2, effect %3, %4").arg(target.value(QStringLiteral("channel")).toString())
+			.arg(target.value(QStringLiteral("chain")).toInt()).arg(target.value(QStringLiteral("effect")).toInt())
+			.arg(parameter);
 	const QString why = target.value(QStringLiteral("why")).toString();
 	return why.isEmpty() ? where : ModulatorCard::tr("%1 - not driven: %2").arg(where, why);
 }
