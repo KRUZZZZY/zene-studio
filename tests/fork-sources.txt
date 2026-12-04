@@ -4362,3 +4362,9 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster new-p18-62: the NAM harness printed its CPU spec gate as a required check ("(b) cpu spec gate ... PASS|FAIL")
+# and returns 1 for it now, as its own header already documented ("exit 0 = all checks passed, 1 = a check failed"). The
+# gate's budget comes from --cpu-gate (default 5 %, spec section 7 T2). The fork regression drives the real harness binary
+# with a gain fixture and injected budgets, so its verdict never depends on the measured cost of the machine.
+tests/src/plugins/NeuralAmpHarnessCpuGate.cpp
+docs/qwen-fixes-2026-10/cluster-new-p18-62.md

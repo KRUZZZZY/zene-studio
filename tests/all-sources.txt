@@ -3757,6 +3757,7 @@ tests/src/plugins/MpeTestConsumer.cpp
 tests/src/plugins/MultitapEchoBoundsTest.cpp
 tests/src/plugins/NeuralAmpAllocProbeArgumentsTest.cpp
 tests/src/plugins/NeuralAmpHarnessBlockCount.cpp
+tests/src/plugins/NeuralAmpHarnessCpuGate.cpp
 tests/src/plugins/NeuralAmpModelLoadTest.cpp
 tests/src/plugins/NeuralAmpProfileArgumentsTest.cpp
 tests/src/plugins/OpulenZLifetimeTest.cpp

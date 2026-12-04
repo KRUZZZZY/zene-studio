@@ -3,12 +3,14 @@
  *
  * Loads a real .nam model, processes a deterministic test signal and reports
  *   (a) output sanity (finite, non-zero),
- *   (b) CPU time per block and CPU percentage of one core at 48 kHz,
+ *   (b) CPU time per block and CPU percentage of one core at 48 kHz, checked
+ *       against the spec §7 T2 gate (<5 % of one core; --cpu-gate overrides),
  *   (c) how the model colours the signal versus the input,
  *   (d) optional sample-exact comparison against a reference render (the
  *       MIT NeuralAmpModelerCore `render` tool) via --compare-ref.
  *
- * Exit code 0 = all checks passed, 1 = a check failed, 2 = usage/load error.
+ * Exit code 0 = all checks passed (the CPU spec gate included), 1 = a check
+ * failed, 2 = usage/load error.
  *
  * Build (from the repo root, see NEURAL-AMP.md):
  *   g++ -O3 -march=native -std=c++20 -I plugins/NeuralAmp \
@@ -57,6 +59,7 @@ struct Options
 	int64_t blocks = 2000;
 	int64_t warmupBlocks = 20;
 	double sampleRate = 48000.0;
+	double cpuGatePercent = 5.0;  // spec §7 T2: <5 % of one core; --cpu-gate overrides
 };
 
 /// Parse a decimal integer option into a 64-bit count. Returns false for an
@@ -104,10 +107,29 @@ bool planGeneratedSamples(int64_t blocks, int64_t warmupBlocks, int64_t blockSiz
 	return true;
 }
 
+/// Parse a decimal floating-point option. Returns false for an empty,
+/// malformed or non-finite value: std::stod throws on those, and an exception
+/// escaping main would abort the harness instead of reporting the usage error
+/// the exit code contract (2 = usage/load error) promises.
+bool parseDoubleOption(const std::string& text, double& value)
+{
+	if (text.empty()) { return false; }
+	char* end = nullptr;
+	errno = 0;
+	const double parsed = std::strtod(text.c_str(), &end);
+	if (end == text.c_str() || *end != '\0' || errno == ERANGE || !std::isfinite(parsed))
+	{
+		return false;
+	}
+	value = parsed;
+	return true;
+}
+
 void usage(const char* argv0)
 {
 	std::printf("usage: %s <model.nam> [--block N] [--blocks N] [--warmup N] "
-	            "[--sample-rate HZ] [--wav out.wav] [--write-input-wav in.wav]\n"
+	            "[--sample-rate HZ] [--cpu-gate PCT] [--wav out.wav] "
+	            "[--write-input-wav in.wav]\n"
 	            "       %s <model.nam> --wav-run in.wav [--wav-out out.wav] "
 	            "[--compare-ref ref.wav] [--block N]\n", argv0, argv0);
 }
@@ -519,6 +541,16 @@ int main(int argc, char** argv)
 			}
 		}
 		else if (a == "--sample-rate") { opt.sampleRate = std::stod(next("--sample-rate")); }
+		else if (a == "--cpu-gate")
+		{
+			if (!parseDoubleOption(next("--cpu-gate"), opt.cpuGatePercent) ||
+				opt.cpuGatePercent < 0.0)
+			{
+				std::fprintf(stderr,
+					"error: --cpu-gate must be a finite percentage of one core >= 0\n");
+				return 2;
+			}
+		}
 		else if (a == "--wav") { opt.wavPath = next("--wav"); }
 		else if (a == "--write-input-wav") { opt.writeInputWav = next("--write-input-wav"); }
 		else if (a == "--wav-run") { opt.wavRun = next("--wav-run"); }
@@ -856,12 +888,12 @@ int main(int argc, char** argv)
 			20.0 * std::log10(mo + 1e-30) - 20.0 * std::log10(mi + 1e-30));
 	}
 
-	const bool specGate = cpuPercent < 5.0;    // spec §7 T2: <5% single core
+	const bool specGate = cpuPercent < opt.cpuGatePercent;  // spec §7 T2 (default 5 %)
 	const bool stretchGate = cpuPercent < 1.0; // task stretch target
 	std::printf("\nresult\n");
 	std::printf("  (a) finite/non-zero: %s\n", (finiteOk && nonZeroOk) ? "PASS" : "FAIL");
-	std::printf("  (b) cpu spec gate (<5%% of one core @ %.0f Hz): %s (%.4f %%)\n",
-		opt.sampleRate, specGate ? "PASS" : "FAIL", cpuPercent);
+	std::printf("  (b) cpu spec gate (<%g%% of one core @ %.0f Hz): %s (%.4f %%)\n",
+		opt.cpuGatePercent, opt.sampleRate, specGate ? "PASS" : "FAIL", cpuPercent);
 	std::printf("      cpu stretch target (<1%% of one core): %s\n",
 		stretchGate ? "PASS" : "FAIL");
 	std::printf("  (c) signal colouring (not a pass-through): %s (corr(in,out)=%.4f, informational)\n",
@@ -878,5 +910,9 @@ int main(int argc, char** argv)
 		if (!ok) { return 2; }
 	}
 
-	return (finiteOk && nonZeroOk && coloursOk) ? 0 : 1;
+	// The (b) line above is a required check, not a report: a run that misses
+	// the CPU budget fails exactly as the printed verdict says. The stretch
+	// target stays informational (no implementation has met it; NEURAL-AMP.md
+	// §4.5).
+	return (finiteOk && nonZeroOk && coloursOk && specGate) ? 0 : 1;
 }

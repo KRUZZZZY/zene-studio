@@ -10394,6 +10394,27 @@ if(TARGET nam_harness)
 		TIMEOUT 60)
 endif()
 
+# Regression for the NeuralAmp harness's CPU spec gate (cluster new-p18-62). The
+# harness prints the gate as a required check ("(b) cpu spec gate ... PASS|FAIL")
+# and documents exit 0 as "all checks passed", but a run that missed the budget
+# still returned 0 while its own report said the gate failed.
+# cpuSpecGateFailureFailsTheRun drives the spec's default 5 % gate with a fixture
+# that passes (a) and (c); injectedBudgetFailureFailsTheRun and
+# metBudgetKeepsTheExitStatusClean inject the budget with --cpu-gate, so the
+# verdict they assert never depends on the measured cost of the machine.
+if(TARGET nam_harness)
+	add_executable(NeuralAmpHarnessCpuGate src/plugins/NeuralAmpHarnessCpuGate.cpp)
+	add_test(NAME NeuralAmpHarnessCpuGate COMMAND NeuralAmpHarnessCpuGate)
+	target_compile_features(NeuralAmpHarnessCpuGate PRIVATE cxx_std_20)
+	target_link_libraries(NeuralAmpHarnessCpuGate PRIVATE ${QT_LIBRARIES} ${QT_QTTEST_LIBRARY})
+	target_compile_definitions(NeuralAmpHarnessCpuGate PRIVATE
+		"NAM_HARNESS_EXECUTABLE=\"$<TARGET_FILE:nam_harness>\"")
+	add_dependencies(NeuralAmpHarnessCpuGate nam_harness)
+	set_tests_properties(NeuralAmpHarnessCpuGate PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 120)
+endif()
+
 # Q050-054.1: both construct the real Engine (the second the real application) and need a Qt platform plug-in.
 set_tests_properties(MidiTakeRecordTest MidiTakeMenuTest MidiCompLaneGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # new-p14-239: constructs the real Engine like MidiTakeRecordTest.
