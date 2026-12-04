@@ -34,7 +34,7 @@ suffix is unchanged. Nothing else changes: no save/load data, no command, no con
 | --- | --- | --- | --- |
 | Normal path: two parallel chains, same effect index and parameter | `theModulatorCardNamesTheChainItDrives`: real channel, `rack.add_chain`, the same effect on chain 0 and 1, one `modulator.target_set` per chain, a shown `DevicePanel`; each card's target-line tooltip must contain its own chain and the two must differ | FAIL (`both "ch-3, effect 0, Effect enabled"`) | PASS |
 | Normal path: an instrument route | `theModulatorCardNamesTheTrackItDrives`: a real instrument track + triple oscillator, `modulator.instrument_target_set`, the card built from that modulator's `get_state` JSON; the tooltip must contain the track id and the parameter, and must not start with the empty channel's comma | FAIL (`, effect 0, Osc 1 volume`) | PASS |
-| Failure / refusal | The modifiers are only accepted routes: `target_set` / `instrument_target_set` are `QVERIFY`ed; a refused bind fails with the command's own message (`qPrintable`). Exhaustion (route cap) is not data-bounded by this change and is not exercised here. |
+| Failure / refusal | Each route is a real accepted bind: `modulator.target_set` / `modulator.instrument_target_set` are `QVERIFY`ed with their own message (`qPrintable`) when refused. Exhaustion (the route cap) is not data-bounded by this change and is not exercised here. |
 | Reconfiguration | Not applicable: the tooltip is rebuilt from the JSON on each redraw, and the detail panel's card is keyed by the whole JSON (`DevicePanel.cpp:352`); no state carries over. |
 | Audio thread | No process/render/handle file touched (`git diff --stat` is `ModulatorCard.cpp`, the test and the ledger). Nothing new allocates, locks, waits or logs on the audio thread. |
 | Undo | No undo step is added or changed; the test's own `modulator.remove` cleanup is the command's existing step. |
@@ -105,8 +105,10 @@ tooltip text is the changed label itself.
   names the chain and now agrees in substance; `ModulatorPanel`'s target table is a separate widget and is
   listed under Other findings rather than changed here.
 - **No collateral damage.** Only a `QLabel` tooltip string changed: no save format, no command, no schema, no
-  limit or check. All 38 pre-existing `DevicePanelTest` cases pass (`test-03-green-family.log`) and
-  `ModulatorPanelTest` passes (`test-06-sibling-family.log`). Old projects are untouched by construction.
+  limit or check. The whole `DevicePanelTest` family passes (`test-03-green-family.log`, exit 0; the same run
+  before this fix was 38 passed / 2 failed, so the 38 other entries — the 36 pre-existing cases plus
+  `initTestCase`/`cleanupTestCase` — still pass) and `ModulatorPanelTest` passes
+  (`test-06-sibling-family.log`). Old projects are untouched by construction.
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED.
 - **Other criteria in the brief:** realtime — no audio-path file changed and nothing new runs per period;
   undo — no step added or changed; commands — none added (the `ControlCommandsSnapshot` canary is untouched);
