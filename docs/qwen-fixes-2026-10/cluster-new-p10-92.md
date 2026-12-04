@@ -1,38 +1,51 @@
-ALREADY-FIXED
+FIXED
 
 # Cluster new-p10-92: Crossover EQ crossover frequencies above Nyquist
 
-The finding's own condition is "if the filter setters do not clamp internally". They do.
+Round 1 called this ALREADY-FIXED. That was wrong. The clamp existed, but it clamped to the next double below Nyquist, which still gives an unstable low-pass over a long input. Round 2 changes the clamp and adds long-run regressions.
 
-## Evidence (code)
-- `include/BasicFilters.h:75-83` (`LinkwitzRiley::setCoeffs`, called by `setLowpass` :110 and `setHighpass` :118): the cutoff is clamped to `[minFreq, nextafter(sampleRate/2, 0)]` (NaN goes to `minFreq`). It uses the filter's own `m_sampleRate`, so tan() and the coefficients are always finite.
-- `plugins/CrossoverEQ/CrossoverEQ.cpp:79-89` (`sampleRateChanged`): sets the new rate on all six filters and sets `m_needsUpdate`. The next `processImpl` (:118-132) recomputes every coefficient from the model values through those clamping setters. The bound therefore follows the rate with no change to the controls.
-- `CrossoverEQ.cpp:59-64`: the constructor gives the filters the engine rate.
-- `plugins/CrossoverEQ/CrossoverEQControls.cpp:37-39` still allows up to 20 kHz. That is the saved-parameter range. Narrowing it would change saved projects and automation, and the filter already handles it. No change made (requirement 4).
+## Cause
+`include/BasicFilters.h` `LinkwitzRiley::setCoeffs` (called by `setLowpass` and `setHighpass`) clamped the cutoff to `std::nextafter(sampleRate/2, 0)`. As the cutoff approaches Nyquist, `tan(pi*f/fs)` goes to infinity and `k = wc/tan(..)` goes to 0. The denominator then tends to `(1 + z^-1)^4`, a four-fold pole on the unit circle at z = -1. At 8 kHz with a 5 kHz request, the low-pass peak exceeded 4.0 within 80,000 samples of DC then Nyquist-rate input (test-red.log, EXIT 8). The 256-sample round-1 test could not see this.
 
-## Evidence (behaviour)
-No product change was needed. I added a lock-in test to the existing `tests/src/core/BasicFiltersSampleRateTest.cpp`: `aboveNyquistLowpassIsClamped` and `aboveNyquistHighpassIsClamped`. At 8 kHz, the 5 kHz default and the 20 kHz model maximum must each give a finite, bounded output (impulse, DC, then Nyquist-rate input) that is identical for both cutoffs.
+## Fix (product)
+`include/BasicFilters.h:75-83`: the upper bound is now `0.49 * sampleRate`. This keeps the poles well inside the unit circle. It is above the 20 kHz model maximum (`CrossoverEQControls.cpp:37-39`) at every rate from 44.1 kHz up, so no legal setting at normal rates changes. NaN still goes to `minFreq`, and the lower bound is unchanged.
+- Both `setLowpass` and `setHighpass` go through `setCoeffs`, so both are covered. All three crossovers in `plugins/CrossoverEQ/CrossoverEQ.cpp:118-132` use those setters.
+- Rate change: `CrossoverEQ.cpp:79-89` (`sampleRateChanged`) sets the new rate on all six filters and sets `m_needsUpdate`, so the next `processImpl` recomputes every coefficient through the clamp with the new rate. `CrossoverEQControls.cpp` is unchanged: narrowing the saved model range would change saved projects.
+- Realtime: arithmetic only. No allocation, lock or log was added. `BasicFilters.h` is already in `tests/upstream-modifications.txt`.
 
-| Step | Command (logs in the run log folder) | EXIT |
+## Regression tests (`tests/src/core/BasicFiltersSampleRateTest.cpp`)
+Kept the two round-1 256-sample tests. Added four, all deterministic (fixed inputs, no timing):
+- `aboveNyquistLowpassStaysStableLong`, `aboveNyquistHighpassStaysStableLong`: 8 kHz, 5 kHz and 20 kHz requests, 80,000 samples of impulse, DC, then Nyquist-rate input. Output is finite, peak < 4, and the two requests give identical output.
+- `rateChangeLowpassStaysStableLong`, `rateChangeHighpassStaysStableLong`: a filter built at 44.1 kHz with a 5 kHz cutoff and run, then `setSampleRate(8000)` and re-set to 5 kHz, then 80,000 samples. Finite, peak < 4.
+
+The high-pass variants pass with and without the fix (no growth in the high-pass); they are kept as guards for the sibling path. The low-pass variants are the ones that detect the bug.
+
+## Commands and EXIT codes (logs in the run log folder)
+| Step | Command | EXIT |
 |---|---|---|
-| build | `cmake --build build --target BasicFiltersSampleRateTest -j4 > build-1.log 2>&1` | 0 |
-| test (with the existing clamp) | `ctest -R BasicFiltersSampleRateTest --output-on-failure > test-1.log 2>&1` (build/tests) | 0 (10 pass) |
-| mutation: `sed` turns the clamp at BasicFilters.h:83 into `std::max(requestedFreq, minFreq)`; build | `build-mut-1.log` | 0 |
-| mutation test | `test-mut-1.log` | 8: `FAIL! aboveNyquistLowpassIsClamped() 'std::isfinite( peakA )' returned FALSE` (BasicFiltersSampleRateTest.cpp:213), same for Highpass |
-| restore `git checkout -- include/BasicFilters.h`; build / test | `build-restored-1.log` / `test-restored-1.log` | 0 / 0 |
-| gates | `feature_check.py <worktree> > gates-1.log` | 0, RESULT: PASS |
-
-`include/BasicFilters.h` is unchanged in the commit (the mutation was reverted before committing). The test guards the existing clamp. It fails when the clamp is removed.
+| RED build (new tests, old clamp) | `cmake --build build --target BasicFiltersSampleRateTest -j4 > build-red.log 2>&1` | 0 |
+| RED test | `ctest -R '^BasicFiltersSampleRateTest$' --output-on-failure > test-red.log 2>&1` (build/tests) | 8: `aboveNyquistLowpassStaysStableLong 'peakA < 4.0f' returned FALSE` (cpp:227); `rateChangeLowpassStaysStableLong 'peak < 4.0f' returned FALSE` (cpp:252) |
+| GREEN build (fix) | same target, `build-green.log` | 0 |
+| GREEN test | `test-green.log` | 0 |
+| 4b save and reverse | `git diff -- include/BasicFilters.h > fix.patch && git apply -R fix.patch` | 0 |
+| reverted build / test | `build-revert.log` / `test-revert.log` | 0 / 8 (same two FAIL lines, 12 passed 2 failed) |
+| re-apply | `git apply fix.patch` | 0 |
+| restored build / test | `build-restored.log` / `test-restored.log` | 0 / 0 |
+| header consumers | `cmake --build build --target zene -j4 > build-zene.log 2>&1` | 0 |
+| family build | `cmake --build build --target CrossoverEQMuteHistoryTest EqFilterTest FilterPoolTest Lb302FilterMailboxTest -j4 > build-family.log 2>&1` | 0 |
+| family test | `ctest -R 'CrossoverEQMuteHistoryTest\|EqFilterTest\|FilterPoolTest\|Lb302FilterMailboxTest\|BasicFiltersSampleRateTest' > test-family2.log 2>&1` | 0 (5 of 5 passed) |
+| gates | `feature_check.py <worktree> > gates.log 2>&1` | 0, RESULT: PASS |
 
 ## Self-check
-- Test fails with the product behaviour removed and passes with it: no product change was needed. With the clamp at `BasicFilters.h:83` removed, `test-mut-1.log` gives EXIT 8. With it present, `test-1.log` and `test-restored-1.log` give EXIT 0.
-- Deterministic: fixed input sequence at a fixed 8000 Hz rate and fixed cutoffs (5000 and 20000 Hz). There are no clocks, sleeps or threads, and the test compares two filter runs.
-- Cause and siblings: both `setLowpass` and `setHighpass` go through `setCoeffs` (`BasicFilters.h:110,118`). All three crossovers in `CrossoverEQ.cpp:118-132` use those setters. The rate-change path is `CrossoverEQ.cpp:79-89`.
-- No collateral damage: nothing in the product changed, so saved projects and the 50-20000 Hz model ranges are untouched.
-- ALREADY-FIXED evidence: `include/BasicFilters.h:75-83`, `plugins/CrossoverEQ/CrossoverEQ.cpp:79-89`.
-- No audio-thread change, no new commands, no undo change. Only a test file changed. `BasicFiltersSampleRateTest.cpp` is already registered, and the gates pass.
+- Fails without the fix, passes with it: `test-revert.log` EXIT 8 (two low-pass slots fail), `test-green.log` and `test-restored.log` EXIT 0.
+- The red run builds and fails on a behaviour assertion; the tests use only `LinkwitzRiley` API that exists on the base.
+- Deterministic: fixed 8000 Hz / 44100 Hz rates, fixed cutoffs, fixed input; no clocks, sleeps or threads.
+- Cause and siblings: `setCoeffs` serves both `setLowpass` and `setHighpass`; the rate-change path re-derives coefficients through it (`CrossoverEQ.cpp:79-89`).
+- No collateral damage: the new bound (0.49 x rate) exceeds the 20 kHz maximum for rates of 44.1 kHz and above, so saved projects and normal-rate audio are unchanged. Only cutoffs between 0.49 x rate and Nyquist behave differently, and that range was the unstable one. Not verified: output at rates between 8 kHz and 44.1 kHz with a saved cutoff above 0.49 x rate would now be clamped; that is the intended effect.
+- Audio thread: no allocation, lock, wait or log added. No control command added, no undo change.
+- Not run: TSan (does not run on this box; no shared state touched).
 
 ## Other findings
-- The delegated worker reported the log folder as read-only for it and wrote logs to `/tmp`. I re-ran everything myself into the log folder and relied only on those runs.
+- None.
 
-Delegation: Haiku was unavailable. DeepSeek ran one build and test pass; I repeated the runs myself because its logs were not in the log folder.
+Delegation: Haiku ran every build and ctest run (RED, GREEN, revert-proof, restore, zene build, test family) and I checked its results against the logs and the patch. I wrote the test and the fix myself.

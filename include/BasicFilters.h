@@ -75,8 +75,12 @@ public:
 	inline void setCoeffs( float freq )
 	{
 		using namespace std::numbers;
-		const double nyquist = static_cast<double>(m_sampleRate) * 0.5;
-		const double maxFreq = std::nextafter(nyquist, 0.0);
+		// Just below Nyquist the bilinear transform puts a four-fold pole
+		// next to z = -1, so the filter rings for ages and grows over a long
+		// input once rounding is added. 0.49 * rate keeps the poles well
+		// inside the unit circle and stays above the 20 kHz model maximum
+		// for every rate from 44.1 kHz up.
+		const double maxFreq = static_cast<double>(m_sampleRate) * 0.49;
 		const double minFreq = std::min(
 			static_cast<double>(std::numeric_limits<float>::min()), maxFreq * 0.5);
 		const double requestedFreq = std::isnan(freq) ? minFreq : static_cast<double>(freq);
