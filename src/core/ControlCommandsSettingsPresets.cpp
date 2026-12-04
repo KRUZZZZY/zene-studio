@@ -199,7 +199,7 @@ ControlResult search(const QJsonObject& args)
 	// A search is by words whatever separates them: a tab or a newline is not part of a word, as it is not in the
 	// sibling searches (note.lyrics, app.ask). A run of them separates one word from the next.
 	const QStringList words = args.value(QStringLiteral("text")).toString()
-		.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+		.split(QRegularExpression(QStringLiteral("\\s+"), QRegularExpression::UseUnicodePropertiesOption), Qt::SkipEmptyParts);
 	QJsonArray found;
 	for (const Setting& setting : catalogue())
 	{

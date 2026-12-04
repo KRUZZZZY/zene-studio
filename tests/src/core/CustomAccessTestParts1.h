@@ -335,7 +335,7 @@ void CustomAccessTest::aSettingsSearchSplitsOnAnyWhitespace() {
 	QVERIFY2(bySpace.contains(QStringLiteral("audioengine/framesperaudiobuffer")),
 		"premise: 'Audio Buffer' finds the buffer size setting");
 	for (const QString& separator : QStringList{QStringLiteral("\t"), QStringLiteral("\n"), QStringLiteral("\r\n"),
-		QStringLiteral("  \t\t\n")})
+		QStringLiteral("  \t\t\n"), QStringLiteral("\u00a0"), QStringLiteral("\u2003")})
 	{
 		QVERIFY2(settingKeys(QStringLiteral("Audio%1Buffer").arg(separator)) == bySpace,
 			qPrintable(QStringLiteral("'Audio%1Buffer' did not find what 'Audio Buffer' finds")
