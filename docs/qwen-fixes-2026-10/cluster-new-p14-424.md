@@ -40,6 +40,13 @@ directory holding `standard.cs.xml` and `a.xml` returned `matched: 0`.
 Nothing else changes: no command is added or changed, the undo stack is not involved, no
 audio-path file is touched, no saved data or project format is read or written differently.
 
+Why a new test binary rather than a case in `BrowserCatalogQueryTest`: that file covers the
+query engine (name/tag/metadata matching, the walk's scan and depth bounds, the probe budget)
+and is already 596 lines, past the 500-line file-length ratchet — `BrowserCatalogQueryTest`
+itself was split out of `BrowserCatalogTest` for that reason. The expression parser and its
+`ext:` field had no test file of their own, so the regression goes in a small registered
+sibling (171 lines), in the same `ctest -R Browser` family.
+
 ## Callers and siblings checked
 
 - `fieldHolds` is called from one place: `BrowserSearch::termHolds`
