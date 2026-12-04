@@ -25,7 +25,11 @@ No product change was needed. I added a lock-in test to the existing `tests/src/
 `include/BasicFilters.h` is unchanged in the commit (the mutation was reverted before committing). The test guards the existing clamp. It fails when the clamp is removed.
 
 ## Self-check
-- Verdict backed by code (file:line) and by a run that shows the failure when the clamp is removed.
+- Test fails with the product behaviour removed and passes with it: no product change was needed. With the clamp at `BasicFilters.h:83` removed, `test-mut-1.log` gives EXIT 8. With it present, `test-1.log` and `test-restored-1.log` give EXIT 0.
+- Deterministic: fixed input sequence at a fixed 8000 Hz rate and fixed cutoffs (5000 and 20000 Hz). There are no clocks, sleeps or threads, and the test compares two filter runs.
+- Cause and siblings: both `setLowpass` and `setHighpass` go through `setCoeffs` (`BasicFilters.h:110,118`). All three crossovers in `CrossoverEQ.cpp:118-132` use those setters. The rate-change path is `CrossoverEQ.cpp:79-89`.
+- No collateral damage: nothing in the product changed, so saved projects and the 50-20000 Hz model ranges are untouched.
+- ALREADY-FIXED evidence: `include/BasicFilters.h:75-83`, `plugins/CrossoverEQ/CrossoverEQ.cpp:79-89`.
 - No audio-thread change, no new commands, no undo change. Only a test file changed. `BasicFiltersSampleRateTest.cpp` is already registered, and the gates pass.
 
 ## Other findings
