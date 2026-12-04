@@ -38,7 +38,7 @@ form shows, and the sweep's four items are all there.
 
 The wire is unchanged where it is a contract: `state`, `out_dir`, `genre`, `delivery_target`, `poll` and
 `since_submit_seconds` are still the ACK's fields (`:381-388`, `resultSchema` at `:443-450`), the
-`ACCEPTED` token the ACK's own suite asserts (`tests/control-mastering-run-bound.py:110-112`) is kept, and
+`ACCEPTED` token the ACK's own suite asserts (`tests/control-mastering-run-bound.py:126-128`) is kept, and
 `mastering.run` is still asynchronous - that shape is by design (AGENTS.md "Verified facts": `mastering.run`'s
 async ack). Only what a person reads changed.
 
@@ -212,7 +212,7 @@ Answers to `submit_check.py`'s ASK items, each with the artifact that shows it.
   `resultSummary`, which is where the `Poll:` line was produced; the description path is
   `commandDescriptionInWords` (`CommandForm.cpp:103`). Both product strings and the busy refusal are
   fixed; the wire fields are untouched (`:381-388`, `resultSchema` `:443-450`) and the `ACCEPTED` token is
-  kept for `tests/control-mastering-run-bound.py:110-112`. `poll` has one producer in `src/` (this ACK),
+  kept for `tests/control-mastering-run-bound.py:126-128`. `poll` has one producer in `src/` (this ACK),
   so the formatter rule reaches no other reply; `ControlMasteringChoices` and `ControlCommandsSnapshot`
   pass (`test-18-siblings.log` EXIT=0); the rest of the mastering description family is unchanged and
   still asserted by the existing family loop. `mastering.get_state`'s own ASYNCHRONOUS sentence is
