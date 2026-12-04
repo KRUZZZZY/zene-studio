@@ -200,7 +200,7 @@ MoveDestination destinationOf(const QJsonObject& args, const AutomatableModel* m
 		asked.value = args.value(QStringLiteral("new_value")).toDouble();
 		asked.inValue = model->inverseScaledValue(static_cast<float>(asked.value));
 	}
-	asked.unchanged = asked.to == ticks && asked.value == present;
+	asked.unchanged = asked.to == ticks && (asked.value == present || asked.inValue == old);
 	return asked;
 }
 

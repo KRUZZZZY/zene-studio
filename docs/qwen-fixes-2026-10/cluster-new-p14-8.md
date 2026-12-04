@@ -149,9 +149,8 @@ tree and was run after every product edit.
   `loadSettings` is touched). The new refusal only rejects the call the finding describes (no
   destination at all); a real move keeps its one step, its reply shape, its range check, its
   occupied-tick refusal and its NaN refusal - all still exercised by the passing family tests.
-  The "unchanged" test compares the requested value with the value the point already holds in the
-  reported unit, so it can only skip a call that asks for exactly what is already there; a lossy
-  scale round trip never causes a skip.
+  The "unchanged" test checks both the reported value and the converted stored value, so a request
+  that rounds to the point's existing value also avoids a needless undo step (QA follow-up).
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED and the defect
   reproduces at the base with my product change reverted (`test-12-red-final.log`, EXIT 8).
 - **Sibling commands in the command file I changed** (`automation.add_point`, `automation.add_trim`,

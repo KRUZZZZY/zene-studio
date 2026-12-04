@@ -306,6 +306,26 @@ private slots:
 		QVERIFY(!clip->getTimeMap().contains(TimePos(64)));
 	}
 
+	void movePointWithValueRoundingToExistingValueTakesNoUndoStep()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		AutomationClip* clip = clipWithOnePointAtSongTick400(model);
+		const float stored = clip->getTimeMap().value(TimePos(16)).getInValue();
+		const double present = model->scaledValue(stored);
+		const double requested = present + 1e-9;
+		QVERIFY(requested != present);
+		QCOMPARE(model->inverseScaledValue(static_cast<float>(requested)), stored);
+		const int depth = Engine::projectJournal()->undoDepth();
+		const ControlResult result = run(QStringLiteral("automation.move_point"),
+			addressed(id, parameter, {{QStringLiteral("ticks"), 400}, {QStringLiteral("new_value"), requested}}));
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(clip->getTimeMap().value(TimePos(16)).getInValue(), stored);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);
+	}
+
 private:
 	static QList<int> ticksOf(const AutomationClip* clip)
 	{
