@@ -38,6 +38,7 @@
 #include <QEvent>
 #include <QContextMenuEvent>
 #include <QAbstractButton>
+#include <QImage>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLayout>
@@ -72,6 +73,7 @@
 #include "MixerModeBar.h"
 #include "MixerRoutingMatrix.h"
 #include "MixerStripInfo.h"
+#include "MixerStripTags.h"
 #include "MixerView.h"
 #include "SendButtonIndicator.h"
 #include "MixerViewOptions.h"
@@ -122,6 +124,20 @@ QAccessible::Role announcedRole(QWidget* widget)
 	return face != nullptr ? face->role() : QAccessible::NoRole;
 }
 
+//! Whether @a label paints its text as the characters typed: its pixels with the text read as plain text
+//! against the same text read as rich text, and then again with the format it came with. A label that reads
+//! markup paints the rich picture and says no; a probe that cannot tell the two apart (nothing rendered) says
+//! no as well. The format the label came with is put back.
+bool drawsTextAsCharacters(QLabel* label)
+{
+	const Qt::TextFormat cameWith = label->textFormat();
+	const QImage asItIs = label->grab().toImage();
+	label->setTextFormat(Qt::RichText);
+	const QImage asRich = label->grab().toImage();
+	label->setTextFormat(cameWith);
+	return asItIs != asRich && asItIs == label->grab().toImage();
+}
+
 //! Keyboard focus only lives in an active window; a test earlier may have opened a menu.
 bool activateMainWindow()
 {
@@ -129,6 +145,28 @@ bool activateMainWindow()
 	if (window == nullptr) { return false; }
 	window->activateWindow();
 	return QTest::qWaitForWindowActive(window);
+}
+
+//! Evidence for the report: with MIXER_TAGS_PROOF_DIR set, the main window through the product's own
+//! window.screenshot command, and that capture's region around @a label at four times the size, so the small
+//! caption can be read. Off by default, like the other proof pictures in this suite.
+void saveProof(QLabel* label, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("MIXER_TAGS_PROOF_DIR");
+	QWidget* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+	if (dir.isEmpty() || label == nullptr || window == nullptr) { return; }
+	const QString path = dir + QLatin1Char('/') + name + QStringLiteral("-window.png");
+	const ControlResult taken = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}});
+	const QRect box(label->mapTo(window, QPoint(0, 0)), label->size());
+	const QImage shot(path);
+	if (!taken.ok || shot.isNull() || !shot.rect().contains(box))
+	{
+		qWarning() << "no proof picture:" << taken.errorMessage << box << shot.size();
+		return;
+	}
+	shot.copy(box).scaled(box.size() * 4, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+		.save(dir + QLatin1Char('/') + name + QStringLiteral("-labels.png"));
+	qInfo().noquote() << "proof:" << path << "and the strip labels at" << box;
 }
 
 AutomatableButton* muteButtonOf(MixerChannelView* view)
@@ -227,6 +265,53 @@ private slots:
 		}
 		QVERIFY(found);
 		QCOMPARE(strips.at(m_return).toObject().value(QStringLiteral("type")).toString(), QStringLiteral("return"));
+	}
+
+	//! BUG 7 (new-p8-164): a channel's name is a name, not markup. A return called "<b>Verb</b>" is drawn
+	//! as those characters on the strips that name it: the strip's labels read their text as plain text, so
+	//! nothing a name contains can style them (the label's Qt::AutoText read the name as rich text).
+	void aChannelNameWithMarkupIsShownAsCharacters()
+	{
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("view"), QStringLiteral("mix")},
+			{QStringLiteral("density"), QStringLiteral("expanded")}}).ok);
+		// A caption is as wide as the strip, so a short name keeps every character of the markup on it (a long
+		// one is elided, and the tooltip and the pixels are what carry the proof then).
+		const QString marked = QStringLiteral("<b>B</b>");
+		MixerChannelView* view = strip(m_return);
+		QVERIFY(view != nullptr);
+		view->renameChannel();
+		view->nameEdit()->setText(marked);
+		emit view->nameEdit()->editingFinished();
+		const auto putTheNameBack = qScopeGuard([this] {  // the other tests name this return
+			Engine::mixer()->mixerChannel(m_return)->m_name = QStringLiteral("Verb");
+			syncMixer();
+		});
+		QCOMPARE(Engine::mixer()->mixerChannel(m_return)->m_name, marked);
+		syncMixer();
+		QCoreApplication::processEvents();  // the strips take the sizes the layout gives them
+		MixerChannelView* sender = strip(m_sender);
+		QVERIFY(sender != nullptr);
+		QLabel* line = sender->routingLine();
+		qInfo().noquote() << "the strip's routing line reads" << line->text();
+		QVERIFY2(line->toolTip().contains(marked), qPrintable(line->toolTip()));  // the name as it was typed
+		QVERIFY2(line->textFormat() == Qt::PlainText, "the routing line reads its name as rich text");
+		QVERIFY2(sender->typeBadge()->textFormat() == Qt::PlainText, "the badge reads its text as rich text");
+		QVERIFY2(sender->stateLine()->textFormat() == Qt::PlainText, "the mode line reads its text as rich text");
+		QVERIFY2(drawsTextAsCharacters(line), qPrintable(line->text()));
+		saveProof(line, QStringLiteral("strips"));
+	}
+
+	//! The seam both lines and the badge share, at a width nothing is elided at: the label paints the
+	//! characters typed rather than the styling they would ask for.
+	void setLinesDrawsMarkupAsCharacters()
+	{
+		QWidget host;
+		QLabel* line = mixerstriptags::makeLine(&host, QStringLiteral("mixerRoutingLine"));
+		line->resize(400, 40);
+		const QString marked = QString(QChar(0x2192)) + QStringLiteral(" <b>Verb</b>");
+		mixerstriptags::setLines(line, marked, 400);
+		QCOMPARE(line->text(), marked);  // room to spare: the markup is still all there
+		QVERIFY2(drawsTextAsCharacters(line), qPrintable(line->text()));
 	}
 
 	void theRoutingViewShowsWhereSignalComesFrom()

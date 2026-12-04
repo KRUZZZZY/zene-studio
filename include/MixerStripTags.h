@@ -50,7 +50,8 @@ class MixerChannelView;
  *    routing view where it comes from as well, each send's amount and its hardware output;
  *  - the mode line under them: AFL / PFL, solo safe, surround pan, cue, hardware insert (and, compact, the
  *    hardware output), hidden while it has none.
- *  Each line is elided to the strip's width, its whole text on its tooltip and its accessible name; the
+ *  Each line is plain text - a channel's name reads as the characters typed, never as markup - elided to the
+ *  strip's width, its whole text on its tooltip and its accessible name; the
  *  strip's accessible description says all of it in sentences. A text is set only when it changes (each set
  *  is announced). Sizes come from the design tokens' caption font and spacing, so the global zoom and
  *  accessible mode scale them. */
@@ -61,7 +62,7 @@ namespace mixerstriptags
 LMMS_EXPORT QLabel* makeBadge(QWidget* parent, const QString& text = QString());
 //! A caption line (the routing or the mode line), hidden until it has text.
 LMMS_EXPORT QLabel* makeLine(QWidget* parent, const QString& objectName);
-//! Put @a text on @a label, each line elided to @a width; hidden while @a text is empty.
+//! Put @a text on @a label as plain text, each line elided to @a width; hidden while @a text is empty.
 LMMS_EXPORT void setLines(QLabel* label, const QString& text, int width);
 //! Put @a info on @a view's badge, routing lines and mode line for the current view and density.
 LMMS_EXPORT void apply(MixerChannelView* view, const mixerstripinfo::StripInfo& info);
