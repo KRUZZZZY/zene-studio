@@ -29,13 +29,36 @@ so the file is byte-identical at the pinned CI commit and here.
 This is a **test** defect: the product builds and is unchanged. It escapes every local run because only Qt 6
 is installed here, and it only ever shows on the Qt 5 legs of hosted CI.
 
+## Round 2 — the send-back and what changed
+
+Round 1 was sent back as `test-proves-nothing`: the regression checked only the new helper's signature, so
+restoring the two original const reads still built (exit 0) and still passed (exit 0). That was correct — both
+guards from round 1 lived inside the helper bodies, and restoring the original hunk deletes them in the same
+edit, leaving nothing to complain.
+
+Round 2 adds `noLayoutItemIsDeclaredConst`, which reads this file itself and fails on any line that declares a
+layout item through a const pointer. It sits outside both helpers, so deleting them no longer hides the defect.
+The proofs were re-run the way the reviewer ran them — restoring the original reads, then building and running
+`ctest -R '^ExportQualityControlsTest$'` — for both reads together and for each one alone:
+
+| Restored | build | focused ctest | which line is named |
+|---|---|---|---|
+| both original reads (the CI hunk) | `BUILD_EXIT=0` | `CTEST_EXIT=8` | `line(s) 101, 114` |
+| helper 1 only (`formatSettingsLayout`) | `BUILD1_EXIT=0` | `CTEST1_EXIT=8` | `line(s) 101` |
+| helper 2 only (`pageRows`) | `BUILD2_EXIT=0` | `CTEST2_EXIT=8` | `line(s) 115` |
+| none — the fix in place | `BUILD_EXIT=0` | `CTEST_EXIT=0` 1/1 passed | — |
+
+Round 1's compile-time path is kept and still holds: with the accessor back in the CI form the build itself
+stops (`EXIT=2`).
+
 ## Test matrix
 
 | Path | Case | Result |
 |---|---|---|
 | normal | the dialog's file-format layout is found, its first label is `File format:`, the page below it is non-empty | `layoutItemsAreOnlyReadThroughMutablePointers` PASS |
 | normal (existing) | every encoder selected in turn; page labels, order and count follow the item data | `theFormatPageFollowsTheItemDataNotItsPosition` PASS |
-| failure | a layout item read through a `const` pointer (the CI defect, reconstructed) | build fails: `static assertion failed: Qt 5 declares QLayoutItem::widget() non-const` |
+| failure (signature) | a layout item read through a `const` pointer at the accessor (the CI defect, reconstructed) | build fails: `static assertion failed: Qt 5 declares QLayoutItem::widget() non-const` |
+| failure (restored reads) | either original `const QLayoutItem*` declaration put back, deleting the in-helper asserts with it | `noLayoutItemIsDeclaredConst` fails: `line(s) 101, 114 declare a layout item through a const pointer` |
 | failure (null item) | `itemAt()` returning `nullptr` | guarded by the same `item != nullptr` test as before, unchanged |
 | exhaustion / reconfiguration | an encoder removed from the list (the constructor's unavailable-encoder state) and every item re-selected | `theFormatPageFollowsTheItemDataNotItsPosition` second half PASS |
 | audio thread | not applicable — no audio-path code touched; the diff is a test file only | — |
@@ -61,23 +84,47 @@ Both helpers (`formatSettingsLayout`, `pageRows`) now read through it, and the r
 
 ## Regression test
 
-`tests/src/gui/ExportQualityControlsTest.cpp::layoutItemsAreOnlyReadThroughMutablePointers` (new slot). It is a
-compile-time contract plus a run:
+Three checks, two compile-time and one that walks the file, so a restored const read cannot pass:
+
+1. `layoutItemsAreOnlyReadThroughMutablePointers` (slot) — `itemWidget` refuses a const item:
 
 ```cpp
 static_assert(!std::is_invocable_v<decltype(&itemWidget), const QLayoutItem*>,
     "Qt 5 declares QLayoutItem::widget() non-const (qlayoutitem.h:78): keep the item mutable");
 ```
 
-`decltype(&itemWidget)` is `QWidget* (*)(QLayoutItem*)`, so passing a `const QLayoutItem*` is not invocable and
-the assertion holds. Re-introducing the const — the exact defect CI hit — makes the accessor
-`QWidget* (*)(const QLayoutItem*)`, `is_invocable` becomes true, and this file **stops compiling on Qt 6**,
-where the bug used to hide. The slot then drives the real dialog and asserts the label the two helpers read.
+`decltype(&itemWidget)` is `QWidget* (*)(QLayoutItem*)`, so a `const QLayoutItem*` is not invocable. The slot
+then drives the real dialog and asserts the label the two helpers read.
 
-Determinism: no timing, sleeps or races. The RED is a compile-time assertion (evaluated at build), and the
-runtime half reads a dialog that is constructed synchronously; nothing is injected or waited on.
+2. Each helper asserts the item it holds is mutable (`66d9e50e62`, QA correction):
 
-## Commands and exit codes (logs in `.../ci-7c2b5b70d16a2281.r1/logs`)
+```cpp
+auto* item = candidate->itemAt(0, QFormLayout::LabelRole);
+static_assert(!std::is_const_v<std::remove_pointer_t<decltype(item)>>, "Qt 5 requires a mutable layout item");
+const auto* label = qobject_cast<QLabel*>(itemWidget(item));
+```
+
+3. `noLayoutItemIsDeclaredConst` (slot) — the check that closes the hole the first two leave. Both of those
+live **inside** the helper bodies, so restoring the original hunk deletes them in the same edit (that is exactly
+what round 1 was sent back for: restoring both reads still built and passed). This slot reads
+`ExportQualityControlsTest.cpp` itself through `QFINDTESTDATA` and fails on any line that declares a layout item
+through a const pointer (a line naming the const type **and** assigning from it):
+
+```cpp
+const QString path = QFINDTESTDATA("ExportQualityControlsTest.cpp");
+...
+const QStringList offending = constLayoutItemDeclarations(QString::fromUtf8(source.readAll()));
+QVERIFY2(offending.isEmpty(), qPrintable(QStringLiteral(
+    "line(s) %1 declare a layout item through a const pointer: ...").arg(...)));
+```
+
+The needle is built from two string pieces so the check cannot match its own text, and requiring an assignment
+on the line keeps the signature guard's own mention of the const type from counting.
+
+Determinism: no timing, sleeps or races. Checks 1 and 2 are compile-time assertions; check 3 reads a static
+source file, so it returns the same verdict on every run. Nothing is injected or waited on.
+
+## Commands and exit codes (round 2 logs in `.../ci-7c2b5b70d16a2281.r2/logs`)
 
 Baseline — the unmodified file **does build on this box**, which is why the defect reached CI:
 
@@ -85,57 +132,101 @@ Baseline — the unmodified file **does build on this box**, which is why the de
 cmake --build build --target ExportQualityControlsTest -j4        > build-1-red.log       EXIT=0
 ```
 
-RED — the accessor back to the CI form (`const QLayoutItem*`), guard present:
+GREEN — the committed state plus the new check:
 
 ```
-cmake --build build --target ExportQualityControlsTest -j4        > build-2-red.log       EXIT=2
-  error: static assertion failed: Qt 5 declares QLayoutItem::widget() non-const (qlayoutitem.h:78): keep the item mutable
+cmake --build build --target zene ExportQualityControlsTest -j4    > build-1.log           BUILD_EXIT=0
+ctest -R '^ExportQualityControlsTest$' --output-on-failure         > test-1.log            CTEST_EXIT=0   1/1 passed
 ```
 
-GREEN — the fix:
+RED, round 2 — the reviewer's exact scenario: **both original const layout-item reads restored**, the full CI
+hunk including the per-helper asserts (which the restore deletes with it). The build still succeeds, as the
+reviewer observed, and the focused test now fails:
 
 ```
-cmake --build build --target ExportQualityControlsTest -j4        > build-3-green.log     EXIT=0
-./ExportQualityControlsTest layoutItemsAreOnlyReadThroughMutablePointers > test-2-slot.log EXIT=0
-  PASS   : ExportQualityControlsTest::layoutItemsAreOnlyReadThroughMutablePointers()
-  Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 672ms
+git apply -R .../logs/fix-AB.patch                                 REVERT_EXIT=0   (red-AB.log)
+cmake --build build --target zene ExportQualityControlsTest -j4    BUILD_EXIT=0    (build-red-AB.log)
+ctest -R '^ExportQualityControlsTest$' --output-on-failure         CTEST_EXIT=8    (test-red-AB.log)
+  FAIL!  : ExportQualityControlsTest::noLayoutItemIsDeclaredConst() 'offending.isEmpty()' returned FALSE.
+           (line(s) 101, 114 declare a layout item through a const pointer: ...)
+  0% tests passed, 1 tests failed out of 1
+git apply .../logs/fix-AB.patch                                    RESTORE_EXIT=0  (red-AB.log)
 ```
 
-Family (from `build/tests`; the three dialog/export siblings were built first, `build-5-siblings.log` EXIT=0):
+RED, round 2 — each declaration restored on its own, so "either" is covered separately:
 
 ```
-ctest -R 'ExportQualityControls|ExportProjectDialog|ExportChannels' --output-on-failure > test-4-family.log EXIT=0
+helper 1 only:  git apply -R fix-1.patch  REVERT1_EXIT=0   BUILD1_EXIT=0   CTEST1_EXIT=8  (red-1/test-red-1)
+  FAIL!  : noLayoutItemIsDeclaredConst() ... (line(s) 101 declare a layout item through a const pointer ...)
+  git apply fix-1.patch                   RESTORE1_EXIT=0
+helper 2 only:  git apply -R fix-2.patch  REVERT2_EXIT=0   BUILD2_EXIT=0   CTEST2_EXIT=8  (red-2/test-red-2)
+  FAIL!  : noLayoutItemIsDeclaredConst() ... (line(s) 115 declare a layout item through a const pointer ...)
+  git apply fix-2.patch                   RESTORE2_EXIT=0
+```
+
+GREEN after restoring the fix, and the file is byte-identical to the pre-patch copy:
+
+```
+cmp -s green.cpp tests/src/gui/ExportQualityControlsTest.cpp       IDENTICAL=0     (green-confirm.log)
+cmake --build build --target zene ExportQualityControlsTest -j4    BUILD_EXIT=0    (build-green.log)
+ctest -R '^ExportQualityControlsTest$' --output-on-failure         CTEST_EXIT=0    (test-green.log)  1/1 passed
+```
+
+Round 1 also showed the compile-time path: with the accessor back in the CI form (`const QLayoutItem*`), the
+build stops on check 1 — `build-2-red.log` EXIT=2, `static assertion failed: Qt 5 declares
+QLayoutItem::widget() non-const` (`...r1/logs`).
+
+Family (from `build/tests`):
+
+```
+ctest -R 'ExportQualityControls|ExportProjectDialog|ExportChannels' --output-on-failure > test-family.log EXIT=0
   1/4 ExportQualityControlsTest ....... Passed    2/4 ExportChannelsTest ............... Passed
   3/4 ExportProjectDialogReportTest ... Passed    4/4 ExportProjectDialogPresetTest .... Passed
   100% tests passed out of 4
 ```
 
-A wider `ctest -R Export` (`test-3-family.log`, EXIT=8) failed only because 13 binaries are not built in this
-local tree and ctest reports them as `***Not Run` — not run, not failing. `test-1-green.log` shows the same for
-`ExportChannelsTest` before it was built.
+A wider `ctest -R Export` in round 1 (`test-3-family.log`, EXIT=8) failed only because 13 binaries are not built
+in this local tree and ctest reports them as `***Not Run` — not run, not failing.
 
 ## 4b — the test catches the bug (reverse/forward apply)
 
 The whole change is in one **test** file, so there is no non-test hunk to reverse: the "product" hunk and the
-test live in the same file. `fix.patch` is therefore the single line that carries the defect — the accessor's
-const qualification — diffed from the CI form to the fixed form:
+test live in the same file. Round 1 diffed only the accessor's const qualification, which is why the RED it
+showed was weaker than the defect. Round 2 diffs **the two original reads themselves**, so reversing the patch
+puts the exact CI code back — `const QLayoutItem* item = ...` plus `item->widget()` in both helpers, deleting the
+per-helper asserts in the same edit:
 
 ```
 --- a/tests/src/gui/ExportQualityControlsTest.cpp
 +++ b/tests/src/gui/ExportQualityControlsTest.cpp
--QWidget* itemWidget(const QLayoutItem* item)
-+QWidget* itemWidget(QLayoutItem* item)
+-		const QLayoutItem* item = candidate->itemAt(0, QFormLayout::LabelRole);
+-		const auto* label = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr;
++		auto* item = candidate->itemAt(0, QFormLayout::LabelRole);
++		static_assert(!std::is_const_v<std::remove_pointer_t<decltype(item)>>, "Qt 5 requires a mutable layout item");
++		const auto* label = qobject_cast<QLabel*>(itemWidget(item));
+...and the same pair in pageRows()
 ```
 
 ```
-git apply -R .../logs/fix.patch                                   GIT_APPLY_R_EXIT=0   (4b-revert-apply.log)
-  accessor now: line 70  QWidget* itemWidget(const QLayoutItem* item)
-cmake --build build --target ExportQualityControlsTest -j4         BUILD       EXIT=2   (build-6-4b-red.log)
-git apply .../logs/fix.patch                                      GIT_APPLY_EXIT=0     (4b-restore-apply.log)
-cmake --build build --target ExportQualityControlsTest -j4         BUILD_EXIT=0         (build-7-4b-green.log)
-ctest -R 'ExportQualityControls' --output-on-failure               CTEST_EXIT=0         (test-5-4b-green.log)
-  1/1 Test #558: ExportQualityControlsTest ........   Passed
+git apply -R .../logs/fix-AB.patch                                REVERT_EXIT=0    (red-AB.log)
+cmake --build build --target zene ExportQualityControlsTest -j4    BUILD_EXIT=0     (build-red-AB.log)
+ctest -R '^ExportQualityControlsTest$' --output-on-failure         CTEST_EXIT=8     (test-red-AB.log)
+  FAIL!  : noLayoutItemIsDeclaredConst() ... (line(s) 101, 114 declare a layout item through a const pointer)
+git apply .../logs/fix-AB.patch                                   RESTORE_EXIT=0   (red-AB.log)
+cmp -s green.cpp tests/src/gui/ExportQualityControlsTest.cpp      IDENTICAL=0      (green-confirm.log)
+cmake --build build --target zene ExportQualityControlsTest -j4    BUILD_EXIT=0     (build-green.log)
+ctest -R '^ExportQualityControlsTest$' --output-on-failure         CTEST_EXIT=0     (test-green.log)  1/1 passed
 ```
+
+Each declaration was also restored on its own, so "either" is proven separately: helper 1 alone gives
+`BUILD1_EXIT=0` / `CTEST1_EXIT=8` naming line 101 (`fix-1.patch`, `test-red-1.log`), helper 2 alone gives
+`BUILD2_EXIT=0` / `CTEST2_EXIT=8` naming line 115 (`fix-2.patch`, `test-red-2.log`), each restored with
+`RESTORE1_EXIT=0` / `RESTORE2_EXIT=0`.
+
+Round 1 additionally proved the compile-time path: with the accessor back in the CI form
+(`const QLayoutItem*`), check 1 fails the build — `build-2-red.log` EXIT=2, `static assertion failed: Qt 5
+declares QLayoutItem::widget() non-const`; restored, `BUILD_EXIT=0` / `CTEST_EXIT=0`
+(`...r1/logs`).
 
 ## Gates
 
@@ -151,18 +242,23 @@ so no list file changes; no new source file was added.
 
 ## Self-check
 
-1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reverted
-   (`git apply -R fix.patch`): build `EXIT=2`, `static assertion failed: Qt 5 declares QLayoutItem::widget()
-   non-const`. Restored (`git apply fix.patch`): build `BUILD_EXIT=0`, ctest `CTEST_EXIT=0`. Chain of custody:
-   `4b-revert-apply.log`, `build-6-4b-red.log`, `4b-restore-apply.log`, `build-7-4b-green.log`,
-   `test-5-4b-green.log`. Honest limit, stated plainly: the *original* file compiles on this box
-   (`build-1-red.log` EXIT=0) because only Qt 6 is installed, so the RED cannot be "the historical lines on a
-   Qt 6 compiler". The RED is the same const qualification CI rejected, which now fails here; the Qt 5 CI leg
-   remains the end-to-end gate.
-2. **Deterministic: no wall-clock timing, sleeps or races.** The failing half is a `static_assert` evaluated at
-   compile time — there is no clock, thread or schedule in it. The runtime half constructs
-   `ExportProjectDialog` synchronously in the test thread and reads its layout items; no timers, no
-   `QTest::qWait`, no injected timestamps needed because nothing time-dependent is observed.
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Round 2 puts
+   the original reads back (`git apply -R fix-AB.patch`, `REVERT_EXIT=0`): the build still succeeds
+   (`BUILD_EXIT=0`, exactly what round 1's reviewer observed) and the focused test now fails
+   (`CTEST_EXIT=8`, `FAIL! : noLayoutItemIsDeclaredConst() ... line(s) 101, 114`). Restored
+   (`RESTORE_EXIT=0`): build `BUILD_EXIT=0`, ctest `CTEST_EXIT=0`, 1/1 passed, and the file is byte-identical
+   to the pre-patch copy (`IDENTICAL=0`). Each declaration alone is caught too: helper 1 → `CTEST1_EXIT=8`
+   (line 101), helper 2 → `CTEST2_EXIT=8` (line 115), both with `BUILD*_EXIT=0`. Chain of custody:
+   `red-AB.log`, `build-red-AB.log`, `test-red-AB.log`, `red-1.log`, `test-red-1.log`, `red-2.log`,
+   `test-red-2.log`, `green-confirm.log`, `build-green.log`, `test-green.log` (all in `...r2/logs`). The
+   compile-time path is still proven from round 1 (`build-2-red.log` EXIT=2, `...r1/logs`). Honest limit,
+   stated plainly: Qt 5 headers are not installed on this box, so the Qt 5 leg itself must confirm the build;
+   what is proven here is that every route back to the const read now fails locally.
+2. **Deterministic: no wall-clock timing, sleeps or races.** Checks 1 and 2 are `static_assert`s evaluated at
+   compile time; check 3 reads a static source file through `QFINDTESTDATA`, so it returns the same verdict on
+   every run. The runtime half constructs `ExportProjectDialog` synchronously in the test thread and reads its
+   layout items — no timers, no `QTest::qWait`, no injected timestamps, because nothing time-dependent is
+   observed.
 3. **The fix is at the cause and complete; every caller and sibling checked.** The cause is the const
    qualification of the item the two helpers read. Both helpers were changed (`formatSettingsLayout`,
    `pageRows` — the only two call sites of `itemWidget`), and `itemWidget` is the only place the file touches
@@ -176,7 +272,7 @@ so no list file changes; no new source file was added.
 4. **No collateral damage.** No product code changed, so no project file, saved data, limit or check is
    affected: the diff is confined to `tests/src/gui/ExportQualityControlsTest.cpp`. The dialog is only read,
    never written, by the new slot. The four export-dialog/export tests that share this area all pass
-   (`test-4-family.log`, EXIT=0). No new limit or validation was added that other callers could exceed.
+   (`test-family.log`, CTEST_EXIT=0). No new limit or validation was added that other callers could exceed.
 5. **ALREADY-FIXED / FALSE-POSITIVE:** not claimed — the verdict is FIXED. For completeness the code that shows
    the defect was real is `tests/src/gui/ExportQualityControlsTest.cpp:72` and `:85` at base, read against
    `/usr/include/qt6/QtWidgets/qlayoutitem.h:42` (const) versus the Qt 5 `qlayoutitem.h:78` (non-const) quoted

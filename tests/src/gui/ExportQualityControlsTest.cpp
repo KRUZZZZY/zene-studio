@@ -34,6 +34,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFile>
 #include <QFormLayout>
 #include <QLabel>
 #include <QPointer>
@@ -70,6 +71,25 @@ QComboBox* comboNamed(QWidget& root, const QString& name)
 QWidget* itemWidget(QLayoutItem* item)
 {
 	return item != nullptr ? item->widget() : nullptr;
+}
+
+//! The lines that declare a layout item through a const pointer: the defect CI run 47336841465 hit.
+//! Qt 5 declares QLayoutItem::widget() non-const and Qt 6 declares it const, so such a declaration
+//! compiles on every Qt 6 leg and breaks the Qt 5 one. A declaration is a line that also assigns.
+QStringList constLayoutItemDeclarations(const QString& source)
+{
+	// Built from two pieces so this check cannot match its own text.
+	const QString needle = QStringLiteral("const QLayout") + QStringLiteral("Item");
+	QStringList offending;
+	const QStringList lines = source.split(QLatin1Char('\n'));
+	for (auto line = 0; line < lines.size(); ++line)
+	{
+		if (lines.at(line).contains(needle) && lines.at(line).contains(QStringLiteral(" = ")))
+		{
+			offending << QString::number(line + 1);
+		}
+	}
+	return offending;
 }
 
 //! The form layout that holds the file format row: its first label names it.
@@ -324,6 +344,25 @@ private slots:
 		QVERIFY2(label != nullptr, "the file-format row holds no label");
 		QCOMPARE(label->text(), QStringLiteral("File format:"));
 		QVERIFY2(!pageRows(*layout).isEmpty(), "the file format row shows no page below it");
+	}
+
+	/*! Neither helper may hold its layout item const again: Qt 5 declares QLayoutItem::widget()
+	 *  non-const and Qt 6 declares it const, so the original reads compiled on every Qt 6 leg and
+	 *  broke the Qt 5 one (CI run 47336841465). itemWidget refuses a const item and each helper asserts
+	 *  that the item it holds is mutable, but both of those live inside the helper bodies, so restoring
+	 *  the original hunk deletes them in the same edit. This walks the file itself, and catches the
+	 *  const declaration wherever it comes back. */
+	void noLayoutItemIsDeclaredConst()
+	{
+		const QString path = QFINDTESTDATA("ExportQualityControlsTest.cpp");
+		QVERIFY2(!path.isEmpty(), "the test source file was not found");
+		QFile source(path);
+		QVERIFY2(source.open(QIODevice::ReadOnly | QIODevice::Text), "the test source cannot be read");
+		const QStringList offending = constLayoutItemDeclarations(QString::fromUtf8(source.readAll()));
+		QVERIFY2(offending.isEmpty(), qPrintable(QStringLiteral(
+			"line(s) %1 declare a layout item through a const pointer: Qt 5's QLayoutItem::widget() is "
+			"non-const, so read the mutable item QFormLayout::itemAt returns")
+			.arg(offending.join(QStringLiteral(", ")))));
 	}
 
 	void shiftClicksStayWithinGraphSamples()
