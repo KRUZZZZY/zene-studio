@@ -137,9 +137,8 @@ the build system so the target exists).
    budget: `--cpu-gate 0` means `cpuPercent < 0` is false for every possible measurement, so the gate
    verdict is fixed by the input, and `--cpu-gate 1000000` likewise always passes. The reported scenario
    case gives the run 64 ns of audio per 64-frame block (1 GHz sample rate), so the spec budget could
-   only be met by processing a block in under 3.2 ns - a factor of ~700 below what the fixture costs on
-   this machine (1.47 us/block measured in `build/plugins/nam_harness`'s own output in
-   `0005-test-red.log`'s scenario); it asserts the printed verdict as well as the exit code, so a
+   only be met by processing a block in under 3.2 ns - a factor of ~460 below what the fixture costs on
+   this machine (the gate line in `0005-test-red.log`, 2294.8623 % of the 64 ns block, is 1.47 us/block); it asserts the printed verdict as well as the exit code, so a
    hypothetical machine that met the budget would fail the case loudly rather than pass it silently.
    No QSKIP, QEXPECT_FAIL or other skip is used.
 3. **Fix at the cause, every caller and sibling checked.** Callers/siblings of the changed code:
