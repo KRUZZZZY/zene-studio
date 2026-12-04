@@ -38,6 +38,7 @@
 #include <QPushButton>
 
 #include <cmath>
+#include <initializer_list>
 #include <vector>
 
 #include "ControlRegistry.h"
@@ -108,6 +109,17 @@ std::vector<SampleFrame> framesOf(SampleClip* clip)
 {
 	const Sample& source = clip->sample();
 	return std::vector<SampleFrame>(source.data(), source.data() + source.sampleSize());
+}
+
+//! The phrases of `wanted` that `text` does not carry, in order; empty when it carries them all.
+QStringList missingPhrases(const QString& text, std::initializer_list<const char*> wanted)
+{
+	QStringList missing;
+	for (const char* phrase : wanted)
+	{
+		if (!text.contains(QLatin1String(phrase))) { missing.append(QString::fromLatin1(phrase)); }
+	}
+	return missing;
 }
 
 //! Bit-exact frame equality (SampleFrame has no operator== of its own).
@@ -212,6 +224,27 @@ private slots:
 		}
 		QVERIFY2(limitations.contains(QStringLiteral("Crop the Sample")), "the crop distinction is missing");
 		QVERIFY2(limitations.contains(QStringLiteral("sample.crop")), "sample.crop is not named");
+	}
+
+	/*! Q050-343 (ported): the menu route the sample generator gained is stated in the two places
+	 *  a musician and an agent read - the manual's Arranging section and the limitations page -
+	 *  and neither denies the menu any more. Both files are read from the source tree, so dropping
+	 *  the paragraph, or restoring the stale "socket-only, no interface" wording, fails here. */
+	void theManualAndTheLimitsPageDocumentTheTestSignalRoute()
+	{
+		const QString manual = readDoc(QStringLiteral("data/manual/index.html"));
+		const QString limitations = readDoc(QStringLiteral("docs/KNOWN-LIMITATIONS.md"));
+		QVERIFY2(!manual.isEmpty(), "data/manual/index.html is not reachable from this build directory");
+		QVERIFY2(!limitations.isEmpty(), "docs/KNOWN-LIMITATIONS.md is not reachable from this build directory");
+		const QStringList missingManual = missingPhrases(manual, {"Insert Test Signal...", "sample.generate",
+			"length 192", "one undo step", "agent calls"});
+		QVERIFY2(missingManual.isEmpty(), qPrintable(QStringLiteral("the manual does not document the route: %1")
+			.arg(missingManual.join(QStringLiteral(", ")))));
+		const QStringList missingLimits = missingPhrases(limitations, {"Insert Test Signal...", "`sample.generate`",
+			"length `192`"});
+		QVERIFY2(missingLimits.isEmpty(), qPrintable(QStringLiteral("the limits page does not document the route: %1")
+			.arg(missingLimits.join(QStringLiteral(", ")))));
+		QVERIFY2(!limitations.contains(QStringLiteral("socket-only, no interface")), "the stale socket-only claim is back");
 	}
 
 	/*! The AGENT-facing descriptions name the GUI surface too. The whole-source commands used to
