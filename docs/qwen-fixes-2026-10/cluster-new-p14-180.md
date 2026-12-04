@@ -50,3 +50,12 @@ Gates: see `gate-*.log` in the log folder; results are recorded in the Self-chec
 - `updateDeviceList()` in `MidiWinMM` has no trigger at all (never connected), so device hot-plug is not detected on Windows; not changed here.
 
 Delegation: none. Haiku was unavailable (plan limit) and the DeepSeek worker was not used; the builds, test runs and edits were small enough to do directly.
+
+## Self-check
+
+- Red/green: with the product diff reversed the test run exits 8 (2 failed: `test-3-red-reversed.log`); with it applied exit 0 (`test-4-green.log`). The first RED (before any fix) was also exit 8 (`test-1-red.log`). The test builds and fails on its behaviour assertion (`drainForTesting()` 0, expected 1), not on a missing helper: it only uses `MidiWinMMOutput` API that exists on the base.
+- Deterministic: `MidiWinMMOutput(sink, false)` is the non-threaded test pump; the test calls `drainForTesting()` itself. No sleeps, timestamps, threads or waits; port identities are fixed fake pointers that are never dereferenced.
+- Cause and completeness: both stores of the subscriptions were checked: `m_inputSubs` (`MidiWinMM.cpp`, `closeDevices()`) and `m_subscriptions` (`MidiWinMMOutput.h`, `clearDevices()`); `clearDevices()` has one production caller (`closeDevices()`) and the destructor path (`~MidiWinMM` -> `closeDevices()`) just destroys the members afterwards. `removePort()` and `applyPortMode()` still remove a port's entries. The input half is Windows-only and not built or run here (unverified).
+- No collateral damage: no saved-data or project format involved; no limit added. `clearDevices()` still refuses submits, bumps the generation, waits out in-flight sends and empties the device list, so the p9-276 tests (`clearDevicesDiscardsQueuedCommandsAndStopsSends`, `clearDevicesWaitsForInFlightSink`) still pass (14 pre-existing cases pass). The p9-276 mutation patches still apply (`git apply --check` EXIT 0).
+- Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED.
+- Gates: `feature_check.py` EXIT=0, RESULT PASS (`gate-2.log`); the first run failed only because the new header was untracked.
