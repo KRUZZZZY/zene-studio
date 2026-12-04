@@ -246,6 +246,23 @@ EXIT=0
   (`ControlRegistry::invoke`), the same one the control socket uses, in the existing browser test
   binary; the edge case tried is the *bogus root id beside a valid path* (which used to succeed)
   and the *no-scan* assertion.
+- **Sibling commands in the changed command file** (`ControlCommandsBrowserIndex.cpp`): of the 15
+  the check names, only `browser.index_query` and `browser.index_status` are registered in this
+  file, and neither takes a folder selector at all (`index_query`'s schema has no `path`/`root`;
+  `index_status` takes no arguments), so neither reaches `foldersOf()` and neither changes.
+  `browser.browse` runs a named query and cannot start a reindex; the rest of the listed
+  `browser.browse`, `browser.categories`, `browser.category.clear`, `browser.category.set`,
+  `browser.collection_remove`, `browser.collection_run`, `browser.collection_save`,
+  `browser.collections`, `browser.history`, `browser.history_go`, `browser.load` commands are
+  registered in other files and are untouched. The one command with the same two selector keys is
+  `browser.query`, checked above and left unchanged on purpose (Other findings #2). The full
+  `browser.*` set is 29 commands; the 28 that are not `browser.reindex` take a file path, a name, a
+  category or nothing - none of them routes into `foldersOf()`.
 - **Portability (Qt 5.15 / MSVC / macOS).** No Qt-6-only API, no `QStringView`/`midRef`, no
   `windows.h` macro names, no `std::filesystem`; only `QFileInfo`, `QDir`, `QJsonObject`,
   `QStringLiteral` and `QVERIFY`, all already used in this file.
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  new-p17-275` -> `RESULT: PASS - submit`, EXIT 0 (`logs/submit-check-2.log`); the first run
+  (`logs/submit-check-1.log`, EXIT 1) is what named the complexity and manifest problems fixed in
+  the second commit.
+
