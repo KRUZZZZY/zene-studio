@@ -4513,6 +4513,26 @@ void PianoRoll::stop()
 
 
 
+namespace
+{
+
+//! Cluster 1563: startRecordNote gates a note on its note-on tick only, so a note held past punch-out would be
+//! recorded (and, in Replace mode, erase earlier notes) beyond the region. Clips \a note's end to the armed
+//! punch region's end. The note's position is clip-relative in Song mode, as startRecordNote stored it.
+void clipNoteToPunchEnd(Note& note, const Song* song, const MidiClip* clip)
+{
+	const Timeline& punch = song->getTimeline(song->playMode());
+	if (!punch.punchArmed()) { return; }
+	const tick_t offset = song->playMode() == Song::PlayMode::Song ? clip->startPosition().getTicks() : 0;
+	const tick_t room = punch.punchEnd() - offset - note.pos().getTicks();
+	if (room < note.length().getTicks()) { note.setLength(TimePos(std::max<tick_t>(room, 1))); }
+}
+
+} // namespace
+
+
+
+
 void PianoRoll::startRecordNote(const Note & n )
 {
 	if(hasValidMidiClip())
@@ -4608,6 +4628,7 @@ void PianoRoll::finishRecordNote(const Note & n )
 					n1.quantizePos(quantization());
 				}
 				n1.setLength(std::max(n1.length(), TimePos(1)));
+				clipNoteToPunchEnd(n1, Engine::getSong(), m_midiClip);  // cluster 1563
 				replaceOverlapped(n1);  // 0.5.0 L03: replace mode
 				m_midiClip->addNote(n1, false);
 				update();

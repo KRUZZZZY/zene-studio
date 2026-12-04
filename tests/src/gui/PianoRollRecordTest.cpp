@@ -76,6 +76,7 @@ namespace
 constexpr int Pitch = 60;
 constexpr tick_t FirstPassStart = 0;
 constexpr tick_t SecondPassStart = 480;
+constexpr tick_t PunchOut = 960;
 
 //! Puts the record options back whatever way a case ends.
 struct RecordOptionsGuard
@@ -342,6 +343,42 @@ private slots:
 		QCOMPARE(static_cast<int>(m_clip->notes().front()->length()), 144);
 	}
 
+	//! Cluster 1563: a note started inside the punch region and released after punch-out ends at
+	//! punch-out. Gating on the note-on alone recorded the whole held length.
+	void aNoteHeldPastPunchOutIsClippedToPunchOut()
+	{
+		holdPastPunchOut();
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 1);
+		QCOMPARE(static_cast<int>(m_clip->notes().front()->pos()), PunchOut - 96);
+		QCOMPARE(static_cast<int>(m_clip->notes().front()->length()), 96);
+		saveProofScreenshot();
+	}
+
+	//! Cluster 1563: in Replace mode the clipped interval is all a recorded note replaces - a
+	//! pre-pass note that lies wholly after punch-out survives, one inside the region is erased.
+	void replaceOnlyErasesPrePassNotesInsideThePunchRegion()
+	{
+		RecordOptionsGuard guard;
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		const Note* inside = m_clip->addNote(Note(TimePos(24), TimePos(PunchOut - 60), Pitch + 1), false);
+		const Note* beyond = m_clip->addNote(Note(TimePos(50), TimePos(PunchOut + 100), Pitch + 2), false);
+		const int insideId = inside->id();
+		const int beyondId = beyond->id();
+
+		holdPastPunchOut();
+
+		bool insideSurvived = false;
+		bool beyondSurvived = false;
+		for (const Note* note : m_clip->notes())
+		{
+			insideSurvived = insideSurvived || note->id() == insideId;
+			beyondSurvived = beyondSurvived || note->id() == beyondId;
+		}
+		QVERIFY(!insideSurvived);
+		QVERIFY(beyondSurvived);
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 2);
+	}
+
 	//! A wheel edit of the note volume is one journal step: Undo puts the volume back instead
 	//! of leaving the wheel change (and unwinding an older checkpoint).
 	void aWheelEditIsOneJournalStepAndUndoRestoresTheVolume()
@@ -408,6 +445,39 @@ private slots:
 	}
 
 private:
+	//! Proof capture, off by default: ZENE_PROOF_SCREENSHOT=<absolute .png> writes the active window (this roll).
+	void saveProofScreenshot()
+	{
+		const QString shot = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT");
+		if (shot.isEmpty()) { return; }
+		m_window->activateWindow();
+		QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
+		const ControlResult saved = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+	}
+
+	//! Arms [SecondPassStart, PunchOut), starts a note 96 ticks before punch-out and releases it 192 ticks after.
+	void holdPastPunchOut()
+	{
+		auto* instrument = dynamic_cast<InstrumentTrack*>(m_track);
+		auto* song = Engine::getSong();
+		Timeline& timeline = song->getTimeline(Song::PlayMode::MidiClip);
+		timeline.setPunchRange(SecondPassStart, PunchOut);
+		timeline.setPunchEnabled(true);
+
+		m_window->record();
+		QVERIFY(m_window->isRecording());
+		QVERIFY(song->isPlaying());
+
+		Note held(TimePos(0), TimePos(0), Pitch);
+		song->setPlayPos(PunchOut - 96, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOn(held);
+		held.setLength(TimePos(288));
+		song->setPlayPos(PunchOut + 192, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOff(held);
+	}
+
 	QTemporaryDir m_home;
 	Track* m_track = nullptr;
 	MidiClip* m_clip = nullptr;
