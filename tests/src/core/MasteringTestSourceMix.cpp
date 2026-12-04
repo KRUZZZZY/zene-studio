@@ -25,12 +25,18 @@
 #include <QtTest>
 
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtEndian>
 
 #include <vector>
 
 #include "MasteringJob.h"
+#include "MasteringReport.h"
+#include "OutputSettings.h"
+#include "ProjectRenderer.h"
 
 using namespace lmms;
 
@@ -375,6 +381,62 @@ private slots:
 		QVERIFY2(!result,
 			qPrintable(QStringLiteral("%1 frames were accepted").arg(frames)));
 	}
+
+	//! The error sink answers for THIS call. A caller that reuses one QString
+	//! across calls must not read an earlier failure after a write that
+	//! succeeded - cluster new-p14-165: writeMasteringReport() filled the sink
+	//! on failure and never cleared it on success, so `true` could come back
+	//! with a stale message in the caller's variable. It lives here rather than
+	//! in MasteringTest.cpp because that file is at the file-length ratchet and
+	//! this test needs no Engine: the writer is serialisation and file I/O.
+	void aSuccessfulReportWriteClearsTheEarlierFailure()
+	{
+		const OutputSettings settings{44100, 160, OutputSettings::BitDepth::Depth16Bit,
+			OutputSettings::StereoMode::Stereo};
+		MasteringJob job(settings, ProjectRenderer::ExportFileFormat::Wave,
+			m_dir.filePath(QStringLiteral("report-errors")), MasteringJob::defaultCandidates());
+
+		// First a write that cannot happen, through the sink the success will
+		// use: a report cannot be created in a directory that does not exist.
+		const QString missingDirectory = m_dir.filePath(QStringLiteral("no-such-directory"));
+		QVERIFY2(!QFileInfo::exists(missingDirectory),
+			"the failure directory exists, so the failed write below proves nothing");
+		const QString unwritable = missingDirectory + QStringLiteral("/run.json");
+		QString error;
+		QVERIFY2(!writeMasteringReport(job, unwritable, &error),
+			"a report was written into a directory that does not exist");
+		const QString earlierFailure = error;
+		QVERIFY2(!earlierFailure.isEmpty(), "a failed write left the error sink empty");
+
+		// ... then a write that succeeds, with the SAME sink.
+		const QString path = m_dir.filePath(QStringLiteral("stale-error.json"));
+		QVERIFY2(writeMasteringReport(job, path, &error), qPrintable(error));
+		QVERIFY2(error.isEmpty(), qPrintable(QStringLiteral(
+			"a successful write left the earlier failure \"%1\" in the error sink")
+			.arg(earlierFailure)));
+
+		QFile written(path);
+		QVERIFY2(written.open(QIODevice::ReadOnly), qPrintable(written.errorString()));
+		const QJsonDocument document = QJsonDocument::fromJson(written.readAll());
+		QVERIFY2(document.isObject(), "the file a successful write left is not a report document");
+		QCOMPARE(document.object().value(QStringLiteral("format")).toString(), QStringLiteral("wav"));
+
+		// The clear is at entry, not a one-off after a failure: a second success
+		// keeps the sink clear, and a later failure still reports, so clearing
+		// did not silence the failure path.
+		const QString secondPath = m_dir.filePath(QStringLiteral("stale-error-again.json"));
+		QVERIFY2(writeMasteringReport(job, secondPath, &error), qPrintable(error));
+		QVERIFY2(error.isEmpty(), "a second successful write left a message in the error sink");
+		QVERIFY2(!writeMasteringReport(job, unwritable, &error),
+			"a second failed write reported success");
+		QVERIFY2(!error.isEmpty(), "a failure after a success left the error sink empty");
+
+		// The documented null sink is still allowed.
+		const QString noSinkPath = m_dir.filePath(QStringLiteral("stale-error-no-sink.json"));
+		QVERIFY2(writeMasteringReport(job, noSinkPath, nullptr),
+			"a report write with no error sink failed");
+	}
+
 private:
 	QTemporaryDir m_dir;
 };
