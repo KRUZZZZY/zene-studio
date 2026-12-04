@@ -161,6 +161,17 @@ RESULT: PASS
 - **Verdict evidence** is the pre-fix code quoted above (`src/core/ControlCommandsSettingsPresets.cpp:196-198` at
   HEAD 8e48d6bd35) together with the observed failing run (`test-1-red.log`, EXIT=8), so this is REAL, not
   ALREADY-FIXED or FALSE-POSITIVE.
+- **Every `settings.*` sibling, one by one** (submit check's list):
+  - `settings.search` - the command fixed here; `search()` is its only handler (`:310-312`).
+  - `settings.export` and `settings.import` - take `file` only (registered `:313-316`); the path is handed to
+    `jsonfile::write`/`jsonfile::read` unchanged. No text is split into words, so nothing to keep consistent.
+  - `settings.preset_save`, `settings.preset_apply` and `settings.preset_remove` - take `name`, which
+    `presetSave()` `trimmed()`s and uses as ONE JSON object key (`:253-255`); a tab inside a preset name stays part
+    of that name, as before. Not a search, unaffected.
+  - `settings.preset_list` - takes no arguments at all (registered `:320-321`). Unaffected.
+  - `settings.get` and `settings.set` - declared in a different file, `src/core/ControlCommandsSettings.cpp` (not
+    touched by this diff); both take ONE `key` (and `set` a `value`) and never split text, so the change cannot reach
+    them. Their `requiresEngine = false` treatment is what this file's `add()` copies (`:296-301`) and it is unchanged.
 
 ## Other findings
 
