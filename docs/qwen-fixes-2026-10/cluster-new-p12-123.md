@@ -44,7 +44,7 @@ So the cause is the writer accepting an input with no document in it, not the re
 
 ## Fix
 
-`src/core/main.cpp:910-924`: after `f.readAll()`, an empty `stored` is refused by name before any write to stdout -
+`src/core/main.cpp:919-924`: after `f.readAll()` (:910), an empty `stored` is refused by name before any write to stdout -
 
 ```cpp
 if( stored.isEmpty() )
@@ -150,7 +150,40 @@ The fixed binary by hand, same fixture: `compress` on the zero-byte file now pri
 
 ## Self-check
 
-(Filled after `submit_check.py`.)
+Answers to the five ASK items of `submit_check.py` (`logs/submit-check-1.log`, `RESULT: PASS - submit`, EXIT=0).
+
+1. **The regression test FAILS with the product change reverted and PASSES with it.** Step 4b, all EXIT codes seen:
+   `git diff -- src/core/main.cpp > logs/fix.patch` EXIT=0; `git apply -R logs/fix.patch` EXIT=0; rebuild
+   (`build-3-reverted.log`) EXIT=0; `ctest -R "^MainCliStartupTest$"` EXIT=8 - `test-4-reverted-red.log` shows
+   `FAIL! : MainCliStartupTest::compressRejectsEmptyInputTheDumpVerbWouldRefuse() ... Actual (compressed.exitCode): 0 /
+   Expected (EXIT_FAILURE): 1`, `Totals: 7 passed, 1 failed`; `git apply logs/fix.patch` EXIT=0; rebuild
+   (`build-4-reapplied.log`) EXIT=0; the same ctest EXIT=0 with `1/1 Test #150: MainCliStartupTest ... Passed`
+   (`test-5-reapplied-green.log`). The same red was recorded before the first fix (`test-2-red.log`, EXIT=8).
+2. **The test is deterministic - no wall-clock timing, sleeps or races.** Each case writes its own input file (a
+   zero-byte `empty.mmp`, and the four-byte frame `00 00 00 00`) in a `QTemporaryDir` and runs the real binary through
+   `QProcess::start` + `waitForFinished`, then asserts only on exit status, the stdout bytes and stderr text. No
+   timestamp, no sleep, no retry, no shared state between slots; nothing is injected or sampled over time. The 30 s/120 s
+   `waitFor*` values are failure guards around process start/finish, not measured quantities.
+3. **The fix is at the cause and complete; callers and siblings checked.** The writer and reader of the v1 frame are the
+   only two paths: `--dump` (`src/core/main.cpp:877-882`) is deliberately unchanged and its refusal is now always true of
+   what `compress` emits; `--compress`'s missing-file refusal (:904-909) and v2-container refusal (:925-935) are
+   unchanged and still covered by the existing sibling cases and by `tests/mmpz-v2-container-refusal.py` (25/25 cases
+   PASS, `cli-refusal-script.log`, EXIT=0); `qCompress` (:936) is reached only for non-empty input, so the round trip is
+   untouched (`compressRejectsMissingInputAndRoundTripsValidBytes` PASS in every run). No other code writes a v1 frame
+   from unparsed bytes: `DataFile::writeFile` and `ControlProjectAssetsRelink.cpp:216` frame an already-parsed document,
+   so an empty payload is not reachable there (`DataFile` requires a complete document, `src/core/DataFile.cpp:308-315`).
+   The new check refuses only a zero-length input; no limit, cap or timing was added, and nothing on the audio-thread
+   side was touched.
+4. **No collateral damage.** The guard rejects exactly zero bytes, so nothing that legitimately holds a document is
+   affected; old projects and saved data are untouched because no save/load code changed (`git diff` for the commit is
+   `src/core/main.cpp`, the test, the registration line and this report). Evidence the rest of the CLI surface is
+   unchanged: `tests/mmpz-v2-container-refusal.py` - 25 cases, 0 failed, EXIT=0 (`cli-refusal-script.log`), including
+   "CONTROL: --compress still frames an .mmp", "CONTROL: --dump still prints a v1 document", the two v2 refusals and
+   "`--dump` refuses an empty file"; the five pre-existing slots of `MainCliStartupTest` pass in every ctest run above.
+5. **Verdict evidence.** The verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE; the code that shows the bug is cited
+   in the Verdict section with the measured run: `src/core/main.cpp:888` (`compress` branch) with `qCompress` at :936
+   framed the zero bytes (stdout 4 bytes `00 00 00 00`, exit 0), while `src/core/main.cpp:877-882` refuses an empty
+   decompressed document (exit 1), and `tests/mmpz-v2-container-refusal.py:193-199` pins that refusal as intended.
 
 ## Other findings
 
