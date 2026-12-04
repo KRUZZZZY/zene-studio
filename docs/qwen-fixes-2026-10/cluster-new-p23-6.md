@@ -75,8 +75,8 @@ which is what makes one case's state unable to leak into the next.
 
 Registration, same commit: `tests/CMakeLists.txt` (the `LMMS_TESTS` entry, ctest number 304),
 `tests/fork-sources.txt`, and `tests/all-sources.txt` at the position the manifest's own recipe derives
-(`bash tests/all-sources-reproduce.sh` printed `REPRODUCES`, EXIT=0, `all-sources-1.log` then the gate
-`all-sources-reproduce PASS` in `gates-2.log`).
+(`bash tests/all-sources-reproduce.sh` printed `REPRODUCES`, EXIT=0, `all-sources-2.log`; the
+same manifest is re-checked as the gate's `all-sources-reproduce PASS` row in `gates-2.log`).
 
 ## Callers and siblings checked
 
@@ -122,9 +122,9 @@ Registration, same commit: `tests/CMakeLists.txt` (the `LMMS_TESTS` entry, ctest
   `libladspaeffect.so` and the configuration has no `LadspaEffect` target, so
   `ReversibilityUndoDeviceTest` and `ControlReversibilityTranscript` fail on
   `the LADSPA host plugin 'ladspaeffect' is not in this build` (pre-existing, unrelated to this change).
-- `build/tests/Testing/` is ctest's own output directory inside the git-ignored build tree; the repository
-  itself has no untracked files (`git status --porcelain --untracked-files=all` is empty apart from the
-  files this fix stages).
+- `build/tests/Testing/` was ctest's own output directory inside the git-ignored build tree, left over
+  from earlier runs; it has been deleted in this session, and the repository has no untracked files
+  (`git status --porcelain --untracked-files=all` is empty).
 
 ## Self-check
 
