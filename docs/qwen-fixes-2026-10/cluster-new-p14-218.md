@@ -38,6 +38,12 @@ Reproduced before the fix (`test-1.log`): `note.end >= note.start returned FALSE
 - No QSKIP/xfail added. New function `notBeforeOpenNote` is CCN 2; the test is CCN 3 (complexity gate PASS).
 - No header changed; no new file (test file already registered in tests/CMakeLists.txt).
 
+- Red/green: with `fix.patch` reverted the test fails (RED_EXIT=8, `length 500: note 2000..1792`); with it applied it passes (GREEN_EXIT=0). The test calls only `detectNotes()`, which exists on the base.
+- Deterministic: fixed synthetic sines at 11025 Hz, fixed lengths; no clock, sleep or threads.
+- Complete: all `Segmenter` paths that set a start or end (`close()` for key change/silence/tail, `feed()` onset, `onsetFor()` boundary / `return at` / `onsetInWindow`) are covered by the two clamps; `detectNotes` is the only user (`ControlCommandsAudioAnalysis.cpp:96`) and no signature changed.
+- No collateral: pure analysis of a clip, nothing saved or loaded; no limit added; output is unchanged unless a note would have been reversed.
+- Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED.
+
 ## Other findings
 None.
 
