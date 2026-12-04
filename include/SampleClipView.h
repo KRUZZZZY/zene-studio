@@ -115,6 +115,15 @@ private:
 	void removeWarpMarkerAt(const QPoint& pos);
 	void addWarpEditMenu(QMenu* cm);
 	bool paintWarpedWaveform(QPainter& p, const QRect& viewPortRect, int spacing, int xOrigin);
+	/*! gui-1202 (flip b-split-to-stems-quality-menu, D-WAV "illegible name"): the clip's name is drawn in
+	 *  its own opaque plate - right of the fade-in handle, left of the fade-out one, one text line tall and
+	 *  only as wide as the letters - so neither a handle nor the clip's waveform can sit under the name,
+	 *  while the rest of the waveform stays visible. clipNameLayout() is the one place the letters and
+	 *  their plate are worked out; the plate is filled over the waveform before the overlays and the
+	 *  letters are drawn on it after them. Both draw nothing for a clip with no sample file (no name). */
+	void clipNameLayout(QRect* plate, QString* shown);
+	void paintNamePlate(QPainter& p, const QColor& body);
+	void paintNameLabel(QPainter& p);
 	// 0.5.0 L05 (ED-173): the fade handle being dragged and the length it shows.
 	FadeHandle m_fadeDrag = FadeHandle::None;
 	int m_fadeDragTicks = 0;
