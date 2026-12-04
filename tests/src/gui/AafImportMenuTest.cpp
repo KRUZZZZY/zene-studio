@@ -30,6 +30,7 @@
 
 #include <QApplication>
 #include <QFileDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -54,10 +55,14 @@ void answerFileDialog(const QString& path, int* answered, int triesLeft = 100)
 	QTimer::singleShot(10, [path, answered, triesLeft] {
 		auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
 		if (dialog == nullptr) { if (triesLeft > 0) { answerFileDialog(path, answered, triesLeft - 1); } return; }
-		++*answered;
-		if (path.isEmpty()) { dialog->reject(); return; }
-		dialog->selectFile(path);
+		if (path.isEmpty()) { ++*answered; dialog->reject(); return; }
+		auto* fileName = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
+		if (fileName == nullptr) { dialog->reject(); return; }
+		fileName->setText(path);
+		if (dialog->selectedFiles() != QStringList{path}) { dialog->reject(); return; }
 		static_cast<QDialog*>(dialog)->accept();
+		if (!dialog->isVisible()) { ++*answered; }
+		else { dialog->reject(); }
 	});
 }
 
