@@ -149,9 +149,8 @@ RESULT: PASS
 - **The fix is at the cause and complete.** The filter is the only place that decides which chains the project-wide
   read lists; `appendChannelChains` (same file, `:105-124`) already applied "effects only" to channels and is
   unchanged and consistent. The explicit-target path (`oneChain`) is untouched, as its own half of the contract
-  requires. The `dsp` group registers exactly one command - `dsp.get_state`
-  (`tools/mcp-zene-control/zene_control/commands_snapshot.json`: `dsp ids ['dsp.get_state']`), so there is no
-  sibling command in the changed file to keep in step; `ControlCommandsSnapshot` still passes (`test-8.log`).
+  requires. No sibling command in this file is affected (next bullet); `ControlCommandsSnapshot` still passes
+  (`test-8.log`).
   Other readers of the all-chains result that I checked: `src/gui/ModulatorPanel.cpp:135` filters to `ch-` ids only,
   so it never saw track chains; the scripted tests (`tests/control-*.py`) enumerate `fx-<n>` ids.
 - **No collateral damage.** No serialization, save, load or undo code is touched (`src/core/ControlCommandsDsp.cpp`
@@ -163,6 +162,13 @@ RESULT: PASS
   in the project-wide list; it remains addressable by `target`.
 - **ALREADY-FIXED / FALSE-POSITIVE question.** Not claimed; the verdict is REAL (evidence above), so this item is
   answered by the verdict evidence.
+- **Sibling commands in the command file I changed.** `dsp.get_state` is the only id in the `dsp` group
+  (`tools/mcp-zene-control/zene_control/commands_snapshot.json`: `dsp ids ['dsp.get_state']`), so it is its own
+  sibling set and it is the one I changed. The two reads inside it stay distinct and consistent with the
+  description: without `target` the list is filtered by `carriesDevice()`, with `target` the chain is reported
+  regardless (`oneChain`). Its other neighbours in the same file - `appendChannelChains`, `countDevices`,
+  `allChains` - are untouched; channels already used the "effects only" rule and `device_count` still sums the
+  `count` values of whatever is listed.
 - **Family run.** `test-4.log` (with the fix): `DeviceToolsTest` Passed, `ClipEffectsTest` Passed,
   `DeviceToolsChainTest` Passed, `ControlChainPresetTest` failed at
   `ControlChainPresetTest.cpp:592` `loadEffects(source, 2, &ids) == 1`. That is a build-tree fact, not this change:
