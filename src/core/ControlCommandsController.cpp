@@ -448,6 +448,28 @@ void registerControllerSoftTakeover(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+/*! Whether a feedback call would change anything this command owns. Turning
+ *  feedback ON performs up to three writes in MidiController::setFeedbackEnabled():
+ *  the flag itself, the port's output MODE (a port that is not output-enabled is
+ *  moved to Duplex, because a port that cannot carry the write would drop it),
+ *  and the port's output CHANNEL (pointed at the channel the control receives
+ *  on, or MidiPort::processOutEvent would filter the write out as "not the
+ *  channel the user selected"). The flag and the port mode are serialized in the
+ *  project, and so is the channel, so a call that would perform ANY of the three
+ *  is a change - including a re-enable after the control was re-learned onto
+ *  another channel: the flag is already on, but the output channel still points
+ *  at the old one and the LED would light on the wrong channel. Read before the
+ *  write, so a call that changes nothing writes nothing (the mixer.cue_send
+ *  rule). */
+bool feedbackWouldChange(const MidiController& controller, bool enabled)
+{
+	if (controller.feedbackEnabled() != enabled) { return true; }
+	if (!enabled) { return false; }
+	const MidiPort& port = controller.midiPort();
+	return !port.isOutputEnabled()
+		|| (port.inputChannel() > 0 && port.outputChannel() != port.inputChannel());
+}
+
 void registerControllerFeedback(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -493,14 +515,10 @@ void registerControllerFeedback(ControlRegistry& registry)
 			? args.value(QStringLiteral("enabled")).toBool() : true;
 		// A call the control already satisfies writes nothing - no feedback
 		// control-change the hardware did not ask for, no dirty mark and no
-		// transaction. The port mode is part of what this command owns: enabling
-		// borrows it (MidiPort::Mode::Duplex), so a call that leaves the flag
-		// alone but finds a port that cannot carry the write is still a change.
-		const bool changed = wanted != wasEnabled
-			|| (wanted && (!bound.controller->midiPort().isOutputEnabled()
-				|| (bound.controller->midiPort().inputChannel() > 0
-					&& bound.controller->midiPort().outputChannel()
-						!= bound.controller->midiPort().inputChannel())));
+		// transaction. What the control owns is the flag, the port mode and the
+		// port's output channel (see feedbackWouldChange), so a re-enable that
+		// has to realign the channel is still a change.
+		const bool changed = feedbackWouldChange(*bound.controller, wanted);
 		if (changed)
 		{
 			bound.controller->setFeedbackEnabled(wanted);

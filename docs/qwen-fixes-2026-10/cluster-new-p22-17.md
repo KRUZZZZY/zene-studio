@@ -5,6 +5,39 @@ FIXED
 Finding: *"unlike cueSend/playAllTakes, they always call setModified and append a transaction even when
 enabled/target or feedback are unchanged"* — `src/core/ControlCommandsController.cpp` (line 354 as filed).
 
+## Round 2 — the reviewer's send-back: feedback channel alignment
+
+The send-back: *"Re-enabling feedback after the input channel changes leaves feedback on the previous
+output channel because the submitted guard treats the call as a no-op — observed output channel 5
+instead of 6."* It was **founded**, and it is a defect of round 1's guard, not of the finding:
+
+- `MidiController::setFeedbackEnabled(true)` (`src/core/midi/MidiController.cpp:175-217`) performs up to
+  **three** writes: the flag, the port's output mode (a port that is not output-enabled is moved to
+  `Duplex`, `:202-208`), and the port's **output channel**, pointed at the channel the control receives on
+  (`:210-215`) — without that, `MidiPort::processOutEvent` filters the write out as "not the channel the
+  user selected".
+- Round 1's guard (`wanted != wasEnabled || (wanted && !port.isOutputEnabled())`) only looked at the flag
+  and the mode, so after the control was re-learned from channel 5 to 6 the port still sent the LED write
+  on 5 while the guard reported `changed: false`. Reproduced here: `logs/test-1-red.log` —
+  `Actual (controller->midiPort().outputChannel()): 5`, `Expected (6): 6`.
+
+Two changes in this round, both in `src/core/ControlCommandsController.cpp`:
+
+1. the decision now includes the channel alignment, as one helper,
+   `feedbackWouldChange()` (`:464-471`): flag differs → change; disabling → no other write; otherwise
+   `!port.isOutputEnabled() || (port.inputChannel() > 0 && port.outputChannel() != port.inputChannel())`,
+   exactly the three conditions the setter itself tests;
+2. the decision was moved out of the handler lambda (`:521`), because inlining the third condition had
+   raised `registerControllerFeedback`'s CCN to **11** — over the gate's target of 10 — while the helper
+   is 5 and the handler is 7. `tests/fork-sources.txt` / `tests/all-sources.txt` are unchanged (no new
+   product file); only the two product functions moved.
+
+The regression case `feedbackRealignsAnOutputChannelAfterInputChannelChanges` was added by the QA pass
+that found this (`tests/src/core/ControlControllerNoOpTest.cpp:250-271`) and is kept **unchanged** here:
+bind a control on channel 5, enable feedback (output channel 5), move the input channel to 6, re-enable —
+the output channel must follow to 6, `changed` and `written` must be true, exactly one record, project
+modified. It fails on the pre-alignment guard and passes with it (`logs/test-1-red.log` / `logs/test-2-green.log`).
+
 ## Verdict: REAL
 
 The finding pointed at line 354, which by this branch had moved. At the branch head this work started
@@ -50,11 +83,11 @@ Two costs, both measured by the new test:
   `MidiController::setSoftTakeoverTarget()` clamps) **before** anything is written;
 - `registerControllerSoftTakeover` (`:430-446`) — `changed = enabled differs || (retarget && target
   differs)`; the setters, `setModified()` and the transaction moved inside `if (changed)`;
-- `registerControllerFeedback` (`:499-530`) — `changed = wanted != wasEnabled || (wanted &&
-  !port.isOutputEnabled())` (the port mode is part of what the command owns: enabling borrows
-  `MidiPort::Mode::Duplex`); `setFeedbackEnabled()`, `setModified()` and the transaction moved inside
-  `if (changed)`. `written` and `output_events_written` are the port's own counters, so a no-op answers
-  `written: false` honestly;
+- `registerControllerFeedback` (`:521`) — the decision is `feedbackWouldChange(*bound.controller, wanted)`
+  (`:464-471`): the flag, the port mode (enabling borrows `MidiPort::Mode::Duplex`) **and** the port's
+  output channel (enabling points it at the control's input channel, so a re-learned control is realigned).
+  `setFeedbackEnabled()`, `setModified()` and the transaction moved inside `if (changed)`. `written` and
+  `output_events_written` are the port's own counters, so a no-op answers `written: false` honestly;
 - `controlStateSchema()` (`:258`) — declares the `changed` boolean both replies now carry, which is what
   `ControlRegistry::changedNothing()` reads.
 
@@ -68,13 +101,14 @@ they reach (`MidiPort::processOutEvent`) is not called at all on the no-op path.
 ## Test matrix
 
 New regression file `tests/src/core/ControlControllerNoOpTest.cpp` (registered in `tests/CMakeLists.txt`,
-`tests/fork-sources.txt`, `tests/all-sources.txt`), 5 slots, no sleeps, no clocks, no skips:
+`tests/fork-sources.txt`, `tests/all-sources.txt`), 6 slots, no sleeps, no clocks, no skips:
 
 | case | path | proves |
 |---|---|---|
 | `aSoftTakeoverCallWithTheCurrentValuesRecordsNothing` | normal + no-op | flag+target already held → `changed:false`, no record, project clean; the first call in the same slot is the positive control (one record, modified, `changed:true`) |
 | `aSoftTakeoverCallWithAnUnchangedDerivedTargetRecordsNothing` | no-op via the derived target | the `{enabled:true}`-only form (no `target`): the point is derived from the model, the second identical call derives the same point and records nothing |
 | `aFeedbackCallWithTheCurrentValueRecordsNothing` | normal + no-op | re-enabling writes no feedback byte (`outputEventsWritten` unchanged, `written:false`), no record, clean |
+| `feedbackRealignsAnOutputChannelAfterInputChannelChanges` | reconfiguration (round 2) | enable on channel 5, move the **input** channel to 6, re-enable: the port's output channel follows to 6, `changed` and `written` are true, exactly one record, project modified — the case a flag-and-mode-only guard turns into a false no-op |
 | `aSoftTakeoverNoOpLeavesTheRealChangeAsTheNewestUndoStep` | undo/reconfiguration | `control.undo` after a no-op still takes back the REAL change (flag off, target back to its 0.0 default) |
 | `aChangedFeedbackStillRecordsAStepAndGivesThePortModeBack` | positive control + reconfiguration | enable → +1 record, port Duplex; disable → +1 record, port back to Input |
 
@@ -84,7 +118,38 @@ Exhaustion: no new bound is introduced; the resolver, the clamp and the port boo
 Platforms: the file uses Qt core + `QTEST_GUILESS_MAIN` only — no POSIX path, no Qt-6-only API
 (`qFuzzyCompare`, `QJsonObject`, `QStringLiteral` are Qt 5.15-safe).
 
-## Commands and exit codes (from this session's logs)
+## Commands and exit codes — round 2 (from this session's logs)
+
+```
+LOG2=/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-17.r2/logs
+
+git diff -- src/core/ControlCommandsController.cpp > $LOG2/fix.patch                EXIT=0
+  (the final state: feedbackWouldChange + the move out of the handler lambda)
+git diff -- src/core/ControlCommandsController.cpp > $LOG2/no-align.patch           EXIT=0
+  (the same helper WITHOUT the output-channel clause = round 1's decision, the RED state)
+cmake --build build --target zene ControlControllerNoOpTest -j4   logs/build-1-red.log    EXIT=0
+cd build/tests && ctest -R '^ControlControllerNoOpTest$'          logs/test-1-red.log     EXIT=8   RED
+    feedbackRealignsAnOutputChannelAfterInputChannelChanges: Actual outputChannel 5, Expected 6
+    Totals: 7 passed, 1 failed  <-- only the channel case; the five round-1 cases pass
+git apply -R $LOG2/no-align.patch                                                  EXIT=0
+git apply $LOG2/fix.patch                                                          EXIT=0
+cmake --build build --target zene ControlControllerNoOpTest -j4   logs/build-2-green.log  EXIT=0
+cd build/tests && ctest -R '^ControlControllerNoOpTest$'          logs/test-2-green.log   EXIT=0   GREEN
+    100% tests passed out of 1
+cmake --build build --target <20 family tests> -j4                logs/build-3-family.log EXIT=0
+cd build/tests && ctest -R '<the 21-test family>'                 logs/test-3-family.log  EXIT=8
+    19/21 pass; the 2 failures are the same environmental ones as round 1 (read-only ~/.config)
+python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>   logs/gates-1.log  EXIT=0
+    PASS fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
+         no-tautology / doc-figures / complexity / file-length     RESULT: PASS
+```
+
+The reverse-apply pair in this round is `no-align.patch` (the side that matters): applying it back
+reproduces the reviewer's exact failure, and re-applying `fix.patch` restores the alignment. Both
+`git apply` commands returned 0, and the worktree was byte-identical to `fix.patch` afterwards
+(`git diff` compared in-session).
+
+## Commands and exit codes — round 1 (kept from that session's logs)
 
 ```
 LOG=/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-17.r1/logs
@@ -154,17 +219,32 @@ python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>   logs/ga
 ## Self-check
 
 **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-`logs/test-8-reverted.log` EXIT=8 — `ControlControllerNoOpTest` Failed 4/5 (transaction count 3 vs 2;
-`control.undo replayed the no-op`; the missing `changed` field; the derived-target case). `logs/test-9-restored.log`
-— `ControlControllerNoOpTest` Passed, and `logs/test-4-green.log` EXIT=0 for the same run alone.
+Round 1: `logs/test-8-reverted.log` EXIT=8 — `ControlControllerNoOpTest` Failed 4/5 (transaction count 3 vs
+2; `control.undo replayed the no-op`; the missing `changed` field; the derived-target case), and
+`logs/test-9-restored.log` / `logs/test-4-green.log` — Passed, EXIT=0. Round 2 (the channel alignment, the
+side this send-back is about): `logs/test-1-red.log` EXIT=8 with the channel clause removed — the new case
+reports `Actual (outputChannel): 5`, `Expected (6): 6` while the five round-1 cases still pass
+(`Totals: 7 passed, 1 failed`) — and `logs/test-2-green.log` EXIT=0 with it restored
+(`1/1 Test #713: ControlControllerNoOpTest ........ Passed`, `100% tests passed out of 1`).
 
 **The test is deterministic: no wall-clock timing, sleeps or races.**
 No `QTest::qWait`, no timer, no thread. The seams are: the retained record count and newest command from
 `control.transactions`, `Song::isModified()` (reset with `noteProjectSaved()`), and `MidiPort`'s own
 relaxed-atomic `outputEventsWritten()` counter. The takeover point is read from the bound model, not
-hard-coded, and compared with `qFuzzyCompare`.
+hard-coded, and compared with `qFuzzyCompare`. The round-2 case sets the input channel through
+`MidiPort::setInputChannel()` (the API MIDI learn uses) and then reads the output channel back — no
+injected clock and no wait is involved: the handler is synchronous, so the state is settled when the call
+returns.
 
 **The fix is at the cause and complete: every caller and sibling was checked and stays consistent.**
+Round 2 completed the cause: the feedback decision now mirrors all three writes
+`MidiController::setFeedbackEnabled(true)` performs (flag, mode, output channel) in one helper,
+`feedbackWouldChange()` (`:464-471`), instead of two of the three — the miss the reviewer caught. Both
+directions of that channel rule are covered by tests: `feedbackRealignsAnOutputChannelAfterInputChannelChanges`
+(realigns when the input moved) and `aFeedbackCallWithTheCurrentValueRecordsNothing` (still a no-op when
+nothing moved, including the channel). The helper also keeps `registerControllerFeedback` at CCN 7 (it was
+11 with the clause inlined; the gate's target is 10) and the file at 397 counted lines, so the complexity
+and file-length gates report no new item (`logs/gates-1.log`).
 Callers of the two commands: `src/gui/CommandLists.cpp:254-257` (Soft Takeover On/Off, Feedback On/Off —
 always a real change), `src/gui/MidiControllerMenu.cpp:56-57` (a toggled action passes the flipped
 value), `controller.map`'s inverse (`ControlCommandsControllerMap.cpp:180`, a different function). The
