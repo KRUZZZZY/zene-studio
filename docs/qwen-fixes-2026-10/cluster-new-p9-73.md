@@ -65,8 +65,14 @@ Every row below is copied from the session's logs; the test rows were run from `
 | 7 | `ctest -R '^ControlWarpCommandsTest$' --output-on-failure > logs/test-3.log 2>&1` | 0 (`TEST_EXIT=0`, `1/1 ... Passed`) |
 | 8 | `cmake --build build --target WarpMarkersTest -j4 > logs/build-4.log 2>&1` | 0 (`BUILD_EXIT=0`) |
 | 9 | `ctest -R '^(ControlWarpCommandsTest\|WarpMarkersTest)$' --output-on-failure > logs/test-4.log 2>&1` | 0 (`TEST_EXIT=0`, `2/2` passed) |
+| 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-2.log 2>&1` (after the report was committed) | 0 (`GATES_EXIT=0`, `RESULT: PASS`, 8/8 PASS, `1 changed files`) |
+| 11 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-73 > logs/submit-1.log 2>&1` | 0 (`SUBMIT_EXIT=0`, `RESULT: PASS - submit`) |
 
-The `ctest` runs are from `build/tests`; `logs/` stands for the absolute log folder above.
+The `ctest` runs are from `build/tests`; `logs/` stands for the absolute log folder above. Row 10
+was first run before the commit too (`logs/gates-1.log`, `GATES_EXIT=0`, `RESULT: PASS` with `0
+changed files`), which is why it was repeated afterwards. `logs/submit-1.log` records the
+completion check on this branch; it lists the five ASK items that the `## Self-check` section
+below answers, and reports `PASS - submit`.
 
 ## Self-check
 
