@@ -233,9 +233,16 @@ private slots:
 		QCOMPARE(byMetadata.result.value(QStringLiteral("truncated")).toBool(), false);
 	}
 
-	//! An index query's tag filters contain strings, like browser.query's; the
-	//! definition lives in the companion file this test includes at its end.
-	void indexQueryRejectsNonStringTags();
+	//! An index query's tag filters contain strings, like browser.query's.
+	void indexQueryRejectsNonStringTags()
+	{
+		QJsonObject args;
+		args.insert(QStringLiteral("tags"), QJsonArray{QStringLiteral("drums"), 4});
+
+		const ControlResult result = run(QStringLiteral("browser.index_query"), args);
+		QVERIFY(!result.ok);
+		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
+	}
 
 	//! The peaks command answers the waterfall for a file, and the cache is
 	//! observable through the socket: the second call for the same file says
@@ -557,11 +564,6 @@ private slots:
 				{QStringLiteral("wait"), true}}).ok);
 	}
 
-	//! The library-index commands: defined in the companion file this test
-	//! includes at its end (the Parts pattern), so this file stays under the
-	//! file-length ratchet's limit.
-	void reindexRefusesTwoFolderSelectors();
-
 	//! Every refusal is typed with a message, and nothing is written.
 	//! A filesystem path is addressed EXACTLY: 'kick_48k.wav ' (trailing space)
 	//! and 'kick_48k.wav' are two different files, and a tag edit naming the
@@ -669,8 +671,6 @@ private:
 	QString m_text;
 	QString m_store;
 };
-
-#include "ControlBrowserCommandsTestParts1.h"
 
 QTEST_GUILESS_MAIN(ControlBrowserCommandsTest)
 #include "ControlBrowserCommandsTest.moc"

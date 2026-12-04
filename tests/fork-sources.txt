@@ -803,7 +803,6 @@ tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
 tests/src/core/ControlAutomationScriptTestParts1.h
 tests/src/core/ControlAutomationScriptTestParts2.h
-tests/src/core/ControlBrowserCommandsTestParts1.h
 tests/src/core/ControlDeviceCatalogueTestParts1.h
 tests/src/core/ControlDeviceCatalogueTestParts2.h
 tests/src/core/ControlEditCommandsTestParts1.h

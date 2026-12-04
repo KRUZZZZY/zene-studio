@@ -2961,7 +2961,6 @@ tests/src/core/ControlAutomationScriptTestParts2.h
 tests/src/core/ControlBounceRenderTest.cpp
 tests/src/core/ControlBounceSupportTest.cpp
 tests/src/core/ControlBrowserCommandsTest.cpp
-tests/src/core/ControlBrowserCommandsTestParts1.h
 tests/src/core/ControlChainPresetTest.cpp
 tests/src/core/ControlChordCommandsTest.cpp
 tests/src/core/ControlChordWriteTest.cpp

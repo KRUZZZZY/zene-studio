@@ -492,6 +492,52 @@ private slots:
 			{{QStringLiteral("name"), QStringLiteral("Q050 316 tempo")}}).ok);
 	}
 
+	//! browser.reindex takes ONE folder selector: a folder ('path') or a root
+	//! ('root'), as its description offers them. A caller that named BOTH used to
+	//! be answered from the folder alone: the root it also named was silently
+	//! discarded, and even a root id that names nothing still "succeeded". The
+	//! pair is refused, typed, before either selector is resolved - so nothing is
+	//! scanned - while one selector keeps scanning as it always did. Declared last
+	//! because the one-selector control rebuilds the process-wide index.
+	void reindexRefusesTwoFolderSelectors()
+	{
+		QTemporaryDir folder;
+		QVERIFY(folder.isValid());
+		const QJsonObject before = run(QStringLiteral("browser.index_status")).result;
+		const ControlResult both = run(QStringLiteral("browser.reindex"),
+			{{QStringLiteral("path"), folder.path()}, {QStringLiteral("root"), QStringLiteral("samples")},
+				{QStringLiteral("features"), false}, {QStringLiteral("wait"), true}});
+		QCOMPARE(both.ok, false);
+		QCOMPARE(both.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(both.errorMessage.contains(QStringLiteral("root")));
+		QVERIFY(both.errorMessage.contains(QStringLiteral("path")));
+		// A root id that names nothing is not "ignored next to the path" either:
+		// the pair is refused without resolving the root at all (NotFound would
+		// mean the reader had looked it up and still scanned the path).
+		QCOMPARE(run(QStringLiteral("browser.reindex"),
+			{{QStringLiteral("path"), folder.path()}, {QStringLiteral("root"), QStringLiteral("no-such-root")},
+				{QStringLiteral("features"), false}, {QStringLiteral("wait"), true}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		// Neither refusal scanned a folder or rebuilt the index.
+		const QJsonObject after = run(QStringLiteral("browser.index_status")).result;
+		QCOMPARE(after.value(QStringLiteral("entries")).toInt(), before.value(QStringLiteral("entries")).toInt());
+		QCOMPARE(after.value(QStringLiteral("built_ms")).toDouble(), before.value(QStringLiteral("built_ms")).toDouble());
+		QCOMPARE(after.value(QStringLiteral("running")).toBool(), false);
+
+		// The check refuses the PAIR, not the command: one selector still scans.
+		const ControlResult one = run(QStringLiteral("browser.reindex"),
+			{{QStringLiteral("path"), folder.path()}, {QStringLiteral("features"), false},
+				{QStringLiteral("wait"), true}});
+		QVERIFY2(one.ok, qPrintable(one.errorMessage));
+		QVERIFY(one.result.value(QStringLiteral("dirs")).toArray()
+			.contains(QDir(folder.path()).absolutePath()));
+		// And a root that names nothing alone is still the NotFound it always was.
+		QCOMPARE(run(QStringLiteral("browser.reindex"),
+			{{QStringLiteral("root"), QStringLiteral("no-such-root")}, {QStringLiteral("features"), false},
+				{QStringLiteral("wait"), true}}).errorKind,
+			ControlErrorKind::NotFound);
+	}
+
 private:
 	//! The full measurement table this test's fixtures are described by: 120 BPM in
 	//! A, 90 in D, one record the detector found nothing in, and one never measured.
