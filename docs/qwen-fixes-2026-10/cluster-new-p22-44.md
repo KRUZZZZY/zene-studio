@@ -180,5 +180,67 @@ NoteNoOpEditUndoStepTest ... Passed`, `TEST_EXIT=0`.
 
 ## Self-check
 
-Answers to `submit_check.py`'s items are recorded in the run's follow-up; see the
-verification table above for every command and exit code quoted in this report.
+**ASK: the regression test FAILS with the product change reverted and PASSES with it (exit
+codes).** Proven twice, the second time on the final test file:
+`git diff -- src/core/ControlCommandsNotes.cpp > fix.patch` (EXIT=0) then
+`git apply -R fix.patch` (EXIT=0); `cmake --build build --target zene
+NoteNoOpEditUndoStepTest -j4` (EXIT=0, build-9-revert.log); `ctest -R
+'^NoteNoOpEditUndoStepTest$' --output-on-failure` → **TEST_EXIT=8**, two failures, both the
+new no-op slots (`test-9-red-reverted.log`: `topStepSerial` 3 vs 0 at line 318, `redoDepth`
+0 vs 1 at line 349). `git apply fix.patch` (EXIT=0); rebuild (EXIT=0, build-10-reapply.log);
+same ctest → **TEST_EXIT=0**, 1/1 passed (`test-10-green-reapply.log`). The same cycle is
+logged on the earlier location as test-5-red-reverted.log (EXIT=8) and
+test-6-green-reapply.log (EXIT=0).
+
+**ASK: the test is deterministic — name the seam.** The assertions read the engine's own
+in-memory counters, all of which change only as a direct result of the calls the test makes:
+`ProjectJournal::topStepSerial()` (one increment per checkpoint pushed),
+`ProjectJournal::redoDepth()` (1 after `control.undo`, cleared only by a checkpoint),
+`ProjectJournal::undoDepth()` (+1 per undo step), the `control.transactions` record count,
+`Song::isModified()`, and the clip's note rows via `shape()`. No clock is read, nothing
+sleeps, no thread or process is started, and no value is injected because nothing is
+time-dependent: the only clock in this area (the undo-coalescing window) is not exercised —
+the tests never depend on two same-command-same-target calls being grouped, and the RED/GREEN
+runs show the expected outcomes with the default window.
+
+**ASK: the fix is at the cause and complete — every caller and sibling checked.** The cause
+is the handler's own unconditional `clip->addJournalCheckPoint()`, and the gate is now in the
+handler (the same place the two siblings gate theirs): `note.resize`
+(`ControlCommandsNotes.cpp:379-381`, `:393`), `note.velocity_set` (`:448-450`, `:460`), and
+the note transform verbs already tested by `NoteNoOpEditUndoStepTest` and
+`ControlNoteNoOpUndoTest` (`note.scale`, `note.transform_where`, `note.slide_set`,
+`note.transpose`, `note.velocity_offset`, `note.velocity_scale`). Callers of `note.move`:
+the registry dispatch, the "Move..." menu action (`src/gui/CommandLists.cpp:321`) and the
+multi-note `note.edit` family (`src/core/ControlCommandsNoteEdit.cpp`), whose nested
+`note.move` calls merge into its outer step — a nested no-op now simply contributes no
+checkpoint, which is consistent with the no-op rule. The reversibility contract row
+(`src/core/ControlReversibilityTableLive.cpp:208`) still describes a real move, which still
+takes its checkpoint and records its inverse. No other path into this handler exists.
+
+**ASK: no collateral damage.** No save format, serialised attribute or model getter/setter
+was touched; `Note::setPos` is unchanged, so every saved project and every undo step recorded
+before this change restores to the same state (the `no-upstream-regression` and
+`all-sources-reproduce` gates PASS). No limit or check was added — the end-of-song refusal
+that was already there still runs before any write and still fires for a real move
+(`ControlEditCommandsTest` and `NoteEditingCommandsTest` pass). The only behaviour that
+changed is the one the finding names: a move to the tick the note already holds no longer
+takes an undo step, clears the redo stack or records a transaction. The 9-test family run
+(`test-11-family.log`, EXIT=0) covers the note commands, transactions, reversibility and
+linked clips.
+
+**ASK: ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable — the verdict is FIXED. The
+pre-fix code is quoted above (`src/core/ControlCommandsNotes.cpp:279` before the change) and
+the RED run measured the extra step on it.
+
+**ASK: sibling commands in the changed file — `roll.get_state`.** `roll.get_state`
+(`registerRollGetState`, same file) is the only non-mutating command there: it declares no
+`cmd.mutating = true`, takes no checkpoint and has no inverse, so there is nothing to gate
+and it is unaffected. The file's other two mutating commands are consistent by construction:
+`note.add` and `note.remove` always change the note list, so their unconditional checkpoint
+is correct, and `note.resize` / `note.velocity_set` already use the gate this fix copies.
+
+## Verification of every claim in this section
+
+`submit-check-1.log` (EXIT=0, `RESULT: PASS - submit`) lists these items as ASK; the log
+files named above are the evidence for each answer.
+
