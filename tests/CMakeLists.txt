@@ -9712,6 +9712,37 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 endif()
 
 # ---------------------------------------------------------------------------
+# ControlSocketEmptyPath (cluster new-p20-65, BUG 9). `--control-socket ''` was
+# accepted: the option marked the whole process agent-driven
+# (lmms::setAgentInstance) and the later `!controlSocket.isEmpty()` guard then
+# skipped ControlServer creation, so the instance ran in agent mode with no
+# socket to drive it and said nothing about it. An empty path is the option's
+# MISSING value, not "no socket requested", so it is refused during argument
+# parsing, with the same refusal and exit code as the sibling
+# `--control-socket` that carries no argument at all.
+#
+# The test drives the real binary in three cases: the empty path (exit 1, the
+# refusal on stderr, no crash-reporter session marker, no listening line, no
+# socket file anywhere in its world), the sibling with no argument (the same
+# refusal), and the same binary with a real path (still listens and writes its
+# marker) - the method control that keeps case 1's silence from being a broken
+# launcher. Registered like the other tests that spawn the binary; case 1's
+# bound is seconds, not the 120 a healthy instance gets, because the PRE-FIX
+# binary does not refuse at all and must be reported as still running.
+# ---------------------------------------------------------------------------
+if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
+	add_test(NAME ControlSocketEmptyPath
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-socket-empty-path.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlSocketEmptyPath PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+endif()
+
+# ---------------------------------------------------------------------------
 # ControlAbsentSocket (0.2.1 coverage gap 3b). The release notes claim the
 # control surface's opt-in is INVISIBLE: "an instance that was not started that
 # way has no socket at all". Every other test in this directory starts the binary

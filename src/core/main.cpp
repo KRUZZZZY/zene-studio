@@ -1327,6 +1327,20 @@ int main( int argc, char * * argv )
 			}
 
 			controlSocket = QString::fromLocal8Bit( argv[i] );
+			// An empty path is this option's MISSING value, not "no socket
+			// requested": the flag below turns agent mode on, and the server is
+			// created only for a non-empty path, so accepting one would leave an
+			// instance that believes it is agent-driven with no socket to drive
+			// it. Printed directly, like the --report refusal above and the
+			// listen failure below: usageError()'s qCritical is swallowed where
+			// Qt logs to the journal instead of stderr, and a refusal the caller
+			// cannot see is the defect this check exists to end.
+			if( controlSocket.isEmpty() )
+			{
+				fprintf( stderr, "\nNo control socket path specified.\n\nTry \"%s --help\" for "
+					"more information.\n\n", argv[0] );
+				return EXIT_FAILURE;
+			}
 			// Mark the whole process as agent-driven before the GUI or the
 			// engine exists: from here on no modal dialog may be opened, and
 			// the commands that raise one answer with a typed result instead
