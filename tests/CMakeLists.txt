@@ -1436,6 +1436,10 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/Lv2ViewBaseLifetimeTest.cpp
 	# 0.5.0 L11 / L12 (W3): the project menu's new entries, a track's lock, the gallery, the browser's remembered sources.
 	src/gui/LibraryMenusTest.cpp
+	# BUG new-p18-49: Project Tools > Document Type names each type as the interface names it
+	# ("Mastering"), not by the identifier project.settings takes. Its own executable because
+	# LibraryMenusTest is at the file-length ratchet.
+	src/gui/DocumentTypeMenuLabelsTest.cpp
 	# 0.5.0 L11 (Q050-316.1): the Search view's tempo range and key facets, driven as a
 	# musician drives them - they narrow the walking and the whole-library lists to the
 	# same files, and an unknown tempo never matches an active range. Its own executable
@@ -4525,6 +4529,7 @@ set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=o
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(Lv2ViewBaseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LibraryMenusTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(DocumentTypeMenuLabelsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserTempoKeyGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

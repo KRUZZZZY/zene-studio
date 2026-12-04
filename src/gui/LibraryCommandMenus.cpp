@@ -106,7 +106,7 @@ void documentTypeMenu(QMenu* menu)
 	const QString now = ProjectInfo::instance().documentType();
 	for (const QString& type : ProjectInfo::documentTypes())
 	{
-		QAction* action = types->addAction(type);
+		QAction* action = types->addAction(documentTypeLabel(type));
 		action->setCheckable(true);
 		action->setChecked(type == now);
 		exclusive->addAction(action);
