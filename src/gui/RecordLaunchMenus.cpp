@@ -51,6 +51,18 @@ QAction* run(QMenu* menu, const QString& label, const QString& id, const QJsonOb
 	return addCommandAction(menu, label, id, [id, args, ask] { return CommandCall{id, args, {}, QString(), ask}; });
 }
 
+//! A settings dialog a person opens (Count-In and Pre-Roll..., Metronome Sound and Level...): the entry names
+//! the settings in words, so its form leaves the raw command id off its foot (CommandCall::showCommandId, as
+//! the launcher's Grid Size... does) and a musician reads the settings, not what a script would call.
+QAction* settingsDialog(QMenu* menu, const QString& label, const QString& id)
+{
+	return addCommandAction(menu, label, id, [id] {
+		CommandCall call{id, {}, {}, QString(), true};
+		call.showCommandId = false;
+		return call;
+	});
+}
+
 //! comp.cycle on the selected track at the play position, in @a direction; with no track
 //! selected, the form asks which track.
 void cycleEntry(QMenu* menu, const QString& label, const QString& direction)
@@ -130,8 +142,8 @@ void followSceneCount(QMenu* menu, const QList<QAction*>& scenes)
 void fillRecord(QMenu* menu)
 {
 	run(menu, QObject::tr("Record"), QStringLiteral("transport.record"));
-	run(menu, QObject::tr("Count-In and Pre-Roll..."), QStringLiteral("transport.record_options"), {}, true);
-	run(menu, QObject::tr("Metronome Sound and Level..."), QStringLiteral("transport.metronome_options"), {}, true);  // WF-081
+	settingsDialog(menu, QObject::tr("Count-In and Pre-Roll..."), QStringLiteral("transport.record_options"));
+	settingsDialog(menu, QObject::tr("Metronome Sound and Level..."), QStringLiteral("transport.metronome_options"));  // WF-081
 	addCommandAction(menu, QObject::tr("Input Level"), QStringLiteral("meter.input"),  // MX-134
 		[] { return CommandCall{QStringLiteral("meter.input"), {}, {}, QString(), false, true}; });
 	run(menu, QObject::tr("Record From the Master or a Channel..."), QStringLiteral("record.route_source"), {}, true);  // WF-072/086

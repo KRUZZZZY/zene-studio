@@ -25,17 +25,25 @@
  *  choices (Overdub, Replace, Keep History) that transport.record_options takes, and choosing one
  *  in either place runs that command: the preference changes, and so does what the other control
  *  shows. The menu is installed on a bare QMenuBar exactly as the shell installs it, and its
- *  actions are triggered, not the command called. */
+ *  actions are triggered, not the command called.
+ *  The menu's two settings dialogs (Count-In and Pre-Roll..., Metronome Sound and Level...) are a
+ *  musician's forms: the entry names the settings in words, so the form says them in words and
+ *  leaves the raw command id off its foot (gui-1204). */
 
 #include <QtTest>
 
 #include <QAction>
+#include <QApplication>
 #include <QFontMetrics>
+#include <QLabel>
 #include <QLayout>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QRegularExpression>
+#include <QSet>
 
+#include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "DesignTokens.h"
 #include "Engine.h"
@@ -58,6 +66,101 @@ QMenu* recordModeSubmenu(QMainWindow& window)
 		if (action->menu() != nullptr && action->text() == QObject::tr("Record Mode")) { return action->menu(); }
 	}
 	return nullptr;
+}
+
+//! The Record menu's entry @a label (the entry a person opens the dialog from), or nullptr.
+QAction* recordEntry(QMenu* record, const QString& label)
+{
+	for (QAction* action : record->actions())
+	{
+		if (action->menu() == nullptr && action->text() == label) { return action; }
+	}
+	return nullptr;
+}
+
+//! The text of the form's about line, and of the id it keeps at its foot (theme 4).
+QString aboutOf(const CommandForm* form)
+{
+	auto* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+	return about != nullptr ? about->text() : QString();
+}
+
+QString footnoteOf(const CommandForm* form)
+{
+	auto* id = form->findChild<QLabel*>(QStringLiteral("commandFormId"));
+	return id != nullptr ? id->text() : QString();
+}
+
+//! Whether @a text still has a snake_case word a person would trip over (a dotted id or a path is not one).
+bool hasSnakeWord(const QString& text)
+{
+	static const QRegularExpression snake(
+		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	return snake.match(text).hasMatch();
+}
+
+//! The control-API terms a musician's dialog still shows (Luna's T03): the raw command id at its foot or
+//! in a label, and in its instructions the quoted keys a script sends, the reply it reads, the config
+//! file it writes, or another command id. Empty for a dialog that reads as prose.
+QStringList apiTermsOf(const CommandForm* form)
+{
+	QStringList found;
+	if (!footnoteOf(form).isEmpty()) { found.append(QStringLiteral("the foot shows '%1'").arg(footnoteOf(form))); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(QStringLiteral("transport."))) { found.append(label->text()); }
+	}
+	const QString about = aboutOf(form);
+	for (const char* term : {"'", "\"", "reply", "config file", "with no arguments", "reads them"})
+	{
+		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
+	}
+	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
+	return found;
+}
+
+//! The form @a action opened, driven by the entry itself: the command form that was not on screen before
+//! it ran, or nullptr when the entry opened none.
+CommandForm* formOpenedBy(QAction* action)
+{
+	QSet<QWidget*> before;
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		if (qobject_cast<CommandForm*>(widget) != nullptr) { before.insert(widget); }
+	}
+	action->trigger();
+	CommandForm* opened = nullptr;
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		auto* form = qobject_cast<CommandForm*>(widget);
+		if (form != nullptr && form->isVisible() && !before.contains(widget)) { opened = form; }
+	}
+	return opened;
+}
+
+//! A Record menu entry that opens a settings dialog, and what its dialog must say.
+struct RecordDialogCase
+{
+	const char* label;
+	const char* id;
+	QStringList fields;        // the schema's arguments, in the order QJsonObject keeps them (sorted)
+	QStringList words;         // what the instructions say in a musician's words
+	const char* registryTerm;  // the wire word the registry keeps for control.commands_list and MCP
+};
+
+const QList<RecordDialogCase>& recordDialogCases()
+{
+	static const QList<RecordDialogCase> cases{
+		{"Count-In and Pre-Roll...", "transport.record_options",
+			{QStringLiteral("count_in_bars"), QStringLiteral("mode"), QStringLiteral("pre_roll_bars")},
+			{QStringLiteral("count-in"), QStringLiteral("pre-roll"), QStringLiteral("Overdub"), QStringLiteral("Undo")},
+			"count_in_bars"},
+		{"Metronome Sound and Level...", "transport.metronome_options",
+			{QStringLiteral("accent"), QStringLiteral("level"), QStringLiteral("record_only"), QStringLiteral("sound")},
+			{QStringLiteral("metronome"), QStringLiteral("accent"), QStringLiteral("Undo")},
+			"record_only"},
+	};
+	return cases;
 }
 
 //! The room ReadoutField::paintEvent draws the value into, as it computes it.
@@ -181,6 +284,54 @@ private slots:
 					.arg(field->valueText(), paintedValue(field)).arg(field->width())));
 		}
 		recordoptions::setOptions({});
+	}
+
+	//! Luna's T03 (gui-1204), both Record settings dialogs: an entry that names its settings in words opens
+	//! a form that says them in a musician's words and leaves the raw command id off its foot (gui-1129's
+	//! contract, as the launcher's Grid Size... does). The registry keeps the text that quotes argument keys
+	//! and names the config file - control.commands_list and MCP report that - so it is asserted unchanged.
+	void theRecordSettingsDialogsReadInWordsWithoutTheCommandIds()
+	{
+		QMainWindow window;
+		installRecordLaunchMenus(window.menuBar());
+		QMenu* record = window.findChild<QMenu*>(QStringLiteral("recordMenu"));
+		QVERIFY2(record != nullptr, "the Record menu was not installed");
+		for (const RecordDialogCase& kase : recordDialogCases())
+		{
+			const QString label = QObject::tr(kase.label);
+			QAction* action = recordEntry(record, label);
+			QVERIFY2(action != nullptr, qPrintable(QStringLiteral("the Record menu offered no %1").arg(label)));
+			QCOMPARE(action->property("controlCommand").toString(), QString::fromLatin1(kase.id));
+			QVERIFY2(action->isEnabled(), qPrintable(QStringLiteral("%1: the command it runs is not registered").arg(label)));
+			CommandForm* form = formOpenedBy(action);
+			QVERIFY2(form != nullptr, qPrintable(QStringLiteral("%1 opened no command form").arg(label)));
+			// The dialog still asks for the settings it is about: only its words changed.
+			QStringList fields = form->fields();
+			fields.sort();
+			QCOMPARE(fields, kase.fields);
+			const ControlCommand* command = ControlRegistry::instance()->command(QString::fromLatin1(kase.id));
+			QVERIFY(command != nullptr);
+			QVERIFY2(command->description.contains(QLatin1String(kase.registryTerm)), qPrintable(command->description));
+			// No id in the form, and no key, reply, config-file or command-id talk in its instructions.
+			const QStringList problems = apiTermsOf(form);
+			QVERIFY2(problems.isEmpty(), qPrintable(QStringLiteral("%1: %2").arg(label, problems.join(QStringLiteral(" | ")))));
+			// And it does say the recording settings, in the words a musician reads.
+			const QString about = aboutOf(form);
+			for (const QString& word : kase.words)
+			{
+				QVERIFY2(about.contains(word),
+					qPrintable(QStringLiteral("%1: the instructions do not say '%2': %3").arg(label, word, about)));
+			}
+			// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+			const QString shots = qEnvironmentVariable("ZENE_RECORD_SETTINGS_FORM_SHOT_DIR");
+			if (!shots.isEmpty())
+			{
+				form->resize(560, 460);  // the whole form in one picture, as the entry opens it wide enough to read
+				const QString shot = QStringLiteral("%1/%2.png").arg(shots, QString::fromLatin1(kase.id));
+				QVERIFY2(form->grab().save(shot), qPrintable(shot));
+			}
+			form->close();
+		}
 	}
 };
 
