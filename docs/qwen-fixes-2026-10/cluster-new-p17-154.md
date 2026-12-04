@@ -103,7 +103,58 @@ Registration: `tests/CMakeLists.txt` (target list entry, compile definitions
 `tests/all-sources.txt` and `tests/fork-sources.txt` (new file, sorted place),
 `tests/upstream-modifications.txt` (the changed inherited test, with the reason).
 
-## Commands and exit codes (logs in `~/.config/kads/zene/state/runs/new-p17-154.r1/logs`)
+## Commands and exit codes
+
+### The RED proof reverses the behaviour only, not the seam (round 2)
+
+Round 1's red run reversed the whole product hunk, `referencePath()` included -
+the very seam the guard uses to name the reference. The child then fell back to
+the committed asset, so that log showed `reference bytes=32768` and `PASS` and
+did **not** demonstrate a missing reference. That was the reviewer's point and
+it is correct; the round-1 red log is superseded and kept only as history.
+
+The proof below reverses only the missing-reference behaviour: `referencePath()`
+and its `LMMS_ROUTING_GRAPH_REFERENCE_FILE` lookup stay exactly as they are, and
+the assertion is set back to the pre-fix warn-and-return.
+`fix-behaviour-only.patch` (in the r2 log folder) is that hunk alone; its
+unchanged context line is `const QString refPath = referencePath();`, which is
+what keeps the seam in place.
+
+Logs: `~/.config/kads/zene/state/runs/new-p17-154.r2/logs`.
+
+| # | command | log | exit |
+| --- | --- | --- | --- |
+| 1 | `git diff -- tests/src/core/RoutingGraphLiveTest.cpp > <r2 log dir>/fix-behaviour-only.patch` (behaviour-only reversal, seam preserved) | `fix-behaviour-only.patch` | 0 |
+| 2 | `cmake --build build --target RoutingGraphLiveTest RoutingGraphLiveReferenceGuardTest -j4` (RED build) | `build-1-red-behaviour-only.log` | 0 |
+| 3 | `cd build/tests && ctest -R RoutingGraphLiveReferenceGuardTest --output-on-failure` (**RED**) | `test-1-red.log` | **8** (1/1 failed) |
+| 4 | `git apply -R <r2 log dir>/fix-behaviour-only.patch` (restore the fix) | — | 0 |
+| 5 | `cmake --build build --target RoutingGraphLiveTest RoutingGraphLiveReferenceGuardTest -j4` | `build-2-green-restored.log` | 0 |
+| 6 | `cd build/tests && ctest -R "RoutingGraph" --output-on-failure` (**GREEN**) | `test-2-green.log` | 0 (4/4 passed) |
+
+RED, verbatim from `test-1-red.log` - the child reads the **injected** path,
+reports it missing, and still passes:
+
+```
+FAIL!  : RoutingGraphLiveReferenceGuardTest::missingReferenceFailsTheRun() '!run.output.contains(QString::fromLatin1(kPassLine))' returned FALSE. (the equivalence slot passed with no reference at /home/kruzzzzy/.config/kads/zene/state/runs/new-p17-154.r2/tmp/RoutingGraphLiveReferenceGuardTest-YJadZl/routing-graph-live-render.raw, so it compared nothing: ...
+ROUTING_GRAPH_EVIDENCE render bytes=32768 sha256=323109a4fef596076154f5fa2be851ab5349182693fb48519cfb2ce1b26d9cb7
+ROUTING_GRAPH_EVIDENCE reference MISSING at /home/kruzzzzy/.config/kads/zene/state/runs/new-p17-154.r2/tmp/RoutingGraphLiveReferenceGuardTest-YJadZl/routing-graph-live-render.raw (bootstrap capture)
+WARNING: RoutingGraphLiveTest::rendersLikeTheCommittedReference() reference render missing - bootstrap capture mode
+   Loc: [../../tests/src/core/RoutingGraphLiveTest.cpp(292)]
+PASS   : RoutingGraphLiveTest::rendersLikeTheCommittedReference()
+...
+0% tests passed, 1 tests failed out of 1
+```
+
+The `MISSING` line names the same `…/RoutingGraphLiveReferenceGuardTest-YJadZl/`
+path the guard injected, so the child did not read the committed asset: the seam
+is intact and only the behaviour was reversed. That is exactly the defect - a
+run with no reference at the configured path passes.
+
+GREEN, `test-2-green.log`: `100% tests passed out of 4` (`RoutingGraphLiveTest`,
+`RoutingGraphLiveReferenceGuardTest`, `RoutingGraphScheduleTest`,
+`RoutingGraphTest`), ctest EXIT=0.
+
+### Round 1 (logs in `~/.config/kads/zene/state/runs/new-p17-154.r1/logs`)
 
 | # | command | log | exit |
 | --- | --- | --- | --- |
@@ -112,32 +163,19 @@ Registration: `tests/CMakeLists.txt` (target list entry, compile definitions
 | 3 | `cd build/tests && QT_QPA_PLATFORM=offscreen ./RoutingGraphLiveReferenceGuardTest` | `test-2-guard-direct.log` | 0 (4 passed, 0 failed) |
 | 4 | `cmake --build build --target RoutingGraphTest -j4` | `build-3.log` | 0 |
 | 5 | `cd build/tests && ctest -R "RoutingGraph" --output-on-failure` (GREEN, fix in tree) | `test-3.log` | 0 (4/4 passed) |
-| 6 | `git diff -- tests/src/core/RoutingGraphLiveTest.cpp > <log dir>/fix.patch` | `fix.patch` (53 lines) | 0 |
-| 7 | `git apply -R <log dir>/fix.patch` | — | 0 |
-| 8 | `cmake --build build --target RoutingGraphLiveTest RoutingGraphLiveReferenceGuardTest -j4` | `build-4.log` | 0 |
-| 9 | `cd build/tests && ctest -R RoutingGraphLiveReferenceGuardTest --output-on-failure` (**RED**) | `test-4-red.log` | **8** (1/1 failed) |
-| 10 | `mv` the reference aside, run `./RoutingGraphLiveTest`, `mv` it back (reproduction above) | `test-4b-prefix-repro.log` | 0 (the defect: PASS, no comparison) |
-| 11 | `git apply <log dir>/fix.patch` | — | 0 |
-| 12 | `cmake --build build --target RoutingGraphLiveTest RoutingGraphLiveReferenceGuardTest -j4` | `build-5.log` | 0 |
-| 13 | `cd build/tests && ctest -R "RoutingGraph" --output-on-failure` (GREEN again) | `test-5-green.log` | 0 (4/4 passed) |
-| 14 | `python3 …/qwen/feature_check.py <worktree>` (new file untracked) | `feature-check-1.log` | 1 (fork-sources, all-sources-reproduce: the recipe derives tracked paths, and the new file was not yet staged) |
-| 15 | `git add tests/src/core/RoutingGraphLiveReferenceGuardTest.cpp tests/src/core/RoutingGraphLiveTest.cpp tests/CMakeLists.txt tests/all-sources.txt tests/fork-sources.txt tests/upstream-modifications.txt` | — | 0 |
-| 16 | `python3 …/qwen/feature_check.py <worktree>` | `feature-check-2.log` | 0 (all eight rows PASS) |
+| 6 | `mv` the reference aside, run `./RoutingGraphLiveTest`, `mv` it back (reproduction of the defect on the pre-fix binary) | `test-4b-prefix-repro.log` | 0 (the defect: PASS, no comparison) |
+| 7 | `cd build/tests && ctest -R RoutingGraphLiveReferenceGuardTest --output-on-failure` (first red attempt, whole hunk reversed) | `test-4-red.log` | 8 - **superseded**, see above |
+| 8 | `cd build/tests && ctest -R "RoutingGraph" --output-on-failure` (GREEN after restoring the whole hunk) | `test-5-green.log` | 0 (4/4 passed) |
+| 9 | `python3 …/qwen/feature_check.py <worktree>` (new file untracked) | `feature-check-1.log` | 1 (fork-sources, all-sources-reproduce: the recipe derives tracked paths, and the new file was not yet staged) |
+| 10 | `python3 …/qwen/feature_check.py <worktree>` after staging | `feature-check-2.log` | 0 (all eight rows PASS) |
 
-RED, verbatim from `test-4-red.log` (fix reverted, guard test present):
+Round 1 reproduction, `test-4b-prefix-repro.log`: with
+`tests/reference/routing-graph-live-render.raw` moved aside and the pre-fix
+binary in place, the slot printed `reference MISSING ... (bootstrap capture)`,
+`WARNING`, `PASS` and the run exited 0 (`RUN_EXIT=0`).
 
-```
-PASS   : RoutingGraphLiveReferenceGuardTest::theCommittedReferenceIsCompared()
-FAIL!  : RoutingGraphLiveReferenceGuardTest::missingReferenceFailsTheRun() '!run.output.contains(QString::fromLatin1(kPassLine))' returned FALSE. (the equivalence slot passed with no reference at .../RoutingGraphLiveReferenceGuardTest-KgjJND/routing-graph-live-render.raw ...)
-Totals: 3 passed, 1 failed, 0 skipped, 0 blacklisted, 2081ms
-0% tests passed, 1 tests failed out of 1
-```
-
-GREEN, `test-5-green.log`: `100% tests passed out of 4` (`RoutingGraphLiveTest`,
-`RoutingGraphLiveReferenceGuardTest`, `RoutingGraphScheduleTest`,
-`RoutingGraphTest`).
-
-## Gate table (`feature-check-2.log`, EXIT=0)
+## Gate table (round 2: `~/.config/kads/zene/state/runs/new-p17-154.r2/logs/feature-check-1.log`, EXIT=0;
+round 1's staged run is `feature-check-2.log` in its own log folder and printed the same eight rows)
 
 ```
   PASS  fork-sources            exit 0
@@ -154,13 +192,17 @@ RESULT: PASS
 ## Self-check
 
 **ASK: the regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-`git apply -R fix.patch` (EXIT=0) → `build-4.log` EXIT=0 → `ctest -R RoutingGraphLiveReferenceGuardTest`
-EXIT=**8**, `test-4-red.log`: `missingReferenceFailsTheRun` FAILED because the
-child printed `PASS   : RoutingGraphLiveTest::rendersLikeTheCommittedReference()`
-without a reference to compare. `git apply fix.patch` (EXIT=0) → `build-5.log`
-EXIT=0 → `ctest -R "RoutingGraph"` EXIT=**0**, `test-5-green.log` 4/4 passed.
-The defect itself is also reproduced on the pre-fix binary with the asset moved
-aside: `test-4b-prefix-repro.log` EXIT=0 with the `bootstrap capture` warning.
+Behaviour-only reversal (the seam stays): `fix-behaviour-only.patch`
+(EXIT 0) → `build-1-red-behaviour-only.log` EXIT=0 → `ctest -R
+RoutingGraphLiveReferenceGuardTest` EXIT=**8**, `test-1-red.log`:
+`missingReferenceFailsTheRun` FAILED because the child, given the guard's
+`QTemporaryDir` path, printed `reference MISSING at <that path> (bootstrap
+capture)` and then `PASS   : RoutingGraphLiveTest::rendersLikeTheCommittedReference()`.
+Restored: `git apply -R fix-behaviour-only.patch` (EXIT 0) →
+`build-2-green-restored.log` EXIT=0 → `ctest -R "RoutingGraph"` EXIT=**0**,
+`test-2-green.log` 4/4 passed. The defect is also reproduced on the pre-fix
+binary with the committed asset moved aside: `test-4b-prefix-repro.log` EXIT=0
+with the same `bootstrap capture` warning (round 1 log folder).
 
 **ASK: the test is deterministic — name the seam or injected values it uses.**
 No sleeps, no polling, no wall clock. The seam is the environment variable
@@ -176,7 +218,7 @@ Callers of the changed code: `referencePath()` has exactly one caller, the
 equivalence slot it was introduced for (checked with the fff grep on the tree).
 Siblings of the pattern: `tests/src/core/RoutingGraphScheduleTest.cpp:474-490`
 already fails on a missing reference (`QTest::qVerify(false, …)`) and is
-unchanged and still green (test-3/test-5, `RoutingGraphScheduleTest` Passed);
+unchanged and still green (`test-2-green.log`, `RoutingGraphScheduleTest` Passed);
 `tests/src/core/MixerAbRegressionTest.cpp:189-200` still has the old
 warn-and-return shape for a *different* asset (`tests/reference/mixer-ab-render.raw`)
 — it is a separate finding, listed under Other findings, not touched here.
@@ -189,7 +231,7 @@ file, one new test file, three manifests, one CMake target registration), so
 project load/save, undo, the transport and the command surface are untouched
 (the commands snapshot canary is untouched by construction). With the asset
 present the live test behaves exactly as before — same render SHA-256
-`323109a4…` and the same 4/4 family result in `test-3.log` and `test-5-green.log`.
+`323109a4…` and the same 4/4 family result in `test-2-green.log` and r1's `test-3.log`.
 The new guard adds a check that only fires when the reference cannot be read;
 it is exercised by its own control slot in the other direction, so it cannot
 reject a legitimate run.
