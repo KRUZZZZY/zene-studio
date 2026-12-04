@@ -97,6 +97,35 @@ Delegation: Sonnet wrote the regression test and its registrations and ran the R
 DeepSeek ran the GREEN, family and 4b revert/re-apply builds and runs (05-11). Haiku was unavailable this session.
 I did the diagnosis, the seam, the fix, the review, the gates and the report.
 
+## Self-check
+
+- **The test fails with the fix reverted and passes with it.** With the fix reverted
+  (`git apply -R fix.patch`, EXIT 0), the `RubberBandPoolLifetimeTest` run gave EXIT 8, failing
+  `aClaimedVoiceOutlivesItsPool` (line 161) and `aHandleOutlivesItsDeletedClip` (line 199), in `09-test-red.log`.
+  With the fix re-applied (`git apply fix.patch`, EXIT 0), it gave EXIT 0 in `11-test-green2.log`. The family run
+  (`SampleClipRubberBandTest`, `RubberBandPoolLifetimeTest`, `SampleClipWarpModesTest`) gave EXIT 0, 3/3 passed,
+  in `07-test-family.log`.
+- **The test is deterministic.** It has no sleeps, no `QTRY`, no timing and no skips. It observes the voice's
+  lifetime through the seam `RubberBandVoice::liveVoices()` (a constructor/destructor counter, commit 7b69f4cecc).
+  It frees released voices synchronously with `RubberBandPool::recycleNow()` before each final count. The
+  background recycler cannot change a count the test reads: an adopted voice stays `InUse` (never freed) until the
+  test calls `release()` itself, and every count after a release follows `recycleNow()`.
+- **The fix is at the cause and complete.** The cause is the pool's teardown, so the fix is there, not in
+  any one caller. `RubberBandRecycler::remove()` is called only by `RubberBandPool::~RubberBandPool`
+  (`src/core/RubberBandStretch.cpp:382`). Both recycle paths, the recycler thread's `run()` and `recycleAll()`
+  (from `RubberBandPool::recycleNow()`), now go through the same `recycleLocked()`, so orphans are freed on either.
+  Product code builds pools in only one place, `SampleClip::ensureRubberBandPool` (`src/core/SampleClip.cpp:870`),
+  and claims voices in only one place, `SamplePlayHandle` (`src/core/SamplePlayHandle.cpp:455`), whose destructor
+  releases (`:726`). A fresh fff search of the tree confirmed both. That holds whatever path deletes the handle:
+  engine removal, render-thread retire (`:749`), the control-tick reclaim (`AudioEngine.cpp:1638`) or a direct
+  owner. The case without Rubber Band is unchanged: the pool holds no voices and `remove()` is never called.
+- **No collateral damage.** Nothing touches save or load. No limit or check was added. The audio-thread
+  `claim()` and `release()` are byte-identical. Pool destruction adds at most `VoiceCount` (2) `push_back`s on the
+  control thread, and only for a voice that is still claimed. Unclaimed voices are destroyed exactly as before
+  (slot `unclaimedVoicesDieWithThePool` checks that nothing leaks). Gates: `feature_check.py` EXIT 0, all PASS
+  (`13-feature-check.log`).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable, the verdict is FIXED (REAL, evidence above).
+
 ## Other findings
 
 - `SampleTrack::updateClips` returns early while clip updates are suspended (`src/tracks/SampleTrack.cpp:404`).
