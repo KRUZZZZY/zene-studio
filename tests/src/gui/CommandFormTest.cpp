@@ -622,6 +622,31 @@ private slots:
 		QVERIFY(ShortcutMap::conflicts({a, b}, QStringLiteral("Ctrl+K"), QStringLiteral("A")).isEmpty());
 	}
 
+	//! cluster new-p15-296: shortcut text that names no key sequence is refused. Qt keeps a null key
+	//! for a token it cannot read, so the text became one empty key (or a half-parsed sequence) and
+	//! the field read back blank while setField() answered true - the binding it held was gone and
+	//! the caller was never told. The same "empty reads as a blank / an unbind" trap clusters 4959
+	//! and 4960 closed for shortcuts.import and shortcuts.set.
+	void aShortcutFieldRefusesTextThatIsNoKeySequence()
+	{
+		CommandForm form(CommandCall{QStringLiteral("formtest.editors"), {}, {}, QString(), true});
+		QVERIFY2(form.setField(QStringLiteral("keys"), QStringLiteral("Ctrl+K")), "the shortcut field refused a key sequence");
+		for (const char* text : {"not a key", "Ctrl+K, Bogus"})
+		{
+			QVERIFY2(!form.setField(QStringLiteral("keys"), QLatin1String(text)),
+				qPrintable(QStringLiteral("the shortcut field took '%1', which names no key sequence").arg(QLatin1String(text))));
+		}
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QVERIFY2(args.value(QStringLiteral("keys")).toString() == QStringLiteral("Ctrl+K"),
+			qPrintable(QStringLiteral("the refused text emptied the field: '%1'").arg(args.value(QStringLiteral("keys")).toString())));
+		// A blank is still an optional argument left out, exactly as for every other field kind.
+		QVERIFY2(form.setField(QStringLiteral("keys"), QString()), "a blank shortcut was refused");
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QVERIFY2(!args.contains(QStringLiteral("keys")), "a blank shortcut was sent as an empty argument");
+	}
+
 	//! 0.5.0 theme 5: a label in words with its unit, the bounds, what a blank means; required fields first.
 	void eachFieldSaysWhatItWants()
 	{

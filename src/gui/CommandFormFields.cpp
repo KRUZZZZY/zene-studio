@@ -483,11 +483,7 @@ bool writeChoice(QComboBox* box, const QJsonValue& value)
 	{
 		const QVariant data = box->itemData(i);
 		const bool blank = !data.isValid();
-		if (blank ? value.isUndefined() || value.isNull() : data.toJsonValue() == value)
-		{
-			box->setCurrentIndex(i);
-			return true;
-		}
+		if (blank ? value.isUndefined() || value.isNull() : data.toJsonValue() == value) { box->setCurrentIndex(i); return true; }
 	}
 	return false;
 }
@@ -563,14 +559,25 @@ bool isOfType(const QJsonValue& value, const QString& type)
 	return true;  // a type the form does not constrain (a raw blob, a path)
 }
 
+//! Whether @a text names the key sequence it is meant to be: a blank is the field's blank, and every
+//! key Qt parsed must be named in the sequence's own portable text. Qt keeps a null key for a token
+//! it cannot read, so "not a key" parses to one empty key and "Ctrl+K, Bogus" to two, the second empty.
+bool namesKeySequence(const QString& text)
+{
+	const QKeySequence keys = QKeySequence::fromString(text.trimmed(), QKeySequence::PortableText);
+	return keys.toString(QKeySequence::PortableText).split(QStringLiteral(", "), Qt::SkipEmptyParts).size() == keys.count();
+}
+
 //! Whether @a value is what @a editor (spec @a spec) can be read back as: a choice needs its value
-//! offered, any other editor holds its field's own type - a plain list and raw JSON are typed
-//! "array"/"object" by the schema, so the same check covers them. Bounds are collect()'s business
-//! (a field may hold an out-of-range number, so the user can correct it).
+//! offered, a shortcut a key sequence Qt can read back (a value that names none reads back blank),
+//! any other editor holds its field's own type - a plain list and raw JSON are typed "array"/"object"
+//! by the schema, so the same check covers them. Bounds are collect()'s business (a field may hold an
+//! out-of-range number, so the user can correct it).
 bool fitsEditor(QWidget* editor, const QJsonObject& spec, const QJsonValue& value)
 {
 	if (value.isUndefined()) { return true; }  // a blank field holds Undefined, which readValue answers
 	if (kindOf(editor) == Kind::Choice) { return true; }  // writeChoice answers whether the value is offered
+	if (kindOf(editor) == Kind::Keys && value.isString() && !namesKeySequence(value.toString())) { return false; }
 	return isOfType(value, schemaType(spec));
 }
 
