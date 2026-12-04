@@ -226,4 +226,15 @@ Answers to `submit_check.py`'s ASK items, each with the artifact that shows it.
 - **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
   shows it.** Not applicable: the verdict is FIXED, and `repro-1.log` (EXIT=0) shows the pre-fix text the
   sweep reported coming out of `build/zene` itself.
+- **Sibling commands in the command files you changed** - each one, and why it is consistent or is not
+  affected:
+
+  | sibling | consistent? | evidence |
+  | --- | --- | --- |
+  | `mastering.run` | fixed | the form's paragraph (`src/core/ControlCommandsMasteringRun.cpp:419-437`), its ACK note (`:392-397`) and its busy refusal (`:299-301`); asserted by the new GUI test and `check_ack_words` |
+  | `mastering.get_state` | unchanged, and not on this finding's screen | `src/core/ControlCommandsMastering.cpp:238-247` is the read verb's own help text (help centre and palette; the Mastering Status entry runs it with no form). It names no defect, no class and no process handle, but it does say "mastering.run is ASYNCHRONOUS" and "the child's own reason" once - the same wording class as this finding, on another screen, so it is reported under Other findings and not changed here (scope) |
+  | `mastering.list_candidates` | not affected | `src/core/ControlCommandsMastering.cpp:208-217`: the candidate set, its targets and the published `genre`/`delivery_target` lists; no defect reference, no process, no engine class |
+  | `mastering.sequence_list` | not affected | `src/core/ControlCommandsMasteringSequence.cpp:342-347`: release order, the fields a song carries and the document type, ending "Read-only." |
+  | `mastering.song_add`, `mastering.song_set`, `mastering.song_move`, `mastering.song_remove` | not affected | `src/core/ControlCommandsMasteringSequence.cpp:348-360`: one sentence each of what changes, what is kept, and "One undo step."; no machinery and no defect text |
+
 
