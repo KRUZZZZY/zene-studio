@@ -34,8 +34,9 @@
  *
  * WHAT A LANDED CLIP CARRIES. Position and length are the recorded span. MIDI
  * notes are copied from the referenced PatternStore column into an instrument
- * clip, and audio cells are loaded into a sample clip. A content/track mismatch
- * or unreadable audio source is refused before the ring is consumed.
+ * clip, and audio cells are loaded into a sample clip. A content/track mismatch,
+ * a MIDI pattern the store does not hold, or an unreadable audio source is
+ * refused before the ring is consumed.
  *
  * AND THE CELL'S PLAYBACK SETTINGS, as the cell holds them when the pass runs
  * (cluster new-p12-43): the gain and the audio loop region the launcher applied
@@ -165,14 +166,30 @@ bool canLandMidiOn(Track* track, int pattern)
 	return patternTrack != nullptr && patternTrack->patternIndex() == pattern;
 }
 
+/*! Why a MIDI launch cannot be landed on \a track, or success when it can. The pattern id is
+ *  checked against the PatternStore as well as against the destination: copyPatternNotes copies
+ *  the notes of a STORED column, so a column the store does not hold - its pattern track was
+ *  deleted after the launch was taped, or a restored project kept a cell naming it (SessionModel
+ *  stays permissive on load) - yields no notes at all, and the clip would land EMPTY while still
+ *  being reported as copied. Refused here, before the ring is consumed. A stored column that
+ *  happens to hold no notes is NOT refused: that is a real, empty pattern, and it lands as one. */
 ControlResult validateMidiDestination(int pattern, Track* track, const LandPair& pair)
 {
-	if (canLandMidiOn(track, pattern)) { return ControlResult::success(); }
+	if (!canLandMidiOn(track, pattern))
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("cannot land MIDI pattern %1 from (track %2, scene %3) onto a %4 track; "
+				"this destination cannot hold copied MIDI notes, nothing was consumed")
+				.arg(pattern).arg(pair.track).arg(pair.scene)
+				.arg(track == nullptr ? QStringLiteral("missing") : trackTypeName(track->type())));
+	}
+	PatternStore* store = Engine::patternStore();
+	const int stored = store != nullptr ? store->numOfPatterns() : 0;
+	if (pattern >= 0 && pattern < stored) { return ControlResult::success(); }
 	return ControlResult::failure(ControlErrorKind::InvalidArgs,
-		QStringLiteral("cannot land MIDI pattern %1 from (track %2, scene %3) onto a %4 track; "
-			"this destination cannot hold copied MIDI notes, nothing was consumed")
-			.arg(pattern).arg(pair.track).arg(pair.scene)
-			.arg(track == nullptr ? QStringLiteral("missing") : trackTypeName(track->type())));
+		QStringLiteral("cannot land MIDI pattern %1 from (track %2, scene %3): it is not in the "
+			"PatternStore (which holds %4), so there are no notes to copy; nothing was consumed")
+			.arg(pattern).arg(pair.track).arg(pair.scene).arg(stored));
 }
 
 ControlResult validateAudioDestination(const ClipSlot& slot, Track* track, const LandPair& pair,
