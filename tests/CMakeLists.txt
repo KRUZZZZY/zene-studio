@@ -9762,6 +9762,12 @@ endif()
 # See docs/CONTROL-SOCKET-PATH-SAFETY.md.
 # ---------------------------------------------------------------------------
 if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
+	add_test(NAME ControlSocketStderr
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-socket-stderr.py
+			$<TARGET_FILE:zene>
+	)
+
 	add_test(NAME ControlSocketPathSafety
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-socket-path-safety.py

@@ -32,6 +32,7 @@
 #include "ControlServer.h"
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 
 #include <QJsonDocument>
@@ -267,7 +268,7 @@ bool mayBindPath(const QString& path, const char* nativePath, bool* unlinkStale,
 	}
 	if (state == PathState::StaleSocket)
 	{
-		qWarning("control socket: unlinking the stale socket file %s left by an earlier instance",
+		std::fprintf(stderr, "control socket: unlinking the stale socket file %s left by an earlier instance\n",
 			qPrintable(path));
 		*unlinkStale = true;
 	}
@@ -328,8 +329,9 @@ void reportTypedError(ControlErrorKind kind, const QString& message)
 	reply.insert(QStringLiteral("ok"), false);
 	reply.insert(QStringLiteral("error"), error);
 	const QByteArray line = QJsonDocument(reply).toJson(QJsonDocument::Compact);
-	// "%s": the message is a path, which may contain '%'.
-	qWarning("control socket: %s", line.constData());
+	// This is a protocol response for launchers, so it must reach stderr even
+	// when Qt routes its diagnostic messages to the system journal.
+	std::fprintf(stderr, "control socket: %s\n", line.constData());
 }
 
 //! The invalid_args refusal for a path listen() cannot accept, or an empty
@@ -503,8 +505,8 @@ void ControlServer::close()
 			// The path was replaced while we were listening: that socket is somebody
 			// else's, and unlinking it would leave them listening where nothing can
 			// reach them (docs/CONTROL-SURFACE-FUZZ.md F1). Say so instead.
-			qWarning("control socket: not unlinking %s: the path now holds a different file "
-				"(it was replaced while this instance was listening)",
+			std::fprintf(stderr, "control socket: not unlinking %s: the path now holds a different file "
+				"(it was replaced while this instance was listening)\n",
 				qPrintable(m_path));
 		}
 		m_path.clear();
