@@ -24,23 +24,35 @@
  *
  */
 
-/*! Cluster new-p23-196, round 2. The regression itself is
+/*! Cluster new-p23-196, round 3. The regression itself is
  *  NoteEditorTest::theLaneChooserIgnoresItsSeparators, which needs no interface; this harness produces the
- *  REPORT's GUI artifacts, because the review asked to see the separator interaction on the real widget
- *  rather than an ordinary lane selection. It runs the REAL GuiApplication and the shell's own note editor,
- *  opens a clip with a CC 1 curve, takes the lane chooser's own current index onto a separator's item - the
- *  index change the fix guards (src/gui/noteeditor/NoteEditorToolbar.cpp:386-401) - and renders the state
- *  the handler leaves with the product's `window.screenshot` command (src/gui/ControlCommandsShell.cpp:393),
- *  the command the control socket serves. The PNGs go to $QWEN_CAPTURE_DIR, or to the throwaway home when
- *  unset: lane-chooser-before-separator.png, lane-chooser-after-separator.png. */
+ *  report's GUI artifacts. It runs the REAL GuiApplication and the shell's own note editor, opens a clip with
+ *  a CC 1 curve, and takes the lane chooser's own current index onto a separator's item - the index change the
+ *  fix guards (src/gui/noteeditor/NoteEditorToolbar.cpp:386-401) - watched by a QSignalSpy, which is the proof
+ *  the index moved.
+ *
+ *  The artifact is the NOTE EDITOR's own rendering, not the whole window: the transport and the CPU meter
+ *  beside it change between runs for reasons this bug has nothing to do with, and a crop of the panel is what
+ *  the fix is about. Every state is captured twice and the two renders must be the same bytes, so a capture
+ *  that drifts fails the test instead of becoming evidence. A whole-window `window.screenshot`
+ *  (src/gui/ControlCommandsShell.cpp:393, the command the control socket serves) is written beside it for
+ *  context and is never used as an oracle.
+ *
+ *  Inputs: QWEN_CAPTURE_DIR (the directory; the throwaway home when unset) and QWEN_CAPTURE_VARIANT (the name
+ *  every file and the manifest carry, so two builds' captures cannot overwrite one another). It writes
+ *  <variant>-before.png, <variant>-after.png, <variant>-window.png and manifest.json (path, bytes, sha256,
+ *  variant, separator index, emissions and the state each capture shows). */
 
 #include <QtTest>
 
+#include <QBuffer>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
-#include <QImage>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -91,6 +103,11 @@ int firstSeparator(const QComboBox* box)
 	return -1;
 }
 
+QString sha256(const QByteArray& bytes)
+{
+	return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
 } // namespace
 
 class NoteEditorLaneChooserCaptureTest : public QObject
@@ -109,6 +126,7 @@ private slots:
 		window->show();
 		QCoreApplication::processEvents();
 		ControlRegistry::setReady(true);
+		m_variant = qEnvironmentVariable("QWEN_CAPTURE_VARIANT", QStringLiteral("default"));
 		m_dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
 		if (m_dir.isEmpty()) { m_dir = m_home.filePath(QStringLiteral("capture")); }
 		QVERIFY2(QDir().mkpath(m_dir), qPrintable(m_dir));
@@ -120,10 +138,11 @@ private slots:
 		if (Engine::getSong() != nullptr) { Engine::destroy(); }
 	}
 
-	//! The reported behaviour, in the real interface: the chooser shows the clip's CC 1 curve, then its own
-	//! current index is taken onto a separator's item - the change the handler guards, emitted by the widget
-	//! itself - and the state the handler leaves is captured: the controller lane still open, the box back on
-	//! the item that shows it, and the box rendering exactly as it did before the jump.
+	//! The reported behaviour, in the real interface: the note editor shows the clip's CC 1 curve, then the
+	//! lane chooser's own current index is taken onto a separator's item - the change the handler guards,
+	//! emitted by the widget itself - and the state the handler leaves is captured: the editor still on its
+	//! controller lane, the box back on the item that shows it. Each state is rendered twice; a render that
+	//! drifts between the two captures fails here rather than becoming an artifact.
 	void aSeparatorIndexLeavesTheLaneAndTheChooserAsTheyWere()
 	{
 		openAClipWithAControllerCurve();
@@ -137,25 +156,33 @@ private slots:
 		const int controller = chooser->findData(QStringLiteral("cc:1"));
 		QVERIFY2(controller > separator, "the chooser offers no CC 1 after its first separator");
 		QCOMPARE(chooser->currentIndex(), controller);
-		const QImage boxBefore = chooser->grab().toImage();
-		QVERIFY2(capture(QStringLiteral("lane-chooser-before-separator")), qPrintable(m_mechanism));
+
+		// The state before the guarded interaction, captured twice: the same state must be the same bytes.
+		const QByteArray before = cropOf(editor);
+		QVERIFY2(!before.isEmpty(), "the note editor renders to no PNG");
+		QCOMPARE(cropOf(editor), before);
+		QVERIFY2(writeBytes(QStringLiteral("-before.png"), before), "no 'before' capture");
 
 		// The guarded interaction: the widget's own current index onto the separator's item.
 		QSignalSpy emitted(chooser, qOverload<int>(&QComboBox::currentIndexChanged));
 		QVERIFY2(emitted.isValid(), "the chooser's currentIndexChanged cannot be watched");
 		chooser->setCurrentIndex(separator);
-		QVERIFY2(capture(QStringLiteral("lane-chooser-after-separator")), qPrintable(m_mechanism));
-		qInfo().noquote() << "separator index" << separator << "emitted" << emitted.count() << "change(s); the"
-			<< "editor reports" << editor->state().controllerLane << "and the box is on" << chooser->currentIndex()
-			<< chooser->currentText();
+		const QByteArray after = cropOf(editor);
+		QCOMPARE(cropOf(editor), after);  // and the state it leaves is stable too
+		QVERIFY2(writeBytes(QStringLiteral("-after.png"), after), "no 'after' capture");
+		windowScreenshot(QStringLiteral("-window.png"));
+		QVERIFY2(writeManifest(chooser, editor, separator, emitted), "no manifest");
+		qInfo().noquote() << "variant" << m_variant << "- separator index" << separator << "emitted"
+			<< emitted.count() << "change(s); the editor reports" << editor->state().controllerLane
+			<< "and the box is on" << chooser->currentIndex() << chooser->currentText();
 
 		QCOMPARE(emitted.count(), 1);
 		QCOMPARE(emitted.at(0).at(0).toInt(), separator);
 		QCOMPARE(editor->state().controllerLane, QStringLiteral("cc:1"));
 		QCOMPARE(chooser->currentIndex(), controller);
 		QCOMPARE(chooser->currentText(), NoteEditor::tr("Mod wheel (CC 1)"));
-		QCOMPARE(chooser->grab().toImage(), boxBefore);  // what the box draws did not change either
 		QCOMPARE(controllerLaneReported(), QStringLiteral("cc:1"));
+		QCOMPARE(before, after);  // the jump left the note editor's rendering as it was
 	}
 
 private:
@@ -190,25 +217,77 @@ private:
 			.toObject().value(QStringLiteral("controller_lane")).toString();
 	}
 
-	//! The product's own window.screenshot of the main window, named @a name under the capture directory.
-	bool capture(const QString& name)
+	//! The note editor panel's own rendering as PNG bytes: no transport, no CPU meter, nothing that moves on
+	//! its own - what the fix is about.
+	QByteArray cropOf(QWidget* editor) const
 	{
-		const QString path = m_dir + QLatin1Char('/') + name + QStringLiteral(".png");
+		QByteArray bytes;
+		QBuffer buffer(&bytes);
+		if (!buffer.open(QIODevice::WriteOnly)) { return QByteArray(); }
+		editor->grab().save(&buffer, "PNG");
+		buffer.close();
+		return bytes;
+	}
+
+	//! The product's own window.screenshot of the main window, beside the crop for context only.
+	void windowScreenshot(const QString& suffix)
+	{
+		const QString path = m_dir + QLatin1Char('/') + m_variant + suffix;
 		const ControlResult taken = run(QStringLiteral("window.screenshot"),
 			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("main")}});
 		if (!taken.ok)
 		{
-			m_mechanism = QStringLiteral("window.screenshot refused: ") + taken.errorMessage;
-			return false;
+			qWarning() << "window.screenshot refused:" << taken.errorMessage;
+			return;
 		}
-		m_mechanism = QStringLiteral("window.screenshot window=main -> ") + path;
-		qInfo().noquote() << "captured with" << m_mechanism;
-		return QFileInfo(path).size() > 0;
+		QFile file(path);
+		if (!file.open(QIODevice::ReadOnly)) { return; }
+		record(QFileInfo(path).fileName(), path, file.readAll());
+	}
+
+	//! Write one capture under @a suffix and record it for the manifest; false when the file did not land.
+	bool writeBytes(const QString& suffix, const QByteArray& bytes)
+	{
+		const QString path = m_dir + QLatin1Char('/') + m_variant + suffix;
+		QFile file(path);
+		if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) { return false; }
+		file.close();
+		record(m_variant + suffix, path, bytes);
+		return QFileInfo(path).size() == bytes.size();
+	}
+
+	void record(const QString& name, const QString& path, const QByteArray& bytes)
+	{
+		m_files.append(QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("path"), path},
+			{QStringLiteral("bytes"), bytes.size()}, {QStringLiteral("sha256"), sha256(bytes)}});
+	}
+
+	//! The artifact record: what this run wrote, which build wrote it, and the state each picture shows. Read
+	//! by the report and the proof manifest; the run never types a hash by hand.
+	bool writeManifest(const QComboBox* chooser, const NoteEditor* editor, int separator, const QSignalSpy& emitted)
+	{
+		QJsonArray emissions;
+		for (const QList<QVariant>& call : emitted) { emissions.append(call.value(0).toInt()); }
+		const QJsonObject manifest{{QStringLiteral("variant"), m_variant},
+			{QStringLiteral("separator_index"), separator},
+			{QStringLiteral("emission_count"), emitted.count()},
+			{QStringLiteral("emissions"), emissions},
+			{QStringLiteral("editor_lane"), notelanes::spec(editor->state().lane).id},
+			{QStringLiteral("editor_controller_lane"), editor->state().controllerLane},
+			{QStringLiteral("chooser_index"), chooser->currentIndex()},
+			{QStringLiteral("chooser_text"), chooser->currentText()},
+			{QStringLiteral("files"), m_files}};
+		QFile file(m_dir + QStringLiteral("/manifest.json"));
+		if (!file.open(QIODevice::WriteOnly)) { return false; }
+		file.write(QJsonDocument(manifest).toJson(QJsonDocument::Indented));
+		file.close();
+		return true;
 	}
 
 	QTemporaryDir m_home;
 	QString m_dir;
-	QString m_mechanism;
+	QString m_variant;
+	QJsonArray m_files;
 };
 
 QTEST_MAIN(NoteEditorLaneChooserCaptureTest)
