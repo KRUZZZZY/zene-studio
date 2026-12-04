@@ -3243,6 +3243,7 @@ tests/src/core/PluginScanCacheTest.cpp
 tests/src/core/PluginScanWorkerTest.cpp
 tests/src/core/PluginWindowPlatformTest.cpp
 tests/src/core/PortMappingCodecTest.cpp
+tests/src/core/PortMappingGrantTest.h
 tests/src/core/PortMappingOrchestratorTest.cpp
 tests/src/core/PortableSync.h
 tests/src/core/PresetBindingsTest.cpp

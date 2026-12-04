@@ -113,6 +113,7 @@ private:
 	QList<HeldReply> m_held;
 	QList<QByteArray> m_requests;
 	quint32 m_grantedLifetime = 7200;
+	int m_grantedExternalPort = -1;  //!< when set, the external port the gateway grants in a success answer (0 = none)
 
 	void answer()
 	{
@@ -137,37 +138,18 @@ private:
 		m_gateway.writeDatagram(held.reply, held.target, held.port);
 	}
 
-	QByteArray replyTo(const QByteArray& request) const
-	{
-		if (m_mode == Gateway::Silent) { return QByteArray(); }
-		if (request.at(0) == 2) { return m_mode == Gateway::Pcp ? pcpSuccess(request) : hex("00810001000003e8"); }
-		if (request.size() == 2) { return hex("00800000000003e8cb007107"); }  // external 203.0.113.7
-		// A TCP map: external is 40000 for the recorded 41740, and one higher for every port above it.
-		const quint16 internal = (static_cast<quint8>(request.at(4)) << 8) | static_cast<quint8>(request.at(5));
-		const quint16 external = static_cast<quint16>(40000 + internal - 41740);
-		QByteArray externalBytes;
-		externalBytes.append(static_cast<char>(external >> 8));
-		externalBytes.append(static_cast<char>(external & 0xff));
-		return hex("00820000000003e8") + request.mid(4, 2) + externalBytes + be32(m_grantedLifetime);
-	}
+	QByteArray replyTo(const QByteArray& request) const;
+	quint16 grantedPort(quint16 recorded) const;
+	QByteArray pcpSuccess(const QByteArray& request) const;
 
-	static QByteArray pcpSuccess(const QByteArray& request)
-	{
-		QByteArray reply = hex("02810000") + hex("00001c20") + hex("000003e8") + QByteArray(12, '\0');
-		reply += request.mid(24, 12);                       // the nonce
-		reply += hex("06000000") + request.mid(40, 2);       // protocol, reserved, internal port
-		reply += hex("9c41") + hex("00000000000000000000ffffcb007108");  // 40001 on 203.0.113.8
-		return reply;
-	}
-
-	MappingResult runMapper()
+	MappingResult runMapper(quint16 externalPort = 41740, quint32 lifetime = 7200)
 	{
 		PmpMapper mapper;
 		mapper.setServer(QHostAddress(QHostAddress::LocalHost), m_gateway.localPort());
 		mapper.setClientAddress(QHostAddress(QStringLiteral("192.168.1.20")));
 		mapper.setRetrySchedule({100, 100});
 		QSignalSpy finished(&mapper, &PmpMapper::finished);
-		mapper.map(41740, 41740, 7200);
+		mapper.map(41740, externalPort, lifetime);
 		if (!finished.wait(5000)) { return MappingResult(); }
 		return finished.first().first().value<MappingResult>();
 	}
@@ -182,7 +164,7 @@ private slots:
 		connect(&m_gateway, &QUdpSocket::readyRead, this, &PortMappingCodecTest::answer);
 	}
 
-	void init() { m_requests.clear(); m_held.clear(); m_hold = false; m_grantedLifetime = 7200; }
+	void init() { m_requests.clear(); m_held.clear(); m_hold = false; m_grantedLifetime = 7200; m_grantedExternalPort = -1; }
 
 	//! Byte-exact NAT-PMP requests (RFC 6886 3.2 / 3.3) and a decoded mapping response.
 	void natPmpEncodeDecode()
@@ -247,6 +229,15 @@ private slots:
 		QCOMPARE(result.externalPort, quint16(40001));
 		QCOMPARE(result.externalAddress, QHostAddress(QStringLiteral("203.0.113.8")));
 	}
+
+	//! A success answer that grants a zero lifetime grants the mapping's deletion, not a mapping (RFC 6886 3.3 lets
+	//! the gateway shorten the lease to nothing), and PortMapping never renews a zero lease, so reporting it as open
+	//! would name a port the router shut. A deletion request (lifetime 0) expects exactly that answer and stays ok.
+	void pcpZeroLeaseIsNotAMapping();
+	//! The same zero lease over NAT-PMP: the attempt fails there and then instead of being retried or reported open.
+	void natPmpZeroLeaseIsNotAMapping();
+	//! A success answer without an external port opens nothing either, on both protocols.
+	void grantedPortZeroIsNotAMapping();
 
 	//! Replies from the right IP but a different UDP port are not the gateway's answers: the mapper must not take them.
 	void wrongPortGatewayRepliesAreIgnored()
@@ -580,6 +571,8 @@ private slots:
 		}
 	}
 };
+
+#include "PortMappingGrantTest.h"
 
 QTEST_GUILESS_MAIN(PortMappingCodecTest)
 #include "PortMappingCodecTest.moc"
