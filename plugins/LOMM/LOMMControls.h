@@ -48,7 +48,9 @@ public:
 
 	int controlCount() override
 	{
-		return 49;
+		// 39 FloatModel + 11 BoolModel members (m_lowSideUpwardSuppressModel
+		// last); a caller enumerating this many controls must reach every one.
+		return 50;
 	}
 
 	gui::EffectControlDialog* createView() override
