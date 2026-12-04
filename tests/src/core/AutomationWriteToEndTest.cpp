@@ -35,6 +35,7 @@
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -70,6 +71,19 @@ AutomatableModel* modelOf(const QString& track, const QString& parameter)
 	control::AutomationParameter found;
 	ControlResult error;
 	return control::resolveAutomationParameter(addressed(track, parameter), &target, &found, &error) ? found.model : nullptr;
+}
+
+//! A clip starting at song tick 384 holding one point at song tick 400 (local tick 16) whose curve a
+//! move has to carry: the setup the two move-with-no-change tests share.
+AutomationClip* clipWithOnePointAtSongTick400(AutomatableModel* model)
+{
+	auto* track = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+	auto* clip = dynamic_cast<AutomationClip*>(track->createClip(TimePos(384)));
+	clip->addObject(model);
+	clip->changeLength(TimePos(4 * 192));
+	clip->putValue(TimePos(16), 0.25f, false, true);
+	clip->getTimeMap()[TimePos(16)].setCurve(AutomationNode::Curve::Bend, 0.6f);
+	return clip;
 }
 
 } // namespace
@@ -220,6 +234,76 @@ private slots:
 			QCOMPARE(ticksOf(global), (QList<int>{0, 192}));
 			QCOMPARE(Engine::getSong()->tracks().size(), tracksBefore);
 		}
+	}
+
+	/*! new-p14-8: both of automation.move_point's destination fields are optional, so a call naming only
+	 *  'ticks' asked for no move at all - and the handler took a journal checkpoint and rewrote the
+	 *  point anyway, so the call succeeded and the next Ctrl+Z was spent on it. A call that names no
+	 *  destination is refused, with the point and the undo history as they were; the registry records
+	 *  a call that left no journal step as one that changed nothing (ControlRegistry.cpp:564-565,
+	 *  changedNothing at :322). */
+	void movePointWithoutADestinationIsRefusedAndRecordsNothing()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		QVERIFY(!parameter.isEmpty());
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		AutomationClip* clip = clipWithOnePointAtSongTick400(model);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const int depth = journal->undoDepth();
+		const float stored = clip->getTimeMap().value(TimePos(16)).getInValue();
+
+		const ControlResult neither = run(QStringLiteral("automation.move_point"),
+			addressed(id, parameter, {{QStringLiteral("ticks"), 400}}));
+
+		QVERIFY2(!neither.ok, "a call that names no destination asks for no move");
+		QCOMPARE(neither.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(journal->undoDepth(), depth);  // and it recorded nothing
+		QCOMPARE(clip->getTimeMap().value(TimePos(16)).getInValue(), stored);  // the point never moved
+		QVERIFY(!clip->getTimeMap().contains(TimePos(64)));
+	}
+
+	/*! new-p14-8: a destination that resolves to the point's own place - its own tick and the value it
+	 *  already holds - asks for no change either, and must neither rewrite the point nor leave an undo
+	 *  step. The sibling trim_set in the same file already answers such a call without recording one
+	 *  (ControlCommandsAutomationTools.cpp:109). A move that does change something keeps its one step,
+	 *  and control.undo reverses it, so the guard refuses nothing it should not. */
+	void movePointOntoThePointsOwnPlaceTakesNoUndoStep()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		QVERIFY(!parameter.isEmpty());
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		AutomationClip* clip = clipWithOnePointAtSongTick400(model);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const int depth = journal->undoDepth();
+		const int recorded = ControlRegistry::instance()->transactionCount();
+		const float stored = clip->getTimeMap().value(TimePos(16)).getInValue();
+
+		// The point's own tick, and no new value: nothing to change.
+		const ControlResult inPlace = run(QStringLiteral("automation.move_point"),
+			addressed(id, parameter, {{QStringLiteral("ticks"), 400}, {QStringLiteral("new_ticks"), 400}}));
+		QVERIFY2(inPlace.ok, qPrintable(inPlace.errorMessage));
+		QCOMPARE(inPlace.result.value(QStringLiteral("ticks")).toInt(), 400);  // still song ticks
+		QCOMPARE(journal->undoDepth(), depth);  // no undo step for a call that asks for no change
+		QCOMPARE(ControlRegistry::instance()->transactionCount(), recorded);  // nothing recorded to reverse
+		QCOMPARE(clip->getTimeMap().value(TimePos(16)).getInValue(), stored);
+		QCOMPARE(int(clip->getTimeMap().value(TimePos(16)).curve()), int(AutomationNode::Curve::Bend));
+
+		// A real move: one undo step, and it reverses.
+		const ControlResult moved = run(QStringLiteral("automation.move_point"),
+			addressed(id, parameter, {{QStringLiteral("ticks"), 400}, {QStringLiteral("new_ticks"), 448},
+				{QStringLiteral("new_value"), 0.5}}));
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(journal->undoDepth(), depth + 1);  // one move, one step
+		QVERIFY(clip->getTimeMap().contains(TimePos(64)));  // 448 - 384
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(clip->getTimeMap().contains(TimePos(16)));
+		QVERIFY(!clip->getTimeMap().contains(TimePos(64)));
 	}
 
 private:
