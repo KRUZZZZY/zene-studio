@@ -51,6 +51,7 @@
 #include <QtTest>
 
 #include <QFileInfo>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 
 #include <algorithm>
@@ -211,6 +212,19 @@ struct ClearMemoryViewHook
 	~ClearMemoryViewHook() { WasmSandbox::setMemoryViewTestHook(nullptr, nullptr); }
 };
 
+//! Queue \p count blocks on \p worker, all of them before any lane looks:
+//! WasmWorker::slotCount slots means one drain has that many blocks to run.
+bool queueBlocks(WasmWorker& worker, std::uint32_t count)
+{
+	std::vector<SampleFrame> input(TestBlockFrames, SampleFrame(0.25f, -0.25f));
+	for (std::uint32_t block = 0; block < count; ++block)
+	{
+		// The worker's own default rate: no re-instantiation inside the drain.
+		if (!worker.submit(input.data(), TestBlockFrames, 44100.0f)) { return false; }
+	}
+	return true;
+}
+
 bool writeLoggingModule(QTemporaryFile& file)
 {
 	std::vector<std::uint8_t> bytes;
@@ -288,6 +302,8 @@ class WasmWorkerPoolTest : public QObject
 private slots:
 	void initTestCase();
 	void testEveryLaneCanReachTheOnlyRegisteredWorker();
+	void testPoolCountsEveryQueuedBlockOfOneDrain();
+	void testPoolCountsNoBlockForALoadOnlyPass();
 	void testPoolIsSharedAndBounded();
 	void testAQueuedBlockIsPickedUpByAWakeUp();
 	void testStopWaitsForAudioEndpointsToQuiesce();
@@ -342,6 +358,64 @@ void WasmWorkerPoolTest::testEveryLaneCanReachTheOnlyRegisteredWorker()
 		QVERIFY2(drained, qPrintable(QStringLiteral("lane %1 missed the only worker").arg(lane)));
 		QVERIFY2(worker.isReady(), worker.m_lastError.c_str());
 	}
+}
+
+// The pool's `blocks` counter is the documented "number of queued blocks the
+// lanes processed" (WasmWorkerPool.h), but one lane pass runs EVERY block
+// queued for that worker (WasmWorker::drainOnLane). Counting the pass instead
+// of the blocks undercounts a full drain to one.
+void WasmWorkerPoolTest::testPoolCountsEveryQueuedBlockOfOneDrain()
+{
+	WasmWorkerPool pool;
+	pool.shutdown(); // Drive one lane by hand: no pool threads, no timing.
+	WasmWorker worker;
+	worker.m_modulePath = m_module;
+	worker.m_state.store(WasmWorker::State::Loading);
+	// start() opens the audio endpoints; a hand-registered worker needs it too,
+	// because submit() takes an endpoint pin.
+	worker.openAudioEndpoints();
+	pool.m_workers[0].store(&worker);
+	pool.m_workerCount.store(1);
+
+	// Loading the module is work, and it is not a queued block (the load-only
+	// case is testPoolCountsNoBlockForALoadOnlyPass).
+	QVERIFY(pool.drainOnce(0));
+	QVERIFY2(queueBlocks(worker, static_cast<std::uint32_t>(WasmWorker::slotCount)),
+		"the worker refused a block");
+	const WasmWorkerPool::Stats before = pool.stats();
+	QVERIFY(pool.drainOnce(0));
+	const WasmWorkerPool::Stats after = pool.stats();
+	QCOMPARE(worker.processedBlocks(), static_cast<std::uint64_t>(WasmWorker::slotCount));
+	// One pass; every block it ran is counted.
+	QCOMPARE(after.lanePasses - before.lanePasses, std::uint64_t{1});
+	QCOMPARE(after.blocks - before.blocks, static_cast<std::uint64_t>(WasmWorker::slotCount));
+
+	pool.m_workers[0].store(nullptr);
+	pool.m_workerCount.store(0);
+}
+
+void WasmWorkerPoolTest::testPoolCountsNoBlockForALoadOnlyPass()
+{
+	WasmWorkerPool pool;
+	pool.shutdown();
+	QTemporaryDir missingModule;
+	QVERIFY(missingModule.isValid());
+	WasmWorker worker;
+	worker.m_modulePath = QDir(missingModule.path()).filePath(QStringLiteral("missing.wasm")).toStdString();
+	worker.m_state.store(WasmWorker::State::Loading);
+	pool.m_workers[0].store(&worker);
+	pool.m_workerCount.store(1);
+
+	// The load ran and failed: that is a pass with work, and no queued block.
+	QVERIFY(pool.drainOnce(0));
+	QCOMPARE(static_cast<int>(worker.state()), static_cast<int>(WasmWorker::State::Failed));
+	QCOMPARE(pool.stats().blocks, std::uint64_t{0});
+	// Nothing left to do: no pass, and still no block.
+	QVERIFY(!pool.drainOnce(0));
+	QCOMPARE(pool.stats().blocks, std::uint64_t{0});
+
+	pool.m_workers[0].store(nullptr);
+	pool.m_workerCount.store(0);
 }
 
 void WasmWorkerPoolTest::testPoolIsSharedAndBounded()
