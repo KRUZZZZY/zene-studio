@@ -2881,6 +2881,7 @@ tests/src/core/ControlRoomTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlSuccessPathsTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
+tests/src/core/ControlSessionRecordLandPatternTest.cpp
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
@@ -4399,3 +4400,7 @@ src/gui/BrowserFilterScroll.cpp
 # plugin for, with a GUI-starting invocation as the control that the name really is fatal (fork-NEW).
 tests/file-verbs-headless.py
 docs/qwen-fixes-2026-10/cluster-new-p17-87.md
+# cluster new-p15-29 (2026-11): a MIDI launch whose pattern the PatternStore no longer holds is
+# refused before the recorder ring is consumed instead of landing an empty clip - this report; the
+# regression source is listed with the other session-record tests above.
+docs/qwen-fixes-2026-10/cluster-new-p15-29.md
