@@ -178,6 +178,10 @@ with the reason; the ctest in `tests/CMakeLists.txt`. No control command was add
    identifier, no POSIX-only path test. The ctest is registered under the guard its siblings use, so it
    is absent (not false-green) on Windows.
 
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+new-p20-65` → EXIT 0 (`submit-check-1.log`): commits on the branch PASS, working tree clean PASS, report
+PASS, tests added or changed PASS, gates PASS — `RESULT: PASS - submit`.
+
 ## Other findings
 
 - `usageError()`'s `qCritical` output is invisible on this toolchain: `zene --bogus-option` and
