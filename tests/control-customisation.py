@@ -212,6 +212,12 @@ def check_screen_argument(session, recorder):
                    and floated is True and kind(beyond) == "invalid_args" and kind(negative) == "invalid_args",
                    "screen:-1=%r floating=%r screen:100000=%r screen:-2=%r"
                    % (sentinel, floated, beyond, negative))
+    too_large = session.call("window.detach", {"panel": "browser", "screen": 2147483648})
+    too_small = session.call("window.detach", {"panel": "browser", "screen": -2147483649})
+    recorder.check("window.detach refuses screen values outside the integer range",
+                   kind(too_large) == "invalid_args" and kind(too_small) == "invalid_args"
+                   and floating(session, "browser") is False,
+                   "screen:2147483648=%r screen:-2147483649=%r" % (too_large, too_small))
 
 
 def header_button(session, name):

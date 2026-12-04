@@ -210,8 +210,9 @@ ControlResult unknownPanel(const QString& panel)
 int screenArg(const QJsonObject& args, QString& refusal)
 {
 	if (!args.contains(QStringLiteral("screen"))) { return -1; }
-	const int screen = args.value(QStringLiteral("screen")).toInt(-1);
-	if (screen == -1) { return -1; }  // the command's own "no screen": the value the key's absence answers with
+	const QJsonValue value = args.value(QStringLiteral("screen"));
+	if (value.toDouble() == -1) { return -1; }  // only the actual sentinel, not a failed integer conversion
+	const int screen = value.toInt(-1);
 	const int count = static_cast<int>(QGuiApplication::screens().size());
 	if (screen < 0 || screen >= count) { refusal = QStringLiteral("no screen %1: there are %2").arg(screen).arg(count); }
 	return screen;
