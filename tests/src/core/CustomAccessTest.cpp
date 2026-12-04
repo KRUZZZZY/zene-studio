@@ -136,6 +136,10 @@ private slots:
 
 	void anIconIsSavedOnlyWhenSet();
 
+	//! Luna new-p23-33: an empty icon removes the one the track had - the contract track.set_icon's own
+	//! description states - instead of being refused, and each way is one undo step.
+	void anEmptyIconRemovesTheChosenOne();
+
 	void everyChannelReportsItsLoad();
 
 	void aQuestionFindsTheManualAndTheCommands();
