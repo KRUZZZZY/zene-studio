@@ -4,7 +4,9 @@
  * Loads a real .nam model, processes a deterministic test signal and reports
  *   (a) output sanity (finite, non-zero),
  *   (b) CPU time per block and CPU percentage of one core at 48 kHz, checked
- *       against the spec §7 T2 gate (<5 % of one core; --cpu-gate overrides),
+ *       against the spec §7 T2 gate (<5 % of one core; --cpu-gate overrides the
+ *       budget and --cpu-micros-per-block replaces the measured cost, so a gate
+ *       test can be decided by its inputs instead of by the machine),
  *   (c) how the model colours the signal versus the input,
  *   (d) optional sample-exact comparison against a reference render (the
  *       MIT NeuralAmpModelerCore `render` tool) via --compare-ref.
@@ -60,6 +62,7 @@ struct Options
 	int64_t warmupBlocks = 20;
 	double sampleRate = 48000.0;
 	double cpuGatePercent = 5.0;  // spec §7 T2: <5 % of one core; --cpu-gate overrides
+	double cpuMicrosPerBlock = -1.0;  // <0: measure with the thread CPU clock
 };
 
 /// Parse a decimal integer option into a 64-bit count. Returns false for an
@@ -128,8 +131,8 @@ bool parseDoubleOption(const std::string& text, double& value)
 void usage(const char* argv0)
 {
 	std::printf("usage: %s <model.nam> [--block N] [--blocks N] [--warmup N] "
-	            "[--sample-rate HZ] [--cpu-gate PCT] [--wav out.wav] "
-	            "[--write-input-wav in.wav]\n"
+	            "[--sample-rate HZ] [--cpu-gate PCT] [--cpu-micros-per-block US] "
+	            "[--wav out.wav] [--write-input-wav in.wav]\n"
 	            "       %s <model.nam> --wav-run in.wav [--wav-out out.wav] "
 	            "[--compare-ref ref.wav] [--block N]\n", argv0, argv0);
 }
@@ -551,6 +554,17 @@ int main(int argc, char** argv)
 				return 2;
 			}
 		}
+		else if (a == "--cpu-micros-per-block")
+		{
+			if (!parseDoubleOption(next("--cpu-micros-per-block"), opt.cpuMicrosPerBlock) ||
+				opt.cpuMicrosPerBlock < 0.0)
+			{
+				std::fprintf(stderr,
+					"error: --cpu-micros-per-block must be a finite number of "
+					"microseconds >= 0\n");
+				return 2;
+			}
+		}
 		else if (a == "--wav") { opt.wavPath = next("--wav"); }
 		else if (a == "--write-input-wav") { opt.writeInputWav = next("--write-input-wav"); }
 		else if (a == "--wav-run") { opt.wavRun = next("--wav-run"); }
@@ -786,7 +800,11 @@ int main(int argc, char** argv)
 		model->process(inBlock.data(), outBlock.data(), opt.blockSize);
 		const double t1 = namThreadCpuMicroseconds();
 
-		const double cpuUs = t1 - t0;
+		// --cpu-micros-per-block replaces the measured cost with an injected one,
+		// so a gate test is decided by its inputs and never by this machine (or
+		// by the resolution of its thread CPU clock).
+		const double cpuUs =
+			(opt.cpuMicrosPerBlock >= 0.0) ? opt.cpuMicrosPerBlock : (t1 - t0);
 		cpuTotalUs += cpuUs;
 		blockUs.push_back(cpuUs);
 
@@ -869,6 +887,13 @@ int main(int argc, char** argv)
 		wallTotalUs / 1e3);
 	std::printf("  cpu per block: %.2f us (median %.2f, p95 %.2f)\n", meanUs,
 		medianUs, p95Us);
+	if (opt.cpuMicrosPerBlock >= 0.0)
+	{
+		// Say so plainly: the gate below is then decided by an injected cost,
+		// not by this machine, so a reader never mistakes it for a measurement.
+		std::printf("  cpu timing: injected %.2f us/block (--cpu-micros-per-block), "
+		            "not measured\n", opt.cpuMicrosPerBlock);
+	}
 	std::printf("  realtime factor: %.1fx\n",
 		audioSeconds / (cpuTotalUs / 1e6));
 	std::printf("  cpu of one core: %.4f %%\n", cpuPercent);

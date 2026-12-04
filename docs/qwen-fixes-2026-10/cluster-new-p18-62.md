@@ -2,173 +2,152 @@ FIXED
 
 # cluster new-p18-62 - the NAM harness returned 0 after printing a failed CPU spec gate
 
-## Verdict: FIXED (real defect)
+## Verdict: FIXED (real defect), round 2: the regression is now purely injection-driven
 
-The harness prints the CPU budget as a required check and documents exit 0 as "all checks passed",
-but its return statement ignored the gate's verdict.
+Round 1 fixed the defect but proved it with a measured CPU cost; the reviewer re-ran the regression
+with a zero-reading thread CPU clock and it went the wrong way (`ctest -R '^NeuralAmpHarnessCpuGate$'`
+exited 8 because the gate read 0.0000 %). The harness now takes the per-block cost from
+`--cpu-micros-per-block`, so both gate directions are arithmetic and the clock never decides a verdict.
+Evidence for that, including a zero-reading clock build: `logs/0010-coarse-clock-evidence.log`.
 
-- `plugins/NeuralAmp/tests/nam_harness.cpp:11` (before this change): `Exit code 0 = all checks passed,
+## What the bug was
+
+- `plugins/NeuralAmp/tests/nam_harness.cpp:11` (at 8e48d6bd35): `Exit code 0 = all checks passed,
   1 = a check failed, 2 = usage/load error.`
-- `plugins/NeuralAmp/tests/nam_harness.cpp:859` (before): `const bool specGate = cpuPercent < 5.0;
-  // spec §7 T2: <5% single core` - and `:864` printed it as `(b) cpu spec gate (<5% of one core @ ... Hz):
-  PASS|FAIL`, next to the `(a)` and `(c)` verdicts.
-- `plugins/NeuralAmp/tests/nam_harness.cpp:881` (before): `return (finiteOk && nonZeroOk && coloursOk) ? 0 : 1;`
-  - `specGate` is absent, so the printed verdict had no effect on the exit status.
+- `:859` (at 8e48d6bd35): `const bool specGate = cpuPercent < 5.0; // spec §7 T2: <5% single core`,
+  printed at `:864` as `(b) cpu spec gate (<5% of one core @ ... Hz): PASS|FAIL` beside `(a)` and `(c)`.
+- `:881` (at 8e48d6bd35): `return (finiteOk && nonZeroOk && coloursOk) ? 0 : 1;` - `specGate` absent, so
+  the printed verdict could not change the exit status.
 
-Reproduction before any change, with the sources built unchanged
-(`logs/0002-scratch-harness-compile.log`, `EXIT=0`) and a one-layer gain fixture:
-`logs/0003-repro-bug.log` shows `(a) ... PASS`, `(c) ... PASS`, `(b) cpu spec gate ... FAIL (155.1562 %)`
-and `EXIT=0`: the finding's exact scenario.
+Reproduced this session from the pre-fix source (`git show 8e48d6bd35:...` compiled standalone,
+`logs/0012-base-build.log` exit 0): `logs/0013-repro-base.log` shows `(a) ... PASS`, `(c) ... PASS`,
+`(b) cpu spec gate ... FAIL (3355.4759 %)` and `EXIT=0`.
 
 ## The fix (at the cause)
 
 `plugins/NeuralAmp/tests/nam_harness.cpp`:
 
-- `:917` - the success return includes the gate: `return (finiteOk && nonZeroOk && coloursOk && specGate) ? 0 : 1;`
-  The stretch target (`<1 %`) stays informational, as `docs/specs/NEURAL-AMP.md:314-316` states it is met by
-  no implementation; only the spec gate is a required check.
-- `:891` - the gate compares against the run's budget instead of a literal, `:896` prints the effective
-  budget, so the line a reader sees and the exit status cannot disagree.
-- `:62` - the budget defaults to the spec §7 T2 value (5 %); `:546` accepts `--cpu-gate PCT` so an automated
-  caller can hold the run to its own budget. The default rendering of the line is unchanged
-  (`--cpu-gate` absent -> `<5% of one core @ <rate> Hz`), so existing transcripts and the doc's figures
-  still describe a default run.
-- `:114` - `parseDoubleOption` rejects empty, malformed, non-finite and out-of-range text without throwing,
-  so a bad `--cpu-gate` value is the documented usage error (exit 2), not an abort (the reason the integer
-  options already have their own non-throwing parsers).
-- `:131` in `usage()` (`:128`) documents `--cpu-gate PCT`; the header comment (`:6-13`) states that the CPU
-  gate is part of the exit status.
+- `:942` - the success return includes the gate: `return (finiteOk && nonZeroOk && coloursOk && specGate) ? 0 : 1;`
+  The `<1 %` stretch target stays informational (`docs/specs/NEURAL-AMP.md:314-316`); only the spec gate is
+  required.
+- `:916` - the gate compares against the run's budget, `:921` prints the effective budget, so the line a
+  reader sees and the exit status cannot disagree.
+- `:65` - the budget defaults to the spec §7 T2 value (5 %); `:559` accepts `--cpu-gate PCT`. A default
+  run prints the identical line as before (`<5% of one core @ <rate> Hz`).
+- `:65`, `:807`, `:890-895` - **round 2, the determinism seam**: `--cpu-micros-per-block US` replaces the
+  measured per-block cost with an injected one (`:559` parses it, `:807` uses it, `:890` prints
+  `cpu timing: injected ... not measured`). Without the option the measured path is unchanged, byte for
+  byte. With it, `cpuPercent = injectedUs / blockDuration` is arithmetic: 512 frames at 48 kHz is
+  10666.67 us, so 1000 us/block is 9.375 % (over the budget -> FAIL) and 10 us/block is 0.09375 %
+  (under it -> PASS) whatever the clock says. `:132-134` documents the option in `usage()` and `:7-9`,
+  `:14-15` in the header.
+- `:114` (`parseDoubleOption`) rejects empty, malformed, non-finite and out-of-range text without
+  throwing, so both new options fail as the documented usage error (exit 2) instead of aborting.
 
 ## Regression test
 
-`tests/src/plugins/NeuralAmpHarnessCpuGate.cpp` (new; CTest `NeuralAmpHarnessCpuGate`, registered at
+`tests/src/plugins/NeuralAmpHarnessCpuGate.cpp` (CTest `NeuralAmpHarnessCpuGate`; registered at
 `tests/CMakeLists.txt:10406`, `tests/fork-sources.txt:4369`, `tests/all-sources.txt:3760`). It drives the
-real `nam_harness` binary, creates a gain-of-two model fixture (`head_scale` = the last weight = 2) so the
-`(a)` and `(c)` checks PASS, and asserts on the exit code and the printed verdict:
+real `nam_harness` binary with a gain-of-two fixture (`head_scale` = last weight = 2) so `(a)` and `(c)`
+PASS and the gate is the only check that can decide the exit status.
 
 | Case | Path covered | Assertion |
 |---|---|---|
-| `cpuSpecGateFailureFailsTheRun` (`:174`) | the reported scenario, spec-default budget | gate line `FAIL`, `(a)`/`(c)` PASS, exit 1 |
-| `injectedBudgetFailureFailsTheRun` (`:190`) | failure with an unmet injected budget (`--cpu-gate 0`) | gate line `FAIL`, exit 1 |
-| `metBudgetKeepsTheExitStatusClean` (`:204`) | normal path with a budget that is met | gate line `PASS`, exit 0 |
-| `rejectsAMalformedBudget` (`:218`) | bad input: `half`, missing value | exit 2 + the validation message |
-| `rejectsANegativeBudget` (`:225`) | bad input: `-1` | exit 2 + the validation message |
-| `rejectsANonFiniteBudget` (`:231`) | bad input: `inf`, `nan` | exit 2 + the validation message |
+| `cpuSpecGateFailureFailsTheRun` (`:177`) | reported scenario, spec-default 5 % budget, injected 1000 us/block | gate `FAIL`, `(a)`/`(c)` PASS, exit 1 |
+| `injectedBudgetFailureFailsTheRun` (`:193`) | unmet injected budget (`--cpu-gate 0`), injected 10 us/block | gate `FAIL`, exit 1 |
+| `metBudgetKeepsTheExitStatusClean` (`:207`) | normal path, spec-default 5 % budget, injected 10 us/block | gate `PASS`, exit 0 |
+| `rejectsAMalformedBudget` (`:222`) | bad `--cpu-gate`: `half`, missing value | exit 2 + the message |
+| `rejectsANegativeBudget` (`:229`) | bad `--cpu-gate`: `-1` | exit 2 + the message |
+| `rejectsANonFiniteBudget` (`:235`) | bad `--cpu-gate`: `inf`, `nan` | exit 2 + the message |
+| `rejectsAMalformedCpuCost` (`:243`) | bad `--cpu-micros-per-block`: `fast`, `-1`, missing value | exit 2 + the message |
 
-Test matrix before editing: normal path (`metBudgetKeepsTheExitStatusClean`), failure
-(`cpuSpecGateFailureFailsTheRun`, `injectedBudgetFailureFailsTheRun`), exhaustion (not applicable: this
-change adds no buffer, queue or resource; the harness's block-count/sample limits and their exhaustion
-paths stay covered by the neighbouring `NeuralAmpHarnessBlockCount`, green below), reconfiguration
-(the budget is re-read per invocation and the default is restored when the option is absent - the
-reported-scenario case runs without it), audio-thread constraints (not applicable: `nam_harness.cpp` is a
-headless command-line tool, not linked into `zene` or any plugin, so nothing added here can run on the
-audio thread), supported platforms (the test asserts only the option contract, `std::strtod`/`std::isfinite`
-are C++20 and the test needs no POSIX API).
+`expectChecksPassExceptTheGate` (`:147`) also asserts the run says `cpu timing: injected`, so a case can
+only pass when its verdict came from the injected cost.
+
+Test matrix: normal path = `metBudgetKeepsTheExitStatusClean`; failure = `cpuSpecGateFailureFailsTheRun`
+and `injectedBudgetFailureFailsTheRun`; exhaustion = not applicable (this change adds no buffer, queue or
+resource; the harness's block/sample limits stay covered by `NeuralAmpHarnessBlockCount`, green below);
+reconfiguration = budget and cost are re-read per invocation and the defaults are restored when the
+options are absent (the reported-scenario case passes neither `--cpu-gate` nor a budget); audio thread =
+not applicable (`nam_harness.cpp` is a headless command-line tool, not linked into `zene` or a plugin);
+platform = `std::strtod`/`std::isfinite`/`printf` only, no POSIX call, no clock in any verdict.
 
 ## Commands and exit codes (copied from the logs)
 
-All logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-62.r1/logs/`.
-
-RED, product unfixed:
+All logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-62.r2/logs/`.
 
 | Command | Exit | Log |
 |---|---|---|
-| `cmake --build build --target NeuralAmpHarnessCpuGate` | 0 | `0004-build-red-cpu-gate-test.log` |
-| `cd build/tests && ctest -R NeuralAmpHarnessCpuGate --output-on-failure` | **8** | `0005-test-red.log` |
+| `cmake --build build --target NeuralAmpHarnessCpuGate NeuralAmpHarnessBlockCount NeuralAmpWavInputTest` | 0 | `0001-build-green.log` |
+| `cd build/tests && ctest -R NeuralAmpHarnessCpuGate --output-on-failure` | **0** | `0002-test-green.log` |
+| `git diff 8e48d6bd35 -- plugins/NeuralAmp/tests/nam_harness.cpp > logs/fix.patch` | 0 | `0003-fix-patch.log` |
+| `git apply -R logs/fix.patch` | 0 | `0003-fix-patch.log` |
+| `cmake --build build --target NeuralAmpHarnessCpuGate` (product reversed) | 0 | `0004-build-reverted.log` |
+| `cd build/tests && ctest -R NeuralAmpHarnessCpuGate --output-on-failure` (reversed) | **8** | `0005-test-reverted.log` |
+| `git apply logs/fix.patch` | 0 | `0006-reapply.log` |
+| `cmake --build build --target NeuralAmpHarnessCpuGate NeuralAmpWavInputTest NeuralAmpHarnessBlockCount` | 0 | `0007-build-restored.log` |
+| `cd build/tests && ctest -R NeuralAmp --output-on-failure` (restored) | **0**, 9/9 | `0008-test-restored-family.log` |
+| `g++ ... nam_harness.cpp scratch/CoarseClockStub.cpp ...` (zero-reading clock build) | 0 | `0009-coarse-clock-compile.log` |
+| zero clock, `--cpu-micros-per-block 1000` / `10` / none | **1** / **0** / 0 | `0010-coarse-clock-evidence.log` |
+| `python3 .../feature_check.py <worktree>` | **0** | `0011-feature-check.log` |
+| `git show 8e48d6bd35:...nam_harness.cpp` compiled standalone | 0 | `0012-base-build.log` |
+| pre-fix harness on the gain fixture: gate `FAIL (3355.4759 %)` | **0** (the bug) | `0013-repro-base.log` |
 
-`0005-test-red.log` failed `cpuSpecGateFailureFailsTheRun` with
-`'result.exitCode == 1' returned FALSE. ((b) cpu spec gate (<5% of one core @ 1000000000 Hz): FAIL
-(2294.8623 %))` - the harness printed the failed gate and exited 0.
-
-GREEN, product fixed:
-
-| Command | Exit | Log |
-|---|---|---|
-| `cmake --build build --target NeuralAmpHarnessCpuGate NeuralAmpHarnessBlockCount NeuralAmpWavInputTest` | 0 | `0006-build-green.log` |
-| `cd build/tests && ctest -R NeuralAmp --output-on-failure` | 8 (three family binaries were not built in this tree: `Not Run`) | `0007-test-green-family.log` |
-| `cmake --build build --target NeuralAmpModelLoadTest NeuralAmpProfileArgumentsTest NeuralAmpAllocProbeArgumentsTest` | 0 | `0008-build-family-targets.log` |
-| `cd build/tests && ctest -R NeuralAmp --output-on-failure` | **0**, 9/9 passed | `0009-test-green-family.log` |
-
-Reverse-patch proof (step 4b), product file only (`plugins/NeuralAmp/tests/nam_harness.cpp`):
-
-| Command | Exit | Log |
-|---|---|---|
-| `git diff -- plugins/NeuralAmp/tests/nam_harness.cpp > logs/fix.patch` | 0 | `0010-fix-patch.log` |
-| `git apply -R logs/fix.patch` | 0 | `0011-reverse-apply.log` |
-| `cmake --build build --target NeuralAmpHarnessCpuGate` | 0 | `0012-build-reverted.log` |
-| `cd build/tests && ctest -R NeuralAmpHarnessCpuGate --output-on-failure` | **8** (FAIL) | `0013-test-with-fix-reverted.log` |
-| `git apply logs/fix.patch` | 0 | `0014-reapply.log` |
-| `cmake --build build --target NeuralAmpHarnessCpuGate` | 0 | `0015-build-restored.log` |
-| `cd build/tests && ctest -R NeuralAmpHarnessCpuGate --output-on-failure` | **0** (PASS) | `0016-test-restored.log` |
-
-Gates:
-
-| Command | Exit | Log |
-|---|---|---|
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `0017-feature-check.log` |
+`0005-test-reverted.log` failed every gate case (the base harness rejects both options with exit 2, and
+its return statement ignores the gate). `0010-coarse-clock-evidence.log` is the reviewer's own
+simulation: with a thread CPU clock that always reads 0, the injected 1000 us/block run still prints
+`FAIL (9.3750 %)` and exits 1, the injected 10 us/block run still prints `PASS (0.0938 %)` and exits 0,
+while the same binary with no injected cost reads `0.0000 %` and exits 0 - the exact shape that made
+round 1's measured cases wrong.
 
 ```
-feature-check kads-new-p18-62 (base 8e48d6bd3, 6 changed files; logs in .../logs/feature-check)
-  PASS  fork-sources            exit 0
-  PASS  all-sources-reproduce   exit 0
-  PASS  no-upstream-regression  exit 0
-  PASS  check-namespace         exit 0
-  PASS  no-tautology            exit 0
-  PASS  doc-figures             exit 0
-  PASS  complexity              no new item in your files
-  PASS  file-length             no new item in your files
-RESULT: PASS
+feature-check kads-new-p18-62 (base 8e48d6bd3, 8 changed files)
+  PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace
+  PASS  no-tautology / doc-figures
+  PASS  complexity   no new item in your files
+  PASS  file-length  no new item in your files
+RESULT: PASS            (exit 0, logs/0011-feature-check.log)
 ```
-
-Two build-setup steps are part of the record, not of the fix: `0001-build-red-harness-and-cpu-gate-test.log`
-(`EXIT=2`, `No rule to make target 'NeuralAmpHarnessCpuGate'`: the lane tree had not been reconfigured
-after `tests/CMakeLists.txt` gained the target) and `0003-rebuild-cache.log` (`EXIT=0`, which regenerated
-the build system so the target exists).
 
 ## Self-check
 
-1. **The regression test fails with the product change reverted and passes with it.** Reverted
-   (`0011-reverse-apply.log`, exit 0) and rebuilt (`0012`, exit 0): `ctest -R NeuralAmpHarnessCpuGate`
-   exit **8** (`0013-test-with-fix-reverted.log`; `cpuSpecGateFailureFailsTheRun` reports
-   `gate ... FAIL (2238.7925 %)` with exit code 0, plus the `--cpu-gate` cases fail on the usage message).
-   Restored (`0014`, exit 0), rebuilt (`0015`, exit 0): the same ctest exits **0**
-   (`0016-test-restored.log`). The whole `ctest -R NeuralAmp` family is green (9/9, `0009`).
-2. **The test is deterministic; it does not read a clock, sleep or race.** The failing cases inject the
-   budget: `--cpu-gate 0` means `cpuPercent < 0` is false for every possible measurement, so the gate
-   verdict is fixed by the input, and `--cpu-gate 1000000` likewise always passes. The reported scenario
-   case gives the run 64 ns of audio per 64-frame block (1 GHz sample rate), so the spec budget could
-   only be met by processing a block in under 3.2 ns - a factor of ~460 below what the fixture costs on
-   this machine (the gate line in `0005-test-red.log`, 2294.8623 % of the 64 ns block, is 1.47 us/block); it asserts the printed verdict as well as the exit code, so a
-   hypothetical machine that met the budget would fail the case loudly rather than pass it silently.
-   No QSKIP, QEXPECT_FAIL or other skip is used.
-3. **Fix at the cause, every caller and sibling checked.** Callers/siblings of the changed code:
-   `tests/src/plugins/NeuralAmpHarnessBlockCount.cpp:206-217` accepts exit 0 or 1 for its fixture run and
-   still passes (`0009`); `tests/src/core/NeuralAmpWavInputTest.cpp` includes `nam_harness.cpp` for
-   `readWav` - rebuilt (`0006`) and green (`0009`); `plugins/NeuralAmp/tests/nam_harness_rate_test.py`,
-   `compare_rate_test.py`, `wav_run` sample-rate warning and `wav_write_failure_test.py` expect exit 2 for
-   usage/write errors only, and their CTests are green (`0009`). Inside the harness the other paths are
-   unchanged and print no CPU gate, so there is nothing to include there: the `--wav-run` path
-   (`nam_harness.cpp:640`, `return 0` at `:733` after the optional reference comparison at `:731`), the
-   `--compare-ref` verdict (`:729`), the `--test-loader-config` mode (`:500`) and the usage errors (exit 2).
-   `nam_profile.cpp` is a separate binary and prints no gate.
-4. **No collateral damage.** No project format, save path, model loader or WAV reader changed; the harness
-   reads `.nam`/WAV files exactly as before. The limit I added (`--cpu-gate`) defaults to the spec's own
-   5 %, so a caller that legitimately runs over 5 % on this box states its budget instead of being
-   silently rejected, and a default run prints the identical line (`<5% of one core`) and measures the
-   same numbers. Nothing in `src/`, `include/` or a plugin's audio path changed; the harness is not linked
-   into `zene`.
-5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable - the verdict is FIXED; the pre-fix line
-   `plugins/NeuralAmp/tests/nam_harness.cpp:881` and the reproduction in `0003-repro-bug.log` show the bug.
+1. **The regression test fails with the product change reverted and passes with it.** The patch spans both
+   rounds (base 8e48d6bd35 -> working tree). Reverted (`0003-fix-patch.log`, reverse-apply exit 0),
+   rebuilt (`0004`, exit 0): `ctest -R NeuralAmpHarnessCpuGate` exit **8**
+   (`0005-test-reverted.log`). Re-applied (`0006-reapply.log`, exit 0), rebuilt (`0007`, exit 0): the same
+   test exits **0** and the whole `ctest -R NeuralAmp` family is green, 9/9 (`0008`).
+2. **The test is deterministic; no wall clock, sleep or race decides it.** Both directions inject the
+   per-block cost with `--cpu-micros-per-block` (512-frame block at 48 kHz = 10666.67 us, so 1000 us is
+   9.375 % and 10 us is 0.09375 % of one core) and one case injects the budget as well (`--cpu-gate 0`,
+   which no cost can meet). The verdict is therefore arithmetic on the arguments. Demonstrated against a
+   simulated coarse clock (`CoarseClockStub.cpp` returns 0 us for every reading): the same two runs still
+   report `FAIL (9.3750 %)` exit 1 and `PASS (0.0938 %)` exit 0 (`0010-coarse-clock-evidence.log`). No
+   `QSKIP`, `QEXPECT_FAIL` or other skip is used.
+3. **Fix at the cause, every caller and sibling checked.** Inside the harness: the `--wav-run` path
+   (`nam_harness.cpp:654`, `return 0` at `:747` after the reference comparison at `:745`), the
+   `--compare-ref` verdict (`:743`), the `--test-loader-config` mode (`:503`) and the usage errors print no
+   CPU gate, so there is nothing to include and they are unchanged. Callers: `NeuralAmpHarnessBlockCount`
+   accepts exit 0 or 1 for its fixture run (`tests/src/plugins/NeuralAmpHarnessBlockCount.cpp:206-217`) and
+   passes; `NeuralAmpWavInputTest` includes `nam_harness.cpp` for `readWav` - rebuilt (`0007`) and green
+   (`0008`); `nam_harness_rate_test.py`, `compare_rate_test.py` and `wav_write_failure_test.py` expect exit
+   2 for usage/write errors only and are green (`0008`). `nam_profile.cpp` is a separate binary.
+4. **No collateral damage.** No project format, model loader, WAV reader or save path changed. Both new
+   options default off: without them the measured path and the printed line are identical to before, so a
+   normal run and the spec figures in `docs/specs/NEURAL-AMP.md` still describe it. A caller that
+   legitimately exceeds 5 % on a loaded box states its budget with `--cpu-gate` instead of being silently
+   rejected. Nothing in `src/`, `include/` or a plugin's audio path changed.
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable - the verdict is FIXED, shown by the
+   pre-fix return at `nam_harness.cpp:881` (at 8e48d6bd35) and the reproduction in
+   `0013-repro-base.log`.
 
 ## Other findings (not fixed here)
 
 - `--sample-rate` is still parsed with `std::stod` (`nam_harness.cpp:543`), which throws on text such as
-  `abc`; an exception escaping `main` aborts with a non-contract exit status instead of the promised 2.
-  `nam_harness_rate_test.py` only covers numeric-but-invalid values, so it does not see this. My new
-  option uses the non-throwing `parseDoubleOption` for exactly that reason; the same repair should be
-  applied to `--sample-rate` in a separate job.
+  `abc`; the exception escapes `main` and the harness then aborts instead of exiting 2. My two options use
+  `parseDoubleOption` for that reason; the same repair belongs in a separate job.
 - The `<1 %` stretch target is printed as PASS/FAIL but is informational by design
-  (`docs/specs/NEURAL-AMP.md:314-316`); left unchanged, as the finding is about the spec gate.
-- `docs/specs/NEURAL-AMP.md` §4.2/§4.6 record historical sweeps where a model that failed the T2 gate
-  exited 0. Those transcripts are dated records and were not rewritten, but a fresh run of such a model
-  now exits 1.
+  (`docs/specs/NEURAL-AMP.md:314-316`); left unchanged.
+- `docs/specs/NEURAL-AMP.md` §4.2/§4.6 record historical sweeps in which a T2-failing model exited 0. They
+  are dated records and were not rewritten; a fresh run of such a model now exits 1.
+- The untracked `Testing/` directory the reviewer saw is CTest's own scratch inside the build tree; this
+  round neither created nor changed it (`git status` is clean).

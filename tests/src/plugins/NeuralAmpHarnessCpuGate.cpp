@@ -11,14 +11,14 @@
  * of two (head_scale 2), so (a) and (c) PASS and the CPU gate is the only check
  * left that can decide the exit status.
  *
- * Two ways to make the gate fail, and neither reads the clock in the test:
- *   - cpuSpecGateFailureFailsTheRun gives the run almost no audio time per block
- *     (64 frames at 1 GHz), so the spec's own 5 % budget is missed unless the
- *     harness processes a block in under 3.2 ns. It is the reported scenario:
- *     the default gate fails while (a) and (c) pass.
- *   - injectedBudgetFailureFailsTheRun asks for a budget of 0 %, which no
- *     measurement can meet: the gate verdict then does not depend on the measured
- *     cost of the machine at all, only on the exit-status rule under test.
+ * The CPU cost is injected, never measured: --cpu-micros-per-block fixes the cost
+ * of one block, and the run's block duration fixes the rest (512 frames at 48 kHz
+ * is 10666.67 us of audio per block), so the cost of a run is arithmetic:
+ *   1000 us/block is 9.375 % of one core (over the spec's 5 % -> gate FAILS)
+ *     10 us/block is 0.09375 % of one core (under it     -> gate PASSES)
+ * The verdict therefore does not depend on this machine, its load, or the
+ * resolution of its thread CPU clock - a clock that reports zero changes nothing.
+ * The --cpu-gate cases inject a budget the same way, so they are just as fixed.
  *
  * The test executable depends on the nam_harness target: building this test always
  * rebuilds the harness it exercises, so the harness under test is never a stale
@@ -91,6 +91,7 @@ private slots:
 	void rejectsAMalformedBudget();
 	void rejectsANegativeBudget();
 	void rejectsANonFiniteBudget();
+	void rejectsAMalformedCpuCost();
 
 private:
 	HarnessResult runHarness(const QStringList& arguments) const;
@@ -154,6 +155,8 @@ void NeuralAmpHarnessCpuGateTest::expectChecksPassExceptTheGate(const HarnessRes
 	QVERIFY2(result.standardOutput.contains("(a) finite/non-zero: PASS"), qPrintable(details));
 	QVERIFY2(result.standardOutput.contains("(c) signal colouring (not a pass-through): PASS"),
 		qPrintable(details));
+	// The verdict comes from the injected cost, and the harness says so.
+	QVERIFY2(result.standardOutput.contains("cpu timing: injected"), qPrintable(details));
 }
 
 void NeuralAmpHarnessCpuGateTest::expectUsageError(const QStringList& arguments,
@@ -173,13 +176,13 @@ void NeuralAmpHarnessCpuGateTest::expectUsageError(const QStringList& arguments,
 
 void NeuralAmpHarnessCpuGateTest::cpuSpecGateFailureFailsTheRun()
 {
-	// The reported scenario with the spec's own budget: 64 frames of audio at
-	// 1 GHz is 64 ns of audio, so the run misses the 5 % budget unless a block
-	// is processed in under 3.2 ns. The gate fails, (a) and (c) pass, and the
+	// The reported scenario with the spec's own 5 % budget and no --cpu-gate:
+	// one 512-frame block at 48 kHz lasts 10666.67 us, so an injected 1000 us per
+	// block is 9.375 % of one core. The gate fails, (a) and (c) pass, and the
 	// exit status must report the failure the harness prints.
-	const HarnessResult result = runHarness({QStringLiteral("--block"), QStringLiteral("64"),
-		QStringLiteral("--blocks"), QStringLiteral("20000"), QStringLiteral("--warmup"),
-		QStringLiteral("20"), QStringLiteral("--sample-rate"), QStringLiteral("1000000000")});
+	const HarnessResult result = runHarness({QStringLiteral("--block"), QStringLiteral("512"),
+		QStringLiteral("--blocks"), QStringLiteral("8"), QStringLiteral("--warmup"),
+		QStringLiteral("0"), QStringLiteral("--cpu-micros-per-block"), QStringLiteral("1000")});
 	expectChecksPassExceptTheGate(result);
 	const QString gate = cpuGateLine(result);
 	QVERIFY2(gate.contains(QStringLiteral("<5% of one core")), qPrintable(gate));
@@ -189,12 +192,12 @@ void NeuralAmpHarnessCpuGateTest::cpuSpecGateFailureFailsTheRun()
 
 void NeuralAmpHarnessCpuGateTest::injectedBudgetFailureFailsTheRun()
 {
-	// A budget of 0 % of one core can never be met, so this case holds whatever
-	// the measured cost of the machine is: it tests the exit-status rule and
-	// nothing else.
-	const HarnessResult result = runHarness({QStringLiteral("--block"), QStringLiteral("64"),
-		QStringLiteral("--blocks"), QStringLiteral("4"), QStringLiteral("--warmup"),
-		QStringLiteral("0"), QStringLiteral("--cpu-gate"), QStringLiteral("0")});
+	// A budget of 0 % of one core can never be met: the gate verdict is fixed by
+	// the option alone, whatever cost the run is given.
+	const HarnessResult result = runHarness({QStringLiteral("--block"), QStringLiteral("512"),
+		QStringLiteral("--blocks"), QStringLiteral("8"), QStringLiteral("--warmup"),
+		QStringLiteral("0"), QStringLiteral("--cpu-micros-per-block"), QStringLiteral("10"),
+		QStringLiteral("--cpu-gate"), QStringLiteral("0")});
 	expectChecksPassExceptTheGate(result);
 	const QString gate = cpuGateLine(result);
 	QVERIFY2(gate.contains(QStringLiteral("FAIL")), qPrintable(gate));
@@ -203,12 +206,13 @@ void NeuralAmpHarnessCpuGateTest::injectedBudgetFailureFailsTheRun()
 
 void NeuralAmpHarnessCpuGateTest::metBudgetKeepsTheExitStatusClean()
 {
-	// The same run and fixture with a budget no measurement can exceed: every
-	// check passes, so the exit status is the clean 0. The only difference from
-	// injectedBudgetFailureFailsTheRun is the budget the caller asked for.
-	const HarnessResult result = runHarness({QStringLiteral("--block"), QStringLiteral("64"),
-		QStringLiteral("--blocks"), QStringLiteral("4"), QStringLiteral("--warmup"),
-		QStringLiteral("0"), QStringLiteral("--cpu-gate"), QStringLiteral("1000000")});
+	// The same run and fixture with a cost under the spec's 5 % budget: 10 us
+	// per 10666.67 us block is 0.09375 % of one core, so every check passes and
+	// the exit status is the clean 0. The only difference from the failing case
+	// is the injected cost.
+	const HarnessResult result = runHarness({QStringLiteral("--block"), QStringLiteral("512"),
+		QStringLiteral("--blocks"), QStringLiteral("8"), QStringLiteral("--warmup"),
+		QStringLiteral("0"), QStringLiteral("--cpu-micros-per-block"), QStringLiteral("10")});
 	expectChecksPassExceptTheGate(result);
 	const QString gate = cpuGateLine(result);
 	QVERIFY2(gate.contains(QStringLiteral("PASS")), qPrintable(gate));
@@ -234,6 +238,16 @@ void NeuralAmpHarnessCpuGateTest::rejectsANonFiniteBudget()
 		"--cpu-gate must be a finite percentage");
 	expectUsageError({QStringLiteral("--cpu-gate"), QStringLiteral("nan")},
 		"--cpu-gate must be a finite percentage");
+}
+
+void NeuralAmpHarnessCpuGateTest::rejectsAMalformedCpuCost()
+{
+	expectUsageError({QStringLiteral("--cpu-micros-per-block"), QStringLiteral("fast")},
+		"--cpu-micros-per-block must be a finite number of microseconds");
+	expectUsageError({QStringLiteral("--cpu-micros-per-block"), QStringLiteral("-1")},
+		"--cpu-micros-per-block must be a finite number of microseconds");
+	expectUsageError({QStringLiteral("--cpu-micros-per-block")},
+		"--cpu-micros-per-block needs a value");
 }
 
 QTEST_GUILESS_MAIN(NeuralAmpHarnessCpuGateTest)
