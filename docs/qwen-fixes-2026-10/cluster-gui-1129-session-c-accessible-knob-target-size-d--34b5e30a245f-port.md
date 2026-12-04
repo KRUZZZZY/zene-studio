@@ -47,7 +47,7 @@ the same fix, already present here. Re-applying it would duplicate an equivalent
 ## The regression test is already here, and it catches the bug
 
 `tests/src/gui/DevicePanelTest.cpp:1316`, slot `aParameterCaptionIsTheWholeName()` (with the file-local helpers
-`parameterCaptions` `:208`, `parameterNames` `:221`, `captionsWiderThanACell` `:230`). It builds a real
+`parameterCaptions` `:208`, `parameterNames` `:222`, `captionsWiderThanACell` `:230`). It builds a real
 TripleOscillator card in a 1600 px `DevicePanel`, collects every caption the card draws (knob label, switch text,
 readout caption, menu-cell caption), and requires for each: no `U+2026`, the caption is one of the instrument's
 parameter names in full, and at least two captions are wider than a cell (so the test cannot pass vacuously). No
@@ -93,7 +93,7 @@ the captions to the cell width.
 - `ReadoutField::paintEvent` (`src/gui/shell/TransportReadouts.cpp:144-161`) elides its caption and value against the
   room it actually has — the rule this card follows, not a caller of the removed constant.
 - The header's title/subtitle, the `+N more in the editor` note, the grid's `CellWidth` column floor
-  (`DeviceCard.cpp:352`), the tooltips and accessible names, and every command the card dispatches are unchanged.
+  (`DeviceCard.cpp:354`), the tooltips and accessible names, and every command the card dispatches are unchanged.
 - No model, save format, undo step or control command changed: the change is construction-time GUI layout only.
 
 ## Commands and EXIT codes
