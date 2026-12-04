@@ -70,16 +70,36 @@ void NStateButton::addState( const QPixmap & _pm, const QString & _tooltip )
 
 
 
+void NStateButton::setGeneralToolTip( const QString & _tooltip )
+{
+	m_generalToolTip = _tooltip;
+	// The general tooltip is the fallback the current state may be showing right now.
+	applyStateToolTip();
+}
+
+// The one rule for what the button shows and announces: the current state's own tooltip, or the
+// general one when that state has none.
+void NStateButton::applyStateToolTip()
+{
+	if( m_curState < 0 || m_curState >= m_states.size() )
+	{
+		return;
+	}
+
+	const QString & stateToolTip = m_states[m_curState].second;
+	setToolTip( stateToolTip.isEmpty() ? m_generalToolTip : stateToolTip );
+	setAccessibleName( toolTip() ); // R8.5: an icon-only button is announced by what it does
+}
+
+
 void NStateButton::changeState(int state)
 {
 	if (state >= 0 && state < m_states.size() && state != m_curState)
 	{
 		m_curState = state;
 
-		const auto& [icon, tooltip] = m_states[m_curState];
-		setToolTip(tooltip.isEmpty() ? m_generalToolTip : tooltip);
-		setAccessibleName(toolTip()); // R8.5: an icon-only button is announced by what it does
-		setIcon(icon);
+		applyStateToolTip();
+		setIcon(m_states[m_curState].first);
 
 		emit changedState(m_curState);
 	}
