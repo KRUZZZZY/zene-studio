@@ -146,6 +146,68 @@ No new file was added: both changed files are already registered on this branch 
 `tests/fork-sources.txt:1866` for the product file - so the registration lists are unchanged and the
 `fork-sources` gate passes on its own (`logs/gates-1.log`).
 
+## Self-check
+
+Answers to the pre-submit check's ASK items. Logs are in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-10.r1/logs/`.
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Product
+  file reverted alone (`git diff -- src/core/ControlCommandsMixerTools.cpp > fix.patch` DIFF_EXIT=0,
+  `git apply -R fix.patch` REVERT_EXIT=0), rebuilt (`logs/build-4.log` EXIT=0), `ctest -R
+  '^MixerAdjustGainTest$'` -> **EXIT=8**, with `FAIL! : ...::theCountNamesOnlyTheChannelsTheMoveChanged()
+  ... Actual 2, Expected 1` and the same failure in `anExtremeFiniteGainNeverWritesNaNIntoAZeroFader`
+  (`logs/test-4.log`). Patch reapplied (`git apply fix.patch` REAPPLY_EXIT=0), rebuilt (`logs/build-5.log`
+  EXIT=0), the same `ctest` -> **EXIT=0**, 2/2 passed (`logs/test-5.log`). The first red run, before any
+  product change existed, is `logs/test-1.log` (EXIT=8, same two assertions); the green family run is
+  `logs/test-3.log` (EXIT=0, 4/4).
+- **The test is deterministic: no wall-clock timing, sleeps or races.** It injects every value it depends
+  on through the models - fader `maxValue()`, pan `1.f`, `0.5f`, `0.f` - and drives the command
+  synchronously through `ControlRegistry::instance()->invoke`. The comparisons are exact float compares on
+  values the test itself chose (the 6 dB gain is the same `gainFromDb` the handler uses, and the pan
+  deltas `0.5` are exact binary fractions). `initTestCase` already stops the audio device
+  (`MixerAdjustGainTest.cpp:82-84`, `Engine::audioEngine()->audioDev()->stopProcessing()`), so no audio
+  period can move the faders, and `init()` (`:93-97`) clears the project and rebuilds three channels
+  before each case. No sleeps, no clock reads, no threads, no timers were added.
+- **The fix is at the cause and complete: every caller and sibling was checked.** The count now comes from
+  the same function that writes (`moveChannel`, `:271-281`) using the same "did it move" test as the
+  no-op guard (`movesChannel`, `:251-259`), so reply and write cannot disagree. The diff touches only
+  `:239-307` of the product file (one hunk, `git show HEAD -- src/core/ControlCommandsMixerTools.cpp`).
+  One registration (`:567`), one handler; the GUI entry (`src/gui/shell/ShellCommandMenus.cpp:427-434`)
+  ignores the reply object; the published schema is a bare object
+  (`tools/mcp-zene-control/zene_control/commands_snapshot.json:14427-14429`), so no snapshot moved and
+  `ControlCommandsSnapshot` passes (`logs/test-3.log`); the reversibility entry
+  (`src/core/ControlReversibilityTableDevices.cpp:287`) still says the same mechanism. The only other
+  fader writers in `src/core/Control*.cpp` set one absolute value (`ControlCommandsMixer.cpp:186-191`,
+  `:243-248`, `ControlCommandsMixerStrip.cpp:200`) and report no count, so nothing else shares the
+  pattern. `vca.color_members` was already counting real changes (`colored`), which is the convention this
+  fix restores.
+- **No collateral damage.** No save, load, schema, snapshot, project-file or settings code was touched:
+  the only product change is the integer the reply carries, so old projects and saved data load exactly
+  as before. No limit or check was added, so no caller can be newly rejected; the argument validation
+  (`:290-297`) and the 0-dB / 0-pan early return are byte-for-byte the ones that were there. Behaviour
+  outside the count is unchanged: same values written, same order, one undo step recorded in the same
+  place, `setModified()` still once. The existing no-op and NaN tests still pass
+  (`MixerToolsTest::aClampOnlyAdjustmentDoesNothing`, `mixerAdjustRejectsNaNDecibels`,
+  `mixerAdjustRejectsNaNPan`, `logs/test-3.log`), and the two-channels-really-move case still reports 2
+  (`MixerAdjustGainTest::theCountNamesEveryChannelThatMoved`).
+- **ALREADY-FIXED or FALSE-POSITIVE evidence: not applicable.** The verdict is FIXED; before the change
+  `src/core/ControlCommandsMixerTools.cpp:280` returned `channels.size()`, and the reverted-product run
+  above shows the old answer (2) coming back.
+- **Sibling commands in the changed command file.** The commands this file registers are
+  `mixer.options` (`:535`), `mixer.send_enable` (`:539`), `mixer.create_return` (`:543`),
+  `mixer.channel_eq` (`:548`), `meter.set_reference` (`:553`), `meter.input` (`:556`),
+  `track.set_delay` (`:558`), `routing.usage` (`:561`), `routing.matrix` (`:563`), `mixer.find` (`:565`),
+  `mixer.adjust` (`:567`), `mixer.order_by_tracks` (`:571`), `vca.color_members` (`:573`),
+  `chain.bypass_all` (`:578`) and `chain.clean` (`:581`). Each is a separate handler; none calls `adjust`
+  or any helper I added or changed (the only uses of `movedValues`, `movesChannel` and `moveChannel` are
+  at `:244-304`, inside the adjust family), and the diff touches no other line of the file, so each keeps
+  exactly the behaviour it had. `chain.apply`, `chain.copy`, `chain.get_state`, `chain.list`,
+  `chain.receive`, `chain.remove`, `chain.rename`, `chain.save`, `meter.arm`, `meter.get_state`,
+  `meter.inputs` and `meter.measure_file` are registered in other command files, which this commit does
+  not touch at all. Their tests pass on this build: `ControlChainPresetTest`, `MeterTapTest`,
+  `DeviceCopyTest` (`logs/test-6.log`, EXIT=0, 3/3) and `ControlCommandsSnapshot` (`logs/test-3.log`,
+  EXIT=0).
+
 ## Other findings
 
 - `MixerAdjustGainTest.cpp`'s `anExtremeFiniteGainNeverWritesNaNIntoAZeroFader` asserted the overstated
