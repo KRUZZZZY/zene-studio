@@ -236,13 +236,6 @@ class ClipSerialisationTest : public QObject
 	Q_OBJECT
 
 private slots:
-	void normalisationPreservesStableId()
-	{
-		const QString xml = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"123\"/></sampleclip>");
-		const QString expected = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"N\"/></sampleclip>");
-		QCOMPARE(withoutJournallingIds(xml), expected);
-	}
-
 	void initTestCase()
 	{
 		Engine::init(true);
@@ -258,6 +251,42 @@ private slots:
 	void cleanupTestCase()
 	{
 		Engine::destroy();
+	}
+
+	//! Cluster 2721: the normaliser's own rule - the defect this cluster found.
+	//! `withoutJournallingIds()` may rewrite the JOURNALLING child's id (it is per
+	//! object, so no two clips can share one) and must leave the clip element's own
+	//! `id` alone: that is the clip's STABLE id, an `id` attribute on the object's
+	//! own element (docs/specs/SPEC-stable-ids.md R2, and R6 - "the journal id is
+	//! not the stable id"). A regex that rewrites every numeric `id` makes the
+	//! round-trip comparisons in this file blind to a dropped stable id, which is
+	//! how they used to hide one.
+	void normalisationPreservesStableId()
+	{
+		// the rule on a literal: the stable id stays, the journal id is neutralised
+		const QString xml = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"123\"/></sampleclip>");
+		const QString expected = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"N\"/></sampleclip>");
+		QCOMPARE(withoutJournallingIds(xml), expected);
+
+		// and on the bytes the serialiser really writes: two elements that differ
+		// only in the clip element's id must not compare equal, while two that
+		// differ only in the journalling child's id must
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeFileClip(track, m_wav);
+		QDomDocument doc;
+		QDomElement parent = doc.createElement("track");
+		const QDomElement element = clip->saveState(doc, parent);
+
+		QDomElement otherStableId = element.cloneNode(true).toElement();
+		otherStableId.setAttribute("id", clip->id() + 1);
+		QVERIFY2(withoutJournallingIds(nodeToString(otherStableId)) != withoutJournallingIds(nodeToString(element)),
+			"the normaliser rewrote the clip element's own id, which is the clip's stable id");
+
+		QDomElement otherJournalId = element.cloneNode(true).toElement();
+		QDomElement journal = otherJournalId.firstChildElement("journallingObject");
+		QVERIFY(!journal.isNull());
+		journal.setAttribute("id", journal.attribute("id").toInt() + 1);
+		QCOMPARE(withoutJournallingIds(nodeToString(otherJournalId)), withoutJournallingIds(nodeToString(element)));
 	}
 
 	//! I9: an untrimmed clip writes exactly the attributes it wrote before this
