@@ -49,6 +49,7 @@
 
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 #include "DawProjectInterchange.h"
 #include "LmmsTypes.h"
@@ -246,12 +247,23 @@ int DawProjectModel::noteCount() const
 
 bool DawProjectModel::operator==(const DawProjectModel& other) const
 {
+	// The time signature is ONE value, so its two halves are compared as a pair -
+	// the same shape the transport line of the digest prints. Comparing them with
+	// two terms instead of one would put this function one branch past the
+	// per-function complexity target for no reader's benefit (the reason
+	// DawProjectLossReport::clean() reads a list in a loop), and the pair
+	// compares the same two ints with the same exact equality.
 	return formatVersion == other.formatVersion
 		&& applicationName == other.applicationName
 		&& applicationVersion == other.applicationVersion && tempo == other.tempo
-		&& numerator == other.numerator && denominator == other.denominator
+		&& std::tie(numerator, denominator) == std::tie(other.numerator, other.denominator)
 		&& mixerChannels == other.mixerChannels && tracks == other.tracks
-		&& tempoPoints == other.tempoPoints && meterPoints == other.meterPoints;
+		&& tempoPoints == other.tempoPoints && meterPoints == other.meterPoints
+		// The split count is part of the model, not a statistic ABOUT it: it is
+		// the only record that a tempo-map event in the source carried both a
+		// tempo and a metre, and the read report and the JSON view both publish
+		// it. Two models that disagree on it were built from different events.
+		&& splitEvents == other.splitEvents;
 }
 
 namespace
@@ -305,6 +317,16 @@ QString dawProjectModelDigest(const DawProjectModel& model)
 		.arg(model.formatVersion, model.applicationName, model.applicationVersion);
 	lines << QStringLiteral("transport tempo=%1 time=%2/%3")
 		.arg(value(model.tempo)).arg(model.numerator).arg(model.denominator);
+	// The split count is a fact about the PROJECT, not about a point: two
+	// documents can carry the same points where one wrote a single tempo-map
+	// event with both halves and the other wrote two. Printed only when the model
+	// records one, so every model that records none keeps the digest it had;
+	// without it the digest would say two different models are the same, which is
+	// what a failed round trip is supposed to print the difference of.
+	if (model.splitEvents != 0)
+	{
+		lines << QStringLiteral("split map events=%1").arg(model.splitEvents);
+	}
 	for (int index = 0; index < model.mixerChannels.size(); index++)
 	{
 		const DawProjectMixerChannel& channel = model.mixerChannels[index];

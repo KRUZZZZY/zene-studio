@@ -920,6 +920,49 @@ private slots:
 			"the digest ignored mixer audioChannels, which mixer equality compares");
 	}
 
+	//! Luna cluster new-p21-124: `splitEvents` is part of the model's identity.
+	//! The count is the ONLY record that a tempo-map event in the source carried
+	//! both a tempo and a metre (LOSSY #2): `lossReportForModel` reads it back
+	//! (DawProjectWrite.cpp:292) and `dawProjectModelJson` publishes it as
+	//! `split_events`, yet the model comparison did not read it, so two models
+	//! that agree on every other field and disagree on the count were the SAME
+	//! model. Both comparison surfaces are asserted, because the digest is what a
+	//! round trip compares and must separate what the comparison separates
+	//! (theDigestSeparatesEveryEqualityRelevantField above).
+	void theModelComparisonSeparatesSplitMapEvents()
+	{
+		const DawProjectModel authored = authoredModel();
+		DawProjectModel split = authored;
+		split.splitEvents = 3;
+
+		QVERIFY2(split != authored, "the model comparison ignored splitEvents: a model "
+			"with three split tempo-map events compared equal to one with none");
+		QVERIFY2(!(split == authored), "operator== and operator!= disagree about splitEvents");
+
+		// Two non-zero counts separate as well, including the count at the type's
+		// edge: the comparison reads the NUMBER rather than testing it for zero.
+		DawProjectModel more = authored;
+		more.splitEvents = std::numeric_limits<int>::max();
+		QVERIFY(split != more);
+
+		// The negative half: the new term did not make equality stricter. A copy
+		// of a model still equals it, whatever count the model carries, and the
+		// fixture's own fields still compare equal.
+		DawProjectModel equal = split;
+		QVERIFY(!(equal != split));
+		QVERIFY(DawProjectModel(authored) == authored);
+
+		// The digest must separate along the same axis, and a model that records
+		// no split event must keep the digest it had - the line is printed only
+		// when there is a count to print.
+		const QString base = dawProjectModelDigest(authored);
+		QVERIFY2(dawProjectModelDigest(split) != base,
+			"the digest ignored splitEvents, so a failed round trip would print two "
+			"identical digests");
+		QVERIFY2(dawProjectModelDigest(more) != dawProjectModelDigest(split),
+			"the digest printed the same lines for two different split counts");
+	}
+
 	//! Luna cluster 5070: the JSON model view is what `dawproject.read` returns
 	//! as `model`, and its description promises "every track with its clips and
 	//! notes". The clip object must therefore carry the color and the notes
