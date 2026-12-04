@@ -122,6 +122,10 @@ The completion check (`submit-1.log`), EXIT 0:
       PASS  gates (feature_check.py)
     RESULT: PASS - submit
 
+The gates were run again on the committed tree (`gates-3-feature-check.log`, same PASS table, EXIT 0),
+and `submit_check.py` re-ran `feature_check.py` itself on it - the `PASS gates (feature_check.py)` row
+above - before `submit-2.log` reported `RESULT: PASS - submit`, EXIT 0, with `git status` empty.
+
 ## GUI evidence (the change is under src/gui)
 
 The changed entry point is a constructor no in-tree caller reaches with a pixmap (every `new Fader`
