@@ -172,8 +172,17 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p20-6.r1/logs`.
 | 23 | `cmake --build build --target zene TrackFolderTest -j4` (final code) | `0023-build-final.log` | 0 |
 | 24 | `ctest -R "TrackFolder" --output-on-failure` (final code) | `0024-test-family-final.log` | 0 |
 | 25 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (final code) | `0025-gates-final.log` | 0 |
+| 26 | `git diff 8e48d6bd3 -- src/core/ControlCommandsTrackChannel.cpp > .../fix-final.patch` | `0028-patch-final.log` | 0 |
+| 27 | `git apply -R .../fix-final.patch` (final product fix removed, tests kept) | `0028-patch-final.log` | 0 |
+| 28 | `cmake --build build --target zene TrackFolderTest -j4` | `0029-build-4b-final-red.log` | 0 |
+| 29 | `ctest -R "^TrackFolderTest$" --output-on-failure` — 4b RED, final code | `0030-test-4b-final-red.log` | 8 |
+| 30 | `git apply .../fix-final.patch` (final product fix restored; tree byte-identical to HEAD) | `0031-patch-final-restore.log` | 0 |
+| 31 | `cmake --build build --target zene TrackFolderTest -j4` | `0032-build-4b-final-green.log` | 0 |
+| 32 | `ctest -R "TrackFolder" --output-on-failure` — 4b GREEN, final code | `0033-test-4b-final-green.log` | 0 |
+| 33 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-6` | `0027-submit-check-final.log` | 0 |
 
-Step 16 output (the failing half of 4b), from `0015-test-4b-red.log`:
+Step 29 output (the failing half of 4b, run on the committed final code), from
+`0030-test-4b-final-red.log`:
 
 ```
 FAIL!  : TrackFolderTest::aNoOpMixerChannelSetCostsNoUndoStep() 'journal->undoDepth() == depth'
@@ -184,7 +193,7 @@ FAIL!  : TrackFolderTest::aRoutedChildNamedToItsFoldersChannelCostsNoUndoStep()
 EXIT=8
 ```
 
-Step 19 output, from `0018-test-family-after-restore.log`:
+Step 32 output (the passing half, final code), from `0033-test-4b-final-green.log`:
 
 ```
 1/3 Test #472: TrackFolderTest ..................   Passed    1.22 sec
@@ -247,17 +256,24 @@ Not fixed here (different commands, outside this job's scope):
 
 ## Self-check
 
-Answers to every ASK item of `submit_check.py` (`logs/0021-submit-check.log`).
+Answers to every ASK item of `submit_check.py`. The pre-submit check passes on the final commit:
+`logs/0027-submit-check-final.log`, `RESULT: PASS - submit`, EXIT=0 (the earlier run,
+`logs/0021-submit-check.log`, is the one that caught the CCN rise and exited 1).
 
 1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-   Yes, proven in step 4b. Reverted: `git diff -- src/core/ControlCommandsTrackChannel.cpp >
-   .../fix.patch` EXIT=0, `git apply -R .../fix.patch` EXIT=0, `cmake --build build --target zene
-   TrackFolderTest -j4` EXIT=0 (`0014-build-4b-red.log`), `ctest -R "^TrackFolderTest$"
-   --output-on-failure` **EXIT=8** (`0015-test-4b-red.log`: both new slots fail on
-   `journal->undoDepth() == depth`). Restored: `git apply .../fix.patch` EXIT=0
-   (`0016-patch-restore.log`), rebuild EXIT=0 (`0017-build-4b-green.log`), `ctest -R TrackFolder`
-   **EXIT=0** (`0018-test-family-after-restore.log`). The final code (with `routingOwnerOf`) was
-   rebuilt and rerun: EXIT=0 (`0024-test-family-final.log`).
+   Yes, proven twice in step 4b. First round (before the CCN extraction): reverted
+   `git apply -R` EXIT=0, rebuild EXIT=0 (`0014-build-4b-red.log`), `ctest -R "^TrackFolderTest$"`
+   **EXIT=8** (`0015-test-4b-red.log`); restored `git apply` EXIT=0, rebuild EXIT=0
+   (`0017-build-4b-green.log`), `ctest -R TrackFolder` **EXIT=0**
+   (`0018-test-family-after-restore.log`). Second round on the COMMITTED final code, from the whole
+   product diff against the base: `git diff 8e48d6bd3 -- src/core/ControlCommandsTrackChannel.cpp >
+   .../fix-final.patch` EXIT=0, `git apply -R .../fix-final.patch` EXIT=0
+   (`0028-patch-final.log`), rebuild EXIT=0 (`0029-build-4b-final-red.log`), `ctest -R
+   "^TrackFolderTest$"` **EXIT=8** (`0030-test-4b-final-red.log`: both slots fail on
+   `journal->undoDepth() == depth`); `git apply .../fix-final.patch` EXIT=0
+   (`0031-patch-final-restore.log`, tree byte-identical to HEAD), rebuild EXIT=0
+   (`0032-build-4b-final-green.log`), `ctest -R TrackFolder` **EXIT=0**
+   (`0033-test-4b-final-green.log`).
 2. **The test is deterministic.** No sleeps, timers, threads or wall-clock reads. Both slots drive
    `ControlRegistry::instance()->invoke(...)` synchronously on the test thread and read state that is
    already there when the call returns: `Engine::projectJournal()->undoDepth()`,
