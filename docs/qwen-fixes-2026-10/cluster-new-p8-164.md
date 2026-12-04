@@ -155,7 +155,9 @@ Both pictures were opened and checked in this session before being named here.
 - **Undo:** unchanged. The test's rename is still one undo step through `mixer.rename_channel`
   (`renamingFromTheStripIsOneUndoStep` passes, logs/test-7-family.log); no command was added or changed.
 - **Verdict FIXED**, not ALREADY-FIXED or FALSE-POSITIVE: the RED runs above show the defect on this branch
-  before the product change.
+  before the product change. So the conditional item ("if your verdict is ALREADY-FIXED or FALSE-POSITIVE,
+  cite the code or contract") does not apply: the defect is real and this branch carried it
+  (src/gui/MixerStripTags.cpp:110 at the parent commit 8e48d6bd35, reproduced in logs/test-8-revert.log).
 
 ## Other findings
 
