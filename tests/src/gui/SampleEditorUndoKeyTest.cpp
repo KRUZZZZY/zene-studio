@@ -141,8 +141,16 @@ void refresh(QAction* action)
 bool pressShortcut(QAction* action, QWidget* target)
 {
 	if (action == nullptr || target == nullptr || action->shortcut().isEmpty()) { return false; }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 	const QKeyCombination combination = action->shortcut()[0];
-	QTest::keyClick(target, combination.key(), combination.keyboardModifiers());
+	const Qt::Key key = combination.key();
+	const Qt::KeyboardModifiers modifiers = combination.keyboardModifiers();
+#else
+	const int combined = action->shortcut()[0];
+	const Qt::Key key = static_cast<Qt::Key>(combined & ~Qt::KeyboardModifierMask);
+	const Qt::KeyboardModifiers modifiers = static_cast<Qt::KeyboardModifiers>(combined & Qt::KeyboardModifierMask);
+#endif
+	QTest::keyClick(target, key, modifiers);
 	return true;
 }
 
