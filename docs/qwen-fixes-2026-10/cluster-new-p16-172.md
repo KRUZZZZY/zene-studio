@@ -152,11 +152,49 @@ line 2230 and `tests/src/core/PortMappingOrchestratorTest.cpp` at line 3028 - so
 
 ## Self-check
 
-- Verdict backed by code: `src/core/PortMappingPmp.cpp:42-43` at base `8e48d6bd3` (before) and
-  `src/core/PortMappingPmp.cpp:44-50` (after); the consumer chain `PortMapping.cpp:208-216` ->
-  `CollabSession.cpp:302`.
-- Test fails without the fix: `test-5.log`, EXIT=8, `reachable_from_internet` actual 1 vs expected 0.
-- Test passes with the fix: `test-3.log` and `test-7.log`, EXIT=0.
+Answers to the five submit-check ASK items, then the remaining checklist:
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   Reverted: `git apply -R $LOGS/fix.patch` -> EXIT=0, rebuilt (`build-4.log`, EXIT=0), ran
+   `ctest -R '^PortMappingOrchestratorTest$'` -> **EXIT=8**, `test-5.log`:
+   `Actual (publicAnswer...reachable_from_internet): 1 / Expected (false): 0` at line 180, the same at
+   line 210 in `theHostsMappingJsonDoesNotClaimReachabilityForAPublicAddress`. Restored:
+   `git apply $LOGS/fix.patch` -> EXIT=0, rebuilt (`build-5.log`, EXIT=0), same ctest selection ->
+   **EXIT=0** (`test-6.log`, 5/5 targets; `test-7.log`, the four affected slots, 6 passed, 0 failed).
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values
+   it uses)."** Both new tests are synchronous: they call `MappingResult::toJson()` on a value built by the
+   existing `success()` factory (`tests/src/core/PortMappingOrchestratorTest.cpp:50`) and
+   `PortMapping::toJson()` after injecting the mapper's answer with
+   `emit pmp->finished(success(...))` - the signal is emitted directly, so there is no socket, no timer, no
+   `QTest::qWait`, no `QTRY_*`, no `QSignalSpy` wait and no clock read. The injected values are literals:
+   public `8.8.8.8` (NAT-PMP), public `8.8.4.4` (UPnP), private `192.168.50.2`, and the default
+   `MappingResult()` for a failed/exhausted attempt. A run of the two slots (`test-3.log`) finishes in 3 ms.
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and
+   stays consistent."** The one producer of this JSON is `MappingResult::toJson()`
+   (`src/core/PortMappingPmp.cpp:37-51`); `PortMapping::toJson()` (`src/core/PortMapping.cpp:208-216`)
+   merges it, and `CollabSession::hostState()` (`src/core/CollabSession.cpp:302`) publishes it as
+   `host.mapping` in `collab.state`. Both mapper families - PCP/NAT-PMP and UPnP - fill
+   `MappingResult::externalAddress` and reach this same function, so there is no second JSON path to keep in
+   step; `test-7.log` covers NAT-PMP, UPnP, private and empty answers, and `test-8.log` covers the collab
+   surface. `CollabSession::mappedInviteAddress` (`src/core/CollabSession.cpp:96`) is the only other
+   `isPublicIPv4` classification, and it is the documented invite decision (not a JSON claim), left as it is
+   and named under Other findings. No header changed, so no other target's declarations moved.
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check you
+   added does not hit other callers that legitimately exceed it."** The change is inside a runtime status
+   reply: `MappingResult` and `PortMapping` are never serialized into a project, preset or settings file, so
+   loading and saving are untouched. No limit, bound or check was added. The other keys (`ok`, `method`,
+   `external_address`, `external_port`, `lifetime_s`, `message`, and the host's `busy`, `gateway`,
+   `gateway_guessed`, `lan_address`, `internal_port`) are byte-for-byte the same; the warning text and the
+   half-lease renewal schedule are unchanged, and `test-6.log` shows the five port-mapping/collab targets
+   still passing. `test-8.log` shows `CollabPanelTest` and `ControlCollab` passing.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract
+   that shows it."** Not applicable - the verdict is FIXED, and the defect is in the code itself:
+   `src/core/PortMappingPmp.cpp:42-43` at base `8e48d6bd3` asserted `reachable_from_internet` from
+   `isPublicIPv4(externalAddress)` while hard-coding `verified_from_outside: false` beside it, against the
+   documented contract at `include/PortMapping.h:163-165` that this design never verifies reachability.
+
+Remaining checklist:
+
 - Family unaffected: `test-6.log`, 5/5 ctest targets passed.
 - Consumer surface unaffected: `test-8.log`, 2/2 passed.
 - Gates: `gates-1.log`, RESULT: PASS, exit 0.
@@ -164,7 +202,7 @@ line 2230 and `tests/src/core/PortMappingOrchestratorTest.cpp` at line 3028 - so
   no GUI harness or screenshot applies.
 - Every build and test log for this cluster is in
   `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-172.r1/logs` (build-1..7, test-1..8, gates-1,
-  fix.patch).
+  submit-1, fix.patch).
 
 ## Other findings
 
