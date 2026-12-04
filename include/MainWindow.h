@@ -66,6 +66,10 @@ public:
 	//! Bring a panel into view - switching view if the current one does not offer it - and
 	//! give its editor focus: what opening a clip in the note editor does.
 	void revealPanel(const QString& id);
+	//! The window never needs more room than the screen it opens on has: a layout minimum larger than
+	//! that (accessible mode's targets on a short display) would grow the window past the screen's edge
+	//! instead of squeezing its panels - GUI sweep 050/m0-train-61, src/gui/MainWindow.cpp.
+	QSize minimumSizeHint() const override;
 
 	//! The never-shown parent of the floating secondary windows. Kept so that widgets created
 	//! with it as their parent (dialogs, plugin views) keep a valid owner.
