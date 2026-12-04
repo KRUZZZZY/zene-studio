@@ -166,7 +166,8 @@ so no list file changes; no new source file was added.
 3. **The fix is at the cause and complete; every caller and sibling checked.** The cause is the const
    qualification of the item the two helpers read. Both helpers were changed (`formatSettingsLayout`,
    `pageRows` — the only two call sites of `itemWidget`), and `itemWidget` is the only place the file touches
-   `QLayoutItem`. Siblings checked: every other layout-item read in this file (`:228, :237, :245, :248, :276`)
+   `QLayoutItem`. Siblings checked: every other layout-item read in this file (at base
+   `:228, :237, :245, :248, :276`; unchanged by this commit, shifted to `:235, :244, :252, :255, :283`)
    and in the GUI suite (`LibraryMenusTest.cpp:455`, `MicrotunerScaleFileTest.cpp:275`,
    `TrackFolderMenuTest.cpp:380`, `ArrangerTimelineTestParts1.h:287`) already uses the mutable item, so they
    are consistent and needed no change. The remaining `const QLayoutItem*` in the tree
