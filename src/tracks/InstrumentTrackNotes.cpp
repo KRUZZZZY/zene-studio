@@ -50,6 +50,59 @@ namespace lmms
 static_assert(std::atomic<int>::is_always_lock_free);
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
+NotePlayHandle* InstrumentTrack::anyLiveNote( int key ) const
+{
+	if( key < 0 || key >= NumKeys )
+	{
+		return nullptr;
+	}
+	for( const auto& channelNotes : m_notes )
+	{
+		if( channelNotes[key] != nullptr )
+		{
+			return channelNotes[key];
+		}
+	}
+	return nullptr;
+}
+
+// Cluster 5078: with MPE on, a message on a member channel refers to that channel's own note;
+// every other message keeps the old one-voice-per-key rule, so a note that started under MPE is
+// still found (and released) after MPE is switched off.
+NotePlayHandle* InstrumentTrack::liveNote( int channel, int key ) const
+{
+	if( key < 0 || key >= NumKeys )
+	{
+		return nullptr;
+	}
+	if( MpeExpression::isEnabled() && m_mpeExpression.isMemberChannel( channel ) )
+	{
+		return m_notes[liveRow( channel )][key];
+	}
+	return anyLiveNote( key );
+}
+
+NotePlayHandle* InstrumentTrack::playingNote( int key ) const
+{
+	return anyLiveNote( key );
+}
+
+void InstrumentTrack::forgetLiveNote( const NotePlayHandle* note )
+{
+	const int key = note->key();
+	if( key < 0 || key >= NumKeys )
+	{
+		return;
+	}
+	for( auto& channelNotes : m_notes )
+	{
+		if( channelNotes[key] == note )
+		{
+			channelNotes[key] = nullptr;
+		}
+	}
+}
+
 void InstrumentTrack::recordNoteOnActivity()
 {
 	m_noteOnGeneration.fetch_add(1, std::memory_order_relaxed);

@@ -161,10 +161,7 @@ NotePlayHandle::~NotePlayHandle()
 		m_instrumentTrack->deleteNotePluginData( this );
 	}
 
-	if( m_instrumentTrack->m_notes[key()] == this )
-	{
-		m_instrumentTrack->m_notes[key()] = nullptr;
-	}
+	m_instrumentTrack->forgetLiveNote( this );
 
 	m_subNotes.clear();
 

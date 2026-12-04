@@ -662,6 +662,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MpeExpressionTest.cpp
 	src/core/MpeInputPathTest.cpp
 	src/core/MpeNoteStorageTest.cpp
+	# cluster 5078: the same key on two MPE member channels is two live notes.
+	src/core/MpeSameKeyChannelsTest.cpp
 	# Q050-016 round 3: the realtime half of the per-note expression streams -
 	# a copy (the audio thread's NotePlayHandle) allocates and frees nothing, an
 	# edit while a copy is alive never changes the copy's stream, the final
