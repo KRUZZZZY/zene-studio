@@ -163,6 +163,13 @@ private slots:
 	void initTestCase() { Engine::init(true); m_rate = Engine::audioEngine()->outputSampleRate(); }
 	void cleanupTestCase() { Engine::destroy(); }
 
+	void normalisationPreservesStableId()
+	{
+		const QString xml = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"123\"/></sampleclip>");
+		const QString expected = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"N\"/></sampleclip>");
+		QCOMPARE(withoutJournallingIds(xml), expected);
+	}
+
 	//! I9 (additive serialisation): a clip with no warp writes no <warp>
 	//! element and the exact attribute set task #611 left behind, plus the one
 	//! attribute every clip element carries since slice 2: the clip's stable id

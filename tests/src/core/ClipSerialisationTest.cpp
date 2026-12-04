@@ -236,6 +236,13 @@ class ClipSerialisationTest : public QObject
 	Q_OBJECT
 
 private slots:
+	void normalisationPreservesStableId()
+	{
+		const QString xml = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"123\"/></sampleclip>");
+		const QString expected = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"N\"/></sampleclip>");
+		QCOMPARE(withoutJournallingIds(xml), expected);
+	}
+
 	void initTestCase()
 	{
 		Engine::init(true);
