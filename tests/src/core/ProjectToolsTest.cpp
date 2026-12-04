@@ -31,11 +31,14 @@
 
 #include <QtTest>
 
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QDomDocument>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include <sndfile.h>
@@ -121,6 +124,49 @@ public:
 		return g_reportProbe.thread;
 	}
 };
+
+const QByteArray DecoyMarker("another job's snapshot");
+constexpr int DecoyWindowMs = 4000;  // far longer than one queue_add takes; the window is an upper bound, never waited for
+
+QString decoyPath(const QString& dir, qint64 ms)
+{
+	return QStringLiteral("%1/zene-queue-%2-%3.mmp").arg(dir).arg(QCoreApplication::applicationPid()).arg(ms);
+}
+
+//! Takes every name the queue's old pid-and-millisecond scheme could pick in the next DecoyWindowMs.
+int plantCollidingDecoys(const QString& dir)
+{
+	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+	int planted = 0;
+	for (qint64 ms = now; ms <= now + DecoyWindowMs; ++ms)
+	{
+		QFile file(decoyPath(dir, ms));
+		if (file.open(QIODevice::WriteOnly) && file.write(DecoyMarker) == DecoyMarker.size()) { ++planted; }
+	}
+	return planted;
+}
+
+//! How many decoys no longer hold their marker: a snapshot was written over them.
+int clobberedDecoys(const QString& dir)
+{
+	int clobbered = 0;
+	// Only the decoys' own names (pid, then milliseconds): a snapshot with another name is a file of its own.
+	const QRegularExpression decoyName(QStringLiteral("^zene-queue-%1-\\d+\\.mmp$").arg(QCoreApplication::applicationPid()));
+	const QStringList names = QDir(dir).entryList({QStringLiteral("zene-queue-*.mmp")}, QDir::Files);
+	for (const QString& name : names)
+	{
+		if (!decoyName.match(name).hasMatch()) { continue; }
+		QFile file(QDir(dir).filePath(name));
+		if (file.open(QIODevice::ReadOnly) && file.readAll() != DecoyMarker) { ++clobbered; }
+	}
+	return clobbered;
+}
+
+ControlResult queueSessionSnapshot(const QString& outName)
+{
+	return run(QStringLiteral("render.queue_add"), {{QStringLiteral("out"), QDir::tempPath() + QLatin1Char('/') + outName},
+		{QStringLiteral("start"), false}});
+}
 
 } // namespace
 
@@ -260,6 +306,35 @@ private slots:
 		// An ended job is not open any more: cancelling it again finds nothing to cancel.
 		QCOMPARE(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("job"), job}}).errorKind, ControlErrorKind::NotFound);
 		QVERIFY(run(QStringLiteral("render.queue_clear")).result.value(QStringLiteral("removed")).toInt() >= 1);
+	}
+
+	// A queued session render snapshots the session into its own file, and no snapshot may land on a file that
+	// is already there. The name used to be the process id and the millisecond clock only, so two jobs queued in
+	// the same millisecond shared one file: the second save overwrote the first, and the first job to end removed
+	// the source the other still needed. The test makes "a name another job already took" exact instead of
+	// racing the clock: every name the old scheme could produce for the next few seconds is taken by a decoy
+	// file, and a snapshot that lands on any of them has overwritten another job's file.
+	void aSessionSnapshotNeverLandsOnAnExistingFile()
+	{
+		Track::create(Track::Type::Instrument, Engine::getSong())->createClip(TimePos(0));  // a session with a clip is not "empty"
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		const QByteArray previousTemp = qgetenv("TMPDIR");
+		qputenv("TMPDIR", QFile::encodeName(scratch.path()));
+		const int decoys = plantCollidingDecoys(scratch.path());
+		const ControlResult first = queueSessionSnapshot(QStringLiteral("snap-a.wav"));
+		const ControlResult second = queueSessionSnapshot(QStringLiteral("snap-b.wav"));
+		if (previousTemp.isNull()) { qunsetenv("TMPDIR"); } else { qputenv("TMPDIR", previousTemp); }
+
+		QVERIFY2(first.ok && second.ok, qPrintable(first.errorMessage + second.errorMessage));
+		QVERIFY(decoys > 0);
+		QCOMPARE(clobberedDecoys(scratch.path()), 0);
+		const QString firstSource = first.result.value(QStringLiteral("source")).toString();
+		const QString secondSource = second.result.value(QStringLiteral("source")).toString();
+		QVERIFY(firstSource != secondSource);
+		QVERIFY(QFileInfo::exists(firstSource) && QFileInfo::exists(secondSource));
+		QVERIFY(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("all"), true}}).ok);
+		QVERIFY(run(QStringLiteral("render.queue_clear")).ok);
 	}
 
 	void flattenRefusesAHalfRange()
