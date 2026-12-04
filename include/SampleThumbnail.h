@@ -80,6 +80,13 @@ public:
 		 *  column, on the interface thread, from SampleClipView's paint; it must not allocate beyond
 		 *  what a paint already does. */
 		std::function<float(float)> gainAt;
+
+		/*! gui-1201: draw each column's peak range as a soft body with its top and bottom edge in full ink.
+		 *  Zoomed out, a steady tone (many cycles per pixel column) fills every column from its minimum to
+		 *  its maximum, and one flat ink makes that a blank slab; the stronger edges keep the peak envelope
+		 *  readable. Off keeps the plain one-ink column every other caller (browser preview, sample
+		 *  editor, slicer, automation backdrop) has always drawn. */
+		bool envelopeOutline = false;
 	};
 
 	SampleThumbnail() = default;
