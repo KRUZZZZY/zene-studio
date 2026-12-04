@@ -65,6 +65,8 @@
 #include "RenameDialog.h"
 #include "SessionGridMenus.h"
 #include "ShortcutMap.h"
+#include "Song.h"
+#include "Track.h"
 #include "WorkspaceMenus.h"
 
 using namespace lmms;
@@ -322,6 +324,17 @@ QString rawIdLeak(QAction* action, const QString& id)
 	}
 	form->close();
 	return problems.join(QStringLiteral(" | "));
+}
+
+//! A sample track called `<b>Muted</b>` in a project of its own: a name the project's data holds and the fixed row
+//! of a form for that track shows back (cluster new-p15-298). Null only when the track could not be made.
+Track* trackNamedForTheFixedRow()
+{
+	if (Engine::getSong() == nullptr) { Engine::init(true); }
+	Engine::getSong()->clearProject();
+	Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+	if (track != nullptr) { track->setName(QStringLiteral("<b>Muted</b>")); }
+	return track;
 }
 
 } // namespace
@@ -1213,6 +1226,26 @@ private slots:
 		QVERIFY(close->isVisible());
 		QTest::mouseClick(close, Qt::LeftButton);
 		QVERIFY2(!dialog.isVisible(), "Close left the customizable Keyboard Shortcuts list open");
+	}
+
+	//! cluster new-p15-298: a fixed row names its target from the project, so the name is the person's data, not
+	//! markup. A track called `<b>Muted</b>` must read literally in the row the entry's form fixes.
+	void aFixedTargetNameIsShownAsPlainText()
+	{
+		Track* track = trackNamedForTheFixedRow();
+		QVERIFY(track != nullptr);
+		QMenu menu;
+		LibraryCommandMenus::populateTrack(&menu, track);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Add Spacer Below...")});
+		QVERIFY2(entry != nullptr, "the track menu offered no Add Spacer Below...");
+		CommandForm* form = formOpenedBy(entry);
+		QVERIFY2(form != nullptr, "Add Spacer Below... opened no command form");
+		QLabel* value = form->findChild<QLabel*>(QStringLiteral("fixed:track"));
+		QVERIFY2(value != nullptr, "the form has no fixed row for the track it acts on");
+		QVERIFY2(value->text().contains(QStringLiteral("<b>Muted</b>")), qPrintable(value->text()));
+		QVERIFY2(value->textFormat() == Qt::PlainText,
+			qPrintable(QStringLiteral("the fixed row renders the project's own name '%1' as rich text").arg(value->text())));
+		form->close();
 	}
 };
 

@@ -127,6 +127,9 @@ void CommandForm::addBody(QVBoxLayout* layout)
 		// Where it was asked from, by name (UX 85): the track or channel it will act on, its id beside.
 		auto* value = new QLabel(formfield::fixedText(it.key(), it.value()), body);
 		value->setObjectName(QStringLiteral("fixed:") + it.key());
+		// The name is the project's data, not markup: a track called `<b>Muted</b>` reads as that name, and a
+		// reviewer of the command's target is not shown a word the project does not hold (new-p15-298).
+		value->setTextFormat(Qt::PlainText);
 		value->setTextInteractionFlags(Qt::TextSelectableByMouse);
 		form->addRow(fieldLabel(it.key()), value);
 	}
