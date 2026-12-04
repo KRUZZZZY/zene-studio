@@ -2428,6 +2428,14 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
+# cluster new-p18-45: the LED colour a caller chooses is painted. A yellow, green and red LedCheckBox
+# looked alike - 0.5.0's flat indicator painted tokens::palette().accent whatever LedColor said - which
+# lost EffectView's red corruption warning. The test renders the widget and reads the dot's pixels back.
+list(APPEND LMMS_TESTS src/gui/LedCheckBoxColorTest.cpp)
+# The same cluster's GUI capture harness: the shell's Inspector, one click on the channel's own Mono LED, the
+# main window rendered by the product's window.screenshot command before and after.
+list(APPEND LMMS_TESTS src/gui/LedCheckBoxColorCaptureTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)

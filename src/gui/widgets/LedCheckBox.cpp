@@ -45,6 +45,23 @@ static const auto names = std::array<QString, 3>
 
 
 
+//! The palette colour an LED of @a color paints when it is on: the amber dot, the transport's green
+//! and the record red - the roles the palette has for those three colours. Until new-p18-45 the
+//! indicator painted `accent` whatever the caller chose, so `EffectView`'s red corruption warning
+//! (src/gui/EffectView.cpp:309) and every plugin's green toggle looked like a plain yellow one.
+static const QColor& onColor(const tokens::Palette& pal, LedCheckBox::LedColor color)
+{
+	switch (color)
+	{
+		case LedCheckBox::LedColor::Green: return pal.play;
+		case LedCheckBox::LedColor::Red: return pal.record;
+		case LedCheckBox::LedColor::Yellow: break;
+	}
+	return pal.warning;
+}
+
+
+
 
 LedCheckBox::LedCheckBox( const QString & _text, QWidget * _parent,
 				const QString & _name, LedColor _color, bool legacyMode ) :
@@ -90,6 +107,8 @@ void LedCheckBox::paintEvent( QPaintEvent * pe )
 
 void LedCheckBox::setLedColor(LedColor color)
 {
+	m_ledColor = color;
+
 	setCheckable( true );
 
 	m_ledOnPixmap = embed::getIconPixmap(names[static_cast<std::size_t>(color)].toUtf8().constData());
@@ -120,8 +139,8 @@ void LedCheckBox::onTextUpdated()
 
 void LedCheckBox::paintIndicator(QPainter& p, const QRect& box) const
 {
-	// 0.5.0 (docs/UI-SHELL.md §1): a flat indicator in place of the LED bitmaps - the accent dot
-	// when on, a muted ring when off - centred in the box the old LED occupied.
+	// 0.5.0 (docs/UI-SHELL.md §1): a flat indicator in place of the LED bitmaps - a dot in the LED
+	// colour the caller chose when on, a muted ring when off - centred in the box the old LED occupied.
 	const tokens::Palette& pal = tokens::palette();
 	const qreal d = std::min(box.width(), box.height()) * 0.7;
 	const QRectF dot(box.center().x() - d / 2.0 + 0.5, box.center().y() - d / 2.0 + 0.5, d, d);
@@ -129,8 +148,10 @@ void LedCheckBox::paintIndicator(QPainter& p, const QRect& box) const
 	const bool hot = cues::hovered(this);  // 0.5.0 theme 23: the hover state brightens the indicator, on or off
 	if (model() != nullptr && model()->value())
 	{
+		QColor lit = onColor(pal, m_ledColor);
+		if (hot) { lit = lit.lighter(125); }
 		p.setPen(Qt::NoPen);
-		p.setBrush(!isEnabled() ? pal.textDisabled : hot ? pal.accentHover : pal.accent);
+		p.setBrush(!isEnabled() ? pal.textDisabled : lit);
 	}
 	else
 	{
