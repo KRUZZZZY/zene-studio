@@ -202,9 +202,9 @@ ControlResult storeBothBindings(const QJsonArray& launcher, const QJsonArray& co
 {
 	const QJsonArray launcherBefore = LaunchBindings::bindings();
 	const QJsonArray before = LaunchBindings::commandBindings();
-	if (launcher == launcherBefore && command == before)
+	if (launcher == launcherBefore && command.size() == before.size() && before.contains(command.last()))
 	{
-		return ControlResult::success({{QStringLiteral("bindings"), command}});
+		return ControlResult::success({{QStringLiteral("bindings"), before}});
 	}
 	LaunchBindings::setBindings(launcher);
 	LaunchBindings::setCommandBindings(command);
@@ -348,6 +348,11 @@ ControlResult bind(const QJsonObject& args)
 	binding.insert(QStringLiteral("channel"), channel);
 	QJsonArray next = without(key, channel);
 	next.append(binding);
+	const QJsonArray before = LaunchBindings::bindings();
+	if (next.size() == before.size() && before.contains(binding))
+	{
+		return ControlResult::success({{QStringLiteral("bindings"), before}});
+	}
 	return storeBindings(next);
 }
 
