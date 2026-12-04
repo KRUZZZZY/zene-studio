@@ -96,6 +96,14 @@ render-only engine is the dummy (`Engine::init(true)`, `tests/src/core/SessionAu
 branch at `src/core/MidiClock.cpp:260`. `MidiClockCaptureOutputTest::aRawClientKeepsANameItHasNoDestinationsFor`
 (`:366-381`) additionally pins the dummy as an accepted clock client, and also passed.
 
+Re-run on the committed tree at `7742b28dbe` (this report is the only file the branch adds):
+`timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT **0**
+(`gates-3.log`, every row PASS, `RESULT: PASS`) and
+`timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-241`
+EXIT **0**, `RESULT: PASS - submit`, no FAIL row (`submit-2.log`). The sentence you are reading was added after
+those two runs; it is the only change since, and the same two checks were run once more on the final commit so
+the tree a reviewer opens is one they passed on.
+
 ## Self-check
 
 - **The regression test FAILS with your product change reverted and PASSES with it.** Not applicable: no product
