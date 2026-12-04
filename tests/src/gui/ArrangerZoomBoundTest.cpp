@@ -30,7 +30,10 @@
  *
  *  gui-1201-menu-navigate-zoom-back: the same refusal must reach the screen in an agent instance that has a
  *  visible window (--control-socket next to a display): a notice is read, not answered. Where no window can
- *  show it (offscreen, a tool embedding the registry) the refusal stays in the log, as before. */
+ *  show it (offscreen, a tool embedding the registry) the refusal stays in the log, as before.
+ *
+ *  gui-1202-menu-navigate-fit-selection: the family's Fit Selection entry asks for the same thing when the
+ *  selection is empty ("nothing to fit: the selection is empty"), so the visible-agent-run case pins it too. */
 
 #include <QtTest>
 
@@ -99,6 +102,16 @@ void requireFreshZoomWalk()
 {
 	QCOMPARE(arrangerzoom::historySize(), 0);
 	QCOMPARE(arrangerzoom::forwardSize(), 0);
+}
+
+//! Nothing is selected, so Fit Selection has nothing to fit. Read through the same seam the command reads
+//! (ArrangerZoom.h), so a case that starts after a range or clip was selected fails loudly instead of
+//! testing a different state.
+void requireNothingSelected(SongEditor* editor)
+{
+	tick_t begin = 0;
+	tick_t end = 0;
+	QVERIFY2(!arrangerzoom::selectionSpan(editor, &begin, &end), "something is already selected: Fit Selection would fit it");
 }
 
 /*! The finding's session: an agent drove this instance (--control-socket), so nobody can answer a dialog,
@@ -204,6 +217,21 @@ private slots:
 		registry->setDisplayAvailable(display);
 		QCOMPARE(m_editor->zoomingModel()->value(), before);
 		QVERIFY2(shown.isEmpty(), qPrintable(QStringLiteral("with no display it floated '%1'").arg(shown)));
+	}
+
+	//! The finding's repro (gui-1202): nothing is selected, so Navigate > Fit Selection refuses - and an agent
+	//! instance with a visible window (--control-socket next to a display) must say so, as Zoom Back does. A
+	//! refusal writes nothing: the zoom stays where it was.
+	void fitSelectionWithNothingSelectedFloatsItsRefusalInAVisibleAgentRun()
+	{
+		requireNothingSelected(m_editor);
+		AgentOnADisplay agentRun;
+		IntModel* model = m_editor->zoomingModel();
+		const int before = model->value();
+		const QString shown = triggerNavigate(QObject::tr("Fit Selection"));
+		QCOMPARE(model->value(), before);
+		QVERIFY2(shown.contains(QStringLiteral("nothing to fit")),
+			qPrintable(QStringLiteral("a visible agent run floated '%1'").arg(shown)));
 	}
 
 	//! The finding's repro: the arranger at 400 px per bar, then Navigate > Zoom In.
