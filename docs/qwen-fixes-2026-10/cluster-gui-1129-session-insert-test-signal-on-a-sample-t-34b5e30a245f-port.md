@@ -158,7 +158,8 @@ Logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-insert-tes
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | GATES_EXIT=0 |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-insert-test-signal-on-a-sample-t-34b5e30a245f-port` (before the commit) | `submit-1-precommit.log` | SUBMIT_EXIT=1 - the three FAILs are the uncommitted state (no commit on the branch, dirty tree, the test change not in the committed diff) |
 | the same command after the fix commit `3f45457b6a` | `submit-2.log` | **SUBMIT_EXIT=0, `RESULT: PASS - submit`** (every mechanical row PASS, no FAIL left) |
-| the same command on the final tree (`fc3a9c380d`, `git status` clean) | `submit-3-final.log` | **SUBMIT_EXIT=0, `RESULT: PASS - submit`**; the `git status --porcelain` logged straight after it printed nothing |
+| the same command on the tree at `fc3a9c380d` (`git status` clean) | `submit-3-final.log` | **SUBMIT_EXIT=0, `RESULT: PASS - submit`**; the `git status --porcelain` logged straight after it printed nothing |
+| the same command on the tree at `c9b6cc6223`, which is this report's commit plus the wording of these last rows - the only difference from `HEAD` is this file | `submit-4-at-head.log` | **SUBMIT_EXIT=0, `RESULT: PASS - submit`**, `git rev-parse HEAD` = `c9b6cc6223e2cc679656976178a406338151d6d5` (the proof manifest's `commit`), and the `git status --porcelain` after it printed nothing |
 
 The gate table (`gates-1.log`, base `8e48d6bd3`, 2 changed files):
 
