@@ -146,6 +146,38 @@ private slots:
 		QCOMPARE(dumped.standardOutput, source + '\n');
 	}
 
+	//! cluster new-p12-123. `--compress` framed a zero-byte input into the
+	//! four-byte qCompress() header and returned success, which is a stream its
+	//! own sibling `--dump` refuses: an empty document is not a document, and the
+	//! reader cannot tell one from a payload qUncompress() failed to decode. The
+	//! writer refuses it instead, and the reader's refusal is pinned unchanged.
+	void compressRejectsEmptyInputTheDumpVerbWouldRefuse()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString emptyPath = QDir(home.path()).filePath(QStringLiteral("empty.mmp"));
+		QVERIFY(writeFile(emptyPath, QByteArray()));
+		const CliRun compressed = runCli(home.path(), {QStringLiteral("--allowroot"),
+			QStringLiteral("compress"), emptyPath});
+		QCOMPARE(compressed.status, QProcess::NormalExit);
+		QCOMPARE(compressed.exitCode, EXIT_FAILURE);
+		QVERIFY2(compressed.standardError.contains("compress:"), compressed.standardError.constData());
+		QVERIFY2(compressed.standardError.contains("empty.mmp"), compressed.standardError.constData());
+		QVERIFY2(compressed.standardOutput.isEmpty(),
+			"a refused compress still framed the empty input on stdout");
+
+		// The frame such a run wrote - qCompress() of zero bytes, the four-byte
+		// length header alone - is still refused by dump, exactly as before.
+		const QString framePath = QDir(home.path()).filePath(QStringLiteral("empty.mmpz"));
+		QVERIFY(writeFile(framePath, QByteArray(4, '\0')));
+		const CliRun dumped = runCli(home.path(), {QStringLiteral("--allowroot"),
+			QStringLiteral("dump"), framePath});
+		QCOMPARE(dumped.status, QProcess::NormalExit);
+		QCOMPARE(dumped.exitCode, EXIT_FAILURE);
+		QVERIFY(dumped.standardError.contains("not a compressed project document"));
+		QVERIFY(dumped.standardOutput.isEmpty());
+	}
+
 	void failedControlSocketStartupClearsBothSessionMarkers()
 	{
 		QTemporaryDir home;

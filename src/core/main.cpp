@@ -908,6 +908,20 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			const QByteArray stored = f.readAll();
+			// cluster new-p12-123: a zero-byte input is the same empty document a
+			// failed read would have left behind, and the sibling `--dump` refuses
+			// one by design - qUncompress() answers an empty string both for an
+			// empty document and for a payload it cannot decode, so the reader
+			// cannot tell a legitimate one apart (the `--dump` branch above). Framing it
+			// here wrote a four-byte stream nothing in this build reads back
+			// (measured 2026-12-04: stdout 4 bytes, exit 0; `--dump` on it exit 1),
+			// so the writer refuses first, like the container refusal below.
+			if( stored.isEmpty() )
+			{
+				fprintf( stderr, "compress: %s is empty; there is no project "
+					"document to frame.\n", argv[i] );
+				return EXIT_FAILURE;
+			}
 			if( lmms::projectcontainer::isContainer( stored ) )
 			{
 				// Compressing a v2 container wraps a ZIP inside v1's qCompress
