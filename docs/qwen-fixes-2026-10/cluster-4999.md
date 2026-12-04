@@ -85,7 +85,8 @@ does not move (it still passes: 940 ids).
 | audio thread | no product code changed; the test drives the registry on the main thread in `initTestCase` | n/a |
 | platforms | `constexpr int` + QtTest only; no POSIX path, no Qt-6-only API | Windows/Qt5 builds unaffected |
 
-## Commands and exit codes (copied from the logs)
+## Commands and exit codes (copied from the logs; absolute paths and the log
+redirections are in the log folder)
 
 ```
 # measurement (build/tests)
@@ -126,14 +127,15 @@ ctest -R "ControlRegistry" --output-on-failure   CTEST_EXIT=0, 6/6 passed  (test
 
 # gates
 python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
-                                                            GATES_EXIT=0   (gates-3.log)
+                                                            GATES_EXIT=0   (gates-4.log)
 ```
 
 `fix.patch` is the one-line fix (`863` → `938`) in `tests/src/core/ControlRegistryCommandCount.h`;
 the rest of the change is the regression test itself, which has to stay in place for a reversed
 "product" hunk to mean anything. The full patch is in the log folder.
 
-Gate table (`gates-3.log`):
+Gate table (`gates-4.log`; the earlier `gates-3.log` run passed the same rows before
+the new test source was also registered in the whole-tree scope):
 
 ```
   PASS  fork-sources            exit 0
