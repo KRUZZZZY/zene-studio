@@ -121,7 +121,7 @@ set. `cmake --build` was not used for the test target: it does not exist here (s
 | 025 | `FEATURE_CHECK_LOG_DIR=logs/feature-check python3 .../feature_check.py <worktree>` | 0 | 8/8 PASS (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length: "no new item in your files") |
 | 026 | `cmake --build build --target zene -j4` | 0 | `[100%] Built target zene` |
 | 027 | `ctest -N -R Wasm` (from build/tests) | 0 | `Total Tests: 0` - the family is not configured in this tree |
-| 028 | `python3 .../submit_check.py <worktree> new-p14-369` | 0 | PASS - see `## Self-check` |
+| 028 | `python3 .../submit_check.py <worktree> new-p14-369` | 0 | `RESULT: PASS - submit`; the ASK list is answered below |
 
 ## Registration
 
@@ -138,10 +138,16 @@ already in `tests/all-sources.txt:3849`; no new file is added, so `tests/fork-so
 
 ## Self-check
 
-- **The regression test FAILS with the fix reverted and PASSES with it.** Reverted (`git apply -R
-  logs/fix.patch`, log 009 exit 0), rebuilt (010 exit 0), run: exit 1 with the assertion named (011).
-  Restored (012 exit 0), rebuilt (013 exit 0), run: exit 0, 23 passed (014). The same pair was observed
-  in the natural RED-first order: 006 exit 1, 008 exit 0.
+- **The regression test FAILS with the fix reverted and PASSES with it.** This fix has no product
+  file: the defect is in the test's own measurement code, and `git diff -- src/ include/ plugins/` is
+  empty (022), so the "product change" reverted here is the fix's two hunks - the stimulus and the
+  full-sequence check - saved as `logs/fix.patch` and reversed with `git apply -R` against the file
+  that produces the render stimulus. Reverted (`git apply -R logs/fix.patch`, log 009 exit 0), rebuilt
+  (010 exit 0), run: exit 1 with the assertion named (011). Restored (012 exit 0), rebuilt (013 exit 0),
+  run: exit 0, 23 passed (014). The same pair was observed in the natural RED-first order: 006 exit 1,
+  008 exit 0. Independently of that reversal, the oracle was proved against a real product fault: with
+  blocks 1 and 2 of `renderThroughPool`'s output swapped, the fixed test fails (016 exit 2) while the
+  pre-fix test from HEAD passes (021 exit 0).
 - **The test is deterministic.** No sleeps, threads, timers or RNG are added. The stimulus is a pure
   function of `frames`/`scale` and the constants `TestBlockFrames=256`, `TestFrames=8192`; the swap is
   two fixed block indices; the expectation is `RenderParam0 * input`, computed exactly (0.5 is a power
