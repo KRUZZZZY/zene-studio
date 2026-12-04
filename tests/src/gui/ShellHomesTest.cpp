@@ -39,6 +39,7 @@
 #include <QMdiArea>
 #include <QMenu>
 #include <QPointer>
+#include <QSpacerItem>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -99,6 +100,20 @@ QAction* item(const QMenu* menu, const QString& text)
 		if (action->text() == text) { return action; }
 	}
 	return nullptr;
+}
+
+//! The widest gap of @a row's layout: the stretch asks for no width, the gaps addSpacing made ask for theirs.
+int widestGap(const QWidget* row)
+{
+	int widest = 0;
+	for (int i = 0; i < row->layout()->count(); ++i)
+	{
+		if (const QSpacerItem* spacer = row->layout()->itemAt(i)->spacerItem())
+		{
+			if (spacer->sizeHint().width() > widest) { widest = spacer->sizeHint().width(); }
+		}
+	}
+	return widest;
 }
 
 } // namespace
@@ -389,6 +404,82 @@ private slots:
 		QCOMPARE(row->fitting(), shelloverflow::Fit::Labelled);
 		QVERIFY(!buttons.at(2)->isVisible());
 		QVERIFY(row->moreButton()->overflowed().isEmpty());
+	}
+
+	//! new-p16-225: a gap a row adds with addSpacing() is decoration. A row narrower than its gaps plus More gives
+	//! the gaps up, so the More button - and with it every control it holds, one click away - keeps its room on the
+	//! row instead of being squeezed by a leftover gap.
+	void aGapGivesWayBeforeMoreIsClipped()
+	{
+		QWidget host;  // no layout: the test sets the row's width itself
+		auto* row = new ShellOverflowRow(QStringLiteral("More"), &host);
+		QList<ShellButton*> buttons;
+		for (const char* name : {"Panel", "Tool"})
+		{
+			auto* button = new ShellButton;
+			button->setIcon(shellicons::icon(QStringLiteral("mixer")));
+			button->setText(QString::fromLatin1(name));
+			row->addButton(button);
+			buttons << button;
+		}
+		row->addSpacing(120);  // the footer and the note editor's toolbar group their buttons this way
+		host.show();
+		const auto moreKeepsItsRoom = [row] {
+			const QRect placed = row->moreButton()->geometry();
+			const int wanted = row->moreButton()->sizeHint().width();
+			QVERIFY2(row->rect().contains(placed) && placed.width() >= wanted,
+				qPrintable(QStringLiteral("More is %1x%2 at %3,%4 on a %5 px row (its own width %6, widest gap %7)")
+					.arg(placed.width()).arg(placed.height()).arg(placed.x()).arg(placed.y())
+					.arg(row->width()).arg(wanted).arg(widestGap(row))));
+		};
+		const auto everythingIsInMore = [row, &buttons] {
+			for (const ShellButton* button : buttons)
+			{
+				QVERIFY2(row->moreButton()->overflowed().contains(const_cast<ShellButton*>(button)),
+					qPrintable(QStringLiteral("%1 is neither on the row nor in More").arg(button->text())));
+			}
+		};
+		const auto everyButtonKeepsItsRoom = [&buttons] {
+			for (const ShellButton* button : buttons)
+			{
+				QVERIFY2(button->isVisible() && button->width() >= button->sizeHint().width(),
+					qPrintable(QStringLiteral("%1 is %2 px wide of the %3 it asks for")
+						.arg(button->text()).arg(button->width()).arg(button->sizeHint().width())));
+			}
+		};
+		// Wide: the gap separates the groups and More is not needed.
+		row->resize(1000, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Labelled);
+		QVERIFY(!row->moreButton()->isVisible());
+		QCOMPARE(widestGap(row), 120);
+		// The finding's width, the More button's own minimum: both controls are in More, and the gap no longer
+		// squeezes More into half the room it needs.
+		row->resize(row->moreButton()->sizeHint().width(), 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Overflowing);
+		QVERIFY(row->moreButton()->isVisible());
+		everythingIsInMore();
+		moreKeepsItsRoom();
+		// 40 px more than More alone: the gap gives way, so both controls stay on the row at full size instead of
+		// going into More behind a squeezed More button.
+		row->resize(row->moreButton()->sizeHint().width() + 40, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Compact);
+		QVERIFY(!row->moreButton()->isVisible());
+		everyButtonKeepsItsRoom();
+		// Widened again, the gap is back and More is gone.
+		row->resize(1000, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Labelled);
+		QVERIFY(!row->moreButton()->isVisible());
+		QCOMPARE(widestGap(row), 120);
+		// Narrower than More itself there is nothing left to give up, and the controls are in More, not lost.
+		row->resize(4, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Overflowing);
+		QVERIFY(row->moreButton()->isVisible());
+		everythingIsInMore();
 	}
 
 	void aLabelPreservesAnEscapedAmpersand()
