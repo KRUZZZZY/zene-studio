@@ -1,0 +1,171 @@
+FIXED
+
+# Cluster new-p11-56 - settings search did not split a query on all whitespace
+
+## Verdict evidence (REAL)
+
+- Pre-fix handler, `src/core/ControlCommandsSettingsPresets.cpp:196-198` at HEAD (`git show
+  HEAD:src/core/ControlCommandsSettingsPresets.cpp | sed -n '194,200p'`):
+
+  ```
+  ControlResult search(const QJsonObject& args)
+  {
+  	const QStringList words = args.value(QStringLiteral("text")).toString().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+  ```
+
+  `Qt::SkipEmptyParts` removes EMPTY parts only; a tab or a newline stays inside the word. `Audio<TAB>Buffer`
+  therefore split into the single word `audio\tbuffer`, and `matchesAll` (`:190-194` pre-fix) requires every word
+  to be `contains()`-ed in the haystack `"<key> <page> <title>"` - which never holds a tab - so the search answered
+  `count: 0`.
+- The setting the finding names is in the catalogue: `src/core/ControlCommandsSettingsPresets.cpp:101` at HEAD
+  (`{"audioengine/framesperaudiobuffer", "Audio", "Buffer size (frames per period)"}`), and its haystack is
+  `audioengine/framesperaudiobuffer Audio Buffer size (frames per period)` - `Audio` and `Buffer` both occur, but
+  only as two separate words.
+- The command's own contract says it searches by words: the description registered at
+  `src/core/ControlCommandsSettingsPresets.cpp:310` ("Find settings by **any words** of their name, page or key")
+  and the file header at `:26-27`.
+- The user path passes typed text straight through: the Settings list's find field is bound to this command with
+  `filterArg = "text"` (`src/gui/CommandListsCustom.cpp:88-95`), and the menu entry `Settings > Find a Setting...`
+  runs `settings.search` (`src/gui/WorkspaceMenus.cpp:236`). Pasting `Audio<TAB>Buffer` into that field is the
+  finding's case.
+- Observed this session, test only, product change not yet made (`logs/test-1-red.log`):
+  `FAIL!  : CustomAccessTest::aSettingsSearchSplitsOnAnyWhitespace() 'settingKeys(QStringLiteral("Audio%1Buffer").arg(separator)) == bySpace' returned FALSE. ('Audio\tBuffer' did not find what 'Audio Buffer' finds)`,
+  ctest EXIT=8.
+
+## Fix
+
+`src/core/ControlCommandsSettingsPresets.cpp:199-202`: the query is split on runs of whitespace -
+
+```cpp
+const QStringList words = args.value(QStringLiteral("text")).toString()
+	.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+```
+
+with `#include <QRegularExpression>` added at `:39`. This is the same split the two sibling searches in the command
+surface already use: `src/core/ControlCommandsNotePlayback.cpp:133` (`note.lyrics`, at spaces and hyphens) and
+`src/core/ControlCommandsAssistant.cpp:86` (`app.ask`). Nothing else in the handler changed: `matchesAll`, the
+catalogue, the reply shape and the "every setting when empty" rule are untouched, so an empty query still returns all
+39 settings.
+
+No new command (the `commands_snapshot.json` canary is untouched - the diff adds no command id and no description
+change), `settings.search` stays `NotMutating` (`src/core/ControlReversibilityTableW3Custom.cpp:109`), no undo step is
+involved (the command writes nothing), and no audio-thread code changed.
+
+## Regression test
+
+`tests/src/core/CustomAccessTestParts1.h:331-349` `CustomAccessTest::aSettingsSearchSplitsOnAnyWhitespace`, declared at
+`tests/src/core/CustomAccessTest.cpp:188-191`, in the existing settings area beside `theSettingsAreFoundBackedUpAndKept`
+(the only test file that already drives `settings.search`). Two small helpers were added to the fixture's anonymous
+namespace: `settingKeys()` (`tests/src/core/CustomAccessTest.cpp:110-121`), which returns the keys a search answers
+with, and `visibleWhitespace()` (`:123-129`), which only makes a failure message readable. It drives
+`ControlRegistry::invoke`, no sleeps, no timing, no threads, and asserts:
+
+1. premise: `"Audio Buffer"` finds `audioengine/framesperaudiobuffer`;
+2. `"Audio<TAB>Buffer"`, `"Audio<LF>Buffer"`, `"Audio<CRLF>Buffer"` and `"Audio  <TAB><TAB><LF>Buffer"` answer the
+   *same* key list as `"Audio Buffer"` (one tab, one newline and a run of them are one separator);
+3. words are still ANDed: `"Audio<TAB>Buffer<TAB>zene-no-such-word"` finds nothing;
+4. a query of whitespace alone (`"<TAB> <LF>"`) answers exactly as the empty query does - the answer a single space
+   already gave before the fix, because `Qt::SkipEmptyParts` drops empty parts.
+
+## Test matrix
+
+| Path | Exercised by | Result |
+| --- | --- | --- |
+| Normal | "Audio Buffer" (space) in the new test; the existing `theSettingsAreFoundBackedUpAndKept` ("note names", empty query) | PASS (`test-5-green-slot.log` EXIT 0, `test-4-green-reapplied.log` EXIT 0) |
+| Failure | tab / LF / CRLF / mixed run between the words - the case that used to answer nothing | PASS with the fix, FAIL without it (`test-1-red.log`, `test-3-red-reverted.log`, both EXIT 8) |
+| Exhaustion | the catalogue (39 entries) is walked in full for every query; the command has no limit/resource argument | PASS (count assertions in the existing test still pass) |
+| Reconfiguration | no state involved: the command is config-read-only and declares `requiresEngine = false` (`src/core/ControlCommandsSettingsPresets.cpp:296-301`); nothing to reconfigure | not applicable |
+| Audio thread | not on it: the handler runs on the UI thread through `ControlRegistry::invoke` and only reads `ConfigManager`; the change adds a `QRegularExpression` split on that same UI-thread path, as the sibling searches already do. No allocation, lock, log or signal was added to any audio-path function - the diff touches no render/process code | reasoned from the diff; no RT test applies |
+| Platform | `QString::split(const QRegularExpression&, Qt::SplitBehavior)` exists in Qt 5.5 and Qt 6; `\s` is PCRE ASCII whitespace, no platform API, no new file. `<QRegularExpression>` is already used the same way elsewhere in the core | built with Qt 6.12.0 / GCC 16.2.1 here; Qt 5/MSVC not built in this session |
+| Registration | all three touched files are already registered fork files (`tests/fork-sources.txt` lists `tests/src/core/CustomAccessTest.cpp` at `:2902` and `tests/src/core/CustomAccessTestParts1.h` at `:814`; the gate that fails on an unlisted fork file passes for the product file too) | `fork-sources` gate PASS (`gates-1.log`) |
+
+## Commands run and their exit codes
+
+All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-56.r1/logs/`; the worktree root is
+`/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p11-56` unless stated.
+
+| # | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| 1 | `cmake --build build --target CustomAccessTest -j4` (RED tree: test added, no fix) | 0 | `build-1-red-customaccesstest.log` |
+| 2 | `cd build/tests && ctest -R CustomAccessTest --output-on-failure` (must FAIL) | 8 | `test-1-red.log` |
+| 3 | `cmake --build build --target CustomAccessTest zene -j4` (with the fix) | 0 | `build-2-green.log` |
+| 4 | `cd build/tests && ctest -R CustomAccessTest --output-on-failure` (must PASS) | 0 | `test-2-green.log` |
+| 5 | `cd build/tests && ./CustomAccessTest aSettingsSearchSplitsOnAnyWhitespace` | 0 | `test-5-green-slot.log` |
+| 6 | `git diff -- src/core/ControlCommandsSettingsPresets.cpp > <logs>/fix.patch` | 0 | `fix.patch` |
+| 7 | `git apply -R <logs>/fix.patch` (revert the product change) | 0 | - |
+| 8 | `cmake --build build --target CustomAccessTest -j4` | 0 | `build-3-red-reverted.log` |
+| 9 | `cd build/tests && ctest -R CustomAccessTest --output-on-failure` (must FAIL) | 8 | `test-3-red-reverted.log` |
+| 10 | `git apply <logs>/fix.patch` (restore the fix) | 0 | - |
+| 11 | `cmake --build build --target CustomAccessTest zene -j4` | 0 | `build-4-green-reapplied.log` |
+| 12 | `cd build/tests && ctest -R CustomAccessTest --output-on-failure` (must PASS) | 0 | `test-4-green-reapplied.log` |
+| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` |
+
+Rows 1-2 are the RED proof, rows 6-9 the reverse-patch proof (same assertion at
+`tests/src/core/CustomAccessTestParts1.h:340`, `('Audio\tBuffer' did not find what 'Audio Buffer' finds)`), rows 10-12
+the restore proof. `fix.patch` contains only `src/core/ControlCommandsSettingsPresets.cpp`.
+
+An earlier attempt to build the test target for a baseline (`build-0-baseline-customaccesstest.log`) was cut by a
+300 s shell timeout while it queued behind the shared build guard; it produced no result and is not evidence of
+anything - row 1 is the first build that finished.
+
+## Gates
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`, EXIT=0 (`gates-1.log`):
+
+```
+feature-check kads-new-p11-56 (base 8e48d6bd3, 3 changed files; logs in .../build/feature-check)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
+## Self-check
+
+- **The regression test FAILS with the product change reverted and PASSES with it.** Test-only RED (product code
+  untouched): build EXIT=0 (`build-1-red-customaccesstest.log`), ctest EXIT=8 (`test-1-red.log`), failing at
+  `tests/src/core/CustomAccessTestParts1.h:340` with
+  `('Audio\tBuffer' did not find what 'Audio Buffer' finds)` and `Totals: 25 passed, 1 failed`. Reverted again after a
+  green run: revert EXIT=0, build EXIT=0 (`build-3-red-reverted.log`), ctest EXIT=8
+  (`test-3-red-reverted.log`), the same assertion. Restored: apply EXIT=0, build EXIT=0
+  (`build-4-green-reapplied.log`), ctest EXIT=0 (`test-4-green-reapplied.log`), and the slot run
+  `./CustomAccessTest aSettingsSearchSplitsOnAnyWhitespace` EXIT=0 (`test-5-green-slot.log`,
+  `PASS : CustomAccessTest::aSettingsSearchSplitsOnAnyWhitespace()`).
+- **The test is deterministic.** It calls `ControlRegistry::invoke` with fixed strings and compares the returned key
+  order; no clock, no sleeps, no threads, no files. The separators are literal characters in the source
+  (`\t`, `\n`, `\r\n`, `"  \t\t\n"`), so the test injects the values it needs instead of depending on timing.
+- **The fix is at the cause and complete.** `search()` is the only place that turns the query text into words:
+  `matchesAll()` (`src/core/ControlCommandsSettingsPresets.cpp:191-195`) takes the list and does not split, and the
+  handler is registered once (`src/core/ControlCommandsSettingsPresets.cpp:310-312`). Callers: the command surface (agent path) and the GUI find field
+  (`src/gui/CommandListsCustom.cpp:88-95`) plus the menu entry (`src/gui/WorkspaceMenus.cpp:236`) - both pass the raw
+  text into `text`, so both get the fix. Siblings in the same command file: `settings.export` / `settings.import`
+  take a file path and `settings.preset_save` / `_apply` / `_list` / `_remove` take a preset name - none of them
+  splits free text into words, so none needed the change. The two other searches in the command surface
+  (`note.lyrics` `src/core/ControlCommandsNotePlayback.cpp:133`, `app.ask` `src/core/ControlCommandsAssistant.cpp:86`)
+  already split on `\s+`, which is why this file now matches them. The remaining literal-space splits in the core are
+  not searches and were left alone: `src/core/EditLocks.cpp:82` parses the id list `joined()` wrote itself (a tab
+  cannot enter it) and `src/core/DawProjectModel.cpp:184` parses a MIME type's parameters.
+- **No collateral damage.** No saved data, project format or config key changes: the diff adds no persistence and no
+  validation. No limit or check was added, so no other caller can be rejected by one. Behaviour that the bug does not
+  cover is unchanged: a query with spaces keeps the same word list (`\s+` on single spaces gives the same parts as
+  splitting on a space), the empty query still returns every setting (asserted by the existing
+  `theSettingsAreFoundBackedUpAndKept`, `settings.search` count > 30, PASS in `test-2-green.log`), and the reply shape
+  is untouched. The one boundary the fix moves is a query of whitespace ONLY: a single space already answered every
+  setting before the change (its parts were all empty, so `Qt::SkipEmptyParts` dropped them), while a lone tab
+  answered nothing; a tab now answers like a space, and point 4 of the new test pins that.
+- **Verdict evidence** is the pre-fix code quoted above (`src/core/ControlCommandsSettingsPresets.cpp:196-198` at
+  HEAD 8e48d6bd35) together with the observed failing run (`test-1-red.log`, EXIT=8), so this is REAL, not
+  ALREADY-FIXED or FALSE-POSITIVE.
+
+## Other findings
+
+- `src/core/ControlCommandsSettingsPresets.cpp:310` describes the search as "name, page or key" while the file header
+  at `:26-27` says "name, page or description" and `matchesAll` searches key, page and title. A wording mismatch, not
+  a defect in behaviour; not touched here.
+- `src/core/EditLocks.cpp:82` splits a stored lock set on a literal space. It parses only text that `joined()`
+  produced itself, so no tab can reach it; left as is.

@@ -328,6 +328,25 @@ void CustomAccessTest::theSettingsAreFoundBackedUpAndKept() {
 	QCOMPARE(run(QStringLiteral("settings.preset_apply"), {{QStringLiteral("name"), QStringLiteral("studio")}}).errorKind,
 		ControlErrorKind::NotFound);
 }
+void CustomAccessTest::aSettingsSearchSplitsOnAnyWhitespace() {
+	// "Audio" is the page and "Buffer" the title's first word: the two words meet in the setting's name
+	// only when the query is split, whatever separates them in it.
+	const QStringList bySpace = settingKeys(QStringLiteral("Audio Buffer"));
+	QVERIFY2(bySpace.contains(QStringLiteral("audioengine/framesperaudiobuffer")),
+		"premise: 'Audio Buffer' finds the buffer size setting");
+	for (const QString& separator : QStringList{QStringLiteral("\t"), QStringLiteral("\n"), QStringLiteral("\r\n"),
+		QStringLiteral("  \t\t\n")})
+	{
+		QVERIFY2(settingKeys(QStringLiteral("Audio%1Buffer").arg(separator)) == bySpace,
+			qPrintable(QStringLiteral("'Audio%1Buffer' did not find what 'Audio Buffer' finds")
+				.arg(visibleWhitespace(separator))));
+	}
+	// The words are still ANDed: a word no setting holds finds nothing, however they are separated.
+	QVERIFY2(settingKeys(QStringLiteral("Audio\tBuffer\tzene-no-such-word")).isEmpty(),
+		"a query naming a word no setting holds found settings");
+	// Whitespace alone holds no words, exactly as one space always did: every setting.
+	QCOMPARE(settingKeys(QStringLiteral("\t \n")), settingKeys(QString()));
+}
 void CustomAccessTest::theDeviceUndoOfAnAbsentKeyDeletesItAgain() {
 	ConfigManager::inst()->deleteValue(QStringLiteral("audioengine"), QStringLiteral("audiodev"));
 	QVERIFY(!deviceKeyThere());

@@ -107,6 +107,26 @@ QString fileText(const QString& path)
 	return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
+//! The keys settings.search answers @a text with, in the answer's own order.
+QStringList settingKeys(const QString& text)
+{
+	QStringList keys;
+	for (const QJsonValue& setting : run(QStringLiteral("settings.search"), {{QStringLiteral("text"), text}})
+		.result.value(QStringLiteral("settings")).toArray())
+	{
+		keys << setting.toObject().value(QStringLiteral("key")).toString();
+	}
+	return keys;
+}
+
+//! @a text with the whitespace a failure message must show spelled out.
+QString visibleWhitespace(QString text)
+{
+	text.replace(QLatin1Char('\t'), QStringLiteral("\\t"));
+	text.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+	return text.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
+}
+
 //! The track.overview entry of @a track.
 QJsonObject overviewOf(const Track* track)
 {
@@ -164,6 +184,11 @@ private slots:
 	void theHistoryIsWalkedInOneGo();
 
 	void theSettingsAreFoundBackedUpAndKept();
+
+	//! Luna cluster new-p11-56: a settings search is by WORDS - a tab, a newline or a run of spaces
+	//! between two words separates them exactly as one space does, instead of making one term that
+	//! matches nothing ("Audio<TAB>Buffer" did not find the buffer size setting).
+	void aSettingsSearchSplitsOnAnyWhitespace();
 
 	//! Luna cluster 4941: audio.device_set on a config with no audioengine/audiodev key records an undo that writes
 	//! the empty previous value back, so undoing leaves a key that was never there - and the inverse it advertises
