@@ -554,6 +554,19 @@ private slots:
 		QVERIFY2(!pending, "returning to the settled value must leave nothing for the timer to announce");
 	}
 
+	void announcingASettledValueClearsThePendingFlag()
+	{
+		// A deferred change, then the settled value that is announced: the decision consumes the deferred work, so
+		// the flag it set itself must be clear when it returns (ValueAnnouncementState.h).
+		bool pending = false;
+		using a11y::detail::ValueChangeAction;
+		using a11y::detail::valueChangeAction;
+		QCOMPARE(valueChangeAction(QStringLiteral("B"), QStringLiteral("A"), true, pending), ValueChangeAction::Defer);
+		QVERIFY2(pending, "a deferred change leaves the value for the settle timer");
+		QCOMPARE(valueChangeAction(QStringLiteral("C"), QStringLiteral("A"), false, pending), ValueChangeAction::Announce);
+		QVERIFY2(!pending, "the announcement consumes the deferred change, so nothing stale may stay pending");
+	}
+
 	void aSaveIsAnnounced()
 	{
 		a11y::watchSongTransitions();
