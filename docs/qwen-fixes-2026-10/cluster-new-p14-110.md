@@ -141,8 +141,9 @@ same field text and the same unchecked boxes with no row.
   EXIT 0. The first RED run before any product change failed the same way (`test-1-red.log`, EXIT 8).
 - **The test is deterministic: no wall-clock timing, sleeps or races.** Both slots read widget state
   that the synchronously-connected slots set inside the same call: `QLineEdit::textEdited` ->
-  `FileBrowser::onSearch` (`src/gui/FileBrowser.cpp:121`) and `QCheckBox::stateChanged` ->
-  `FileBrowser::reloadTree` (`src/gui/FileBrowser.cpp:195`, and `:197` for Qt < 6.7). No `QTest::qWait`, no `QTRY_*`, no
+  `FileBrowser::onSearch` (`src/gui/FileBrowser.cpp:121`) and the content box's
+  `QCheckBox::checkStateChanged` / `stateChanged` -> `FileBrowser::reloadTree`
+  (`src/gui/FileBrowser.cpp:195` on Qt >= 6.7, `:197` below it). No `QTest::qWait`, no `QTRY_*`, no
   sleep or clock read was added; the scan's results are not waited for at all - the fixture directories
   are empty and the stale row is inserted directly (`seedPreviousResults`), so nothing depends on the
   timing of the worker thread. `cancel()` joins the worker before returning, so the state after each
