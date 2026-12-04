@@ -54,6 +54,7 @@
 #include <QWheelEvent>
 
 #include "ControlRegistry.h"
+#include "ConfigManager.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
@@ -134,6 +135,39 @@ private slots:
 		m_track = nullptr;
 		m_clip = nullptr;
 	}
+
+	void quantizedStartAtPunchOutStaysInsidePunch()
+	{
+		auto* config = ConfigManager::inst();
+		const QString old = config->value("midi", "autoquantize");
+		Q_EMIT config->valueChanged("midi", "autoquantize", "1");
+		RecordOptionsGuard guard;
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		m_clip->addNote(Note(TimePos(24), TimePos(PunchOut), Pitch + 1), false);
+		auto* instrument = dynamic_cast<InstrumentTrack*>(m_track);
+		auto* song = Engine::getSong();
+		auto& timeline = song->getTimeline(Song::PlayMode::MidiClip);
+		timeline.setPunchRange(SecondPassStart, PunchOut);
+		timeline.setPunchEnabled(true);
+		m_window->record();
+		Note held(TimePos(0), TimePos(0), Pitch);
+		song->setPlayPos(PunchOut - 1, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOn(held);
+		held.setLength(TimePos(48));
+		song->setPlayPos(PunchOut + 47, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOff(held);
+		Q_EMIT config->valueChanged("midi", "autoquantize", old);
+		timeline.clearPunch();
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 2);
+		for (const Note* note : m_clip->notes())
+		{
+			if (note->key() == Pitch)
+			{
+				QVERIFY(note->pos().getTicks() + note->length().getTicks() <= PunchOut);
+			}
+		}
+	}
+
 
 	void aStopDuringAHeldNoteLeavesNoStartForTheNextPass()
 	{
@@ -378,6 +412,7 @@ private slots:
 		QVERIFY(beyondSurvived);
 		QCOMPARE(static_cast<int>(m_clip->notes().size()), 2);
 	}
+
 
 	//! A wheel edit of the note volume is one journal step: Undo puts the volume back instead
 	//! of leaving the wheel change (and unwinding an older checkpoint).
