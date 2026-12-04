@@ -232,6 +232,9 @@ private slots:
 	//! A host goodbye removes the cached peer list and notifies its observers.
 	void hostByeClearsPeers();
 
+	//! Leaving removes the cached peer list and notifies its observers, once.
+	void leaveClearsPeers();
+
 	//! Pending handshakes reserve peer slots, even when later handshakes complete after other peers.
 	void pendingHandshakesReservePeerCapacity();
 

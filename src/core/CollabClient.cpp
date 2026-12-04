@@ -160,6 +160,7 @@ void CollabClient::leave()
 	}
 	m_key.fill('\0');
 	m_key.clear();
+	const bool hadPeers = !m_peers.isEmpty();
 	m_peers = QJsonArray();
 	m_inflight.clear();
 	m_backlog.clear();
@@ -167,6 +168,9 @@ void CollabClient::leave()
 	m_haveSnapshot = false;
 	m_peerId = 0;
 	if (m_state != State::Idle) { setState(State::Idle, QString()); }
+	// A cleared peer list is announced to its observers here, as the two close paths do. After the state change,
+	// so a listener that joins again from its handler is not put back to Idle by the rest of this call.
+	if (hadPeers) { emit peersChanged(); }
 }
 
 void CollabClient::onSocketError()

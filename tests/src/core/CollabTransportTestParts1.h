@@ -112,6 +112,25 @@ void CollabTransportTest::hostByeClearsPeers() {
 	QVERIFY(client.peers().isEmpty());
 	QCOMPARE(peersChanged.size(), 1);
 }
+void CollabTransportTest::leaveClearsPeers() {
+	CollabClient client;
+	wire(client);
+	QSignalSpy peersChanged(&client, &CollabClient::peersChanged);
+	client.join(inviteFor(CollabRole::Editor, m_editorKey), QStringLiteral("Hana"));
+	QTRY_VERIFY_WITH_TIMEOUT(joined(client), 10000);
+	QTRY_COMPARE_WITH_TIMEOUT(client.peers().size(), 1, 10000);
+	QVERIFY(client.peers().first().toObject().value(QStringLiteral("connected")).toBool());
+	peersChanged.clear();
+
+	client.leave();
+	QCOMPARE(client.state(), CollabClient::State::Idle);
+	QVERIFY(client.peers().isEmpty());
+	QCOMPARE(peersChanged.size(), 1);
+
+	// A second leave has nothing to clear, so it must not announce a change that did not happen.
+	client.leave();
+	QCOMPARE(peersChanged.size(), 1);
+}
 void CollabTransportTest::pendingHandshakesReservePeerCapacity() {
 	std::vector<std::unique_ptr<QSslSocket>> pending;
 	for (int i = 0; i < 2; ++i)
