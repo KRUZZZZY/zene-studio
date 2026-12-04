@@ -117,6 +117,79 @@ const char* const kImportLog =
 const char* const kImportTransport =
 	" (import \"env\" \"host_get_transport_state\" (func $host_get_transport_state (result i32)))";
 
+// ---- s10: the log text belongs to the most recent call ---------------------
+//
+// process() logs only while the byte at kLogSwitch is non-zero, so the test drives a
+// logging call and a silent one deterministically: no timing, no second module. The probe
+// exports log nothing at all, which is what makes them the silent-call cases for the other
+// two entry points into a module, and one of them traps, for the failure path.
+constexpr std::uint32_t kLogSwitch = 1024;
+constexpr char kLoggedText[] = "first call";
+
+std::string callLogModuleWat()
+{
+	return std::string("(module") + kImportLog
+		+ " (memory (export \"memory\") 3)"
+		" (func (export \"process\") (param i32 i32 i32 f32) (result i32)"
+		"  (if (i32.load8_u (i32.const " + std::to_string(kLogSwitch) + "))"
+		"   (then (call $host_log (i32.const " + std::to_string(kScratch) + ")"
+		"    (i32.const " + std::to_string(sizeof(kLoggedText) - 1) + "))))"
+		"  (i32.const 0))"
+		" (func (export \"quiet\") (result i32) (i32.const 7))"
+		" (func (export \"quiet_void\"))"
+		" (func (export \"trap\") (result i32) (unreachable)))";
+}
+
+//! Load the log-contract module and install the text its logging call reports.
+bool loadCallLogModule(WasmSandbox& sandbox, std::string& error)
+{
+	if (!loadWat(sandbox, callLogModuleWat(), error)) { return false; }
+	return sandbox.writeMemory(kScratch, kLoggedText, sizeof(kLoggedText) - 1);
+}
+
+//! One block through process(), logging or silent as @a logs says.
+bool runProcessCall(WasmSandbox& sandbox, bool logs)
+{
+	const std::uint8_t flag = logs ? 1 : 0;
+	if (!sandbox.writeMemory(kLogSwitch, &flag, sizeof(flag))) { return false; }
+	return sandbox.callProcess(0, 0, 1, 48000.0f).ok();
+}
+
+//! A process() that logged nothing must not hand back the previous call's text.
+bool silentProcessCallDropsEarlierText(WasmSandbox& sandbox)
+{
+	return runProcessCall(sandbox, true) && runProcessCall(sandbox, false)
+		&& sandbox.takeLog().empty();
+}
+
+//! The same for the two probe entry points: callVoid() and callI32() log nothing.
+bool silentProbeCallsDropEarlierText(WasmSandbox& sandbox)
+{
+	if (!runProcessCall(sandbox, true)) { return false; }
+	if (!sandbox.callVoid("quiet_void").ok()) { return false; }
+	if (!sandbox.takeLog().empty()) { return false; }
+	if (!runProcessCall(sandbox, true)) { return false; }
+	const CallResult probe = sandbox.callI32("quiet");
+	if (!probe.ok() || probe.returnValue != 7) { return false; }
+	return sandbox.takeLog().empty();
+}
+
+//! A call that traps without logging must not hand back the previous call's text either.
+bool trappingCallDropsEarlierText(WasmSandbox& sandbox)
+{
+	if (!runProcessCall(sandbox, true)) { return false; }
+	if (!sandbox.callI32("trap").trapped()) { return false; }
+	return sandbox.takeLog().empty();
+}
+
+//! The call that did log is reported, and read exactly once.
+bool loggingCallIsReportedOnce(WasmSandbox& sandbox)
+{
+	if (!runProcessCall(sandbox, true)) { return false; }
+	if (QString::fromStdString(sandbox.takeLog()) != QString::fromUtf8(kLoggedText)) { return false; }
+	return sandbox.takeLog().empty();
+}
+
 // The declared channel count the host will actually use, or -1 when the module failed to
 // load. Factored out so each clamp case is one call rather than a copy of the whole
 // load-and-read sequence.
@@ -213,6 +286,8 @@ private slots:
 	void abiParamIndexOutOfRangeIsZero();
 	// s10: host_log truncates and never traps on a bad range
 	void abiHostLogIsBoundedAndSafe();
+	// s10: the text belongs to the most recent call, not to an earlier one
+	void abiHostLogBelongsToTheMostRecentCall();
 	// s10: host_get_transport_state reports the host's state
 	void abiTransportStateIsExposed();
 	// s8: the i32 return value is recorded, not acted on
@@ -436,6 +511,22 @@ void WasmAbiConformanceTest::abiHostLogIsBoundedAndSafe()
 		qPrintable(QString::fromStdString(error)));
 	QVERIFY(second.callProcess(0, 0, 1, 48000.0f).ok());
 	QVERIFY(second.takeLog().empty());
+}
+
+void WasmAbiConformanceTest::abiHostLogBelongsToTheMostRecentCall()
+{
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY2(loadCallLogModule(sandbox, error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY2(silentProcessCallDropsEarlierText(sandbox),
+		"a process() call that logged nothing returned the previous call's text");
+	QVERIFY2(silentProbeCallsDropEarlierText(sandbox),
+		"a probe call that logged nothing returned the previous call's text");
+	QVERIFY2(trappingCallDropsEarlierText(sandbox),
+		"a call that trapped without logging returned the previous call's text");
+	QVERIFY2(loggingCallIsReportedOnce(sandbox),
+		"the call that logged was not reported exactly once");
 }
 
 void WasmAbiConformanceTest::abiTransportStateIsExposed()

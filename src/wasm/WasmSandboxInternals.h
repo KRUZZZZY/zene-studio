@@ -331,6 +331,10 @@ struct WasmSandbox::Impl
 			result.message = detail::takeError(fuelError);
 			return result;
 		}
+		// The log text belongs to the most recent call (WasmSandbox.h, ABI doc s10), so
+		// drop the previous call's message before entering wasm: a call that logs
+		// nothing must not leave earlier text for takeLog() to hand back.
+		log.clear();
 		wasm_trap_t* trap = nullptr;
 		wasmtime_error_t* error = wasmtime_func_call(context, &func, args, nargs,
 			results, nresults, &trap);
