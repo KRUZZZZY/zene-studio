@@ -117,15 +117,19 @@ There is no product change, so there is no patch to reverse (step 4b does not ap
 | --- | --- |
 | `git log --oneline -S 'knowsIcon' -- .` (in the worktree; prints `b34f580c14 ...` only) | 0 |
 | `QT_QPA_PLATFORM=offscreen timeout 280 python3 /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-83.r1/logs/probe-set-icon.py build/zene > /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-83.r1/logs/probe-set-icon-1.log 2>&1; echo EXIT=$?` | EXIT=0, 12 PASS, `FAILURES: []` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-83 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-83.r1/logs/gates-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-83 new-p22-83 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-83.r1/logs/submit-check-1.log 2>&1; echo EXIT=$?` | see the log; the first run (`submit-check-0.log`, EXIT=1) only missed the report and the commit |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-83 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-83.r1/logs/gates-1.log 2>&1; echo EXIT=$?` (before the commit) | EXIT=0, `RESULT: PASS` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-83 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-83.r1/logs/gates-2.log 2>&1; echo EXIT=$?` (after the commit) | EXIT=0, `RESULT: PASS` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-83 new-p22-83 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-83.r1/logs/submit-check-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit` |
+
+The first submit-check run (`submit-check-0.log`, EXIT=1) only missed the report and the
+commit; it is kept for the record.
 
 ## Gates
 
-`feature_check.py`, logged at `.../logs/gates-1.log` (unpiped exit code 0):
+`feature_check.py` on the committed tree, `.../logs/gates-2.log` (unpiped exit code 0):
 
 ```
-feature-check kads-new-p22-83 (base 8e48d6bd3, 0 changed files; logs in .../build/feature-check)
+feature-check kads-new-p22-83 (base 8e48d6bd3, 1 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -137,8 +141,9 @@ feature-check kads-new-p22-83 (base 8e48d6bd3, 0 changed files; logs in .../buil
 RESULT: PASS
 ```
 
-(The "0 changed files" row is the tree state before this report was committed; this session's
-only change is this report file, which adds no product, test, header or registration entry.)
+The same run before the commit (`.../logs/gates-1.log`) was identical with `0 changed files`;
+this session's only change is this report file, which adds no product, test, header or
+registration entry, so the complexity and file-length rows have nothing new to judge.
 
 ## Self-check
 
