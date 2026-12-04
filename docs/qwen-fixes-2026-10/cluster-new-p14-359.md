@@ -166,28 +166,34 @@ unit regression, not by the image.
 
 ## Self-check
 
-- **Does the regression test FAIL with the product change reverted, and PASS with it?** Yes, and I ran both.
-  Reverted: `test-3-red-without-fix.log` EXIT=8, `FAIL! ... '!pending' returned FALSE ... (ItemListPanelTest.cpp(567))`.
-  Restored: `test-4-green-restored.log` EXIT=0, 2/2 tests passed. The first red run before any product change
-  (`test-1-red.log`, EXIT=8) is the same failure.
-- **Is the test deterministic, with no wall-clock timing, sleep or race?** Yes. It calls
-  `a11y::detail::valueChangeAction(value, said, settling, pending)` directly and injects the settling flag and the
-  pending flag; there is no timer, no `QTest::qWait`, no sleep and no thread. The header comment states the
-  contract the assertions pin.
-- **Is the fix at the cause and complete, every caller and sibling checked?** Yes. One caller
-  (`AccessibleWidgets.cpp:90-93`), three owners of `ValueAnnouncer` (value controls, combos, canvases), one sibling
-  path (`announce()` at `:98`, the settle handler at `:77`) - all listed above and all consistent: `pending` now
-  says exactly what is still owed after every return, and the caller's own reset is still correct where it remains
-  necessary (the timer path).
-- **No collateral damage?** None that this change can cause: it is a single `bool` write on a GUI-only path, with no
-  persistence, no file format, no command, no undo and no audio-thread code. Saved projects never see it. Old
-  projects load as before because nothing serialized or parsed changed. No limit or validation was added, so no
-  other caller can be rejected. `git status` is clean after the commit.
-- **Verdict evidence for a not-real verdict:** not applicable - the verdict is FIXED (REAL), and the pre-fix code
-  is cited above (`src/gui/ValueAnnouncementState.h:52` before the change).
-- **Commands, undo and realtime:** no control command was added or changed (the `ControlCommandsSnapshot` canary is
-  untouched); nothing runs on the audio thread; there is no undo step because no model, clip or project state is
-  written.
+`submit_check.py <worktree> new-p14-359` (`LOGS/submit-1.log`): every mechanical item PASS - commits on the
+branch, working tree clean, report, tests added or changed, gates - `RESULT: PASS - submit`, EXIT=0. Each ASK
+item, answered:
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   Reverted: `test-3-red-without-fix.log` **EXIT=8**, `FAIL! ... '!pending' returned FALSE ... (ItemListPanelTest.cpp(567))`.
+   Restored: `test-4-green-restored.log` **EXIT=0**, 2/2 tests passed. The first red run before any product change
+   (`test-1-red.log`, **EXIT=8**) is the same failure, and the green run at the committed state
+   (`test-5-green-final.log`, **EXIT=0**) passes with `1/1 Test #489: ItemListPanelTest ... Passed`.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses)."**
+   The seam is the helper's own signature: `valueChangeAction(value, said, settling, pending)` takes the settling
+   flag and the pending flag by value/reference, so the test injects "deferred" and "settled" directly. No timer,
+   no `QTest::qWait`, no sleep, no thread, no wall clock.
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent."**
+   One caller (`AccessibleWidgets.cpp:90-93`), three owners of `ValueAnnouncer` (value controls, combos, canvases),
+   one sibling path (`announce()` at `:98`, the settle handler at `:77`) - listed under "Completeness" above and all
+   consistent: `pending` now says exactly what is still owed after every return, and the caller's own reset is kept
+   where it is still necessary (the timer path).
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it."**
+   The change is one `bool` write on a GUI-only path: no persistence, no file format, no command, no undo, no
+   audio-thread code, so no saved project can see it and old projects load as before. No limit or validation was
+   added at all, so no caller can be newly rejected.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it."**
+   Not applicable: the verdict is FIXED (REAL), and the pre-fix code is cited above
+   (`src/gui/ValueAnnouncementState.h:52` before the change).
+
+Also: no control command was added or changed (the `ControlCommandsSnapshot` canary is untouched); nothing runs on
+the audio thread; there is no undo step because no model, clip or project state is written.
 
 ## Other findings
 
