@@ -62,6 +62,18 @@ regression coverage that commits e228edf8b3/2b8af3d413 added for this defect.
 - No product code changed, so registration, realtime, undo and control-command constraints are untouched. No test was added or
   modified, so no skip was introduced.
 - Gates: feature_check EXIT=0, RESULT: PASS.
+- Red/green with the product change reverted: does not apply. This session changed no product file (the commit touches only
+  this report), so there was nothing to revert. The covering tests came in with the fixing commits
+  (`git show --stat 2b8af3d413` lists `tests/src/core/ScriptDawBindingTest.cpp` +37 and `tests/src/core/ScriptDawEffectsTest.cpp` +34).
+  I did not re-run them against the pre-fix code. They pass on HEAD (test-4.txt and test-5.txt, EXIT=0).
+- Determinism: both tests run their Lua synchronously through `ScriptEngine::runString` and compare the printed log lines. They
+  have no timers, sleeps or threads (`tests/src/core/ScriptDawBindingTest.cpp:581-612`, `tests/src/core/ScriptDawEffectsTest.cpp:203-229`).
+- Fix at the cause and complete: every sibling was checked. Channel, chain and device views are id-based. Gain-model views are id-based
+  (`ScriptDawBindings.cpp:539-542`). Mute/solo/effect-parameter views are `QPointer`-based (`include/ScriptBindings.h:150,167`).
+  No raw target pointer remains in the mixer and effect wrappers (`include/ScriptDawBindings.h:119,180-181,204`).
+- Collateral damage: none. No product code, saved data format, limit or check changed.
+- ALREADY-FIXED evidence: `include/ScriptDawBindings.h:119`, `src/core/ScriptDawBindings.cpp:472-477`,
+  `src/core/ScriptDawEffects.cpp:52-72,87-92`, and fixing commits e228edf8b3 and 2b8af3d413, both ancestors of HEAD.
 
 Delegation: DeepSeek built `zene`, `ScriptDawBindingTest` and `ScriptDawEffectsTest` and ran the ctest family (build-1/test-1). It could not write to the log
 folder in its sandbox, so I copied its logs in from `runs/5335.r1/delegate/01-deepseek/logs`. I ran the single-function test runs and
