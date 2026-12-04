@@ -33,6 +33,48 @@
 namespace {
 	constexpr auto MaxSampleThumbnailCacheSize = 32;
 	constexpr auto AggregationPerZoomStep = 10;
+
+	constexpr auto BodyInkShare = 0.45;  //!< gui-1201: the share of the pen's alpha a column's body keeps
+	constexpr int MinOutlinedSpan = 4;   //!< gui-1201: columns shorter than this stay one plain ink
+
+	//! gui-1201: the two inks of an outlined column: the soft body and the full-strength edge.
+	struct ColumnInk
+	{
+		QPen body;
+		QPen edge;
+	};
+
+	ColumnInk columnInk(const QPen& pen, bool outline)
+	{
+		ColumnInk ink{pen, pen};
+		if (!outline) { return ink; }
+		auto colour = pen.color();
+		colour.setAlphaF(colour.alphaF() * BodyInkShare);
+		ink.body.setColor(colour);
+		return ink;
+	}
+
+	//! One column of the waveform from y @a yMin to @a yMax. Plain: a single line in the pen's ink,
+	//! exactly what the column has always been. Outlined: the body in the soft ink, then the top and
+	//! bottom row in the full one, so a column that spans the clip still shows where its peaks are.
+	void drawPeakColumn(QPainter& painter, const ColumnInk& ink, bool outline, int x, double yMin, double yMax)
+	{
+		const int low = static_cast<int>(yMin);
+		const int high = static_cast<int>(yMax);
+		const int top = std::min(low, high);
+		const int bottom = std::max(low, high);
+		if (!outline || bottom - top < MinOutlinedSpan)
+		{
+			painter.setPen(ink.edge);
+			painter.drawLine(x, low, x, high);
+			return;
+		}
+		painter.setPen(ink.body);
+		painter.drawLine(x, low, x, high);
+		painter.setPen(ink.edge);
+		painter.drawLine(x, top, x, top + 1);
+		painter.drawLine(x, bottom - 1, x, bottom);
+	}
 }
 
 namespace lmms::gui {
@@ -135,6 +177,7 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 	const auto finerThumbnailWidth = useOriginalBuffer ? m_buffer->size() : finerThumbnail->width();
 	const auto finerThumbnailScaleFactor = static_cast<double>(finerThumbnailWidth) / targetThumbnailWidth;
 	const auto yScale = renderRect.height() / 2 * parameters.amplification;
+	const auto ink = columnInk(painter.pen(), parameters.envelopeOutline);
 
 	/*! Q050-125: the clip's effective gain at a drawn column, as a SIGNED multiplier. No gainAt is
 	 *  the raw waveform (the browser preview, the sample editor and every caller before this one), so
@@ -183,7 +226,7 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 
 			const auto yMin = renderRect.center().y() - minPeak * yScale * columnGain;
 			const auto yMax = renderRect.center().y() - maxPeak * yScale * columnGain;
-			painter.drawLine(x, yMin, x, yMax);
+			drawPeakColumn(painter, ink, parameters.envelopeOutline, x, yMin, yMax);
 		}
 	}
 
