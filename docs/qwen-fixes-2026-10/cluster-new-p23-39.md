@@ -109,7 +109,9 @@ reasoning, not as an executed red run.
 | 4 | `cd build/tests && ctest -R TempoMap --output-on-failure` (after) | test-2.log | 0 |
 | 5 | `cd build/tests && ./ControlTempoMapCommandsTest addRemoveClearEditTheMap everyMapEditUndoesToItsPreCommandState -v1` | test-3.log | 0 |
 | 6 | `python3 logs/probe-build.py` (probe above) | probe-1.log | 0 |
-| 7 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gate-1.log | 0 |
+| 7 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gate-2.log | 0 |
+| 8 | `git log -S 'm_active = false' -- include/TempoMap.h` | (stdout quoted in item 4 of the verdict) | 0 |
+| 9 | `git show cb4a3823c1:include/TempoMap.h` | (stdout quoted in item 4 of the verdict) | 0 |
 
 Run 3's exit 8 is my own incomplete build, not a failing assertion: ctest reported
 `TempoMapPanelTest ... Not Run` ("Could not find executable"), while
