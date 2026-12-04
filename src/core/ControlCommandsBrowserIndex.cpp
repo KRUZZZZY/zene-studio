@@ -59,6 +59,17 @@ constexpr int WaitAnalysed = 500;
 bool foldersOf(const QJsonObject& args, QStringList* dirs, ControlResult* error)
 {
 	const QString path = args.value(QStringLiteral("path")).toString();
+	const QString root = args.value(QStringLiteral("root")).toString();
+	// One folder or one root, never both: the command's description offers them
+	// as alternatives ("every root that exists, one root ('root'), or one folder
+	// ('path')"), and a caller who names both must not be answered from the
+	// 'path' alone - the root it also named would be discarded without a word.
+	if (!path.isEmpty() && !root.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'path' and 'root' both name a folder: give one selector, or neither to scan every root that exists"));
+		return false;
+	}
 	if (!path.isEmpty())
 	{
 		if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isDir())
@@ -69,7 +80,6 @@ bool foldersOf(const QJsonObject& args, QStringList* dirs, ControlResult* error)
 		*dirs << QDir(path).absolutePath();
 		return true;
 	}
-	const QString root = args.value(QStringLiteral("root")).toString();
 	for (const BrowserRoot& each : browserRoots())
 	{
 		if (each.exists && (root.isEmpty() || each.id == root)) { *dirs << each.path; }
