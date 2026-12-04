@@ -120,8 +120,11 @@ private:
 	 *  only as wide as the letters - so neither a handle nor the clip's waveform can sit under the name,
 	 *  while the rest of the waveform stays visible. clipNameLayout() is the one place the letters and
 	 *  their plate are worked out; the plate is filled over the waveform before the overlays and the
-	 *  letters are drawn on it after them. Both draw nothing for a clip with no sample file (no name). */
-	void clipNameLayout(QRect* plate, QString* shown);
+	 *  letters are drawn on it after them. Both draw nothing for a clip with no sample file (no name).
+	 *  When the two fade handles meet, the room between them is gone: labelPlateRect() moves the plate to
+	 *  the room beside the pair instead of dropping the name, and such a plate lies in a fade's own
+	 *  region - so its colour is chosen for the shade paintRamp lays over it (@a underFade). */
+	void clipNameLayout(QRect* plate, QString* shown, bool* underFade = nullptr);
 	void paintNamePlate(QPainter& p, const QColor& body);
 	void paintNameLabel(QPainter& p);
 	// 0.5.0 L05 (ED-173): the fade handle being dragged and the length it shows.

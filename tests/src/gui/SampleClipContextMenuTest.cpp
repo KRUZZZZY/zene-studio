@@ -56,6 +56,7 @@
 
 #include "ClipEdits.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
@@ -340,6 +341,42 @@ int bandRows(const QImage& image, int x)
 	return best;
 }
 
+//! One interval of the clip's name band: the colour it shows most (the plate a name is drawn on) and how
+//! many of its columns hold a letter STEM.
+struct StripProbe
+{
+	QRect strip;
+	QColor plate;
+	int stems = 0;
+};
+
+//! Reads @a strip out of @a image: its most common colour is the plate, then the letters are counted
+//! against that plate and @a ink. A stem is six ink rows in one column: a fade ramp or a gain dash is ONE
+//! thin line and never fills that many, so a strip with no letter in it reports no stems.
+StripProbe probeStrip(const QImage& image, const QRect& strip, const QColor& ink)
+{
+	StripProbe probe;
+	probe.strip = strip;
+	probe.plate = mostCommon(image, strip);
+	probe.stems = glyphColumns(image, strip, probe.plate, ink, 6);
+	return probe;
+}
+
+//! The first and last column of @a area whose own most common colour is @a plate: where the plate the
+//! name is drawn on actually is. -1, -1 when no column shows it.
+QPair<int, int> plateSpan(const QImage& image, const QRect& area, const QColor& plate)
+{
+	int first = -1;
+	int last = -1;
+	for (int x = area.left(); x <= area.right(); ++x)
+	{
+		if (mostCommon(image, QRect(x, area.top(), 1, area.height())) != plate) { continue; }
+		if (first < 0) { first = x; }
+		last = x;
+	}
+	return {first, last};
+}
+
 } // namespace
 
 class SampleClipContextMenuTest : public QObject
@@ -492,6 +529,70 @@ private slots:
 		const int glyphs = glyphPixels(image, plateArea, plate, ink);
 		QVERIFY2(glyphs >= 6, qPrintable(QStringLiteral("only %1 letter pixels on the plate %2 (the ink is %3)")
 			.arg(glyphs).arg(plate.name(), ink.name())));
+	}
+
+	/*! gui-1202 round 3 (the review's regression): a clip's two fade handles can be dragged until they
+	 *  MEET - `clip.set_fade` refuses only a fade_in + fade_out pair whose sum EXCEEDS the clip's length
+	 *  (ControlCommandsClipEdits.cpp:252-260), and a drag stops at the other handle. The name must stay on
+	 *  such a clip, in the room to one side of the pair, instead of vanishing because the room BETWEEN the
+	 *  handles is gone. */
+	void aMetFadeHandlesNameIsStillDrawnClearOfThem()
+	{
+		const QString wav = m_home.filePath(QStringLiteral("met-fade-clip.wav"));
+		QVERIFY2(writeConstantWave(wav, 44100, 44100, 19660), "the fixture WAV could not be written");
+		m_clip->setSampleFile(wav);
+		m_clip->setAutoResize(false);
+		m_clip->changeLength(TimePos(Bar));
+		const ControlResult faded = run(QStringLiteral("clip.set_fade"),
+			{{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+				{QStringLiteral("fade_in"), Bar / 2}, {QStringLiteral("fade_out"), Bar / 2}});
+		QVERIFY2(faded.ok, "clip.set_fade refused a fade pair that exactly fills the clip");
+		QCoreApplication::processEvents();
+
+		const ClipOverlayFrame frame = m_view->warpOverlayFrame(0);
+		const int ticks = m_clip->length().getTicks();
+		const QRect fadeIn = fadeHandleRect(FadeHandle::In, m_clip->clipEdits(), ticks, frame);
+		const QRect fadeOut = fadeHandleRect(FadeHandle::Out, m_clip->clipEdits(), ticks, frame);
+		QVERIFY2(fadeOut.left() - fadeIn.right() <= 1, qPrintable(QStringLiteral(
+			"the fades did not meet (fade-in ends at %1, fade-out starts at %2)")
+			.arg(fadeIn.right()).arg(fadeOut.left())));
+
+		QImage image;
+		m_view->setNeedsUpdate(true);
+		renderView(m_view, &image);
+		QVERIFY2(image.width() > 80, qPrintable(QStringLiteral("no wide clip to name (%1 px)").arg(image.width())));
+
+		const QColor ink = m_view->textColor();
+		const QRect band = nameBand(m_view);
+		const int handleLeft = std::min(fadeIn.left(), fadeOut.left());
+		const int handleRight = std::max(fadeIn.right(), fadeOut.right());
+		// The two intervals a name can be drawn in now: the clip's body left of the pair, and right of it.
+		const StripProbe left = probeStrip(image, QRect(ClipView::BORDER_WIDTH, band.top(),
+			handleLeft - ClipView::BORDER_WIDTH, band.height()), ink);
+		const StripProbe right = probeStrip(image, QRect(handleRight + 1, band.top(),
+			image.width() - ClipView::BORDER_WIDTH - 1 - handleRight, band.height()), ink);
+		const StripProbe& shown = right.stems >= left.stems ? right : left;
+
+		// 1. A name is drawn somewhere beside the handles - the regression: it used to be drawn nowhere.
+		QVERIFY2(shown.stems >= 2, qPrintable(QStringLiteral(
+			"the name is drawn nowhere on a wide clip whose fade handles meet (left strip %1..%2: %3 stems,"
+			" right strip %4..%5: %6 stems)")
+			.arg(left.strip.left()).arg(left.strip.right()).arg(left.stems)
+			.arg(right.strip.left()).arg(right.strip.right()).arg(right.stems)));
+		// 2. It is legible where it was drawn: the plate under the letters reaches the AA ratio.
+		const qreal ratio = a11y::contrastRatio(shown.plate, ink);
+		QVERIFY2(ratio >= 4.5, qPrintable(QStringLiteral(
+			"the name's plate %1 reaches only %2:1 against the ink %3 (AA asks 4.5:1)")
+			.arg(shown.plate.name()).arg(ratio, 0, 'f', 2).arg(ink.name())));
+		// 3. And the plate it is drawn on stays clear of both handles: the handles are ink-coloured
+		//    squares themselves, so what is checked is the PLATE's own columns, not the letters'.
+		const QPair<int, int> plateAt = plateSpan(image, QRect(ClipView::BORDER_WIDTH, band.top(),
+			image.width() - 2 * ClipView::BORDER_WIDTH, band.height()), shown.plate);
+		QVERIFY2(plateAt.first >= 0, qPrintable(QStringLiteral(
+			"no column of the name band shows the plate %1").arg(shown.plate.name())));
+		QVERIFY2(plateAt.second < handleLeft || plateAt.first > handleRight, qPrintable(QStringLiteral(
+			"the plate is drawn under the met fade handles (plate %1..%2, handles %3..%4)")
+			.arg(plateAt.first).arg(plateAt.second).arg(handleLeft).arg(handleRight)));
 	}
 
 private:

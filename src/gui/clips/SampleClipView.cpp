@@ -95,36 +95,83 @@ QFont labelFont(const QWidget& widget)
 	return font;
 }
 
+/*! gui-1202: @a colour as it is seen under a fade's shaded region - paintRamp paints the region above
+ *  its curve with the ink at FadeShadeAlpha over whatever is already there. */
+QColor shadedByFade(const QColor& colour, const QColor& ink)
+{
+	const qreal wash = FadeShadeAlpha / 255.0;
+	return QColor::fromRgbF(colour.redF() * (1.0 - wash) + ink.redF() * wash,
+		colour.greenF() * (1.0 - wash) + ink.greenF() * wash,
+		colour.blueF() * (1.0 - wash) + ink.blueF() * wash);
+}
+
 /*! gui-1202: the opaque plate the clip's name is drawn on. It starts as the clip's own body colour and
  *  is moved away from the ink until the name reaches the AA ratio, so the letters read on the body of a
- *  selected or muted clip too (both are darker) and on any theme whose body is too close to its ink. */
-QColor labelPlateColour(const QColor& body, const QColor& ink)
+ *  selected or muted clip too (both are darker) and on any theme whose body is too close to its ink.
+ *  @a underFade asks for the colour the plate will be SEEN as: where it is placed outside the two fade
+ *  handles it lies in a fade's own region, and paintRamp's shade is painted over it (gui-1202 round 3),
+ *  so the plate is taken far enough from the ink that the shaded plate still reaches the bar. */
+QColor labelPlateColour(const QColor& body, const QColor& ink, bool underFade = false)
 {
+	const auto seen = [&ink, underFade](const QColor& plate) { return underFade ? shadedByFade(plate, ink) : plate; };
 	QColor plate = body;
 	plate.setAlpha(255);
-	const bool lighter = a11y::relativeLuminance(ink) < a11y::relativeLuminance(plate);
-	while (!a11y::meetsTextContrast(plate, ink, LabelContrastTarget)
+	const bool awayIsLighter = a11y::relativeLuminance(ink) < a11y::relativeLuminance(plate);
+	while (!a11y::meetsTextContrast(seen(plate), ink, LabelContrastTarget)
 		&& plate.lightness() > 4 && plate.lightness() < 251)
 	{
-		plate = lighter ? plate.lighter(110) : plate.darker(110);
+		plate = awayIsLighter ? plate.lighter(110) : plate.darker(110);
 	}
-	if (a11y::meetsTextContrast(plate, ink, LabelContrastTarget)) { return plate; }
+	if (a11y::meetsTextContrast(seen(plate), ink, LabelContrastTarget)) { return plate; }
 	// A body no shade of which reaches the bar (a degenerate sheet): the far end of the scale always does.
 	return a11y::contrastRatio(Qt::white, ink) >= a11y::contrastRatio(Qt::black, ink) ? QColor(Qt::white)
 		: QColor(Qt::black);
 }
 
-/*! gui-1202: where the name's plate goes - from just right of the fade-in handle to just left of the
- *  fade-out one, one text line tall under the clip's top border. Empty when no name fits between the
- *  handles, which is exactly when a name could only be drawn under a handle. */
+/*! gui-1202: one candidate interval of the clip's body for the name's plate - trimmed by
+ *  LabelHandleGap and clamped to the body inside the clip's borders - or an empty rect when it cannot
+ *  hold a name. */
+QRect labelStrip(const ClipOverlayFrame& frame, const QFontMetrics& metrics, int left, int right)
+{
+	const int bodyLeft = frame.xOrigin + ClipView::BORDER_WIDTH;
+	const int bodyRight = frame.xOrigin + frame.width - ClipView::BORDER_WIDTH - 1;
+	const int from = std::max(left, bodyLeft);
+	const int to = std::min(right, bodyRight);
+	if (to - from + 1 < LabelMinWidth) { return QRect(); }
+	return QRect(from, frame.top, to - from + 1, metrics.height() + 1);
+}
+
+/*! gui-1202: where the name's plate goes. The preferred place is the room BETWEEN the two fade handles -
+ *  the placement this fix has always used, so every clip whose handles leave a name's width there is
+ *  unchanged. The handles can be dragged until they meet, though, and a fade pair whose sum equals the
+ *  clip's length is a valid clip (`clip.set_fade` refuses only a pair that does not fit end to end,
+ *  ControlCommandsClipEdits.cpp:252-260): the room between them is then gone while the clip has plenty
+ *  elsewhere. The plate therefore falls back to the wider of the two intervals left of the left handle
+ *  and right of the right one - ties to the right, clear of the gain handle at the clip's left edge - and
+ *  is suppressed only when no interval on the clip reaches LabelMinWidth. */
 QRect labelPlateRect(const ClipOverlayFrame& frame, const QFontMetrics& metrics, const QRect& fadeIn,
 	const QRect& fadeOut)
 {
-	const int left = fadeIn.right() + 1 + LabelHandleGap;
-	const int right = std::min(fadeOut.left() - 1 - LabelHandleGap,
+	const bool inFirst = fadeIn.left() <= fadeOut.left();
+	const QRect& left = inFirst ? fadeIn : fadeOut;
+	const QRect& right = inFirst ? fadeOut : fadeIn;
+	const QRect between = labelStrip(frame, metrics, left.right() + 1 + LabelHandleGap,
+		right.left() - 1 - LabelHandleGap);
+	if (!between.isEmpty()) { return between; }
+	const QRect before = labelStrip(frame, metrics, frame.xOrigin + ClipView::BORDER_WIDTH,
+		left.left() - 1 - LabelHandleGap);
+	const QRect after = labelStrip(frame, metrics, right.right() + 1 + LabelHandleGap,
 		frame.xOrigin + frame.width - ClipView::BORDER_WIDTH - 1);
-	if (right - left + 1 < LabelMinWidth) { return QRect(); }
-	return QRect(left, frame.top, right - left + 1, metrics.height() + 1);
+	return after.width() >= before.width() ? after : before;
+}
+
+//! gui-1202: whether @a plate lies outside the two fade handles - in a fade's own region, where
+//! paintRamp's shade is painted over it.
+bool plateUnderFade(const QRect& plate, const QRect& fadeIn, const QRect& fadeOut)
+{
+	const int handlesLeft = std::min(fadeIn.left(), fadeOut.left());
+	const int handlesRight = std::max(fadeIn.right(), fadeOut.right());
+	return plate.left() < handlesLeft || plate.right() > handlesRight;
 }
 
 } // namespace
@@ -285,19 +332,20 @@ ClipOverlayFrame SampleClipView::overlayFrame(int xOrigin)
 	return {pixelsPerTickNow(), xOrigin, rect().width(), spacing, height() - 2 * spacing};
 }
 
-void SampleClipView::clipNameLayout(QRect* plate, QString* shown)
+void SampleClipView::clipNameLayout(QRect* plate, QString* shown, bool* underFade)
 {
 	plate->setRect(0, 0, 0, 0);
 	shown->clear();
+	if (underFade != nullptr) { *underFade = false; }
 	const QString name = PathUtil::cleanName(m_clip->m_sample.sampleFile());
 	if (name.trimmed().isEmpty()) { return; }  // no sample file: nothing to name, and nothing to cover
 	const ClipOverlayFrame frame = overlayFrame(static_cast<int>(-m_paintPixmapXPosition));
 	const int ticks = m_clip->length().getTicks();
 	const ClipEdits& edits = shownEdits();
 	const QFontMetrics metrics(labelFont(*this));
-	const QRect strip = labelPlateRect(frame, metrics,
-		fadeHandleRect(FadeHandle::In, edits, ticks, frame),
-		fadeHandleRect(FadeHandle::Out, edits, ticks, frame));
+	const QRect fadeIn = fadeHandleRect(FadeHandle::In, edits, ticks, frame);
+	const QRect fadeOut = fadeHandleRect(FadeHandle::Out, edits, ticks, frame);
+	const QRect strip = labelPlateRect(frame, metrics, fadeIn, fadeOut);
 	if (strip.isEmpty()) { return; }
 	const QString elided = metrics.elidedText(name, Qt::ElideMiddle,
 		strip.width() - 2 * LabelTextInset);
@@ -306,15 +354,17 @@ void SampleClipView::clipNameLayout(QRect* plate, QString* shown)
 	const int width = std::min(strip.width(), metrics.horizontalAdvance(elided) + 2 * LabelTextInset);
 	*plate = QRect(strip.left(), strip.top(), width, strip.height());
 	*shown = elided;
+	if (underFade != nullptr) { *underFade = plateUnderFade(*plate, fadeIn, fadeOut); }
 }
 
 void SampleClipView::paintNamePlate(QPainter& p, const QColor& body)
 {
 	QRect plate;
 	QString shown;
-	clipNameLayout(&plate, &shown);
+	bool underFade = false;
+	clipNameLayout(&plate, &shown, &underFade);
 	if (plate.isEmpty()) { return; }
-	p.fillRect(plate, labelPlateColour(body, textColor()));
+	p.fillRect(plate, labelPlateColour(body, textColor(), underFade));
 }
 
 void SampleClipView::paintNameLabel(QPainter& p)

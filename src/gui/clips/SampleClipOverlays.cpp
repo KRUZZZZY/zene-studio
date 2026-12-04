@@ -91,7 +91,7 @@ void paintRamp(QPainter& p, FadeShape shape, int x0, int x1, bool rising, const 
 	QPolygon shade = curve;
 	shade << QPoint(x1, frame.top) << QPoint(x0, frame.top);
 	QColor fill = colour;
-	fill.setAlpha(50);
+	fill.setAlpha(FadeShadeAlpha);
 	p.setPen(Qt::NoPen);
 	p.setBrush(fill);
 	p.drawPolygon(shade);

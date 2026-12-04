@@ -57,6 +57,11 @@ enum class FadeHandle
 	Out
 };
 
+/*! ED-173: how much of the ink a fade's shaded region lays over what is under it - paintRamp fills the
+ *  region above its curve with the colour at this alpha. One definition, so anything drawn inside a fade
+ *  region (gui-1202's name plate) can ask what its own colour will be seen as. */
+constexpr int FadeShadeAlpha = 50;
+
 /*! ED-042: the clip's gain envelope as a line over the waveform, dB mapped -60..+24 from the
  *  bottom to the top, held flat before the first point and after the last. */
 LMMS_EXPORT void paintGainEnvelope(QPainter& p, const ClipEdits& edits, const ClipOverlayFrame& frame, const QColor& colour);
