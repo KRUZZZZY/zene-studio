@@ -1042,6 +1042,17 @@ private slots:
 		{
 			QVERIFY2(!label->text().contains(QStringLiteral("arrangement.modifier_tools")), qPrintable(label->text()));
 		}
+		// cluster gui-1201 (UX T04, round 2): the internal preference key stays in the registry text - what List
+		// Commands, the socket and MCP read - and out of the dialog a person opened from the menu.
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("arrangement.modifier_tools"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("ui/modifiertools")), qPrintable(command->description));
+		const QString about = aboutOf(form);
+		QVERIFY2(!about.contains(QStringLiteral("ui/modifiertools")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("config ")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("preference")), qPrintable(about));
+		// The palette's detail line says a description in the same words, so a search there cannot show it either.
+		QCOMPARE(commandDescriptionInWords(QStringLiteral("arrangement.modifier_tools")), about);
 		QCOMPARE(form->fields().size(), 3);
 		for (const QString& key : {QStringLiteral("alt"), QStringLiteral("ctrl"), QStringLiteral("shift")})
 		{

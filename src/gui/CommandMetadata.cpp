@@ -139,9 +139,9 @@ const QHash<QString, const char*>& nameOverrides()
 }
 
 /*! The few descriptions whose wording is the script's rather than a musician's: the argument key a person
- *  never types, the id of the command that follows on. The forms and the palette say these with the names
- *  the launcher's menus carry; the registry keeps its own text, which is where `control.commands_list`, MCP
- *  and the help centre still reach the key and the route. */
+ *  never types, the id of the command that follows on, the preference key it is stored under. The forms and
+ *  the palette say these with the names the launcher's menus carry; the registry keeps its own text, which is
+ *  where `control.commands_list`, MCP and the help centre still reach the key and the route. */
 const QHash<QString, const char*>& descriptionWordings()
 {
 	static const QHash<QString, const char*> wordings{
@@ -163,6 +163,11 @@ const QHash<QString, const char*>& descriptionWordings()
 			"Resize the Session View grid: a column per song track and a row per scene. Cells keep their "
 			"content and their place, new cells are empty, and a cell that is playing when the grid no longer "
 			"holds it stops. Undo reverses the resize in one step.")},
+		{QStringLiteral("arrangement.modifier_tools"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Bind a second arranger tool to a modifier key: while Alt, Ctrl or Shift is held over the arranger, "
+			"its tool is the one you name (draw, knife, select, range, audition, zoom, smart), and letting go "
+			"puts the previous tool back. An empty name unbinds the key. The bindings are remembered as a "
+			"preference, and none are bound until you set one. Reports the bindings.")},
 		{QStringLiteral("plugin.selected_load"), QT_TRANSLATE_NOOP("CommandMetadata",
 			"Load a plug-in onto what is selected: an instrument onto the selected track, or an effect onto the "
 			"selected track or mixer channel. The list beside the field is this build's own catalogue, by name, "
