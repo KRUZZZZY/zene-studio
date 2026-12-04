@@ -151,7 +151,38 @@ RESULT: FAIL - 4 item(s) to fix before submitting
 EXIT=1
 ```
 
-Re-run after this report was committed: see `submit-2.log` and the `## Self-check` section below.
+6. Gates re-run with this report as the only changed file (`gates-2.log`), unpiped exit code:
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-2.log 2>&1; echo EXIT=$?
+feature-check kads-new-p20-39 (base 8e48d6bd3, 1 changed files; ...)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+EXIT=0
+```
+
+7. Completion check re-run after the report was committed (`submit-2.log`), unpiped exit code:
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-39 > .../logs/submit-2.log 2>&1; echo EXIT=$?
+PRE-SUBMIT CHECK for new-p20-39
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p20-39.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+No FAIL remains.
 
 ## Self-check
 
