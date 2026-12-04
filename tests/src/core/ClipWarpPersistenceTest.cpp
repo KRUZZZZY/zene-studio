@@ -169,16 +169,23 @@ private slots:
 	//! element (docs/specs/SPEC-stable-ids.md R2/R6). A regex that rewrites every
 	//! numeric `id` makes the round-trip comparisons in this file blind to a
 	//! dropped stable id.
-	void normalisationPreservesStableId()
+	//!
+	//! Two slots, not one, so that each half is observed on its own: a broad regex
+	//! fails `...OnALiteral` first, which would hide whether the serialised-bytes
+	//! half still discriminates.
+	void normalisationPreservesStableIdOnALiteral()
 	{
-		// the rule on a literal: the stable id stays, the journal id is neutralised
 		const QString xml = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"123\"/></sampleclip>");
 		const QString expected = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"N\"/></sampleclip>");
 		QCOMPARE(withoutJournallingIds(xml), expected);
+	}
 
-		// and on the bytes the serialiser really writes: two elements that differ
-		// only in the clip element's id must not compare equal, while two that
-		// differ only in the journalling child's id must
+	//! Cluster 2721, the other half: the same rule on the bytes `Clip::saveState()`
+	//! really writes. Two elements that differ only in the clip element's id must
+	//! not compare equal after normalisation, while two that differ only in the
+	//! journalling child's id must.
+	void normalisationPreservesStableIdOnSerialisedBytes()
+	{
 		SampleTrack track(Engine::getSong());
 		auto* clip = makeClip(track, m_rate);
 		QDomDocument doc;
