@@ -27,12 +27,15 @@
  *  a tone at 0.5 through a channel whose hardware insert sends to 3/4 and returns from 1/2. The channel's Hardware I/O
  *  menu entry opens render.realtime's form; OK renders while the device plays, and the file it names measures at the
  *  processed level (0.25 peak, about -12 dBTP), not the dry 0.5 an offline export writes. With the send moved to 7/8,
- *  which the device cannot carry, the same entry shows the refusal and writes nothing. */
+ *  which the device cannot carry, the same entry shows the refusal and writes nothing.
+ *  cluster gui-1202 (UX T04): every form entry of that same submenu is titled by the words the entry already speaks,
+ *  so the raw command id stays off its foot (include/CommandForm.h:62-66). */
 
 #include <QtTest>
 
 #include <QApplication>
 #include <QFile>
+#include <QLabel>
 #include <QTemporaryDir>
 
 #include <cmath>
@@ -105,6 +108,65 @@ private slots:
 		closeForms();
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	//! cluster gui-1202 (UX T04): every form entry of the Hardware I/O submenu is titled by the words the
+	//! entry already speaks, so the raw id stays off its foot (include/CommandForm.h:62-66 - the contract
+	//! gui-1129's Grid Size and gui-1201's Second Tool follow); the command's own fields are untouched.
+	void theHardwareFormEntriesHideTheirRawCommandId()
+	{
+		QMenu menu;
+		addHardwareMenu(&menu, m_channel);
+		const struct { const char* label; const char* id; } entries[] = {
+			{"Hardware Insert...", "mixer.hardware_insert"},
+			{"Render Through Hardware (Real Time)...", "render.realtime"},
+			{"Cue Mixes...", "mixer.cue_master"},
+			{"Interface Channels...", "audio.io_setup"}};
+		for (const auto& entry : entries)
+		{
+			QAction* action = menuAction(&menu, {QStringLiteral("Hardware I/O"), QLatin1String(entry.label)});
+			QVERIFY2(action != nullptr, entry.label);
+			QCOMPARE(action->property("controlCommand").toString(), QLatin1String(entry.id));
+			action->trigger();
+			CommandForm* form = openForm();
+			QVERIFY2(form != nullptr, entry.label);
+			QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+				qPrintable(QStringLiteral("%1 prints the raw command id '%2'").arg(QLatin1String(entry.label), QLatin1String(entry.id))));
+			// The description may name the command in words itself (mixer.hardware_insert_ping does); the
+			// footer's "Command ID:" caption is what a person must not read.
+			for (QLabel* label : form->findChildren<QLabel*>())
+			{
+				QVERIFY2(!label->text().contains(QStringLiteral("Command ID:")), qPrintable(label->text()));
+			}
+			closeForms();
+		}
+	}
+
+	//! ... and the Hardware Insert dialog is still mixer.hardware_insert's own form: titled "Hardware Insert",
+	//! with its five arguments, so hiding the id took nothing away.
+	void theHardwareInsertFormIsTheCommandsOwnForm()
+	{
+		QMenu menu;
+		addHardwareMenu(&menu, m_channel);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Hardware I/O"), QStringLiteral("Hardware Insert...")});
+		QVERIFY2(entry != nullptr, "the Hardware I/O menu has no Hardware Insert entry");
+		entry->trigger();
+		CommandForm* form = openForm();
+		QVERIFY2(form != nullptr, "Hardware Insert... opened no command form");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Hardware Insert"));
+		for (const QString& key : {QStringLiteral("enabled"), QStringLiteral("send"), QStringLiteral("return"),
+			QStringLiteral("mix"), QStringLiteral("latency_frames")})
+		{
+			QVERIFY2(form->fields().contains(key), qPrintable(key));
+		}
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_HARDWARE_INSERT_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		closeForms();
 	}
 
 	void theMenuRendersThroughTheInsertAndTheFileMeasuresProcessed()
