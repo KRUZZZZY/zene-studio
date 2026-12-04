@@ -103,7 +103,40 @@ Notes on two environment facts seen this session:
 
 ## Self-check
 
-Answers to `submit_check.py`'s ASK items are recorded below after the check was run.
+`submit_check.py` printed `RESULT: PASS` (`submit-check-1.log`, exit 0). Its five ASK items:
+
+1. **The regression test FAILS with the product change reverted and PASSES with it.** Reverted with
+   `git apply -R .../logs/fix.patch` (exit 0), rebuilt (`build-proof-red-1.log`, both builds exit 0) and
+   ran `ctest -R '^EffectSelectDialogButtonsTest$'`: **exit 8**, `the Zene Studio filter button is 50 px
+   wide; its label needs 99 px` (`test-proof-red-1.log`). Restored with `git apply .../logs/fix.patch`
+   (exit 0), rebuilt (`build-proof-green-1.log`, exit 0), ran the same command: **exit 0**
+   (`test-proof-green-1.log`). The original RED run of the freshly written test is `test-red-1.log`
+   (exit 8) and its GREEN run is `test-green-2.log` (exit 0).
+2. **Deterministic: no wall-clock timing, no sleeps, no races.** The assertion compares the button the
+   constructor built with that button's own `sizeHint()` - the width `QStyle::sizeFromContents(CT_PushButton)`
+   derives from its text and the active font, i.e. the seam is the style itself, not a constant. The clicks
+   are `QTest::mouseClick(button, Qt::LeftButton, Qt::NoModifier, button->rect().center())` on the real
+   widget, and each step only calls `QCoreApplication::processEvents()` to drain the posted events - no
+   `QTimer`, no `qSleep`, no ordering assumption. The expected row list is derived from the rows the same
+   picker showed under "All", so the case holds for an empty catalogue and for a populated one instead of
+   depending on which plug-ins this build happened to produce.
+3. **The fix is at the cause and complete.** Both places that fixed that column's size are changed: the
+   favourites star (`src/gui/modals/EffectSelectDialog.cpp:127-128`) and the five format buttons built in
+   the loop (`:145-146`). Their siblings are untouched and consistent: `buttonLabels`/`buttonSearchString`
+   (`:117-118`) keep the same five labels and search strings, and the `clicked` handler that feeds
+   `m_model.setEffectTypeFilter(searchString)` is unchanged - the second test case clicks all five and holds
+   the visible rows to the types each names. `DualColumnFilterProxyModel` (`include/EffectSelectDialog.h:51-90`)
+   is unchanged. Nothing else in the tree builds this column: a `multi_grep` for `EffectSelectDialog.h`
+   across `src/**` matches only its own `.cpp`, and `src/gui/shell/DevicePicker.cpp:98` has its own format
+   labels without a fixed width.
+4. **No collateral damage.** No save format, project loader, limit or check is touched: the change is two
+   widget geometry calls in a constructor. The 50 px floor is kept (`setMinimumWidth(50)`), so a column
+   whose labels all fit inside 50 px renders exactly as before, and the row height is unchanged. No other
+   caller can be affected, because nothing else constructs the dialog (see "Other findings").
+5. **Verdict is FIXED**, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply. The evidence that the
+   defect was real is the pre-fix measurement the test failed with - 50 px wide against 99 px of label at
+   `src/gui/modals/EffectSelectDialog.cpp:145` (the old `setFixedSize(50, 50)`) - and its capture
+   `effect-picker-red-before-fix.png`, which shows the clipped labels.
 
 ## Other findings
 
