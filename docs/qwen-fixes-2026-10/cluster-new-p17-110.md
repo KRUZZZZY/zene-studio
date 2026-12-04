@@ -118,7 +118,7 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-110.r2/logs/` (`R`). 
 | 4b RED | `./DevicePanelTest theModulatorCardNamesTheChainItDrives theModulatorCardNamesTheTrackItDrives > R/test-06-red-cases.log 2>&1` | 1 |
 | 4b RED failure | `FAIL! ... 'panel.describe().value("modulators").toArray().contains(id)' returned FALSE. (the Devices panel reports no modulator for a track-only instrument route)` at `DevicePanelTest.cpp(1388)`; totals 3 passed, 1 failed | — |
 | 4b restore | `git apply R/fix2.patch` | 0 |
-| 4b GREEN rebuild | `cmake --build build --target zene DevicePanelTest -j4 > R/build-06-restored.log 2>&1` | 0 |
+| 4b GREEN rebuild | `ZENE_BUILD_GUARDED=1 cmake --build build --target zene DevicePanelTest -j4 > R/build-06-restored.log 2>&1` (see the guard note below) | 0 |
 | 4b GREEN | `./DevicePanelTest theModulatorCardNamesTheChainItDrives theModulatorCardNamesTheTrackItDrives > R/test-07-green-cases.log 2>&1` | 0 (`Totals: 4 passed, 0 failed`) |
 | GREEN family | `ctest -R '^DevicePanelTest$' --output-on-failure > R/test-08-green-family.log 2>&1` | 0 (`100% tests passed out of 1`) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > R/gates-01.log 2>&1` | 0 (`RESULT: PASS`, all eight rows PASS) |
