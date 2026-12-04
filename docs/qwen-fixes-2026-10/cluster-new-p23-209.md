@@ -29,8 +29,9 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-209.r1/logs`.
 | 015 | GREEN with guard | `./PerformViewTest failedSetlistReadKeepsLastKnownSetlist` (build/tests) | `015-green-guard-restored.log` | 0 |
 | 016 | Family after restore | `ctest -R '^PerformViewTest$' --output-on-failure` (build/tests) | `016-green-ctest.log` | 0 |
 | 009 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `009-feature-check.log` | 0 |
+| 018 | Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-209` | `018-submit-check.log` | 0 |
 
-`009-feature-check.log`: `RESULT: PASS`, every gate PASS, `EXIT=0`. `git status --short` was empty after 013.
+`009-feature-check.log`: `RESULT: PASS`, every gate PASS, `EXIT=0`. `git status --short` was empty after 013. `018-submit-check.log`: every mechanical item PASS, `RESULT: PASS - submit`, `EXIT=0`; its five ASK items are answered in the Self-check below.
 
 ## Regression matrix
 
