@@ -128,7 +128,9 @@ reaches the finding's state; its 466 px width is the editor's own minimum, reach
 - **The test is deterministic.** No wall clock, no sleeps, no threads: `QWidget::resize()` delivers the resize event
   synchronously, `ShellOverflowRow::resizeEvent` -> `refit()` runs in it, `QLayout::activate()` places the children,
   and the oracle is the row's `fitting()` plus the widgets' geometry and the `QSpacerItem` size hints. The row lives
-  in a host with no layout, so no second pass of the parent layout can move it.
+  in a host with no layout, so no second pass of the parent layout can move it. The GUI case is deterministic the
+  same way: a bounded loop of `resize()` + `processEvents()` (no sleep, timer or thread) that ends at the editor's
+  own minimum width, and the same geometry/size-hint oracle read synchronously afterwards.
 - **The fix is at the cause and complete; callers and siblings checked.** The gap is the cause: it is now collapsible
   data (`m_gaps`) the fitting can give up, and the minimum stops claiming it. The two paths into `shelloverflow::fit()`
   were checked: `ShellOverflowRow::refit()` (fixed, `ShellOverflow.cpp:223`) and `ShellHeader::refit()`
