@@ -3210,6 +3210,10 @@ tests/src/gui/FileBrowserPreviewTeardownTest.cpp
 tests/src/gui/StemSplitBackgroundTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
 tests/src/gui/XyPadPairTest.cpp
+# cluster new-p9-544 (2026-12-04): tests/src/gui/XyPadWindowShortcutTest.cpp - the fork-NEW regression for the XY
+# pad claiming its own keys (arrows, Home / End, Ctrl+Shift+L) at an axis end over a window shortcut, split out of
+# XyPadPairTest.cpp so that file stays inside the file-length ratchet it already sits under.
+tests/src/gui/XyPadWindowShortcutTest.cpp
 tests/src/plugins/HydrogenImportLocalFileMngTest.cpp
 tests/src/plugins/ZynNoteOffTest.cpp
 tests/src/plugins/ReverbSCRawProcessingTest.cpp
