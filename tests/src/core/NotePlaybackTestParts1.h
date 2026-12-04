@@ -474,6 +474,55 @@ void NotePlaybackTest::aLoopWrapIsAPassAndASeekBackIsNot() {
 	song->stop();
 	timeline.setLoopEnabled(false);
 }
+void NotePlaybackTest::aSeekPastALoopedClipsEndIsNotAPass() {
+	oneNote();  // one clip with one note: the clip is what plays, and it plays its own loop
+	Song* song = Engine::getSong();
+	// The piano roll's play button plays the clip with its own loop (Song::playMidiClip(clip, true)),
+	// so the clip's own bounds - not the timeline's loop points - are the loop in force.
+	Timeline& clipTimeline = song->getTimeline(Song::PlayMode::MidiClip);
+	clipTimeline.setLoopEnabled(false);
+	const tick_t clipStart = -m_clip->startTimeOffset().getTicks();
+	const tick_t clipEnd = m_clip->length().getTicks() - m_clip->startTimeOffset().getTicks();
+	QVERIFY(clipEnd > clipStart);
+	// A failing comparison returns before the last lines: the guard stops the transport and leaves the
+	// clip loop off, so the tests that run after this one start from a stopped, unlooped transport.
+	struct RestoreTransport
+	{
+		Song* song;
+		Timeline& clipTimeline;
+		~RestoreTransport()
+		{
+			song->stop();
+			clipTimeline.setLoopEnabled(false);
+		}
+	} restore{song, clipTimeline};
+	song->setPlayPos(clipStart, Song::PlayMode::MidiClip);
+	MidiPlayback::instance().stopped();  // a start, as after a stop: the pass counts from here
+	song->playMidiClip(m_clip, true);
+	QVERIFY(song->playMode() == Song::PlayMode::MidiClip);
+	Engine::audioEngine()->renderNextPeriod();
+	const auto before = song->loopWraps();
+	QCOMPARE(MidiPlayback::instance().pass(), 0);
+	// The piano roll's marker drag seeks this timeline (TimeLineWidget::mouseMoveEvent ->
+	// m_timeline->setTicks), here to a tick past the clip's end while the clip loops.
+	song->setPlayPos(clipEnd + 24, Song::PlayMode::MidiClip);
+	Engine::audioEngine()->renderNextPeriod();
+	// The correction lands on a tick boundary, which can fall in a later period.
+	for (int period = 0; period < 64 && song->getPlayPos().getTicks() >= clipEnd; ++period)
+	{
+		Engine::audioEngine()->renderNextPeriod();
+	}
+	QVERIFY(song->getPlayPos().getTicks() < clipEnd);  // back inside the clip's loop
+	QCOMPARE(song->loopWraps(), before);              // a seek is not a wrap (include/Song.h loopWraps)
+	QCOMPARE(MidiPlayback::instance().pass(), 0);    // nor a pass, so a recurrence stays on pass 0
+	// A tick that PLAYS on to the clip's end is still a wrap, and still exactly one pass.
+	for (int period = 0; period < 4000 && song->loopWraps() == before; ++period)
+	{
+		Engine::audioEngine()->renderNextPeriod();
+	}
+	QCOMPARE(song->loopWraps(), before + 1);
+	QCOMPARE(MidiPlayback::instance().pass(), 1);
+}
 void NotePlaybackTest::aLoopWrapCountPassesTheThirtyTwoBitLimit() {
 	oneNote();
 	Song* song = Engine::getSong();
@@ -504,3 +553,4 @@ void NotePlaybackTest::aLoopWrapCountPassesTheThirtyTwoBitLimit() {
 	QCOMPARE(static_cast<std::uint64_t>(song->loopWraps()), limit + 1);
 	QCOMPARE(MidiPlayback::instance().pass(), 1);
 }
+
