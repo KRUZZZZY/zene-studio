@@ -59,8 +59,13 @@ since this session adds a report only.
 
 ## Self-check
 
-Answers are filled in after running `submit_check.py`; see the end of this section.
+`submit_check.py` (submit-check-1.log, EXIT=0) printed `RESULT: PASS` with five ASK items, answered here.
 
+- Red/green: with the fix reverted the test fails (ctest EXIT=8, `NoteShapeValidationTest.cpp:297`); with it, EXIT=0 (table above).
+- Deterministic: the test calls the handler through the registry with fixed values (2147483648.0, 2.5, 12) and checks note keys and velocities. There are no timers, sleeps, threads or clocks.
+- Cause and siblings: the cause is the `toInt()` narrowing at the only reader of `transform_where`'s `amount`. Every other `"amount"` in `src/core/` (ControlCommandsDeviceParams.cpp, ControlCommandsMixerRoutes.cpp, ...) is a `double` for a different command and has no `toInt()`. `note.select_where` shares `filterFrom` but takes no `amount`. The other transform commands (`note.transpose`, `note.velocity_offset`) are separate handlers that this finding does not name; I did not audit them.
+- Collateral damage: only a non-number, a fraction, or a value outside int is newly refused. Every in-range whole amount behaves as before, and the clamps in `NoteTransform.cpp:98-106` still apply. Nothing is saved or loaded by this path.
+- ALREADY-FIXED evidence: the code citations in the first table, plus `4e288ecb5d` being an ancestor of HEAD.
 - Realtime: nothing changed; `transformWhere` is a control-thread handler, not audio-thread code.
 - Undo: unchanged; validation happens before `checkpointNoteEdit`, so a refused amount takes no undo step
   (the test asserts no note moved).
