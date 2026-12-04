@@ -25,6 +25,7 @@
 #include "ClapEffectControlDialog.h"
 
 #include <QGridLayout>
+#include <QLabel>
 #include <QPalette>
 #include <QVBoxLayout>
 
@@ -52,6 +53,18 @@ ClapEffectControlDialog::ClapEffectControlDialog(ClapEffectControls* controls) :
 	grid->setSpacing(6);
 	layout->addLayout(grid);
 	fillClapKnobGrid(grid, controls->paramModels(), this, tr("This plug-in has no visible parameters."));
+	// cluster new-p17-248: a plug-in that loaded but could not be prepared (it refused activate()) says so
+	// here, under its knobs, instead of looking like a working effect.
+	auto* status = new QLabel(this);
+	status->setObjectName(QStringLiteral("clapPrepareStatus"));
+	status->setWordWrap(true);
+	layout->addWidget(status);
+	const auto refreshStatus = [controls, status] {
+		const QString error = controls->prepareError();
+		status->setText(tr("The plug-in cannot process audio: %1").arg(error));
+		status->setVisible(!error.isEmpty());
+	};
+	refreshStatus();
 	// R4.4: the plug-in's own editor, beside the generic knobs, through plugin.editor_open.
 	layout->addWidget(makeNativeEditorButton(controls->effect(), this));
 
@@ -61,6 +74,10 @@ ClapEffectControlDialog::ClapEffectControlDialog(ClapEffectControls* controls) :
 	// W6: a parameter rescan rebuilt the models - the knobs follow (names, ranges, added and removed ones).
 	connect(controls, &ClapEffectControls::parametersChanged, this, [this, controls, grid] {
 		fillClapKnobGrid(grid, controls->paramModels(), this, tr("This plug-in has no visible parameters."));
+		setFixedSize(sizeHint());
+	});
+	connect(controls, &ClapEffectControls::prepareStatusChanged, this, [this, refreshStatus] {
+		refreshStatus();
 		setFixedSize(sizeHint());
 	});
 }

@@ -41,6 +41,7 @@ ClapEffectControls::ClapEffectControls(ClapEffect* effect) :
 	m_params(effect->plugin(), this)
 {
 	m_params.sync();
+	m_announcedPrepareError = effect->prepareError();
 
 	m_pollTimer = new QTimer(this);
 	m_pollTimer->setInterval(100);
@@ -51,6 +52,18 @@ ClapEffectControls::ClapEffectControls(ClapEffect* effect) :
 auto ClapEffectControls::modelForParam(std::uint32_t id) -> ClapParamModel*
 {
 	return m_params.modelFor(id);
+}
+
+auto ClapEffectControls::prepareError() const -> QString
+{
+	return m_effect->prepareError();
+}
+
+void ClapEffectControls::announcePrepareStatus()
+{
+	if (m_effect->prepareError() == m_announcedPrepareError) { return; }
+	m_announcedPrepareError = m_effect->prepareError();
+	emit prepareStatusChanged();
 }
 
 void ClapEffectControls::poll()
@@ -69,6 +82,7 @@ void ClapEffectControls::poll()
 	// A latency change the plug-in reported (clap_host_latency.changed) may have been made on its own
 	// thread; this is the control thread that re-reads it and lets the chain re-align.
 	m_effect->refreshLatencyIfChanged();
+	announcePrepareStatus();
 	if (m_params.sync())
 	{
 		emit parametersChanged();

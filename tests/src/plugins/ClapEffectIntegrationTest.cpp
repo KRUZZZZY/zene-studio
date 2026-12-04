@@ -99,6 +99,7 @@ private slots:
 	void testReadOnlyParametersAreReportedReadOnly();
 	void testAProcessingErrorFallsBackToDryAudio();
 	void testScanFailuresAreReported();
+	void testARefusedActivationIsReportedInTheEffectsStatus();
 
 private:
 	auto makeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key;
@@ -1030,6 +1031,8 @@ void ClapEffectIntegrationTest::testScanFailuresAreReported()
 		qPrintable(QStringLiteral("the scan reported %1 warning(s), none naming %2 and its typed reason: %3")
 			.arg(reported.size()).arg(moduleName, reported.join(QStringLiteral(" | ")))));
 }
+
+#include "ClapEffectPrepareErrorTest.h"
 
 } // namespace lmms
 

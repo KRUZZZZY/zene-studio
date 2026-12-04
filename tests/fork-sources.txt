@@ -3200,6 +3200,8 @@ tests/src/plugins/CarlaParamFloatModelTest.cpp
 tests/src/plugins/ClapInstrumentViewTest.cpp
 # cluster new-p15-293: direct fixture regressions for CLAP instrument state, event counts and reactivation.
 tests/src/plugins/ClapTestInstrumentUnitTest.cpp
+# cluster new-p17-248: refused-activation status regression, split from ClapEffectIntegrationTest.cpp.
+tests/src/plugins/ClapEffectPrepareErrorTest.h
 tests/src/gui/DelayControlsDialog.h
 tests/src/gui/EqFader.h
 tests/src/gui/TrackAddRoutingTest.cpp
