@@ -48,8 +48,20 @@ See the logs in `/home/kruzzzzy/.config/kads/zene/state/runs/2068.r1/logs/` (`bu
 
 ## Self-check
 
-No ASK items were raised before this report was written; see the `submit_check.py` result at the end of the
-session. No skips were added to the test. The test case is small (CCN 1).
+- **Red/green with the fix reverted:** not applicable. The verdict is FALSE-POSITIVE and there is no product
+  change, so there is no fix to revert. The test passes on the unchanged product code (ctest `100% tests passed`,
+  `test-2.log`; the build helper reported EXIT=0 for both build and test).
+- **Deterministic:** yes. No timers, sleeps or threads. It drives `range.set`, `range.delete` and `control.undo`
+  through `ControlRegistry::invoke` on fixed tick values (`Bar = 192`) and compares clip spans.
+- **Cause and siblings:** no fix was made. The only caller of `rippleOthers` is `deleteRange`
+  (`ControlCommandsRange.cpp:258`). Every other range edit goes through `beginEdit` (`:105`), and the registry
+  merge (`ControlRegistry.cpp:541`) applies to all of them equally.
+- **Collateral damage:** none. No product file, saved-data format or limit was touched.
+- **FALSE-POSITIVE contract:** `ControlRegistry.cpp:487` (mark) and `:541` (`mergeCheckpointsSince`), plus
+  `ProjectJournal.cpp:367-426` (`mergeCheckpointsFrom`, earliest capture per object wins, one `CheckPoint`
+  pushed). Undo behaviour was also confirmed by the test.
+
+No skips were added to the test, and the new case has CCN 1.
 
 ## Delegation
 
