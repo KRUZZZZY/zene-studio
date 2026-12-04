@@ -514,11 +514,12 @@ namespace
 {
 
 //! The attribute values of \a attributes that identify a hosted plugin: every
-//! attribute but "name", which is only the display name a host last read.
+//! attribute but display metadata ("name" and VST2 "maker").
 Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap identityOf(
 	Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap attributes)
 {
 	attributes.remove(QStringLiteral("name"));
+	attributes.remove(QStringLiteral("maker"));
 	return attributes;
 }
 

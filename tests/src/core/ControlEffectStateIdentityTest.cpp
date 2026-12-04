@@ -169,6 +169,16 @@ private slots:
 		QVERIFY2(clapResult.ok, qPrintable(clapResult.errorMessage));
 	}
 
+	void restoreAcceptsChangedVst2Maker()
+	{
+		Key saved = makeKey(QStringLiteral("/plugins/Gain.so"), QStringLiteral("uniqueid"), QStringLiteral("123"));
+		Key target = saved;
+		saved.attributes.insert(QStringLiteral("maker"), QStringLiteral("Old vendor"));
+		target.attributes.insert(QStringLiteral("maker"), QStringLiteral("New vendor"));
+		const ControlResult result = restoreAcross(saved, target);
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+	}
+
 	//! A state file written before hosted_file and the embedded key existed still loads.
 	void restoreAcceptsADocumentWithoutTheNewIdentity()
 	{
