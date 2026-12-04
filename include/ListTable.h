@@ -53,7 +53,9 @@ struct ListRow
  *    command's order: chronological revisions stay chronological until asked otherwise); addSortMenu() offers
  *    the same from the keyboard;
  *  - row actions from the keyboard: Enter (or a double-click) is rowActivated - the list's primary action -
- *    and the Menu key, Shift+F10 or a right-click is rowMenuRequested, for the row's actions.
+ *    and the Menu key, Shift+F10 or a right-click is rowMenuRequested, for the row's actions;
+ *  - columns: each one as wide as the cells it shows, so a whole ISO time or path reads rather than eliding into
+ *    the style's default width, the last one taking the window's free width.
  *  Rows are addressed by their DATA index - their place in the list setRows() was given - never by where a
  *  sort or a find has put them, so an action always reaches the row the user chose. */
 class LMMS_EXPORT ListTable : public QTableWidget
