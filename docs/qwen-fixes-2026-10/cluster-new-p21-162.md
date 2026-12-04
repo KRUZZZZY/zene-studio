@@ -95,6 +95,8 @@ All commands were run in this worktree, `/home/kruzzzzy/Documents/AI_KOS_PROJECT
 
 No build and no ctest were run: no compiled file changed, so the built `zene` in `build/` is the same binary the finding was filed against. I did not run the GUI harness either, because there is no `src/gui` change to demonstrate. The verdict rests on the code and contract citations above, which are static and deterministic.
 
+Re-run after this report was staged and then committed: `python3 .../feature_check.py <worktree>` with the report in the working tree — `gate-2.log`, EXIT 0, `RESULT: PASS`, all eight rows PASS (the same table as `gate-1.log`, now with 1 changed file). The report was committed as `8490ba7147`; `git status --porcelain` printed nothing after it. `submit_check.py` at that commit: `submit-1.log`, EXIT 0, `RESULT: PASS - submit` (commits on the branch PASS, working tree clean PASS, report PASS, "tests added or changed" PASS as `claim-only closure`, gates PASS). The proof manifest is `logs/proof.json`, naming that commit and the three code references above.
+
 ## Self-check
 
 Answers to `submit_check.py`'s ASK list for this unit (`RESULT: PASS - submit`, EXIT 0, log `submit-1.log`):
