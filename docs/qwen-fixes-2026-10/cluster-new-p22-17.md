@@ -263,6 +263,11 @@ Nothing on the load path changed — the `<connection>` attributes (`softtakeove
 skips the write when it would be a no-op). No limit or range was added; the one comparison introduced
 (`std::clamp` on an explicit `target`) copies the clamp `setSoftTakeoverTarget()` already applied, so no
 caller that legitimately exceeded the range is rejected — the value is stored exactly as before.
+The round-2 channel clause is a *widening* of the change decision, never a new refusal: a control whose
+output channel deliberately differs from its input channel (a user pointing the LED at another channel)
+is still realigned by `setFeedbackEnabled(true)` exactly as it was before round 1 — that call was always
+made — and the only difference is that it is again recorded as the change it is. So the guard cannot turn
+a state-changing call into a no-op; it can only stop recording calls that change nothing.
 `ControllerSurfaceTest` (`SoftTakeoverChangesAreUndoneByControlUndo`,
 `SurfaceFlagsSurviveTheProjectRoundTrip`, `FeedbackIsAMeasuredWriteToTheOutputClient`) and
 `ControllerMappingEditorTest` (which drives the Soft Takeover On row and re-reads the row) pass unchanged.
