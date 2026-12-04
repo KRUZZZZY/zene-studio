@@ -188,6 +188,25 @@ const QHash<QString, const char*>& descriptionWordings()
 			"refused, unless Allow feedback sends is on; when it is accepted, the reply says the loop is running "
 			"with its delay compensation suspended, and the interface warns you of the delay. Undo reverses this in "
 			"one step.")},
+		// gui-1204-session-record-options-dialogs-t03: the Record menu's Count-In and Pre-Roll... form. Its registry
+		// text quotes the argument keys, reads out the reply's scope fields and names the config file; a musician
+		// setting up a pass reads the count-in, the pre-roll, what each record mode keeps and the undo instead.
+		{QStringLiteral("transport.record_options"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"A recording pass can start before the play position: a count-in clicks that many bars first, and a "
+			"pre-roll plays that many bars without the click, so audio is captured only from the play position. "
+			"Record Mode decides what the pass keeps. Overdub adds to what is already there - for audio it mixes "
+			"the new pass into the clip, so the earlier audio stays audible. Replace takes out the notes the new "
+			"pass covers, at any pitch, and keeps the controller lanes and the automation; for audio the new pass "
+			"replaces what the clip held. Keep History keeps an audio pass as take lanes beside the earlier audio, "
+			"the new one in front, so Next Take Here chooses another. A setting left alone keeps its value. A "
+			"preference for this installation, not the project. Undo reverses a change in one step.")},
+		// gui-1204-session-record-options-dialogs-t03: the Record menu's Metronome Sound and Level... form, whose
+		// registry text names the sound values as wire words and switches the click on by another command id.
+		{QStringLiteral("transport.metronome_options"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"How the metronome clicks: its level, the accent on the first beat of the bar, and the sound - classic, "
+			"rim, clave or stick. With Record Only on, the click is heard only while recording, and a count-in "
+			"clicks either way; the metronome button on the transport switches the click on and off. A preference "
+			"for this installation, not the project. Undo reverses a change in one step.")},
 	};
 	return wordings;
 }
