@@ -188,6 +188,30 @@ const QHash<QString, const char*>& descriptionWordings()
 			"refused, unless Allow feedback sends is on; when it is accepted, the reply says the loop is running "
 			"with its delay compensation suspended, and the interface warns you of the delay. Undo reverses this in "
 			"one step.")},
+		// gui-1204-session-a-mastering-run-t03: Auto-Master's form. Its registry text is the run's spec - the
+		// folder key, the status answer's own keys, the refusal's error kind - which is what the control
+		// surface and MCP need, and what a person reading the dialog should not have to know. The same facts,
+		// said to the musician who runs it: the work, the folder, what undo takes back, and no wire key.
+		{QStringLiteral("mastering.run"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Auto-master the session: render the mix once, then branch every candidate of the engine's own "
+			"candidate set off that one render - one wav per candidate into the folder you choose - and "
+			"measure each with the BS.1770-4 meter: integrated loudness, the loudest 3 s window, measured "
+			"true peak and crest factor, plus the residual against that candidate's named target and its "
+			"loudness and true-peak verdicts. The folder is required and must be an absolute path. The "
+			"session is not modified: the run renders a copy of it, so nothing in the project changes. The "
+			"render starts at once and what comes back is the acknowledgement, not the result - the window "
+			"stays usable while the render goes on. The measurements, the files it wrote and how many "
+			"renders it cost appear in Project Tools > Mastering Report... when it finishes, and a run that "
+			"fails says why there. A second run while one is going is refused rather than queued. Undo "
+			"takes the files this run created back out and writes back the revisions the folder already "
+			"held, byte for byte (bounded at 64 MiB of pre-existing wav files - beyond that the run is "
+			"refused rather than performed with no way back), and the undo step is recorded when the run "
+			"finishes, so undo must not be asked to take a run back before then. Names no best candidate: "
+			"there is no validated preference scorer, so the choice is yours. Two optional labels, the "
+			"genre and the delivery target, record a choice: the accepted genres come from the mastering "
+			"candidate list, and the delivery target must be one of the names it lists. Both are kept on "
+			"the run and on every candidate row, and they are labels only - they change neither the "
+			"candidate set, nor its measurements, nor which candidate is preferred.")},
 	};
 	return wordings;
 }
@@ -547,6 +571,15 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 	return text;
 }
 
+//! True for a reply key that is not a line of the person's answer: the nested "summary" object is read
+//! first (resultSummary). Auto-Master's `poll` route is for clients; its note tells a person where to
+//! find the result instead. Other commands keep their existing summaries.
+bool isReplyBookkeeping(const QString& key, const QJsonValue& value)
+{
+	if (key == QLatin1String("poll") && value.toString() == QLatin1String("mastering.get_state")) { return true; }
+	return key == QLatin1String("summary") && value.isObject();
+}
+
 } // namespace
 
 QString resultSummary(const QJsonObject& result, int maxLines)
@@ -570,7 +603,7 @@ QString resultSummary(const QJsonObject& result, int maxLines)
 	}
 	for (auto it = result.begin(); it != result.end(); ++it)
 	{
-		if (it.key() == QLatin1String("summary") && it.value().isObject()) { continue; }
+		if (isReplyBookkeeping(it.key(), it.value())) { continue; }
 		add(it.key(), it.value());
 	}
 	if (truncated) { lines.append(QStringLiteral("…")); }
