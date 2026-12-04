@@ -62,9 +62,13 @@ judgement, because it is one function shared by every caller. No product code wa
   `b34f580c14` ("0.5.0 W3: ... fixes from the reviews of the four agent lanes"), and that
   commit *introduced* `knowsIcon` already carrying the `name.isEmpty() ||` clause (visible in
   `git show b34f580c14 -- include/TrackLooks.h`).
-- Before that commit the handler had no icon-name check at all, so `""` was accepted then too.
-  There is therefore no revision on this branch in which `track.set_icon` refused `""`; this is
-  not an ALREADY-FIXED either, the reported behaviour never existed.
+- Before that commit the handler had no icon-name check at all: `git show b34f580c14^:src/core/ControlCommandsTrackLooks.cpp`
+  shows `setIcon` with only the 40-character gate, so `""` was accepted then too, and the
+  same commit's diff (`git show b34f580c14 -- src/core/ControlCommandsTrackLooks.cpp`) adds
+  the `knowsIcon` gate while `git show b34f580c14 -- include/TrackLooks.h` adds
+  `knowsIcon` already carrying the `name.isEmpty() ||` clause. There is therefore no revision
+  on this branch in which `track.set_icon` refused `""`; this is not an ALREADY-FIXED either,
+  the reported behaviour never existed.
 
 ### Runtime proof against the real binary
 
@@ -192,6 +196,8 @@ registration entry, so the complexity and file-length rows have nothing new to j
   test function.
 - `src/core/ControlCommandsTrackLooks.cpp:182` records an undo step and `:183` marks the song
   modified even when the icon did not change (setting `""` on a track with no icon, or setting
-  the icon it already has). `set_visible` (`:155-162`) and `set_color` skip the step when the
-  value is unchanged. That is a real inconsistency, but it is not the reported finding and
+  the icon it already has). `set_visible` guards on a real change with
+  `if (after != before)` (`:155`) and reports `changed`; `track.set_color` records its step
+  unconditionally too (`:141-142`), so `set_icon` matches its colour sibling and differs only
+  from `set_visible`. That is a real inconsistency, but it is not the reported finding and
   changing it would alter undo behaviour outside this job, so it is reported, not fixed.
