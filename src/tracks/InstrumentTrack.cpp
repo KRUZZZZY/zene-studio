@@ -43,6 +43,7 @@
 #include "NoteRandom.h"
 #include "PatternStore.h"
 #include "PatternTrack.h"
+#include "PluginInstantiationFailure.h"
 #include "Pitch.h"
 #include "Song.h"
 #include "MissingDevices.h"
@@ -1550,13 +1551,14 @@ bool requestWasMet(const Instrument* candidate, const QString& request)
  *  stream of the instrument that must survive for the duration of each step (retainStreamOf). The candidate's latency
  *  is likewise held on the instrument (Instrument::lastReportedLatencyFrames) and published when it is adopted. */
 Instrument * InstrumentTrack::loadInstrument(const QString & _plugin_name,
-	const Plugin::Descriptor::SubPluginFeatures::Key *key, bool keyFromDnd)
+	const Plugin::Descriptor::SubPluginFeatures::Key *key, bool keyFromDnd, bool* refused)
 {
 	if(keyFromDnd)
 		Q_ASSERT(!key);
 
+	if (refused != nullptr) { *refused = false; }
 	Instrument * candidate = trialInstrument(_plugin_name, key, keyFromDnd);
-	if (candidate == nullptr) { return refuseLoad(); }
+	if (candidate == nullptr) { return refuseLoad(refused); }
 
 	adoptInstrument(candidate);
 	setName(m_instrument->displayName());
@@ -1576,6 +1578,9 @@ Instrument * InstrumentTrack::trialInstrument(const QString & name,
 	Instrument * candidate = Instrument::instantiate(name, this, key, keyFromDnd);
 	if (requestWasMet(candidate, name)) { return candidate; }
 
+	// The candidate's own reason (a hosted plug-in's binary that is not installed) is the caller's refusal text.
+	const QString why = candidate != nullptr ? candidate->unavailableReason() : QString();
+	if (!why.isEmpty()) { pluginload::noteInstantiationFailure(why); }
 	delete candidate;
 	// Whatever stream the refused candidate registered and did not take away again goes too; the live one is retained.
 	Engine::audioEngine()->removePlayHandlesOfTypes(this, PlayHandle::Type::InstrumentPlayHandle);
@@ -1606,8 +1611,9 @@ void InstrumentTrack::adoptInstrument(Instrument * candidate)
 
 
 
-Instrument * InstrumentTrack::refuseLoad()
+Instrument * InstrumentTrack::refuseLoad(bool* refused)
 {
+	if (refused != nullptr) { *refused = true; }
 	// The answer is the instrument the track has after the call, as it always was: the kept one, never a null that a
 	// caller would dereference (the file browser and the instrument window load a file into it). A track that has no
 	// instrument at all has nothing to keep and gets the empty placeholder a project with an unavailable device opens

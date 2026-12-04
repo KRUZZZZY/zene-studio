@@ -137,7 +137,9 @@ InstrumentTrack* buildPad(const Pad& pad, TrackFolder* folder, int bus, Built* b
 	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
 	if (track == nullptr) { return nullptr; }
 	// The sample before the name: the sampler names a track after the first file it loads.
-	if (Instrument* sampler = track->loadInstrument(drumPadSampler())) { sampler->loadFile(pad.sample); }
+	bool refused = false;
+	Instrument* sampler = track->loadInstrument(drumPadSampler(), nullptr, false, &refused);
+	if (sampler != nullptr && !refused) { sampler->loadFile(pad.sample); }  // Q050-359: nothing loads into a refusal's answer
 	track->setName(pad.name);
 	track->baseNoteModel()->setValue(pad.key);
 	track->mixerChannelModel()->setValue(channel);

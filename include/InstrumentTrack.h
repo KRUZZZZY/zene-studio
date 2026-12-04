@@ -280,10 +280,15 @@ public:
 	 *  instrument - never null, so a caller that loads a file into the result cannot dereference a null. A track
 	 *  with no instrument at all has nothing to keep: it gets the empty placeholder (descriptor "dummy"), which is
 	 *  the answer, as it always was. A caller tells a refusal by what it got: its descriptor name is not the one
-	 *  it asked for. An empty name asks for the placeholder and is honoured. */
+	 *  it asked for. An empty name asks for the placeholder and is honoured.
+	 *
+	 *  The answer alone cannot tell a refusal from a success - the kept instrument may be of the very module that
+	 *  was asked for (two CLAP or VST3 devices share one module name) - so a caller that must know passes
+	 *  @a refused: it is set to true exactly when the load was refused (the answer is then the instrument the
+	 *  track already had, and nothing may be loaded into it on the request's behalf), false otherwise. */
 	Instrument * loadInstrument(const QString & _instrument_name,
 				const Plugin::Descriptor::SubPluginFeatures::Key* key = nullptr,
-				bool keyFromDnd = false);
+				bool keyFromDnd = false, bool* refused = nullptr);
 
 	/*! Q050-359: while a load is in flight, the play handles of @a instrument survive this track's removal sweeps
 	 *  (AudioEngine::removePlayHandlesOfTypes -> InstrumentPlayHandle::isFromTrack). A hosted instrument registers
@@ -481,7 +486,7 @@ private:
 	Instrument * trialInstrument(const QString & name, const Plugin::Descriptor::SubPluginFeatures::Key* key,
 		bool keyFromDnd);
 	void adoptInstrument(Instrument * candidate);
-	Instrument * refuseLoad();
+	Instrument * refuseLoad(bool* refused);
 	//! Q050-359: the instrument whose play handles retainStreamOf() keeps out of this track's removal sweeps.
 	std::atomic<const Instrument*> m_retainedStreamOwner{nullptr};
 
