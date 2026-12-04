@@ -132,9 +132,9 @@ Both green pictures were opened and read this session.
 
 ## Files committed
 
-- `src/gui/CommandPalette.cpp` (+18/-7: `defaultArguments`)
-- `include/CommandPalette.h` (+5/-6: the documented contract of the two palette entry points)
-- `tests/src/gui/CommandPaletteTest.cpp` (+86/-73: the new fake and slot, plus a formatting compaction)
+- `src/gui/CommandPalette.cpp` (+13/-5: `requiredFromSelection()` becomes `defaultArguments()`, both call sites renamed)
+- `include/CommandPalette.h` (+6/-5: the documented contract of the two palette entry points)
+- `tests/src/gui/CommandPaletteTest.cpp` (+67/-63: the new fake and slot, plus a formatting compaction)
 - `docs/qwen-fixes-2026-10/cluster-new-p14-453.md`
 
 No file is new: the two product files and the test are already fork-NEW sources in `tests/fork-sources.txt`, and
@@ -145,8 +145,9 @@ the whole-tree manifest already carries them (`tests/all-sources.txt`), so neith
 **On the compaction.** The new slot and its fake pushed `tests/src/gui/CommandPaletteTest.cpp` from 498 to 529
 code lines, over the 500-line ratchet, which does not grandfather this file (`gate-filelength-1.log`). The file
 is back to 496 code lines by joining statement pairs onto single lines and moving one `if` body onto its
-condition line - formatting only, no slot, assertion, message or string changed, and the whole suite (22 slots)
-is green in `test-10-green.log` and `test-11-green-family.log`.
+condition line - formatting only, no slot, assertion, message or string changed, and the whole suite is green
+(`test-10-green.log`, `CTEST_EXIT=0`; 22 Qt slots = 20 test slots plus `initTestCase`/`cleanupTestCase`, as the
+red run's `Totals: 21 passed, 1 failed` counts them) and so is its family (`test-11-green-family.log`).
 
 ## Self-check
 
