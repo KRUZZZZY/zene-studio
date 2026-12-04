@@ -91,6 +91,11 @@ argument.
 
 ## Self-check
 
+- Red/green: with the product change reverted, the test FAILS (step 4b: `ctest -R InputChannelRingTest`, EXIT=8, test-3-4b-red.log). With the change applied it PASSES (EXIT=0, test-4-4b-green.log). The earlier RED/GREEN pair gave the same result (EXIT=8 / EXIT=0).
+- Deterministic: no threads, sleeps or clock reads. The race interleaving (consumer reads `channels()`, then the producer runs `adoptWidth(8)` + `writeBlock`, then the consumer runs `read()`) is played in that order on one thread with fixed values (ring 16 frames, width 2 to 8, 4 frames, values 1..32, sentinel -1234). The seam is the `readInto` helper.
+- Fix at the cause and complete: the bound is inside `read()` itself. Every caller was checked: `AudioWideInputStage::drain` (`src/core/AudioWideInputStage.cpp:122`) is the only production caller, and fff finds no other user of the ring. The producer-side siblings, `writeBlock` (bounded by the ring's own storage) and `adoptWidth` (bounded by `maxChannels`), do not write into caller memory. The old 3-argument form no longer compiles, so no caller can be left on it.
+- No collateral damage: no saved data, commands or undo are involved. Drain's buffer is `maxChannels * capacityFrames` and it reads at most `capacityFrames` frames, so the new bound never cuts a production read short. CapturePublisherTest passes (EXIT=0).
+- Verdict is FIXED (REAL), not ALREADY-FIXED or FALSE-POSITIVE. The evidence for the defect is the old contract at `include/InputChannelRing.h:137-161` on base 8e48d6bd35.
 - Registration: there are no new product files. `include/InputChannelRing.h` and `src/core/AudioWideInputStage.cpp` are fork files (`tests/fork-sources.txt:1233` and `:1709`), so they need no upstream-modifications entry. The fork-sources gate passed (gates-1.log).
 - Skips: none. The new slots contain no QSKIP or QEXPECT_FAIL.
 - Complexity and file length: the gate reports "no new item in your files". The test file is about 165 lines and the header is about 240.
