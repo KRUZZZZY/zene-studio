@@ -66,7 +66,7 @@ nothing to make consistent:
 `export.preset_list` builds each entry with `controlExportPresetJson(preset, true)`
 (`src/core/ControlCommandsExportPresets.cpp:205`), so its entries carry `bytes` and `sha256` too; the existing
 `RenderPresetMenuTest::aDetailedPresetListingCarriesTheDocumentHash`
-(`tests/src/gui/RenderPresetMenuTest.cpp:184-193`) already compares a listing entry's `bytes` with the file, and it
+(`tests/src/gui/RenderPresetMenuTest.cpp:185-190`) already compares a listing entry's `bytes` with the file, and it
 could not pass if the builder omitted the field.
 
 No product code changed: `git status` shows only this report.
