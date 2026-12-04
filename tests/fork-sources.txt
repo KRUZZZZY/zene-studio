@@ -4326,6 +4326,7 @@ tests/src/gui/SafeStartPromptTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f.md
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/AccessibleShellSizingTest.cpp
+tests/src/gui/AccessibleWindowHeightTest.cpp
 tests/control-accessible-shell.py
 # cluster gui-1129-session-a-accessibility-knob-keyboard (2026-11): a shell panel popped out of the bottom region
 # kept its docked place with the window's lower controls below the screen - the pop-out is fitted to the screen
