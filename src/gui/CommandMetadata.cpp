@@ -547,6 +547,17 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 	return text;
 }
 
+//! True for a reply key that is not a line of the person's answer: the nested "summary" object is read
+//! first (resultSummary), and `poll` names the command a CLIENT calls next, never something a person
+//! acts on. An asynchronous acknowledgement's run is still going and a form printed that route as
+//! "Poll: mastering.get_state" over the person's own run (cluster gui-1204); the reply's `note` says in
+//! words where a person finds the result instead.
+bool isReplyBookkeeping(const QString& key, const QJsonValue& value)
+{
+	if (key == QLatin1String("poll")) { return true; }
+	return key == QLatin1String("summary") && value.isObject();
+}
+
 } // namespace
 
 QString resultSummary(const QJsonObject& result, int maxLines)
@@ -570,7 +581,7 @@ QString resultSummary(const QJsonObject& result, int maxLines)
 	}
 	for (auto it = result.begin(); it != result.end(); ++it)
 	{
-		if (it.key() == QLatin1String("summary") && it.value().isObject()) { continue; }
+		if (isReplyBookkeeping(it.key(), it.value())) { continue; }
 		add(it.key(), it.value());
 	}
 	if (truncated) { lines.append(QStringLiteral("…")); }
