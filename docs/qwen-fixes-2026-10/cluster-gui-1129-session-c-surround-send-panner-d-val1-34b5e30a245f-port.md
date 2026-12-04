@@ -75,6 +75,9 @@ REVERSE_CHECK_EXIT=0
 | reapply the fix | `git apply $LOG/fix.patch` (`git status --porcelain` and `git diff --stat` both empty) | 0 | `10-restore-apply.log` |
 | rebuild | same build command | 0 | `11-build-restored.log` |
 | GREEN run | `ctest -R '^(SurroundPannerTest\|MixerWindowsTest)$' --output-on-failure` | **0** (2/2) | `12-test-restored.log` |
+| gates | `FEATURE_CHECK_LOG_DIR=$LOG/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 — eight PASS rows, `RESULT: PASS` | `13-feature-check.log` |
+| commit | `git add <this report> && git commit` (report only) | 0 | `14-commit.log` |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-c-surround-send-panner-d-val1-34b5e30a245f-port` | 0 — `RESULT: PASS - submit`, no FAIL | `16-submit-check-final.log` |
 
 The RED run fails exactly the four readout cases, at the assertions that ask for the labels:
 
