@@ -43,19 +43,58 @@ proving nothing", and this was a proof that could not fail.
   (`level = (block + 1) / (blocks + 1)`), so no two blocks carry the same samples and any block swap is
   a displaced sample at every frame of the moved blocks. Same signature, same determinism, no RNG, no
   clock.
-- `firstDisplacedFrame()` at lines 137-164 (`swapBlocks()` at 129-135): compares the WHOLE sequence against `RenderParam0 * input`
-  and reports the first frame that is not, with its block and offset.
+- `firstDisplacedFrame()` at lines 137-170 (`swapBlocks()` at 129-135): compares the WHOLE sequence
+  against `RenderParam0 * input`, reports the first frame that is not with its block and offset, and
+  tests `!(fabs(...) < 1e-6f)` - the negation of the comparison the old stride loop asserted - so a NaN
+  sample is a mismatch (Round 2).
 - `testOfflineRenderIsDeterministicWithinTheMeasuredFloor()` at lines 955-970: the old every-97th-frame
   stride through the pooled runs is replaced by the full-sequence check, for the pooled runs AND the
   inline control runs. A stride can step over a moved block; the sequence cannot.
-- `testTheStimulusRevealsBlockReordering()` at lines 1053-1091 (new slot, line 356): drives the
+- `testTheStimulusRevealsBlockReordering()` at lines 1053-1098 (new slot, line 362): drives the
   same render twice, with blocks 1 and 2 swapped in the input, and requires the swap to reach the
   samples (`compareRenders(...).differingFrames >= 2 * TestBlockFrames`) and each render to still equal
   `RenderParam0 *` its own input, frame for frame.
+- `testTheFullSequenceCheckReportsNaNSamples()` at lines 1100-1119 (new slot, line 363): a silent render
+  of a silent input is accepted, and the same render with a NaN at frame 775 must be reported at frame
+  775 (Round 2).
 
 Callers of `stimulus()` are the two sites above (`:929` determinism test, `:1032`/`:1033`
 `testADifferentStimulusRendersDifferently`); both pass unchanged in behaviour. No header, no product
 file, no command, no undo path and no control-command snapshot entry is touched.
+
+## Round 2: the weakened check (reviewer point)
+
+The first submission's mismatch predicate was `std::fabs(run.output[frame] - expected) >= 1e-6f`. A NaN
+makes every ordered comparison false, so that predicate was false for a NaN sample and the full-sequence
+check would have reported a NaN output as a match - weaker than the stride assertion it replaced, which
+was `std::fabs(...) < 1e-6f` (false for NaN, therefore a failure). The predicate is now the negation of
+that old comparison (`tests/src/wasm/WasmWorkerPoolTest.cpp:159`), and
+`testTheFullSequenceCheckReportsNaNSamples()` (`:1100-1119`) holds it there: a silent render of a silent
+input is accepted, and the same render with `std::nanf("")` at frame 775 is reported at frame 775.
+
+Both tests exist in the RED state of the round-2 reversal, so the run without the fix fails twice:
+`testTheStimulusRevealsBlockReordering` (the finding) and `testTheFullSequenceCheckReportsNaNSamples`
+(the weakened check) - exit 2. With the fix restored: exit 0, 24 passed.
+
+Round-2 commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-369.r2/logs/`):
+
+| # | Command | EXIT | Result |
+| --- | --- | --- | --- |
+| 001 | `bash scratch-build-WasmWorkerPoolTest.sh` (state as submitted) | 0 | |
+| 002 | `./WasmWorkerPoolTest` | 0 | `23 passed` - the state the reviewer saw |
+| 003 | rebuild after adding the NaN test (predicate still `>=`) | 0 | |
+| 004 | `./WasmWorkerPoolTest` (NaN test, weak predicate) | 1 | `FAIL! testTheFullSequenceCheckReportsNaNSamples() '!reported.isEmpty()' returned FALSE. (a NaN output sample was accepted as matching its input)` |
+| 005 | rebuild after the negated predicate | 0 | |
+| 006 | `./WasmWorkerPoolTest` | 0 | `24 passed, 0 failed, 0 skipped` |
+| 007 | `git apply -R logs/fix.patch` (stimulus, full-sequence check and NaN predicate reverted; both tests kept) | 0 | |
+| 008 | rebuild | 0 | |
+| 009 | `./WasmWorkerPoolTest` (fix reversed) | 2 | 2 failed: `'ordered != swapped'` (line 1054) and `'!reported.isEmpty()'` (line 1100) |
+| 010 | `git apply logs/fix.patch` | 0 | |
+| 011 | rebuild | 0 | |
+| 012 | `./WasmWorkerPoolTest` | 0 | `24 passed, 0 failed, 0 skipped` |
+| 013 | `cmake -S . -B build -DWASMTIME_ROOT=...` (retry, for the ctest point) | 97 | `bunny-guard: configuring is the parent's job ...` |
+| 014 | `ctest -N -R Wasm` from `build/tests` | 0 | `Total Tests: 0` |
+| 015 | `FEATURE_CHECK_LOG_DIR=logs/feature-check python3 .../feature_check.py <worktree>` | 0 | 8/8 PASS |
 
 ## Proof that the test has teeth
 
@@ -70,13 +109,17 @@ file, no command, no undo path and no control-command snapshot entry is touched.
    against the SAME faulty product: exit 0, 22 passed. That is the finding, demonstrated: the old test
    passed over a product that reordered blocks, the new one fails on it.
 3. `012`/`013`/`014`: fix restored, product clean, rebuilt: exit 0, 23 passed, 0 failed, 0 skipped.
+4. Round 2 repeated the reversal with the NaN predicate included in the fix and both tests present:
+   `009` exit 2 (two failures: the ordering test and the NaN test), `012` exit 0 with 24 passed. The
+   round-1 numbers above are the first round's; the round-2 table is in its section.
 
 ## Where this ran, and why not with ctest
 
 This lane's build tree is configured `WANT_WASM=OFF` (`build/CMakeCache.txt`), so `WasmWorkerPoolTest`
 does not exist there and `ctest -N -R Wasm` reports `Total Tests: 0` (log 027). Lane configure is
 refused by the owner guard (log 001: `bunny-guard: configuring is the parent's job ...` exit 97), so the
-target cannot be added here. The wasmtime C API this target needs is present in the program's main
+target cannot be added here. Round 2 retried both: configure exit 97 (r2 log 013), and `ctest -N -R
+Wasm` still lists `Total Tests: 0` (r2 log 014). The wasmtime C API this target needs is present in the program's main
 checkout (`zene-cachyos/third_party/wasmtime`, the pinned 48.0.1 C API, which that tree builds).
 I therefore compiled the same test binary directly from this worktree's sources, with the same defines
 (`LMMS_TESTING`, `WASM_TEST_DISABLE_PARALLEL_COMPILATION`, `WASM_MODULE_DIR`) and the same wasmtime
@@ -132,7 +175,8 @@ already in `tests/all-sources.txt:3849`; no new file is added, so `tests/fork-so
 ## Files changed
 
 - `tests/src/wasm/WasmWorkerPoolTest.cpp`: per-block stimulus level, `swapBlocks`/`firstDisplacedFrame`
-  helpers, full-sequence assertion in the determinism test, new `testTheStimulusRevealsBlockReordering`.
+  helpers with a NaN-rejecting predicate, full-sequence assertion in the determinism test, new
+  `testTheStimulusRevealsBlockReordering` and `testTheFullSequenceCheckReportsNaNSamples`.
 - `tests/upstream-modifications.txt`: reason for the change, appended to the existing entry.
 - `docs/qwen-fixes-2026-10/cluster-new-p14-369.md`: this report.
 
@@ -147,12 +191,20 @@ already in `tests/all-sources.txt:3849`; no new file is added, so `tests/fork-so
   run: exit 0, 23 passed (014). The same pair was observed in the natural RED-first order: 006 exit 1,
   008 exit 0. Independently of that reversal, the oracle was proved against a real product fault: with
   blocks 1 and 2 of `renderThroughPool`'s output swapped, the fixed test fails (016 exit 2) while the
-  pre-fix test from HEAD passes (021 exit 0).
+  pre-fix test from HEAD passes (021 exit 0). Round 2 repeated the reversal with the NaN predicate
+  included in the fix: `009` exit 2 (two failures), `012` exit 0 with 24 passed.
+- **The old assertion's NaN rejection is kept (round 2).** The predicate is the negation of the stride
+  loop's `fabs(...) < 1e-6f` (`tests/src/wasm/WasmWorkerPoolTest.cpp:159`), not `fabs(...) >= 1e-6f`,
+  so a NaN sample is a mismatch instead of a match. `testTheFullSequenceCheckReportsNaNSamples()`
+  proves both sides: with the `>=` predicate it fails (`004` exit 1), with the negation it passes
+  (`006` exit 0). The round-2 reversal includes that predicate, so `009` fails on both tests and `012`
+  is green.
 - **The test is deterministic.** No sleeps, threads, timers or RNG are added. The stimulus is a pure
   function of `frames`/`scale` and the constants `TestBlockFrames=256`, `TestFrames=8192`; the swap is
   two fixed block indices; the expectation is `RenderParam0 * input`, computed exactly (0.5 is a power
-  of two, so no rounding). The only injected value is the temporary product fault used for evidence
-  (016/021), which is not committed - `git diff -- src/` is empty (022).
+  of two, so no rounding). The injected values are the temporary product fault used for evidence
+  (016/021), which is not committed - `git diff -- src/` is empty (022) - and the `std::nanf("")` sample
+  the NaN test places at the fixed frame 775; neither depends on a clock, a sleep or the environment.
 - **No acceptance criterion was skipped.** The finding's two requirements are each proven by a test run
   here: "distinct, deterministic sample pattern" (the stimulus half: 006/011 fail, 008/014 pass) and
   "assert the full output sequence" (the full-sequence oracle: with a block reorder injected, 016 fails

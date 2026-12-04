@@ -137,7 +137,9 @@ void swapBlocks(std::vector<float>& samples, std::uint32_t first, std::uint32_t 
 //! The WHOLE output sequence, not a stride through it: every frame of \p run must
 //! be RenderParam0 * \p input. Empty when it is; otherwise one line naming the
 //! first frame that is not, so a dropped, doubled or reordered block - a
-//! displaced sample - is reported where it happens.
+//! displaced sample - is reported where it happens. A sample that is not within
+//! 1e-6 of the input is reported, and that includes a NaN, which no ordered
+//! comparison accepts.
 QString firstDisplacedFrame(const OfflineRender& run, const std::vector<float>& input,
 	std::uint32_t frames)
 {
@@ -150,7 +152,11 @@ QString firstDisplacedFrame(const OfflineRender& run, const std::vector<float>& 
 	for (std::uint32_t frame = 0; frame < frames; ++frame)
 	{
 		const float expected = RenderParam0 * input[frame];
-		if (std::fabs(run.output[frame] - expected) >= 1e-6f)
+		// The negation of the comparison the stride loop asserted
+		// (`fabs(...) < 1e-6f`), never `fabs(...) >= 1e-6f`: a NaN makes both
+		// ordered comparisons false, so `>=` would report a NaN output as a
+		// match and weaken the assertion it replaced.
+		if (!(std::fabs(run.output[frame] - expected) < 1e-6f))
 		{
 			return QStringLiteral("frame %1 (block %2, offset %3) is %4, not %5")
 				.arg(frame)
@@ -354,6 +360,7 @@ private slots:
 	void testComparatorDetectsADifference();
 	void testADifferentStimulusRendersDifferently();
 	void testTheStimulusRevealsBlockReordering();
+	void testTheFullSequenceCheckReportsNaNSamples();
 
 private:
 	std::string m_module;
@@ -1088,6 +1095,27 @@ void WasmWorkerPoolTest::testTheStimulusRevealsBlockReordering()
 	QVERIFY2(orderedMismatch.isEmpty(), qPrintable(orderedMismatch));
 	const QString swappedMismatch = firstDisplacedFrame(swappedOutcome.runs[0], swapped, TestFrames);
 	QVERIFY2(swappedMismatch.isEmpty(), qPrintable(swappedMismatch));
+}
+
+// The full-sequence check must reject exactly what the stride loop's assertion
+// rejected. That assertion was `fabs(out - expected) < 1e-6f`, and a NaN makes
+// every ordered comparison false: a predicate written as `fabs(...) >= 1e-6f`
+// is false for NaN too, so a NaN output would be reported as a match. The check
+// has to be the negation of the old less-than test, and this holds it there.
+void WasmWorkerPoolTest::testTheFullSequenceCheckReportsNaNSamples()
+{
+	const std::vector<float> input(static_cast<std::size_t>(TestFrames), 0.0f);
+	OfflineRender run;
+	run.output.assign(static_cast<std::size_t>(TestFrames), 0.0f);
+	QVERIFY2(firstDisplacedFrame(run, input, TestFrames).isEmpty(),
+		"a silent render of a silent input was reported as displaced");
+
+	const std::uint32_t broken = 3 * TestBlockFrames + 7;
+	run.output[broken] = std::nanf("");
+	const QString reported = firstDisplacedFrame(run, input, TestFrames);
+	QVERIFY2(!reported.isEmpty(), "a NaN output sample was accepted as matching its input");
+	QVERIFY2(reported.contains(QStringLiteral("frame 775")),
+		qPrintable(QStringLiteral("the NaN was not reported at frame 775: %1").arg(reported)));
 }
 
 } // namespace lmms::wasm
