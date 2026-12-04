@@ -239,8 +239,7 @@ float gainFromDb(double db)
 	return gain < static_cast<double>(std::numeric_limits<float>::max()) ? static_cast<float>(gain) : std::numeric_limits<float>::max();
 }
 
-//! The fader and pan @a channel lands at after a move by @a factor and @a panDelta: exactly the values
-//! the write stores, clamped to the channel's own range.
+//! The requested fader and pan values, clamped to the channel's range before model fitting.
 void movedValues(const MixerChannel& channel, float factor, float panDelta, float* volume, float* pan)
 {
 	const FloatModel& fader = channel.m_volumeModel;
@@ -271,13 +270,14 @@ bool adjustWouldChange(const std::vector<MixerChannel*>& channels, float factor,
 //! Write the move into @a channel and say whether it ended at other values than it stood at.
 bool moveChannel(MixerChannel& channel, float factor, float panDelta)
 {
-	const bool moves = movesChannel(channel, factor, panDelta);
+	const float oldVolume = channel.m_volumeModel.value();
+	const float oldPan = channel.m_panModel.value();
 	float volume = 0.f;
 	float pan = 0.f;
 	movedValues(channel, factor, panDelta, &volume, &pan);
 	channel.m_volumeModel.setValue(volume);
 	channel.m_panModel.setValue(pan);
-	return moves;
+	return channel.m_volumeModel.value() != oldVolume || channel.m_panModel.value() != oldPan;
 }
 
 ControlResult adjust(const QJsonObject& args)

@@ -163,6 +163,20 @@ private slots:
 		QCOMPARE(moved.result.value(QStringLiteral("adjusted")).toInt(), 1);
 	}
 
+	void roundedAwayPanDoesNotCountAsAChange()
+	{
+		channel(1)->m_volumeModel.setValue(0.f);
+		channel(2)->m_volumeModel.setValue(0.5f);
+		channel(1)->m_panModel.setValue(0.f);
+		channel(2)->m_panModel.setValue(0.f);
+		const ControlResult result = adjust(QJsonArray{ch(1), ch(2)}, 6.0, 1e-15);
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(channel(1)->m_volumeModel.value(), 0.f);
+		QCOMPARE(channel(1)->m_panModel.value(), 0.f);
+		QVERIFY(channel(2)->m_volumeModel.value() > 0.5f);
+		QCOMPARE(result.result.value(QStringLiteral("adjusted")).toInt(), 1);
+	}
+
 	//! The other side of the same count: two channels that both move are both reported, and a channel
 	//! named twice in one call is still one channel - the list de-duplicates the same way the write does.
 	void theCountNamesEveryChannelThatMoved()
