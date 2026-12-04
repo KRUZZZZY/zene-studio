@@ -86,6 +86,23 @@ the latent defect the finding describes.
 No `fix.patch` reversal was run because there is no product hunk to reverse: `git diff -- src/ include/ plugins/` is
 empty. The guard the test pins was removed and restored by hand (rows 5-7) and the file's sha256 matches HEAD again.
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-13` (`submit-1.log`):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p22-13.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+SUBMIT_EXIT=0
+```
+
+`feature_check.py` after the commit (`gates-2.log`, 3 changed files): all eight rows PASS, `FEATURE_CHECK_EXIT=0`,
+including complexity and file-length ("no new item in your files").
+
 ## Self-check
 
 - **The test fails when the guard is removed and passes when it is back.** There is no product change to revert, so
