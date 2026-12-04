@@ -61,7 +61,7 @@ nothing to make consistent:
 | `export.preset_add` | `ControlCommandsExportPresets.cpp:254` | `controlExportPresetJson(preset, true)` (`:308` → `ControlExportPresetSupport.cpp:348-351`) |
 | `export.preset_remove` | `ControlCommandsExportPresets.cpp:432` | explicit insert `:480` |
 | `chain.save` | `ControlCommandsChain.cpp:305` | `controlChainPresetJson(preset, true)` (`:345` → `ControlChainPresetSupport.cpp:567-571`) |
-| `plugin.preset_save` | `ControlCommandsPluginPreset.cpp` | explicit insert `:241` |
+| `plugin.preset_save` | `ControlCommandsPluginPreset.cpp:210` | explicit insert `:241` |
 
 `export.preset_list` builds each entry with `controlExportPresetJson(preset, true)`
 (`src/core/ControlCommandsExportPresets.cpp:205`), so its entries carry `bytes` and `sha256` too; the existing
@@ -69,7 +69,7 @@ nothing to make consistent:
 (`tests/src/gui/RenderPresetMenuTest.cpp:185-190`) already compares a listing entry's `bytes` with the file, and it
 could not pass if the builder omitted the field.
 
-No product code changed: `git status` shows only this report.
+No product code changed: the commits on this branch hold this report and nothing else (`git show --stat`).
 
 ## Test matrix (procedure step 3)
 
@@ -83,8 +83,8 @@ which is exactly the "test that proves nothing" the brief sends back. Nothing wa
 - `QT_QPA_PLATFORM=offscreen timeout 300 python3 <logs>/probe_preset_add_bytes.py build/zene > <logs>/probe-preset-add-bytes.log 2>&1; echo EXIT=$?` → `EXIT=0` (reply shown above)
 - `git blame -L 348,352 --date=short src/core/ControlExportPresetSupport.cpp` → EXIT=0 (`68e4eaab87 2026-09-15` for the `bytes` insert)
 - `git blame -L 308,308 --date=short src/core/ControlCommandsExportPresets.cpp` → EXIT=0 (`68e4eaab87 2026-09-15` for the detailed call)
-- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` → see below.
-- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-18` → see below.
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/feature-check-1.log 2>&1` → `RESULT: PASS`, `EXIT=0` (all eight rows PASS: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length).
+- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-18 > <logs>/submit-check-3.log 2>&1` → `RESULT: PASS - submit`, `EXIT=0` (the five ASK items are answered in the Self-check section below).
 
 Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-18.r1/logs/`.
 
