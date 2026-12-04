@@ -34,6 +34,7 @@
 #include "ControlRegistry.h"
 #include "ControlEdit.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "ReversibilityTestSupport.h"
 #include "Song.h"
 #include "Note.h"
@@ -46,6 +47,40 @@ static bool muted(const QString& track)
 	const ControlResult state = ControlRegistry::instance()->invoke(QStringLiteral("track.get_state"),
 		QJsonObject{{QStringLiteral("track"), track}});
 	return state.ok && state.result.value(QStringLiteral("muted")).toBool();
+}
+
+//! The track's own solo flag, as track.get_state reports it.
+static bool soloed(const QString& track)
+{
+	const ControlResult state = ControlRegistry::instance()->invoke(QStringLiteral("track.get_state"),
+		QJsonObject{{QStringLiteral("track"), track}});
+	return state.ok && state.result.value(QStringLiteral("soloed")).toBool();
+}
+
+//! The journal's undo depth, as control.undo_depth reports it; -1 when the
+//! command itself failed, which every caller's assertion reports as such.
+static int undoDepth()
+{
+	const ControlResult depth = ControlRegistry::instance()->invoke(QStringLiteral("control.undo_depth"));
+	return depth.ok ? depth.result.value(QStringLiteral("depth")).toInt() : -1;
+}
+
+//! How many transaction records the registry holds, as control.transactions
+//! reports them; -1 when the command itself failed.
+static int transactionRecords()
+{
+	const ControlResult all = ControlRegistry::instance()->invoke(QStringLiteral("control.transactions"));
+	return all.ok ? all.result.value(QStringLiteral("transactions")).toArray().size() : -1;
+}
+
+//! The solo value of track.set_solo's NEWEST recorded inverse: the state the
+//! last recorded track.set_solo call found.
+static bool recordedSoloInverse()
+{
+	return revtest::stateOf(QStringLiteral("track.set_solo"))
+		.value(QStringLiteral("inverse")).toObject()
+		.value(QStringLiteral("args")).toObject()
+		.value(QStringLiteral("solo")).toBool();
 }
 
 class ControlEditCommandsTest : public QObject
@@ -138,10 +173,25 @@ private slots:
 	//! Batch arming rejects a non-string ID before changing any record route.
 	void trackSetArmManyRejectsNonStringIdsBeforeArming();
 
-	//! An idempotent track.set_solo records no change, so its inverse has to name the
-	//! state it found - not !value, which would unsolo the track the no-op request
-	//! asked to keep soloed.
-	void trackSetSoloNoOpRequestInvertsToTheStateItFound();
+	//! An idempotent track.set_solo must record nothing: no undo step (see below)
+	//! and no transaction, because control.undo reads the NEWEST record and refuses
+	//! to step past one it cannot reverse. The newest record after a no-op is
+	//! therefore still the change before it, naming the state THAT change found -
+	//! not !value, which would unsolo the track the no-op request asked to keep
+	//! soloed. (This was trackSetSoloNoOpRequestInvertsToTheStateItFound: the same
+	//! property, before the no-op stopped recording a step of its own.)
+	void trackSetSoloNoOpRequestKeepsTheChangeBeforeIt();
+
+	//! An idempotent track.set_solo must not add an undo step either: the composite
+	//! checkpoint used to be recorded before the handler knew whether the flag moved,
+	//! so a request for the value the track already had left a step that restores the
+	//! state it found, and the Ctrl+Z after it spent itself on that step.
+	void trackSetSoloNoOpRequestLeavesNoUndoStep();
+
+	//! The exhaustion path: under a one-step cap that empty step did not merely sit
+	//! on top of the stack, it EVICTED the solo's own step, so the edit could not be
+	//! taken back at all. The no-op now pushes nothing, so the real solo stays.
+	void trackSetSoloNoOpUnderAOneStepCapKeepsTheRealSolo();
 
 	//! A folder track is a container with no clips of its own: Track::createClip()
 	//! returns null for it. clip.add used to dereference that null (a crash). It must
