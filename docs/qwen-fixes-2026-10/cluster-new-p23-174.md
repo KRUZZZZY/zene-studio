@@ -80,20 +80,34 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-174.r1/logs/`. 
 | 6 | `./MixerModesTest -functions` | `05-test-functions.log` | 0 - `everyFilterNameHasItsRowAndNoUnknownOneIsAccepted()` is registered |
 | 7 | `./MixerModesTest everyFilterNameHasItsRowAndNoUnknownOneIsAccepted` | `06-test-guard-single.log` | 0 - `PASS : MixerModesTest::everyFilterNameHasItsRowAndNoUnknownOneIsAccepted()`, `3 passed, 0 failed, 0 skipped` |
 | 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `07-gates.log` | 0 - `RESULT: PASS` (complexity and file-length: "no new item in your files") |
+| 9 | scratch: a seventh name `"scratch7"` added to `filterNames()` (`src/gui/MixerViewOptions.cpp:177-178`), `cmake --build . --target MixerModesTest -j4` | `10-build-scratch7.log` | 0 |
+| 10 | `./MixerModesTest everyFilterNameHasItsRowAndNoUnknownOneIsAccepted` with that scratch name | `11-test-scratch7.log` | 1 - `FAIL!  : ... Compared values are not the same`, `Totals: 2 passed, 1 failed` |
+| 11 | scratch reverted (`cp` back from the saved copy; `git status --porcelain` empty, `sha256sum` matches the committed file), `cmake --build . --target MixerModesTest -j4` | `12-build-restored.log` | 0 |
+| 12 | `./MixerModesTest everyFilterNameHasItsRowAndNoUnknownOneIsAccepted` | `13-test-restored.log` | 0 - `PASS`, `3 passed, 0 failed, 0 skipped` |
+| 13 | `ctest -R '^MixerModesTest$' --output-on-failure` | `14-test-family-restored.log` | 0 - 1/1 passed |
 
 Step 4b (revert the product change, rebuild, the test must fail) does not apply: there is no product
 change to revert, so there is no RED/GREEN pair. The new case is a guard/characterization test that pins
 the invariant which makes the -1 row unreachable; it passes on the untouched product (row 3 above is the
 same suite before the case was added, EXIT=0).
 
+Rows 9-13 are the scratch experiment that shows the guard is not vacuous: with a seventh name in
+`filterNames()` and no caption row for it, the case fails (row 10, EXIT=1); with the file restored byte
+for byte (`sha256 2fc699e1da444698ac5c3afd0e9a92f769ec63d4ebfcfe5001f1b09583efb534`, the committed one)
+it passes again (rows 12-13). That is also the demonstration that the reported `setCurrentIndex(-1)` is
+reachable only by breaking the two-layer invariant in product code, which is the situation the guard now
+watches; the working tree was left clean (`git status --porcelain` empty after row 11).
+
 ## Self-check
 
 - **"The regression test FAILS with your product change reverted and PASSES with it."** No product change
-  was made (verdict FALSE-POSITIVE), so there is nothing to revert and no RED run exists. What the added
-  case does is pin the contract that makes the reported state impossible; it passes on the untouched
-  product (EXIT=0, log `06-test-guard-single.log`) and the whole suite was green before and after the
-  addition (`02-test-baseline.log`, `04-test-guard.log`, both EXIT=0). I did not manufacture a failing run
-  by patching product code, because that would be a fake fix.
+  was made (verdict FALSE-POSITIVE), so there is nothing to revert and no fix-RED run exists: the case
+  passes on the untouched product (EXIT=0, log `06-test-guard-single.log`), and the whole suite was green
+  before and after the addition (`02-test-baseline.log`, `04-test-guard.log`, both EXIT=0). That the case
+  is not vacuous is shown separately (rows 9-13): breaking the invariant with a scratch seventh filter
+  name makes it fail (EXIT=1, `11-test-scratch7.log`), and restoring the file byte for byte makes it pass
+  again (EXIT=0, `13-test-restored.log`, `14-test-family-restored.log`). The scratch edit was reverted and
+  is not part of the commit; `git status --porcelain` is empty.
 - **"The test is deterministic."** No wall-clock timing, sleeps or races. It uses the existing seams: the
   registry's `invoke` (`run()`), `MixerView::syncWithMixer()` called directly (the same helper the file's
   other cases use), and `mixerviewoptions::options()` as the injected state. Every value is an injected
