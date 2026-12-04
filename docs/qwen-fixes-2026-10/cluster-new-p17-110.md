@@ -133,8 +133,9 @@ same shim argument checks applied and the machine had no other build running.
 ### GUI proof of the panel path
 
 `cd tests && PYTHONPATH=. QT_QPA_PLATFORM=offscreen python3 R/gui-driver-new-p17-110.py build/zene R/gui > R/gui-driver-4.log 2>&1`
-exited **0** on the rebuilt `build/zene` (the `R/gui-driver-3.log` run, exit 0, produced the same panel state
-without the hover). The driver builds a track with a triple oscillator, binds `modulator-2` to the track's
+exited **0** on the `build/zene` that `build-02-green.log` linked with this fix (09:23; the 4b cycle of round 2
+changes no source). The `R/gui-driver-3.log` run (exit 0) produced the same panel state without the hover, and
+`R/gui-driver-4.log` is the run the two images below come from. The driver builds a track with a triple oscillator, binds `modulator-2` to the track's
 `Osc 1 volume` with `modulator.instrument_target_set`, selects the track so the Devices panel shows it, and
 scrolls the card row right with real X11 wheel events (button 7) because the TripleOscillator card is 1070 px
 wide and the row is clipped at 1550 px. It then moves the real pointer onto the card's target line and captures
