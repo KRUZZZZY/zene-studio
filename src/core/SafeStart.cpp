@@ -537,6 +537,8 @@ void setActivePluginObserverForTests(std::function<void(const ActivePlugin&)> ob
 	s.activePluginObserver = std::move(observer);
 }
 
+bool sessionBegunForTests() { return state().sessionBegun; }
+
 ActivePlugin crashSuspect()
 {
 	const State& s = state();

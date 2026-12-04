@@ -974,6 +974,7 @@ private slots:
 		}
 		beginSession();
 		QVERIFY2(!previousRunExitedCleanly(), "the session over the crash reports the crash");
+		QVERIFY2(sessionBegunForTests(), "precondition: this session has begun over the crashed marker");
 
 		// ... then an install that FAILS: the module owns no working directory,
 		// so no session snapshot may survive it - the disk answers again, and
@@ -981,11 +982,20 @@ private slots:
 		QVERIFY2(!install(crashedDir.path().toStdString() + "/definitely-not-a-directory"),
 			"install() into a path that does not exist must fail");
 		QVERIFY2(!isInstalled(), "a failed install leaves the module uninstalled");
+		// The session context itself is gone. install() resets it on BOTH of its
+		// outcomes (src/core/SafeStart.cpp:307-321), and this is the assertion
+		// that detects the failed half: a successful install resets the same flag,
+		// and previousRunExitedCleanly() answers false while uninstalled for the
+		// install() contract anyway, so neither can show it. The flag is read
+		// through the module's test seam (sessionBegunForTests) for exactly that
+		// reason. Without this reset the session that no longer exists keeps
+		// answering as the current one (cluster 4398).
+		QVERIFY2(!sessionBegunForTests(),
+			"a failed install must drop the previous session's context, or the session that no longer exists answers");
 		// Not installed is not the same question as "the disk is clean": with no
 		// working directory there is no marker to read, so the module reports the
 		// SAFE reading (include/SafeStart.h: every predicate below install() is
-		// false when it fails). The stale snapshot must not answer either - a
-		// fresh install into an untouched directory answers from THAT directory.
+		// false when it fails).
 		QVERIFY2(!previousRunExitedCleanly(),
 			"with no working directory there is no marker to read, so the previous run is not reported clean");
 		QTemporaryDir cleanDir;
@@ -993,7 +1003,7 @@ private slots:
 		QVERIFY2(install(cleanDir.path().toStdString()), "a fresh install into an existing directory must succeed");
 		QVERIFY2(!markerExists(), "the directory a fresh install points at holds no marker");
 		QVERIFY2(previousRunExitedCleanly(),
-			"the stale snapshot of a session that no longer exists must not answer after a failed install");
+			"a fresh install into an untouched directory answers from THAT directory's disk");
 	}
 
 	// -----------------------------------------------------------------------
