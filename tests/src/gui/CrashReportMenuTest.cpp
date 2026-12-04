@@ -130,6 +130,22 @@ void writeReportFile(const QString& reportPath)
 	QCOMPARE(QFileInfo(reportPath).lastModified().toSecsSinceEpoch(), kReportWrittenAt);
 }
 
+/*! Re-opens the submenu the way a user does while crash.list_reports cannot answer: the registry is
+ *  not ready, which is the typed 'busy' refusal the command gives until startup has finished
+ *  (ControlRegistry::dispatch, src/core/ControlRegistry.cpp:261-268) and the state the Help menu is
+ *  in while it is built (src/core/main.cpp calls setReady(true) after MainWindow). Returns the
+ *  failure the refresh saw, so the line can be compared against its own message; the registry is
+ *  ready again on return either way. */
+ControlResult refreshWhileTheReadFails(QMenu* crash)
+{
+	ControlRegistry::setReady(false);
+	const ControlResult failed = ControlRegistry::instance()->invoke(QStringLiteral("crash.list_reports"),
+		QJsonObject{});
+	QMetaObject::invokeMethod(crash, "aboutToShow");
+	ControlRegistry::setReady(true);
+	return failed;
+}
+
 /*! A PNG of @a widget in the directory ZENE_UITEST_SHOTS names, and a no-op when it names none.
  *  The GUI evidence for this fix: the images show the submenu the user opens and the list it
  *  leads to, rendered from the very widgets the assertions above are about. The verdicts stay the
@@ -308,6 +324,39 @@ private slots:
 			dialog->close();
 		}
 		QFile::remove(reportPath);
+	}
+
+	/*! The finding: showState took Report Crashes from an EMPTY result whenever crash.list_reports
+	 *  failed, so an armed reporter was shown unchecked, and the next time the submenu opened the
+	 *  line said "Not armed". A failed read has no answer: the item keeps the last one and the line
+	 *  names the failure. */
+	void aFailedRefreshKeepsTheArmedState()
+	{
+		QVERIFY(m_reports.isValid());
+		const ControlResult armed = ControlRegistry::instance()->invoke(QStringLiteral("crash.enable"),
+			{{QStringLiteral("directory"), m_reports.path()}});
+		QMenu parent;
+		QMenu* crash = addCrashReportMenu(&parent);
+		QAction* arm = item(crash, QStringLiteral("Report Crashes"));
+		QVERIFY(arm != nullptr);
+		// On a build with no reporter to arm (Windows is a documented no-op, include/CrashReporter.h)
+		// the read below still fails; there is simply no armed state to lose there.
+		QVERIFY2(!armed.ok || arm->isChecked(), "the reporter is armed but Report Crashes is not ticked");
+		const bool wasArmed = arm->isChecked();
+		const QString goodLine = line(crash);
+		const ControlResult failed = refreshWhileTheReadFails(crash);
+		QVERIFY2(!failed.ok, qPrintable(failed.errorMessage));
+		QVERIFY2(arm->isChecked() == wasArmed,
+			"a failed crash.list_reports changed Report Crashes: the last good read was lost");
+		QVERIFY2(line(crash) == failed.errorMessage, qPrintable(line(crash)));
+		QVERIFY(line(crash) != goodLine);
+		// The submenu as a user reopens it after a failed refresh: ticked, disabled, and saying why.
+		ControlRegistry::setReady(false);
+		crash->popup(QPoint(0, 0));
+		saveShot(crash, QStringLiteral("4-crash-reports-armed-after-failed-refresh.png"));
+		crash->hide();
+		ControlRegistry::setReady(true);
+		QVERIFY(arm->isChecked() == wasArmed);
 	}
 
 private:
