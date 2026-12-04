@@ -353,6 +353,35 @@ def check_ranges(session, recorder, outdir, whole):
     return info_one
 
 
+def check_reapplying_the_active_preset(session, recorder):
+    """An apply of the preset ALREADY in force changes nothing, so it is not an edit.
+
+    Cluster new-p17-8: the handler recorded an undo step on EVERY successful apply,
+    so applying the same unchanged preset twice left a second step whose undo put
+    back the very selection that was already in force - one undo the caller has to
+    spend on nothing. Measured on the engine's own depth (`control.undo_depth`), not
+    on the reply: a handler can claim it changed nothing and still push a step, which
+    is exactly what happened. The refused apply beside it keeps the other half
+    honest: a name the store does not hold stays a typed not_found.
+    """
+    before = session.result("control.undo_depth").get("depth")
+    repeat = session.result("export.preset_apply", {"name": PRESET})
+    recorder.check("re-applying the preset already in force is accepted and reports it",
+                   (repeat.get("active"), repeat.get("applied_preset")) == (True, PRESET),
+                   repr(repeat)[:200])
+    after = session.result("control.undo_depth").get("depth")
+    recorder.check("re-applying the preset already in force takes NO undo step",
+                   after == before, "undo depth %r -> %r" % (before, after))
+    missing = session.result("export.preset_apply", {"name": "no such preset"})
+    recorder.check("applying a preset the store does not hold is a typed not_found",
+                   missing.get("error", {}).get("kind") == "not_found", repr(missing)[:200])
+    depth = session.result("control.undo_depth").get("depth")
+    recorder.check("the refused apply left the undo stack and the selection alone",
+                   depth == after and store_list(session).get("applied_preset") == PRESET,
+                   "depth=%r after=%r applied=%r"
+                   % (depth, after, store_list(session).get("applied_preset")))
+
+
 def check_apply(session, recorder, outdir, info_one, document):
     """The applied preset reaches the RENDER: measured in the next file's own header."""
     applied = session.result("export.preset_apply", {"name": PRESET})
@@ -363,6 +392,10 @@ def check_apply(session, recorder, outdir, info_one, document):
     recorder.check("export.preset_apply answers with the document's own path",
                    applied.get("path") == document,
                    "path=%r document=%r" % (applied.get("path"), document))
+    # The SAME apply again, before the render and before the one undo below: with the
+    # step this used to record, that undo would take back the repeat instead of the
+    # apply the render was made under, and the file after it would still be 96 kHz.
+    check_reapplying_the_active_preset(session, recorder)
 
     result, info = render(session, recorder, outdir, "applied-96k.wav",
                           {"start_ticks": 0, "end_ticks": ONE_BAR})
@@ -433,6 +466,56 @@ def check_remove(session, recorder, path_for):
                       "sha256=%s" % digest)
 
 
+def apply_and_depth(session, args):
+    """One export.preset_apply, then the engine's undo depth and the preset in force."""
+    session.result("export.preset_apply", args)
+    depth = session.result("control.undo_depth").get("depth")
+    return depth, store_list(session).get("applied_preset")
+
+
+def check_the_no_op_rule_covers_the_whole_selection(session, recorder):
+    """The rule is "the selection did not change", not "the three scalars matched".
+
+    A preset also carries the channel mode (and the format) the export dialog puts
+    back, and the CLEAR - apply with no name - is the same handler's other path. Each
+    of them must be a real undo step when it changes something and none when it does
+    not; a no-op test that only compared rate/depth/mode would pass while an apply
+    that moved the channel mode silently took no step at all.
+    """
+    twin = PRESET + " surround"
+    stored = session.result("export.preset_add",
+                            {"name": twin, "sample_rate": PRESET_RATE, "bit_depth": PRESET_DEPTH,
+                             "stereo_mode": PRESET_MODE, "channels": "surround"})
+    recorder.check("the twin preset (the SAME rate/depth/mode, surround) was stored",
+                   "error" not in stored, repr(stored)[:200])
+    base = session.result("control.undo_depth").get("depth")
+
+    step, applied = apply_and_depth(session, {"name": PRESET})
+    recorder.check("applying a preset from the defaults is a real undo step",
+                   step == base + 1 and applied == PRESET,
+                   "depth %r -> %r applied=%r" % (base, step, applied))
+    step2, applied2 = apply_and_depth(session, {"name": twin})
+    recorder.check("a preset with the same three settings but another channel mode IS a step",
+                   step2 == step + 1 and applied2 == twin,
+                   "depth %r -> %r applied=%r" % (step, step2, applied2))
+    step3, applied3 = apply_and_depth(session, {"name": twin})
+    recorder.check("applying that twin again takes no step",
+                   step3 == step2 and applied3 == twin,
+                   "depth %r -> %r applied=%r" % (step2, step3, applied3))
+    step4, applied4 = apply_and_depth(session, {})
+    recorder.check("going back to the render path's own defaults is a real undo step",
+                   step4 == step3 + 1 and not applied4,
+                   "depth %r -> %r applied=%r" % (step3, step4, applied4))
+    step5, applied5 = apply_and_depth(session, {})
+    recorder.check("clearing when nothing is applied takes no step",
+                   step5 == step4 and not applied5,
+                   "depth %r -> %r applied=%r" % (step4, step5, applied5))
+    for name in (PRESET, twin):
+        session.result("export.preset_remove", {"name": name})
+    recorder.check("the twin and the proof preset are gone again",
+                   store_list(session).get("count") == 0, repr(store_list(session))[:200])
+
+
 def check_transactions(session, recorder):
     """The A16 record on the wire: the classes the rows claim, and what is NOT there."""
     entries = (session.result("control.transactions").get("transactions") or [])
@@ -487,6 +570,7 @@ def run_checks(session, instance, recorder, outdir):
         check_apply(session, recorder, outdir, info_one, path_for["document"])
     if path_for is not None:
         check_remove(session, recorder, path_for)
+        check_the_no_op_rule_covers_the_whole_selection(session, recorder)
     check_transactions(session, recorder)
 
 
