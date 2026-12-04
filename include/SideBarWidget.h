@@ -82,6 +82,10 @@ protected:
 	}
 
 private:
+	//! Positions the contents and the close button for the current size and chromeless flag.
+	//! Shared by resizeEvent() and setChromeless(), which must not call the virtual handler.
+	void layoutContents();
+
 	QWidget * m_contents;
 	QVBoxLayout * m_layout;
 	QString m_title;

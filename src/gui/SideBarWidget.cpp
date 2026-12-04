@@ -60,7 +60,7 @@ void SideBarWidget::setChromeless(bool chromeless)
 {
 	m_chromeless = chromeless;
 	m_closeBtn->setVisible(!chromeless);
-	resizeEvent(nullptr);
+	layoutContents();
 	update();
 }
 
@@ -92,6 +92,14 @@ void SideBarWidget::paintEvent( QPaintEvent * )
 
 
 void SideBarWidget::resizeEvent( QResizeEvent * )
+{
+	layoutContents();
+}
+
+
+
+
+void SideBarWidget::layoutContents()
 {
 	if (m_chromeless)
 	{

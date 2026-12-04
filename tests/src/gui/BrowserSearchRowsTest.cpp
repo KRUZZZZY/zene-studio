@@ -44,6 +44,7 @@
 #include "DesignTokens.h"
 #include "Engine.h"
 #include "GuiTestApplication.h"
+#include "SideBarWidget.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -147,6 +148,22 @@ int filtersLine(QWidget* content, BrowserSearchView& view)
 	return -1;
 }
 
+//! A SideBarWidget whose resize handler, like any subclass's, never forwards to the base and
+//! would dereference its event: it only counts the calls that arrive with no event at all.
+class ResizeProbe : public SideBarWidget
+{
+public:
+	ResizeProbe() : SideBarWidget(QStringLiteral("Probe"), QPixmap(), nullptr) {}
+	QWidget* contents() { return contentParent(); }
+	int nullEvents = 0;
+
+protected:
+	void resizeEvent(QResizeEvent* event) override
+	{
+		if (event == nullptr) { ++nullEvents; }
+	}
+};
+
 } // namespace
 
 class BrowserSearchRowsTest : public QObject
@@ -244,6 +261,20 @@ private slots:
 			const int centre = filter->mapTo(content, filter->rect().center()).y();
 			QVERIFY2(qAbs(centre - filtersRow) <= 1, qPrintable(QStringLiteral("%1 is on a row of its own").arg(nameOf(filter))));
 		}
+	}
+
+	//! setChromeless() lays the contents out itself: it never invokes the virtual resize handler
+	//! with a null event, and a subclass that skips the base handler still gets the right geometry.
+	void chromelessLaysOutWithoutAResizeEvent()
+	{
+		ResizeProbe probe;
+		probe.resize(300, 400);
+		probe.setChromeless(true);
+		QCOMPARE(probe.nullEvents, 0);
+		QCOMPARE(probe.contents()->geometry(), probe.rect().adjusted(4, 4, -4, -4));
+		probe.setChromeless(false);
+		QCOMPARE(probe.nullEvents, 0);
+		QCOMPARE(probe.contents()->geometry(), QRect(6, 46, 300 - 12, 400 - 12 - 40));
 	}
 
 private:
