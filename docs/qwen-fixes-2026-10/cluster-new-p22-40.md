@@ -23,8 +23,8 @@ reads value with `toDouble(1e9)` (a boolean yields 1e9, which `value > high` at
 refuses). Both halves are checked together, so the result is
 `ControlResult::failure(ControlErrorKind::InvalidArgs, ...)` and nothing is stored.
 
-Measured, not remembered. A standalone probe compiled against this box's Qt 6.12.0 (`build/CMakeCache`
-independent, `g++` exit 0, run exit 0, `logs/qtjson-probe-run.log`):
+Measured, not remembered. A standalone probe compiled against this box's Qt 6.12.0 (`g++` exit 0,
+run exit 0, `logs/qtjson-probe-run.log`; the source is kept at `logs/qtjson-probe.cpp`):
 
 ```
 true: type=1 isDouble=0 toDouble(-1.0)=-1 toDouble(1e9)=1e+09
@@ -60,7 +60,7 @@ was run this session; exit codes are copied from the logs or from the shell that
 
 | Evidence | Command | Result |
 | --- | --- | --- |
-| Qt conversion probe builds | `g++ -std=c++20 -fPIC $D/probe.cpp -o $D/probe $(pkg-config --cflags --libs Qt6Core) -I/usr/include/qt6 -I/usr/include/qt6/QtCore` (scratch in `$TMPDIR`) | `BUILD_EXIT=0` (`qtjson-probe-build.log`) |
+| Qt conversion probe builds | `g++ -std=c++20 -fPIC $D/probe.cpp -o $D/probe $(pkg-config --cflags --libs Qt6Core) -I/usr/include/qt6 -I/usr/include/qt6/QtCore` (`$D` a `$TMPDIR` scratch dir; the source is kept as `logs/qtjson-probe.cpp`) | `BUILD_EXIT=0` (`qtjson-probe-build.log`) |
 | Qt conversion probe runs | `$D/probe` | `RUN_EXIT=0`; boolean -> DEFAULT, number -> itself (`qtjson-probe-run.log`) |
 | Reader history | `git log -L207,225:src/core/ControlCommandsNoteExpression.cpp --oneline` | `GIT_LOG_EXIT=0`; one commit, it added the sentinels (`git-log-readStreamPoint.log`) |
 | Test target builds | `cmake --build build --target ControlNoteExpressionCommandsTest -j4 > .../build-1-test-red.log 2>&1` | `BUILD_EXIT=0` |
