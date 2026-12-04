@@ -61,6 +61,9 @@ constexpr qsizetype RenderDiagnosticLimit = 512;
 //! Where setReportProbeForTesting() puts its probe; read by reportOf() on the thread that scans the file.
 std::atomic<RenderQueue::ReportProbe> sReportProbe{nullptr};
 
+//! Where setSnapshotClockForTesting() puts its clock; nullptr means the real clock.
+std::atomic<RenderQueue::SnapshotClock> sSnapshotClock{nullptr};
+
 qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 void appendDiagnosticTail(QByteArray& output, const QByteArray& chunk)
@@ -331,6 +334,17 @@ QString RenderQueue::stateName(RenderJob::State state)
 void RenderQueue::setReportProbeForTesting(ReportProbe probe)
 {
 	sReportProbe.store(probe, std::memory_order_release);
+}
+
+void RenderQueue::setSnapshotClockForTesting(SnapshotClock clock)
+{
+	sSnapshotClock.store(clock, std::memory_order_release);
+}
+
+qint64 RenderQueue::snapshotClockMs()
+{
+	const RenderQueue::SnapshotClock clock = sSnapshotClock.load(std::memory_order_acquire);
+	return clock ? clock() : now();
 }
 
 int RenderQueue::add(RenderJob job)

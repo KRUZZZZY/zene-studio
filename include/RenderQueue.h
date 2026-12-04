@@ -142,6 +142,13 @@ public:
 	using ReportProbe = void (*)();
 	static void setReportProbeForTesting(ReportProbe probe);
 
+	//! The clock (milliseconds since the epoch) that names a session snapshot taken for a queued render.
+	//! Test-only seam: a test installs a fixed clock so two snapshots are taken "in the same millisecond"
+	//! without any timing; nullptr (the default) is the real clock.
+	using SnapshotClock = qint64 (*)();
+	static void setSnapshotClockForTesting(SnapshotClock clock);
+	static qint64 snapshotClockMs();
+
 private:
 	RenderQueue() = default;
 	RenderJob* find(int id);

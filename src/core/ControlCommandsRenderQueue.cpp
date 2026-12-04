@@ -39,7 +39,6 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QSet>
-#include <QUuid>
 #include <QVector>
 
 #include "BounceInPlace.h"
@@ -98,9 +97,8 @@ bool renderSource(const QJsonObject& args, RenderJob* job, ControlResult* error)
 		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the session is empty: there is nothing to render"));
 		return false;
 	}
-	// Process id and clock alone are not unique: two jobs queued in the same millisecond would share one snapshot file.
-	job->source = QDir::tempPath() + QStringLiteral("/zene-queue-%1-%2-%3.mmp").arg(QCoreApplication::applicationPid())
-		.arg(QDateTime::currentMSecsSinceEpoch()).arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+	job->source = QDir::tempPath() + QStringLiteral("/zene-queue-%1-%2.mmp").arg(QCoreApplication::applicationPid())
+		.arg(RenderQueue::snapshotClockMs());
 	job->ownsSource = true;
 	if (Engine::getSong()->saveProjectFile(job->source)) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("could not snapshot the session for the queue"));
