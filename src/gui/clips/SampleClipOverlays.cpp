@@ -286,6 +286,12 @@ float drawnGainAt(const ClipEdits& edits, tick_t lengthTicks, tick_t startOffset
 	return clipGainCurveAt(edits, length, std::min(tick, static_cast<double>(length))) * edits.polaritySign();
 }
 
+QRect fadeHandleRect(FadeHandle handle, const ClipEdits& edits, int clipTicks, const ClipOverlayFrame& frame)
+{
+	const int x = handleX(handle, edits, clipTicks, frame);
+	return QRect(x - HandleSize / 2, frame.top, HandleSize, HandleSize);
+}
+
 void paintFades(QPainter& p, const ClipEdits& edits, int clipTicks, const ClipOverlayFrame& frame, const QColor& colour)
 {
 	p.setRenderHint(QPainter::Antialiasing, true);
@@ -296,7 +302,7 @@ void paintFades(QPainter& p, const ClipEdits& edits, int clipTicks, const ClipOv
 	p.setBrush(colour);
 	for (const FadeHandle handle : {FadeHandle::In, FadeHandle::Out})
 	{
-		p.drawRect(handleX(handle, edits, clipTicks, frame) - HandleSize / 2, frame.top, HandleSize, HandleSize);
+		p.drawRect(fadeHandleRect(handle, edits, clipTicks, frame));
 	}
 	p.setBrush(Qt::NoBrush);
 }

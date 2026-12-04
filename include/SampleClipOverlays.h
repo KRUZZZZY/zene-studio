@@ -29,6 +29,7 @@
 
 #include <QColor>
 #include <QPoint>
+#include <QRect>
 
 #include "ClipEdits.h"
 #include "lmms_export.h"
@@ -110,6 +111,11 @@ LMMS_EXPORT float drawnGainAt(const ClipEdits& edits, tick_t lengthTicks, tick_t
 /*! ED-173 (0.5.0 L05): the fade-in and fade-out drawn as their curves (fadeShapeGain) over a
  *  shaded region, and the two handles at the top edge that drag them. */
 LMMS_EXPORT void paintFades(QPainter& p, const ClipEdits& edits, int clipTicks, const ClipOverlayFrame& frame, const QColor& colour);
+
+/*! gui-1202: the square a fade handle is painted in and taken in - the one geometry paintFades draws
+ *  and fadeHandleAt() takes, so what is laid out around a handle (the clip's name, SampleClipView)
+ *  cannot disagree with where the handle actually is. */
+LMMS_EXPORT QRect fadeHandleRect(FadeHandle handle, const ClipEdits& edits, int clipTicks, const ClipOverlayFrame& frame);
 
 //! The handle under @a pos (a few pixels around each), or None.
 LMMS_EXPORT FadeHandle fadeHandleAt(const ClipEdits& edits, int clipTicks, const ClipOverlayFrame& frame, const QPoint& pos);
