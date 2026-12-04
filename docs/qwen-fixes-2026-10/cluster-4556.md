@@ -56,3 +56,16 @@ No product change was made, so there is no new regression test and no fix.patch.
 None.
 
 Delegation: Haiku ran the builds/test runs (build-1..3, test-1..3).
+
+## Round 2 re-verification (run 4556.r2, logs in /home/kruzzzzy/.config/kads/zene/state/runs/4556.r2/logs/)
+Round 1 produced the same verdict; round 2 re-ran every step in this session so the evidence is fresh.
+- Unmodified code: `cmake --build build --target Vst3HostTest -j4 > build-1.log 2>&1` EXIT=0;
+  `cd build/tests && ctest -R Vst3Host --output-on-failure > test-1.log 2>&1` EXIT=0 (1/1 passed).
+- Mutation (Vst3MidiMapping.cpp:82 temporarily changed to `addBoundedPoint(queue, 0, value)` / `defer(key, 0, value)`,
+  the reported behaviour): build-2.log EXIT=0; test-2.log ctest EXIT=8, "22 passed, 3 failed":
+  `testMappedControllersKeepTheirFrame` (Vst3HostTest.cpp:538, 1 point vs expected 2),
+  `testAFullParameterQueueKeepsTheNewestValue` (:596), `testAliasedControllersKeepNewestDeferredPoint` (:620).
+- Restored (`git status` clean, no product diff): build-3.log EXIT=0; test-3.log ctest EXIT=0;
+  `./Vst3HostTest > test-3-direct.log` EXIT=0, "Totals: 25 passed, 0 failed, 0 skipped".
+- No product or test file changed, so there is no fix.patch; the mutation stands in for the revert.
+- Delegation (round 2): Haiku ran build-1/test-1, build-2/test-2 and build-3/test-3/test-3-direct; I made and reverted the mutation myself.
