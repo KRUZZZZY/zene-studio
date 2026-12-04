@@ -77,7 +77,7 @@ and passed on rerun (`test-7-collab-rerun.log`, EXIT=0). None of them drives `se
 - `storeCommandBindings()` `:158` → only caller `unbindCommand()` `:244`, which refuses a no-op
   (`:250`) before calling it (`:255`); unchanged, and a guard there would be dead code.
 - `LaunchBindings::setBindings` / `setCommandBindings` have exactly these product callers plus
-  `learnNote()` (`src/core/LaunchBindings.cpp:186`, the `session.bind_learn` gesture). It has the same
+  `learnNote()` (`src/core/LaunchBindings.cpp:184`, the `session.bind_learn` gesture). It has the same
   shape, but it is a different command with its own gesture contract and is listed under Other
   findings instead of being changed here.
 
@@ -95,7 +95,7 @@ and passed on rerun (`test-7-collab-rerun.log`, EXIT=0). None of them drives `se
 
 ## Other findings (not fixed here)
 
-- `learnNote()` (`src/core/LaunchBindings.cpp:186`, `session.bind_learn`) records its undo step
+- `learnNote()` (`src/core/LaunchBindings.cpp:184`, `session.bind_learn`) records its undo step
   unconditionally too (`:214`). Re-learning the binding a note already has therefore leaves the same
   empty step. Same class of defect, different command/gesture; out of this finding's scope.
 - This build tree cannot run the LADSPA-dependent tests: `build/plugins/LadspaEffect/` holds no
@@ -127,10 +127,16 @@ and passed on rerun (`test-7-collab-rerun.log`, EXIT=0). None of them drives `se
   `session.unbind` and `session.unbind_command` already answer `not_found` for a removal that changes
   nothing, so they cannot leave an empty step, and `session.bindings_connect`, `session.bind_learn`,
   `session.bindings` and `session.command_bindings` write nothing themselves (the learned note writes,
-  see Other findings). The `workflow.*` and `midi.*` ids the file mentions (`workflow.list`,
-  `workflow.run`, `midi.clients_list`) are read or dispatch paths this change does not touch: a workflow
-  binding is stored by the same `storeBothBindings` call as a command binding, so it gains the guard
-  too, and `workflow.run` itself is unchanged.
+  see Other findings). The `workflow.*` ids the submit check lists are the group the file
+  *names*, not verbs it implements: only `workflow.list` appears in this file, as a read
+  (`:84`, `:109`, `:287`, `:294-295`), and `workflow.run` only inside `session.bind_command`'s description
+  text. Checked one by one: `workflow.list` (read for the readback and for resolving a name - unchanged),
+  `workflow.run` (dispatched by `LaunchBindings::runWorkflow`, `src/core/LaunchBindings.cpp:145` - unchanged),
+  and `workflow.record_start`, `workflow.record_stop`, `workflow.resume`, `workflow.save`,
+  `workflow.set_scope`, `workflow.remove`, `workflow.status` and `midi.clients_list` are implemented in
+  their own files and are not referenced by anything this change touches. A *binding* that targets a
+  workflow is stored by the same `storeBothBindings` call as one that targets a command, so it gains the
+  same guard; the workflow commands themselves do not go through it.
 - **Realtime.** No audio-path function was touched (`src/core/ControlCommandsLaunchBindings.cpp` is a
   registry command handler on the UI thread); no allocation, lock, wait, I/O or logging was added on the
   audio thread, and the MIDI-thread `decode()` path is untouched.
