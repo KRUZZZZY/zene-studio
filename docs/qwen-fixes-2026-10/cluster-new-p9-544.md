@@ -111,6 +111,12 @@ Driven by the test itself (real key delivery to the focused pad widget), images 
 - Portability: `QEvent::ShortcutOverride`, `QKeyEvent`, `QShortcut`, `keySequence()` (`include/DeprecationHelper.h:149`,
   the repo's Qt5/Qt6-safe key+modifier helper) — no Qt-6-only API, no platform-specific path handling.
 
+## Completion check
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-544` — unpiped exit **0**
+(`logs/032-submit-check.log`): commits on the branch, working tree clean, report, tests added, new test file
+registered, gates (feature_check.py) all PASS; every ASK item is answered below.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reverted product diff:
