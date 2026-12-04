@@ -94,7 +94,9 @@ checks the record AND the count).
 ## Commands and exit codes
 
 All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-3.r1/logs/`.
-Every EXIT is the last line of its log.
+Every EXIT below is the last line of its log, except the `git diff` that wrote
+`fix.patch`, whose exit was printed to the session (`DIFF_EXIT=0`) and whose 81-line
+result is that file; its two applications are logged.
 
 | Command | Log | EXIT |
 |---|---|---|
