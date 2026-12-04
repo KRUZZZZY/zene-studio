@@ -72,7 +72,9 @@ The `ctest` runs are from `build/tests`; `logs/` stands for the absolute log fol
 was first run before the commit too (`logs/gates-1.log`, `GATES_EXIT=0`, `RESULT: PASS` with `0
 changed files`), which is why it was repeated afterwards. `logs/submit-1.log` records the
 completion check on this branch; it lists the five ASK items that the `## Self-check` section
-below answers, and reports `PASS - submit`.
+below answers, and reports `PASS - submit`. Both were run again on this branch's final commit:
+`logs/gates-3.log` (`GATES_EXIT=0`, `RESULT: PASS`, 8/8 PASS) and `logs/submit-2.log`
+(`SUBMIT_EXIT=0`, `RESULT: PASS - submit`, no FAIL).
 
 ## Self-check
 
