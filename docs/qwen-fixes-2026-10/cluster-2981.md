@@ -24,3 +24,10 @@ FIXED
 - TSan not available locally; no concurrency touched (command handler, not the audio thread).
 
 Delegation: none. Haiku was unavailable this session and the build/test runs were short, so I ran them myself.
+
+### Self-check answers
+- Red/green: reverted fix gives test-3.log EXIT=8 (new test fails); with fix test-2.log/test-4.log EXIT=0.
+- Deterministic: the test calls the registry synchronously with fixed arguments (`bars:-1`, omitted); no clocks, sleeps or threads.
+- Complete: `playlistStep` has the single caller `setPlaylist`; the loader already clamps negative `timeBars` (SessionMalformedAttributeTest.cpp:482); `set_playlist` is the only command that takes `bars`.
+- No collateral damage: omitted and `0` bars behave exactly as before; positive values unchanged; the check only rejects `< 0`, which no valid caller could use; saved data is not touched.
+- Verdict is FIXED, so no ALREADY-FIXED/FALSE-POSITIVE reference needed.
