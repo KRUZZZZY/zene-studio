@@ -119,12 +119,15 @@ QStringList settingKeys(const QString& text)
 	return keys;
 }
 
-//! @a text with the whitespace a failure message must show spelled out.
+//! @a text with the whitespace a failure message must show spelled out: the Unicode separators are invisible in a
+//! log, which is why a report of this failure once read as "Audio followed by ... and Buffer".
 QString visibleWhitespace(QString text)
 {
 	text.replace(QLatin1Char('\t'), QStringLiteral("\\t"));
 	text.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
-	return text.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
+	text.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
+	text.replace(QStringLiteral("\u00a0"), QStringLiteral("\\u00a0"));
+	return text.replace(QStringLiteral("\u2003"), QStringLiteral("\\u2003"));
 }
 
 //! The track.overview entry of @a track.
