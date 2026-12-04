@@ -198,6 +198,10 @@ Registration: no new file. `src/core/ControlBrowserSupport.cpp` is already liste
   merged, and no control command is added or renamed, so `ControlCommandsSnapshot` is unchanged.
 - **Gates and registration:** `gates-3.log` EXIT=0, `RESULT: PASS`, no FAIL line; both changed files were
   already registered, so this commit adds no manifest entry and no new file.
+- **ALREADY-FIXED / FALSE-POSITIVE question:** not applicable - the verdict is FIXED, and the pre-fix code
+  that shows the defect is `src/core/ControlBrowserSupport.cpp:174` (the
+  `if (id.isEmpty()) { return true; }` branch, which accepted a blank filter) with the widening at
+  `src/core/BrowserCatalog.cpp:417`. The same command answered `ok` with `root: ""` in `test-5.log`.
 
 ## Other findings
 
