@@ -123,6 +123,11 @@ Delegation:
   alone as the design requires; see Other findings.
 - No collateral damage. Save/load paths are unchanged, `unavailableReason()` is unchanged, and the
   chain's live-state save is asserted by the test. The CLAP family is 9/9 green.
+- No limit or check was added that other callers could hit: the change records and displays a status,
+  it refuses nothing.
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable, the verdict is REAL (cause cited above).
+- Completion check: `submit_check.py <worktree> new-p17-248` printed `RESULT: PASS - submit` (EXIT 0,
+  `$L/submit-check-01.log`).
 - Realtime and undo: no audio-thread change, no new undo step, no control command.
 - Gates: `feature_check.py` EXIT 0, all PASS. New functions are small and complexity reports no new item.
   No new file is over 500 lines: the companion header is 159 lines.
