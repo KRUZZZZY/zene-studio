@@ -63,6 +63,7 @@
 #include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
 #include "DevicePanel.h"
+#include "DevicePicker.h"
 #include "Engine.h"
 #include "Instrument.h"
 #include "InstrumentCommandMenus.h"
@@ -195,6 +196,42 @@ void captureInteraction(QWidget* widget, const QString& name)
 	const QString dir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
 	if (dir.isEmpty() || widget == nullptr) { return; }
 	widget->grab().save(QDir(dir).filePath(name));
+}
+
+//! The layer rack's status line after the control whose own words are @a action ran: those words and "done", as
+//! a musician reads them. A command key ("rack.layer_add", "rack.layer_set") has a dot, so none may appear.
+void saysDone(LayerRackPanel* panel, const QString& action)
+{
+	const QString text = panel->statusText();
+	QVERIFY2(text == QObject::tr("%1: done").arg(action), qPrintable(text));
+	QVERIFY2(!text.contains(QLatin1Char('.')), qPrintable(text));
+}
+
+//! With ZENE_LAYERRACK_SHOT naming an absolute path, write the rack panel as a person sees it now, after the
+//! click the case drove: through the product's own window.screenshot (window=active, served by
+//! src/gui/ControlCommandsShell.cpp) and, on a platform that keeps no active window, through the panel's own
+//! grab(). Inert when the variable is unset.
+void saveRackShotIfAsked(LayerRackPanel* panel)
+{
+	const QString path = qEnvironmentVariable("ZENE_LAYERRACK_SHOT");
+	if (path.isEmpty()) { return; }
+	panel->show();
+	panel->raise();
+	panel->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == panel)
+	{
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		const QSize shot(taken.result.value(QStringLiteral("width")).toInt(), taken.result.value(QStringLiteral("height")).toInt());
+		if (taken.ok && shot == panel->size())
+		{
+			qInfo() << "captured the layer rack with window.screenshot window=active:" << path;
+			return;
+		}
+	}
+	qInfo() << "captured the layer rack with its own grab() (no active window on this platform):" << path;
+	QVERIFY(panel->grab().save(path, "PNG"));
 }
 
 //! The text of the form's about line, and of the id it keeps at the foot (theme 4, "" when it keeps none).
@@ -608,6 +645,53 @@ private slots:
 		QVERIFY2(about.contains(QStringLiteral("Undo")), qPrintable(about));
 		QVERIFY2(footnoteOf(form).isEmpty(), qPrintable(footnoteOf(form)));
 		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster gui-1201 (UX T04, chunk-04): the layer rack's status line names the control a person used, never
+	//! the command key behind it - the sweep read "rack.layer_add: done" at the upper left after Add Layer.
+	//! A command key has a dot, so no line a successful rack action leaves may have one.
+	void theRackStatusNamesTheActionNotTheCommand()
+	{
+		const QString device = revtest::firstLoadableInstrument();
+		QVERIFY2(!device.isEmpty(), "this build exposes no loadable instrument to layer");
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		LayerRackPanel panel(track);
+		QCOMPARE(panel.rowCount(), 1);  // layer-0, the track's own instrument
+
+		// Mute and Solo on the track's own layer: the buttons a person clicks.
+		QTest::mouseClick(panel.muteButton(0), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Mute layer"));
+		QVERIFY(trackOf(track)->layers().mix(0).muted);
+		QTest::mouseClick(panel.muteButton(0), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Mute layer"));
+		QTest::mouseClick(panel.soloButton(0), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Solo layer"));
+		QVERIFY(trackOf(track)->layers().mix(0).solo);
+		QTest::mouseClick(panel.soloButton(0), Qt::LeftButton);
+
+		// Add Layer..., the sweep's control, through the panel's own button and the picker's test seam.
+		DevicePicker::setChooser([device](DevicePicker::Kind kind, const QString&) {
+			return kind == DevicePicker::Kind::Instrument ? device : QString(); });
+		QTest::mouseClick(panel.addButton(), Qt::LeftButton);
+		DevicePicker::setChooser({});
+		saysDone(&panel, QObject::tr("Add layer"));
+		QCOMPARE(panel.rowCount(), 2);
+		saveRackShotIfAsked(&panel);
+
+		// The level box and Remove name their own edits too.
+		panel.levelBox(1)->setValue(40.0);
+		emit panel.levelBox(1)->editingFinished();
+		saysDone(&panel, QObject::tr("Set the level"));
+		QCOMPARE(trackOf(track)->layers().mix(1).level, 0.4f);
+		QTest::mouseClick(panel.removeButton(1), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Remove layer"));
+		QCOMPARE(panel.rowCount(), 1);
+
+		// A refusal keeps the engine's own words: the panel neither invents a label nor claims "done".
+		QVERIFY2(!panel.addLayer(QStringLiteral("dev-999999")).ok, "an unknown device was layered");
+		QVERIFY2(!panel.statusText().isEmpty() && !panel.statusText().endsWith(QStringLiteral(": done")),
+			qPrintable(panel.statusText()));
 	}
 
 	//! gui-1129: the edit refuses a range a zone cannot take, and a refusal leaves the zone and the undo stack as
