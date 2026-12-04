@@ -79,6 +79,8 @@ EXIT=0). It bites: with the finding's clear applied to `paintEvent`, it FAILS at
 | revert the mutant, rebuild | `git checkout -- src/gui/ArrangerAids.cpp`; `cmake --build build --target WorkspaceAccessTest -j4 > build-3-revert.log 2>&1` | 0 |
 | re-run after revert | `cd build/tests && ctest -R '^WorkspaceAccessTest$' --output-on-failure > test-3-green.log 2>&1` | 0 (1/1 passed) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-1.log 2>&1` | 0 (`RESULT: PASS`, 8 rows PASS) |
+| family: build the other test that installs the aids (it was not built yet - the first family run reported it "Not Run", EXIT=8) | `cmake --build build --target TouchLayoutTest -j4 > build-4-family.log 2>&1` | 0 |
+| family run | `cd build/tests && ctest -R '^(WorkspaceAccessTest\|TouchLayoutTest)$' --output-on-failure > test-4-family.log 2>&1` | 0 (2/2 passed) |
 
 `git diff --stat` after the revert: `tests/src/gui/WorkspaceAccessTest.cpp | 39 +++++`, nothing under `src/`,
 `include/` or `plugins/`.
