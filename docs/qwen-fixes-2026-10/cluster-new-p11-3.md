@@ -105,7 +105,8 @@ not occur.
 - **ASK: the fix is at the cause and complete — every caller and sibling checked.** No fix. The
   callers and siblings were checked anyway: `CollabSession::join` has one caller,
   `collabJoin` (`src/core/ControlCommandsCollab.cpp:99-109`); no other join/rejoin path exists for
-  collaboration (`grep -i rejoin` finds only the routing-folder and Link cases); `host`, `stop`
+  collaboration (a whole-tree search for "rejoin" with the fff grep tool finds only the
+  routing-folder, MIDI-retro-capture and Link cases); `host`, `stop`
   and `leave` announce their own outcome (`src/core/CollabSession.cpp:199`, `:209`, `:271`), so
   join is the only transition whose notice comes from a collaborator — and it does.
 - **ASK: no collateral damage.** Nothing changed, so no saved data, project file or other caller
