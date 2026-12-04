@@ -112,6 +112,13 @@ bool underflowsToUnmapped(double frequency)
 	return frequency > 0.0 && static_cast<float>(frequency) == 0.0f;
 }
 
+//! The rule for a frequency given to mts.set_note: finite, positive, and still non-zero as a float.
+bool isManualFrequency(double frequency)
+{
+	return std::isfinite(frequency) && frequency > 0.0 && frequency <= MaxTableFrequency
+		&& !underflowsToUnmapped(frequency);
+}
+
 //! The cap's content rule for ONE snapshot entry: 0 is the unmapped marker,
 //! everything else must be a finite non-negative number. Decided here so
 //! setState() is a loop and a commit, not a boolean expression tower.
@@ -378,8 +385,7 @@ bool SessionTuning::setNoteFrequency(int key, double frequency, const QString& s
 		if (error != nullptr) { *error = QStringLiteral("note %1 is outside 0..%2").arg(key).arg(TableSize - 1); }
 		return false;
 	}
-	if (!std::isfinite(frequency) || frequency <= 0.0 || frequency > MaxTableFrequency
-		|| underflowsToUnmapped(frequency))
+	if (!isManualFrequency(frequency))
 	{
 		if (error != nullptr) { *error = QStringLiteral("frequency %1 must be a finite positive Hz value a float can hold (not 0 after narrowing)").arg(frequency); }
 		return false;
