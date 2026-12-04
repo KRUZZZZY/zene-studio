@@ -73,12 +73,18 @@ called the private function directly would need a production seam added for a st
 | 005 | `cd <wt>/build/tests && ctest -R 'ControlRegistry' --output-on-failure > <logs>/005-ctest-controlregistry.log 2>&1; echo EXIT=$? >> <logs>/005-ctest-controlregistry.log` | 0 | `005-ctest-controlregistry.log`: 5/5 Passed |
 | 006 | fff `grep`/`multi_grep` queries (`flushNestedRecords`, `runHandler(`, `m_commands`, `m_commands.remove`, `unregisterCommand`, `ControlRegistry::destroy`, `friend`) plus the Qt `QHash::value` page | n/a | `006-search-evidence.md` (transcribed tool output) |
 | 007 | `L=<logs>; cd <wt> && BASE=$(git merge-base HEAD 050/m0-train-62) && { echo "base=$BASE"; echo "HEAD=$(git rev-parse HEAD)"; echo "changed files vs base:"; git diff --name-only "$BASE"..HEAD; echo "count=$(git diff --name-only "$BASE"..HEAD \| wc -l)"; echo "status --porcelain:"; git status --porcelain; } > $L/007-changed-vs-base.txt 2>&1; cat $L/007-changed-vs-base.txt; echo "EXIT=$?"` | 0 | `007-changed-vs-base.txt`: base = HEAD = `8e48d6bd35c7c62202d5d0f880e43926500f4e15`, 0 changed files, clean status |
+| 008 | `cd <wt> && git add docs/qwen-fixes-2026-10/cluster-new-p21-102.md && git commit -m ... > <logs>/008-commit.log 2>&1; echo "EXIT=$?" >> <logs>/008-commit.log` | 0 | `008-commit.log`: `1 file changed, 113 insertions(+)` |
+| 009 | `cd <wt> && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> new-p21-102 > <logs>/009-submit-check.log 2>&1; echo EXIT=$? >> <logs>/009-submit-check.log` | 0 | `009-submit-check.log`: five mechanical rows PASS, five ASK items, `RESULT: PASS - submit` |
 
 **Not run:** steps 3-4b (RED/GREEN and the reverse-patch proof). They need a product change to revert, and this
 verdict makes none. No `zene` rebuild was needed for the same reason; the two build commands above only built test
 executables that had never been built in this build tree.
 
 ## Self-check
+
+`submit_check.py` for `new-p21-102` passes every mechanical row (`logs/009-submit-check.log`, EXIT=0:
+commits on the branch, clean tree, report, claim-only-closure test rule, gates). Its five ASK items are answered
+below.
 
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Not applicable:
   the verdict is FALSE-POSITIVE and the branch changes no product file (`logs/007-changed-vs-base.txt`: 0 files,
