@@ -496,6 +496,10 @@ private slots:
 	//! loopWraps). The count starts at the 32-bit limit through the test seam, as 2^32 wraps cannot be played.
 	void aLoopWrapCountPassesTheThirtyTwoBitLimit();
 
+	//! A forward seek at or past the end of a clip that is playing its own loop (the piano roll's play
+	//! button) is no wrap and no pass, while a tick that plays on to that end still counts one.
+	void aSeekPastALoopedClipsEndIsNotAPass();
+
 	void anArticulationPlaysItsKeyswitchFirst();
 
 	void aMalformedArticulationJsonWarnsAndLoadsWithNone();
@@ -564,3 +568,4 @@ private slots:
 
 QTEST_MAIN(NotePlaybackTest)
 #include "NotePlaybackTest.moc"
+
