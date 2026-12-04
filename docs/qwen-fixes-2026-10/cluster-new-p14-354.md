@@ -1,4 +1,4 @@
-NEEDS-CONTEXT
+FIXED
 
 # Cluster new-p14-354 - Frozen-take tick subtraction can overflow
 
@@ -6,106 +6,96 @@ Finding: `src/core/Track.cpp` (Luna patrol "BUG 16", historical lines ~260 and ~
 
 ## Verdict
 
-**NEEDS-CONTEXT.** The defect is real (signed-overflow undefined behaviour) and the cause-level fix is in the
-commit, but I could not build a regression test that FAILS without it in this tree, which the job requires for
-FIXED. Evidence below; the question for the owner is at the end.
+**FIXED.** The capacity half is real signed-overflow undefined behaviour and is fixed at the cause; the
+source-frame half was already fixed on this branch. Round 2 adds a regression that fails on the original code and
+passes with the fix in the configured RelWithDebInfo/GCC build (round 1's behavioural slots passed both ways).
 
 ## What is real and what is already fixed
 
 - `tick_t` is `std::int32_t` (`include/LmmsTypes.h:35`).
-- **Source-frame half (the "~1640" location): ALREADY-FIXED on this branch.** `Track::playFrozenTake` maps every
-  pass through `Track::frozenTakeSourceFrame` (`src/core/Track.cpp:1587-1592`, called at `:1648` and `:1656`),
-  which calls `BounceInPlace::framesBetweenTicks`; that widens before subtracting
-  (`src/core/BounceInPlace.cpp:330-331`, cluster new-p16-307, `docs/qwen-fixes-2026-10/cluster-new-p16-307.md`).
-  `frozenTakeSilencesSource` (`Track.cpp:1579-1584`) only compares ticks. `static_cast<int>(sourceIn/sourceOut)` at
-  `:1681-1682` is safe because the `sourceIn >= sourceOut` refusal at `:1659` and `sourceOut <= buffer size` bound both.
-- **Capacity half (the "~260" location): REAL.** `Track::updateFrozenVoiceCapacity` (`src/core/Track.cpp:382-400`)
-  computed `m_frozen.endTicks - m_frozen.startTicks` and `loopEnd - loopBegin` in `tick_t`. The guards at `:387-388`
-  make each difference positive, but INT32_MIN..INT32_MAX is 2^32 - 1 apart, so the subtraction overflows `int32`
-  (UB). The other writers/readers of the endpoints (`Track.cpp:792-794` save, `:1453-1454` install, `:1512` load via
-  `parseTick`) only store or compare them; `ControlCommandsRenderBounce.cpp:111` only reports `endTicks`.
+- **Source-frame half (the "~1640" location): ALREADY-FIXED on this branch.** `Track::playFrozenTake` maps every pass
+  through `Track::frozenTakeSourceFrame` (`src/core/Track.cpp:1591-1596`, called at `:1652` and `:1660`), which calls
+  `BounceInPlace::framesBetweenTicks`; that widens before subtracting (`src/core/BounceInPlace.cpp:330-331`, cluster
+  new-p16-307). `frozenTakeSilencesSource` (`Track.cpp:1583-1588`) and the window checks at `:1613-1615` only compare ticks.
+  `static_cast<int>(sourceIn/sourceOut)` at `:1685-1686` is safe: `sourceIn >= sourceOut` is refused at `:1663` and
+  `sourceOut` is bounded by the buffer size.
+- **Capacity half (the "~260" location): REAL.** `Track::updateFrozenVoiceCapacity` (`src/core/Track.cpp:382-404`)
+  subtracted `m_frozen.endTicks - m_frozen.startTicks` and `loopEnd - loopBegin` in `tick_t`. The guards at `:387-388`
+  make each difference positive, but INT32_MIN..INT32_MAX is 2^32 - 1 apart, so the subtraction overflows int32 (UB).
+  Other users of the endpoints (`Track.cpp:798` save, `:1370-1372`, `ControlCommands*.cpp`) only store, compare or report.
 
-## Fix
+## Fix (commit 720253e829, unchanged in round 2)
 
-`src/core/Track.cpp:393-398`: both spans are taken as `std::int64_t` differences before the unsigned conversion.
-For every input that did not overflow the value is identical, so the allowance and every saved or loaded project
-behave exactly as before. Control-thread code only; nothing on the audio thread changes; no command added.
+`src/core/Track.cpp:393-398`: both spans are taken as `std::int64_t` differences before the unsigned conversion. For
+every input that did not overflow the value is identical, so the allowance and every saved or loaded project behave as
+before. Control-thread code only; nothing on the audio thread changes; no command added.
 
-## Why this is not FIXED: no honest RED
+## Why a playback assertion cannot see it, and what the regression does instead
 
-The shipped config (`RelWithDebInfo`, GCC, `build/CMakeCache.txt`) compiles the old code to the *correct* value:
-`objdump -d` of the base object shows `sub %esi,%eax` (32-bit) followed by `sub $0x1,%rax; div %rcx`. A 32-bit write
-zero-extends, so the optimiser, which may assume no overflow, produces 2^32 - 1 and the observable pass allowance is
-right. After the fix the same function does `sub %rsi,%rax; movslq ...; sub %rdx,%rcx`. The wrong value shows only
-at -O0 (sign extension), on another compiler, or under UBSan. `Track.cpp` lives in the `lmmsobjs` OBJECT library
-(`src/CMakeLists.txt:137`) that every test and `zene` link, so a per-test UBSan copy would duplicate its symbols,
-and instrumenting `lmmsobjs` would change the product build. A helper extracted into a new header would make the
-red run fail only because the helper is missing, which the review rules reject.
+GCC -O2 compiles the old code to the correct value (`sub %esi,%eax` then a zero-extending 64-bit `sub $1`), so no
+assertion on the pass allowance can fail on the base here; round 1's three behavioural slots passed both ways and were
+sent back for that. The undefined behaviour is nevertheless in the object code once instrumented, so the new slot
+asks the compiler:
 
-So the test I added, `tests/src/core/FrozenTakeCapacityTest.cpp` (registered in `tests/CMakeLists.txt`,
-`tests/all-sources.txt`, `tests/fork-sources.txt`, `tests/upstream-modifications.txt`), is a **characterisation test
-that passes both before and after the fix** in this tree. It drives the real path (`Track::freezeTo` with the
-song loop set, then `Track::play` with a mute/unmute between passes, counting how many overlapping passes start before
-one is refused):
+- `tests/CMakeLists.txt` adds the OBJECT library `TrackSpanUbsanProbe`. It compiles the product's own
+  `src/core/Track.cpp` (not a copy) with the lmmsobjs includes, definitions and options plus
+  `-O2 -fsanitize=signed-integer-overflow`. It is a dependency of `FrozenTakeCapacityTest`, so building the test
+  rebuilds it from the current `Track.cpp` (a reverted product file therefore reverts the probe too). It is registered
+  only on Linux with GCC/Clang and GNU `objdump` present; it is not linked into any binary.
+- `FrozenTakeCapacityTest::capacitySpansNeedNoSignedTickSubtraction` runs
+  `objdump -dr --disassemble=_ZN4lmms5Track25updateFrozenVoiceCapacityEbii` on that object and requires the function
+  to be present and to reference no `__ubsan_handle_*` symbol. Each take or loop span still taken as a `tick_t`
+  subtraction leaves one `__ubsan_handle_sub_overflow` call (the base has two: the take span and the loop span); the
+  widened int64 differences of sign-extended int32 operands cannot overflow, so the checks fold away (the fix has none).
+  No timing, sleeps, threads or helper added by the fix; the test builds and runs against the base.
+- The three round 1 slots stay as behaviour guards (10 passes for a 4800-tick take under a 480-tick loop; 8 for the
+  INT32_MIN..INT32_MAX take and for the INT32_MIN..INT32_MAX loop).
 
-- `shortLoopRaisesTheAllowanceAboveEight`: take 0..4800, loop 0..480, expects 10 passes.
-- `fullRangeTakeKeepsTheEightPassAllowance`: take INT32_MIN..INT32_MAX, loop 0..1e9, expects 8.
-- `fullRangeLoopKeepsTheEightPassAllowance`: take 0..4800, loop INT32_MIN..INT32_MAX, expects 8.
+Before wiring it into CMake I confirmed the same thing by hand: Track.cpp (fix) and Track.cpp (base, `git show
+HEAD~1:...`) compiled with the probe flags into `logs/probe/`; the fix disassembly has no `ubsan`, the base has two
+`R_X86_64_PLT32 __ubsan_handle_sub_overflow` relocations.
 
-It would fail without the fix on a build where the wrapped value is used (-O0 or MSVC Debug), but I did not run such
-a build and make no claim about it.
+## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-354.r2/logs`)
 
-## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-354.r1/logs`)
-
-- RED run, base `Track.cpp`: `cmake --build build --target zene` EXIT=0 (`red-build-zene.log`);
-  `cmake --build build --target FrozenTakeCapacityTest -j4` EXIT=0 (`red-build-2.log`; the first try, `red-build.log`,
-  failed EXIT=2 on a missing `#include "FrozenTakeCapacityTest.moc"`, which I then added);
-  `cd build/tests && ctest -R FrozenTakeCapacityTest --output-on-failure` **EXIT=0, 3 slots passed**
-  (`red-test.log`). That is the evidence the test does not distinguish the base from the fix here.
-- `green-build.log` / `green-test.log` were taken before my edit applied (the first edit failed on indentation), so
-  they are the base again: EXIT=0 / EXIT=0. Ignore them as fix evidence.
-- GREEN run, with the fix: `cmake --build build --target zene FrozenTakeCapacityTest FrozenTakeHandoffTest
-  FrozenTakeRoundTwoTest -j4` EXIT=0 (`green-build-2.log`); `cd build/tests && ctest -R FrozenTake --output-on-failure`
-  EXIT=0, `FrozenTakeHandoffTest`, `FrozenTakeRoundTwoTest`, `FrozenTakeCapacityTest` all passed (`green-test-2.log`).
-- Step 4b (reverse/re-apply `fix.patch`) was not run as a separate step: the red run above is the base code, and it
-  passed, so the "must FAIL" condition is not met. `fix.patch` holds the product diff.
-- Gates: see the Self-check section.
-
-## Question for the owner
-
-Either accept a UBSan/-O0 proof (for example a `-fsanitize=signed-integer-overflow` build of `lmmsobjs` in CI), or
-say how a regression test should fail on the RelWithDebInfo tree. Until then this stays NEEDS-CONTEXT.
+- `fix.patch` = `git diff HEAD~1 HEAD -- src/core/Track.cpp` (the product change only; the fix was committed in round 1).
+- GREEN, fix present: `cmake --build build --target FrozenTakeCapacityTest -j4` EXIT=0 (`green-build-4.log`);
+  `cd build/tests && ctest -R '^FrozenTakeCapacityTest$' --output-on-failure` EXIT=0, 1/1 passed (`green-test-4.log`);
+  running the binary showed 6 passed (initTestCase, the four slots, cleanupTestCase), 0 failed.
+- RED, `git apply -R fix.patch` (EXIT=0), then `cmake --build build --target FrozenTakeCapacityTest -j4` EXIT=0
+  (`red-build-3.log`); `ctest -R '^FrozenTakeCapacityTest$' --output-on-failure` **EXIT=8, 0 of 1 passed**
+  (`red-test-3.log`): `FAIL! : FrozenTakeCapacityTest::capacitySpansNeedNoSignedTickSubtraction()
+  '!listing.contains(QStringLiteral("__ubsan_handle_"))' returned FALSE`; the other slots passed.
+- GREEN again, `git apply fix.patch` (EXIT=0), then `cmake --build build --target zene FrozenTakeCapacityTest
+  FrozenTakeHandoffTest FrozenTakeRoundTwoTest -j4` EXIT=0 (`green-build-5.log`); `ctest -R '^FrozenTake'
+  --output-on-failure` EXIT=0, 3/3 passed (`green-test-5.log`).
+- Gates and completion check: see the Gates and Self-check sections.
 
 ## Other findings
 
-- `tests/src/core/FrozenTakeHandoffTest.cpp` (557 lines) and `FrozenTakeRoundTwoTest.cpp` (563) are over 500 lines;
-  I added no lines to either and put the new test in its own file.
+- `tests/src/core/FrozenTakeHandoffTest.cpp` (557 lines) and `FrozenTakeRoundTwoTest.cpp` (563) are over 500 lines; I
+  added no lines to either.
 
-Delegation: Haiku was unavailable this session; one DeepSeek call tried the red build and was blocked (the shim refuses
-configure and the log folder is read-only for it), so I ran every build and test myself.
+Delegation: Haiku ran every build and ctest run (four starts: one hit a CMake mistake of mine - the probe had AUTOMOC on
+and produced two objects - then the green, red and family-green runs); I read each log line I cite. DeepSeek was not used.
 
 ## Gates
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT=0, RESULT: PASS (all eight
-rows: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures,
-complexity, file-length; `gates-2.log`). The first run, `gates.log`, EXIT=1: the new test and report were not yet
-staged, so the manifests did not derive them; staging them fixed it.
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT=0, RESULT: PASS (all eight rows:
+fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity,
+file-length; `gates-3.log`).
 
 ## Self-check
 
-- **Test fails with the product change reverted and passes with it?** No, and I do not claim it. Reverted (base):
-  `ctest -R FrozenTakeCapacityTest` EXIT=0, 3 passed (`red-test.log`). With the fix: `ctest -R FrozenTake` EXIT=0
-  (`green-test-2.log`). The old code is UB, but GCC -O2 emits the correct 32-bit-then-zero-extend value (disassembly above),
-  so no behaviour assertion can fail in this tree. This is why the verdict is NEEDS-CONTEXT, not FIXED.
-- **Deterministic?** Yes. No sleeps, timers or threads: the test sets the song loop points, installs the take with
-  `Track::freezeTo`, and ends each pass by toggling the track's mute model (the take's own pass-latch reset), then counts
-  `Track::play` results. Inputs are fixed ticks; the engine is not started (`stopProcessing`, deterministic worker mode).
+- **Test fails with the product change reverted and passes with it?** Yes: reverted `ctest -R '^FrozenTakeCapacityTest$'`
+  EXIT=8 (`red-test-3.log`, FAIL at `FrozenTakeCapacityTest.cpp` `capacitySpansNeedNoSignedTickSubtraction`); with the fix
+  EXIT=0 (`green-test-4.log`, `green-test-5.log`).
+- **Test calls only code that exists on the base?** Yes: it reads the object compiled from `src/core/Track.cpp` itself; the red
+  build exited 0 and the red run failed on its behaviour assertion, not on a missing symbol.
+- **Deterministic?** Yes: no sleeps, timers, threads or clocks; the objdump slot reads a compiled object, and the three
+  behaviour slots use fixed ticks with the engine stopped (deterministic worker mode).
 - **Cause and siblings:** `updateFrozenVoiceCapacity` is the only function that subtracts the take or loop endpoints in
-  `tick_t`. Its three callers (`Track.cpp:1461`, `:1551`, `Song.cpp:345`) pass `tick_t` values and are unchanged. The
-  frame mapping siblings (`frozenTakeSourceFrame`, `BounceInPlace::framesBetweenTicks`) were already widened
-  (new-p16-307); `frozenTakeSilencesSource` and `playFrozenTake` window checks only compare.
-- **Collateral damage:** none. The widened difference equals the old one wherever the old one did not overflow, the
-  guards at `Track.cpp:387-388` still apply, and no limit or check was added, so saved projects and loaded takes
-  (`parseTick`, `Track.cpp:224-234`) behave as before. No audio-thread code, no command, no undo change.
-- **ALREADY-FIXED / FALSE-POSITIVE:** not my verdict for the capacity half; for the source-frame half see the
-  ALREADY-FIXED evidence above (`Track.cpp:1587-1592`, `BounceInPlace.cpp:330-331`).
+  `tick_t`; its callers pass `tick_t` and are unchanged; the frame-mapping siblings were already widened (new-p16-307).
+- **Collateral damage:** none. The widened difference equals the old one wherever the old one did not overflow; no limit or
+  check added, so saved projects and loaded takes behave as before. No audio-thread code, no command, no undo change.
+  The probe object library is not linked into any binary and is only configured on Linux with GCC/Clang and objdump.
+- **Skips:** none (the objdump slot is compiled out by `#ifdef` where the probe is not configured; no QSKIP).

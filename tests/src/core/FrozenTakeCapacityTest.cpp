@@ -27,8 +27,14 @@
 // subtraction overflows (it wrapped to -1, i.e. an enormous unsigned length), so the pass allowance jumped to
 // the pool maximum instead of the eight the take needs. The allowance is observed through the public path:
 // how many overlapping passes Track::play() lets start before it refuses one and counts an overflow.
+//
+// Those slots hold the allowance steady, but they cannot fail on the old code: signed overflow is undefined, and
+// GCC -O2 compiles the old subtraction to the correct 2^32 - 1. capacitySpansNeedNoSignedTickSubtraction() is the
+// slot that does, by asking a -fsanitize=signed-integer-overflow build of the product's Track.cpp (see
+// tests/CMakeLists.txt, TrackSpanUbsanProbe) whether the function still has a checked tick_t subtraction.
 
 #include <QtTest>
+#include <QProcess>
 #include <QTemporaryDir>
 
 #include <cstdint>
@@ -137,6 +143,26 @@ private slots:
 		QVERIFY(track != nullptr);
 		QCOMPARE(passesAllowed(track, 0), 8);
 	}
+
+#ifdef ZENE_TRACK_UBSAN_PROBE_OBJECT
+	//! Track.cpp built with signed-integer-overflow checks: updateFrozenVoiceCapacity() must hold none. Each take
+	//! or loop span taken as a tick_t subtraction leaves a __ubsan_handle_sub_overflow call, which the INT32_MIN to
+	//! INT32_MAX cases above reach; widened to 64 bits the checks fold away.
+	void capacitySpansNeedNoSignedTickSubtraction()
+	{
+		QProcess objdump;
+		objdump.start(QStringLiteral(ZENE_OBJDUMP), {QStringLiteral("-dr"), QStringLiteral("--no-show-raw-insn"),
+			QStringLiteral("--disassemble=_ZN4lmms5Track25updateFrozenVoiceCapacityEbii"),
+			QStringLiteral(ZENE_TRACK_UBSAN_PROBE_OBJECT)});
+		QVERIFY2(objdump.waitForFinished(-1), qPrintable(objdump.errorString()));
+		QCOMPARE(objdump.exitCode(), 0);
+		const QString listing = QString::fromLocal8Bit(objdump.readAllStandardOutput());
+		// Not vacuous: the function was found in the listing (an unknown symbol prints nothing).
+		QVERIFY2(listing.contains(QStringLiteral("<_ZN4lmms5Track25updateFrozenVoiceCapacityEbii>:")),
+			qPrintable(listing));
+		QVERIFY2(!listing.contains(QStringLiteral("__ubsan_handle_")), qPrintable(listing));
+	}
+#endif
 };
 
 QTEST_GUILESS_MAIN(FrozenTakeCapacityTest)
