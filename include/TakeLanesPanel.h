@@ -37,8 +37,11 @@
 class QComboBox;
 class QCheckBox;
 class QLabel;
+class QPushButton;
 class QSpinBox;
 class QToolButton;
+class QKeyEvent;
+class QShowEvent;
 class QVBoxLayout;
 
 namespace lmms::gui
@@ -78,6 +81,11 @@ public:
 	//! 0.5.0 L03 (Q050-123): the strip is where the takes' waveforms are; a test reads it.
 	CompSwipeStrip* strip() const { return m_strip; }
 
+protected:
+	//! Escape closes the panel while it is a window of its own; docked in the Inspector it does nothing.
+	void keyPressEvent(QKeyEvent* event) override;
+	void showEvent(QShowEvent* event) override;
+
 private:
 	QToolButton* makeButton(const QString& command, const QString& text);
 	//! Runs @a command and puts its outcome in the status line under @a label, the control's own
@@ -103,6 +111,7 @@ private:
 	QToolButton* m_addLane = nullptr;
 	QToolButton* m_comp = nullptr;
 	QToolButton* m_consolidate = nullptr;
+	QPushButton* m_close = nullptr;
 	CompSwipeStrip* m_strip = nullptr;  //!< 0.5.0 L03 (ED-165): comp by swiping
 	std::vector<QToolButton*> m_auditions;
 	std::vector<int> m_laneIndices;
