@@ -31,3 +31,10 @@ Real VST3/CLAP bundles were not loaded (the test uses keys of the same shape); T
 
 ## Delegation
 DeepSeek ran the first red build+test (its logs went to a sandbox path I cannot see, so I re-ran red myself for the logged evidence). Haiku was unavailable (plan limit). All final builds/tests were run by me.
+
+## Self-check
+- Red/green: with the product diff reversed `ctest -R ControlEffectStateIdentityTest` EXIT=8 (4 failed, `test-6-red.log`); with it applied EXIT=0 (`test-7-green.log`, 8/8 in the family).
+- Deterministic: the test builds its effects in memory with fixed key strings and calls the save/restore functions synchronously; no timers, sleeps, threads, files or plugin loading.
+- Complete: the one restore function (`controlRestoreEffectState`) is the single path for plugin.state_load, device copy, tools, wasm edit and undo replay; all callers listed under Fix go through it. The undo-document pre-check (`deviceDocumentIsUsable`) already compares the whole key. Bundle and class (VST3), file and id (CLAP) are covered through `hosted_file` and the embedded key; AU/LADSPA/LV2 keys are covered by the same embedded-key comparison.
+- No collateral damage: documents without `hosted_file` or without an embedded `<key>` are not held to the missing field (test `restoreAcceptsADocumentWithoutTheNewIdentity`); the same plugin still restores (`restoreAcceptsTheSameHostedPlugin`); `name` is excluded from the comparison so a renamed display name does not block a restore; non-hosted devices are unchanged; the family tests (undo, chain preset, script, console, path rules) pass. No size limit added.
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
