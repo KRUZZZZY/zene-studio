@@ -471,6 +471,11 @@ private slots:
 		QCOMPARE(playPos(), previous);  // Tab with Shift is the same backward move
 	}
 
+	// cluster gui-1202: Tab / Shift+Tab with a clip focused are the arranger's keys; the two slots are defined in
+	// ArrangerKeysNavigatorTestParts1.h, which keeps this file under the 500-code-line ratchet.
+	void tabWithAClipFocusedReachesTheTransients();
+	void tabAtTheLastTransientKeepsThePositionAndTheFocus();
+
 	void tabWithNoTransientLeavesPositionAndSays()
 	{
 		restorePlayPos(500);  // an empty song: nothing to find either way
@@ -567,6 +572,8 @@ private:
 	SongEditor* m_editor = nullptr;
 	std::vector<Track*> m_tracks;
 };
+
+#include "ArrangerKeysNavigatorTestParts1.h"
 
 QTEST_MAIN(ArrangerKeysNavigatorTest)
 #include "ArrangerKeysNavigatorTest.moc"
