@@ -114,13 +114,16 @@ QString nodeToString(const QDomNode& node)
 	return out;
 }
 
-//! A serialised node without the per-object journalling id, which no two objects
-//! can share (the ClipSerialisationTest pattern).
+//! A serialised node with only the per-object JOURNALLING id neutralised, which no
+//! two objects can share (the ClipSerialisationTest pattern). The clip element's
+//! own `id` - its STABLE id, SPEC-stable-ids.md R2/R6 - is left in the compared
+//! text: neutralising it too is what let a restore that dropped the id pass the
+//! round-trip comparisons (cluster 2721).
 QString withoutJournallingIds(const QString& text)
 {
-	static const QRegularExpression idPattern("id=\"[0-9]+\"");
+	static const QRegularExpression journalIdPattern("<journallingObject id=\"[0-9]+\"");
 	QString out = text;
-	out.replace(idPattern, "id=\"N\"");
+	out.replace(journalIdPattern, "<journallingObject id=\"N\"");
 	return out;
 }
 
@@ -189,6 +192,8 @@ private slots:
 		QDomElement parent2 = doc2.createElement("track");
 		const QDomElement element2 = reloaded->saveState(doc2, parent2);
 		QCOMPARE(attributeNames(element2), attributeNames(element));
+		// cluster 2721: the stable id is asserted by value, not neutralised away
+		QCOMPARE(element2.attribute("id").toInt(), clip->id());
 		QCOMPARE(withoutJournallingIds(nodeToString(element2)), withoutJournallingIds(nodeToString(element)));
 	}
 
@@ -228,6 +233,8 @@ private slots:
 		QDomDocument doc2;
 		QDomElement parent2 = doc2.createElement("track");
 		const QDomElement element2 = reloaded->saveState(doc2, parent2);
+		// cluster 2721: the stable id is asserted by value, not neutralised away
+		QCOMPARE(element2.attribute("id").toInt(), clip->id());
 		QCOMPARE(withoutJournallingIds(nodeToString(element2)), withoutJournallingIds(nodeToString(element)));
 	}
 
