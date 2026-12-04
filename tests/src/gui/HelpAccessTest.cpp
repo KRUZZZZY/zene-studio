@@ -34,7 +34,9 @@
 
 #include <QtTest>
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFrame>
 #include <QJsonArray>
 #include <QMenu>
@@ -46,6 +48,8 @@
 #include <QTemporaryDir>
 #include <QTabWidget>
 #include <QTextBlock>
+#include <QTextBrowser>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -80,6 +84,10 @@ private slots:
 		guitest::startGui(m_dir);
 		QVERIFY(getGUI() != nullptr && getGUI()->mainWindow() != nullptr);
 		ControlRegistry::setReady(true);
+		// This file's captures: $QWEN_CAPTURE_DIR when the harness sets one, the throwaway home otherwise.
+		m_captureDir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (m_captureDir.isEmpty()) { m_captureDir = m_dir.filePath(QStringLiteral("capture")); }
+		QVERIFY2(QDir().mkpath(m_captureDir), qPrintable(m_captureDir));
 	}
 
 	void cleanupTestCase()
@@ -264,6 +272,33 @@ private slots:
 				qPrintable(topic));
 		}
 		centre->close();
+	}
+
+	//! gui-1202: Q050-323 asks each quick-start task to link the installed tour where one exists, and the sweep
+	//! found "Make a first beat"'s tour instruction shown as plain text. Each tour a quick-start guide names is an
+	//! anchor to "tour:<name>" naming an installed tour, and a click on the first-beat one in the real manual starts
+	//! that tour over the window (the manual steps out of its way). The captures show the link and the tour it left.
+	void theQuickStartToursAreLinksThatStartTheirTour()
+	{
+		QVERIFY2(everyQuickStartTourIsLinked(), "a quick-start tour mention is plain text, not a tour: link");
+		HelpCenter* centre = HelpCenter::showHelp(QStringLiteral("quickstart"), false);
+		QVERIFY(centre != nullptr);
+		QTextBrowser* manual = manualBrowser(*centre);
+		QVERIFY2(manual != nullptr, "the Help window has no manual tab");
+		QCoreApplication::processEvents();
+		QVERIFY2(anInternalLinkStillMovesTheManual(manual), "a section link in the manual no longer moves it");
+		const QPoint link = linkPoint(manual, QStringLiteral("Your first beat"), QStringLiteral("tour:first-beat"));
+		QVERIFY2(link != QPoint(-1, -1), "the manual's 'Your first beat' tour link is not clickable");
+		QVERIFY2(capture(*centre, QStringLiteral("manual-quickstart-tour-link.png"), true), qPrintable(m_captureDir));
+		getGUI()->mainWindow()->show();
+		QTest::mouseClick(manual->viewport(), Qt::LeftButton, Qt::NoModifier, link);
+		GuidedTour* tour = getGUI()->mainWindow()->findChild<GuidedTour*>(QStringLiteral("guidedTour"));
+		QVERIFY2(tour != nullptr && tour->isVisible(), "clicking the manual's first-beat link started no tour");
+		QCOMPARE(tour->step(), 0);
+		QVERIFY2(!centre->isVisible(), "the manual stayed in front of the tour it started");
+		QVERIFY2(capture(*getGUI()->mainWindow(), QStringLiteral("manual-tour-started.png"), false), qPrintable(m_captureDir));
+		delete tour;
+		getGUI()->mainWindow()->hide();
 	}
 
 	//! gui-1129: the UMP paragraph shows the MIDI input support document as a link, as the
@@ -636,7 +671,105 @@ private slots:
 	}
 
 private:
+	//! Every anchor reference in @a page, in document order: the manual as the browser renders it.
+	QStringList anchorsOf(const QTextDocument& page)
+	{
+		QStringList hrefs;
+		for (QTextBlock block = page.begin(); block.isValid(); block = block.next())
+		{
+			for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+			{
+				const QTextFragment piece = it.fragment();
+				if (piece.isValid() && piece.charFormat().isAnchor()) { hrefs << piece.charFormat().anchorHref(); }
+			}
+		}
+		return hrefs;
+	}
+
+	//! Whether every tour the quick-start guides name (first-beat, recording, mixing) is linked, and every
+	//! "tour:" link starts a tour the program installs - a link that starts nothing would be a dead link.
+	bool everyQuickStartTourIsLinked()
+	{
+		QFile manual(ConfigManager::inst()->dataDir() + QStringLiteral("manual/index.html"));
+		if (!manual.open(QIODevice::ReadOnly)) { return false; }
+		QTextDocument page;
+		page.setHtml(QString::fromUtf8(manual.readAll()));
+		const QStringList anchors = anchorsOf(page);
+		QStringList installed;
+		for (const QJsonValue& tour : GuidedTour::tours())
+		{
+			installed << tour.toObject().value(QStringLiteral("name")).toString();
+		}
+		for (const QString& name : {QStringLiteral("first-beat"), QStringLiteral("recording"), QStringLiteral("mixing")})
+		{
+			const QString href = QStringLiteral("tour:") + name;
+			const bool linked = installed.contains(name) && anchors.contains(href);
+			if (!linked) { qInfo().noquote() << "the quick start does not link" << href; }
+			if (!linked) { return false; }
+		}
+		for (const QString& href : anchors)
+		{
+			if (href.startsWith(QStringLiteral("tour:")) && !installed.contains(href.mid(5))) { return false; }
+		}
+		return true;
+	}
+
+	//! The manual tab's browser (@c HelpCenter holds the manual and the command reference).
+	QTextBrowser* manualBrowser(HelpCenter& centre)
+	{
+		for (QTextBrowser* browser : centre.findChildren<QTextBrowser*>())
+		{
+			if (browser->accessibleName() == HelpCenter::tr("Manual")) { return browser; }
+		}
+		return nullptr;
+	}
+
+	//! Where @a manual draws the anchor reading @a text with reference @a href, in its viewport's coordinates and
+	//! scrolled into view; (-1, -1) when the document has no such anchor there.
+	QPoint linkPoint(QTextBrowser* manual, const QString& text, const QString& href)
+	{
+		QTextCursor found = manual->document()->find(text);
+		if (found.isNull()) { return {-1, -1}; }
+		found.setPosition(found.selectionStart() + 2);  // inside the anchor's own text
+		const QTextCharFormat format = found.charFormat();
+		if (!format.isAnchor() || format.anchorHref() != href) { return {-1, -1}; }
+		manual->setTextCursor(found);
+		manual->ensureCursorVisible();
+		const QPoint point = manual->cursorRect(found).center();
+		return manual->viewport()->rect().contains(point) ? point : QPoint(-1, -1);
+	}
+
+	//! The manual's own section links still move it (the help centre follows them now, no longer QTextBrowser's
+	//! automatic navigation): the nav's "Access" link, clicked, scrolls down to the Access section.
+	bool anInternalLinkStillMovesTheManual(QTextBrowser* manual)
+	{
+		manual->verticalScrollBar()->setValue(0);
+		const QPoint nav = linkPoint(manual, QStringLiteral("Access"), QStringLiteral("#access"));
+		if (nav == QPoint(-1, -1)) { return false; }
+		const int top = manual->verticalScrollBar()->value();
+		QTest::mouseClick(manual->viewport(), Qt::LeftButton, Qt::NoModifier, nav);
+		return manual->verticalScrollBar()->value() > top;
+	}
+
+	//! Render @a target with the product's own window.screenshot command (its "active" form for a dialog), or with
+	//! its grab() when the platform reports no active window, into the capture folder; false when no PNG was written.
+	bool capture(QWidget& target, const QString& file, bool active)
+	{
+		const QString path = m_captureDir + QLatin1Char('/') + file;
+		target.raise();
+		target.activateWindow();
+		QCoreApplication::processEvents();
+		QJsonObject args{{QStringLiteral("path"), path}};
+		if (active) { args.insert(QStringLiteral("window"), QStringLiteral("active")); }
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"), args);
+		const bool byCommand = taken.ok && (!active || QApplication::activeWindow() == &target);
+		if (!byCommand && !target.grab().save(path, "PNG")) { return false; }
+		qInfo().noquote() << "captured" << path << (byCommand ? "with window.screenshot" : "with QWidget::grab()");
+		return QFileInfo(path).size() > 0;
+	}
+
 	QTemporaryDir m_dir;
+	QString m_captureDir;
 };
 
 QTEST_MAIN(HelpAccessTest)
