@@ -1,5 +1,9 @@
 FIXED
 
+QA follow-up: a no-op move now also avoids mirroring divergent linked clips;
+the original description below predates that guard. The linked-clip regression
+in `NoteNoOpEditUndoStepTest` covers this case.
+
 # Cluster new-p22-44: `note.move` checkpointed even when the position was unchanged
 
 **Verdict: FIXED.** The finding is real and it is exactly what it says: the `note.move`

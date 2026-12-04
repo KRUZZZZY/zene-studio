@@ -324,6 +324,29 @@ private slots:
 		QCOMPARE(shape(*m_clip), before);
 	}
 
+	void aNoOpMoveDoesNotMirrorDivergentLinkedContent()
+	{
+		freshClip();
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* linked = dynamic_cast<MidiClip*>(track->createClip(TimePos(192)));
+		QVERIFY(linked != nullptr);
+		const ControlResult link = run(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), clip()},
+				{QStringLiteral("clips"), QJsonArray{control::clipIdOf(linked)}}});
+		QVERIFY2(link.ok, qPrintable(link.errorMessage));
+		QVERIFY(!linked->notes().empty());
+		linked->notes().front()->setKey(72);
+		const QStringList before = shape(*linked);
+		const quint64 serial = journal()->topStepSerial();
+		const ControlResult moved = run(QStringLiteral("note.move"),
+			QJsonObject{{QStringLiteral("clip"), clip()}, {QStringLiteral("note"), firstNote()},
+				{QStringLiteral("position"), 0}});
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(journal()->topStepSerial(), serial);
+		QCOMPARE(shape(*linked), before);
+	}
+
 	//! The same no-op has a second cost: the unconditional checkpoint CLEARED the
 	//! redo stack, so the move the caller had just undone could not be redone.
 	void aNoOpMoveKeepsTheRedoStack()

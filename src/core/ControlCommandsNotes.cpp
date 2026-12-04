@@ -294,7 +294,7 @@ void registerNoteMove(ControlRegistry& registry)
 		clip->dataChanged();
 		// Row 6: a content edit to a linked clip is an edit to the whole group -
 		// the members' note lists are rebuilt from this clip's, in the same step.
-		if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+		if (changed && clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
 		markProjectEdited(changed);
 
 		const int newIndex = indexOfNote(clip, note);
