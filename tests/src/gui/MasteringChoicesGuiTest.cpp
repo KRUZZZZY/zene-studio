@@ -35,6 +35,7 @@
 #include <QtTest>
 
 #include <QComboBox>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -50,10 +51,13 @@
 #include "ControlMasteringSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "ListTable.h"
+#include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "ShellCommandMenus.h"
+#include "TextFloat.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -82,6 +86,25 @@ void clickRun(CommandForm* form)
 	{
 		if (button->text().remove(QLatin1Char('&')) == QStringLiteral("Run")) { QTest::mouseClick(button, Qt::LeftButton); }
 	}
+}
+
+//! The floating notice a run added (they are children of the main window), or nullptr.
+TextFloat* noticeAddedTo(const QList<TextFloat*>& before)
+{
+	for (TextFloat* message : getGUI()->mainWindow()->findChildren<TextFloat*>())
+	{
+		if (!before.contains(message)) { return message; }
+	}
+	return nullptr;
+}
+
+//! What @a notice says - its labels' text, one per line, as a person reads it.
+QString noticeText(const TextFloat* notice)
+{
+	QString text;
+	if (notice == nullptr) { return text; }
+	for (const QLabel* label : notice->findChildren<QLabel*>()) { text += label->text() + QLatin1Char('\n'); }
+	return text;
 }
 
 //! One candidate row as mastering.run's document carries it.
@@ -114,19 +137,54 @@ QStringList publishedList(const QJsonObject& published, const char* key)
 }
 
 /*! The implementation and control-surface prose a form must not show (UX heuristics T03/T04): a C++
- *  scope or call, the C++ null words, and a raw "group.verb" command id. Each of them names the
- *  machinery or the wire where the person should be told what happens.
+ *  scope or call, the C++ null words, a raw "group.verb" command id, a wire word said as one (the
+ *  reply's `state`, the refusal's `busy`, the status answer's `last_run`), and the two specification
+ *  headings the paragraph used to carry. Each of them names the machinery or the wire where the person
+ *  should be told what happens. (proseText has already spaced any snake_case key, so the wire words are
+ *  matched as words: the form read "arrives in the status answer's last run ... refused with busy".)
  */
 QStringList implementationMarkers(const QString& text)
 {
 	static const QRegularExpression commandId(QStringLiteral("[a-z][a-z0-9_]+\\.[a-z][a-z0-9_]+"));
+	static const QRegularExpression snakeWord(QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	static const QRegularExpression wireWord(QStringLiteral("\\b(state|busy|error)\\b|\\blast run\\b|\\bout dir\\b"));
 	QStringList found;
-	for (const char* marker : {"::", "()", "nullptr", "undefined", "NaN", "MasteringJob", "defaultCandidates"})
+	for (const char* marker : {"::", "()", "nullptr", "undefined", "NaN", "MasteringJob", "defaultCandidates",
+		"ASYNCHRONOUS", "REVERSIBLE", "DEFECT", "child process", "control surface"})
 	{
 		if (text.contains(QLatin1String(marker))) { found.append(QLatin1String(marker)); }
 	}
 	if (const QRegularExpressionMatch id = commandId.match(text); id.hasMatch()) { found.append(id.captured(0)); }
+	if (const QRegularExpressionMatch key = snakeWord.match(text); key.hasMatch()) { found.append(key.captured(0)); }
+	if (const QRegularExpressionMatch wire = wireWord.match(text); wire.hasMatch()) { found.append(wire.captured(0)); }
 	return found;
+}
+
+/*! What the acknowledgement a person reads after a run must not carry (UX heuristics T03/T04): the
+ *  defect tracker's reference, the render's own process, the control API's vocabulary, and the reply's
+ *  `poll` route printed as a "Poll: <verb>" line. The note says in words where a person finds the
+ *  result instead (Project Tools > Mastering Report...).
+ */
+QStringList acknowledgementLeaks(const QString& text)
+{
+	QStringList found;
+	for (const char* marker : {"DEFECT", "child process", "ASYNCHRONOUS", "control surface", "Poll:",
+		"mastering.get_state", "`", "::", "nullptr", "undefined", "NaN"})
+	{
+		if (text.contains(QLatin1String(marker))) { found.append(QLatin1String(marker)); }
+	}
+	return found;
+}
+
+//! A song a run can master: one sample track carrying a tone (the handler refuses an empty session).
+bool songWithASampleTrack()
+{
+	const ControlResult track = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}});
+	if (!track.ok) { return false; }
+	const QString id = track.result.value(QStringLiteral("track")).toString();
+	return run(QStringLiteral("sample.generate"), {{QStringLiteral("track"), id}, {QStringLiteral("position"), 0},
+		{QStringLiteral("length"), 96}, {QStringLiteral("kind"), QStringLiteral("tone")},
+		{QStringLiteral("frequency"), 440}, {QStringLiteral("amplitude"), 0.5}}).ok;
 }
 
 //! Every description the mastering family publishes, as the Auto-Master form and the help window read it.
@@ -268,10 +326,11 @@ private slots:
 
 	/*! The Auto-Master form explains the run to a musician, not to the machinery. The form shows the
 	 *  display-formatted command description, so that paragraph is what this checks: no C++ class name or call, no
-	 *  raw command id, no C++ null word - and still the facts a person acts on, the candidates, the
+	 *  raw command id, no wire key, no C++ null word - and still the facts a person acts on, the candidates, the
 	 *  folder they go in and the undo bound. Before the fix it read "branch every candidate of
 	 *  MasteringJob::defaultCandidates() off that one render ... the control surface (control.ping
-	 *  included) stays answerable ... appears in `mastering.get_state`'s `last_run`". */
+	 *  included) stays answerable ... appears in `mastering.get_state`'s `last_run`", and the form's foot
+	 *  printed "Command ID: mastering.run" (gui-1204-session-a-mastering-run-t03). */
 	void autoMasterFormReadsAsProseNotAsApi()
 	{
 		QMenu menu;
@@ -293,6 +352,9 @@ private slots:
 		{
 			QVERIFY2(text.contains(word), qPrintable(QStringLiteral("the paragraph never says '%1'").arg(word)));
 		}
+		// The foot names the command by the entry a person clicked, not by its wire id.
+		QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+			"the Auto-Master form's foot prints the command id");
 		form->close();
 		// The rest of the family reads the same way: no description in it names the engine's C++ class
 		// (the help window shows these descriptions, and the candidate list's is one of them).
@@ -301,6 +363,57 @@ private slots:
 			QVERIFY2(!description.contains(QStringLiteral("MasteringJob")) && !description.contains(QStringLiteral("defaultCandidates")),
 				qPrintable(QStringLiteral("a mastering description names the engine's class: %1").arg(description.left(90))));
 		}
+	}
+
+	/*! The Auto-Master form's ANSWER, after a run, is the acknowledgement in the words a person reads.
+	 *  A change closes the form and floats its result (CommandForm::accept -> CommandRun::announce), and
+	 *  that notice is `resultSummary` of the reply: the reply is the real `mastering.run` ACK and the run
+	 *  it starts is the instance's own, so nothing here is composed. Before the fix the notice read
+	 *  "Note: ACCEPTED, not finished: the render runs in a child process and this reply is the
+	 *  acknowledgement ... (a blocking reply was DEFECT-D3, measured 2026-09-24). Poll
+	 *  `mastering.get_state` ..." and the `poll` field printed as "Poll: mastering.get_state". */
+	void theAcknowledgementReadsAsProseNotAsMachinery()
+	{
+		QVERIFY2(songWithASampleTrack(), "could not build the session the run masters");
+		QMenu menu;
+		ShellCommandMenus::populateProject(&menu);
+		QAction* entry = lmms::test::menuAction(&menu, {QStringLiteral("Auto-Master...")});
+		QVERIFY2(entry != nullptr, "Project Tools has no Auto-Master entry");
+		entry->trigger();
+		CommandForm* form = nullptr;
+		QTRY_VERIFY_WITH_TIMEOUT((form = visible<CommandForm>()) != nullptr, 3000);
+		const QString outDir = m_home.filePath(QStringLiteral("candidates"));
+		QVERIFY(QDir().mkpath(outDir));
+		QVERIFY(form->setField(QStringLiteral("out_dir"), outDir));
+		// The form as the person reads it before running, for the GUI evidence: the about paragraph is
+		// the registered description in words. A notice and a form are neither of them the main window
+		// the socket's window.screenshot grabs (src/gui/ControlCommandsShell.cpp), so the test renders them.
+		if (const QByteArray proof = qgetenv("MASTERING_ACK_PROOF_PNG"); !proof.isEmpty())
+		{
+			form->grab().save(QString::fromLocal8Bit(proof) + QStringLiteral("-form.png"));
+		}
+		const QList<TextFloat*> before = getGUI()->mainWindow()->findChildren<TextFloat*>();
+		clickRun(form);
+		// The form is gone by now (the run succeeded, so the answer is the notice), so it is not read.
+		form = nullptr;
+		QTRY_VERIFY_WITH_TIMEOUT(noticeAddedTo(before) != nullptr, 10000);
+		const QString answer = noticeText(noticeAddedTo(before));
+		// The facts a person acts on stayed: the run was taken, and here is where its result appears.
+		QVERIFY2(answer.contains(QStringLiteral("ACCEPTED")), qPrintable(answer));
+		QVERIFY2(answer.contains(QStringLiteral("Mastering Report")), qPrintable(answer));
+		const QStringList leaked = acknowledgementLeaks(answer);
+		QVERIFY2(leaked.isEmpty(), qPrintable(QStringLiteral("the acknowledgement shows %1:\n%2")
+			.arg(leaked.join(QStringLiteral(", ")), answer)));
+		// The rendering, for the GUI evidence the socket's window.screenshot cannot give a form or a
+		// notice (src/gui/ControlCommandsShell.cpp grabs the main or the active window only).
+		if (const QByteArray proof = qgetenv("MASTERING_ACK_PROOF_PNG"); !proof.isEmpty())
+		{
+			noticeAddedTo(before)->grab().save(QString::fromLocal8Bit(proof) + QStringLiteral("-notice.png"));
+		}
+		// The run this form started is the instance's run; its child is this test binary, which exits at
+		// once on the mastering argv. Wait for the terminal state, so no run is in flight when the engine
+		// is destroyed (a pending run is taken down by the application, not by cleanupTestCase).
+		QTRY_VERIFY_WITH_TIMEOUT(control::masteringRunState() != QStringLiteral("running"), 30000);
 	}
 };
 
