@@ -796,6 +796,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiHandoffQueueTest.cpp
 	# Carla's plugin boundary uses the production MIDI encoder and fixed-capacity drain with a native API stand-in.
 	src/plugins/CarlaMidiHandoffTest.cpp
+	# cluster new-p14-428: each Carla period's MIDI reaches the plug-in in time order, cuts kept in place.
+	src/plugins/CarlaMidiHandoffOrderTest.cpp
 	# cluster new-p10-545: the preallocated planes behind CarlaInstrument::playImpl(): capacity, clipping,
 	# silent planes, no allocation after construction, and a maximum period on a small thread stack.
 	src/plugins/CarlaRenderBuffersTest.cpp
@@ -2779,7 +2781,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# TODO CMake 3.12: Propagate usage requirements by linking to lmmsobjs
 	target_include_directories(${LMMS_TEST_NAME} PRIVATE $<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>)
-	if(LMMS_TEST_NAME STREQUAL "CarlaMidiHandoffTest")
+	if(LMMS_TEST_NAME STREQUAL "CarlaMidiHandoffTest" OR LMMS_TEST_NAME STREQUAL "CarlaMidiHandoffOrderTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			"${CMAKE_SOURCE_DIR}/plugins/CarlaBase"
 			"${CMAKE_SOURCE_DIR}/plugins/CarlaBase/carla/source/includes"

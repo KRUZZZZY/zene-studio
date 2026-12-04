@@ -3711,6 +3711,7 @@ tests/src/plugins/BitInvaderAllocationTest.cpp
 tests/src/plugins/BitInvaderLoadSettingsTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
 tests/src/plugins/CarlaKnobCleanupTest.cpp
+tests/src/plugins/CarlaMidiHandoffOrderTest.cpp
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaParamFloatModelTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp

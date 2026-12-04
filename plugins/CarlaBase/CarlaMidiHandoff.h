@@ -21,6 +21,7 @@
 #ifndef LMMS_CARLA_MIDI_HANDOFF_H
 #define LMMS_CARLA_MIDI_HANDOFF_H
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -77,21 +78,18 @@ public:
 	void processPeriod(Process&& process)
 	{
 		m_eventCount = 0;
+		m_orderFloor = 0;
+		m_floorTime = 0;
 		drainMidi(m_queue, m_overflow, Capacity,
 			[this](const HandoffMidiEvent& queued) -> bool
 			{
-				if (stageMidiEvent(queued, m_events[m_eventCount])) { ++m_eventCount; }
+				stageInTimeOrder(queued);
 				return true;
 			},
 			[this](int channel) -> bool
 			{
 				if (m_eventCount >= Capacity) { return false; }
-				HandoffMidiEvent allNotesOff;
-				allNotesOff.type = static_cast<std::uint8_t>(MidiControlChange);
-				allNotesOff.channel = static_cast<std::int8_t>(channel);
-				allNotesOff.param1 = 123;
-				allNotesOff.param2 = 0;
-				if (stageMidiEvent(allNotesOff, m_events[m_eventCount])) { ++m_eventCount; }
+				stageCut(channel);
 				return true;
 			}, Capacity);
 
@@ -122,10 +120,52 @@ private:
 		return written != 0;
 	}
 
+	//! Inserts one queued event so the staged times never decrease; equal times keep their drain order.
+	/*! cluster new-p14-428: Carla's plug-in hosts walk the array in order and play an event whose time is before
+	 *  the previous one late, at the previous one's time. Events from concurrent callers arrive in enqueue order,
+	 *  so they are ordered here (insertion sort: bounded by Capacity, in place, nothing allocated). An event never
+	 *  moves ahead of the latest cut: it was queued after that cut's refusal, so the cut must not end its note;
+	 *  an earlier offset is raised to the cut's time instead. */
+	void stageInTimeOrder(const HandoffMidiEvent& queued) noexcept
+	{
+		NativeMidiEvent native;
+		if (!stageMidiEvent(queued, native)) { return; }
+		native.time = std::max(native.time, m_floorTime);
+		std::size_t position = m_eventCount;
+		while (position > m_orderFloor && m_events[position - 1].time > native.time)
+		{
+			m_events[position] = m_events[position - 1];
+			--position;
+		}
+		m_events[position] = native;
+		++m_eventCount;
+	}
+
+	//! Stages a channel's all-notes-off after everything staged so far, at the latest staged time.
+	/*! Events staged before it were queued before its refusal, and the cut must follow them; later events are kept
+	 *  behind it by stageInTimeOrder(). */
+	void stageCut(int channel) noexcept
+	{
+		HandoffMidiEvent allNotesOff;
+		allNotesOff.type = static_cast<std::uint8_t>(MidiControlChange);
+		allNotesOff.channel = static_cast<std::int8_t>(channel);
+		allNotesOff.param1 = 123;
+		allNotesOff.param2 = 0;
+		allNotesOff.offset = m_eventCount > 0 ? m_events[m_eventCount - 1].time : m_floorTime;
+		if (!stageMidiEvent(allNotesOff, m_events[m_eventCount])) { return; }
+		++m_eventCount;
+		m_orderFloor = m_eventCount;
+		m_floorTime = allNotesOff.offset;
+	}
+
 	MidiHandoffQueue<Capacity> m_queue;
 	MidiChannelOverflow m_overflow;
 	std::array<NativeMidiEvent, Capacity> m_events{};
 	std::size_t m_eventCount = 0;
+	//! First index a newly staged event may move to: the slot after the latest cut of this period.
+	std::size_t m_orderFloor = 0;
+	//! Time of the latest cut of this period; later events are not staged before it.
+	std::uint32_t m_floorTime = 0;
 };
 
 } // namespace lmms
