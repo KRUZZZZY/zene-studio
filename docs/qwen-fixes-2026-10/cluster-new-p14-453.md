@@ -163,6 +163,8 @@ the working directory says `build/tests`.
 | weakening / registration / ratchet check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/kads_submit_extra.py --base 8e48d6bd35c7c62202d5d0f880e43926500f4e15` (`extra-2-final.log`: `EXTRA_EXIT`) | **0** - `weakening, registration and ratchet checks pass` |
 | gates, unpiped | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-2-final.log`: `GATES_EXIT`) | **0** - `RESULT: PASS`, 8/8 |
 | captures hashed | `sha256sum <logs>/shots/*.png <logs>/shots-red/arranger-mode-auto.png` (`shots-sha256.log`) | **0** |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-453` (`submit-1.log`) | **0** - every check PASS, `RESULT: PASS - submit`, `SUBMIT_EXIT=0` |
+| final re-run on this tree | `kads_submit_extra.py --base 8e48d6bd35...` (`extra-3-final.log`) and `feature_check.py` (`gates-3-final.log`) | **0**, **0** - both at `RESULT: PASS` |
 
 **Honest note on the proof.** The first attempt at PROOF 1 used `git diff -- <product files>` (no range), which
 produced an EMPTY patch because the product change is already committed: `REVERT_EXIT=128` and a no-op RED run
