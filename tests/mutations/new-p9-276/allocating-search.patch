@@ -1,6 +1,6 @@
 --- a/include/MidiWinMMOutput.h
 +++ b/include/MidiWinMMOutput.h
-@@ -179,6 +179,13 @@
+@@ -181,6 +179,13 @@
  		bool queued = false;
  		m_routing.forEachDevice( port, [&]( const MidiWinMMOutRoute& route )
  		{

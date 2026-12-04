@@ -122,8 +122,10 @@ public:
 		m_accepting.store( true, std::memory_order_seq_cst );
 	}
 
-	//! Publisher: coordinates queued and in-flight sends, then empties all output state.
+	//! Publisher: coordinates queued and in-flight sends, then empties the open-device list.
 	//! Returns only when no sink call from before the call can still be running.
+	//! Subscriptions are keyed by device name and are the ports' selections, so they are kept:
+	//! the next setDevices() routes them to the reopened handles (cluster new-p14-180).
 	void clearDevices()
 	{
 		m_accepting.store( false, std::memory_order_seq_cst );
@@ -131,7 +133,6 @@ public:
 		m_generation.fetch_add( 1, std::memory_order_seq_cst );
 		waitForWorkerToFinish();
 		m_devices.clear();
-		m_subscriptions.clear();
 		publishRoutes();
 	}
 

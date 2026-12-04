@@ -227,8 +227,8 @@ void MidiWinMM::updateDeviceList()
 
 void MidiWinMM::closeDevices()
 {
-	m_inputSubs.clear();
-
+	// m_inputSubs is keyed by device name and holds the ports' selections: a refresh keeps it so
+	// the reopened handles are served again (cluster new-p14-180).
 	QMapIterator<HMIDIIN, QString> i( m_inputDevices );
 
 	HMIDIIN hInDev;

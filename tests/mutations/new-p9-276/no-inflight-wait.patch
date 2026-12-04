@@ -1,6 +1,6 @@
 --- a/include/MidiWinMMOutput.h
 +++ b/include/MidiWinMMOutput.h
-@@ -127,9 +127,7 @@
+@@ -129,8 +129,6 @@
  	void clearDevices()
  	{
  		m_accepting.store( false, std::memory_order_seq_cst );
@@ -8,5 +8,4 @@
  		m_generation.fetch_add( 1, std::memory_order_seq_cst );
 -		waitForWorkerToFinish();
  		m_devices.clear();
- 		m_subscriptions.clear();
  		publishRoutes();

@@ -33,6 +33,7 @@
 #include "PortableSync.h"
 
 #include "MidiWinMMOutput.h"
+#include "MidiWinMMSubscriptionRefreshTest.h"
 
 using lmms::MidiEvent;
 using lmms::winmmShortMessage;
@@ -479,6 +480,10 @@ private slots:
 		QCOMPARE(sink.sent.size(), std::size_t{1});
 		QCOMPARE(sink.sent[0].message, 0x1234u);
 	}
+
+	//! Cluster new-p14-180: a device refresh keeps the selected output subscriptions.
+	void subscriptionSurvivesDeviceRefresh() { winmm_refresh_test::subscriptionSurvivesRefresh(); }
+	void subscriptionFollowsDeviceAcrossRefresh() { winmm_refresh_test::subscriptionFollowsDeviceAcrossRefreshes(); }
 };
 
 QTEST_GUILESS_MAIN(MidiWinMMShortMessageTest)
