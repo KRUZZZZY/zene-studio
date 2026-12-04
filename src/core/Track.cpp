@@ -390,8 +390,12 @@ void Track::updateFrozenVoiceCapacity(bool loopEnabled, tick_t loopBegin, tick_t
 		// A pass may start at take start before the loop is first reached, then
 		// one starts on every loop. Use the full take duration for the bound so
 		// the first pass is included even when the loop starts near take end.
-		const auto takeTicks = static_cast<std::uint64_t>(m_frozen.endTicks - m_frozen.startTicks);
-		const auto loopTicks = static_cast<std::uint64_t>(loopEnd - loopBegin);
+		// Both spans are taken wide: two valid tick_t endpoints (INT32_MIN..INT32_MAX) are 2^32 - 1 ticks
+		// apart, which a tick_t subtraction overflows. The guards above make each difference positive.
+		const auto takeTicks = static_cast<std::uint64_t>(
+			static_cast<std::int64_t>(m_frozen.endTicks) - static_cast<std::int64_t>(m_frozen.startTicks));
+		const auto loopTicks = static_cast<std::uint64_t>(
+			static_cast<std::int64_t>(loopEnd) - static_cast<std::int64_t>(loopBegin));
 		const auto required = std::max<std::uint64_t>(8, (takeTicks - 1) / loopTicks + 1);
 		capacity = static_cast<std::uint16_t>(std::min<std::uint64_t>(required,
 			AudioEngine::FrozenSampleVoicePoolCapacity));

@@ -629,6 +629,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiOutTimingTest.cpp
 	src/core/FrozenTakeHandoffTest.cpp
 	src/core/FrozenTakeRoundTwoTest.cpp
+	# new-p14-354: the frozen take's pass allowance on spans that overflow a tick_t subtraction.
+	src/core/FrozenTakeCapacityTest.cpp
 	src/core/FreezeRegionRepairTest.cpp
 	# Q050-124: a frozen mixer bus - capture, substitution, commands, undo, save/load, failures, allocation probe.
 	src/core/MixerBusFreezeTest.cpp
