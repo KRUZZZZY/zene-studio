@@ -85,6 +85,10 @@ void PeakIndicator::updatePeakDisplay()
 		auto dbfs = ampToDbfs(m_peak);
 		setText(QString::number(dbfs, 'f', 1));
 	}
+
+	// The label is a bare number beside the fader (D-VAL1: it was read as the fader's own value). Hovering it
+	// says what it is and in which unit; the text itself stays as it was.
+	setToolTip(tr("Peak level: %1 dBFS (click to reset)").arg(text()));
 }
 
 } // namespace lmms::gui
