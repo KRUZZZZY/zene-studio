@@ -75,4 +75,21 @@ Haiku report plus `fix.patch` and the log tails).
 
 ## Self-check
 
-(Answered after `submit_check.py`, below.)
+- **Red/green:** with `ClapHost.cpp` reverted (`git apply -R fix.patch`) the test FAILS, ctest EXIT=8
+  (`inv-test.log`: port 'Side-chain' reports channelCount -1); with the fix re-applied it PASSES, EXIT=0
+  (`reapply-test.log`, `final-test.log`).
+- **Deterministic:** no clock, thread, sleep or race. The seam is the fixture's `CLAP_TEST_GAIN_LAYOUT=huge-sidechain`
+  environment switch, set before `plugin.load` and unset right after; the assertion reads `ports()` and `busLayout()`
+  on the main thread.
+- **Complete:** `scanAudioPorts()` (`ClapHost.cpp:107-138`) is the only reader of `clap_audio_port_info_t` in
+  `plugins/ClapEffect`, `plugins/ClapInstrument`, `src` and `include`; the other `channel_count` uses in the host
+  (`ClapHost.cpp:456,476`) widen a non-negative `int` into the `uint32_t` buffer field and cannot overflow.
+  Consumers of the descriptor (`mapPorts` `ClapBusMap.cpp:49-51,104`, `outputBusesOf` `ClapBusMap.cpp:127`) already
+  skip `channelCount <= 0`, so they are consistent with the new 0.
+- **No collateral damage:** counts up to `INT32_MAX` convert exactly as before and are still clamped to
+  `MaxChannelsPerAudioBuffer` (128) by `mapPorts`; the effective layout for a count above `INT_MAX` is unchanged
+  (the port was already dropped), only the descriptor no longer reports a negative width. Saved projects do not store
+  port channel counts. `ClapHostTest`, `ClapBusMapTest`, `ClapEffectIntegrationTest` pass.
+- **Verdict is FIXED**, so no ALREADY-FIXED/FALSE-POSITIVE citation is needed.
+- **Gate note:** `all-sources-reproduce` / `fork-sources` first passed while the new test file was untracked and
+  failed once it was committed; the one-line `tests/all-sources.txt` entry (what the header recipe derives) fixed it.
