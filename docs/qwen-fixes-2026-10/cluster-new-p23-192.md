@@ -175,6 +175,120 @@ documentation.
 **Manifest.** `proof.json` is written from this run's `sha256sum` output over `<logs>/shots/*.png` (not
 transcribed); round 1's send-back was a single dropped character in one of those hashes.
 
+## Round 3 (diagnostic checkpoint)
+
+```json
+{"verdict": "FIXED", "blocking": [], "in_tree_repair": "27c229e5f9"}
+```
+
+Round 2 was sent back for one item: after a clip with a valid used-key fold was replaced by an empty clip,
+the rows unfolded but the "Fold to used keys" button stayed checked. QA repaired that in-tree as
+`27c229e5f9 qa-fix(new-p23-192): synchronize fold controls on refresh` (parent `a868362eb8`, my round-1
+product commit `c39a980456`). This round is the diagnostic checkpoint: nothing was re-fixed in
+`NoteGrid::rebuildRows`, in the fold actions or in the fallback. The checkpoint's optional
+`syncFoldActions()` cleanup was **not** taken, because its stated condition - "if the harness requires a
+commit" - is not met: the report commit carries this round, and the checkpoint said not to touch the fix
+again.
+
+`<r3>` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-192.r3/logs`. Every command below wrote its own
+`EXIT=` line into the log named beside it; none was piped. `<wt>` is the worktree named at the top.
+
+### HEAD (`27c229e5f9`): the ledger's exact command, re-run
+
+| command | EXIT | evidence in `<r3>` |
+|---|---|---|
+| `cd <wt> && cmake --build build --target NoteEditorTest -- -j4` | **0** | `build-1-head.log`, `[100%] Built target NoteEditorTest` |
+| `cd <wt>/build/tests && QT_QPA_PLATFORM=offscreen ./NoteEditorTest switchingToAnEmptyClipClearsTheActiveFoldButton` (the ledger's command) | **0** | `test-1-ledger-command.log`: `Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1266ms`. Re-run with the command echoed into the log: `test-8-ledger-command-rerun.log`, **EXIT=0** |
+| `cd <wt>/build/tests && ctest -R '^(NoteGridTest\|NoteEditorTest)$' --output-on-failure` | **0** | `test-2-head.log`, 2 of 2 passed |
+| `cd <wt>/build/tests && ctest -R '^(NoteGridTest\|NoteEditorTest\|NoteMelodyTest\|StepGridPanelTest\|NoteEditorFlTest\|NoteEditorStepInputTest\|NoteBackgroundAudioTest\|NoteTransformActionsTest)$' --output-on-failure` | **0** | `test-3-family.log`, `100% tests passed out of 8` (the log lists exactly those eight) |
+
+The ledger's failing assertion is `QVERIFY(!fold->isChecked())` at
+tests/src/gui/NoteEditorTest.cpp:459; on the submitted code it passes, so the quoted failure is pre-repair.
+The repair itself is visible in the code the reviewer will diff:
+`NoteEditor::refresh()` snapshots the fold before the row-list update and re-syncs the header when it changed
+(src/gui/noteeditor/NoteEditor.cpp:259, :277), and the toolbar's `readScale()` does the same after a scale
+change (src/gui/noteeditor/NoteEditorToolbar.cpp:445, :447).
+
+### Isolated negative control: only the two QA hunks reverted, the round-2 fix kept
+
+Round 2 had no proof that the toolbar sync, rather than the round-1 fold report, is what makes the ledger
+test pass. This reverts only `27c229e5f9`'s two product hunks and leaves `c39a980456` in place:
+
+| command | EXIT | result |
+|---|---|---|
+| `cd <wt> && git diff 27c229e5f9~1 27c229e5f9 -- src/gui/noteeditor/NoteEditor.cpp src/gui/noteeditor/NoteEditorToolbar.cpp > <r3>/qa-fix.patch` | **0** | `qa-fix.patch`, 39 lines, two files |
+| `cd <wt> && git apply -R <r3>/qa-fix.patch` | **0** | QA hunks gone, round-1 fix intact |
+| `cd <wt> && cmake --build build --target NoteEditorTest -- -j4` | **0** | `build-2-qa-reverted.log`, 2 files rebuilt |
+| the ledger command | **1** | `test-4-ledger-negative-control.log`: `FAIL! : NoteEditorTest::switchingToAnEmptyClipClearsTheActiveFoldButton() '!fold->isChecked()' returned FALSE. ()` / `Loc: [../../tests/src/gui/NoteEditorTest.cpp(459)]` - the ledger's own failure, reproduced |
+| `ctest -R '^(NoteGridTest\|NoteEditorTest)$' --output-on-failure` | **8** | `test-5-negative-control.log`: NoteEditorTest `56 passed, 4 failed` |
+| `cd <wt> && git apply <r3>/qa-fix.patch` | **0** | repair restored |
+| `cd <wt> && cmake --build build --target NoteEditorTest -- -j4` | **0** | `build-3-qa-restored.log` |
+| the ledger command again | **0** | `test-6-ledger-green-restored.log`: `Totals: 3 passed, 0 failed, 0 skipped` |
+| `ctest -R '^(NoteGridTest\|NoteEditorTest)$'` again | **0** | `test-7-green-restored.log`, 2 of 2 |
+
+The four failures in the reverted tree are the three fold-sync slots the repair adds -
+`switchingToAnEmptyClipClearsTheActiveFoldButton` (`:459`), `drumFoldSurvivesWhenNamedKeysArriveAsTheClipChanges`
+(`:473`, `Actual (m_editor->state().grid.fold()): 0`, `Expected (NoteFold::Drums): 3`) and
+`clearingTheScaleClearsTheActiveFoldButton` (`:494`) - plus `anOffscreenCDoesNotHideTheKeyReference` (`:677`),
+which passes in the restored tree (`test-7-green-restored.log`) and so is an ordering cascade of the aborted
+drum case, not a fold assertion. `git status --porcelain` was empty after the restore.
+
+### GUI harness: the switch that was sent back, driven, with pictures
+
+`<r3>/gui-drive.py` is this round's driver. It opens a clip that plays C5 and E5, folds to used keys (two
+rows), then opens an empty clip on the same track - the switch the reviewer reported - and reads
+`window.get_state` after each step, taking `window.screenshot` of both:
+
+`cd <wt>/tests && QT_QPA_PLATFORM=offscreen PYTHONPATH=<wt>/tests python3 <r3>/gui-drive.py <wt>/build/zene <r3>/shots > <r3>/gui-1.log 2>&1; echo EXIT=$?` -> **EXIT=0**, 5 of 5 checks:
+
+```
+  the two-key clip is on the new track                       ok
+  the clip with two keys folds to them                       ok
+  the Edit view renders folded-clip-before-the-switch.png at 1600x1000 ok
+  switching to the empty clip unfolds: every key, fold none  ok
+  the Edit view renders empty-clip-after-the-switch.png at 1600x1000 ok
+```
+
+- `shots/folded-clip-before-the-switch.png`: the two-note clip, keyboard showing only E5 and C5, header
+  "Fold to used keys" entry bright (checked), `fold used`, rows 2.
+- `shots/empty-clip-after-the-switch.png`: the empty clip (`Notes 0` in the inspector), every key on screen,
+  `fold none`, rows 128, and the "Fold to used keys" entry dim (unchecked). `shots/crop-toolbar-*.png` are
+  3x crops of these two pictures' toolbars, so the check state is readable at the file's resolution.
+- `shots/note-editor-fold-menu.png`: the header's own fold menu, opened after the real button was clicked in
+  `NoteEditorTest::foldingToTheUsedKeysOfAnEmptyClipShowsEveryKeyAndReportsNone`
+  (`cd <wt>/build/tests && QT_QPA_PLATFORM=offscreen ZENE_FOLD_SHOT=<r3>/shots/note-editor-fold-menu.png ./NoteEditorTest foldingToTheUsedKeysOfAnEmptyClipShowsEveryKeyAndReportsNone`,
+  `test-9-fold-menu-shot.log`, **EXIT=0**): none of Fold to scale, Fold to used keys or Drum view is
+  checked, while Ghost notes is checked in the same menu.
+
+### Self-check for this round (the five ASK items, round-3 evidence)
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** The
+  isolated control above: the ledger command **EXIT=1** with only the toolbar sync reverted
+  (`test-4-ledger-negative-control.log`, failing at `NoteEditorTest.cpp:459`) and **EXIT=0** with it restored
+  (`test-6-ledger-green-restored.log`). For the round-1 product change, round 2's `fix.patch` reversal gave
+  `ctest` **EXIT=8** (`.../new-p23-192.r2/logs/test-1-red.log`) and **EXIT=0** after restoring
+  (`.../test-2-green.log`).
+- **The test is deterministic: no wall-clock timing, sleeps or races.** `NoteEditorTest.cpp:445-459` sets up
+  a clip and an empty clip, clicks the real `Fold to used keys` button, switches the clip and reads the
+  button's `isChecked()`; the only event-loop call is `QCoreApplication::processEvents()` for the header's
+  reflow. No timer, no sleep, no clock, no thread. The driver in `gui-drive.py` is a screenshot run, not an
+  assertion of the fix.
+- **The fix is at the cause and complete.** The cause is the header reading the requested fold instead of the
+  shown one; the repair re-syncs from `m_state.grid.fold()` (the shown fold) in both places that refresh the
+  header - `NoteEditor::refresh()` (NoteEditor.cpp:259, :277) and `NoteEditorToolbar::readScale()`
+  (NoteEditorToolbar.cpp:445, :447) - so a clip switch and a scale change both land in the same `setFold()`.
+  The drum case is kept for a fold that still has rows (`drumFoldSurvives...`, `:473`).
+- **No collateral damage.** No save, load, project or config path is in the diff; the changed lines only
+  mirror `m_state.grid.fold()` into the header's check state, and the drum test proves a valid drum fold
+  survives the same refresh. Nothing added is a limit or a check, so no caller can be rejected.
+- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED and the negative control above
+  reproduces the reported failure on this branch.
+
+Gates for this round: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` ->
+`gates-1.log`, `RESULT: PASS`, `GATE_EXIT=0` (8 PASS, including `complexity` and `file-length` as "no new item
+in your files"). The manifest `proof.json` for this round is written from `sha256sum` output over the files
+above, so no hash is transcribed by hand.
+
 ## Other findings
 
 - `ControlNoteEditor` fails on this box on exactly one check, `a real instrument is available for the
