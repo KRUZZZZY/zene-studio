@@ -160,6 +160,13 @@ private:
 		for (int i = 0; i < count; ++i) { tempo(from + i); }
 	}
 
+	//! The coalescing key the rule compares, for the one command whose target
+	//! arguments are optional.
+	static QString paramKey(const QJsonObject& args)
+	{
+		return control::coalescingKey(QStringLiteral("plugin.param_set"), args);
+	}
+
 private slots:
 
 	void breakRunClearsLastStepTime()
@@ -192,6 +199,64 @@ private slots:
 		QVERIFY(coalescer.sinceLastMs() >= 0);
 		QVERIFY(!coalescer.setWindowMs(control::MaxUndoCoalesceWindowMs + 1));
 		QVERIFY(coalescer.sinceLastMs() >= 0);
+	}
+
+	//! A coalescing target the call does NOT supply names no value, so it must
+	//! contribute an EMPTY field - the contract stated in
+	//! src/core/ControlUndoCoalescing.cpp's own comment. It used to be converted
+	//! like a supplied value, and `QJsonValue::toDouble()` answers its 0 default
+	//! for anything that is not a Double, so the ABSENT target and the value 0
+	//! produced the SAME key. plugin.param_set is the one coalescing command whose
+	//! target arguments are optional - a parameter is addressed by 'name' OR by
+	//! 'index' (src/core/ControlCommandsPluginParams.cpp:233-239) - so a call that is
+	//! perfectly valid leaves a declared field absent, and two DIFFERENT
+	//! parameters then merged into one undo step (Luna cluster new-p8-95).
+	void anAbsentCoalescingTargetIsNotTheValueZero()
+	{
+		const QJsonObject base{{QStringLiteral("target"), QStringLiteral("ch-1")},
+			{QStringLiteral("plugin"), QStringLiteral("fx-2")},
+			{QStringLiteral("value"), 0.5}};
+		QJsonObject byIndex = base;
+		byIndex.insert(QStringLiteral("index"), 0);
+		QJsonObject namedZero = base;
+		namedZero.insert(QStringLiteral("name"), QStringLiteral("0"));
+		QJsonObject byIndexOne = base;
+		byIndexOne.insert(QStringLiteral("index"), 1);
+
+		// The defect: a call addressed by index and a call naming the parameter
+		// "0" are two different targets, and they had one key.
+		QVERIFY2(paramKey(byIndex) != paramKey(namedZero),
+			qPrintable(paramKey(byIndex) + " is BOTH the index-addressed and the name-addressed key"));
+
+		// The contract, field by field: the 'name' the call did not supply is
+		// EMPTY, and the 'index' it did supply is itself ...
+		QCOMPARE(paramKey(byIndex), QStringLiteral("plugin.param_set:ch-1:fx-2::0"));
+		// ... and the same the other way round.
+		QCOMPARE(paramKey(namedZero), QStringLiteral("plugin.param_set:ch-1:fx-2:0:"));
+		// A field the call DID supply keeps its own value, so two indexes never
+		// merge: the fix empties absent fields only.
+		QVERIFY2(paramKey(byIndex) != paramKey(byIndexOne),
+			qPrintable(paramKey(byIndexOne) + " is also index 0's key"));
+	}
+
+	//! The other half of the same contract: two calls that are the same gesture
+	//! MUST keep one key, or every GUI knob drag becomes one undo step per
+	//! wheel notch. A name-addressed run is what the modular surface sends
+	//! (`{target, plugin: "inst", name, value}`, docs/050-features/Q050-059.1.md).
+	void aNameAddressedRunKeepsOneKey()
+	{
+		const QJsonObject first{{QStringLiteral("target"), QStringLiteral("ch-1")},
+			{QStringLiteral("plugin"), QStringLiteral("inst")},
+			{QStringLiteral("name"), QStringLiteral("Volume")}, {QStringLiteral("value"), 0.5}};
+		const QJsonObject second{{QStringLiteral("target"), QStringLiteral("ch-1")},
+			{QStringLiteral("plugin"), QStringLiteral("inst")},
+			{QStringLiteral("name"), QStringLiteral("Volume")}, {QStringLiteral("value"), 0.75}};
+		// Same target, different frame of the drag: ONE key.
+		QCOMPARE(paramKey(first), paramKey(second));
+		// A command that does not coalesce has no key at all.
+		QCOMPARE(control::coalescingKey(QStringLiteral("dsp.get_state"),
+			QJsonObject{{QStringLiteral("target"), QStringLiteral("ch-1")}}), QString());
+		QCOMPARE(control::coalescingKey(QStringLiteral("no.such_command"), QJsonObject()), QString());
 	}
 
 	void initTestCase()
