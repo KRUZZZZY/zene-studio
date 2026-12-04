@@ -202,6 +202,81 @@ private slots:
 		QVERIFY(takeOf(clip) == after);
 	}
 
+	/*! THE REPLY SAYS WHICH JITTER IT USED. A jittered take is reproducible
+	 *  from its seed, so the reply has to carry the amount and the seed that
+	 *  produced it - the three values the resultSchema declares as
+	 *  random_ticks / random_velocity / seed. Two directions are asserted: the
+	 *  numbers asked for are the numbers reported, and an apply that asked for
+	 *  no jitter reports the zeros it used rather than leaving the keys out.
+	 *  The report is also held to being SUFFICIENT: an apply driven by nothing
+	 *  but the numbers read back out of the reply lands on the same take. */
+	void applyReportsTheJitterItUsed()
+	{
+		QVERIFY2(run(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), QStringLiteral("report")},
+				{QStringLiteral("length_ticks"), 48}, {QStringLiteral("step_ticks"), 12},
+				{QStringLiteral("steps"), feelSteps()}}).ok,
+			"the fixture groove was not written");
+		const auto fourNotesOnGrid = []() {
+			const QString clip = makeClip();
+			if (clip.isEmpty()) { return clip; }
+			if (!addNote(clip, 60, 0, 100) || !addNote(clip, 62, 12, 100)
+				|| !addNote(clip, 64, 24, 100) || !addNote(clip, 65, 36, 100))
+			{
+				return QString();
+			}
+			return clip;
+		};
+
+		const QString jitteredClip = fourNotesOnGrid();
+		QVERIFY2(!jitteredClip.isEmpty(), "the jitter fixture clip was not created");
+		const ControlResult jittered = run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), jitteredClip},
+				{QStringLiteral("name"), QStringLiteral("report")},
+				{QStringLiteral("random_ticks"), 6},
+				{QStringLiteral("random_velocity"), 20},
+				{QStringLiteral("seed"), 12345}});
+		QVERIFY2(jittered.ok, qPrintable(jittered.errorMessage));
+		// A key left out of the reply reads as -1 here, so an absent report
+		// cannot pass as the zero it would otherwise default to.
+		QCOMPARE(jittered.result.value(QStringLiteral("random_ticks")).toInt(-1), 6);
+		QCOMPARE(jittered.result.value(QStringLiteral("random_velocity")).toInt(-1), 20);
+		QCOMPARE(jittered.result.value(QStringLiteral("seed")).toInt(-1), 12345);
+		const QVector<NoteAt> take = takeOf(jitteredClip);
+
+		// The plain landing of the same notes: the jitter has to have done
+		// something for "the reply reproduces the take" to mean anything.
+		const QString plainClip = fourNotesOnGrid();
+		QVERIFY2(!plainClip.isEmpty(), "the plain fixture clip was not created");
+		const ControlResult plain = run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), plainClip},
+				{QStringLiteral("name"), QStringLiteral("report")}});
+		QVERIFY2(plain.ok, qPrintable(plain.errorMessage));
+		QVERIFY2(take != takeOf(plainClip),
+			qPrintable(QStringLiteral("the jitter changed nothing: %1").arg(describe(take))));
+		QCOMPARE(plain.result.value(QStringLiteral("random_ticks")).toInt(-1), 0);
+		QCOMPARE(plain.result.value(QStringLiteral("random_velocity")).toInt(-1), 0);
+		QCOMPARE(plain.result.value(QStringLiteral("seed")).toInt(-1), 0);
+
+		// The report is SUFFICIENT: an apply driven by nothing but the numbers
+		// read back out of the first reply lands on the same take.
+		const QString replayClip = fourNotesOnGrid();
+		QVERIFY2(!replayClip.isEmpty(), "the replay fixture clip was not created");
+		const ControlResult replayed = run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), replayClip},
+				{QStringLiteral("name"), QStringLiteral("report")},
+				{QStringLiteral("random_ticks"),
+					jittered.result.value(QStringLiteral("random_ticks")).toInt(-1)},
+				{QStringLiteral("random_velocity"),
+					jittered.result.value(QStringLiteral("random_velocity")).toInt(-1)},
+				{QStringLiteral("seed"),
+					jittered.result.value(QStringLiteral("seed")).toInt(-1)}});
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QVERIFY2(takeOf(replayClip) == take,
+			qPrintable(QStringLiteral("the reported jitter did not reproduce the take: %1 vs %2")
+				.arg(describe(takeOf(replayClip)), describe(take))));
+	}
+
 	/*! THE QUANTISE IS REAL, and its two knobs are two different facts: the
 	 *  strength is how far a note travels (an exact number at each setting) and
 	 *  the humanise is a bounded, SEEDED jitter added afterwards. */

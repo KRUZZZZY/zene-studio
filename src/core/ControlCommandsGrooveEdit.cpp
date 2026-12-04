@@ -266,6 +266,12 @@ ControlResult grooveApply(const QJsonObject& args)
 	result.insert(QStringLiteral("track"), trackIdOf(ref.track));
 	result.insert(QStringLiteral("name"), name);
 	result.insert(QStringLiteral("strength"), static_cast<double>(strength));
+	// The jitter the edit was made with, so an agent that liked the take can
+	// read the amount and the seed back out and ask for it again - the three
+	// values the resultSchema declares and 'target' already carries.
+	result.insert(QStringLiteral("random_ticks"), static_cast<int>(randomTicks));
+	result.insert(QStringLiteral("random_velocity"), randomVelocity);
+	result.insert(QStringLiteral("seed"), static_cast<int>(seed));
 	result.insert(QStringLiteral("note_count"), static_cast<int>(clip->notes().size()));
 	addMoveCounts(before, *clip, &result);
 	result.insert(QStringLiteral("__transaction"), grooveClipInverse(beforeState, target));
