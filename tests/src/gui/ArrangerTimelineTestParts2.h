@@ -466,12 +466,9 @@ void ArrangerTimelineTest::theChordLaneIsInTheAccessibleDescription() {
 	const int x = m_editor->timeLine()->markerX(TimePos(3 * Bar));
 	QTest::mouseClick(lanes, Qt::LeftButton, Qt::NoModifier, QPoint(x, lane.center().y()));
 	QCOMPARE(Engine::getSong()->getPlayPos().getTicks(), 2 * Bar);
-	// The proof picture the report names, off by default like GUI_1201_PROOF_PNG: the lane the finding is about.
-	if (qEnvironmentVariableIsSet("GUI_P17_214_PROOF_PNG"))
-	{
-		const QString path = qEnvironmentVariable("GUI_P17_214_PROOF_PNG");
-		QVERIFY2(lanes->grab().save(path, "PNG"), qPrintable(path));
-	}
+	// The proof picture the report names, off by default like GUI_1201_PROOF_PNG: the lanes the finding is about and
+	// the description QAccessible hands a screen reader for them, read live from this widget.
+	saveRulerLanesProofPicture(lanes);
 	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the seek
 
 	// An empty chord track takes the lane's room, not its description: the reader is told what may appear.

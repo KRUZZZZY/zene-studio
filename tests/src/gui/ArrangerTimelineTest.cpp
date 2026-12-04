@@ -48,11 +48,13 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QFontMetrics>
 #include <QMenu>
 #include <QRegularExpression>
 #include <QMouseEvent>
 #include <QImage>
 #include <QPainter>
+#include <QPixmap>
 #include <QScrollBar>
 #include <QStyleHints>
 #include <QTimer>
@@ -198,6 +200,46 @@ void deliverQueuedRepaints(QWidget* widget)
 {
 	QCoreApplication::sendPostedEvents(widget, QEvent::UpdateRequest);
 	QCoreApplication::sendPostedEvents(widget->window(), QEvent::UpdateRequest);
+}
+
+/*! Cluster new-p17-214's proof picture, only when GUI_P17_214_PROOF_PNG names a file: the lanes as this widget paints
+ *  them, and beneath them the strings QAccessible hands a screen reader for that same live widget - its name and its
+ *  description, which is the behaviour the cluster is about. A screenshot cannot otherwise show text nobody paints. */
+void saveRulerLanesProofPicture(ArrangerRulerLanes* lanes)
+{
+	const QString path = qEnvironmentVariable("GUI_P17_214_PROOF_PNG");
+	if (path.isEmpty()) { return; }
+	QAccessibleInterface* face = QAccessible::queryAccessibleInterface(lanes);
+	if (face == nullptr) { return; }
+	const QString description = face->text(QAccessible::Description);
+	const QPixmap painted = lanes->grab();
+	QFont heading(QStringLiteral("Sans Serif"));
+	heading.setPointSize(10);
+	heading.setBold(true);
+	QFont body(heading);
+	body.setBold(false);
+	const QFontMetrics headingMetrics(heading);
+	const QFontMetrics bodyMetrics(body);
+	const int margin = 12;
+	const int width = painted.width() < 900 ? 900 : painted.width();
+	const QRect descriptionRect = bodyMetrics.boundingRect(QRect(margin, 0, width - 2 * margin, 4000), Qt::TextWordWrap, description);
+	const int line = bodyMetrics.height();
+	QPixmap picture(width, painted.height() + 3 * margin + headingMetrics.height() + descriptionRect.height() + 2 * line);
+	picture.fill(Qt::white);
+	QPainter p(&picture);
+	p.drawPixmap(0, 0, painted);
+	int y = painted.height() + margin;
+	p.setFont(heading);
+	p.setPen(Qt::black);
+	p.drawText(QRect(margin, y, width - 2 * margin, headingMetrics.height()), Qt::AlignLeft,
+		QStringLiteral("QAccessible for the ruler lanes above, read live from this widget (what a screen reader is handed):"));
+	y += headingMetrics.height();
+	p.setFont(body);
+	p.drawText(QRect(margin, y, width - 2 * margin, descriptionRect.height()), Qt::TextWordWrap, description);
+	y += descriptionRect.height();
+	p.drawText(QRect(margin, y, width - 2 * margin, line), Qt::AlignLeft,
+		QStringLiteral("Name: %1").arg(face->text(QAccessible::Name)));
+	QVERIFY2(picture.save(path, "PNG"), qPrintable(path));
 }
 
 } // namespace
