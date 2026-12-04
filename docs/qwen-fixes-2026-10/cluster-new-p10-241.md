@@ -131,6 +131,12 @@ change; this round's RED/GREEN pair above is the proof required by step 4b.
   caller: on a client that has a device (every real backend, and the fixtures' `RawDeviceClient`) the same take still
   arms, proven by the seven green clock-sync slots and the grid slot. A destination name is still accepted and stored
   on every client.
+- **If the verdict is ALREADY-FIXED or FALSE-POSITIVE: the code that shows it.** Not applicable here: the verdict is
+  FIXED. Round 1's FALSE-POSITIVE was withdrawn - the pre-fix reproduction is `test-proof-red.log` (EXIT 8) and the
+  root cause is quoted above with file:line.
+- **Completion check.** `timeout 2400 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+  <worktree> new-p10-241` → `RESULT: PASS - submit`, no FAIL row (`submit-1.log`, `submit-2.log`; the second run is
+  on the committed tree after this section was extended).
 - **Skip policy.** No test was skipped: no `QSKIP`, `QEXPECT_FAIL`, `GTEST_SKIP`, `pytest.skip`, `xfail` or `@skip`
   was added, and the only conditional in the new tests is an assertion.
 
