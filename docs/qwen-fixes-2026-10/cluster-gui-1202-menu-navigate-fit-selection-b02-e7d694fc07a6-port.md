@@ -190,6 +190,10 @@ was too strict. The repeat is clean (`gui-08-harness-pass.log`, `GUI_EXIT=0`).
 - **GUI entry point.** No `src/gui` file changed. The harness above still drives the real Navigate > Fit
   Selection item with XTEST in the finding's session and captures the notice (row 16, images and their
   sha256 above).
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  gui-1202-menu-navigate-fit-selection-b02-e7d694fc07a6-port` → `RESULT: PASS - submit`, `SUBMIT_EXIT=0`
+  (`submit-11-check.log`): commits on the branch, working tree clean, report, tests added or changed and
+  gates all PASS, no FAIL. The five ASK items are answered by the five bullets above.
 
 ## Files committed
 
