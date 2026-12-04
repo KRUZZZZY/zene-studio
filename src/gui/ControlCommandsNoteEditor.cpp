@@ -239,7 +239,9 @@ void registerNoteEditorWindowCommands(ControlRegistry& registry)
 		{QStringLiteral("step_cursor"), integerProperty(0, 192 * 9999)},
 		{QStringLiteral("record"), booleanProperty()},
 		{QStringLiteral("scroll_ticks"), numberProperty()}, {QStringLiteral("scroll_y"), integerProperty(0, 1 << 20)},
-		{QStringLiteral("row_height"), integerProperty(6, 40)},
+		// 6..64: NoteGrid::setRowHeight's own floor and ceiling. Accessible mode's touch rows are 52 px,
+		// so a 40 px cap refused the editor's own state (gui-1204).
+		{QStringLiteral("row_height"), integerProperty(6, 64)},
 		{QStringLiteral("top_key"), integerProperty(-1, 127)}, {QStringLiteral("bottom_key"), integerProperty(-1, 127)},
 		{QStringLiteral("visible_rows"), integerProperty(0, 128)},
 		{QStringLiteral("visible_notes"), integerProperty(0, 1919808)},
