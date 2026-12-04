@@ -40,6 +40,7 @@
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -175,6 +176,28 @@ private slots:
 		QCOMPARE(channel(1)->m_panModel.value(), 0.f);
 		QVERIFY(channel(2)->m_volumeModel.value() > 0.5f);
 		QCOMPARE(result.result.value(QStringLiteral("adjusted")).toInt(), 1);
+	}
+
+	//! BUG 2, the guard half of the same fitting: when the only move asked for is one the models fit
+	//! back to the values they already hold, nothing changed - no channel is counted, no undo step is
+	//! recorded and there is nothing to undo. Before the guard compared fitted values it journalled a
+	//! step and dirtied the project for a pan of 1e-15.
+	void aPanRoundedAwayOnEveryChannelChangesNothing()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		channel(1)->m_volumeModel.setValue(0.5f);
+		channel(2)->m_volumeModel.setValue(0.5f);
+		channel(1)->m_panModel.setValue(0.f);
+		channel(2)->m_panModel.setValue(0.f);
+		journal->clearJournal();
+		const ControlResult result = adjust(QJsonArray{ch(1), ch(2)}, 0.0, 1e-15);
+		const int undoDepth = journal->undoDepth();
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("adjusted")).toInt(), 0);
+		QCOMPARE(undoDepth, 0);
+		QCOMPARE(channel(1)->m_panModel.value(), 0.f);
+		QCOMPARE(channel(2)->m_panModel.value(), 0.f);
+		QCOMPARE(channel(1)->m_volumeModel.value(), 0.5f);
 	}
 
 	//! The other side of the same count: two channels that both move are both reported, and a channel
