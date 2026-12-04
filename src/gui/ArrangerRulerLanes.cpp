@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 #include <QContextMenuEvent>
 #include <QHelpEvent>
@@ -226,8 +227,13 @@ int ArrangerRulerLanes::xOf(tick_t tick) const
 
 tick_t ArrangerRulerLanes::tickAt(int x) const
 {
-	return m_editor->currentPosition().getTicks()
-		+ static_cast<tick_t>((x - contentLeft()) * TimePos::ticksPerBar() / std::max(1.f, m_editor->pixelsPerBar()));
+	// The offset and the sum are taken in a wider type: at the end of the song the pointer's own offset added to
+	// the view's start passes tick_t's limit, where a tick_t sum wraps and names no tick at all. A tick cannot
+	// leave the range, so the sum saturates at its last tick - the last one anything can sit on.
+	const double ticks = static_cast<double>(m_editor->currentPosition().getTicks())
+		+ static_cast<double>(x - contentLeft()) * TimePos::ticksPerBar() / std::max(1.f, m_editor->pixelsPerBar());
+	return static_cast<tick_t>(std::clamp(ticks, static_cast<double>(std::numeric_limits<tick_t>::min()),
+		static_cast<double>(std::numeric_limits<tick_t>::max())));
 }
 
 void ArrangerRulerLanes::paintSections(QPainter& p, const QRect& lane) const
