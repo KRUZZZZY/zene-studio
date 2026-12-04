@@ -106,6 +106,10 @@ public:
 	//! Hands the voice back, dirty. Any thread; one atomic store.
 	void release() noexcept;
 
+	//! Voices alive right now, in every pool or awaiting their last release
+	//! (a test seam: a voice's lifetime is otherwise unobservable).
+	static int liveVoices() noexcept;
+
 private:
 	friend class RubberBandPool;
 	enum State : int { Ready = 0, InUse = 1, Dirty = 2 };

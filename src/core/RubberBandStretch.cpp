@@ -54,6 +54,9 @@ namespace
 //! Set by release() on any thread, taken by the recycler: "some voice is dirty".
 std::atomic<bool> s_dirtyPending{false};
 
+//! Voices constructed and not yet destroyed (RubberBandVoice::liveVoices()).
+std::atomic<int> s_liveVoices{0};
+
 /*! The band a time ratio is trusted in, measured on the R3 real-time engine fed
  *  in MaxBlock blocks (RubberBandVoice::render). It renders cleanly while the
  *  ratio stays below about sourceRate/86: above that it logs "ideal inhop <
@@ -163,6 +166,7 @@ private:
 
 RubberBandVoice::RubberBandVoice(int sourceRate, WarpStretchMode mode)
 {
+	s_liveVoices.fetch_add(1, std::memory_order_relaxed);
 	m_sourceRate = std::max(sourceRate, 1);
 #ifdef LMMS_HAVE_RUBBERBAND
 	using RB = RubberBand::RubberBandStretcher;
@@ -186,7 +190,15 @@ RubberBandVoice::RubberBandVoice(int sourceRate, WarpStretchMode mode)
 #endif
 }
 
-RubberBandVoice::~RubberBandVoice() = default;
+RubberBandVoice::~RubberBandVoice()
+{
+	s_liveVoices.fetch_sub(1, std::memory_order_relaxed);
+}
+
+int RubberBandVoice::liveVoices() noexcept
+{
+	return s_liveVoices.load(std::memory_order_relaxed);
+}
 
 void RubberBandVoice::begin(double pitchScale, double formantScale) noexcept
 {
