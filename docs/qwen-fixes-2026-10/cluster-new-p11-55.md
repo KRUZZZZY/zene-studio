@@ -167,18 +167,33 @@ Answers to the pre-submit ASK items, each with the evidence seen this session.
 5. **Not an ALREADY-FIXED or FALSE-POSITIVE verdict.** At the base commit the flag was
    accepted and dropped, as the RED runs show (`'!metre.ok' returned FALSE`); the verdict is
    FIXED, so no code-reference-only closure applies.
-6. **Siblings in the command file changed** (`transport.*`, 27 ids in
-   `tools/mcp-zene-control/zene_control/commands_snapshot.json`): `tempo_map_add` is the only
-   one that takes a `ramp` argument. `tempo_map_get` reports `ramp` from the stored event
-   (`eventState`, `:100`) and is read-only; `tempo_map_remove`'s inverse (above) already
-   paired `ramp` with `bpm`; `tempo_map_clear`, `tempo_map_set_active` and `tempo_map_from_clip`
-   never read `ramp`. The rest of the group (`transport.play`, `stop`, `seek`, `record`,
-   `set_tempo`, `get_state`, punch/metronome/MIDI options, `audition_*`, `low_latency`,
-   `panic`, `groove`, `time_format`) lives in `ControlCommandsTransport.cpp` and other files
-   and has no tempo-map event argument; none of it changed and none of it is reached by the
-   new check. Undo stays one honest step: no transaction is recorded for a refusal, and the
-   accepted path still records exactly one action checkpoint
-   (`contractRowsClassifyTheGroup`, PASS).
+6. **Siblings in the command files changed** (`transport.*`, 27 ids in
+   `tools/mcp-zene-control/zene_control/commands_snapshot.json`). A search of `src/**` for
+   `QStringLiteral("ramp")` shows the only command-argument reader of that key is
+   `ControlCommandsTransportMap.cpp` (the two `wasm` hits are a `stimulus` enum value, not a
+   tempo map). The ones the check names:
+   - `transport.tempo_map_add` - the changed handler; refuses the flag without `bpm`.
+   - `transport.tempo_map_get` - read-only; reports `ramp` from the stored event
+     (`eventState`, `:100`), which is only ever set on a tempo half.
+   - `transport.tempo_map_remove` - its recorded inverse already inserts `ramp` only inside
+     `if (removed.hasTempo)` (`:429-433`), i.e. always with `bpm`; re-issuing it is covered by
+     `removeInverseRebuildsRampAndInactiveState` (PASS in runs 4 and 13).
+   - `transport.tempo_map_clear`, `transport.tempo_map_set_active`,
+     `transport.tempo_map_from_clip` - no `ramp` argument; `from_clip` builds its
+     `TempoMapEvent`s itself (`:538-559`, `:586-595`).
+   - `transport.play`, `transport.stop`, `transport.record`, `transport.record_options`,
+     `transport.get_state` (`ControlCommandsTransport.cpp`, no `ramp` match),
+     `transport.punch_set`, `transport.punch_clear`, `transport.punch_get_state`,
+     `transport.punch_here` (`ControlCommandsPunch.cpp`, `ControlCommandsRecordTools.cpp`, no
+     `ramp` match), `transport.groove` (`ControlCommandsNotePlayback.cpp`),
+     `transport.audition_start`, `transport.audition_stop` (`ControlCommandsRange.cpp`),
+     `transport.low_latency` (`ControlCommandsLowLatency.cpp`),
+     `transport.metronome_options`, `transport.set_metronome`, `transport.midi_options`,
+     `transport.panic`, `transport.seek`, `transport.set_tempo`, `transport.time_format` -
+     none of them takes a tempo-map event argument, so the new check never sees their calls
+     and their behaviour is unchanged.
+   Undo stays one honest step: no transaction is recorded for a refusal, and the accepted
+   path still records exactly one action checkpoint (`contractRowsClassifyTheGroup`, PASS).
 7. **Realtime.** Nothing added runs on the audio thread: the changed function is a
    `ControlRegistry` command handler, and the new code is two `QJsonObject::contains` calls
    plus a `QStringLiteral` message built only when the call is refused. No allocation, lock,
