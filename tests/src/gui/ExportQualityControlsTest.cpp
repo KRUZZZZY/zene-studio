@@ -30,6 +30,7 @@
 #include <QtTest>
 
 #include <limits>
+#include <type_traits>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -63,14 +64,21 @@ QComboBox* comboNamed(QWidget& root, const QString& name)
 	return nullptr;
 }
 
+//! QLayoutItem::widget() is non-const in Qt 5 (qlayoutitem.h:78) and const in Qt 6 (qlayoutitem.h:42).
+//! QFormLayout::itemAt hands back a mutable item, so it is read through a mutable pointer: a const
+//! QLayoutItem compiles on the Qt 6 legs and breaks the Qt 5 one (CI run 47336841465).
+QWidget* itemWidget(QLayoutItem* item)
+{
+	return item != nullptr ? item->widget() : nullptr;
+}
+
 //! The form layout that holds the file format row: its first label names it.
 QFormLayout* formatSettingsLayout(QWidget& root)
 {
 	for (QFormLayout* candidate : root.findChildren<QFormLayout*>())
 	{
 		if (candidate->rowCount() == 0) { continue; }
-		const QLayoutItem* item = candidate->itemAt(0, QFormLayout::LabelRole);
-		const auto* label = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr;
+		const auto* label = qobject_cast<QLabel*>(itemWidget(candidate->itemAt(0, QFormLayout::LabelRole)));
 		if (label != nullptr && label->text() == QStringLiteral("File format:")) { return candidate; }
 	}
 	return nullptr;
@@ -82,8 +90,7 @@ QStringList pageRows(QFormLayout& layout)
 	QStringList labels;
 	for (auto row = 1; row < layout.rowCount(); ++row)
 	{
-		const QLayoutItem* item = layout.itemAt(row, QFormLayout::LabelRole);
-		const auto* label = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr;
+		const auto* label = qobject_cast<QLabel*>(itemWidget(layout.itemAt(row, QFormLayout::LabelRole)));
 		labels << (label != nullptr ? label->text() : QString());
 	}
 	return labels;
@@ -294,6 +301,25 @@ private slots:
 		format->removeItem(skipped);
 
 		verifyEveryFormatPage(dialog, layout, format, QStringLiteral("an encoder unavailable"));
+	}
+
+	/*! CI run 47336841465 built this file against Qt 5 and stopped on "passing 'const QLayoutItem' as
+	 *  'this' argument discards qualifiers": QLayoutItem::widget() is non-const in Qt 5 and const in
+	 *  Qt 6, so an item read through a const pointer compiles on the Qt 6 legs and breaks the Qt 5 one.
+	 *  Both helpers read their item through itemWidget, which keeps the item mutable and refuses a
+	 *  const one, so putting the const back fails here instead of on the Qt 5 leg. */
+	void layoutItemsAreOnlyReadThroughMutablePointers()
+	{
+		static_assert(!std::is_invocable_v<decltype(&itemWidget), const QLayoutItem*>,
+			"Qt 5 declares QLayoutItem::widget() non-const (qlayoutitem.h:78): keep the item mutable");
+
+		ExportProjectDialog dialog(QStringLiteral("/tmp/unused.wav"), ExportProjectDialog::Mode::ExportProject);
+		QFormLayout* layout = formatSettingsLayout(dialog);
+		QVERIFY2(layout != nullptr, "the dialog has no file-format settings layout");
+		const auto* label = qobject_cast<QLabel*>(itemWidget(layout->itemAt(0, QFormLayout::LabelRole)));
+		QVERIFY2(label != nullptr, "the file-format row holds no label");
+		QCOMPARE(label->text(), QStringLiteral("File format:"));
+		QVERIFY2(!pageRows(*layout).isEmpty(), "the file format row shows no page below it");
 	}
 
 	void shiftClicksStayWithinGraphSamples()
