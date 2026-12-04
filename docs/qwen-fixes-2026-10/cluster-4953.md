@@ -123,8 +123,8 @@ pre-existing ones:
 The lane's tree was configured `WANT_WASM:BOOL=OFF` (`build/CMakeCache.txt`), and
 `src/core/CMakeLists.txt:111-121`, `src/CMakeLists.txt:163-168` and
 `tests/CMakeLists.txt:8773-8790` compile and register the whole `wasm.*` surface only under
-`if(WANT_WASM)`: `ctest -N -R 'Wasm|wasm'` printed `Total Tests: 0` and
-`ControlCommandsWasm.cpp` had no object file. No test could have failed. The pinned wasmtime
+`if(WANT_WASM)`, and `ctest -N -R 'Wasm|wasm'` printed `Total Tests: 0`: the sandbox had no
+test in this tree, so no test of it could have failed. The pinned wasmtime
 C API was already installed elsewhere on this machine
 (`.../zene-cachyos/third_party/wasmtime`, v48.0.1, the archive `scripts/fetch-wasmtime.sh`
 pins); I copied it to this worktree's gitignored `third_party/wasmtime` and reconfigured only
