@@ -32,6 +32,7 @@
 #include <cmath>
 #include <memory>
 
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileInfo>
@@ -66,10 +67,10 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-QByteArray wavFile()
+QByteArray wavFile(int frames = 100)
 {
 	QByteArray data;
-	for (int i = 0; i < 100; ++i)
+	for (int i = 0; i < frames; ++i)
 	{
 		const auto sample = static_cast<qint16>(12000.0 * std::sin(2.0 * 3.14159265358979323846 * 440.0 * i / 100.0));
 		data.append(static_cast<char>(sample & 0xFF));
@@ -103,6 +104,45 @@ const QVector<QString>& fileBackedResultKeys()
 		browserresults::dragKey(QStringLiteral("midi")),
 	};
 	return keys;
+}
+
+//! A StringPair drag payload written by hand under \a type, without going through createMimeData().
+std::unique_ptr<QMimeData> handWrittenPair(Clipboard::MimeType type, const QByteArray& payload)
+{
+	auto mime = std::make_unique<QMimeData>();
+	mime->setData(Clipboard::mimeType(type), payload);
+	return mime;
+}
+
+//! What the drag-enter gate answered, as both its return value and the event's own state report it.
+struct DragEnterOutcome
+{
+	bool matched;    //!< processDragEnterEvent()'s return value
+	bool accepted;   //!< the state the event ends in
+};
+
+//! The gate every internal drop target uses, fed the real QDragEnterEvent a drag manager delivers.
+DragEnterOutcome dragEnter(const QMimeData* mime, const QString& allowedKeys)
+{
+	QDragEnterEvent enter(QPoint(4, 4), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+	enter.setAccepted(false);
+	const bool matched = StringPairDrag::processDragEnterEvent(&enter, allowedKeys);
+	return {matched, enter.isAccepted()};
+}
+
+/*! A PNG of \a widget in the directory ZENE_UITEST_SHOTS names, and a no-op when it names none. The
+ *  GUI evidence for cluster new-p16-237: the images show the sample clip a malformed drag was aimed
+ *  at, rendered from the widget the assertions are about. A missing image only fails a run that asked
+ *  for images, so the verdicts stay the assertions'.
+ */
+void saveShot(QWidget* widget, const QString& name)
+{
+	const QString directory = qEnvironmentVariable("ZENE_UITEST_SHOTS");
+	if (directory.isEmpty()) { return; }
+	QVERIFY(QDir().mkpath(directory));
+	const QPixmap shot = widget->grab();
+	QVERIFY2(!shot.isNull(), qPrintable(name));
+	QVERIFY2(shot.save(QDir(directory).filePath(name)), qPrintable(name));
 }
 
 } // namespace
@@ -476,6 +516,97 @@ private slots:
 		QCOMPARE(StringPairDrag::decodeValue(&drop), QStringLiteral("v"));
 	}
 
+	/*! Cluster new-p16-237: the drag-enter gate takes a payload only when it is a pair - `key:value` with
+	 *  the separator and something on both sides of it. A payload that carries only an allowed key
+	 *  (`samplefile`) decoded to that key and an EMPTY value, so the target accepted the drag and its
+	 *  drop handler then acted on the empty value: SampleClipView::dropEvent replaces the clip's source
+	 *  with it, FloatModelEditorBase::dropEvent sets the knob's model to what "" parses to. Both the
+	 *  format a drag of today carries (V2) and the historical one are covered. */
+	void aPayloadThatIsNotAKeyValuePairIsRefused()
+	{
+		const QString allowed = QStringLiteral("samplefile,sampledata");
+		const QVector<QByteArray> malformed = {
+			QByteArrayLiteral("samplefile"),      // the finding: an allowed key and no pair at all
+			QByteArrayLiteral("sampledata"),      // the same, for the second allowed key
+			QByteArrayLiteral("samplefile:"),     // a separator and no value
+			QByteArrayLiteral("sampledata:"),
+			QByteArrayLiteral(":a path"),         // a value and no key
+			QByteArrayLiteral(""),
+		};
+		QStringList accepted;
+		for (Clipboard::MimeType type : {Clipboard::MimeType::StringPair, Clipboard::MimeType::StringPairV2})
+		{
+			for (const QByteArray& payload : malformed)
+			{
+				const auto mime = handWrittenPair(type, payload);
+				const DragEnterOutcome outcome = dragEnter(mime.get(), allowed);
+				if (outcome.matched || outcome.accepted)
+				{
+					accepted << QStringLiteral("\"%1\" as %2 (returned %3, event accepted %4)")
+						.arg(QString::fromUtf8(payload), QString::fromLatin1(Clipboard::mimeType(type)))
+						.arg(outcome.matched).arg(outcome.accepted);
+				}
+			}
+		}
+		QVERIFY2(accepted.isEmpty(), qPrintable(
+			QStringLiteral("a target allowed a payload that is not a key:value pair: ")
+				+ accepted.join(QStringLiteral("; "))));
+
+		// The normal path stays open: a well-formed pair is still taken, under either format.
+		for (Clipboard::MimeType type : {Clipboard::MimeType::StringPair, Clipboard::MimeType::StringPairV2})
+		{
+			const auto mime = handWrittenPair(type, QByteArrayLiteral("samplefile:/samples/kick.wav"));
+			const DragEnterOutcome outcome = dragEnter(mime.get(), allowed);
+			QVERIFY2(outcome.matched && outcome.accepted,
+				qPrintable(QStringLiteral("a target refused a well-formed samplefile pair written as ")
+					+ QString::fromLatin1(Clipboard::mimeType(type))));
+		}
+	}
+
+	/*! The harm the gate prevents, on the receiver that loses data. A malformed payload carrying the
+	 *  allowed key `sampledata` and no value decodes to that key and an empty value, which
+	 *  SampleClipView::dropEvent hands to SampleClip::setSampleBuffer(SampleBuffer::fromBase64("")) -
+	 *  the clip's own audio is replaced by an empty buffer and the song is marked modified. The drag
+	 *  must not be accepted, and the clip must keep the audio it holds. Qt delivers a drop only to a
+	 *  target that accepted the drag-enter, so the drop below is delivered exactly when the gate took
+	 *  the drag - what a malformed drag would leave behind. */
+	void aMalformedSampledataDragLeavesTheClipsAudioAlone()
+	{
+		SampleClip* clip = nullptr;
+		SampleClipView* view = aSampleClipAtTheStart(&clip);
+		QVERIFY2(view != nullptr, "the test setup left no sample clip view to drop on");
+		const QString source = file(QStringLiteral("loop.wav"));
+		QVERIFY(write(source, wavFile(44100)));
+		clip->setSampleFile(source);
+		QCOMPARE(clip->sampleFile(), source);
+		QVERIFY2(clip->sample().sampleSize() > 0, "the test setup left the clip without audio");
+		// A clip wide enough to see, so the capture shows the waveform the audio makes.
+		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 400},
+			{QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+		QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok);
+		QCoreApplication::processEvents();
+		saveShot(view, QStringLiteral("1-sample-clip-holds-its-audio.png"));
+		saveShot(m_editor, QStringLiteral("2-song-editor-holds-the-clip.png"));
+
+		const auto mime = handWrittenPair(Clipboard::MimeType::StringPair, QByteArrayLiteral("sampledata"));
+		QDragEnterEvent enter(QPoint(4, 4), Qt::CopyAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		enter.setAccepted(false);
+		QCoreApplication::sendEvent(view, &enter);
+		if (enter.isAccepted())
+		{
+			QDropEvent drop(QPointF(4, 4), Qt::CopyAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+			drop.setAccepted(false);
+			QCoreApplication::sendEvent(view, &drop);
+		}
+		QCoreApplication::processEvents();
+		saveShot(view, QStringLiteral("3-sample-clip-after-the-malformed-drag.png"));
+		saveShot(m_editor, QStringLiteral("4-song-editor-after-the-malformed-drag.png"));
+
+		QVERIFY2(clip->sample().sampleSize() > 0, "a malformed drag replaced the clip's audio with an empty buffer");
+		QCOMPARE(clip->sampleFile(), source);
+		QVERIFY2(!enter.isAccepted(), "a sample clip accepted a drag payload that is not a key:value pair");
+	}
+
 private:
 	//! The live view of @a clip in the song editor, or nullptr when it has none.
 	SampleClipView* viewOf(Clip* clip)
@@ -485,6 +616,21 @@ private:
 			if (candidate->getClip() == clip) { return candidate; }
 		}
 		return nullptr;
+	}
+
+	//! A sample track holding one clip, laid out at the arranger's start, and that clip's view.
+	SampleClipView* aSampleClipAtTheStart(SampleClip** clipOut)
+	{
+		Track* sampleTrack = Track::create(Track::Type::Sample, Engine::getSong());
+		if (!run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 40},
+				{QStringLiteral("anchor"), QStringLiteral("start")}}).ok) { return nullptr; }
+		if (!run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok) { return nullptr; }
+		QCoreApplication::processEvents();
+		if (!run(QStringLiteral("clip.add"), {{QStringLiteral("track"), control::trackIdOf(sampleTrack)},
+				{QStringLiteral("position"), 0}}).ok) { return nullptr; }
+		QCoreApplication::processEvents();
+		*clipOut = dynamic_cast<SampleClip*>(sampleTrack->getClip(0));
+		return *clipOut != nullptr ? viewOf(*clipOut) : nullptr;
 	}
 
 	QTemporaryDir m_home;

@@ -59,6 +59,24 @@ bool carriesAFilePath( const QString & _key )
 		|| _key == QLatin1String( "projectfile" );
 }
 
+
+/*! Whether the StringPair payload \a _mimeData carries is a pair at all: the text every reader
+ *  decodes is `key:value`, so it needs the separator colon with something on BOTH sides of it. A
+ *  payload that carries only a key (`sampledata`) or an empty half (`sampledata:`) decodes to that
+ *  key and a value that is not there, and a target that allowed the key would then act on the empty
+ *  value: SampleClipView::dropEvent replaces the clip's audio with it, FloatModelEditorBase::dropEvent
+ *  sets the knob's model to what "" parses to. Read through the same format the decoders choose, so
+ *  the two halves this accepts are the two halves a drop handler will decode. */
+bool carriesAPair( const QMimeData * _mimeData )
+{
+	const bool isV2 = _mimeData->hasFormat(
+			Clipboard::mimeType( Clipboard::MimeType::StringPairV2 ) );
+	const QString payload = QString::fromUtf8( _mimeData->data( Clipboard::mimeType(
+			isV2 ? Clipboard::MimeType::StringPairV2 : Clipboard::MimeType::StringPair ) ) );
+	const int separator = payload.indexOf( QLatin1Char( ':' ) );
+	return separator > 0 && separator < payload.size() - 1;
+}
+
 } // namespace
 
 
@@ -128,6 +146,13 @@ bool StringPairDrag::processDragEnterEvent( QDragEnterEvent * _dee,
 	if( !_dee->mimeData()->hasFormat( mimeType( MimeType::StringPair ) ) &&
 		!_dee->mimeData()->hasFormat( mimeType( MimeType::StringPairV2 ) ) )
 	{
+		return( false );
+	}
+	// A payload that is not a pair is refused whatever key it opens with: a target that took it
+	// would act on a value that is not there (BUG new-p16-237).
+	if( !carriesAPair( _dee->mimeData() ) )
+	{
+		_dee->ignore();
 		return( false );
 	}
 	// The key is read through the shared decoder, so a key that carries a colon is compared whole
