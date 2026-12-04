@@ -106,16 +106,22 @@ QString peerState(collab::CollabSession* session)
 	return session->state().value(QStringLiteral("peer")).toObject().value(QStringLiteral("state")).toString();
 }
 
-//! An invite to a port nothing listens on, so the join is attempted and then fails.
-QString unreachableInvite()
+//! An invite to @a host's port, which holds the port and drops whatever connects to it: the join is attempted
+//! against a real, reachable address and then fails (the same shape as joinKeepsInviteWhenConnectionFails).
+QString droppingHostInvite(QTcpServer* host)
 {
-	QTcpServer probe;
-	if (!probe.listen(QHostAddress::LocalHost, 0)) { return QString(); }
-	const quint16 port = probe.serverPort();
-	probe.close();
+	if (!host->listen(QHostAddress::LocalHost, 0)) { return QString(); }
+	QObject::connect(host, &QTcpServer::newConnection, host, [host] {
+		while (host->hasPendingConnections())
+		{
+			QTcpSocket* connection = host->nextPendingConnection();
+			connection->abort();
+			connection->deleteLater();
+		}
+	});
 	collab::Invite invite;
 	invite.address = QHostAddress::LocalHost;
-	invite.port = port;
+	invite.port = host->serverPort();
 	invite.key = QByteArray(collab::InviteKeyBytes, 'x');
 	return invite.encode();
 }
@@ -321,7 +327,8 @@ private slots:
 		QVERIFY(!session->resync().ok);
 
 		// a peer that is still connecting: resync() refuses, so the button must be off (it was on: the bug)
-		const QString invite = unreachableInvite();
+		QTcpServer droppingHost;
+		const QString invite = droppingHostInvite(&droppingHost);
 		QVERIFY(!invite.isEmpty());
 		inviteField->setText(invite);
 		QSignalSpy changed(session, &collab::CollabSession::changed);
@@ -331,7 +338,7 @@ private slots:
 		QVERIFY2(!session->resync().ok, "resync() accepted a peer that is still connecting: the test asserts the wrong state");
 
 		// a peer whose join failed: the same
-		QVERIFY2(waitForPeerState(session, &changed, QStringLiteral("failed")), "the join to a closed port never failed");
+		QVERIFY2(waitForPeerState(session, &changed, QStringLiteral("failed")), "the join to a dropping host never failed");
 		QVERIFY2(!resync->isEnabled(), "Re-sync is live after the join failed, which resync() refuses");
 		QVERIFY2(!session->resync().ok, "resync() accepted a peer whose join failed: the test asserts the wrong state");
 
