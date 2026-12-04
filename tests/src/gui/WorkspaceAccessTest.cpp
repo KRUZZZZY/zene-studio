@@ -37,7 +37,9 @@
 
 #include <QJsonArray>
 #include <QFile>
+#include <QImage>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QSlider>
 #include <QTemporaryDir>
@@ -490,6 +492,43 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!crosshairShown());
 		QVERIFY(!overlay->isVisible());
+	}
+
+	//! The cross-hair is a transparent child of the arranger (ArrangerAids.cpp: WA_NoSystemBackground, and paintEvent
+	//! returns before drawing when the pointer is outside): it paints its two guides and nothing else. A child paints
+	//! onto the arranger's own backing store, so a paintEvent that filled or cleared its area would erase the arranger
+	//! under it - measured black over the whole arranger when cluster new-p16-285's "clear to transparent" was tried.
+	//! With no guide to draw the overlay must leave every pixel of the area it covers untouched.
+	void theCrosshairLeavesTheArrangerShowingThrough()
+	{
+		struct Canvas : public QWidget
+		{
+			void paintEvent(QPaintEvent*) override { QPainter p(this); p.fillRect(rect(), fill); }
+			const QColor fill{0x12, 0x34, 0x56};
+		};
+		Canvas arranger;
+		arranger.resize(320, 200);
+		arranger.show();
+		installArrangerAids(&arranger);
+		showCrosshair(true);
+		auto* overlay = arranger.findChild<QWidget*>(QStringLiteral("arrangerCrosshair"));
+		QVERIFY(overlay != nullptr);
+		QVERIFY(overlay->isVisible());
+		QCOMPARE(overlay->geometry(), arranger.rect());
+		// The arranger's pixels are under the overlay, as they are in the backing store the arranger paints on.
+		QImage under(arranger.size(), QImage::Format_ARGB32_Premultiplied);
+		under.fill(arranger.fill);
+		{
+			QPainter p(&under);
+			overlay->render(&p);
+		}
+		int painted = 0;
+		for (int y = 0; y < under.height(); ++y)
+		{
+			for (int x = 0; x < under.width(); ++x) { painted += under.pixelColor(x, y) == arranger.fill ? 0 : 1; }
+		}
+		QVERIFY2(painted == 0, qPrintable(QStringLiteral("the overlay painted over %1 pixels of the arranger").arg(painted)));
+		showCrosshair(false);
 	}
 
 	//! window.layout_save trims the name (src/gui/ControlCommandsLayouts.cpp saveLayout), so a layout
