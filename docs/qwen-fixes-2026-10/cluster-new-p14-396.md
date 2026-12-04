@@ -72,7 +72,9 @@ void recordWheelStart(int before, int after)
 in `wheelIdleMs()` (`:200-206`) and handed to `wheelTurn` (`:183-198`). `wheelZoomAfterIdle`
 (`:215-219`, declared `include/ArrangerZoom.h:79`) is the same turn with the idle time given, compiled only
 with `LMMS_TESTING` (the repo's seam convention: `tests/CMakeLists.txt:13,2944`), so a shipping build
-carries no such symbol and behaves exactly as before.
+carries no such symbol and behaves exactly as before (checked: the recorded compile line for
+`src/gui/ArrangerZoom.cpp` with `-DLMMS_TESTING` removed compiles, `COMPILE_EXIT=0`,
+`logs/build-32-shipping-compile.log`).
 
 ## Regression test
 
