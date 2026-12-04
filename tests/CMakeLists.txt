@@ -1475,6 +1475,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/KnobKeyboardTest.cpp
 	# LFO info text's backing rectangle follows the font rendered by the graph.
 	src/gui/LfoGraphTest.cpp
+	# cluster new-p10-191: a legacy LED checkbox keeps room for its caption when the theme's led_off is
+	# shorter than the caption font (the theme directory is the user's, SetupDialog's "Theme directory").
+	src/gui/LedCheckBoxLegacyCaptionTest.cpp
 	# Every control's context menu sets its automation mode (automation.mode_set).
 	src/gui/AutomationModeMenuTest.cpp
 	# ED-194: the automation editor's keys and item list move points through automation.move_point.
