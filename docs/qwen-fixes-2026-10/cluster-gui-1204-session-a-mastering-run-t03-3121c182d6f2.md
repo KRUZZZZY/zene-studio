@@ -71,7 +71,7 @@ because the round-1 log folder was read-only during review.
    Auto-Master notice to carry no `mastering.get_state` line.
 2. **Sent back: the captured form kept the generic command-ID footer.** The Project Tools entry now builds
    its own call with the id hidden - `src/gui/shell/ShellCommandMenus.cpp:529-533`, the
-   Grid Size.../Add Insert... rule (`src/gui/SessionGridMenus.cpp:309-315`, gui-1129): where the entry's
+   Grid Size.../Add Insert... rule (`src/gui/SessionGridMenus.cpp:309-314`, gui-1129): where the entry's
    label is already the person's word for the dialog, the form leaves the command id out of its foot.
    `MasteringChoicesGuiTest::autoMasterFormReadsAsProseNotAsApi` asserts
    `form->findChild<QLabel*>("commandFormId") == nullptr`, and the captured form
@@ -307,7 +307,7 @@ Answers to `submit_check.py`'s ASK items, each with the artifact that shows it.
   2. the foot: `showCommandId = false` is a field of the call the entry builds
      (`src/gui/shell/ShellCommandMenus.cpp:529-533`), so it hides the id for this dialog and no other -
      `CommandFormTest` still asserts another form's foot contains its id
-     (`tests/src/gui/CommandFormTest.cpp:833`);
+     (`tests/src/gui/CommandFormTest.cpp:832`);
   3. the reply line: `isReplyBookkeeping` is value-scoped (`src/gui/CommandMetadata.cpp:577-581`), so the
      suppression reaches no other command; QA's assertion keeps `workflow.status` printing
      (`tests/src/gui/CommandFormTest.cpp:838-839`) and `OscServerMenuTest` (which reads eight summary lines
