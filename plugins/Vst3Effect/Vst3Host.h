@@ -242,6 +242,22 @@ public:
 
 	void setTempo(double bpm);
 	void setTransportPlaying(bool playing);
+	//! Audio thread. The project's position, in frames, at the start of the next process()
+	//! request: the song timeline the transport is at, not a count of the frames this host has
+	//! processed.
+	/**
+	 * VST3 reads ProcessContext::projectTimeSamples as the project's own position (the interface
+	 * documents it as always valid) and ProcessContext::continousTimeSamples as the same clock
+	 * without the loop's jumps, which is optional and needs kContTimeValid. Without this call both
+	 * fields describe the host's own counter - the frames processed since prepare(), reset by
+	 * every prepare() - so a transport-synced plug-in is told a position unrelated to the song and
+	 * has no flag that says the sample-time fields were filled in (cluster 5458).
+	 *
+	 * The value is only used until the next prepare(): a re-prepared plug-in is not handed the
+	 * position of the activation before it. A host that never calls this keeps the old behaviour -
+	 * both fields carry the counter - and sets no sample-time validity flag.
+	 */
+	void setTransportPosition(std::int64_t projectTimeSamples);
 
 	//! Audio thread. `inputs`/`outputs` hold `numInputs`/`numOutputs` planar
 	//! channels of `frames` samples each.

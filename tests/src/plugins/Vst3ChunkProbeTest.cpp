@@ -51,7 +51,9 @@
 #include <limits>
 #include <vector>
 
+#include "Vst3ChunkProbeState.h"
 #include "Vst3Host.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
 
 #ifndef VST3_CHUNK_PROBE_PATH
 #define VST3_CHUNK_PROBE_PATH ""
@@ -75,28 +77,13 @@ constexpr const char* InvalidDefaultsPluginClass = "Zene VST3 Invalid Defaults P
 constexpr std::uint32_t HugeNormDefaultParamId = 200;
 constexpr std::uint32_t NaNaNormDefaultParamId = 201;
 
-/*! Mirrors ProbeState in the fixture: the plug-in's own account of the calls
- * it was given, saved through IComponent::getState and read back by the host's
- * saveState(). All members are 4 bytes wide, so the layout has no padding.
- */
-struct ProbeState
-{
-	std::int32_t magic;
-	std::int32_t version;
-	float gain;
-	std::int32_t declaredMaxBlock;
-	std::int32_t blocks;
-	std::int32_t framesProcessed;
-	std::int32_t maxBlock;
-	std::int32_t oversizedCalls;
-	std::int32_t recordedCount;
-	std::int32_t recorded[16];
-};
-static_assert(sizeof(ProbeState) == 100, "the state layout in the fixture changed");
-
-constexpr std::int32_t ProbeStateMagic = 0x43484E4B; // 'CHNK'
-constexpr std::int32_t ProbeStateVersion = 1;
-constexpr std::int32_t MaxRecorded = 16;
+// The fixture's state blob: its own account of the calls it was given, saved
+// through IComponent::getState and read back by the host's saveState(). The
+// layout lives in one header, so the product-level test reads the same mirror.
+using lmms::vst3::chunkprobe::MaxRecorded;
+using lmms::vst3::chunkprobe::ProbeState;
+using lmms::vst3::chunkprobe::ProbeStateMagic;
+using lmms::vst3::chunkprobe::ProbeStateVersion;
 
 auto readProbeState(HostedPlugin& plugin, ProbeState* state) -> bool
 {
@@ -123,6 +110,7 @@ private slots:
 	void testChannelWithoutACallerBufferOverAFullRequest();
 	void testZeroFramesIsANoOp();
 	void testInvalidParameterDefaultsNeverEnterTheSnapshot();
+	void testTransportPositionAdvancesPerChunk();
 
 private:
 	void process(HostedPlugin& plugin, const std::vector<std::vector<float>>& inputs,
@@ -421,6 +409,60 @@ void Vst3ChunkProbeTest::testInvalidParameterDefaultsNeverEnterTheSnapshot()
 	QCOMPARE(probe.paramNormalized(NaNaNormDefaultParamId), 0.5f);
 	probe.notifyController(NaNaNormDefaultParamId, std::numeric_limits<float>::infinity());
 	QCOMPARE(probe.paramNormalized(NaNaNormDefaultParamId), 0.5f);
+}
+
+/*! Cluster 5458: the transport the host reports is the PROJECT's position, and each chunk of one
+ *  request reports the position of its own first frame. Before the fix the host filled
+ *  ProcessContext::projectTimeSamples and continousTimeSamples from its own counter - 0, 512,
+ *  1024 for this request, whatever the song was doing - and set no sample-time validity flag.
+ *
+ *  The request is the chunking contract's own: 1061 frames into a 512-frame prepared block, so
+ *  three plug-in calls, whose first frames sit at Base, Base + 512 and Base + 1024. */
+void Vst3ChunkProbeTest::testTransportPositionAdvancesPerChunk()
+{
+	constexpr int Frames = TestBlockSize * 2 + 37; // 1061: chunks of 512, 512, 37
+	constexpr std::int64_t Base = 1512000;         // the project position the host reports
+
+	const auto& layout = m_plugin.busLayout();
+	std::vector<std::vector<float>> inputs(layout.inputs, std::vector<float>(Frames, 0.0f));
+	std::vector<std::vector<float>> outputs(layout.outputs, std::vector<float>(Frames, 0.0f));
+
+	// A re-prepare is a new activation and resets the fixture's witness, so this case measures
+	// exactly the calls that follow, not the ones the other cases already made.
+	QString prepareError;
+	QVERIFY2(m_plugin.prepare(TestSampleRate, TestBlockSize, &prepareError), qPrintable(prepareError));
+	m_plugin.setTransportPosition(Base);
+	process(m_plugin, inputs, outputs, Frames);
+
+	ProbeState state{};
+	QVERIFY2(readProbeState(m_plugin, &state), "the fixture saved an unexpected state layout");
+	QCOMPARE(state.blocks, std::int32_t{3});
+	QCOMPARE(state.projectTimeFirst, Base);
+	QCOMPARE(state.continousTimeFirst, Base);
+	QCOMPARE(state.projectTimeLast, Base + 2 * TestBlockSize);
+	QCOMPARE(state.continousTimeLast, Base + 2 * TestBlockSize);
+	const auto contTimeValid = static_cast<std::int32_t>(Steinberg::Vst::ProcessContext::kContTimeValid);
+	QVERIFY2((state.contextStateFirst & contTimeValid) != 0,
+		"the sample-time fields are filled in but not advertised as valid");
+	QVERIFY2((state.contextStateLast & contTimeValid) != 0,
+		"the validity flag has to hold for every chunk of the request");
+
+	// The reconfiguration path: nothing of the previous transport survives a prepare(), so a
+	// plug-in that is re-prepared never reads a position from the activation before it.
+	QVERIFY2(m_plugin.prepare(TestSampleRate, TestBlockSize, &prepareError), qPrintable(prepareError));
+	ProbeState fresh{};
+	QVERIFY2(readProbeState(m_plugin, &fresh), "the fixture saved an unexpected state layout");
+	QCOMPARE(fresh.projectTimeFirst, std::int64_t{0});
+	QCOMPARE(fresh.contextStateFirst, std::int32_t{0});
+
+	// ... and a host that reports no position keeps the behaviour it always had: the request is
+	// numbered from prepare(), and the continuous clock is not advertised as project time.
+	process(m_plugin, inputs, outputs, Frames);
+	ProbeState unreported{};
+	QVERIFY2(readProbeState(m_plugin, &unreported), "the fixture saved an unexpected state layout");
+	QCOMPARE(unreported.projectTimeFirst, std::int64_t{0});
+	QCOMPARE(unreported.projectTimeLast, std::int64_t{2 * TestBlockSize});
+	QCOMPARE(unreported.contextStateFirst & contTimeValid, std::int32_t{0});
 }
 
 void Vst3ChunkProbeTest::process(HostedPlugin& plugin, const std::vector<std::vector<float>>& inputs,

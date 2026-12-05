@@ -234,6 +234,15 @@ auto Vst3Effect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 	{
 		m_plugin.setTempo(song->getTempo());
 		m_plugin.setTransportPlaying(song->isPlaying());
+		// VST3's project time is the same position the song's own play position is expressed in
+		// (include/Song.h, currentFrame), read from the project's timeline rather than from Song's
+		// current mode: the mode is PlayMode::None until the transport has run and the pattern's
+		// while a pattern plays, and a transport-synced plug-in wants where the PROJECT is
+		// (cluster 5458).
+		const auto& timeline = song->getTimeline(Song::PlayMode::Song);
+		m_plugin.setTransportPosition(static_cast<std::int64_t>(
+			static_cast<double>(timeline.ticks()) * Engine::framesPerTick()
+			+ static_cast<double>(timeline.frameOffset())));
 	}
 
 	const auto frames = static_cast<int>(std::min(in.frames(), out.frames()));

@@ -6731,8 +6731,13 @@ if(TARGET lmms_vst3_sdk)
 		PLUGIN_STATIC_DEFINE
 		PLUGIN_NAME=vst3effect
 		VST3_TEST_PLUGIN_PATH="${LMMS_VST3_TEST_EFFECT_BUNDLE_DIR}"
+		# Cluster 5458: the transport-position case needs a plug-in that reports the
+		# ProcessContext the host handed it, which the SDK's sample effect cannot - the
+		# in-tree chunk-probe fixture can (its transport witness, state blob version 2).
+		VST3_CHUNK_PROBE_PATH="${LMMS_VST3_CHUNK_PROBE_BUNDLE_DIR}"
 	)
 	add_dependencies(Vst3EffectIntegrationTest vst3-test-effect)
+	add_dependencies(Vst3EffectIntegrationTest vst3-chunk-probe)
 endif()
 
 # Q050-267.1: the Zene Rack product VST3 bundle, opened by the SDK's own

@@ -538,12 +538,15 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 		return refuse(error, "failed to allocate VST3 host buffers");
 	}
 
-	// Transport state is reported per block through setTransportPlaying() and
-	// setTempo(); until then no state flag is valid.
+	// Transport state is reported per block through setTransportPlaying(), setTempo() and
+	// setTransportPosition(); until then no state flag is valid and the sample-time fields are
+	// numbered from this activation.
 	d.context = ProcessContext{};
 	d.context.sampleRate = sampleRate;
 	d.context.state = 0;
 	d.continuousSamples = 0;
+	d.projectTimeSamples = 0;
+	d.projectTimeValid = false;
 
 	d.sampleRate = sampleRate;
 	d.maxBlockSize = maxBlockSize;
@@ -602,6 +605,17 @@ void HostedPlugin::setTransportPlaying(bool playing)
 	auto& state = m_impl->context.state;
 	if (playing) { state |= static_cast<uint32>(ProcessContext::kPlaying); }
 	else { state &= ~static_cast<uint32>(ProcessContext::kPlaying); }
+}
+
+void HostedPlugin::setTransportPosition(std::int64_t projectTimeSamples)
+{
+	auto& d = *m_impl;
+	d.projectTimeSamples = projectTimeSamples;
+	d.projectTimeValid = true;
+	// continousTimeSamples is filled from the same clock, so the flag that says it is valid has to
+	// be set with it: a plug-in that reads the sample-time fields has no other way to tell them
+	// from a host that left them at zero (cluster 5458).
+	d.context.state |= static_cast<uint32>(ProcessContext::kContTimeValid);
 }
 
 void HostedPlugin::process(const float* const* inputs, float* const* outputs,
@@ -706,8 +720,13 @@ void HostedPlugin::Impl::runChunk(const float* const* inputs, float* const* outp
 
 	// 3. the chunk itself
 	processData.numSamples = chunk;
-	context.continousTimeSamples = continuousSamples;
-	context.projectTimeSamples = continuousSamples;
+	// The project's own position when the host reported one: each chunk carries the position of
+	// its FIRST frame, so a plug-in that renders a request in pieces still knows where every piece
+	// sits on the timeline. Without a reported position the request is numbered from prepare(),
+	// which is all this host can say (cluster 5458).
+	const std::int64_t position = projectTimeValid ? projectTimeSamples + offset : continuousSamples;
+	context.projectTimeSamples = position;
+	context.continousTimeSamples = position;
 	continuousSamples += chunk;
 
 	outputEvents.clear();

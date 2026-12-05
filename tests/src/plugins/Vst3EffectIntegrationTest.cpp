@@ -35,6 +35,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -43,12 +44,22 @@
 #include "EffectChain.h"
 #include "Engine.h"
 #include "Plugin.h"
+#include "Song.h"
 #include "Vst3Effect.h"
 #include "Vst3EffectControls.h"
 #include "plugin_export.h" // PLUGIN_EXPORT of the vst3effect plug-in
 
+#include "Vst3ChunkProbeState.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+
 #ifndef VST3_TEST_PLUGIN_PATH
 #define VST3_TEST_PLUGIN_PATH ""
+#endif
+
+//! The in-tree witness fixture (tests/data/vst3-chunk-probe), the subject of the
+//! transport-position case: the SDK's sample effect cannot report what the host told it.
+#ifndef VST3_CHUNK_PROBE_PATH
+#define VST3_CHUNK_PROBE_PATH ""
 #endif
 
 namespace lmms
@@ -70,12 +81,21 @@ private slots:
 	void testLatencyChangeFromThePlugInThreadIsDeferredToTheControlThread();
 	void testRendersBeforeAfterWav();
 
+	// Cluster 5458: the transport a transport-synced plug-in reads is the project's,
+	// not a host-local counter (the subject is the in-tree chunk-probe fixture).
+	void testTheFirstBlockReportsTheProjectPosition();
+	void testASeekMovesTheProjectPositionBackwards();
+
 private:
 	auto makeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key;
+	auto makeProbeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key;
 };
 
 namespace
 {
+
+//! The fixture's state mirror (tests/src/plugins/Vst3ChunkProbeState.h).
+namespace chunkprobe = vst3::chunkprobe;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -87,6 +107,61 @@ auto rms(const std::vector<float>& samples) -> double
 		sum += static_cast<double>(sample) * static_cast<double>(sample);
 	}
 	return std::sqrt(sum / static_cast<double>(samples.size()));
+}
+
+/*! The project's position in frames for @a ticks, the way the song's own play position is
+ *  expressed (include/Song.h, currentFrame): ticks * framesPerTick plus the frame the tick is
+ *  part-way through. Read from PlayMode::Song, the project's timeline, because Song's current
+ *  mode is PlayMode::None until the transport has run.
+ *
+ *  The test computes the expectation HERE rather than through Song::getFrames() so the case
+ *  compares the plug-in's report against the position the test chose, not against the accessor
+ *  the product reads.
+ */
+auto projectFrameOf(tick_t ticks) -> std::int64_t
+{
+	const auto& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	return static_cast<std::int64_t>(static_cast<double>(ticks) * Engine::framesPerTick()
+		+ static_cast<double>(timeline.frameOffset()));
+}
+
+/*! Seeks the project's timeline (not the song's current mode) to @a ticks. */
+void seekProjectTo(tick_t ticks)
+{
+	Engine::getSong()->setPlayPos(ticks, Song::PlayMode::Song);
+}
+
+/*! The fixture's own account of the blocks it was given, read from the plug-in's saved state. */
+auto readProbeState(Vst3Effect* effect, chunkprobe::ProbeState* state) -> bool
+{
+	QByteArray component;
+	QByteArray controller;
+	if (effect == nullptr || effect->plugin() == nullptr
+		|| !effect->plugin()->saveState(&component, &controller))
+	{
+		return false;
+	}
+	if (component.size() != static_cast<int>(sizeof(*state))) { return false; }
+	std::memcpy(state, component.constData(), sizeof(*state));
+	return state->magic == chunkprobe::ProbeStateMagic
+		&& state->version == chunkprobe::ProbeStateVersion;
+}
+
+/*! Renders one request of @a frames frames through @a chain and hands back the fixture's account
+ *  of the call it was given last. */
+auto driveOneRequest(EffectChain& chain, Vst3Effect* effect, int frames, chunkprobe::ProbeState* state) -> bool
+{
+	std::vector<SampleFrame> storage(static_cast<std::size_t>(frames), SampleFrame{});
+	SampleFrame* busData[1] = {storage.data()};
+	AudioBus bus{busData, 1, static_cast<f_cnt_t>(frames)};
+	if (!chain.processAudioBuffer(bus)) { return false; }
+	return readProbeState(effect, state);
+}
+
+//! The fixture's state flags, as the VST3 ProcessContext spells them.
+auto stateHas(const chunkprobe::ProbeState& state, Steinberg::Vst::ProcessContext::StatesAndFlags flag) -> bool
+{
+	return (state.contextStateLast & static_cast<std::int32_t>(flag)) != 0;
 }
 
 //! Where a rendered WAV for inspection goes, on THIS platform.
@@ -148,6 +223,16 @@ auto Vst3EffectIntegrationTest::makeKey() const -> Plugin::Descriptor::SubPlugin
 	key.name = QStringLiteral("AGain Sample Accurate");
 	key.attributes["file"] = QStringLiteral(VST3_TEST_PLUGIN_PATH);
 	key.attributes["class"] = QStringLiteral("AGain Sample Accurate");
+	return key;
+}
+
+auto Vst3EffectIntegrationTest::makeProbeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key
+{
+	Plugin::Descriptor::SubPluginFeatures::Key key;
+	key.desc = &vst3effect_plugin_descriptor;
+	key.name = QStringLiteral("Zene VST3 Chunk Probe");
+	key.attributes["file"] = QStringLiteral(VST3_CHUNK_PROBE_PATH);
+	key.attributes["class"] = QStringLiteral("Zene VST3 Chunk Probe");
 	return key;
 }
 
@@ -620,6 +705,84 @@ void Vst3EffectIntegrationTest::testLatencyChangeFromThePlugInThreadIsDeferredTo
 	QVERIFY(QMetaObject::invokeMethod(controls, "poll", Qt::DirectConnection));
 	QCOMPARE(effect->latencyFrames(), static_cast<int>(reported));
 	QCOMPARE(chain.latencyFrames(), static_cast<int>(reported));
+}
+
+/*! Cluster 5458, the reported case: a transport-synced plug-in reads the project position on its
+ *  first block. The host filled ProcessContext::projectTimeSamples from `continuousSamples`, a
+ *  counter it advanced by every chunk it processed (plugins/Vst3Effect/Vst3Host.cpp), and no
+ *  sample-time validity flag was set - so the plug-in was told the count of frames since it was
+ *  prepared rather than where the song is, and could not tell the two apart.
+ *
+ *  The transport is stopped at bar 21 here, which is the "after a seek" half of the finding: the
+ *  position a seek leaves is a project position the plug-in must see even while not playing. */
+void Vst3EffectIntegrationTest::testTheFirstBlockReportsTheProjectPosition()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+	QVERIFY(Engine::getSong() != nullptr);
+	// The position arithmetic reads the engine's own scalar, which a tempo or rate change
+	// refreshes; the test pins it so the expectation below is the engine's expression.
+	Engine::updateFramesPerTick();
+	QVERIFY(Engine::framesPerTick() > 0.0f);
+
+	constexpr tick_t seekTick = 3840; // 20 bars of the default 192 ticks per bar
+	seekProjectTo(seekTick);
+	const auto expected = projectFrameOf(seekTick);
+	QVERIFY2(expected > 0, "the test's own frame arithmetic produced no position");
+
+	EffectChain chain{nullptr};
+	const auto key = makeProbeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	QVERIFY(!effect->isCorrupted());
+
+	chunkprobe::ProbeState state{};
+	QVERIFY2(driveOneRequest(chain, effect, fpp, &state),
+		"the fixture saved an unexpected state layout");
+
+	QVERIFY2(state.projectTimeFirst != 0,
+		"the plug-in was told the host's own frame counter, not the project's position");
+	QCOMPARE(state.projectTimeFirst, expected);
+	QCOMPARE(state.projectTimeLast, expected);
+	QCOMPARE(state.continousTimeFirst, expected);
+	QVERIFY2(stateHas(state, Steinberg::Vst::ProcessContext::kContTimeValid),
+		"the continuous sample clock is filled in but not advertised as valid");
+	QVERIFY2(stateHas(state, Steinberg::Vst::ProcessContext::kTempoValid),
+		"the tempo the plug-in reads is not advertised as valid");
+}
+
+/*! Cluster 5458, the seek half: a counter only grows, so a plug-in reading it could never be told
+ *  that the transport moved BACK. The same effect instance is driven at bar 20 and then at bar 1,
+ *  and the position the plug-in reports has to move back with the project. */
+void Vst3EffectIntegrationTest::testASeekMovesTheProjectPositionBackwards()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+	Engine::updateFramesPerTick();
+
+	constexpr tick_t farTick = 3840;
+	constexpr tick_t nearTick = 192;
+	QVERIFY(projectFrameOf(farTick) > projectFrameOf(nearTick));
+
+	seekProjectTo(farTick);
+	EffectChain chain{nullptr};
+	const auto key = makeProbeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	QVERIFY(!effect->isCorrupted());
+
+	chunkprobe::ProbeState before{};
+	QVERIFY2(driveOneRequest(chain, effect, fpp, &before),
+		"the fixture saved an unexpected state layout");
+	QCOMPARE(before.projectTimeLast, projectFrameOf(farTick));
+
+	seekProjectTo(nearTick);
+	chunkprobe::ProbeState after{};
+	QVERIFY2(driveOneRequest(chain, effect, fpp, &after),
+		"the fixture saved an unexpected state layout");
+	QCOMPARE(after.projectTimeLast, projectFrameOf(nearTick));
+	QVERIFY2(after.projectTimeLast < before.projectTimeLast,
+		"the reported position kept growing through a seek back: it is the host's counter, not the project");
 }
 
 } // namespace lmms
