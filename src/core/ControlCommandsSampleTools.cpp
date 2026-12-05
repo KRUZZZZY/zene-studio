@@ -66,8 +66,11 @@ SampleClip* sampleClipOf(const QJsonObject& args, ClipRef* ref, ControlResult* e
 }
 
 //! Copy source frames [@a from, @a to) of @a clip into a fresh buffer and swap it in, playing @a window of it, one checkpoint.
-void swapIn(SampleClip* clip, f_cnt_t from, f_cnt_t to, const SampleWindow& window)
+//! Empty when the swap was written; otherwise the refusal for the caller to return - the Clip checkpoint it would
+//! take cannot restore this source (cluster new-p12-57).
+QString swapIn(SampleClip* clip, f_cnt_t from, f_cnt_t to, const SampleWindow& window)
 {
+	if (const QString refusal = sourceCheckpointRefusal(*clip); !refusal.isEmpty()) { return refusal; }
 	const SampleFrame* data = clip->sample().data();
 	std::vector<SampleFrame> frames(data + from, data + to);
 	const int rate = static_cast<int>(clip->sample().sampleRate());
@@ -75,6 +78,7 @@ void swapIn(SampleClip* clip, f_cnt_t from, f_cnt_t to, const SampleWindow& wind
 	clip->addJournalCheckPoint();
 	clip->replaceSample(std::make_shared<SampleBuffer>(std::move(frames), rate, QString(), channels), window);  // the window written by its owner
 	Engine::getSong()->setModified();
+	return QString();
 }
 
 ControlResult crop(const QJsonObject& args)
@@ -93,7 +97,11 @@ ControlResult crop(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the clip's warp markers pin frames this crop would move or drop "
 			"(warp.remove them first)"));
 	}
-	swapIn(clip, window.sourceIn, window.sourceOut, SampleWindow::full(window.sourceOut - window.sourceIn));
+	if (const QString refusal = swapIn(clip, window.sourceIn, window.sourceOut,
+		SampleWindow::full(window.sourceOut - window.sourceIn)); !refusal.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, refusal);
+	}
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("frames"), static_cast<double>(window.sourceOut - window.sourceIn)},
 		{QStringLiteral("discarded"), static_cast<double>(size - (window.sourceOut - window.sourceIn))}});
 }
@@ -105,7 +113,11 @@ ControlResult makeUnique(const QJsonObject& args)
 	SampleClip* clip = sampleClipOf(args, &ref, &error);
 	if (clip == nullptr) { return error; }
 	const SampleWindow window = clip->sampleWindow();
-	swapIn(clip, 0, static_cast<f_cnt_t>(clip->sample().sampleSize()), window);
+	if (const QString refusal = swapIn(clip, 0, static_cast<f_cnt_t>(clip->sample().sampleSize()), window);
+		!refusal.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, refusal);
+	}
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("frames"), static_cast<double>(clip->sample().sampleSize())}});
 }
 
