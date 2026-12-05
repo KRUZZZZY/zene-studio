@@ -98,6 +98,7 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-23.r1/logs`
 | Gates again with this report in the tree | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-2.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS` (8 rows, `1 changed files`) |
 | Commit this report | `git add docs/qwen-fixes-2026-10/cluster-new-p15-23.md && git commit -m "docs(fixes): record cluster new-p15-23 as FALSE-POSITIVE (recovery redo Song* cannot dangle)"` | `EXIT=0`, `41aa6eb2f` |
 | Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-23 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS - submit` |
+| Correct one test name and extend this table (`commit-2.log`) | `git add docs/qwen-fixes-2026-10/cluster-new-p15-23.md && git commit -m "docs(fixes): correct the test name and command table in cluster new-p15-23 (FALSE-POSITIVE)"` | `EXIT=0`, `87c1cac7e` |
 
 ## Self-check
 
