@@ -6430,3 +6430,5 @@ src/core/Clip.cpp	cluster new-p17-251: Clip::loadClipEdits observes a positive t
 tests/CMakeLists.txt	cluster new-p15-29: registers ControlSessionRecordLandPatternTest, its own target, because the two new landing refusals took ControlSessionRecordLandTest past the 500-code-line ratchet; the test proves a MIDI launch whose pattern the PatternStore no longer holds is refused before the recorder ring is consumed.
 src/core/Mixer.cpp	cluster new-p18-59: a present but non-numeric <vcagroup parent> attribute loads as VcaGroup::NoParent instead of QString::toInt()'s failure value 0, which is a real group id; the regression is VcaGroupTest::invalidParentAttributeLoadsAsNoParent.
 tests/src/core/VcaGroupTest.cpp	cluster new-p18-59: new test slot for a malformed VCA parent attribute (bad, out-of-int-range and absent) plus the valid parent="0" round trip that must still nest.
+src/core/main.cpp	train-63 ControlRenderSurround: write usage errors directly to stderr so Qt logging cannot suppress command-line refusals; tested by ControlRenderSurround.
+tests/fork-sources.txt	train-63 ControlRenderSurround: register the repair report.
