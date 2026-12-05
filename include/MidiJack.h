@@ -79,6 +79,17 @@ public:
 
 #ifdef LMMS_TESTING
 	int inputReadsForTesting() const noexcept { return m_inputReadsForTesting.load(); }
+
+	/*! cluster new-p9-275: what the next construction is to take as its registered ports, in
+	 *  place of jack_port_register(), with no client opened and nothing activated. The host may
+	 *  well run a JACK server, so a test cannot rely on registration failing; this holds both
+	 *  the "both ports exist" and the "no port yet" states on any box. One shot. */
+	static void usePortStandInForNextConstruction( jack_port_t* input, jack_port_t* output );
+
+	/*! cluster new-p9-275: runs inside publishToAudioJack(), with the ports registered by then.
+	 *  A test records them, so restoring the early publication - the client becoming visible to
+	 *  AudioJack's process callback before its ports exist - makes the coverage fail. */
+	static void setPublicationProbeForTesting( void (*probe)( void* context, jack_port_t* input, jack_port_t* output ), void* context );
 #endif
 
 	void JackMidiWrite(jack_nframes_t nframes);
@@ -126,6 +137,10 @@ private:
 	std::atomic<std::uint64_t> m_outCycleId{0};
 	//! The JACK process callback's bounded list, ordered by source cycle then frame.
 	std::array<midijack::OutMessage, midijack::MaxOutPerCycle> m_outCycle{};
+
+	//! cluster new-p9-275: makes this client visible to AudioJack's process callback. Both ports
+	//! must exist by the time it runs - that callback reads them from this moment on.
+	void publishToAudioJack();
 
 	void JackMidiOutEvent(uint8_t *buf, uint8_t len);
 	void lock();

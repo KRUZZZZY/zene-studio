@@ -26,6 +26,30 @@
 
 using lmms::MidiInputGate;
 
+#ifdef LMMS_HAVE_JACK
+namespace
+{
+
+//! cluster new-p9-275: what the client's ports were at the moment it became visible to
+//! AudioJack's process callback, and how often that step ran.
+struct PublicationRecord
+{
+	jack_port_t* input = nullptr;
+	jack_port_t* output = nullptr;
+	int calls = 0;
+};
+
+void recordPublication(void* context, jack_port_t* input, jack_port_t* output)
+{
+	auto* const record = static_cast<PublicationRecord*>(context);
+	record->input = input;
+	record->output = output;
+	++record->calls;
+}
+
+} // namespace
+#endif
+
 class MidiInputGateTest : public QObject
 {
 	Q_OBJECT
@@ -130,19 +154,44 @@ private slots:
 		QVERIFY2(client.inputReadsForTesting() == 0, "JackMidiRead went past a closed gate");
 	}
 
-	//! cluster new-p9-275: the JACK process callback calls this client from the moment
-	//! AudioJack holds its pointer, and jack_port_register() can also fail, so a read can
-	//! arrive with no input port registered. Without a JACK server none is registered here -
-	//! that is the same state. The read must dispatch nothing rather than hand
-	//! jack_port_get_buffer() a null port: the read counter sits immediately before that call.
-	void jackReadWithoutARegisteredInputPortTouchesNothing()
+	//! cluster new-p9-275: AudioJack's process callback reaches this client from the moment it
+	//! holds the pointer, and jack_port_register() can fail, so a read can arrive with no input
+	//! port. The stand-in holds that state on any box - a JACK server running on the host would
+	//! otherwise register a real port - so the read must dispatch nothing rather than hand
+	//! jack_port_get_buffer() a null port; the read counter sits immediately before that call.
+	void jackReadWithoutAnInputPortTouchesNothing()
 	{
 		lmms::Engine::init(true);
 		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+		lmms::MidiJack::usePortStandInForNextConstruction(nullptr, nullptr);
 		lmms::MidiJack client;
 		client.JackMidiRead(64);
 		QVERIFY2(client.inputReadsForTesting() == 0,
-			"JackMidiRead dispatched with no input port registered");
+			"JackMidiRead dispatched with no input port");
+	}
+
+	//! cluster new-p9-275: the shared-audio order. AudioJack's process callback reads these
+	//! ports from the moment the client is published, so both must exist at that point (they
+	//! hold what jack_port_register() would have returned, and the probe runs inside the
+	//! publication step itself). Publishing first leaves the probe with nulls and this fails.
+	void publishesOnlyAfterBothPortsExist()
+	{
+		int inputPort = 0;
+		int outputPort = 0;
+		auto* const standInInput = reinterpret_cast<jack_port_t*>(&inputPort);
+		auto* const standInOutput = reinterpret_cast<jack_port_t*>(&outputPort);
+		PublicationRecord record;
+		lmms::Engine::init(true);
+		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+		lmms::MidiJack::setPublicationProbeForTesting(&recordPublication, &record);
+		auto probeGuard = qScopeGuard([] { lmms::MidiJack::setPublicationProbeForTesting(nullptr, nullptr); });
+		lmms::MidiJack::usePortStandInForNextConstruction(standInInput, standInOutput);
+		lmms::MidiJack client;
+		QCOMPARE(record.calls, 1);
+		QVERIFY2(record.input == standInInput,
+			"the client was published before \"MIDI in\" was registered");
+		QVERIFY2(record.output == standInOutput,
+			"the client was published before \"MIDI out\" was registered");
 	}
 #endif
 };
