@@ -7,7 +7,8 @@ The finding says the `track.add` redo lambda keeps a raw `Song*`
 Song is replaced or destroyed before the redo runs. On this branch the Song instance
 is never replaced, and it cannot be destroyed while the recorded redo exists: it is
 allocated once in `Engine::init`, deleted once in `Engine::destroy`, and the
-`ProjectJournal` that owns the redo closure is deleted one line BEFORE it. Every
+`ProjectJournal` that owns the redo closure is deleted immediately before it
+(`Engine.cpp:129` versus `:131`). Every
 project replacement resets the same object in place and clears the journal, so a
 `track.add` step recorded in one document cannot be redone in the next. No product
 file was changed.
@@ -88,7 +89,7 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-8.r1/logs`
 | Build the redo-driving case | `cmake --build build --target ControlSuccessPathsTest -j4 > .../build-2.log 2>&1; echo EXIT=$?` | EXIT=0 (queued ~35 min behind the shared build guard) |
 | Whole family, plain environment | `cd build/tests && ctest -R '^ControlSuccessPathsTest$' --output-on-failure > .../test-2.log 2>&1; echo EXIT=$?` | EXIT=8: 15 passed, 3 failed. All three fail in SETUP, before touching the code under test: `controllerFeedbackTakeoverAndTemplates` cannot write `/home/kruzzzzy/Documents/Zene Studio/...`, and both `failedBuiltInDocument*` cases fail at `QDir().mkpath(cacheLocation)` / `mkpath(templateDir)`. `mkdir -p /home/kruzzzzy/.cache/zene-test-dir` and `mkdir -p "/home/kruzzzzy/Documents/Zene Studio"` both answer `Read-only file system` in this sandbox. |
 | The redo case, cache pointed at a writable HOME | `cd build/tests && mkdir -p <run>/tmp/home && HOME=<run>/tmp/home QT_QPA_PLATFORM=offscreen ./ControlSuccessPathsTest failedBuiltInDocumentSaveKeepsCurrentSession > .../test-4.log 2>&1; echo EXIT=$?` | EXIT=0, `PASS : ControlSuccessPathsTest::failedBuiltInDocumentSaveKeepsCurrentSession()` (3 passed, 0 failed). An earlier attempt with only `XDG_CACHE_HOME` set still hit the read-only `~/.cache` (`test-3.log`, EXIT=1). |
-| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-8 > .../submit-check-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit` |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-8 > .../submit-check-2.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit`. The first run (`submit-check-1.log`) was also EXIT=0 and PASS; the second followed the report update and the clean tree. |
 
 ## Files committed
 
