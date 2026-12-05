@@ -21,7 +21,7 @@ git log --oneline 7af4441e8f..HEAD -- include/ScriptEngine.h \
 The finding's own words - "Lua wrappers use `QPointer`, but mutating methods copy the live
 object into a queued `ScriptCommand` as a raw pointer" - are exactly what that commit removed.
 
-## The code that shows it (current tree, HEAD 8e48d6bd35)
+## The code that shows it (product tree at 8e48d6bd35, unchanged by this report's commits)
 
 - `include/ScriptEngine.h:194-200`: `ScriptCommand` no longer carries a bare target. It carries
   `QPointer<QObject> lifetime` next to `void* object0`, documented as the lifetime guard of
@@ -162,11 +162,14 @@ GATES_EXIT=0
   same deletion code.
 - **Each edit is ONE undo step, and every new or changed command has an honest reversibility
   class.** No product change, so no undo behaviour and no command/reversibility class changed
-  (`git diff --stat 7af4441e8f..HEAD -- src include` is empty).
+  (`git log --oneline 7af4441e8f..HEAD -- include/ScriptEngine.h src/core/ScriptBindings.cpp
+  src/core/ScriptDawBindings.cpp src/core/ScriptDawEdit.cpp` prints nothing - the four product files
+  of the fix are unchanged since the fix).
 - **Nothing you added runs on the audio thread and allocates, frees, locks, waits, does I/O or
   emits a signal.** Nothing was added. The guard is producer-side bookkeeping on the script worker
   and one `QPointer::isNull()` on the apply side (main thread); the audio path
-  (`ScriptEngine::audioThreadTick`) only reads `pending()` and is untouched by this verdict.
+  (`ScriptEngine::audioThreadTick`, `src/core/ScriptEngine.cpp:635-639`) only reads `pending()` and is
+  untouched by this verdict.
 - **Old projects still load and render exactly as before; new data round-trips through save and
   load.** No serialization, project format or save path was touched; the verdict adds no code.
 - **Completeness: walk each acceptance criterion through the REAL user path and the agent path.**
