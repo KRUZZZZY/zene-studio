@@ -158,11 +158,13 @@ cd build/tests && ctest -R Vst3 --output-on-failure > .../logs/test-7-family.log
 
 `test-7-family.log`: 8/8 passed.
 
-Gates (procedure step 5):
+Gates (procedure step 5), run before and after the commit:
 
 ```
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
   /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-1786 > .../logs/feature-check-1.log 2>&1   # GATES_EXIT=0
+  ... same command > .../logs/feature-check-2.log                                                                     # GATES_EXIT=0 (after the commit)
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 1786 > .../logs/submit-check-1.log 2>&1   # SUBMIT_EXIT=0
 ```
 
 ```
@@ -175,6 +177,18 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
   PASS  complexity              no new item in your files
   PASS  file-length             no new item in your files
 RESULT: PASS
+```
+
+`submit-check-1.log`:
+
+```
+PRE-SUBMIT CHECK for 1786
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-1786.md
+  PASS  tests added or changed - tests/src/plugins/Vst3HostTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
 ```
 
 ## 5. Self-check
