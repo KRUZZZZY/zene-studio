@@ -96,12 +96,12 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-190.r1/logs/
 | GREEN, family | `cd build/tests && ctest -R '^(RackMacrosTest\|RackZonesTest\|RackTest\|RackZoneRoutingTest\|RackZoneFeedRunTest)$' --output-on-failure` | test-8-family2.log | 0 (5/5) |
 | GREEN, whole `Rack` family | `cd build/tests && ctest -R Rack --output-on-failure` | test-11-family-full.log | 0 (13/13) |
 | 4b diff | `git diff -- include/NotePlayHandle.h include/RackZoneInputs.h src/core/NotePlayHandle.cpp src/core/RackZoneInputs.cpp src/core/RackZoneFeed.cpp > logs/fix.patch` | fix.patch (150 lines) | 0 |
-| 4b revert | `git apply -R logs/fix.patch` | - | 0 |
-| 4b unfixed build | `cmake --build build --target zene RackZoneFeedRunTest -j4` | build-7-unfix2.log | 0 |
-| 4b unfixed run | `cd build/tests && ctest -R RackZoneFeedRunTest --output-on-failure` | test-9-unfix2.log | 8 (same assertion: 32 of 32 reserved) |
+| 4b revert | `git apply -R logs/fix.patch` (from the worktree root) | - | 0 |
+| 4b unfixed build + run | `cmake --build build --target zene RackZoneFeedRunTest -j4`, then `cd build/tests && ctest -R RackZoneFeedRunTest --output-on-failure` | test-14-unfix-exit.log | build 0, ctest **8** (`FAIL! ... every sample ran out, yet 32 of 32 voices are still reserved`) |
 | 4b re-apply | `git apply logs/fix.patch` | - | 0 |
-| 4b refixed build | `cmake --build build --target zene RackZoneFeedRunTest -j4` | build-8-refix2.log | 0 |
-| 4b refixed run | `cd build/tests && ctest -R RackZoneFeedRunTest --output-on-failure` | test-10-refix2.log | 0 |
+| 4b refixed build + run | the same two commands | test-15-refix-exit.log | build 0, ctest **0** (100% tests passed) |
+| 4b, step by step (same cycle, split) | build / unfixed run / build / refixed run | build-7-unfix2.log, test-9-unfix2.log, build-8-refix2.log, test-10-refix2.log | 0 / 8 / 0 / 0 |
+| GREEN with the code in the log | `cd build/tests && { ctest -R RackZoneFeedRunTest --output-on-failure; echo EXIT=$?; }` | test-12-green-exit.log | 0 |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gates-2.log | 0 (RESULT: PASS) |
 | GUI-family build | `cmake --build build --target DrumRackPadsTest EffectRackAddTest RackDeferredLifetimeTest DrumRackPanelTest RackMenuTest ZeneRackTest ControlDrumRackPads ControlDrumRackChains -j4` | build-9-gui-family.log | 2 (`make: *** No rule to make target 'ControlDrumRackPads'` - a ctest name, not a target; the six test targets before it were rebuilt: RackMenuTest, ZeneRackTest, DrumRackPanelTest, EffectRackAddTest, RackDeferredLifetimeTest, DrumRackPadsTest) |
 
@@ -140,11 +140,13 @@ RESULT: PASS
 ## Self-check
 
 **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-`logs/fix.patch` holds the five product files only. `git apply -R` (EXIT 0) + rebuild (build-7-unfix2.log,
-EXIT 0) + `ctest -R RackZoneFeedRunTest` (test-9-unfix2.log, **EXIT 8**:
-`every sample ran out, yet 32 of 32 voices are still reserved`). `git apply` (EXIT 0) + rebuild
-(build-8-refix2.log, EXIT 0) + the same ctest (test-10-refix2.log, **EXIT 0**). The pre-fix RED run
-(test-1-red.log, EXIT 8) shows the same failure before any product change.
+`logs/fix.patch` holds the five product files only. `git apply -R` (EXIT 0) + rebuild (BUILD_EXIT 0) +
+`ctest -R RackZoneFeedRunTest` (**EXIT 8**) in test-14-unfix-exit.log:
+`every sample ran out, yet 32 of 32 voices are still reserved`. `git apply` (EXIT 0) + rebuild
+(BUILD_EXIT 0) + the same ctest (**EXIT 0**, `100% tests passed`) in test-15-refix-exit.log; the same
+green run with its code in the log is test-12-green-exit.log, and the split-step cycle is
+test-9-unfix2.log (EXIT 8) / test-10-refix2.log (EXIT 0). The pre-fix RED run (test-1-red.log, EXIT 8) shows
+the same failure before any product change.
 
 **The test is deterministic: no wall-clock timing, sleeps or races.** Every case runs on the test thread
 against a local `RackZoneInputs`: the notes are real `NotePlayHandle`s from `InstrumentTrack::processInEvent`
