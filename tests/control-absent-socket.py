@@ -100,9 +100,12 @@ class NoSocketInstance(Instance):
     def spawn(self):
         self._stderr = open(self.stderr_path, "wb")
         self._stdout = open(self.stdout_path, "wb")
+        env = self.env()
+        # The shutdown acknowledgement must survive filtered Qt debug output.
+        env["QT_LOGGING_RULES"] = "*.debug=false"
         self.process = subprocess.Popen(
             [self.binary, "--config", self.config_path],
-            stdout=self._stdout, stderr=self._stderr, env=self.env(), cwd=self.tmp)
+            stdout=self._stdout, stderr=self._stderr, env=env, cwd=self.tmp)
         harness._LAST_INSTANCE = self
         return self.process
 
