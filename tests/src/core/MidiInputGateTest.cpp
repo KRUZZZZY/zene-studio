@@ -129,6 +129,21 @@ private slots:
 		client.JackMidiRead(64);
 		QVERIFY2(client.inputReadsForTesting() == 0, "JackMidiRead went past a closed gate");
 	}
+
+	//! cluster new-p9-275: the JACK process callback calls this client from the moment
+	//! AudioJack holds its pointer, and jack_port_register() can also fail, so a read can
+	//! arrive with no input port registered. Without a JACK server none is registered here -
+	//! that is the same state. The read must dispatch nothing rather than hand
+	//! jack_port_get_buffer() a null port: the read counter sits immediately before that call.
+	void jackReadWithoutARegisteredInputPortTouchesNothing()
+	{
+		lmms::Engine::init(true);
+		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+		lmms::MidiJack client;
+		client.JackMidiRead(64);
+		QVERIFY2(client.inputReadsForTesting() == 0,
+			"JackMidiRead dispatched with no input port registered");
+	}
 #endif
 };
 

@@ -77,12 +77,8 @@ MidiJack::MidiJack() :
 	// so that we can also process during the callback
 
 	m_jackAudio = dynamic_cast<AudioJack*>(Engine::audioEngine()->audioDev());
-	if( m_jackAudio )
+	if( m_jackAudio == nullptr )
 	{
-		// if a jack connection has been created for audio we use that
-		m_jackAudio->addMidiClient(this);
-	}else{
-		m_jackAudio = nullptr;
 		m_jackClient = jack_client_open(probeDevice().toLatin1().data(),
 										JackNoStartServer, nullptr);
 
@@ -112,6 +108,17 @@ MidiJack::MidiJack() :
 			// only start thread, if we have an active jack client.
 			start( QThread::LowPriority );
 		}
+	}
+
+	// cluster new-p9-275: publish this client only once its ports exist. AudioJack's process
+	// callback calls JackMidiRead() from the moment it holds the pointer, so this store is what
+	// makes the registered ports visible to that thread; until it happens the callback cannot
+	// reach a port that is not there yet. The destructor has always had the matching order -
+	// removeMidiClient() first, then unregister.
+	if( m_jackAudio )
+	{
+		// if a jack connection has been created for audio we use that
+		m_jackAudio->addMidiClient( this );
 	}
 }
 
@@ -184,6 +191,10 @@ void MidiJack::JackMidiRead(jack_nframes_t nframes)
 {
 	const MidiInputGate::Scope dispatch(m_inputGate);
 	if (!dispatch) { return; }
+	// cluster new-p9-275: never hand JACK a port we do not have. AudioJack's process callback
+	// reaches this from the moment the client is published, and jack_port_register() can fail,
+	// so there may be no input port. This runs on the realtime thread: one compare, no lock.
+	if (m_input_port == nullptr) { return; }
 #ifdef LMMS_TESTING
 	m_inputReadsForTesting.fetch_add(1);
 #endif
