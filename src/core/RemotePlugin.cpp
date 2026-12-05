@@ -354,17 +354,26 @@ bool RemotePlugin::init(const QString &pluginExecutable,
 			break;
 
 		default:
-			m_socket = accept( m_server, nullptr, nullptr );
-			if ( m_socket == -1 )
 			{
-				qWarning( "Unexpected socket error." );
-			}
-			else
-			{
-				connected = true;
+				// The connection that replaces the previous client's has to start clean: a lost connection
+				// left this transport invalid, and an invalid transport discards every send, so the
+				// replacement client would never be spoken to - not even told the sync key - while init()
+				// reported the instance healthy (cluster new-p14-253). The old socket is closed once the new
+				// one exists, so the accept() cannot hand the replacement the number of the old connection.
+				const int previousSocket = m_socket;
+				m_socket = accept( m_server, nullptr, nullptr );
+				if ( m_socket == -1 )
+				{
+					qWarning( "Unexpected socket error." );
+				}
+				else
+				{
+					replaceConnection( previousSocket );
+					connected = true;
+				}
 			}
 	}
-#endif
+#endif // SYNC_WITH_SHM_FIFO
 
 	// Feature row 80 (out-of-process hosting, board card #670): the client is
 		// connected, so its pid is the QProcess's own from here on - record the

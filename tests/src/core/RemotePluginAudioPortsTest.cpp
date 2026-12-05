@@ -49,6 +49,7 @@
 #include <QTemporaryDir>
 
 #ifndef SYNC_WITH_SHM_FIFO
+#include <fcntl.h>  // fcntl(): whether a replaced connection's socket was closed or leaked
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -1776,6 +1777,59 @@ private slots:
 		QCOMPARE(ports.buffers()->input().bufferPtr(0), existingFirstPlane);
 	}
 
+	//! An instance that failed and is initialized again must speak to its replacement client
+	//! (cluster new-p14-253).
+	//!
+	//! Every failure path invalidates the socket transport (`processFinished()` -> `invalidate()`), and
+	//! `RemotePluginBase::write()` discards a send on an invalid transport. `init()`'s reuse branch
+	//! cleared `m_failed` and the host's per-connection bookkeeping, but neither that flag nor the
+	//! socket the dead client left behind, so the replacement client was connected to a transport that
+	//! dropped everything the host sent to it: no `IdSyncKey`, no period request, nothing to answer -
+	//! while `init()` still reported the instance healthy. The previous client's death is driven
+	//! through the QProcess `finished()` signal `processFinished()` is connected to, and the peer logs
+	//! each message before it answers the next one, so the completed period proves the host's messages
+	//! reached the new client.
+	void reinitializedInstanceSpeaksToItsReplacementClient()
+	{
+		QTemporaryDir dir;
+		QString peer;
+		QString logPath;
+		QVERIFY2(writeReplacementPeer(dir, peer, logPath),
+			"python3 and a temporary directory are required for the unix-socket client stand-in this "
+			"regression drives");
+
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+
+		int previousClient[2];
+		QVERIFY2(failAnInstanceWithAPreviousConnection(plugin, ports, previousClient),
+			"the failed instance this regression reinitializes was not reached");
+
+		// The replacement client, on the host's only connection point.
+		QVERIFY2(plugin.init(peer, false, {logPath, QStringLiteral("reply")}) == false,
+			"the host started a client that connects");
+		::close(previousClient[1]);
+		QVERIFY2(plugin.isRunning() && !plugin.failed(),
+			"the client stand-in did not start: this regression cannot pass without it");
+		QVERIFY2(!plugin.isInvalid(),
+			"the reinitialized instance still holds the invalid connection the previous client left behind");
+
+		// And the connection that client left behind is closed, not leaked. The test still holds its
+		// end, so a socket init() closed cannot be the number the accept() above reused.
+		QVERIFY2(::fcntl(previousClient[0], F_GETFD) == -1,
+			"the replaced connection's socket is still open: init() kept the dead transport instead of "
+			"resetting it");
+		if (::fcntl(previousClient[0], F_GETFD) != -1) { ::close(previousClient[0]); }
+
+		// One period. The peer answers it only after reading (and logging) every message sent before
+		// it, so a completed period proves those messages arrived - the log is not raced.
+		QVERIFY2(plugin.process(), "the replacement client did not answer the period");
+		const auto ids = peerLogIds(logPath);
+		QVERIFY2(ids.contains(IdSyncKey),
+			"the replacement client was sent nothing: the invalid connection of the previous client was "
+			"reused");
+	}
+
 	//! A complete IdDebugMessage with no text in it. The host's handler indexed argument 0 of an empty message.
 	void zeroArgumentDebugMessageIsRefused()
 	{
@@ -1789,6 +1843,40 @@ private slots:
 	}
 
 private:
+	//! Writes the client stand-in a reinitialization test starts, and passes back the log path it
+	//! writes its received messages to. @return false when this host cannot run the stand-in.
+	bool writeReplacementPeer(QTemporaryDir& _dir, QString& _peer, QString& _logPath)
+	{
+		const auto python = QStandardPaths::findExecutable(QStringLiteral("python3"));
+		if (python.isEmpty() || !_dir.isValid()) { return false; }
+		_peer = writeTestPeer(_dir.path(), python);
+		_logPath = _dir.filePath(QStringLiteral("peer.log"));
+		return !_peer.isEmpty();
+	}
+
+	//! The state a dead client leaves behind for the next one: a connection (the test holds the other
+	//! end of the socket pair) and the shared audio block the client's key belongs to, with the
+	//! instance failed and its transport invalid - what `init()` on a reused object starts from.
+	//! @return false when the setup itself could not be made, i.e. the state under test was not reached.
+	bool failAnInstanceWithAPreviousConnection(RemotePlugin& _plugin,
+		TestRemotePluginAudioPorts& _ports, int _previousSocket[2])
+	{
+		if (::socketpair(AF_UNIX, SOCK_STREAM, 0, _previousSocket) != 0) { return false; }
+		_plugin.m_socket = _previousSocket[0];
+
+		// Allocating the block writes its key to the client, so it needs a connection: the same fd seam
+		// TestRemotePluginBase uses.
+		_ports.audioPortsModel().setChannelCounts(ch_cnt_t{2}, ch_cnt_t{2});
+		if (!_ports.buffers()->initialized()) { return false; }
+
+		// The state a completed handshake leaves, and then the client's death between periods: the
+		// QProcess emits finished(), which the host's processFinished() slot is connected to directly.
+		_plugin.m_failed = false;
+		if (!CachedRunningState<RemotePlugin>::steer(_plugin, true)) { return false; }
+		if (!CachedRunningState<RemotePlugin>::finishProcess(_plugin)) { return false; }
+		return _plugin.failed() && _plugin.isInvalid();
+	}
+
 	//! A message that is complete on the wire but carries fewer arguments than its handler reads is refused before
 	//! anything is read: the refusal is reported once (here, on the main thread) and the plugin is failed.
 	void refusesMessageWithoutArguments(const RemotePlugin::message& _m)
