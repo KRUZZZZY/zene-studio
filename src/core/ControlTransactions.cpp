@@ -123,6 +123,44 @@ void ControlRegistry::recordCompletedEdit(const QString& commandId, const QJsonO
 }
 
 
+bool ControlRegistry::adoptDeferredStep(const QString& commandId, quint64 step)
+{
+	if (step == 0) { return false; }
+	// The NEWEST record that is still waiting for its step: an earlier run of the same
+	// command that failed before completing keeps its own honest `step: 0` record, and a
+	// later run's step must not be written into it.
+	int found = -1;
+	for (int i = m_transactions.size() - 1; i >= 0; --i)
+	{
+		const Transaction& candidate = m_transactions.at(i);
+		if (candidate.command == commandId && candidate.step == 0
+			&& candidate.inverse.value(QStringLiteral("applies")).toString() == QLatin1String("journal_later"))
+		{
+			found = i;
+			break;
+		}
+	}
+	if (found < 0) { return false; }
+
+	Transaction adopted = m_transactions.at(found);
+	adopted.step = step;
+	// The step is ON the stack now, so the inverse is an ordinary journal inverse:
+	// "journal_later" was this record's shape while it had no step to point at.
+	QJsonObject inverse = adopted.inverse;
+	inverse.insert(QStringLiteral("applies"), QStringLiteral("journal"));
+	adopted.inverse = inverse;
+	adopted.bytes = control::serialisedRecordBytes(adopted);
+	m_recordedBytes += adopted.bytes - m_transactions.at(found).bytes;
+	m_transactions.remove(found);
+	// The step it describes is the journal's TOP, so the record IS the newest one:
+	// control.undo resolves the top step through the newest record, and every consumer of
+	// this list reads it newest-last (control.transactions, control.history_jump).
+	m_transactions.append(adopted);
+	trimTransactions();
+	return true;
+}
+
+
 const ControlRegistry::Transaction* ControlRegistry::lastTransaction() const
 {
 	return m_transactions.isEmpty() ? nullptr : &m_transactions.last();

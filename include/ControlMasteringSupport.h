@@ -212,6 +212,17 @@ LMMS_EXPORT QJsonObject masteringCaptureJson(const QString& directory,
  *  unwind the same step): every file the run CREATED is removed, and every file
  *  the directory already held is written back byte for byte.
  *
+ *  THE STEP THIS PUSHES IS THE ONE THE RUN'S RECORD DESCRIBES. The run answered with
+ *  an ACK, so the registry wrote its transaction from the reply - with no step,
+ *  because nothing had been written yet (`applies: "journal_later"`). This call is
+ *  where the run's step is pushed, so it hands the serial to
+ *  ControlRegistry::adoptDeferredStep: the record describes the step it has and
+ *  becomes the newest record, which is the record control.undo reads to name the step
+ *  it unwinds. Without it, a command that ran while the render rendered stayed on top
+ *  of the record list and `control.undo` took the run's own step back under the name
+ *  "unrecorded edit" (cluster 3052). Nothing about the ACK's shape changes: a run
+ *  still in flight has no step, and its record keeps `journal_later` until this call.
+ *
  *  THERE IS NO REDO HALF, and that is a decision rather than an omission: a
  *  faithful redo would have to hold the run's own outputs, which are the
  *  products of a render and can be larger than everything captured here put

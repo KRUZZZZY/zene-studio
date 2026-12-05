@@ -39,7 +39,9 @@
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
+#include "Engine.h"
 #include "MasteringJob.h"
+#include "ProjectJournal.h"
 #include "TaskCenter.h"
 
 namespace lmms
@@ -302,6 +304,8 @@ void recordMasteringUndo(const QStringList& created, const QMap<QString, QByteAr
 	}
 	const QStringList createdCopy = created;
 	const QMap<QString, QByteArray> beforeCopy = before;
+	ProjectJournal* journal = Engine::projectJournal();
+	const quint64 stepBefore = journal != nullptr ? journal->topStepSerial() : 0;
 	addUndoStep([createdCopy, beforeCopy]() {
 		// The inverse is applied by applyMasteringInverse, and what it could not do
 		// is REPORTED rather than swallowed: the closure is `void`, so
@@ -315,6 +319,18 @@ void recordMasteringUndo(const QStringList& created, const QMap<QString, QByteAr
 				QStringLiteral("the mastering.run outputs were NOT fully taken back - %1").arg(why));
 		}
 	});
+	// The run's record was written from its ACK, before this step existed (it says
+	// `step: 0` and `applies: "journal_later"`). This is the step, so the record is told
+	// about it and becomes the newest record: without that, the record of a command that
+	// ran WHILE the render rendered stays on top and control.undo names this step an
+	// "unrecorded edit" instead of the run it takes back (cluster 3052). The serial is
+	// read, not assumed: a journal that is not journalling refuses the push, and a step
+	// that was not pushed must not be adopted.
+	const quint64 step = journal != nullptr ? journal->topStepSerial() : 0;
+	if (step != stepBefore && ControlRegistry::instance() != nullptr)
+	{
+		ControlRegistry::instance()->adoptDeferredStep(QStringLiteral("mastering.run"), step);
+	}
 }
 
 QJsonObject masteringLastRun()
