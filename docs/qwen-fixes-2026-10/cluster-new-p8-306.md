@@ -36,6 +36,8 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-306.r1/logs`
 | 11 | `cmake --build . --target CollabPolicyTest PortMappingCodecTest -j4` (`build`) | 0 | `build-4-family.log` |
 | 12 | `ctest -R '^(CollabPolicyTest\|CollabTransportTest\|PortMappingCodecTest)$' --output-on-failure` (`build/tests`) | 0 | `test-4-family.log` (3/3 passed) |
 | 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-1.log` (RESULT: PASS) |
+| 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` after the report commit | 0 | `gate-2.log` (1 changed file; RESULT: PASS) |
+| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-306` | 0 | `submit-1.log` (RESULT: PASS - submit, no FAIL) |
 
 Red run, verbatim from `test-2-red.log` (step 7):
 
@@ -57,6 +59,8 @@ After `git apply -R` the working tree was clean again (`git status --porcelain` 
 - **One undo step / no new command.** No edit, no command and no undo path is touched by this report.
 - **Realtime.** Nothing added. `sendToProjectPeers()` runs on the host's network event loop (`onMessage`/`broadcastCommand`), not on the audio thread; the fix allocates one `QList<int>` copy of the peer ids per broadcast, away from any render path.
 - **Verdict evidence.** `src/core/CollabHost.cpp:433-443` (snapshot + fresh lookup), fix commit `c9b297bb1a` an ancestor of HEAD, tests at `tests/src/core/CollabTransportTestParts1.h:317-347`, registration at `tests/upstream-modifications.txt:2150,2152`.
+
+- **Completion check.** `submit_check.py <worktree> new-p8-306` -> EXIT=0, "RESULT: PASS - submit", no FAIL item; the five ASK items are answered by the bullets above (logs `submit-1.log`, re-run as `submit-2.log` after this edit).
 
 ## Other findings
 - The live over-limit test (`oversizedBroadcastCanClosePeersDuringIteration`) passes even with the pre-fix range loop on this Qt build, so on its own it does not prove the iteration bug; the deterministic source invariant is what does. `docs/m0-blocker-fixes-2026-10-08/E-lifetime.md` recorded the same observation for the original fix. Not changed here.
