@@ -156,16 +156,27 @@ Gates:
 
 ```
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
-                                                                      # gate-1.log EXIT=0
+                                                                      # gate-3.log EXIT=0
 ```
 
+The first run after the commit caught the one thing the earlier run could not see: the new test
+header was untracked then, so `fork-sources` and `all-sources-reproduce` passed on 10 changed files
+and failed on 12 (`gate-2.log`, EXIT=1: "tests/src/plugins/Vst3ChunkProbeState.h NOT IN
+tests/fork-sources.txt ... FAIL: all-sources.txt does not match the recipe in its own header"). Its
+home is `tests/all-sources.txt` - this manifest's own rule at `tests/fork-sources.txt:351-353` says a
+new fork test source belongs there by default - so the entry was added in the recipe's sorted place
+(between `tests/src/plugins/Vst3BusMapTest.cpp` and `tests/src/plugins/Vst3ChunkProbeTest.cpp`), and:
+
 ```
-feature-check kads-5458 (base 8e48d6bd3, 10 changed files)
-  PASS  fork-sources            PASS  all-sources-reproduce
-  PASS  no-upstream-regression  PASS  check-namespace
-  PASS  no-tautology            PASS  doc-figures
-  PASS  complexity              "no new item in your files"
-  PASS  file-length             "no new item in your files"
+feature-check kads-5458 (base 8e48d6bd3, 12 changed files)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
 RESULT: PASS
 ```
 
@@ -202,17 +213,47 @@ RESULT: PASS
 
 ## Self-check
 
-- `FIXED` and a regression test that fails without the product change and passes with it: yes, both
-  directions run in this session (`test-4-red.log` EXIT=8, `test-5-green.log` EXIT=0, and again in 4b
-  with `test-8-4b-red.log` EXIT=8 / `test-9-4b-green.log` EXIT=0).
-- One bug, one verdict, backed by this session's output: yes - the pre-fix code is quoted above, the
-  red run fails on that exact value (0 instead of 1512000).
+Answering the pre-submit check's items one by one:
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  `logs/test-4-red.log` EXIT=8 (fix absent, rebuilt: `build-5-red.log` EXIT=0) and
+  `logs/test-5-green.log` EXIT=0. Repeated with the patch reversed and re-applied in step 4b:
+  `git apply -R logs/fix.patch` EXIT=0, `build-7-revert.log` EXIT=0, `logs/test-8-4b-red.log`
+  EXIT=8; `git apply logs/fix.patch` EXIT=0, `build-8-reapply.log` EXIT=0,
+  `logs/test-9-4b-green.log` EXIT=0 (8/8 of `ctest -R Vst3`). The failing assertions are quoted in
+  section 4.
+- **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+  values).** No sleep, no thread, no clock: the positions are injected with
+  `Song::setPlayPos(<ticks>, Song::PlayMode::Song)` (bar 21 = 3840 ticks, then bar 1 = 192 ticks) and
+  the engine's device is stopped by the existing `initTestCase`; the reads are the in-tree
+  chunk-probe fixture's own state blob, taken synchronously after `chain.processAudioBuffer()`
+  returns. The host-level case injects `Base = 1512000` through `setTransportPosition()` and its
+  chunk boundaries (512/512/37) come from the block size the plug-in itself declared, not from a
+  timer.
+- **The fix is at the cause and complete: every caller and sibling was checked and stays
+  consistent.** `HostedPlugin` has exactly two users, `Vst3Effect` and `Vst3Instrument`, and both
+  report the position (`Vst3Effect.cpp:233-246`, `Vst3Instrument.cpp:419-432`); `prepare()` is the
+  one place the host's transport state is reset, and it now resets the position with the counter it
+  already reset; the per-chunk path (`runChunk`) reports the chunk's first frame. All eleven targets
+  that compile `Vst3Host.h` were rebuilt (`build-6-green.log`, `build-8-reapply.log`, EXIT=0, no
+  warnings) and the eight `Vst3*` ctests pass.
+- **No collateral damage: old projects and saved data still load as before, and any limit or check
+  you added does not hit other callers that legitimately exceed it.** Nothing is saved or loaded by
+  this change: no file format, attribute, limit or check was added, and no command or undo step (so
+  the `ControlCommandsSnapshot` canary is untouched). A host that never reports a position keeps the
+  old numbering and no flag - asserted, not assumed, by the second half of
+  `testTransportPositionAdvancesPerChunk` (`unreported` = 0, 512, 1024 and `kContTimeValid` clear).
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code that shows it.** Not applicable -
+  the verdict is FIXED; the pre-fix code is `plugins/Vst3Effect/Vst3Host.cpp:709-711` (quoted in
+  section 1) and the red run fails on exactly that value.
+- Gates: `gate-3.log`, RESULT: PASS, EXIT=0, no new complexity or file-length item (the earlier
+  `gate-2.log` FAIL and why it happened are in section 4).
 - No test is skipped or weakened: no `QSKIP`/`QEXPECT_FAIL` was added; the three new cases are
-  ordinary slots and appear as `PASS` in `test-6-green-cases.log` / `test-7-green-probe.log`. The
-  existing `initTestCase` skips in the two test files are pre-existing and not touched.
-- Gates: `gate-1.log`, RESULT: PASS, EXIT=0, no new complexity or file-length item.
-- Reverifiable: `git diff` of the five product files is `logs/fix.patch`; the tests are the two
-  files named above plus the fixture and the shared mirror header.
+  ordinary slots and appear as `PASS` in `test-6-green-cases.log` and `test-7-green-probe.log`. The
+  existing `initTestCase` skips in the two test files are pre-existing and untouched.
+- Reverifiable: the five product files' diff is `logs/fix.patch`; the tests are the two files named
+  above plus the fixture and the shared mirror header, and the new header is registered in
+  `tests/all-sources.txt`.
 
 ## Other findings
 
