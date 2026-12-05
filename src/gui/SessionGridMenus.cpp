@@ -165,6 +165,25 @@ void addPlaybackEntries(QMenu* menu, const QJsonObject& where, const QJsonObject
 	});
 }
 
+/*! gui-1203: the arguments "Edit Cell..." starts a cell's form at - what the cell holds now, so Run with
+ *  one field changed changes that field alone. A cell's state always reports `pattern` (session.get_state),
+ *  and an audio or empty cell reports -1 for "no pattern"; session.set_slot takes a pattern id of 0 or
+ *  more, so carrying that -1 into the form refused every unrelated edit (the finding's -6 dB gain) before
+ *  the command was dispatched. A field the form does not carry is not sent, which is what "no pattern" is. */
+QJsonObject cellEditDefaults(const QJsonObject& slot)
+{
+	QJsonObject defaults;
+	for (const char* key : {"type", "name", "mode", "quantisation", "pattern", "source", "legato"})
+	{
+		const QString name = QLatin1String(key);
+		if (!slot.contains(name)) { continue; }
+		const QJsonValue value = slot.value(name);
+		if (name == QLatin1String("pattern") && value.toInt() < 0) { continue; }
+		defaults.insert(name, value);
+	}
+	return defaults;
+}
+
 } // namespace
 
 //! WF-061: an entry opening the follow-action editor on @a chain, written back through @a command.
@@ -183,11 +202,7 @@ void populateCell(QMenu* menu, int track, int scene, const QJsonObject& slot)
 	const QString title = QObject::tr("Track %1, scene %2").arg(track + 1).arg(scene + 1);
 	addCommandAction(menu, QObject::tr("Edit Cell..."), QStringLiteral("session.set_slot"), [where, slot, title] {
 		CommandCall edit = call(QStringLiteral("session.set_slot"), where, title);
-		for (const char* key : {"type", "name", "mode", "quantisation", "pattern", "source", "legato"})
-		{
-			const QString name = QLatin1String(key);
-			if (slot.contains(name)) { edit.defaults.insert(name, slot.value(name)); }
-		}
+		edit.defaults = cellEditDefaults(slot);
 		return edit;
 	});
 	addPatternPicker(menu, where, title);
