@@ -261,8 +261,8 @@ int targetSize()
 
 bool touchWorkspace()
 {
-	static const bool on = appearance::workspaceIsTouch(appearance::startedWith().workspace);  // read once
-	return on;
+	// Read each time, not once: the workspace applies at once (Appearance.h), so the answer is the one in force.
+	return appearance::workspaceIsTouch(appearance::options().workspace);
 }
 
 int tapTargetSize()
