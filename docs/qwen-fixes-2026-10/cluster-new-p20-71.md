@@ -71,9 +71,10 @@ before and `mergeCheckpointsSince` finds one step and does nothing (`ProjectJour
 one-step window returns). Nothing on the save path changes: no serialised field was added or read,
 so old projects load exactly as before. No control command was added or changed (the
 ControlCommandsSnapshot canary moves for nothing here). Nothing in this diff is reached from the
-audio thread: the four entry points are called only from the piano roll
-(`src/gui/editors/PianoRoll.cpp:813` reverseNotes, `:2432` splitNotesAlongLine) and from each other;
-`include/ProjectJournal.h:60-63` states the journal is GUI/agent-side only.
+audio thread: the four entry points are reached from the piano roll only
+(`src/gui/editors/PianoRoll.cpp:813` reverseNotes, `:2432` splitNotesAlongLine; `splitNotes` and
+`clear` have no caller in the tree at all), and `include/ProjectJournal.h:80-81` states the journal
+is GUI/agent-side only.
 
 ## Test matrix
 
@@ -87,7 +88,7 @@ audio thread: the four entry points are called only from the piano roll
 | exhaustion | undo stack capped at 2 steps: the group edit is still one step and one undo returns both | `aCappedUndoStackStillFoldsTheGroupEditIntoOneStep` |
 | failure / no-op | empty note list, and a horizontal split line, record no step at all | `editingNothingRecordsNoStep` |
 | reconfiguration | unlinked clip (above); every scene is rebuilt per case from `clearProject()` with the declared undo bound restored in `init()` | all cases |
-| audio thread | not applicable by construction - none of the four entry points is callable from the render path (see above); the journal is GUI/agent-side (`include/ProjectJournal.h:60-63`) | - |
+| audio thread | not applicable by construction - none of the four entry points is callable from the render path (see above); the journal is GUI/agent-side (`include/ProjectJournal.h:80-81`) | - |
 | platform | C++20 only, no platform API, no Qt-6-only call added; the test reads the model and the journal directly, so it builds and runs headless on every hosted platform | whole file |
 
 Determinism: no timers, sleeps, threads or wall-clock values. Every scene is built through the
@@ -166,16 +167,19 @@ Registration: `tests/fork-sources.txt` (new test source and this report),
   `MidiClip::addNote`, the tools are called with explicit ticks, and the undo is the engine's own
   `ProjectJournal::undo()`. The only external state is the undo bound, which `init()` restores to
   `ProjectJournal::MAX_UNDO_STATES` for every case.
-- **The fix is at the cause and complete.** Every caller of the four changed functions was checked:
-  `src/gui/editors/PianoRoll.cpp:813` (`reverseNotes`), `src/gui/editors/PianoRoll.cpp:2432`
-  (`splitNotesAlongLine`), the piano-roll split action, and the step/clone helpers call the same
-  model methods, so they all get the group step. The sibling `MidiClip::clear()` in the same file is
-  fixed with the same helper and has its own case. `ClipLinks::mirrorContent` is unchanged: it keeps
-  taking its own checkpoint for every caller that does NOT open a step (the "one member edited"
-  cases the command surface drives), and the note tools now fold that capture into their own step.
-  Siblings NOT changed and why: `PianoRoll::fitNoteLengths` and `PianoRoll::constrainNoteLengths`
-  carry the same two-step shape but are a different file and a different checkpoint site - see
-  "Other findings"; changing them here would be an unrequested change to `src/gui`.
+- **The fix is at the cause and complete.** Every caller of the four changed functions was checked.
+  `MidiClip::reverseNotes` is called from `src/gui/editors/PianoRoll.cpp:813` (the note-tools
+  "Reverse Notes" action), and `MidiClip::splitNotesAlongLine` from
+  `src/gui/editors/PianoRoll.cpp:2432` (the knife's release); both go through the same helper, so
+  the piano roll's gestures get the whole group in one step. `MidiClip::splitNotes` (`:392`) and
+  `MidiClip::clear` (`:661`) have no caller in the tree today (upstream API the finding names) and
+  are driven directly by the test. The sibling `MidiClip::clear()` in the same file is fixed with the
+  same helper and has its own case. `ClipLinks::mirrorContent` is unchanged: it keeps taking its own
+  checkpoint for every caller that does NOT open a step (the "one member edited" cases the command
+  surface drives), and the note tools now fold that capture into their own step. Siblings NOT changed
+  and why: `PianoRoll::fitNoteLengths` and `PianoRoll::constrainNoteLengths` carry the same two-step
+  shape but are a different file and a different checkpoint site - see "Other findings"; changing
+  them here would be an unrequested change to `src/gui`.
 - **No collateral damage.** No serialised field was added or read, so old projects load exactly as
   before; an unlinked clip records the same single checkpoint as before (`reversingAnUnlinkedClipsNotesIsStillOneStep`);
   no limit or check was added, so no other caller can be newly refused. The family run
@@ -186,10 +190,16 @@ Registration: `tests/fork-sources.txt` (new test source and this report),
   replays the same step (the arranger's sibling test `MidiClipLinkedTransposeTest` still passes).
   No command was added, so no reversibility class changed.
 - **Nothing new runs on the audio thread.** The four functions are UI-side note tools (piano roll
-  only) and the journal is documented as GUI/agent-side only (`include/ProjectJournal.h:60-63`); no
+  only) and the journal is documented as GUI/agent-side only (`include/ProjectJournal.h:80-81`); no
   allocation, lock, wait, I/O or signal was added to any render path, and no render-path function is
   in the diff.
-- **Gates.** See `## Gates` below.
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or contract that shows it.** Not
+  applicable - the verdict is REAL/FIXED, and the file:line evidence for REAL is in `## Verdict`
+  above (`src/tracks/MidiClip.cpp:326/348/381/613` at the base, `src/core/ClipLinks.cpp:254`, the
+  one-step undo at `src/core/ProjectJournal.cpp:141`, and the written contract at
+  `docs/LINKED-CLIPS.md:190-191`).
+- **Completion check.** `python3 .../submit_check.py <worktree> new-p20-71` - `SUBMIT_EXIT=0`,
+  `RESULT: PASS - submit`, every mechanical item PASS (`logs/submit-1.log`).
 
 ## Gates
 
