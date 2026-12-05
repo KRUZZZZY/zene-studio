@@ -328,7 +328,21 @@ feature-check kads-new-p20-71 (base 8e48d6bd3, 7 changed files; logs in .../logs
 RESULT: PASS
 ```
 
-Full output: `logs/gates-1-feature-check.log`; the per-gate logs are in `logs/feature-check/`.
+Round 2 (this session, after the eviction correction and the report update; same result):
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>   # GATES_EXIT=0
+  PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
+        no-tautology / doc-figures   (all exit 0)
+  PASS  complexity, file-length      (no new item in your files)
+RESULT: PASS
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-71  # SUBMIT_EXIT=0
+  every mechanical item PASS; RESULT: PASS - submit
+```
+
+Full output: `new-p20-71.r1/logs/gates-1-feature-check.log` (round 1) and
+`new-p20-71.r2/logs/gates-1-feature-check.log` + `submit-1.log` (round 2); the per-gate logs are in
+`<run>/logs/feature-check/`.
 
 ## Other findings
 
