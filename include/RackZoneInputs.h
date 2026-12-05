@@ -54,6 +54,12 @@ struct RackZoneNote
 	float gain = 1.0f;          //!< the velocity as a level (volume / DefaultVolume)
 	bool released = false;      //!< the note is off and in its release
 	bool sounding = true;       //!< false for an arpeggio's/chord's master note and for a muted note
+	/*! Set once the note's zone sample has played to its end (by the voice that played it). The note then
+	 *  sounds nothing for the rest of its life: it is not voiced again, so it never starts the sample a
+	 *  second time and never holds a voice of the pool. It lives on the note (its play handle), so it ends
+	 *  with the note instead of taking a voice slot; a note voiced without one keeps the voice until the
+	 *  note goes. */
+	std::atomic<bool>* sampleFinished = nullptr;
 };
 
 /*! One voice of a zone's sample: plays the decoded file from its start, linearly interpolated at the note's
@@ -92,7 +98,9 @@ struct RackZoneVoice
  *  3. the same worker ENDS the period: delivered blocks are zeroed and voices no note played are freed.
  *
  * No step allocates. The voices are a fixed pool of VoiceCount: a note that finds none free is not voiced
- * (no stealing), and says so through busyVoices().
+ * (no stealing), and says so through busyVoices(). A voice whose sample has played to its end hands itself
+ * back in that same period and marks the note spent (RackZoneNote::sampleFinished), so held one-shots
+ * neither keep a voice they cannot use nor restart the sample they finished.
  */
 class LMMS_EXPORT RackZoneInputs
 {
@@ -126,7 +134,8 @@ public:
 	void deliver(int chain, const SampleFrame* block);
 	//! Adds @a note's voice of @a sample to @a dst (frames() frames); false when no voice is free for it, or
 	//! when the note's pitch gives no finite positive step over the sample's rate (a note that cannot advance
-	//! its voice is silence: it is not voiced and holds no voice).
+	//! its voice is silence: it is not voiced and holds no voice), or when the sample has already played to
+	//! its end for that note (@see RackZoneNote::sampleFinished - a spent note is silence, and holds no voice).
 	auto playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool;
 
 	// --- audio: the worker that renders the rack ---

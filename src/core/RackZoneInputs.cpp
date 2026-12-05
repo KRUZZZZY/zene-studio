@@ -32,6 +32,27 @@
 namespace lmms
 {
 
+namespace
+{
+
+//! Whether @a note's zone sample has already played to its end: such a note is not voiced again, so it starts
+//! no second sample and holds no voice (the mark rides on the note; @see RackZoneNote::sampleFinished).
+auto spent(const RackZoneNote& note) -> bool
+{
+	return note.sampleFinished != nullptr && note.sampleFinished->load(std::memory_order_relaxed);
+}
+
+//! Hands @a voice back to the pool and marks @a note spent: the sample it played reached its end this period.
+//! A note that carries no mark keeps its voice until it stops asking (the endPeriod rule), as it always has.
+void spendVoice(RackZoneVoice* voice, const RackZoneNote& note)
+{
+	if (note.sampleFinished == nullptr) { return; }
+	note.sampleFinished->store(true, std::memory_order_relaxed);
+	voice->owner.store(nullptr, std::memory_order_release);
+}
+
+} // namespace
+
 void RackZoneVoice::restart()
 {
 	position = 0.0;
@@ -145,6 +166,9 @@ auto RackZoneInputs::voiceFor(const RackZoneNote& note) -> RackZoneVoice*
 auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool
 {
 	if (!active() || note.id == nullptr || sample.empty()) { return false; }
+	// A note whose sample has already played to its end sounds nothing for the rest of its life: it is not
+	// voiced again, so it neither restarts the sample nor takes a voice another note could play.
+	if (spent(note)) { return false; }
 	// A voice advances by the note's pitch over the sample's own rate, so only a finite positive step can play:
 	// zero - pitch 0, the frequency of a key an active session tuning table or the microtuner does not map, or
 	// a sample that reports no rate - would hold one source frame for the whole note and never end, and a
@@ -157,7 +181,12 @@ auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sam
 	voice->touched.store(m_period.load(std::memory_order_relaxed), std::memory_order_relaxed);
 	voice->lastFramesPlayed = note.framesPlayed;
 	const f_cnt_t start = std::clamp<f_cnt_t>(note.startOffset, 0, m_frames);
-	voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released);
+	if (voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released)) { return true; }
+	// The sample is spent: mark the note so later periods leave it silent, and hand the voice back now, not at
+	// the next endPeriod that finds it untouched - a held one-shot keeps asking for a voice every period, so
+	// 32 of them would hold the whole pool while they play nothing. The mark rides on the note, which is what
+	// keeps it from restarting the sample it finished.
+	spendVoice(voice, note);
 	return true;
 }
 

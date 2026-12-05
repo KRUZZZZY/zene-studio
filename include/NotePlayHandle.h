@@ -228,6 +228,16 @@ public:
 		return m_generation;
 	}
 
+	/*! Whether a rack zone's sample for THIS note has played to its end. RackZoneInputs sets it in the
+	 *  period its voice runs out, so the held note is not voiced again: it starts no second sample and
+	 *  holds none of the rack's voices (32 held one-shots would otherwise keep the whole pool while they
+	 *  play nothing). A plain atomic, written and read on the audio thread only, and false again in every
+	 *  new note instance - a pooled handle is constructed afresh, which is a different note. */
+	auto zoneSampleFinished() -> std::atomic_bool&
+	{
+		return m_zoneSampleFinished;
+	}
+
 	/*! Returns volume level at given frame (envelope/LFO) */
 	float volumeLevel( const f_cnt_t frame );
 
@@ -487,6 +497,8 @@ private:
 	bool m_releaseStarted;
 	bool m_hasMidiNote;
 	std::atomic_bool m_baseInstrumentNoteAccepted{true};
+	//! @see zoneSampleFinished(): set by the rack's zone inputs, reset with every new note instance.
+	std::atomic_bool m_zoneSampleFinished{false};
 	bool m_hasParent;						// indicates whether note has parent
 	NotePlayHandle * m_parent;			// parent note
 	bool m_hadChildren;

@@ -92,6 +92,9 @@ auto RackZoneFeed::noteOf(PlayHandle* handle, f_cnt_t framesPerPeriod) -> RackZo
 	note.velocity = nph->getVolume();
 	note.framesPlayed = nph->totalFramesPlayed();
 	note.generation = nph->generation();
+	// E38: the mark a zone's voice leaves on the note whose sample ran out, so a held note is not voiced (and
+	// its sample not restarted) for the rest of its life; the handle owns it, one atomic per note.
+	note.sampleFinished = &static_cast<NotePlayHandle*>(handle)->zoneSampleFinished();
 	// The first period of a note starts at its offset; NotePlayHandle::play has already counted this period.
 	note.startOffset = note.framesPlayed + nph->offset() <= framesPerPeriod ? nph->offset() : 0;
 	note.pitch = nph->frequency() / DefaultBaseFreq;

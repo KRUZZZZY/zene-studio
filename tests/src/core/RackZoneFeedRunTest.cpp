@@ -84,6 +84,21 @@ RackZone zoneOver(int lowKey, int highKey, int chain)
 	return zone;
 }
 
+//! The key the new-p8-190 slots start their held notes on; note i plays kHeldFirstKey + i.
+constexpr int kHeldFirstKey = 40;
+//! The key range of the slot that keeps every voice sounding - its own range, so no earlier test's held
+//! note of the same key can answer a new note-on.
+constexpr int kSoundingFirstKey = 80;
+//! The key the handle-reuse slot constructs its note on.
+constexpr int kReuseKey = 120;
+
+//! A zone sample of @a frames at the engine's output rate, every value @a value on both channels.
+SampleBuffer flatZoneSample(f_cnt_t frames, float value)
+{
+	return SampleBuffer(std::vector<SampleFrame>(static_cast<std::size_t>(frames), SampleFrame{value, value}),
+		Engine::audioEngine()->outputSampleRate());
+}
+
 } // namespace
 
 class RackZoneFeedRunTest : public QObject
@@ -386,6 +401,100 @@ private slots:
 		QVERIFY(recoveredRouteReleased);
 		QVERIFY(removedHardLayer);
 		QVERIFY(removedSoftLayer);
+	}
+
+	//! Luna new-p8-190: a zone sample that has played to its end gives its voice back. A held note whose
+	//! sample ran out must not keep one of the pool's 32 voices, and must not restart the sample when it asks
+	//! for a voice again - the spent mark travels on the note (the play handle), so the pool never guesses.
+	void aSpentSampleReleasesItsVoiceForTheNextNote()
+	{
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		RackZoneInputs inputs;
+		inputs.prepare({0}, 1, fpp, Engine::audioEngine()->outputSampleRate());
+		// One source frame: the voice reaches the end of the sample in the period it starts in.
+		const SampleBuffer one = flatZoneSample(1, 0.5f);
+		const SampleBuffer longSample = flatZoneSample(64 * fpp, 0.5f);
+		std::vector<SampleFrame> out(static_cast<std::size_t>(fpp), SampleFrame{});
+
+		// 32 held notes whose samples all run out in their first period.
+		std::vector<RackZoneNote> notes;
+		for (int i = 0; i < RackZoneInputs::VoiceCount; ++i)
+		{
+			NotePlayHandle* handle = startNote(m_track, kHeldFirstKey + i);
+			QVERIFY(handle != nullptr);
+			notes.push_back(RackZoneFeed::noteOf(handle, fpp));
+			QVERIFY(inputs.playVoice(notes.back(), one, out.data()));
+		}
+		QVERIFY2(inputs.busyVoices() == 0,
+			qPrintable(QStringLiteral("every sample ran out, yet %1 of %2 voices are still reserved")
+				.arg(inputs.busyVoices()).arg(RackZoneInputs::VoiceCount)));
+
+		// The next note is voiced, and keeps its voice: the spent samples released theirs.
+		NotePlayHandle* next = startNote(m_track, kHeldFirstKey + RackZoneInputs::VoiceCount);
+		QVERIFY(next != nullptr);
+		QVERIFY2(inputs.playVoice(RackZoneFeed::noteOf(next, fpp), longSample, out.data()),
+			"a note finds a voice once the samples that ran out released theirs");
+		QCOMPARE(inputs.busyVoices(), 1);
+
+		// A note whose sample ran out stays silent even though a voice is free: it neither takes the voice
+		// nor starts its sample again.
+		RackZoneNote spent = notes.front();
+		spent.framesPlayed += fpp;
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		QVERIFY2(!inputs.playVoice(spent, one, out.data()), "a note whose sample ran out is not voiced again");
+		for (const SampleFrame& frame : out) { QCOMPARE(frame[0], 0.0f); }
+		QCOMPARE(inputs.busyVoices(), 1);
+		m_track->silenceAllNotes();
+	}
+
+	//! The pool still refuses a note when every voice is still playing a sample: the fix hands spent voices
+	//! back, it does not steal a sound.
+	void aSoundingVoiceIsNotTakenForANewNote()
+	{
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		RackZoneInputs inputs;
+		inputs.prepare({0}, 1, fpp, Engine::audioEngine()->outputSampleRate());
+		const SampleBuffer flat = flatZoneSample(64 * fpp, 0.5f);
+		std::vector<SampleFrame> out(static_cast<std::size_t>(fpp), SampleFrame{});
+		for (int i = 0; i < RackZoneInputs::VoiceCount; ++i)
+		{
+			NotePlayHandle* handle = startNote(m_track, kSoundingFirstKey + i);
+			QVERIFY(handle != nullptr);
+			QVERIFY(inputs.playVoice(RackZoneFeed::noteOf(handle, fpp), flat, out.data()));
+		}
+		QCOMPARE(inputs.busyVoices(), RackZoneInputs::VoiceCount);
+		NotePlayHandle* next = startNote(m_track, kSoundingFirstKey + RackZoneInputs::VoiceCount);
+		QVERIFY(next != nullptr);
+		QVERIFY2(!inputs.playVoice(RackZoneFeed::noteOf(next, fpp), flat, out.data()),
+			"a full pool of sounding voices still refuses the next note");
+		QCOMPARE(inputs.busyVoices(), RackZoneInputs::VoiceCount);
+		m_track->silenceAllNotes();
+	}
+
+	//! A handle the pool reuses for a new note is a new note: the sample its previous note spent must not
+	//! silence it (a NotePlayHandle's spent mark is reset with every construction and pool reuse).
+	void aReusedHandlePlaysItsSampleAgain()
+	{
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		RackZoneInputs inputs;
+		inputs.prepare({0}, 1, fpp, Engine::audioEngine()->outputSampleRate());
+		const SampleBuffer one = flatZoneSample(1, 0.5f);
+		const Note note(TimePos(384), TimePos(0), kReuseKey);
+		std::vector<SampleFrame> out(static_cast<std::size_t>(fpp), SampleFrame{});
+		NotePlayHandle* first = NotePlayHandleManager::acquire(m_track, 0, fpp, note);
+		QVERIFY(first != nullptr);
+		QVERIFY(inputs.playVoice(RackZoneFeed::noteOf(first, fpp), one, out.data()));  // its sample runs out
+		NotePlayHandleManager::release(first);
+
+		// The pool is a stack: the next handle is the same storage, constructed for a new note.
+		NotePlayHandle* again = NotePlayHandleManager::acquire(m_track, 0, fpp, note);
+		const bool reused = again == first;
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		const bool voiced = again != nullptr && inputs.playVoice(RackZoneFeed::noteOf(again, fpp), one, out.data());
+		if (again != nullptr) { NotePlayHandleManager::release(again); }
+		QVERIFY2(reused, "the handle pool hands the same storage back, so the mark has to be reset by the constructor");
+		QVERIFY2(voiced, "a reused handle is a new note, so its own sample plays");
+		QVERIFY(out[0][0] > 0.0f);
 	}
 };
 
