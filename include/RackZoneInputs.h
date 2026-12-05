@@ -54,12 +54,6 @@ struct RackZoneNote
 	float gain = 1.0f;          //!< the velocity as a level (volume / DefaultVolume)
 	bool released = false;      //!< the note is off and in its release
 	bool sounding = true;       //!< false for an arpeggio's/chord's master note and for a muted note
-	/*! Set once the note's zone sample has played to its end (by the voice that played it). The note then
-	 *  sounds nothing for the rest of its life: it is not voiced again, so it never starts the sample a
-	 *  second time and never holds a voice of the pool. It lives on the note (its play handle), so it ends
-	 *  with the note instead of taking a voice slot; a note voiced without one keeps the voice until the
-	 *  note goes. */
-	std::atomic<bool>* sampleFinished = nullptr;
 };
 
 /*! One voice of a zone's sample: plays the decoded file from its start, linearly interpolated at the note's
@@ -99,8 +93,13 @@ struct RackZoneVoice
  *
  * No step allocates. The voices are a fixed pool of VoiceCount: a note that finds none free is not voiced
  * (no stealing), and says so through busyVoices(). A voice whose sample has played to its end hands itself
- * back in that same period and marks the note spent (RackZoneNote::sampleFinished), so held one-shots
- * neither keep a voice they cannot use nor restart the sample they finished.
+ * back in that same period, and the pool remembers the note it played out (one record per voice), so a held
+ * note neither keeps a voice it cannot use nor starts the same sample a second time.
+ *
+ * The memory is the RACK's, not the note's: a held note whose track is moved to another mixer channel is a
+ * different playback, so the destination rack plays its own sample to its end while this rack keeps the note
+ * silent, and a note that comes back here stays silent too. A record is per (note instance, pool): the note's
+ * play handle and the generation it carries.
  */
 class LMMS_EXPORT RackZoneInputs
 {
@@ -132,10 +131,10 @@ public:
 	auto routes(int chain) const -> bool;
 	//! Adds @a block (frames() frames) to @a chain's input.
 	void deliver(int chain, const SampleFrame* block);
-	//! Adds @a note's voice of @a sample to @a dst (frames() frames); false when no voice is free for it, or
-	//! when the note's pitch gives no finite positive step over the sample's rate (a note that cannot advance
-	//! its voice is silence: it is not voiced and holds no voice), or when the sample has already played to
-	//! its end for that note (@see RackZoneNote::sampleFinished - a spent note is silence, and holds no voice).
+	//! Adds @a note's voice of @a sample to @a dst (frames() frames); false when no voice is free for it, when
+	//! the note's pitch gives no finite positive step over the sample's rate (a note that cannot advance
+	//! its voice is silence: it is not voiced and holds no voice), or when THIS pool has already played the
+	//! note's sample to its end (@see Finished - the note is silence here, and holds no voice).
 	auto playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool;
 
 	// --- audio: the worker that renders the rack ---
@@ -155,11 +154,28 @@ private:
 		std::atomic<bool> live{false};
 	};
 
+	/*! The notes this pool played a sample to its end, by the generation their play handle carries (the
+	 *  note instance, so a pooled handle reused for a new note never matches an older record; 0 = no
+	 *  record). A held note is not voiced here a second time while its record is present. The memory is the
+	 *  RACK's, not the note's: another mixer channel's rack has its own, so a held note moved to another
+	 *  channel is a new playback there and plays that rack's sample. One record per voice; when all
+	 *  VoiceCount are taken the round robin replaces the oldest, and a note that comes back after that many
+	 *  newer finishes plays its sample again instead of staying silent. */
+	using FinishedRecord = std::atomic<std::uint64_t>;
+
 	auto voiceFor(const RackZoneNote& note) -> RackZoneVoice*;
+	//! Whether THIS pool has already played a sample to its end for @a note (it is silence here).
+	auto finished(const RackZoneNote& note) const -> bool;
+	//! The record slot @a note owns, else a free one, else the round robin's next.
+	auto recordSlot(const RackZoneNote& note) -> std::size_t;
+	//! Records @a note as played out here and hands @a voice back to the pool.
+	void rememberFinished(const RackZoneNote& note, RackZoneVoice* voice);
 
 	//! Index = chain; nullptr for a chain the graph does not render.
 	std::vector<std::unique_ptr<Block>> m_blocks;
 	std::array<RackZoneVoice, VoiceCount> m_voices;
+	std::array<FinishedRecord, VoiceCount> m_finished{};
+	std::atomic<unsigned> m_finishedNext{0};
 	std::atomic_flag m_lock = ATOMIC_FLAG_INIT;
 	std::atomic<unsigned> m_period{1};
 	f_cnt_t m_frames = 0;

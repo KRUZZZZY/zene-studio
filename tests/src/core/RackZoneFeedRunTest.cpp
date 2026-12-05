@@ -91,6 +91,8 @@ constexpr int kHeldFirstKey = 40;
 constexpr int kSoundingFirstKey = 80;
 //! The key the handle-reuse slot constructs its note on.
 constexpr int kReuseKey = 120;
+//! The key of the held note that is moved between two racks.
+constexpr int kMovedKey = 126;
 
 //! A zone sample of @a frames at the engine's output rate, every value @a value on both channels.
 SampleBuffer flatZoneSample(f_cnt_t frames, float value)
@@ -404,8 +406,9 @@ private slots:
 	}
 
 	//! Luna new-p8-190: a zone sample that has played to its end gives its voice back. A held note whose
-	//! sample ran out must not keep one of the pool's 32 voices, and must not restart the sample when it asks
-	//! for a voice again - the spent mark travels on the note (the play handle), so the pool never guesses.
+	//! sample ran out must not keep one of the pool's 32 voices, and must not restart that sample when it asks
+	//! for a voice again. The record belongs to the pool that played it out, so the same held note still plays
+	//! another rack's sample (@see aMovedHeldNotePlaysTheNewRacksSample).
 	void aSpentSampleReleasesItsVoiceForTheNextNote()
 	{
 		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
@@ -444,6 +447,59 @@ private slots:
 		QVERIFY2(!inputs.playVoice(spent, one, out.data()), "a note whose sample ran out is not voiced again");
 		for (const SampleFrame& frame : out) { QCOMPARE(frame[0], 0.0f); }
 		QCOMPARE(inputs.busyVoices(), 1);
+		m_track->silenceAllNotes();
+	}
+
+	//! Luna new-p8-190 (round 2): the record of a finished sample belongs to the POOL that played it. Moving a
+	//! held note to another mixer channel (InstrumentTrack::updateMixerChannel -> AudioBusHandle::
+	//! setNextMixerChannel, then RackZoneFeed over the new channel's rack) makes it a new playback there: the
+	//! destination rack plays its OWN sample to its end, and coming back to the first rack leaves the note
+	//! silent instead of starting the sample it already finished.
+	void aMovedHeldNotePlaysTheNewRacksSample()
+	{
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		const sample_rate_t rate = Engine::audioEngine()->outputSampleRate();
+		RackZoneInputs firstRack;
+		RackZoneInputs secondRack;
+		firstRack.prepare({0}, 1, fpp, rate);
+		secondRack.prepare({0}, 1, fpp, rate);
+		// One source frame each: a voice reaches the end of its sample in the period it starts in.
+		const SampleBuffer firstSample = flatZoneSample(1, 0.25f);
+		const SampleBuffer secondSample = flatZoneSample(1, 0.75f);
+		std::vector<SampleFrame> out(static_cast<std::size_t>(fpp), SampleFrame{});
+		NotePlayHandle* handle = startNote(m_track, kMovedKey);
+		QVERIFY(handle != nullptr);
+		const RackZoneNote note = RackZoneFeed::noteOf(handle, fpp);
+		const float gain = note.gain;
+
+		// In its own rack the note plays the sample out, and does not start it again there.
+		QVERIFY(firstRack.playVoice(note, firstSample, out.data()));
+		QCOMPARE(firstRack.busyVoices(), 0);
+		QVERIFY2(!firstRack.playVoice(note, firstSample, out.data()), "the finished sample does not start again");
+
+		// Moved to another mixer channel: that rack has played nothing for this note yet.
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		QVERIFY2(secondRack.playVoice(note, secondSample, out.data()),
+			"the destination rack plays its own sample for the held note");
+		QVERIFY2(out[0][0] > 0.5f * gain,
+			qPrintable(QStringLiteral("the destination rack played %1, expected its own sample (%2)")
+				.arg(out[0][0]).arg(0.75f * gain)));
+		QCOMPARE(secondRack.busyVoices(), 0);
+
+		// Back in the first rack: its sample stays silent, and the second rack keeps its own record too.
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		QVERIFY2(!firstRack.playVoice(note, firstSample, out.data()),
+			"returning to the rack whose sample ran out does not start it again");
+		QCOMPARE(out[0][0], 0.0f);
+		QVERIFY(!secondRack.playVoice(note, secondSample, out.data()));
+		QCOMPARE(out[0][0], 0.0f);
+
+		// A later note instance on the same handle is a new playback in both racks.
+		RackZoneNote later = note;
+		later.generation += 1;
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		QVERIFY(firstRack.playVoice(later, firstSample, out.data()));
+		QVERIFY(out[0][0] > 0.0f);
 		m_track->silenceAllNotes();
 	}
 

@@ -236,12 +236,13 @@ private slots:
 			QVERIFY2(std::abs(out[f][0] - f / 128.0f) < 1e-4f && std::abs(out[f][1] + f / 128.0f) < 1e-4f,
 				qPrintable(QStringLiteral("frame %1: %2").arg(f).arg(out[f][0])));
 		}
-		QCOMPARE(rack.zoneInputs().busyVoices(), 1);
-		rack.zoneInputs().endPeriod();  // its note played this period: kept
-		QCOMPARE(rack.zoneInputs().busyVoices(), 1);
-		rack.zoneInputs().endPeriod();  // a period without its note: freed
+		// cluster new-p8-190: the 100-frame file is played out inside this period, so the voice is not held
+		// any more - the pool keeps the record of the note, not the voice, and a voice it cannot use would
+		// only keep the next note out (RackZoneFeedRunTest::aSpentSampleReleasesItsVoiceForTheNextNote).
 		QCOMPARE(rack.zoneInputs().busyVoices(), 0);
-		printEvidence("zone-sample", QStringLiteral("ramp.wav loaded=%1 frames; voice reproduces it; freed after its note").arg(kWavFrames));
+		rack.zoneInputs().endPeriod();
+		QCOMPARE(rack.zoneInputs().busyVoices(), 0);
+		printEvidence("zone-sample", QStringLiteral("ramp.wav loaded=%1 frames; voice reproduces it; a played-out voice is free").arg(kWavFrames));
 		dropZonesFrom(before);
 	}
 
@@ -340,11 +341,13 @@ private slots:
 			QCOMPARE(inputs.busyVoices(), 0);
 			for (const SampleFrame& frame : out) { QCOMPARE(frame[0], 0.0f); }
 
-			// A refused note holds no voice: the same note at a playable pitch still plays, from the sample start.
+			// A refused note holds no voice: the same note at a playable pitch still plays, from the sample
+			// start. Its 64-frame sample is played out inside this period, so the pool frees the voice again
+			// (cluster new-p8-190: it keeps the note's record, not a voice it cannot use).
 			note.pitch = 1.0;
 			QVERIFY(inputs.playVoice(note, sample, out.data()));
 			QCOMPARE(out[0][0], 0.75f);
-			QCOMPARE(inputs.busyVoices(), 1);
+			QCOMPARE(inputs.busyVoices(), 0);
 		}
 		// A sample that reports no rate gives the same zero step.
 		{

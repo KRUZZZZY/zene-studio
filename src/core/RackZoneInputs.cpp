@@ -32,27 +32,6 @@
 namespace lmms
 {
 
-namespace
-{
-
-//! Whether @a note's zone sample has already played to its end: such a note is not voiced again, so it starts
-//! no second sample and holds no voice (the mark rides on the note; @see RackZoneNote::sampleFinished).
-auto spent(const RackZoneNote& note) -> bool
-{
-	return note.sampleFinished != nullptr && note.sampleFinished->load(std::memory_order_relaxed);
-}
-
-//! Hands @a voice back to the pool and marks @a note spent: the sample it played reached its end this period.
-//! A note that carries no mark keeps its voice until it stops asking (the endPeriod rule), as it always has.
-void spendVoice(RackZoneVoice* voice, const RackZoneNote& note)
-{
-	if (note.sampleFinished == nullptr) { return; }
-	note.sampleFinished->store(true, std::memory_order_relaxed);
-	voice->owner.store(nullptr, std::memory_order_release);
-}
-
-} // namespace
-
 void RackZoneVoice::restart()
 {
 	position = 0.0;
@@ -115,6 +94,10 @@ void RackZoneInputs::clear()
 {
 	releaseBlocks();
 	for (RackZoneVoice& voice : m_voices) { voice.owner.store(nullptr, std::memory_order_relaxed); }
+	// A pool that is reset (a project load, a rack taken off the signal path) forgets the samples it played
+	// out as well: a held note that comes back to it starts its sample again, exactly as it did before it was
+	// played here at all.
+	for (FinishedRecord& record : m_finished) { record.store(0, std::memory_order_relaxed); }
 }
 
 auto RackZoneInputs::routes(int chain) const -> bool
@@ -163,12 +146,46 @@ auto RackZoneInputs::voiceFor(const RackZoneNote& note) -> RackZoneVoice*
 	return nullptr;
 }
 
+auto RackZoneInputs::finished(const RackZoneNote& note) const -> bool
+{
+	const std::uint64_t record = note.generation + 1;
+	for (const FinishedRecord& mark : m_finished)
+	{
+		if (mark.load(std::memory_order_relaxed) == record) { return true; }
+	}
+	return false;
+}
+
+auto RackZoneInputs::recordSlot(const RackZoneNote& note) -> std::size_t
+{
+	const std::uint64_t record = note.generation + 1;
+	for (std::size_t slot = 0; slot < m_finished.size(); ++slot)
+	{
+		const std::uint64_t mark = m_finished[slot].load(std::memory_order_relaxed);
+		if (mark == record) { return slot; }
+	}
+	for (std::size_t slot = 0; slot < m_finished.size(); ++slot)
+	{
+		if (m_finished[slot].load(std::memory_order_relaxed) == 0) { return slot; }
+	}
+	return m_finishedNext.fetch_add(1, std::memory_order_relaxed) % m_finished.size();
+}
+
+void RackZoneInputs::rememberFinished(const RackZoneNote& note, RackZoneVoice* voice)
+{
+	// The generation the record holds is the note INSTANCE, which no later note can carry: a pooled handle
+	// reused for a new note asks with a different one, so it plays its sample instead of inheriting silence.
+	m_finished[recordSlot(note)].store(note.generation + 1, std::memory_order_relaxed);
+	voice->owner.store(nullptr, std::memory_order_release);
+}
+
 auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool
 {
 	if (!active() || note.id == nullptr || sample.empty()) { return false; }
-	// A note whose sample has already played to its end sounds nothing for the rest of its life: it is not
-	// voiced again, so it neither restarts the sample nor takes a voice another note could play.
-	if (spent(note)) { return false; }
+	// A note whose sample this pool has played to its end sounds nothing here for the rest of its life: it is
+	// not voiced again, so it neither restarts that sample nor takes a voice another note could play. The
+	// record is this pool's - another mixer channel's rack plays its own sample for the same held note.
+	if (finished(note)) { return false; }
 	// A voice advances by the note's pitch over the sample's own rate, so only a finite positive step can play:
 	// zero - pitch 0, the frequency of a key an active session tuning table or the microtuner does not map, or
 	// a sample that reports no rate - would hold one source frame for the whole note and never end, and a
@@ -182,11 +199,11 @@ auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sam
 	voice->lastFramesPlayed = note.framesPlayed;
 	const f_cnt_t start = std::clamp<f_cnt_t>(note.startOffset, 0, m_frames);
 	if (voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released)) { return true; }
-	// The sample is spent: mark the note so later periods leave it silent, and hand the voice back now, not at
-	// the next endPeriod that finds it untouched - a held one-shot keeps asking for a voice every period, so
-	// 32 of them would hold the whole pool while they play nothing. The mark rides on the note, which is what
-	// keeps it from restarting the sample it finished.
-	spendVoice(voice, note);
+	// The sample is spent here: record the note (so later periods leave it silent in THIS pool) and hand the
+	// voice back now, not at the next endPeriod that finds it untouched - a held one-shot keeps asking for a
+	// voice every period, so 32 of them would hold the whole pool while they play nothing. The record is keyed
+	// by the note instance, which is what keeps a reused handle from inheriting it.
+	rememberFinished(note, voice);
 	return true;
 }
 
