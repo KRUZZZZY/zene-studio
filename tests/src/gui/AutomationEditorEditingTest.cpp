@@ -34,6 +34,7 @@
 #include <QTemporaryDir>
 
 #include <cmath>
+#include <limits>
 
 #include "../core/ReversibilityTestSupport.h"
 #include "AudioEngine.h"
@@ -172,6 +173,46 @@ private slots:
 		QVERIFY(invoke(QStringLiteral("control.undo")).ok);
 		QCOMPARE(ticksOf(clip), (QList<int>{0, 48}));
 		QTest::keyClick(editor, Qt::Key_Escape);
+	}
+
+	//! new-p9-578: an arrow key adds a grid step to the chosen point's tick. In int that overflows at
+	//! the last tick (undefined behaviour) and the point at the end of a long project landed on tick 0,
+	//! at its start. The step is clamped to the tick range instead: at the last tick a right move edits
+	//! nothing, exactly as a left move at tick 0 already edited nothing, and a step back still works.
+	void aPointAtTheLastTickDoesNotWrapWhenMovedRight()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* automation = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+		QVERIFY(track != nullptr && automation != nullptr);
+		auto* clip = dynamic_cast<AutomationClip*>(automation->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->addObject(track->volumeModel(), false);  // seeds one point at 0
+		const int marker = 96;  // a second point, so the wrapped destination tick 0 is free
+		const int last = std::numeric_limits<int>::max();  // the last tick the tick type holds
+		clip->putValue(TimePos(marker), 20.f, false);
+		clip->removeNode(TimePos(0));
+		clip->putValue(TimePos(last), 40.f, false);
+		QCOMPARE(ticksOf(clip), (QList<int>{marker, last}));
+		const float lastValue = clip->getTimeMap().value(TimePos(last)).getInValue();
+		auto* editor = getGUI()->automationEditor()->m_editor;
+		AutomationClip* opened = editor->editedClip();  // the tests after this one drive the clip they had
+		editor = open(clip);
+		const int step = AutomationClip::quantization();
+		QVERIFY2(step > 0, "no grid step to add, so the key could not overflow");
+		QTest::keyClick(editor, Qt::Key_Left, Qt::ControlModifier);  // from none: Ctrl+Left picks the last
+		QCOMPARE(editor->keyPoint(), last);
+		QTest::keyClick(editor, Qt::Key_Right);  // a step right: there is no tick after the last
+		QCOMPARE(ticksOf(clip), (QList<int>{marker, last}));
+		QCOMPARE(clip->getTimeMap().value(TimePos(last)).getInValue(), lastValue);
+		QTest::keyClick(editor, Qt::Key_Right, Qt::ShiftModifier);  // four steps: the same
+		QCOMPARE(ticksOf(clip), (QList<int>{marker, last}));
+		// The clamp stops only the step past the last tick: a step back still moves the point, one undo step.
+		QTest::keyClick(editor, Qt::Key_Left);
+		QCOMPARE(ticksOf(clip), (QList<int>{marker, last - step}));
+		QVERIFY(invoke(QStringLiteral("control.undo")).ok);
+		QCOMPARE(ticksOf(clip), (QList<int>{marker, last}));
+		QTest::keyClick(editor, Qt::Key_Escape);
+		editor->setCurrentClip(opened);
 	}
 
 	void theItemListEditsTheAutomationPoints()

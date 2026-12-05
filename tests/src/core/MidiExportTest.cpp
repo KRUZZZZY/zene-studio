@@ -40,15 +40,14 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 
-#include <csignal>
 #include <vector>
 
-#ifdef Q_OS_UNIX
-#include <sys/resource.h>
-#endif
+
+#include "FileSizeLimitTestSupport.h"
 
 #include "ControlProjectAssets.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "ExportFilter.h"
 #include "InstrumentTrack.h"
@@ -157,41 +156,7 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-#ifdef Q_OS_UNIX
-/*! Lowers this process's file size limit for the lifetime of the object, so the kernel
- *  REFUSES a write past \a bytes (EFBIG) - a real refused write, not a simulated one. The
- *  signal that limit raises is ignored meanwhile. Both are restored on destruction. */
-class FileSizeLimit
-{
-public:
-	explicit FileSizeLimit(rlim_t bytes)
-	{
-		if (getrlimit(RLIMIT_FSIZE, &m_saved) != 0) { return; }
-		rlimit lowered = m_saved;
-		lowered.rlim_cur = bytes;
-		if (setrlimit(RLIMIT_FSIZE, &lowered) != 0) { return; }
-		m_previousSigxfsz = std::signal(SIGXFSZ, SIG_IGN);
-		m_applied = (m_previousSigxfsz != SIG_ERR);
-	}
 
-	~FileSizeLimit()
-	{
-		if (!m_applied) { return; }
-		std::signal(SIGXFSZ, m_previousSigxfsz);
-		setrlimit(RLIMIT_FSIZE, &m_saved);
-	}
-
-	FileSizeLimit(const FileSizeLimit&) = delete;
-	FileSizeLimit& operator=(const FileSizeLimit&) = delete;
-
-	bool applied() const { return m_applied; }
-
-private:
-	rlimit m_saved{};
-	void (*m_previousSigxfsz)(int) = SIG_DFL;
-	bool m_applied = false;
-};
-#endif
 
 } // namespace
 
@@ -561,6 +526,52 @@ private slots:
 #endif
 	}
 
+	/*! An EMPTY file at the temporary path is not an export. The path was taken, so the exporter
+	 *  created nothing; with the old existence-only check the handler read "the path exists" as
+	 *  "this call wrote it", installed the zero-byte file over the previous export and reported
+	 *  success. The command must be refused, the file left exactly as it was, and the
+	 *  previous export kept byte for byte. The case is portable: the file is put at the temporary
+	 *  path through the product's own seam, exactly where the export claims it. */
+	void anEmptyFileAtTheTemporaryPathIsNotAnExport()
+	{
+		// The export works at all in this process (the filter loads), so the refusal below
+		// is the occupied temporary path and nothing else.
+		const ControlResult works = run(QStringLiteral("project.export_midi"),
+			{{QStringLiteral("path"), m_dir.filePath(QStringLiteral("works.mid"))}});
+		QVERIFY2(works.ok, qPrintable(works.errorMessage));
+
+		const QString path = m_dir.filePath(QStringLiteral("empty-collision.mid"));
+		const QByteArray previous("PREVIOUS-EXPORT-BYTES");
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			QVERIFY(file.write(previous) == previous.size());
+		}
+
+		QString candidate;
+		bool wroteEmptyFile = false;
+		control::setControlExportMidiTempPathHook([&](const QString& tempPath) {
+			candidate = tempPath;
+			QFile file(tempPath);
+			// Opened, nothing written: the file at the temporary path is empty.
+			wroteEmptyFile = file.open(QIODevice::WriteOnly);
+		});
+		const ControlResult result = run(QStringLiteral("project.export_midi"),
+			{{QStringLiteral("path"), path}});
+		control::setControlExportMidiTempPathHook(nullptr);
+
+		QVERIFY(!candidate.isEmpty());
+		QVERIFY(wroteEmptyFile);
+		QVERIFY2(!result.ok, "the export reported success for an empty file at its temporary path");
+		// The file that was already there is untouched: not written to, not removed.
+		QVERIFY2(QFileInfo::exists(candidate), "the file at the temporary path was removed");
+		QCOMPARE(QFileInfo(candidate).size(), qint64(0));
+		// The previous export is still there, byte for byte.
+		QFile kept(path);
+		QVERIFY(kept.open(QIODevice::ReadOnly));
+		QCOMPARE(kept.readAll(), previous);
+	}
+
 	//! Zero pattern steps: writePatternClip() divides by `steps * 12`. The loader keeps a clip's step count at
 	//! one bar or more (MidiClip::loadSettings), so the export never divides by zero. This runs the pattern path
 	//! with a note in a pattern-store clip restored from a project element that says steps="0".
@@ -592,6 +603,49 @@ private slots:
 		int ons = 0;
 		for (const SmfEvent& e : file.tracks[1].events) { if ((e.status & 0xF0) == 0x90) { ++ons; } }
 		QCOMPARE(ons, 1); // one note at tick 0 in a one-bar pattern
+	}
+
+	//! A store clip whose pattern the song has no PatternTrack for. The export walks ONE
+	//! per-pattern clip list entry per store clip, but the store's clip list is its own (a
+	//! restored <patternstore> is not cross-checked against the song's track list), so the two
+	//! can disagree. A clip with no pattern has no placement in the song and so contributes no
+	//! notes - and finding that out must never read past the end of the per-pattern list. Here
+	//! the list is EMPTY (the song has no pattern track at all), which the unguarded `*itr`
+	//! dereferences: the whole export process died before the guard.
+	void aStoreClipWithoutAPatternTrackIsSkippedNotReadPastTheEnd()
+	{
+		auto* pattern = dynamic_cast<PatternTrack*>(Track::create(Track::Type::Pattern, Engine::getSong()));
+		QVERIFY(pattern != nullptr);
+		// The pattern track goes in first: the store track then gets its clip for pattern 0.
+		auto* store = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::patternStore()));
+		QVERIFY(store != nullptr);
+		store->setName(QStringLiteral("Store"));
+		store->midiPort()->setOutputChannel(1);
+		// A second pattern's clip, as a store whose patterns outnumber the song's pattern tracks
+		// has: the clip list follows the patterns the store was given, not the song's tracks.
+		Engine::patternStore()->createClipsForPattern(1);
+		for (int i = 0; i < 2; ++i)
+		{
+			auto* clip = dynamic_cast<MidiClip*>(store->getClip(i));
+			QVERIFY2(clip != nullptr, qPrintable(QStringLiteral("store clip %1").arg(i)));
+			clip->addNote(Note(TimePos(24), TimePos(0), 60 + i, 100), false);
+			clip->rearrangeAllNotes();
+		}
+		// The song's only pattern track goes, the way File > Delete does it: the store keeps its
+		// last clip, so the export meets a store clip with no pattern to place it in - and an
+		// empty per-pattern list, because no pattern track is left.
+		QVERIFY(run(QStringLiteral("track.remove"),
+			{{QStringLiteral("track"), control::trackIdOf(pattern)}}).ok);
+		QCOMPARE(Engine::patternStore()->numOfPatterns(), 0);
+		QCOMPARE(store->numOfClips(), 1);
+
+		SmfFile file;
+		QVERIFY(exportAndParse(&file));
+		QCOMPARE(file.format, 1);
+		QCOMPARE(int(file.tracks.size()), 2); // conductor + the pattern-store instrument
+		int ons = 0;
+		for (const SmfEvent& e : file.tracks[1].events) { if ((e.status & 0xF0) == 0x90) { ++ons; } }
+		QCOMPARE(ons, 0); // the clip's pattern is not in the song, so no note is placed
 	}
 
 	//! A zero tempo is not a tempo: the encoder divides 60000000 by it, and the quotient (+inf)

@@ -225,7 +225,10 @@ bool applyAutosaveIdentity(const QString& projectPath, RevisionEntry* entry)
 	if (savedAt.isValid()) { entry->timestamp = savedAt.toUTC(); }
 	entry->note = QStringLiteral("autosave of %1").arg(from);
 	if (from.isEmpty()) { return true; }
-	return QFileInfo(from).absoluteFilePath() == QFileInfo(projectPath).absoluteFilePath();
+	// The same path rule decideRecovery() applies, decided by the file system's
+	// case rule: two spellings of one file are one project, and reading them as
+	// two hides this project's own autosave from its timeline.
+	return ProjectRecovery::sameProjectPath(from, projectPath, ProjectRecovery::platformPathCase());
 }
 
 //! Newest first; ties keep the artefact order the list was built in, so the
@@ -299,8 +302,24 @@ RevisionEntry findRevision(const QString& projectPath, const QString& recoveryFi
 	return entry;
 }
 
+namespace
+{
+
+//! The project file as it is on disk, as the entry the older revisions are chosen against.
+void appendCurrentEntry(const QString& projectPath, const QString& recoveryFile,
+	QVector<RevisionEntry>* entries)
+{
+	if (projectPath.isEmpty() || !QFileInfo(projectPath).isFile()) { return; }
+	RevisionEntry entry = findRevision(projectPath, recoveryFile, revisionLiveId());
+	if (entry.bytes <= Bounds::MaxRevisionBytes) { entry.sha256 = sha256OfFile(projectPath); }
+	entry.note = QStringLiteral("the project file as it is on disk now");
+	entries->append(entry);
+}
+
+} // namespace
+
 QVector<RevisionEntry> listProjectRevisions(const QString& projectPath,
-	const QString& recoveryFile, bool includeGit, QJsonObject* gitReport)
+	const QString& recoveryFile, bool includeGit, QJsonObject* gitReport, bool includeCurrent)
 {
 	QVector<RevisionEntry> entries;
 	const QStringList ids{QStringLiteral("rev0"), QStringLiteral("rev1"), QStringLiteral("rev2"),
@@ -310,6 +329,7 @@ QVector<RevisionEntry> listProjectRevisions(const QString& projectPath,
 		const RevisionEntry entry = findRevision(projectPath, recoveryFile, id);
 		if (!entry.id.isEmpty()) { entries.append(entry); }
 	}
+	if (includeCurrent) { appendCurrentEntry(projectPath, recoveryFile, &entries); }
 	if (includeGit)
 	{
 		if (projectPath.isEmpty())
@@ -357,13 +377,13 @@ QJsonObject revisionEntryJson(const RevisionEntry& entry)
 }
 
 QJsonObject revisionTimelineState(const QString& projectPath, const QString& recoveryFile,
-	bool includeGit)
+	bool includeGit, bool includeCurrent)
 {
 	QJsonObject gitReport;
 	gitReport.insert(QStringLiteral("in_repository"), false);
 	gitReport.insert(QStringLiteral("reason"), QString());
 	QVector<RevisionEntry> entries =
-		listProjectRevisions(projectPath, recoveryFile, includeGit, &gitReport);
+		listProjectRevisions(projectPath, recoveryFile, includeGit, &gitReport, includeCurrent);
 
 	QJsonObject sourceCounts;
 	QJsonArray revisions;

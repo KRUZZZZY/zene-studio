@@ -47,6 +47,7 @@
 #include "DevicePicker.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 #include "RackMenu.h"
 #include "ShellCommandMenus.h"
 #include "ShellSelection.h"
@@ -286,6 +287,34 @@ private slots:
 		QCOMPARE(f.count(2), 0);
 		QCoreApplication::processEvents();
 		QCOMPARE(f.panel.findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")).size(), 2);
+	}
+
+	//! gui-1202: the Device panel redraws the chain after the load (the chain's dataChanged schedules the rebuild,
+	//! and the running window's event loop runs it before the person presses Ctrl+Z). That redraw is a VIEW and not
+	//! an edit: the load stays the journal's top step, so ONE Ctrl+Z - the journal's own undo, which is what
+	//! MainWindow::undo() runs - takes the device back out of the parallel chain.
+	void theChainAddStaysTheTopStepAcrossTheRedraw()
+	{
+		PanelFixture f;
+		QVERIFY2(f.ready, "this host loads no effect module, so the chain's Add device button cannot be driven");
+		const quint64 before = Engine::projectJournal()->topStepSerial();
+		QToolButton* own = nullptr;
+		for (QToolButton* button : f.panel.findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")))
+		{
+			if (button->property("chain").toInt() == 1) { own = button; }
+		}
+		QVERIFY(own != nullptr);
+		own->click();
+		QCOMPARE(f.count(1), 1);
+		const quint64 loaded = Engine::projectJournal()->topStepSerial();
+		QVERIFY2(loaded != before, "the load pushed no undo step at all");
+		// What the running window does between the click and the key: the queued rebuild runs, and with it the
+		// panel's own poll path (macros, meters, cards) over the chain the device just landed on.
+		QCoreApplication::processEvents();
+		f.panel.rebuild();
+		QCOMPARE(Engine::projectJournal()->topStepSerial(), loaded);  // the redraw recorded nothing
+		Engine::projectJournal()->undo();  // Ctrl+Z, as MainWindow::undo() runs it
+		QCOMPARE(f.count(1), 0);
 	}
 
 	//! Q050-047: the Device panel's Add device loads into the channel's selected parallel chain (rack.set_selected),

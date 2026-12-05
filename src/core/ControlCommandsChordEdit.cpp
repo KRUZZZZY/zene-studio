@@ -230,17 +230,62 @@ ControlResult chordFollow(const QJsonObject& args)
 }
 
 
+/*! True when a detected slice is one the track can store: a chord name and a
+ *  root this engine's vocabulary and octave range can hold. A slice that is not
+ *  is a real answer from the detector, not an error, and is counted `skipped`. */
+bool isWritableMatch(const ChordDetect::ChordMatch& match)
+{
+	return !match.chord.isEmpty() && match.root >= 0;
+}
+
+
+/*! The tick a detected slice sounds at, summed in the type the sum needs: the
+ *  clip's origin (its position plus its left trim) and the slice's own position
+ *  are each a legal tick_t, so their sum is where the signed 32-bit tick range
+ *  can be left. ChordTrack::rangesAreWritable only rejects a NEGATIVE position,
+ *  and a clip's saved position is read with no song-length bound
+ *  (src/tracks/MidiClip.cpp:518-520), so a long-position project reaches it. */
+qint64 detectedTick(const ChordDetect::ChordMatch& match, qint64 clipOrigin)
+{
+	return clipOrigin + static_cast<qint64>(match.pos);
+}
+
+
+/*! Every slice the write loop would store must land inside the ticks a
+ *  chord-track event can hold: 0..MaxSchemaInteger, chord.set's own 'pos' bound.
+ *  Proved over the WHOLE detection before the track is touched, so a clip near
+ *  the end of the range is refused typed rather than written on a wrapped tick
+ *  or half-written (Luna cluster new-p14-12). */
+bool detectedTicksFit(const std::vector<ChordDetect::ChordMatch>& matches, qint64 clipOrigin,
+	ControlResult* error)
+{
+	for (const ChordDetect::ChordMatch& match : matches)
+	{
+		if (!isWritableMatch(match)) { continue; }
+		const qint64 pos = detectedTick(match, clipOrigin);
+		if (pos >= 0 && pos <= static_cast<qint64>(MaxSchemaInteger)) { continue; }
+		*error = ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("the chord detected at tick %1 of the clip lands on tick %2, outside the "
+				"chord track's ticks 0..%3: nothing was written")
+				.arg(static_cast<qint64>(match.pos)).arg(pos).arg(static_cast<qint64>(MaxSchemaInteger)));
+		return false;
+	}
+	return true;
+}
+
+
 /*! Turns ONE detected slice into a chord-track event and stores it.
  *
  *  False when the slice has no name this engine can hold (a real answer from
  *  the vocabulary, not an error) or when the track refused the event - the
  *  caller counts either as `skipped`, so nothing is silently dropped. Shared by
- *  the write loop so the converter is one definition. */
-bool writeDetectedMatch(ChordTrack* track, const ChordDetect::ChordMatch& match, tick_t clipStart)
+ *  the write loop so the converter is one definition. Its tick is summed in
+ *  qint64 and narrowed only here, after detectedTicksFit() proved it fits. */
+bool writeDetectedMatch(ChordTrack* track, const ChordDetect::ChordMatch& match, qint64 clipOrigin)
 {
-	if (match.chord.isEmpty() || match.root < 0) { return false; }
+	if (!isWritableMatch(match)) { return false; }
 	ChordEvent event;
-	event.pos = clipStart + match.pos;
+	event.pos = static_cast<tick_t>(detectedTick(match, clipOrigin));
 	event.length = 0;
 	event.root = match.root;
 	event.octave = octaveOfKey(match.rootKey);
@@ -269,6 +314,13 @@ ControlResult chordDetectToTrack(const QJsonObject& args)
 
 	const std::vector<ChordDetect::ChordMatch> matches =
 		ChordDetect::detectChords(clip->notes(), options);
+	// Where the clip's tick 0 sounds: its arrangement position plus its left trim,
+	// each a legal tick_t on its own, so the origin is summed in qint64.
+	const qint64 origin = static_cast<qint64>(clip->startPosition().getTicks())
+		+ static_cast<qint64>(clip->startTimeOffset().getTicks());
+	// Proved BEFORE the track is touched: a slice whose tick leaves the range a
+	// chord-track event can hold is refused whole, never written on a wrapped tick.
+	if (!detectedTicksFit(matches, origin, &error)) { return error; }
 	const QString before = track->toXml();
 	if (!append) { track->clearEvents(); }
 
@@ -279,8 +331,7 @@ ControlResult chordDetectToTrack(const QJsonObject& args)
 		// A slice with no name is a real answer (the vocabulary has no entry for
 		// it) and a chord-track event cannot be nameless, so it is counted and
 		// not written - reported as `skipped`, never silently dropped.
-		if (writeDetectedMatch(track, match, clip->startPosition().getTicks()
-			+ clip->startTimeOffset().getTicks())) { ++written; }
+		if (writeDetectedMatch(track, match, origin)) { ++written; }
 		else { ++skipped; }
 	}
 	if (written == 0)

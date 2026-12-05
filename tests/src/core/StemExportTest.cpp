@@ -208,6 +208,35 @@ private slots:
 		QVERIFY2(sanitizedFileExists, "per-track export did not remove forbidden filename characters");
 	}
 
+	//! gui-1202: File > Export Tracks (renderTracks) mutes every track but the one it
+	//! renders, so each file used to be cut to that one track's length (3, 5 and 7
+	//! bars here). Every file must be the length of the whole song -- the mix's --
+	//! and the Song's render-length override must be put back afterwards.
+	void perTrackExportFilesShareTheSongLength()
+	{
+		const QString dir = QDir(m_dir.path()).filePath("per-track-length");
+		QVERIFY(QDir().mkpath(dir));
+		{
+			RenderManager manager(settings(), ProjectRenderer::ExportFileFormat::Wave, dir);
+			QEventLoop loop;
+			bool ended = false;
+			QObject::connect(&manager, &RenderManager::finished, &loop,
+				[&ended, &loop]() { ended = true; loop.quit(); });
+			QTimer::singleShot(120000, &loop, &QEventLoop::quit);   // hang guard only
+			manager.renderTracks();
+			if (!ended) { loop.exec(); }
+			QVERIFY(ended);
+		}
+		stopHeadlessDevice();
+
+		const std::vector<Wav> files = readStems(dir);
+		QCOMPARE(int(files.size()), 3);
+		QString why;
+		QVERIFY2(allStemsAligned(files, m_mix, &why), qPrintable(why));
+		QCOMPARE(Engine::getSong()->exportLengthOverrideBars(), 0);
+		QCOMPARE(Engine::getSong()->exportTailBars(), 1);
+	}
+
 	//! BUG new-p17-146: a stem whose renderer never became ready - no output file
 	//! was opened at all, the case an unwritable destination or a full disk
 	//! produces - used to be logged and skipped, and the export then emitted
@@ -433,6 +462,50 @@ private slots:
 		QCOMPARE(tailBars, 1);
 		QCOMPARE(wAfter.frameCount(), wBefore.frameCount());
 		QVERIFY2(std::abs(deltaDb) < 0.5, "a stem export moved the next render's level");
+	}
+
+	//! Cluster new-p15-168: a queued track deleted while an earlier stem renders
+	//! is skipped, never dereferenced. exportStems() starts the first stem (Bass)
+	//! and returns before it finishes -- the renderer's finished() is queued to
+	//! this thread -- so Pad is still in the queue when it is deleted, exactly
+	//! what a GUI delete during an export finds. The export must finish, write no
+	//! file for Pad, keep Lead's track-order number, and unmute the survivors.
+	void deletedQueuedTrackIsSkipped()
+	{
+		auto* song = Engine::getSong();
+		QCOMPARE(int(song->tracks().size()), 3);
+		Track* pad = song->tracks()[1];
+		QCOMPARE(pad->name(), QString("Pad"));
+
+		const QString dir = QDir(m_dir.path()).filePath("stems-deleted");
+		QDir().mkpath(dir);
+		bool finished = false;
+		{
+			RenderManager manager(settings(), ProjectRenderer::ExportFileFormat::Wave, dir);
+			QEventLoop loop;
+			QObject::connect(&manager, &RenderManager::finished, &loop,
+					[&finished, &loop] { finished = true; loop.quit(); });
+			QTimer::singleShot(120000, &loop, &QEventLoop::quit);   // hang guard only
+			manager.exportStems(StemExportOptions{});
+			delete pad;
+			loop.exec();
+		}
+		stopHeadlessDevice();
+
+		QVERIFY2(finished, "the stem export did not finish after a queued track was deleted");
+		QCOMPARE(stemPaths(dir), QStringList({"01_Bass.wav", "03_Lead.wav"}));
+		const std::vector<Wav> stems = readStems(dir);
+		QCOMPARE(int(stems.size()), 2);
+		QVERIFY2(stems[0].rms() > 1.0 && stems[1].rms() > 1.0, "a surviving stem is silent");
+		QCOMPARE(int(song->tracks().size()), 2);
+		for (auto* track : song->tracks())
+		{
+			QVERIFY2(!track->isMuted(), qPrintable(track->name() + " was left muted"));
+		}
+
+		// Put the three-track project back for anything that runs after this.
+		song->loadProject(m_project);
+		QCOMPARE(int(song->tracks().size()), 3);
 	}
 
 private:

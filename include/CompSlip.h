@@ -26,10 +26,14 @@
 
 #include <array>
 #include <memory>
+#include <cstddef>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "LmmsTypes.h"
 #include "Sample.h"
+#include "TakeLane.h"
 #include "lmms_export.h"
 
 namespace lmms
@@ -38,6 +42,41 @@ namespace lmms
 class SampleClip;
 class SampleFrame;
 class TakeLaneModel;
+
+//! The spans of one take lane a comped play handle gates by, in output frames from the clip's start. A FIXED window
+//! of at most Capacity contiguous runs, refilled from the composite as playback passes its last run, so a lane with
+//! more runs than that (a legacy project, which the loader keeps unchanged) still plays every span. No allocation, no lock.
+class LMMS_EXPORT CompSpanWindow
+{
+public:
+	static constexpr int Capacity = TakeLaneModel::MaxCompositeSpansPerLane;
+	using Span = std::pair<f_cnt_t, f_cnt_t>;
+
+	//! Sets the clip and lane the window gates for, and clears it.
+	void configure(int lane, int clipStartTick, int clipEndTick, double framesPerTick) noexcept;
+	//! One span [0, frames) and no more (an auditioned lane).
+	void setWhole(f_cnt_t frames) noexcept;
+	//! Refills with the lane's runs that end after @a fromFrame, in order, at most Capacity of them.
+	void fill(const std::vector<TakeLaneSegment>& segments, f_cnt_t fromFrame) noexcept;
+	//! True when runs remain in the composite beyond the window and playback has passed the window's last run.
+	bool needsRefill(f_cnt_t at) const noexcept { return m_hasMore && m_count > 0 && at >= m_spans[static_cast<std::size_t>(m_count - 1)].second; }
+	int count() const noexcept { return m_count; }
+	const Span& span(int i) const noexcept { return m_spans[static_cast<std::size_t>(i)]; }
+
+private:
+	//! The segment's frames from the clip's start; false when it is another lane's or outside the clip.
+	bool segmentFrames(const TakeLaneSegment& segment, f_cnt_t& frameFrom, f_cnt_t& frameTo) const noexcept;
+	//! Appends the finished @a run unless it ends at or before @a fromFrame; false when the window is full.
+	bool appendRun(const Span& run, f_cnt_t fromFrame) noexcept;
+
+	std::array<Span, Capacity> m_spans{};
+	int m_count = 0;
+	bool m_hasMore = false;
+	int m_lane = 0;
+	int m_startTick = 0;
+	int m_endTick = 0;
+	double m_framesPerTick = 0.0;
+};
 
 /*! 0.5.0 E2: the slipped reads of one take's play handle.
  *

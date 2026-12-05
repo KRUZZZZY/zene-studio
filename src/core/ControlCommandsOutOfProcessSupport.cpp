@@ -224,9 +224,18 @@ State hostedDeviceState(const HostedDevice& device)
 	// 1. a live client is a fact about a pid.
 	if (deviceHostingProcessId(device) > 0) { return State::SeparateProcess; }
 
-	// 2. this session's record outranks the plugin's own answer: a plugin that
-	//    was re-instantiated after a crash reports a healthy mode and would hide
-	//    the crash that emptied the slot.
+	const QString reported = deviceHostingState(device);
+
+	// 2. a plugin that positively reports it is in-process has no client in its
+	//    slot at all (ZynAddSubFxInstrument::hostingState answers it only when it
+	//    holds no remote plugin), so the family's crash history is not a fact about
+	//    THIS device's mode. The history stays readable beside the state: the
+	//    `record` and the `refused` fields of hostedDeviceJson.
+	if (reported == HostingModeInProcess) { return State::InProcess; }
+
+	// 3. otherwise this session's record outranks the plugin's own answer: a
+	//    plugin that was re-instantiated after a crash reports a healthy mode and
+	//    would hide the crash that emptied the slot.
 	if (!family.client.isEmpty())
 	{
 		HostTracker& tracker = HostTracker::instance();
@@ -234,8 +243,7 @@ State hostedDeviceState(const HostedDevice& device)
 		if (tracker.record(family.client).exits > 0) { return State::ClientExited; }
 	}
 
-	// 3. what the plugin says about itself, then 4. what the family allows.
-	const QString reported = deviceHostingState(device);
+	// 4. what the plugin says about itself, then what the family allows.
 	if (reported == HostingModeSeparate) { return State::SeparateProcess; }
 	if (reported == QStringLiteral("separate-process-exited")) { return State::ClientExited; }
 	if (reported.isEmpty() && family.availability == Availability::NoClientInBuild)

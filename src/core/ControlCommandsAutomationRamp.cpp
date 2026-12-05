@@ -143,6 +143,7 @@ ControlResult automationRampSet(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("mode must be 'sample' or 'block', not '%1'").arg(mode));
 	}
+	if (control::automationClipIsUnsaved(clip)) { return control::unsavedAutomationClipRefusal(parameter.id()); }
 	if (clip->isInPattern())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,

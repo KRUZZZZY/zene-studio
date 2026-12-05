@@ -43,13 +43,14 @@ struct PitchNote
 };
 
 /*! 0.5.0 L05 (ED-160): the notes of a monophonic line - a voice, a bass, a lead - in @a count mono
- *  frames at @a rate: YIN's pitch per hop, held notes where the key stays put and the audio is louder
- *  than @a gate, at least @a minFrames long. Control thread; one pass, bounded memory. Octave errors
- *  are YIN's own (a strong second harmonic can read an octave up). */
+ *  frames at @a rate (a positive sample rate; a nonpositive one yields no notes): YIN's pitch per hop,
+ *  held notes where the key stays put and the audio is louder than @a gate, at least @a minFrames long.
+ *  Control thread; one pass, bounded memory. Octave errors are YIN's own (a strong second harmonic can
+ *  read an octave up). */
 LMMS_EXPORT std::vector<PitchNote> detectNotes(const float* mono, std::size_t count, int rate, float gate = 0.02f,
 	f_cnt_t minFrames = 2048);
 
-//! YIN's estimate of @a size frames at @a frame, in Hz; 0 for no clear pitch. Exposed for tests.
+//! YIN's estimate of @a size frames at @a frame, in Hz; 0 for no clear pitch or a nonpositive @a rate. Exposed for tests.
 LMMS_EXPORT float pitchAt(const float* mono, std::size_t count, std::size_t frame, int size, int rate);
 
 } // namespace lmms::pitchtrack

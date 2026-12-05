@@ -463,8 +463,9 @@ private slots:
 		// The whole period the note starts in, with and without its articulation.
 		int periods = -1;
 		const std::uint64_t plain = firstSoundingPeriod(400, &periods);
-		QVERIFY(periods >= 0);
-		QVERIFY2(plain > 0, "the probe counted nothing in a period that starts a note: it is not counting");
+		QVERIFY(periods >= 0); QCOMPARE(static_cast<qulonglong>(plain), 0ull);  // cluster gui-1201: a note start allocates nothing
+		lmms::test::resetAllocationCount(); lmms::test::tlCountAllocations = true; ::operator delete(::operator new(64));
+		lmms::test::tlCountAllocations = false; QCOMPARE(static_cast<qulonglong>(lmms::test::tlAllocationCount), 1ull);  // the probe counts
 		freshTrack({60}, {1});
 		QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), trackId()}, {QStringLiteral("articulations"),
 			QJsonArray{entry(QStringLiteral("Everything"), 25, 7, 11, 90)}}}).ok);

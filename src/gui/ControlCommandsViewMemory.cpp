@@ -174,7 +174,10 @@ void storeEntries(Kind kind, const QJsonArray& next)
 	ViewMemory::instance().setEntries(kind, next);
 	addUndoStep([kind, before] { ViewMemory::instance().setEntries(kind, before); },
 		[kind, next] { ViewMemory::instance().setEntries(kind, next); });
-	Engine::getSong()->setModified();
+	// The list is a project section and needs no song, but these are GUI commands
+	// (requiresEngine false) and the control socket takes them before Engine::init() -
+	// with no song, the dirty flag has nothing to mark (BUG 8).
+	if (Song* song = Engine::getSong()) { song->setModified(); }
 }
 
 //! Whether a name is in use among the entries of @a kind.

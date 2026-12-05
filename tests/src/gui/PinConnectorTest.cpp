@@ -33,13 +33,21 @@
 
 #include <QtTest>
 
+#include <QMdiArea>
+#include <QMdiSubWindow>
 #include <QMouseEvent>
+#include <QToolButton>
 
 #include "AudioEngine.h"
 #include "AudioPortsModel.h"
+#include "ControlRegistry.h"
+#include "DevicePanel.h"
+#include "Effect.h"
+#include "EffectControls.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "MainWindow.h"
 #include "PinConnector.h"
 
 using namespace lmms;
@@ -79,6 +87,64 @@ QList<QWidget*> matrices(const PinConnector& connector)
 		}
 	}
 	return found;
+}
+
+//! A device with no view of its own, whose audio ports are the test model: all a device card needs to offer pins.
+class PinsEffectControls final : public EffectControls
+{
+public:
+	explicit PinsEffectControls(Effect* effect) : EffectControls{effect} {}
+	int controlCount() override { return 0; }
+	void saveSettings(QDomDocument&, QDomElement&) override {}
+	void loadSettings(const QDomElement&) override {}
+	QString nodeName() const override { return QStringLiteral("PinsEffectControls"); }
+	gui::EffectControlDialog* createView() override { return nullptr; }
+};
+
+class PinsEffect final : public Effect
+{
+public:
+	PinsEffect() : Effect{&s_descriptor, nullptr, nullptr}, m_controls{this}, m_ports{2, 2, false} {}
+	EffectControls* controls() override { return &m_controls; }
+	auto audioPortsModel() const -> const AudioPortsModel* override { return &m_ports; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Continue; }
+
+private:
+	PinsEffectControls m_controls;
+	TestAudioPortsModel m_ports;
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor PinsEffect::s_descriptor{
+	"zene-pins-test-effect", "Pins test effect", "", "Zene", 0x0100, Plugin::Type::Effect, nullptr, nullptr, nullptr};
+
+//! The device card's "Route ... audio pins" header button.
+QToolButton* pinsButton(const DeviceCard& card)
+{
+	for (auto* button : card.findChildren<QToolButton*>())
+	{
+		if (button->toolTip().startsWith(QStringLiteral("Route "))) { return button; }
+	}
+	return nullptr;
+}
+
+//! The workspace's windows, as the Pin Connector opened them.
+QList<QMdiSubWindow*> workspaceWindows()
+{
+	return getGUI()->mainWindow()->workspace()->findChildren<QMdiSubWindow*>();
+}
+
+//! The windows that exist now and did not in @a before.
+QList<QMdiSubWindow*> windowsOpenedSince(const QList<QMdiSubWindow*>& before)
+{
+	QList<QMdiSubWindow*> opened;
+	for (auto* window : workspaceWindows())
+	{
+		if (!before.contains(window)) { opened.append(window); }
+	}
+	return opened;
 }
 
 } // namespace
@@ -162,7 +228,58 @@ private slots:
 		QVERIFY(!model.directRouting().has_value());
 	}
 
+	/*! gui-1201 V17: the device card's pins button opened two windows - PinConnector already windows its own
+	 *  scroll area, and the card wrapped the connector in a second window, which left the first one blank beside
+	 *  the usable pins. The click must open one window, and the connector must be inside it. */
+	void theCardsPinsButtonOpensOneWindowHoldingTheConnector()
+	{
+		PinsEffect effect;
+		DeviceCard::Spec spec;
+		spec.title = QStringLiteral("Pins test effect");
+		spec.effect = &effect;
+		DeviceCard card{spec, {}};
+		QToolButton* button = pinsButton(card);
+		QVERIFY2(button != nullptr, "the card offers no pins button, so this proves nothing");
+
+		getGUI()->mainWindow()->show();
+		const QList<QMdiSubWindow*> before = workspaceWindows();
+		button->click();
+		QCoreApplication::processEvents();
+		const QList<QMdiSubWindow*> opened = windowsOpenedSince(before);
+
+		QCOMPARE(opened.size(), 1);
+		auto* connector = opened.first()->findChild<PinConnector*>();
+		QVERIFY2(connector != nullptr, "the one window the click opened does not hold the pin connector");
+		QVERIFY2(connector->isVisible(), "the pin connector is not on screen");
+		// A SubWindow that floats out leaves its frame hidden and shows the content as the window: capture that.
+		captureOpenedWindow(connector->window());
+		card.closeEditor();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(windowsOpenedSince(before).isEmpty(), "closing the card left a pins window behind");
+	}
+
 private:
+	//! With PINCONNECTOR_SHOT set to an absolute path, a PNG of the window the click opened (evidence for the report):
+	//! the product's own window.screenshot with window=active when that window has focus (the offscreen platform
+	//! keeps no active-window bookkeeping of its own), else the window's own grab(). Without it nothing is written.
+	void captureOpenedWindow(QWidget* window)
+	{
+		const QString path = qEnvironmentVariable("PINCONNECTOR_SHOT");
+		if (path.isEmpty()) { return; }
+		window->activateWindow();
+		QCoreApplication::processEvents();
+		if (QApplication::activeWindow() == window)
+		{
+			ControlRegistry::setReady(true);
+			const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+			ControlRegistry::setReady(false);
+			QVERIFY2(taken.ok, "window.screenshot refused");
+			return;
+		}
+		QVERIFY2(window->grab().save(path, "PNG"), "the window could not be written");
+	}
+
 	QTemporaryDir m_home;
 };
 

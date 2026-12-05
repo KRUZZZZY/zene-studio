@@ -18,6 +18,10 @@
  * cases skip there (QSKIP) rather than assert a behaviour the kernel does not
  * implement for euid 0.
  *
+ * The ownership half is here too (cluster new-p8-77): WHAT the step removes is
+ * taken from the run's own report, so a .wav another process puts in out_dir
+ * while the child renders is not this run's file and survives the undo.
+ *
  * Copyright (c) 2026 Zene Studio contributors
  *
  * This file is part of LMMS - https://lmms.io
@@ -39,9 +43,15 @@
 
 #include <QtTest>
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
 #include <QTemporaryDir>
 
 #ifdef Q_OS_UNIX
@@ -230,6 +240,118 @@ private slots:
 		QVERIFY2(takeActionRestoreFailure().isEmpty(), "a successful undo reported a failure");
 		QVERIFY2(!QFileInfo::exists(m_created), "undo did not remove the file the run created");
 		QCOMPARE(readBytes(m_replaced), m_original);
+	}
+
+	/*! The OWNERSHIP half of the same inverse (cluster new-p8-77): `created` is
+	 *  the set the run's own report names, never a before/after scan of out_dir.
+	 *  A .wav another process drops into out_dir while the child renders is not
+	 *  this run's file: it must survive the undo with its bytes intact, while the
+	 *  run's own two outputs go and the revision it overwrote comes back byte for
+	 *  byte - one honest step, no collateral damage.
+	 *
+	 *  Deterministic by construction: this test writes the report and the files,
+	 *  so nothing waits on a render, a child process or a clock. The seam is
+	 *  `completeMasteringRun`, the exported completion the child's finished()
+	 *  signal drives in production. */
+	void undoRemovesOnlyTheFilesTheRunReported()
+	{
+		QTemporaryDir out;
+		QTemporaryDir scratch;
+		QTemporaryDir elsewhere;
+		QVERIFY(out.isValid());
+		QVERIFY(scratch.isValid());
+		QVERIFY(elsewhere.isValid());
+		const QString outDir = out.path();
+
+		// A revision the directory already holds. The run overwrites it, so undo
+		// RESTORES it - it is not one of the files this run created.
+		const QString replaced = QDir(outDir).filePath(QStringLiteral("previous-master.wav"));
+		QVERIFY(writeBytes(replaced, QByteArrayLiteral("the revision before the run")));
+		QMap<QString, QByteArray> before;
+		ControlResult captureError;
+		QVERIFY2(captureMasteringWavDirectory(outDir, &before, &captureError),
+			qPrintable(captureError.errorMessage));
+
+		// What the child writes - the source render and one candidate - and, in
+		// the same directory while it renders, a wav ANOTHER process dropped
+		// there. The report names the first two and never the third.
+		const QString source = QDir(outDir).filePath(QStringLiteral("zene-master-source.wav"));
+		const QString candidate = QDir(outDir).filePath(QStringLiteral("01_streaming-14.wav"));
+		const QString foreign = QDir(outDir).filePath(QStringLiteral("somebody-elses-bounce.wav"));
+		// A path the report names that the run cannot own: not inside out_dir.
+		const QString outside = QDir(elsewhere.path()).filePath(QStringLiteral("not-yours.wav"));
+		QVERIFY(writeBytes(source, QByteArrayLiteral("the run's source render")));
+		QVERIFY(writeBytes(candidate, QByteArrayLiteral("the run's candidate")));
+		QVERIFY(writeBytes(replaced, QByteArrayLiteral("this run's revision")));
+		QVERIFY(writeBytes(foreign, QByteArrayLiteral("written by another process")));
+		QVERIFY(writeBytes(outside, QByteArrayLiteral("outside the run's directory")));
+
+		QJsonObject row;
+		row.insert(QStringLiteral("name"), QStringLiteral("streaming-14"));
+		row.insert(QStringLiteral("file"), candidate);
+		QJsonObject outsideRow;
+		outsideRow.insert(QStringLiteral("name"), QStringLiteral("not-yours"));
+		outsideRow.insert(QStringLiteral("file"), outside);
+		QJsonObject report;
+		report.insert(QStringLiteral("source_render_file"), source);
+		report.insert(QStringLiteral("candidate_count"), 2);
+		report.insert(QStringLiteral("render_count"), 1);
+		report.insert(QStringLiteral("candidates"), QJsonArray{row, outsideRow});
+		const QString reportPath = QDir(scratch.path()).filePath(QStringLiteral("report.json"));
+		QVERIFY(writeBytes(reportPath, QJsonDocument(report).toJson(QJsonDocument::Indented)));
+
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const quint64 stepBefore = journal->topStepSerial();
+
+		// The run in flight in the shape mastering.run leaves it: the captured
+		// before-state, the directory and the path its child writes the report
+		// to. The QProcess is the run's own - the completion hands it to the
+		// event loop.
+		auto* run = new MasteringPendingRun;
+		run->outDir = outDir;
+		run->reportPath = reportPath;
+		run->before = before;
+		run->process = new QProcess;
+		setMasteringPendingRun(run);
+		setMasteringRunState(QStringLiteral("running"));
+		completeMasteringRun(run, true, 0);  // takes ownership of run
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+		const QJsonObject lastRun = masteringLastRun();
+		QStringList created;
+		for (const QJsonValue& path : lastRun.value(QStringLiteral("created")).toArray())
+		{
+			created.append(path.toString());
+		}
+		QVERIFY2(!created.contains(foreign),
+			qPrintable(QStringLiteral("the run recorded a wav it did not write as one it created "
+				"(%1), so undo would delete another process's file (new-p8-77)").arg(foreign)));
+		QVERIFY2(!created.contains(outside),
+			qPrintable(QStringLiteral("the run claimed a file outside out_dir (%1)").arg(outside)));
+		QVERIFY2(created.contains(source), qPrintable(created.join(QStringLiteral(", "))));
+		QVERIFY2(created.contains(candidate), qPrintable(created.join(QStringLiteral(", "))));
+		QVERIFY2(!created.contains(replaced),
+			"a revision the run replaced is restored by undo, never removed");
+		QCOMPARE(lastRun.value(QStringLiteral("created_count")).toInt(), 2);
+		QVERIFY2(journal->topStepSerial() != stepBefore,
+			"the completed run recorded no undo step at all");
+		clearActionRestoreFailure();
+
+		// The one honest step.
+		journal->undo();
+
+		QVERIFY2(takeActionRestoreFailure().isEmpty(), "taking a run back reported a failure");
+		QVERIFY2(!QFileInfo::exists(source), qPrintable(source));
+		QVERIFY2(!QFileInfo::exists(candidate), qPrintable(candidate));
+		QVERIFY2(QFileInfo::exists(foreign),
+			"undo deleted a wav another process wrote into out_dir during the run (new-p8-77)");
+		QCOMPARE(readBytes(foreign), QByteArrayLiteral("written by another process"));
+		QVERIFY2(QFileInfo::exists(outside), qPrintable(outside));
+		QCOMPARE(readBytes(replaced), QByteArrayLiteral("the revision before the run"));
+
+		setMasteringLastRun(QJsonObject());
+		setMasteringRunState(QStringLiteral("idle"));
 	}
 };
 

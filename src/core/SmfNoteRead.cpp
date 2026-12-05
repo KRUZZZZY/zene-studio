@@ -286,7 +286,17 @@ bool readHeader(const QByteArray& bytes, SmfNoteRead* read)
 	read->format = be16(bytes, 8);
 	read->trackCount = be16(bytes, 10);
 	read->division = be16(bytes, 12);
-	if (read->format > 2) { return failWith(read, QStringLiteral("the MIDI file format %1 is not 0, 1 or 2").arg(read->format)); }
+	// A format 2 file is a set of independent sequences with a tick origin of their own: they do not play
+	// together, and any other format says nothing about how its tracks relate. This reader places every
+	// track of a file on ONE timeline, so only format 0 and format 1 - whose tracks share a tick origin -
+	// are read (new-p14-315). The interchange reader refuses the same files for the same reason
+	// (validateFormat, SmfInterchangeReader.cpp).
+	if (read->format > 1)
+	{
+		return failWith(read, QStringLiteral("the MIDI file is format %1; this reader places every track of a file "
+			"on one timeline and reads only format 0 and format 1 files, whose tracks share a tick origin")
+			.arg(read->format));
+	}
 	if (read->trackCount < 1 || read->trackCount > MaxTracks)
 	{
 		return failWith(read, QStringLiteral("the MIDI file declares %1 tracks").arg(read->trackCount));

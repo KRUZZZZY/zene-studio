@@ -102,6 +102,18 @@ auto hasSamplePayload(FILE* fd, unsigned dataLength) -> bool
 			static_cast<std::uint64_t>(fileEnd - dataStart);
 }
 
+//! A GF1 sample header declares its loop as byte offsets; after the 16-bit
+//! halving they are frame indices into that sample. The patch is untrusted
+//! input and Sample::render walks every frame index from the loop start up to
+//! the loop end on the render thread, reading the buffer at each one, so a loop
+//! that runs past the sample - or one that ends before it starts - is a read
+//! outside the buffer. Only a loop that fits the sample is used; any other
+//! leaves the Sample with its default loop, which is the whole sample.
+auto loopFitsSample(unsigned loopStart, unsigned loopEnd, f_cnt_t frames) -> bool
+{
+	return loopStart < loopEnd && loopEnd <= static_cast<unsigned>(frames);
+}
+
 //! The audio thread reads the patch state (m_patchFile and m_patchSamples)
 //! while it renders: playNoteImpl() checks the path and selectSample() picks
 //! a sample out of the bank. The engine's model-change guard is the contract
@@ -473,7 +485,7 @@ PatmanInstrument::LoadError PatmanInstrument::loadPatch(
 		auto psample = std::make_shared<Sample>(data, frames, sample_rate);
 		psample->setFrequency(root_freq / 1000.0f);
 
-		if( modes & MODES_LOOPING )
+		if( ( modes & MODES_LOOPING ) && loopFitsSample( loop_start, loop_end, frames ) )
 		{
 			psample->setLoopStartFrame( loop_start );
 			psample->setLoopEndFrame( loop_end );

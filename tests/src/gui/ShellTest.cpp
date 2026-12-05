@@ -52,13 +52,15 @@ QString hostOf(ShellPanel* frame)
 	return frame->parentWidget() != nullptr ? frame->parentWidget()->objectName() : QString();
 }
 
-//! A shell with a plain widget mounted in every panel, shown at a desktop size.
+//! A shell with a plain widget mounted in every panel, shown at a desktop size - or at @a size, which a test
+//! that needs a pop-out wholly on the screen needs: the offscreen screen is 800x800, so the desktop size
+//! overflows it and the fit moves a window that the desktop would have kept in place.
 struct World
 {
 	Shell shell;
 	QHash<QString, QPointer<QWidget>> content;
 
-	World()
+	explicit World(QSize size = QSize(1600, 1000))
 	{
 		for (const ShellPanelSpec& spec : ShellLayout::panels())
 		{
@@ -67,7 +69,7 @@ struct World
 			content.insert(spec.id, w);
 			shell.mount(spec.id, w);
 		}
-		shell.resize(1600, 1000);
+		shell.resize(size);
 		shell.show();
 	}
 };
@@ -316,9 +318,11 @@ private slots:
 	}
 
 	//! gui-1106: the header's pop-out click floats the Arranger in a window that opens exactly over its old place.
+	//! The shell is smaller than the screen, so the place leaves room for the window and the fit keeps it to the
+	//! pixel; a place that leaves none is fitted to the screen (ShellFloatButtonTest::aBottomRegionPopOutOpensFullyOnScreen).
 	void thePopOutClickFloatsTheArrangerOverItsOwnPlace()
 	{
-		World world;
+		World world(QSize(640, 480));
 		ShellPanel* frame = world.shell.panel(QStringLiteral("arranger"));
 		const QRect was(frame->mapToGlobal(QPoint(0, 0)), Shell::floatSize(frame));
 		frame->findChild<QToolButton*>(QStringLiteral("panelFloat"))->click();
@@ -383,9 +387,12 @@ private slots:
 		QVERIFY(!world.shell.isDetached(id));
 	}
 
+	//! The dropped window opens at the drop, minus the grip the header was held by. The shell is smaller than the
+	//! screen and the drop is inside it, so the place leaves room and the screen fit keeps the window where it
+	//! was dropped instead of moving it back in.
 	void draggingAHeaderOutFloatsThePanelWhereItIsDropped()
 	{
-		World world;
+		World world(QSize(640, 480));
 		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
 		ShellPanel* frame = world.shell.panel(QStringLiteral("inspector"));
 		ShellTearOff* tear = tearOffOf(frame);
@@ -395,7 +402,7 @@ private slots:
 		tear->move(start + QPoint(20, 0));  // past the drag distance, still on the header
 		QCOMPARE(tear->drag(), ShellTearOff::Drag::Tearing);
 		QVERIFY(tear->previewText().contains(QStringLiteral("Keep dragging")));
-		const QPoint drop = frame->mapToGlobal(QPoint(frame->width() + 300, 200));
+		const QPoint drop = frame->mapToGlobal(QPoint(frame->width() + 100, 100));
 		tear->move(drop);
 		QVERIFY(tear->previewText().contains(QStringLiteral("Release to float")));
 		tear->release(drop);

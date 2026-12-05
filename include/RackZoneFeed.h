@@ -105,7 +105,8 @@ private:
 	auto chainsUsed(const PlayHandleList& handles, std::size_t frames) const -> std::uint64_t;
 	//! Silences @a scratch and renders @a chain's notes into it; false when nothing was rendered.
 	auto renderChain(int chain, const PlayHandleList& handles, std::span<SampleFrame> scratch) -> bool;
-	//! Adds one claimed note: its zone's sample, or its own buffer. True when something was added.
+	//! Adds one claimed note: its zone's sample, or its own buffer; a note that is not sounding adds nothing.
+	//! True when something was added.
 	auto addNote(PlayHandle* handle, const RackZoneNote& note, const RackZone& zone, std::span<SampleFrame> scratch)
 		-> bool;
 	void deliver(int chain, std::span<const SampleFrame> block);

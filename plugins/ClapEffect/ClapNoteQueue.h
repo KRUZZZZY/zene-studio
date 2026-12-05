@@ -171,33 +171,58 @@ public:
 	}
 
 	//! Consumer only. @returns false when the queue is empty
+	//!
+	//! Slots claimed before the last reset() are forgotten as they come out:
+	//! one producer may still have been filling its slot when reset() ran, so
+	//! reset() cannot drain past it and leaves the rest to the consumer here.
+	//! Bounded: at most a ring's worth of positions lie behind the horizon.
 	auto pop(NoteEventIn* event) -> bool
 	{
-		return dequeue(event) || popDeferredRelease(event);
+		while (dequeue(event))
+		{
+			if (!m_discarding) { return true; }
+			m_discarding = m_dequeue.load(std::memory_order_relaxed) != m_discardEnd;
+		}
+		return popDeferredRelease(event);
 	}
 
 	//! Main thread only, and only while the audio thread cannot be popping
 	//! (prepare() calls it): forget everything queued.
+	//!
+	//! The PRODUCERS may still be running: live MIDI input reaches push() from
+	//! its own thread without the engine's change lock (InstrumentTrack::
+	//! processInEvent). So nothing here rewrites a slot's sequence or the
+	//! indices under a producer (cluster 1894: a push that claimed its slot
+	//! before such a rewrite published it after, a lap out of step with the
+	//! indices). Instead every position claimed so far - m_enqueue now - is the
+	//! horizon: pop() discards each slot before it as it is published, so a
+	//! push that completed behind a slot another producer has reserved but not
+	//! yet filled is forgotten too, and so is that reserved slot's late event.
+	//! A push that claims after this point is not held back by the horizon
+	//! (one that lands while the drain runs may go with it). The drain takes
+	//! what is already published, and the deferred releases, now; it is bounded
+	//! even if a producer keeps pushing: one pass of the ring, every
+	//! deferred-release flag, and the pop that settles them.
 	void reset()
 	{
-		for (std::size_t i = 0; i < m_cells.size(); ++i)
-		{
-			m_cells[i].sequence.store(static_cast<std::uint32_t>(i),
-				std::memory_order_relaxed);
-		}
-		m_enqueue.store(0, std::memory_order_relaxed);
-		m_dequeue.store(0, std::memory_order_relaxed);
-		for (auto& word : m_deferred) { word.store(0, std::memory_order_relaxed); }
-		m_outstandingReleases.store(0, std::memory_order_relaxed);
-		m_handedOut = 0;
+		m_discardEnd = m_enqueue.load(std::memory_order_acquire);
+		m_discarding = m_dequeue.load(std::memory_order_relaxed) != m_discardEnd;
+		NoteEventIn discarded;
+		for (std::size_t i = 0; i < kResetDrainBound && pop(&discarded); ++i) {}
 	}
 
 private:
+	//! Test seam (ClapNoteQueueTest): drives claim() and publish() one at a time, so a reset() can be put
+	//! between a producer's two halves deterministically, without threads.
+	friend struct NoteQueueTestAccess;
+
 	static constexpr std::uint32_t kMask =
 		static_cast<std::uint32_t>(kNoteQueueCapacity) - 1;
 	//! one deferred-release flag per (kind, channel, key): off and choke, 16 x 128
 	static constexpr std::size_t kKeysPerKind = 16 * 128;
 	static constexpr std::size_t kDeferredWords = 2 * kKeysPerKind / 32;
+	//! reset()'s pops: a full ring, then every deferred release, then the settling pop
+	static constexpr std::size_t kResetDrainBound = kNoteQueueCapacity + 2 * kKeysPerKind + 1;
 	static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
 	static auto isRelease(const NoteEventIn& event) -> bool
@@ -252,6 +277,15 @@ private:
 
 	auto enqueue(const NoteEventIn& event) -> bool
 	{
+		std::uint32_t position = 0;
+		if (!claim(&position)) { return false; }
+		publish(position, event);
+		return true;
+	}
+
+	//! Any producer, first half of a push: reserve the next slot. @returns false when the ring is full.
+	auto claim(std::uint32_t* claimed) -> bool
+	{
 		auto position = m_enqueue.load(std::memory_order_relaxed);
 		while (true)
 		{
@@ -264,8 +298,7 @@ private:
 				if (m_enqueue.compare_exchange_weak(position, position + 1,
 						std::memory_order_relaxed))
 				{
-					cell.event = event;
-					cell.sequence.store(position + 1, std::memory_order_release);
+					*claimed = position;
 					return true;
 				}
 			}
@@ -278,6 +311,15 @@ private:
 				position = m_enqueue.load(std::memory_order_relaxed);
 			}
 		}
+	}
+
+	//! The producer that claimed @a position, second half of a push: store the event and hand the
+	//! slot to the consumer.
+	void publish(std::uint32_t position, const NoteEventIn& event)
+	{
+		auto& cell = m_cells[position & kMask];
+		cell.event = event;
+		cell.sequence.store(position + 1, std::memory_order_release);
 	}
 
 	auto dequeue(NoteEventIn* event) -> bool
@@ -326,6 +368,10 @@ private:
 	std::atomic<std::uint32_t> m_outstandingReleases{0};
 	//! consumer only: deferred releases popped since the last settle
 	std::uint32_t m_handedOut = 0;
+	//! consumer only: m_enqueue when reset() last ran - slots before it are forgotten
+	std::uint32_t m_discardEnd = 0;
+	//! consumer only: m_dequeue has not yet reached m_discardEnd
+	bool m_discarding = false;
 };
 
 } // namespace lmms::clap

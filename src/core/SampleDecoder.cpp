@@ -53,12 +53,16 @@ std::atomic<std::uint64_t> s_fullDecodeCallsForTesting{0};
 std::atomic<std::uint64_t> s_limitedDecodeCallsForTesting{0};
 std::atomic<bool> s_failNextOggReadForTesting{false};
 std::atomic<int> s_oggCloseCallsForTesting{0};
+std::atomic<std::int64_t> s_oggLargestReadRequestForTesting{0};
 #endif
 
 using Decoder = std::optional<SampleDecoder::Result> (*)(const QString&);
 
 auto decodeSampleSF(const QString& audioFile) -> std::optional<SampleDecoder::Result>;
 auto decodeSampleDS(const QString& audioFile) -> std::optional<SampleDecoder::Result>;
+auto boundedFrameCount(double maxSeconds, double sampleRate) -> std::optional<std::int64_t>;
+auto renderDrumSynth(const QString& audioFile, double maxSeconds, std::int64_t& totalFrames)
+	-> std::optional<SampleDecoder::Result>;
 #ifdef LMMS_HAVE_OGGVORBIS
 auto decodeSampleOggVorbis(const QString& audioFile) -> std::optional<SampleDecoder::Result>;
 #endif
@@ -104,14 +108,24 @@ auto oggVorbisCallbacks() -> const ov_callbacks&
 	return s_callbacks;
 }
 
+//! The most frames one ov_read_float call is asked for. ov_read_float takes an int, so asking for the
+//! whole length of a long file (more than INT_MAX frames) narrowed to a wrong or negative request.
+//! libvorbisfile hands back at most one decoded block per call anyway.
+constexpr std::int64_t MaxOggReadFrames = 4096;
+
 //! Reads from an Ogg Vorbis file. ov_read_float hands back PLANAR data: output[c][i] is channel
 //! c's i-th frame. The test seam makes the next read report an error, the way a corrupt file does.
-auto oggReadFloat(OggVorbis_File* file, float*** output, std::size_t length) -> long
+auto oggReadFloat(OggVorbis_File* file, float*** output, std::int64_t length) -> long
 {
+	length = std::min(length, MaxOggReadFrames);
 #ifdef LMMS_TESTING
 	if (s_failNextOggReadForTesting.exchange(false)) { return -1; }
+	if (length > s_oggLargestReadRequestForTesting.load(std::memory_order_relaxed))
+	{
+		s_oggLargestReadRequestForTesting.store(length, std::memory_order_relaxed);
+	}
 #endif
-	return ov_read_float(file, output, length, nullptr);
+	return ov_read_float(file, output, static_cast<int>(length), nullptr);
 }
 
 //! Releases libvorbisfile's decoder state when the decoder returns - the error paths too. The
@@ -176,6 +190,15 @@ auto decodeSampleSF(const QString& audioFile) -> std::optional<SampleDecoder::Re
 
 auto decodeSampleDS(const QString& audioFile) -> std::optional<SampleDecoder::Result>
 {
+	auto totalFrames = std::int64_t{0};
+	return renderDrumSynth(audioFile, 0.0, totalFrames);
+}
+
+//! Renders a DrumSynth file. With maxSeconds > 0 only that leading window is rendered and allocated (the
+//! synthesiser stops after the covering blocks); totalFrames receives the file's full length either way.
+auto renderDrumSynth(const QString& audioFile, double maxSeconds, std::int64_t& totalFrames)
+	-> std::optional<SampleDecoder::Result>
+{
 	// Populated by DrumSynth::GetDSFileSamples
 	int_sample_t* dataPtr = nullptr;
 
@@ -190,13 +213,24 @@ auto decodeSampleDS(const QString& audioFile) -> std::optional<SampleDecoder::Re
 
 	auto ds = DrumSynth{};
 	const auto engineRate = engine->outputSampleRate();
-	const auto frames = ds.GetDSFileSamples(audioFile, dataPtr, DEFAULT_CHANNELS, engineRate);
+	auto maxFrames = std::int64_t{0}; // 0: the whole file
+	if (maxSeconds > 0.0)
+	{
+		const auto window = boundedFrameCount(maxSeconds, static_cast<double>(engineRate));
+		if (!window) { return std::nullopt; }
+		maxFrames = *window;
+	}
+	const auto frames = ds.GetDSFileSamples(audioFile, dataPtr, DEFAULT_CHANNELS, engineRate, maxFrames);
 	const auto data = std::unique_ptr<int_sample_t[]>{dataPtr}; // NOLINT, we have to use a C-style array here
 
 	if (frames <= 0 || !data) { return std::nullopt; }
+	totalFrames = frames;
 
-	auto result = std::vector<SampleFrame>(frames);
-	src_short_to_float_array(data.get(), &result[0][0], frames * DEFAULT_CHANNELS);
+	// The buffer holds whole synthesiser blocks; keep exactly the window (or everything when unbounded).
+	const auto stored = static_cast<std::int64_t>(DrumSynth::renderedFrameCount(frames, maxFrames));
+	const auto kept = static_cast<std::size_t>(maxFrames > 0 ? std::min(stored, maxFrames) : stored);
+	auto result = std::vector<SampleFrame>(kept);
+	src_short_to_float_array(data.get(), &result[0][0], kept * DEFAULT_CHANNELS);
 
 	return SampleDecoder::Result{std::move(result), static_cast<int>(engineRate)};
 }
@@ -233,7 +267,7 @@ auto decodeSampleOggVorbis(const QString& audioFile) -> std::optional<SampleDeco
 
 	while (true)
 	{
-		auto samplesRead = oggReadFloat(&vorbisFile, &output, static_cast<std::size_t>(numSamples));
+		auto samplesRead = oggReadFloat(&vorbisFile, &output, numSamples);
 
 		if (samplesRead < 0) { return std::nullopt; }
 		else if (samplesRead == 0) { break; }
@@ -417,18 +451,11 @@ auto SampleDecoder::decodeLimited(const QString& audioFile, double maxSeconds) -
 #ifdef LMMS_HAVE_OGGVORBIS
 	if (auto r = boundedOggVorbis(audioFile, maxSeconds)) { return r; }
 #endif
-	// DrumSynth renders the whole file; cut it to the window.
-	auto whole = decodeSampleDS(audioFile);
-	if (!whole) { return std::nullopt; }
-	const auto total = static_cast<std::int64_t>(whole->data.size());
-	const auto maxFrames = boundedFrameCount(maxSeconds, static_cast<double>(whole->sampleRate));
-	if (!maxFrames) { return std::nullopt; }
-	if (total > *maxFrames)
-	{
-		whole->data.resize(static_cast<std::size_t>(*maxFrames));
-		whole->data.shrink_to_fit();
-	}
-	return BoundedResult{std::move(*whole), total};
+	// DrumSynth is synthesised: it renders and allocates only the window, and reports the full length.
+	auto total = std::int64_t{0};
+	auto window = renderDrumSynth(audioFile, maxSeconds, total);
+	if (!window) { return std::nullopt; }
+	return BoundedResult{std::move(*window), total};
 }
 
 #ifdef LMMS_TESTING
@@ -465,6 +492,16 @@ void SampleDecoder::resetOggCloseCountForTesting()
 auto SampleDecoder::oggCloseCountForTesting() -> int
 {
 	return s_oggCloseCallsForTesting.load(std::memory_order_relaxed);
+}
+
+void SampleDecoder::resetOggLargestReadRequestForTesting()
+{
+	s_oggLargestReadRequestForTesting.store(0, std::memory_order_relaxed);
+}
+
+auto SampleDecoder::oggLargestReadRequestForTesting() -> std::int64_t
+{
+	return s_oggLargestReadRequestForTesting.load(std::memory_order_relaxed);
 }
 #endif // LMMS_TESTING
 

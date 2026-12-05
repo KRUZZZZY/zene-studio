@@ -1144,8 +1144,12 @@ after merging `050/m0-train-26`, 2026-11-12): `record.midi_capture_commit` adds 
 
 **Q050-183.1** (running audio output and test tone, 2026-11-16): `audio.test_tone` and `audio.test_tone_stop` add two `not_mutating` rows (session audio, not the project) - `rows=944 true_inverse=465 snapshot=42 irreversible=25 not_mutating=412`.
 
+**Q050-211** (step input and recording in the note editor, 2026-11-26): `note.step_input` adds one `true_inverse` row (one MidiClip journal checkpoint per step; the step cursor it advances is edit state, not saved); live recording adds `note.record_on` and `note.record_off` (`true_inverse`, the take's one checkpoint taken by its first note) and `note.record_end` (`not_mutating`, it ends a take and changes no note) - `rows=948 true_inverse=468 snapshot=42 irreversible=25 not_mutating=413` in the block's reference configuration. This lane's build has the wasm sandbox off, so it measures 939 rows = 467 + 39 + 25 + 408, which is the published block less the nine `wasm.*` rows the configuration line names.
+
+**gui-1129** (a layer zone's key and velocity ranges edited from its row, 2026-11-29): `rack.layer_zone_set` adds one `true_inverse` row (one Layers journal checkpoint per edit, taken before the zone is written back) - `rows=949 true_inverse=469 snapshot=42 irreversible=25 not_mutating=413` in the block's reference configuration; a build with the wasm sandbox off, like this lane's, measures 940 rows = 468 + 39 + 25 + 408.
+
 <!-- A16-HISTOGRAM-BEGIN
-     measured: rows=944 true_inverse=465 snapshot=42 irreversible=25 not_mutating=412
+     measured: rows=949 true_inverse=469 snapshot=42 irreversible=25 not_mutating=413
      configuration: telemetry.status wasm.load session.get_state stem.get_state app.update_check_get
      option telemetry.status rows=2 not_mutating=2
      option wasm.load rows=9 true_inverse=1 snapshot=3 not_mutating=5
@@ -2856,7 +2860,12 @@ back. Safe-start mode covers it, with a MARKER and one load-time predicate:
   interface shows, offers, accepts or clears it** — an unclean exit skips third-party plugin
   instances on the next launch, the offer of a normal start is printed on stderr and held on the
   control surface, and there is no dialog, banner, menu item or toolbar button for any of it.
-  `docs/KNOWN-LIMITATIONS.md` carries the same sentence.
+  `docs/KNOWN-LIMITATIONS.md` carries the same sentence. *(Updated 2026-11-29, cluster gui-1129: the
+  offer alone is now a NON-MODAL startup notice — `gui::showSafeStartNotice`,
+  `include/SafeStartPrompt.h`, on the main window before any project is loaded, its two buttons the
+  session switch, `safestart.get_state`'s `offer.shown` reporting that it was displayed, and an
+  agent instance offered it too because nothing waits for a click; the rest of the sentence still
+  holds. See `docs/KNOWN-LIMITATIONS.md` for the live entry.)*
 - **The proof is registered, in two binaries:** `SafeStartTest` (`tests/src/core/SafeStartTest.cpp`)
   raises a REAL signal in a forked child (and SIGKILL, which no handler can catch) and shows the next
   launch reading the crashed session's own record, with the negative control that a clean exit leaves

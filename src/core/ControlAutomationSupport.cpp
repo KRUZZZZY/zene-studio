@@ -307,10 +307,53 @@ bool addressableParameterForModel(const AutomatableModel* model, ParameterAddres
 	return false;
 }
 
+bool automationClipIsUnsaved(const AutomationClip* clip)
+{
+	const Track* track = clip == nullptr ? nullptr : clip->getTrack();
+	return track != nullptr && track->type() == Track::Type::HiddenAutomation;
+}
+
+ControlResult unsavedAutomationClipRefusal(const QString& parameterId)
+{
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("%1's automation clip is on the song's hidden global automation track, which the "
+			"project file does not save, so this edit would be lost on save. Write a point with "
+			"automation.add_point first: it moves the curve onto a regular automation track.")
+			.arg(parameterId));
+}
+
+namespace
+{
+
+/*! Seeds \a clip (empty, on a saved track) with everything \a source holds: its points, shape and
+ *  flags through the clip's own XML, and every live target it automates. The source keeps its own
+ *  state, so undoing the move leaves it exactly as it was. */
+void copyClipState(AutomationClip* source, AutomationClip* clip)
+{
+	QDomDocument doc;
+	QDomElement element = doc.createElement(QStringLiteral("automationclip"));
+	doc.appendChild(element);
+	source->saveSettings(doc, element);
+	// The targets are bound live below; a saved id would only wait to be resolved.
+	for (QDomElement object = element.firstChildElement(QStringLiteral("object")); !object.isNull();
+		object = element.firstChildElement(QStringLiteral("object")))
+	{
+		element.removeChild(object);
+	}
+	clip->loadSettings(element);
+	for (const QPointer<AutomatableModel>& object : source->objects())
+	{
+		if (object != nullptr) { clip->addObject(object, true); }
+	}
+}
+
+} // namespace
+
 AutomationClip* automationClipForModel(AutomatableModel* model, bool* created, ControlResult* error)
 {
 	*created = false;
-	if (AutomationClip* existing = existingAutomationClip(model)) { return existing; }
+	AutomationClip* existing = existingAutomationClip(model);
+	if (existing != nullptr && !automationClipIsUnsaved(existing)) { return existing; }
 
 	Song* song = Engine::getSong();
 	Track* track = song == nullptr ? nullptr : Track::create(Track::Type::Automation, song);
@@ -323,9 +366,19 @@ AutomationClip* automationClipForModel(AutomatableModel* model, bool* created, C
 			QStringLiteral("the engine could not create an automation track for this parameter"));
 		return nullptr;
 	}
-	// Binding the model seeds the clip with one node at tick 0 holding the
-	// model's current value: the engine's own convention (AutomationClip::addObject).
-	clip->addObject(model, false);
+	if (existing != nullptr)
+	{
+		// The model's curve lives on the hidden global track, which is not saved: carry it onto the
+		// saved track. A clip on a regular track takes priority over a global one, so the unsaved
+		// clip stays as the state an undo returns to.
+		copyClipState(existing, clip);
+	}
+	else
+	{
+		// Binding the model seeds the clip with one node at tick 0 holding the
+		// model's current value: the engine's own convention (AutomationClip::addObject).
+		clip->addObject(model, false);
+	}
 	*created = true;
 	return clip;
 }

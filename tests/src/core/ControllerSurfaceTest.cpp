@@ -23,7 +23,13 @@
  */
 
 #include <QDomDocument>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <limits>
@@ -32,6 +38,7 @@
 
 #include "AutomatableModel.h"
 #include "AudioEngine.h"
+#include "ConfigManager.h"
 #include "Controller.h"
 #include "ControllerConnection.h"
 #include "ControllerSurface.h"
@@ -126,6 +133,10 @@ public:
 //! tests remove it again.
 const QString kTemplate = QStringLiteral("zene-surface-selftest");
 
+//! A second name, for the template whose bindings cannot resolve in this
+//! project (the case controller.template_list reports as 'missing').
+const QString kUnresolvableTemplate = QStringLiteral("zene-surface-unresolvable");
+
 } // namespace
 
 class ControllerSurfaceTest : public QObject
@@ -148,6 +159,7 @@ private slots:
 		// the user's config dir, and a leftover file would show up in the next
 		// run's template list.
 		ControllerSurface::instance().removeTemplate(kTemplate);
+		ControllerSurface::instance().removeTemplate(kUnresolvableTemplate);
 		Engine::destroy();
 	}
 
@@ -550,6 +562,104 @@ private slots:
 			.bindings.isEmpty());
 	}
 
+	/*! Luna cluster new-p8-1: controller.template_apply's description says the
+	 *  project is marked modified ("This creates project state (the model's
+	 *  <connection> element), so the project is marked modified"), and the
+	 *  handler itself never calls setModified() - so a reading of
+	 *  ControlCommandsControllerTemplates.cpp alone looks as though new bindings
+	 *  can land on a clean project, and a save or a quit then drops them without
+	 *  a dirty-project warning. The marking lives where the write does:
+	 *  ControllerSurface::applyTemplate marks the Song modified once it has bound
+	 *  a control. This drives the REAL command from a clean project and checks
+	 *  the flag the quit prompt reads. */
+	void ApplyingATemplateMarksTheProjectModified()
+	{
+		// The template store hangs off the working directory, which can sit on a
+		// read-only mount; keep this case's template in a directory of its own and
+		// put the previous one back on every return path (the ControlChainPresetTest
+		// pattern for the stores beside it).
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
+		ControllerSurface& surface = ControllerSurface::instance();
+		surface.removeTemplate(kTemplate);
+
+		FloatModel knob(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Applying Knob"));
+		QVERIFY(bindThroughMidiLearn(&knob, 7, 40) != nullptr);
+		QVERIFY(surface.saveTemplate(kTemplate));
+
+		Song* song = Engine::getSong();
+		// A clean project. setModified(bool) is private; noteProjectSaved() is
+		// the product's own "this file holds everything" path - a save.
+		song->noteProjectSaved(QString());
+		QVERIFY2(!song->isModified(), "the project did not start clean");
+
+		const ControlResult applied = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.template_apply"),
+			{{QStringLiteral("name"), kTemplate}});
+		QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+		QVERIFY2(applied.result.value(QStringLiteral("bound")).toInt() >= 1,
+			qPrintable(QStringLiteral("bound=%1")
+				.arg(applied.result.value(QStringLiteral("bound")).toInt())));
+		QVERIFY2(song->isModified(),
+			"controller.template_apply bound a control and left the project clean: saving or "
+			"quitting would drop the new <connection> without a dirty-project warning");
+
+		QVERIFY(surface.removeTemplate(kTemplate));
+	}
+
+	/*! The other half of the same flag: applying a template whose every target
+	 *  is gone changes no project state, so a clean project must stay clean. The
+	 *  marking is the surface's `created > 0` branch, not an unconditional "a
+	 *  command ran", which is what makes `skipped` honest. */
+	void ATemplateThatBindsNothingLeavesTheProjectClean()
+	{
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
+		ControllerSurface& surface = ControllerSurface::instance();
+		surface.removeTemplate(kUnresolvableTemplate);
+
+		// A template saved against another project: controller.template_list
+		// reports its binding as 'missing' here, and applying it binds nothing.
+		ControllerTemplate elsewhere;
+		elsewhere.name = kUnresolvableTemplate;
+		ControllerTemplateBinding binding;
+		binding.channel = 3;
+		binding.controller = 21;
+		binding.targetName = QStringLiteral("no such control in this project");
+		elsewhere.bindings.append(binding);
+		QFile file(surface.templatePathFor(kUnresolvableTemplate));
+		QVERIFY(QDir().mkpath(ControllerSurface::templateDirectory()));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		QVERIFY(file.write(QJsonDocument(elsewhere.toJson()).toJson(QJsonDocument::Compact)) > 0);
+		file.close();
+
+		Song* song = Engine::getSong();
+		song->noteProjectSaved(QString());
+		QVERIFY2(!song->isModified(), "the project did not start clean");
+
+		const ControlResult applied = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.template_apply"),
+			{{QStringLiteral("name"), kUnresolvableTemplate}});
+		QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+		QCOMPARE(applied.result.value(QStringLiteral("bound")).toInt(), 0);
+		QCOMPARE(applied.result.value(QStringLiteral("skipped")).toInt(), 1);
+		QVERIFY2(!song->isModified(),
+			"a template that bound nothing marked the project modified");
+
+		QVERIFY(surface.removeTemplate(kUnresolvableTemplate));
+	}
+
 	/*! The surface flags survive the project's own serialisation: they are
 	 *  written into the model's <connection> element by
 	 *  MidiController::saveSettings, which is why they are project state and
@@ -586,6 +696,42 @@ private slots:
 		QVERIFY(restored->feedbackEnabled());
 		QCOMPARE(restored->midiPort().inputChannel(), 7);
 		QCOMPARE(restored->midiPort().inputController(), 22);
+	}
+
+	/*! controller.soft_takeover records a PAIRED COMMAND inverse (the crash.enable /
+	 *  crash.disable shape), so control.undo restores the captured flag and target
+	 *  instead of refusing and leaving the record as the newest transaction. A second
+	 *  control.undo reverses the first (the inverse records its own transaction). */
+	void SoftTakeoverChangesAreUndoneByControlUndo()
+	{
+		FloatModel knob(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Undo Knob"));
+		MidiController* controller = bindThroughMidiLearn(&knob, 12, 41);
+		QVERIFY(controller != nullptr);
+		controller->setSoftTakeoverEnabled(true);
+		controller->setSoftTakeoverTarget(0.6f);
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString name = knob.fullDisplayName();
+		const ControlResult changed = registry->invoke(QStringLiteral("controller.soft_takeover"),
+			{{QStringLiteral("control"), name}, {QStringLiteral("enabled"), false},
+				{QStringLiteral("target"), 0.2}});
+		QVERIFY2(changed.ok, qPrintable(changed.errorMessage));
+		QVERIFY(!controller->softTakeoverEnabled());
+		QCOMPARE(controller->softTakeoverTarget(), 0.2f);
+
+		const ControlResult undone = registry->invoke(QStringLiteral("control.undo"), {});
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(controller->softTakeoverEnabled(), "control.undo must restore the captured flag");
+		QCOMPARE(controller->softTakeoverTarget(), 0.6f);
+		QCOMPARE(undone.result.value(QStringLiteral("undone_command")).toString(),
+			QStringLiteral("controller.soft_takeover"));
+
+		// The undo is itself a recorded command: undoing it re-applies the change.
+		const ControlResult redone = registry->invoke(QStringLiteral("control.undo"), {});
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QVERIFY(!controller->softTakeoverEnabled());
+		QCOMPARE(controller->softTakeoverTarget(), 0.2f);
 	}
 
 	/*! Two bound controls that share a fullDisplayName() are AMBIGUOUS, and an

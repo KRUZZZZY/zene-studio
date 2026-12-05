@@ -51,7 +51,8 @@ class ValueBuffer;
  *  skipped wholesale and every read below returns exactly what the mixer read before, so an older project
  *  renders bit for bit. Saved as <postinserts> under the channel only while it holds devices.
  *  Its latency is added to the channel's output in the PDC graph. The sidechain and record taps keep
- *  their places (before these devices); a feedback send keeps the pre-fader snapshot it always carried. */
+ *  their places (before these devices); a feedback send snapshots what an ordinary send of its kind reads
+ *  (postinserts::writeFeedback) and carries the baked flag with it. */
 class LMMS_EXPORT PostFaderInserts
 {
 public:
@@ -94,14 +95,18 @@ inline bool isTarget(const QString& id) { return id.endsWith(QStringLiteral("/po
 inline QString channelOf(const QString& target) { return target.left(target.size() - 5); }
 
 //! The fader gain to apply for @a sender through @a route (nullptr: the master's own output): 1 when the
-//! sender's inserts baked it this period (except a feedback send, whose snapshot is pre-fader), else the
-//! fader's value - the read the mixer always made.
+//! sender's inserts baked it this period (for a feedback send: when its committed snapshot was baked), else
+//! the fader's value - the read the mixer always made.
 LMMS_EXPORT float faderValue(const MixerChannel& sender, const MixerRoute* route);
 //! The same for the fader's sample-exact buffer: nullptr when baked.
 LMMS_EXPORT ValueBuffer* faderBuffer(MixerChannel& sender, const MixerRoute* route);
 //! What @a route takes from @a sender: its buffer, or the kept pre-fader signal for a pre-fader send of a
 //! baked period.
 LMMS_EXPORT const SampleFrame* sendSource(const MixerChannel& sender, const MixerRoute& route);
+//! Audio thread (@a sender's worker, after its post-fader inserts ran): write this period's snapshot to each
+//! of its feedback sends - the baked output, or the kept pre-fader copy for a pre-fader send - with the
+//! baked flag the receiver reads next period. Allocates nothing, locks nothing.
+LMMS_EXPORT void writeFeedback(MixerChannel& sender, f_cnt_t frames);
 
 } // namespace postinserts
 

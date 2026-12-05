@@ -26,7 +26,11 @@
  *  arranger can inherit from the saved UI settings) answered success and changed nothing, so the menu
  *  closed with no sign of why. Like zoom_back / zoom_forward with nothing to walk, a step zoom already at
  *  the end it steps toward is now refused, and the menu floats the reason. A step that still moves (even
- *  one clamped onto the bound), a zero step and a pixels_per_bar zoom to the current value stay successes. */
+ *  one clamped onto the bound), a zero step and a pixels_per_bar zoom to the current value stay successes.
+ *
+ *  gui-1201-menu-navigate-zoom-back: the same refusal must reach the screen in an agent instance that has a
+ *  visible window (--control-socket next to a display): a notice is read, not answered. Where no window can
+ *  show it (offscreen, a tool embedding the registry) the refusal stays in the log, as before. */
 
 #include <QtTest>
 
@@ -36,6 +40,7 @@
 #include <QMenu>
 #include <QMenuBar>
 
+#include "ArrangerZoom.h"
 #include "AutomatableModel.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -87,6 +92,47 @@ QAction* navigateAction(const QString& text)
 	return nullptr;
 }
 
+//! A view that was never zoomed: nothing to walk back to, nothing to walk forward to. Asserted, not assumed,
+//! so a case that starts after another one's zoom fails loudly instead of testing a different state (the
+//! walks are process-wide, ArrangerZoom.cpp, and the cases below zoom).
+void requireFreshZoomWalk()
+{
+	QCOMPARE(arrangerzoom::historySize(), 0);
+	QCOMPARE(arrangerzoom::forwardSize(), 0);
+}
+
+/*! The finding's session: an agent drove this instance (--control-socket), so nobody can answer a dialog,
+ *  but it runs on a display, so a notice can be read. Restores both flags however the case ends. */
+struct AgentOnADisplay
+{
+	AgentOnADisplay() :
+		m_headless(ControlRegistry::instance()->isHeadless()),
+		m_display(ControlRegistry::instance()->isDisplayAvailable())
+	{
+		ControlRegistry::instance()->setHeadless(true);
+		ControlRegistry::instance()->setDisplayAvailable(true);
+	}
+	~AgentOnADisplay()
+	{
+		ControlRegistry::instance()->setHeadless(m_headless);
+		ControlRegistry::instance()->setDisplayAvailable(m_display);
+	}
+
+private:
+	bool m_headless;
+	bool m_display;
+};
+
+//! Trigger @a text's Navigate entry and answer what it floated.
+QString triggerNavigate(const QString& text)
+{
+	QAction* action = navigateAction(text);
+	if (action == nullptr) { return QStringLiteral("<no such Navigate entry: %1>").arg(text); }
+	action->trigger();
+	QCoreApplication::processEvents();
+	return floated();
+}
+
 } // namespace
 
 class ArrangerZoomBoundTest : public QObject
@@ -113,6 +159,52 @@ private slots:
 	}
 
 	void init() { closeFloats(); }
+
+	//! The finding's repro: a fresh view has no earlier zoom, and an agent instance with a visible window
+	//! (--control-socket on a display) must see Navigate > Zoom Back refuse out loud (gui-1201). Declared
+	//! before the cases below so the walk starts empty; requireFreshZoomWalk keeps that honest.
+	void zoomBackWithoutHistoryFloatsItsRefusalInAVisibleAgentRun()
+	{
+		requireFreshZoomWalk();
+		AgentOnADisplay agentRun;
+		IntModel* model = m_editor->zoomingModel();
+		const int before = model->value();
+		const QString shown = triggerNavigate(QObject::tr("Zoom Back"));
+		QCOMPARE(model->value(), before);
+		QVERIFY2(shown.contains(QStringLiteral("no earlier zoom")),
+			qPrintable(QStringLiteral("a visible agent run floated '%1'").arg(shown)));
+	}
+
+	//! The other side of the same walk, so the siblings of the refused step stay consistent.
+	void zoomForwardWithoutHistoryFloatsItsRefusalInAVisibleAgentRun()
+	{
+		requireFreshZoomWalk();
+		AgentOnADisplay agentRun;
+		IntModel* model = m_editor->zoomingModel();
+		const int before = model->value();
+		const QString shown = triggerNavigate(QObject::tr("Zoom Forward"));
+		QCOMPARE(model->value(), before);
+		QVERIFY2(shown.contains(QStringLiteral("no later zoom")),
+			qPrintable(QStringLiteral("a visible agent run floated '%1'").arg(shown)));
+	}
+
+	//! No display to put a notice on (a tool embedding the registry, an offscreen run): nothing floats, as
+	//! before; the refusal is the log line logHeadlessRefusal writes. The zoom model is untouched either way.
+	void aRefusalWithoutADisplayFloatsNothing()
+	{
+		requireFreshZoomWalk();
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		const bool display = registry->isDisplayAvailable();
+		registry->setHeadless(true);           // an agent instance ...
+		registry->setDisplayAvailable(false);  // ... with no display at all
+		const int before = m_editor->zoomingModel()->value();
+		const QString shown = triggerNavigate(QObject::tr("Zoom Back"));
+		registry->setHeadless(headless);
+		registry->setDisplayAvailable(display);
+		QCOMPARE(m_editor->zoomingModel()->value(), before);
+		QVERIFY2(shown.isEmpty(), qPrintable(QStringLiteral("with no display it floated '%1'").arg(shown)));
+	}
 
 	//! The finding's repro: the arranger at 400 px per bar, then Navigate > Zoom In.
 	void zoomInAtTheMaximumIsRefusedAndSaysSo()

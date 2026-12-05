@@ -138,6 +138,47 @@ void HardwareIoTest::theInterfaceIsNamedPerDeviceAndUndone() {
 	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the setup
 	QVERIFY(audioio::storedEntry(key) == before);
 }
+void HardwareIoTest::aWronglyTypedBusesFieldIsRefusedAndKeepsTheBuses() {
+	// cluster new-p15-262: a 'buses' value that is not an array must not reach audioio::parseSide, whose
+	// toArray() reads it as no buses: that would save the side with its buses erased and report success.
+	// The command's args schema types 'buses' as an array and is checked before the handler, so the call
+	// fails as InvalidArgs, the stored setup keeps its buses and the refused call costs no undo step.
+	const QString key = audioio::currentDeviceKey();
+	const QJsonObject before = audioio::storedEntry(key);
+	const QJsonObject withBuses{{QStringLiteral("channels"), 4}, {QStringLiteral("names"), QJsonArray{QStringLiteral("Main L"),
+		QStringLiteral("Main R"), QStringLiteral("HP L"), QStringLiteral("HP R")}}, {QStringLiteral("buses"), QJsonArray{
+		QJsonObject{{QStringLiteral("name"), QStringLiteral("Main")}, {QStringLiteral("channels"), QStringLiteral("1/2")}},
+		QJsonObject{{QStringLiteral("name"), QStringLiteral("Phones")}, {QStringLiteral("channels"), QStringLiteral("3/4")}}}}};
+	QVERIFY(ok(QStringLiteral("audio.io_setup"), {{QStringLiteral("outputs"), withBuses}}));
+	const QJsonObject stored = audioio::storedEntry(key);
+	const int depth = Engine::projectJournal()->undoDepth();
+	struct WrongType { const char* label; QJsonValue value; };
+	const WrongType wrong[] = {
+		{"null", QJsonValue(QJsonValue::Null)},
+		{"a string", QJsonValue(QStringLiteral("Phones"))},
+		{"a number", QJsonValue(5)},
+		{"an object", QJsonValue(QJsonObject{{QStringLiteral("name"), QStringLiteral("Main")}})}};
+	for (const WrongType& one : wrong)
+	{
+		for (const QString& side : {QStringLiteral("outputs"), QStringLiteral("inputs")})
+		{
+			const ControlResult refused = run(QStringLiteral("audio.io_setup"),
+				{{side, QJsonObject{{QStringLiteral("buses"), one.value}}}});
+			QVERIFY2(audioio::storedEntry(key) == stored, one.label);  // first: the symptom is the erased buses
+			QVERIFY2(!refused.ok, one.label);
+			QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+			QVERIFY2(refused.errorMessage.contains(QStringLiteral("buses")), qPrintable(refused.errorMessage));
+			QCOMPARE(Engine::projectJournal()->undoDepth(), depth);
+		}
+	}
+	const QJsonArray listed = run(QStringLiteral("audio.io_list")).result.value(QStringLiteral("outputs")).toObject()
+		.value(QStringLiteral("buses")).toArray();
+	QCOMPARE(listed.size(), 2);
+	QCOMPARE(listed.at(0).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Main"));
+	QCOMPARE(listed.at(1).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Phones"));
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QVERIFY(audioio::storedEntry(key) == before);
+}
 void HardwareIoTest::aMalformedSetupStoreIsNeverReplaced() {
 	ConfigManager* config = ConfigManager::inst();
 	const QString section = QStringLiteral("audioio");
@@ -157,6 +198,64 @@ void HardwareIoTest::aMalformedSetupStoreIsNeverReplaced() {
 		QVERIFY2(!error.isEmpty(), qPrintable(text));
 		QCOMPARE(after, text);
 	}
+}
+void HardwareIoTest::aCorruptStoredBusNeverBecomesADestination() {
+	// A hand-edited store (cluster new-p10-488): buses whose fields cannot be trusted - a start near
+	// INT_MAX, whose start + width wraps past every range test, a negative start, a width of 0, and a
+	// width that does not fit four outputs - beside one honest bus. The honest bus stays; the others lie
+	// outside the outputs, so none of them may survive to name a route.
+	ConfigManager* config = ConfigManager::inst();
+	const QString section = QStringLiteral("audioio");
+	const QString attribute = QStringLiteral("setups");
+	const QString stored = config->value(section, attribute);
+	const QString key = audioio::currentDeviceKey();
+	const auto storeOutputs = [&](const QJsonObject& outputs) {
+		const QJsonObject entry{{QStringLiteral("outputs"), outputs},
+			{QStringLiteral("inputs"), QJsonObject{{QStringLiteral("channels"), 2}}}};
+		config->setValue(section, attribute, QString::fromUtf8(QJsonDocument(QJsonObject{{key, entry}}).toJson(QJsonDocument::Compact)));
+	};
+	const auto busJson = [](const QString& name, int start, int width) {
+		return QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("start"), start}, {QStringLiteral("width"), width}};
+	};
+	storeOutputs(QJsonObject{{QStringLiteral("channels"), 4}, {QStringLiteral("buses"), QJsonArray{
+		busJson(QStringLiteral("Main"), 0, 2), busJson(QStringLiteral("Overflow"), std::numeric_limits<int>::max(), 2),
+		busJson(QStringLiteral("Behind"), -4, 2), busJson(QStringLiteral("Nothing"), 2, 0), busJson(QStringLiteral("Past"), 3, 2)}}});
+	const audioio::Setup setup = audioio::setupFor(key, 2);
+	QCOMPARE(setup.outputs.channels, 4);
+	QCOMPARE(static_cast<int>(setup.outputs.buses.size()), 1);
+	QCOMPARE(setup.outputs.buses.at(0).name, QStringLiteral("Main"));
+	audioio::Destination destination;
+	QVERIFY(audioio::parseDestination(QStringLiteral("Main"), setup.outputs, &destination, nullptr)
+		&& destination == (audioio::Destination{0, 2}));
+	for (const QString& name : {QStringLiteral("Overflow"), QStringLiteral("Behind"), QStringLiteral("Nothing"), QStringLiteral("Past")})
+	{
+		QVERIFY2(!audioio::parseDestination(name, setup.outputs, &destination, nullptr),
+			qPrintable(QStringLiteral("'%1' names a destination, but no bus of the interface lies on those channels").arg(name)));
+	}
+	for (const audioio::Bus& bus : setup.outputs.buses)
+	{
+		QVERIFY2(bus.start >= 0 && bus.width >= 1 && bus.start <= setup.outputs.channels - bus.width, qPrintable(bus.name));
+	}
+	// Every stored bus corrupt: none is left, so the default pairs come back on reading.
+	storeOutputs(QJsonObject{{QStringLiteral("channels"), 4}, {QStringLiteral("buses"), QJsonArray{
+		busJson(QStringLiteral("Overflow"), std::numeric_limits<int>::max(), 2)}}});
+	const audioio::Setup defaults = audioio::setupFor(key, 2);
+	QCOMPARE(static_cast<int>(defaults.outputs.buses.size()), 2);
+	QCOMPARE(defaults.outputs.buses.at(0), (audioio::Bus{QStringLiteral("Out 1/2"), 0, 2}));
+	QCOMPARE(defaults.outputs.buses.at(1), (audioio::Bus{QStringLiteral("Out 3/4"), 2, 2}));
+	config->setValue(section, attribute, stored);  // put back what the config held
+	// The write path (audio.io_setup -> writeSetup -> validSide) applies the same rule: the same corrupt
+	// bus is refused before anything is stored, and the entry is left as it was.
+	const QJsonObject before = audioio::storedEntry(key);
+	audioio::Setup corrupt;
+	corrupt.outputs.channels = 4;
+	corrupt.outputs.buses = {{QStringLiteral("Overflow"), std::numeric_limits<int>::max(), 2}};
+	corrupt.inputs.channels = 2;
+	QString error;
+	QVERIFY2(!audioio::writeSetup(key, corrupt, &error), "a bus that starts at INT_MAX was stored as valid");
+	QVERIFY(!error.isEmpty());
+	QCOMPARE(audioio::storedEntry(key), before);
+	audioio::restoreEntry(key, before);
 }
 void HardwareIoTest::aStillMismatchedOutputCountAsksForARestart() {
 	const QString key = audioio::currentDeviceKey();
@@ -300,6 +399,45 @@ void HardwareIoTest::nonFiniteCueSettingsSanitizeToDefaults() {
  QVERIFY(std::isfinite(hardwareio::cueMaster(0).level));
  QCOMPARE(hardwareio::cueMaster(0).level, 1.f);  // the cuemix's default level
  hardwareio::resetMixer();
+}
+void HardwareIoTest::nonFiniteCueFieldsAreRefused() {
+	// A NaN is not a number in 0..2, but 'level < 0 || level > 2' (and the pan check) is false for it,
+	// so a NaN passed the guard and became the send's level - saved with the project and summed into the
+	// cue's output. The guard refuses what is not a finite number inside its range, as mixer.masking's
+	// inRange() does, and a refused call changes nothing.
+	const double nan = std::nan("");
+	Mixer* mixer = Engine::mixer();
+	while (mixer->numChannels() <= 2) { mixer->createChannel(); }
+	QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("cue"), QStringLiteral("C")},
+		{QStringLiteral("level"), 0.5}, {QStringLiteral("pan"), 0.25}}));
+	const hardwareio::CueSend before = mixer->mixerChannel(1)->m_hardwareIo.cues[2];
+
+	const ControlResult badLevel = run(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)},
+		{QStringLiteral("cue"), QStringLiteral("C")}, {QStringLiteral("level"), nan}});
+	QVERIFY2(!badLevel.ok, "a NaN level is not a number in 0..2");
+	QCOMPARE(badLevel.errorKind, ControlErrorKind::InvalidArgs);
+	QVERIFY2(!badLevel.result.contains(QStringLiteral("__transaction")), "a refused cue_send records no undo step");
+	const ControlResult badPan = run(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)},
+		{QStringLiteral("cue"), QStringLiteral("C")}, {QStringLiteral("pan"), nan}});
+	QVERIFY2(!badPan.ok, "a NaN pan is not a number in -1..1");
+	QCOMPARE(badPan.errorKind, ControlErrorKind::InvalidArgs);
+	QVERIFY2(mixer->mixerChannel(1)->m_hardwareIo.cues[2] == before, "a refused cue_send leaves the send it was given");
+
+	QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("D")}, {QStringLiteral("level"), 0.4}}));
+	const ControlResult badMaster = run(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("D")},
+		{QStringLiteral("level"), nan}});
+	QVERIFY2(!badMaster.ok, "a NaN cue master level is not a number in 0..2");
+	QCOMPARE(badMaster.errorKind, ControlErrorKind::InvalidArgs);
+	QVERIFY2(std::isfinite(hardwareio::cueMaster(3).level) && hardwareio::cueMaster(3).level == 0.4f,
+		"a refused cue_master leaves the cue master it was given");
+
+	// The edges of both ranges stay accepted: the guard refuses what is not a number, not the limits.
+	QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("cue"), QStringLiteral("C")},
+		{QStringLiteral("level"), 2.0}, {QStringLiteral("pan"), -1.0}}));
+	QCOMPARE(mixer->mixerChannel(1)->m_hardwareIo.cues[2].level, 2.f);
+	QCOMPARE(mixer->mixerChannel(1)->m_hardwareIo.cues[2].pan, -1.f);
+	mixer->mixerChannel(1)->m_hardwareIo.clear();
+	hardwareio::resetMixer();
 }
 void HardwareIoTest::malformedOutputKeepsTheDefaultRoute() {
 	QDomDocument doc;

@@ -25,18 +25,24 @@
 #include "CommandLists.h"
 
 #include "CommandListBuild.h"
+#include "ShortcutPresets.h"
 
 namespace lmms::gui::CommandLists
 {
 
 ListSpec revisions()
 {
+	// include_current: the project as it is now is a row too - the entry the older ones are compared with.
 	ListSpec out = spec("Revisions", "revisions.list", "revisions",
 		{QStringLiteral("id"), QStringLiteral("source"), QStringLiteral("timestamp"), QStringLiteral("bytes")},
-		{{QStringLiteral("include_git"), true}});
+		{{QStringLiteral("include_git"), true}, {QStringLiteral("include_current"), true}});
 	out.summaryKeys = QStringList{QStringLiteral("file"), QStringLiteral("count")};
-	RowAction restore = act("Restore", "revisions.restore", {{QStringLiteral("id"), QStringLiteral("id")}});
+	// reload: the open session is brought back to the revision, not only the file on disk.
+	RowAction restore = act("Restore", "revisions.restore", {{QStringLiteral("id"), QStringLiteral("id")}},
+		{{QStringLiteral("reload"), true}});
 	restore.confirm = true;
+	restore.caution = QObject::tr("The open project is reloaded from this revision. Undo brings back the project "
+		"you have now, unsaved changes included.");
 	RowAction compare = act("Compare With Now", "revisions.compare", {{QStringLiteral("a"), QStringLiteral("id")}});
 	compare.showResult = true;
 	out.actions = {restore, compare};
@@ -58,8 +64,11 @@ ListSpec missingFiles(const QString& project)
 
 ListSpec vcaGroups()
 {
+	// gui-1201: member_names is the row's WHO - the name each member channel's strip shows. A
+	// count alone (member_count, kept beside it) said how many without saying which.
 	ListSpec out = spec("Groups", "vca.list", "groups", {QStringLiteral("id"), QStringLiteral("name"),
-		QStringLiteral("gain"), QStringLiteral("muted"), QStringLiteral("soloed"), QStringLiteral("member_count")});
+		QStringLiteral("gain"), QStringLiteral("muted"), QStringLiteral("soloed"), QStringLiteral("member_count"),
+		QStringLiteral("member_names")});
 	const QHash<QString, QString> group{{QStringLiteral("group"), QStringLiteral("id")}};
 	RowAction remove = act("Remove", "vca.remove", group);
 	remove.confirm = true;
@@ -208,8 +217,17 @@ ListSpec shortcuts()
 	ListExtra resetAll = extra("Reset All", "shortcuts.reset", {}, false);
 	resetAll.confirm = true;
 	// Q050-055.2: a chosen plug-in gets a row of its own once it has a key.
+	// gui-1202: the shipped maps the Keyboard Shortcuts page offers (Q050-202) are reachable from this editor too -
+	// one Presets... menu of shortcuts.preset_apply calls, not four buttons, so the sweep's editor has the control.
+	ListExtra presets = extra("Presets...", "shortcuts.preset_apply", {}, false);
+	for (const ShortcutPreset& preset : shortcutPresets())
+	{
+		presets.menu.append(ListMenuEntry{preset.name,
+			CommandCall{QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), preset.id}}, {}, QString(), false},
+			preset.description, QStringLiteral("shortcutPreset_%1").arg(preset.id)});
+	}
 	out.extras = {extra("Bind a Plug-in...", "shortcuts.bind_plugin"), extra("Export...", "shortcuts.export"),
-		extra("Import...", "shortcuts.import"), resetAll};
+		extra("Import...", "shortcuts.import"), presets, resetAll};
 	return out;
 }
 

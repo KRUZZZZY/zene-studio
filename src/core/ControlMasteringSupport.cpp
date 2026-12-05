@@ -394,12 +394,59 @@ QString childErrorText(const QString& errorPath)
 	return QString::fromUtf8(errorFile.read(ChildErrorKeep)).trimmed();
 }
 
-QStringList filesCreatedBy(const QStringList& before, const QStringList& after)
+/*! The paths one run's report says it wrote: the single source render and every
+ *  candidate, each the exact path the child handed its writer
+ *  (MasteringReport.cpp's `source_render_file` and `candidates[].file`, both
+ *  built by MasteringJob from the directory the caller named).
+ */
+QStringList reportedRunFiles(const QJsonObject& report)
 {
-	QStringList created;
-	for (const QString& path : after)
+	QStringList files;
+	const QString source = report.value(QStringLiteral("source_render_file")).toString();
+	if (!source.isEmpty()) { files.append(source); }
+	for (const QJsonValue& row : report.value(QStringLiteral("candidates")).toArray())
 	{
-		if (!before.contains(path)) { created.append(path); }
+		const QString file = row.toObject().value(QStringLiteral("file")).toString();
+		if (!file.isEmpty()) { files.append(file); }
+	}
+	return files;
+}
+
+//! True for a path a mastering run may own: a .wav directly inside \a directory.
+//! That is the only shape its own outputs have (one source render and one file
+//! per candidate), and it is the only shape its recorded inverse may remove.
+bool isRunOutputPath(const QString& path, const QString& directory)
+{
+	const QFileInfo info(path);
+	return info.isAbsolute() && isWavName(info.fileName())
+		&& QDir::cleanPath(info.absolutePath()) == directory;
+}
+
+/*! What this run created, for its recorded inverse and for
+ *  `created`/`created_count`: the files its own report names, minus every path
+ *  the before-state capture already held (a replaced revision is what the
+ *  capture restores, not something the run created).
+ *
+ *  OWNERSHIP IS DECLARED, NEVER INFERRED FROM THE DIRECTORY. The pre-fix shape
+ *  diffed the directory before and after the run, so any .wav another process
+ *  added to out_dir while the child rendered was recorded as this run's output
+ *  and REMOVED by control.undo - a file the run never wrote, deleted by its
+ *  inverse (cluster new-p8-77). A file the report does not name is never
+ *  removed, and only a path the run could own is accepted, so a report that
+ *  names something outside the directory cannot reach outside it.
+ */
+QStringList filesCreatedByRun(const QJsonObject& report, const QString& outDir,
+	const QMap<QString, QByteArray>& before)
+{
+	const QString directory = QDir(outDir).absolutePath();
+	QStringList created;
+	for (const QString& path : reportedRunFiles(report))
+	{
+		if (!isRunOutputPath(path, directory) || before.contains(path) || created.contains(path))
+		{
+			continue;
+		}
+		created.append(path);
 	}
 	return created;
 }
@@ -514,9 +561,9 @@ void setMasteringPendingRun(MasteringPendingRun* run)
 //! asynchronous shape costs something: the registry records a transaction from
 //! the REPLY (ControlRegistry::recordTransactionOf), so the ACK must describe
 //! the inverse before the run has created anything. Which files the run creates
-//! is MEASURED from the directory when it finishes rather than predicted here,
-//! so the ACK declares exactly that (`created_not_yet_known`) instead of naming
-//! files it has not seen; the completed run's document carries the real
+//! is known only when its report arrives, and the report NAMES them, so the ACK
+//! declares exactly that (`created_not_yet_known`) instead of naming files it
+//! has not seen; the completed run's document carries the real
 //! `created`/`created_count`.
 QJsonObject masteringRunInverse(const QString& outDir, const QStringList& created,
 	const QMap<QString, QByteArray>& before, bool createdKnown)
@@ -547,8 +594,10 @@ QJsonObject masteringRunInverse(const QString& outDir, const QStringList& create
 			"captured before the first write and bounded at before.capture_limit_bytes. A "
 			"mastering run answers with an ACK before it finishes, so this record is written while "
 			"the render is still in flight: `before.created` is empty and `before."
-			"created_not_yet_known` says why - the set is measured from the directory when the run "
-			"completes and reported as `created`/`created_count` in the run's own document "
+			"created_not_yet_known` says why - the set is the one the child's own report "
+			"names when the run completes (never a before/after scan of the directory, which "
+			"would claim a wav another process added while the render ran) and is reported as "
+			"`created`/`created_count` in the run's own document "
 			"(mastering.get_state's `last_run`) - and the recorded undo step is applied on the "
 			"engine's undo stack at that same completion, so control.undo must not be asked to "
 			"take this run back until mastering.get_state's `state` reads completed. ONE-WAY: "
@@ -590,8 +639,7 @@ void completeMasteringRun(MasteringPendingRun* run, bool finished, int exitCode)
 	}
 	else
 	{
-		const QStringList created =
-			filesCreatedBy(run->before.keys(), masteringWavFiles(run->outDir));
+		const QStringList created = filesCreatedByRun(report, run->outDir, run->before);
 		recordMasteringUndo(created, run->before);
 		setMasteringLastRun(runResultDocument(report, run->outDir, created, run->before,
 			run->genre, run->deliveryTarget));

@@ -145,6 +145,8 @@ using GetCountsFn = void (*)(int*, int*, int*);
 constexpr f_cnt_t TestFrames = 64;
 constexpr qsizetype PatchHeaderSize = 239;
 constexpr qsizetype PatchSampleHeaderSize = 96;
+//! Frames a patch fixture declares for its single sample (8-bit, one byte each).
+constexpr qsizetype PatchSampleFrames = 4;
 
 void writeLittleEndian16(QByteArray& data, qsizetype offset, std::uint16_t value)
 {
@@ -164,19 +166,23 @@ void writeLittleEndian32(QByteArray& data, qsizetype offset, std::uint32_t value
 
 //! A valid one-sample GF1 patch whose single sample is tuned to
 //! `rootFrequency` (in milli-hertz), so two patches can be told apart by the
-//! frequency of the sample they publish.
-auto makeSingleSamplePatch(std::uint32_t rootFrequency = 440000) -> QByteArray
+//! frequency of the sample they publish. `sampleModes` and the two loop offsets
+//! are what the patch file declares for that sample: both offsets are byte
+//! offsets into its data, which the loader halves for a 16-bit sample.
+auto makeSingleSamplePatch(std::uint32_t rootFrequency = 440000, std::uint8_t sampleModes = 0,
+	std::uint32_t loopStart = 0, std::uint32_t loopEnd = PatchSampleFrames) -> QByteArray
 {
-	constexpr qsizetype SampleFrames = 4;
-	auto patch = QByteArray(PatchHeaderSize + PatchSampleHeaderSize + SampleFrames, '\0');
+	auto patch = QByteArray(PatchHeaderSize + PatchSampleHeaderSize + PatchSampleFrames, '\0');
 	std::memcpy(patch.data(), "GF1PATCH110\0ID#000002", 22);
 	patch[198] = 1;
 
 	const qsizetype sample = PatchHeaderSize;
-	writeLittleEndian32(patch, sample + 8, SampleFrames);
-	writeLittleEndian32(patch, sample + 16, SampleFrames);
+	writeLittleEndian32(patch, sample + 8, PatchSampleFrames);
+	writeLittleEndian32(patch, sample + 12, loopStart);
+	writeLittleEndian32(patch, sample + 16, loopEnd);
 	writeLittleEndian16(patch, sample + 20, 22050);
 	writeLittleEndian32(patch, sample + 30, rootFrequency);
+	patch[static_cast<int>(sample) + 55] = static_cast<char>(sampleModes);
 	const int sampleAt = static_cast<int>(PatchHeaderSize + PatchSampleHeaderSize);  // Qt 5 QByteArray::operator[] takes int/uint
 	patch[sampleAt] = 32;
 	patch[sampleAt + 1] = -32;
@@ -418,6 +424,7 @@ private slots:
 	void neuralAmpRejectsModelsTrainedAtAnotherSampleRate();
 	void clearingPatmanPatchReleasesItsSampleBank();
 	void patmanPatchLoadWaitsForTheRenderPeriod();
+	void patmanLoopBoundsStayInsideTheLoadedSample();
 	void subMillisecondTapIntervalDoesNotProduceInfiniteTempo();
 	void namHarnessRejectsNegativeWarmup();
 	void emptyNonInterpolatedCyclicVectorIsRejected();
@@ -915,6 +922,66 @@ void AudioPluginTest::patmanPatchLoadWaitsForTheRenderPeriod()
 	// The deferred load still lands once the render period is over.
 	QCOMPARE(instrument->m_patchSamples.size(), 1);
 	QCOMPARE(instrument->m_patchSamples.constFirst()->frequency(), 220.0f);
+}
+
+//! A GF1 patch declares its own loop offsets and the loader used to hand them to
+//! the Sample unchanged. The render thread walks every index from the loop start
+//! up to the loop end (Sample::render reads the buffer at each one), so a loop
+//! that ends past the sample reads outside it. The loop a patch may declare is
+//! therefore the one that fits its sample; anything else leaves the Sample with
+//! its default full-sample loop.
+void AudioPluginTest::patmanLoopBoundsStayInsideTheLoadedSample()
+{
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+
+	const QString pluginPath = QDir(QFileInfo(QStringLiteral(SYNTHETIC_PLUGIN_PATH)).absolutePath())
+		.absoluteFilePath(QStringLiteral("../plugins/patman"));
+	QLibrary patmanLibrary(pluginPath);
+	patmanLibrary.setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(patmanLibrary.load(), qPrintable(patmanLibrary.errorString()));
+	const auto patmanMain = reinterpret_cast<MainFn>(patmanLibrary.resolve("lmms_plugin_main"));
+	QVERIFY2(patmanMain != nullptr, qPrintable(patmanLibrary.errorString()));
+	auto plugin = std::unique_ptr<Plugin>{patmanMain(nullptr, nullptr)};
+	QVERIFY(plugin != nullptr);
+	auto* instrument = static_cast<PatmanInstrument*>(plugin.get());
+
+	//! Loads a patch whose only sample declares `loopStart`..`loopEnd` and
+	//! returns the sample the instrument's bank then holds - the one the render
+	//! thread plays.
+	const auto loadLoopingPatch = [&](const QString& name, std::uint32_t loopStart,
+		std::uint32_t loopEnd) -> std::shared_ptr<Sample>
+	{
+		const QString path = directory.filePath(name);
+		QFile file(path);
+		if (!file.open(QIODevice::WriteOnly)) { return {}; }
+		const QByteArray patch
+			= makeSingleSamplePatch(440000, static_cast<std::uint8_t>(MODES_LOOPING), loopStart, loopEnd);
+		if (file.write(patch) != static_cast<qint64>(patch.size())) { return {}; }
+		file.close();
+		if (!QMetaObject::invokeMethod(instrument, "setFile", Qt::DirectConnection,
+			Q_ARG(QString, path), Q_ARG(bool, false))) { return {}; }
+		if (instrument->m_patchSamples.size() != 1) { return {}; }
+		return instrument->m_patchSamples.constFirst();
+	};
+
+	const auto beyond = loadLoopingPatch(QStringLiteral("loop-past-the-sample.pat"), 0, 1000);
+	QVERIFY(beyond != nullptr);
+	QCOMPARE(static_cast<int>(beyond->sampleSize()), static_cast<int>(PatchSampleFrames));
+	QCOMPARE(beyond->loopStartFrame(), 0);
+	QCOMPARE(beyond->loopEndFrame(), static_cast<int>(PatchSampleFrames));
+
+	const auto inverted
+		= loadLoopingPatch(QStringLiteral("loop-ends-before-it-starts.pat"), 3, 2);
+	QVERIFY(inverted != nullptr);
+	QCOMPARE(inverted->loopStartFrame(), 0);
+	QCOMPARE(inverted->loopEndFrame(), static_cast<int>(PatchSampleFrames));
+
+	// The bounds a well-formed patch declares are kept exactly.
+	const auto inside = loadLoopingPatch(QStringLiteral("loop-inside-the-sample.pat"), 1, 3);
+	QVERIFY(inside != nullptr);
+	QCOMPARE(inside->loopStartFrame(), 1);
+	QCOMPARE(inside->loopEndFrame(), 3);
 }
 
 //! TapTempo must reject intervals that truncate to zero milliseconds.

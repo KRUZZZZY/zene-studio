@@ -322,6 +322,14 @@ public:
 	void restoreMaster(bool enabled, const QString& port);
 	//! True when an output port exists AND it is subscribed to a client port.
 	bool masterPortReady() const;
+	/*! Why \a port cannot be this clock's master destination, empty when it can be one. A client that NAMES
+	 *  its output destinations (every sequencer client: `midi.device_list`'s `outputs`) must offer it,
+	 *  because a name it does not offer is a name nothing subscribes to - the master would then report
+	 *  success while sending nowhere. A RAW client (ALSA Raw-MIDI, JACK, OSS, sndio, the dummy) has ONE
+	 *  device and no destination ports to name, so any name is accepted there: that is the rule
+	 *  masterPortReady() already applies to a raw port, and a name is configuration memory a recorded undo
+	 *  step replays. Control thread. */
+	QString masterPortProblem(const QString& port) const;
 	//! 1000 * framesPerPeriod / sampleRate: the largest delay between the tick
 	//! a pulse belongs to and the pulse. The master's ONLY timing granularity,
 	//! and the number the bound in KNOWN-LIMITATIONS quotes.

@@ -30,6 +30,9 @@
  *  - An error above JumpBeats (a seek, an xrun, a peer that re-mapped the grid)
  *    re-locks to the phase-aligned position NEAREST the play head (at most half
  *    a quantum away) and jumps there.
+ *  - The one place a beat becomes a play-head position is playHeadForBeat() at the
+ *    bottom: a Link beat is a double from the peer, so that is also the one place
+ *    the tick type's own range is decided.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -54,6 +57,7 @@
 #ifndef LMMS_LINK_PHASE_LOCK_H
 #define LMMS_LINK_PHASE_LOCK_H
 
+#include "LmmsTypes.h"
 #include "lmms_export.h"
 
 namespace lmms::link
@@ -84,6 +88,19 @@ struct PhaseLockOutput
 	double errorBeats = 0.0;   //!< target - play head, before the action
 	double moveBeats = 0.0;    //!< what to add to the play head
 };
+
+//! A play-head position in the timeline's own units.
+struct PlayHead
+{
+	tick_t ticks = 0;          //!< whole ticks played
+	float frameOffset = 0.0f;  //!< frames into that tick, [0, framesPerTick)
+};
+
+/*! The play-head position for \a beats on the session grid: the beat in whole
+ *  ticks, and the fraction of a tick in frames. The follower's re-lock Jump
+ *  applies this; it is here, with the beat arithmetic, because that is where the
+ *  tick type's range is decided (LinkPhaseLockTest pins the boundary). */
+LMMS_EXPORT PlayHead playHeadForBeat(double beats, double framesPerTick);
 
 class LMMS_EXPORT PhaseLock
 {

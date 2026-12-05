@@ -76,6 +76,12 @@ bool namedDevices(const QJsonObject& args, const ControlTarget& target, std::vec
 		}
 		out->push_back(effect);
 	}
+	// The call may name the devices in any order; they are wrapped in the order of their chain ("in order").
+	const std::vector<Effect*>& chainOrder = target.chain->effects();
+	const auto position = [&chainOrder](const Effect* effect) {
+		return std::find(chainOrder.begin(), chainOrder.end(), effect) - chainOrder.begin();
+	};
+	std::stable_sort(out->begin(), out->end(), [&position](const Effect* a, const Effect* b) { return position(a) < position(b); });
 	return true;
 }
 
@@ -160,8 +166,16 @@ ControlResult wrap(const QJsonObject& args)
 	const QString id = channelIdOf(channel);
 	const int index = rack.chainCount();
 	const int selected = all ? index : Rack::Parallel;
+	const int selectedBefore = rack.selectedChain();
 	addWrappingChain(id, selected);
-	removeDevicesRecorded(target.chain, devices);
+	if (removeDevicesRecorded(target.chain, devices) < static_cast<int>(devices.size()))
+	{
+		// The journal would not record the removal, so the devices stayed: the chain made for them goes again and
+		// the selection returns, rather than a copy of the devices beside the originals (new-p22-93).
+		rack.removeChain(index);
+		rack.setSelectedChain(selectedBefore);
+		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the undo journal is not recording, so the devices were not wrapped"));
+	}
 	const QJsonArray ids = recreateDevices([id, index]() -> EffectChain* {
 		ControlResult unused;
 		Rack* current = resolveRack(id, &unused);

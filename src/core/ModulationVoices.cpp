@@ -84,6 +84,10 @@ auto ModulationVoices::claim() noexcept -> Claim
 			if (slot.state.compare_exchange_weak(state, stateWord(generation, Writing),
 				std::memory_order_acq_rel, std::memory_order_acquire))
 			{
+				// A new note is about to overwrite the fields: a reader that copies any of them sees this
+				// bump in endRead() (the fence orders it before the field stores in publish()).
+				slot.claims.fetch_add(1, std::memory_order_release);
+				std::atomic_thread_fence(std::memory_order_release);
 				return Claim{i, generation};
 			}
 		}
@@ -137,14 +141,35 @@ auto ModulationVoices::voice(int slot, ModulationVoice* out) const noexcept -> b
 {
 	if (slot < 0 || slot >= VoiceCount || out == nullptr) { return false; }
 	const Slot& from = m_slots[static_cast<std::size_t>(slot)];
-	const std::uint32_t state = from.state.load(std::memory_order_acquire);
-	if (kindOf(state) != Live || generationOf(state) != currentGeneration()) { return false; }
+	ReadMark mark;
+	if (!beginRead(from, &mark)) { return false; }
 	out->track = from.track.load(std::memory_order_relaxed);
 	out->channel = from.channel.load(std::memory_order_relaxed);
 	out->key = from.key.load(std::memory_order_relaxed);
 	out->startedAt = from.startedAt.load(std::memory_order_relaxed);
 	// Freed (and possibly re-claimed) while it was read: report it next block instead.
-	return from.state.load(std::memory_order_acquire) == state;
+	return endRead(from, mark);
+}
+
+auto ModulationVoices::beginRead(const Slot& from, ReadMark* mark) const noexcept -> bool
+{
+	// The claim count first: a count that already includes a newer claim makes that claim's Writing word
+	// (or anything after it) the state read below, never the earlier voice's.
+	const std::uint32_t claims = from.claims.load(std::memory_order_acquire);
+	const std::uint32_t state = from.state.load(std::memory_order_acquire);
+	if (kindOf(state) != Live || generationOf(state) != currentGeneration()) { return false; }
+	mark->state = state;
+	mark->claims = claims;
+	return true;
+}
+
+auto ModulationVoices::endRead(const Slot& from, const ReadMark& mark) noexcept -> bool
+{
+	// A field copied from a later claim makes its claim-count bump visible here (seqlock fence pairing). The
+	// state word alone is not enough: free, re-claim and publish in one pool generation restore it exactly.
+	std::atomic_thread_fence(std::memory_order_acquire);
+	return from.claims.load(std::memory_order_relaxed) == mark.claims
+		&& from.state.load(std::memory_order_relaxed) == mark.state;
 }
 
 auto ModulationVoices::activeCount() const noexcept -> int

@@ -35,11 +35,14 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <QtGlobal>
+
 #include "ConfigManager.h"
 
 
 extern "C" ssize_t zeneOssDeviceWrite( int, const void*, std::size_t );
 extern "C" int zeneOssDeviceClose( int );
+extern "C" int zeneOssDevicePoll( struct pollfd*, nfds_t, int );
 
 namespace lmms
 {
@@ -206,6 +209,11 @@ extern "C" __attribute__((weak)) ssize_t zeneOssDeviceWrite( int fd, const void*
 	return ::write( fd, buf, size );
 }
 
+extern "C" __attribute__((weak)) int zeneOssDevicePoll( struct pollfd* fds, nfds_t count, int timeoutMs )
+{
+	return ::poll( fds, count, timeoutMs );
+}
+
 extern "C" __attribute__((weak)) int zeneOssDeviceClose( int fd )
 {
 	return ::close( fd );
@@ -250,6 +258,21 @@ void MidiOss::runWriter( std::shared_ptr<OutputWriter> out )
 
 
 
+//! True when poll() reports that the device has failed or vanished; says so once.
+static bool reportDeviceFailure( short revents )
+{
+	if( ( revents & ( POLLERR | POLLHUP | POLLNVAL ) ) == 0 )
+	{
+		return false;
+	}
+	qWarning( "MidiOss: the MIDI input device failed or was disconnected (poll events 0x%x); "
+		"input is stopped", static_cast<unsigned>( revents ) );
+	return true;
+}
+
+
+
+
 void MidiOss::run()
 {
 	while( m_quit.load() == false && m_fd >= 0 )
@@ -257,13 +280,14 @@ void MidiOss::run()
 		struct pollfd pfd;
 		pfd.fd = m_fd;
 		pfd.events = POLLIN;
-		int ret = ::poll( &pfd, 1, 100 );
+		int ret = zeneOssDevicePoll( &pfd, 1, 100 );
 		if( ret < 0 )
 		{
 			if( errno == EINTR )
 			{
 				continue;
 			}
+			qWarning( "MidiOss: polling the MIDI input device failed (errno %d); input is stopped", errno );
 			break;
 		}
 		if( ret == 0 )
@@ -272,6 +296,12 @@ void MidiOss::run()
 		}
 		if( !( pfd.revents & POLLIN ) )
 		{
+			// POLLHUP / POLLERR / POLLNVAL without POLLIN: the device is gone and poll()
+			// reports it again at once, so polling on would spin. Stop reading.
+			if( reportDeviceFailure( pfd.revents ) )
+			{
+				break;
+			}
 			continue;
 		}
 		char buf[0x100];
@@ -282,6 +312,7 @@ void MidiOss::run()
 			{
 				continue;
 			}
+			qWarning( "MidiOss: MIDI input read failed (errno %d); input is stopped", errno );
 			break;
 		}
 		if( n == 0 )

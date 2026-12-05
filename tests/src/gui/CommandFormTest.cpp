@@ -36,25 +36,36 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QMenu>
+#include <QMenuBar>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSet>
 #include <QToolButton>
 
 #include "CommandForm.h"
 #include "CommandFormFields.h"
 #include "CommandMetadata.h"
 #include "CommandListDialog.h"
+#include "CommandLists.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
+#include "LibraryCommandMenus.h"
 #include "ListTable.h"
+#include "MenuBarExtras.h"
 #include "MenuTestSupport.h"
 #include "RenameDialog.h"
+#include "SessionGridMenus.h"
 #include "ShortcutMap.h"
+#include "WorkspaceMenus.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -121,11 +132,17 @@ void registerFakes()
 	add("formtest.fixed_only", {{QStringLiteral("track"), prop("string")}}, {QStringLiteral("track")},
 		[](const QJsonObject&) { ++g_fixedRuns; return ControlResult::success(); });
 	add("formtest.list", {}, {}, [](const QJsonObject&) {
-		const QJsonArray rows{QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")}, {QStringLiteral("n"), 1}},
-			QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}, {QStringLiteral("n"), 2}}};
+		// gui-1201: beside the plain fields, a measured load as the sweep saw it (a float widened to a double), a
+		// whole percentage, a count and a plain number - the shapes the Track Manager's columns take.
+		const QJsonArray rows{QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")}, {QStringLiteral("n"), 1},
+				{QStringLiteral("cpu_percent"), 0.1151963472366333}, {QStringLiteral("ratio"), 0.123456789},
+				{QStringLiteral("devices"), 3}},
+			QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}, {QStringLiteral("n"), 2},
+				{QStringLiteral("cpu_percent"), 1.0}, {QStringLiteral("ratio"), 0.5}, {QStringLiteral("devices"), 0}}};
 		const QJsonArray groups{QJsonObject{{QStringLiteral("id"), QStringLiteral("g")},
 			{QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("k"), 1}}, QJsonObject{{QStringLiteral("k"), 2}}}}}};
-		return ControlResult::success({{QStringLiteral("rows"), rows}, {QStringLiteral("groups"), groups}, {QStringLiteral("total"), 2}});
+		return ControlResult::success({{QStringLiteral("rows"), rows}, {QStringLiteral("groups"), groups}, {QStringLiteral("total"), 2},
+			{QStringLiteral("engine_percent"), 0.1151963472366333}});
 	});
 	QJsonObject keys = prop("string");
 	keys.insert(QStringLiteral("format"), QStringLiteral("keys"));
@@ -165,6 +182,148 @@ CommandCall echo(QJsonObject fixed = {}, bool ask = true)
 	return CommandCall{QStringLiteral("formtest.echo"), std::move(fixed), {}, QString(), ask};
 }
 
+//! @a percent as the "Label: value" line a reply's reading shows for a percentage field (cluster gui-1201).
+QString percentLine(double percent)
+{
+	return resultSummary({{QStringLiteral("engine_percent"), percent}});
+}
+
+//! The text of the form's about line, and of the id it keeps at the foot (theme 4).
+QString aboutOf(const CommandForm* form)
+{
+	auto* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+	return about != nullptr ? about->text() : QString();
+}
+
+QString footnoteOf(const CommandForm* form)
+{
+	auto* id = form->findChild<QLabel*>(QStringLiteral("commandFormId"));
+	return id != nullptr ? id->text() : QString();
+}
+
+//! The command forms on screen now: a menu action opens one, shown and WA_DeleteOnClose.
+QSet<QWidget*> shownForms()
+{
+	QSet<QWidget*> out;
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		if (qobject_cast<CommandForm*>(widget) != nullptr && widget->isVisible()) { out.insert(widget); }
+	}
+	return out;
+}
+
+//! The form @a action opened: the command form that was not on screen before it ran, or nullptr.
+CommandForm* formOpenedBy(QAction* action)
+{
+	const QSet<QWidget*> before = shownForms();
+	action->trigger();
+	CommandForm* opened = nullptr;
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		auto* form = qobject_cast<CommandForm*>(widget);
+		if (form != nullptr && form->isVisible() && !before.contains(widget)) { opened = form; }
+	}
+	return opened;
+}
+
+//! Every command id @a menu offers, its submenus included: the `controlCommand` property each entry carries.
+void collectCommands(const QMenu* menu, QStringList* ids)
+{
+	for (QAction* action : menu->actions())
+	{
+		if (action->menu() != nullptr) { collectCommands(action->menu(), ids); continue; }
+		const QString id = action->property("controlCommand").toString();
+		if (!id.isEmpty() && !ids->contains(id)) { ids->append(id); }
+	}
+}
+
+//! Whether @a text still has a snake_case word a person would trip over (a dotted id or a path is not one).
+bool hasSnakeWord(const QString& text)
+{
+	static const QRegularExpression snake(
+		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	return snake.match(text).hasMatch();
+}
+
+//! The control-API terms a person's form still shows (cluster gui-1201, UX T03): the command id at its
+//! foot or in a label, and in its instructions the id of the command it runs, the wire word for a flag,
+//! a catalogue position, a C++ scope, an empty call or a code span. Empty for a form that reads as prose.
+QStringList wireTermsOf(const CommandForm* form)
+{
+	QStringList found;
+	if (!footnoteOf(form).isEmpty()) { found.append(QStringLiteral("the foot shows '%1'").arg(footnoteOf(form))); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(QStringLiteral("plugin.selected_load"))) { found.append(label->text()); }
+	}
+	const QString about = aboutOf(form);
+	for (const char* term : {"plugin.load", "plugin.selected_load", "reversible", "dev-", "::", "()"})
+	{
+		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
+	}
+	if (about.contains(QLatin1Char('`'))) { found.append(QStringLiteral("a code span in the instructions")); }
+	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
+	return found;
+}
+
+//! The product's Window menu, installed the way the shell installs it (WorkspaceMenus.cpp installWorkspaceMenus, run
+//! over a bar that already holds the Help menu it goes before), or nullptr when it did not appear.
+QMenu* workspaceWindowMenu(QMenuBar* bar)
+{
+	bar->addMenu(QStringLiteral("Help"));
+	installWorkspaceMenus(bar);
+	for (QAction* top : bar->actions())
+	{
+		if (top->menu() != nullptr && top->menu()->objectName() == QStringLiteral("workspaceMenu")) { return top->menu(); }
+	}
+	return nullptr;
+}
+
+//! One entry of the product's Window or Customise menus and the command it names in words.
+struct WordedEntry
+{
+	QStringList path;  //!< the submenu labels to walk, the entry's own label last
+	QString id;
+};
+
+//! The Window and Customise entries WorkspaceMenus.cpp builds with its `run` helper that ask a question: the seven
+//! whose command takes an argument the entry does not fix, so each opens its form (cluster gui-1202).
+QList<WordedEntry> wordedWorkspaceEntries()
+{
+	return {
+		{{QStringLiteral("Save Memory Location...")}, QStringLiteral("location.save")},
+		{{QStringLiteral("Save the Selection...")}, QStringLiteral("selection.save")},
+		{{QStringLiteral("Theme"), QStringLiteral("Export Theme...")}, QStringLiteral("theme.export")},
+		{{QStringLiteral("Theme"), QStringLiteral("Import Theme...")}, QStringLiteral("theme.import")},
+		{{QStringLiteral("Settings"), QStringLiteral("Find a Setting...")}, QStringLiteral("settings.search")},
+		{{QStringLiteral("Settings"), QStringLiteral("Back Up to a File...")}, QStringLiteral("settings.export")},
+		{{QStringLiteral("Settings"), QStringLiteral("Restore from a File...")}, QStringLiteral("settings.import")},
+	};
+}
+
+//! The entry at @a path under @a window, else under @a customise - the two menus the helper fills.
+QAction* workspaceEntry(QMenu* window, QMenu* customise, const QStringList& path)
+{
+	QAction* action = menuAction(window, path);
+	return action != nullptr ? action : menuAction(customise, path);
+}
+
+//! What is wrong with the form @a action opened for @a id - its title, or any label in it, printing the raw id - or
+//! empty when the entry's own words are all it says. The form is closed either way.
+QString rawIdLeak(QAction* action, const QString& id)
+{
+	CommandForm* form = formOpenedBy(action);
+	if (form == nullptr) { return QStringLiteral("the entry opened no form"); }
+	QStringList problems;
+	if (form->windowTitle().contains(id)) { problems.append(QStringLiteral("the title says '%1'").arg(form->windowTitle())); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(id)) { problems.append(label->text()); }
+	}
+	form->close();
+	return problems.join(QStringLiteral(" | "));
+}
+
 } // namespace
 
 class CommandFormTest : public QObject
@@ -173,6 +332,7 @@ class CommandFormTest : public QObject
 
 private slots:
 	void initTestCase() { registerFakes(); }
+	void cleanupTestCase() { if (Engine::getSong() != nullptr) { Engine::destroy(); } }
 
 	void closingRenameDialogRestoresUnconfirmedText()
 	{
@@ -416,7 +576,7 @@ private slots:
 		const auto make = [] { return echo({{QStringLiteral("name"), QStringLiteral("n")}}); };
 		QMenu* modes = addCommandChoices(&menu, QStringLiteral("Mode"), QStringLiteral("formtest.echo"), QStringLiteral("mode"), make);
 		QCOMPARE(modes->actions().size(), 2);
-		menuAction(&menu, {QStringLiteral("Mode"), QStringLiteral("b")})->trigger();
+		menuAction(&menu, {QStringLiteral("Mode"), QStringLiteral("B")})->trigger();
 		QCOMPARE(g_lastArgs.value(QStringLiteral("mode")).toString(), QStringLiteral("b"));
 		addCommandChoices(&menu, QStringLiteral("Loud"), QStringLiteral("formtest.echo"), QStringLiteral("loud"), make);
 		menuAction(&menu, {QStringLiteral("Loud"), QStringLiteral("Off")})->trigger();
@@ -758,6 +918,301 @@ private slots:
 		QVERIFY(menu.defaultAction() != nullptr && menu.defaultAction()->text() == QStringLiteral("Take"));
 		table->sortRows(-1);
 		QCOMPARE(table->item(0, 0)->text(), QStringLiteral("r1"));
+	}
+
+	//! cluster gui-1201 (UX T16): the Track Manager's CPU (%) column shows each track's load the way a person
+	//! reads a percentage - one decimal - instead of the round-trip digits of a measured float, which the sweep
+	//! saw as "0.1151963472366333". The columns are the product's own (CommandLists::trackManager, the spec the
+	//! Window menu's "Track Manager..." entry opens); the rows are the fake reply above.
+	void theTrackManagersCpuColumnReadsAsAPercentage()
+	{
+		ListSpec spec = CommandLists::trackManager();
+		spec.listId = QStringLiteral("formtest.list");
+		spec.arrayKey = QStringLiteral("rows");
+		const int cpu = spec.columns.indexOf(QStringLiteral("cpu_percent"));
+		const int devices = spec.columns.indexOf(QStringLiteral("devices"));
+		QVERIFY(cpu >= 0 && devices >= 0);
+		CommandListDialog dialog(spec);
+		QCOMPARE(dialog.row(0).value(QStringLiteral("cpu_percent")).toDouble(), 0.1151963472366333);
+		QCOMPARE(dialog.table()->item(0, cpu)->text(), QStringLiteral("0.1"));
+		QCOMPARE(dialog.table()->item(1, cpu)->text(), QStringLiteral("1.0"));
+		QCOMPARE(dialog.table()->item(0, devices)->text(), QStringLiteral("3"));  // a count keeps its whole reading
+	}
+
+	//! The reading itself, as every reply's "Label: value" lines show it: one decimal place, a whole percentage
+	//! keeping it, and no "-0" for a load that rounds to nothing.
+	void aPercentageReadsAtOneDecimalPlace()
+	{
+		QCOMPARE(percentLine(0.1151963472366333), QStringLiteral("Engine (%): 0.1 %"));
+		QCOMPARE(percentLine(1.0), QStringLiteral("Engine (%): 1.0 %"));
+		QCOMPARE(percentLine(42.46), QStringLiteral("Engine (%): 42.5 %"));
+		QCOMPARE(percentLine(-0.0), QStringLiteral("Engine (%): 0.0 %"));
+	}
+
+	//! Beside the rows and under them: a reply's percentage field reads the same way in the line above the list
+	//! as in the "Label: value" lines of the Results log, while a column that is not a percentage keeps
+	//! valueText's exact reading (a value typed into a form must not change on its way to the command).
+	void aListSummaryAndAPlainColumnKeepTheirOwnReading()
+	{
+		ListSpec spec;
+		spec.title = QStringLiteral("Tracks");
+		spec.listId = QStringLiteral("formtest.list");
+		spec.arrayKey = QStringLiteral("rows");
+		spec.columns = QStringList{QStringLiteral("id"), QStringLiteral("cpu_percent"), QStringLiteral("ratio")};
+		spec.summaryKeys = QStringList{QStringLiteral("engine_percent")};
+		CommandListDialog dialog(spec);
+		auto* summary = dialog.findChild<QLabel*>(QStringLiteral("commandListSummary"));
+		QVERIFY(summary != nullptr);
+		QVERIFY2(summary->text().endsWith(QStringLiteral("Engine (%): 0.1")), qPrintable(summary->text()));
+		QCOMPARE(dialog.table()->item(0, 2)->text(), QStringLiteral("0.123456789"));
+	}
+
+	//! cluster gui-1129 (UX T04): Edit Scene... opens the shared form with the scene's Follow Action
+	//! instructions in words - no `follow_actions`, no session.scene_follow_set, no backticks - while the
+	//! registry keeps the wording the agent surface documents, and the id stays at the foot (theme 4).
+	void theSceneFormSaysItsFollowActionsInWords()
+	{
+		const ControlCommand* scene = ControlRegistry::instance()->command(QStringLiteral("session.set_scene"));
+		QVERIFY(scene != nullptr);
+		QVERIFY2(scene->description.contains(QStringLiteral("follow_actions")), qPrintable(scene->description));
+		QVERIFY2(scene->description.contains(QStringLiteral("session.scene_follow_set")), qPrintable(scene->description));
+		QMenu menu;
+		SessionGridMenus::populateScene(&menu, 0, QJsonObject{{QStringLiteral("name"), QStringLiteral("A")}});
+		QAction* edit = menuAction(&menu, {QStringLiteral("Edit Scene...")});
+		QVERIFY2(edit != nullptr, "the scene's menu offered no Edit Scene...");
+		QCOMPARE(edit->property("controlCommand").toString(), QStringLiteral("session.set_scene"));
+		CommandForm* form = formOpenedBy(edit);
+		QVERIFY2(form != nullptr, "Edit Scene... opened no command form");
+		const QString about = aboutOf(form);
+		QVERIFY2(!about.contains(QStringLiteral("follow_actions")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("session.scene_follow_set")), qPrintable(about));
+		QVERIFY2(!about.contains(QLatin1Char('`')), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("Follow Action")), qPrintable(about));
+		QVERIFY2(footnoteOf(form).contains(QStringLiteral("session.set_scene")), qPrintable(footnoteOf(form)));
+		form->close();
+	}
+
+	//! The grid form the sweep opened beside it, the cell form (the scene chain's sibling), and a command
+	//! whose description already reads for a person: that one still shows the registry's own text.
+	void theGridAndCellFormsReadInWordsAndOtherCommandsKeepTheirText()
+	{
+		QMenu menu;
+		SessionGridMenus::populateGrid(&menu, 1, 1);
+		QAction* size = menuAction(&menu, {QStringLiteral("Grid Size...")});
+		QVERIFY2(size != nullptr, "the launcher's menu offered no Grid Size...");
+		QCOMPARE(size->property("controlCommand").toString(), QStringLiteral("session.set_grid"));
+		CommandForm* grid = formOpenedBy(size);
+		QVERIFY2(grid != nullptr, "Grid Size... opened no command form");
+		QVERIFY2(!aboutOf(grid).contains(QStringLiteral("ProjectJournal")), qPrintable(aboutOf(grid)));
+		QVERIFY2(!aboutOf(grid).contains(QStringLiteral("<session>")), qPrintable(aboutOf(grid)));
+		QVERIFY(grid->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr);
+		grid->close();
+		// The menu hides this wire detail; the default form still exposes it for scripts.
+		CommandForm defaultGrid(CommandCall{QStringLiteral("session.set_grid"), {}, {}, QString(), true});
+		QVERIFY2(footnoteOf(&defaultGrid).contains(QStringLiteral("session.set_grid")), qPrintable(footnoteOf(&defaultGrid)));
+
+		CommandForm cell(CommandCall{QStringLiteral("session.set_slot"), {}, {}, QString(), true});
+		QVERIFY2(!aboutOf(&cell).contains(QStringLiteral("follow_actions")), qPrintable(aboutOf(&cell)));
+		QVERIFY2(aboutOf(&cell).contains(QStringLiteral("Follow Action")), qPrintable(aboutOf(&cell)));
+
+		const ControlCommand* sample = ControlRegistry::instance()->command(QStringLiteral("sample.generate"));
+		QVERIFY(sample != nullptr);
+		CommandForm unchanged(CommandCall{QStringLiteral("sample.generate"), {}, {}, QString(), true});
+		QCOMPARE(aboutOf(&unchanged), sample->description);
+	}
+
+	//! cluster gui-1201 (UX T04): Navigate > Second Tool on a Modifier Key... is a person's dialog - the menu
+	//! entry names the command in words, so its form is titled with them and leaves the raw id off its foot
+	//! (gui-1129's contract for an entry that speaks the name; every other form keeps its id, above).
+	void theSecondToolFormNamesItselfWithoutTheRawCommandId()
+	{
+		QMenuBar bar;
+		QMenu* navigate = installNavigateMenu(&bar);
+		QVERIFY2(navigate != nullptr, "the Navigate menu was not installed");
+		QAction* item = menuAction(navigate, {QStringLiteral("Second Tool on a Modifier Key...")});
+		QVERIFY2(item != nullptr, "the Navigate menu offered no Second Tool on a Modifier Key...");
+		QCOMPARE(item->property("controlCommand").toString(), QStringLiteral("arrangement.modifier_tools"));
+		QVERIFY2(item->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(item);
+		QVERIFY2(form != nullptr, "Second Tool on a Modifier Key... opened no command form");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Second Tool on a Modifier Key"));
+		QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+			"the form exposes the raw command id 'arrangement.modifier_tools'");
+		for (QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("arrangement.modifier_tools")), qPrintable(label->text()));
+		}
+		QCOMPARE(form->fields().size(), 3);
+		for (const QString& key : {QStringLiteral("alt"), QStringLiteral("ctrl"), QStringLiteral("shift")})
+		{
+			QVERIFY2(form->fields().contains(key), qPrintable(key));
+		}
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SECOND_TOOL_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		// And it still does its job: the key a person picks is the argument the command takes.
+		QVERIFY(form->setField(QStringLiteral("alt"), QStringLiteral("knife")));
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("alt")).toString(), QStringLiteral("knife"));
+		form->close();
+	}
+
+	//! cluster gui-1202 (UX T04): Window > Save Memory Location... is a person's dialog. The entry names the command
+	//! in words, so the form it opens leaves the raw id off its foot (gui-1129's contract, as the Second Tool form
+	//! above) - and still asks for the name the command takes, and keeps the 'replace' the entry decided.
+	void theSaveMemoryLocationFormLeavesOutTheRawCommandId()
+	{
+		QMenuBar bar;
+		QMenu* window = workspaceWindowMenu(&bar);
+		QVERIFY2(window != nullptr, "the Window menu was not installed");
+		QAction* save = menuAction(window, {QStringLiteral("Save Memory Location...")});
+		QVERIFY2(save != nullptr, "the Window menu offered no Save Memory Location...");
+		QCOMPARE(save->property("controlCommand").toString(), QStringLiteral("location.save"));
+		QVERIFY2(save->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(save);
+		QVERIFY2(form != nullptr, "Save Memory Location... opened no command form");
+		QCOMPARE(form->windowTitle(), commandName(QStringLiteral("location.save")));
+		QVERIFY2(footnoteOf(form).isEmpty(), qPrintable(footnoteOf(form)));
+		for (QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("location.save")), qPrintable(label->text()));
+		}
+		QCOMPARE(form->fields(), (QStringList{QStringLiteral("name"), QStringLiteral("tick")}));
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SAVE_LOCATION_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		// And it still does its job: the name a person types is the argument the command takes, beside the entry's
+		// own 'replace' - a name in use is refused, never replaced silently.
+		QVERIFY(form->setField(QStringLiteral("name"), QStringLiteral("verse")));
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("name")).toString(), QStringLiteral("verse"));
+		QCOMPARE(args.value(QStringLiteral("replace")).toBool(), false);
+		form->close();
+	}
+
+	//! cluster gui-1202, the class rather than the one entry: every Window and Customise entry WorkspaceMenus.cpp
+	//! builds with its `run` helper names its command in words, so the form each opens leaves the raw id off. The
+	//! registry, the palette and the Command Lists dialog keep theirs, where the id is the point.
+	void everyWordedWorkspaceEntryLeavesTheRawIdOffItsForm()
+	{
+		QMenuBar bar;
+		QMenu* window = workspaceWindowMenu(&bar);
+		QVERIFY2(window != nullptr, "the Window menu was not installed");
+		QMenu customise;
+		populateCustomiseExtras(&customise);
+		QStringList problems;
+		for (const WordedEntry& entry : wordedWorkspaceEntries())
+		{
+			const QString label = entry.path.join(QStringLiteral(" > "));
+			QAction* action = workspaceEntry(window, &customise, entry.path);
+			if (action == nullptr) { problems.append(QStringLiteral("%1: no such entry").arg(label)); continue; }
+			if (action->property("controlCommand").toString() != entry.id)
+			{
+				problems.append(QStringLiteral("%1 runs %2").arg(label, action->property("controlCommand").toString()));
+				continue;
+			}
+			const QString leak = rawIdLeak(action, entry.id);
+			if (!leak.isEmpty()) { problems.append(QStringLiteral("%1: %2").arg(label, leak)); }
+		}
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" || "))));
+	}
+
+	//! cluster gui-1201 (UX T03): Selected Track > Load a Plug-in... is a person's dialog. The entry names
+	//! the command in words, so its form leaves the raw id off its foot (gui-1129's contract, as the Second
+	//! Tool form above), and its instructions say the load in words a musician reads - no command id it
+	//! would call, no wire flag, no catalogue position. The registry keeps its own text for
+	//! control.commands_list and MCP, where those terms are the point.
+	void theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms()
+	{
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		QAction* load = menuAction(&menu, {QStringLiteral("Selected Track"), QStringLiteral("Load a Plug-in...")});
+		QVERIFY2(load != nullptr, "the Selected Track menu offered no Load a Plug-in...");
+		QCOMPARE(load->property("controlCommand").toString(), QStringLiteral("plugin.selected_load"));
+		QVERIFY2(load->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(load);
+		QVERIFY2(form != nullptr, "Load a Plug-in... opened no command form");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Load a Plug-in"));
+		// The command's own documentation still names the route it runs and the flag it reports.
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("plugin.selected_load"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("plugin.load")), qPrintable(command->description));
+		QVERIFY2(command->description.contains(QStringLiteral("reversible:false")), qPrintable(command->description));
+		// The dialog does not: no id at the foot, and no id, wire flag or catalogue position in its text.
+		const QStringList problems = wireTermsOf(form);
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" | "))));
+		// And it still says what the load does, and what it costs: the plug-in to choose and the undo.
+		const QString about = aboutOf(form);
+		QVERIFY2(about.contains(QStringLiteral("plug-in")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("undo")), qPrintable(about));
+		QCOMPARE(form->fields(), QStringList{QStringLiteral("device")});
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SELECTED_LOAD_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		form->close();
+	}
+
+	//! cluster gui-1129 (UX T04), the class rather than the three strings: every command the launcher's
+	//! scene, cell and grid menus can open says its description without Markdown backticks and without a
+	//! snake_case word. The registry's own text (control.commands_list, MCP) is not touched.
+	void noMenuReachableFormShowsCodeSyntax()
+	{
+		if (Engine::getSong() == nullptr) { Engine::init(true); }
+		QMenu scene;
+		SessionGridMenus::populateScene(&scene, 0, QJsonObject{{QStringLiteral("name"), QStringLiteral("A")}});
+		QMenu cell;
+		SessionGridMenus::populateCell(&cell, 0, 0, QJsonObject{});
+		QMenu grid;
+		SessionGridMenus::populateGrid(&grid, 1, 1);
+		QStringList ids;
+		for (const QMenu* menu : {&scene, &cell, &grid}) { collectCommands(menu, &ids); }
+		QVERIFY2(ids.size() >= 8, qPrintable(QStringLiteral("only %1 commands reachable").arg(ids.size())));
+		QStringList bad;
+		for (const QString& id : ids)
+		{
+			CommandForm form(CommandCall{id, {}, {}, QString(), true});
+			const QString about = aboutOf(&form);
+			if (about.contains(QLatin1Char('`')) || hasSnakeWord(about))
+			{
+				bad.append(QStringLiteral("%1 [%2]").arg(id, about.left(80)));
+			}
+		}
+		QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral(" | "))));
+	}
+
+	//! cluster gui-1201 (UX B08): the customizable Keyboard Shortcuts list - Project tools > Customise >
+	//! Keyboard Shortcuts, the CommandListDialog over CommandLists::shortcuts() - is a window of its own,
+	//! shown non-modally (showCommandList), and a session's windows need not be decorated (a tiling or kiosk
+	//! desktop, and this product's own automation screen), where Escape reaches only a window that already
+	//! holds the keyboard. So the list carries the control that closes it, in its own button row.
+	void theCustomizableShortcutsListEndsFromItsOwnCloseControl()
+	{
+		CommandListDialog dialog(CommandLists::shortcuts());
+		QCOMPARE(dialog.windowTitle(), QStringLiteral("Keyboard Shortcuts"));
+		auto* close = dialog.findChild<QPushButton*>(QStringLiteral("closeCommandList"));
+		QVERIFY2(close != nullptr, "the customizable Keyboard Shortcuts list has no in-dialog Close control");
+		QVERIFY2(!close->accessibleName().isEmpty(), "the Close control has no accessible name");
+		dialog.show();
+		QVERIFY(dialog.isVisible());
+		QVERIFY(close->isVisible());
+		QTest::mouseClick(close, Qt::LeftButton);
+		QVERIFY2(!dialog.isVisible(), "Close left the customizable Keyboard Shortcuts list open");
 	}
 };
 

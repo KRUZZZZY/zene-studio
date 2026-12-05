@@ -121,6 +121,8 @@ auto RackZoneFeed::addNote(PlayHandle* handle, const RackZoneNote& note, const R
 		// E38: the zone's sample is the note's sound on this chain (the instrument's own buffer is dropped).
 		return note.sounding && m_rack->zoneInputs().playVoice(note, *zone.loaded, scratch.data());
 	}
+	// A muted, master or not-yet-started note sounds nothing: its buffer (possibly stale) is not summed either.
+	if (!note.sounding) { return false; }
 	const std::span<SampleFrame> own = handle->buffer();
 	if (own.data() == nullptr || !handle->usesBuffer() || own.size() != scratch.size()) { return false; }
 	MixHelpers::add(scratch.data(), own.data(), static_cast<int>(scratch.size()));

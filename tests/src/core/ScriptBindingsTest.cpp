@@ -627,6 +627,51 @@ print('opened views are inert')
 		}
 	}
 
+	/*! Cluster new-p14-290: a queued edit outlives the call that queued it.
+	 *  Nothing drains the queue until processCommands() (auto-apply off), and
+	 *  the project can be cleared meanwhile. Every edit whose Track / MidiClip /
+	 *  model went with it must be dropped and reported, never applied to the
+	 *  freed object; an edit on a live target still applies. */
+	void queuedEditsOnADeletedTargetAreDropped()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		LuaPatternStore store;
+		LuaInstrumentTrack& row = store.addInstrumentTrack();
+		LuaPatternClip& clip = store.addPattern();
+		LuaFloatModel& volume = row.volumeModel();
+		LuaBoolModel& mute = store.track(0).muteModel();
+		QVERIFY(row.isValid() && clip.isValid() && volume.isValid() && mute.isValid());
+
+		clip.addPannedNote(60, 0, 48, 100, 0);
+		QCOMPARE(engine->processCommands(), 1);
+		QCOMPARE(clip.noteCount(), 1);
+
+		clip.addPannedNote(62, 48, 48, 100, 0);
+		clip.removeNote(0);
+		clip.clearNotes();
+		clip.setName(QStringLiteral("gone"));
+		clip.setLengthTicks(192);
+		clip.addCheckPoint();
+		row.setVolume(50);
+		row.setPanning(10);
+		row.setName(QStringLiteral("gone"));
+		volume.setValue(0.5f);
+		mute.setValue(true);
+		const int queued = engine->pendingCommandCount();
+		QCOMPARE(queued, 11);
+
+		engine->takeLogMessages();
+		Engine::getSong()->clearProject();
+		QVERIFY(!clip.isValid());
+		QVERIFY(!row.isValid());
+		QCOMPARE(engine->processCommands(), queued);
+		QCOMPARE(engine->pendingCommandCount(), 0);
+		const QStringList log = engine->takeLogMessages();
+		QCOMPARE(log.count(QStringLiteral("[error] a queued edit was dropped: "
+			"the object it named was deleted before it was applied")), queued);
+	}
+
 	/*! A Lua view of an instrument must not outlive the instrument it names:
 	 *  replacing the track's instrument deletes the old one, and the saved
 	 *  view must report itself invalid and answer with the null sentinels. */

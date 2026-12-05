@@ -3,7 +3,8 @@
  *
  * The two halves of the model the engine can say in a form it cannot read back:
  * a tempo outside the engine's own bounds, a metre whose numerator is outside the
- * reader's 1..32 or whose denominator is not a power of two. Declared in
+ * reader's 1..32 or whose denominator is not one the engine's meter uses (a power
+ * of two up to TempoMapLargestDenominator). Declared in
  * DawProjectWriteRefusal.h; called from modelRefusal in DawProjectWrite.cpp.
  *
  * Split out of DawProjectWrite.cpp, which sat at gate 7's 500-code-line cap: these
@@ -47,11 +48,6 @@ namespace interchange
 
 namespace
 {
-
-bool isPowerOfTwo(int value)
-{
-	return value > 0 && (value & (value - 1)) == 0;
-}
 
 //! The tempo of one point or of the session, in bounds AND finite. A NaN
 //! compares false against both bounds, so the range test alone lets it through.
@@ -99,10 +95,11 @@ QString meterRefusal(const DawProjectModel& model)
 		return QStringLiteral("the time signature's numerator %1 is outside the engine's own %2..%3")
 			.arg(model.numerator).arg(TempoMapMinNumerator).arg(TempoMapMaxNumerator);
 	}
-	if (!isPowerOfTwo(model.denominator))
+	if (!isSupportedTempoMapDenominator(model.denominator))
 	{
-		return QStringLiteral("the time signature's denominator %1 is not a power of two")
-			.arg(model.denominator);
+		return QStringLiteral("the time signature's denominator %1 is not one the engine's "
+			"meter uses (a power of two up to %2)")
+			.arg(model.denominator).arg(TempoMapLargestDenominator);
 	}
 	for (const DawProjectPoint& point : model.meterPoints)
 	{
@@ -112,10 +109,11 @@ QString meterRefusal(const DawProjectModel& model)
 				"own %3..%4").arg(point.time).arg(point.numerator)
 				.arg(TempoMapMinNumerator).arg(TempoMapMaxNumerator);
 		}
-		if (!isPowerOfTwo(point.denominator))
+		if (!isSupportedTempoMapDenominator(point.denominator))
 		{
-			return QStringLiteral("a metre point at beat %1 has denominator %2, which is not a "
-				"power of two").arg(point.time).arg(point.denominator);
+			return QStringLiteral("a metre point at beat %1 has denominator %2, which is not one "
+				"the engine's meter uses (a power of two up to %3)")
+				.arg(point.time).arg(point.denominator).arg(TempoMapLargestDenominator);
 		}
 	}
 	return QString();
