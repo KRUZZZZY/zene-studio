@@ -220,20 +220,20 @@ RESULT: PASS
   `test-11-red.log` EXIT=8 after `git apply -R fix.patch` (REVERSE_EXIT=0) and `build-11-red.log`
   EXIT=0; `test-12-green.log` EXIT=0 after `git apply fix.patch` (APPLY_EXIT=0) and
   `build-12-green.log` EXIT=0. The five failing cases are quoted in section 4.
-- **The test is deterministic: no wall-clock timing, sleeps or races.** No sleep, thread, timer or
+- **The test is deterministic: no wall-clock timing, sleeps or races (the seam and the injected values are named here).** No sleep, thread, timer or
   clock: positions are injected with `Song::setPlayPos(<ticks>, Song::PlayMode::Song)`, playback is
   `Song::playSong()` with the device stopped by the fixture's `initTestCase`, and each block start is
   read synchronously between `AudioEngine::renderNextPeriod()` calls; the plug-in's answer is its
   own saved state, read synchronously after `chain.processAudioBuffer()` returns.
-- **The fix is at the cause and complete; every caller and sibling checked.** Both `HostedPlugin`
+- **The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.** Both `HostedPlugin`
   users are updated; the publisher runs where the other period-start values are captured and before
   the advance; the per-chunk path keeps the chunk's first frame; the engine value is the tempo-map
   integral, not the scalar (isolated by `test-10-scalar.log`). All eleven targets were rebuilt in
   both states.
-- **No collateral damage.** Nothing is saved or loaded by this change: no file format, attribute,
+- **No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.** Nothing is saved or loaded by this change: no file format, attribute,
   limit or check was added, and no command or undo step. `m_periodStartFrame`/punch gate unchanged; a
   host that reports no position keeps the old numbering and no flag (asserted).
-- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable - the verdict is FIXED and the pre-fix code is
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.** Not applicable - the verdict is FIXED and the pre-fix code is
   quoted in section 1.
 - **Gates:** `gate-1.log`, RESULT: PASS, EXIT=0; no new complexity or file-length item.
 - **No test is skipped or weakened:** no `QSKIP`/`QEXPECT_FAIL` added; the four integration cases and
