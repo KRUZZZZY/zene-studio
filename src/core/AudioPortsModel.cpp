@@ -124,9 +124,11 @@ AudioPortsModel::AudioPortsModel(bool isInstrument, Model* parent)
 {
 }
 
-AudioPortsModel::AudioPortsModel(ch_cnt_t channelCountIn, ch_cnt_t channelCountOut, bool isInstrument, Model* parent)
+AudioPortsModel::AudioPortsModel(ch_cnt_t channelCountIn, ch_cnt_t channelCountOut, bool isInstrument, Model* parent,
+	bool countsAreFixed)
 	: Model{parent}
 	, m_isInstrument{isInstrument}
+	, m_countsAreFixed{countsAreFixed}
 {
 	// Cluster 23: a model that is built inside a detached build (a device that is in
 	// no chain) is invisible to the render thread, so its own routing edits need no
@@ -353,13 +355,19 @@ void AudioPortsModel::loadSettings(const QDomElement& elem)
 
 	// BUG-PINBOUNDS: the counts a file carries size the matrices, so they are
 	// validated in every build; an out-of-range count used to be applied verbatim.
+	// BUG-PORTFIXED: a count inside the engine's limit can still be impossible for the
+	// processor that owns this model - a processor whose counts are fixed at compile
+	// time (`AudioPortsSettings`) has no buffer slot and no route for any other count -
+	// so acceptsChannelCounts() is part of the same validation and a count it refuses is
+	// never applied. The processor keeps the counts its buffers were built for.
 	ch_cnt_t inputs = 0;
 	ch_cnt_t outputs = 0;
 	const bool countsInRange
 		= parseAttributeInRange(pins.attribute("inputs", "0"), 0, MaxChannelsPerAudioBuffer, &inputs)
-		&& parseAttributeInRange(pins.attribute("outputs", "0"), 0, MaxChannelsPerAudioBuffer, &outputs);
+		&& parseAttributeInRange(pins.attribute("outputs", "0"), 0, MaxChannelsPerAudioBuffer, &outputs)
+		&& acceptsChannelCounts(inputs, outputs);
 	if (countsInRange) { setChannelCounts(inputs, outputs); }
-	else { qWarning() << "Ignoring out-of-range audio port channel counts"; }
+	else { qWarning() << "Ignoring audio port channel counts this processor cannot use"; }
 
 	// BUG-PINZERO: setChannelCounts() rejects some in-range counts too (the 0/0
 	// of a zero-port project), and loading a matrix clears every pin first. Only
@@ -506,6 +514,14 @@ auto AudioPortsModel::channelName(ch_cnt_t channel, bool isOutput) const -> QStr
 	return isOutput
 		? tr("Output %1").arg(channel + 1)
 		: tr("Input %1").arg(channel + 1);
+}
+
+auto AudioPortsModel::acceptsChannelCounts(ch_cnt_t inCount, ch_cnt_t outCount) const -> bool
+{
+	// BUG-PORTFIXED: a model that is not a compile-time-sized processor takes the
+	// counts a project file carries, exactly as it always has; AudioPorts<settings>
+	// with a static AudioPortsSettings is the one that declares its counts fixed.
+	return !m_countsAreFixed || (inCount == m_in.channelCount() && outCount == m_out.channelCount());
 }
 
 auto AudioPortsModel::Matrix::channelName(ch_cnt_t channel) const -> QString

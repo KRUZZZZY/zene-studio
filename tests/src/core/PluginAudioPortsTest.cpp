@@ -28,6 +28,8 @@
 #include "PluginAudioPorts.h"
 
 #include <QtTest>
+#include <QDomDocument>
+#include <QDomElement>
 
 #include <array>
 #include <cstdint>
@@ -107,6 +109,14 @@ static_assert(Validate<QuadInplace>{}(), "test settings must be valid");
 static_assert(Validate<DynamicPlanar>{}(), "test settings must be valid");
 static_assert(Validate<DynamicInplacePlanar>{}(), "test settings must be valid");
 
+//! new-p10-490: a statically sized processor's buffer writes one access-buffer slot per
+//! channel of the counts it is handed (`PluginAudioPortsBuffer::updateBuffers()`), and that
+//! array is exactly `inputs + outputs` pointers wide. Counts a project file chose above the
+//! compile-time settings therefore have nowhere to land - which is why the model must not
+//! take them, not merely why they look wrong.
+static_assert(std::is_same_v<detail::AccessBufferType<QuadInplace>, std::array<float*, 8>>,
+	"a 4x4 planar processor's access buffer holds exactly 4 + 4 channel pointers");
+
 using InterleavedStereoPorts = PluginAudioPorts<InterleavedStereo>;
 
 //! Single stereo track-channel pair, interleaved, backed by owned storage.
@@ -155,6 +165,23 @@ void setOutputPins(InterleavedStereoPorts& ports, std::uint8_t pins)
 	ports.out().setPin(0, 1, (pins & 0b0100) != 0); // processor 1 -> track 0
 	ports.out().setPin(1, 0, (pins & 0b0010) != 0); // processor 0 -> track 1
 	ports.out().setPin(1, 1, (pins & 0b0001) != 0); // processor 1 -> track 1
+}
+
+//! new-p10-490: hands @a model the `<pins>` block a project file carries for a processor of
+//! the given port counts, one pin in each matrix - what the plugin's own saveSettings()
+//! writes and what AudioPortSerializer::loadSettings() reads back.
+auto loadPins(AudioPortsModel& model, int inputs, int outputs) -> bool
+{
+	QDomDocument doc;
+	const auto text = QStringLiteral(
+		"<audioengine><pins inputs=\"%1\" outputs=\"%2\">"
+		"<in_matrix c1_1=\"true\" c1_2=\"true\"/>"
+		"<out_matrix c2_1=\"true\"/></pins></audioengine>")
+		.arg(inputs)
+		.arg(outputs);
+	if (!doc.setContent(text)) { return false; }
+	model.loadSettings(doc.documentElement());
+	return true;
 }
 
 //! An `AudioPorts` implementation without buffers, to reach the "no buffers" path.
@@ -549,6 +576,112 @@ private slots:
 		const NullBufferPorts<InterleavedStereo>& constPorts = ports;
 		QCOMPARE(constPorts.constBuffers(), nullptr);
 		QCOMPARE(constPorts.active(), false);
+	}
+
+	//! new-p10-490: a project file cannot give a processor whose port counts are fixed at
+	//! compile time counts its buffers and router cannot represent. `loadSettings()` used to
+	//! accept any count up to `MaxChannelsPerAudioBuffer`, so this interleaved 2x2 processor
+	//! reported 4 in / 4 out while its only route is the two-channel one (`send()` and
+	//! `receive()` assert `channelCount() == 2`, which a release build compiles out). The
+	//! block is refused as a whole, exactly like a count above the engine's own limit, and
+	//! the processor keeps the counts its buffers were built for.
+	void projectFileCannotChangeFixedPortCounts()
+	{
+		InterleavedStereoPorts ports{false};
+		ports.init();
+		QCOMPARE(ports.in().channelCount(), ch_cnt_t{2});
+		QCOMPARE(ports.out().channelCount(), ch_cnt_t{2});
+
+		QVERIFY(loadPins(ports, 4, 4));
+
+		QVERIFY2(ports.in().channelCount() == ch_cnt_t{2},
+			"a project file gave the fixed 2-in processor more than two inputs");
+		QVERIFY2(ports.out().channelCount() == ch_cnt_t{2},
+			"a project file gave the fixed 2-out processor more than two outputs");
+		// The refused block did not half-apply: the default stereo diagonal is untouched.
+		QVERIFY(ports.in().enabled(0, 0));
+		QVERIFY(ports.in().enabled(1, 1));
+		QVERIFY(!ports.in().enabled(0, 1));
+		QVERIFY(ports.out().enabled(0, 0));
+		QVERIFY(ports.out().enabled(1, 1));
+		QVERIFY(!ports.out().enabled(1, 0));
+	}
+
+	//! ... and a count that is legal elsewhere but contradicts the settings is refused too:
+	//! a 0-in/2-out instrument file loaded into this 2-in processor would leave `send()` with
+	//! nothing to write while the processor's process method still reads two input channels.
+	void projectFileCannotDropAFixedPortSide()
+	{
+		InterleavedStereoPorts ports{false};
+		QVERIFY(loadPins(ports, 0, 2));
+		QCOMPARE(ports.in().channelCount(), ch_cnt_t{2});
+		QCOMPARE(ports.out().channelCount(), ch_cnt_t{2});
+		QVERIFY(ports.in().enabled(1, 1));
+	}
+
+	//! A planar 4x4 processor keeps its four channels: its buffer has exactly 4 + 4 access
+	//! buffer slots (see the static_assert above), so wider counts from a file have nowhere
+	//! to land, and narrower ones would leave channels the processor still renders unowned.
+	void projectFileCannotResizeAPlanarFixedProcessor()
+	{
+		PluginAudioPorts<QuadInplace> quad{false};
+		quad.init();
+		QCOMPARE(quad.in().channelCount(), ch_cnt_t{4});
+
+		QVERIFY(loadPins(quad, 6, 2));
+
+		QCOMPARE(quad.in().channelCount(), ch_cnt_t{4});
+		QCOMPARE(quad.out().channelCount(), ch_cnt_t{4});
+		QVERIFY(quad.in().enabled(0, 0));
+		QVERIFY(quad.in().enabled(1, 1));
+	}
+
+	//! The check follows the processor's own settings, not a blanket limit: a processor with
+	//! dynamic counts loads the file's counts, the widest a buffer holds included.
+	void dynamicPortsStillTakeTheFilesCounts()
+	{
+		PluginAudioPorts<DynamicPlanar> ports{false};
+		QVERIFY(loadPins(ports, MaxChannelsPerAudioBuffer, 2));
+		QCOMPARE(ports.in().channelCount(), MaxChannelsPerAudioBuffer);
+		QCOMPARE(ports.out().channelCount(), ch_cnt_t{2});
+		QVERIFY(ports.in().enabled(0, 0));
+		QVERIFY(ports.in().enabled(0, 1));
+	}
+
+	//! The processor's own file still loads, pins and all: only counts that contradict the
+	//! compile-time settings are refused.
+	void projectFileCountsThatMatchTheFixedPortsStillLoad()
+	{
+		InterleavedStereoPorts ports{false};
+		QVERIFY(loadPins(ports, 2, 2));
+		QCOMPARE(ports.in().channelCount(), ch_cnt_t{2});
+		QVERIFY(ports.in().enabled(0, 0));
+		QVERIFY(ports.in().enabled(0, 1));
+		QVERIFY(!ports.in().enabled(1, 1));
+		QVERIFY(ports.out().enabled(1, 0));
+		QVERIFY(!ports.out().enabled(0, 0));
+	}
+
+	//! A refused load leaves a processor the render path can still run: an identity stereo
+	//! processor passes the bus through unchanged, with the model and the buffers agreeing
+	//! on two channels.
+	void refusedCountsLeaveTheRouterUsable()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(frames > 0);
+
+		InterleavedStereoPorts ports{false};
+		ports.init();
+		QVERIFY(loadPins(ports, 4, 4));
+		QCOMPARE(ports.buffers()->inputOutput().frames(), frames);
+
+		TestBus bus{frames};
+		bus.setAll(0.5f, -0.25f);
+		auto router = ports.getRouter();
+		const auto status = router.process(bus.audioBus(), [](auto) { return ProcessStatus::Continue; });
+		QCOMPARE(status, ProcessStatus::Continue);
+		QCOMPARE(bus.left(0), 0.5f);
+		QCOMPARE(bus.right(0), -0.25f);
 	}
 };
 
