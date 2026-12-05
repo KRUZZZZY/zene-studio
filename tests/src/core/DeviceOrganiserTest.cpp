@@ -30,9 +30,11 @@
 
 #include <QDir>
 #include <QJsonArray>
+#include <QTemporaryDir>
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "ConfigManager.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -103,6 +105,41 @@ private slots:
 		QVERIFY(pluginpaths::configured(pluginpaths::Format::Vst3).isEmpty());
 		QCOMPARE(run(QStringLiteral("plugin.paths_set"), {{QStringLiteral("format"), QStringLiteral("au")},
 			{QStringLiteral("dirs"), QJsonArray{}}}).errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	//! A configured folder may itself contain ';' (a legal Unix directory name), so the
+	//! stored form must round-trip it as one path - and a scan must search that folder.
+	void semicolonPathsRoundTrip()
+	{
+		QTemporaryDir temp;
+		QVERIFY(temp.isValid());
+		const QString semiDir = temp.path() + QStringLiteral("/plugins;legacy");
+		QVERIFY(QDir().mkpath(semiDir));
+		const QString oddDir = QStringLiteral("/odd/back\\slash\"quote;still-one-path");
+		pluginpaths::setConfigured(pluginpaths::Format::Clap, {semiDir, oddDir, semiDir, QStringLiteral("  ")});
+		const QStringList bothDirs{semiDir, oddDir};
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Clap), bothDirs);
+		QCOMPARE(pluginpaths::searchDirs(pluginpaths::Format::Clap).front(), semiDir);
+		// Reconfiguration replaces, and the control command round-trips the same way.
+		const ControlResult set = run(QStringLiteral("plugin.paths_set"), {{QStringLiteral("format"), QStringLiteral("clap")},
+			{QStringLiteral("dirs"), QJsonArray{semiDir}}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Clap), QStringList{semiDir});
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Clap), bothDirs);
+		pluginpaths::setConfigured(pluginpaths::Format::Clap, {});
+		QVERIFY(pluginpaths::configured(pluginpaths::Format::Clap).isEmpty());
+	}
+
+	//! Config written by older builds is a plain ';'-separated string and must still load.
+	void legacySeparatedPathsStillLoad()
+	{
+		ConfigManager::inst()->setValue(QStringLiteral("paths"), QStringLiteral("vst3dirs"),
+			QStringLiteral("/old/a;/old/b"));
+		const QStringList legacyDirs{QStringLiteral("/old/a"), QStringLiteral("/old/b")};
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Vst3), legacyDirs);
+		pluginpaths::setConfigured(pluginpaths::Format::Vst3, {});
+		QVERIFY(pluginpaths::configured(pluginpaths::Format::Vst3).isEmpty());
 	}
 
 	void aPreferredFormatIsKeptAndUndone()

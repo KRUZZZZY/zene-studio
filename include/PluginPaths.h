@@ -33,7 +33,8 @@ namespace lmms::pluginpaths
 {
 
 /*! 0.5.0 L10 (MX-163): where each hosted format looks for plug-ins. The user's own folders are kept
- *  in the config file (paths/vst3dirs, paths/clapdirs, paths/lv2dirs; ';'-separated) and searched
+ *  in the config file (paths/vst3dirs, paths/clapdirs, paths/lv2dirs; a JSON array, so a folder
+ *  may contain ';' itself - the legacy ';'-separated string is still read) and searched
  *  first; then the format's usual places (VST3: the VST folder setting, ~/.vst3, /usr/lib/vst3,
  *  /usr/local/lib/vst3; CLAP: CLAP_PATH, ~/.clap, /usr/lib/clap, the VST folder setting; LV2: the
  *  LV2_PATH the process started with, or ~/.lv2, /usr/lib/lv2, /usr/local/lib/lv2). The VST3 and

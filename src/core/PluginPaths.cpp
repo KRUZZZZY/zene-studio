@@ -25,6 +25,9 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonValue>
 
 #include "ConfigManager.h"
 
@@ -45,6 +48,35 @@ QStringList fromEnv(const char* name)
 
 QString home(const char* sub) { return QDir::homePath() + QLatin1Char('/') + QLatin1String(sub); }
 
+//! The stored folders. New values are a JSON array, so a folder may itself contain
+//! ';' (legal on Unix), a quote or a backslash; a value that is not a JSON array is
+//! the legacy ';'-separated string older builds wrote, read exactly as before.
+QStringList decodeConfigured(const QString& stored)
+{
+	const QString trimmed = stored.trimmed();
+	if (trimmed.isEmpty()) { return {}; }
+	if (trimmed.startsWith(QLatin1Char('[')))
+	{
+		QJsonParseError problem;
+		const QJsonDocument document = QJsonDocument::fromJson(trimmed.toUtf8(), &problem);
+		if (problem.error == QJsonParseError::NoError && document.isArray())
+		{
+			QStringList dirs;
+			for (const QJsonValue& value : document.array())
+			{
+				if (value.isString() && !value.toString().isEmpty()) { dirs << value.toString(); }
+			}
+			return dirs;
+		}
+	}
+	return stored.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+}
+
+QString encodeConfigured(const QStringList& dirs)
+{
+	return QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(dirs)).toJson(QJsonDocument::Compact));
+}
+
 } // namespace
 
 const QStringList& formatNames()
@@ -63,7 +95,7 @@ bool formatFromName(const QString& name, Format* format)
 
 QStringList configured(Format format)
 {
-	return ConfigManager::inst()->value(kSection, keyOf(format)).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+	return decodeConfigured(ConfigManager::inst()->value(kSection, keyOf(format)));
 }
 
 void setConfigured(Format format, const QStringList& dirs)
@@ -74,7 +106,7 @@ void setConfigured(Format format, const QStringList& dirs)
 		const QString trimmed = dir.trimmed();
 		if (!trimmed.isEmpty() && !clean.contains(trimmed)) { clean << trimmed; }
 	}
-	ConfigManager::inst()->setValue(kSection, keyOf(format), clean.join(QLatin1Char(';')));
+	ConfigManager::inst()->setValue(kSection, keyOf(format), encodeConfigured(clean));
 }
 
 QStringList defaults(Format format)
