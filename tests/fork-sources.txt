@@ -4391,3 +4391,10 @@ docs/qwen-fixes-2026-10/cluster-gui-1201-session-c-browser-category-filter-v03-0
 tests/control-browser-search-rows.py
 include/BrowserFilterScroll.h
 src/gui/BrowserFilterScroll.cpp
+# cluster new-p17-87 (2026-11): the file utilities - dump, compress, upgrade, makebundle - were
+# handled in the second argument pass, after MainApplication existed, so a machine with no Qt
+# platform plugin aborted in QGuiApplication's platform integration before the verb ran (measured
+# exit 134, nothing on stdout). The regression drives all four on a platform name this build has no
+# plugin for, with a GUI-starting invocation as the control that the name really is fatal (fork-NEW).
+tests/file-verbs-headless.py
+docs/qwen-fixes-2026-10/cluster-new-p17-87.md

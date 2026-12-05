@@ -496,11 +496,86 @@ void offerPendingCrashReport()
 // is not grown by a second copy. Behaviour is unchanged.
 
 
+// Qt's GUI application removes its own options from argc/argv while it is
+// constructed (QGuiApplication "Command Line Options" and QApplication "Command
+// Line Options": -platform, -platformpluginpath, -platformtheme, -plugin,
+// -qwindowgeometry, -qwindowicon, -qwindowtitle, -session, -style, -stylesheet,
+// -reverse, -widgetcount, and the X11-only -display and -geometry). The second
+// parsing stage below only ever saw the command line Qt left behind, so a caller
+// could place them in front of an action: `zene -platform offscreen dump x`. A
+// core-only run has no GUI application to remove them, and the second stage would
+// refuse `-platform` as an invalid option - which is exactly what happened while
+// the file utilities were first made core-only (measured: exit 1 where the GUI
+// application answered 0). Those verbs remove the same options here instead.
+
+//! How many arguments the Qt GUI option at argv[i] occupies; 0 when it is not one.
+//! Value-taking options occupy two - the separate form Qt documents. Joined values
+//! exist only for -style= and -stylesheet=; "-platform=..." is NOT an option Qt
+//! knows, so it must stay the invalid option it was.
+static int qtGuiOptionLength( char * * argv, int i )
+{
+	const QString arg = QString::fromLocal8Bit( argv[i] );
+	static const char * const withValue[] = {
+		"-platform", "-platformpluginpath", "-platformtheme", "-plugin",
+		"-qwindowgeometry", "-qwindowicon", "-qwindowtitle", "-session",
+		"-style", "-stylesheet",
+		// X11-only in Qt's documentation: the GUI application consumes them on an
+		// X11 session, not on the offscreen platform this was measured under.
+		"-display", "-geometry"
+	};
+	for( const char * name : withValue )
+	{
+		if( arg == QLatin1String( name ) ) { return 2; }
+	}
+	static const char * const withJoinedValue[] = { "-style=", "-stylesheet=" };
+	for( const char * prefix : withJoinedValue )
+	{
+		if( arg.startsWith( QLatin1String( prefix ) ) ) { return 1; }
+	}
+	static const char * const flags[] = { "-reverse", "-widgetcount" };
+	for( const char * name : flags )
+	{
+		if( arg == QLatin1String( name ) ) { return 1; }
+	}
+	return 0;
+}
+
+//! Remove the Qt GUI options from argv in place and shrink argc, as the GUI
+//! application does, so the second parsing stage sees the command line it saw
+//! before these verbs became core-only. A value-taking option at the end of the
+//! line takes no value, exactly as Qt's own parser treats it.
+static void removeQtGuiOptions( int & argc, char * * argv )
+{
+	const int given = argc;
+	int kept = 1;	// argv[0] is the program name and is never an option
+	for( int i = 1; i < argc; )
+	{
+		const int length = qtGuiOptionLength( argv, i );
+		if( length == 0 )
+		{
+			argv[kept++] = argv[i++];
+			continue;
+		}
+		i += ( length == 2 && i + 1 < argc ) ? 2 : 1;
+	}
+	if( kept < given )
+	{
+		argv[kept] = nullptr;
+		argc = kept;
+	}
+}
+
+
 int main( int argc, char * * argv )
 {
 	using namespace lmms;
 
 	bool coreOnly = false;
+	// Whether this run is one of the file utilities, whose command line may still
+	// carry the Qt GUI options the GUI application used to remove (see
+	// qtGuiOptionLength above). Only those verbs set it: every other core-only
+	// action refused such an option before and keeps doing so.
+	bool stripQtGuiOptions = false;
 	bool fullscreen = true;
 	bool exitAfterImport = false;
 	bool allowRoot = false;
@@ -603,6 +678,53 @@ int main( int argc, char * * argv )
 			// stdout and the process exit code reports success.
 			coreOnly = true;
 		}
+		else if (arg == "dump" || arg == "--dump" || arg == "-d" ||
+			arg == "compress" || arg == "--compress" ||
+			arg == "upgrade" || arg == "--upgrade" || arg == "-u" ||
+			arg == "makebundle")
+		{
+			// The file utilities read or write ONE project file and return from
+			// the second parsing stage, so they need neither a window nor a
+			// platform plugin. Their actions were still handled there - after
+			// gui::MainApplication had been constructed - so a machine with no Qt
+			// platform plugin died inside QGuiApplication's platform integration
+			// before the verb ran: `zene dump file.mmpz` measured exit 134 with
+			// nothing on stdout, and `--dump` of a missing file never printed its
+			// refusal either. Recognising the verbs here is what makes the
+			// application object QCoreApplication for them.
+			coreOnly = true;
+			// Qt's GUI options - `-platform offscreen`, a style, a style sheet -
+			// were removed by the GUI application this run used to construct, so
+			// the second stage never saw them. They are still here now and are
+			// removed below, or `zene -platform offscreen dump x` would fail.
+			stripQtGuiOptions = true;
+		}
+		else if (arg == "--output" || arg == "-o" || arg == "--import" ||
+			arg == "--profile" || arg == "-p" || arg == "--control-socket" ||
+			arg == "--format" || arg == "-f" || arg == "--samplerate" || arg == "-s" ||
+			arg == "--bitrate" || arg == "-b" || arg == "--mode" || arg == "-m" ||
+			arg == "--bit-depth" || arg == "--tail-bars" ||
+			arg == "--range-start" || arg == "--range-end" ||
+			arg == "--capture-channel" || arg == "--channels" ||
+			arg == "--dither-mode" || arg == "--src-quality" ||
+			// Qt's own GUI options take their value the same way; removeQtGuiOptions
+			// below is what makes a file utility accept them again, and a value that
+			// reads like a verb ("-platform dump") must not be taken for one here.
+			arg == "-platform" || arg == "-platformpluginpath" ||
+			arg == "-platformtheme" || arg == "-plugin" ||
+			arg == "-qwindowgeometry" || arg == "-qwindowicon" ||
+			arg == "-qwindowtitle" || arg == "-session" ||
+			arg == "-style" || arg == "-stylesheet" || arg == "-display")
+		{
+			// None of these is acted on in this stage, but each one's VALUE is the
+			// next argument, and a value can read like an action: a project file,
+			// an output path or a control socket literally named "dump" must not
+			// choose the application type above. Stepping over the value keeps the
+			// decision a function of the command rather than of an operand. (The
+			// verbs' own operands stay unconsumed: the second stage is the parser
+			// of record and reads them there.)
+			if( i + 1 < argc ) { ++i; }
+		}
 		else if (arg == "--report")
 		{
 			// The report option belongs to "master" alone, so this stage - the
@@ -635,6 +757,12 @@ int main( int argc, char * * argv )
 			fullscreen = false;
 		}
 	}
+
+	// A file utility runs core-only, so no GUI application will remove the Qt
+	// options from the command line. Do it here, before the second parsing stage
+	// reads argv, so those verbs accept exactly what they accepted while a GUI
+	// application was being constructed for them.
+	if( stripQtGuiOptions ) { removeQtGuiOptions( argc, argv ); }
 
 #ifdef LMMS_DEBUG_FPE
 	// Enable exceptions for certain floating point results
