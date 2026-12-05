@@ -104,9 +104,9 @@ public:
 	//! True when this target serves a \a T atomic lock-free. The producer path
 	//! below (push()) touches a 64-bit head, a 64-bit publication sequence, three
 	//! 64-bit counters, two 64-bit slot words, a 32-bit snapshot epoch and
-	//! acknowledgement, and a pending flag; where any of those is not lock-free,
-	//! the standard library may serve the operation with an internal lock - and
-	//! push() runs on the MIDI thread (cluster new-p10-333).
+	//! acknowledgement, a pending flag and a push-in-flight flag; where any of
+	//! those is not lock-free, the standard library may serve the operation with
+	//! an internal lock - and push() runs on the MIDI thread (cluster new-p10-333).
 	template <typename T>
 	static constexpr bool atomicOfTypeIsLockFree() noexcept
 	{
@@ -136,14 +136,22 @@ public:
 
 	//! Producer: record one event. Returns false when the event was dropped
 	//! because a snapshot was in flight. Realtime-safe: no allocation, no lock,
-	//! no syscall, O(1); one relaxed atomic load on the fast path.
+	//! no syscall, O(1); two sequentially consistent atomics and one relaxed
+	//! load on the fast path.
 	bool push(const RetroMidiEvent& event) noexcept
 	{
-		if (m_snapshotPending.load(std::memory_order_acquire))
+		// Publish that this push is under way BEFORE looking at the request, in
+		// the same total order beginSnapshot() publishes its request and reads
+		// this flag (cluster new-p16-188): a request whose read finds this flag
+		// clear is one the load below is guaranteed to see, so every request is
+		// either acknowledged here or waited out by writerIdle().
+		m_pushInFlight.store(true, std::memory_order_seq_cst);
+		if (m_snapshotPending.load(std::memory_order_seq_cst))
 		{
 			m_pausedDrops.fetch_add(1, std::memory_order_relaxed);
 			m_writerAck.store(m_snapshotEpoch.load(std::memory_order_acquire),
 					std::memory_order_release);
+			m_pushInFlight.store(false, std::memory_order_release);
 			return false;
 		}
 
@@ -160,6 +168,7 @@ public:
 		m_slots[index].hi.store(words[1], std::memory_order_release);
 		m_head.store(head + 1, std::memory_order_release);
 		m_sequence.store(sequence + 2, std::memory_order_release);
+		m_pushInFlight.store(false, std::memory_order_release);
 
 		if (head >= m_capacity)
 		{
@@ -169,20 +178,37 @@ public:
 	}
 
 	//! Consumer: ask the producer to stop writing while the window is read.
-	//! The producer acknowledges inside its next push() - and if it never
-	//! pushes again it is idle, which copyOut()'s sequence check also accepts.
+	//! The producer acknowledges inside its next push(); a push that was already
+	//! under way when this request is published cannot see it, so the request
+	//! records that it has one to wait out (cluster new-p16-188).
 	void beginSnapshot() noexcept
 	{
 		m_snapshotEpoch.fetch_add(1, std::memory_order_relaxed);
-		m_snapshotPending.store(true, std::memory_order_release);
+		// The store below and the read after it are both sequentially
+		// consistent, paired with the producer's flag store followed by its
+		// pending-flag load in push(): when this read finds no push in flight,
+		// the producer's next store-then-load sees the request. Weaker ordering
+		// leaves a window in which both sides read the other's old value, and
+		// then the request waits for an acknowledgement that never comes.
+		m_snapshotPending.store(true, std::memory_order_seq_cst);
+		m_pushInFlightAtRequest.store(m_pushInFlight.load(std::memory_order_seq_cst),
+				std::memory_order_relaxed);
 	}
 
-	//! Consumer: true once the producer has seen this snapshot request.
+	//! Consumer: true once the producer has stopped writing for this request -
+	//! either it has seen the request, or the push that was already under way
+	//! when the request was published has finished (cluster new-p16-188).
 	bool writerIdle() const noexcept
 	{
-		return m_snapshotPending.load(std::memory_order_acquire)
-				&& m_writerAck.load(std::memory_order_acquire)
-					== m_snapshotEpoch.load(std::memory_order_relaxed);
+		if (!m_snapshotPending.load(std::memory_order_acquire)) { return false; }
+		const auto epoch = m_snapshotEpoch.load(std::memory_order_relaxed);
+		if (m_writerAck.load(std::memory_order_acquire) == epoch) { return true; }
+		// The producer cannot acknowledge a request its current push never saw.
+		// That push is idle for this snapshot as soon as it is over, and the
+		// next push will observe the pending flag instead of writing, so the
+		// request is satisfied without waiting for another event.
+		return m_pushInFlightAtRequest.load(std::memory_order_relaxed)
+				&& !m_pushInFlight.load(std::memory_order_acquire);
 	}
 
 	//! Consumer: copy the retained window, oldest first in arrival order, into
@@ -318,11 +344,17 @@ private:
 	std::atomic<std::uint64_t> m_pausedDrops{0};
 	std::atomic<std::uint64_t> m_refused{0};
 
-	// The snapshot handshake: the consumer owns the epoch and the pending flag,
-	// the producer owns the acknowledgement.
+	// The snapshot handshake: the consumer owns the epoch, the pending flag and
+	// the record of whether a push was already under way when it published them;
+	// the producer owns the acknowledgement and the in-flight flag.
 	alignas(64) std::atomic<std::uint32_t> m_snapshotEpoch{0};
 	std::atomic<std::uint32_t> m_writerAck{0};
 	std::atomic<bool> m_snapshotPending{false};
+	std::atomic<bool> m_pushInFlightAtRequest{false};
+	//! Producer-owned and on its own line: every push writes it, and the
+	//! handshake line above must not be invalidated per event (cluster
+	//! new-p16-188).
+	alignas(64) std::atomic<bool> m_pushInFlight{false};
 };
 
 

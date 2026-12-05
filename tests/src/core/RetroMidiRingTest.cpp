@@ -245,6 +245,87 @@ private slots:
 		QCOMPARE(asNumber(ring.bufferedCount()), asNumber(9));
 	}
 
+	//! cluster new-p16-188: a request that lands while a push is ALREADY under
+	//! way must not wait for a later push to acknowledge it. The producer read
+	//! the pending flag while it was still false, so it can never acknowledge
+	//! that request - but once its push has finished it is idle and the ring is
+	//! stable. The interleaving is driven, not raced: the pre-write test seam
+	//! publishes the request exactly where a racing consumer would, between the
+	//! producer's snapshot check and its first slot write.
+	void SnapshotRacedByAnInFlightPush_ReportsTheWriterIdleWithoutALaterEvent()
+	{
+		RetroMidiRing ring{64};
+		for (std::uint64_t i = 0; i < 4; ++i) { QVERIFY(ring.push(testEvent(i))); }
+
+		struct RequestFromInsidePush
+		{
+			RetroMidiRing* ring;
+			bool requested;
+			bool idleWhileInFlight;
+		} state{&ring, false, false};
+
+		RetroMidiRing::setPushTestHook([](void* context)
+		{
+			auto* state = static_cast<RequestFromInsidePush*>(context);
+			state->ring->beginSnapshot();
+			state->requested = true;
+			state->idleWhileInFlight = state->ring->writerIdle();
+		}, &state);
+
+		// The push passes its snapshot check, the request lands, the push writes.
+		QVERIFY(ring.push(testEvent(4)));
+		RetroMidiRing::setPushTestHook(nullptr, nullptr);
+		QVERIFY(state.requested);
+		// The push never saw the request: it dropped nothing...
+		QCOMPARE(asNumber(ring.pausedDropCount()), asNumber(0));
+		// ...and the request is not satisfied while that push is still writing.
+		QVERIFY(!state.idleWhileInFlight);
+
+		// The push is over, so the producer is idle and the ring is stable: the
+		// request must not wait for an event that may never arrive.
+		QVERIFY(ring.writerIdle());
+
+		std::vector<RetroMidiEvent> out(8);
+		QCOMPARE(asNumber(ring.copyOut(out.data(), out.size())), asNumber(5));
+		QVERIFY(sameEvent(out[4], testEvent(4)));  // the raced push kept its event
+		QCOMPARE(asNumber(ring.refusedSnapshots()), asNumber(0));
+
+		ring.endSnapshot();
+	}
+
+	//! The "a push was under way when the request was published" record belongs
+	//! to one request. The next request, published with the producer idle, must
+	//! still wait for the producer to acknowledge it (cluster new-p16-188).
+	void SnapshotRacedRecord_DoesNotLeakIntoTheNextRequest()
+	{
+		RetroMidiRing ring{64};
+
+		struct RequestFromInsidePush
+		{
+			RetroMidiRing* ring;
+			bool requested;
+		} state{&ring, false};
+
+		RetroMidiRing::setPushTestHook([](void* context)
+		{
+			auto* state = static_cast<RequestFromInsidePush*>(context);
+			state->ring->beginSnapshot();
+			state->requested = true;
+		}, &state);
+		QVERIFY(ring.push(testEvent(0)));
+		RetroMidiRing::setPushTestHook(nullptr, nullptr);
+		QVERIFY(state.requested);
+		QVERIFY(ring.writerIdle());
+		ring.endSnapshot();
+
+		ring.beginSnapshot();
+		QVERIFY(!ring.writerIdle());  // the producer has not looked yet
+		QVERIFY(!ring.push(testEvent(1)));  // dropped, and that acknowledges it
+		QVERIFY(ring.writerIdle());
+		QCOMPARE(asNumber(ring.pausedDropCount()), asNumber(1));
+		ring.endSnapshot();
+	}
+
 	//! copyOut() without a snapshot is still safe: it is the producer that is
 	//! moving, not the window, and a torn copy is refused rather than returned.
 	void CopyOut_WithoutASnapshotIsSafeWhileTheProducerRuns()
