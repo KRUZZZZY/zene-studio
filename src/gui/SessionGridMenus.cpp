@@ -23,10 +23,12 @@
  */
 
 #include "SessionGridMenus.h"
+#include "SessionGridView.h"
 
 #include <algorithm>
 
 #include <QMenu>
+#include <QToolButton>
 
 #include <QJsonArray>
 
@@ -343,3 +345,43 @@ void populateGrid(QMenu* menu, int tracks, int scenes)
 }
 
 } // namespace lmms::gui::SessionGridMenus
+
+namespace lmms::gui
+{
+
+void SessionGridView::showMenu(QToolButton* button, const QPoint& global)
+{
+	QMenu menu(this);
+	populateMenu(&menu, button);
+	if (!menu.isEmpty()) { menu.exec(global); }
+	refresh();
+}
+
+
+void SessionGridView::populateMenu(QMenu* menu, QToolButton* button) const
+{
+	const auto cell = std::find(m_cells.begin(), m_cells.end(), button);
+	const auto scene = std::find(m_sceneButtons.begin(), m_sceneButtons.end(), button);
+	if (button != nullptr && cell != m_cells.end())
+	{
+		const int index = static_cast<int>(cell - m_cells.begin());
+		const int track = index / m_scenes;
+		const int row = index % m_scenes;
+		SessionGridMenus::populateCell(menu, track, row, slotAt(track, row));
+		for (QAction* action : menu->actions())  // WF-055: a take this grid starts, it lands
+		{
+			if (action->property("recordTake").toBool()) { connect(action, &QAction::triggered, this, [this] { m_landTake = true; }); }
+		}
+		SessionGridMenus::populateSubScenes(menu, -1, m_subScenes, selection());  // WF-064
+	}
+	else if (button != nullptr && scene != m_sceneButtons.end())
+	{
+		const int row = static_cast<int>(scene - m_sceneButtons.begin());
+		SessionGridMenus::populateScene(menu, row, m_sceneStates.at(row).toObject());
+		SessionGridMenus::populateSubScenes(menu, row, m_subScenes, selection());  // WF-064
+	}
+	else { SessionGridMenus::populateGrid(menu, m_gridTracks, m_gridScenes); }
+}
+
+
+} // namespace lmms::gui
