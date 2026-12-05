@@ -68,8 +68,8 @@ the finding wants to redo does not exist any more once the project is replaced, 
 | Path | Coverage | Result |
 | --- | --- | --- |
 | Normal: place, undo, redo, undo is one honest step | `RecordingRecoveryMenuTest::aPlaceUndoRedoIsOneStep` (`tests/src/gui/RecordingRecoveryMenuTest.cpp`) and `ControlRecordingRecovery` (`tests/control-recording-recovery.py`, socket) | PASS (`test-2.log`, `test-4.log`) |
-| Failure: a redo that cannot land declines and leaves the step on the redo stack | `RecordingRecoveryMenuTest::aRedoThatCannotLandDeclines` (`:430-466`, seam `control::setRecoveredTakeFailsForTest`) | PASS |
-| Failure: a first placement that cannot land records no undo step | `RecordingRecoveryMenuTest::aPlaceThatCannotLandRecordsNoUndoStep` (`:545-570`) | PASS |
+| Failure: a redo that cannot place declines and leaves the step on the redo stack | `RecordingRecoveryMenuTest::aRedoThatCannotPlaceKeepsTheOffer` (`tests/src/gui/RecordingRecoveryMenuTest.cpp:423-466`, seam `control::setRecoveredTakeFailsForTest`) | PASS |
+| Failure: a first placement that cannot land records no undo step | `RecordingRecoveryMenuTest::aPlaceThatCannotLandRecordsNoUndoStep` (`:544-570`) | PASS |
 | Reconfiguration: replace the project while the action is on the redo stack, then redo | `logs/probe-redo-after-project-new.py` (scratch, real binary) | PASS - redo reports `redone: false`, nothing placed |
 | Reconfiguration by code: the stacks are cleared on replacement | `src/core/Song.cpp:1934`, `src/core/ProjectJournal.cpp:439-443`, `src/core/Song.cpp:1967`, `:2167` | code evidence above |
 | Exhaustion: no journal at all (after `Engine::destroy`) | `src/core/ControlCommandsControl.cpp:582`, `include/Engine.h:134-139` | code evidence above |
@@ -95,6 +95,9 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-23.r1/logs`
 | The five tests this finding is about | `cd build/tests && ctest -R '^(RecordingRecoveryMenuTest\|JournalBeginGuardTest\|ControlRecordingRecovery\|ControlUndoStructuralTranscript\|ControlDryRunJournal)$' --output-on-failure > .../logs/test-4.log 2>&1; echo EXIT=$?` | `EXIT=8` - 4 of 5 passed; `ControlUndoStructuralTranscript` failed on `plugin.load returned no instance id` (see Other findings). `RecordingRecoveryMenuTest`, `JournalBeginGuardTest`, `ControlRecordingRecovery` passed |
 | Trigger sequence over the socket | `QT_QPA_PLATFORM=offscreen python3 .../logs/probe-redo-after-project-new.py build/zene tests > .../logs/probe-1.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS` (table above) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS` (8 rows) |
+| Gates again with this report in the tree | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-2.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS` (8 rows, `1 changed files`) |
+| Commit this report | `git add docs/qwen-fixes-2026-10/cluster-new-p15-23.md && git commit -m "docs(fixes): record cluster new-p15-23 as FALSE-POSITIVE (recovery redo Song* cannot dangle)"` | `EXIT=0`, `41aa6eb2f` |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-23 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS - submit` |
 
 ## Self-check
 
