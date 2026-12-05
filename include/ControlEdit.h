@@ -40,6 +40,7 @@ namespace lmms
 class Clip;
 class MidiClip;
 class Note;
+class SampleClip;
 class TrackContainer;
 struct ControlResult;
 
@@ -168,6 +169,29 @@ LMMS_EXPORT bool captureTrackXml(const Track* track, QString* xml, int maxChars)
 //! Track::create(element, container) the project loader uses. nullptr when the
 //! XML does not parse or names no track element.
 LMMS_EXPORT Track* restoreTrackFromXml(const QString& xml, TrackContainer* container);
+
+/*! Empty when \a clip's own journal state can put its SOURCE back - what a command
+ *  that REPLACES that source needs from the Clip checkpoint it takes; otherwise the
+ *  refusal sentence saying why it cannot.
+ *
+ *  A Clip checkpoint restores the clip by re-reading what SampleClip::saveSettings
+ *  wrote: the `src` path of a file-backed clip, or the `data` Base64 of an embedded
+ *  one. SampleBuffer::toBase64() answers an EMPTY string for frames past what the
+ *  container can hold (Qt 5: INT_MAX / 4 * 3 bytes, near 1.6 GiB of stereo float;
+ *  Qt 6: 3/16 of qsizetype), and SampleClip::loadSettings then builds an empty
+ *  buffer - so the edit would restore silence while its transaction said reversible.
+ *  A compressed file imported from the temporary folder becomes an EMBEDDED clip
+ *  (its path would dangle), which is how a buffer that large reaches a clip at all.
+ *  A file-backed clip's `src` carries no such bound and is never refused.
+ *
+ *  Callers check this BEFORE taking the checkpoint (SPEC A11: a refused call has
+ *  written nothing), which is also what keeps the one-step rule honest. */
+LMMS_EXPORT QString sourceCheckpointRefusal(const SampleClip& clip);
+
+/*! TEST SEAM. While set, sourceCheckpointRefusal() reports that the source cannot be
+ *  captured, exactly as it does for one past the container bound - a buffer no test
+ *  build can allocate. A production path never sets it. */
+LMMS_EXPORT void setSourceCheckpointCaptureFailsForTest(bool fails);
 
 // ---------------------------------------------------------------------------
 // SPEC A16 transactions
