@@ -164,6 +164,15 @@ void flushMappedParameters(MidiControllerMap* controllers, IParameterChanges* ch
 	if (controllers != nullptr) { controllers->flush(changes); }
 }
 
+//! A drain that stopped at its capacity left events queued with the frame offsets of the block it
+//! ran for, and those name a different instant in the next block (cluster 1786): hand them to the
+//! queue, which delivers them at the next block's first frame.
+void carryWhatTheBlockCouldNotTake(MidiQueue& queue, std::size_t taken, std::size_t capacity)
+{
+	if (taken != capacity) { return; }
+	queue.carryRemainingToNextBlock();
+}
+
 } // namespace
 
 auto drainMidiIntoEventList(MidiQueue& queue, std::vector<MidiEventIn>& scratch,
@@ -190,10 +199,8 @@ auto drainMidiIntoEventList(MidiQueue& queue, std::vector<MidiEventIn>& scratch,
 		++count;
 	}
 	// A block that could not take everything queued leaves the rest behind with the frame offsets
-	// of THIS block, which name a different instant in the next one. The queue rebases what it
-	// still holds to the next block's first frame (cluster 1786), so a carried note-on can never
-	// arrive after the note-off a later block pushes for the same key.
-	if (count == capacity) { queue.carryRemainingToNextBlock(); }
+	// of THIS block, which name a different instant in the next one.
+	carryWhatTheBlockCouldNotTake(queue, count, capacity);
 	// A parameter point must lie inside the request ([0, frames), ivstparameterchanges.h), so a
 	// mapped controller is bounded to its last frame; an event keeps the inherited [0, frames] rule.
 	const int lastFrame = std::max(frames - 1, 0);
