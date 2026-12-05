@@ -20,7 +20,7 @@ FIXED
   and `:464` for `dawproject.read`), and no counter covered the note channel, so
   a file whose notes are on channel 3 imported with a clean report - a silent
   drop in a module whose stated contract is that what it does not carry is
-  counted (`src/core/DawProjectReadShared.h:24-30`, docs section 7).
+  counted (`src/core/DawProjectReadShared.h:30-34`, docs section 7).
 - Preserving the value was rejected on evidence, not convenience: the engine has
   no per-note channel to preserve (`include/Note.h:434-438`,
   `src/core/NotePlayHandle.cpp:83`), and the finding allows "or report it as a
@@ -62,7 +62,7 @@ XML and a container in the test's own `QTemporaryDir`; no clock, sleep, thread
 or file outside it). It asserts, in one run:
 
 - normal path: a document with notes on channels 3, 0 and 15 reads; the model
-  still carries 3 and 15 (`:1804-1805`), so the model is not changed;
+  still carries 3 and 15 (`:1799-1800`), so the model is not changed;
 - the loss: `note_channels_not_applied` is 2, `clean()` is false, and the same
   number comes back from `dawproject.read` on a container holding that
   document - the key reaches a client;
@@ -124,8 +124,9 @@ Gates:
   `dawproject.read` / `dawproject.import`; it allocates nothing, locks nothing, logs nothing, and no
   render or play path calls the reader.
 - Platforms: `int` field, `QJsonObject` key, one `if`; no Qt-6-only API, no POSIX call, no
-  platform-specific path in the test (the container lives in the test's `QTemporaryDir`). Builds with
-  the same code on Qt 5.15 and MSVC.
+  platform-specific path in the test (the container lives in the test's `QTemporaryDir`). The Qt 5.15
+  and MSVC builds are REASONED, not run here: the change is a plain `int` field plus a `QJsonObject`
+  insert, both Qt 5-era API, and this box ran only the GCC / Qt 6 build.
 
 ## Self-check
 
@@ -152,10 +153,10 @@ Gates:
   you added does not hit other callers that legitimately exceed it.** No limit or check was added;
   the only behavioural change is one counter. A document whose notes are all on channel 0 (every
   session this program writes) reports 0 and `clean()` stays true; a `channel="16"` document is
-  refused exactly as before. `DawProjectInterchangeRoundTripTest` (72 cases), `DawProjectDeflateImportTest`,
-  `ControlDawProjectExportLoss` and `ProjectContainerTest` all pass on the restored build, so the
-  session round trip, the container and the export notice are unchanged. No `.mmp`/`.mmpz` loading
-  code was touched.
+  refused exactly as before. Every case in `DawProjectInterchangeRoundTripTest`,
+  `DawProjectDeflateImportTest`, `ControlDawProjectExportLoss` and `ProjectContainerTest` passes on
+  the restored build, so the session round trip, the container and the export notice are unchanged.
+  No `.mmp`/`.mmpz` loading code was touched.
 - **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
   contract that shows it.** Not applicable - the verdict is FIXED; the evidence for REAL is above.
 - Sibling commands: no `ControlCommands*` or `ControlReversibilityTable*` file was changed, so there
@@ -163,8 +164,10 @@ Gates:
 - Undo: `dawproject.import` records one structural step as before; the reply's `__transaction`
   payload now also carries the new loss key, which changes no depth, no class and no inverse.
 - Realtime: the diff adds no code to a render, play or per-period path (see the matrix).
-- Unverified: nothing in this report was inferred. `feature_check.py` ran here twice with exit 0
-  (unlike the earlier new-p8-115 note, the gate baseline checkout was allowed this time).
+- Everything else here is copied from this session's logs. The one reasoned (not run) statement is
+  the Qt 5.15 / MSVC portability line in the matrix; no other platform build was attempted.
+  `feature_check.py` ran here twice with exit 0 (unlike the earlier new-p8-115 note, the gate
+  baseline checkout was allowed this time).
 
 ## Other findings
 
