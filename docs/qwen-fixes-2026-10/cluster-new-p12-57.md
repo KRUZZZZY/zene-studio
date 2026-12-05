@@ -99,7 +99,7 @@ from `build/tests`. No command whose exit code is reported was piped.
 | 6 | `cmake --build build --target ControlSampleOperatorTest -- -j4` (after restoring the file) | 0 | `build-03-revert.log` |
 | 7 | `ctest -R "ControlSampleOperatorTest\|ControlSampleBakeGuardTest\|ControlSampleGenerateArgsTest\|ReversibilityContractTest" --output-on-failure` | 0 (4/4 passed) | `test-04-baseline-after-revert.log` |
 | 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p12-57` | 0 (8 PASS, `RESULT: PASS`) | `gate-01-feature-check.log` |
-| 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p12-57 new-p12-57` | recorded in `## Self-check` | `submit-01.log` |
+| 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p12-57 new-p12-57` | 0 (`RESULT: PASS - submit`, no FAIL) | `submit-01.log` |
 
 The probe's own output line, copied from `test-03-probe.log`:
 
@@ -152,3 +152,6 @@ WARNING: ControlSampleOperatorTest::probeEmbeddedSourceCheckpointSize() PROBE sr
   `src/core/SampleClip.cpp:1067-1071` and `include/SampleBuffer.h:60-63` (the whole source
   goes into `data`, bounded only by container size); plus the measurement in
   `test-03-probe.log`.
+- **Pre-submit check:** `submit_check.py` on this worktree and unit reported
+  `RESULT: PASS - submit` with no FAIL row (EXIT=0, `submit-01.log`), and every ASK item it
+  listed is answered above.
