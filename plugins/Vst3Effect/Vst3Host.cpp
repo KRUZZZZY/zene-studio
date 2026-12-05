@@ -612,10 +612,13 @@ void HostedPlugin::setTransportPosition(std::int64_t projectTimeSamples)
 	auto& d = *m_impl;
 	d.projectTimeSamples = projectTimeSamples;
 	d.projectTimeValid = true;
-	// continousTimeSamples is filled from the same clock, so the flag that says it is valid has to
-	// be set with it: a plug-in that reads the sample-time fields has no other way to tell them
-	// from a host that left them at zero (cluster 5458).
-	d.context.state |= static_cast<uint32>(ProcessContext::kContTimeValid);
+	// kContTimeValid is deliberately NOT set (cluster 5458 round 2). This host has one clock - the
+	// project timeline, which follows the loop - and VST3's continousTimeSamples is "project time,
+	// without loop" (ivstprocesscontext.h:127). Copying the looping position into it and calling it
+	// valid would hand a plug-in a clock that jumps BACKWARDS at a loop wrap. The field is optional,
+	// so it keeps the host's own frame count and stays unmarked; a host that can supply an unwrapped
+	// clock is the one that should set this flag.
+	d.context.state &= ~static_cast<uint32>(ProcessContext::kContTimeValid);
 }
 
 void HostedPlugin::process(const float* const* inputs, float* const* outputs,
@@ -720,13 +723,16 @@ void HostedPlugin::Impl::runChunk(const float* const* inputs, float* const* outp
 
 	// 3. the chunk itself
 	processData.numSamples = chunk;
-	// The project's own position when the host reported one: each chunk carries the position of
-	// its FIRST frame, so a plug-in that renders a request in pieces still knows where every piece
-	// sits on the timeline. Without a reported position the request is numbered from prepare(),
-	// which is all this host can say (cluster 5458).
-	const std::int64_t position = projectTimeValid ? projectTimeSamples + offset : continuousSamples;
-	context.projectTimeSamples = position;
-	context.continousTimeSamples = position;
+	// projectTimeSamples is the project's own position when the host reported one: each chunk
+	// carries the position of its FIRST frame, so a plug-in that renders a request in pieces still
+	// knows where every piece sits on the timeline. Without a reported position the request is
+	// numbered from prepare(), which is all this host can say (cluster 5458).
+	context.projectTimeSamples = projectTimeValid ? projectTimeSamples + offset : continuousSamples;
+	// continousTimeSamples keeps the host's own count - the frames this activation has rendered -
+	// and is NOT advertised as valid, because that field means project time without the loop's
+	// jumps and this value is neither (see setTransportPosition()). It is what the host has always
+	// put there, so nothing that read it before reads a different shape now.
+	context.continousTimeSamples = continuousSamples;
 	continuousSamples += chunk;
 
 	outputEvents.clear();

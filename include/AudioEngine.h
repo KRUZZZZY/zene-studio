@@ -395,6 +395,18 @@ public:
 
 	//! Q050-074.1: how many periods the engine has started rendering - the clock SynthesisLoad::percent() reads.
 	std::uint64_t renderedPeriods() const noexcept { return m_renderedPeriods.load(std::memory_order_relaxed); }
+	/*! Cluster 5458: where the period being rendered (or the last one, once it has returned) STARTS on the
+	 *  project timeline, in frames, with every tempo-map segment that precedes it integrated. Captured by the
+	 *  render thread in STAGE 0, before the song advances for the period, because everything the period renders -
+	 *  STAGE 1's instruments and STAGE 2's effects - belongs to the block that starts there. A hosted plug-in's
+	 *  project time is exactly this: a plugin reading the live timeline instead would be told the position the
+	 *  block ENDS at. It is process-wide state of the engine, not of a plugin, so a plugin reads it rather than
+	 *  deriving it. Any thread may read it (one relaxed load); the published value is metres, not state a reader
+	 *  has to reconcile. */
+	std::int64_t periodStartProjectFrame() const noexcept
+	{
+		return m_periodStartProjectFrame.load(std::memory_order_relaxed);
+	}
 	//! Q050-074.1: the render periods that missed their deadline, at their song positions (not backend xruns).
 	const LatePeriodLog& latePeriods() const noexcept { return m_latePeriods; }
 
@@ -915,6 +927,13 @@ private:
 	bool m_periodSongPlaying = false;
 	//! Q050-074.1: the same start as a song tick (the late-period mark's position).
 	tick_t m_periodStartTick = 0;
+	/*! Cluster 5458: the same start as PROJECT FRAMES through the tempo map - the position a hosted plug-in's
+	 *  project time means. Written once per period by the render thread in STAGE 0 (before the song advances),
+	 *  read by the plugin hosts on the render path and by their tests; one relaxed store per period, no lock,
+	 *  no allocation. m_periodStartFrame above stays what it was (the punch gate's frame arithmetic) because it
+	 *  is a different quantity: it multiplies the whole timeline by the CURRENT rate, which is what the punch
+	 *  region is expressed in. */
+	std::atomic<std::int64_t> m_periodStartProjectFrame{0};
 
 	//! Retrospective AUDIO capture (feature row 16). Its ring is allocated in
 	//! this object's constructor - i.e. off the audio thread - and the audio

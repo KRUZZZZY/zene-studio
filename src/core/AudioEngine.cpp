@@ -1059,6 +1059,22 @@ void AudioEngine::renderStageNoteSetup()
 		m_periodSongPlaying = song->isPlaying() && song->playMode() == Song::PlayMode::Song;
 		m_periodStartFrame = static_cast<double>(song->getFrames());
 		m_periodStartTick = song->getPlayPos(Song::PlayMode::Song).getTicks();  // Q050-074.1
+		// Cluster 5458: the same start as PROJECT FRAMES through the tempo map, which is what a hosted
+		// plug-in's project time means. m_periodStartFrame above multiplies the whole timeline by the rate
+		// in force NOW, so after a tempo change it moves the earlier segments with it; framesAtTick()
+		// integrates every segment that precedes this tick instead, and evaluates to the engine's own
+		// scalar bit-for-bit when no map is in force (TempoMap.cpp). Taken BEFORE the song advances, so
+		// STAGE 1 and STAGE 2 - the instruments and effects that render this block - are told where the
+		// block STARTS. One relaxed store per period; the snapshot is the lock-free, allocation-free read
+		// the audio thread is allowed (TempoMapPublisher::snapshot).
+		Song* const live = Engine::getSong();
+		const TempoMap map = live->tempoMap().snapshot();
+		const double elapsedFrames = map.framesAtTick(m_periodStartTick, outputSampleRate(),
+			static_cast<int>(live->getTempo()));
+		m_periodStartProjectFrame.store(
+			static_cast<std::int64_t>(elapsedFrames
+				+ static_cast<double>(live->getTimeline(Song::PlayMode::Song).frameOffset())),
+			std::memory_order_relaxed);
 		// Q050-124: where a frozen bus's take plays from. An export plays the song too (isPlaying() is false while
 		// exporting), so a frozen bus is heard in render.render and in a bus-freeze render of a bus downstream of it.
 		busfreeze::setPeriod((song->isPlaying() || song->isExporting()) && song->playMode() == Song::PlayMode::Song,

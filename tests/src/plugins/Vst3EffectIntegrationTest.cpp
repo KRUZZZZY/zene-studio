@@ -84,7 +84,9 @@ private slots:
 	// Cluster 5458: the transport a transport-synced plug-in reads is the project's,
 	// not a host-local counter (the subject is the in-tree chunk-probe fixture).
 	void testTheFirstBlockReportsTheProjectPosition();
-	void testASeekMovesTheProjectPositionBackwards();
+	void testEachBlockOfPlaybackReportsItsStartPosition();
+	void testATempoChangeIsIntegralToTheProjectPosition();
+	void testALoopWrapMovesThePositionBackAndLeavesContinuousInvalid();
 
 private:
 	auto makeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key;
@@ -109,26 +111,51 @@ auto rms(const std::vector<float>& samples) -> double
 	return std::sqrt(sum / static_cast<double>(samples.size()));
 }
 
-/*! The project's position in frames for @a ticks, the way the song's own play position is
- *  expressed (include/Song.h, currentFrame): ticks * framesPerTick plus the frame the tick is
- *  part-way through. Read from PlayMode::Song, the project's timeline, because Song's current
- *  mode is PlayMode::None until the transport has run.
- *
- *  The test computes the expectation HERE rather than through Song::getFrames() so the case
- *  compares the plug-in's report against the position the test chose, not against the accessor
- *  the product reads.
+/*! The project position, in frames, that a block starting at @a tick must be told: the elapsed
+ *  time of every tempo segment before the tick, converted to frames at the engine's rate, plus the
+ *  frame the tick is part-way through. @a map is the test's OWN map (empty for "no map in force"),
+ *  so a case compares the plug-in's report against the timeline the test authored - not against the
+ *  accessor or the function the product calls. With an empty map framesAtTick() is the engine's own
+ *  scalar expression, which is what an inactive map means (include/TempoMap.h).
  */
-auto projectFrameOf(tick_t ticks) -> std::int64_t
+auto projectFrameAt(const TempoMap& map, tick_t tick) -> std::int64_t
 {
-	const auto& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
-	return static_cast<std::int64_t>(static_cast<double>(ticks) * Engine::framesPerTick()
+	Song* const song = Engine::getSong();
+	const auto& timeline = song->getTimeline(Song::PlayMode::Song);
+	const sample_rate_t rate = Engine::audioEngine()->outputSampleRate();
+	return static_cast<std::int64_t>(
+		map.framesAtTick(tick, rate, static_cast<int>(song->getTempo()))
 		+ static_cast<double>(timeline.frameOffset()));
+}
+
+/*! The position the block that starts NOW must be told, from the authored @a map. */
+auto currentBlockFrame(const TempoMap& map) -> std::int64_t
+{
+	return projectFrameAt(map, Engine::getSong()->getPlayPos(Song::PlayMode::Song).getTicks());
 }
 
 /*! Seeks the project's timeline (not the song's current mode) to @a ticks. */
 void seekProjectTo(tick_t ticks)
 {
 	Engine::getSong()->setPlayPos(ticks, Song::PlayMode::Song);
+}
+
+/*! One engine period: STAGE 0 captures where the block starts and advances the song for it, then the
+ *  stages run. The device is stopped in this fixture (initTestCase), so this call is the only thing
+ *  that renders - the same call AudioDummy paces (src/core/audio/AudioDummy.cpp). */
+void renderOnePeriod()
+{
+	Engine::audioEngine()->renderNextPeriod();
+}
+
+/*! Publishes @a map to the song and returns the copy the expectations are computed from. */
+auto authorTempoMap(const TempoMap& map) -> TempoMap
+{
+	Engine::getSong()->tempoMap().edit([&map](TempoMap& target) {
+		target = map;
+		return true;
+	});
+	return map;
 }
 
 /*! The fixture's own account of the blocks it was given, read from the plug-in's saved state. */
@@ -707,27 +734,21 @@ void Vst3EffectIntegrationTest::testLatencyChangeFromThePlugInThreadIsDeferredTo
 	QCOMPARE(chain.latencyFrames(), static_cast<int>(reported));
 }
 
-/*! Cluster 5458, the reported case: a transport-synced plug-in reads the project position on its
- *  first block. The host filled ProcessContext::projectTimeSamples from `continuousSamples`, a
- *  counter it advanced by every chunk it processed (plugins/Vst3Effect/Vst3Host.cpp), and no
- *  sample-time validity flag was set - so the plug-in was told the count of frames since it was
- *  prepared rather than where the song is, and could not tell the two apart.
- *
- *  The transport is stopped at bar 21 here, which is the "after a seek" half of the finding: the
- *  position a seek leaves is a project position the plug-in must see even while not playing. */
+/*! Cluster 5458, the seek half: an effect built after a seek is told the position the seek left.
+ *  The block's start is what the ENGINE captured in STAGE 0 (AudioEngine::periodStartProjectFrame),
+ *  so the case drives one real period after the seek - the device is stopped, so this is the only
+ *  render - and then the effect, as STAGE 2 does for a channel's chain. */
 void Vst3EffectIntegrationTest::testTheFirstBlockReportsTheProjectPosition()
 {
 	constexpr f_cnt_t fpp = 48;
 	BufferManager::init(fpp);
 	QVERIFY(Engine::getSong() != nullptr);
-	// The position arithmetic reads the engine's own scalar, which a tempo or rate change
-	// refreshes; the test pins it so the expectation below is the engine's expression.
 	Engine::updateFramesPerTick();
-	QVERIFY(Engine::framesPerTick() > 0.0f);
 
 	constexpr tick_t seekTick = 3840; // 20 bars of the default 192 ticks per bar
 	seekProjectTo(seekTick);
-	const auto expected = projectFrameOf(seekTick);
+	renderOnePeriod();
+	const auto expected = currentBlockFrame(TempoMap{});
 	QVERIFY2(expected > 0, "the test's own frame arithmetic produced no position");
 
 	EffectChain chain{nullptr};
@@ -744,45 +765,225 @@ void Vst3EffectIntegrationTest::testTheFirstBlockReportsTheProjectPosition()
 		"the plug-in was told the host's own frame counter, not the project's position");
 	QCOMPARE(state.projectTimeFirst, expected);
 	QCOMPARE(state.projectTimeLast, expected);
-	QCOMPARE(state.continousTimeFirst, expected);
-	QVERIFY2(stateHas(state, Steinberg::Vst::ProcessContext::kContTimeValid),
-		"the continuous sample clock is filled in but not advertised as valid");
-	QVERIFY2(stateHas(state, Steinberg::Vst::ProcessContext::kTempoValid),
-		"the tempo the plug-in reads is not advertised as valid");
+	// The optional continuous clock is left invalid: this host has one clock, the looping timeline.
+	QVERIFY2(!stateHas(state, Steinberg::Vst::ProcessContext::kContTimeValid),
+		"the looping project position was advertised as a loop-unwrapped continuous clock");
 }
 
-/*! Cluster 5458, the seek half: a counter only grows, so a plug-in reading it could never be told
- *  that the transport moved BACK. The same effect instance is driven at bar 20 and then at bar 1,
- *  and the position the plug-in reports has to move back with the project. */
-void Vst3EffectIntegrationTest::testASeekMovesTheProjectPositionBackwards()
+/*! The reported case's playback half: consecutive blocks of a rolling transport. Every block must be
+ *  told where IT starts - the position the engine captured before the song advanced for it - so the
+ *  numbers a plug-in sees are the block starts, not the block ends (which is what reading the live
+ *  timeline after Song::processNextBuffer has advanced it gives). A loop-free map is in force here,
+ *  so the expectation is the engine's own scalar expression. */
+void Vst3EffectIntegrationTest::testEachBlockOfPlaybackReportsItsStartPosition()
 {
 	constexpr f_cnt_t fpp = 48;
 	BufferManager::init(fpp);
+	Song* const song = Engine::getSong();
+	QVERIFY(song != nullptr);
 	Engine::updateFramesPerTick();
 
-	constexpr tick_t farTick = 3840;
-	constexpr tick_t nearTick = 192;
-	QVERIFY(projectFrameOf(farTick) > projectFrameOf(nearTick));
+	song->stop();
+	song->playSong();
+	seekProjectTo(96); // bar 1, so the first block is not the top of the song
 
-	seekProjectTo(farTick);
 	EffectChain chain{nullptr};
 	const auto key = makeProbeKey();
 	auto* effect = new Vst3Effect{&chain, &key};
 	chain.appendEffect(effect);
 	QVERIFY(!effect->isCorrupted());
 
-	chunkprobe::ProbeState before{};
-	QVERIFY2(driveOneRequest(chain, effect, fpp, &before),
-		"the fixture saved an unexpected state layout");
-	QCOMPARE(before.projectTimeLast, projectFrameOf(farTick));
+	const TempoMap noMap{};
+	std::int64_t previous = -1;
+	for (int block = 0; block < 4; ++block)
+	{
+		// Where this block starts, read BEFORE the period advances the song: that is the position the
+		// plug-in must be told, and it is the test's own arithmetic (TempoMap::framesAtTick).
+		const auto expected = currentBlockFrame(noMap);
+		renderOnePeriod();
+		chunkprobe::ProbeState state{};
+		QVERIFY2(driveOneRequest(chain, effect, fpp, &state),
+			"the fixture saved an unexpected state layout");
+		QVERIFY2(state.projectTimeLast == expected,
+			qPrintable(QStringLiteral("block %1: the plug-in was told %2, its block starts at %3 "
+									  "(the position the block ENDS at is %4)")
+					.arg(block)
+					.arg(state.projectTimeLast)
+					.arg(expected)
+					.arg(currentBlockFrame(noMap))));
+		QVERIFY2(expected > previous, "the transport did not advance between blocks");
+		previous = expected;
+	}
+	song->stop();
+}
 
-	seekProjectTo(nearTick);
-	chunkprobe::ProbeState after{};
-	QVERIFY2(driveOneRequest(chain, effect, fpp, &after),
+/*! A tempo-map change: the project position is elapsed TIME, so the segments before the change keep
+ *  their own rate. Multiplying every preceding tick by the rate in force now - what a plain
+ *  ticks * framesPerTick does - moves the whole history whenever the tempo changes. The map is the
+ *  test's own, and the expectation is its integral, so an implementation that forgets the earlier
+ *  segment fails by the whole first segment. Playback runs through the change and the case also
+ *  seeks past it, which separates the two answers by more than a block either way. */
+void Vst3EffectIntegrationTest::testATempoChangeIsIntegralToTheProjectPosition()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+	Song* const song = Engine::getSong();
+	QVERIFY(song != nullptr);
+
+	constexpr int slowTempo = 140;
+	constexpr int fastTempo = 240;
+	constexpr tick_t changeTick = 8; // a few blocks in, so playback runs through the change
+	song->setTempo(slowTempo);
+	Engine::updateFramesPerTick();
+	TempoMap authored;
+	authored.setActive(true); // a map with events is only IN FORCE while it is active
+	TempoMapEvent faster;
+	faster.tick = changeTick;
+	faster.hasTempo = true;
+	faster.tempo = fastTempo;
+	QVERIFY(authored.addEvent(faster));
+	const TempoMap mapInForce = authorTempoMap(authored);
+	// The map outlives this case in the song, and the loop case after it computes from its own empty
+	// map: clear it on the way out, however this function leaves.
+	struct ClearMapOnExit
+	{
+		~ClearMapOnExit()
+		{
+			Engine::getSong()->tempoMap().edit([](TempoMap& map) {
+				map.clear();
+				return true;
+			});
+		}
+	} clearMapOnExit;
+
+	song->stop();
+	song->playSong();
+	seekProjectTo(0); // the earlier segments are part of every position after the change
+
+	EffectChain chain{nullptr};
+	const auto key = makeProbeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	QVERIFY(!effect->isCorrupted());
+
+	int blocksAfterChange = 0;
+	tick_t lastStartTick = 0;
+	std::int64_t lastExpected = 0;
+	for (int block = 0; block < 80; ++block)
+	{
+		// Read BEFORE the period advances the song: that is the block start STAGE 0 captures.
+		lastStartTick = song->getPlayPos(Song::PlayMode::Song).getTicks();
+		lastExpected = projectFrameAt(mapInForce, lastStartTick);
+		renderOnePeriod();
+		chunkprobe::ProbeState state{};
+		QVERIFY2(driveOneRequest(chain, effect, fpp, &state),
+			"the fixture saved an unexpected state layout");
+		QVERIFY2(state.projectTimeLast == lastExpected,
+			qPrintable(QStringLiteral("block %1 at tick %2: the plug-in was told %3; the elapsed project "
+									  "time to that tick is %4, while all %2 ticks at the rate in force "
+									  "now would be %5")
+					.arg(block)
+					.arg(lastStartTick)
+					.arg(state.projectTimeLast)
+					.arg(lastExpected)
+					.arg(static_cast<std::int64_t>(
+						static_cast<double>(lastStartTick) * Engine::framesPerTick()))));
+		if (lastStartTick > changeTick) { ++blocksAfterChange; }
+	}
+	QVERIFY2(blocksAfterChange >= 5,
+		"the playback never ran past the tempo change: the case has no control");
+
+	// The two candidate answers - elapsed time through the map, and every tick at the rate in force now -
+	// differ by what the earlier segment took beyond that rate, so the case separates them.
+	const auto scalar = static_cast<std::int64_t>(
+		static_cast<double>(lastStartTick) * Engine::framesPerTick());
+	const auto difference = scalar > lastExpected ? scalar - lastExpected : lastExpected - scalar;
+	QVERIFY2(difference > 500,
+		qPrintable(QStringLiteral("the case does not separate the two answers: scalar %1, elapsed %2")
+				.arg(scalar)
+				.arg(lastExpected)));
+
+	// A block start reached by a seek well past the change: the earlier segment has to be in it, which
+	// is the number "every tick at the rate in force now" cannot produce.
+	constexpr tick_t afterChangeTick = 384;
+	seekProjectTo(afterChangeTick);
+	const auto expectedAfterSeek = currentBlockFrame(mapInForce);
+	const auto scalarAfterSeek = static_cast<std::int64_t>(
+		static_cast<double>(afterChangeTick) * Engine::framesPerTick());
+	const auto separation = scalarAfterSeek > expectedAfterSeek
+		? scalarAfterSeek - expectedAfterSeek
+		: expectedAfterSeek - scalarAfterSeek;
+	QVERIFY2(separation > 500,
+		qPrintable(QStringLiteral("the seek does not separate the two answers: scalar %1, elapsed %2")
+				.arg(scalarAfterSeek)
+				.arg(expectedAfterSeek)));
+	renderOnePeriod();
+	chunkprobe::ProbeState afterSeek{};
+	QVERIFY2(driveOneRequest(chain, effect, fpp, &afterSeek),
 		"the fixture saved an unexpected state layout");
-	QCOMPARE(after.projectTimeLast, projectFrameOf(nearTick));
-	QVERIFY2(after.projectTimeLast < before.projectTimeLast,
-		"the reported position kept growing through a seek back: it is the host's counter, not the project");
+	QVERIFY2(afterSeek.projectTimeLast == expectedAfterSeek,
+		qPrintable(QStringLiteral("tick %1: the plug-in was told %2, the elapsed project time to that "
+								  "tick is %3 (all %1 ticks at the rate in force now would be %4)")
+				.arg(afterChangeTick)
+				.arg(afterSeek.projectTimeLast)
+				.arg(expectedAfterSeek)
+				.arg(scalarAfterSeek)));
+	song->stop();
+}
+
+/*! A loop wrap: the project position follows the loop BACK, and the optional continuous clock is
+ *  left invalid rather than being filled with a value that jumps backwards. Before round 2 the host
+ *  set kContTimeValid on exactly that value, so a plug-in trusting the flag got a clock that ran
+ *  backwards at every wrap. */
+void Vst3EffectIntegrationTest::testALoopWrapMovesThePositionBackAndLeavesContinuousInvalid()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+	Song* const song = Engine::getSong();
+	QVERIFY(song != nullptr);
+	Engine::updateFramesPerTick();
+
+	Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+	timeline.setLoopPoints(TimePos(0), TimePos(4));
+	timeline.setLoopEnabled(true);
+
+	song->stop();
+	song->playSong();
+	seekProjectTo(0);
+
+	EffectChain chain{nullptr};
+	const auto key = makeProbeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	QVERIFY(!effect->isCorrupted());
+
+	const TempoMap noMap{};
+	const auto loopFrames = projectFrameAt(noMap, 4) - projectFrameAt(noMap, 0);
+	bool wrapped = false;
+	std::int64_t previousPosition = -1;
+	std::int64_t previousContinuous = -1;
+	for (int block = 0; block < 24 && !wrapped; ++block)
+	{
+		renderOnePeriod();
+		chunkprobe::ProbeState state{};
+		QVERIFY2(driveOneRequest(chain, effect, fpp, &state),
+			"the fixture saved an unexpected state layout");
+		QVERIFY2(state.projectTimeLast >= 0 && state.projectTimeLast < loopFrames,
+			qPrintable(QStringLiteral("block %1 reported %2, outside the %3-frame loop")
+					.arg(block)
+					.arg(state.projectTimeLast)
+					.arg(loopFrames)));
+		QVERIFY2(!stateHas(state, Steinberg::Vst::ProcessContext::kContTimeValid),
+			"the looping position was advertised as a loop-unwrapped continuous clock");
+		QVERIFY2(state.continousTimeLast > previousContinuous,
+			"the host's own frame count stopped advancing");
+		if (previousPosition >= 0 && state.projectTimeLast < previousPosition) { wrapped = true; }
+		previousPosition = state.projectTimeLast;
+		previousContinuous = state.continousTimeLast;
+	}
+	QVERIFY2(wrapped, "24 blocks of a 4-tick loop never wrapped: the case has no control");
+	song->stop();
+	timeline.setLoopEnabled(false);
 }
 
 } // namespace lmms

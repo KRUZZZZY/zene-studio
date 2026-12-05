@@ -438,14 +438,17 @@ void Vst3ChunkProbeTest::testTransportPositionAdvancesPerChunk()
 	QVERIFY2(readProbeState(m_plugin, &state), "the fixture saved an unexpected state layout");
 	QCOMPARE(state.blocks, std::int32_t{3});
 	QCOMPARE(state.projectTimeFirst, Base);
-	QCOMPARE(state.continousTimeFirst, Base);
 	QCOMPARE(state.projectTimeLast, Base + 2 * TestBlockSize);
-	QCOMPARE(state.continousTimeLast, Base + 2 * TestBlockSize);
+	// The continuous field is OPTIONAL and this host has no loop-unwrapped clock, so it keeps the
+	// host's own frame count and stays unmarked: a plug-in must not be told the looping project
+	// position is a clock that ignores the loop (cluster 5458 round 2).
 	const auto contTimeValid = static_cast<std::int32_t>(Steinberg::Vst::ProcessContext::kContTimeValid);
-	QVERIFY2((state.contextStateFirst & contTimeValid) != 0,
-		"the sample-time fields are filled in but not advertised as valid");
-	QVERIFY2((state.contextStateLast & contTimeValid) != 0,
-		"the validity flag has to hold for every chunk of the request");
+	QCOMPARE(state.continousTimeFirst, std::int64_t{0});
+	QCOMPARE(state.continousTimeLast, std::int64_t{2 * TestBlockSize});
+	QVERIFY2((state.contextStateFirst & contTimeValid) == 0,
+		"the looping project position was advertised as a loop-unwrapped clock");
+	QVERIFY2((state.contextStateLast & contTimeValid) == 0,
+		"the continuous-clock flag has to stay clear on every chunk of the request");
 
 	// The reconfiguration path: nothing of the previous transport survives a prepare(), so a
 	// plug-in that is re-prepared never reads a position from the activation before it.
@@ -462,7 +465,9 @@ void Vst3ChunkProbeTest::testTransportPositionAdvancesPerChunk()
 	QVERIFY2(readProbeState(m_plugin, &unreported), "the fixture saved an unexpected state layout");
 	QCOMPARE(unreported.projectTimeFirst, std::int64_t{0});
 	QCOMPARE(unreported.projectTimeLast, std::int64_t{2 * TestBlockSize});
+	QCOMPARE(unreported.continousTimeLast, std::int64_t{2 * TestBlockSize});
 	QCOMPARE(unreported.contextStateFirst & contTimeValid, std::int32_t{0});
+	QCOMPARE(unreported.contextStateLast & contTimeValid, std::int32_t{0});
 }
 
 void Vst3ChunkProbeTest::process(HostedPlugin& plugin, const std::vector<std::vector<float>>& inputs,

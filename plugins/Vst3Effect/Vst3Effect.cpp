@@ -234,15 +234,15 @@ auto Vst3Effect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 	{
 		m_plugin.setTempo(song->getTempo());
 		m_plugin.setTransportPlaying(song->isPlaying());
-		// VST3's project time is the same position the song's own play position is expressed in
-		// (include/Song.h, currentFrame), read from the project's timeline rather than from Song's
-		// current mode: the mode is PlayMode::None until the transport has run and the pattern's
-		// while a pattern plays, and a transport-synced plug-in wants where the PROJECT is
-		// (cluster 5458).
-		const auto& timeline = song->getTimeline(Song::PlayMode::Song);
-		m_plugin.setTransportPosition(static_cast<std::int64_t>(
-			static_cast<double>(timeline.ticks()) * Engine::framesPerTick()
-			+ static_cast<double>(timeline.frameOffset())));
+	}
+	// VST3's project time is where the block being rendered STARTS - not where the timeline stands
+	// now. The engine captured that position in STAGE 0, before the song advanced for this period,
+	// and integrated every tempo-map segment before it (AudioEngine::periodStartProjectFrame);
+	// reading the live timeline here would report the position the block ENDS at, one period late,
+	// and a whole loop early when a wrap falls inside the period (cluster 5458).
+	if (auto* engine = Engine::audioEngine())
+	{
+		m_plugin.setTransportPosition(engine->periodStartProjectFrame());
 	}
 
 	const auto frames = static_cast<int>(std::min(in.frames(), out.frames()));

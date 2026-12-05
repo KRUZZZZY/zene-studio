@@ -242,20 +242,25 @@ public:
 
 	void setTempo(double bpm);
 	void setTransportPlaying(bool playing);
-	//! Audio thread. The project's position, in frames, at the start of the next process()
-	//! request: the song timeline the transport is at, not a count of the frames this host has
-	//! processed.
+	//! Audio thread. Where the block being rendered starts on the project timeline, in frames -
+	//! not a count of the frames this host has processed.
 	/**
-	 * VST3 reads ProcessContext::projectTimeSamples as the project's own position (the interface
-	 * documents it as always valid) and ProcessContext::continousTimeSamples as the same clock
-	 * without the loop's jumps, which is optional and needs kContTimeValid. Without this call both
-	 * fields describe the host's own counter - the frames processed since prepare(), reset by
-	 * every prepare() - so a transport-synced plug-in is told a position unrelated to the song and
-	 * has no flag that says the sample-time fields were filled in (cluster 5458).
+	 * VST3 reads ProcessContext::projectTimeSamples as the project's own position, and the
+	 * interface documents it as ALWAYS valid (ivstprocesscontext.h:124), so this is the one field
+	 * this call fills: the position of the block's first frame, which the engine captured before the
+	 * song advanced for the period. Without it the field carried the host's own counter - the frames
+	 * processed since prepare(), reset by every prepare() - so a transport-synced plug-in was told a
+	 * position unrelated to the song (cluster 5458).
+	 *
+	 * ProcessContext::continousTimeSamples is NOT filled from it and kContTimeValid is NOT set: that
+	 * field means "project time, without loop" (ivstprocesscontext.h:127), and this host has one
+	 * clock - the project timeline, which follows the loop - so a plug-in trusting the flag would
+	 * see the continuous clock jump BACKWARDS at a loop wrap. The optional field keeps the host's own
+	 * frame count, exactly as it always did, and stays unmarked.
 	 *
 	 * The value is only used until the next prepare(): a re-prepared plug-in is not handed the
 	 * position of the activation before it. A host that never calls this keeps the old behaviour -
-	 * both fields carry the counter - and sets no sample-time validity flag.
+	 * projectTimeSamples carries the counter too - and sets no sample-time validity flag.
 	 */
 	void setTransportPosition(std::int64_t projectTimeSamples);
 
