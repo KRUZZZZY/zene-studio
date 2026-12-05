@@ -246,6 +246,14 @@ void StepRecorder::stepBackwards()
 
 void StepRecorder::applyStep()
 {
+	if(m_midiClip == nullptr)
+	{
+		// No clip to apply to (none set, or it was destroyed/cleared): discard the step
+		// instead of dereferencing a null or destroyed clip.
+		dismissStep();
+		return;
+	}
+
 	m_midiClip->addJournalCheckPoint();
 
 	for (const StepNote* stepNote : m_curStepNotes)
@@ -289,12 +297,38 @@ void StepRecorder::prepareNewStep()
 
 void StepRecorder::setCurrentMidiClip( MidiClip* newMidiClip )
 {
-	if(m_midiClip != nullptr && m_midiClip != newMidiClip)
+	if(m_midiClip == newMidiClip)
 	{
+		return;
+	}
+
+	if(m_midiClip != nullptr)
+	{
+		disconnect(m_midiClip, &MidiClip::destroyedMidiClip, this, &StepRecorder::onMidiClipDestroyed);
 		dismissStep();
 	}
 
 	m_midiClip = newMidiClip;
+
+	if(m_midiClip != nullptr)
+	{
+		// Invalidate our own reference when the clip is destroyed (deleted or removed by
+		// undo), independently of PianoRoll::hideMidiClip also clearing it: a pending step
+		// must never be applied to a clip that no longer exists.
+		connect(m_midiClip, &MidiClip::destroyedMidiClip, this, &StepRecorder::onMidiClipDestroyed);
+	}
+}
+
+void StepRecorder::onMidiClipDestroyed( MidiClip* clip )
+{
+	if(m_midiClip != clip)
+	{
+		return;
+	}
+
+	m_midiClip = nullptr;
+	stop();
+	dismissStep();
 }
 
 void StepRecorder::removeNotesReleasedForTooLong()

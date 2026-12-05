@@ -226,6 +226,82 @@ private slots:
 		delete pianoRoll;
 	}
 
+	// Destroying the recorder's clip while a step is in progress must clear the recorder's
+	// clip reference and discard the pending step, so completing the step afterwards does not
+	// dereference the destroyed clip. The recorder is given the clip directly, not through
+	// PianoRoll::setCurrentMidiClip (which clears it via PianoRoll::hideMidiClip), so this
+	// isolates StepRecorder's own lifetime handling: deleting the track destroys the clip
+	// exactly as deleting/undoing it in the arranger would.
+	void completingStepAfterClipDestroyedIsSafe()
+	{
+		auto* pianoRoll = new PianoRoll();
+		StepRecorder& recorder = pianoRoll->m_stepRecorder;
+		recorder.setStepsLength(TimePos(192));
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		recorder.setCurrentMidiClip(clip);
+		QCOMPARE(recorder.m_midiClip, clip);
+		recorder.notePressed(Note(TimePos(0), TimePos(0), 60));
+		QVERIFY(recorder.m_isStepInProgress);
+		QCOMPARE(recorder.m_curStepLength.getTicks(), 192);
+
+		delete track; // destroys the clip the recorder still points at
+
+		QVERIFY(recorder.m_midiClip == nullptr);
+		QVERIFY(!recorder.m_isStepInProgress);
+		QVERIFY(recorder.m_curStepNotes.empty());
+		recorder.noteReleased(Note(TimePos(0), TimePos(0), 60));
+		QVERIFY(!recorder.m_isStepInProgress);
+
+		// Completing a fresh step with no clip at all must be safe too.
+		recorder.notePressed(Note(TimePos(0), TimePos(0), 62));
+		QVERIFY(recorder.m_isStepInProgress);
+		recorder.noteReleased(Note(TimePos(0), TimePos(0), 62));
+		QVERIFY(!recorder.m_isStepInProgress);
+		QVERIFY(recorder.m_curStepNotes.empty());
+		delete pianoRoll;
+	}
+
+	// Normal path, unchanged by the lifetime fix: completing a step on a live clip adds its
+	// note to that clip, and switching clips mid-step dismisses the pending step.
+	void completingStepAddsNoteToLiveClip()
+	{
+		auto* pianoRoll = new PianoRoll();
+		StepRecorder& recorder = pianoRoll->m_stepRecorder;
+		recorder.setStepsLength(TimePos(192));
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		auto* otherClip = dynamic_cast<MidiClip*>(track->createClip(TimePos(192)));
+		QVERIFY(otherClip != nullptr);
+		recorder.setCurrentMidiClip(clip);
+		recorder.notePressed(Note(TimePos(0), TimePos(0), 60));
+		recorder.noteReleased(Note(TimePos(0), TimePos(0), 60));
+		QCOMPARE(static_cast<int>(clip->notes().size()), 1);
+		QCOMPARE(clip->notes().front()->key(), 60);
+		QCOMPARE(clip->notes().front()->length().getTicks(), 192);
+		QVERIFY(!recorder.m_isStepInProgress);
+
+		recorder.notePressed(Note(TimePos(0), TimePos(0), 64));
+		QVERIFY(recorder.m_isStepInProgress);
+		recorder.setCurrentMidiClip(otherClip);
+		QVERIFY(!recorder.m_isStepInProgress);
+		QVERIFY(recorder.m_curStepNotes.empty());
+		recorder.noteReleased(Note(TimePos(0), TimePos(0), 64));
+		QCOMPARE(static_cast<int>(otherClip->notes().size()), 0);
+
+		recorder.notePressed(Note(TimePos(0), TimePos(0), 65));
+		recorder.noteReleased(Note(TimePos(0), TimePos(0), 65));
+		QCOMPARE(static_cast<int>(otherClip->notes().size()), 1);
+		QCOMPARE(otherClip->notes().front()->key(), 65);
+		QCOMPARE(static_cast<int>(clip->notes().size()), 1);
+		delete track;
+		delete pianoRoll;
+	}
+
 	void invalidKeysAreSafe()
 	{
 		Piano piano(nullptr);
