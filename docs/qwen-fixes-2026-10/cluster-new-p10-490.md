@@ -147,6 +147,12 @@ EXIT_FEATURE_CHECK=0
         doc-figures / complexity / file-length     RESULT: PASS
 ```
 
+`14-ctest-collateral.log`, `23-migration-pre-fix.log` and `26-migration-post-fix.log` came out at
+several hundred MB each (repeated plugin stderr noise). After reading them, each was replaced by
+an excerpt that keeps every result line — the `FAIL!` lines, the `Totals:` line, the pass/fail
+summary and the `EXIT_…` code — with a note at the top saying so. The exit codes quoted here are
+those recorded lines.
+
 ## Self-check
 
 1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
