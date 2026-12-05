@@ -170,11 +170,15 @@ EXIT_FEATURE_CHECK=0
    (`17-…`, `25-…`). New-in-file ratchets are clean. No command, undo step, save format or
    snapshot changed (no file under `src/core/ControlCommands*` or
    `tools/mcp-zene-control/` was touched).
-5. **Realtime.** Nothing added runs on the audio thread: the flag is set once at construction
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable.** The verdict is FIXED, and the
+   pre-fix runs above are the evidence it was not already fixed on this branch: the same test
+   binary failed with EXIT 8 with the product patch reversed and passed with EXIT 0 once it was
+   applied.
+6. **Realtime.** Nothing added runs on the audio thread: the flag is set once at construction
    (`src/core/AudioPortsModel.cpp:131`), read only from `loadSettings()` on the control thread,
    and `AudioPorts<settings>` only changes one constructor argument. No allocation, lock, wait,
    I/O or signal was added on the render path.
-6. **Unverified / environmental.** `PluginPortsMigrationTest` has four failures in this build
+7. **Unverified / environmental.** `PluginPortsMigrationTest` has four failures in this build
    tree (Mallets voice limit ×2, SWH Decimator classification, "malletsstk" render). They are
    **pre-existing and environmental**: the same four fail with the product change reverted
    (`23-migration-pre-fix.log`, EXIT 4) and with it applied (`26-migration-post-fix.log`,
