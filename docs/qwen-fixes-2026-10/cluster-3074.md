@@ -35,6 +35,11 @@ No product code changed, so there is no red/green run.
 
 ## Self-check
 
+- Red/green: not applicable. No fix was made, so there is no reverted-product run. The existing test passes (EXIT=0 above) on the unchanged code.
+- Deterministic: the test calls `stemRequireAbsolutePath` on fixed strings, with no timing, sleeps, threads or filesystem reads. The missing-file cases use paths that cannot exist.
+- Complete: callers are `ControlCommandsStems.cpp:122`, `:181` and `ControlCommandsStemModel.cpp:94`, all going through the one helper.
+- No collateral damage: nothing changed, so saved projects load as before.
+- ALREADY-FIXED proof: `src/core/ControlStemSupport.cpp:545-550` and `:566-571`, introduced by `90a9e27f45`.
 - Verdict has evidence: the code lines above, plus the passing test from this session.
 - No new test was added, because the existing test already covers the finding and passes.
 - No product code, header or registration list changed. The audio thread, undo and control commands are untouched.
