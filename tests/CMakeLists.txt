@@ -10003,6 +10003,36 @@ if(PYTHON3_EXECUTABLE AND TARGET zene)
 endif()
 
 # ---------------------------------------------------------------------------
+# FileVerbsHeadless (cluster new-p17-87): the file utilities - dump, compress,
+# upgrade, makebundle - run without a GUI display.
+#
+# The four verbs are handled in the SECOND command-line pass, which runs after the
+# application object is constructed, and the first pass did not mark them
+# core-only: on a machine whose Qt platform plugin directory is missing (or with
+# QT_QPA_PLATFORM naming a platform this build does not have) the process died in
+# QGuiApplicationPrivate::createPlatformIntegration(), inside
+# MainApplication's constructor, before the verb ran - measured exit 134, nothing
+# on stdout. The test drives all four verbs under such a platform name and
+# requires the same bytes a display produces, with a GUI-starting invocation as
+# the control that the platform name really is fatal.
+#
+# Registered wherever python3 and the binary exist, for the same reason as the
+# v2-refusal suite above: these are verbs of the binary itself, they return before
+# the engine comes up and carry no AF_UNIX assumption.
+# ---------------------------------------------------------------------------
+if(PYTHON3_EXECUTABLE AND TARGET zene)
+	add_test(NAME FileVerbsHeadless
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/file-verbs-headless.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(FileVerbsHeadless PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+endif()
+
+# ---------------------------------------------------------------------------
 # The zene::api boundary's proof (ARCH-2, board card #672). The boundary target
 # (src/CMakeLists.txt: zene_api) makes a widget include in the registry a compile
 # error; this test re-measures the same property on the artifacts the build just
