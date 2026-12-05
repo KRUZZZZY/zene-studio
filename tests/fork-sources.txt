@@ -4408,3 +4408,5 @@ docs/qwen-fixes-2026-10/cluster-new-p17-87.md
 # refused before the recorder ring is consumed instead of landing an empty clip - this report; the
 # regression source is listed with the other session-record tests above.
 docs/qwen-fixes-2026-10/cluster-new-p15-29.md
+# train-63 ControlRenderSurround: record the direct stderr diagnostic repair and verification.
+docs/qwen-fixes-2026-10/cluster-control-render-surround-train63.md

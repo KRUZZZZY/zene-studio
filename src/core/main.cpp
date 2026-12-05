@@ -342,8 +342,9 @@ void fileCheck( QString &file )
 
 int usageError(const QString& message)
 {
-	qCritical().noquote() << QString("\n%1.\n\nTry \"%2 --help\" for more information.\n\n")
-				   .arg( message ).arg( qApp->arguments()[0] );
+	const auto text = QString("\n%1.\n\nTry \"%2 --help\" for more information.\n\n")
+				  .arg( message ).arg( qApp->arguments()[0] ).toUtf8();
+	fprintf( stderr, "%s", text.constData() );
 	return EXIT_FAILURE;
 }
 
@@ -848,12 +849,8 @@ int main( int argc, char * * argv )
 	// order of the arguments does not matter - the first stage saw the option
 	// wherever it stood.
 	//
-	// The message goes to stderr DIRECTLY, not through usageError()'s Qt
-	// message handler: where the toolchain's Qt writes its log to the system
-	// journal rather than to stderr (stderr is not a console there), the
-	// qCritical is swallowed and the operator is left with a non-zero exit and
-	// no word about the option that caused it. The other CLI refusals in this
-	// file (dump:, compress:, master:, the control socket) print the same way.
+	// The application does not exist yet, so write directly to stderr as
+	// usageError() does for refusals after application startup.
 	if( reportGiven )
 	{
 		if( !mastering )
