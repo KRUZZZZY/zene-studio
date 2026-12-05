@@ -155,6 +155,11 @@ RESULT: PASS
   `tests/rt-safety-scope.txt:114`. The added work is atomics only; the rt-safety sweep reports
   `PASS` with no new hit (`gate-rtsafety.log`), the allocation probe test passes, and the
   lock-free static_assert still gates the build. Nothing new runs on the audio thread.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence (ASK, not applicable to this verdict).** The verdict is
+  FIXED: the defect was present on this branch and is shown by the code as found
+  (`include/RetroMidiRing.h:140-182` before the change) and by the intended contract
+  (`docs/MIDI-RETRO-CAPTURE.md:302-315`, `include/RetroMidiRing.h:167-169`), and the regression
+  test fails with the fix reverted (`test-5-red.log`).
 - **Undo and commands.** No control command, transaction or undo step was added or changed
   (`git diff --stat`: docs, header, test only).
 
