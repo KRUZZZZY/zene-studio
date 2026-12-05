@@ -73,8 +73,9 @@ Captures (opened and checked this session):
   the shell with the stage's combo box reading **Sine**.
 - `logs/captures/combo-menu-chosen.png` (sha256 `94abcf65d1d4ace0e6873b01eca031c4e52146bbc6b20322ed7d082ecbe40f45`):
   after the arrow-menu's third entry was chosen - the same shell, still running, with the rebuilt panel's
-  combo box reading **Saw** (`rebuilt 2 time(s)`). With the old code this run segfaults and writes no
-  second image.
+  combo box reading **Saw** (`rebuilt 2 time(s)`). The regression test drives this same interaction and
+  segfaults when the product change is reverted (`test-3-reverted.log`, EXIT=8); the harness itself was
+  not re-run against the reverted code.
 - `logs/captures/combo-menu-open.png` is present but shows the main window: the offscreen platform names
   no active window, so `window.screenshot`'s `window: "active"` form fell back to the main window
   (`popup captured: false` in `gui-harness-1.log`). It is not used as evidence.
