@@ -63,11 +63,15 @@ public:
 		emit positionChanged();
 	}
 
-	//! Advances the current timeline position by a certain number of ticks, in addition to updating the elapsed time based on the current tempo.
+	//! Advances the current timeline position by a certain number of ticks, integrating the tempo map: with an
+	//! ACTIVE map the elapsed time becomes the map's own value at the tick reached, so a tempo change crossed
+	//! by this advance (one block's worth of ticks, Song::process) is integrated instead of being applied at the
+	//! rate the block started with. Without an active map the elapsed time grows by this advance at the single
+	//! global rate, exactly as it always has.
 	void incrementTicks(tick_t increment)
 	{
 		m_pos.setTicks(ticks() + increment);
-		m_elapsedSeconds += increment * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
+		m_elapsedSeconds = advancedElapsedSeconds(increment);
 		emit positionChanged();
 	}
 
@@ -150,6 +154,14 @@ private:
 	 *  the song is reachable. Allocation-free, lock-free and bounded: setTicks()
 	 *  is reached from the render thread (Song::enforceLoop wraps the loop there). */
 	double elapsedSecondsFor(tick_t ticks) const;
+
+	/*! The same, one advance later: seconds at the tick just reached, from the map
+	 *  when it is active (so a change crossed by \a increment is integrated), and
+	 *  otherwise this class's own accumulation - `m_elapsedSeconds` plus
+	 *  \a increment at the single global rate, unchanged. Called from
+	 *  incrementTicks(), which Song::process runs on the RENDER thread once per
+	 *  block that completes a tick, so it obeys the same rules as above. */
+	double advancedElapsedSeconds(tick_t increment) const;
 
 	TimePos m_loopBegin = TimePos{0};
 	TimePos m_loopEnd = TimePos{DefaultTicksPerBar};

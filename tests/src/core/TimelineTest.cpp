@@ -77,6 +77,16 @@ QString secondsMismatch(const char* what, double actual, double expected)
 			QString::number(expected, 'g', 17));
 }
 
+//! The publisher the pin probe below publishes through (TempoMapPublisher::setPinProbeForTest).
+TempoMapPublisher* s_probePublisher = nullptr;
+
+//! The pin probe: publishes an UNCHANGED map, so the live slot flips between a reader's
+//! pin and its re-check and every attempt of withRealtimeMap() loses.
+void publishUnchangedMap()
+{
+	s_probePublisher->edit([](TempoMap&) { return true; });
+}
+
 } // namespace
 
 class TimelineTest : public QObject
@@ -258,10 +268,84 @@ private slots:
 			qPrintable(secondsMismatch("a seek after the map was cleared", cleared, singleRateSeconds(4608))));
 	}
 
-	// setTicks() also runs on the RENDER thread (Song::enforceLoop wraps the loop
-	// there), so the map lookup has to be the bounded pin of the published map and
-	// must not allocate; the reasoning is recorded with the fix
-	// (docs/qwen-fixes-2026-10/cluster-new-p9-476.md).
+	// new-p9-476 round 2: an ADVANCE has to integrate the map too. Song::process moves
+	// the play head by one block's ticks at the rate it chose at the top of the block
+	// (src/core/Song.cpp:505 then :600), so a tempo change crossed INSIDE one advance was
+	// applied at the old rate and left the elapsed time off the map.
+	void AdvanceElapsedSecondsCrossATempoChange()
+	{
+		using namespace lmms;
+		Song* const song = Engine::getSong();
+		song->clearProject();
+		song->setTempo(120);
+		// 120 bpm from tick 0 and 240 bpm from tick 1536: one advance of 200 ticks from
+		// tick 1400 crosses the change.
+		installTempoChangeMap(song, 1536, 120, 240);
+
+		Timeline timeline;
+		timeline.setTicks(1400);
+		const double before = timeline.getElapsedSeconds();
+		QVERIFY2(before == song->secondsAtTick(1400),
+			qPrintable(secondsMismatch("the seek that starts the advance", before, song->secondsAtTick(1400))));
+
+		timeline.incrementTicks(200);
+		QCOMPARE(timeline.ticks(), tick_t{1600});
+		const double crossed = timeline.getElapsedSeconds();
+		QVERIFY2(crossed == song->secondsAtTick(1600),
+			qPrintable(secondsMismatch("the advance that crossed the change", crossed, song->secondsAtTick(1600))));
+		QVERIFY2(singleRateSeconds(1600) != crossed,
+			"one rate already says the map's value here, so the crossing proves nothing");
+
+		// The accumulation stays on the map across further advances (one per block).
+		timeline.incrementTicks(100);
+		timeline.incrementTicks(100);
+		const double later = timeline.getElapsedSeconds();
+		QVERIFY2(later == song->secondsAtTick(timeline.ticks()),
+			qPrintable(secondsMismatch("an advance after the crossing", later, song->secondsAtTick(timeline.ticks()))));
+
+		song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+	}
+
+	// new-p9-476 round 2: the bounded pin (include/TempoMap.h:355) can lose all three
+	// attempts to a publication. The elapsed time must stay the MAP's - one bounded copy of
+	// the published map answers instead - and never fall back to the single global rate,
+	// which here is 48 s where the map says 32 s.
+	void SeekElapsedSecondsSurviveAnExhaustedPin()
+	{
+		using namespace lmms;
+		Song* const song = Engine::getSong();
+		song->clearProject();
+		song->setTempo(120);
+		installTempoChangeMap(song, 3072, 240, 120);
+
+		TempoMapPublisher& publisher = song->tempoMap();
+		Timeline timeline;
+		s_probePublisher = &publisher;
+		publisher.setPinProbeForTest(&publishUnchangedMap);
+		// Everything measured happens inside this window, so the probe is removed before
+		// the first assertion can return - a failing case must not leak it into the suite.
+		bool bodyRan = false;
+		const bool pinned = publisher.withRealtimeMap([&](const TempoMap&) { bodyRan = true; });
+		timeline.setTicks(4608);
+		const double seeked = timeline.getElapsedSeconds();
+		timeline.setTicks(0);
+		timeline.incrementTicks(4608);
+		const double advanced = timeline.getElapsedSeconds();
+		publisher.setPinProbeForTest(nullptr);
+		s_probePublisher = nullptr;
+
+		QVERIFY2(!pinned, "the pin probe did not exhaust withRealtimeMap()");
+		QVERIFY(!bodyRan);
+		QVERIFY2(seeked == 32.0, qPrintable(secondsMismatch("a seek with every pin attempt lost", seeked, 32.0)));
+		QVERIFY2(seeked == song->secondsAtTick(4608),
+			qPrintable(secondsMismatch("a seek with every pin attempt lost", seeked, song->secondsAtTick(4608))));
+		QVERIFY2(advanced == 32.0,
+			qPrintable(secondsMismatch("an advance with every pin attempt lost", advanced, 32.0)));
+		QVERIFY2(singleRateSeconds(4608) != seeked,
+			"one rate already says the map's value here, so the case proves nothing");
+
+		song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+	}
 
 	// Metronome::processTick divides by beatsPerBar and takes a modulo by ticksPerBar / beatsPerBar. Both come from the
 	// song's time-signature model, which clamps every write to 1..32, so neither reaches those operations as zero.
