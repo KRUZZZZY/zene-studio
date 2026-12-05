@@ -229,6 +229,7 @@ private slots:
 	void testMappedControllersKeepTheirFrame();
 	void testParameterChangesAreSlicedPerChunk();
 	void testAFullParameterQueueKeepsTheNewestValue();
+	void testMidiLeftOverFromAFullBlockArrivesAtTheNextBlocksStart();
 	void testAliasedControllersKeepNewestDeferredPoint();
 	void testRebuildingControllerMapClearsDeferredPoints();
 	void testPrepareRejectsInvalidRequests();
@@ -596,6 +597,45 @@ void Vst3HostTest::testAFullParameterQueueKeepsTheNewestValue()
 	QCOMPARE(timbre->getPointCount(), kMaxPointsPerParameter);
 	QCOMPARE(pointOf(timbre, 0), std::make_pair(Steinberg::int32{100}, 0.0));
 	QCOMPARE(pointOf(timbre, kMaxPointsPerParameter - 1), std::make_pair(Steinberg::int32{100 * Events}, 1.0));
+}
+
+/*! Cluster 1786: a block that pushes more MIDI than the event list holds leaves the rest in the
+ *  queue, where the frame offset it was pushed with belongs to the block that has just ended. In
+ *  the next block that offset names a different instant - and the note-off the next block pushes
+ *  for the same key sorts BEFORE the leftover note-on, so the note never releases. The leftovers
+ *  are delivered at the first frame of the block that finally has room for them instead. */
+void Vst3HostTest::testMidiLeftOverFromAFullBlockArrivesAtTheNextBlocksStart()
+{
+	constexpr int Frames = TestFrames;
+	auto queue = std::make_unique<MidiQueue>();
+	// A block with one event more than the list holds: the note-on at 200 is left over.
+	for (int i = 0; i < kMaxMidiEventsPerBlock; ++i)
+	{
+		QVERIFY(queue->push({static_cast<std::uint8_t>(MidiNoteOff), 0, static_cast<std::uint8_t>(i % 128), 0, 10}));
+	}
+	QVERIFY(queue->push({static_cast<std::uint8_t>(MidiNoteOn), 0, 60, 100, 200}));
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+	Steinberg::Vst::EventList first{kMaxMidiEventsPerBlock};
+	QCOMPARE(drainMidiIntoEventList(*queue, scratch, first, 0, Frames), kMaxMidiEventsPerBlock);
+	QCOMPARE(first.getEventCount(), kMaxMidiEventsPerBlock);
+	Steinberg::Vst::Event own{};
+	QCOMPARE(first.getEvent(0, own), Steinberg::kResultOk);
+	QCOMPARE(own.sampleOffset, 10);  // an event its own block had room for keeps its frame
+
+	// The next block pushes the note-off for key 60 at frame 100.
+	QVERIFY(queue->push({static_cast<std::uint8_t>(MidiNoteOff), 0, 60, 0, 100}));
+	Steinberg::Vst::EventList second{kMaxMidiEventsPerBlock};
+	QCOMPARE(drainMidiIntoEventList(*queue, scratch, second, 0, Frames), 2);
+	QCOMPARE(second.getEventCount(), 2);
+	Steinberg::Vst::Event carried{};
+	QCOMPARE(second.getEvent(0, carried), Steinberg::kResultOk);
+	QCOMPARE(carried.sampleOffset, 0);  // NOT 200: that offset is of a block that has passed
+	QCOMPARE(carried.type, Steinberg::Vst::Event::kNoteOnEvent);
+	QCOMPARE(carried.noteOn.pitch, static_cast<Steinberg::int16>(60));
+	Steinberg::Vst::Event fresh{};
+	QCOMPARE(second.getEvent(1, fresh), Steinberg::kResultOk);
+	QCOMPARE(fresh.sampleOffset, 100);  // its own block's frame is untouched
+	QCOMPARE(fresh.type, Steinberg::Vst::Event::kNoteOffEvent);
 }
 
 void Vst3HostTest::testAliasedControllersKeepNewestDeferredPoint()

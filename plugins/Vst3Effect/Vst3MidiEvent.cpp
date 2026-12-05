@@ -189,6 +189,11 @@ auto drainMidiIntoEventList(MidiQueue& queue, std::vector<MidiEventIn>& scratch,
 		scratch[position] = midi;
 		++count;
 	}
+	// A block that could not take everything queued leaves the rest behind with the frame offsets
+	// of THIS block, which name a different instant in the next one. The queue rebases what it
+	// still holds to the next block's first frame (cluster 1786), so a carried note-on can never
+	// arrive after the note-off a later block pushes for the same key.
+	if (count == capacity) { queue.carryRemainingToNextBlock(); }
 	// A parameter point must lie inside the request ([0, frames), ivstparameterchanges.h), so a
 	// mapped controller is bounded to its last frame; an event keeps the inherited [0, frames] rule.
 	const int lastFrame = std::max(frames - 1, 0);

@@ -69,8 +69,11 @@ auto midiToVst3Event(const MidiEventIn& midi, Steinberg::int32 busIndex,
  *
  * Real-time path: allocates nothing (the scratch vector is sized in
  * prepare()), takes no locks, and stops when the block is full - anything left
- * queued is picked up by the next block. At most kMaxMidiEventsPerBlock events
- * are taken per call, so the work per block is bounded.
+ * queued is picked up by the next block, at THAT block's first frame: an
+ * offset is block-relative, so the one it was pushed with names a different
+ * instant once its own block has passed (the queue rebases it, see
+ * MidiQueue::carryRemainingToNextBlock()). At most kMaxMidiEventsPerBlock
+ * events are taken per call, so the work per block is bounded.
  *
  * A controller \a controllers maps becomes a point in \a changes at its own
  * frame, bounded to [0, frames - 1] (0.5.0 W4); the request's list is sliced
