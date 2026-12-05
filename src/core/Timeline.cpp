@@ -28,7 +28,48 @@
 
 #include <QDomElement>
 
+#include "Song.h"
+#include "TempoMap.h"
+
 namespace lmms {
+
+namespace {
+
+/*! Seconds from tick 0 to \a ticks at ONE frame-per-tick rate: the arithmetic
+ *  this class has always used, kept verbatim for a song with no tempo map
+ *  (absent, empty, or switched off), which is every project that predates it. */
+double singleRateSeconds(tick_t ticks)
+{
+	return ticks * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
+}
+
+} // namespace
+
+double Timeline::elapsedSecondsFor(tick_t ticks) const
+{
+	Song* const song = Engine::getSong();
+	if (song == nullptr) { return singleRateSeconds(ticks); }
+
+	const int globalTempo = static_cast<int>(song->getTempo());
+	bool mapped = false;
+	double seconds = 0.0;
+	/* The PUBLISHED map, pinned for the call (TempoMapPublisher::withRealtimeMap):
+	 * bounded, allocation-free, and free of data races. The authoritative map
+	 * (`song->tempoMap().map()`) is the control thread's own value and is not
+	 * readable here - a loop wrap jumps the play head from the RENDER thread
+	 * (Song::enforceLoop, called from Song::process) and the Link follower jumps
+	 * it from its own thread. A read that loses every attempt to a publication
+	 * keeps the single-rate answer below rather than waiting for the writer. */
+	song->tempoMap().withRealtimeMap([&](const TempoMap& map)
+	{
+		// An inactive or empty map is the pre-map engine on every path
+		// (include/TempoMap.h), so the fallback stays bit-identical to it.
+		if (!map.active() || map.empty()) { return; }
+		mapped = true;
+		seconds = map.secondsAtTick(ticks, globalTempo);
+	});
+	return mapped ? seconds : singleRateSeconds(ticks);
+}
 
 void Timeline::setLoopBegin(TimePos begin)
 {

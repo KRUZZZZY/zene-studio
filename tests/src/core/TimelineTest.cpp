@@ -32,6 +32,52 @@
 #include "Engine.h"
 #include "Metronome.h"
 #include "Song.h"
+#include "TempoMap.h"
+
+namespace
+{
+
+using namespace lmms;
+
+//! A tempo-only map event at \a tick (\a tempo), with no metre half.
+TempoMapEvent tempoEvent(tick_t tick, int tempo)
+{
+	TempoMapEvent event;
+	event.tick = tick;
+	event.hasTempo = true;
+	event.tempo = tempo;
+	return event;
+}
+
+//! The elapsed seconds a timeline computes from ONE global frame/tick rate - the
+//! arithmetic every project without an active tempo map still gets.
+double singleRateSeconds(tick_t ticks)
+{
+	return ticks * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
+}
+
+//! An ACTIVE map: \a before bpm from tick 0, \a after bpm from \a changeTick on.
+void installTempoChangeMap(Song* song, tick_t changeTick, int before, int after)
+{
+	song->tempoMap().edit([changeTick, before, after](TempoMap& map)
+	{
+		map.clear();
+		map.addEvent(tempoEvent(0, before));
+		map.addEvent(tempoEvent(changeTick, after));
+		map.setActive(true);
+		return true;
+	});
+}
+
+//! "got X s, expected Y s" with both numbers at full precision.
+QString secondsMismatch(const char* what, double actual, double expected)
+{
+	return QStringLiteral("%1: got %2 s, expected %3 s")
+		.arg(QString::fromLatin1(what), QString::number(actual, 'g', 17),
+			QString::number(expected, 'g', 17));
+}
+
+} // namespace
 
 class TimelineTest : public QObject
 {
@@ -117,6 +163,105 @@ private slots:
 		timeline.setTicks(25);
 		QCOMPARE(static_cast<int>(timeline.getElapsedSeconds() * 1000), static_cast<int>(25 * secondsPerTick * 1000));
 	}
+
+	// new-p9-476 (Luna BUG 8): setTicks() computed the elapsed time from ONE
+	// frames-per-tick rate over the whole song, so a seek past a tempo-map change
+	// reported a play time that integrated nothing: 48 s where the map's own
+	// conversion says 32 s. It must come from the map's tick-to-seconds conversion.
+	void SeekElapsedSecondsFollowTheTempoMap()
+	{
+		using namespace lmms;
+		Song* const song = Engine::getSong();
+		song->clearProject();
+		song->setTempo(120);
+		// 240 bpm from tick 0, 120 bpm from bar 16 (tick 3072).
+		installTempoChangeMap(song, 3072, 240, 120);
+		QVERIFY(song->tempoMap().map().active());
+
+		Timeline timeline;
+
+		// Inside the first segment: 1536 ticks at 240 bpm are 8 s (one rate says 16 s).
+		timeline.setTicks(1536);
+		const double insideFirstSegment = timeline.getElapsedSeconds();
+		QVERIFY2(insideFirstSegment == 8.0,
+			qPrintable(secondsMismatch("a seek inside the first segment", insideFirstSegment, 8.0)));
+		QVERIFY2(singleRateSeconds(1536) != insideFirstSegment,
+			"one rate over the whole song already says 8 s here, so the case proves nothing");
+
+		// Past the change: 3072 ticks at 240 bpm (16 s) + 1536 ticks at 120 bpm (16 s).
+		timeline.setTicks(4608);
+		const double pastTheChange = timeline.getElapsedSeconds();
+		QVERIFY2(pastTheChange == song->secondsAtTick(4608),
+			qPrintable(secondsMismatch("a seek past the change", pastTheChange, song->secondsAtTick(4608))));
+		QVERIFY2(pastTheChange == 32.0,
+			qPrintable(secondsMismatch("a seek past the change", pastTheChange, 32.0)));
+		QVERIFY2(singleRateSeconds(4608) != pastTheChange,
+			"one rate over the whole song already says 32 s here, so the case proves nothing");
+
+		song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+	}
+
+	// No collateral damage: a project with no map keeps the single global rate
+	// bit for bit, and an authored but SWITCHED OFF map is the pre-map engine
+	// (TempoMap's own out-of-range rule).
+	void SeekElapsedSecondsWithoutAnActiveMapAreUnchanged()
+	{
+		using namespace lmms;
+		Song* const song = Engine::getSong();
+		song->clearProject();
+		song->setTempo(120);
+
+		Timeline timeline;
+		timeline.setTicks(4608);
+		const double withoutAMap = timeline.getElapsedSeconds();
+		QVERIFY2(withoutAMap == singleRateSeconds(4608),
+			qPrintable(secondsMismatch("a seek with no map", withoutAMap, singleRateSeconds(4608))));
+
+		installTempoChangeMap(song, 3072, 240, 120);
+		song->tempoMap().edit([](TempoMap& map) { map.setActive(false); return true; });
+		QCOMPARE(song->tempoMap().map().size(), 2);
+		QVERIFY(!song->tempoMap().map().active());
+
+		timeline.setTicks(4608);
+		const double inactiveMap = timeline.getElapsedSeconds();
+		QVERIFY2(inactiveMap == singleRateSeconds(4608),
+			qPrintable(secondsMismatch("a seek with an inactive map", inactiveMap, singleRateSeconds(4608))));
+
+		song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+	}
+
+	// The reconfiguration path: a seek reads the map as it is NOW, and dropping the
+	// map hands the single-rate arithmetic back.
+	void SeekElapsedSecondsFollowAMapEdit()
+	{
+		using namespace lmms;
+		Song* const song = Engine::getSong();
+		song->clearProject();
+		song->setTempo(120);
+		installTempoChangeMap(song, 3072, 240, 120);
+
+		Timeline timeline;
+		timeline.setTicks(4608);
+		const double authored = timeline.getElapsedSeconds();
+		QVERIFY2(authored == 32.0, qPrintable(secondsMismatch("the authored map", authored, 32.0)));
+
+		// Retime the first segment to 60 bpm: 3072 ticks at 60 bpm are 64 s, plus 16 s.
+		song->tempoMap().edit([](TempoMap& map) { return map.addEvent(tempoEvent(0, 60)); });
+		timeline.setTicks(4608);
+		const double retimed = timeline.getElapsedSeconds();
+		QVERIFY2(retimed == 80.0, qPrintable(secondsMismatch("a seek after the map was retimed", retimed, 80.0)));
+
+		song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+		timeline.setTicks(4608);
+		const double cleared = timeline.getElapsedSeconds();
+		QVERIFY2(cleared == singleRateSeconds(4608),
+			qPrintable(secondsMismatch("a seek after the map was cleared", cleared, singleRateSeconds(4608))));
+	}
+
+	// setTicks() also runs on the RENDER thread (Song::enforceLoop wraps the loop
+	// there), so the map lookup has to be the bounded pin of the published map and
+	// must not allocate; the reasoning is recorded with the fix
+	// (docs/qwen-fixes-2026-10/cluster-new-p9-476.md).
 
 	// Metronome::processTick divides by beatsPerBar and takes a modulo by ticksPerBar / beatsPerBar. Both come from the
 	// song's time-signature model, which clamps every write to 1..32, so neither reaches those operations as zero.

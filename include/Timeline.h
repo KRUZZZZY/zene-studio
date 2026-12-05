@@ -49,13 +49,16 @@ public:
 
 	auto ticks() const -> tick_t { return m_pos.getTicks(); }
 
-	//! Forcefully sets the current ticks, resets the frame offset, and sets the elapsed seconds based on the global position (ignoring potential mid-song tempo changes)
+	//! Forcefully sets the current ticks, resets the frame offset, and sets the elapsed seconds from the tempo
+	//! map's tick-to-seconds conversion - the time the map's own integration gives at that tick, not one
+	//! frame-per-tick rate over the whole song. Without an active map that conversion is the single global
+	//! rate this class has always used.
 	//! Unless `jumped` is passed as false, this function will emit the `positionJumped` signal to allow other widgets to update accordingly.
 	void setTicks(tick_t ticks, bool jumped = true)
 	{
 		m_pos.setTicks(ticks);
 		m_frameOffset = 0;
-		m_elapsedSeconds = ticks * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
+		m_elapsedSeconds = elapsedSecondsFor(ticks);
 		if (jumped) { emit positionJumped(); }
 		emit positionChanged();
 	}
@@ -140,6 +143,14 @@ protected:
 	void loadSettings(const QDomElement& element) override;
 
 private:
+	/*! Seconds from tick 0 to \a ticks for setTicks(): the tempo map's own
+	 *  integration when the song carries an ACTIVE map, and this class's single
+	 *  global rate - byte for byte the arithmetic setTicks() has always used -
+	 *  when it does not. Defined in src/core/Timeline.cpp, where the map behind
+	 *  the song is reachable. Allocation-free, lock-free and bounded: setTicks()
+	 *  is reached from the render thread (Song::enforceLoop wraps the loop there). */
+	double elapsedSecondsFor(tick_t ticks) const;
+
 	TimePos m_loopBegin = TimePos{0};
 	TimePos m_loopEnd = TimePos{DefaultTicksPerBar};
 	bool m_loopEnabled = false;
