@@ -2387,6 +2387,8 @@ src/gui/CommandLists.cpp
 src/gui/CommandListsCustom.cpp
 src/gui/CommandMetadata.cpp
 src/gui/CommandPalette.cpp
+src/gui/CommandProseText.cpp
+src/gui/CommandProseText.h
 src/gui/CommandRun.cpp
 src/gui/CompSwipeStrip.cpp
 src/gui/ConsoleStripSection.cpp
