@@ -68,8 +68,9 @@ a publication falls back to the single-rate value instead of waiting for the wri
 | `SeekElapsedSecondsWithoutAnActiveMapAreUnchanged` | no map, and an authored-but-inactive map, give the old single-rate value exactly |
 | `SeekElapsedSecondsFollowAMapEdit` | a retimed map is read again (80 s), and clearing the map hands the old arithmetic back |
 
-Each case also asserts that the single rate disagrees with the expected value where it
-must, so a case cannot pass by accident.
+The mapped cases also assert that the single rate disagrees with the expected value (16 s
+and 48 s), so they cannot pass by accident; the no-map case asserts exact equality with
+that single rate, which is the collateral-damage claim.
 
 Determinism: the tempo map, the global tempo and the sample rate are injected values;
 nothing reads the clock, sleeps or waits on another thread. The map is authored through
