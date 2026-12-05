@@ -26,6 +26,7 @@
 
 #include <algorithm>
 
+#include <QApplication>
 #include <QColor>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -33,6 +34,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QScrollArea>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -93,11 +95,24 @@ SessionGridView::SessionGridView(QWidget* parent) :
 	outer->addLayout(statusRow);
 	// Follow Actions, arrangement record/land, back to arrangement (session.*).
 	outer->addWidget(new SessionTransportBar(this));
-	auto* gridHost = new QWidget(this);
+	// A wide grid scrolls inside the launcher instead of widening the window and pushing the Browser off-screen.
+	auto* scroll = new QScrollArea(this);
+	scroll->setAccessibleName(tr("Clip launcher grid"));
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setWidgetResizable(true);
+	auto* gridHost = new QWidget;
 	m_grid = new QGridLayout(gridHost);
 	m_grid->setSpacing(2);
-	outer->addWidget(gridHost);
-	outer->addStretch();
+	m_grid->setSizeConstraint(QLayout::SetMinimumSize);
+	m_grid->setAlignment(Qt::AlignTop);
+	scroll->setWidget(gridHost);
+	gridHost->setAutoFillBackground(false);
+	scroll->viewport()->setAutoFillBackground(false);
+	outer->addWidget(scroll, 1);
+	// Arrow navigation sets focus directly, so keep the focused cell or scene button inside the viewport.
+	connect(qApp, &QApplication::focusChanged, scroll, [scroll, gridHost](QWidget*, QWidget* focused) {
+		if (focused != nullptr && gridHost->isAncestorOf(focused)) { scroll->ensureWidgetVisible(focused, 0, 0); }
+	});
 	// The grid's own menu (size, launch quantisation, follow actions): a right-click anywhere
 	// that is not a cell or a scene, and the Grid button, which an empty grid needs.
 	setContextMenuPolicy(Qt::CustomContextMenu);
@@ -252,6 +267,9 @@ void SessionGridView::rebuild(int tracks, int scenes)
 		m_sceneButtons.push_back(launch);
 	}
 	m_grid->addWidget(m_stopAll, HeaderRow + m_scenes, m_tracks);
+	// Resizing the contents also refreshes the scroll range when a rebuilt grid gets smaller.
+	m_grid->activate();
+	m_grid->parentWidget()->adjustSize();
 }
 
 
