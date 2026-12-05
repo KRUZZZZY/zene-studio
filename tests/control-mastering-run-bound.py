@@ -90,6 +90,22 @@ COMPLETION_BOUND_S = 180.0
 #: The scratch name the pre-fix shape leaked into the shared temp directory.
 LEGACY_SCRATCH_GLOB = "zene-master-*"
 
+#: The words a person reading Auto-Master's acknowledgement must not be shown: the defect tracker's
+#: reference, the render's own process, the control API's vocabulary, and a Markdown code span. The
+#: reply carries them as fields (`poll`, `state`) for a client; the sentence a person reads names the
+#: place the result appears instead (Project Tools > Mastering Report...).
+ACK_JARGON = ("DEFECT", "child process", "ASYNCHRONOUS", "control surface", "mastering.get_state", "`")
+
+
+def check_ack_words(recorder, ack):
+    """The ACK's own sentence is the sentence the person who opened Auto-Master reads."""
+    note = ack.get("note") or ""
+    found = [word for word in ACK_JARGON if word in note]
+    recorder.check("the ACK's note reads as prose, without a defect or implementation reference",
+                   not found, "the note shows %r: %r" % (found, note[:200]))
+    recorder.check("the ACK's note says where the run's result appears",
+                   "Mastering Report" in note, "note=%r" % note[:200])
+
 
 def legacy_scratch():
     """The pre-fix scratch entries in the shared temp directory, by path."""
@@ -110,6 +126,7 @@ def check_ack(recorder, ack, elapsed):
     recorder.check("the ACK says the render is asynchronous, so a client does not read it as done",
                    "ACCEPTED" in (ack.get("note") or ""),
                    "note=%r" % (ack.get("note") or "")[:120])
+    check_ack_words(recorder, ack)
 
 
 def check_surface_answers_while_running(session, recorder, outdir):
@@ -125,6 +142,10 @@ def check_surface_answers_while_running(session, recorder, outdir):
     recorder.check("a second mastering.run while one is in flight is refused busy, typed",
                    error.get("kind") == "busy" and bool(error.get("message")),
                    "%r" % error)
+    refused = [word for word in ACK_JARGON if word in (error.get("message") or "")]
+    recorder.check("the busy refusal tells the person to wait, without naming a verb",
+                   not refused, "the refusal shows %r: %r"
+                   % (refused, (error.get("message") or "")[:200]))
 
 
 def wait_for_completion(session, recorder):
