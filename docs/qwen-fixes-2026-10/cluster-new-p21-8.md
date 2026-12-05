@@ -145,6 +145,7 @@ were re-read this session:
 | Both undo families | `cd build/tests && ctest -R '^(ControlEditCommandsTest|ReversibilityUndoTest)$' --output-on-failure > .../r2/logs/test-1.log 2>&1; echo EXIT=$?` | EXIT=0, `100% tests passed out of 2` |
 | The redo-driving case | `cd build/tests && HOME=<run>/tmp/home QT_QPA_PLATFORM=offscreen ./ControlSuccessPathsTest failedBuiltInDocumentSaveKeepsCurrentSession > .../r2/logs/test-2.log 2>&1; echo EXIT=$?` | EXIT=0, `Totals: 3 passed, 0 failed` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../r2/logs/gates-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS` |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-8 > .../r2/logs/submit-check-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit` |
 
 Line numbers re-confirmed this session: `include/Engine.h:71`, `:73`, `:134`;
 `src/core/Engine.cpp:49`, `:73`, `:99`, `:114`, `:129`, `:131`;
