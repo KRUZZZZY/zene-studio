@@ -337,3 +337,27 @@ this commit touches.
   (`registerFollowGetState`, `wav_facts`, `WasmSandbox::loadModuleBytes`, `registerRecordLand`,
   `registerIdContractCommand`, `Vst3Host::Impl::runChunk`, `followActionFromJson`). Not this job; the gate says they
   should be removed deliberately.
+
+## Round 4 re-verification (read-only on product code; fix commit `cdcf8681e8`)
+
+The earlier rounds' fix stands unchanged. This round re-ran the red/green proof on the existing fix; logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-186.r4/logs/`. The fix patch is
+`git diff cdcf8681e8^ cdcf8681e8 -- src/core/HardwareOutputBus.cpp` (`fix.patch`).
+
+| Step | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| revert the fix | `git apply -R fix.patch` | 0 | — |
+| build | `cmake --build build --target HardwareOutputBusTest -j4` | 0 | build-red.log |
+| **RED** | `cd build/tests && ctest -R '^HardwareOutputBusTest$' --output-on-failure` | **8** | test-red.log |
+| restore the fix | `git apply fix.patch` | 0 | — |
+| build | `cmake --build build --target HardwareOutputBusTest -j4` | 0 | build-green.log |
+| **GREEN** | the same ctest | **0** | test-green.log |
+| completion check | `submit_check.py <worktree> new-p21-186` | 0 (`RESULT: PASS - submit`) | submit-1.log |
+
+RED text: `zeroFrameAddRecordsNoChannels() '!outputs.active()' returned FALSE`,
+`zeroFrameAddLeavesARealRouteRecording() 'outputs.channelsInUse() == 2' returned FALSE`, `Totals: 13 passed, 2 failed`.
+GREEN: ctest 1/1 passed; the test binary run directly gave `Totals: 15 passed, 0 failed, 0 skipped`, with both
+zero-frame tests PASS.
+
+Delegation (round 4): Haiku ran the revert/build/test/re-apply sequence above; I checked its exit codes against the
+log files and `git status` (clean) before committing.
