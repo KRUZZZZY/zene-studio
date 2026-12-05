@@ -35,12 +35,19 @@
  *  - note.select_where set the notes' own selection flags but never wrote the selection INDEX
  *    store control::selectNotes owns, which note.select writes as well - so the two disagreed.
  *
- *  The commands themselves (scale, ratchet, list, the actions) are NoteEditingCommandsTest. */
+ *  The commands themselves (scale, ratchet, list, the actions) are NoteEditingCommandsTest.
+ *
+ *  The same limit is held from the other side by note.randomize's position roll, which
+ *  used to clamp a note's START to MaxSongLength without looking at the note's LENGTH and
+ *  so could write a note ENDING past it (cluster new-p8-32). */
 
 #include <QtTest>
 
 #include <QJsonArray>
 #include <QJsonObject>
+
+#include <cmath>
+#include <cstdint>
 
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
@@ -49,6 +56,7 @@
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "NoteRandom.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -174,6 +182,58 @@ private slots:
 		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(note->pos().getTicks(), position);
 		QCOMPARE(note->length().getTicks(), 3);
+	}
+
+	//! Luna finding new-p8-32 (BUG 5): the position roll clamped a note's START to MaxSongLength
+	//! and never looked at the note's LENGTH, so a legal note already ending at the song limit was
+	//! rolled past it - a note ending outside the song, which note.edit, note.resize, note.add_many
+	//! and note.repeat all refuse to write. The roll now stops at the room the note's own length
+	//! leaves, per note, rather than refusing the call.
+	void randomizeKeepsANoteEndingInsideTheSongLimit()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		m_track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, song));
+		m_clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		constexpr double kJitter = 1024.0;
+		const int limit = static_cast<int>(MaxSongLength);
+		const int start = limit - 10;  // a legal note: position + length is exactly the limit
+		Note* const atLimit = m_clip->addNote(Note(TimePos(10), TimePos(start), 60), false);
+		Note* const withRoom = m_clip->addNote(Note(TimePos(48), TimePos(192), 64), false);
+		QCOMPARE(atLimit->endPos().getTicks(), static_cast<tick_t>(limit));
+
+		// The offset the handler's roll maps its unit to (ControlCommandsNoteRandom.cpp:104-108; the
+		// timing salt is 2, line 95), read back from the engine's own seeded roll, so the case below
+		// is the draw the handler makes and not a guess at one.
+		const auto offsetOf = [&](std::uint32_t seed, int key, int pos, int length) {
+			const double unit = NoteRandom::rollUnit(seed, key, pos, length, 2u);
+			return static_cast<int>(std::llround(2.0 * kJitter * unit - kJitter));
+		};
+		// A seed whose draw asks for a LATER start than the note at the limit has room for, and
+		// whose draw for the other note is a move.
+		std::uint32_t seed = 0;
+		for (std::uint32_t candidate = 1; candidate <= 64 && seed == 0; ++candidate)
+		{
+			if (offsetOf(candidate, 60, start, 10) > 0 && offsetOf(candidate, 64, 192, 48) != 0)
+			{
+				seed = candidate;
+			}
+		}
+		QVERIFY2(seed != 0, "no seed in 1..64 rolled the fixture's notes; the case cannot be shown");
+
+		const ControlResult rolled = run(QStringLiteral("note.randomize"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("velocity_jitter"), 0.1}, {QStringLiteral("position_jitter"), kJitter},
+			{QStringLiteral("seed"), static_cast<double>(seed)}});
+		QVERIFY2(rolled.ok, qPrintable(rolled.errorMessage));
+
+		// (a) The note already ending at the limit: its draw wanted it later, so its start is held
+		//     at the room its length leaves and its end stays inside the song.
+		QVERIFY2(atLimit->endPos().getTicks() <= static_cast<tick_t>(limit),
+			"note.randomize wrote a note whose end is past the song limit");
+		QCOMPARE(atLimit->pos().getTicks(), static_cast<tick_t>(start));
+		// (b) The note below it has room, and the SAME call rolled it: the limit is the room a
+		//     note's own length leaves, not a refusal of the call or of every note near the end.
+		QCOMPARE(withRoom->pos().getTicks(), static_cast<tick_t>(192 + offsetOf(seed, 64, 192, 48)));
 	}
 
 	//! Luna cluster 2873: filter.scale and filter.invert were read through toString()/toBool(),
