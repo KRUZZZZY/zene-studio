@@ -141,8 +141,13 @@ python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>          
   second `control.undo` in the same sequence reports what it reports for any pair of ordinary
   commands (`unrecordedJournalTop`, Q050-214), because the record list is not popped; that
   behaviour is the documented one and is unchanged by this fix.
-- **Not an ALREADY-FIXED/FALSE-POSITIVE claim.** The verdict is FIXED; the earlier
-  SKIPPED-SCOPE reasoning is answered above - the async ACK shape it defended is preserved.
+- **Not an ALREADY-FIXED/FALSE-POSITIVE claim.** n/a: the verdict is FIXED. The earlier
+  SKIPPED-SCOPE reasoning is answered above - the async ACK shape it defended (`applies:
+  "journal_later"` on a record with no step, `ControlCommandsControl.cpp:434-439`) is
+  preserved, and this fix only synchronizes the record once the step exists.
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  3052` EXIT=0, `RESULT: PASS - submit` (log `submit-check-1.log`), with every ASK item above
+  answered here.
 
 ## Other findings
 
