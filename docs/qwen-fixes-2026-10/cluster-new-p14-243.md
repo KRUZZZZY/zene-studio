@@ -93,6 +93,8 @@ this session; the exit code is the one appended to its log.
 | 4b: run with it | `ctest -R RetroMidiCaptureCommandsTest --output-on-failure > .../logs/test-5-restored.log 2>&1` | 0 |
 | Final family run, 10/10 | `ctest -R 'RetroMidi\|MidiRetro\|MidiAlsaRawShutdown\|MidiClock' --output-on-failure > .../logs/test-6-family-final.log 2>&1` | 0 |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p14-243 > .../logs/gates-1.log 2>&1` | 0 |
+| Gates, re-run on the committed tree | same command `> .../logs/gates-2-final.log 2>&1` | 0 |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-243 > .../logs/submit-1.log 2>&1` | 0 |
 
 The first RED build failed in the test file, not in the product: moc rejected the template helper
 inside the QObject (`Template function as signal or slot`); the helper moved to file scope, and the
@@ -108,7 +110,10 @@ FAIL!  : RetroMidiCaptureCommandsTest::twoClientsOnTheSamePortDoNotCrossMatch() 
 
 Gate table (`.../logs/gates-1.log`): fork-sources, all-sources-reproduce, no-upstream-regression,
 check-namespace, no-tautology, doc-figures, complexity ("no new item in your files"), file-length
-("no new item in your files") — **RESULT: PASS**, exit 0.
+("no new item in your files") — **RESULT: PASS**, exit 0. Re-run after the commit over the 12 changed
+files (`gates-2-final.log`): same table, **RESULT: PASS**, exit 0. The completion check
+(`submit-1.log`) reports every item PASS and **RESULT: PASS - submit**, exit 0; its five ASK items are
+answered in the Self-check section below.
 
 ## Files committed
 
