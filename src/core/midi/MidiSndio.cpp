@@ -42,6 +42,10 @@
 #include "ConfigManager.h"
 
 
+//! The reader's poll. A weak seam so a test can hold the poll and see what it was handed;
+//! the product definition below is a plain poll() (cluster new-p9-279).
+extern "C" int zeneSndioPoll( struct pollfd*, nfds_t, int );
+
 namespace lmms
 {
 
@@ -463,7 +467,7 @@ void MidiSndio::run()
 			fds[deviceCount].revents = 0;
 		}
 		const nfds_t count = static_cast<nfds_t>( deviceCount + ( watchWake ? 1 : 0 ) );
-		int ret = poll( fds, count, IdleTimeoutMs );
+		int ret = zeneSndioPoll( fds, count, IdleTimeoutMs );
 		if ( ret < 0 )
 			break;
 		if( watchWake && fds[deviceCount].revents != 0 )
@@ -487,5 +491,10 @@ void MidiSndio::run()
 
 
 } // namespace lmms
+
+extern "C" __attribute__((weak)) int zeneSndioPoll( struct pollfd* fds, nfds_t count, int timeoutMs )
+{
+	return ::poll( fds, count, timeoutMs );
+}
 
 #endif	// LMMS_HAVE_SNDIO

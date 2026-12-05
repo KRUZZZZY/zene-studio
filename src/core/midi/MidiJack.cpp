@@ -38,6 +38,10 @@
 #include "Engine.h"
 #include "MainWindow.h"
 
+//! The worker's wait on its stop event. A weak seam so a test can hold the wait and see
+//! which semaphore it was handed and how it ended (cluster new-p9-279).
+extern "C" bool zeneJackStopWait( QSemaphore*, int );
+
 namespace lmms
 {
 
@@ -309,10 +313,15 @@ void MidiJack::run()
 	while( !m_quit.load(std::memory_order_relaxed) )
 	{
 		// midi processing is handled by jack server callbacks
-		m_stopEvent.tryAcquire( 1, StopWaitSliceMs );
+		zeneJackStopWait( &m_stopEvent, StopWaitSliceMs );
 	}
 }
 
 } // namespace lmms
+
+extern "C" __attribute__((weak)) bool zeneJackStopWait( QSemaphore* stopEvent, int sliceMs )
+{
+	return stopEvent->tryAcquire( 1, sliceMs );
+}
 
 #endif // LMMS_HAVE_JACK
