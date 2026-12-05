@@ -147,6 +147,10 @@ public:
 			return false;
 		}
 
+#ifdef LMMS_TESTING
+		runPushTestHook();
+#endif
+
 		const auto head = m_head.load(std::memory_order_relaxed);
 		const auto sequence = m_sequence.fetch_add(1, std::memory_order_acq_rel);
 		const auto index = head & m_mask;
@@ -225,6 +229,20 @@ public:
 		m_snapshotPending.store(false, std::memory_order_release);
 	}
 
+#ifdef LMMS_TESTING
+	//! Test seam: a function called by push() once its snapshot check has
+	//! answered "go" and before the first slot is written. A test uses it to
+	//! publish a snapshot request inside exactly that window, on the same
+	//! thread, so the interleaving is driven rather than raced (cluster
+	//! new-p16-188). Compiled out when LMMS_TESTING is not defined.
+	using PushTestHook = void (*)(void*);
+	static void setPushTestHook(PushTestHook hook, void* context) noexcept
+	{
+		s_pushTestHookContext.store(context, std::memory_order_relaxed);
+		s_pushTestHook.store(hook, std::memory_order_release);
+	}
+#endif
+
 	//! Events retained right now, clamped to capacity().
 	std::size_t bufferedCount() const noexcept
 	{
@@ -270,6 +288,17 @@ private:
 		while (result < value) { result <<= 1; }
 		return result;
 	}
+
+#ifdef LMMS_TESTING
+	static void runPushTestHook() noexcept
+	{
+		const auto hook = s_pushTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_pushTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
+	inline static std::atomic<PushTestHook> s_pushTestHook{nullptr};
+	inline static std::atomic<void*> s_pushTestHookContext{nullptr};
+#endif
 
 	const std::size_t m_capacity;
 	const std::size_t m_mask;
