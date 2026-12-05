@@ -92,7 +92,7 @@ Nothing whose exit code is reported was piped.
 | 13 | `ctest -R ControlSampleBakeGuardTest --output-on-failure` | 0 (1/1) | `test-06-guard-ctest.log` |
 | 14 | `ctest -R "ControlSampleBakeGuardTest\|ControlSampleOperatorTest\|ControlSampleStereoTest\|ControlSampleGenerateArgsTest\|ReversibilityContractTest\|AudioAnalysisTest\|AudioAutomationToolsTest\|ClipSerialisationTest\|SampleBufferBase64Test\|ControlEditCommandsTest" --output-on-failure` | 0 (10/10) | `test-07-family-final.log` |
 | 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (8 PASS, `RESULT: PASS`) | `gate-02-final.log` |
-| 16 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-57` | see `## Self-check` | `submit-02.log` |
+| 16 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-57` | 0 (`RESULT: PASS - submit`, no FAIL) | `submit-01.log` |
 | 17 | family targets built before #14 (`ControlSampleOperatorTest` … `ControlEditCommandsTest`) | 0 | `build-05-family.log` |
 
 Commits on the branch: `d0cc6deb91` (predicate + seam, no callers, behaviour unchanged) and
@@ -151,6 +151,9 @@ still COMPILES and fails on its assertion rather than on a build error.
   (`src/core/SampleBuffer.cpp:74-75`, `:81-93`; `src/core/SampleClip.cpp:1067-1071`,
   `:1142-1162`; `src/core/ControlCommandsSampleEdit.cpp:140-152`;
   `src/core/ControlCommandsClipImportFile.cpp:218-226`, `:245-256`).
-- **Pre-submit check** (`submit_check.py`, `submit-02.log`): every mechanical row PASS and
-  every ASK item answered above; the sibling-command ask is answered by the
-  "complete: every caller and sibling" item.
+- **Pre-submit check** (`submit_check.py`, `submit-01.log`): EXIT=0, `RESULT: PASS - submit`,
+  no FAIL row, and each ASK item is answered above. Its sixth ASK - the sibling commands in
+  the files this branch changed - lists exactly the ten `sample.*` ids, and they are covered
+  in the "complete: every caller and sibling" item: seven source replacers are guarded and
+  driven, `sample.generate` creates a new clip, `sample.split_stereo` is non-mutating file
+  export and `sample.spectrogram` is a read.
