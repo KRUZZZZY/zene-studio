@@ -4362,3 +4362,8 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster new-p20-71: Reverse Notes / both Split tools / Clear on a linked clip are ONE undo step over
+# the whole link group (docs/LINKED-CLIPS.md, "the rules" 4); the peer state the mirror writes is
+# captured with the edited clip instead of in a second step.
+tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p20-71.md

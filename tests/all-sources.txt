@@ -3140,6 +3140,7 @@ tests/src/core/MeterTapTest.cpp
 tests/src/core/MidiAlsaRawShutdownTest.cpp
 tests/src/core/MidiAlsaSeqShutdownTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
+tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiClockTest.cpp

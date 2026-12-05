@@ -211,6 +211,10 @@ set(LMMS_TESTS
 	src/core/LinkedClipEditsTest.cpp
 	# Round 2: resize, range split, phase-locked edits, one undo step, refusals.
 	src/core/LinkedClipGroupEditsTest.cpp
+	# Cluster new-p20-71: Reverse Notes / both Split tools / Clear on a linked clip are ONE undo
+	# step over the whole link group (docs/LINKED-CLIPS.md, "the rules" 4), not one for the
+	# edited clip plus one for the peers the mirror rewrites.
+	src/core/MidiClipLinkedNoteToolsUndoTest.cpp
 	src/core/ClipSerialisationTest.cpp
 	src/core/SerializingObjectHookTest.cpp
 	# ARCH-4 slice S4 (SPEC-ARCH-4 1.7 Requirement 6): the write-refusal gate -
