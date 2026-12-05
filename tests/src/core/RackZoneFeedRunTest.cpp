@@ -407,8 +407,9 @@ private slots:
 
 	//! Luna new-p8-190: a zone sample that has played to its end gives its voice back. A held note whose
 	//! sample ran out must not keep one of the pool's 32 voices, and must not restart that sample when it asks
-	//! for a voice again. The record belongs to the pool that played it out, so the same held note still plays
-	//! another rack's sample (@see aMovedHeldNotePlaysTheNewRacksSample).
+	//! for a voice again. The mark belongs to the note and names the pool that played it out, so the same held
+	//! note still plays another rack's sample (@see aMovedHeldNotePlaysTheNewRacksSample), and the pool keeps
+	//! no table whose entries another note's finish could overwrite.
 	void aSpentSampleReleasesItsVoiceForTheNextNote()
 	{
 		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
@@ -432,6 +433,22 @@ private slots:
 			qPrintable(QStringLiteral("every sample ran out, yet %1 of %2 voices are still reserved")
 				.arg(inputs.busyVoices()).arg(RackZoneInputs::VoiceCount)));
 
+		// The pool is really free: a 33rd one-shot is voiced and plays out in the same period, and that does
+		// not bring the first note back to life - its mark names THIS pool for its own generation, so the
+		// first note stays silent and takes no voice (a per-voice record table would have lost its record).
+		NotePlayHandle* third = startNote(m_track, kHeldFirstKey + RackZoneInputs::VoiceCount + 1);
+		QVERIFY(third != nullptr);
+		QVERIFY2(inputs.playVoice(RackZoneFeed::noteOf(third, fpp), one, out.data()),
+			"the pool serves a 33rd one-shot once the spent samples released their voices");
+		QCOMPARE(inputs.busyVoices(), 0);
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		RackZoneNote firstSpent = notes.front();
+		firstSpent.framesPlayed += fpp;
+		QVERIFY2(!inputs.playVoice(firstSpent, one, out.data()),
+			"the first note stays silent after another note took its voice and finished too");
+		for (const SampleFrame& frame : out) { QCOMPARE(frame[0], 0.0f); }
+		QCOMPARE(inputs.busyVoices(), 0);
+
 		// The next note is voiced, and keeps its voice: the spent samples released theirs.
 		NotePlayHandle* next = startNote(m_track, kHeldFirstKey + RackZoneInputs::VoiceCount);
 		QVERIFY(next != nullptr);
@@ -450,7 +467,8 @@ private slots:
 		m_track->silenceAllNotes();
 	}
 
-	//! Luna new-p8-190 (round 2): the record of a finished sample belongs to the POOL that played it. Moving a
+	//! Luna new-p8-190 (round 3): the mark of a finished sample is the NOTE's, and it names the POOL that played
+	//! it out. Moving a
 	//! held note to another mixer channel (InstrumentTrack::updateMixerChannel -> AudioBusHandle::
 	//! setNextMixerChannel, then RackZoneFeed over the new channel's rack) makes it a new playback there: the
 	//! destination rack plays its OWN sample to its end, and coming back to the first rack leaves the note

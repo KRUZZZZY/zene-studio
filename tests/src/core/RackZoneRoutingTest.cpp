@@ -71,10 +71,12 @@ namespace
 
 //! The keys the routing slots' zones cover.
 constexpr int kRoutedLowKey = 100;
-constexpr int kWavFrames = 100;
+constexpr int kWavFrames = 1024;
 constexpr int kWavRate = 44100;
 
-//! A 16-bit stereo PCM WAV of kWavFrames frames: left = frame / 128, right = -left (exact in 16 bits).
+//! A 16-bit stereo PCM WAV of kWavFrames frames: left = frame / 1024, right = -left (exact in 16 bits).
+//! 1024 frames outlast one period at any supported buffer size, so a voice of it is still playing when the
+//! period ends (the pool frees a voice only in the period its sample runs out).
 bool writeRampWav(const QString& path)
 {
 	QFile file(path);
@@ -89,7 +91,7 @@ bool writeRampWav(const QString& path)
 		<< quint16(16);
 	out.writeRawData("data", 4);
 	out << dataBytes;
-	for (int frame = 0; frame < kWavFrames; ++frame) { out << qint16(frame * 256) << qint16(-frame * 256); }
+	for (int frame = 0; frame < kWavFrames; ++frame) { out << qint16(frame * 32) << qint16(-frame * 32); }
 	return out.status() == QDataStream::Ok;
 }
 
@@ -233,7 +235,7 @@ private slots:
 		QVERIFY(rack.zoneInputs().playVoice(note, *zone->loaded, out.data()));
 		for (f_cnt_t f = 0; f < std::min<f_cnt_t>(fpp, kWavFrames - 2); ++f)
 		{
-			QVERIFY2(std::abs(out[f][0] - f / 128.0f) < 1e-4f && std::abs(out[f][1] + f / 128.0f) < 1e-4f,
+			QVERIFY2(std::abs(out[f][0] - f / 1024.0f) < 1e-4f && std::abs(out[f][1] + f / 1024.0f) < 1e-4f,
 				qPrintable(QStringLiteral("frame %1: %2").arg(f).arg(out[f][0])));
 		}
 		// cluster new-p8-190: the 100-frame file is played out inside this period, so the voice is not held
@@ -324,7 +326,9 @@ private slots:
 	{
 		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
 		const sample_rate_t rate = Engine::audioEngine()->outputSampleRate();
-		const SampleBuffer sample(std::vector<SampleFrame>(64, SampleFrame{0.75f, -0.75f}), kWavRate);
+		// Four periods of sample: the voice is still playing when the period ends, so the pool holds it (the
+		// assertion below is the base one - a sample that ran out would legitimately free its voice).
+		const SampleBuffer sample(std::vector<SampleFrame>(static_cast<std::size_t>(4 * fpp), SampleFrame{0.75f, -0.75f}), kWavRate);
 		const int marker = 0;
 		const double pitches[] = {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
 			std::numeric_limits<double>::infinity()};

@@ -92,6 +92,9 @@ auto RackZoneFeed::noteOf(PlayHandle* handle, f_cnt_t framesPerPeriod) -> RackZo
 	note.velocity = nph->getVolume();
 	note.framesPlayed = nph->totalFramesPlayed();
 	note.generation = nph->generation();
+	// E38/new-p8-190: the note's own set of racks that played its sample out, so a held note is not voiced (and
+	// its sample not restarted) in those racks while another rack still plays its own sample for it.
+	note.marks = &static_cast<NotePlayHandle*>(handle)->rackZoneMarks();
 	// The first period of a note starts at its offset; NotePlayHandle::play has already counted this period.
 	note.startOffset = note.framesPlayed + nph->offset() <= framesPerPeriod ? nph->offset() : 0;
 	note.pitch = nph->frequency() / DefaultBaseFreq;
