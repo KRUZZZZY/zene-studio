@@ -81,10 +81,12 @@ public:
 	int inputReadsForTesting() const noexcept { return m_inputReadsForTesting.load(); }
 
 	/*! cluster new-p9-275: what the next construction is to take as its registered ports, in
-	 *  place of jack_port_register(), with no client opened and nothing activated. The host may
-	 *  well run a JACK server, so a test cannot rely on registration failing; this holds both
-	 *  the "both ports exist" and the "no port yet" states on any box. One shot. */
-	static void usePortStandInForNextConstruction( jack_port_t* input, jack_port_t* output );
+	 *  place of jack_port_register(), with no client opened and nothing activated, and -
+	 *  when @a audioJack is not null - as the engine's JACK device, so the shared-audio
+	 *  publication runs into a real AudioJack (which accepts the client for a test). The host may
+	 *  well run a JACK server, so a test cannot rely on registration failing; this holds both the
+	 *  "both ports exist" and the "no port yet" states on any box. One shot. */
+	static void useStandInForNextConstruction( jack_port_t* input, jack_port_t* output, AudioJack* audioJack );
 
 	/*! cluster new-p9-275: runs inside publishToAudioJack(), with the ports registered by then.
 	 *  A test records them, so restoring the early publication - the client becoming visible to

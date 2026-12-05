@@ -73,23 +73,26 @@ namespace
 // ports the constructor is to treat as registered.
 jack_port_t* g_standInInput = nullptr;
 jack_port_t* g_standInOutput = nullptr;
+AudioJack* g_standInAudioJack = nullptr;
 bool g_standInPending = false;
 void (*g_publicationProbe)( void*, jack_port_t*, jack_port_t* ) = nullptr;
 void* g_publicationProbeContext = nullptr;
 #endif
 
-//! True when a test installed a port stand-in; consumes it and hands its two ports back.
-bool takePortStandIn( jack_port_t*& input, jack_port_t*& output )
+//! True when a test installed a construction stand-in; consumes it and hands its parts back.
+bool takeConstructionStandIn( jack_port_t*& input, jack_port_t*& output, AudioJack*& audioJack )
 {
 #ifdef LMMS_TESTING
 	if( !g_standInPending ) { return false; }
 	g_standInPending = false;
 	input = g_standInInput;
 	output = g_standInOutput;
+	audioJack = g_standInAudioJack;
 	return true;
 #else
 	(void)input;
 	(void)output;
+	(void)audioJack;
 	return false;
 #endif
 }
@@ -112,9 +115,11 @@ MidiJack::MidiJack() :
 
 	jack_port_t* standInInput = nullptr;
 	jack_port_t* standInOutput = nullptr;
-	const bool portsStoodIn = takePortStandIn( standInInput, standInOutput );
+	AudioJack* standInAudioJack = nullptr;
+	const bool hasStandIn = takeConstructionStandIn( standInInput, standInOutput, standInAudioJack );
+	if( standInAudioJack != nullptr ) { m_jackAudio = standInAudioJack; }
 
-	if( !portsStoodIn && m_jackAudio == nullptr )
+	if( !hasStandIn && m_jackAudio == nullptr )
 	{
 		m_jackClient = jack_client_open(probeDevice().toLatin1().data(),
 										JackNoStartServer, nullptr);
@@ -128,7 +133,7 @@ MidiJack::MidiJack() :
 		}
 	}
 
-	if( portsStoodIn )
+	if( hasStandIn )
 	{
 		// cluster new-p9-275: stand-ins take the place of what the registrations below return,
 		// at the same point in this constructor - which is what the publication order is held
@@ -177,10 +182,11 @@ void MidiJack::publishToAudioJack()
 }
 
 #ifdef LMMS_TESTING
-void MidiJack::usePortStandInForNextConstruction( jack_port_t* input, jack_port_t* output )
+void MidiJack::useStandInForNextConstruction( jack_port_t* input, jack_port_t* output, AudioJack* audioJack )
 {
 	g_standInInput = input;
 	g_standInOutput = output;
+	g_standInAudioJack = audioJack;
 	g_standInPending = true;
 }
 

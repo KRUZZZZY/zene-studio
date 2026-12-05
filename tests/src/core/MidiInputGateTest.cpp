@@ -20,6 +20,7 @@
 #include "lmmsconfig.h"
 
 #ifdef LMMS_HAVE_JACK
+#include "AudioJack.h"
 #include "Engine.h"
 #include "MidiJack.h"
 #endif
@@ -163,19 +164,32 @@ private slots:
 	{
 		lmms::Engine::init(true);
 		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
-		lmms::MidiJack::usePortStandInForNextConstruction(nullptr, nullptr);
+		lmms::MidiJack::useStandInForNextConstruction(nullptr, nullptr, nullptr);
 		lmms::MidiJack client;
 		client.JackMidiRead(64);
 		QVERIFY2(client.inputReadsForTesting() == 0,
 			"JackMidiRead dispatched with no input port");
 	}
 
-	//! cluster new-p9-275: the shared-audio order. AudioJack's process callback reads these
-	//! ports from the moment the client is published, so both must exist at that point (they
-	//! hold what jack_port_register() would have returned, and the probe runs inside the
-	//! publication step itself). Publishing first leaves the probe with nulls and this fails.
-	void publishesOnlyAfterBothPortsExist()
+	//! cluster new-p9-275: the shared-audio order, through a real AudioJack. Its process callback
+	//! reads these ports from the moment the client is published, so both must exist at that
+	//! point. The stand-ins hold what jack_port_register() would have returned, the probe runs
+	//! inside the publication step, and the device reports the store it received. Publishing
+	//! first leaves the probe with nulls and this fails.
+	void publishesToAudioJackOnlyAfterBothPortsExist()
 	{
+		// The device construction is the only JACK work here; point it at a server name nobody
+		// runs, so this holds whatever JACK setup the host has (AudioJackPortRestartTest's
+		// convention). The client under test opens nothing at all: its ports are stood in for.
+		const QByteArray savedServer = qgetenv("JACK_DEFAULT_SERVER");
+		qputenv("JACK_DEFAULT_SERVER", QByteArray("zene-np9275-no-server-")
+			+ QByteArray::number(QCoreApplication::applicationPid()));
+		qputenv("JACK_NO_START_SERVER", "1");
+		auto serverGuard = qScopeGuard([savedServer] {
+			if (savedServer.isNull()) { qunsetenv("JACK_DEFAULT_SERVER"); }
+			else { qputenv("JACK_DEFAULT_SERVER", savedServer); }
+		});
+
 		int inputPort = 0;
 		int outputPort = 0;
 		auto* const standInInput = reinterpret_cast<jack_port_t*>(&inputPort);
@@ -183,10 +197,19 @@ private slots:
 		PublicationRecord record;
 		lmms::Engine::init(true);
 		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+
+		bool opened = true;
+		lmms::AudioJack audioJack(opened, lmms::Engine::audioEngine());
+		QVERIFY2(!opened, "a JACK server accepted the client despite the unreachable server name");
+		audioJack.acceptMidiClientForTesting(true);
+		auto deviceGuard = qScopeGuard([&audioJack] { audioJack.acceptMidiClientForTesting(false); });
+
 		lmms::MidiJack::setPublicationProbeForTesting(&recordPublication, &record);
 		auto probeGuard = qScopeGuard([] { lmms::MidiJack::setPublicationProbeForTesting(nullptr, nullptr); });
-		lmms::MidiJack::usePortStandInForNextConstruction(standInInput, standInOutput);
+		lmms::MidiJack::useStandInForNextConstruction(standInInput, standInOutput, &audioJack);
 		lmms::MidiJack client;
+
+		QCOMPARE(audioJack.midiClientForTesting(), &client);
 		QCOMPARE(record.calls, 1);
 		QVERIFY2(record.input == standInInput,
 			"the client was published before \"MIDI in\" was registered");

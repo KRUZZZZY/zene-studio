@@ -164,7 +164,7 @@ void AudioJack::restartAfterZombified()
 
 AudioJack* AudioJack::addMidiClient(MidiJack* midiClient)
 {
-	if (m_client == nullptr) { return nullptr; }
+	if (!publishesMidiClients()) { return nullptr; }
 
 	m_midiClient = midiClient;
 
