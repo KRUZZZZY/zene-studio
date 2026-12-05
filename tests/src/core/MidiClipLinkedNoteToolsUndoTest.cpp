@@ -280,6 +280,41 @@ private slots:
 		QCOMPARE(noteListOf(b), before);  // and the peer, in the same step
 	}
 
+	void aSingleUndoSlotPreservesTheWholeGroup()
+	{
+		const QString a = noteToolClip();
+		const QString b = noteToolClip();
+		QVERIFY(linkTo(a, b));
+		MidiClip* clip = objectOf(a);
+		QVERIFY(clip != nullptr);
+		addNoteTo(clip, 12, 0, 60);
+		addNoteTo(clip, 24, 48, 64);
+		const QString before = noteListOf(a);
+		QVERIFY(journal()->setMaxUndoStates(1));
+		clip->reverseNotes(clip->notes());
+		QCOMPARE(noteListOf(a), QStringLiteral("64@0:24;60@60:12"));
+		journal()->undo();
+		QCOMPARE(noteListOf(a), before);
+		QCOMPARE(noteListOf(b), before);
+	}
+
+	void aTwoSlotUndoStackPreservesKnifeEdit()
+	{
+		const QString a = noteToolClip();
+		const QString b = noteToolClip();
+		QVERIFY(linkTo(a, b));
+		MidiClip* clip = objectOf(a);
+		QVERIFY(clip != nullptr);
+		addNoteTo(clip, 96, 0, 62);
+		const QString before = noteListOf(a);
+		QVERIFY(journal()->setMaxUndoStates(2));
+		clip->splitNotesAlongLine(clip->notes(), TimePos(0), 60, TimePos(96), 64, false);
+		QCOMPARE(noteListOf(a), QStringLiteral("62@0:36;62@36:60"));
+		journal()->undo();
+		QCOMPARE(noteListOf(a), before);
+		QCOMPARE(noteListOf(b), before);
+	}
+
 	//! Failure paths take no step at all: an empty note list and a horizontal line
 	//! both return before the checkpoint.
 	void editingNothingRecordsNoStep()

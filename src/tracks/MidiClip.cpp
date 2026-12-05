@@ -334,32 +334,33 @@ namespace
  *  states the contract: "one edit is one undo step ... checkpoint the source and
  *  every member written as one step."
  *
- *  Returns the serial of the newest step before this one for foldNoteEditStep(),
- *  or -1 when there is nothing to record into. A serial rather than the depth:
- *  an undo bound can evict steps between the two calls, and an index would then
- *  name a window that is not this edit's.
+ *  Returns the previous step serial and eviction floor for foldNoteEditStep(),
+ *  or a negative serial when there is nothing to record into. Hold eviction
+ *  until the captures are merged, including when the undo limit is one step.
  */
-qint64 checkpointLinkedNoteEdit(MidiClip* clip)
+QPair<qint64, quint64> checkpointLinkedNoteEdit(MidiClip* clip)
 {
 	ProjectJournal* journal = Engine::projectJournal();
-	if (journal == nullptr || !journal->isJournalling()) { return -1; }
+	if (journal == nullptr || !journal->isJournalling()) { return {-1, 0}; }
 
 	QVector<JournallingObject*> touched;
 	touched.append(clip);
 	for (MidiClip* peer : ClipLinks::contentMembersOf(clip)) { touched.append(peer); }
 
 	const qint64 mark = static_cast<qint64>(journal->topStepSerial());
+	const quint64 previousFloor = journal->holdEvictionAfter(static_cast<quint64>(mark));
 	journal->addJournalCheckPoint(touched);
-	return mark;
+	return {mark, previousFloor};
 }
 
 //! Folds the step(s) the mirror pushed after checkpointLinkedNoteEdit() into the
 //! step that call opened, so the whole edit is one undo step.
-void foldNoteEditStep(qint64 mark)
+void foldNoteEditStep(QPair<qint64, quint64> step)
 {
 	ProjectJournal* journal = Engine::projectJournal();
-	if (mark < 0 || journal == nullptr) { return; }
-	journal->mergeCheckpointsSince(static_cast<quint64>(mark));
+	if (step.first < 0 || journal == nullptr) { return; }
+	journal->mergeCheckpointsSince(static_cast<quint64>(step.first));
+	journal->releaseEvictionHold(step.second);
 }
 
 } // namespace
@@ -370,7 +371,7 @@ void MidiClip::reverseNotes(const NoteVector& notes)
 {
 	if (notes.empty()) { return; }
 
-	const qint64 step = checkpointLinkedNoteEdit(this);
+	const auto step = checkpointLinkedNoteEdit(this);
 
 	// Find the very first start position and the very last end position of all the notes.
 	TimePos firstPos = (*std::min_element(notes.begin(), notes.end(), [](const Note* n1, const Note* n2){ return Note::lessThan(n1, n2); }))->pos();
@@ -393,7 +394,7 @@ void MidiClip::splitNotes(const NoteVector& notes, TimePos pos)
 {
 	if (notes.empty()) { return; }
 
-	const qint64 step = checkpointLinkedNoteEdit(this);
+	const auto step = checkpointLinkedNoteEdit(this);
 
 	for (const auto& note : notes)
 	{
@@ -427,7 +428,7 @@ void MidiClip::splitNotesAlongLine(const NoteVector notes, TimePos pos1, int key
 	// Don't split if the line is horitzontal
 	if (key1 == key2) { return; }
 
-	const qint64 step = checkpointLinkedNoteEdit(this);
+	const auto step = checkpointLinkedNoteEdit(this);
 
 	const auto slope = 1.f * (pos2 - pos1) / (key2 - key1);
 	const auto& [minKey, maxKey] = std::minmax(key1, key2);
@@ -660,7 +661,7 @@ MidiClip * MidiClip::adjacentMidiClipByOffset(int offset) const
 
 void MidiClip::clear()
 {
-	const qint64 step = checkpointLinkedNoteEdit(this);
+	const auto step = checkpointLinkedNoteEdit(this);
 	clearNotes();
 	foldNoteEditStep(step);
 }
