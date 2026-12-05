@@ -209,6 +209,32 @@ auto addPointTo(Steinberg::Vst::ParameterChanges& changes, Steinberg::Vst::Param
 	changes.addParameterData(id, index)->addPoint(offset, value, index);
 }
 
+//! Drains everything the queue holds and @returns how many events arrived at @a frame, or -1 when
+//! one of them arrived somewhere else (a rebase moves it).
+auto drainAllAtFrame(MidiQueue& queue, std::vector<MidiEventIn>& scratch, Steinberg::int32 frame) -> int
+{
+	Steinberg::Vst::EventList list{kMaxMidiEventsPerBlock};
+	const int taken = drainMidiIntoEventList(queue, scratch, list, 0, TestFrames);
+	for (int i = 0; i < taken; ++i)
+	{
+		Steinberg::Vst::Event event{};
+		if (list.getEvent(i, event) != Steinberg::kResultOk || event.sampleOffset != frame) { return -1; }
+	}
+	return taken;
+}
+
+//! Pushes @a count events at @a frame, drains them, and @returns how many arrived at that frame
+//! (-1 when one arrived elsewhere), so a block that carries nothing is one assertion.
+auto pushAndDrainAtFrame(MidiQueue& queue, std::vector<MidiEventIn>& scratch, int count,
+	Steinberg::int32 frame) -> int
+{
+	for (int i = 0; i < count; ++i)
+	{
+		if (!queue.push({static_cast<std::uint8_t>(MidiNoteOn), 0, 60, 100, frame})) { return -1; }
+	}
+	return drainAllAtFrame(queue, scratch, frame);
+}
+
 } // namespace
 
 class Vst3HostTest : public QObject
@@ -230,6 +256,7 @@ private slots:
 	void testParameterChangesAreSlicedPerChunk();
 	void testAFullParameterQueueKeepsTheNewestValue();
 	void testMidiLeftOverFromAFullBlockArrivesAtTheNextBlocksStart();
+	void testMidiCarryIsConsumedExactlyOverManyQueuePositions();
 	void testAliasedControllersKeepNewestDeferredPoint();
 	void testRebuildingControllerMapClearsDeferredPoints();
 	void testPrepareRejectsInvalidRequests();
@@ -636,6 +663,50 @@ void Vst3HostTest::testMidiLeftOverFromAFullBlockArrivesAtTheNextBlocksStart()
 	QCOMPARE(second.getEvent(1, fresh), Steinberg::kResultOk);
 	QCOMPARE(fresh.sampleOffset, 100);  // its own block's frame is untouched
 	QCOMPARE(fresh.type, Steinberg::Vst::Event::kNoteOffEvent);
+}
+
+/*! Cluster 1786 round 2: what a full block leaves behind is a COUNT of events, spent one pop at a
+ *  time, not a remembered queue position. A mark that outlived its events, or a comparison against
+ *  a remembered position - which wraps once the positions are more than 2^31 past it - would
+ *  rebase events a later block pushed, and the Audio Unit host pops this same queue without ever
+ *  marking it. So: the one carried event is spent by the next block, events keep their own frame
+ *  while the positions run over four laps of the ring, a never-marked queue keeps them without
+ *  limit, and a sustained burst re-marks only what is still queued. */
+void Vst3HostTest::testMidiCarryIsConsumedExactlyOverManyQueuePositions()
+{
+	constexpr int ChunksPerLap = static_cast<int>(kMidiQueueCapacity) / kMaxMidiEventsPerBlock;
+	auto queue = std::make_unique<MidiQueue>();
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+
+	// One overflowing block marks the event it could not take; that mark is spent by it.
+	for (int i = 0; i < kMaxMidiEventsPerBlock; ++i)
+	{
+		QVERIFY(queue->push({static_cast<std::uint8_t>(MidiNoteOff), 0, static_cast<std::uint8_t>(i % 128), 0, 10}));
+	}
+	QVERIFY(queue->push({static_cast<std::uint8_t>(MidiNoteOn), 0, 60, 100, 200}));
+	Steinberg::Vst::EventList full{kMaxMidiEventsPerBlock};
+	QCOMPARE(drainMidiIntoEventList(*queue, scratch, full, 0, TestFrames), kMaxMidiEventsPerBlock);
+	QCOMPARE(drainAllAtFrame(*queue, scratch, 0), 1);  // the carried note-on, at the next block's start
+
+	// Nothing is carried from here on: every event keeps its own frame over four laps of the ring.
+	for (int chunk = 0; chunk < 4 * ChunksPerLap; ++chunk)
+	{
+		QCOMPARE(pushAndDrainAtFrame(*queue, scratch, kMaxMidiEventsPerBlock, 17), kMaxMidiEventsPerBlock);
+	}
+
+	// A queue that is never marked - the Audio Unit host's - keeps every offset it is given.
+	auto unmarked = std::make_unique<MidiQueue>();
+	for (int chunk = 0; chunk < 4 * ChunksPerLap; ++chunk)
+	{
+		QCOMPARE(pushAndDrainAtFrame(*unmarked, scratch, kMaxMidiEventsPerBlock, 23), kMaxMidiEventsPerBlock);
+	}
+
+	// A sustained burst re-marks only what is still queued: 300 pushed, 256 taken, the 44 left are
+	// carried into the next block, and the block after that carries nothing.
+	auto burst = std::make_unique<MidiQueue>();
+	QCOMPARE(pushAndDrainAtFrame(*burst, scratch, 300, 10), kMaxMidiEventsPerBlock);
+	QCOMPARE(drainAllAtFrame(*burst, scratch, 0), 44);
+	QCOMPARE(pushAndDrainAtFrame(*burst, scratch, 1, 17), 1);
 }
 
 void Vst3HostTest::testAliasedControllersKeepNewestDeferredPoint()
