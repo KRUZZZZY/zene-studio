@@ -35,6 +35,7 @@
 #include <weak_libjack.h>
 #endif
 
+#include <QSemaphore>
 #include <QThread>
 
 #include <array>
@@ -133,7 +134,14 @@ private:
 
 	void getPortInfo( const QString& sPortName, int& nClient, int& nPort );
 
+	/*! Asks the worker to leave its wait, wakes it and joins it. Idempotent, and it never
+	 *  terminates the thread: the stop event returns the wait at once, and its periodic
+	 *  timeout is the backstop (cluster new-p9-279). */
+	void stopWorker();
+
 	std::atomic<bool> m_quit;
+	//! The worker's wait. One permit wakes it: the destructor releases it.
+	QSemaphore m_stopEvent;
 
 };
 

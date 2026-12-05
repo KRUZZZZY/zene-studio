@@ -2980,6 +2980,9 @@ tests/src/core/MidiInputTransformTest.cpp
 tests/src/core/MidiJackOutScheduleTest.cpp
 tests/src/core/MidiSndioTest.cpp
 tests/src/core/MidiOssTest.cpp
+# Cluster new-p9-279: the three raw-MIDI workers are woken and joined on close, never
+# terminated; the file guards each case with its backend macro.
+tests/src/core/MidiWorkerShutdownTest.cpp
 tests/src/core/MidiCommandBindingsTest.cpp
 tests/src/core/MidiLearnTest.cpp
 tests/src/core/MidiLearnThreadTest.cpp

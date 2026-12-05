@@ -41,6 +41,15 @@
 namespace lmms
 {
 
+//! How long stopWorker() waits for the worker before it says so; it then keeps waiting,
+//! because the worker is only ever joined, never terminated (cluster new-p9-279).
+static constexpr unsigned long StopWarnAfterMs = 2000;
+
+/*! The worker's wait slice. The stop event wakes it at once; this bound is the backstop,
+ *  so a lost wake-up can never leave the worker asleep through a close (cluster
+ *  new-p9-279). */
+static constexpr int StopWaitSliceMs = 1000;
+
 /* callback functions for jack */
 static int JackMidiProcessCallback(jack_nframes_t nframes, void *arg)
 {
@@ -146,9 +155,26 @@ MidiJack::~MidiJack()
 	}
 	if( isRunning() )
 	{
-		m_quit.store(true, std::memory_order_relaxed);
-		wait( 1000 );
-		terminate();
+		// Joined, never terminated (cluster new-p9-279).
+		stopWorker();
+	}
+}
+
+
+void MidiJack::stopWorker()
+{
+	if( !isRunning() )
+	{
+		return;
+	}
+	m_quit.store( true, std::memory_order_relaxed );
+	m_stopEvent.release( 1 );
+	if( !wait( StopWarnAfterMs ) )
+	{
+		// Never terminated: the worker is waited out, so it can leave its wait and its
+		// clean-up runs (cluster new-p9-279).
+		qWarning( "MidiJack: the worker did not stop within %lu ms; waiting for it", StopWarnAfterMs );
+		wait();
 	}
 }
 
@@ -277,11 +303,13 @@ void MidiJack::JackMidiWrite(jack_nframes_t nframes)
 
 void MidiJack::run()
 {
+	// The stop event is the shutdown path: the destructor stores the flag and releases
+	// one permit, so an idle worker leaves the wait at once. The slice is the backstop,
+	// so a lost wake-up still ends within it (cluster new-p9-279).
 	while( !m_quit.load(std::memory_order_relaxed) )
 	{
-		// we sleep the thread to keep it alive
 		// midi processing is handled by jack server callbacks
-		sleep(1);
+		m_stopEvent.tryAcquire( 1, StopWaitSliceMs );
 	}
 }
 

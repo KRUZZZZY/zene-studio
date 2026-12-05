@@ -2151,6 +2151,13 @@ if(LMMS_HAVE_SNDIO)
 	list(APPEND LMMS_TESTS src/core/MidiSndioTest.cpp)
 endif()
 
+# Cluster new-p9-279: the three raw-MIDI workers are woken and joined on close, never
+# terminated (QThread::terminate()). The file guards each case with its own backend macro;
+# the cases drive POSIX pipes, so a non-UNIX build (WinMM only) does not carry them.
+if(UNIX AND (LMMS_HAVE_OSS OR LMMS_HAVE_SNDIO OR LMMS_HAVE_JACK))
+	list(APPEND LMMS_TESTS src/core/MidiWorkerShutdownTest.cpp)
+endif()
+
 # The crash reporter's `offered` sentinel through the CONTROL COMMAND: a
 # directory where the sentinel belongs must not pass for an acknowledgement
 # (cluster new-p11-19-port). Its own file, and appended LAST, so the case is

@@ -36,6 +36,8 @@
 #include <cstdlib>
 #include <sndio.h>
 #include <poll.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "ConfigManager.h"
 
@@ -46,6 +48,13 @@ namespace lmms
 
 //! How long teardown waits for the writer to drain before it abandons a stalled write.
 static constexpr auto writerTeardownGrace = std::chrono::milliseconds( 1000 );
+//! How long stopWorker() waits for the reader before it says so; it then keeps waiting,
+//! because the reader is only ever joined, never terminated (cluster new-p9-279).
+static constexpr unsigned long StopWarnAfterMs = 2000;
+/*! The reader's device-poll timeout. The wake pipe is the shutdown path, so this is only
+ *  the backstop: an idle device is left as soon as a wake byte arrives, and this bound
+ *  keeps a lost wake byte from turning teardown into an unbounded wait. */
+static constexpr int IdleTimeoutMs = 100;
 //! The writer's pace while its queue is empty. It has no wake pipe: senders must
 //! never perform I/O, and one millisecond is below a MIDI event's useful timing.
 static constexpr auto writerIdlePace = std::chrono::milliseconds( 1 );
@@ -205,7 +214,8 @@ struct MidiSndio::OutputWriter
 MidiSndio::MidiSndio() :
 	MidiClientRaw(),
 	m_hdl( nullptr ),
-	m_quit( false )
+	m_quit( false ),
+	m_wakePipe{ -1, -1 }
 {
 	QString dev = probeDevice();
 
@@ -224,6 +234,14 @@ MidiSndio::MidiSndio() :
 		return;
 	}
 
+	if( !openWakePipe() )
+	{
+		printf( "sndio: failed opening the stop pipe\n" );
+		mio_close( m_hdl );
+		m_hdl = nullptr;
+		return;
+	}
+
 	m_output = std::make_shared<OutputWriter>();
 	m_output->hdl = m_hdl;
 	m_writerDone = m_output->finished.get_future();
@@ -234,15 +252,9 @@ MidiSndio::MidiSndio() :
 
 MidiSndio::~MidiSndio()
 {
-	if( isRunning() )
-	{
-		m_quit.store(true);
-		if( !wait( 1000 ) )
-		{
-			terminate();
-			wait();
-		}
-	}
+	// Joined, never terminated: the wake pipe ends an idle poll at once, and the idle
+	// timeout is the backstop (cluster new-p9-279).
+	stopWorker();
 
 	if( m_output )
 	{
@@ -261,6 +273,68 @@ MidiSndio::~MidiSndio()
 		{
 			m_writer.detach();
 		}
+	}
+
+	// The reader is joined, so nothing polls the wake pipe any more.
+	closeWakePipe();
+}
+
+
+//! The stop pipe: the write end is non-blocking, so a stop request never waits.
+bool MidiSndio::openWakePipe()
+{
+	if( ::pipe( m_wakePipe ) != 0 )
+	{
+		m_wakePipe[0] = -1;
+		m_wakePipe[1] = -1;
+		return false;
+	}
+	if( ::fcntl( m_wakePipe[1], F_SETFL, ::fcntl( m_wakePipe[1], F_GETFL ) | O_NONBLOCK ) < 0 )
+	{
+		closeWakePipe();
+		return false;
+	}
+	return true;
+}
+
+
+void MidiSndio::closeWakePipe()
+{
+	for( int& fd : m_wakePipe )
+	{
+		if( fd >= 0 )
+		{
+			::close( fd );
+			fd = -1;
+		}
+	}
+}
+
+
+void MidiSndio::wakeWorker()
+{
+	if( m_wakePipe[1] >= 0 )
+	{
+		const char wake = 1;
+		[[maybe_unused]] const ssize_t written = ::write( m_wakePipe[1], &wake, 1 );
+	}
+}
+
+
+void MidiSndio::stopWorker()
+{
+	if( !isRunning() )
+	{
+		return;
+	}
+	m_quit.store( true );
+	wakeWorker();
+	if( !wait( StopWarnAfterMs ) )
+	{
+		// Never terminated: a worker that is still finishing is waited out, because only
+		// it can stop its device transport cleanly (cluster new-p9-279).
+		qWarning( "MidiSndio: the reader did not stop within %lu ms; waiting for it", StopWarnAfterMs );
+		wait();
 	}
 }
 
@@ -365,15 +439,39 @@ void MidiSndio::runWriter(std::shared_ptr<OutputWriter> out)
 
 void MidiSndio::run()
 {
-	struct pollfd pfd;
 	char buf[0x100];
 	while( !m_quit.load() && m_hdl )
 	{
-		nfds_t nfds = mio_pollfd(m_hdl, &pfd, POLLIN);
-		int ret = poll(&pfd, nfds, 100);
+		// The device entry first and the stop pipe last, so a stop request returns this
+		// poll at once instead of after IdleTimeoutMs (cluster new-p9-279).
+		struct pollfd fds[2];
+		int deviceCount = mio_pollfd( m_hdl, &fds[0], POLLIN );
+		if( deviceCount < 0 )
+		{
+			break;
+		}
+		// sndio gives a MIDI handle one descriptor; never run past this array.
+		if( deviceCount > 1 )
+		{
+			deviceCount = 1;
+		}
+		const bool watchWake = m_wakePipe[0] >= 0;
+		if( watchWake )
+		{
+			fds[deviceCount].fd = m_wakePipe[0];
+			fds[deviceCount].events = POLLIN;
+			fds[deviceCount].revents = 0;
+		}
+		const nfds_t count = static_cast<nfds_t>( deviceCount + ( watchWake ? 1 : 0 ) );
+		int ret = poll( fds, count, IdleTimeoutMs );
 		if ( ret < 0 )
 			break;
-		if ( !ret || !( mio_revents( m_hdl, &pfd ) & POLLIN ) )
+		if( watchWake && fds[deviceCount].revents != 0 )
+		{
+			// The stop pipe: the destructor asked for the reader to finish.
+			break;
+		}
+		if ( !ret || deviceCount == 0 || !( mio_revents( m_hdl, &fds[0] ) & POLLIN ) )
 			continue;
 		size_t n = mio_read(m_hdl, buf, sizeof(buf));
 		if ( !n )

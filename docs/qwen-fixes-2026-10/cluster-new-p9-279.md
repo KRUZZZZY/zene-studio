@@ -1,186 +1,159 @@
-ALREADY-FIXED
+FIXED
 
-# Cluster new-p9-279: MIDI worker shutdown flags have data races
+# Cluster new-p9-279: MIDI worker shutdown — atomic flags and a join without terminate()
 
-Verdict: **ALREADY-FIXED**. The three worker flags the finding describes as
-`volatile bool m_quit` are `std::atomic<bool>` on this branch, written with
-`store()` and read with `load()` on both sides of the thread boundary, and each
-has an existing `quitFlagIsAtomic` regression case in its own test binary. No
-product code was changed. To prove the existing regression cases are real, I
-temporarily put the finding's `volatile` form back into the three declarations
-(and the matching writes and reads), and the tests failed; restoring the branch's
-atomic form made them pass. The tree was restored byte-for-byte (`git status
---porcelain` empty).
+Verdict: **FIXED**. The finding has two halves. The stop flag itself was already atomic
+on this branch (round 1 of this job, evidence retained below). The second half — "a
+shutdown path that joins the worker without relying on `terminate()`" — was still open:
+`~MidiOss()` and `~MidiSndio()` waited 1000 ms and then terminated the reader, and
+`~MidiJack()` terminated its worker after an unconditional 1000 ms wait. All three now
+stop their worker through a wake, then **join** it: no `terminate()` remains in the three
+clients, and a worker that is slow to stop is waited out, never killed.
 
-## The finding and the code
+## The defect and the fix
 
-The finding names three declarations (line numbers are historical, they have
-moved) and says each worker reads the flag while another thread writes it.
+| Client | Before | Now |
+|---|---|---|
+| OSS | `src/core/midi/MidiOss.cpp:128-135` `m_quit.store(true); if (!wait(1000)) { terminate(); wait(); }` | `~MidiOss()` (`MidiOss.cpp:207`) calls `stopWorker()` (`MidiOss.cpp:141`): `m_quit.store(true)`, one non-blocking byte on a new stop pipe (`wakeWorker()`, `MidiOss.cpp:131`), `wait(2000)` then `wait()` (a warning, never a kill). `run()` (`MidiOss.cpp:356-405`) polls the device **and** the stop pipe, so the stop request returns the poll at once; `IdleTimeoutMs = 100` (`MidiOss.cpp:62`) remains only as the backstop. |
+| sndio | `src/core/midi/MidiSndio.cpp:237-245` the same `wait(1000)` + `terminate()` | `~MidiSndio()` (`MidiSndio.cpp:253`) calls `stopWorker()` (`MidiSndio.cpp:324-339`): store, wake byte on the new stop pipe (`openWakePipe()`, `:284`), `wait(2000)` then `wait()`. `run()` (`MidiSndio.cpp:440-486`) polls the sndio descriptor and the stop pipe; `IdleTimeoutMs = 100` (`MidiSndio.cpp:57`) is the backstop. |
+| JACK | `src/core/midi/MidiJack.cpp:156-160` `m_quit.store(...); wait(1000); terminate();` — the terminate ran even when the wait succeeded | `~MidiJack()` (`MidiJack.cpp:127`) calls `stopWorker()` (`MidiJack.cpp:164-178`): store, `m_stopEvent.release(1)`, `wait(2000)` then `wait()`. `run()` (`MidiJack.cpp:304-313`) waits on that stop event in 1000 ms slices (`StopWaitSliceMs`, `MidiJack.cpp:51`) instead of sleeping a whole second between flag checks. |
 
-| File and line now | Declaration | Destructor write | `run()` read |
-|---|---|---|---|
-| `include/MidiOss.h:79` | `std::atomic<bool> m_quit;` | `src/core/midi/MidiOss.cpp:128` `m_quit.store( true );` | `src/core/midi/MidiOss.cpp:278` `while( m_quit.load() == false && m_fd >= 0 )` |
-| `include/MidiSndio.h:99` | `std::atomic<bool> m_quit;` | `src/core/midi/MidiSndio.cpp:239` `m_quit.store(true);` | `src/core/midi/MidiSndio.cpp:370` `while( !m_quit.load() && m_hdl )` |
-| `include/MidiJack.h:136` | `std::atomic<bool> m_quit;` | `src/core/midi/MidiJack.cpp:149` `m_quit.store(true, std::memory_order_relaxed);` | `src/core/midi/MidiJack.cpp:280` `while( !m_quit.load(std::memory_order_relaxed) )` |
+Declarations changed with their definitions: `include/MidiOss.h:76-93` (stop pipe +
+`stopWorker()/wakeWorker()/openWakePipe()/closeWakePipe()`), `include/MidiSndio.h:96-112`
+(the same), `include/MidiJack.h:136-144` (`stopWorker()` and the `QSemaphore m_stopEvent`).
 
-All three headers `#include <atomic>` (`include/MidiOss.h:32`,
-`include/MidiSndio.h:33`, `include/MidiJack.h:41`). There is no plain or
-`volatile` access to any of the three members left: the only occurrences of
-`m_quit` in the three `.cpp` files are the three constructor initialisers, the
-three `store()` calls above and the three `load()` calls above.
+The stop pipe's write end is non-blocking (`openWakePipe()`, `MidiOss.cpp:98-115`,
+`MidiSndio.cpp:284-300`), so a shutdown never waits; a full pipe already holds a wake-up.
+Every wake has a bounded timeout behind it, so a lost wake byte can never hang a close,
+and nothing in the three clients calls `terminate()` any more (`awk '/terminate\(\)/'` on
+the three `.cpp` files prints nothing).
 
-Siblings of the same worker family, checked so the answer is complete:
-`include/MidiAlsaRaw.h:169` and `include/MidiAlsaSeq.h:226` both declare
-`std::atomic_bool m_quit;`. `MidiWinMM` and `MidiApple` have no worker loop and no
-quit flag; their input is refused through `MidiInputGate` (`include/MidiWinMM.h:55`,
-`include/MidiApple.h:54`). So the whole raw-MIDI worker set is atomic.
+## Decision on the finding
 
-The fix is on this branch. Three commits are ancestors of `HEAD`
-(`git merge-base --is-ancestor <commit> HEAD` printed nothing and exited 0 for
-each):
+- The data-race half: **already fixed on this branch** and unchanged by this commit —
+  `include/MidiOss.h:89`, `include/MidiSndio.h:109`, `include/MidiJack.h:142` are
+  `std::atomic<bool> m_quit`, written with `store()` and read with `load()`, fixed by
+  `342df12175` (JACK), `178d2dbb4d` (sndio) and `06e8e33d9e` (OSS), all ancestors of HEAD.
+  The three `quitFlagIsAtomic` cases remain in their tests.
+- The shutdown half: **real and fixed here**, exactly as the reviewer reported
+  (`MidiOss.cpp:129`, `MidiSndio.cpp:240`, `MidiJack.cpp:150` before this commit).
 
-- `342df12175` "Fix JACK MIDI quit flag race (cluster new-p12-139)":
-  `include/MidiJack.h` `- volatile bool m_quit;` / `+ std::atomic<bool> m_quit;`
-  (plus the `.cpp` store/load and `MidiJackOutScheduleTest::quitFlagIsAtomic`).
-- `178d2dbb4d` "fix: make sndio MIDI shutdown atomic (cluster new-p12-126-port)":
-  the same change for `include/MidiSndio.h` / `src/core/midi/MidiSndio.cpp`
-  (plus `MidiSndioTest::quitFlagIsAtomic`).
-- `06e8e33d9e` "fix(cluster-new-p16-131): queue OSS MIDI output to a worker thread":
-  `include/MidiOss.h` `- volatile bool m_quit;` / `+ std::atomic<bool> m_quit;`
-  (plus `MidiOssTest::quitFlagIsAtomic`).
+## Regression test
 
-The inherited-file ledger records the same two files:
-`tests/upstream-modifications.txt:5028` "include/MidiOss.h —
-cluster new-p16-131/new-p9-281: ... make shutdown flag atomic" and
-`tests/upstream-modifications.txt:2786` for `include/MidiSndio.h`
-("cluster new-p12-126-port: the sndio MIDI shutdown flag is declared
-std::atomic<bool> instead of volatile bool").
+New file `tests/src/core/MidiWorkerShutdownTest.cpp` (registered in
+`tests/CMakeLists.txt:2154-2160`, `tests/fork-sources.txt`, `tests/all-sources.txt`), with
+one case per client:
 
-## Regression cases (existing, run here)
+- `ossShutdownWakesTheReaderOutOfItsDeviceWait` — the device is a quiet FIFO and the
+  reader's poll is held far beyond every product bound (the `zeneOssDevicePoll` hook the
+  client already had, `HeldWaitMs`); only the client's own stop descriptor can end it. The
+  case asserts the poll returned exactly once and returned because the last (stop)
+  descriptor became readable.
+- `sndioShutdownJoinsASlowReaderInsteadOfTerminatingIt` — a `MidiSndio` subclass whose
+  `run()` is inside a 1500 ms cancellable wait when the destructor starts; it records its
+  own exit. The case asserts the exit is already visible when the destructor returns.
+- `jackShutdownJoinsASlowWorkerInsteadOfTerminatingIt` — the same shape for `MidiJack`,
+  with `Engine::init(true)` and the dummy device (no JACK server, as
+  `MidiInputGateTest.cpp:124-126` does).
 
-- `tests/src/core/MidiOssTest.cpp:122` `MidiOssTest::quitFlagIsAtomic`
-- `tests/src/core/MidiSndioTest.cpp:240` `MidiSndioTest::quitFlagIsAtomic`
-- `tests/src/core/MidiJackOutScheduleTest.cpp:97` `MidiJackOutScheduleTest::quitFlagIsAtomic`
-  (it `QSKIP`s only when JACK is disabled; `build/lmmsconfig.h` defines
-  `LMMS_HAVE_JACK`, `LMMS_HAVE_OSS` and `LMMS_HAVE_SNDIO`, so all three run)
+**Test matrix.** Normal path: an idle worker of each client is stopped by the wake and
+joined (all three cases). Failure path: a worker that does not listen is waited out, not
+killed (the two slow-worker cases); the clients' existing device-failure paths are
+unchanged (`MidiOssTest::readerStopsWhenPollReportsAVanishedDevice`,
+`readerReportsPermanentPollError`, `readerReportsPermanentReadError` all still pass).
+Exhaustion: a full stop pipe makes the wake write short and must not block — the write end
+is `O_NONBLOCK` (`openWakePipe()`), and the idle timeout is the backstop. Reconfiguration
+and idempotence: `stopWorker()` returns at once when the worker is not running, so a
+second stop is harmless. Audio thread: nothing was added to `sendByte()`,
+`processOutEvent()`, `JackMidiWrite()` or `JackMidiRead()`; the new code runs only in the
+workers and in destructors. Platforms: the cases drive POSIX pipes, so the CMake guard is
+`UNIX AND (OSS|SNDIO|JACK)`; the JACK stop uses `QSemaphore` (Qt 5/6, no platform
+attribute), and the only `__attribute__((weak))` hooks are the pre-existing OSS ones.
 
-Each one is a static assertion on the member type:
-`QVERIFY((std::is_same_v<decltype(lmms::MidiOss::m_quit), std::atomic_bool>))`.
-It is deterministic: no threads, no timers, no injected timing; it reads the
-declared type of the class the target already links.
+Determinism: every release point is a semaphore or a stop descriptor. The slow waits are
+1500 ms — longer than the old 1000 ms grace, shorter than the fix's 2000 ms warn bound —
+so the outcome is the product's branch (join versus terminate), selected by constants,
+not a measurement of the machine.
 
-## Reversal proof run this session
+## Commands and exit codes
 
-The first reversal put the finding's own code back into the OSS client: the
-declaration to `volatile bool m_quit;`, the destructor write to `m_quit = true;`
-and the `run()` read to `while( m_quit == false && m_fd >= 0 )`. The second
-reversal did the same for the sndio and JACK clients. The original files were
-saved in the log folder (`control-MidiOss.h.bak`, `control-MidiOss.cpp.bak`,
-`control-MidiSndio.h.bak`, `control-MidiSndio.cpp.bak`, `control-MidiJack.h.bak`,
-`control-MidiJack.cpp.bak`) and the temporary diffs are `control.patch` and
-`control-2.patch`, all in the log folder. Builds and tests ran from the worktree
-root and from `build/tests` as the brief requires; every log is in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-279.r1/logs`.
+All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-279.r2/logs`. Builds
+ran from the worktree root, ctest from `build/tests`.
 
 | Phase | Exact command | Log | EXIT |
 |---|---|---|---:|
-| Build the three tests on the branch as it is | `cmake --build build --target MidiOssTest MidiSndioTest MidiJackOutScheduleTest -j4 > .../logs/build-1.log 2>&1; echo EXIT=$?` | `build-1.log` | 0 |
-| **GREEN, branch as it is** | `cd build/tests && ctest -R '^(MidiOssTest\|MidiSndioTest\|MidiJackOutScheduleTest)$' --output-on-failure > .../logs/test-1.log 2>&1; echo EXIT=$?` | `test-1.log` | **0** (3/3 passed) |
-| Save the OSS files and write the reversed patch | `cp include/MidiOss.h .../logs/control-MidiOss.h.bak && cp src/core/midi/MidiOss.cpp .../logs/control-MidiOss.cpp.bak` then edits, then `git diff -- include/MidiOss.h src/core/midi/MidiOss.cpp > .../logs/control.patch` | `control.patch` | 0 |
-| Build with the finding's `volatile` code | `cmake --build build --target MidiOssTest -j4 > .../logs/build-2.log 2>&1; echo EXIT=$?` | `build-2.log` | 0 |
-| **RED, OSS flag reverted** | `cd build/tests && ctest -R '^MidiOssTest$' --output-on-failure > .../logs/test-2.log 2>&1; echo EXIT=$?` | `test-2.log` | **8** |
-| Restore the OSS files | `cp .../logs/control-MidiOss.h.bak include/MidiOss.h && cp .../logs/control-MidiOss.cpp.bak src/core/midi/MidiOss.cpp` | — | 0 |
-| Build everything again | `cmake --build build --target zene MidiOssTest MidiSndioTest MidiJackOutScheduleTest -j4 > .../logs/build-3.log 2>&1; echo EXIT=$?` | `build-3.log` | 0 |
-| **GREEN, restored** | `cd build/tests && ctest -R '^(MidiOssTest\|MidiSndioTest\|MidiJackOutScheduleTest)$' --output-on-failure > .../logs/test-3.log 2>&1; echo EXIT=$?` | `test-3.log` | **0** |
-| Save the sndio and JACK files and write the second reversed patch | four `cp` commands, edits, then `git diff -- include/MidiSndio.h include/MidiJack.h src/core/midi/MidiSndio.cpp src/core/midi/MidiJack.cpp > .../logs/control-2.patch` | `control-2.patch` | 0 |
-| Build with the finding's `volatile` code | `cmake --build build --target MidiSndioTest MidiJackOutScheduleTest -j4 > .../logs/build-4.log 2>&1; echo EXIT=$?` | `build-4.log` | 0 |
-| **RED, sndio and JACK flags reverted** | `cd build/tests && ctest -R '^(MidiSndioTest\|MidiJackOutScheduleTest)$' --output-on-failure > .../logs/test-4.log 2>&1; echo EXIT=$?` | `test-4.log` | **8** |
-| Restore the four files | four `cp ...bak` commands back | — | 0 |
-| Build everything again | `cmake --build build --target zene MidiOssTest MidiSndioTest MidiJackOutScheduleTest -j4 > .../logs/build-5.log 2>&1; echo EXIT=$?` | `build-5.log` | 0 |
-| **GREEN, restored** | `cd build/tests && ctest -R '^(MidiOssTest\|MidiSndioTest\|MidiJackOutScheduleTest)$' --output-on-failure > .../logs/test-5.log 2>&1; echo EXIT=$?` | `test-5.log` | **0** |
+| Test compiled against the fix (first attempt: a `pollfd` typo in the test) | `cmake --build build --target zene MidiWorkerShutdownTest -j4` | `build-2.log` | 2 |
+| Build with the fix | `{ cmake --build build --target zene MidiWorkerShutdownTest -j4; echo EXIT=$?; }` | `build-3.log` | 0 |
+| **GREEN, fixed** | `cd build/tests && ctest -R '^MidiWorkerShutdownTest$' --output-on-failure` | `test-1.log` | **0** (5 passed, 3.78 s) |
+| Save the product patch | `git diff -- include/MidiOss.h include/MidiSndio.h include/MidiJack.h src/core/midi/MidiOss.cpp src/core/midi/MidiSndio.cpp src/core/midi/MidiJack.cpp > .../logs/fix.patch` | `fix.patch` | 0 |
+| Reverse the product change | `git apply -R .../logs/fix.patch` | — | 0 |
+| Build with the change reversed | `{ cmake --build build --target zene MidiWorkerShutdownTest -j4; echo EXIT=$?; }` | `build-4.log` | 0 |
+| **RED, product change reversed** | `cd build/tests && ctest -R '^MidiWorkerShutdownTest$' --output-on-failure` | `test-2.log` | **8** (1 passed, 3 failed) |
+| Restore the product change | `git apply .../logs/fix.patch` | — | 0 |
+| Build restored, plus the family | `{ cmake --build build --target zene MidiWorkerShutdownTest MidiOssTest MidiSndioTest MidiJackOutScheduleTest MidiInputGateTest MidiAlsaRawShutdownTest MidiAlsaSeqShutdownTest -j4; echo EXIT=$?; }` | `build-5.log` | 0 |
+| **GREEN, restored, affected family** | `cd build/tests && ctest -R '^(MidiWorkerShutdownTest\|MidiOssTest\|MidiSndioTest\|MidiJackOutScheduleTest\|MidiInputGateTest\|MidiAlsaRawShutdownTest\|MidiAlsaSeqShutdownTest)$' --output-on-failure` | `test-3.log` | **0** (7/7) |
+| Gates, before the manifests were regenerated | `python3 .../feature_check.py <worktree>` | `gates-1.log` | 1 |
+| Gates, after `git add tests/src/core/MidiWorkerShutdownTest.cpp` | the same command | `gates-2.log` | 0 |
+| Build after the CMake guard became `UNIX AND (OSS\|SNDIO\|JACK)` | `{ cmake --build build --target zene MidiWorkerShutdownTest -j4; echo EXIT=$?; }` | `build-6.log` | 0 |
+| **GREEN, final tree** | `cd build/tests && ctest -R '^(MidiWorkerShutdownTest\|MidiOssTest\|MidiSndioTest\|MidiJackOutScheduleTest\|MidiInputGateTest\|MidiAlsaRawShutdownTest\|MidiAlsaSeqShutdownTest)$' --output-on-failure` | `test-4.log` | **0** (7/7) |
+| Gates, final tree (13 changed files) | `python3 .../feature_check.py <worktree>` | `gates-3.log` | 0 |
 
-The failures are the regression cases themselves, quoted from the logs:
-
-- `test-2.log`: `FAIL!  : MidiOssTest::quitFlagIsAtomic() '(std::is_same_v<decltype(lmms::MidiOss::m_quit), std::atomic_bool>)' returned FALSE. ()`,
-  then `Totals: 11 passed, 1 failed, 0 skipped` and `0% tests passed, 1 tests failed out of 1`.
-- `test-4.log`: `FAIL!  : MidiJackOutScheduleTest::quitFlagIsAtomic() '(std::is_same_v<decltype(MidiJack::m_quit), std::atomic<bool>>)' returned FALSE. ()`
-  and `FAIL!  : MidiSndioTest::quitFlagIsAtomic() '(std::is_same_v<decltype(lmms::MidiSndio::m_quit), std::atomic_bool>)' returned FALSE. ()`,
-  then `0% tests passed, 2 tests failed out of 2`.
-- `test-3.log` and `test-5.log`: `100% tests passed out of 3`.
-
-After each restore `git status --porcelain` printed nothing, and the three
-declarations read `std::atomic<bool> m_quit;` again
-(`include/MidiOss.h:79`, `include/MidiSndio.h:99`, `include/MidiJack.h:136`).
-
-## Gates
-
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1; echo EXIT=$?`
-gave **EXIT=0** on the unmodified tree, and again after this report was added
-(`gates-2.log`). The table:
+The RED run, quoted from `test-2.log`:
 
 ```
-feature-check kads-new-p9-279 (base 8e48d6bd3, 0 changed files)
-  PASS  fork-sources            exit 0
-  PASS  all-sources-reproduce   exit 0
-  PASS  no-upstream-regression  exit 0
-  PASS  check-namespace         exit 0
-  PASS  no-tautology            exit 0
-  PASS  doc-figures             exit 0
-  PASS  complexity              no new item in your files
-  PASS  file-length             no new item in your files
-RESULT: PASS
+FAIL!  : MidiWorkerShutdownTest::ossShutdownWakesTheReaderOutOfItsDeviceWait() Compared values are not the same
+FAIL!  : MidiWorkerShutdownTest::sndioShutdownJoinsASlowReaderInsteadOfTerminatingIt() 'state.exited.load()' returned FALSE. (the reader was terminated instead of joined)
+QFATAL : MidiWorkerShutdownTest::jackShutdownJoinsASlowWorkerInsteadOfTerminatingIt() QThread: Destroyed while thread '' is still running
+FAIL!  : MidiWorkerShutdownTest::jackShutdownJoinsASlowWorkerInsteadOfTerminatingIt() Received a fatal error.
+Totals: 1 passed, 3 failed, 0 skipped, 0 blacklisted, 3232ms
 ```
+
+The OSS case reads 0 polls returned instead of 1 (the terminated reader never left
+`poll()`); the sndio reader never ran its last statement; and the JACK client was
+destroyed while its terminated-but-still-running worker existed — the exact hazard the
+finding describes. `gates-1.log` failed `fork-sources` and `all-sources-reproduce` because
+both manifests reproduce from `git ls-files` and the new test file was untracked; staging
+it fixed both (`gates-2.log`, all eight rows PASS).
 
 ## Self-check
 
-- **"The regression test FAILS with your product change reverted and PASSES with
-  it (exit codes)."** No product change of mine exists to revert, so I reverted
-  the fix that is already on the branch, in the exact form the finding describes
-  (`volatile bool` plus plain `=` writes and reads). `test-2.log` EXIT=8 and
-  `test-4.log` EXIT=8 are the RED runs; `test-3.log` and `test-5.log` EXIT=0 are
-  the GREEN runs, each after a rebuild of `zene` and the three test targets. The
-  failing assertions are quoted above.
-- **"The test is deterministic: no wall-clock timing, sleeps or races."** All
-  three cases are `QVERIFY` on `std::is_same_v<decltype(member), std::atomic_bool>`,
-  evaluated once on the main thread: no seam, no injected time, no second thread,
-  no sleep. The rest of `MidiOssTest` and `MidiSndioTest` use the fake device hooks
-  (`zeneOssDeviceWrite/Close/Poll`, `mio_*`) and QSemaphore gates, not timers.
-- **"The fix is at the cause and complete: every caller and sibling."** The flag
-  is a private member of each client; the only accesses are the constructor, the
-  destructor's `store()` and `run()`'s `load()` (three sites each, listed in the
-  table above). Siblings checked: `MidiAlsaRaw` (`include/MidiAlsaRaw.h:169`) and
-  `MidiAlsaSeq` (`include/MidiAlsaSeq.h:226`) are atomic too, and `MidiWinMM` /
-  `MidiApple` have no worker flag at all. No caller outside these classes touches
-  `m_quit`.
-- **"No collateral damage."** Nothing was changed in the end: `git status
-  --porcelain` is empty after the two reversals were restored, and the only file
-  this job adds is this report. Old projects, saved data and command behaviour are
-  untouched; no limit, check, undo step or control command was added.
-- **"ALREADY-FIXED: the code (file:line) that shows it."** `include/MidiOss.h:79`,
-  `include/MidiSndio.h:99`, `include/MidiJack.h:136` are `std::atomic<bool>`;
-  commits `342df12175`, `178d2dbb4d`, `06e8e33d9e` (all ancestors of `HEAD`) made
-  the change; `tests/upstream-modifications.txt:5028` and `:2786` record it for
-  the two inherited headers.
-- **Realtime, undo, commands.** No render or audio-thread code changed; no undo
-  step and no control command was added, so the `ControlCommandsSnapshot` canary
-  is untouched.
+- **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+  `test-2.log` EXIT=8 with the six product files reverted by `git apply -R fix.patch`
+  (`build-4.log` EXIT=0); `test-1.log` EXIT=0 and `test-3.log` EXIT=0 after
+  `git apply fix.patch` (`build-3.log`, `build-5.log` EXIT=0). The failing assertions are
+  quoted above.
+- **"The test is deterministic: no wall-clock timing, sleeps or races."** The releases are
+  a QSemaphore (worker entered) and the product's own stop descriptor; the slow waits are
+  1500 ms chosen between the old 1000 ms grace and the new 2000 ms bound, so the outcome is
+  a branch on constants. No `QTest::qWait`, no `sleep` and no retry loop in any case.
+- **"The fix is at the cause and complete: every caller and sibling checked."** The stop
+  path is one `stopWorker()` per client, called by its destructor; `sendByte()` and
+  `processOutEvent()` never touch it, and `MidiJack::stopInput()` is unchanged. Siblings:
+  `MidiAlsaRaw` and `MidiAlsaSeq` already joined through a wake pipe and never terminated
+  (`MidiAlsaRaw.cpp:160-192`, `MidiAlsaSeq.cpp:246-304`) — the shape this fix copies; their
+  shutdown tests still pass (`test-3.log`). `MidiWinMM` and `MidiApple` have no worker
+  thread. Every target that includes the three headers was rebuilt (`build-5.log`).
+- **"No collateral damage."** No project, song or save format is touched. `MidiOssTest`,
+  `MidiSndioTest`, `MidiJackOutScheduleTest` and `MidiInputGateTest` (which constructs a
+  real `MidiJack`) pass unchanged. No limit or check was added, no undo step and no control
+  command, so the `ControlCommandsSnapshot` canary is untouched; the gates' complexity and
+  file-length rows report no new item.
+- **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE …"** Not the verdict for the
+  shutdown half; the atomic-flag half is already fixed and cited above by file:line and
+  commit.
+- **Realtime.** The new code runs on the worker threads and in destructors only. The
+  reader's poll, the semaphore wait and the stop-pipe write are all off the audio path;
+  `processOutEvent()` (the audio-thread entry) is unchanged in all three clients.
 
 ## Other findings (not fixed here)
 
-- The finding's suggested fix also asks for "a shutdown path that joins the worker
-  without relying on `terminate()`". That half is still open: `~MidiOss()`
-  (`src/core/midi/MidiOss.cpp:128-135`), `~MidiSndio()`
-  (`src/core/midi/MidiSndio.cpp:239-245`) and `~MidiJack()`
-  (`src/core/midi/MidiJack.cpp:147-152`) set the flag, wait 1000 ms and then call
-  `QThread::terminate()`. It is not a data race and not what this finding's "what"
-  describes, so I did not redesign it here; the accepted sibling fixes
-  (`new-p12-126-port`, `new-p16-131`) deliberately left those sequences alone. The
-  ALSA clients show the shape such a fix would take: `MidiAlsaRaw::stopWorker()`
-  wakes the poll through a pipe and never terminates
-  (`src/core/midi/MidiAlsaRaw.cpp:160-190`), as does `MidiAlsaSeq`
-  (`src/core/midi/MidiAlsaSeq.cpp:246-304`).
-- `~MidiJack()` calls `terminate()` unconditionally after its `wait( 1000 )`
-  (`src/core/midi/MidiJack.cpp:150-151`), where the OSS and sndio destructors only
-  terminate when the wait times out. `MidiJack::run()` also sleeps a whole second
-  between flag checks (`src/core/midi/MidiJack.cpp:284`), so a spurious timeout is
-  plausible. Same family, separate decision.
+- The OSS and sndio readers still perform a blocking device read after `poll()` reports
+  `POLLIN`. That is bounded by the driver's contract (data is ready), but unlike the ALSA
+  raw client they are not opened non-blocking, because the OSS and sndio output writers
+  share the same handle and a non-blocking handle would change their write semantics
+  (`MidiSndio::OutputWriter::deliver()`, `MidiSndio.cpp:150-171`, treats `written == 0`
+  with `errno != EINTR` as a dead device). Making the readers' handles non-blocking would
+  need a separate output descriptor; that is a device-transport change, not this finding.
+- `~MidiJack()` still closes a JACK connection before stopping the worker. With an active
+  client the process callback can run during that window; the worker itself does no device
+  work, so no new hazard was introduced, but the order is worth a look.
