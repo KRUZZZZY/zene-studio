@@ -298,9 +298,9 @@ hash**.
 
 ---
 
-## 7. The lossy mappings, all twelve
+## 7. The lossy mappings, all thirteen
 
-The format cannot carry 1-6; the engine has 7-8 that the format cannot express; 9-12 are
+The format cannot carry 1-6; the engine has 7-8 that the format cannot express; 9-13 are
 properties of the conversion itself. Each line names **where it is counted**, so a caller of
 `dawproject.export` / `dawproject.import` reads the same list as data.
 
@@ -318,6 +318,7 @@ properties of the conversion itself. Each line names **where it is counted**, so
 | 10 | **The track type's NAME is not in the document** — the format carries `contentType`, and the name is **derived from it on read**, so a model whose `typeName` is spelled another way (`"Instrument"` for the canonical `"instrument"`) comes back in the canonical lowercase spelling. The mapping is case-insensitive in both directions, so the *type* is never lost — only its spelling. | both | — (not a count: it is a spelling) |
 | 11 | **An unusable or repeated id is replaced by a generated `id<n>`** — `xs:ID` must be unique in the document and be an NCName (`Project.xsd:150`), so an id that is empty, starts with a digit, or repeats cannot be written through. **Ids the model does carry do round-trip**: the writer emits the model's own strip and track ids (`mixer0`, `strip1`, `track0`, …) and points every IDREF at *them*, which is what makes the export→import→export cycle stable. | both | — (the writer's `elementId`) |
 | 12 | **Non-stereo channel counts** — a `<Channel audioChannels="n">` (strip or track) with `n` other than 2 is read, but LMMS' mixer strips are stereo, so the count is not applied; it is counted rather than dropped silently. | import | `audioChannelsNotApplied` |
+| 13 | **A note's MIDI channel** — the format carries one per `<Note>`, and LMMS' `Note` has none (a note plays on its **track's** channel, taken from the `InstrumentTrack`'s MIDI port in `NotePlayHandle.cpp`). The reader keeps the value in the model, so `dawproject.read` and `dawproject.export` still carry it; the session cannot, so a note on a channel other than 0 is imported on the track's channel and counted. The export direction writes `channel="0"` because the engine note has no channel to write — nothing is lost there. | import | `noteChannelsNotApplied` |
 
 **Losses 10 and 11 were found by the round-trip proof, not by reading the code** — see
 section 9. Before them the writer renumbered every track and strip to `id<n>`, so a model's own

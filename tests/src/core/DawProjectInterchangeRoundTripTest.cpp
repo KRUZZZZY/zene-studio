@@ -1765,6 +1765,111 @@ private slots:
 		QCOMPARE(stereoReport.loss.audioChannelsNotApplied, 0);
 	}
 
+	//! Luna cluster new-p10-102: the format carries a per-note MIDI channel and
+	//! LMMS' Note has none - a note plays on its TRACK's channel, which
+	//! NotePlayHandle takes from the track's MIDI port (src/core/NotePlayHandle.cpp:83).
+	//! The reader keeps the value in the model; the session cannot apply it, so
+	//! the import must COUNT it rather than drop it in silence.
+	void noteChannelsAreReportedAsLoss()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"3\" key=\"60\" vel=\"0.8\"/>"
+			"<Note time=\"1\" duration=\"1\" channel=\"0\" key=\"62\" vel=\"0.8\"/>"
+			"</Notes></Clip>"
+			"<Clip time=\"2\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"15\" key=\"64\" vel=\"0.8\"/>"
+			"</Notes></Clip>"
+			"</Clips></Lanes></Lanes></Arrangement></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		// The model keeps carrying the channel itself: nothing about it changed.
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), 2);
+		QCOMPARE(model.tracks[0].clips[0].notes.size(), 2);
+		QCOMPARE(model.tracks[0].clips[0].notes[0].channel, 3);
+		QCOMPARE(model.tracks[0].clips[1].notes[0].channel, 15);
+		// Two of the three notes are on a channel the session cannot represent.
+		QCOMPARE(report.loss.toJson().value(QStringLiteral("note_channels_not_applied")).toInt(), 2);
+		QVERIFY2(!report.loss.clean(),
+			"a note channel the session cannot apply left the loss report clean");
+
+		// The command surface: `dawproject.read` returns this report's `loss`, and
+		// `dawproject.import` returns the same object, so the count reaches a client.
+		const QString file = path(m_directory, QStringLiteral("note-channels.dawproject"));
+		const std::vector<DawProjectEntry> entries = {
+			{QStringLiteral("project.xml"), xml},
+		};
+		QVERIFY2(dawProjectZipWrite(file, entries, &error), qPrintable(error));
+		const ControlResult readBack = run(QStringLiteral("dawproject.read"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(readBack.ok, qPrintable(readBack.errorMessage));
+		QCOMPARE(readBack.result.value(QStringLiteral("loss")).toObject()
+			.value(QStringLiteral("note_channels_not_applied")).toInt(), 2);
+
+		// The session half: the notes themselves still import, on the track's
+		// channel - counting the loss must not turn the import into a refusal.
+		Song* song = Engine::getSong();
+		song->clearProject();
+		QString applyError;
+		QVERIFY2(applyDawProjectModel(song, model, &applyError), qPrintable(applyError));
+		QCOMPARE(static_cast<int>(song->tracks().size()), 1);
+		const auto& clips = song->tracks().front()->getClips();
+		QCOMPARE(clips.size(), 2);
+		const auto* midi = dynamic_cast<const MidiClip*>(clips.front());
+		QVERIFY(midi != nullptr);
+		QCOMPARE(static_cast<int>(midi->notes().size()), 2);
+		QCOMPARE(midi->notes().front()->key(), 60);
+
+		// A document whose notes carry no channel at all is the engine's own
+		// case and loses nothing.
+		const QByteArray defaultChannel =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel defaultModel;
+		DawProjectReadReport defaultReport;
+		QVERIFY2(dawProjectModelFromXml(defaultChannel, &defaultModel, &defaultReport, &error),
+			qPrintable(error));
+		QCOMPARE(defaultReport.loss.toJson()
+			.value(QStringLiteral("note_channels_not_applied")).toInt(), 0);
+		QVERIFY2(defaultReport.loss.clean(),
+			"a document whose notes carry no channel reported a loss");
+
+		// The refusal the reader already had is untouched: a channel outside the
+		// engine's 0..15 domain refuses the document, so nothing is counted for it.
+		const QByteArray outOfRange =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"16\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel refusedModel;
+		DawProjectReadReport refusedReport;
+		QVERIFY2(!dawProjectModelFromXml(outOfRange, &refusedModel, &refusedReport, &error),
+			"a note channel outside the engine's 0..15 domain was accepted");
+		QVERIFY2(error.contains(QStringLiteral("channel")), qPrintable(error));
+	}
+
 	//! Luna cluster new-p11-88: a folder has no mixer channel by design, so it
 	//! must not be reported as sharing the instrument track's mixer strip.
 	void aFolderDoesNotCountAsMixerSharing()

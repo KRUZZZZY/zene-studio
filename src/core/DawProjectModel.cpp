@@ -373,6 +373,7 @@ QJsonObject DawProjectLossReport::toJson() const
 	loss.insert(QStringLiteral("fades_not_written"), fadesNotWritten);
 	loss.insert(QStringLiteral("split_map_events"), splitMapEvents);
 	loss.insert(QStringLiteral("audio_channels_not_applied"), audioChannelsNotApplied);
+	loss.insert(QStringLiteral("note_channels_not_applied"), noteChannelsNotApplied);
 	return loss;
 }
 
@@ -384,7 +385,7 @@ bool DawProjectLossReport::clean() const
 	const int counts[] = { audioClipsSkipped, automationClipsSkipped, unmappedTrackTypes,
 		folderChildrenLost, panNotWritten, routingLost, mixerSharingLost, roundedTimes,
 		devicesNotWritten, sendsNotWritten, fadesNotWritten, splitMapEvents,
-		audioChannelsNotApplied };
+		audioChannelsNotApplied, noteChannelsNotApplied };
 	for (const int count : counts)
 	{
 		if (count != 0) { return false; }
@@ -504,8 +505,11 @@ const DawProjectConvention& dawProjectConvention()
 			"(derived from contentType on read, so it comes back in the canonical lowercase "
 			"spelling), and an id the schema would reject or the model repeats (xs:ID must be "
 			"unique and an NCName, so it is replaced by a generated id<n>; ids the model does "
-			"carry round-trip). The full list, with the reasoning and where each is counted, is "
-			"docs/DAWPROJECT-INTERCHANGE.md section 7");
+			"carry round-trip). A note's MIDI channel is not applied: the format carries one per "
+			"note and LMMS' Note has none, so a note on a channel other than 0 plays on its "
+			"track's channel and is counted in note_channels_not_applied. The full list, with "
+			"the reasoning and where each is counted, is docs/DAWPROJECT-INTERCHANGE.md "
+			"section 7");
 		return value;
 	}();
 	return convention;
