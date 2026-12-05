@@ -38,9 +38,17 @@ GREEN (`git apply fix.patch`, EXIT=0):
 - `cmake --build build --target DawProjectMixerRoleImportTest DawProjectInterchangeRoundTripTest DawProjectDeflateImportTest -j4` (green-build.log): EXIT=0.
 - `cd build/tests && ctest -R DawProject --output-on-failure` (green-test.log): **EXIT=0**; DawProjectInterchangeRoundTripTest, DawProjectDeflateImportTest, DawProjectMixerRoleImportTest and ControlDawProjectExportLoss all passed (4/4).
 
-Gates: `python3 .../feature_check.py <worktree>` (gates.log): EXIT=0, RESULT: PASS. (A first run was FAIL on fork-sources / all-sources-reproduce because I had also listed the new test in `tests/all-sources.txt`; it belongs only in `tests/fork-sources.txt`, which is where it is now.)
+Gates: `python3 .../feature_check.py <worktree>` (gates.log): EXIT=0, RESULT: PASS. (Registration: the recipe derives the new test into `tests/all-sources.txt` only once it is tracked, and it is also in `tests/fork-sources.txt`, as in the train-repair companion-file commit; both lists have it. Before the commit the gate passed with the file untracked and listed only in fork-sources; after the commit it failed until all-sources.txt was added, which is the second commit.)
 
 Not verified: ThreadSanitizer (does not run on this box); the render-thread safety is by design (same change-window as `createBusChannel`).
+
+## Self-check
+
+- Test fails reverted / passes with the fix: red2-test.log EXIT=8 (2 cases FAIL at DawProjectMixerRoleImportTest.cpp:72 and :91); green-test.log EXIT=0 (`ctest -R DawProject`, 4/4 passed). The red build used only base APIs, so the test built and failed on its behaviour assertions.
+- Deterministic: no timers, sleeps or threads; it drives `Mixer::createBusChannel`, `dawProjectModelFromSong` and `applyDawProjectModel` synchronously with fixed channel counts.
+- Complete: the only apply path is `applyDawProjectModel` (callers: the dawproject.import handler `ControlCommandsDawProject.cpp:539` and its redo closure `:550`); both go through the changed loop. Undo restores a snapshot via `restoreSession`, which is unchanged. Master (slot 0) is never made a bus.
+- No collateral damage: an empty role leaves the strip untouched, so files without roles load as before; channels count, names, fader, mute and solo are unchanged; no limit added; no new command; the change-window write is not on the audio thread.
+- Not ALREADY-FIXED / FALSE-POSITIVE: the verdict is FIXED.
 
 ## Other findings
 
