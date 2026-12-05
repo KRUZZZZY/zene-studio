@@ -32,17 +32,23 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
 #include <QPushButton>
+#include <QStyle>
+#include <QTableWidget>
+#include <QTableWidgetItem>
 #include <QTemporaryDir>
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "CommandListDialog.h"
 #include "CommandLists.h"
+#include "CommandMetadata.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -140,6 +146,82 @@ QString firstTrackName()
 	return firstTrack() != nullptr ? firstTrack()->name() : QString();
 }
 
+//! The column @a table titles @a title, or -1.
+int columnTitled(const QTableWidget* table, const QString& title)
+{
+	for (int column = 0; column < table->columnCount(); ++column)
+	{
+		const QTableWidgetItem* header = table->horizontalHeaderItem(column);
+		if (header != nullptr && header->text() == title) { return column; }
+	}
+	return -1;
+}
+
+//! The margin the view leaves beside a cell's text on each side (QStyledItemDelegate's own).
+int cellMargin(const QTableWidget* table)
+{
+	return table->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, table);
+}
+
+/*! The first cell of @a column the delegate cannot draw in full, as the reason it is cut - empty when every cell
+ *  fits. The measure is the widget's own: QFontMetrics::elidedText in the room the column leaves for text, which is
+ *  what draws the "..." beside a value too wide for its column. */
+QString cutCell(const QTableWidget* table, int column)
+{
+	const QFontMetrics metrics(table->font());
+	const int room = table->columnWidth(column) - 2 * cellMargin(table);
+	for (int row = 0; row < table->rowCount(); ++row)
+	{
+		const QTableWidgetItem* item = table->item(row, column);
+		const QString text = item != nullptr ? item->text() : QString();
+		const QString drawn = metrics.elidedText(text, Qt::ElideRight, room);
+		if (drawn == text) { continue; }
+		return QStringLiteral("row %1's \"%2\" is drawn as \"%3\": the column is %4 px, %5 px of it for text, "
+			"\"%2\" needs %6 px").arg(row).arg(text, drawn).arg(table->columnWidth(column)).arg(room)
+			.arg(metrics.horizontalAdvance(text) + 2 * cellMargin(table));
+	}
+	return {};
+}
+
+/*! gui-1203: what @a dialog's @a column gets wrong about the revisions' UTC times, or empty when it reads them all.
+ *  Every row's cell must carry the revision's own timestamp (the reply's `timestamp` field) and be drawn in full. */
+QString timeColumnReason(const CommandListDialog& dialog, int column)
+{
+	const QTableWidget* table = dialog.table();
+	if (table->rowCount() <= 0) { return QStringLiteral("the Revisions list has no rows"); }
+	int timed = 0;
+	for (int row = 0; row < table->rowCount(); ++row)
+	{
+		const QTableWidgetItem* item = table->item(row, column);
+		const QString shown = item != nullptr ? item->text() : QString();
+		const QString listed = dialog.row(row).value(QStringLiteral("timestamp")).toString();
+		if (shown != listed) { return QStringLiteral("row %1 shows \"%2\" for the revision's \"%3\"").arg(row).arg(shown, listed); }
+		timed += listed.isEmpty() ? 0 : 1;
+	}
+	if (timed == 0) { return QStringLiteral("no row carries a timestamp"); }
+	return cutCell(table, column);
+}
+
+/*! Render @a dialog with the product's own window.screenshot command in its "active" form; the offscreen platform
+ *  keeps no active-window bookkeeping of its own, so where even an activated dialog is not the active window this
+ *  falls back to the dialog's grab(). @a how names the mechanism that produced the PNG. */
+bool capture(CommandListDialog& dialog, const QString& dir, QString* how)
+{
+	const QString path = dir + QStringLiteral("/revisions-timestamps.png");
+	dialog.raise();
+	dialog.activateWindow();
+	QCoreApplication::processEvents();
+	const ControlResult taken = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+	if (taken.ok && QApplication::activeWindow() == &dialog)
+	{
+		*how = QStringLiteral("window.screenshot window=active -> ") + path;
+		return QFileInfo(path).size() > 0;
+	}
+	*how = QStringLiteral("QWidget::grab() of the list (no active window on this platform) -> ") + path;
+	return dialog.grab().save(path, "PNG") && QFileInfo(path).size() > 0;
+}
+
 //! Pictures of the driven interaction, written only when ZENE_REVISIONS_SHOT names a file stem.
 void shoot(QWidget* widget, const char* suffix)
 {
@@ -159,6 +241,7 @@ private:
 	QTemporaryDir m_dir;
 	QString m_project;
 	QString m_track;
+	QString m_captureDir;
 	int m_serial = 0;
 
 	//! Save, mute the track, save again: the sweep's setup.
@@ -191,6 +274,9 @@ private slots:
 		ControlRegistry::setReady(true);
 		// A person is asked "are you sure"; an unattended instance is not, and a test cannot click a modal box.
 		ControlRegistry::instance()->setHeadless(true);
+		m_captureDir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (m_captureDir.isEmpty()) { m_captureDir = m_home.filePath(QStringLiteral("capture")); }
+		QVERIFY2(QDir().mkpath(m_captureDir), qPrintable(m_captureDir));
 	}
 
 	void cleanupTestCase()
@@ -265,6 +351,31 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(firstTrackName(), QStringLiteral("Edited"));
 		QVERIFY(firstTrackMuted());
+	}
+
+	//! gui-1203: each revision's UTC time reads in full in the Timestamp column. The sweep saved a project twice,
+	//! opened Revisions and saw both times cut to "2026-12-03T..." because the column kept the style's default
+	//! width while every spare pixel went to the last column.
+	void theTimestampColumnShowsEachRevisionsWholeTime()
+	{
+		CommandListDialog* dialog = openRevisions();
+		QVERIFY2(dialog != nullptr, "Revisions... opened no list dialog");
+		const QString title = fieldLabel(QStringLiteral("timestamp"));
+		const int column = columnTitled(dialog->table(), title);
+		QVERIFY2(column >= 0, qPrintable(QStringLiteral("the list has no %1 column").arg(title)));
+		QVERIFY2(dialog->rowCount() >= 2, qPrintable(idsOf(dialog).join(QLatin1Char(','))));
+		QString reason = timeColumnReason(*dialog, column);
+		QVERIFY2(reason.isEmpty(), qPrintable(reason));
+		// The dialog re-reads the list on Refresh and redraws on a header click: the whole time still reads.
+		dialog->refresh();
+		reason = timeColumnReason(*dialog, column);
+		QVERIFY2(reason.isEmpty(), qPrintable(reason));
+		dialog->table()->sortRows(column, false);
+		reason = timeColumnReason(*dialog, column);
+		QVERIFY2(reason.isEmpty(), qPrintable(reason));
+		QString how;
+		QVERIFY2(capture(*dialog, m_captureDir, &how), qPrintable(how));
+		qInfo().noquote() << "captured" << how;
 	}
 
 	//! The "current" entry is the project as it is: restoring it is refused and changes nothing.
