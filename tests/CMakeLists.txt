@@ -1491,6 +1491,12 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/EffectEditorTeardownTest.cpp
 	# BUGS_FOUND 10: removing a linked control frees its detached layout item.
 	src/gui/LinkedModelGroupViewLifetimeTest.cpp
+	# cluster new-p9-13: choosing an entry that rebuilds (deletes) the combo box's panel leaves showMenu()
+	# nothing to touch once the menu returns.
+	src/gui/ComboBoxMenuLifetimeTest.cpp
+	# cluster new-p9-13's GUI capture harness: the real shell, a stage whose panel rebuilds from the value the
+	# combo box's own arrow-menu writes, rendered by the product's window.screenshot command.
+	src/gui/ComboBoxMenuCaptureTest.cpp
 	# 0.5.0 theme 6: sends on faders - the banner names the return, every fader labelled, "No send" faders dimmed in place.
 	src/gui/MixerSendsOnFadersTest.cpp
 	# 0.5.0 theme 16: mixer views, densities, type badges, routing by name, mode bar, sparse routing matrix.
@@ -4591,6 +4597,8 @@ set_tests_properties(TrackViewDeferredLifetimeTest PROPERTIES ENVIRONMENT "QT_QP
 set_tests_properties(RackDeferredLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectEditorTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LinkedModelGroupViewLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ComboBoxMenuLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ComboBoxMenuCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteEditorFlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteEditorStepInputTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerSendsOnFadersTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

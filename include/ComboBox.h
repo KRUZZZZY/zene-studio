@@ -73,8 +73,6 @@ private:
 	QPixmap m_arrow = embed::getIconPixmap("combobox_arrow");
 	QPixmap m_arrowSelected = embed::getIconPixmap("combobox_arrow_selected");
 
-	QMenu m_menu;
-
 	bool m_pressed;
 
 
