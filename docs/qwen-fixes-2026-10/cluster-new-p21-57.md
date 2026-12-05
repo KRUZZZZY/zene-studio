@@ -58,6 +58,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-57.r1/logs`
 | Run it | `ctest -R "^ControlRenderJobTest$" --output-on-failure > .../logs/test-2.log 2>&1; echo EXIT=$?` (from `build/tests`) | EXIT=0, `100% tests passed out of 1` |
 | Drive the finding's own scenario alone | `./ControlRenderJobTest reloadingProjectDuringBounceRefusesStaleSession > .../logs/test-3.log 2>&1; echo EXIT=$?` (from `build/tests`) | EXIT=0, `PASS : ControlRenderJobTest::reloadingProjectDuringBounceRefusesStaleSession()`, `Totals: 3 passed, 0 failed` |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS` (8 rows: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
+| Gates again, with the report present | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-2.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS`, 1 changed file |
+| Completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-57 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit` (5 PASS rows, 5 ASK items answered below) |
 
 No product file was changed, so procedure steps 4 (RED/GREEN) and 4b (reverse the patch) do not apply: there is no fix to revert and no patch to reverse. Nothing in this run claims a test that was not executed; every exit code above is copied from the log named beside it.
 
