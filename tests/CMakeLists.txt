@@ -1298,6 +1298,8 @@ src/core/ControlPathRulesTest.cpp
 	# (corrupt, CRC-failing, unsupported, oversized entries; missing referenced files); builds a real
 	# Engine and drives dawproject.import / dawproject.read on containers it assembles byte by byte.
 	src/core/DawProjectDeflateImportTest.cpp
+	# new-p16-52: a DAWproject mixer channel's submix role is restored on import (bus flag).
+	src/core/DawProjectMixerRoleImportTest.cpp
 	# 0.5.0 F4 (WF-038): AAF import through LibAAF; the fixture cases skip without the library
 	src/core/AafImportTest.cpp
 	# 0.5.0 F5 (ED-054): the video track; the FFmpeg cases skip without the library
@@ -9583,7 +9585,7 @@ set_tests_properties(SmfInterchangeTest SmfInterchangeRoundTripTest PROPERTIES
 # The DAWproject round-trip test constructs a full Engine, drives tracks/clips/
 # notes through the registry and writes/reads real files, so it needs a Qt
 # platform plugin even though nothing opens a window.
-set_tests_properties(DawProjectInterchangeRoundTripTest DawProjectDeflateImportTest PROPERTIES
+set_tests_properties(DawProjectInterchangeRoundTripTest DawProjectDeflateImportTest DawProjectMixerRoleImportTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # 0.5.0 wave 2: AAF import, the video track and hardware I/O build a real Engine and drive the
 # registry (the video window and lane are widgets), so they need a Qt platform plugin.

@@ -74,6 +74,7 @@
 
 #include "lmmsversion.h"
 
+#include "AudioEngine.h"
 #include "Clip.h"
 #include "ControlEdit.h"
 #include "DawProjectApplyShared.h"
@@ -169,6 +170,24 @@ QString roleForMixerChannel(MixerChannel* channel)
 	if (channel->index() == 0) { return QStringLiteral("master"); }
 	if (channel->isBus()) { return QStringLiteral("submix"); }
 	return QStringLiteral("regular");
+}
+
+/*! Restore the strip's role. The exporter writes a bus (MixerChannel::isBus) as
+ *  "submix"; every other non-master strip is "regular". The engine has exactly
+ *  that one role flag, so "submix" sets it and any other role clears it, which
+ *  also drops a bus flag left on a strip the replaced session had at this
+ *  position. Slot 0 is always the master and an absent role (a file from before
+ *  roles were read) leaves the strip as it is. The flag is read by the render
+ *  thread (Mixer::mixToChannel), so it is written inside a change window. */
+void applyMixerChannelRole(MixerChannel* channel, const QString& role)
+{
+	if (channel->index() == 0 || role.isEmpty()) { return; }
+	const bool bus = role == QStringLiteral("submix");
+	if (channel->isBus() == bus) { return; }
+	AudioEngine* audioEngine = Engine::audioEngine();
+	audioEngine->requestChangeInModel();
+	channel->setIsBus(bus);
+	audioEngine->doneChangeInModel();
 }
 
 void resetMasterForEmptyMixerModel(Mixer* mixer, const DawProjectModel& model)
@@ -612,6 +631,7 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 		channel->m_volumeModel.setValue(static_cast<float>(entry.volume));
 		channel->m_muteModel.setValue(entry.mute);
 		channel->m_soloModel.setValue(entry.solo);
+		applyMixerChannelRole(channel, entry.role);
 	}
 	resetMasterForEmptyMixerModel(mixer, model);
 	removeMixerChannelsPast(mixer, qMax(1, model.mixerChannels.size()));
