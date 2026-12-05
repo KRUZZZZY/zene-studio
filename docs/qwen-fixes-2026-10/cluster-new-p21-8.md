@@ -69,7 +69,7 @@ existing suites that drive the exact lambda are run below instead.
 
 | Path | What the code does | Evidence |
 | --- | --- | --- |
-| Normal: `track.add`, `control.undo`, `control.redo` | the redo half runs `createTrackOfType(type, song)` with the captured pointer and re-creates the track | `ControlSuccessPathsTest::failedBuiltInDocumentSaveKeepsCurrentSession` (`tests/src/core/ControlSuccessPathsTest.cpp:651-655`) seeds `track.add`, undoes it and redoes it, asserting the track is back — see the run below. `ReversibilityUndoTest::trackAddIsOneUndoableStep` (`tests/src/core/ReversibilityUndoTest.cpp:95`) covers the undo half. |
+| Normal: `track.add`, `control.undo`, `control.redo` | the redo half runs `createTrackOfType(type, song)` with the captured pointer and re-creates the track | `ControlSuccessPathsTest::failedBuiltInDocumentSaveKeepsCurrentSession` (`tests/src/core/ControlSuccessPathsTest.cpp:651-655`) seeds `track.add`, undoes it and redoes it, asserting the track is back: PASS with EXIT=0 (`test-4.log`, HOME pointed at a writable scratch dir). `ReversibilityUndoTest::trackAddIsOneUndoableStep` (`tests/src/core/ReversibilityUndoTest.cpp:95`) covers the undo half. |
 | Failure: refused add | `control::readNewTrackSpec` returns before any step is recorded (`src/core/ControlCommandsArrangement.cpp:230`), so no closure exists to dangle | code read; no new test (nothing to prove about the capture) |
 | Exhaustion: the undo budget drops the step | the closure lives in the journal CheckPoint (`ProjectJournal.cpp:314-327`); dropping the step drops the closure with it | code read; no pointer is kept outside the journal |
 | Reconfiguration: `project.new` / `project.open` between undo and redo | `Song::clearProject` clears the journal (`Song.cpp:1934`) before the new document is parsed, so the step is gone | code read |
@@ -85,6 +85,10 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-8.r1/logs`
 | Feature gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-8 > .../gates-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS` (8 rows) |
 | Build the two undo families | `cmake --build build --target ControlEditCommandsTest ReversibilityUndoTest -j4 > .../build-1.log 2>&1; echo EXIT=$?` | EXIT=0 |
 | Run them | `cd build/tests && ctest -R '^(ControlEditCommandsTest|ReversibilityUndoTest)$' --output-on-failure > .../test-1.log 2>&1; echo EXIT=$?` | EXIT=0, 2/2 passed |
+| Build the redo-driving case | `cmake --build build --target ControlSuccessPathsTest -j4 > .../build-2.log 2>&1; echo EXIT=$?` | EXIT=0 (queued ~35 min behind the shared build guard) |
+| Whole family, plain environment | `cd build/tests && ctest -R '^ControlSuccessPathsTest$' --output-on-failure > .../test-2.log 2>&1; echo EXIT=$?` | EXIT=8: 15 passed, 3 failed. All three fail in SETUP, before touching the code under test: `controllerFeedbackTakeoverAndTemplates` cannot write `/home/kruzzzzy/Documents/Zene Studio/...`, and both `failedBuiltInDocument*` cases fail at `QDir().mkpath(cacheLocation)` / `mkpath(templateDir)`. `mkdir -p /home/kruzzzzy/.cache/zene-test-dir` and `mkdir -p "/home/kruzzzzy/Documents/Zene Studio"` both answer `Read-only file system` in this sandbox. |
+| The redo case, cache pointed at a writable HOME | `cd build/tests && mkdir -p <run>/tmp/home && HOME=<run>/tmp/home QT_QPA_PLATFORM=offscreen ./ControlSuccessPathsTest failedBuiltInDocumentSaveKeepsCurrentSession > .../test-4.log 2>&1; echo EXIT=$?` | EXIT=0, `PASS : ControlSuccessPathsTest::failedBuiltInDocumentSaveKeepsCurrentSession()` (3 passed, 0 failed). An earlier attempt with only `XDG_CACHE_HOME` set still hit the read-only `~/.cache` (`test-3.log`, EXIT=1). |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-8 > .../submit-check-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit` |
 
 ## Files committed
 
@@ -99,7 +103,10 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-8.r1/logs`
   `src/core/Song.cpp:1934`); a test could only be written by nulling or swapping
   `Engine::s_song` by hand, which is not product behaviour.
 - **Deterministic, no timing.** No new test. The suites run above drive the registry
-  synchronously and use no sleeps or wall-clock reads.
+  synchronously and use no sleeps or wall-clock reads. The single redone case was run
+  with `HOME` pointed at a scratch directory (`test-4.log`) because this sandbox
+  mounts `~/.cache` and `~/Documents` read-only; that is an environment override, not
+  a timing seam, and the case still runs one synchronous `invoke` chain.
 - **Fix at the cause and complete; callers and siblings checked.** No fix. The
   sibling that could disagree is the undo half of the same step
   (`src/core/ControlCommandsArrangement.cpp:234-238`), which captures no `Song*` at
@@ -109,7 +116,10 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-8.r1/logs`
   `ControlCommandsInterchange.cpp:429-430`) rely on the same documented singleton
   contract (`Song.cpp:1777`).
 - **No collateral damage.** No product or data format change: nothing to load
-  differently, no limit or check added.
+  differently, no limit or check added. The 3 failures in the plain family run
+  (`test-2.log`, EXIT=8) are setup failures from the read-only mounts, reproduced by
+  `mkdir -p` answering `Read-only file system`; the same cases pass once the cache
+  lives under a writable HOME (`test-4.log`, EXIT=0).
 - **Verdict evidence.** `include/Engine.h:71-73`, `:134-136`; `src/core/Engine.cpp:49`,
   `:73`, `:99`, `:114`, `:129`, `:131`; `src/core/Song.cpp:1762`, `:1777`, `:1934`,
   `:1967`, `:2080`, `:2167`; `src/core/ProjectJournal.cpp:314-327`, `:439-442`;
