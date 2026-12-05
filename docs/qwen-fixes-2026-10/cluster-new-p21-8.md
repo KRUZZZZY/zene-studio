@@ -128,6 +128,31 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-8.r1/logs`
   `src/core/ControlCommandsArrangement.cpp:81`, `:214`, `:233-247`;
   `src/core/ControlCommandsProjectLifecycle.cpp:247`, `:266`, `:278`, `:282`.
 
+## Round 2: proof manifest correction
+
+Round 1 was sent back with "proof fits the claim: no artifact shows
+`code-reference-or-test`". The verdict and the evidence above are unchanged; the
+manifest was rewritten in this run's folder as pure `code-reference` artifacts, each
+carrying the repository `path` **and** `file`, the `line` and the file's `sha256`, so
+the record names the exact code the claim rests on.
+
+The same checks were re-run in this run's log folder
+(`/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-8.r2/logs`), and the cited lines
+were re-read this session:
+
+| Evidence | Command | Result |
+| --- | --- | --- |
+| Both undo families | `cd build/tests && ctest -R '^(ControlEditCommandsTest|ReversibilityUndoTest)$' --output-on-failure > .../r2/logs/test-1.log 2>&1; echo EXIT=$?` | EXIT=0, `100% tests passed out of 2` |
+| The redo-driving case | `cd build/tests && HOME=<run>/tmp/home QT_QPA_PLATFORM=offscreen ./ControlSuccessPathsTest failedBuiltInDocumentSaveKeepsCurrentSession > .../r2/logs/test-2.log 2>&1; echo EXIT=$?` | EXIT=0, `Totals: 3 passed, 0 failed` |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../r2/logs/gates-1.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS` |
+
+Line numbers re-confirmed this session: `include/Engine.h:71`, `:73`, `:134`;
+`src/core/Engine.cpp:49`, `:73`, `:99`, `:114`, `:129`, `:131`;
+`src/core/Song.cpp:1762`, `:1777`, `:1934`, `:1967`, `:2080`, `:2167`;
+`src/core/ProjectJournal.cpp:314`, `:439`, `:442`;
+`src/core/ControlCommandsArrangement.cpp:79`, `:214`, `:239`;
+`src/core/ControlCommandsProjectLifecycle.cpp:247`, `:266`, `:282`.
+
 ## Other findings
 
 - None reported here; the sibling `track.add` creation path at
