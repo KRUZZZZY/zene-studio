@@ -99,6 +99,12 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-182.r1/logs`.
    `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`,
    `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`
    all PASS, `RESULT: PASS`.
+6. After the commit (`748706965f`), the same two checks again, with this report
+   in the tree: `python3 …/feature_check.py <worktree>` → `GATES_EXIT=0`
+   (`RESULT: PASS`, 2 changed files), and
+   `python3 …/submit_check.py <worktree> new-p15-182` → `SUBMIT_EXIT=0`
+   (`RESULT: PASS - submit`: commits on the branch, working tree clean, report,
+   tests added or changed, gates — all PASS) — `logs/gates-2-and-submit-1.log`.
 
 Registration: the test file is a fork file already listed in
 `tests/fork-sources.txt:3091`, and it is not a new file, so neither list changes.
@@ -152,6 +158,11 @@ undo behaviour touched, no audio-path code touched.
   ScriptBindings.h become QPointers"), whose pre-image is the raw member the
   finding describes. The same conclusion for the sibling device view was already
   recorded in `docs/qwen-fixes-2026-10/cluster-new-p12-242.md`.
+* **Pre-submit check.** `submit_check.py <worktree> new-p15-182` → `SUBMIT_EXIT=0`,
+  `RESULT: PASS - submit`, no FAIL (`logs/gates-2-and-submit-1.log`). Nothing was
+  skipped in this run; the only step not re-run is `ScriptDawQueueFullTest`
+  (an unrelated wrapper path) and it is listed as untouched under "Other
+  findings".
 
 ## Other findings
 
