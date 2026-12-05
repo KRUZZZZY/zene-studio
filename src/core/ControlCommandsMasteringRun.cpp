@@ -292,12 +292,13 @@ ControlResult handleMasteringRun(const QJsonObject& args)
 
 	// ONE run at a time. A second render cannot see the first, so queueing it
 	// would be queueing behind work the caller knows nothing about; the refusal
-	// says which verb reports the run that is already going.
+	// says to wait for the run that is already going (the words a person reads in
+	// the form's error line, so it names no verb).
 	if (masteringPendingRun() != nullptr)
 	{
 		return ControlResult::failure(ControlErrorKind::Busy,
-			QStringLiteral("a mastering run is already in flight in this instance: poll "
-				"mastering.get_state until its `state` leaves \"running\", then ask again"));
+			QStringLiteral("a mastering run is already going: wait for the render that is running "
+				"now to finish, then run it again"));
 	}
 
 	// The inverse is captured BEFORE the first write; an oversized capture is a
@@ -388,15 +389,12 @@ ControlResult handleMasteringRun(const QJsonObject& args)
 	// The A16 record travels with the REPLY (ControlRegistry records it there),
 	// so the ACK carries it with the one fact it cannot have yet declared.
 	ack.insert(QStringLiteral("__transaction"), masteringRunInverse(outDir, QStringList(), before, false));
+	// The notice a person reads caps a value at 200 characters, so this sentence is written to fit it
+	// whole: the run is going, undo waits for it, and the result appears in the report.
 	ack.insert(QStringLiteral("note"),
-		QStringLiteral("ACCEPTED, not finished: the render runs in a child process and this reply "
-			"is the acknowledgement, so the control surface stays answerable for as long as the "
-			"render takes (a blocking reply was DEFECT-D3, measured 2026-09-24). Poll "
-			"`mastering.get_state`: `state` is \"running\" now and becomes \"completed\" with the "
-			"run's own document in `last_run` (or \"failed\", with the child's reason in `error`). "
-			"Nothing has been written yet and no inverse has been recorded, so `control.undo` "
-			"must not be asked to take this run back until `state` leaves \"running\". The session "
-			"is not modified. Run id %1.").arg(stamp));
+		QStringLiteral("ACCEPTED, not finished: nothing is written yet, so undo must wait for the run "
+			"to finish. Project Tools > Mastering Report... shows the measurements when it finishes. "
+			"Run id %1.").arg(stamp));
 	return ControlResult::success(ack);
 }
 
@@ -418,13 +416,13 @@ void registerMasteringRunCommands(ControlRegistry& registry)
 		"and crest factor, plus the residual against that candidate's named target and its loudness "
 		"and true-peak verdicts. `out_dir` is required and absolute. The session is not modified: the "
 		"run renders a copy of it, so nothing in the project changes. "
-		"ASYNCHRONOUS: the command starts the render and answers with `state: \"running\"` in "
-		"milliseconds, whatever the render costs - it never waits for it, so the whole session stays "
-		"answerable while a mastering run is in flight. The run's own document - the candidate "
+		"The render starts at once and the answer comes back before it has finished: this reply says "
+		"the request was accepted, not that the run is done, and the session keeps answering while "
+		"the render goes on. The run's own document - the candidate "
 		"measurements, the files and the counts - arrives in the status answer's `last_run` once its "
 		"`state` leaves \"running\"; a run that fails reports `state: \"failed\"` and says why in "
 		"`error`. A second run while one is in flight is refused with `busy` rather than queued. "
-		"REVERSIBLE: undo takes the files this run created back out and writes back the revisions the "
+		"Undo takes the files this run created back out and writes back the revisions the "
 		"folder already held, byte for byte (bounded at 64 MiB of pre-existing wav files - beyond that "
 		"the run is refused rather than performed with no way back). The undo record is written when "
 		"the run COMPLETES, so undo must not be asked to take a run back until the status reports it "
