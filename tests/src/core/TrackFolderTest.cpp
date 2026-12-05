@@ -36,6 +36,7 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -609,6 +610,60 @@ private slots:
 
 		QVERIFY2(masterSurvivedRelease, "leaving routing with a saved master index deleted mixer channel 0");
 		QVERIFY2(masterSurvivedDelete, "deleting a folder with a saved master index deleted mixer channel 0");
+	}
+
+	//! `mixch` is an INDEX READ FROM A FILE, and channel 0 is the MASTER: a strip
+	//! no folder ever created, because Mixer::createChannel() numbers from 1. An
+	//! unchecked toInt() answers 0 for every value that does not convert, so a
+	//! malformed `mixch` made the folder OWN the master - it saved that index back,
+	//! and turning routing on reused channel 0 instead of giving the folder a
+	//! summing strip of its own. The channel has to read back as "none" instead,
+	//! the state a folder whose channel was released is in.
+	void aMalformedFolderChannelIsNotAdoptedAsTheMaster_data()
+	{
+		QTest::addColumn<QString>("mixchValue");
+		QTest::newRow("not a number") << QStringLiteral("bad");
+		QTest::newRow("empty") << QString();
+		QTest::newRow("the master index") << QStringLiteral("0");
+		QTest::newRow("negative") << QStringLiteral("-4");
+		QTest::newRow("overflows int") << QStringLiteral("9999999999999");
+	}
+
+	void aMalformedFolderChannelIsNotAdoptedAsTheMaster()
+	{
+		QFETCH(QString, mixchValue);
+		Mixer* mixer = Engine::mixer();
+		mixer->clear();
+		const QString name = QStringLiteral("n-malformed-mixch");
+		removeAll(name);
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		const int folderId = folder->id();
+		const int childId = child->id();
+		const QString path = m_dir.filePath(QStringLiteral("malformed-mixch.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(path, false));
+		// Hand-edit the folder's own element: the shape a corrupted or merged
+		// project carries, read back through the REAL loader.
+		const QString saved = readFile(path);
+		const QRegularExpression folderElement(QStringLiteral("<trackfolder\\b[^>]*>"));
+		QVERIFY(folderElement.match(saved).hasMatch());
+		writeFile(path, QString(saved).replace(folderElement,
+			QStringLiteral("<trackfolder mode=\"group\" mixch=\"%1\"/>").arg(mixchValue)));
+		loadProject(path);
+
+		Song* song = Engine::getSong();
+		TrackFolder* reloaded = dynamic_cast<TrackFolder*>(song->findTrackById(folderId));
+		QVERIFY(reloaded != nullptr);
+		QVERIFY2(reloaded->mixerChannel() < 0,
+			"a malformed mixch was adopted as a channel index; 0 is the master, not a folder channel");
+		QString error;
+		QVERIFY2(reloaded->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int channel = reloaded->mixerChannel();
+		QVERIFY2(channel >= 1, "routing a folder whose mixch was malformed summed into the master");
+		QCOMPARE(static_cast<int>(mixer->numChannels()), channel + 1);
+		QCOMPARE(song->findTrackById(childId)->mixerChannelModel()->value(), channel);
+		removeAll(name);
 	}
 
 	//! A child that LEAVES a routing folder keeps its binding, so it can be routed
