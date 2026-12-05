@@ -143,6 +143,15 @@ GATES_EXIT=0
   `ctest -R "ScriptBindingsTest|ScriptDawQueueFullTest"` -> EXIT=8 (SEGFAULT in
   `queuedEditsOnADeletedTargetAreDropped`; the DAW test aborted), restored -> EXIT=0 (`test-red-1.log`,
   `test-green-1.log`, and the restore commands' EXIT=0 above).
+- **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+  values it uses).** Both tests are fully synchronous on the test thread: they call the binding
+  methods directly (so `ScriptEngine::m_autoApply`, `include/ScriptEngine.h:504`, never runs - the
+  queue is drained only by the explicit `processCommands()` call), delete the target with
+  `Song::clearProject()` / `Mixer::deleteChannel()` on that same thread, and assert on command
+  counts (`pendingCommandCount() == 11` / `== 4`, `processCommands()` return values, the count of
+  drop messages). No `QTest::qWait`, no timer, no sleep, no worker thread, no random or clock
+  value is involved; the "seam" is the direct deletion call between queueing and applying. The RED
+  and GREEN runs above use that same path, so the only difference between them is the guard.
 - **Every acceptance criterion is proven by a test you ran yourself.** The criterion is the
   finding's `when`: "a script queues a clip edit or model change, then removes the target or opens
   another project before the command is applied; the apply side may dereference the deleted
