@@ -94,7 +94,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-190.r1/logs/
 | complexity repair build (helpers `spent`/`spendVoice`) | `cmake --build build --target zene RackZoneFeedRunTest RackZoneRoutingTest -j4` | build-6-green2.log | 0 |
 | GREEN, binary output | `build/tests/RackZoneFeedRunTest` | test-7-green2-verbose.log | 0 (Totals: 13 passed, 0 failed) |
 | GREEN, family | `cd build/tests && ctest -R '^(RackMacrosTest\|RackZonesTest\|RackTest\|RackZoneRoutingTest\|RackZoneFeedRunTest)$' --output-on-failure` | test-8-family2.log | 0 (5/5) |
-| GREEN, whole `Rack` family | `cd build/tests && ctest -R Rack --output-on-failure` | test-11-family-full.log | 0 (13/13) |
+| GREEN, whole `Rack` family | `cd build/tests && ctest -R Rack --output-on-failure` | test-11-family-full.log, re-run on the final binary in test-16-family-final.log | 0 (13/13 in both) |
 | 4b diff | `git diff -- include/NotePlayHandle.h include/RackZoneInputs.h src/core/NotePlayHandle.cpp src/core/RackZoneInputs.cpp src/core/RackZoneFeed.cpp > logs/fix.patch` | fix.patch (150 lines) | 0 |
 | 4b revert | `git apply -R logs/fix.patch` (from the worktree root) | - | 0 |
 | 4b unfixed build + run | `cmake --build build --target zene RackZoneFeedRunTest -j4`, then `cd build/tests && ctest -R RackZoneFeedRunTest --output-on-failure` | test-14-unfix-exit.log | build 0, ctest **8** (`FAIL! ... every sample ran out, yet 32 of 32 voices are still reserved`) |
