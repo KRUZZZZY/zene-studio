@@ -134,6 +134,16 @@ def check_cli(instance, project, problems):
         if os.path.exists(output):
             problems.add("the CLI's refused %r left %s behind" % (argv, output))
 
+    # Usage errors must reach stderr even when Qt logging is filtered.
+    env = instance.env()
+    env["QT_LOGGING_RULES"] = "*.critical=false"
+    run = subprocess.run([instance.binary, "--config", instance.config_path, "render", project,
+                          "--channels", "9.1"], env=env, cwd=instance.tmp,
+                         capture_output=True, timeout=300)
+    if run.returncode == 0 or b"--channels takes" not in run.stderr:
+        problems.add("filtered Qt logging hid the CLI usage error: exit=%r stderr=%r"
+                     % (run.returncode, run.stderr[-400:]))
+
 
 def check_the_instance(binary, problems):
     transcript = H.Transcript()
