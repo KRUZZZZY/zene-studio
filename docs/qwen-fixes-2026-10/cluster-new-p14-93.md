@@ -86,12 +86,23 @@ What is verified below is that the area's own suites pass and the gates are gree
 
 Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-93.r1/logs`
 
-| step | command | log | EXIT |
-|---|---|---|---|
-| build the area's suites | `cmake --build build --target DocumentIndexTest ProjectContainerEntriesTest DocumentSectionsTest -j4` | `build-1.log` | 0 |
-| first ctest, before those binaries existed | `cd build/tests && ctest -R 'DocumentIndexTest\|ProjectContainerEntriesTest\|DocumentSectionsTest' --output-on-failure` | `test-1.log` | 8 |
-| ctest after the build | same command | `test-2.log` | 0 (3/3 Passed) |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 (8/8 PASS) |
+| step | log | EXIT |
+|---|---|---|
+| build the area's suites | `build-1.log` | 0 |
+| first ctest, before those binaries existed | `test-1.log` | 8 |
+| ctest after the build | `test-2.log` | 0 (3/3 Passed) |
+| gates | `gates-1.log` | 0 (8/8 PASS) |
+| completion check, before the report was committed | `submit-0.log` | 1 (only "commits on the branch" and "working tree clean" FAIL) |
+| completion check, after the commit | `submit-1.log` | 0 (RESULT: PASS - submit) |
+
+The exact commands, unescaped:
+
+```
+cmake --build build --target DocumentIndexTest ProjectContainerEntriesTest DocumentSectionsTest -j4
+cd build/tests && ctest -R 'DocumentIndexTest|ProjectContainerEntriesTest|DocumentSectionsTest' --output-on-failure
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-93
+```
 
 The first ctest exit 8 is kept rather than hidden: the three test executables were not
 built in this tree yet, so ctest reported them "Not Run". The build above is what fixed
