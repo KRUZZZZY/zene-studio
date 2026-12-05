@@ -107,7 +107,7 @@ bool RetroMidiCapture::recordable(std::uint8_t type) noexcept
 }
 
 
-void RetroMidiCapture::capture(const MidiEvent& event, tick_t tick, std::uint16_t source) noexcept
+void RetroMidiCapture::capture(const MidiEvent& event, tick_t tick, RetroMidiSource source) noexcept
 {
 	// While nothing is armed this is the whole cost: one relaxed atomic load.
 	if (!m_armed.load(std::memory_order_relaxed)) { return; }

@@ -1003,14 +1003,17 @@ void MidiAlsaSeq::run()
 			// every received event is recorded once, here - above the destination-port
 			// lookup's `continue` below and above the event-type switch - so an event
 			// addressed to a port this client does not know is captured too. The
-			// sequencer's own time stamp is the tick and the resolved source address is
-			// the source port. While nothing is armed this costs one relaxed atomic
-			// load per event: the guard is outside, so the mapping below is not even
-			// evaluated.
+			// sequencer's own time stamp is the tick, and the source is the sender's
+			// whole (client, port) address: ports are numbered per client, so the port
+			// alone named several sources (cluster new-p14-243). While nothing is armed
+			// this costs one relaxed atomic load per event: the guard is outside, so the
+			// mapping below is not even evaluated.
 			if( m_retroCapture.isArmed() )
 			{
 				m_retroCapture.capture( retroCaptureEvent( ev, source ),
-						ev->time.tick, ev->source.port );
+						ev->time.tick, RetroMidiSource{ RetroMidiBackend::AlsaSequencer,
+								static_cast<std::uint16_t>( ev->source.client ),
+								static_cast<std::uint16_t>( ev->source.port ) } );
 			}
 
 			if( dest == nullptr )

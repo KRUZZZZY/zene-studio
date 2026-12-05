@@ -41,6 +41,33 @@ namespace lmms
 {
 
 
+//! Which MIDI input path captured an event. Part of the source identity: a raw
+//! client has no ALSA address and writes client 0, port 0, which must never be
+//! read as the ALSA sequencer's own client 0.
+enum class RetroMidiBackend : std::uint8_t
+{
+	Raw = 0,           //!< a raw-MIDI client (MidiClientRaw and its backends)
+	AlsaSequencer = 1, //!< the ALSA sequencer client (MidiAlsaSeq)
+};
+
+//! The input source an event came from.
+/*!
+ * An ALSA source is a (client, port) address (`snd_seq_addr_t`,
+ * /usr/include/alsa/seq_event.h), and ports are numbered PER CLIENT: every
+ * client may open port 0. The port alone therefore does not name a source
+ * (cluster new-p14-243), which is why the snapshot keeps both halves of the
+ * address and the backend that produced them, and why the note matcher compares
+ * this whole value rather than a port.
+ */
+struct RetroMidiSource
+{
+	RetroMidiBackend backend = RetroMidiBackend::Raw;
+	std::uint16_t client = 0;  //!< ALSA client id; 0 for the raw clients
+	std::uint16_t port = 0;    //!< ALSA port id within that client; 0 raw
+
+	bool operator==(const RetroMidiSource&) const noexcept = default;
+};
+
 //! One received MIDI event, snapshotted into POD form.
 /*!
  * Deliberately NOT a MidiEvent: that type carries two raw pointers
@@ -57,14 +84,13 @@ namespace lmms
 struct RetroMidiEvent
 {
 	tick_t tick;             //!< transport tick the event was stamped with
-	std::uint16_t source;    //!< ALSA source port; 0 for the raw clients
+	RetroMidiSource source;  //!< backend, ALSA client and port it came from
 	std::uint8_t type;       //!< MidiEventTypes (include/Midi.h)
 	std::uint8_t channel;    //!< widened from MidiEvent's int8_t m_channel
 	std::uint8_t param1;     //!< key / controller / program / pressure / bend lo
 	std::uint8_t param2;     //!< velocity / value / pitch-bend hi
 	std::uint8_t flags;      //!< bits below
 	std::uint8_t pad;        //!< keeps the snapshot 16 bytes for every target
-	std::uint16_t reserved;
 };
 
 static_assert(sizeof(RetroMidiEvent) == 16,

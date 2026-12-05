@@ -44,10 +44,11 @@ namespace
 struct OpenNote
 {
 	tick_t onTick;
-	//! The ALSA source port (include/RetroMidiRing.h:60), 0 for the raw clients.
-	//! Part of the matching key: two ports can play the same channel and key, and
-	//! a release closes the note of ITS OWN port.
-	std::uint16_t source;
+	//! The input source (include/RetroMidiRing.h): backend, ALSA client and port.
+	//! Part of the matching key: ports are numbered per client, so two clients can
+	//! play the same channel and key on the same port number, and a release closes
+	//! the note of ITS OWN source (cluster new-p14-243).
+	RetroMidiSource source;
 	std::uint8_t channel;
 	std::uint8_t key;
 	std::uint8_t velocity;
@@ -79,7 +80,7 @@ tick_t windowEndOf(const RetroMidiEvent* events, std::size_t count, tick_t captu
 	return end;
 }
 
-//! Index of the OLDEST open note for this release's port, channel and key, or
+//! Index of the OLDEST open note for this release's source, channel and key, or
 //! \c open.size() when the release has no note-on before it.
 std::size_t matchOpenNote(const std::vector<OpenNote>& open, const RetroMidiEvent& release)
 {
@@ -143,8 +144,9 @@ RetroMidiClipWrite writeWindowToClip(MidiClip* clip, const RetroMidiEvent* event
 
 	// Open notes, oldest first. Matching is per (source, channel, key) and FIFO,
 	// so two strikes of one key (a repeated note whose first release is late)
-	// produce two notes rather than one note of the wrong length, and two ports
-	// playing the same channel and key never close each other's note.
+	// produce two notes rather than one note of the wrong length, and two input
+	// sources - two ports, or two clients whose ports carry the same number -
+	// never close each other's note (cluster new-p14-243).
 	std::vector<OpenNote> open;
 
 	for (std::size_t i = 0; i < count; ++i)

@@ -92,14 +92,17 @@ public:
 	//! MIDI input thread: record one received event. Realtime-safe (see the
 	//! class comment). \a tick is the transport tick the caller can stamp the
 	//! event with - the ALSA sequencer's own event tick, or publishedTick() for
-	//! the raw clients, which have no tick of their own. \a source is the ALSA
-	//! source port (0 for the raw clients).
+	//! the raw clients, which have no tick of their own. \a source is the input
+	//! source the event came from: the backend, and for the ALSA sequencer the
+	//! (client, port) address it arrived from. The default is the raw clients'
+	//! identity - backend Raw, client 0, port 0 - because a raw client has no
+	//! ALSA address at all (cluster new-p14-243).
 	//!
 	//! Channel messages are recorded. SysEx and system real-time/common bytes are
 	//! not recorded: SysEx is variable-length and the raw parser deliberately
 	//! discards it, while transport bytes are not music and would evict notes in
 	//! a window that holds only the most recent events.
-	void capture(const MidiEvent& event, tick_t tick, std::uint16_t source = 0) noexcept;
+	void capture(const MidiEvent& event, tick_t tick, RetroMidiSource source = {}) noexcept;
 
 	//! Audio thread: publish this period's play position, once per period, so a
 	//! raw MIDI client can stamp an event without reading Song state (Song's

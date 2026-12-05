@@ -52,7 +52,10 @@ RetroMidiEvent testEvent(std::uint64_t index)
 {
 	RetroMidiEvent event{};
 	event.tick = static_cast<std::uint32_t>(index);
-	event.source = static_cast<std::uint16_t>(index % 7);
+	// The whole source identity, not one field of it: a copy that loses the
+	// client or the backend must not compare equal (cluster new-p14-243).
+	event.source.client = static_cast<std::uint16_t>(index % 5);
+	event.source.port = static_cast<std::uint16_t>(index % 7);
 	event.type = lmms::MidiNoteOn;
 	event.channel = static_cast<std::uint8_t>(index % 16);
 	event.param1 = static_cast<std::uint8_t>(index % 61);
