@@ -191,6 +191,9 @@ public:
 		// leaves a window in which both sides read the other's old value, and
 		// then the request waits for an acknowledgement that never comes.
 		m_snapshotPending.store(true, std::memory_order_seq_cst);
+#ifdef LMMS_TESTING
+		runSnapshotTestHook();
+#endif
 		m_pushInFlightAtRequest.store(m_pushInFlight.load(std::memory_order_seq_cst),
 				std::memory_order_relaxed);
 	}
@@ -267,6 +270,19 @@ public:
 		s_pushTestHookContext.store(context, std::memory_order_relaxed);
 		s_pushTestHook.store(hook, std::memory_order_release);
 	}
+
+	//! Test seam: a function called by beginSnapshot() after the request has
+	//! been published and before it returns. A test uses it to finish a push
+	//! that was already under way inside that window, which is the ordering
+	//! where a push can complete between the publication of the request and
+	//! anything the request records about the writer (cluster new-p16-188
+	//! round 2). Compiled out when LMMS_TESTING is not defined.
+	using SnapshotTestHook = void (*)(void*);
+	static void setSnapshotTestHook(SnapshotTestHook hook, void* context) noexcept
+	{
+		s_snapshotTestHookContext.store(context, std::memory_order_relaxed);
+		s_snapshotTestHook.store(hook, std::memory_order_release);
+	}
 #endif
 
 	//! Events retained right now, clamped to capacity().
@@ -322,8 +338,16 @@ private:
 		if (hook != nullptr) { hook(s_pushTestHookContext.load(std::memory_order_relaxed)); }
 	}
 
+	static void runSnapshotTestHook() noexcept
+	{
+		const auto hook = s_snapshotTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_snapshotTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
 	inline static std::atomic<PushTestHook> s_pushTestHook{nullptr};
 	inline static std::atomic<void*> s_pushTestHookContext{nullptr};
+	inline static std::atomic<SnapshotTestHook> s_snapshotTestHook{nullptr};
+	inline static std::atomic<void*> s_snapshotTestHookContext{nullptr};
 #endif
 
 	const std::size_t m_capacity;
