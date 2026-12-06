@@ -169,4 +169,16 @@ One function, `decodeCentral`, owns the whole-record boundary and both walkers t
 
 ## Results of the completion check
 
-(to be filled from the run on the committed tree)
+```
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-99
+PRE-SUBMIT CHECK for new-p10-99
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p10-99.md
+  PASS  tests added or changed - tests/src/core/DawProjectDeflateImportTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+Log: `submit-check-1.log`.
