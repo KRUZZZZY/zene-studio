@@ -4362,3 +4362,11 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster 5399 (2026-12): a long-lived StemJobManager kept every completed job's four stem buffers for its
+# whole life, so repeated splits grew the process with every job. The manager now retains a bounded set of
+# finished results (the newest always) and a swept job still answers its state; the bound lives in its own
+# translation unit for the file-length ratchet, with a companion regression test beside StemJobManagerTest.
+include/StemSeparation/StemResultRetention.h
+src/core/StemResultRetention.cpp
+tests/src/core/StemResultRetentionTest.cpp
+docs/qwen-fixes-2026-10/cluster-5399.md

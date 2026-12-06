@@ -16,6 +16,9 @@ IF(LMMS_HAVE_STEM_SPLIT)
 		core/StemJobManager.cpp
 		core/StemModelStore.cpp
 		core/StemPythonDiscovery.cpp
+		# cluster 5399: the bound on the finished stem buffers a job manager keeps, in
+		# its own translation unit for the file-length ratchet.
+		core/StemResultRetention.cpp
 		core/StemTrackBuilder.cpp
 		# The agent surface of the same engine (feature row 26, task #653): the
 		# socket-facing half - the instance's one job manager, its availability

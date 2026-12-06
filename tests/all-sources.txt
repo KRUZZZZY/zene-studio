@@ -917,6 +917,7 @@ include/StemSeparation/ExternalProcessStemSeparator.h
 include/StemSeparation/OnnxRuntimeStemSeparator.h
 include/StemSeparation/StemJobManager.h
 include/StemSeparation/StemModelStore.h
+include/StemSeparation/StemResultRetention.h
 include/StemSeparation/StemSeparator.h
 include/StemSeparation/StemTrackBuilder.h
 include/StemSeparation/StemTypes.h
@@ -2343,6 +2344,7 @@ src/core/SongUndoSnapshot.cpp
 src/core/StemJobManager.cpp
 src/core/StemModelStore.cpp
 src/core/StemPythonDiscovery.cpp
+src/core/StemResultRetention.cpp
 src/core/StemTrackBuilder.cpp
 src/core/StepRecorder.cpp
 src/core/StripMeters.cpp
@@ -3385,6 +3387,7 @@ tests/src/core/StemModelStoreTest.cpp
 tests/src/core/StemPythonDiscoveryServiceTest.cpp
 tests/src/core/StemPythonDiscoveryTest.cpp
 tests/src/core/StemQualityTest.cpp
+tests/src/core/StemResultRetentionTest.cpp
 tests/src/core/StemSplitPipelineTest.cpp
 tests/src/core/StereoDelay.cpp
 tests/src/core/StripMeterModeTest.cpp

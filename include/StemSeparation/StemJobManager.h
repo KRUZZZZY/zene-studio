@@ -161,12 +161,47 @@ public:
 
 	State state(int jobId) const;
 	float progress(int jobId) const;
+
+	/*! The four stem buffers of a finished job (shared and immutable, so a caller
+	 *  can hand them straight to SampleClips).
+	 *
+	 *  A finished job's buffers are RETAINED ONLY WHILE THEY FIT the manager's
+	 *  bounds, MaxRetainedResults and DefaultResultRetentionBytes, and the newest
+	 *  result is always kept: past that, an older finished job gives its four
+	 *  buffers back, so a manager that outlives many splits does not grow with each
+	 *  of them. The job itself stays, and state(), progress(), error() and
+	 *  quality() answer for it exactly as before; this accessor then returns an
+	 *  empty StemSet, which is the same answer an unknown job id gets. A caller that
+	 *  wants its result collects it when state() reports Completed, which is when
+	 *  every consumer here does.
+	 */
 	StemSet result(int jobId) const;
+
 	QString error(int jobId) const;
 
 	// Number of jobs currently in Running or CancelRequested state. The manager
 	// guarantees this never exceeds 1 (single worker thread).
 	int runningJobCount() const;
+
+	/*! The bounds on the finished results the manager keeps for result(): at most
+	 *  MaxRetainedResults of them, holding at most DefaultResultRetentionBytes
+	 *  between them. The NEWEST result is always kept (a caller is about to
+	 *  collect it); older ones are kept, newest first, while both bounds hold and
+	 *  give their buffers back when they no longer do.
+	 *
+	 *  One job's result is four interleaved stereo float buffers, so a three-minute
+	 *  clip at 44.1 kHz is about 254 MB: with no bound a long-lived manager grew by
+	 *  that much for every split, for ever, even after the caller had collected the
+	 *  result. The byte ceiling is what bounds that case (two long clips' results,
+	 *  the newest one included); the count ceiling is what stops a run of small
+	 *  results from lingering, and 16 of them leaves every consumer here - the GUI's
+	 *  one job at a time, and a `stem.*` transcript that starts a handful of jobs
+	 *  before it materialises the first - far inside it. A job itself is never
+	 *  dropped: state(), progress(), error() and quality() keep answering for it, so
+	 *  a collected id does not turn into "no such job".
+	 */
+	static constexpr int MaxRetainedResults = 16;
+	static constexpr qint64 DefaultResultRetentionBytes = 512LL * 1024 * 1024;
 
 signals:
 	void jobStarted(int jobId);

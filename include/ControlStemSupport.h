@@ -184,8 +184,13 @@ LMMS_EXPORT bool stemWriteResult(int jobId,
  *  them as tracks (`stem.tracks_create`) rather than as files. Same validation
  *  as stemWriteResult(), and the same instance ledger: false with a typed
  *  message when \a jobId was never issued by this surface, and false when the
- *  job exists but has not COMPLETED. The buffers are shared and immutable, so a
- *  returned StemSet can be handed straight to SampleClips (StemTypes.h:62-64).
+ *  job exists but has not COMPLETED. A job that DID complete can still have no
+ *  buffers left: the engine retains finished results only while they fit its
+ *  budget and always keeps the newest (StemJobManager.h,
+ *  DefaultResultRetentionBytes), so an older job answers with that sentence
+ *  rather than with audio it no longer holds. The buffers are shared and
+ *  immutable, so a returned StemSet can be handed straight to SampleClips
+ *  (StemTypes.h:62-64).
  */
 LMMS_EXPORT bool stemTakeResult(int jobId, StemSet* stems, QString* error);
 
