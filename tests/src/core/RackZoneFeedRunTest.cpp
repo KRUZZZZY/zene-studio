@@ -436,21 +436,28 @@ private slots:
 		// The pool is really free: a 33rd one-shot is voiced and plays out in the same period, and that does
 		// not bring the first note back to life - its mark names THIS pool for its own generation, so the
 		// first note stays silent and takes no voice (a per-voice record table would have lost its record).
-		NotePlayHandle* third = startNote(m_track, kHeldFirstKey + RackZoneInputs::VoiceCount + 1);
-		QVERIFY(third != nullptr);
-		QVERIFY2(inputs.playVoice(RackZoneFeed::noteOf(third, fpp), one, out.data()),
+		NotePlayHandle* thirtyThird = startNote(m_track, kHeldFirstKey + RackZoneInputs::VoiceCount);
+		QVERIFY(thirtyThird != nullptr);
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		QVERIFY2(inputs.playVoice(RackZoneFeed::noteOf(thirtyThird, fpp), one, out.data()),
 			"the pool serves a 33rd one-shot once the spent samples released their voices");
+		QVERIFY(out.front()[0] > 0.0f);
 		QCOMPARE(inputs.busyVoices(), 0);
+		inputs.endPeriod();
 		std::fill(out.begin(), out.end(), SampleFrame{});
 		RackZoneNote firstSpent = notes.front();
 		firstSpent.framesPlayed += fpp;
 		QVERIFY2(!inputs.playVoice(firstSpent, one, out.data()),
 			"the first note stays silent after another note took its voice and finished too");
-		for (const SampleFrame& frame : out) { QCOMPARE(frame[0], 0.0f); }
+		for (const SampleFrame& frame : out)
+		{
+			QCOMPARE(frame[0], 0.0f);
+			QCOMPARE(frame[1], 0.0f);
+		}
 		QCOMPARE(inputs.busyVoices(), 0);
 
 		// The next note is voiced, and keeps its voice: the spent samples released theirs.
-		NotePlayHandle* next = startNote(m_track, kHeldFirstKey + RackZoneInputs::VoiceCount);
+		NotePlayHandle* next = startNote(m_track, kHeldFirstKey + RackZoneInputs::VoiceCount + 1);
 		QVERIFY(next != nullptr);
 		QVERIFY2(inputs.playVoice(RackZoneFeed::noteOf(next, fpp), longSample, out.data()),
 			"a note finds a voice once the samples that ran out released theirs");
