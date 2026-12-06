@@ -179,15 +179,22 @@ QJsonArray resolvedState(const Track* track)
 	QJsonArray resolved;
 	if (track == nullptr) { return resolved; }
 	const TakeLaneModel& model = track->takeLanes();
+	const std::vector<Clip*>& clips = track->getClips();
 	for (const TakeLaneSegment& seg : model.segments())
 	{
 		QJsonObject entry = segmentState(seg);
+		f_cnt_t frame = 0;
 		int lane = 0;
 		// ONE lookup for both questions (which take clip, which source frame):
 		// the model's takeAt() is the same lookup resolveSource() uses, so the
 		// reported binding and the engine's own resolution cannot disagree.
-		Clip* take = model.takeAt(track->getClips(), seg.beginTick, &lane);
-		if (take == nullptr)
+		// The slipped tick a take reads is the MODEL's addition, done in a wider
+		// type and refused outside the tick range (addSlipToTick()): a loaded
+		// composite may overlap, so the slip that applies to this tick can be
+		// another segment's, and forming beginTick + sourceOffset here would
+		// overflow int for its INT_MAX slip (cluster new-p9-72).
+		Clip* take = model.takeAt(clips, seg.beginTick, &lane);
+		if (take == nullptr || !model.resolveSource(clips, seg.beginTick, &frame, nullptr))
 		{
 			entry.insert(QStringLiteral("status"), QStringLiteral("unresolved"));
 			entry.insert(QStringLiteral("clip"), QJsonValue());
@@ -197,8 +204,7 @@ QJsonArray resolvedState(const Track* track)
 		}
 		entry.insert(QStringLiteral("status"), QStringLiteral("bound"));
 		entry.insert(QStringLiteral("clip"), takeClipId(take));
-		entry.insert(QStringLiteral("frame"),
-			static_cast<double>(take->sourceFrameAt(TimePos(seg.beginTick + seg.sourceOffset))));  // slipped (E2)
+		entry.insert(QStringLiteral("frame"), static_cast<double>(frame));
 		resolved.append(entry);
 	}
 	return resolved;

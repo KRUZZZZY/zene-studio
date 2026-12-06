@@ -49,6 +49,7 @@
 #include "ControlEdit.h"
 #include <QDomElement>
 #include <QFile>
+#include <QJsonArray>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -56,6 +57,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "Clip.h"
@@ -479,6 +481,65 @@ private slots:
 		// Near the end the slipped read runs off the take: unresolved, not guessed at.
 		QVERIFY(model.takeAt(track->getClips(), length - 20) == nullptr);
 		QVERIFY(!model.resolveSource(track->getClips(), length - 20, &frame, &lane));
+	}
+
+	//! Cluster new-p9-72: the state report must not add a segment's slip to its tick in int.
+	//! A loaded composite may overlap (loadSettings() keeps overlapping segments apart, and
+	//! no authoring path can paint one), so the take a segment's first tick resolves to can
+	//! be ANOTHER segment's, carrying that segment's slip - a non-negative int from 0 to
+	//! INT_MAX (readNonNegativeInt). The frame reported is the one the engine reads at that
+	//! tick; adding beginTick + sourceOffset here overflowed int for the overlapping
+	//! segment's INT_MAX slip and reported a negative tick's frame instead.
+	void theStateReportDoesNotOverflowALoadedSlipsTick()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		const int length = clips[0]->length().getTicks();
+		QVERIFY(length > 100);
+
+		QDomDocument doc;
+		QDomElement lanes = doc.createElement(QStringLiteral("takelanes"));
+		const auto addLane = [&doc, &lanes](int id, int index) {
+			QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+			lane.setAttribute(QStringLiteral("id"), id);
+			lane.setAttribute(QStringLiteral("index"), index);
+			lanes.appendChild(lane);
+		};
+		const auto addSegment = [&doc, &lanes](int begin, int end, int lane, int slip) {
+			QDomElement seg = doc.createElement(QStringLiteral("z:segment"));
+			seg.setAttribute(QStringLiteral("begin"), begin);
+			seg.setAttribute(QStringLiteral("end"), end);
+			seg.setAttribute(QStringLiteral("lane"), lane);
+			seg.setAttribute(QStringLiteral("slip"), slip);
+			lanes.appendChild(seg);
+		};
+		addLane(9101, 0);
+		addLane(9102, 1);
+		addSegment(0, length, 0, 0);
+		addSegment(length / 2, length / 2 + 10, 1, std::numeric_limits<int>::max());
+		model.loadSettings(lanes);
+		QCOMPARE(model.segments().size(), std::size_t{2});
+		QCOMPARE(model.segments()[1].sourceOffset, std::numeric_limits<int>::max());
+
+		// The overlap's first tick resolves to lane 0 at slip 0 (the first segment covering
+		// it), so that take, unslipped, is what plays there - and what the report must say.
+		const int begin = model.segments()[1].beginTick;
+		f_cnt_t played = 0;
+		QVERIFY(model.resolveSource(track->getClips(), begin, &played, nullptr));
+		QCOMPARE(played, clips[0]->sourceFrameAt(TimePos(begin)));
+		QVERIFY(played > 0);
+
+		const QJsonArray resolved = control::resolvedState(track);
+		QCOMPARE(static_cast<int>(resolved.size()), 2);
+		for (const QJsonValue& entry : resolved)
+		{
+			QCOMPARE(entry.toObject().value(QStringLiteral("status")).toString(), QStringLiteral("bound"));
+			QCOMPARE(entry.toObject().value(QStringLiteral("clip")).toString(), control::takeClipId(clips[0]));
+		}
+		QVERIFY(!control::takeClipId(clips[0]).isEmpty());
+		QCOMPARE(resolved[1].toObject().value(QStringLiteral("frame")).toDouble(), static_cast<double>(played));
 	}
 
 	//! 0.5.0 E2: a MIDI take is gated per note and has no slipped read, so a
