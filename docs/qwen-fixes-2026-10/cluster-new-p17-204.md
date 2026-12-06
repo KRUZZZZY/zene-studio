@@ -120,8 +120,8 @@ the committed regression test detects this defect and is not vacuous.
    (`waveform::loadGraph`, cited above), and `decode` validates before allocating. I re-checked every
    product caller of both `setSamples` overloads (a content search for `setSamples(` under `plugins/`
    plus a read of `Xpressive`): the remaining one-argument callers take in-memory graphs or the 200-element local
-   array in `setDefaultShape`, never file bytes. Xpressive's own loader keeps its separate
-   size-checked path. Siblings: MultitapEcho, FreeBoy, Vibed, BitInvader, Xpressive and
+   array in `setDefaultShape`, never file bytes. Xpressive's loader calls the same `waveform::loadGraph`
+   for `W1sample`/`W2sample`/`W3sample` (`plugins/Xpressive/Xpressive.cpp:265-267`). Siblings: MultitapEcho, FreeBoy, Vibed, BitInvader, Xpressive and
    DynamicsProcessor are all migrated (`dfff5c0f1c`) and covered by the same test.
 4. **No collateral damage.** Valid data loads bit-for-bit: `bundledPresetsRoundTripExactly` asserts
    identical float values for ≥100 bundled graphs and no diagnostic; `GraphWaveformLoadTest`'s first
