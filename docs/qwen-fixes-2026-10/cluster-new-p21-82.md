@@ -148,27 +148,84 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/k
 
 ## Self-check
 
-Filled in after running `submit_check.py` on the committed tree (see the
-commit that carries this report); answers below name the evidence for each
-item the checker raises:
+Answers to the ASK items from `submit_check.py` (run on the committed tree,
+`.../logs/submit-check-1.log`: RESULT: PASS - submit, with six `?` items):
 
-- Verdict word first line: `FIXED` - this file's first line.
-- Regression test fails without the fix and passes with it: test-5.log
-  EXIT=8 (patch reversed) vs test-6.log EXIT=0 (patch applied), same binary
-  target and test file in both runs.
-- No `QSKIP`/`QEXPECT_FAIL`/skip added; both new slots are plain QVERIFY/
-  QCOMPARE with no sleeps, wall-clock or races (the intervening create is a
-  direct synchronous Mixer call).
-- No collateral damage: project-load ids unchanged (explicit ids preserved,
-  `VcaGroupTest` save/load round trip passes in test-3.log); the only
-  behaviour change is which id the next *automatic* group gets.
-- Realtime/undo: no new allocation/lock/log on any audio path; undo stays
-  one recorded step; no control commands added (feature_check fork-sources
-  and all-sources-reproduce PASS).
-- Registration: no new product or test files (Mixer.h/Mixer.cpp are already
-  registered upstream-modified; ControlCommandsVca.cpp is already in
-  fork-sources); feature_check RESULT: PASS, EXIT=0 (feature-check-1.log,
-  rerun on the final source in feature-check-2.log, also EXIT=0).
+1. **Regression test fails without the fix, passes with it.** Procedure 4b
+   above: with `fix.patch` reverse-applied, `test-5.log` EXIT=8 (both new
+   slots FAIL); with it applied, `test-6.log` EXIT=0. Same test file, same
+   target, only the three product files differ between the runs.
+2. **Deterministic, no timing/races.** No sleeps or wall-clock anywhere in
+   the new slots. The seam is a direct synchronous
+   `Mixer::createVcaGroup` call between `vca.remove` and `control.undo`
+   (the unjournalled allocation path), and every value asserted (ids, gain
+   0.5/0.75, member count) is set explicitly by the slot itself.
+3. **Fix at the cause, complete across callers/siblings.** Cause is id
+   reuse in `Mixer::createVcaGroup`, fixed there
+   (`src/core/Mixer.cpp:1272-1301`, counter at `include/Mixer.h:902-906`).
+   Every production caller of `createVcaGroup` was checked: `vca.create`
+   (automatic id - now monotonic), `restoreGroup` (explicit snapshot id -
+   now renumber-on-collision with shared undo/redo state,
+   `src/core/ControlCommandsVca.cpp:125-161,249-275`), `vca.create` redo
+   (explicit id - now declines typed on collision,
+   `src/core/ControlCommandsVca.cpp:189-205`), and `Mixer::loadSettings`
+   (explicit file id with duplicate fallback at
+   `src/core/Mixer.cpp:3214-3221`, unchanged apart from the fallback now
+   drawing a never-reused id). No other production caller allocates group
+   ids (GUI group creation goes through `vca.create`).
+4. **No collateral damage.** Old projects load exactly as before: explicit
+   file ids are preserved and advance the counter, so a saved
+   `<vcagroup id="N">` still loads as `vca-N` - proven by the
+   `VcaGroupTest` save/load round trip and the `vca-0` load assertions,
+   both passing (test-3.log). The only behaviour change is which id the
+   next *automatic* group receives. The one limit added, id exhaustion at
+   `INT_MAX` returning `nullptr`, cannot be hit by legitimate callers short
+   of two billion groups in one group-set lifetime, and an explicit
+   `INT_MAX` id from a file is still accepted once
+   (`src/core/Mixer.cpp:1296-1299`).
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable - the
+   verdict is FIXED, a real defect (evidence under "Verdict: REAL" above).
+6. **Sibling commands, one by one** (the checker lists: vca.assign,
+   vca.color_members, vca.create, vca.edit_fade, vca.edit_move,
+   vca.edit_slip, vca.edit_split, vca.edit_trim, vca.get_state, vca.list,
+   vca.remove, vca.rename, vca.set_gain, vca.set_links, vca.set_mute):
+   - `vca.create`, `vca.remove`: fixed directly - allocation (item 3),
+     restore renumber + shared undo/redo state, create-redo decline.
+   - `vca.rename`: resolves the group by id at undo time
+     (`src/core/ControlCommandsVca.cpp:358-370`); monotonic ids are exactly
+     the invariant that makes by-id resolution sound, so it needs no change.
+   - `vca.assign`, `vca.set_gain`, `vca.set_mute` (and their unlisted
+     siblings set_solo/unassign/track_add/track_remove in the same files):
+     resolve the live group by id at command time and mutate
+     properties/membership, allocating no ids; their undo steps are
+     property/membership restores on that resolved group. Unaffected except
+     that the id they resolve is now stable for the group set's lifetime.
+   - `vca.set_links` (nest half): its apply step resolves by id at undo
+     time (`src/core/ControlCommandsVcaNest.cpp:68`); same reasoning.
+   - `vca.color_members` (mixer-tools half): reads live groups by id and
+     paints members; allocates no ids. Unaffected.
+   - `vca.edit_move`, `vca.edit_fade`, `vca.edit_slip`, `vca.edit_split`,
+     `vca.edit_trim`: resolve the group once, then operate on clips/tracks;
+     their undo is clip/track checkpoints, not group re-creation.
+     Unaffected - and covered by ControlVcaEditGroupsTest /
+     ControlVcaLockedEditsTest passing in test-3.log/test-4.log.
+   - `vca.list`, `vca.get_state`: reads; they report whatever ids exist,
+     monotonic or explicit, unchanged.
+   Suites proving the siblings above still pass are in test-3.log
+   (ControlVcaCommandsTest incl. the two new slots, ControlVcaEditGroupsTest,
+   ControlVcaNestTest, VcaGroupTest, MixerToolsTest) and test-4.log
+   (ControlVcaLockedEditsTest, VcaStripViewTest).
+7. **Realtime/undo/registration** (from the brief's definition of done):
+   nothing new allocates, locks, waits or logs on the audio thread
+   (`createVcaGroup` is control-thread only and adds one int increment to
+   the scan it already did); undo stays one recorded step; no control
+   commands added - feature_check fork-sources and all-sources-reproduce
+   PASS (`.../logs/feature-check-2.log`, EXIT=0 on the final source). No new
+   product or test files: `Mixer.h`/`Mixer.cpp` are already registered
+   upstream modifications and `ControlCommandsVca.cpp` is already in
+   fork-sources, so no registration list changes were needed.
+8. **No skips added:** neither new slot uses `QSKIP`, `QEXPECT_FAIL` or any
+   skip; both run unconditionally on this platform.
 
 ## Other findings
 
