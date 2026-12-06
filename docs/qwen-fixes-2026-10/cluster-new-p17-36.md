@@ -28,8 +28,8 @@ The save itself now asks every registered project section whether the file it is
 refuses before the document is built:
 
 - `include/ProjectSection.h:61` - one new virtual with a safe default:
-  `QString saveTargetRefusal(const QString& target) const { return QString(); }`. All 19 existing sections
-  inherit the default, so nothing else can refuse a save.
+  `QString saveTargetRefusal(const QString& target) const { return QString(); }`. Every other registered section
+  inherits the default (22 registration sites in the tree), so nothing else can refuse a save.
 - `src/core/ControlCommandsSubprojects.cpp:118-131` - `SubprojectSection::saveTargetRefusal` refuses a target
   that is one of its links; re-saving the session's OWN file is explicitly allowed, so a file an older build
   already wrote with a self-link stays saveable instead of becoming read-only. Helpers
@@ -102,7 +102,7 @@ RESULT: PASS
 - **The fix is at the cause and complete; every caller and sibling checked.**
   - Add-time sibling: `containsThisProject` (src/core/ControlCommandsSubprojects.cpp:205-210) and its other caller `refreshSubproject` are unchanged and still refuse a self-link where they can see one - the save hook is the only place that can see an untitled session's future path.
   - Both save paths reach the new check: `project.save` (src/core/ControlCommandsProjectFiles.cpp:289) and `Song::guiSaveProjectAs` (src/core/Song.cpp:2746-2775) call `Song::saveProjectFile`, as do `BounceInPlace.cpp:202`, `CollabSessionSync.cpp:174`, `ControlCommandsAlternatives.cpp:154`, `ControlCommandsDocuments.cpp:255`, `ControlCommandsHandoff.cpp:219`, `ControlCommandsMasteringRun.cpp:215`, `ControlCommandsProject.cpp:460` - each writes a temporary or an explicit target, and each now either succeeds as before or surfaces `saveRefusal()` (CollabSessionSync:176, Handoff:221 already do; project.save's `refusalOf` does).
-  - Every `ProjectSection` subclass: 19 others inherit the default `QString()`, so they cannot refuse a save; only the subprojects section names files.
+  - Every `ProjectSection` subclass: all the other registered sections inherit the default `QString()`, so they cannot refuse a save; only the subprojects section names files.
   - GUI path: `MainWindow::guiSaveProjectAs` (src/gui/MainWindow.cpp:2170) already reports a false return as "Project NOT saved." via `handleSaveResult`, the same treatment the existing partial-load refusal gets. No src/gui file changed, so no GUI harness/screenshot is part of this fix; the reason itself is in `Song::saveRefusal()` and in `project.save`'s error message.
 - **No collateral damage.** The loop is skipped for every project without links (default empty answer) and the check is exact-match only, so no other caller is limited: a linked session still saves under any other name (`aSubprojectLinkedSessionStillSavesUnderAnotherName`), and a file an older build wrote with a self-link still loads and re-saves (`aProjectAnOlderBuildSavedWithASelfLinkIsStillSaveable`). Rebuilt and green: `ProjectSectionTest`, `SessionSubSceneTest` (2/2, `test-6-family.log` EXIT=0), `ProjectContainerSaveTest`, `PartialLoadTest`, `LibraryProjectsTest` (3/3, `test-6b-save-family.log` EXIT=0) - the same binaries' assertions are untouched. Not verified here: a Windows/macOS build (`fileIdentity` uses `QFileInfo`/`QDir` only; the comparison is exact, so a differently-cased spelling of the same file on a case-insensitive filesystem is not caught - the same property the pre-existing `samePath` cycle check has).
 - **Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE**, so that item does not apply.
