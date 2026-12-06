@@ -102,8 +102,9 @@ byte copy taken before the edit reported identical (`RESTORED_MATCHES_FIXED=YES`
 2. **Determinism.** The tests inject their inputs: a synthetic `TakeLaneModel`, a
    `QDomElement` carrying `begin=1`, `end=2`, `lane=0`, `slip=std::numeric_limits<tick_t>::max()`
    loaded through `loadSettings()`, and the integer tick `1` passed to `takeAt()` /
-   `resolveSource()`. No clock, sleep, thread, file timing or random value is involved; the
-   whole binary ran in 1110 ms (RED) and 630 ms (GREEN).
+   `resolveSource()`. No clock, sleep, thread, file timing or random value is involved. The
+   RED binary reported `1110ms` for its own run (`test-2.log`); the GREEN ctest run took
+   `0.65 sec` (`test-3.log`), process start plus the same binary.
 3. **Cause and completeness.** The cause is the 32-bit `tick + slip`. Every site in the
    product that adds a slip to a tick inside the take-lane model now goes through the
    checked helper: `canSelect()` (`TakeLane.cpp:379`), `resolveSource()` (`:545`, used at
