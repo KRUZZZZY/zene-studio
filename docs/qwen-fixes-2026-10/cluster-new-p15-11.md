@@ -119,7 +119,7 @@ The fff searches quoted above were run through the session's code-search tool ag
   `ControlCommandsArrangement.cpp:239` (`song` capture), and the channel-endpoint handling of the
   same family in `ControlCommandsFeedback.cpp:185-201` (already persistent-id based).
 - **No collateral damage:** no product file, project data or save path changed; gates report
-  `0 changed files` besides this report.
+  this report is the only changed file (`gates-2.log`: 1 changed file).
 - **FALSE-POSITIVE evidence:** `include/Engine.h:66-69`, `src/core/Engine.cpp:47,71,74,99,120,129`,
   `include/ProjectJournal.h:116`, `include/Engine.h:133-139`, `src/core/main.cpp:1952,1961-1964,1972,1976`,
   `src/core/ControlCommandsUndo.cpp:51-54`, `src/core/ProjectJournal.cpp:136`.
