@@ -31,8 +31,10 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPointer>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include "CommandListDialog.h"
 #include "CommandLists.h"
@@ -41,6 +43,7 @@
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "HelpTasks.h"
+#include "ListTable.h"
 #include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "ShellCommandMenus.h"
@@ -99,6 +102,72 @@ QAction* presetAction(QMenu* menu, const QString& id)
 	}
 	return nullptr;
 }
+
+/*! Watches the row menu a page opens - `openRowMenu` builds a stack `QMenu` and runs `exec()`, a nested
+ *  event loop, so from outside that call the menu's own Show event is the seam that sees it while it is up.
+ *  It records what owns the menu at that moment, optionally destroys a widget as the window closing would,
+ *  and ends the loop on the loop's next pass (never from inside the show itself, which runs before the
+ *  loop starts). */
+class RowMenuWatch : public QObject
+{
+public:
+	RowMenuWatch(const QWidget* page, QWidget* destroy = nullptr, const QString& shot = QString())
+		: m_page(page), m_destroy(destroy), m_shot(shot) {}
+
+	bool seen() const { return m_seen; }
+	//! Whether the stack menu was still there the instant the watched widget was destroyed.
+	bool survived() const { return m_survived; }
+	//! What owned the stack menu while `exec()` ran: "nothing", else the owner's class name.
+	QString owner() const { return m_owner; }
+
+protected:
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		auto* menu = qobject_cast<QMenu*>(watched);
+		if (menu == nullptr || event->type() != QEvent::Show) { return false; }
+		if (menu->accessibleName() != QStringLiteral("Shortcut actions")) { return false; }
+		m_seen = true;
+		m_menu = menu;
+		const QObject* parent = menu->parent();
+		m_owner = parent == nullptr ? QStringLiteral("nothing")
+			: parent == m_page ? QStringLiteral("the page")
+			: QString::fromLatin1(parent->metaObject()->className());
+		if (m_destroy != nullptr)
+		{
+			delete m_destroy;  // the window goes away with the menu open
+			m_survived = !m_menu.isNull();
+		}
+		if (m_menu.isNull()) { return false; }
+		const QString shot = m_shot;
+		QTimer::singleShot(0, menu, [menu, shot] {
+			// The menu is up now: the product's own window.screenshot sees what a user sees. A window
+			// manager would have given the popup the focus; the offscreen platform keeps the main window
+			// active, so there the menu is rendered by the same grab() the command ends in.
+			if (!shot.isEmpty())
+			{
+				if (menu->windowHandle() != nullptr) { menu->windowHandle()->requestActivate(); }
+				const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+					{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+				const bool ofMenu = QApplication::activeWindow() == menu;
+				if (!ofMenu) { menu->grab().save(shot, "PNG"); }
+				qInfo() << "row menu capture:" << (ofMenu ? "window.screenshot" : "grab fallback") << taken.ok
+					<< taken.result.value(QStringLiteral("width")).toInt()
+					<< taken.result.value(QStringLiteral("height")).toInt();
+			}
+			menu->close();
+		});
+		return false;
+	}
+
+private:
+	const QWidget* m_page = nullptr;
+	QWidget* m_destroy = nullptr;
+	QString m_shot;
+	QPointer<QMenu> m_menu;
+	bool m_seen = false;
+	bool m_survived = false;
+	QString m_owner;
+};
 
 } // namespace
 
@@ -263,6 +332,55 @@ private slots:
 		QVERIFY(page.isVisible());
 		QTest::keyClick(&page, Qt::Key_Escape);
 		QVERIFY(!page.isVisible());
+	}
+
+	//! new-p9-426: `openRowMenu` builds its menu on the stack, and `exec()` runs a nested event loop: the
+	//! page, or the window it lives in, can be destroyed while that loop runs. A QObject parent deletes
+	//! its children, so the stack menu must have none - else it is deleted under `exec()` and once more by
+	//! its own destructor. `ZENE_SHORTCUTS_ROW_MENU_SHOT` names a PNG of the open menu, rendered by the
+	//! product's own window.screenshot; unset, nothing is captured and the case stays hermetic.
+	void theRowMenuIsNotOwnedByThePage()
+	{
+		QMenuBar bar;
+		QMenu* file = bar.addMenu(QStringLiteral("&File"));
+		file->addAction(QStringLiteral("&Save"))->setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
+		ShortcutsPage page(&bar);
+		auto* table = page.findChild<ListTable*>();
+		QVERIFY2(table != nullptr, "the page has no list to open a row menu from");
+		table->setCurrentCell(0, 0);
+		RowMenuWatch watch(&page, nullptr, qEnvironmentVariable("ZENE_SHORTCUTS_ROW_MENU_SHOT"));
+		qApp->installEventFilter(&watch);
+		// The Menu key: ListTable::rowMenuRequested, then the page's openRowMenu, then exec().
+		QTest::keyClick(table, Qt::Key_F10, Qt::ShiftModifier);
+		qApp->removeEventFilter(&watch);
+		QVERIFY2(watch.seen(), "the row menu never opened");
+		QVERIFY2(watch.owner() == QStringLiteral("nothing"),
+			qPrintable(QStringLiteral("the stack row menu is owned by %1: destroying it under exec() deletes "
+				"the stack object").arg(watch.owner())));
+	}
+
+	//! new-p9-426, the finding's own scenario: the page is destroyed while the row menu's `exec()` loop
+	//! runs. The stack menu outlives the page, and the page is not touched once the loop returns.
+	void theRowMenuOutlivesThePageThatOpenedIt()
+	{
+		QMenuBar bar;
+		QMenu* file = bar.addMenu(QStringLiteral("&File"));
+		file->addAction(QStringLiteral("&Save"))->setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
+		auto* page = new ShortcutsPage(&bar);
+		auto* table = page->findChild<ListTable*>();
+		QVERIFY2(table != nullptr, "the page has no list to open a row menu from");
+		// The list calls exec(): the page must not take it down while the menu's loop unwinds through it.
+		table->setParent(nullptr);
+		table->setCurrentCell(0, 0);
+		RowMenuWatch watch(page, page);
+		qApp->installEventFilter(&watch);
+		QTest::keyClick(table, Qt::Key_F10, Qt::ShiftModifier);
+		qApp->removeEventFilter(&watch);
+		QVERIFY2(watch.seen(), "the row menu never opened");
+		QVERIFY2(watch.owner() == QStringLiteral("nothing"),
+			qPrintable(QStringLiteral("the stack row menu is owned by %1").arg(watch.owner())));
+		QVERIFY2(watch.survived(), "the page took the stack row menu down with it");
+		delete table;
 	}
 
 	//! Q050-202: the manual has setup guidance for the three supported readers and links the
