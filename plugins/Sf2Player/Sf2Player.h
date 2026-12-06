@@ -272,6 +272,14 @@ public slots:
 	//! @return the number of events the queue holds afterwards.
 	int fillNoteEventQueueForTest();
 
+	//! Test seam for the layered-note regression: runs the per-note pitch update
+	//! for a note whose FluidSynth note id is `voiceId`, adding
+	//! `deltaSemitones` to every voice that id names. FluidSynth counts note ids
+	//! from zero, so this is the only way a test can reach an id above the signed
+	//! range - the case where a signed voice-list filter names every playing
+	//! voice instead of the note's own.
+	void applyPitchForVoiceIdForTest(qulonglong voiceId, double deltaSemitones);
+
 private:
 	void playImpl(std::span<SampleFrame> out) override;
 	void playNoteImpl(NotePlayHandle* nph, std::span<SampleFrame> out) override;

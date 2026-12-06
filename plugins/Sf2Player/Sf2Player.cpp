@@ -957,6 +957,21 @@ int Sf2Instrument::fillNoteEventQueueForTest()
 
 
 
+
+void Sf2Instrument::applyPitchForVoiceIdForTest( qulonglong voiceId, double deltaSemitones )
+{
+	if( m_synth == nullptr ) { return; }
+
+	// The note has applied nothing yet, so the update writes the whole
+	// difference on top of whatever the voices of that id already carry.
+	Sf2PluginData note{};
+	note.voiceId = static_cast<unsigned int>( voiceId );
+	note.hasVoices = true;
+	applyPitchToNoteVoices( note, static_cast<float>( deltaSemitones ) );
+}
+
+
+
 void Sf2Instrument::playNoteImpl(NotePlayHandle* _n, std::span<SampleFrame>)
 {
 	if( _n->isMasterNote() || ( _n->hasParent() && _n->isReleased() ) )
@@ -1126,9 +1141,13 @@ void Sf2Instrument::applyPitchToNoteVoices( Sf2PluginData& note, float pitch ) n
 #else
 	const auto voices = static_cast<fluid_voice_t**>(_alloca(poly * sizeof(fluid_voice_t*)));
 #endif
-	// The id selects exactly the voices this note's note-on created, so a newer
-	// note on the same key is never touched.
-	fluid_synth_get_voicelist( m_synth, voices, poly, static_cast<int>( note.voiceId ) );
+	// FluidSynth reads the filter as a signed id and takes a negative one as
+	// "every playing voice", while the note id is unsigned: converting a high
+	// id to int would hand back the whole synth, and the conversion itself is
+	// implementation-defined once the id leaves the signed range. The list is
+	// taken unfiltered and the voices are matched by their own unsigned id, so
+	// only the voices this note's note-on created are ever touched.
+	fluid_synth_get_voicelist( m_synth, voices, poly, -1 );
 	for (int i = 0; i < poly && voices[i]; ++i)
 	{
 		if (fluid_voice_get_id(voices[i]) != note.voiceId) { continue; }

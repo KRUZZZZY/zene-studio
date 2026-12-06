@@ -12,10 +12,12 @@
  * This case builds a SoundFont whose preset layers six voices onto every key,
  * plays one note, panned hard right and bent half a semitone up, and asks
  * FluidSynth for the note's voices after the note-on period and one update
- * period: every one of them must carry both. It is deterministic - no timing,
- * no randomness, no sleeps - and it reads the voices through FluidSynth's own
- * public API, so it measures what the player asks the synth to play rather than
- * the way it stores it.
+ * period: every one of them must carry both. A second case drives the update
+ * with a FluidSynth note id above the signed range, which a signed voice-list
+ * filter reads as "every playing voice": no voice of another note may move.
+ * Both are deterministic - no timing, no randomness, no sleeps - and they read
+ * the voices through FluidSynth's own public API, so they measure what the
+ * player asks the synth to play rather than the way it stores it.
  *
  * The companion file is deliberate: the SF2 player's realtime test is at the
  * 500-code-line limit of tests/file-length-gate.sh, and this case needs its own
@@ -106,13 +108,27 @@ auto voicesNotPannedRight(fluid_synth_t* synth, int key) -> int
 #endif
 
 
-//! The note's own pitch offset, half a semitone, as the per-note detuning the
+//! The note's own pitch offset in semitones, as the per-note detuning the
 //! player reads back through NotePlayHandle::currentDetuning().
-auto halfSemitone() -> std::shared_ptr<lmms::DetuningHelper>
+auto detuned(float semitones) -> std::shared_ptr<lmms::DetuningHelper>
 {
 	auto detuning = std::make_shared<lmms::DetuningHelper>();
-	detuning->automationClip()->recordValue(lmms::TimePos{0}, 0.5f);
+	detuning->automationClip()->recordValue(lmms::TimePos{0}, semitones);
 	return detuning;
+}
+
+
+//! True when `key` is sounding and every one of its voices plays `semitones`
+//! above its own pitch.
+auto everyVoicePlays(fluid_synth_t* synth, int key, float semitones) -> bool
+{
+	const auto voices = noteVoices(synth, key);
+	if (voices.empty()) { return false; }
+	for (auto* voice : voices)
+	{
+		if (std::abs(fluid_voice_gen_get(voice, GEN_COARSETUNE) - semitones) >= 0.001f) { return false; }
+	}
+	return true;
 }
 
 
@@ -190,6 +206,7 @@ class Sf2PlayerNoteVoiceTest : public QObject
 private slots:
 	void initTestCase();
 	void everyVoiceOfALayeredNoteFollowsTheNote();
+	void aHighVoiceIdDoesNotReachOtherNotes();
 };
 
 
@@ -235,7 +252,7 @@ void Sf2PlayerNoteVoiceTest::everyVoiceOfALayeredNoteFollowsTheNote()
 	// The note is panned hard right and bent half a semitone up: both are the
 	// note's own, and both have to reach every voice the preset makes for it.
 	const lmms::Note note{lmms::TimePos{static_cast<lmms::tick_t>(noteFrames)}, lmms::TimePos{0},
-		Key, lmms::volume_t(100), lmms::PanningRight, halfSemitone()};
+		Key, lmms::volume_t(100), lmms::PanningRight, detuned(0.5f)};
 	lmms::NotePlayHandle handle{fixture.track.get(), 0, noteFrames, note, nullptr, -1,
 		lmms::NotePlayHandle::Origin::MidiClip};
 
@@ -257,6 +274,83 @@ void Sf2PlayerNoteVoiceTest::everyVoiceOfALayeredNoteFollowsTheNote()
 	QVERIFY2(allocations == 0,
 		qPrintable(QStringLiteral("the note's update allocated %1 time(s) on the audio thread")
 			.arg(allocations)));
+}
+
+
+void Sf2PlayerNoteVoiceTest::aHighVoiceIdDoesNotReachOtherNotes()
+{
+	// FluidSynth reads the voice-list filter as a signed id and takes a negative
+	// one as "every playing voice". A note id is unsigned and FluidSynth counts
+	// ids from zero, so an id above the signed range is the case where a signed
+	// conversion would hand back the whole synth and a pitch update would move
+	// notes it was never asked about. The ids are only reachable by injection, so
+	// this case drives the player's own update with a chosen id.
+	sf2test::Sf2Fixture fixture;
+	if (!fixture.create())
+	{
+		// The player module is only built where FluidSynth is available.
+		return;
+	}
+
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+	const QString fontPath = directory.filePath(QStringLiteral("layered.sf2"));
+	QVERIFY2(sf2test::writeLayeredSoundFont(fontPath, LayerCount),
+		"the layered soundfont could not be written");
+
+	const auto frames = lmms::Engine::audioEngine()->framesPerPeriod();
+	std::vector<lmms::SampleFrame> buffer(static_cast<std::size_t>(frames));
+	const std::span<lmms::SampleFrame> span{buffer};
+
+	QVERIFY(QMetaObject::invokeMethod(fixture.instrument.get(), "openFile", Qt::DirectConnection,
+		Q_ARG(QString, fontPath)));
+	fixture.instrument->play(span);
+	fluid_synth_t* synth = fixture.synth();
+	QVERIFY2(synth != nullptr, "the player has no synth to play");
+
+	// Two sounding notes, each with an offset of its own, so a pitch update that
+	// reached the wrong voices would be visible on the other note.
+	constexpr int FirstKey = 60;
+	constexpr int SecondKey = 64;
+	const auto noteFrames = static_cast<lmms::f_cnt_t>(frames * 8);
+	const lmms::Note firstNote{lmms::TimePos{static_cast<lmms::tick_t>(noteFrames)}, lmms::TimePos{0},
+		FirstKey, lmms::volume_t(100), lmms::DefaultPanning, detuned(0.5f)};
+	const lmms::Note secondNote{lmms::TimePos{static_cast<lmms::tick_t>(noteFrames)}, lmms::TimePos{0},
+		SecondKey, lmms::volume_t(100), lmms::DefaultPanning, detuned(-0.5f)};
+	lmms::NotePlayHandle first{fixture.track.get(), 0, noteFrames, firstNote, nullptr, -1,
+		lmms::NotePlayHandle::Origin::MidiClip};
+	lmms::NotePlayHandle second{fixture.track.get(), 0, noteFrames, secondNote, nullptr, -1,
+		lmms::NotePlayHandle::Origin::MidiClip};
+
+	for (int period = 0; period < 2; ++period)
+	{
+		fixture.instrument->playNote(&first, span);
+		fixture.instrument->playNote(&second, span);
+		fixture.instrument->play(span);
+	}
+	QVERIFY2(everyVoicePlays(synth, FirstKey, 0.5f), "the first note does not play its own offset");
+	QVERIFY2(everyVoicePlays(synth, SecondKey, -0.5f), "the second note does not play its own offset");
+
+	// The control: an update that names the first note's own id reaches exactly
+	// that note. The id is FluidSynth's, read back from the sounding voices.
+	const auto firstVoices = noteVoices(synth, FirstKey);
+	QVERIFY2(!firstVoices.empty(), "the first note started no voice");
+	const auto firstVoiceId = fluid_voice_get_id(firstVoices.front());
+	QVERIFY(QMetaObject::invokeMethod(fixture.instrument.get(), "applyPitchForVoiceIdForTest",
+		Qt::DirectConnection, Q_ARG(qulonglong, static_cast<qulonglong>(firstVoiceId)),
+		Q_ARG(double, 0.5)));
+	QVERIFY2(everyVoicePlays(synth, FirstKey, 1.0f), "the update missed the voices of its own note");
+	QVERIFY2(everyVoicePlays(synth, SecondKey, -0.5f), "the update reached another note");
+
+	// The case itself: an id above the signed range matches no voice of the
+	// synth, so the update must leave both notes exactly as they are.
+	QVERIFY(QMetaObject::invokeMethod(fixture.instrument.get(), "applyPitchForVoiceIdForTest",
+		Qt::DirectConnection, Q_ARG(qulonglong, static_cast<qulonglong>(0x80000007ull)),
+		Q_ARG(double, 0.75)));
+	QVERIFY2(everyVoicePlays(synth, FirstKey, 1.0f),
+		"an id above the signed range moved the first note's voices");
+	QVERIFY2(everyVoicePlays(synth, SecondKey, -0.5f),
+		"an id above the signed range moved another note's voices");
 }
 
 
