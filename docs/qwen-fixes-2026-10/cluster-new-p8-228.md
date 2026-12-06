@@ -25,7 +25,9 @@ A forward seek is one period with a much larger `positionTicks`, and nothing res
   `Song::setPlayPos` only writes the timeline ticks (`include/Song.h:372-379`); it does not touch the scheduler;
 - the session clock follows the transport when it runs: `src/core/SessionScheduler.cpp:431-435`
   (`m_positionTicks = snapshot.positionTicks`), so the next period sees the jumped position;
-- the only reset of the scheduler is a project clear, `src/core/Song.cpp:1876` (`m_sessionScheduler.reset()`).
+- no seek path resets the scheduler: its two production callers are a project clear
+  (`src/core/Song.cpp:1876`, `m_sessionScheduler.reset()`) and a transition batch too large for the command
+  queue (`src/core/SessionTransitions.cpp:98-103`), neither of them the transport.
 
 The product contract is "while held it **starts over at every grid line**" (`docs/SESSION-SCHEDULER.md:120`). With a
 position of 1000 and a bar grid of 192, the old helper set `startedTick = 192` — a line four bars in the past — and
