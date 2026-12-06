@@ -45,6 +45,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QStringList>
 #include <QPixmap>
 #include <QToolTip>
@@ -73,6 +74,7 @@
 #include "LcdSpinBox.h"
 #include "LedCheckBox.h"
 #include "LfoController.h"
+#include "ProjectJournal.h"
 #include "TempoSyncBarModelEditor.h"
 #include "TempoSyncKnob.h"
 #include "TempoSyncKnobModel.h"
@@ -473,6 +475,65 @@ private slots:
 		QTest::keyClick(&knob, Qt::Key_Space);
 		QCOMPARE(parent.keys, QList<int>{Qt::Key_Space});  // not taken: the transport still has it
 		QCOMPARE(model.value(), 99.f);
+	}
+
+	//! cluster 1405: a keyboard edit is one undo step. FloatModelEditorBase::keyPressEvent
+	//! steps through AutomatableModel::setValue()/incValue(), which checkpoints before
+	//! writing (the journal default), so each press - arrow, Page, Home, End - pushes
+	//! exactly one journal step and Undo walks them back one at a time. A press that
+	//! cannot change the value (already at the maximum) pushes none, and neither does
+	//! a key the knob does not take (Space).
+	void keyboardEditsAreUndoableOneStepEach()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f, nullptr, QStringLiteral("Cutoff"));
+		KeyCatcher parent;
+		Knob knob(KnobType::Bright26, &parent);
+		knob.setModel(&model);
+		parent.show();
+		knob.setFocus();
+
+		auto* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(true);
+		const QScopeGuard restoreJournalling([journal, wasJournalling] { journal->setJournalling(wasJournalling); });
+		const int depth = journal->undoDepth();
+
+		QTest::keyClick(&knob, Qt::Key_Up);
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), depth + 1);
+		QTest::keyClick(&knob, Qt::Key_PageUp);
+		QCOMPARE(model.value(), 61.f);
+		QCOMPARE(journal->undoDepth(), depth + 2);
+		QTest::keyClick(&knob, Qt::Key_Home);
+		QCOMPARE(model.value(), 0.f);
+		QCOMPARE(journal->undoDepth(), depth + 3);
+		QTest::keyClick(&knob, Qt::Key_End);
+		QCOMPARE(model.value(), 100.f);
+		QCOMPARE(journal->undoDepth(), depth + 4);
+
+		QTest::keyClick(&knob, Qt::Key_Up);  // at the maximum: no change, no step
+		QCOMPARE(model.value(), 100.f);
+		QCOMPARE(journal->undoDepth(), depth + 4);
+		QTest::keyClick(&knob, Qt::Key_Space);  // not the knob's key: passes on
+		QCOMPARE(journal->undoDepth(), depth + 4);
+
+		journal->undo();  // End
+		QCOMPARE(model.value(), 0.f);
+		journal->undo();  // Home
+		QCOMPARE(model.value(), 61.f);
+		journal->undo();  // PageUp
+		QCOMPARE(model.value(), 51.f);
+		journal->undo();  // Up
+		QCOMPARE(model.value(), 50.f);
+		QCOMPARE(journal->undoDepth(), depth);
+
+		journal->redo();  // Up again
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), depth + 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+		QCOMPARE(journal->undoDepth(), depth);
 	}
 
 	void lcdFloatWheelHonorsInvertedDirection()
