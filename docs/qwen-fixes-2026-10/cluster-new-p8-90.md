@@ -68,8 +68,8 @@ JournallingObject nor saved, so it is outside what the class asserts.
 plug-in's flat output, and `Vst3BusMapTest::testOutputBusesKeepInactiveOnes`
 (`tests/src/plugins/Vst3BusMapTest.cpp:130-141`) pins that an inactive aux bus keeps `-1` until the host
 activates it. `plugin.output_buses`'s `active` field reports that layout
-(`src/core/ControlCommandsPluginBuses.cpp:70-80`), and the command says so itself: "'active' is false for a
-VST3 aux bus the plug-in keeps off until it is routed" (`:118-121`).
+(`src/core/ControlCommandsPluginBuses.cpp:96-107`), and the command says so itself: "'active' is false for a
+VST3 aux bus the plug-in keeps off until it is routed" (`:138-141`).
 
 **(d) The host contract is one-way by design, so there is no captured value to put back.**
 `include/InstrumentOutputBuses.h:73-74`: "Asked to activate bus @a bus; true when the host did (it reports
@@ -157,7 +157,7 @@ Nothing was changed. For the record, the callers of `InstrumentOutputBuses::rout
 (`createChannelFor`) and `:273` (the create-channels undo), `src/core/InstrumentOutputBuses.cpp:242`
 (`loadSettings`) and the tests' `cleanup()`. The sibling `plugin.output_buses_create_channels` activates
 buses through the same one-way hook and its undo likewise leaves them active; its row
-(`ControlReversibilityTableClapInstrument.cpp:81-86`) is unchanged. CLAP and LV2 instruments set no enable
+(`ControlReversibilityTableClapInstrument.cpp:81-85`) is unchanged. CLAP and LV2 instruments set no enable
 hook, so they have no activation to restore (section 3(d)).
 
 **ASK: No collateral damage: old projects and saved data still load as before...**
@@ -178,11 +178,11 @@ that names a limit of its inverse).
 
 ## Other findings
 
-- The per-call transaction message for a route (`src/core/ControlCommandsPluginBuses.cpp:200-206`, the
+- The per-call transaction message for a route (`src/core/ControlCommandsPluginBuses.cpp:201-207`, the
   `transactionPayload` mechanism string) does not repeat the row's activation caveat, so an agent that
   reads only the undo record is not told; the contract row is. Left unchanged here.
 - `plugin.output_buses_create_channels` activates buses through the same hook, and its row
-  (`src/core/ControlReversibilityTableClapInstrument.cpp:81-86`) names the channels it deletes but not the
+  (`src/core/ControlReversibilityTableClapInstrument.cpp:81-85`) names the channels it deletes but not the
   buses it leaves active. Same documentation shape as the row this finding quotes; not changed here.
 - In this build tree `InstrumentLatencyPdcTest` and `Vst3ChunkProbeTest` are registered by ctest but not
   built (log 009: `Not Run`, "Unable to find executable"), so they could not be run. Not a regression:
