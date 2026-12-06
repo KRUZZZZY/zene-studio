@@ -1,158 +1,179 @@
-FALSE-POSITIVE
+FIXED
 
-# cluster new-p9-80 — "Device IDs can change between listing and loading"
+# cluster new-p9-80 — Device IDs can change between listing and loading
 
-Finding: `src/core/ControlDeviceVst3.cpp:91-92`, `src/core/ControlDeviceClap.cpp:96-98`
-— each catalogue query rescans the plug-in directory while `dev-<n>` addresses the current
-catalogue index, so an ID a client holds can name a different device after the directory changes.
+Real, and fixed. A `dev-<n>` id that was handed out and then re-pointed at another
+device by a catalogue refresh is now refused (typed `refused`) by every consumer,
+instead of loading the device that took its place.
 
-## Verdict and why
+## The bug, at the cited lines
 
-The mechanics the finding describes are what the code does, and I confirmed both halves this
-session. They are also the *published contract* of the `dev-<n>` family, not a deviation from it:
+The catalogue is rebuilt on every query from the live plug-in directory
+(`discoverCatalogue()`, `src/core/ControlDeviceCatalogue.cpp:287-311`, joined by
+`controlVst3DeviceEntries`/`controlClapDeviceEntries`/… at `:305-309`), and an id
+is resolved as `catalogue.at(index)` (`src/core/ControlDeviceCatalogue.cpp:328-355`).
+`plugin.load` hands the client's string to that resolver (`src/core/ControlCommandsPlugin.cpp:312`),
+`plugin.list` stamps the current index as the id (`:130`, `:145`), so after a refresh
+`dev-11` can name a different class and `plugin.load` silently built that other device.
+I reproduced exactly that before changing anything: with the regression in place and
+the fix reverted, `plugin.load dev-11` (the id of `…/mda/Ambience`) **succeeded** and
+loaded `…/mda/Bandisto` — see `test-9-red.log` and the RED step below.
 
-* `plugin.list` — the command description a client reads before it ever asks for an ID — says the
-  ID is an index and not an identity: "each with a dev-<n> id that is deterministic for the binary.
-  dev-<n> is a catalogue index, not a persisted project id"
-  (`src/core/ControlCommandsPlugin.cpp:96-97`).
-* `control.id_contract` publishes the same classification as data, not prose: the `dev-` family is
-  `persistence: "catalogue"`, `document: "not a document identity: build catalogue selector"`, and
-  the whole surface reports `index_derived: 1`
-  (`src/core/ControlCommandsIdContract.cpp:162-168`, `:174`).
-* Resolution is exactly what that says: `controlDeviceById` builds the catalogue afresh and picks
-  `catalogue.at(index)` (`src/core/ControlDeviceCatalogue.cpp:204-224`). Nothing anywhere stores a
-  `dev-<n>`; it is a selector against the catalogue of the moment.
-* Rebuilding is deliberate: the same file states the property it buys — "a VST3 class appears here
-  exactly when the browser would offer it, and it disappears when the bundle does"
-  (`src/core/ControlDeviceVst3.cpp:37-40`). A cached or frozen catalogue would break that, i.e. a
-  "stable ID" fix would change behaviour outside the bug (definition of done 4).
-* With the environment unchanged the catalogue is deterministic, which is the guarantee the
-  product actually makes and tests: discovery walks `pluginpaths::searchDirs()` in list order and
-  every directory through `QDir::entryInfoList` (name-sorted, no `QDir::Unsorted`), recursively
-  (`plugins/Vst3Effect/Vst3SubPluginFeatures.cpp:65-84`,
-  `plugins/ClapEffect/ClapSubPluginFeatures.cpp:67-87`); built-ins are `std::sort`ed by name
-  (`src/core/ControlDeviceCatalogue.cpp:100-105`); LADSPA comes from `getSortedPlugins()`
-  (`:127-139`). `tests/src/core/ControlDeviceCatalogueTest.cpp:197-199` states the guarantee
-  ("Two calls must agree") and `catalogueOrderIsDeterministic` asserts it
-  (`tests/src/core/ControlDeviceCatalogueTestParts1.h`/`Parts2.h`), together with
-  `builtinDevicesAreListedWithTheirCatalogueFields`, which asserts the entry at `dev-<n>` is the
-  entry `plugin.list` published at `dev-<n>` — listing and loading cannot disagree inside one
-  catalogue.
-* The hazard cannot reach saved data: `dev-<n>` is never written into a project. The document
-  stores the device's own key (`src/core/ControlDeviceCatalogue.cpp:250-253`: "what a saved project
-  stores in the plug-in key"), and the stable-ids gate asserts the file carries no catalogue
-  selector (`tests/control-stable-ids-slice2.py:4-8`, `:61-65`, `:245-265`).
-* A client that does hold an ID across a rescan is not blind: `plugin.load` replies with the device
-  it resolved and the module it loaded (`device`, `plugin`, `display_name` —
-  `src/core/ControlCommandsPlugin.cpp:184-187` for an effect, `:247-250` for an instrument), so a
-  mismatch is observable in the same reply.
+## The fix
 
-The two fixes the finding proposes are both out of scope for a bug fix here:
+* **Record what is handed out.** `controlDeviceCatalogue()` (the one function every
+  id producer calls: `plugin.list`, the device picker, the command form, preset and
+  script lookups) now records the catalogue it returns
+  (`src/core/ControlDeviceCatalogue.cpp:315-326`, `controlDeviceCataloguePublish` at `:356-361`,
+  state at `:56-104`). The resolver uses the private `discoverCatalogue()` instead, so
+  a load can never publish away the mismatch it is checking for.
+* **Refuse a moved id.** `controlDeviceById()` compares the entry it resolves with the
+  entry recorded at that index and, when they name different devices, fails with
+  `refused` ("'dev-11' names 'X' (lv2) … and names 'Y' (lv2) now: the catalogue
+  changed since that listing - call plugin.list again and load the id it returns"):
+  `:350`, refusal at `:117-147`, identity compare at `:106-115`, published lookup at `:95-104`.
+  An index beyond the recorded catalogue is refused the same way; a device that is
+  simply gone keeps the existing typed `not_found` (`:338-344`).
+* **No record, no check.** Before anything hands a catalogue out, an id resolves exactly
+  as it did (a Lua script's own `dev-<n>` reference, a unit test). Where a listing did
+  happen, the id is checked.
+* Declarations: `include/ControlDeviceSupport.h:114-130` (publish + test seam).
+* Registry: all eight `dev-<n>` consumers go through `controlDeviceById` and inherit the
+  refusal — `plugin.load` (`src/core/ControlCommandsPlugin.cpp:312`), `plugin.organise`
+  (`ControlCommandsPluginOrganise.cpp:69`), rack layers (`ControlCommandsRackLayers.cpp:165`),
+  track presets (`ControlCommandsTrackPresets.cpp:126`), Lua (`ScriptDawEdit.cpp:169`),
+  GUI plugin actions (`src/gui/ControlCommandsPluginActions.cpp:157`), effect rack
+  (`src/gui/EffectRackView.cpp:263`), plus the tests. No command, schema, description or
+  snapshot changed.
 
-1. "Keep IDs stable across catalogue refreshes" — this is the opposite of the documented promise
-   that an uninstalled plug-in disappears from `plugin.list` (`ControlDeviceVst3.cpp:37-40`) and of
-   the fact that the catalogue is derived from the live environment. It would also change what
-   `plugin.load` accepts (entries that no longer exist).
-2. "Reject stale IDs using a catalogue generation" — no generation exists anywhere in the tree
-   (no `catalogueGeneration`/epoch symbol; a session-wide grep for one returns nothing), and the
-   surface is stateless request/response: there is no per-client state in which to remember which
-   catalogue a client saw. Making it work means a new field on `plugin.list`'s result and a new
-   argument on `plugin.load` — a new client-visible handshake, i.e. a feature that moves the
-   command surface (and its snapshot canary), which the brief forbids for a bug fix. The existing
-   index contract already tells clients to re-list.
+## The regression
 
-So the described behaviour is the intended, published contract; the finding's premise — that the
-ID is promised to name one device for the life of a client — is not what the product promises.
-Verdict: **FALSE-POSITIVE**. No product code changed.
+Three slots in the existing catalogue test (`tests/src/core/ControlDeviceCatalogueTestParts2.h:268`,
+`:297`, `:329`; declared at `ControlDeviceCatalogueTest.cpp:252`, `:257`, `:262`), driven through
+`ControlRegistry::invoke` like any client:
 
-## What I verified by running it
+| slot | drives | asserts |
+|---|---|---|
+| `staleIdIsRefusedAfterTheCatalogueChanges` | lists, swaps the two catalogue entries the id named, resolves the id the client holds | refused, `refused` kind, message names both devices |
+| `staleIdCannotBeLoadedOntoATrack` | the same, then `plugin.load` with the held id on a track | not ok, `refused`, and the target is unchanged (chain size, instrument) |
+| `unchangedIdsStillResolveAfterTheCatalogueChanges` | swaps devices *after* the held one, then resolves and loads `dev-0` | still resolves, `plugin.load` still succeeds |
 
-Two catalogue builds in one process agree, and `plugin.list` and `plugin.load` address the same
-entry by index — the catalogue test family passes on this branch (exit 0, below). I did not try to
-mutate the plug-in directory at runtime: the brief forbids setting `LMMS_PLUGIN_DIR` (it leaks into
-`PluginScanCacheTest`), so the "environment changed" half is established from the code (index
-resolution at `ControlDeviceCatalogue.cpp:204-224`; the fresh scan at
-`ControlDeviceVst3.cpp:91-92`, `ControlDeviceClap.cpp:96-97`) rather than by driving a directory
-change.
+The seam is `controlDeviceCatalogueSetSourceForTest()` (`include/ControlDeviceSupport.h:129-130`,
+`ControlDeviceCatalogue.cpp:363-367`): the test injects the catalogue instead of the build's
+discovery, so "the plug-in directory changed" is one list swap. No filesystem, no clock,
+no sleep, no thread; the pair is chosen from the catalogue's own loadable devices of one
+kind and format (an LV2 pair in this build, so the wrong-load half really instantiates:
+`qInfo` in the log names `…/mda/Ambience` and `…/mda/Bandisto`). Cleanup is an RAII
+guard, so a failed check cannot leave the injected catalogue behind.
 
-Siblings checked (all resolve `dev-<n>` through the one function, so the semantics are uniform and
-none needs a change): `plugin.load` (`src/core/ControlCommandsPlugin.cpp:312`),
-`plugin.organise` (`src/core/ControlCommandsPluginOrganise.cpp:69`), rack layer create
-(`src/core/ControlCommandsRackLayers.cpp:165`), track-preset place
-(`src/core/ControlCommandsTrackPresets.cpp:126`), the Lua `dev-<n>` reference
-(`src/core/ScriptDawEdit.cpp:169`), the GUI plugin actions
-(`src/gui/ControlCommandsPluginActions.cpp:157`) and the effect rack's device load
-(`src/gui/EffectRackView.cpp:263`). Every one of them asks the catalogue of the moment.
-
-## Commands run, with EXIT codes
+## Commands run, with EXIT codes (all in `.../new-p9-80.r2/logs`)
 
 ```
-cmake --build /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-80/build \
-  --target ControlDeviceCatalogueTest -j4 > .../logs/build-1.log 2>&1; echo EXIT=$?
-  -> EXIT=0   (log ends: "Linking CXX executable ControlDeviceCatalogueTest", "Built target ...")
+cmake --build build --target ControlDeviceCatalogueTest zene -j4 > logs/build-8.log 2>&1
+  -> BUILD_EXIT=0
+./build/tests/ControlDeviceCatalogueTest staleIdIsRefusedAfterTheCatalogueChanges \
+    staleIdCannotBeLoadedOntoATrack unchangedIdsStillResolveAfterTheCatalogueChanges > logs/test-7-green.log
+  -> TEST_EXIT=0   ("Totals: 5 passed, 0 failed, 0 skipped")
+ctest -R "^ControlDeviceCatalogueTest$" --output-on-failure (from build/tests) > logs/test-8-family.log
+  -> CTEST_EXIT=0  ("1/1 Test #87 ... Passed", "100% tests passed")
 
-cd .../build/tests && ctest -R "^ControlDeviceCatalogueTest$" --output-on-failure > .../logs/test-1.log 2>&1; echo EXIT=$?
-  -> EXIT=0   ("1/1 Test #87: ControlDeviceCatalogueTest ....... Passed 1.25 sec", "100% tests passed out of 1")
+# step 4b — prove the test catches the bug
+git diff -- src/core/ControlDeviceCatalogue.cpp > logs/fix.patch
+  -> PATCH_EXIT=0
+git apply -R logs/fix.patch
+  -> REVERT_EXIT=0
+cmake --build build --target ControlDeviceCatalogueTest -j4 > logs/build-9-red.log
+  -> RED_BUILD_EXIT=0
+./build/tests/ControlDeviceCatalogueTest <the three slots> > logs/test-9-red.log
+  -> RED_TEST_EXIT=2   ("Totals: 3 passed, 2 failed"; "plugin.load loaded
+                        'http://drobilla.net/plugins/mda/Bandisto', the device that took the id of
+                        'http://drobilla.net/plugins/mda/Ambience'")
+git apply logs/fix.patch
+  -> REAPPLY_EXIT=0
+cmake --build build --target ControlDeviceCatalogueTest -j4 > logs/build-10-green.log
+  -> GREEN_BUILD_EXIT=0
+./build/tests/ControlDeviceCatalogueTest <the three slots> > logs/test-10-green.log
+  -> GREEN_TEST_EXIT=0   ("Totals: 5 passed, 0 failed")
 
-python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
-  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-80 > .../logs/gates-1.log 2>&1; echo EXIT=$?
-  -> EXIT=0   (RESULT: PASS; 8/8 gates PASS, complexity and file-length "no new item in your files")
+# neighbours that resolve or load dev-<n> ids
+cmake --build build --target ControlDeviceVendorTest ControlHostedDeviceCatalogueTest \
+    ClipEffectsTest ScriptDawBindingTest -j4 > logs/build-11-neighbours.log
+  -> BUILD_EXIT=0
+ctest -R "ControlDeviceVendorTest|ControlHostedDeviceCatalogueTest|ClipEffectsTest|ScriptDawBindingTest" \
+    --output-on-failure (from build/tests) > logs/test-11-neighbours.log
+  -> CTEST_EXIT=0   ("100% tests passed out of 4")
 
-python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
-  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-80 new-p9-80 > .../logs/submit-1.log 2>&1; echo EXIT=$?
-  -> EXIT=0   (RESULT: PASS - submit; no FAIL, and the same command re-run after the final commit
-              passes too — both runs are in the log folder)
+python3 .../feature_check.py <worktree> > logs/gates-1.log
+  -> GATES_EXIT=0   (RESULT: PASS, 8/8 gates; complexity and file-length "no new item in your files")
 ```
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-80.r1/logs`. The proof manifest is
-`.../logs/proof.json`: three `code-reference` artifacts and the logs named above.
+An earlier RED run at the test-seam-only commit (`test-4-red-seam-only.log`, "Totals: 3 passed,
+2 failed") is superseded by the 4b run above, which reverts the product diff from the committed
+tree (`fix.patch`) rather than a hand-edited state.
 
-The very first `ctest` attempt (before I built the target) reported `***Not Run` with ctest exit 8
-("Could not find executable .../build/tests/ControlDeviceCatalogueTest"); that run's log was
-overwritten by the successful run above, so it is reported here from the session output only.
+## Test matrix
+
+* **Normal path** — list, resolve, load `dev-0` after an unrelated refresh: resolves and loads
+  (`unchangedIdsStillResolveAfterTheCatalogueChanges`).
+* **Failure path** — the held id re-pointed: refused with `refused` and a message naming both
+  devices (`staleIdIsRefusedAfterTheCatalogueChanges`); the command path refuses before it
+  instantiates and the target is untouched (`staleIdCannotBeLoadedOntoATrack`).
+* **Exhaustion / bounds** — malformed id: `invalid_args`; index past the current catalogue:
+  `not_found`; index inside the current catalogue but past the recorded one: refused
+  (`idMatchesPublishedCatalogue`, `:95-147`); a device that is gone never resolves to its
+  successor.
+* **Reconfiguration** — the refresh is the injected catalogue swap; the real discovery path is
+  unchanged (`discoverCatalogue()` is the previous body of `controlDeviceCatalogue()`), and the
+  earlier round's `catalogueOrderIsDeterministic` / `builtinDevicesAreListedWithTheirCatalogueFields`
+  still pass in the family run.
+* **Audio thread** — nothing added runs there. The catalogue is built and compared on the main
+  thread (`ControlServer` is `QSocketNotifier`-driven) and on the Lua worker
+  (`ScriptEngine.cpp:313-315`); the `std::mutex` guards a `QList` copy for those two threads and is
+  never taken on a render path.
+* **Platforms** — standard C++20 + Qt only (`std::mutex`, `std::lock_guard`, `QList`), no Qt-6-only
+  API, no POSIX path assumption, no filesystem in the regression; the seam works when a build has
+  no VST3/CLAP/LV2 fixture (this build's minimal 7-plugin catalogue is exactly that case).
 
 ## Self-check
 
 * **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-  Not applicable in the usual sense: there is no product change, so there is nothing to revert —
-  the closure is claim-only, and the check records it as such ("claim-only closure: independent QA
-  must verify its cited code/contract"). What backs the claim is the existing regression the
-  contract names: `ControlDeviceCatalogueTest` (which includes `catalogueOrderIsDeterministic` and
-  `builtinDevicesAreListedWithTheirCatalogueFields`) passes on this branch, ctest exit 0, log
-  `test-1.log`. I did not add a test, because the behaviour under test is the documented one and a
-  test asserting "an index names another device after the directory changes" would assert the
-  finding's premise, not a defect.
-* **The test is deterministic: no wall-clock timing, sleeps or races.** `catalogueOrderIsDeterministic`
-  builds `controlDeviceCatalogue()` twice in one process and compares size, name, format and kind;
-  the seam is the catalogue function itself, a pure function of the loaded plugin descriptors, the
-  fixed `pluginpaths::searchDirs()` list and the file system — no clock, no sleep, no thread.
-  `builtinDevicesAreListedWithTheirCatalogueFields` compares `plugin.list`'s JSON against
-  `controlDeviceById` for each built-in, also in-process and synchronous.
-* **The fix is at the cause and complete: every caller and sibling checked.** No fix was made. The
-  completeness check that matters for this verdict is that every consumer of a `dev-<n>` resolves
-  it the same way; the eight call sites are listed above and all go through `controlDeviceById`
-  (`src/core/ControlDeviceCatalogue.cpp:204`), the single resolution path, and the two readers that
-  walk the list directly (`src/core/ControlCommandsDeviceTools.cpp:224`,
-  `src/core/ControlChainPresetSupport.cpp:380`) match on the device's own identity, not on the
-  index — consistent with the contract.
-* **No collateral damage.** `git diff 8e48d6bd35..HEAD --stat` is this report only; no product
-  file, no test and no gate was touched, so old projects and saved data load exactly as before.
-  Nothing new runs on the audio thread, and no undo step or control command was added.
-* **The code or contract that shows FALSE-POSITIVE.** `src/core/ControlCommandsPlugin.cpp:96-97`
-  (published: "dev-<n> is a catalogue index, not a persisted project id"),
-  `src/core/ControlCommandsIdContract.cpp:162-168` and `:174` (published: `dev-` is
-  `persistence: "catalogue"`, `document: "not a document identity: build catalogue selector"`,
-  `index_derived: 1`), and `src/core/ControlDeviceCatalogue.cpp:204-224` (resolution by index into
-  the catalogue of the moment).
+  `RED_TEST_EXIT=2` (`test-9-red.log`: 2 failed, and the load really produced the wrong device)
+  after `git apply -R logs/fix.patch` (`REVERT_EXIT=0`) and a rebuild; `GREEN_TEST_EXIT=0`
+  (`test-10-green.log`: 5 passed, 0 failed) after `git apply logs/fix.patch` (`REAPPLY_EXIT=0`).
+* **The test is deterministic.** The seam is `controlDeviceCatalogueSetSourceForTest()`, an
+  injected catalogue source; "the directory changed" is one `QList` swap in the test, and the
+  assertions are synchronous `ControlRegistry::invoke`/`controlDeviceById` calls. No clock, no
+  sleep, no thread, no filesystem, no network; the swapped pair is chosen from the catalogue
+  itself (`pairOfLoadableDevices`), not from the machine's plug-ins.
+* **The fix is at the cause and complete.** The record is taken at the single hand-out point
+  (`controlDeviceCatalogue()`), and the refusal at the single resolution point (`controlDeviceById()`),
+  so all eight consumers are consistent: `plugin.load`, `plugin.organise`, rack layers, track
+  presets, Lua (`ScriptDawEdit`), the GUI plugin actions, the effect rack, and the tests. Deriving
+  an id from a catalogue and using it straight away (the picker, the command form, the
+  name-to-id GUI resolver) cannot be refused, because that derivation hands the catalogue out
+  first — checked by walking those call sites with fff.
+* **No collateral damage.** The ids, their order, `plugin.list`'s shape, every schema, description
+  and the commands snapshot are untouched; saved projects never store a `dev-<n>`
+  (`src/core/ControlDeviceCatalogue.cpp:250-253`), so old projects load exactly as before. The
+  refusal only fires for an id whose device moved since a catalogue was handed out; the
+  "unchanged id" slot and the four neighbour families (vendor, hosted catalogue, clip effects,
+  script DAW) prove legitimate ids still resolve and load. `ControlDeviceCatalogueTest` 1/1 and
+  the neighbour set 4/4 pass.
+* **The code/contract that shows it is a real bug (and what was false in round 1's claim).**
+  Round 1 argued the index semantics were the published contract; the reviewer is right that a
+  published description does not make a silent wrong load safe. The resolution is index-based
+  (`src/core/ControlDeviceCatalogue.cpp:328-355`) and `plugin.load` reaches it with a client string
+  (`src/core/ControlCommandsPlugin.cpp:312`); the RED run shows the wrong device loaded because of
+  exactly that. The fix keeps the index semantics (so nothing else changes) and makes a moved id
+  detectable and refused.
+* **Siblings in the command files I changed** — I changed no command file: `plugin.list`,
+  `plugin.load`, `plugin.organise` and the rest keep their ids, schemas and descriptions; the
+  behaviour change is in the shared resolver they all call, so they are consistent by construction.
 
 ## Other findings
 
-* Each catalogue query re-runs the VST3/CLAP directory walk, which opens every module to read its
-  factory (`plugins/Vst3Effect/Vst3SubPluginFeatures.cpp:94-118`,
-  `plugins/ClapEffect/ClapSubPluginFeatures.cpp:89-115`). That is a cost on every `plugin.list` /
-  `plugin.load`, not a correctness defect, and caching it would change the "disappears when the
-  bundle does" property. Not changed here.
-* `tests/src/core/ControlDeviceCatalogueTest.cpp:197-198` words the guarantee as "for the life of
-  the binary", while the test compares two calls in one environment. The wording overstates what
-  the test can see once the plug-in directory changes. Not changed here: the brief forbids editing
-  an existing test outside a test-fix job.
+* In this minimal build (7 plug-in modules: clap/vst3/lv2 hosts, patman) `plugin.list` reports the
+  LADSPA valid effects as `loadable: true` while `plugin.load` refuses them with `not_found`
+  ("the ladspaeffect module is not in this build") — the LADSPA manager has the effects but the
+  host module is not built. Pre-existing, unrelated to the stale-id path; not touched here.
+* The round-1 report's FALSE-POSITIVE verdict is withdrawn; it is replaced by this file.
