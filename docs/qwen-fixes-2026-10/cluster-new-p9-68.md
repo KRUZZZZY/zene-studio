@@ -123,6 +123,8 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-68.r1/logs/`.
 | 4b restored build | `cmake --build build --target VideoTrackTest zene -j4` | `4b-build-with-fix.log` | 0 |
 | **4b restored run** | `cd build/tests && ./VideoTrackTest backgroundExtractionDoesNotLandInAnotherProject` | `4b-test-with-fix.log` | **0** (`Totals: 3 passed, 0 failed`) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1.log` | **0** |
+| completion check 1 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-68` | `submit-1.log` | **1** (before the commit: no commit, dirty tree, report and self-check missing, tests uncommitted) |
+| completion check 2 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-68` | `submit-2.log` | **0** (`RESULT: PASS - submit`) |
 
 Gate table (`gate-1.log`):
 
@@ -203,6 +205,28 @@ Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 993ms
 5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
    it."** Not applicable: the verdict is FIXED, and the RED runs above are the proof that the defect was present on
    this branch (`test-red-1.log`, `4b-test-without-fix.log`).
+
+6. **"Sibling commands in the command files you changed - confirm each is consistent with your fix (or say why
+   it is not affected): video.attach, video.clip_add, video.clip_remove, video.detach, video.extract_audio,
+   video.get_state, video.render_frames, video.set_offset, video.window_show."** All nine are registered from
+   `registerVideoCommands` (`src/core/ControlCommandsVideo.cpp:368-402`) except `video.render_frames`
+   (`src/core/ControlCommandsVideoRender.cpp`) and `video.window_show` (`src/gui/VideoWindow.cpp`); only
+   `video.extract_audio` starts a worker, and its schema, description and undo behaviour are unchanged.
+
+   | command | why it is consistent / not affected |
+   | --- | --- |
+   | `video.attach` | synchronous: probe + `recordClips`, one undo step; no worker, no landing |
+   | `video.clip_add` | synchronous: append + `recordClips`; no worker, no landing |
+   | `video.clip_remove` | synchronous: erase + `recordClips`; no worker, no landing |
+   | `video.detach` | synchronous: `recordClips({})`; no worker, no landing |
+   | `video.extract_audio` | the changed command: the synchronous form still decodes and lands in one call (no window); the background form captures `documentIdentity()` and refuses to land in another document, adding nothing and keeping the WAV |
+   | `video.get_state` | read-only (`stateJson`), no edit, no landing |
+   | `video.render_frames` | synchronous: `ControlCommandsVideoRender.cpp` contains no `QThreadPool`, `TaskCenter` or `invokeMethod` (searched); it writes images to the path the caller names and does not touch the project |
+   | `video.set_offset` | synchronous: rewrite one clip + `recordClips`; no worker, no landing |
+   | `video.window_show` | shows the video window (`src/gui/VideoWindow.cpp`), no project state and no landing |
+
+   No sibling gained or lost a command, a schema field or an undo step; the `ControlCommandsSnapshot` canary is
+   unmoved.
 
 Additional checks for this unit's rules:
 
