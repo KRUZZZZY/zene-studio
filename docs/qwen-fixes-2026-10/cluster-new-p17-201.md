@@ -147,8 +147,8 @@ and after the change), 1 skips for a missing fixture (`g4`, no zig).
 
 ## Self-check
 
-1. **Does the regression test fail without the product change and pass with
-   it?** Yes, both directions measured. RED (row 4) and RED after
+1. **ASK: "The regression test FAILS with your product change reverted and
+   PASSES with it (exit codes)."** Yes, both directions measured. RED (row 4) and RED after
    `git apply -R` of the fix (row 8) exit 1 with `paramAtReady = 0` against
    `paramValue = 0.5`; GREEN (rows 5 and 9) exit 0 with the seeded values. The
    reverted patch is the behavioural fix in
@@ -156,11 +156,17 @@ and after the change), 1 skips for a missing fixture (`g4`, no zig).
    `src/wasm/WasmWorker.*` is test instrumentation (it changes no behaviour and
    is not compiled into a release build), so it stays in place to let the test
    run at all - with it reverted the test would not compile, not "fail".
-2. **Is the test deterministic?** Yes - see the argument above (seam before the
+2. **ASK: "The test is deterministic: no wall-clock timing, sleeps or races
+   (name the seam or injected values it uses)."** The seam is
+   `WasmWorker::setModuleReadyTestHook` -> `notifyModuleReadyForTest()`
+   (`src/wasm/WasmWorker.cpp:351`), fired on the pool lane immediately before
+   the `State::Ready` store (`:353`); the injected values are the two model
+   values 0.125 and 0.75. Yes - see the argument above (seam before the
    `Ready` store; the loader is still in its poll loop; no block can be
    submitted while the state is `Loading`). No sleep, no polling, no injected
    timestamp, and nothing depends on how fast the machine is.
-3. **Is the fix at the cause and complete?** The cause is that the worker could
+3. **ASK: "The fix is at the cause and complete: every caller and sibling of
+   what you changed was checked and stays consistent."** The cause is that the worker could
    become ready before it held the models' values. The fix seeds in
    `startWorker()` before `m_worker.start()`. Every caller checked:
    `WasmEffectControls::loadModule()` (:76), `WasmEffectControls::loadSettings()`
@@ -174,7 +180,9 @@ and after the change), 1 skips for a missing fixture (`g4`, no zig).
    unchanged. The `WasmSandboxHost` used by the `wasm.*` commands
    (`src/core/ControlWasmSupport.cpp:96-103`) is a different host with its own
    parameters and is untouched.
-4. **Collateral damage?** `saveSettings()`/`loadSettings()` are unchanged, so
+4. **ASK: "No collateral damage: old projects and saved data still load as
+   before, and any limit or check you added does not hit other callers that
+   legitimately exceed it."** `saveSettings()`/`loadSettings()` are unchanged, so
    saved projects load exactly as before (p2 still passes: it restores
    `module` + eight `<param>` values and renders 0.125 through the gain
    fixture). Nothing was added that can reject a caller: no new limit, no new
@@ -182,13 +190,24 @@ and after the change), 1 skips for a missing fixture (`g4`, no zig).
    eight atomics the worker already owned). Older projects whose element omits
    parameters keep their model defaults, and now the module sees those defaults
    instead of zeros - the reported behaviour and the only changed one.
-5. **Realtime, undo, commands?** No audio-thread path was touched: the seeding
+5. **ASK: "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code
+   (file:line) or the intended contract that shows it."** The verdict is
+   neither, so nothing here shows either of them - the opposite is shown:
+   `plugins/WasmEffect/WasmEffectControls.cpp:76` loads the module and
+   `:85-89` copies the model values into the worker only afterwards, while
+   `src/wasm/WasmWorker.cpp:353` publishes `State::Ready` and `:383` hands the
+   still-zero atomics (`src/wasm/WasmWorker.h:264`, model default `0.5` at
+   `WasmEffectControls.cpp:42`) to the module. The RED run measures it
+   (`harness-test-red-1.log`: `0` where the model says `0.5`). On this branch,
+   before the fix, nothing seeded the worker before the `Ready` store; the
+   finding is not a false positive and it was not already fixed.
+6. **Realtime, undo, commands?** No audio-thread path was touched: the seeding
    and the `stop()`/`start()` calls are control-thread, the seam is
    `LMMS_TESTING`-only and never fires in a release build. No allocation,
    mutex, wait or logging was added to `processImpl()`/`submit()`/`collect()`.
    No control command was added or changed and no undo step moved, so
    `ControlCommandsSnapshot` is untouched.
-6. **Registration and portability.** No new file, so `tests/fork-sources.txt`
+7. **Registration and portability.** No new file, so `tests/fork-sources.txt`
    needs no change, and every edited file is already registered there
    (`plugins/WasmEffect/*`, `src/wasm/WasmWorker.*`,
    `tests/src/wasm/WasmSandboxTest.cpp`); the `fork-sources` and
@@ -196,7 +215,7 @@ and after the change), 1 skips for a missing fixture (`g4`, no zig).
    no Qt-6-only API, no platform-specific code and no new dependency; the seam
    follows the three existing `LMMS_TESTING` seams in the same class, so the
    Qt5/MSVC CI builds compile the same code path.
-7. **Anything not verified here?** The wasm targets are not part of this lane's
+8. **Anything not verified here?** The wasm targets are not part of this lane's
    build tree (`WANT_WASM=OFF`, configure refused), so `ctest -R Wasm` runs 0
    tests (row 11) and the direct harness is the evidence instead. `p5` and `g4`
    cannot pass on this box for reasons that predate the change and are identical
