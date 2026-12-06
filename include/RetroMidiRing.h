@@ -141,10 +141,10 @@ public:
 	bool push(const RetroMidiEvent& event) noexcept
 	{
 		// Publish that this push is under way BEFORE looking at the request, in
-		// the same total order beginSnapshot() publishes its request and reads
-		// this flag (cluster new-p16-188): a request whose read finds this flag
-		// clear is one the load below is guaranteed to see, so every request is
-		// either acknowledged here or waited out by writerIdle().
+		// the same total order beginSnapshot() publishes its request and
+		// writerIdle() reads this flag (cluster new-p16-188): a writerIdle() that
+		// finds it clear is one this load is guaranteed to see, so every request
+		// is either acknowledged here or waited out there.
 		m_pushInFlight.store(true, std::memory_order_seq_cst);
 		if (m_snapshotPending.load(std::memory_order_seq_cst))
 		{
@@ -180,22 +180,29 @@ public:
 	//! Consumer: ask the producer to stop writing while the window is read.
 	//! The producer acknowledges inside its next push(); a push that was already
 	//! under way when this request is published cannot see it, so the request
-	//! records that it has one to wait out (cluster new-p16-188).
+	//! samples the producer's progress BEFORE publishing and writerIdle()
+	//! accepts the request once that progress has moved (cluster new-p16-188).
 	void beginSnapshot() noexcept
 	{
 		m_snapshotEpoch.fetch_add(1, std::memory_order_relaxed);
-		// The store below and the read after it are both sequentially
-		// consistent, paired with the producer's flag store followed by its
-		// pending-flag load in push(): when this read finds no push in flight,
-		// the producer's next store-then-load sees the request. Weaker ordering
-		// leaves a window in which both sides read the other's old value, and
-		// then the request waits for an acknowledgement that never comes.
+		// Sampled before the request is published, and that order is the whole
+		// point: a push that is already under way reads the request as clear,
+		// cannot acknowledge it, and may finish even before anything after the
+		// publish looks at the producer. What such a push cannot do is leave
+		// m_sequence where it was - every push that writes moves it - so this
+		// sample is the evidence that it is over (cluster new-p16-188 round 2:
+		// sampling the in-flight flag AFTER publishing lost exactly that push).
+		m_sequenceAtRequest.store(m_sequence.load(std::memory_order_acquire),
+				std::memory_order_relaxed);
+		// Sequentially consistent, paired with the producer's in-flight store
+		// followed by its pending-flag load in push(): a writerIdle() that finds
+		// no push in flight is then one the producer's next push sees, and a
+		// push that is writing is never invisible to it. Weaker ordering leaves
+		// a window in which both sides read the other's old value.
 		m_snapshotPending.store(true, std::memory_order_seq_cst);
 #ifdef LMMS_TESTING
 		runSnapshotTestHook();
 #endif
-		m_pushInFlightAtRequest.store(m_pushInFlight.load(std::memory_order_seq_cst),
-				std::memory_order_relaxed);
 	}
 
 	//! Consumer: true once the producer has stopped writing for this request -
@@ -206,12 +213,14 @@ public:
 		if (!m_snapshotPending.load(std::memory_order_acquire)) { return false; }
 		const auto epoch = m_snapshotEpoch.load(std::memory_order_relaxed);
 		if (m_writerAck.load(std::memory_order_acquire) == epoch) { return true; }
-		// The producer cannot acknowledge a request its current push never saw.
-		// That push is idle for this snapshot as soon as it is over, and the
-		// next push will observe the pending flag instead of writing, so the
-		// request is satisfied without waiting for another event.
-		return m_pushInFlightAtRequest.load(std::memory_order_relaxed)
-				&& !m_pushInFlight.load(std::memory_order_acquire);
+		if (m_pushInFlight.load(std::memory_order_seq_cst)) { return false; }
+		// No push is writing. A producer that has written since the sample above
+		// was taken is one whose racing push is over: it cannot be asked for an
+		// acknowledgement it never saw, and the next push will observe the
+		// pending flag instead of writing. A ring with no write since the sample
+		// still waits for the acknowledgement, as before.
+		return m_sequence.load(std::memory_order_acquire)
+				!= m_sequenceAtRequest.load(std::memory_order_relaxed);
 	}
 
 	//! Consumer: copy the retained window, oldest first in arrival order, into
@@ -369,12 +378,12 @@ private:
 	std::atomic<std::uint64_t> m_refused{0};
 
 	// The snapshot handshake: the consumer owns the epoch, the pending flag and
-	// the record of whether a push was already under way when it published them;
-	// the producer owns the acknowledgement and the in-flight flag.
+	// the writer progress it sampled when it published them; the producer owns
+	// the acknowledgement and the in-flight flag.
 	alignas(64) std::atomic<std::uint32_t> m_snapshotEpoch{0};
 	std::atomic<std::uint32_t> m_writerAck{0};
 	std::atomic<bool> m_snapshotPending{false};
-	std::atomic<bool> m_pushInFlightAtRequest{false};
+	std::atomic<std::uint64_t> m_sequenceAtRequest{0};
 	//! Producer-owned and on its own line: every push writes it, and the
 	//! handshake line above must not be invalidated per event (cluster
 	//! new-p16-188).

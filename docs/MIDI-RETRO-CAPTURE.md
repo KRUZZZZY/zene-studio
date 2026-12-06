@@ -305,22 +305,26 @@ The writer must be quiesced for the duration of a read — the ring is a single 
 overwrites slots in place, so a live read could tear an element. The handshake keeps all the work on
 the consumer:
 
-1. Consumer (GUI/control thread) publishes `m_snapshotPending = true` (sequentially consistent) and
-   records whether a push is already under way (`m_pushInFlight`), then a deadline.
+1. Consumer (GUI/control thread) samples the writer's progress (`m_sequence`, which every push that
+   writes moves) **before** publishing `m_snapshotPending = true` (sequentially consistent), then a
+   deadline. The order matters: a push that is already under way reads the request as clear and
+   cannot acknowledge it, and it may finish before anything after the publish looks at the writer.
+   What it cannot do is leave `m_sequence` where the sample found it.
 2. Writer (MIDI thread), at the top of `capture(...)`, publishes `m_pushInFlight = true` and then
    loads `m_snapshotPending`; while it is set it **drops** new events (counted in the same
    `m_overwritten` and in a separate `m_pausedDropped`) and writes nothing, then publishes the
-   acknowledgement `m_writerAck = m_snapshotEpoch`. The flag store and the request load are the
-   same two operations in reverse order on the consumer, both sequentially consistent: a request
-   that reads the flag clear is one the writer's load is guaranteed to see, so every request is
-   either acknowledged by the writer or seen as an already-started push (cluster new-p16-188).
+   acknowledgement `m_writerAck = m_snapshotEpoch`. The in-flight store and the request load are the
+   same two operations in reverse order on the consumer (`writerIdle()` reads the flag after the
+   publish), both sequentially consistent: a `writerIdle()` that finds no push in flight is one the
+   writer's load is guaranteed to see, and a push that is writing is never invisible to it (cluster
+   new-p16-188).
 3. Consumer spins (bounded, e.g. a few milliseconds via `QDeadlineTimer`) on `writerIdle()` — true
-   when the writer has acknowledged this epoch, **or** when the push that was already under way
-   when the request was published has finished, because that push cannot acknowledge a request it
-   never saw and the next push will drop rather than write — then reads the slots, then clears
-   `m_snapshotPending`. If the deadline expires it **refuses typed** (`busy`) rather than reading a
-   live ring — the same shape the registry already uses for `ControlErrorKind::Busy`
-   (`include/ControlRegistry.h:56`).
+   when the writer has acknowledged this epoch, **or** when no push is writing and the writer's
+   progress has moved since the sample, because that push cannot acknowledge a request it never saw
+   and the next push will drop rather than write — then reads the slots, then clears
+   `m_snapshotPending`. A ring with no write since the sample still waits for the acknowledgement.
+   If the deadline expires it **refuses typed** (`busy`) rather than reading a live ring — the same
+   shape the registry already uses for `ControlErrorKind::Busy` (`include/ControlRegistry.h:56`).
 
 The window is a bounded memcpy on the consumer and, per event on the MIDI thread, **two
 sequentially consistent atomics (the in-flight marker and the request load), one relaxed load of

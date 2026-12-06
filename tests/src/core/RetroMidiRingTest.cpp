@@ -67,6 +67,18 @@ bool sameEvent(const RetroMidiEvent& left, const RetroMidiEvent& right)
 			&& left.param2 == right.param2 && left.flags == right.flags;
 }
 
+//! Bounded wait for a flag another thread sets: yields, never sleeps and never
+//! consults a clock, so it bounds a hang instead of deciding the outcome.
+bool waitForFlag(const std::atomic<bool>& flag)
+{
+	for (int spin = 0; spin < 2000000; ++spin)
+	{
+		if (flag.load(std::memory_order_acquire)) { return true; }
+		std::this_thread::yield();
+	}
+	return flag.load(std::memory_order_acquire);
+}
+
 } // namespace
 
 
@@ -323,6 +335,69 @@ private slots:
 		QVERIFY(!ring.push(testEvent(1)));  // dropped, and that acknowledges it
 		QVERIFY(ring.writerIdle());
 		QCOMPARE(asNumber(ring.pausedDropCount()), asNumber(1));
+		ring.endSnapshot();
+	}
+
+	//! cluster new-p16-188 (round 2, the review's window): a push reads the old
+	//! pending flag and finishes AFTER the request is published but BEFORE the
+	//! request has finished recording anything about the writer. It acknowledges
+	//! no epoch and no later event arrives - writerIdle() must still become true
+	//! once that push is over, or the snapshot waits forever. Two bounded
+	//! handshakes (no sleep, no clock) put the push's completion inside
+	//! beginSnapshot()'s publication window, which is exactly the ordering the
+	//! round-1 sample of the in-flight flag lost.
+	void SnapshotRacedByAPushThatFinishesWhileTheRequestIsPublished()
+	{
+		RetroMidiRing ring{64};
+		for (std::uint64_t i = 0; i < 4; ++i) { QVERIFY(ring.push(testEvent(i))); }
+
+		struct State
+		{
+			std::atomic<bool> paused{false};    // the push is past its snapshot check
+			std::atomic<bool> release{false};   // the request lets the push write
+			std::atomic<bool> finished{false};  // push() has returned
+		} state;
+
+		RetroMidiRing::setPushTestHook([](void* context)
+		{
+			auto* state = static_cast<State*>(context);
+			state->paused.store(true, std::memory_order_release);
+			while (!state->release.load(std::memory_order_acquire)) { std::this_thread::yield(); }
+		}, &state);
+
+		std::thread producer([&ring, &state]
+		{
+			ring.push(testEvent(4));
+			state.finished.store(true, std::memory_order_release);
+		});
+
+		const bool paused = waitForFlag(state.paused);
+
+		// Runs inside beginSnapshot() after the request is published: it lets
+		// the paused push finish before beginSnapshot() returns.
+		RetroMidiRing::setSnapshotTestHook([](void* context)
+		{
+			auto* state = static_cast<State*>(context);
+			state->release.store(true, std::memory_order_release);
+			waitForFlag(state->finished);
+		}, &state);
+
+		ring.beginSnapshot();
+		RetroMidiRing::setSnapshotTestHook(nullptr, nullptr);
+		RetroMidiRing::setPushTestHook(nullptr, nullptr);
+		producer.join();
+
+		QVERIFY(paused);
+		QVERIFY(state.finished.load(std::memory_order_acquire));
+		// The push never saw the request and acknowledged nothing, and no event
+		// has arrived since - but it is over, so the writer is idle for it.
+		QVERIFY(ring.writerIdle());
+
+		std::vector<RetroMidiEvent> out(8);
+		QCOMPARE(asNumber(ring.copyOut(out.data(), out.size())), asNumber(5));
+		QVERIFY(sameEvent(out[4], testEvent(4)));
+		QCOMPARE(asNumber(ring.refusedSnapshots()), asNumber(0));
+
 		ring.endSnapshot();
 	}
 
