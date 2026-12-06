@@ -94,13 +94,15 @@ race was real, and the branch already carries its fix.
 The window is *inside* `latest()`'s copy loop, and the class has no seam there - the only
 `LMMS_TESTING` seam (`include/TunerTap.h:80-87`) runs inside `setSource()`, before `latest()` is
 entered. A test can therefore only open that window by racing another thread against the copy, which
-the rules forbid (no wall-clock timing, sleeps or races). A test that changes the source between two
-calls proves nothing against the pre-fix code either: the old reader already refused a read *after*
-`setSource()` returned (`m_resetPending` was set), which is why the existing regression
-(`tests/src/core/TunerTapTest.cpp:86-103`) had to drive its push through the `setSource()` seam, and
-why it still passes on both versions. Adding such a test would be a test that proves nothing, so the
-claim rests on the code reference and the commit above. The existing test was not weakened or
-changed.
+the rules forbid (no wall-clock timing, sleeps or races). A test that only changes the source between
+two calls proves nothing: in the pre-fix header `setSource()` stored the source and called `reset()`,
+which set `m_resetPending` before `setSource()` returned (`git show 8c2467bcd8^:include/TunerTap.h`,
+`setSource()` at lines 65-69 calling `reset()` at 68, and `reset()` at line 82), so the old `latest()`
+already refused that read at entry. The
+existing regression (`tests/src/core/TunerTapTest.cpp:86-103`) had to drive a push at the publish
+instant through the `setSource()` seam the fix added, and even that seam cannot open a window inside
+`latest()`'s copy. Adding such a test would be a test that proves nothing, so the claim rests on the
+code reference and the commit above. The existing test was not weakened or changed.
 
 What I did run, to confirm the branch's state is what it says it is: the existing tuner regression
 passes on this tree, and the gates pass (commands and exit codes below).
@@ -120,8 +122,10 @@ passes on this tree, and the gates pass (commands and exit codes below).
   check-namespace, no-tautology, doc-figures, complexity "no new item in your files", file-length
   "no new item in your files").
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5434 > .../logs/submit-0-precommit.log 2>&1; echo EXIT=$?`
-  -> EXIT=1 before the report commit (nothing committed; report missing). Re-run after the commit is
-  in `submit-1-postcommit.log`.
+  -> EXIT=1 before the report commit (nothing committed; report missing), 4 FAIL items. After the
+  report commit `d0394448` the same command returned `RESULT: PASS - submit`, EXIT=0
+  (`submit-1-postcommit.log`); the gates re-run after that commit is `gates-2.log`, EXIT=0, "1
+  changed files", `RESULT: PASS`.
 
 ## Self-check
 
