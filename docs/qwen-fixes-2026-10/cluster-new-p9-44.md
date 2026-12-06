@@ -122,6 +122,8 @@ branch tip again (`git diff HEAD~1 -- tests/src/core/MixerToolsTest.cpp` is empt
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (first run, before the move) | `gates-1.log` | 0 (8/8 PASS) |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-44` (first run) | `submit-1.log` | 1 - the file-length FAIL quoted above |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (after the move) | `gates-2.log` | 0 (8/8 PASS) |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-44` (after the move) | `submit-2.log` | 0 (`RESULT: PASS - submit`) |
+| `git status --porcelain` (after the commits of the test and this report) | `status-1.log`, `status-2.log` | 0, no output - tree clean |
 
 Why `ctest -R Mixer` exited 8 and why it is not a regression: this build tree has only `zene` and the test
 targets I built, so 24 of the 26 matching tests are `***Not Run` ("Could not find executable
