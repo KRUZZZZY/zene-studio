@@ -107,6 +107,7 @@ The fff searches quoted above were run through the session's code-search tool ag
 
 ## Self-check
 
+- **Steps skipped:** no build and no test target was run, because no product file changed; the checks executed are the gates (table above) and the completion check. The verdict rests on the code read in `evidence-2.log` / `evidence-3.log`, not on a binary.
 - **Regression test fails reverted, passes restored:** not applicable to a FALSE-POSITIVE with no
   product change. As argued above, the state the finding needs cannot be constructed through the
   journal (`ControlReversibility.cpp:147-152`, `ProjectJournal.cpp:136`, `main.cpp:1952-1976`), so
