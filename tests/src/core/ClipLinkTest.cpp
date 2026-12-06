@@ -49,6 +49,8 @@
 
 #include <QtTest>
 
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -131,6 +133,39 @@ QJsonObject expressionOfNote(ControlRegistry* registry, const QString& clipId, i
 	const QJsonArray notes = state.result.value(QStringLiteral("notes")).toArray();
 	if (index < 0 || index >= notes.size()) { return {}; }
 	return notes.at(index).toObject();
+}
+
+//! @a count unique clip-<n> ids, in order: a 'clips' argument of a given length.
+QJsonArray uniqueClipIds(int count)
+{
+	QJsonArray ids;
+	for (int i = 0; i < count; ++i) { ids.append(QStringLiteral("clip-%1").arg(i)); }
+	return ids;
+}
+
+//! The clip-link support header as the built tree sees it. A quadratic scan cannot
+//! be told from a linear one by its result, and timing it is flaky, so the reader's
+//! algorithmic contract is pinned as text - the shape RevisionTimelineTest uses for
+//! its own comparison-tag union.
+QString clipLinkSupportSource()
+{
+	const QString path = QDir(QCoreApplication::applicationDirPath())
+		.filePath(QStringLiteral("../../include/ControlClipLinkSupport.h"));
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return QString(); }
+	return QString::fromUtf8(file.readAll());
+}
+
+//! The body of readClipList() in @a source, or an empty string when it is not there.
+QString readClipListBody(const QString& source)
+{
+	const int start = source.indexOf(QStringLiteral("inline bool readClipList("));
+	if (start < 0) { return QString(); }
+	const int bodyStart = source.indexOf(QLatin1Char('{'), start);
+	if (bodyStart < 0) { return QString(); }
+	const int bodyEnd = source.indexOf(QStringLiteral("\n}"), bodyStart);
+	if (bodyEnd <= bodyStart) { return QString(); }
+	return source.mid(bodyStart, bodyEnd - bodyStart);
 }
 
 } // namespace
@@ -253,6 +288,55 @@ private slots:
 			QJsonObject{{QStringLiteral("clips"), QJsonArray{QStringLiteral("clip-3"), QStringLiteral("clip-4")}}},
 			&out, &error));
 		QCOMPARE(out, QVector<QString>({QStringLiteral("clip-3"), QStringLiteral("clip-4")}));
+	}
+
+	// -----------------------------------------------------------------------
+	// 1c. the reader's bound, and the cost of reading one list
+	// -----------------------------------------------------------------------
+
+	/*! A 'clips' list past the reader's bound is refused, and refused BEFORE any
+	 *  id is read. The reader is the only per-entry work a client can amplify:
+	 *  the wire's request-line cap (ControlServer::MaxRequestLineBytes, 1 MiB)
+	 *  still fits tens of thousands of short ids in ONE request, and every id
+	 *  used to be compared against every earlier one. 8192 unique ids is the
+	 *  shape that does it; 64 is the shape a real group has, and it must still
+	 *  be read, so the bound cannot be met by refusing ordinary lists. */
+	void aClipListPastTheBoundIsRefusedBeforeAnyIdIsRead()
+	{
+		ControlResult error;
+		QVector<QString> out{QStringLiteral("clip-7")};
+		QVERIFY2(!control::cliplink::readClipList(
+			QJsonObject{{QStringLiteral("clips"), uniqueClipIds(8192)}}, &out, &error),
+			"a 'clips' list of 8192 unique ids was accepted: the reader has no size bound");
+		QCOMPARE(error.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(out == QVector<QString>{QStringLiteral("clip-7")},
+			"a refused over-long list wrote into the caller's vector");
+
+		// The other side of the same bound: a list a real group can hold is read.
+		ControlResult accepted;
+		QVector<QString> read;
+		QVERIFY2(control::cliplink::readClipList(
+			QJsonObject{{QStringLiteral("clips"), uniqueClipIds(64)}}, &read, &accepted),
+			qPrintable(accepted.errorMessage));
+		QCOMPARE(read.size(), 64);
+	}
+
+	/*! The duplicate check must cost the same for the first id as for the last:
+	 *  a scan of the ids already seen is quadratic in the list length, which is
+	 *  the amplification the finding reports. No wall clock here - the contract
+	 *  pinned is the reader's, not the machine's. */
+	void theClipListDedupeUsesSetMembership()
+	{
+		const QString source = clipLinkSupportSource();
+		QVERIFY2(!source.isEmpty(), "include/ControlClipLinkSupport.h was not readable from the test binary");
+		const QString body = readClipListBody(source);
+		QVERIFY2(!body.isEmpty(), "readClipList() was not found in include/ControlClipLinkSupport.h");
+		QVERIFY2(body.contains(QStringLiteral("QSet<QString>")),
+			"the duplicate check holds the ids in a sequence, not a set");
+		QVERIFY2(!body.contains(QStringLiteral("QStringList seen")),
+			"the duplicate check still scans a QStringList, which is quadratic");
+		QVERIFY2(body.contains(QStringLiteral("seen.insert(")),
+			"the set the duplicate check tests is never populated");
 	}
 
 	// -----------------------------------------------------------------------
