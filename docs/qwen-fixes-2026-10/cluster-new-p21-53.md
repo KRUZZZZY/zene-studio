@@ -88,6 +88,10 @@ the lane's shared build guard, so `cmake --build` was the only way to drive the 
 | 15 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the new test was staged) | `gates-1.log` | **1** - fork-sources and all-sources-reproduce: the recipe derives only tracked paths, and the new test file was untracked |
 | 16 | `git add tests/src/core/RackAddChainUndoTest.cpp tests/CMakeLists.txt tests/fork-sources.txt tests/all-sources.txt include/Rack.h src/core/Rack.cpp src/core/ControlCommandsRack.cpp src/core/ControlDeviceMoves.cpp` | - | 0 |
 | 17 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-2.log` | 0 - `RESULT: PASS`, every gate PASS |
+| 18 | experiment: the identity carry dropped (`current->addChain()` instead of `addChain(token)` at `src/core/ControlDeviceMoves.cpp:182`, everything else fixed), `cmake --build build --target RackAddChainUndoTest -j4` | `build-7.log` | 0 |
+| 19 | `cd build/tests && ctest -R '^RackAddChainUndoTest$' --output-on-failure` without the carry | `test-8-run.log` | **8** - `undoingTheCreationAfterTheRemovalWasUndoneStillEmptiesTheRack` failed (7 passed, 1 failed) |
+| 20 | carry restored (`current->addChain(token)`), `cmake --build build --target zene RackAddChainUndoTest -j4` | `build-8.log`, `test-9.log` | 0 |
+| 21 | `cd build/tests && ctest -R '^RackAddChainUndoTest$' --output-on-failure` after the restore | `test-9-run.log` | 0 - 6 of 6 cases pass |
 
 The wider `ctest -R "Rack|Undo"` run (`test-3.log`, exit 8) is recorded as it happened: 30 of its 35
 entries were `Not Run` because those test binaries are not built in this lane's tree, and the three
@@ -120,7 +124,9 @@ reason unrelated to this change. Run 7 above is the family these files belong to
     `m_parallelChains` (`Rack.cpp:208`, `:228`, `:261`, `:451`).
   - `journalChainRemoval` is the one shared writer of a chain-removal step (`rack.remove_chain`,
     `UndoHonestyStateTest`'s direct call); it answers the same, and its step now also carries the
-    identity.
+    identity. That carry is MEASURED, not assumed: with only that line dropped (`addChain()` instead
+    of `addChain(token)`), the honest-sequence case fails - `ctest` exit 8, `test-8-run.log` - and
+    with it restored the binary is green again (`test-9.log`, exit 0).
   - Siblings the completion check names, from the one command file the diff touches
     (`src/core/ControlCommandsRack.cpp`), each checked against the new field:
     - `rack.add_chain` - the subject of this fix.
@@ -153,7 +159,8 @@ reason unrelated to this change. Run 7 above is the family these files belong to
 - **The completion check itself.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py
   <worktree> new-p21-53` prints every mechanical item PASS (commits, clean tree, report, tests,
   registration, gates) and these ASK items, each answered above and in the sibling list; its last
-  line is `RESULT: PASS - submit`, exit 0 (`submit-1.log`).
+  line is `RESULT: PASS - submit`, exit 0 (`submit-1.log`; re-run after the sibling answers and
+  this section: `submit-2.log`, same result).
 
 ## Other findings
 
