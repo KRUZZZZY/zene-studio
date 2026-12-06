@@ -1861,6 +1861,10 @@ void Song::clearProject()
 									clear();
 	// WF-055: a launcher cell's audio take belongs to the project being closed (no period renders here).
 	m_sessionScheduler.audioRecorder().cancel();
+	// Arrangement Record's queue belongs to the project too (BUGS new-p15-188): the events it holds
+	// name that project's grid cells, its patterns and its audio clips, and retire() below is what
+	// frees those clips - a performance this close destroys must not stay landable with freed pointers.
+	m_sessionScheduler.arrangementRecorder().discard();
 	sessionaudio::retire();  // and the audio cells' clips (freed at the next close: SessionAudioCells.h)
 
 	Engine::audioEngine()->doneChangeInModel();

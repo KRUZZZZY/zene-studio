@@ -91,6 +91,20 @@ SessionArrangementRecorder& recorder() { return Engine::getSong()->sessionSchedu
 //! -6.0206 dB is 0.5 linear, the pair ClipEditsTest's gain conversions assert.
 constexpr double kHalfGainDb = -6.0206;
 
+//! The clip the queued START events name - the buffer the launch published - or nullptr when the
+//! ring carries no audio start. Only the pointer is read: a test that dereferenced it would be the
+//! very read the ring's lifetime contract has to keep safe.
+const SampleBuffer* recordedAudioClip()
+{
+	SessionArrangementRecorder::Event events[SessionArrangementRecorder::Capacity];
+	const std::size_t count = recorder().snapshot(events, SessionArrangementRecorder::Capacity);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		if (events[i].started && events[i].audioClip != nullptr) { return events[i].audioClip; }
+	}
+	return nullptr;
+}
+
 } // namespace
 
 class ControlSessionRecordLandPlaybackTest : public QObject
@@ -197,6 +211,45 @@ private slots:
 		QVERIFY2(copied->clipEdits().hasAudioLoop(), "the landed clip does not loop the region the cell looped");
 		QCOMPARE(copied->clipEdits().audioLoopStart, played.shape.loopStartFrames);
 		QCOMPARE(copied->clipEdits().audioLoopFrames, played.shape.loopLengthFrames);
+	}
+
+	/*! BUGS new-p15-188. A queued event names the audio clip the launch published, and that clip is
+	 *  model-thread storage in SessionAudioCells: a project close retires it and the close AFTER that
+	 *  frees it (SessionAudioCells.h, "Lifetime"). The ring is deliberately not cleared by a scheduler
+	 *  RESET - the performance that just ended is what a land pass needs - but a project close destroys
+	 *  the grid, the patterns and the audio clips a queued event names, so the queue must not survive
+	 *  it. Before the fix the second close freed the buffer while the ring still named it and
+	 *  session.arrangement_record_land read it. Deterministic: the test drives the periods, the launch
+	 *  and the closes itself - no timing, no threads. */
+	void aProjectCloseDropsThePerformanceItsClipsBelongTo()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, m_song));
+		QVERIFY(track != nullptr);
+		QVERIFY(setAudioCell({{QStringLiteral("name"), QStringLiteral("Take")}}));
+		QVERIFY(playOneSpan(192));
+		const SampleBuffer* recorded = recordedAudioClip();
+		QVERIFY2(recorded != nullptr, "the recorder did not tape the launch's clip");
+		QVERIFY2(recorder().pending() == 2, "the launch's start and stop are not both queued");
+		QVERIFY2(sessionaudio::holdsClipForTest(recorded), "the clip cache does not own the clip the ring names");
+
+		// The first close retires this project's clips (it frees the ones the PREVIOUS close retired).
+		m_song->clearProject();
+		QVERIFY2(recorder().pending() == 0,
+			"a project close left queued the performance that the closed project's grid, patterns and "
+			"clips belong to");
+		QVERIFY2(sessionaudio::holdsClipForTest(recorded), "the close already freed the retired clip");
+
+		// ...and the second close frees the buffer those events would have named.
+		m_song->clearProject();
+		QVERIFY2(!sessionaudio::holdsClipForTest(recorded),
+			"the clip is still owned: the buffer was never freed, so this case proves nothing");
+		QVERIFY2(recorder().pending() == 0, "a queued event still names a clip the clip cache has freed");
+
+		// A land on the fresh project refuses instead of reading that buffer.
+		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
+		QCOMPARE(landed.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(landed.errorMessage.contains(QStringLiteral("nothing has been recorded")),
+			qPrintable(landed.errorMessage));
 	}
 
 	//! The other half of the same rule: a cell with nothing set lands a clip with nothing set, so a
