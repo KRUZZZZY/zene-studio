@@ -146,6 +146,50 @@ bool isFiniteMacroTarget(const RackMacroTarget& target)
 	return std::isfinite(target.low) && std::isfinite(target.high) && std::isfinite(target.curve);
 }
 
+/*!
+ * Reads the integer attribute @a name of @a element into @a value.
+ *
+ * True when the attribute is ABSENT - @a fallback then applies, as the
+ * element's own default did - or when it reads as an integer that fits an int;
+ * false when it is there and does not. QString::toInt answers 0 for BOTH an
+ * unreadable value and an overflow, which is why this check exists: chain 0 /
+ * effect 0 is the channel's own first device, a parameter the project never
+ * named. The same reader, under the same name, as RackZones' (RackZones.cpp),
+ * so both halves of a <rack> read alike.
+ */
+bool readIntAttribute(const QDomElement& element, const QString& name, int fallback, int& value)
+{
+	bool converted = false;
+	value = element.attribute(name, QString::number(fallback)).toInt(&converted);
+	return converted;
+}
+
+//! The float twin of readIntAttribute, for a window bound and the curve: a value
+//! that does not read is a FAILURE, not 0.0 - which is a legal low end, so a
+//! silent zero moves the window instead of leaving it alone.
+bool readFractionAttribute(const QDomElement& element, const QString& name, float fallback,
+	float& value)
+{
+	bool converted = false;
+	value = element.attribute(name, QString::number(fallback)).toFloat(&converted);
+	return converted;
+}
+
+//! One persisted <target>, or false when one of its numbers does not read.
+bool readMacroTarget(const QDomElement& element, RackMacroTarget& target)
+{
+	if (!readIntAttribute(element, QStringLiteral("chain"), 0, target.chain)) { return false; }
+	if (!readIntAttribute(element, QStringLiteral("effect"), 0, target.effect)) { return false; }
+	target.parameter = element.attribute(QStringLiteral("parameter"));
+	if (!readFractionAttribute(element, QStringLiteral("low"), 0.0f, target.low)) { return false; }
+	if (!readFractionAttribute(element, QStringLiteral("high"), 1.0f, target.high)) { return false; }
+	if (!readFractionAttribute(element, QStringLiteral("curve"), 0.0f, target.curve))
+	{
+		return false;
+	}
+	return true;
+}
+
 } // namespace
 
 float shapeMacroValue(float value, float curve)
@@ -443,16 +487,13 @@ void RackMacros::loadSettings(const QDomElement& rackElement)
 			targetElement = targetElement.nextSiblingElement(QStringLiteral("target")))
 		{
 			RackMacroTarget target;
-			target.chain =
-				targetElement.attribute(QStringLiteral("chain"), QStringLiteral("0")).toInt();
-			target.effect =
-				targetElement.attribute(QStringLiteral("effect"), QStringLiteral("0")).toInt();
-			target.parameter = targetElement.attribute(QStringLiteral("parameter"));
-			target.low =
-				targetElement.attribute(QStringLiteral("low"), QStringLiteral("0")).toFloat();
-			target.high =
-				targetElement.attribute(QStringLiteral("high"), QStringLiteral("1")).toFloat();
-			target.curve = targetElement.attribute(QStringLiteral("curve"), QStringLiteral("0")).toFloat();
+			// Every number the target carries must READ. An unreadable `chain`
+			// or `effect` used to become 0 by accident - the channel's own
+			// chain, effect 0, a parameter this project never named - and an
+			// unreadable window bound moved the window instead of being
+			// refused. Such a target is dropped, like one whose window is
+			// outside the contract below, rather than guessed at.
+			if (!readMacroTarget(targetElement, target)) { continue; }
 			// A persisted target is loaded only when it is a target this list
 			// could have stored: a fraction pair inside 0..1, a curve inside
 			// -1..1, a chain and an effect index, and a parameter name. A window

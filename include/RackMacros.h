@@ -205,6 +205,10 @@ public:
 	//! Writes one <macro> element per macro, or nothing when there are none.
 	void saveSettings(QDomDocument& doc, QDomElement& rackElement) const;
 	//! Reads the <macro> children of @a rackElement; missing ones leave none.
+	//! A target whose numeric attribute is there and does not READ as a number
+	//! is dropped, and so is one whose window is outside 0..1: 0 is a value, not
+	//! a failure, so loading a malformed number as 0 would silently point the
+	//! target at chain 0 / effect 0 - the channel's own first device.
 	void loadSettings(const QDomElement& rackElement);
 
 private:
