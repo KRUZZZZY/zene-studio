@@ -7,7 +7,7 @@ FIXED
 The finding has two halves, and only one of them was still open on this branch.
 
 - **Overflow (`offset_ticks` outside `tick_t`): ALREADY-FIXED.** `readMarker` refuses an
-  offset outside `tick_t` before the cast (`src/core/ControlCommandsWarp.cpp:197-206`,
+  offset outside `tick_t` before the cast (`src/core/ControlCommandsWarp.cpp:198-206`,
   helper `offsetIsTickRange`, called at `:222`). That was cluster 4027
   (`git show --stat 179a43c973`), whose regression test
   `ControlWarpCommandsTest::setRefusesMarkerOffsetsPastTickRange` still passes here.
@@ -107,17 +107,21 @@ change is needed, which the `fork-sources` gate confirms.
 The root cause is a nested-object argument whose fields the schema subset cannot describe:
 `markersProperty()` declares `items` as a bare object, so every integer field inside a
 marker is the handler's own responsibility, and `readMarker` only half took it (range,
-not integrality). Two narrow consequences, one fixed here, one proposed:
+not integrality). Fixed here: `readMarker` now enforces whole numbers for both fields, at
+the single point both warp verbs read a marker through.
 
-- Fixed: `readMarker` now enforces whole numbers for both fields, at the single point
-  both warp verbs read a marker through.
-- Proposed follow-up (not done here, out of this unit's scope): the same shape exists at
-  `track.drum_rack`, whose `pads` argument is a bare `arrayProperty()`
-  (`src/core/ControlCommandsDrumRack.cpp:420`) and whose handler reads a pad's key with
-  `QJsonValue::toInt()` (`:219 padOf`), which truncates `key: 60.7` to 60 silently. A
-  regression test there would fail today; a shared "whole number" read for nested integer
-  fields, or describing `items.properties` in these two schemas, is the general guard —
-  too broad to slip into this unit without its own evidence.
+The pattern to look for elsewhere is the same one: an argument declared to the schema as a
+bare object or array, whose handler then reads an integer field out of it. The sensible
+general guard is at the schema boundary (`items.properties` describing the marker), but
+widening the schema subset is a change of its own and would tighten every caller at once,
+so it does not belong in this unit. One sibling-shaped case was checked and is NOT the same
+defect: `track.drum_rack` declares `pads` as a bare `arrayProperty()`
+(`src/core/ControlCommandsDrumRack.cpp:420`) but reads a pad's key with
+`QJsonValue::toInt()` (`:219`, `padOf`), and that accessor returns the default when the
+value is not a whole number (Qt 6 docs, `QJsonValue::toInt`: "If type() is not Double or
+the value is not a whole number, the defaultValue will be returned"), so it does not
+truncate — it silently substitutes the default key, which is looser than this group's
+refusal but is not this finding and was left alone.
 
 ## Other findings
 
