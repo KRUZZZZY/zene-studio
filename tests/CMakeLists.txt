@@ -6013,6 +6013,39 @@ target_compile_definitions(EqPeakHandoffTest PRIVATE
 )
 add_dependencies(EqPeakHandoffTest delay)
 
+# Regression test for cluster new-p21-150: EqFader reads the peak meters of the
+# effect controls on MainWindow::periodicUpdate, and the dialog that hosts the
+# fader belongs to the GUI shell, so the controls object can be destroyed with the
+# dialog still open. The widget itself cannot be built here (its constructor asks
+# getGUI()->mainWindow()), so - like EqPeakHandoffTest for this widget's handoff -
+# the test pins the lifetime tie: the controls object is a constructor argument,
+# and the timer slot checks it before touching the meters. Header-only target;
+# EqFader.h is listed so AUTOMOC emits its metaobject.
+add_executable(EqPeakLifetimeTest
+	src/plugins/EqPeakLifetimeTest.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Eq/EqFader.h
+)
+add_test(NAME EqPeakLifetimeTest COMMAND EqPeakLifetimeTest)
+set_tests_properties(EqPeakLifetimeTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(EqPeakLifetimeTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	${CMAKE_SOURCE_DIR}/plugins/Eq
+)
+target_static_libraries(EqPeakLifetimeTest PRIVATE lmmsobjs)
+target_link_libraries(EqPeakLifetimeTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(EqPeakLifetimeTest PRIVATE cxx_std_20)
+target_compile_definitions(EqPeakLifetimeTest PRIVATE
+	LMMS_TESTING
+	PLUGIN_NAME=eq
+	# Compile-in, not a module: keep the generated export macros empty so the
+	# header links into the test binary on every platform.
+	PLUGIN_STATIC_DEFINE
+)
+
 if(WANT_WASM)
 	# Gate tests for the WASM DSP sandbox. Kept out of LMMS_TESTS so the
 	# pre-existing suite is byte-for-byte unchanged when WANT_WASM=OFF.

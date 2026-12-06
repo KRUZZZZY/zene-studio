@@ -184,13 +184,13 @@ CompressorControlDialog::CompressorControlDialog(CompressorControls* controls) :
 	m_autoReleaseKnob->setToolTip(tr("Automatically control release value depending on crest factor"));
 
 	m_outFader = new EqFader(&controls->m_outGainModel,tr("Output gain"),
-		this, &controls->m_outPeakL, &controls->m_outPeakR);
+		this, controls, &controls->m_outPeakL, &controls->m_outPeakR);
 	m_outFader->setDisplayConversion(false);
 	m_outFader->setHintText(tr("Gain"), "dBFS");
 	m_outFader->setToolTip(tr("Output volume"));
 
 	m_inFader = new EqFader(&controls->m_inGainModel,tr("Input gain"),
-		this, &controls->m_inPeakL, &controls->m_inPeakR);
+		this, controls, &controls->m_inPeakL, &controls->m_inPeakR);
 	m_inFader->setDisplayConversion(false);
 	m_inFader->setHintText(tr("Gain"), "dBFS");
 	m_inFader->setToolTip(tr("Input volume"));

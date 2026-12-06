@@ -3733,6 +3733,7 @@ tests/src/plugins/DispersionNonFiniteTest.cpp
 tests/src/plugins/DynamicsProcessorSampleRateHandoffTest.cpp
 tests/src/plugins/EqFilterTest.cpp
 tests/src/plugins/EqPeakHandoffTest.cpp
+tests/src/plugins/EqPeakLifetimeTest.cpp
 tests/src/plugins/ExprSynthAllocationTest.cpp
 tests/src/plugins/ExprSynthTest.cpp
 tests/src/plugins/FakeHostModule.cpp

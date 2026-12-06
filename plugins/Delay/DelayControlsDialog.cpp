@@ -67,7 +67,7 @@ DelayControlsDialog::DelayControlsDialog( DelayControls *controls ) :
 	lfoAmtKnob->setHintText(tr("LFO amount:"), " s");
 
 	auto outFader
-		= new EqFader(&controls->m_outGainModel, tr("Out gain"), this, &controls->m_outPeakL, &controls->m_outPeakR);
+		= new EqFader(&controls->m_outGainModel, tr("Out gain"), this, controls, &controls->m_outPeakL, &controls->m_outPeakR);
 	outFader->setMaximumHeight( 196 );
 	outFader->move( 263, 45 );
 	outFader->setDisplayConversion( false );
