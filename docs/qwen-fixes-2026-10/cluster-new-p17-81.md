@@ -104,6 +104,8 @@ was withdrawn rather than relaxed; nothing else in the suite was touched.
 | Re-apply the fix | `git apply logs/fix.patch` | 0 | |
 | Rebuild with the fix | `cmake --build build --target zene AudioEngineTeardownTest -j4` | 0 | `build-6.log` |
 | GREEN again | `cd build/tests && ctest -R '^AudioEngineTeardownTest$' --output-on-failure` | 0 | `test-7.log` (1/1 passed) |
+| Engine render path, build | `cmake --build build --target AudioEngineNullRenderTest AudioEngineProfilerTest -j4` | 0 | `build-7.log` |
+| Engine render path, test | `cd build/tests && ctest -R '^(AudioEngineNullRenderTest\|AudioEngineProfilerTest)$' --output-on-failure` | 0 | `test-8.log` (2/2 passed; no `LocklessAllocator` leak warning) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` — every row PASS (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
 
 All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-81.r1/logs`.
@@ -136,8 +138,12 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-81.r1/logs`
   duplicate free or a foreign pointer), which no caller does, so no legitimate caller is
   refused. Nothing serialised changed: no save format, no model, no undo, no command.
   A `free(nullptr)` that used to call `destroy_at(nullptr)` is now reported as
-  `Invalid pointer` — no caller passes null. `gates-1.log`: all gate rows PASS, including
-  complexity (no new function over 10) and file-length (no new item in the changed files).
+  `Invalid pointer` — no caller passes null. Beyond the `ctest -R` family, the engine's
+  render path that frees staged play handles was run: `AudioEngineNullRenderTest` and
+  `AudioEngineProfilerTest` pass (`test-8.log`, 2/2) and neither prints the allocator's
+  "Destroying with elements still allocated" warning, so no block is left claimed.
+  `gates-1.log`: all gate rows PASS, including complexity (no new function over 10) and
+  file-length (no new item in the changed files).
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable — the verdict is FIXED; the
   defect is `include/LocklessList.h:107-110` on `HEAD` as quoted above.
 
