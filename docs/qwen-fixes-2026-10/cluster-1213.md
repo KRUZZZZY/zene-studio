@@ -74,6 +74,9 @@ disabled track was saved without it - and `ProjectJournal::addJournalCheckPoint`
   `src/core/midi/MidiPort.cpp` reason in `tests/upstream-modifications.txt` now states the save/load
   behaviour.
 
+The `1213.r2/logs` folder was writable this round (checked before the first build), so every build, test and
+gate log below is a numbered file there - nothing was written into the build tree for evidence.
+
 Round 2 commands, in the order run (logs in `1213.r2/logs`):
 
 ```
