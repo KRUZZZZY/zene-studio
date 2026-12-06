@@ -125,18 +125,28 @@ CCACHE_DISABLE=1 cmake --build build --target MidiWinMMShortMessageTest -j4     
 cd build/tests && ctest -R '^MidiWinMMShortMessageTest$' --output-on-failure     # EXIT 0  (test-4-green.log)
 cd build/tests && ./MidiWinMMShortMessageTest                                    # EXIT 0  (test-5-slots.log, 15 passed, 0 failed, 0 skipped)
 
-# 4b: revert the product hunks, rebuild, the test must FAIL; restore, rebuild, it must PASS
-git diff -- include/MidiWinMMShortMessage.h include/MidiWinMMOutput.h include/MidiWinMM.h \
-       src/core/midi/MidiWinMM.cpp > <logs>/fix.patch                            # PATCH_DIFF_EXIT=0
+# 4b: revert the product hunks, rebuild, the test must FAIL; restore, rebuild, it must PASS.
+#     fix.patch is generated from the commit that holds the product code (HEAD~1..HEAD), so both
+#     commands below are reproducible from the committed tree; they are the ones in logs/proof.json.
+git diff HEAD~1..HEAD -- include/MidiWinMMShortMessage.h include/MidiWinMMOutput.h \
+       include/MidiWinMM.h src/core/midi/MidiWinMM.cpp > <logs>/fix.patch        # PATCH_DIFF_EXIT=0
+git apply --check -R <logs>/fix.patch                                            # REVERSE_CHECK_EXIT=0
 git apply -R <logs>/fix.patch                                                    # REVERSE_APPLY_EXIT=0
-CCACHE_DISABLE=1 cmake --build build --target MidiWinMMShortMessageTest -j4      # BUILD8_EXIT=0  (build-8-red.log)
-cd build/tests && ctest -R '^MidiWinMMShortMessageTest$' --output-on-failure     # TEST8_EXIT=8  (test-8-red.log)
+CCACHE_DISABLE=1 cmake --build build --target MidiWinMMShortMessageTest -j4      # BUILD14_EXIT=0 (build-14-red.log)
+cd build/tests && ctest -R '^MidiWinMMShortMessageTest$' --output-on-failure     # TEST14_EXIT=8  (test-14-red.log)
 #   FAIL! sysExIsRefusedInsteadOfSentAsATruncatedStart(): drainForTesting() Actual 1, Expected 0
 #   Totals: 14 passed, 1 failed, 0 skipped
 git apply <logs>/fix.patch                                                       # FORWARD_APPLY_EXIT=0
-CCACHE_DISABLE=1 cmake --build build --target MidiWinMMShortMessageTest -j4      # BUILD9_EXIT=0  (build-9-green.log)
-cd build/tests && ctest -R '^MidiWinMMShortMessageTest$' --output-on-failure     # TEST9_EXIT=0   (test-9-green.log)
-(the eight codes above are the lines of redgreen-summary.txt)
+CCACHE_DISABLE=1 cmake --build build --target MidiWinMMShortMessageTest -j4      # BUILD15_EXIT=0 (build-15-green.log)
+cd build/tests && ctest -R '^MidiWinMMShortMessageTest$' --output-on-failure     # TEST15_EXIT=0  (test-15-green.log)
+git status --porcelain                                                           # empty (status-after-cycle.txt)
+(the nine codes above are the lines of redgreen-2-summary.txt)
+
+An earlier 4b cycle ran the same steps with a patch taken before the last comment-only header edit
+(build-8-red.log `BUILD8_EXIT=0` / test-8-red.log `TEST8_EXIT=8`, build-9-green.log
+`BUILD9_EXIT=0` / test-9-green.log `TEST9_EXIT=0`, redgreen-summary.txt). Its patch no longer
+reverse-applies to the committed tree, so the cycle above - against the commit itself - is the one
+quoted as proof.
 
 # final tree: build what includes the headers, then the test family
 CCACHE_DISABLE=1 cmake --build build --target MidiWinMMShortMessageTest zene -j4 # BUILD12_EXIT=0 (build-12-final.log)
@@ -162,10 +172,13 @@ your files") and file-length ("no new item in your files"), then `RESULT: PASS`.
 Answers to every ASK item of `submit_check.py`.
 
 1. **The regression test fails with the product change reverted and passes with it.**
-   Reverted: `BUILD8_EXIT=0`, `TEST8_EXIT=8` - `FAIL! sysExIsRefusedInsteadOfSentAsATruncatedStart()
-   ... drainForTesting(): Actual 1, Expected 0` (`test-8-red.log`, 14 passed / 1 failed). Restored:
-   `BUILD9_EXIT=0`, `TEST9_EXIT=0` (`test-9-green.log`). The RED build succeeded, so the failure is
-   a QCOMPARE failure, not a compile error - the test compiles against the unfixed product.
+   Against the committed product code: reverted `REVERSE_APPLY_EXIT=0`, `BUILD14_EXIT=0`,
+   `TEST14_EXIT=8` - `FAIL! sysExIsRefusedInsteadOfSentAsATruncatedStart() ... drainForTesting():
+   Actual 1, Expected 0` (`test-14-red.log`, 14 passed / 1 failed); restored
+   `FORWARD_APPLY_EXIT=0`, `BUILD15_EXIT=0`, `TEST15_EXIT=0` (`test-15-green.log`). The RED build
+   succeeded, so the failure is a QCOMPARE failure, not a compile error - the test compiles against
+   the unfixed product. The earlier cycle on the pre-final patch gave the same pair
+   (`BUILD8_EXIT=0`/`TEST8_EXIT=8`, `BUILD9_EXIT=0`/`TEST9_EXIT=0`).
 2. **The test is deterministic.** No clock, no sleep, no thread join in the new slot: it drives
    `MidiWinMMOutput( sink, /*threaded=*/false )`, the class's documented test pump, and calls
    `drainForTesting()` explicitly, with a `RecordingSink` that appends to a vector. The values are
