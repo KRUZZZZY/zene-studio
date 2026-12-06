@@ -160,6 +160,35 @@ After adding it there, both pass.)
    `RackZoneRoutingTest`; this round restores them with the base fixture texts adapted as in point 2, so the
    base assertions hold again.
 
+### The submit check's five ASK items
+
+1. **The regression test fails with the product change reverted and passes with it.** Reverted (fix off):
+   `git apply -R .../logs/fix.patch` EXIT=0, `cmake --build ... --target zene RackZoneFeedRunTest
+   RackZoneRoutingTest` BUILD_EXIT=0 (`logs/build-14-red.log`), `ctest -R RackZone --output-on-failure`
+   **EXIT=8** (`logs/test-8-red.log`). Restored: `git apply .../logs/fix.patch` EXIT=0, build BUILD_EXIT=0
+   (`logs/build-15-green.log`), `ctest -R Rack --output-on-failure` **EXIT=0**, 13/13
+   (`logs/test-10-green.log`).
+2. **The test is deterministic.** No sleep, no wall-clock read, no thread: the test injects the period
+   (`Engine::audioEngine()->framesPerPeriod()`), plays a one-frame sample (ends inside the period) and a
+   `64 * fpp` sample, and advances the pool by calling `playVoice`/`endPeriod` directly. The moved-note test
+   drives two `RackZoneInputs` instances by hand with one-frame samples; the reuse test uses the
+   `NotePlayHandleManager` pool, not a timer.
+3. **The fix is at the cause and complete.** The only producer of `RackZoneNote` is
+   `RackZoneFeed::noteOf` (it now attaches the note's marks, `src/core/RackZoneFeed.cpp:97`); the only
+   consumer that had to change is `RackZoneInputs::playVoice` (`src/core/RackZoneInputs.cpp:196,213-214`).
+   Its siblings stay consistent: `voiceFor`/`endPeriod` still free an untouched voice (unchanged), `clear()`
+   still frees every voice (it no longer has a pool table to forget, which is the point), `prepare`/
+   `releaseBlocks` are untouched, and `NotePlayHandle`'s constructor is the single reset point for the marks.
+   No caller of the removed `finished()`/`recordSlot()`/`rememberFinished()` remains.
+4. **No collateral damage.** The marks are runtime-only: nothing is saved or loaded differently (no project
+   or preset format change), so old projects load exactly as before - the `Rack` family's save/reopen checks
+   pass, including `ControlDrumRackChains`' save-and-reopen phase. No limit or check was added that another
+   caller could hit: the set is per note, four entries, and only that note's racks read it; a note routed
+   through more racks than four simply forgets the oldest one. Behaviour outside the bug is unchanged (13/13
+   in the family).
+5. **Verdict.** FIXED, not ALREADY-FIXED or FALSE-POSITIVE: the red run above is the evidence that the bug
+   was real in this tree.
+
 ## Other findings (not fixed here)
 
 - **Stale plugin modules after a header change.** Rebuilding only `zene` after `include/NotePlayHandle.h`
