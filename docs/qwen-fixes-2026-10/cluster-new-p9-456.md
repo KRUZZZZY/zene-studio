@@ -1,4 +1,4 @@
-FIXEDFIXED
+FIXED
 
 # cluster new-p9-456 — SF2 per-note updates ignore voices beyond four
 
