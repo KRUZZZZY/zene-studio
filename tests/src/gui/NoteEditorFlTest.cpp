@@ -32,12 +32,18 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QJsonArray>
+#include <QMenu>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
+
+#include <functional>
 
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -72,6 +78,52 @@ Note* noteAt(MidiClip* clip, int position, int key)
 		if (note->pos().getTicks() == position && note->key() == key) { return note; }
 	}
 	return nullptr;
+}
+
+//! The toolbar's snap grid: the box it announces as "Grid".
+QComboBox* gridBox(QWidget* editor)
+{
+	for (QComboBox* box : editor->findChildren<QComboBox*>())
+	{
+		if (box->accessibleName() == NoteEditor::tr("Grid")) { return box; }
+	}
+	return nullptr;
+}
+
+//! What the snap control's right-click menu did while it was open.
+struct GridMenuRun
+{
+	bool opened = false;
+	QWidget* owner = nullptr;  //!< the menu's parent widget while it ran: an owner would delete it under exec()
+	QStringList entries;       //!< the entries it offered, in order
+	QStringList checked;       //!< the entries it showed as the length a new note takes
+};
+
+//! Right-click @a grid as a user does. @a whileOpen runs inside the event loop exec() runs, so it sees the menu
+//! as it is open; the menu is then closed and the click returns. Nothing waits on a clock: the hook is called
+//! from the menu's own loop, which is where the editor could be destroyed.
+GridMenuRun rightClickGrid(QComboBox* grid, const std::function<void(QMenu*)>& whileOpen)
+{
+	GridMenuRun run;
+	QObject hook;  // the timer's context: going out of scope cancels a timer that never fired
+	QTimer::singleShot(0, &hook, [&run, whileOpen]() {
+		auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		if (menu == nullptr) { return; }
+		run.opened = true;
+		run.owner = menu->parentWidget();
+		for (QAction* action : menu->actions())
+		{
+			const QString text = action->text().remove(QLatin1Char('&'));
+			run.entries.append(text);
+			if (action->isChecked()) { run.checked.append(text); }
+		}
+		whileOpen(menu);
+		menu->close();
+	});
+	const QPoint at(4, grid->height() / 2);
+	QContextMenuEvent request(QContextMenuEvent::Mouse, at, grid->mapToGlobal(at));
+	QApplication::sendEvent(grid, &request);
+	return run;
 }
 
 } // namespace
@@ -575,6 +627,27 @@ private slots:
 		QVERIFY2(m_clip->notes().empty(), "nothing selected: Ctrl+X cuts the whole clip");
 		QVERIFY(undo());
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+	}
+
+	//! cluster new-p15-141: right-clicking the snap grid offers the lengths a new note can take, and the menu
+	//! that sets them is not owned by the editor. A stack menu parented to the editor is deleted by the editor's
+	//! destructor while exec() still runs in it - Qt's rule for a stack child ("sooner or later your program will
+	//! crash") - and the stack unwinding then destroys it a second time.
+	void theGridRightClickMenuSetsTheNewLengthAndTheEditorDoesNotOwnIt()
+	{
+		QComboBox* grid = gridBox(m_editor);
+		QVERIFY2(grid != nullptr, "the toolbar has no snap grid box");
+		const GridMenuRun opened = rightClickGrid(grid, [](QMenu*) {});
+		QVERIFY2(opened.opened, "a right-click on the snap grid opened no menu");
+		QCOMPARE(opened.entries.join(QLatin1Char('|')),
+			QStringLiteral("Last Note|1/32|1/16|1/8|1/4|1/2|1/1"));
+		QVERIFY2(opened.owner == nullptr, "the stack menu is owned by the editor: closing the editor during its loop frees it");
+
+		// Opened again, the menu marks the length the editor holds - one this menu set, or window.note_editor_set.
+		m_editor->setNewNote(24, 100);
+		const GridMenuRun again = rightClickGrid(grid, [](QMenu*) {});
+		QVERIFY2(again.opened, "the second right-click opened no menu");
+		QCOMPARE(again.checked.join(QLatin1Char('|')), QStringLiteral("1/8"));
 	}
 
 private:
