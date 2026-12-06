@@ -196,17 +196,32 @@ public:
 	//! when the ring is empty or no consistent window could be read within the
 	//! retry budget (counted in refusedSnapshots()). Safe to call with or
 	//! without a snapshot in flight.
-	std::size_t copyOut(SampleFrame* dst, std::size_t maxFrames) noexcept
+	//!
+	//! When \a overwrittenOut is not null it receives the overwrite count this
+	//! call reports for the window it returns - the count that the copied frames
+	//! are paired with, so a caller never has to read the counter separately.
+	std::size_t copyOut(SampleFrame* dst, std::size_t maxFrames,
+		std::uint64_t* overwrittenOut = nullptr) noexcept
 	{
 		if (dst == nullptr || maxFrames == 0)
 		{
 			return 0;
+		}
+		// The count the copy reports, taken before the frames the way the
+		// capture has always taken it (Luna cluster 4901).
+		const auto overwritten = m_overwritten.load(std::memory_order_relaxed);
+		if (overwrittenOut != nullptr)
+		{
+			*overwrittenOut = overwritten;
 		}
 
 		for (int attempt = 0; attempt < kSnapshotAttempts; ++attempt)
 		{
 			const auto sequence = m_sequence.load(std::memory_order_acquire);
 			if ((sequence & 1u) != 0u) { continue; }  // the producer is writing
+#ifdef LMMS_TESTING
+			notifyCopyTestHook();  // a test may publish here, between count and frames
+#endif
 
 			const auto head = m_head.load(std::memory_order_acquire);
 			const auto first = head > m_capacity ? head - m_capacity : 0;
@@ -228,6 +243,22 @@ public:
 		m_refused.fetch_add(1, std::memory_order_relaxed);
 		return 0;
 	}
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p14-242, round 2): called by copyOut() once per
+	//! attempt, after the attempt has accepted the sequence and read the
+	//! overwrite count, and before it reads the head and the frames. A test can
+	//! publish a period exactly between the count and the frames - the interleaving
+	//! a timed-out snapshot is exposed to - without a thread, a clock or a race.
+	//! Compiled out of every product build, and on the consumer side, so nothing
+	//! here is on the audio thread.
+	using CopyTestHook = void (*)(void*);
+	static void setCopyTestHook(CopyTestHook hook, void* context) noexcept
+	{
+		s_copyTestContext.store(context, std::memory_order_relaxed);
+		s_copyTestHook.store(hook, std::memory_order_release);
+	}
+#endif
 
 	//! Consumer: release the producer. Must follow beginSnapshot(), even when
 	//! copyOut() was not reached - otherwise the producer drops every frame.
@@ -325,6 +356,15 @@ private:
 			hook(s_publishTestContext.load(std::memory_order_relaxed));
 		}
 	}
+
+	static void notifyCopyTestHook() noexcept
+	{
+		const auto hook = s_copyTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr)
+		{
+			hook(s_copyTestContext.load(std::memory_order_relaxed));
+		}
+	}
 #endif
 
 	static std::size_t nextPowerOfTwo(std::size_t value)
@@ -363,6 +403,9 @@ private:
 	// translation unit that instantiates push() shares the same one.
 	static inline std::atomic<PublishTestHook> s_publishTestHook{nullptr};
 	static inline std::atomic<void*> s_publishTestContext{nullptr};
+	// The copy seam's state, likewise shared by every instantiation of copyOut().
+	static inline std::atomic<CopyTestHook> s_copyTestHook{nullptr};
+	static inline std::atomic<void*> s_copyTestContext{nullptr};
 #endif
 } ;
 
