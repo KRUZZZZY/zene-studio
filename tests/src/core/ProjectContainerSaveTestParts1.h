@@ -421,3 +421,31 @@ void ProjectContainerSaveTest::aRefusedUndoRestoreKeepsTheContainerFormat() {
 	QVERIFY( song->isContainerV2Project() );
 	QCOMPARE( stateOf(), state );
 }
+void ProjectContainerSaveTest::aCancelledRestoreIsNotReportedAsASuccess() {
+	buildSession();
+	Song* song = Engine::getSong();
+	const std::shared_ptr<const QByteArray> before = song->captureUndoSnapshot();
+	QVERIFY( before && !before->isEmpty() );
+	const QStringList snapshotState = stateOf();
+	QVERIFY( run( QStringLiteral( "transport.set_tempo" ), {{ QStringLiteral( "bpm" ), 90 }} ).ok );
+	QVERIFY( stateOf() != snapshotState );
+
+	// The loading dialog's Cancel button calls this (TrackContainer::loadSettings ->
+	// Song::loadingCancelled). A test run creates no such dialog, so the flag is set
+	// directly - the same seam the button uses, so the element and track walks stop where
+	// they stop for a real cancel and Song::loadProject takes its cancellation path.
+	song->loadingCancelled();
+	const bool restored = song->restoreUndoSnapshot( *before );
+
+	QVERIFY2( !restored, "a cancelled restore reported success" );
+	// It was a CANCELLATION, not a refusal: no refusal reason is recorded, which is exactly
+	// why the old test - "is m_loadRefusal empty?" - could not tell the two apart.
+	QVERIFY2( song->loadRefusal().isEmpty(), qPrintable( song->loadRefusal() ) );
+	// ...and the snapshot really was not put back, so the success report was a lie.
+	QVERIFY2( stateOf() != snapshotState, "the cancelled restore left the snapshot's session in place" );
+
+	// Control: without the cancellation the same snapshot restores for real, so the
+	// assertion above is about the cancellation and not about the snapshot.
+	QVERIFY( song->restoreUndoSnapshot( *before ) );
+	QCOMPARE( stateOf(), snapshotState );
+}

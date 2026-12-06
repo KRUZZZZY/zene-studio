@@ -126,9 +126,13 @@ bool Song::restoreUndoSnapshot( const QByteArray & compressed, const QString & r
 	const bool containerV2 = m_containerV2Project;
 
 	m_restoringSnapshot = true;
-	loadProject( path );
+	const LoadResult loaded = loadProject( path );
 	m_restoringSnapshot = false;
-	const bool restored = m_loadRefusal.isEmpty();
+	// The load's own answer, not the absence of a refusal (new-p12-258): a load the
+	// loading dialog stopped is neither, and it is the one that lies - Song::loadProject
+	// replaces the document with a NEW, default project there and records no refusal, so
+	// an empty m_loadRefusal used to read as "the snapshot is back".
+	const bool restored = loaded == LoadResult::Accepted;
 	if( restored ) { m_notLoadedSections = skippedSections; }
 
 	setProjectFileName( fileName );

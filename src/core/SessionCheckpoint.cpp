@@ -266,8 +266,12 @@ bool loadProjectWithCheckpoint(const QString& path, const QStringList& skipSecti
 	}
 
 	Song* song = Engine::getSong();
-	song->loadProject(path, skipSections);
-	const bool checkpointReady = !taken.taken() || !song->loadRefusal().isEmpty()
+	// The load's own answer (new-p12-258). A REFUSAL leaves the previous session loaded, so
+	// there is nothing to keep for redo; a CANCELLED load does replace it with a new project,
+	// so the displaced session is still kept - exactly what this did when it read the absence
+	// of a refusal, now said in the load's terms.
+	const Song::LoadResult loaded = song->loadProject(path, skipSections);
+	const bool checkpointReady = !taken.taken() || loaded == Song::LoadResult::Refused
 		|| pushLoadedSessionForRedo(&taken, song, refusal);
 	if (checkpoint != nullptr) { *checkpoint = taken; }
 	return checkpointReady;
@@ -291,8 +295,10 @@ bool reloadProjectWithFileStep(const QString& path, const SessionFileStep& step,
 		return true;
 	}
 	Song* song = Engine::getSong();
-	song->loadProject(path, QStringList());
-	if (!song->loadRefusal().isEmpty()) { *note = song->loadRefusal(); }
+	// Same reading as loadProjectWithCheckpoint(): only a REFUSAL is the load's refusal
+	// (new-p12-258); a cancelled load still gets its redo step.
+	const Song::LoadResult loaded = song->loadProject(path, QStringList());
+	if (loaded == Song::LoadResult::Refused) { *note = song->loadRefusal(); }
 	else { pushLoadedSessionForRedo(&taken, song, note, &step); }
 	if (checkpoint != nullptr) { *checkpoint = taken; }
 	return true;

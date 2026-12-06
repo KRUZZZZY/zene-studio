@@ -2012,7 +2012,10 @@ void Song::createNewProject()
 
 void Song::createNewProjectFromTemplate( const QString & templ )
 {
-	loadProject( templ );
+	// The load's own answer (new-p12-258): a CANCELLED load also leaves an editable,
+	// clean project behind (a new one), so only a REFUSAL - which leaves the PREVIOUS
+	// project loaded - skips the drain below.
+	const LoadResult loaded = loadProject( templ );
 	// clear file-name so that user doesn't overwrite template when
 	// saving...
 	m_oldFileName = "";
@@ -2026,7 +2029,7 @@ void Song::createNewProjectFromTemplate( const QString & templ )
 	// Ctrl+N then Ctrl+O prompted to save it. Drain it now and reset the flag,
 	// as the fallback path in createNewProject() does. A refused load leaves the
 	// PREVIOUS project loaded, whose unsaved edits must keep their marker.
-	if( !m_loadRefusal.isEmpty() ) { return; }
+	if( loaded == LoadResult::Refused ) { return; }
 	QCoreApplication::sendPostedEvents();
 	setModified(false);
 }
@@ -2076,8 +2079,11 @@ void repairDuplicateNoteIds( const TrackContainer::TrackList& loaded )
 // loaded (SPEC-ARCH-4 1.4, ARCH-4 S2b): their bytes are removed before anything
 // parses them, and what was removed becomes this session's notLoadedSections() -
 // which makes the session read-only (see saveProjectFile). An empty list is an
-// ordinary, whole load.
-void Song::loadProject( const QString & fileName, const QStringList & skipSections )
+// ordinary, whole load. The answer is what became of the file (new-p12-258): a load
+// can be REFUSED - the previous project stays - or CANCELLED, and the two used to be
+// indistinguishable to a caller that only asked loadRefusal(), which a cancelled load
+// has nothing to fill.
+Song::LoadResult Song::loadProject( const QString & fileName, const QStringList & skipSections )
 {
 	using gui::getGUI;
 
@@ -2159,7 +2165,7 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 		// run), so restoring the two flags restores exactly its state.
 		m_loadingProject = false;
 		Engine::projectJournal()->setJournalling( true );
-		return;
+		return LoadResult::Refused;
 	}
 
 	m_oldFileName = m_fileName;
@@ -2404,11 +2410,16 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 
 	emit projectLoaded();
 
+	// The Cancel button stopped the load (TrackContainer::restoreState named the
+	// tracks it never reached, loadingCancelled() set the flag). What this session
+	// holds now is a NEW, default project, and `m_loadRefusal` stays empty because
+	// nothing was wrong with the file - which is why the outcome is reported here
+	// and not left to be inferred from the absence of a refusal (new-p12-258).
 	if( isCancelled() )
 	{
 		m_isCancelled = false;
 		createNewProject();
-		return;
+		return LoadResult::Cancelled;
 	}
 
 	if ( hasErrors())
@@ -2439,6 +2450,7 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 	updateLength();
 	setModified(false);
 	m_loadOnLaunch = false;
+	return LoadResult::Accepted;
 }
 
 

@@ -483,7 +483,25 @@ public:
 	// file management
 	void createNewProject();
 	void createNewProjectFromTemplate( const QString & templ );
-	void loadProject( const QString & filename, const QStringList & skipSections = QStringList() );
+	/*! What loadProject() did with the file it was given (new-p12-258).
+	 *
+	 *  Three outcomes, and only two of them show up in loadRefusal(): a
+	 *  CANCELLED load has no reason to record, because nothing was wrong with
+	 *  the file - a human stopped it - yet the document it leaves behind is
+	 *  neither the file's nor the previous session's. A caller asking "is the
+	 *  document I asked for loaded?" must read this answer, not the absence of
+	 *  a refusal. */
+	enum class LoadResult
+	{
+		//! Loaded: wholly, or partly when skipSections asked (notLoadedSections()).
+		Accepted,
+		//! NOT loaded; the PREVIOUS project is still the loaded one and loadRefusal() says why.
+		Refused,
+		//! Stopped by the loading dialog's Cancel button (loadingCancelled()): the document
+		//! is now a NEW, default project, and no refusal is recorded.
+		Cancelled,
+	};
+	LoadResult loadProject( const QString & filename, const QStringList & skipSections = QStringList() );
 	bool guiSaveProject();
 	bool guiSaveProjectAs(const QString & filename);
 	bool saveProjectFile(const QString & filename, bool withResources = false,
