@@ -214,6 +214,11 @@ RESULT: PASS
 EXIT=0
 ```
 
+The completion check re-runs the same gate script after the commit: `python3 .../submit_check.py <worktree>
+new-p8-245` prints `PASS gates (feature_check.py)` and `RESULT: PASS - submit` (`submit-check-2.log`,
+`EXIT=0`), with every mechanical row PASS: commits on the branch, working tree clean, the report present,
+tests added, gates green.
+
 ## 6. No collateral damage
 
 - **Saved data.** The new predicate is a strict superset of the old one (`x > 0 ⇒ x ≠ 0`), so no project state
