@@ -97,10 +97,21 @@ No product file, test file, test list, manual or command file was changed by thi
 
 ## 7. Completion check
 
-`submit_check.py` for `new-p23-107`: `RESULT: PASS - submit`, EXIT=0 (`submit-1.log`), with the
-report committed and the working tree clean. Every row `PASS`: commits on the branch, working
-tree clean, report `docs/qwen-fixes-2026-10/cluster-new-p23-107.md`, tests added or changed
-(claim-only closure: "independent QA must verify its cited code/contract"), gates.
+`submit_check.py` was run after the report commit, with the working tree clean. Verbatim from
+`submit-1.log`:
+
+```
+PRE-SUBMIT CHECK for new-p23-107
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-107.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+The five ASK items it prints are the ones answered in the `## Self-check` section above.
 
 ## Self-check
 
