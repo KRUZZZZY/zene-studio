@@ -69,6 +69,10 @@ oversized (`newFileDeclaringAnEnormousSizeIsRefusedBeforeDecompressing`), unread
 (`unreadableNewFileIsPreservedNotDeleted`), unnamed (`unnamedDataFileLeavesTheWorkingDirectoryTempAlone`),
 older-project and other-type refusals, backup-refusal, and the adoption tests.
 
+**Round 2 (QA review).** These four inherited tests now prove only the foreign path, so coverage of the
+validation itself is retained at the owned path by `invalidOwnedDocumentsAreDiscarded` (four data rows) and
+`truncatedOwnedContainerIsDiscardedWithReport` — see the round-2 section below.
+
 ## Commands and exit codes (copied from the logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-21.r1/logs`)
 
 | # | command | EXIT | log |
@@ -101,6 +105,53 @@ Totals: 27 passed, 5 failed, 0 skipped
 `test-6-green.log`: `100% tests passed, 0 tests failed out of 4` (DataFileSaveIntegrityTest,
 DataFileContainerRecoveryTest, ProjectContainerSaveTest, LibraryProjectsTest).
 `gates-1.log`: all 8 gates PASS, `RESULT: PASS`, EXIT 0.
+
+## Round 2 — the QA note: staged-save validation coverage restored
+
+The reviewer's blocker was a weakened check: after the redirect, `anUnrelatedXmlNewFileIsPreservedNotDeleted`,
+`aMisnestedNewFileIsPreservedNotDeleted`, `aNestedBeforeDirectNewFileIsPreservedNotDeleted` and
+`aDeeplyNestedNewFileIsNeverParsedAndPreserved` no longer exercised `isCompleteDocument()`'s validation
+(recognised root and type, direct-child content element, XML depth), because recovery no longer parses a
+foreign `.new`.
+
+The QA follow-up commit on this branch, `5ebbfa49fa` ("qa-fix(new-p18-21): retain staged recovery validation
+coverage"), restores it at the program-owned path and leaves the four foreign-sidecar tests in place:
+
+- `DataFileSaveIntegrityTest::invalidOwnedDocumentsAreDiscarded` — data rows `unrelated`, `misnested`,
+  `nested-before-direct`, `too-deep`; each document is written to `song.mmp.zene-new`, and recovery must
+  print `Discarded incomplete`, remove the staged file, keep the project's probe and keep the canonical
+  bytes identical. If `isCompleteDocument()` ever accepted one of them, the staged file would be renamed
+  over the project and both the probe and the byte comparison would fail.
+- `DataFileContainerRecoveryTest::truncatedOwnedContainerIsDiscardedWithReport` — the container variant:
+  a torn v2 container at `song.mmp.zene-new` is discarded with the report and the canonical file stands.
+
+Round-2 red/green. The product change is committed as `38c299fb47`, so the reverted state is produced from
+the committed diff (base `8e48d6bd35` to the fix commit) rather than from a working-tree diff:
+
+| # | command | EXIT | log |
+| --- | --- | --- | --- |
+| 14 | `git diff 8e48d6bd35 38c299fb47 -- src/core/DataFile.cpp include/DataFile.h src/core/ControlCommandsHandoff.cpp > …/new-p18-21.r2/logs/fix.patch` | 0 | — |
+| 15 | `git apply -R …/new-p18-21.r2/logs/fix.patch` | 0 | — |
+| 16 | `cmake --build build --target DataFileSaveIntegrityTest DataFileContainerRecoveryTest -j4` | 0 | `build-2-red-proof.log` |
+| 17 | `cd build/tests && ctest -R '^(DataFileSaveIntegrityTest\|DataFileContainerRecoveryTest)$' --output-on-failure` | 8 | `test-2-red-proof.log` |
+| 18 | `git apply …/new-p18-21.r2/logs/fix.patch` | 0 | — |
+| 19 | `cmake --build build --target zene DataFileSaveIntegrityTest DataFileContainerRecoveryTest -j4` | 0 | `build-3-green.log` |
+| 20 | `cd build/tests && ctest -R '^(DataFileSaveIntegrityTest\|DataFileContainerRecoveryTest)$' --output-on-failure` | 0 | `test-3-green.log` |
+| 21 | `HOME=<logs>/home ctest -R '^ControlSuccessPathsTest$' --output-on-failure` (from `build/tests`) | 0 | `test-4-csc-isolated-home.log` |
+| 22 | `python3 …/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` |
+
+`test-2-red-proof.log` fails exactly where it must: `invalidOwnedDocumentsAreDiscarded(unrelated)`,
+`(misnested)`, `(nested-before-direct)` and `(too-deep)` all fail on
+`report.contains("Discarded incomplete")` (`…Parts1.h(480)`), and
+`truncatedOwnedContainerIsDiscardedWithReport` fails at `DataFileContainerRecoveryTest.cpp(264)` with the
+same missing report line; the two targets report `10 passed, 26 failed` and `2 passed, 6 failed`. With the
+product change restored: `100% tests passed, 0 tests failed out of 2` (`test-3-green.log`).
+
+The reviewer's observation about the home directory is confirmed here rather than taken on trust:
+`ControlSuccessPathsTest` exits 8 under the read-only home and **0** with `HOME` pointed at a fresh
+writable directory (`test-4-csc-isolated-home.log`), so its three failures were environment setup, not
+this change. The untracked `Testing/` directory the reviewer saw is also gone at this HEAD:
+`git status --short` prints nothing and `ls -d Testing` reports `No such file or directory` (this session).
 
 ## Self-check
 
@@ -142,6 +193,13 @@ be newly rejected; the recovery size limits are untouched. The one pre-existing 
 `unreadableNewFileIsPreservedNotDeleted` (root can read the file) did not trigger in this run
 (`0 skipped` in `test-6-green.log`).
 
+**The weakened check is repaired (round 2).** The four foreign-sidecar tests keep proving the foreign
+name never gets adopted or deleted, and the validation they no longer reach is exercised again at the owned
+name by `invalidOwnedDocumentsAreDiscarded` (unrelated / misnested / nested-before-direct / too-deep) and
+`truncatedOwnedContainerIsDiscardedWithReport`. Those rows fail with the product change reverted
+(`test-2-red-proof.log`: all four rows plus the container row) and pass with it restored
+(`test-3-green.log`), so the coverage is real, not a rename.
+
 **Not a claim-only closure.** The verdict is FIXED and the product change is in this commit, so the
 ALREADY-FIXED / FALSE-POSITIVE evidence item does not apply; the code citations above are the evidence
 for the fix itself.
@@ -158,7 +216,8 @@ for the fix itself.
   (`:551`, `QDir().mkpath(templateDir)` false). The two `mkpath` failures occur at lines *before* the only
   line this change touches in that file (`:553`, the staged name), and all three fail in the
   product-reverted run as well (`test-5-red-proof.log`), so they are environment setup (the app's data
-  directories do not exist in this HOME), not this fix.
+  directories do not exist in this HOME), not this fix. Round 2 reproduces this directly: the same target
+  exits 0 with `HOME` set to a fresh writable directory (`test-4-csc-isolated-home.log`).
 - `ProjectContainerSaveAsGuiTest`, `RecordingRecoveryMenuTest` and `AudioAlsaResumeRecoveryTest` were not
   built for the wider `ctest -R` sweep, so they show as "Not Run" in `test-7-family.log`; the four related
   suites that matter for this change were built and run separately (row 13).
