@@ -9,8 +9,8 @@ reset skipped it, leaving a range that neither round-tripped nor could be taken 
 
 ## 1. Decision, with the code that shows it
 
-The region is project state. `include/Timeline.h:88-97` says the range "is written with the timeline and
-survives a save/load"; the three members and their pristine default are `include/Timeline.h:151-154`
+The region is project state. `include/Timeline.h:89-90` says the range "is written with the timeline and
+survives a save/load"; the three members and their pristine default are `include/Timeline.h:157-161`
 (`m_punchBegin = 0`, `m_punchEnd = 0`, `m_punchEnabled = false`).
 
 Before the fix, the one predicate that both the writer and the reset consult was
@@ -53,7 +53,7 @@ The three consequences, all from that one predicate:
    (`src/core/Timeline.cpp:99`). Restoring a checkpoint that predates the first punch call — an element with
    no punch attribute — therefore left `[-10, 0)` in place. That is the finding's "the stale range survives the
    restore". The same mechanism is what makes `transport.punch_set` reversible
-   (`src/core/ControlCommandsPunch.cpp:63-72` and `src/core/Timeline.cpp:137-151`): "a value serialised only
+   (`src/core/ControlCommandsPunch.cpp:66-70` and `src/core/Timeline.cpp:138-144`): "a value serialised only
    when non-default cannot be taken back unless the loader resets it".
 3. **A project reset kept it.** `Song::clearProject()` drops the region through the same call
    (`src/core/Song.cpp:1804-1807`) and then publishes the result to the render thread with
