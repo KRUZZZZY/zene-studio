@@ -782,6 +782,7 @@ include/RackNodes.h
 include/RackSplit.h
 include/RackZoneFeed.h
 include/RackZoneInputs.h
+include/RackZoneMarks.h
 include/RackZones.h
 include/RaiiHelpers.h
 include/RealtimeExport.h
