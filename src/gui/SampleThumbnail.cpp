@@ -180,7 +180,10 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 		else
 		{
 			const auto beginIndex = std::clamp<size_t>(std::floor(i * finerThumbnailScaleFactor), 0, finerThumbnailWidth - 1);
-			const auto endIndex = std::clamp<size_t>(std::ceil((i + 1) * finerThumbnailScaleFactor), 0, finerThumbnailWidth - 1);
+			// The range is half-open, so the original-buffer end may reach the frame count: capping it at the last
+			// index left the sample's final frame out of the last column.
+			const auto endIndex = std::clamp<size_t>(std::ceil((i + 1) * finerThumbnailScaleFactor), 0,
+				useOriginalBuffer ? finerThumbnailWidth : finerThumbnailWidth - 1);
 
 			auto minPeak = 0.f;
 			auto maxPeak = 0.f;

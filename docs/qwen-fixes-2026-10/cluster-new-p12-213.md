@@ -110,6 +110,19 @@ in the brief. Direct validation against the official file remains unverified.
   distinct direct-draw branch excluded by the finding. A focused follow-up
   should exercise that branch with unequal stereo channels and a back-half
   transient.
-- `src/gui/SampleThumbnail.cpp:183` clamps the exclusive end to the last
-  valid index, leaving the final frame out of the fallback. An endpoint
-  follow-up can check a fixture with a peak in its final frame.
+- `src/gui/SampleThumbnail.cpp:185` still caps the cached source's exclusive
+  end at the last index. The original-buffer fallback now reaches the frame
+  count, so the sample's final frame is aggregated (QA review fix below).
+
+## QA review fix
+
+The review's round-2 point - the fallback's exclusive end stopped at the last
+index, leaving the sample's final frame out of the last column - is fixed on
+top of this branch: `src/gui/SampleThumbnail.cpp:185` lets the original-buffer
+end reach the frame count, and
+`originalBufferFallbackReachesTheSamplesFinalFrame`
+(`tests/src/gui/SampleEditorDialogTest.cpp:351`) holds it with a peak only in
+the sample's final frame. That case alone fails without the new line
+(transparent `#00000000` where it expects white `#ffffffff` at pixel `(24, 3)`,
+exit 1) and passes with it; with the whole product change reversed all three
+cluster cases fail (CTest exit 8).

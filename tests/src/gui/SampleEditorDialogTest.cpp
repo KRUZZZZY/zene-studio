@@ -348,6 +348,25 @@ private slots:
 		QCOMPARE(image.pixelColor(10, 29), QColor(Qt::white));
 	}
 
+	void originalBufferFallbackReachesTheSamplesFinalFrame()
+	{
+		// At 25 pixels a 100-frame sample has exactly four frames per column, so the last column is frames 96..99 and
+		// only the sample's final frame carries a peak. Nothing else can supply that column's maximum.
+		std::vector<SampleFrame> frames(100);
+		frames.back() = SampleFrame(0.8f, 0.8f);
+		const Sample sample{std::make_shared<SampleBuffer>(frames.data(), frames.size(), Rate)};
+		const SampleThumbnail thumbnail{sample};
+		QImage image(25, 40, QImage::Format_ARGB32_Premultiplied);
+		image.fill(Qt::transparent);
+		QPainter painter(&image);
+		painter.setPen(QPen(Qt::white, 3));
+		thumbnail.visualize({.sampleRect = image.rect()}, painter);
+		painter.end();
+
+		// The last column must reach +0.8 at row 3 instead of stopping at the zero line.
+		QCOMPARE(image.pixelColor(24, 3), QColor(Qt::white));
+	}
+
 	void textReadsAndTypesInEachUnit()
 	{
 		const samplerange::Context ctx{Rate, 0};
