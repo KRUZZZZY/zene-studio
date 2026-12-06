@@ -203,9 +203,14 @@ void parseClips(QXmlStreamReader& reader, ReadState& state)
 		clip.color = attribute(attributes, QStringLiteral("color"));
 
 		// The clip's own children: <Notes> is what this module carries, and the
-		// rest (a nested <Clips> for an audio clip's events, <Audio>, <Warps>,
-		// <Video>, <Points>, a <ClipSlot>) is counted and skipped.
+		// rest is skipped. The skipped content is only REMEMBERED here, not
+		// counted per element: the loss is counted once per clip below (cluster
+		// new-p8-116), classified by those elements - media children (<Audio>,
+		// <Warps>, <Video>, a nested <Clips> for an audio clip's events) are
+		// audio, point/timeline children are automation - never by the clip name.
 		bool hasNotes = false;
+		bool hasAudioContent = false;
+		bool hasAutomationContent = false;
 		while (!reader.atEnd())
 		{
 			reader.readNext();
@@ -219,10 +224,14 @@ void parseClips(QXmlStreamReader& reader, ReadState& state)
 			}
 			else if (child == QLatin1String("Clips") || child == QLatin1String("Audio")
 				|| child == QLatin1String("Warps") || child == QLatin1String("Video")
-				|| child == QLatin1String("Points") || child == QLatin1String("Lanes")
-				|| child == QLatin1String("Timeline"))
+				|| child == QLatin1String("Lanes"))
 			{
-				state.report->loss.audioClipsSkipped++;
+				hasAudioContent = true;
+				skipElement(reader);
+			}
+			else if (child == QLatin1String("Points") || child == QLatin1String("Timeline"))
+			{
+				hasAutomationContent = true;
 				skipElement(reader);
 			}
 			else { skipElement(reader); }
@@ -233,12 +242,20 @@ void parseClips(QXmlStreamReader& reader, ReadState& state)
 				durationTicks, QStringLiteral("clip"))) / DawProjectTicksPerQuarterNote;
 			state.model->tracks[state.currentTrack].clips.append(clip);
 		}
-		else if (clip.duration > 0.0)
+		// Count each clip's uncarried content once: content this module does not
+		// carry on a kept <Notes> clip, or a clip with no <Notes> and a positive
+		// duration (counted as before, so a contentless clip is not dropped
+		// silently). A contentless clip has no classifying element, so it falls
+		// back to its track's declared type - the sample-track rule the session
+		// writer uses (DawProjectSession.cpp) - and otherwise to automation.
+		if (hasAudioContent || hasAutomationContent || (!hasNotes && clip.duration > 0.0))
 		{
-			// A clip with no <Notes> is a clip whose content this module does not
-			// carry (audio, automation). It is counted, not silently dropped, and
-			// the count distinguishes the two shapes the writer also names.
-			if (!clip.name.isEmpty()) { state.report->loss.audioClipsSkipped++; }
+			const bool trackIsSample = state.currentTrack < state.model->tracks.size()
+				&& state.model->tracks[state.currentTrack].typeName == QLatin1String("sample");
+			if (hasAudioContent || (!hasAutomationContent && trackIsSample))
+			{
+				state.report->loss.audioClipsSkipped++;
+			}
 			else { state.report->loss.automationClipsSkipped++; }
 		}
 	}
