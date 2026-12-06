@@ -34,8 +34,8 @@ claimed crash does not reproduce. **FALSE-POSITIVE.**
   `m_effectControls` at `:200` before its only count query (`:211`). There is no other entry:
   `needsLinkColumn`, `arrangeControls`, `createMatrixWidget`, `getLadspaControls` and
   `getChannelCount` are private, non-virtual, non-slot members in the `private:` section
-  (`plugins/LadspaEffect/LadspaMatrixControlDialog.h:54-79`), and no class is a friend of the
-  dialog (`LadspaControls.h:104-106` makes the dialog a friend of `LadspaControls`, not the
+  (`plugins/LadspaEffect/LadspaMatrixControlDialog.h:57-79`), and no class is a friend of the
+  dialog (`LadspaControls.h:105-107` makes the dialog a friend of `LadspaControls`, not the
   reverse). Qt layout, repaint and show paths cannot call them either, because none of them
   overrides a `QWidget` virtual.
 - The null state is terminal: `LadspaEffect::changeSampleRate()` emits
@@ -159,7 +159,7 @@ Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submi
   exactly as before because nothing in the load/save path changed.
 - **FALSE-POSITIVE evidence:** the code references above
   (`LadspaMatrixControlDialog.cpp:226-229`, `:187-198`, `:66`, `:80`, `:124`, `:211`, `:204`,
-  `:216-218`, `LadspaMatrixControlDialog.h:54-79`, `LadspaEffect.cpp:136-139` and `:161-166`,
+  `:216-218`, `LadspaMatrixControlDialog.h:57-79`, `LadspaEffect.cpp:136-139` and `:161-166`,
   `LadspaControls.h:63-66`, `EffectControlDialog.cpp:38`).
 - **Not applicable, unchanged:** no audio-thread code is touched (the only file changed is this
   report); undo is untouched; no control command is added, so the ControlCommandsSnapshot canary
