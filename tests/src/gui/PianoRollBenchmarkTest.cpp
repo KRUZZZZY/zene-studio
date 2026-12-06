@@ -147,9 +147,10 @@ ComboBoxModel* zoomOf(PianoRollWindow& window)
 //! The state a step is in while its note is held: the step length start() would set, then one key
 //! down, which advances the step forwards and gives it that length. start() itself shows the step
 //! hint through TextFloat, which needs the GUI main window and crashes headless (see the length
-//! tests below); its first act is setStepsLength(stepLength), which is set directly here.
+//! tests below); set the recording flag and step length directly instead.
 void beginHeldStep(StepRecorder& recorder)
 {
+	recorder.m_isRecording = true;
 	recorder.setStepsLength(TimePos(192));
 	recorder.notePressed(Note(TimePos(0), TimePos(0), 60));
 }
@@ -207,6 +208,7 @@ private slots:
 		auto* pianoRoll = new PianoRoll();
 		StepRecorder& recorder = pianoRoll->m_stepRecorder;
 		beginHeldStep(recorder);
+		QVERIFY(recorder.isRecording());
 		QCOMPARE(recorder.getCurStepNotes().size(), std::size_t{1});
 
 		recorder.stop();
@@ -231,11 +233,15 @@ private slots:
 		StepRecorder& recorder = pianoRoll->m_stepRecorder;
 		recorder.setCurrentMidiClip(clip);
 		beginHeldStep(recorder);
+		QVERIFY(recorder.isRecording());
+		QCOMPARE(recorder.getCurStepNotes().size(), std::size_t{1});
 
 		recorder.stop();
+		QVERIFY(!recorder.isRecording());
 		recorder.noteReleased(Note(TimePos(0), TimePos(0), 60));
 
 		QVERIFY2(clip->notes().empty(), "the step abandoned by stop() was written to the clip");
+		QVERIFY(recorder.getCurStepNotes().empty());
 		// stopping again with no step in progress must change nothing
 		recorder.stop();
 		QVERIFY(clip->notes().empty());
