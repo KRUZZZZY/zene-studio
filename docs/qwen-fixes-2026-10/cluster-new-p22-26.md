@@ -109,24 +109,35 @@ move; the changed test family is `MixerListenTest`, run above.
 
 ## Self-check
 
-1. **Regression fails without the fix, passes with it.** No product fix exists to
-   revert; the finding does not reproduce. The pin test passes on unchanged code
-   (commands 1-3, 7-8) and crashes with the guard deleted (commands 4-5, EXIT=139),
-   i.e. it is sensitive to exactly the mechanism the finding describes.
-2. **Deterministic, no timing/sleeps/races.** Yes: fixed channels, sends, one
-   `renderNextPeriod()` settle as in neighbouring tests; no clocks, sleeps, threads.
-3. **Fix at the cause, siblings checked.** No code change. Siblings
-   `checkInfiniteLoop` (`Mixer.cpp:2048-2052`) and the solo walks
-   (`Mixer.cpp:599`, `:623`) already use visited-insert-before-recurse; `addChannel`
-   (`ControlCommandsLowLatency.cpp:93-96`) matches them.
-4. **No collateral damage.** No product file changed (`git diff` on
-   `ControlCommandsLowLatency.cpp` empty after the mutation probe); saved/loaded
-   projects and all existing behaviour are untouched. Only a test slot and its
-   registration line were added.
-5. **Verdict evidence.** `src/core/ControlCommandsLowLatency.cpp:89-97`,
-   `include/Mixer.h:84`, `:695-700`, `:451-459`, `:836-842`; commit `da48346fe1`
-   landed guard and recursion together; pin run `test-2-pin.log`, mutation
-   `test-3-mutation.log`.
+1. **The regression test FAILS with the product change reverted and PASSES with it
+   (exit codes).** There is no product change to revert — the verdict is that no
+   defect exists. The equivalent evidence: the pin passes on the unchanged product
+   code (commands 1-3 and 7-8, EXIT=0), and with the one guard line that provides
+   the behaviour removed it dies with a stack-overflow segfault (commands 4-5,
+   EXIT=139). So the test fails when the protective behaviour is removed and passes
+   when it is present.
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** Yes: fixed
+   channels/sends, one `renderNextPeriod()` settle as in neighbouring tests, no
+   clocks, sleeps or threads. The injected values are the feedback-mode loop
+   A -> B -> A and the 1000-frame probe effect against a 1 ms threshold.
+3. **The fix is at the cause and complete: every caller and sibling checked.** No
+   code change was warranted. Siblings `checkInfiniteLoop` (`Mixer.cpp:2048-2052`)
+   and the solo walks (`Mixer.cpp:599`, `:623`) already use
+   visited-insert-before-recurse; `addChannel` (`ControlCommandsLowLatency.cpp:93-96`)
+   matches them, and its only callers are `chainsInScope` (`:100-113`), all passing
+   the same visited set.
+4. **No collateral damage: old projects still load, no added limit hits other
+   callers.** No product file changed (`git diff` on
+   `ControlCommandsLowLatency.cpp` empty after the mutation probe) and no limit or
+   check was added; saved/loaded projects and all existing behaviour are untouched.
+   Only a test slot and its registration line were added.
+5. **Verdict evidence (FALSE-POSITIVE code/contract).**
+   `src/core/ControlCommandsLowLatency.cpp:89-97` (insert-before-recurse at `:93-94`,
+   sends at `:96`), `include/Mixer.h:84` (per-channel `m_fxChain`), `:695-700`
+   (distinct channel objects), `:451-459` and `:836-842` (feedback loops are real
+   and permitted — the guard, not a mixer refusal, is what cuts them); commit
+   `da48346fe1` landed guard and recursion together; pin run `test-2-pin.log`,
+   mutation `test-3-mutation.log`.
 6. **Audio thread / undo / commands.** Nothing added to any audio path; no control
    command added or changed (snapshot canary unaffected — `feature_check` PASS
    includes no-tautology and the other gates). `transport.low_latency` remains
@@ -137,6 +148,13 @@ move; the changed test family is `MixerListenTest`, run above.
 9. **Registration and gates.** `tests/upstream-modifications.txt` gained the
    `MixerListenTest.cpp` line (file ends with newline); `feature_check.py` EXIT=0,
    all rows PASS (`gates-1.log`).
+
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-26`
+→ EXIT=0 (`submit-1.log`): commits PASS, working tree clean PASS, report PASS, tests
+PASS (claim-only closure), gates PASS; RESULT: PASS - submit. Its five ASK items are
+answered by Self-check items 1-5 above.
 
 ## Other findings
 
