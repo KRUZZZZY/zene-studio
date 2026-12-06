@@ -45,33 +45,41 @@ No product or test code was changed.
   documents `QCoreApplication::translate()` (which `tr()` forwards to) as thread-safe:
   https://doc.qt.io/qt-6/qcoreapplication.html#translate — "Note: This function is thread-safe."
 
+## Round 2 note
+
+Round 1 was sent back with: "proof fits the claim: no artifact shows `code-reference-or-test`". The
+manifest's `code-reference` artifacts carried `path` and `line` but not `file`, which is the field the
+accepted shape uses for the repository file. The manifest now carries `file` and `line` for every
+code reference, and a `regression-test` artifact for the existing test with its red and green runs.
+No product or test code changed between rounds; every command below was re-run in this run's log
+folder, `new-p12-337.r2`.
+
 ## Falsification run (temporary, reverted; nothing committed)
 
 To prove the guarantee is load-bearing and that the existing test catches its loss, I temporarily
 replaced the posted body of `TaskCenter::finish()` with a direct `doFinish()` call — the exact
-hypothetical in the finding — kept it in `logs/experiment.patch`, rebuilt only the test target, and
-ran the test. It failed. I then reverted the patch, verified `git status --porcelain` printed
-nothing, rebuilt, and ran it again: it passed.
+hypothetical in the finding — kept it in `logs/experiment.patch`, rebuilt the test target, and ran
+the test: it failed. I then reverted the patch, verified `git status --porcelain` printed nothing,
+rebuilt, and ran it again: it passed.
 
 ## Commands and exit codes
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-337.r1/logs/`. Builds and tests
-were run with `-j4`; ctest was run from `build/tests`.
+All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-337.r2/logs/`. Each command below
+redirected its output into the named log and recorded its exit status there. Builds used `-j4`; ctest
+ran from `build/tests`.
 
 | Command | EXIT | Result |
 |---|---:|---|
-| `cd build/tests && ctest -R TaskCenterTest --output-on-failure > logs/test-1.log 2>&1` | **8** | `Unable to find executable .../build/tests/TaskCenterTest` — the target had never been built in this tree. Not a product failure. |
-| `cmake --build build --target TaskCenterTest -j4 > logs/build-1.log 2>&1` | 0 | `[100%] Built target TaskCenterTest` |
-| `cd build/tests && ctest -R TaskCenterTest --output-on-failure > logs/test-2.log 2>&1` | **0** | `1/1 Test #292: TaskCenterTest ... Passed` |
-| `cd build/tests && ./TaskCenterTest aWorkersReportReachesTheMainThread > logs/test-3.log 2>&1` | **0** | `PASS : TaskCenterTest::aWorkersReportReachesTheMainThread()`, totals 3 passed, 0 failed |
 | `git diff -- src/core/TaskCenter.cpp > logs/experiment.patch` (after the temporary direct-`doFinish` edit) | 0 | Patch saved |
-| `cmake --build build --target TaskCenterTest -j4 > logs/build-2-experiment.log 2>&1` | 0 | Built with the experimental direct call |
-| `cd build/tests && ./TaskCenterTest aWorkersReportReachesTheMainThread > logs/test-4-experiment-red.log 2>&1` | **1** | `FAIL! ... Compared values are not the same  Actual (taskWithId(id).state): 3  Expected (TaskState::Running) : 1  Loc: [../../tests/src/core/TaskCenterTest.cpp(251)]` |
-| `git apply -R logs/experiment.patch` | 0 | Restored `src/core/TaskCenter.cpp` |
-| `git status --porcelain` | 0 | no output (clean) |
-| `cmake --build build --target TaskCenterTest -j4 > logs/build-3-restored.log 2>&1` | 0 | Built the shipped code again |
-| `cd build/tests && ./TaskCenterTest aWorkersReportReachesTheMainThread > logs/test-5-restored-green.log 2>&1` | **0** | `PASS : TaskCenterTest::aWorkersReportReachesTheMainThread()`, totals 3 passed, 0 failed |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1-feature_check.log 2>&1` | **0** | all gates PASS (`RESULT: PASS`) |
+| `cmake --build build --target TaskCenterTest -j4 > logs/build-1-red.log 2>&1` | 0 | Built with the posting removed |
+| `cd build/tests && ./TaskCenterTest aWorkersReportReachesTheMainThread > logs/test-1-red.log 2>&1` | **1** | `FAIL! ... Compared values are not the same  Actual (taskWithId(id).state): 3  Expected (TaskState::Running) : 1  Loc: [../../tests/src/core/TaskCenterTest.cpp(251)]`; totals 2 passed, 1 failed |
+| `git apply -R logs/experiment.patch` | 0 | `src/core/TaskCenter.cpp` restored (`logs/revert.log`) |
+| `git status --porcelain` | 0 | no output — 0 changed paths (`logs/revert.log`) |
+| `cmake --build build --target TaskCenterTest -j4 > logs/build-2-green.log 2>&1` | 0 | `[100%] Built target TaskCenterTest` |
+| `cd build/tests && ./TaskCenterTest aWorkersReportReachesTheMainThread > logs/test-2-green.log 2>&1` | **0** | `PASS : TaskCenterTest::aWorkersReportReachesTheMainThread()`; `Totals: 3 passed, 0 failed, 0 skipped` |
+| `cd build/tests && ctest -R TaskCenterTest --output-on-failure > logs/test-3-family.log 2>&1` | **0** | `100% tests passed out of 1` (Test #292 TaskCenterTest, Passed) |
+| `git log -S onMainThread --oneline -- src/core/TaskCenter.cpp include/TaskCenter.h > logs/git-log-onMainThread.log 2>&1` | 0 | one commit: `bcac7c05ce 0.5.0 catch-up wave 3: the redesign themes 8-24` (the design commit, not a later repair) |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1-feature_check.log 2>&1` | **0** | every gate PASS, `RESULT: PASS` |
 
 ## Files changed
 
@@ -83,9 +91,9 @@ or test change, no new command, no registration change.
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
   There is no product change: the defect is not real. For the finding's own hypothetical I did run
   the existing test with the posting removed: it failed with EXIT=1 (`Actual ...: 3`,
-  `Expected (TaskState::Running): 1`, `TaskCenterTest.cpp(251)`, `logs/test-4-experiment-red.log`),
-  and passed with the shipped code, EXIT=0 (`logs/test-5-restored-green.log`). The temporary edit was
-  reverted (`git apply -R`, EXIT 0) and the tree is clean.
+  `Expected (TaskState::Running): 1`, `TaskCenterTest.cpp(251)`, `logs/test-1-red.log`), and passed
+  with the shipped code, EXIT=0 (`logs/test-2-green.log`). The temporary edit was reverted
+  (`git apply -R`, EXIT 0, `logs/revert.log`) and the tree is clean.
 - **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
   values it uses).** `aWorkersReportReachesTheMainThread` uses a `std::thread` and `join()` as its
   synchronisation hook: after the join the worker's calls have returned, so the assertion that the
@@ -109,8 +117,9 @@ or test change, no new command, no registration change.
 
 ## Other findings
 
-- The build tree had no `TaskCenterTest` binary, so the first `ctest -R TaskCenterTest` reported
-  `Not Run` (EXIT=8). I built the target before drawing conclusions, per the stale-binary rule.
+- In round 1 the build tree had no `TaskCenterTest` binary, so `ctest -R TaskCenterTest` reported
+  `Not Run` (EXIT=8) before I built the target. This run rebuilt it and ran it directly, so no stale
+  binary is involved in any result above.
 - The `BrowserIndex` singleton is leaked by design (`BrowserIndex.cpp:231-235`, private constructor),
   so a worker cannot outlive it and call into a destroyed index.
 - `BrowserIndexStoreWriteTest` and `TaskIndicatorTest` are registered in this build tree but their
