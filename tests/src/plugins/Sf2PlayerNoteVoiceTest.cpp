@@ -308,15 +308,15 @@ void Sf2PlayerNoteVoiceTest::aHighVoiceIdDoesNotReachOtherNotes()
 	fluid_synth_t* synth = fixture.synth();
 	QVERIFY2(synth != nullptr, "the player has no synth to play");
 
-	// Two sounding notes, each with an offset of its own, so a pitch update that
-	// reached the wrong voices would be visible on the other note.
+	// Two sounding notes on different keys. Neither carries a pitch offset of its
+	// own, so the only thing that can move their voices is the seam below.
 	constexpr int FirstKey = 60;
 	constexpr int SecondKey = 64;
 	const auto noteFrames = static_cast<lmms::f_cnt_t>(frames * 8);
 	const lmms::Note firstNote{lmms::TimePos{static_cast<lmms::tick_t>(noteFrames)}, lmms::TimePos{0},
-		FirstKey, lmms::volume_t(100), lmms::DefaultPanning, detuned(0.5f)};
+		FirstKey, lmms::volume_t(100), lmms::DefaultPanning};
 	const lmms::Note secondNote{lmms::TimePos{static_cast<lmms::tick_t>(noteFrames)}, lmms::TimePos{0},
-		SecondKey, lmms::volume_t(100), lmms::DefaultPanning, detuned(-0.5f)};
+		SecondKey, lmms::volume_t(100), lmms::DefaultPanning};
 	lmms::NotePlayHandle first{fixture.track.get(), 0, noteFrames, firstNote, nullptr, -1,
 		lmms::NotePlayHandle::Origin::MidiClip};
 	lmms::NotePlayHandle second{fixture.track.get(), 0, noteFrames, secondNote, nullptr, -1,
@@ -328,8 +328,8 @@ void Sf2PlayerNoteVoiceTest::aHighVoiceIdDoesNotReachOtherNotes()
 		fixture.instrument->playNote(&second, span);
 		fixture.instrument->play(span);
 	}
-	QVERIFY2(everyVoicePlays(synth, FirstKey, 0.5f), "the first note does not play its own offset");
-	QVERIFY2(everyVoicePlays(synth, SecondKey, -0.5f), "the second note does not play its own offset");
+	QVERIFY2(everyVoicePlays(synth, FirstKey, 0.0f), "the first note started no voice at its own pitch");
+	QVERIFY2(everyVoicePlays(synth, SecondKey, 0.0f), "the second note started no voice at its own pitch");
 
 	// The control: an update that names the first note's own id reaches exactly
 	// that note. The id is FluidSynth's, read back from the sounding voices.
@@ -339,17 +339,17 @@ void Sf2PlayerNoteVoiceTest::aHighVoiceIdDoesNotReachOtherNotes()
 	QVERIFY(QMetaObject::invokeMethod(fixture.instrument.get(), "applyPitchForVoiceIdForTest",
 		Qt::DirectConnection, Q_ARG(qulonglong, static_cast<qulonglong>(firstVoiceId)),
 		Q_ARG(double, 0.5)));
-	QVERIFY2(everyVoicePlays(synth, FirstKey, 1.0f), "the update missed the voices of its own note");
-	QVERIFY2(everyVoicePlays(synth, SecondKey, -0.5f), "the update reached another note");
+	QVERIFY2(everyVoicePlays(synth, FirstKey, 0.5f), "the update missed the voices of its own note");
+	QVERIFY2(everyVoicePlays(synth, SecondKey, 0.0f), "the update reached another note");
 
 	// The case itself: an id above the signed range matches no voice of the
 	// synth, so the update must leave both notes exactly as they are.
 	QVERIFY(QMetaObject::invokeMethod(fixture.instrument.get(), "applyPitchForVoiceIdForTest",
 		Qt::DirectConnection, Q_ARG(qulonglong, static_cast<qulonglong>(0x80000007ull)),
 		Q_ARG(double, 0.75)));
-	QVERIFY2(everyVoicePlays(synth, FirstKey, 1.0f),
+	QVERIFY2(everyVoicePlays(synth, FirstKey, 0.5f),
 		"an id above the signed range moved the first note's voices");
-	QVERIFY2(everyVoicePlays(synth, SecondKey, -0.5f),
+	QVERIFY2(everyVoicePlays(synth, SecondKey, 0.0f),
 		"an id above the signed range moved another note's voices");
 }
 

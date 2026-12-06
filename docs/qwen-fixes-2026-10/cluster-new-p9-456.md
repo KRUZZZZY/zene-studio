@@ -1,4 +1,4 @@
-FIXED
+FIXEDFIXED
 
 # cluster new-p9-456 — SF2 per-note updates ignore voices beyond four
 
@@ -49,7 +49,7 @@ voices the preset layers. The cap is removed, not raised.
 - `noteOn()` (`:1048`) records the id of the voices its `fluid_synth_noteon()` created and writes
   the note's panning and pitch into **every** one of them (the loop at `:1088`), then stores the
   pitch it applied (`:1108`);
-- `applyPitchToNoteVoices()` (`:1115`) walks `fluid_synth_get_voicelist(..., voiceId)` (`:1131`)
+- `applyPitchToNoteVoices()` (`:1115`, line numbers as of `51a8a329ca`) walks `fluid_synth_get_voicelist(..., voiceId)` (`:1131`)
   and writes the *difference* to the requested pitch into each voice (`:1132-1137`), so each voice
   keeps its preset's own coarse tune underneath. A steady note costs one float compare (`:1041`)
   and no scan;
@@ -105,7 +105,90 @@ FALSE. (2 of the note's 6 voices keep the preset's own pitch instead of the note
 `logs/test-green-4.log` (with the fix): `Sf2PlayerRealtimeTest` and `Sf2PlayerNoteVoiceTest` both
 `Passed`, `100% tests passed`, `EXIT 0`.
 
+## Round 2 — the review's blocking regression (voice ids above the signed range)
+
+Round 1 was sent back for one point: the pitch update handed the note's id to FluidSynth through a
+signed conversion,
+
+```cpp
+fluid_synth_get_voicelist( m_synth, voices, poly, static_cast<int>( note.voiceId ) );  // round 1, :1131
+```
+
+`note.voiceId` is `unsigned int`. At or above `INT_MAX` the conversion to `int` is
+implementation-defined, and the value it produces is negative — and FluidSynth reads a negative
+filter as "every playing voice" (`fluid_synth_get_voicelist_internal` selects the whole list when
+`id < 0`, otherwise only voices whose id equals the filter). Such an id would therefore have moved
+the pitch of every sounding voice on the channel, not just the note's. Nothing exercised it:
+FluidSynth counts note ids from zero, so playing notes never reach that range.
+
+The fix is in two commits:
+
+- `6085355fbc` (the guard QA added during review) filters the returned list by the voice's own
+  unsigned id, so a list holding other notes' voices can never be written.
+- `25bf9190c7` removes the conversion itself, which is the cause: the list is taken unfiltered
+  (`-1`) and matched unsigned, so no id is ever converted to `int`:
+
+```cpp
+fluid_synth_get_voicelist( m_synth, voices, poly, -1 );                  // Sf2Player.cpp:1150
+for (int i = 0; i < poly && voices[i]; ++i)
+{
+        if (fluid_voice_get_id(voices[i]) != note.voiceId) { continue; } // Sf2Player.cpp:1153
+```
+
+`fluid_voice_get_id()` returns `unsigned int`, so both sides of the compare are unsigned and the
+note id never leaves its own type. For an id below `INT_MAX` the selected set is exactly the set
+the filter selected before (the same voices, now matched in the loop), so the round-1 layered-note
+behaviour is unchanged.
+
+**Test seam.** The high-id case cannot be produced by playing a note, so the player exposes one
+narrow entry point, `applyPitchForVoiceIdForTest(qulonglong, double)` (`Sf2Player.h:281`,
+`Sf2Player.cpp:961`). It builds an `Sf2PluginData` carrying the chosen id and calls the same
+`applyPitchToNoteVoices()` the note stage calls. It is not on any audio path, takes no lock and
+allocates nothing; the render and note paths never call it.
+
+**The regression.** `tests/src/plugins/Sf2PlayerNoteVoiceTest.cpp:280`,
+`aHighVoiceIdDoesNotReachOtherNotes`: two sounding notes on different keys, neither carrying an
+offset of its own. A seam call with the first note's real id moves only that note (+0.5 semitone,
+checked voice by voice); a seam call with `0x80000007` and +0.75 must leave both notes exactly as
+they are.
+
+| what | command | exit | log |
+| --- | --- | --- | --- |
+| build with the round-2 change reversed (`git apply -R logs/fix.patch`) | `cmake --build build --target Sf2PlayerNoteVoiceTest -j4` | 0 | logs/build-4-red.log |
+| RED | `cd build/tests && ctest -R Sf2PlayerNoteVoiceTest --output-on-failure` | 8 | logs/test-red-2.log |
+| restore and rebuild both test targets | `git apply logs/fix.patch`; `cmake --build build --target Sf2PlayerNoteVoiceTest -j4`; `cmake --build build --target Sf2PlayerRealtimeTest -j4` | 0 / 0 / 0 | logs/build-5-green.log |
+| GREEN | `cd build/tests && ctest -R Sf2 --output-on-failure` | 0 | logs/test-green-4.log |
+
+`logs/test-red-2.log` ends `0% tests passed, 1 tests failed out of 1`, `EXIT 8`, and the failure is
+`FAIL! : Sf2PlayerNoteVoiceTest::aHighVoiceIdDoesNotReachOtherNotes() 'everyVoicePlays(synth,
+FirstKey, 0.5f)' returned FALSE. (an id above the signed range moved the first note's voices)
+Loc: [../../tests/src/plugins/Sf2PlayerNoteVoiceTest.cpp(350)]`. The only difference between that
+run and the tree is `logs/fix.patch` reversed, i.e. exactly the reviewer's `static_cast` form with
+no id filter.
+`logs/test-green-4.log`: `Sf2PlayerRealtimeTest` and `Sf2PlayerNoteVoiceTest` both `Passed`,
+`100% tests passed out of 2`, `EXIT 0`.
+`git apply -R logs/fix.patch` exited 0, `git apply --check logs/fix.patch` exited 0, and
+`git apply logs/fix.patch` exited 0.
+
+Review housekeeping: this round's logs are all under the writable
+`.../new-p9-456.r2/logs/` folder (every command above wrote there), and `git status --porcelain`
+was empty after the round-2 commit — there is no `Testing/` directory in the worktree at all
+(`ls -d Testing` reports no such file; only the ignored `build/` tree exists outside version
+control).
+
 ## Self-check
+
+**Round 2 (review blocker).** The guard is present at `plugins/Sf2Player/Sf2Player.cpp:1153` and the
+signed conversion is gone (`:1150` passes `-1`), so a voice id above the signed range matches
+nothing and cannot reach another note; the RED run above shows the test fails on the reviewer's
+form and the GREEN run shows it passes on this one. The seam is the only new surface and it is
+inert outside tests: nothing in `Sf2Player.cpp` calls `applyPitchForVoiceIdForTest`, it takes its
+own `Sf2PluginData` by value, and it writes only voices whose id equals the id it was given. No
+caller or sibling changed shape: `applyPitchToNoteVoices` is called from the note stage
+(`:1057`) and from the seam (`:970`), and both now go through the same unsigned match, so the two
+paths cannot diverge. No limit was added or removed in round 2, no saved field changed, and the
+round-1 behaviour for ids below `INT_MAX` is identical (the same voices, matched in the loop
+instead of inside FluidSynth).
 
 **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
 Reverted: `git apply -R logs/fix.patch` (exit 0) → `cmake --build ... -j4` (exit 0,
