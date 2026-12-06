@@ -115,6 +115,10 @@ Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py
 `logs/gates-3.log`, all eight rows PASS, `RESULT: PASS`, script exit `EXIT=0`. (The earlier
 `logs/gates-1.log` exit 1 was the file-length ratchet on the oversized test file, before the split.)
 
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+new-p14-297` -> `logs/submit_check-1.log`, `RESULT: PASS - submit`, `EXIT=0` (no FAIL; the five ASK
+items are answered below).
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
