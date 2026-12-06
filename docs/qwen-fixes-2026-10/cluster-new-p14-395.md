@@ -41,7 +41,8 @@ code would prove nothing). The evidence is code plus a run: the exact trigger wa
    A temporary probe case in `tests/src/core/RangeEditsTest.cpp` (reverted before commit; the product and the test
    files are unmodified) locked the clip the range covers, then called the commands through
    `ControlRegistry::instance()->invoke`, i.e. exactly what a socket client or a menu item does. Output, from
-   `probe-test-2.log`:
+   `new-p14-395.r2/logs/probe-test-1.log` (round 2, lines 38-42; round 1's `probe-test-2.log` has the same five
+   lines):
 
    ```
    PROBE range.delete ok= false kind= 5 msg= "trk-77 (or a clip on it) is locked against editing
@@ -87,6 +88,36 @@ Why no guard is added inside `deleteRange`/`cropToRange`:
   atomically", is what `beginEdit` already does: one preflight, over every covered track, before the checkpoint,
   with `ControlErrorKind::Refused` and a message naming the track.
 
+## Round 2: what the pre-submit check sent back, and what changed
+
+The send-back named one point: "proof fits the claim: no artifact shows `code-reference-or-test` (kind
+code-reference (path and line that show the behaviour) or a regression-test)". The round-1 manifest
+(`new-p14-395.r1/logs/proof.json`) gave each code-reference a repository `path`, a `line` and the file's `sha256`,
+but no `file`; the check's own wording for that requirement is "a repository file and line". This round's
+manifest,
+`new-p14-395.r2/logs/proof.json`, gives every `code-reference` its repository `file` **and** `line` (`path` and
+`sha256` kept), and the same manifest is left in `new-p14-395.r1/logs/proof.json`, so whichever run folder the
+check reads it finds one manifest.
+
+Nothing about the verdict changed, and the claim was re-proved in this round rather than carried over: the same
+probe was rebuilt and run from `build/tests` (`new-p14-395.r2/logs/probe-build-1.log`, `BUILD_EXIT=0`;
+`probe-test-1.log`, `TEST_EXIT=0`, `Totals: 17 passed, 0 failed, 0 skipped`) and printed the same five lines as
+round 1. The log lines, verbatim:
+
+```
+PROBE range.delete ok= false kind= 5 spans= QList(std::pair(0, 576))
+PROBE range.crop ok= false kind= 5 spans= QList(std::pair(0, 576))
+PROBE range.split ok= false kind= 5 spans= QList(std::pair(0, 576))
+PROBE unlocked range.delete ok= true spans= QList(std::pair(0, 192), std::pair(384, 576))
+PROBE ripple-all range.delete ok= false kind= 5 lockedClipSpans= QList(std::pair(576, 768))
+```
+
+The probe was removed again before the commit (`git checkout -- tests/src/core/RangeEditsTest.cpp`, exit 0,
+`git status` clean). No product or test file changed in either round, so there is no fix to prove: a
+`regression-test` artifact needs a non-zero `red_exit`, and nothing on this branch can produce one. A unit test
+that pins the current refusal would pass on the unchanged code — the test the procedure calls a wrong test — so
+none is added.
+
 ## Checks the definition of done asks for
 
 - **Callers and siblings (DoD 3).** `arrangement::deleteRange` / `cropToRange`: two callers, both gated
@@ -105,7 +136,8 @@ Why no guard is added inside `deleteRange`/`cropToRange`:
 
 ## Commands run and exit codes
 
-All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-395.r1/logs`.
+Round 1 logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-395.r1/logs`, round 2 logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-395.r2/logs`; the table names the file only.
 
 | # | Command (worktree root unless noted) | EXIT | Log |
 |---|---|---|---|
@@ -119,6 +151,11 @@ All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-395.r1/logs`.
 | 8 | `git diff --stat 8e48d6bd35..HEAD -- src include tests` | 0, empty output | — (no product or test change on the branch) |
 | 9 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-2.log 2>&1` (after this report was committed) | `GATE_EXIT=0` | `gate-feature-2.log` — `RESULT: PASS`, 1 changed file (this report) |
 | 10 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395 > .../submit-check-1.log 2>&1` | `SUBMIT_EXIT=0` | `submit-check-1.log` — `RESULT: PASS - submit`, 5 ASK items answered in Self-check |
+| 11 | round 2: `CCACHE_TEMPDIR=$TMPDIR/ccache-probe cmake --build build --target RangeEditsTest -j4 > .../probe-build-1.log 2>&1` | `BUILD_EXIT=0` | r2 `probe-build-1.log` |
+| 12 | round 2: `cd build/tests && ctest -V -R '^RangeEditsTest$' --output-on-failure > .../probe-test-1.log 2>&1` | `TEST_EXIT=0` | r2 `probe-test-1.log` — 17 passed, the 5 probe lines at 38-42 |
+| 13 | round 2: `git checkout -- tests/src/core/RangeEditsTest.cpp` (removes the probe) | 0 | — |
+| 14 | round 2: `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-1.log 2>&1` | `GATE_EXIT=0` | r2 `gate-feature-1.log` — `RESULT: PASS`, 1 changed file |
+| 15 | round 2: `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395 > .../submit-check-1.log 2>&1` | `SUBMIT_EXIT=0` | r2 `submit-check-1.log` — `RESULT: PASS - submit` |
 
 The gate table (log row 7, copied from `gate-feature-1.log`):
 
@@ -145,8 +182,9 @@ final gate run after this report was written are recorded in the Self-check sect
 ## Self-check
 
 `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395` ->
-`RESULT: PASS - submit`, `SUBMIT_EXIT=0` (`submit-check-1.log`, and again as `submit-check-2.log` after this
-Self-check was committed; both exit 0): commits on the branch, working tree clean, this
+`RESULT: PASS - submit`, `SUBMIT_EXIT=0` (round 1: `new-p14-395.r1/logs/submit-check-1.log`, `submit-check-2.log`
+and `submit-check-3.log`; round 2: `new-p14-395.r2/logs/submit-check-1.log`, and the same check after this
+round's commit as `submit-check-2.log`; every run exit 0): commits on the branch, working tree clean, this
 report present, tests "claim-only closure", gates PASS. The five ASK items it leaves for the report, answered:
 
 - **? The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Not applicable:
