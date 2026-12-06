@@ -1209,7 +1209,12 @@ void InstrumentTrack::saveTrackSpecificSettings(QDomDocument& doc, QDomElement& 
 		m_midiCCModel[i]->saveSettings(doc, midiCC, "cc" + QString::number(i));
 	}
 
-	if (m_instrument != nullptr && !m_preservedInstrument.isNull() && !m_instrument->unavailableReason().isEmpty())
+	// cluster new-p17-199: the device must still be unusable now, AND it must never have been usable in this
+	// session - an instrument that recovered and then failed again keeps saving its own, edited state instead
+	// of the load-time snapshot.
+	const bool placeholderStandsIn = m_instrument != nullptr && !m_preservedInstrument.isNull()
+		&& !m_instrument->unavailableReason().isEmpty() && m_instrument->keepPlaceholderOnSave();
+	if (placeholderStandsIn)
 	{
 		// 0.5.0 Q050-018: a placeholder writes back what the file had, so nothing of the device is lost.
 		thisElement.appendChild(doc.importNode(m_preservedInstrument, true));

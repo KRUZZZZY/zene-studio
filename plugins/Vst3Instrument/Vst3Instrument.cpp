@@ -129,6 +129,10 @@ Vst3Instrument::Vst3Instrument(InstrumentTrack* parent,
 				m_prepareFailed.store(true, std::memory_order_relaxed);
 				qWarning() << "VST3:" << modulePath << classId << "could not be prepared:" << error;
 			}
+			else
+			{
+				m_everPrepared.store(true, std::memory_order_relaxed);
+			}
 		}
 		cacheLatency();  // MX-157
 		m_plugin.setLatencyChangedCallback([this] { m_latencyChanged.store(true, std::memory_order_relaxed); });
@@ -186,6 +190,14 @@ auto Vst3Instrument::unavailableReason() const -> QString
 		return QStringLiteral("the VST3 instrument could not be prepared for this sample rate and block size");
 	}
 	return {};
+}
+
+auto Vst3Instrument::keepPlaceholderOnSave() const -> bool
+{
+	// The track's load-time XML may stand in for the live instrument only while this session has never had the
+	// plug-in working. After the first successful prepare the live state is the better record: a later prepare
+	// failure must not put the snapshot back over what the user changed in between (cluster new-p17-199).
+	return !m_everPrepared.load(std::memory_order_relaxed) && !unavailableReason().isEmpty();
 }
 
 bool Vst3Instrument::openNativeEditor(QString* error)
@@ -257,6 +269,7 @@ bool Vst3Instrument::enableOutputBus(int bus)
 	else
 	{
 		m_prepareFailed.store(false, std::memory_order_relaxed);
+		m_everPrepared.store(true, std::memory_order_relaxed);
 	}
 	applyChannelCounts();
 	m_outputBuses.setLayout(vst3::outputBusesOf(m_plugin.outputBusDescriptors()));
@@ -338,6 +351,7 @@ void Vst3Instrument::reprepare()
 			// The configuration works again: the budget is refreshed, and the instrument is usable again.
 			m_attemptCount = 0;
 			m_prepareFailed.store(false, std::memory_order_relaxed);
+			m_everPrepared.store(true, std::memory_order_relaxed);
 		}
 	}
 	m_needsReprepare.store(false, std::memory_order_relaxed);

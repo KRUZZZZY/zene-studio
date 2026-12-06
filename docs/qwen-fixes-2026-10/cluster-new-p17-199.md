@@ -29,9 +29,9 @@ Evidence in the code as it was before the fix:
 - `plugins/Vst3Instrument/Vst3Instrument.h:92` (before) - the whole override was
   `return m_plugin.isLoaded() ? QString() : QStringLiteral("the VST3 module or class was not found or could not be loaded");`
   so both of those states reported **no** problem.
-- Downstream of the hook: `src/tracks/InstrumentTrack.cpp:1425-1432` (`capturePlaceholder()`)
+- Downstream of the hook: `src/tracks/InstrumentTrack.cpp:1430-1437` (`capturePlaceholder()`)
   keeps the file's original XML only when the reason is not empty,
-  `src/tracks/InstrumentTrack.cpp:1212-1216` writes that XML back on save,
+  `src/tracks/InstrumentTrack.cpp:1212-1221` writes that XML back on save,
   `src/core/MissingDevices.cpp:232-236` lists the instrument as a missing device with that
   reason, and `src/core/ControlCommandsProjectFiles.cpp:54` carries the same list in the
   `project.open` reply. So the reason is the only thing that makes the UI (and the agent
@@ -44,14 +44,14 @@ Evidence in the code as it was before the fix:
 - `Vst3Instrument.h:92-95`: `unavailableReason()` is declared (was defined inline), documented.
 - `Vst3Instrument.h:187-191`: new `std::atomic<bool> m_prepareFailed{false}` - raised and
   cleared on the GUI thread by the three `prepare()` call sites, read by the reason.
-- `Vst3Instrument.cpp:169-189` (the definition), in order:
+- `Vst3Instrument.cpp:173-193` (the definition), in order:
   1. module/class did not load - unchanged sentence;
   2. `!m_plugin.isInstrument()` -> `"the loaded VST3 class is not an instrument, so it receives no MIDI"`;
   3. `m_prepareFailed` -> `"the VST3 instrument could not be prepared for this sample rate and block size"`;
   4. otherwise empty.
 - The flag is set/cleared where a prepare is attempted: constructor
-  (`Vst3Instrument.cpp:127-131`), `reprepare()` (`:326-341`), `enableOutputBus()`
-  (`:252-260`). A later successful prepare withdraws the reason, so the state is not sticky.
+  (`Vst3Instrument.cpp:127-136`), `reprepare()` (`:329-355`), `enableOutputBus()`
+  (`:264-273`). A later successful prepare withdraws the reason, so the state is not sticky.
 
 Why a flag and not `!m_plugin.isPrepared()`: "not prepared yet" is also the state of a
 brand-new plug-in in a process with no audio engine (`Engine::audioEngine() == nullptr`, so
@@ -203,7 +203,167 @@ build above is what made them runnable.
 EXIT=0); the five skips are its pre-existing third-party-plug-in cases (Surge XT, Dexed,
 Vitalium, JC303, Vaporizer2), whose farm is not installed on this box.
 
-## Gates
+---
+
+# Round 2 - the reviewer's data-loss case (same cluster, same branch)
+
+Reviewer: *"When initial preparation fails during project load, the original instrument XML is retained. If
+preparation subsequently succeeds, the user edits the instrument, and a later preparation fails, saving
+selects the retained original XML instead of the edited instrument state."*
+
+## Verdict: REAL - a second defect, in the same feature, and fixed
+
+Round 1 made a failed `prepare()` visible through `unavailableReason()` - correctly, but that hook is also
+the **placeholder** switch: `src/tracks/InstrumentTrack.cpp:1430-1437` keeps the file's XML while the reason
+is non-empty, and `:1212` wrote it back **whenever the reason was non-empty at save time**. Before round 1
+the reason only ever meant "this session could not load the device at all", so a placeholder that stayed was
+right. Round 1 added a reason that can come and go, which is what the reviewer reproduced:
+
+1. project load, `prepare()` refused -> reason non-empty -> the file's `<instrument>` XML is kept;
+2. the plug-in recovers -> reason empty;
+3. the user edits the instrument (level 0.5 -> 0.75), the plug-in holds the new value;
+4. a **second** `prepare()` failure -> reason non-empty again (`Vst3Instrument.cpp:346`);
+5. save -> `:1212` saw a non-empty reason and wrote the **load-time snapshot** (0.5) over the edit.
+
+The root cause is a conflation: *"the instrument is unusable now"* was used as a proxy for *"the file's XML
+is still the better record of this device"*. Those are different questions once a reason can clear.
+
+## Fix
+
+- `include/Instrument.h:264-271` - a new question, `virtual bool keepPlaceholderOnSave() const`, whose
+  default is `!unavailableReason().isEmpty()`. Every other instrument - `DummyInstrument`, `Vestige`,
+  `VstEffect`, the CLAP/LV2 hosts - behaves exactly as before, because their reason never clears.
+- `src/tracks/InstrumentTrack.cpp:1212-1221` - save asks both: the device must still be unusable **and**
+  the placeholder must still be the better record (`placeholderStandsIn`).
+- `plugins/Vst3Instrument/Vst3Instrument.cpp:173-193` (the reason, unchanged in behaviour) and `:195-201`
+  (the override): `keepPlaceholderOnSave()` is true only while `!m_everPrepared && !unavailableReason().isEmpty()`.
+  `m_everPrepared` (`Vst3Instrument.h:197-199`) is a sticky atomic set by the three successful `prepare()`
+  sites (constructor `:129`, `reprepare()` `:354`, `enableOutputBus()` `:272`).
+  `unavailableReason()` keeps reporting a later failure in full - the notice and `project.open` still say
+  the device is unusable; what changes is only that the load-time XML no longer overwrites the live state.
+
+Nothing is added to the audio thread (both new members are written on GUI-thread prepare paths and read by
+the save path), no control command, no undo step.
+
+## The regression the reviewer asked for
+
+`tests/src/plugins/Vst3InstrumentIntegrationTest.cpp:700-793`,
+`testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain()`, driven entirely through the product:
+
+| Phase | What is driven | What is asserted |
+|---|---|---|
+| A | a real project saved with `Song::saveProjectFile()` | the writer produced the file |
+| B | `Song::loadProject()` with `VST3_TEST_INSTRUMENT_FAIL_PREPARE=1` | not prepared; `preservedInstrument()` **non-null** (the original XML is kept); reason non-empty; the kept XML says level 0.5 |
+| C | one block + `poll()` (the shipped re-prepare path) | prepared; reason empty |
+| D | the user's edit: `parameterModel(0)->setValue(0.75)`, then `poll()` (the 100 ms mirror, called directly) | the plug-in's state now carries 0.75 |
+| E | a **second** failure: release + one block + `poll()` | not prepared; reason non-empty again |
+| F | save through the project writer (`InstrumentTrack::saveState`) | the `<instrument>` element is the **live** state: `<parameter id="100">` is `0.75`, not the snapshot's `0.5` |
+| G | reload: `restoreState()` into a fresh instrument of the same class | the parameter model is 0.75, not the fixture's 0.5 |
+
+Determinism: the failures are the fixture's own environment switch (`VST3_TEST_INSTRUMENT_FAIL_PREPARE`,
+read inside `setupProcessing()`), recovery/edit are one `play()` plus a direct
+`QMetaObject::invokeMethod(instrument, "poll", ...)` - no sleep, no timer wait, no wall clock.
+
+### RED (product change absent - the reviewer's bug, reproduced)
+
+The first draft of the test did not compile (`value()` is a template); that log is `build-1-red.log`
+(EXIT=2) and is kept for honesty. With it fixed:
+
+```
+$ cmake --build build --target vst3instrument Vst3InstrumentIntegrationTest -j4
+                                                   # log: build-2-red.log  EXIT=0
+$ cd build/tests && ./Vst3InstrumentIntegrationTest testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain
+                                                   # log: test-2-red.log   EXIT=1
+QWARN  : ... could not be prepared: "setupProcessing() failed"          (phase B, deliberate)
+QWARN  : ... re-prepare failed: "setupProcessing() failed"              (phase E, deliberate)
+FAIL!  : ...testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain() Compared values are not the same
+   Actual   (savedParameterValue(instrumentElement, levelId)): "0.5"
+   Expected (QStringLiteral("0.75"))                         : "0.75"
+   Loc: [../../tests/src/plugins/Vst3InstrumentIntegrationTest.cpp(779)]
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted
+```
+
+That is the reviewer's sentence with numbers: the save wrote the retained original (0.5) over the edit (0.75).
+
+### GREEN
+
+```
+$ cmake --build build --target zene vst3instrument vst3effect vst3-test-instrument vst3-test-effect \
+      kicker amplifier Vst3InstrumentIntegrationTest Vst3InstrumentTest Vst3InstrumentFixtureProbe \
+      Vst3HostTest Vst3BusMapTest Vst3ChunkProbeTest Vst3EffectIntegrationTest Vst3EditorTest \
+      MissingDevicesPreserveTest MissingDevicesRound2Test InstrumentLatencyPdcTest ControlHostedBusLayoutTest -j4
+                                                   # log: build-3-green.log EXIT=0  (include/Instrument.h rebuild)
+$ cd build/tests && ./Vst3InstrumentIntegrationTest testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain
+                                                   # log: test-3-green.log  EXIT=0
+PASS   : ...testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted
+$ cd build/tests && ./Vst3InstrumentIntegrationTest    # log: test-4-full-binary.log EXIT=0
+Totals: 23 passed, 0 failed, 0 skipped, 0 blacklisted
+$ cd build/tests && ctest -R 'Vst3|MissingDevices|InstrumentLatency|ControlHostedBus' --output-on-failure
+                                                   # log: test-5-family.log EXIT=0
+100% tests passed out of 12
+```
+
+### Round 2, step 4b (revert only the round-2 product files, rebuild, run; restore, rebuild, run)
+
+`fix.patch` here is the diff of `include/Instrument.h`, `src/tracks/InstrumentTrack.cpp` and
+`plugins/Vst3Instrument/Vst3Instrument.{h,cpp}` - the round-1 commits stay, only round 2 is reversed:
+
+```
+$ git diff -- include/Instrument.h src/tracks/InstrumentTrack.cpp \
+      plugins/Vst3Instrument/Vst3Instrument.h plugins/Vst3Instrument/Vst3Instrument.cpp > logs/fix.patch
+                                                   # DIFF_EXIT=0
+$ git apply -R logs/fix.patch                      # APPLY_REVERSE_EXIT=0   (log: 4b-apply-reverse.log)
+$ cmake --build build --target vst3instrument Vst3InstrumentIntegrationTest -j4
+                                                   # log: build-4-red-reverted.log EXIT=0
+$ cd build/tests && ./Vst3InstrumentIntegrationTest testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain
+                                                   # log: test-6-red-reverted.log  EXIT=1
+FAIL!  : ... Actual (savedParameterValue(instrumentElement, levelId)): "0.5"
+           Expected (QStringLiteral("0.75")): "0.75"
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted
+$ git apply logs/fix.patch                         # APPLY_FORWARD_EXIT=0  (log: 4b-apply-forward.log)
+$ cmake --build build --target zene vst3instrument ... <the 18 targets above> -j4
+                                                   # log: build-5-green-restored.log EXIT=0
+$ cd build/tests && ./Vst3InstrumentIntegrationTest testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain
+                                                   # log: test-7-green-restored.log EXIT=0 (3 passed)
+$ cd build/tests && ./Vst3InstrumentIntegrationTest    # log: test-8-full-binary.log EXIT=0 (23 passed)
+$ cd build/tests && ctest -R 'Vst3|MissingDevices|InstrumentLatency|ControlHostedBus' --output-on-failure
+                                                   # log: test-9-family.log EXIT=0 (12/12)
+```
+
+## Callers and siblings checked (round 2)
+
+- `keepPlaceholderOnSave()` has exactly one caller: `InstrumentTrack::saveTrackSpecificSettings()`
+  (`src/tracks/InstrumentTrack.cpp:1215-1216`). `capturePlaceholder()` (`:1430-1437`) and
+  `MissingDevices::collect()` (`src/core/MissingDevices.cpp:232-236`) keep using `unavailableReason()`, so
+  the device is still listed, with its reason, while it is unusable - only the write-back changed.
+- The other two `unavailableReason()` readers in `InstrumentTrack` (`:1418`, the legacy VST2 conversion) are
+  untouched: that path rejects a conversion, it does not save a placeholder.
+- `EffectChain` (`src/core/EffectChain.cpp:60,169,239`) has its own preserved-XML mechanism for effects; it
+  does not go through `Instrument`, and an effect's wrapper has no "recovering" state this fix creates.
+- Every other `Instrument` subclass inherits the default, which is byte-identical to the pre-round-2
+  condition; `DummyInstrument` (an always-unavailable placeholder) therefore still writes back the file's
+  XML, which is what `MissingDevicesPreserveTest` asserts and that test still passes.
+- No new state is read on the audio thread: `m_everPrepared` is written by the three GUI-thread prepare
+  sites and read by the save path only.
+
+## Gates (round 2)
+
+```
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
+                                                   # log: gates-feature-check.log
+feature-check kads-new-p17-199 (base 8e48d6bd3, 8 changed files)
+  PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
+        no-tautology / doc-figures / complexity / file-length
+RESULT: PASS
+GATES_EXIT=0
+```
+
+Registration: the two inherited files this round changes are registered in
+`tests/upstream-modifications.txt` (`include/Instrument.h`, `src/tracks/InstrumentTrack.cpp`), each with its
+reason; the file ends with a newline.
+
+## Gates (round 1)
 
 ```
 $ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
@@ -234,7 +394,7 @@ GATES_EXIT=0
 ## Callers and siblings checked
 
 - Every caller of `Instrument::unavailableReason()` for instruments:
-  `src/tracks/InstrumentTrack.cpp:1212` (save), `:1413` (legacy VST2 conversion - not a VST3
+  `src/tracks/InstrumentTrack.cpp:1212` (save), `:1418` (legacy VST2 conversion - not a VST3
   path), `:1429-1435` (`capturePlaceholder()`), `src/core/MissingDevices.cpp:232-236`
   (the notice and the `project.open` reply). All of them treat "non-empty" as "placeholder",
   which is exactly the state this fix now reports; none of them reads the string's contents.
@@ -303,8 +463,8 @@ GATES_EXIT=0
 - **No collateral damage.** Every reader of the hook was checked and keeps its meaning
   (section "Callers and siblings checked"): `capturePlaceholder()` still preserves only
   devices this session cannot use, save still writes the live settings whenever the reason is
-  empty (`src/tracks/InstrumentTrack.cpp:1212-1219`), and the legacy VST2 conversion path
-  (`:1413`) is untouched. `MissingDevicesPreserveTest` (present devices report nothing, save
+  empty (`src/tracks/InstrumentTrack.cpp:1212-1221`), and the legacy VST2 conversion path
+  (`:1418`) is untouched. `MissingDevicesPreserveTest` (present devices report nothing, save
   unchanged) passes, as do the other 11 tests of the family (`test-5-family.log`, EXIT=0).
   The fix adds no limit, so no caller can "legitimately exceed" anything.
 - **The ALREADY-FIXED/FALSE-POSITIVE ASK does not apply.** The verdict is REAL; the code that
@@ -314,14 +474,67 @@ GATES_EXIT=0
 - **Registration.** `plugins/Vst3Instrument/*` and
   `tests/src/plugins/Vst3InstrumentIntegrationTest.cpp` were already in
   `tests/fork-sources.txt`; the inherited `tests/CMakeLists.txt` change is registered in
-  `tests/upstream-modifications.txt` (both list files end with a newline).
+  `tests/upstream-modifications.txt`, and so are the two inherited files round 2 changes
+  (`include/Instrument.h`, `src/tracks/InstrumentTrack.cpp`); the list ends with a newline.
+
+## Self-check (round 2)
+
+- **The reviewer's data-loss case is REAL and is fixed at its cause.** It was reproduced with
+  numbers, not argued: `test-2-red.log`, **EXIT=1**, `Actual (...) : "0.5"` / `Expected (...) :
+  "0.75"` - the load-time snapshot written over the edit. The cause was using
+  `unavailableReason()` (a state that can now clear) as the proxy for "the file's XML is still
+  the better record"; `Instrument::keepPlaceholderOnSave()` (`include/Instrument.h:264-271`)
+  splits the two questions, and save asks both (`src/tracks/InstrumentTrack.cpp:1215-1216`).
+- **A deterministic load / failure / recovery / edit / second-failure / save / reload
+  regression exists.** `testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain()`
+  (`tests/src/plugins/Vst3InstrumentIntegrationTest.cpp:700-793`), seven phases tabulated
+  above; it fails on the reverted product change (`test-6-red-reverted.log`, **EXIT=1**) and
+  passes with it (`test-7-green-restored.log`, **EXIT=0**). No `QSKIP`, no sleep: the failures
+  are the fixture's `VST3_TEST_INSTRUMENT_FAIL_PREPARE` value and the GUI path is entered by a
+  direct `poll()` through the meta-object.
+- **The original XML is still preserved while the instrument cannot be used.** Phase B of the
+  same test asserts `preservedInstrument()` is non-null and the kept element still says
+  0.5 right after the failed load; `MissingDevicesPreserveTest` (a device that never loads)
+  still passes, so the placeholder write-back for a permanently missing device is unchanged.
+- **The round-1 coverage is retained, not replaced.** `testAnEffectClassNamedAsAnInstrumentSaysWhyItIsUnavailable`
+  and `testAFailedPrepareIsTheUnavailableReasonUntilItRecovers` are untouched and still pass in
+  the full binary (`test-8-full-binary.log`, 23 passed); the round-1 red/green
+  (`test-7-red-reverted.log` EXIT=2 -> `test-8-green-restored.log` EXIT=0) stands as recorded
+  above. Their red/green proof applies to the reason itself, which round 2 does not change.
+- **No collateral damage from the new question.** Only instruments whose reason clears can ever
+  see a difference, and only in one direction: after they have worked, their own state is saved.
+  Every other instrument inherits `!unavailableReason().isEmpty()`, i.e. exactly the previous
+  condition. The family - 12 tests including both MissingDevices suites, the VST3 host/effect
+  suites and `InstrumentLatencyPdcTest` - passes (`test-9-family.log`, EXIT=0), after a rebuild
+  of `zene` and every target that includes `include/Instrument.h` (`build-5-green-restored.log`,
+  EXIT=0).
+- **Realtime/undo/commands.** `m_everPrepared` and the override are read and written on GUI
+  threads only (constructor, `reprepare()`, `enableOutputBus()`, save); nothing was added to
+  `processImpl()`, `play()` or the MIDI path. No control command and no undo state changed.
+- **Gates and registration pass.** `gates-feature-check.log`, **GATES_EXIT=0**, all eight gates
+  PASS with the two inherited-file registrations in place.
 
 ## Files changed
 
-- `plugins/Vst3Instrument/Vst3Instrument.h` - the declaration and `m_prepareFailed`.
+Round 1 (commits `b297ba0156`, `d7435a8bf9`, `93ce6a8ca1`):
+
+- `plugins/Vst3Instrument/Vst3Instrument.h` - the reason declaration and `m_prepareFailed`.
 - `plugins/Vst3Instrument/Vst3Instrument.cpp` - the reason and its three set/clear sites.
 - `tests/src/plugins/Vst3InstrumentIntegrationTest.cpp` - `makeInstrumentFrom` and the two
   regression cases.
 - `tests/CMakeLists.txt` - the effect-fixture bundle path and dependency for that target.
 - `tests/upstream-modifications.txt` - the registration line for the CMake change.
+
+Round 2 (this commit):
+
+- `include/Instrument.h` - `Instrument::keepPlaceholderOnSave()`, defaulting to the previous
+  condition.
+- `src/tracks/InstrumentTrack.cpp` - save asks it beside `unavailableReason()`.
+- `plugins/Vst3Instrument/Vst3Instrument.h` - the override declaration and `m_everPrepared`.
+- `plugins/Vst3Instrument/Vst3Instrument.cpp` - the override, and `m_everPrepared` set by the
+  three successful prepare sites.
+- `tests/src/plugins/Vst3InstrumentIntegrationTest.cpp` - `testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain`
+  and its helpers (`makeSongTrack`, `firstInstrumentTrack`, `driveOneBlockAndPoll`,
+  `savedParameterValue`).
+- `tests/upstream-modifications.txt` - registration for the two inherited files above.
 - `docs/qwen-fixes-2026-10/cluster-new-p17-199.md` - this report.

@@ -261,6 +261,15 @@ public:
 	//! The track then keeps the file's original instrument XML and writes it back on save.
 	virtual QString unavailableReason() const { return {}; }
 
+	/*! Q050-018 (cluster new-p17-199): whether the XML the track kept from the project file may still stand
+	 *  in for the live instrument when the project is saved. True only while this session has never been
+	 *  able to use the instrument: once it worked, what the user changed afterwards is the better record,
+	 *  so a later failure must not bring the load-time snapshot back over those edits. `unavailableReason()`
+	 *  keeps answering for the CURRENT state either way (it is what the missing-device notice shows).
+	 *  The default - a reason that never clears means a placeholder that stays - is exactly the behaviour
+	 *  every instrument had before this question existed. */
+	virtual bool keepPlaceholderOnSave() const { return !unavailableReason().isEmpty(); }
+
 	inline InstrumentTrack * instrumentTrack() const
 	{
 		return m_instrumentTrack;
