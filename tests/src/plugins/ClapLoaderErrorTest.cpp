@@ -55,7 +55,11 @@
  *   12. clap_entry.init() receives the module path as UTF-8, whatever the host's
  *       local 8-bit encoding happens to be (cluster 5542: the loader used to pass
  *       QFile::encodeName(), which is the ANSI code page on Windows and mangled
- *       the path in the plug-in's hands while the module itself opened fine).
+ *       the path in the plug-in's hands while the module itself opened fine). The
+ *       bytes are proven against real copied modules, and the encoder CHOICE is
+ *       asserted on the loader's own source -- on a UTF-8 host the two encodings
+ *       coincide for every path that can name a file, so no byte comparison alone
+ *       could catch the regression there.
  *
  * The subjects are real modules built from tests/data/clap-test-plugin/
  * clap-test-broken.c, one per fault, so the faults are structural and a wrong
@@ -73,6 +77,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStringList>
 #include <QTemporaryDir>
 
 #include <array>
@@ -110,6 +115,12 @@
 #ifndef CLAP_TEST_BROKEN_NULL_FACTORY_CREATE_PATH
 #define CLAP_TEST_BROKEN_NULL_FACTORY_CREATE_PATH ""
 #endif
+//! The loader's own source (tests/CMakeLists.txt sets it). The encoding of the
+//! plug-in-visible path is only observable as a choice there on a UTF-8 host, so
+//! one test reads it; see testEntryPathIsEncodedAsUtf8().
+#ifndef CLAP_LOADER_SOURCE_PATH
+#define CLAP_LOADER_SOURCE_PATH ""
+#endif
 
 namespace lmms::clap
 {
@@ -145,19 +156,45 @@ auto goodModule() -> QString
 	return QString::fromLatin1(GoodModulePath);
 }
 
-//! A module file name whose UTF-16 form holds an UNPAIRED SURROGATE. It is not a
-//! character, so the two encodings a host can produce disagree about it: the local
-//! encoder substitutes U+FFFD -- the way a Windows ANSI code page substitutes '?'
-//! for a character it cannot represent -- while toUtf8() drops it. On a UTF-8 host
-//! this is the ONE input on which QFile::encodeName() and QString::toUtf8() differ,
-//! which is what lets the entry-path tests below catch the encoding choice here
-//! rather than only on a Windows machine.
-auto surrogateModuleName() -> QString
+//! The body of the source function whose definition starts with `signature`, up to
+//! the first line that closes it at column 0. Empty when the signature is gone, so
+//! the caller fails loudly instead of asserting on an empty slice.
+auto functionBody(const QString& source, const QString& signature) -> QString
 {
-	QString name = QStringLiteral("A");
-	name += QChar(0xD800);
-	name += QStringLiteral("B.clap");
-	return name;
+	const qsizetype start = source.indexOf(signature);
+	if (start < 0) { return {}; }
+	const qsizetype end = source.indexOf(QStringLiteral("\n}"), start);
+	return end > start ? source.mid(start, end - start) : QString{};
+}
+
+//! The code lines of a source slice, trimmed. Comment-only lines are dropped on
+//! purpose: a comment that NAMES an encoder is documentation, a call is the defect.
+auto codeLines(const QString& source) -> QStringList
+{
+	QStringList lines;
+	for (const QString& line : source.split(QLatin1Char('\n')))
+	{
+		const QString trimmed = line.trimmed();
+		if (trimmed.isEmpty() || trimmed.startsWith(QLatin1String("//"))
+			|| trimmed.startsWith(QLatin1String("/*")) || trimmed.startsWith(QLatin1Char('*')))
+		{
+			continue;
+		}
+		lines.append(trimmed);
+	}
+	return lines;
+}
+
+//! The code lines that call the platform's local 8-bit encoder. The loader may use
+//! it for the OS loader, which needs it, and nowhere else.
+auto localEncodingLines(const QString& source) -> QStringList
+{
+	QStringList hits;
+	for (const QString& line : codeLines(source))
+	{
+		if (line.contains(QStringLiteral("QFile::encodeName"))) { hits.append(line); }
+	}
+	return hits;
 }
 
 //! The fixture's accessor for the bytes its clap_entry.init() was last handed:
@@ -203,7 +240,7 @@ private slots:
 	void testScanAndInstanceAgreeOnTheCode();
 	void testMessagesKeepTheirShape();
 	void testEntryInitReceivesTheUtf8Path();
-	void testEntryInitEncodingIsNotTheLocalEncoding();
+	void testEntryPathIsEncodedAsUtf8();
 
 private:
 	//! Asserts the typed code and its token together: the code is the contract,
@@ -561,14 +598,16 @@ void ClapLoaderErrorTest::testEntryInitReceivesTheUtf8Path()
 {
 	// The realistic half of cluster 5542: a module whose path has characters from
 	// outside ASCII still loads, and the plug-in is handed the UTF-8 bytes of that
-	// path (ClapLoader.h, Library::pathUtf8). Both names are copied modules, so the
-	// loader is driven through its real ladder and the assertion is on the bytes
-	// the plug-in's init() received.
+	// path (ClapLoader.h, Library::pathUtf8). Every name is a copied module, so the
+	// loader is driven through its real ladder and the assertion is on the bytes the
+	// plug-in's init() received. The third name holds a character outside the BMP,
+	// which no legacy code page can represent at all.
 	QTemporaryDir dir;
 	QVERIFY(dir.isValid());
-	const std::array<QString, 2> names{{
+	const std::array<QString, 3> names{{
 		QStringLiteral("plain-gain.clap"),
 		QStringLiteral("caf\u00e9-\u65e5\u672c.clap"),
+		QStringLiteral("groove-\U0001F3B9.clap"),
 	}};
 	for (const QString& name : names)
 	{
@@ -580,32 +619,41 @@ void ClapLoaderErrorTest::testEntryInitReceivesTheUtf8Path()
 		QCOMPARE(library.pathUtf8, modulePath.toUtf8());
 		const auto recorder = entryPathRecorder(library);
 		QVERIFY2(recorder != nullptr, "the fixture must export clap_test_entry_path");
-		QCOMPARE(QByteArray{recorder()}, modulePath.toUtf8());
+		const QByteArray received = recorder();
+		QCOMPARE(received, modulePath.toUtf8());
+		// The CLAP contract in one line: what the plug-in was handed decodes back to
+		// the host's path. A local code page is exactly what breaks this round trip.
+		QCOMPARE(QString::fromUtf8(received), modulePath);
 	}
 }
 
-void ClapLoaderErrorTest::testEntryInitEncodingIsNotTheLocalEncoding()
+void ClapLoaderErrorTest::testEntryPathIsEncodedAsUtf8()
 {
-	// The half of cluster 5542 that cannot wait for a Windows machine. On a Windows
-	// ANSI code page QFile::encodeName() mangles every character the code page lacks,
-	// so the plug-in received a path that names no file. Here the local encoder and
-	// UTF-8 agree for an ordinary name, so the assertion is made on the one input
-	// they disagree about, and their disagreement is asserted first: the test can
-	// neither go vacuous nor pass with the local encoding wired back in.
-	const QString name = surrogateModuleName();
-	QVERIFY2(QFile::encodeName(name) != name.toUtf8(),
-		"this host's local encoding and UTF-8 must disagree on an unpaired surrogate");
-	QTemporaryDir dir;
-	QVERIFY(dir.isValid());
-	const QString modulePath = copyFixtureAs(dir, name);
-	QVERIFY2(!modulePath.isEmpty(), "the fixture could not be copied to the surrogate path");
-	loader::Library library;
-	loader::Status status;
-	QVERIFY2(loader::load(modulePath, library, status), qPrintable(status.message()));
-	const auto recorder = entryPathRecorder(library);
-	QVERIFY2(recorder != nullptr, "the fixture must export clap_test_entry_path");
-	QCOMPARE(QByteArray{recorder()}, modulePath.toUtf8());
-	QCOMPARE(library.pathUtf8, modulePath.toUtf8());
+	// The portable half of cluster 5542. A byte comparison alone cannot tell the fixed
+	// loader from the broken one on a UTF-8 host: QFile::encodeName() and toUtf8()
+	// agree for every path that can name a file there (checked on this box with Qt
+	// 6.12 under LC_ALL=C and C.UTF-8), and a malformed-UTF-16 input is not a portable
+	// oracle -- Qt 5 and Qt 6 encode one differently, which is why the first version
+	// of this test did not run everywhere. What IS portable is the CHOICE of encoder,
+	// so this asserts it where the choice is made, on the loader's own source, and
+	// the test above proves the bytes the plug-in actually receives.
+	QFile sourceFile{QStringLiteral(CLAP_LOADER_SOURCE_PATH)};
+	QVERIFY2(sourceFile.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(sourceFile.errorString()));
+	const QString source = QString::fromUtf8(sourceFile.readAll());
+	const QString loader = functionBody(source, QStringLiteral("auto load(const QString& modulePath"));
+	QVERIFY2(!loader.isEmpty(), "the loader's load() is not where this test looks for it");
+	const qsizetype assignmentStart = loader.indexOf(QStringLiteral("pathUtf8 ="));
+	const qsizetype assignmentEnd = loader.indexOf(QLatin1Char(';'), assignmentStart);
+	QVERIFY(assignmentStart >= 0 && assignmentEnd > assignmentStart);
+	const QString assignment = loader.mid(assignmentStart, assignmentEnd - assignmentStart);
+	QVERIFY2(assignment.contains(QStringLiteral("toUtf8()")), qPrintable(assignment));
+	// No CODE line in load() may call the local encoder.
+	const QStringList loaderEncoders = localEncodingLines(loader);
+	QVERIFY2(loaderEncoders.isEmpty(), qPrintable(loaderEncoders.join(QStringLiteral("; "))));
+	// The local encoding is allowed exactly where the OS loader needs it (dlopen).
+	const QStringList localLines = localEncodingLines(source);
+	QVERIFY2(!localLines.isEmpty(), "the POSIX loader no longer encodes the path it opens");
+	for (const QString& line : localLines) { QVERIFY2(line.contains(QStringLiteral("dlopen")), qPrintable(line)); }
 }
 
 } // namespace lmms::clap

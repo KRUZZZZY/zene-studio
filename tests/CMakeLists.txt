@@ -6357,7 +6357,11 @@ if(TARGET lmms_clap)
 		lmms_clap
 		${CMAKE_DL_LIBS}
 	)
+	# cluster 5542: the loader's own source, so the test can assert the encoding the
+	# plug-in-visible module path is built with (testEntryPathIsEncodedAsUtf8). The
+	# same pattern as COLLAB_HOST_SOURCE_PATH below.
 	target_compile_definitions(ClapLoaderErrorTest PRIVATE
+		CLAP_LOADER_SOURCE_PATH="${CMAKE_SOURCE_DIR}/plugins/ClapEffect/ClapLoader.cpp"
 		CLAP_TEST_PLUGIN_PATH="$<TARGET_FILE:clap-test-gain>"
 		CLAP_TEST_BROKEN_NO_SYMBOL_PATH="$<TARGET_FILE:clap-test-broken-no-symbol>"
 		CLAP_TEST_BROKEN_OLD_VERSION_PATH="$<TARGET_FILE:clap-test-broken-old-version>"
