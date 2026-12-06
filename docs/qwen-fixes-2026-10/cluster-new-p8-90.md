@@ -157,10 +157,16 @@ Not applicable: the verdict is FIXED and the RED/GREEN pair above proves it. (Ro
 withdrawn; its reasoning about the *saved* XML was right but the activation is reported by
 `plugin.output_buses`, so it is observable state the command changes.)
 
-**ASK: sibling commands in the changed command file - confirm each is consistent with the fix.**
+**ASK: sibling commands in the changed command files - confirm each is consistent with the fix.**
 `src/core/ControlCommandsPluginBuses.cpp` registers three commands. `plugin.output_buses` is read-only and
-unchanged. `plugin.output_bus_route` and `plugin.output_buses_create_channels` are the two that route buses
-and both now restore the activation; no other command in the file touches `InstrumentOutputBuses`.
+unchanged. `plugin.output_bus_route` and `plugin.output_buses_create_channels` are the two that route buses;
+both now restore the activation, and no other command in the file touches `InstrumentOutputBuses`. The check
+also lists `modulator.*` and `rack.*` because the OTHER file it matched,
+`src/core/ControlReversibilityTableClapInstrument.cpp`, holds their A16 rows: in that file I changed only the
+`plugin.output_bus_route` and `plugin.output_buses_create_channels` mechanism texts, so every `modulator.*`
+and `rack.*` row, and every handler behind it (`ControlCommandsModulation.cpp`,
+`ControlCommandsRackLayers.cpp`), is byte-for-byte unchanged and unaffected. `rack.layer_add` is exercised by
+`InstrumentLayersCommandsTest`, whose pre-existing LV2 crash is recorded in section 8.
 
 ## Other findings
 
