@@ -6,7 +6,7 @@ The finding describes the record handle's destructor writing to `m_clip` (`setSa
 
 No product change and no new regression test are added, on purpose: submit_check.py's claim-only closure exists for exactly this case (ALREADY-FIXED in the report's first lines and no `src/`, `include/` or `plugins/` file changed), and a test written now would pass before and after any edit - the wrong test the brief warns about. What is added is the evidence below plus a run of the area's existing lifetime tests at this commit.
 
-## Evidence in the current tree (HEAD `8e48d6bd35`, branch `bugs/qwen-new-p9-408`)
+## Evidence in the current tree (product code at `8e48d6bd35`, branch `bugs/qwen-new-p9-408`; the commits after it change only this report)
 
 | Claim | Code |
 | --- | --- |
