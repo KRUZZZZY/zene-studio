@@ -19,8 +19,8 @@ from `Queued`:
 
 | File:line | Evidence (state before the fix) |
 |---|---|
-| `include/ThreadableJob.h:63-67` | `queue()` wrote `m_state = ProcessingState::Queued;` whatever the state was, `InProgress` included |
-| `include/ThreadableJob.h:75-82` | `process()` claims with `compare_exchange_strong(expected = Queued, InProgress)` and then runs `doProcessing()` |
+| `include/ThreadableJob.h:64-67` | `queue()` wrote `m_state = ProcessingState::Queued;` whatever the state was, `InProgress` included |
+| `include/ThreadableJob.h:74-82` | `process()` claims with `compare_exchange_strong(expected = Queued, InProgress)` and then runs `doProcessing()` |
 | `src/core/AudioEngineWorkerThread.cpp:279-298` | `JobQueue::addJob()` calls `_job->queue()` at `:284` for every job it enqueues, so `queue()` is the only way a job becomes claimable |
 | `src/core/Mixer.cpp:477-498`, `:547-555` | `MixerChannel::processed()` calls `incrementDeps()` **from inside a sender's `doProcessing()`**, and `incrementDeps()` calls `AudioEngineWorkerThread::addJob(this)` at `:553` |
 | `src/core/AudioEngineWorkerThread.cpp:144-152` | the fallback's own comment: "A job queued FROM a job - MixerChannel::processed() queues the receivers ... from inside the sender's doProcessing()" |
@@ -64,11 +64,11 @@ inline void queue()
 
 * A requeue that arrives while the job is `InProgress` is dropped: the work it asks for is
   already running for this period. The slot `addJob()` took is still consumed and counted
-  (`++m_itemsDone` in `JobQueue::run()`, `src/core/AudioEngineWorkerThread.cpp:305-321`), so a
+  (`++m_itemsDone` in `JobQueue::run()`, `src/core/AudioEngineWorkerThread.cpp:302-323`), so a
   period's bookkeeping cannot stall; the duplicate claim is simply a no-op.
 * A queue that arrives just after the run ends is honoured: the failed compare-exchange re-reads
   the state and queues the now-`Done` job.
-* Unchanged: `reset()` (`:60-63`) and `done()` (`:84-87`) are written only by the period owner
+* Unchanged: `reset()` (`:59-62`) and `done()` (`:84-87`) are written only by the period owner
   between joins - `Mixer::masterMix` calls `processed()`/`done()` on muted channels before any
   job of that period is queued (`src/core/Mixer.cpp:2592-2593`) and `reset()` after the wait
   loop that joins every worker (`:2600-2616`, `:2657-2659`) - which is why neither needs the
@@ -95,7 +95,7 @@ Red, before the product change (the test file alone was added):
 | Exact command | Result |
 |---|---|
 | `cmake --build build --target RenderJobQueueTest -j4 > $LOGS/build-1.log 2>&1` | EXIT=0 |
-| from `build/tests`: `ctest -R '^RenderJobQueueTest$' --output-on-failure > $LOGS/test-1-red.log 2>&1` | EXIT=8 - `requeueingAnActiveJobDoesNotRunItTwice` and `aRequeuedActiveJobIsNotClaimedByASecondThread` both `Actual (job.runs()): 2 / Expected (1): 1` at `RenderJobQueueTest.cpp(443)` and `(464)`; the other 14 cases passed |
+| from `build/tests`: `ctest -R '^RenderJobQueueTest$' --output-on-failure > $LOGS/test-1-red.log 2>&1` | EXIT=8 - `requeueingAnActiveJobDoesNotRunItTwice` and `aRequeuedActiveJobIsNotClaimedByASecondThread` both `Actual (job.runs()): 2 / Expected (1): 1` at `RenderJobQueueTest.cpp(443)` and `(464)`; the other 16 cases passed |
 
 Green, with the fix:
 
@@ -185,7 +185,7 @@ Proof that the test catches the bug (product change reversed, rebuilt, restored,
 
 ## Other findings
 
-* `done()` (`include/ThreadableJob.h:84-87`) and `reset()` (`:60-63`) are still unconditional
+* `done()` (`include/ThreadableJob.h:84-87`) and `reset()` (`:59-62`) are still unconditional
   stores. Their callers run between joins (`src/core/Mixer.cpp:2592-2593`, `:2657`), so they are
   not defects today, but a future caller that completes or resets a job while a worker is inside
   it would reopen the same window from the other side. Guarding both by `state()` is the narrow
