@@ -214,7 +214,10 @@ std::size_t AudioRing::fill() const
 	if (s_fillProbeForTest != nullptr) { s_fillProbeForTest(const_cast<AudioRing*>(this)); }
 #endif
 	const std::size_t head = m_head.load(std::memory_order_acquire);
-	return head - tail;
+	// The two loads are not a transaction: the consumer may advance the tail and the producer the head
+	// between them, so their difference can be larger than the ring can hold at any one instant. Report at
+	// most the capacity - the tail is loaded first, so the difference cannot be negative.
+	return std::min(head - tail, m_capacity);
 }
 
 std::size_t AudioRing::write(const float* interleaved, std::size_t frames)

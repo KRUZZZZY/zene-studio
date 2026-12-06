@@ -121,7 +121,8 @@ public:
 	AudioRing& operator=(const AudioRing&) = delete;
 
 	std::size_t capacity() const { return m_capacity; }
-	//! Frames readable now (either side may ask).
+	//! Frames readable now (either side may ask); never more than capacity(), and a snapshot across the
+	//! two counter loads, so it can be one instant stale.
 	std::size_t fill() const;
 	//! Producer: write up to \a frames (all or what fits); returns the frames written.
 	std::size_t write(const float* interleaved, std::size_t frames);
