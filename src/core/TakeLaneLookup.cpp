@@ -38,6 +38,23 @@ int TakeLaneModel::segmentIndexAt(int tick, int* probes) const
 	return index < starts - m_segments.begin() ? static_cast<int>(index) : -1;
 }
 
+bool TakeLaneModel::laneInComposite(int laneIndex, int* probes) const
+{
+	int steps = 0;
+	bool named = false;
+	for (const TakeLaneSegment& seg : m_segments)
+	{
+		++steps;
+		if (seg.laneIndex == laneIndex)
+		{
+			named = true;
+			break;
+		}
+	}
+	if (probes != nullptr) { *probes = steps; }
+	return named;
+}
+
 void TakeLaneModel::reindexSegments()
 {
 	m_coverEnd.resize(m_segments.size());

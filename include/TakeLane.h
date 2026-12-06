@@ -253,6 +253,15 @@ public:
 	//! the test seam for the lookup's bound.
 	int segmentIndexAt(int tick, int* probes = nullptr) const;
 
+	/*! Whether any segment of the composite names lane \p laneIndex: the one question SampleTrack::play()
+	 *  asks of each MUTED take before it schedules it (src/tracks/SampleTrack.cpp, namedByComposite).
+	 *  Answered from the published per-lane index below, not by walking the composite: a loaded composite's
+	 *  segment count is not bounded (src/core/TakeLanePersistence.cpp keeps every valid segment), so a walk
+	 *  here grew the render callback's work with the project (cluster new-p12-220). O(log lanes) steps,
+	 *  reads only, allocates nothing. \p probes, when given, receives how many lookup steps it took - the
+	 *  test seam for the lookup's bound. */
+	bool laneInComposite(int laneIndex, int* probes = nullptr) const;
+
 	/*! The take the composite would read at \p tick: the clip on the resolved
 	 *  lane whose own range covers \p tick AND the slipped tick, plus its source
 	 *  frame from `Clip::sourceFrameAt()` at the slipped tick. False means the composite names a lane with no
