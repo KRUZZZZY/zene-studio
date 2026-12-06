@@ -54,7 +54,6 @@
 
 #include <cmath>
 #include <limits>
-#include <memory>
 
 namespace lmms
 {
@@ -187,15 +186,15 @@ void registerRackAddChain(ControlRegistry& registry)
 		// The step carries the chain's IDENTITY, not its index: a chain added
 		// after this call is the rack's newest one, and removing a chain below
 		// this one moves it, so "the last chain" and "the index it was created
-		// at" are both the wrong chain to take back (cluster new-p21-53). The
-		// holder is shared so the redo can name the chain it makes.
-		auto created = std::make_shared<quint64>(rack.chainToken(index));
+		// at" are both the wrong chain to take back (cluster new-p21-53).
+		// Redo preserves the identity for later removal journal entries.
+		const quint64 created = rack.chainToken(index);
 		addUndoStep(
 			[channelIdText, created]() {
 				ControlResult ignored;
 				Rack* current = resolveRack(channelIdText, &ignored);
 				if (current == nullptr) { return; }
-				const int at = current->chainWithToken(*created);
+				const int at = current->chainWithToken(created);
 				if (at < 1) { return; }  // already gone: nothing of this step's is left to take back
 				current->removeChain(at);
 			},
@@ -203,7 +202,7 @@ void registerRackAddChain(ControlRegistry& registry)
 				ControlResult ignored;
 				Rack* current = resolveRack(channelIdText, &ignored);
 				if (current == nullptr) { return; }
-				*created = current->chainToken(current->addChain());
+				current->addChain(created);
 			});
 
 		QJsonObject result;

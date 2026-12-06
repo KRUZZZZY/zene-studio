@@ -161,8 +161,7 @@ private slots:
 			"control.undo removed a chain the call never created");
 	}
 
-	/*! Redo path: the redo makes a NEW chain, so the step's identity has to be minted again - undo
-	 *  after a redo removes the chain the redo made. */
+	/*! Redo path: undo after a redo removes the chain the redo made. */
 	void undoAfterRedoRemovesTheChainTheRedoMade()
 	{
 		const int channel = 7;
@@ -188,6 +187,21 @@ private slots:
 		QVERIFY(undone());  // the removal's inverse appends the chain again
 		QCOMPARE(rackOf(channel).chainCount(), 2);
 		QVERIFY(undone());  // and now the creation itself
+		QCOMPARE(rackOf(channel).chainCount(), 1);
+	}
+
+	void undoRemovalAfterRedoingBothSteps()
+	{
+		const int channel = 3;
+		QVERIFY(addedChain(channel) >= 1);
+		QVERIFY(run(QStringLiteral("rack.remove_chain"),
+			{{QStringLiteral("channel"), ch(channel)}, {QStringLiteral("chain"), 1}}).ok);
+		QVERIFY(undone());
+		QVERIFY(undone());
+		QVERIFY(redone());
+		QVERIFY(redone());
+		QVERIFY(undone());
+		QVERIFY(undone());
 		QCOMPARE(rackOf(channel).chainCount(), 1);
 	}
 };
