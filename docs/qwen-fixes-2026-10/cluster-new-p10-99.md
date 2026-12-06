@@ -43,7 +43,7 @@ finding says. At `53566fd20b^` the same sum was `src/core/DawProjectZipRead.cpp:
 - `:263-265` — `nameLength` is read, `nameAt` is `qint64`, and `nameAt + nameLength > bytes.size()` is refused.
 - `:273-276` — `const qint64 following = nameAt + nameLength + readU16(bytes, cursor + 30) +
   readU16(bytes, cursor + 32);` is refused when `following > bytes.size()`; only then is it cast to `int` as `*next`.
-  The four lengths can no longer sum past `INT_MAX` (the reader refuses a file past 2 GiB, `:174-178`), and a cursor
+  The four lengths can no longer sum past `INT_MAX` (the reader refuses a file past 2 GiB, `:174-183`), and a cursor
   that does not fit the file never becomes the next cursor.
 - `:284-298` — `holdsRecordPastCount` walks that same cursor and its trailing position check is `qint64`
   (`static_cast<qint64>(cursor) + CentralHeaderSize <= bytes.size()`), so it cannot wrap either.
@@ -148,8 +148,8 @@ consistent.**
 `decodeCentral` has exactly two callers, `holdsRecordPastCount` (`src/core/DawProjectZipRead.cpp:291`) and
 `scanDirectory` (`:574`); both use `next` only after the file-bounds check, and the former's trailing check is
 `qint64` too (`:296-297`). Every other offset in the reader is already wide and checked: `locateDirectory`
-(`:237-245`, `qint64 offset + size`), `locateBody` (`:323-347`, `qint64 headerAt`/`bodyAt`, checked against
-`bytes.size()` before the `int` cast), `findEndOfCentralDirectory` (`:199-215`, reads only inside the record it
+(`:237-243`, `qint64 offset + size`), `locateBody` (`:323-347`, `qint64 headerAt`/`bodyAt`, checked against
+`bytes.size()` before the `int` cast), `findEndOfCentralDirectory` (`:199-211`, reads only inside the record it
 found). The writer (`src/core/DawProjectZip.cpp`) never consumes these lengths; it emits its own and preflights the
 archive size. A search for the three central-directory signatures found no other decoder in `src/` or `include/`.
 
@@ -181,7 +181,7 @@ The reader now routes every central-directory offset through one function, `deco
 ## Other findings
 
 - `decodeCentral` bounds a record against the end of the **file** (`bytes.size()`), not against the declared
-  central-directory end, whose position is known at `:237-244` and is guaranteed by `findEndOfCentralDirectory` to
+  central-directory end, whose position is known at `:237-243` and is guaranteed by `findEndOfCentralDirectory` to
   equal the end record's offset. A record inside the directory whose comment/extra length crosses into the end
   record is still bounded by the file and cannot read out of bounds, but it can be accepted and listed with bytes
   from the end record before the next decode reports a truncated directory. A narrow hardening follow-up would pass
