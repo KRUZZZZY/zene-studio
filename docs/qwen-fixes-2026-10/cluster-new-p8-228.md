@@ -109,8 +109,8 @@ the area's existing test file, `tests/src/core/SessionSchedulerTest.cpp:345`.
 - No new limit or check that could reject another caller: the only guard is `step <= 0`, which the caller already
   implies (`state.retriggerTicks > 0`), and the line taken is bounded by the clock rather than by a limit.
 - No new control command, no transaction, no undo step: `ControlCommandsSnapshot` is untouched.
-- The whole existing `SessionSchedulerTest` suite (24 slots) passes in both runs: 25 passed / 0 failed in
-  `test-2-green.log`, 25 passed / 1 failed (only the new test) in `test-1-red.log`.
+- The rest of `SessionSchedulerTest` passes in both runs: `test-1-red.log` reports `Totals: 25 passed, 1 failed`, the
+  one failure being the new test, and `test-2-green.log` reports `1/1 tests passed` with EXIT 0.
 
 ## Commands and EXIT codes
 
@@ -172,8 +172,8 @@ branch is unreachable), and the prior base-code run is the control.
   and siblings are listed above; the two same-shape siblings (`LaunchPending`, Follow Action due time) are separate
   features and are recorded under Other findings rather than changed here.
 - **No collateral damage.** Nothing persisted changes (launch state is not saved), no command or undo path touched,
-  no new limit added, and the 24 pre-existing `SessionSchedulerTest` slots plus
-  `repeatRetriggerStopsAtTheEndOfTheTickRange` pass before and after (`test-1-red.log`, `test-2-green.log`).
+  no new limit added, and every other `SessionSchedulerTest` slot - including
+  `repeatRetriggerStopsAtTheEndOfTheTickRange` - passes before and after (`test-1-red.log`, `test-2-green.log`).
   `old projects` are untouched: no loader, schema or attribute is in the diff. The wider `-R "Session"` run's only
   failure, `ControlSessionTransitions`, cannot reach the changed branch (Trigger mode, no seek — see the note under
   the command table) and fails identically on base product code.
