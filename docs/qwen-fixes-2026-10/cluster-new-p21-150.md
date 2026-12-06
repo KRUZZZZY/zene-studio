@@ -99,8 +99,9 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-150.r2/logs`.
 | family build | `cmake --build build --target EqFilterTest EqCurveTest DelayLfoAutomationTest DelayControlsTest CompressorVisualizerTest StereoDelay -j4` | 0 | `build-6-family.log` |
 | family run (8 tests) | `ctest -R "EqFilterTest\|EqCurveTest\|EqPeakHandoffTest\|EqPeakLifetimeTest\|DelayLfoAutomationTest\|DelayControlsTest\|CompressorVisualizerTest\|StereoDelay$"` | **0** (8/8) | `test-5-family.log` |
 | (also run) reverse the whole product change, seam included | `git diff 8e48d6bd35 -- plugins/ > fix.patch && git apply -R fix.patch`, rebuild, run | build 0; ctest `***Exception: SegFault`, `0% tests passed` | `test-2-4b-red.log` |
-| gates | `FEATURE_CHECK_LOG_DIR=$L python3 …/feature_check.py <worktree>` | **0**, `RESULT: PASS` | `gates-1-feature-check.log` |
-| pre-submit check | `python3 …/submit_check.py <worktree> new-p21-150` | see `submit-1.log` | `submit-1.log` |
+| gates (before the commit) | `FEATURE_CHECK_LOG_DIR=$L python3 …/feature_check.py <worktree>` | **0**, `RESULT: PASS` | `gates-1-feature-check.log` |
+| gates (after the commit) | same command | **0** (same 8 PASS rows) | `gates-2-post-commit.log` |
+| pre-submit check | `python3 …/submit_check.py <worktree> new-p21-150` | **0**, `RESULT: PASS - submit`, no FAIL | `submit-1.log` |
 
 The 4b RED is the behavioural failure the reviewer asked for — the live-owner case passes,
 the post-destruction tick does not (`test-3-4b-red.log`):
@@ -134,8 +135,9 @@ whole-tree list, beside `EqPeakHandoffTest.cpp`). `plugins/Eq/EqFader.h` and
 three dialog files round 1 touched are back to their inherited text, so their round-1 ledger
 rows are gone.
 
-Commits on `bugs/qwen-new-p21-150`: `4483fd81e8` (the seam, five-argument constructor kept)
-and this one (the guard + the behavioural test + this report). `git status` clean.
+Commits on `bugs/qwen-new-p21-150` that hold the tested product code: `4483fd81e8` (the
+seam, five-argument constructor kept) and `e8fb0da8d6` (the guard + the behavioural test);
+the final text of this report is the docs commit on top of them. `git status` clean.
 
 ## Self-check
 
