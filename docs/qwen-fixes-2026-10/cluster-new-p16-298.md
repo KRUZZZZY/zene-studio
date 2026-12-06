@@ -59,7 +59,8 @@ git log --oneline -12 -- src/core/AutomationClip.cpp      (EXIT 0)
   37179b9c17 fix(cluster new-p14-414-port): connect automation targets under the render-exclusion guard
 ```
 
-That commit added the guard to `addObject()` and `removeObject()` and the deterministic regression
+That commit gave `addObject()` the guard `removeObject()` already had, routed both target-list
+changes through `targetChangeGuard()`, and added the deterministic regression
 `AutomationClipDisconnectTest::addObjectWaitsForRenderPublication`
 (`tests/src/gui/AutomationClipDisconnectTest.cpp:201`), which holds the render's own lock from the
 test thread and asserts that the connecting thread's acquisition of the guard was **contended**
@@ -96,10 +97,10 @@ reports the target change at all, so `reached` is false and the test fails on it
 
 | Path | How it is exercised | Evidence |
 |---|---|---|
-| Normal path: connect a target with the render idle | guard acquired uncontended, list mutated, scratch grown, guard released | rows 2/10: after the test releases the lock the connection completes (`published` true, one object in `objects()`), and the family tests in row 12 that load, save and undo clips with targets |
+| Normal path: connect a target with the render idle | guard acquired uncontended, list mutated, scratch grown, guard released | rows 2/10: after the test releases the lock the connection completes (`published` true, one object in `objects()`), and the family tests in row 14 that load, save and load-back clips with targets |
 | Failure path of the finding: connect while a render period holds the change lock | the connecting thread is held off at the guard; the seam reports the contention at the acquisition | rows 7 (RED) and 10 (GREEN) |
-| Exhaustion: growth past the reserve | `noteAutomationGrowth` -> `ensureAutomationScratchCapacity` recounts and reserves 2x under the same lock; a render that still overflows holds its tick (new-p16-231) | code at `src/core/Song.cpp:967-1000`, `:925-931`; tests `AutomationRenderAllocationTest` / `AutomationScratchWorkTest` (row 12) |
-| Reconfiguration: clone/copy of a clip with targets | copy constructor reports its targets with no clip mutex held (`src/core/AutomationClip.cpp:168-170`); a copy is not yet in a track, so it is not render-visible | `AutomationClipDisconnectTest` and the duplicate/paste path, row 12 |
+| Exhaustion: growth past the reserve | `noteAutomationGrowth` -> `ensureAutomationScratchCapacity` recounts and reserves 2x under the same lock; a render that still overflows holds its tick (new-p16-231) | code at `src/core/Song.cpp:967-1000`, `:925-931`; tests `AutomationRenderAllocationTest` / `AutomationScratchWorkTest` (row 14) |
+| Reconfiguration: clone/copy of a clip with targets | copy constructor reports its targets with no clip mutex held (`src/core/AutomationClip.cpp:168-170`); a copy is not yet in a track, so it is not render-visible | `AutomationClipDisconnectTest` and the duplicate/paste path, row 14 |
 | Audio thread | no allocation on the render path: the growth returns after moving the bounds when it runs on the render thread or inside a `RealtimeScope` (`src/core/Song.cpp:972-973`), and the read holds its tick instead | `src/core/Song.cpp:915-923`, `tests/src/core/AutomationRenderAllocationTest.cpp` |
 | Supported platforms | no product change in this job; the code involved is `std::recursive_mutex`/`std::lock_guard` (C++17) and QMutex/QMutexLocker, no platform-specific API | build rows 1/6/9 (Linux, Qt 6 in this tree) |
 
@@ -124,7 +125,7 @@ reports the target change at all, so `reached` is false and the test fails on it
    with the guard: `removeObject()` takes the same guard (`src/core/AutomationClip.cpp:231-248`),
    `resolveAllIDs()` reaches the list only through `addObject()`, and the copy constructor reports
    its targets for a clip that is not yet track-visible (`src/core/AutomationClip.cpp:168-170`).
-   Two observations outside this finding are listed under *Other findings*.
+   Three observations outside this finding are listed under *Other findings*.
 4. *No collateral damage: old projects and saved data still load as before, and any limit or check
    you added does not hit other callers that legitimately exceed it.*
    No product code, save format, undo record or control command changed in this job, so projects
@@ -154,7 +155,6 @@ These are outside cluster new-p16-298 and were not changed here.
    `loadSettings()` (`src/core/AutomationClip.cpp:1279`) holds the clip mutex but not the guard.
    It only shrinks the list, so no capacity question arises, but the `objects()` walk is worth a
    separate look.
-3. 23 ctest targets match `-R Automation` in this build tree and 22 of them are not built by
-   default, so a plain `ctest -R Automation` reports them as "Not Run" (exit 8) rather than as
-   passes; they were built explicitly here (`build-4-family.log`) and then all 23 passed
-   (`test-5-family.log`).
+3. The 23 family tests are not built by default in this build tree: a plain `ctest -R Automation`
+   reports 22 of them as "Not Run" (exit 8). After building the 20 missing binary targets
+   (`build-4-family.log`) all 23 passed (`test-5-family.log`).
