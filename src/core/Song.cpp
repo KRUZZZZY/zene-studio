@@ -1459,13 +1459,51 @@ void Song::stopExport()
 
 
 
+namespace
+{
+
+/*! ONE journal checkpoint covering every track a bar insert or remove will move
+ *  (finding cluster 1720: the FIXME this replaces).
+ *
+ *  `insertBar()` and `removeBar()` called `track->addJournalCheckPoint()` inside
+ *  their per-track loop, so a bar operation across N tracks pushed N undo steps:
+ *  one Ctrl+Z reversed only the LAST track's clips and every other track needed
+ *  a press of its own. The affected tracks are captured as ONE checkpoint here,
+ *  before any of them moves - so what it restores is the state before the whole
+ *  operation - through the primitive that exists for it
+ *  (ProjectJournal::addJournalCheckPoint(QVector), include/ProjectJournal.h), and
+ *  one undo puts every track's clips back.
+ *
+ *  Two conditions are kept from the per-track call, so the step is taken for
+ *  exactly the tracks it used to be taken for: a track with no clips has nothing
+ *  to put back, and a track that is not journalling (a preset preview's own
+ *  track) is not captured. The journal refuses an empty list, so a bar operation
+ *  over a project with no clips still leaves no step.
+ *
+ *  The control thread only - this serialises tracks, the same work the per-track
+ *  checkpoint did - and never the audio thread.
+ */
+void checkpointTracksForBarEdit(const TrackContainer::TrackList& tracks)
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	if (journal == nullptr) { return; }
+	QVector<JournallingObject*> affected;
+	for (Track* track : tracks)
+	{
+		if (track->numOfClips() > 0 && track->isJournalling()) { affected.append(track); }
+	}
+	journal->addJournalCheckPoint(affected);
+}
+
+} // namespace
+
+
 void Song::insertBar()
 {
 	m_tracksMutex.lockForRead();
+	checkpointTracksForBarEdit(tracks());
 	for (Track* track: tracks())
 	{
-		// FIXME journal batch of tracks instead of each track individually
-		if (track->numOfClips() > 0) { track->addJournalCheckPoint(); }
 		track->insertBar(getPlayPos(PlayMode::Song));
 	}
 	m_tracksMutex.unlock();
@@ -1477,10 +1515,9 @@ void Song::insertBar()
 void Song::removeBar()
 {
 	m_tracksMutex.lockForRead();
+	checkpointTracksForBarEdit(tracks());
 	for (Track* track: tracks())
 	{
-		// FIXME journal batch of tracks instead of each track individually
-		if (track->numOfClips() > 0) { track->addJournalCheckPoint(); }
 		track->removeBar(getPlayPos(PlayMode::Song));
 	}
 	m_tracksMutex.unlock();

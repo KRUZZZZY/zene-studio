@@ -34,6 +34,10 @@
  *        irreversible and control.undo refuses it instead of restoring only the cap.
  *   8. undoDepthContractDoesNotPromiseUnconditionalReversibility
  *        the static table leaves room for a cap change that evicts history.
+ *   9. insertBarIsOneUndoStepForEveryTrack / removeBarIsOneUndoStepForEveryTrack
+ *        a bar operation is ONE undo step however many tracks it moves (cluster
+ *        1720): the affected tracks are checkpointed as a batch before any of them
+ *        moves, so one undo returns every track's clips and no more presses follow.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -449,6 +453,84 @@ private slots:
 					{QStringLiteral("position"), 100 + i}}).ok);
 		}
 		QCOMPARE(depth() - beforeOn, 1);
+	}
+
+
+	/*! Drives ONE bar operation over two tracks that both hold a clip and asserts
+	 *  the whole operation is one undo step (cluster 1720).
+	 *
+	 *  THE DEFECT. `Song::insertBar()` and `Song::removeBar()` took a journal
+	 *  checkpoint per track inside their loop, so a bar edit across N tracks cost
+	 *  N Ctrl+Z presses, and one undo reversed only the LAST track the loop
+	 *  touched. The contract is one operation, one step: the tracks it moves are
+	 *  captured as ONE checkpoint before any of them moves, so a single undo puts
+	 *  every track's clips back.
+	 *
+	 *  \a insert picks `Song::insertBar()` (true) or `Song::removeBar()` (false),
+	 *  \a fromBar where both clips start and \a toBar where the edit leaves them.
+	 *  Positions are read back through `arrangement.get_state` by CLIP ID, not
+	 *  through a `Clip*`: an undo restores the track's XML, which re-creates its
+	 *  clips (Track::restoreState), so a held pointer would dangle. The two clips
+	 *  live on two different tracks (clipAt() creates a track each time), which is
+	 *  what makes the count of undo steps the thing under test: one track can never
+	 *  show the split.
+	 */
+	void barEditIsOneUndoStepForEveryTrack(bool insert, int fromBar, int toBar)
+	{
+		shipCaps();
+		const int from = fromBar * TimePos::ticksPerBar();
+		const int to = toBar * TimePos::ticksPerBar();
+		const QString first = clipAt(from);
+		const QString second = clipAt(from);
+		QVERIFY2(!first.isEmpty() && !second.isEmpty(),
+			"clip.add failed, so the bar operation cannot be measured");
+
+		Song* song = Engine::getSong();
+		song->setPlayPos(0, Song::PlayMode::Song);
+		// The setup is not the operation under test: what is counted from here is
+		// exactly the one bar edit below.
+		journal()->clearJournal();
+		QCOMPARE(depth(), 0);
+
+		// The entry point the GUI uses: SongEditor connects its Insert bar / Remove
+		// bar actions' triggered() to these PRIVATE slots by name
+		// (SIGNAL(triggered()) -> SLOT(insertBar()), Song's connect in
+		// SongEditor.cpp), and the Shift+Insert / Shift+Delete shortcuts call the
+		// same actions. A meta-object call is therefore that path, not a stand-in
+		// for it; the slot's access specifier is the only reason it is not a plain
+		// call.
+		const char* const slot = insert ? "insertBar" : "removeBar";
+		QVERIFY2(QMetaObject::invokeMethod(song, slot, Qt::DirectConnection),
+			qPrintable(QStringLiteral("Song::%1 is not invokable").arg(QLatin1String(slot))));
+		QCOMPARE(clipPosition(first), to);
+		QCOMPARE(clipPosition(second), to);
+
+		// ONE step for the whole operation, however many tracks it moved.
+		QCOMPARE(depth(), 1);
+
+		// ... and that one step takes EVERY track back. Without the batch checkpoint
+		// this undo leaves the first track's clip at `to` - a second Ctrl+Z was
+		// needed for it, and the depth above was already 2.
+		journal()->undo();
+		QCOMPARE(clipPosition(first), from);
+		QCOMPARE(clipPosition(second), from);
+		QCOMPARE(depth(), 0);
+	}
+
+
+	//! Insert bar is one undo step for every track it moves, not one per track
+	//! (cluster 1720: `src/core/Song.cpp`, `Song::insertBar()`).
+	void insertBarIsOneUndoStepForEveryTrack()
+	{
+		barEditIsOneUndoStepForEveryTrack(true, 0, 1);
+	}
+
+
+	//! Remove bar is one undo step for every track it moves, not one per track
+	//! (cluster 1720: `src/core/Song.cpp`, `Song::removeBar()`).
+	void removeBarIsOneUndoStepForEveryTrack()
+	{
+		barEditIsOneUndoStepForEveryTrack(false, 2, 1);
 	}
 
 
