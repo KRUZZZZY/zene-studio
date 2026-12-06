@@ -221,6 +221,16 @@ RESULT: PASS
 GATES_EXIT=0
 ```
 
+The same check after this report was committed (6 changed files, the report included),
+log `gates-feature-check-2.log`:
+
+```
+feature-check kads-new-p17-199 (base 8e48d6bd3, 6 changed files)
+  ... the same eight PASS lines ...
+RESULT: PASS
+GATES_EXIT=0
+```
+
 ## Callers and siblings checked
 
 - Every caller of `Instrument::unavailableReason()` for instruments:
