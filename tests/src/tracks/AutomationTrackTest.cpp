@@ -453,6 +453,57 @@ private slots:
 		QCOMPARE(track.followsTrack(), -1);
 	}
 
+	// Track ids start at 0 and -1 is the no-track sentinel, so a NEGATIVE `follows`
+	// is not a track id either. It used to load verbatim (-2), but saveTrackSpecificSettings
+	// only writes non-negative ids, so the value vanished on save and the lane came back
+	// as -1: the same project meant two different things before and after a save.
+	void testNegativeFollowsIdIsNoTrack()
+	{
+		using namespace lmms;
+
+		auto song = Engine::getSong();
+		AutomationTrack track(song);
+
+		QDomDocument doc;
+		QDomElement elem = doc.createElement("automationtrack");
+		doc.appendChild(elem);
+
+		// The reported case and the negative extremes: all below the sentinel.
+		elem.setAttribute("follows", "-2");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		elem.setAttribute("follows", "-1");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		elem.setAttribute("follows", "-2147483648");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		// Track 0 is a real track, not the sentinel, so the check must keep it.
+		elem.setAttribute("follows", "0");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), 0);
+
+		// A numeric value that does not fit an int is not an id either.
+		elem.setAttribute("follows", "2147483648");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		// Save/reload must not change what the load decided: the saver omits negative
+		// ids, so reloading the saved element has to agree with the loaded value.
+		elem.setAttribute("follows", "-2");
+		track.loadTrackSpecificSettings(elem);
+		QDomElement saved = doc.createElement("automationtrack");
+		doc.appendChild(saved);
+		track.saveTrackSpecificSettings(doc, saved, false);
+		QVERIFY(!saved.hasAttribute("follows"));
+		AutomationTrack reloaded(song);
+		reloaded.loadTrackSpecificSettings(saved);
+		QCOMPARE(reloaded.followsTrack(), track.followsTrack());
+	}
+
 	void testGlobalAutomation()
 	{
 		using namespace lmms;
