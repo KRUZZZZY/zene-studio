@@ -77,8 +77,9 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-224.r1/logs/`
 |---|---|---|---|
 | build the area's test target | `CCACHE_TEMPDIR=${TMPDIR:-/var/tmp}/ccache-tmp-p14-224 cmake --build build --target PluginNativeEditorTest -j4` | 0 | build-1.log |
 | run it (cwd = `build/tests`) | `ctest -R '^PluginNativeEditorTest$' -V` | 0 | test-1.log: `Totals: 9 passed, 0 failed, 3 skipped`; `closingTheWindowDetachesOnceAndAllowsAFreshOpen` PASSED |
-| all gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | gates-1.log (8 PASS, `RESULT: PASS`) |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-224` | see below | submit-1.log |
+| all gates (before the commit, 0 changed files) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | gates-1.log (8 PASS, `RESULT: PASS`) |
+| all gates (after the commit, 1 changed file: this report) | same command | 0 | gates-2.log (8 PASS, `RESULT: PASS`, `EXIT=0`) |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-224` | 0 | submit-1.log: every row PASS, `RESULT: PASS - submit`, `EXIT=0` |
 
 The three skipped cases are the amplifier-based header tests: the `Amplifier` plug-in is not built
 in this tree (`build/plugins/Amplifier/` holds no library), so they skip themselves with "this host
@@ -88,7 +89,7 @@ is the executed form of point 1 - it deletes the editor (`delete temporary`, lin
 requires the window to be gone (`:249` `editorWindow(QStringLiteral("Temporary")) == nullptr`), i.e.
 the window has no life of its own after the editor.
 
-`feature_check.py` table (gates-1.log, `EXIT=0`):
+`feature_check.py` table, after the commit (gates-2.log, `EXIT=0`, "1 changed files" = this report):
 
 ```
   PASS  fork-sources            exit 0
@@ -104,32 +105,39 @@ RESULT: PASS
 
 ## Self-check
 
-- **A regression test that fails with the product change reverted and passes with it.** No product
-  change was made, so there is nothing to revert: this is a claim-only closure (`submit_check.py`
-  reports it as such). I did not add a guard for an unreachable state, because any such test would
-  have to construct a `PluginNativeEditor` that is not owned by its device - a state no caller in
-  this tree can reach - and it would pass with and without the guard, i.e. prove nothing. The
-  executed evidence I do have is `closingTheWindowDetachesOnceAndAllowsAFreshOpen` (test-1.log,
-  EXIT 0), which pins the window-to-editor tie the verdict rests on, plus the code references above.
-- **The test is deterministic.** The test cited uses no timing: `delete temporary` then one
-  `QCoreApplication::processEvents()` and a null check.
-- **The fix is at the cause and complete.** No fix. For completeness of the decision I walked every
-  `Owner` construction site (the eight in point 2 - that is all of them), both places a header
-  widget is built (`hostHeader`'s buttons, including the `Presets...` list at `:175`), and both
-  removal paths (point 3). All eight carry the device-owned editor; none keeps a header alive
-  without its device.
-- **No collateral damage.** No file changed, so projects, saves, limits and behaviour are untouched.
-  The header's null-chain case was checked while reading: an effect that is off its chain yields an
-  empty address rather than a dereference, because `chainAddress`/`targetIdOfChain`
-  (`src/gui/EffectDeviceMenu.cpp:175-190`, `src/gui/PluginNativeEditor.cpp:304-319`) only compare
-  the pointer against live chains.
-- **Realtime, undo, commands.** Nothing added; no control command added or changed, no undo step,
-  no audio-thread code touched.
-- **If the verdict is FALSE-POSITIVE: the code that shows it.** `include/PluginNativeEditor.h:58-59`
-  (contract) + `:79` (window is the editor's member), `src/gui/PluginNativeEditor.cpp:212-215` and
-  `:270` (the editor's destructor deletes the window), `:247`/`:141`/`:156-176` (the header is the
-  window's child), the eight `Owner` sites in the table, and `src/core/EffectChain.cpp:311-320`
-  + `:545-552` (removal closes the editor first).
+Each ASK item from `submit_check.py new-p14-224` (submit-1.log, EXIT 0):
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   No product change was made, so there is nothing to revert: this is a claim-only closure
+   (`submit_check.py` reports it as such, with no `src/`, `include/` or `plugins/` file in the diff).
+   I did not add a guard for an unreachable state, because any such test would have to construct a
+   `PluginNativeEditor` that is not owned by its device - a state no caller in this tree can reach -
+   and it would pass with and without the guard, i.e. prove nothing. The executed evidence I do have
+   is `closingTheWindowDetachesOnceAndAllowsAFreshOpen` (test-1.log, EXIT 0), which pins the
+   window-to-editor tie the verdict rests on, plus the code references in points 1-3 above.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The test cited injects
+   nothing: `delete temporary` (line 246), one `QCoreApplication::processEvents()`, then a null
+   check (line 249). No timer, no sleep, no thread.
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked
+   and stays consistent."** No fix. For completeness of the decision I walked every `Owner`
+   construction site (the eight in point 2 - that is all of them), both places a header widget is
+   built (`hostHeader`'s buttons, including the `Presets...` list at `:175`), and both removal paths
+   (point 3). All eight carry the device-owned editor; none keeps a header alive without its device.
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check
+   you added does not hit other callers that legitimately exceed it."** No file changed, so projects,
+   saves, limits and behaviour are untouched. The header's null-chain case was checked while reading:
+   an effect that is off its chain yields an empty address rather than a dereference, because
+   `chainAddress`/`targetIdOfChain` (`src/gui/EffectDeviceMenu.cpp:175-190`,
+   `src/gui/PluginNativeEditor.cpp:304-319`) only compare the pointer against live chains.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+   contract that shows it."** `include/PluginNativeEditor.h:58-59` (contract) + `:79` (window is the
+   editor's member), `src/gui/PluginNativeEditor.cpp:212-215` and `:270` (the editor's destructor
+   deletes the window), `:247`/`:141`/`:156-176` (the header is the window's child), the eight
+   `Owner` sites in the table, and `src/core/EffectChain.cpp:311-320` + `:545-552` (removal closes
+   the editor first).
+
+Also: no control command, undo step or audio-thread path was touched (no code changed at all), and
+the completion check has no FAIL left (submit-1.log, `RESULT: PASS - submit`, `EXIT=0`).
 
 ## Other findings
 
