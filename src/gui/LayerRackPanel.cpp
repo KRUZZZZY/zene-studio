@@ -153,20 +153,15 @@ QWidget* LayerRackPanel::openLayer(int layer)
 	auto* column = new QVBoxLayout(window);
 	column->setContentsMargins(0, 0, 0, 0);
 	column->addWidget(instrument->createView(window));
-	// The window goes with the layer: removing it (here or from the socket) deletes the instrument, and that
-	// destruction is the only notice this window gets. Retire it from the event loop rather than deleting it
-	// inside the instrument's destructor: the view it holds was built BY that instrument and can still be using
-	// the instrument's own handles while its teardown runs (CarlaInstrumentView::~CarlaInstrumentView hands its
-	// fHandle back to the plug-in; ManageVestigeInstrumentView::~ManageVestigeInstrumentView reads m_vi). The
-	// strip VcaStripView retires itself the same way when the model it shows goes.
+	// The window goes with the layer: removing it (here or from the socket) destroys the instrument, and that
+	// destruction is the only notice this window gets. Connect to the instrument's own aboutToBeDestroyed, which
+	// InstrumentTrack::destroyInstrument() emits BEFORE it deletes the instrument (the modulation layer retires
+	// its per-voice target from the same signal, ModulationLayerPublisher) - so the view is torn down while the
+	// instrument, and every handle it owns, are still valid. A view uses them in its own destructor:
+	// CarlaInstrumentView::~CarlaInstrumentView hands its fHandle back to the plug-in and
+	// ManageVestigeInstrumentView::~ManageVestigeInstrumentView reads and writes m_vi.
 	const QPointer<QWidget> guarded = window;
-	connect(instrument, &QObject::destroyed, window, [guarded] {
-		if (guarded != nullptr)
-		{
-			guarded->hide();
-			guarded->deleteLater();
-		}
-	});
+	connect(instrument, &Instrument::aboutToBeDestroyed, window, [guarded] { delete guarded.data(); });
 	window->show();
 	return window;
 }

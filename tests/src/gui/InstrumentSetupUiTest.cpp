@@ -82,6 +82,7 @@
 #include "Song.h"
 #include "Mixer.h"
 #include "PluginFactory.h"
+#include "PluginView.h"
 #include "ProjectJournal.h"
 #include "RackZones.h"
 #include "ShellCommandMenus.h"
@@ -254,6 +255,86 @@ void captureWindow(const QString& name, QWidget* widget)
 		return;
 	}
 	widget->grab().save(path);
+}
+
+//! cluster new-p15-96: what a view of a layer's instrument sees when it is torn down. The instrument's destructor
+//! raises the first flag; a view destroyed after it reads true and has no model any more, a view destroyed while
+//! the instrument is still valid reads false and still sees its model. Both facts are read without dereferencing
+//! the instrument, so a wrong order is a failed assertion, never a crash.
+bool g_probeInstrumentTornDown = false;
+bool g_probeViewTornDown = false;
+bool g_probeViewSawLiveInstrument = false;
+bool g_probeViewSawItsModel = false;
+
+//! The view @a InstrumentLifetimeProbe builds: its destructor is the teardown this finding is about, and it reads
+//! the instrument's lifetime there the way CarlaInstrumentView hands its fHandle back to the plug-in
+//! (plugins/CarlaBase/Carla.cpp:668-698) and ManageVestigeInstrumentView writes its m_vi (Vestige.cpp:1130-1148).
+class InstrumentLifetimeProbeView : public PluginView
+{
+public:
+	InstrumentLifetimeProbeView(Instrument* instrument, QWidget* parent) : PluginView(instrument, parent)
+	{
+		auto* note = new QLabel(this);
+		note->setObjectName(QStringLiteral("lifetimeProbeNote"));
+		note->setText(QStringLiteral("layer-1's instrument view"));
+		note->setWordWrap(true);
+		note->move(8, 8);
+		setMinimumSize(360, 96);
+	}
+
+	~InstrumentLifetimeProbeView() override
+	{
+		g_probeViewTornDown = true;
+		g_probeViewSawLiveInstrument = !g_probeInstrumentTornDown;
+		g_probeViewSawItsModel = model() != nullptr;
+		const QString dir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
+		if (dir.isEmpty()) { return; }
+		if (auto* note = findChild<QLabel*>(QStringLiteral("lifetimeProbeNote")))
+		{
+			note->setText(QStringLiteral("view torn down: instrument already destroyed? %1; model still valid? %2")
+				.arg(g_probeInstrumentTornDown ? QStringLiteral("yes") : QStringLiteral("no"),
+					g_probeViewSawItsModel ? QStringLiteral("yes") : QStringLiteral("no")));
+			note->adjustSize();
+		}
+		grab().save(QDir(dir).filePath(QStringLiteral("new-p15-96-view-teardown.png")));
+	}
+};
+
+//! The layer's instrument: a real Instrument whose own view uses the instrument's lifetime in its destructor.
+class InstrumentLifetimeProbe : public Instrument
+{
+public:
+	explicit InstrumentLifetimeProbe(InstrumentTrack* track) : Instrument(track, nullptr) {}
+	~InstrumentLifetimeProbe() override { g_probeInstrumentTornDown = true; }
+	QString nodeName() const override { return QStringLiteral("instrumentlifetimeprobe"); }
+	void saveSettings(QDomDocument&, QDomElement&) override {}
+	void loadSettings(const QDomElement&) override {}
+	PluginView* instantiateView(QWidget* parent) override { return new InstrumentLifetimeProbeView(this, parent); }
+};
+
+//! Put a fresh lifetime probe on @a layer as its instrument, and clear the record of the last teardown.
+bool installInstrumentLifetimeProbe(InstrumentTrack* layer)
+{
+	g_probeInstrumentTornDown = false;
+	g_probeViewTornDown = false;
+	g_probeViewSawLiveInstrument = false;
+	g_probeViewSawItsModel = false;
+	if (layer == nullptr) { return false; }
+	layer->setInstrumentForTest(new InstrumentLifetimeProbe(layer));
+	return layer->instrument() != nullptr;
+}
+
+//! What a correct teardown leaves: the view ran, it ran before the instrument's destructor, and the instrument
+//! was still its model. Empty when all three hold, else the fact that does not.
+QString teardownFault()
+{
+	if (!g_probeViewTornDown) { return QStringLiteral("the layer's instrument view was never torn down"); }
+	if (!g_probeViewSawLiveInstrument)
+	{
+		return QStringLiteral("the view was torn down after the instrument's destructor had run");
+	}
+	if (!g_probeViewSawItsModel) { return QStringLiteral("the view's model was already gone when it was torn down"); }
+	return QString();
 }
 
 const RackZone* partOf(const QString& track, int index)
@@ -527,9 +608,6 @@ private slots:
 		QTest::mouseClick(panel.removeButton(1), Qt::LeftButton);
 		QCOMPARE(trackOf(track)->layers().layerCount(), 0);
 		QCOMPARE(panel.rowCount(), 1);
-		// The window is retired from the event loop (cluster new-p15-96), so it goes on the next turn of it, not
-		// inside the instrument's destructor.
-		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY2(opened.isNull(), "the layer's instrument window outlived the layer");
 		REV_UNDO_OR_FAIL();
 		QCOMPARE(trackOf(track)->layers().layerCount(), 1);
@@ -548,15 +626,14 @@ private slots:
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
-	//! cluster new-p15-96: a layer's instrument window is retired from the event loop, never from inside the hosted
-	//! instrument's own destructor. Every removal path - this row's Remove, the socket, the undo of an add - ends in
-	//! InstrumentLayers::removeLayer's `delete track`, so the instrument's `destroyed` signal is the only notice the
-	//! window gets, and the plugin view that instrument built can still be using the instrument's own handles while
-	//! its teardown runs (CarlaInstrumentView::~CarlaInstrumentView hands its fHandle back to the plug-in;
-	//! ManageVestigeInstrumentView::~ManageVestigeInstrumentView reads m_vi->knobFModel). The probe below is
-	//! connected to that signal after the panel's own handler: it must still see the window and the view it holds,
-	//! and both are gone by the end of the same turn of the event loop.
-	void theLayerWindowIsRetiredAfterTheInstrumentIsGone()
+	//! cluster new-p15-96: the layer's instrument window lets go of the instrument while the instrument - and the
+	//! handles it owns - are still valid. The window is deleted from the instrument's own aboutToBeDestroyed,
+	//! which InstrumentTrack::destroyInstrument() emits BEFORE it deletes the instrument (the signal the
+	//! modulation layer retires its per-voice target from, ModulationLayerPublisher.cpp:242). The probe
+	//! instrument's view reads the instrument's lifetime in its own destructor, the way the Carla and VeSTige
+	//! views use their instrument there: torn down after the instrument's destructor has run, or without its
+	//! model, the case fails. Both removal paths into that delete are driven - the row's Remove and the socket.
+	void theLayerWindowLetsGoOfTheInstrumentWhileItIsStillValid()
 	{
 		const QString track = revtest::addTrack();
 		QVERIFY(!track.isEmpty());
@@ -565,33 +642,37 @@ private slots:
 		const QString layer = layerXmlWithInstrument(parent, QStringLiteral("tripleoscillator"));
 		QVERIFY(!layer.isEmpty());
 		QCOMPARE(parent->layers().insertLayer(1, layer), 1);
+		QVERIFY(installInstrumentLifetimeProbe(parent->layers().layer(1)));
 		LayerRackPanel panel(track);
 		panel.refresh();
 		panel.show();
 		QCOMPARE(panel.rowCount(), 2);
-		captureWindow(QStringLiteral("new-p15-96-layer-rack-with-layer.png"), &panel);
 		QTest::mouseClick(panel.openButton(1), Qt::LeftButton);
 		const QPointer<QWidget> window = windowEndingWith(QStringLiteral("layer-1"));
 		QVERIFY2(!window.isNull(), "Open showed no window for layer-1's instrument");
-		const QPointer<QWidget> view = window->findChild<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
-		QVERIFY2(!view.isNull(), "the layer window holds no view of its instrument");
-		const Instrument* instrument = parent->layers().layer(1)->instrument();
-		QVERIFY(instrument != nullptr);
-
-		bool windowAliveInTheTeardown = false;
-		bool viewAliveInTheTeardown = false;
-		connect(instrument, &QObject::destroyed, &panel, [&] {
-			windowAliveInTheTeardown = !window.isNull();
-			viewAliveInTheTeardown = !view.isNull();
-		});
-		QTest::mouseClick(panel.removeButton(1), Qt::LeftButton);
+		captureWindow(QStringLiteral("new-p15-96-window-open.png"), window.data());  // the window the fix retires
+		QTest::mouseClick(panel.removeButton(1), Qt::LeftButton);  // path 1: the row's Remove
 		QCOMPARE(parent->layers().layerCount(), 0);
-		QVERIFY2(windowAliveInTheTeardown, "the layer window was deleted inside the instrument's destructor");
-		QVERIFY2(viewAliveInTheTeardown, "the layer's plugin view was torn down inside the instrument's destructor");
-		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the turn of the loop that retires it
+		QVERIFY2(teardownFault().isEmpty(), qPrintable(teardownFault()));
 		QVERIFY2(window.isNull(), "the layer window outlived the layer");
-		QVERIFY2(view.isNull(), "the layer's plugin view outlived the layer");
-		captureWindow(QStringLiteral("new-p15-96-layer-window-retired.png"), &panel);
+		captureWindow(QStringLiteral("new-p15-96-rack-after-remove.png"), &panel);
+
+		// Path 2: the same delete from the socket (an undo of an add and the rack's own clear() reach it too).
+		QCOMPARE(parent->layers().insertLayer(1, layer), 1);
+		QVERIFY(installInstrumentLifetimeProbe(parent->layers().layer(1)));
+		panel.refresh();
+		QCOMPARE(panel.rowCount(), 2);
+		QTest::mouseClick(panel.openButton(1), Qt::LeftButton);
+		const QPointer<QWidget> second = windowEndingWith(QStringLiteral("layer-1"));
+		QVERIFY2(!second.isNull(), "Open showed no window for the second layer-1");
+		QVERIFY2(run(QStringLiteral("rack.layer_remove"),
+			{{QStringLiteral("target"), track}, {QStringLiteral("layer"), QStringLiteral("layer-1")}}).ok,
+			"rack.layer_remove refused the layer");
+		QCOMPARE(parent->layers().layerCount(), 0);
+		QVERIFY2(teardownFault().isEmpty(), qPrintable(teardownFault()));
+		QVERIFY2(second.isNull(), "the layer window outlived the socket removal");
+		panel.refresh();  // the socket path does not redraw the panel by itself; the row must be gone in the shot too
+		captureWindow(QStringLiteral("new-p15-96-rack-after-socket-remove.png"), &panel);
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
