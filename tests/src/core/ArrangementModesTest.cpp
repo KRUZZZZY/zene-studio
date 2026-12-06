@@ -35,6 +35,8 @@
 #include <algorithm>
 #include <limits>
 
+#include <QTemporaryDir>
+
 #include "ArrangementEdits.h"
 #include "Clip.h"
 #include "ClipEdits.h"
@@ -73,6 +75,13 @@ Clip* clipAt(Track* track, tick_t start, tick_t length)
 	clip->changeLength(TimePos(length));
 	clip->setAutoResize(false);
 	return clip;
+}
+
+//! Saves the current session as the project the audition tests switch to; empty when it could not be saved.
+QString savedProject(QTemporaryDir& dir)
+{
+	const QString project = dir.filePath(QStringLiteral("auditioned.mmp"));
+	return Engine::getSong()->saveProjectFile(project) ? project : QString();
 }
 
 } // namespace
@@ -367,6 +376,62 @@ private slots:
 		QVERIFY(!other->isMuted());
 		QVERIFY2(alreadyMuted->isMuted(), "a track muted before the audition came back unmuted");
 		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	}
+
+	//! BUG 15: an audition belongs to the project it started in. A load replaces the document - the tracks
+	//! it silenced go with it and its saved play position describes a timeline that no longer exists - so
+	//! the stop that follows must leave the new project's transport alone rather than move it back to the
+	//! displaced project's position.
+	void anAuditionDoesNotMoveTheProjectThatReplacedIt()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = savedProject(dir);
+		QVERIFY2(!project.isEmpty(), "the project the auditioned session is saved as could not be written");
+		// The position the audition starts from: the one it puts back, in ITS OWN project.
+		Engine::getSong()->setPlayPos(96, Song::PlayMode::None);
+		Engine::getSong()->setPlayPos(96, Song::PlayMode::Song);
+		const ControlResult started = run(QStringLiteral("transport.audition_start"),
+			{{QStringLiteral("position"), Bar}, {QStringLiteral("track"), control::trackIdOf(m_track)}});
+		QVERIFY2(started.ok, qPrintable(started.errorMessage));
+
+		const ControlResult opened = run(QStringLiteral("project.open"), {{QStringLiteral("path"), project}});
+		QVERIFY2(opened.ok, qPrintable(opened.errorMessage));
+
+		// The project that replaced the auditioned one, stopped at its own start: where the finding's stop lands.
+		Song* loaded = Engine::getSong();
+		loaded->setPlayPos(0, Song::PlayMode::None);
+		loaded->setPlayPos(0, Song::PlayMode::Song);
+		const ControlResult stopped = run(QStringLiteral("transport.audition_stop"));
+		QVERIFY2(stopped.ok, qPrintable(stopped.errorMessage));
+		QCOMPARE(loaded->getPlayPos(Song::PlayMode::Song).getTicks(), tick_t{0});
+		QVERIFY2(!loaded->isPlaying(), "ending the displaced audition restarted the transport of the project that replaced it");
+	}
+
+	//! BUG 15, the other half: the audition that follows a switch belongs to the NEW project, so it puts
+	//! back that project's own position - the saved identity is taken at every start, not once.
+	void anAuditionAfterASwitchIsItsOwn()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = savedProject(dir);
+		QVERIFY2(!project.isEmpty(), "the project the session is switched to could not be written");
+		QVERIFY2(run(QStringLiteral("project.open"), {{QStringLiteral("path"), project}}).ok, "the project could not be opened");
+		Song* song = Engine::getSong();
+		QVERIFY(!song->tracks().empty());
+		song->setPlayPos(48, Song::PlayMode::None);
+		song->setPlayPos(48, Song::PlayMode::Song);
+		const ControlResult started = run(QStringLiteral("transport.audition_start"),
+			{{QStringLiteral("position"), Bar}, {QStringLiteral("track"), control::trackIdOf(song->tracks().front())}});
+		QVERIFY2(started.ok, qPrintable(started.errorMessage));
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), Bar);
+		QVERIFY2(run(QStringLiteral("transport.audition_stop")).ok, "the audition in the new project did not end");
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), tick_t{48});
+		// The other replacement route: File > New goes through the same clearProject() identity change, so
+		// the guard covers it without a second mechanism.
+		const quint64 auditioned = song->documentIdentity();
+		QVERIFY2(run(QStringLiteral("project.new")).ok, "the new project could not be created");
+		QVERIFY2(Engine::getSong()->documentIdentity() != auditioned, "project.new kept the displaced document's identity");
 	}
 
 	//! Theme 2, the owner's decision: a dragged clip trims what it lands on unless told otherwise.
