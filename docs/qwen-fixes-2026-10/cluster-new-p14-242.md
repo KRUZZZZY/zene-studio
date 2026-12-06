@@ -10,160 +10,186 @@ the even sequence but before updating `m_overwritten`; a snapshot times out and 
 Suggested fix: "Update the overrun counter before publishing the even sequence, so both are covered
 by the same snapshot boundary."
 
-## Verdict: REAL, and reproduced before the fix
+## Verdict: REAL - fixed in two steps; the second answers the round-2 review
 
-On the base commit the producer published the window at `include/RetroAudioRing.h:134` (the even
-sequence) and only then counted the loss at `:141`, i.e. outside the boundary that sequence defines.
-`copyOut()` (`:199-230` on this branch) accepts a copy when the even sequence it read before the copy
-is still the value it reads afterwards; `overwrittenCount()` (`:287`) was not covered by that
-sequence at all, so the count a reader gets can belong to the previous period. The consumer that
-pairs them is `RetroAudioCapture::takeWindow()` (`src/core/RetroAudioCapture.cpp:191-241`): it begins
-a snapshot (`:201`), waits at most `QuiesceTimeoutMs = 5` ms for the producer's acknowledgement
-(`:48`), reads `overwrittenCount()` (`:212`), then copies (`:215`). A producer that is *inside*
-`push()` cannot acknowledge, so the timeout path is exactly where the finding's gap is observable:
-`copyOut()` returns the frames that in-flight push published, while the count read a moment earlier
-is the one from before it. The number is user-visible: `Window::overwritten` becomes
-`overwritten_frames` in `record.retro_capture_to_take`
-(`src/core/ControlCommandsRecordingRetro.cpp:216-217`).
+- **Round 1** (the finding as written): `push()` published the even sequence at
+  `include/RetroAudioRing.h:134` (base commit) and incremented `m_overwritten` at `:141`, outside
+  the boundary the sequence defines. Reproduced, fixed, red/green in round 1's logs.
+- **Round 2** (the review of round 1, and a real gap): the capture read the count and copied the
+  frames in two separate steps - `src/core/RetroAudioCapture.cpp:212` then `:215` on the round-1
+  tree - while `include/RetroAudioRing.h:115` lets a producer that already passed the snapshot
+  check continue through publication. On a timed-out snapshot nothing holds that producer back, so
+  the copy could include a period whose loss the count did not. Round 1 fixed the order inside one
+  `push()`; it did not make the count and the frames one observation. That is fixed here.
 
-Reproduced with the two new tests, before any product fix (`test-1-red-seam.log`):
+### Round 1: the order inside `push()`
 
-    cmake --build $W/build --target RetroAudioCaptureTest -- -j4                    EXIT=0
-    cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure     EXIT=8
-      FAIL!  : RetroAudioCaptureTest::theOverwriteCountIsPublishedWithTheWindowItDescribes()
-         Actual   (probe.overwritten): 0
-         Expected (std::uint64_t{64}): 64
-      FAIL!  : RetroAudioCaptureTest::aTimedOutSnapshotCarriesTheCountOfTheFramesItCopied()
-         Actual   (static_cast<std::uint64_t>(probe.window.overwritten)): 0
-         Expected (before + static_cast<std::uint64_t>(chunk.size()))   : 1024
-      Totals: 17 passed, 2 failed, 0 skipped, 0 blacklisted
+`copyOut()` (`:199-230` then) accepts a copy when the even sequence it read before the copy is still
+the value it reads afterwards; `overwrittenCount()` was not covered by that sequence, so the count a
+reader got could belong to the previous period. The loss is now counted before the even sequence is
+published (`include/RetroAudioRing.h:133-147`: counter at `:142`, even store at `:144`), so the
+release store of the sequence publishes head, slots and count as one boundary. The file already did
+this for the other counter: `push()`'s paused branch (`:115-121`) increments `m_pausedDrops` before
+it stores `m_writerAck`, and `dropPeriod()` (`:244-252`) does the same.
 
-The same run carries the rest of the finding's claim: the copied windows held the *new* frames (those
-assertions in the same tests passed), only the count lagged.
+Round-1 evidence (logs in `.../new-p14-242.r1/logs`): red `test-1-red-seam.log` **EXIT 8**
+(`probe.overwritten 0` vs 64, `window.overwritten 0` vs 1024, 17 others passed); green
+`test-7-green-unit.log` **EXIT 0** (19 passed); step 4b `test-3-red-reverted.log` **EXIT 8** and
+`test-4-green-restored.log` **EXIT 0**.
 
-## The fix
+### Round 2: the count and the frames are one validated copy
 
-| File | Change | Why |
-| --- | --- | --- |
-| `include/RetroAudioRing.h:133-147` | the loss is counted at `:142`; the even sequence is published after it at `:144` | the counter is now sequenced before the release store that publishes the window, so a `copyOut()` acquire load of that value covers both |
-| `include/RetroAudioRing.h:282-290` | `overwrittenCount()`'s contract states the ordering | the promise now sits where the getter is |
-| `include/RetroAudioRing.h:151-166`, `:319-327`, `:361-366` | the test seam `setPublishTestHook()` / `notifyPublishTestHook()`, under `#ifdef LMMS_TESTING` | gives the regression a deterministic way to stand at the publication instant (see the test matrix); compiled out of product builds |
+`takeWindow()` no longer reads the counter at all. `copyOut()` gained an out-parameter
+(`include/RetroAudioRing.h:199-252`):
 
-A `memory_order_relaxed` counter is enough *provided* it is sequenced before the release store that
-publishes the window: the consumer's acquire load of the even sequence then synchronises with that
-store, and everything the producer wrote before it - slots, head and now the count - is visible to
-the reader that accepted the window. A counter written after the store is not covered by it, which
-is exactly the defect. The reorder is the whole fix: no new atomic, no new field, no extra pass over
-the frames, no extra work per period.
+```cpp
+std::size_t copyOut(SampleFrame* dst, std::size_t maxFrames,
+                    std::uint64_t* overwrittenOut = nullptr) noexcept
+```
 
-The file already followed this rule everywhere else, which is what makes the defect a deviation
-rather than a design choice: `push()`'s paused branch (`:115-121`) increments `m_pausedDrops`
-*before* it stores `m_writerAck`, and `dropPeriod()` (`:244-252`) does the same, so the counter that
-covers a dropped period is published before the acknowledgement the consumer waits on
-(`writerIdle()`, `:177`). `discardRetained()` (`:262-271`) deliberately leaves the cumulative
-counters alone (they describe the capture, not one segment) and `reset()` (`:305`) runs with neither
-side live. Only the audio ring's `m_overwritten` was published after its boundary.
+and the counter is read **inside** the validated attempt - after the odd-sequence check and before
+the head read (`:219-228`):
 
-Callers and siblings checked, no other product change needed:
+```cpp
+const auto sequence = m_sequence.load(std::memory_order_acquire);
+if ((sequence & 1u) != 0u) { continue; }  // the producer is writing
+const auto overwritten = m_overwritten.load(std::memory_order_relaxed);
+if (overwrittenOut != nullptr) { *overwrittenOut = overwritten; }
+```
 
-- `src/core/RetroAudioCapture.cpp:212` - the take's read inside the handshake; now really the count
-  that goes with the copied frames, including on the quiesce-timeout path.
-- `src/core/ControlCommandsRecordingRetro.cpp:116` - the status line's live-ring read
-  (`overwritten_frames` for `record.retro_capture_status`); a plain cumulative read, unchanged in
-  meaning.
-- `src/core/ControlCommandsRecordingRetro.cpp:216-217` - the take's `overwritten_frames`, taken from
-  `Window::overwritten` (cluster 4901's fix), so it inherits this fix.
-- `include/RetroMidiRing.h:158-163` - the MIDI ring has the same pattern (see `## Other findings`);
-  deliberately not touched by this unit.
+The capture takes the count from that copy: `copyTagValidated()` passes `&overwritten` on every
+attempt (`src/core/RetroAudioCapture.cpp:85-111`, the pass at `:104`) and `takeWindow()`
+(`:196-248`) uses the value of the accepted attempt (`:216-222`) instead of reading the ring
+separately.
+
+Why the pairing is exact, not merely closer:
+
+- On acceptance the attempt's first and last sequence reads are equal, so **no push overlapped the
+  region** - not even one that started and was paused, which would have left the sequence odd.
+- A push that *completed* before the first sequence read happens-before it (acquire load against the
+  release even store), and since round 1 its counter increment is sequenced before that same release
+  store, so the counter read inside the region sees it. Both the head and the counter are published
+  by the same store now; a counter/head disagreement would require the frames and the head to
+  disagree, which the pre-existing protocol already excludes.
+- A period that publishes *after* the accepted read can only affect a later window: its stores are
+  not covered by that attempt's sequence value, and the attempt was already accepted on a value that
+  predates it.
+- The rate-tag loop in `copyTagValidated()` re-takes both count and frames on a retry, so the window
+  that is finally labelled with a rate also carries the count of that same copy.
+
+The blocked window is gone: `takeWindow` has no separate counter read left (`window.overwritten` at
+`:222` comes from the copy), so nothing can slip between a count read and a frame read. On a refused
+window (no consistent copy) the field carries the last attempt's observation; frames are cleared and
+the take is refused, so nothing is paired with it.
+
+### Two commits, so the red build reaches an assertion
+
+- `4902178edd` **test(ring)**: the copy seam and the `overwritten` out-parameter, with the count
+  still read before the loop - i.e. the round-1 *behaviour*, moved from `takeWindow` into
+  `copyOut` so the caller can be handed one value. Behaviour of the product path is unchanged by it.
+- `5fed9749dc` **fix(new-p14-242)**: the counter read moves inside the validated attempt.
+
+Step 4b reverses only the second, so the reverted build compiles and the tests fail on their
+assertions rather than on a missing symbol.
+
+## The fix (final tree)
+
+| File | Change |
+| --- | --- |
+| `include/RetroAudioRing.h:133-147` | the loss is counted (`:142`) before the even sequence is published (`:144`) - round 1 |
+| `include/RetroAudioRing.h:199-252` | `copyOut()` reports the count of the window it returns, read inside the validated attempt (`:219-228`) - round 2 |
+| `include/RetroAudioRing.h:320-328` | `overwrittenCount()`'s contract states the ordering |
+| `include/RetroAudioRing.h:151-166`, `:254-268`, `:357-375`, `:408-416` | the two test seams (`setPublishTestHook`, `setCopyTestHook`), `#ifdef LMMS_TESTING` only |
+| `src/core/RetroAudioCapture.cpp:85-111`, `:196-248` | the take's count comes out of the same copy as its frames |
+| `tests/src/core/RetroAudioCaptureTest.cpp:443-471`, `:478-509` | round-2 regressions (ring level, capture level) |
+| `tests/src/core/RetroAudioCaptureTest.cpp:369-437` | round-1 regressions, unchanged and still passing |
 
 ## Test matrix
 
 - **Normal path** - `theOverwriteCountIsPublishedWithTheWindowItDescribes`
-  (`tests/src/core/RetroAudioCaptureTest.cpp:315-350`): a 64-frame ring; the first 64-frame push has
-  lost nothing, so the count sampled at publication must be 0; the second must publish the second
-  chunk together with a count of 64. All 64 copied frames are compared against the pusher's values,
-  so the test also proves the *window* was accepted, not just the counter.
-- **Failure path** - the second push of the same test is the finding's failure case: before the fix
-  the reader copies the new frames while the count still reads 0. The reported red run is that exact
-  mismatch (`0` vs `64`).
-- **Exhaustion** - `aTimedOutSnapshotCarriesTheCountOfTheFramesItCopied` (`:352-383`) fills the
-  capture's 1 Mi-frame ring to `capacity()` and then pushes one more 1024-frame period, so the window
-  is at its bound and that period's loss is exactly 1024 frames; the expectation is
-  `before + 1024`, computed from the ring, not hardcoded to the default capacity.
-- **Reconfiguration** - the capture-level test drives the real consumer `takeWindow()` from inside
-  the seam: `window.quiesced` is false (the wait cannot be acknowledged while the producer is parked
-  in `push()`), the copy holds the newest frames and the window's count includes their loss. The
-  sample-rate reconfiguration path (`discardRetained()` on a rate change, counters untouched by
-  design) stays covered by `aRateTransitionKeepsTheCumulativeCounters` (`:723-731`) in the same
-  binary.
-- **Audio-thread constraints** - product builds contain no seam code (`#ifdef LMMS_TESTING`); in a
-  test build the seam is one acquire load of a null pointer, plus an indirect call only when a test
-  installed it. No allocation, lock, wait, log or I/O, and the counter block was moved, not added to.
-  Machine-checked: `python3 tests/rt-safety-sweep.py --check` **EXIT=0** - "measured 5269 region
-  line(s); 3 hit(s) in 2 key(s) ... 0 key(s) fresh" (`gate-rt-safety.log`) - and the existing
-  `theProducerPathDoesNotAllocate` still reports 0 allocations (in the 19 passing tests).
-- **Supported platforms** - nothing outside the C++20 standard library: `std::atomic`, `static inline`
-  data members (C++17), no Qt and no platform API in the added lines. The reorder uses the same
-  release/relaxed operations the file already used, so Qt 5 + MSVC CI builds see no new construct.
-  Every dependent target was rebuilt: `zene` plus seven test targets (`build-2`, `build-4`,
-  `build-5`).
+  (`tests/src/core/RetroAudioCaptureTest.cpp:369-404`): a 64-frame ring, a first push that lost
+  nothing (count 0 at publication) and a second that must publish its chunk together with a count of
+  64; all 64 copied frames are compared with the pusher's values.
+- **Failure path (round 1)** - the same test's second push: before the round-1 fix the frames were
+  the new ones while the count read 0.
+- **Failure path (round 2, the review)** - `theCopiedWindowCarriesTheCountOfTheSameSnapshot`
+  (`:443-471`): the copy seam publishes a 64-frame period exactly between the count read and the
+  frame reads, and the count the copy returns must be that period's (64), not the pre-copy 0.
+  `aTimedOutSnapshotPairsTheCountWithTheFramesItCopied` (`:478-509`) does the same through the real
+  consumer: a 1 Mi-frame capture filled to capacity, `takeWindow()` with `quiesced == false`
+  (the quiesce wait cannot be acknowledged while the seam holds the copy), a period published
+  between count and frames, and `window.overwritten == before + 1024` with the newest frame from
+  that period.
+- **Exhaustion** - both capture-level tests fill the ring to `capacity()` first, so the period that
+  publishes mid-copy is one that pushes frames out of a full window; expectations are computed from
+  the ring (`before`, `capacity()`, `chunk.size()`), not hardcoded to the default capacity.
+- **Reconfiguration** - the rate-transition path (`discardRetained()` on a rate change, counters
+  untouched by design) stays covered by `aRateTransitionKeepsTheCumulativeCounters`
+  (`:841-849`) and by `aTakeLabelsOneSampleRateEvenAfterAnEngineRateChange`, both in the same
+  binary; `copyTagValidated()` re-takes count and frames together on its own retries.
+- **Audio-thread constraints** - the copy seam is on the consumer side (nothing new runs on the
+  audio thread); the producer path is unchanged by round 2 except that `copyOut` is not a producer
+  function at all. `python3 tests/rt-safety-sweep.py --check` **EXIT 0**, "3 hit(s) in 2 key(s) ...
+  0 key(s) fresh" over the declared audio-thread paths (`gate-rt-safety.log`), and
+  `theProducerPathDoesNotAllocate` still reports 0 allocations (in the 21 passing tests).
+- **Supported platforms** - only `std::atomic` and C++17 `static inline` members; no Qt and no
+  platform API in the added lines; the consumer-side seam uses the same atomics pattern as the
+  existing publish seam. `zene` and seven test targets were rebuilt with the changed header
+  (`build-2`, `build-4`, `build-5`).
 
 ## Commands and EXIT codes
 
-Logs: `L=/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-242.r1/logs`,
+Logs, round 2: `L=/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-242.r2/logs`.
+Logs, round 1: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-242.r1/logs`.
 `W=/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p14-242`.
 
-RED, first (test seam committed, fix not written):
+Round 2 RED first (seam commit in the tree, fix not written):
 
 | Command | EXIT | Log |
 | --- | --- | --- |
-| `cmake --build $W/build --target RetroAudioCaptureTest -- -j4` | 0 | `build-1-red-seam.log` |
-| `cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure` | **8** | `test-1-red-seam.log` - 17 passed, 2 failed (0 vs 64; 0 vs 1024) |
+| `cmake --build $W/build --target zene RetroAudioCaptureTest -- -j4` | 0 | `build-1-red.log` |
+| `cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure` | **8** | `test-1-red.log` - 19 passed, 2 failed (`overwritten 0` vs 64; `window.overwritten 0` vs 1024) |
 
-GREEN (fix written):
+Round 2 GREEN:
 
 | Command | EXIT | Log |
 | --- | --- | --- |
-| `cmake --build $W/build --target zene RetroAudioCaptureTest -- -j4` | 0 | `build-2-green-fix.log` (`Built target zene`, `Built target RetroAudioCaptureTest`) |
+| `cmake --build $W/build --target zene RetroAudioCaptureTest -- -j4` | 0 | `build-2-green.log` |
 | `cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure` | 0 | `test-2-green.log` |
-| `cd $W/build/tests && ./RetroAudioCaptureTest` | 0 | `test-7-green-unit.log` - 19 passed, 0 failed, 0 skipped |
+| `cd $W/build/tests && ./RetroAudioCaptureTest` | 0 | `test-3-green-unit.log` - 21 passed, 0 failed, 0 skipped |
 
-Step 4b, with the seam kept out of the reverted patch. The seam lives in its own commit
-(`ef74c8bc34`) so that reverting the *fix* leaves the test scaffolding in place; `fix.patch` is
-therefore the product diff of the fix commit (`c780facdae`) against the seam commit, not
-`git diff --` (which is empty once the fix is committed). Commands and codes as run:
+Round 2 step 4b (the seam commit is excluded, so the reverted tree builds):
 
 | Command | EXIT | Log |
 | --- | --- | --- |
-| `git diff ef74c8bc34 c780facdae -- include/RetroAudioRing.h > $L/fix.patch` | 0 (`DIFF_EXIT=0`) | `step4b-red.log` (`fix.patch`, 42 lines) |
+| `git diff 4902178edd 5fed9749dc -- include/RetroAudioRing.h > $L/fix.patch` | 0 (`DIFF_EXIT=0`) | `step4b-red.log` (`fix.patch`, 50 lines) |
 | `git apply -R $L/fix.patch` | 0 (`APPLY_REVERSE_EXIT=0`) | `step4b-red.log` |
 | `cmake --build $W/build --target zene RetroAudioCaptureTest -- -j4` | 0 | `build-3-red-reverted.log` |
-| `cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure` | **8** (`CTEST_EXIT=8`) | `test-3-red-reverted.log` - 17 passed, 2 failed (0 vs 64; 0 vs 1024) |
+| `cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure` | **8** (`CTEST_EXIT=8`) | `test-4-red-reverted.log` - 19 passed, 2 failed (0 vs 64; 0 vs 1024) |
 | `git apply $L/fix.patch` | 0 (`APPLY_FORWARD_EXIT=0`) | `step4b-green.log` |
 | `cmake --build $W/build --target zene RetroAudioCaptureTest -- -j4` | 0 | `build-4-green-restored.log` |
-| `cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure` | 0 (`CTEST_EXIT=0`) | `test-4-green-restored.log` |
+| `cd $W/build/tests && ctest -R '^RetroAudioCaptureTest$' --output-on-failure` | 0 (`CTEST_EXIT=0`) | `test-5-green-restored.log` |
 
-Family (the ring/capture/retro set, plus the realtime sweep's own positive control):
+Family (ring/capture/retro plus the realtime sweep's positive control), after rebuilding the six
+family targets that include the changed header:
 
 | Command | EXIT | Log |
 | --- | --- | --- |
-| `cd $W/build/tests && ctest -R '^(RetroAudioCaptureTest\|RetroMidiRingTest\|MidiRetroCaptureTest\|RetroMidiCaptureCommandsTest\|RetroTakeDefaultPathTest\|SessionAudioRecordTest\|RecordingInputPathTest\|RtSafetySelfTest)$'` before those binaries existed | **8** | `test-5-family.log` - 6 `(Not Run)` (never built in this tree), the 2 that ran passed; recorded so the next row is not read as a first success |
 | `cmake --build $W/build --target RetroTakeDefaultPathTest MidiRetroCaptureTest RetroMidiCaptureCommandsTest RecordingInputPathTest RetroMidiRingTest SessionAudioRecordTest -- -j4` | 0 | `build-5-family.log` |
-| the same `ctest -R` family, after those builds | 0 | `test-6-family-green.log` - 100% tests passed out of 8 |
+| `cd $W/build/tests && ctest -R '^(RetroAudioCaptureTest\|RetroMidiRingTest\|MidiRetroCaptureTest\|RetroMidiCaptureCommandsTest\|RetroTakeDefaultPathTest\|SessionAudioRecordTest\|RecordingInputPathTest\|RtSafetySelfTest)$'` | 0 | `test-6-family.log` - 100% tests passed out of 8 |
 
 Gates:
 
 | Command | EXIT | Log |
 | --- | --- | --- |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` (fix + tests) | 0 | `gates-1.log` (table below) |
 | `python3 tests/rt-safety-sweep.py --check` | 0 | `gate-rt-safety.log` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p14-242` | 0 | `submit-1.log` and `submit-2.log` (re-run after the report edits) - every mechanical row PASS, `RESULT: PASS - submit`, five ASK items answered in `## Self-check` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` (after this report and its `tests/fork-sources.txt` line were committed) | 0 | `gates-2-final.log` - same eight rows PASS, 4 changed files |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` | 0 | `gates-1.log` (table below) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p14-242` | 0 | `submit-1.log`, `submit-2.log` - `RESULT: PASS - submit` |
 
 `gates-1.log` (unpiped exit 0):
 
 ```
-feature-check kads-new-p14-242 (base 8e48d6bd3, 2 changed files; logs in .../build/feature-check)
+feature-check kads-new-p14-242 (base 8e48d6bd3, 5 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -175,97 +201,84 @@ feature-check kads-new-p14-242 (base 8e48d6bd3, 2 changed files; logs in .../bui
 RESULT: PASS
 ```
 
-`gates-2-final.log` (the same gates with the report and its registration line in the tree, unpiped
-exit 0):
-
-```
-feature-check kads-new-p14-242 (base 8e48d6bd3, 4 changed files; logs in .../build/feature-check)
-  PASS  fork-sources            exit 0
-  PASS  all-sources-reproduce   exit 0
-  PASS  no-upstream-regression  exit 0
-  PASS  check-namespace         exit 0
-  PASS  no-tautology            exit 0
-  PASS  doc-figures             exit 0
-  PASS  complexity              no new item in your files
-  PASS  file-length             no new item in your files
-RESULT: PASS
-```
+Round 1's commands and codes are in `.../new-p14-242.r1/logs` and in this report's first version
+(the same report file, previous revision): red EXIT 8, green EXIT 0, step 4b 8 / 0, family 8/8.
 
 ## Registration
 
-`include/RetroAudioRing.h` is already registered as fork-NEW (`tests/fork-sources.txt:1405`) and
-`tests/src/core/RetroAudioCaptureTest.cpp` as a fork test (`tests/all-sources.txt:3300`), so changing
-both needs no manifest edit. The only new file is this report, registered in
-`tests/fork-sources.txt` in the same commit (the list keeps its trailing newline). No inherited
-upstream file was touched, so `tests/upstream-modifications.txt` is unchanged.
+`include/RetroAudioRing.h` is already fork-NEW (`tests/fork-sources.txt:1405`),
+`src/core/RetroAudioCapture.cpp` and `tests/src/core/RetroAudioCaptureTest.cpp` are already in the
+manifests, so changing them needs no manifest edit. The report itself is registered in
+`tests/fork-sources.txt` (kept from round 1, list ends with a newline). No inherited upstream file
+was touched, so `tests/upstream-modifications.txt` is unchanged.
 
 ## Self-check
 
 **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-Reverted (`git apply -R $L/fix.patch`, EXIT 0): `cmake --build ... --target zene
-RetroAudioCaptureTest` **EXIT 0**, `ctest -R '^RetroAudioCaptureTest$'` **EXIT 8** with
-`probe.overwritten 0, expected 64` and `probe.window.overwritten 0, expected 1024`
-(`test-3-red-reverted.log`). Restored (`git apply $L/fix.patch`, EXIT 0): builds **EXIT 0**
-(`build-4-green-restored.log`), the unit binary **EXIT 0** with `19 passed, 0 failed`
-(`test-7-green-unit.log`) and ctest **EXIT 0** (`test-4-green-restored.log`). The same pair also
-exists as the first red and green of the unit (`test-1-red-seam.log` **EXIT 8** before the fix,
-`test-2-green.log` **EXIT 0** after it).
+Round 2, reversed (`git apply -R $L/fix.patch`, `APPLY_REVERSE_EXIT=0`): build `build-3-red-reverted.log`
+**EXIT 0**, `ctest -R '^RetroAudioCaptureTest$'` **EXIT 8** with
+`theCopiedWindowCarriesTheCountOfTheSameSnapshot` (`Actual (overwritten): 0`,
+`Expected 64`) and `aTimedOutSnapshotPairsTheCountWithTheFramesItCopied`
+(`Actual (window.overwritten): 0`, `Expected before + 1024`). Restored (`APPLY_FORWARD_EXIT=0`):
+build **EXIT 0**, ctest **EXIT 0**, unit binary **EXIT 0** with 21 passed. Both red runs are
+assertion failures, not build failures: the seam commit is a separate commit, so reverting the fix
+leaves every symbol the tests use in place. Round 1's pair (`test-1-red-seam.log` **EXIT 8**,
+`test-2-green.log` **EXIT 0**) is unchanged and still in the tree.
 
 **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values
-it uses).** Both tests are single-threaded: they install the ring's publish seam
-(`RetroAudioRing::setPublishTestHook`, `include/RetroAudioRing.h:159-165`) which calls back at the
-publication instant inside `push()` (`:145-147`), so a reader stands exactly where the finding's
-paused producer would leave it - no thread, no sleep, no timer, no retry loop. The probe's numbers
-are the ring's own `copyOut()`/`overwrittenCount()` at that point; the injected values are the frame
-counts (64-frame ring, 64-frame pushes; the capture's `capacity()` and 1024-frame period, read from
-the ring rather than hardcoded). The capture-level test does pass through `takeWindow()`'s bounded
-quiesce wait, but its outcome cannot vary: the producer is parked inside `push()` and therefore
-cannot store the acknowledgement, so `window.quiesced` is always false and `overwritten` always
-includes that one period. The seam is cleared by an RAII guard (`PublishSeam`,
-`tests/src/core/RetroAudioCaptureTest.cpp:115-126`) so a failing assertion cannot leave a hook
-pointing at a destroyed probe.
+it uses).** Both round-2 tests are single-threaded and driven by the ring's copy seam
+(`RetroAudioRing::setCopyTestHook`, `include/RetroAudioRing.h:254-268`), which is called inside
+`copyOut()` between the count read and the head read (`:229-231`). The probe publishes one period
+from that exact point; for the capture-level test it releases the snapshot flag for that one push
+(the period models a producer that read the flag *before* the consumer armed its snapshot, which is
+the interleaving the review described), then re-arms it - still no thread, no sleep, no timer. The
+injected values are frame counts (64-frame ring and pushes; the capture's `capacity()`, a
+1024-frame period, `before` read from the ring). The hooks are cleared by RAII guards
+(`PublishSeam`, `CopySeam`) so a failing assertion cannot leave a hook pointing at a destroyed
+probe. Round 1's capture-level test does pass through `takeWindow()`'s bounded quiesce wait, but its
+outcome cannot vary: the producer is parked inside `push()` and cannot store the acknowledgement.
 
 **The fix is at the cause and complete: every caller and sibling of what you changed was checked and
-stays consistent.** The cause is the order of two stores inside `push()`; the fix moves the counter
-before the publication. Callers of the counter: `RetroAudioCapture::takeWindow()`
-(`src/core/RetroAudioCapture.cpp:212`, inside the handshake - now consistent with the frames even on
-the timeout path), the capture status (`src/core/ControlCommandsRecordingRetro.cpp:116`, cumulative,
-meaning unchanged) and the take's `overwritten_frames` (`:216-217`, from `Window::overwritten`).
-Siblings inside the class: `m_pausedDrops` is already published before `m_writerAck` in `push()`
-(`include/RetroAudioRing.h:115-121`) and in `dropPeriod()` (`:244-252`), so they did not need the same
-move; `discardRetained()` (`:262-271`) leaves counters alone by documented design and `reset()`
-(`:305`) runs with both sides live-free. The one sibling that does share the pattern is the MIDI ring
-(`include/RetroMidiRing.h:158-163`), reported under `## Other findings` as its own unit rather than
-smuggled into this diff.
+stays consistent.** Cause 1 (round 1): the order of two stores in `push()`; the counter is now
+published with the frames. Cause 2 (round 2): the count and the frames were two observations; they
+are now one validated copy, and `takeWindow()` has no separate counter read left. Callers of the
+counter: `RetroAudioCapture::takeWindow()` (now via the copy, `src/core/RetroAudioCapture.cpp:216-222`),
+the capture status (`src/core/ControlCommandsRecordingRetro.cpp:115-116`, a cumulative live read
+with no frames to pair, unchanged), the take's `overwritten_frames` (`:216-217`, from
+`Window::overwritten`, now exact), and `copyOut()`'s other callers, which keep the two-argument form
+(defaulted out-parameter) - `tests/src/core/RetroAudioCaptureTest.cpp:107`, `:272`. Siblings inside
+the ring: `m_pausedDrops` is published before `m_writerAck` in `push()` (`:115-121`) and
+`dropPeriod()` (`:244-252`), so they need no move; `discardRetained()` (`:262-271`) leaves counters
+alone by documented design; `reset()` (`:305`) runs with neither side live. The one sibling that
+shares round 1's pattern is the MIDI ring (`include/RetroMidiRing.h:158-163`), reported under
+`## Other findings` rather than smuggled into this diff; its consumer does not pair a copy with the
+counter inside a handshake today.
 
 **No collateral damage: old projects and saved data still load as before, and any limit or check you
 added does not hit other callers that legitimately exceed it.** No project, save, serialisation or
-command schema is touched: the diff is two source files, a ring header and its test
-(`git diff --stat 8e48d6bd3..HEAD`). No limit and no new check was added, so nothing can refuse a
-caller. The only interface addition is a test-only seam compiled out of product builds
-(`#ifdef LMMS_TESTING`), and the counter's arithmetic is untouched (`lost` is computed exactly as
-before, only the store order changed), so counts after a push returns are bit-for-bit what they were
-- the 17 pre-existing tests in the binary, including `theWindowIsTheMostRecentFramesAndCountsWhatFellOut`
-(`36` after a 100-frame push into a 64-frame ring), `theWindowCarriesTheOverwriteCountItWasCopiedWith`
-and `aRateTransitionKeepsTheCumulativeCounters`, all pass unchanged.
+command schema is touched: the diff is three source files and one test
+(`git diff --stat 8e48d6bd3..HEAD`). No limit and no new check was added. The counter arithmetic is
+untouched (only when it is read changed), so counts after a push returns are exactly what they were;
+`copyOut()`'s two-argument form behaves as before. The 19 pre-existing tests in the binary, including
+`theWindowIsTheMostRecentFramesAndCountsWhatFellOut` (36 after a 100-frame push into a 64-frame
+ring), `theWindowCarriesTheOverwriteCountItWasCopiedWith` and
+`aRateTransitionKeepsTheCumulativeCounters`, pass unchanged in every run above.
 
 **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract
-that shows it.** Not applicable - the verdict is FIXED and the defect was reproduced (see the red
-logs above). For the record, the "already fixed" reading was excluded by reading the base commit:
-`git show 8e48d6bd35:include/RetroAudioRing.h` still stores the even sequence at `:134` and
-increments `m_overwritten` at `:141`.
+that shows it.** Not applicable - the verdict is FIXED, and both defects were reproduced
+(`test-1-red-seam.log` in round 1, `test-1-red.log` / `test-4-red-reverted.log` in round 2).
 
 ## Other findings
 
-- **The MIDI sibling has the same ordering** (`include/RetroMidiRing.h:156-163`): `push()` stores the
-  even sequence at `:158` and only then does `m_overwritten.fetch_add(1)` at `:162`, so a consumer
-  that copies the last event can read a count one event short. The window is narrower (one event per
-  `push()` call) and no current caller pairs the two inside a handshake `copyOut()` - the MIDI
-  status/take reads (`src/core/ControlCommandsMidi.cpp:269`, `:484`) read the counter on its own -
-  so it is latent rather than user-visible today. Proposed follow-up (separate unit, same shape as
-  this one): move the increment before the even store, add a publish seam to `RetroMidiRing` and the
-  matching assertion in `tests/src/core/RetroMidiRingTest.cpp`.
-- `tests/src/core/RetroAudioCaptureTest.cpp` grew from 683 to 814 lines, over the 500-line guideline.
-  The file-length gate passes (no new item in my files: the file was already over the line and the
-  ratchet measures new items), but a later unit may want to split the ring-level cases into their own
-  registered test file the way the interleaved-WAV dither regression was split.
+- **The MIDI ring has round 1's pattern** (`include/RetroMidiRing.h:156-163`): `push()` stores the
+  even sequence at `:158` and then does `m_overwritten.fetch_add(1)` at `:162`. No current caller
+  pairs that counter with a copied window inside a handshake - the MIDI status and take reads
+  (`src/core/ControlCommandsMidi.cpp:269`, `:484`) read it on its own - so it is latent. Proposed
+  follow-up (separate unit): move the increment before the even store and add the matching seam and
+  assertion in `tests/src/core/RetroMidiRingTest.cpp`.
+- `tests/src/core/RetroAudioCaptureTest.cpp` is now 940 lines, well over the 500-line guideline. The
+  file-length gate passes (no new item in my files: the file was already over the line), but a later
+  unit should split the ring-level cases into their own registered test file.
+- The worktree was clean at the start of round 2 (`git status --porcelain` empty); the two untracked
+  `Testing/Temporary` files the round-1 review preserved are no longer present, so nothing was lost
+  or committed from them.
