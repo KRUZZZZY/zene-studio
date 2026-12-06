@@ -2346,6 +2346,14 @@ list(APPEND LMMS_TESTS src/core/SurroundDevicePathTest.cpp)
 # death by SIGSEGV. The other three launch sites are covered by the source gate
 # tests/worker-altstack-registration-check.py.
 list(APPEND LMMS_TESTS src/core/WorkerAltStackTest.cpp)
+# cluster new-p20-63: an LV2 worker reply is one record - a length header plus
+# its payload - and emitResponses() runs on the audio thread (Lv2Proc::run()),
+# so a header that the producer cannot complete, or one whose payload is not all
+# in the ring buffer yet, must never become a work_response() call with stale
+# bytes. Built only when the build has LV2, because Lv2Worker.h itself is.
+if(LMMS_HAVE_LV2)
+	list(APPEND LMMS_TESTS src/core/Lv2WorkerResponseTest.cpp)
+endif()
 # Q050-224.2: the crash report's RAW context - a real fault's report carries the
 # thread id, the faulting address, the PC and a bounded sequence of frame
 # addresses in its own binary (CrashReporterTest.cpp is an inherited file and

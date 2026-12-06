@@ -2962,6 +2962,9 @@ tests/src/core/LinkedModelGroupsTest.cpp
 tests/src/core/LufsMeterTest.cpp
 tests/src/core/Lv2MidiHandoffTest.cpp
 tests/src/core/Lv2StateTest.cpp
+# cluster new-p20-63: tests/src/core/Lv2WorkerResponseTest.cpp is fork-NEW - the
+# regression for an LV2 worker reply being read before its payload is written.
+tests/src/core/Lv2WorkerResponseTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp

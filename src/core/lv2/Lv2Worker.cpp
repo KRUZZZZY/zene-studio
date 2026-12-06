@@ -164,6 +164,14 @@ LV2_Worker_Status Lv2Worker::respond(uint32_t size, const void* data)
 {
 	if(s_inlineWorkDepth == 0)
 	{
+		// A reply is one record: a size header followed by exactly that many
+		// payload bytes. The header and the payload are queued with separate
+		// writes (and a record that wraps the buffer end is published by the
+		// ring buffer in two halves), so emitResponses() must tolerate the
+		// moment in which only part of a record is there - but a record the
+		// producer cannot complete must never be queued at all, because nothing
+		// would ever complete it.
+		if(size && !data) { return LV2_WORKER_ERR_UNKNOWN; }
 		if(m_responses.free() < sizeof(size) + size)
 		{
 			return LV2_WORKER_ERR_NO_SPACE;
@@ -171,7 +179,7 @@ LV2_Worker_Status Lv2Worker::respond(uint32_t size, const void* data)
 		else
 		{
 			m_responses.write((const char*)&size, sizeof(size));
-			if(size && data) { m_responses.write((const char*)data, size); }
+			if(size) { m_responses.write((const char*)data, size); }
 		}
 	}
 	else
@@ -261,16 +269,30 @@ LV2_Worker_Status Lv2Worker::scheduleWork(uint32_t size, const void *data)
 // Let the audio thread read incoming worker responses, and process it
 void Lv2Worker::emitResponses()
 {
-	std::size_t read_space = m_responsesReader.read_space();
-	uint32_t size;
-	while (read_space > sizeof(size))
+	// A reply is one record: a size header followed by that many payload bytes.
+	// respond() queues the two pieces with separate writes and the ring buffer
+	// publishes a record that wraps in two halves, so the header can be visible
+	// while its payload is not all there yet. Consume a record only once its
+	// whole declared payload has been published: read earlier, the plug-in gets
+	// whatever bytes come next as its payload, and the read pointer is left in
+	// the middle of a record.
+	for (;;)
 	{
+		uint32_t size = 0;
+		const std::size_t readSpace = m_responsesReader.read_space();
+		if (readSpace < sizeof(size)) { break; }
+
+		if (!m_responsesReader.peak(sizeof(size)).copy((char*)&size, sizeof(size)))
+		{
+			break;
+		}
+		if (readSpace < sizeof(size) + size) { break; }
+
 		assert(m_handle);
 		assert(m_interface);
 		m_responsesReader.read(sizeof(size)).copy((char*)&size, sizeof(size));
 		if(size) { m_responsesReader.read(size).copy(m_response.data(), size); }
 		m_interface->work_response(m_handle, size, m_response.data());
-		read_space -= sizeof(size) + size;
 	}
 }
 
