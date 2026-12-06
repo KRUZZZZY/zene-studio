@@ -98,6 +98,13 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/1769.r1/logs/`.
 | 02 | `cmake --build build --target W3EngineTest -j4 > .../logs/02-build-W3EngineTest.log 2>&1; echo EXIT=$?` | EXIT=0, `[100%] Built target W3EngineTest` |
 | 03 | `cd build/tests && ctest -R W3EngineTest --output-on-failure > .../logs/03-test-W3EngineTest.log 2>&1; echo EXIT=$?` | EXIT=0, `1/1 Test #430: W3EngineTest ... Passed` |
 | 04 | `cd build/tests && QT_QPA_PLATFORM=offscreen ./W3EngineTest automationReadsWhereTheLatentAudioIs > .../logs/04-test-latency-read-direction.log 2>&1; echo EXIT=$?` | EXIT=0, `PASS : W3EngineTest::automationReadsWhereTheLatentAudioIs()`, `Totals: 3 passed, 0 failed, 0 skipped` |
+| 05 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/05-feature-check-after-commit.log 2>&1; echo EXIT=$?` (after commit `bf86b50569`) | EXIT=0, `RESULT: PASS`, 8 rows PASS (`1 changed files`) |
+| 06 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 1769 > .../logs/06-submit-check.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit`, 5 PASS / 0 FAIL |
+
+05 and 06 were issued on one shell line after this report's first commit (`bf86b50569`), each
+command redirecting into its own log and appending its own `EXIT=` line; both exit codes above are
+the ones in those logs. `<worktree>` is
+`/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-1769`.
 
 ## Self-check
 
