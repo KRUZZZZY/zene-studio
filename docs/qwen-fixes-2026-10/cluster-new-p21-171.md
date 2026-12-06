@@ -122,6 +122,9 @@ Nothing is tested because nothing changed; the table records why each path is ou
 
 ## Commands and exit codes
 
+Every log named below is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-171.r1/logs`. Exit codes are the shell's
+own `$?` for the command as written (no pipe).
+
 Gates, before the report was written (log: `gates-1.log`):
 
 ```
@@ -147,6 +150,24 @@ RESULT: PASS
 
 No build and no test run: no product file changed, so there is no target to rebuild and no test whose result would differ.
 The evidence above is read from the sources in this worktree at commit `8e48d6bd35`.
+
+Completion check (log: `submit-1.log`):
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-171 new-p21-171 > submit-1.log 2>&1
+EXIT=0
+```
+
+```
+PRE-SUBMIT CHECK for new-p21-171
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-171.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
 
 ## Self-check
 
