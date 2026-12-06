@@ -157,6 +157,7 @@ Round 1 logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-395.r1/
 | 13 | round 2: `git checkout -- tests/src/core/RangeEditsTest.cpp` (removes the probe) | 0 | — |
 | 14 | round 2: `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-1.log 2>&1` | `GATE_EXIT=0` | r2 `gate-feature-1.log` — `RESULT: PASS`, 1 changed file |
 | 15 | round 2: `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395 > .../submit-check-1.log 2>&1` | `SUBMIT_EXIT=0` | r2 `submit-check-1.log` — `RESULT: PASS - submit` |
+| 16 | round 2, after the report commits: `submit_check.py <worktree> new-p14-395 > .../submit-check-2.log` and `feature_check.py <worktree> > .../gate-feature-2.log` | `SUBMIT_EXIT=0`, `GATE_EXIT=0` | r2 `submit-check-2.log` — `RESULT: PASS - submit`; r2 `gate-feature-2.log` — `RESULT: PASS` |
 
 The gate table (log row 7, copied from `gate-feature-1.log`):
 
