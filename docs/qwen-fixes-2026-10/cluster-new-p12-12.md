@@ -56,8 +56,10 @@ they pass in this session (see the log table):
 
 ## Commands I ran, with their exit codes
 
-All logs are under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-12.r1/logs/`. Builds and ctest were
-run from the worktree root and `build/tests` respectively; `QT_QPA_PLATFORM=offscreen` is already set.
+All logs are under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-12.r1/logs/`; in the commands below
+`logs/` abbreviates that folder and every command ended with `> logs/<file>.log 2>&1; echo EXIT=$? >> logs/<file>.log`
+so the exit code is the last line of the same log. Builds ran from the worktree root and ctest from
+`build/tests`; `QT_QPA_PLATFORM=offscreen` is already set.
 
 | # | Command | Exit | Result |
 | --- | --- | ---: | --- |
@@ -71,8 +73,10 @@ run from the worktree root and `build/tests` respectively; `QT_QPA_PLATFORM=offs
 | 8 | `ctest -V -R '^TakeLaneCompTest$' > logs/test-4-restored.log 2>&1; …` | 0 | `Totals: 20 passed, 0 failed` |
 | 9 | `cmake --build build --target TakeLaneCompTest TakeLaneCompPlaybackTest TakeLanesPanelTest MidiCompLaneGuiTest LanesUpconvertTest -j4 > logs/build-5-family.log 2>&1; …` (scratch slot removed) | 0 | all five targets built |
 | 10 | `ctest -R '^(TakeLaneTest\|TakeLaneCompTest\|TakeLaneCompPlaybackTest\|TakeLanesPanelTest\|MidiCompLaneGuiTest\|LanesUpconvertTest)$' --output-on-failure > logs/test-5-family.log 2>&1; …` | 0 | 6/6 passed, 100% |
-| 11 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1; …` | 0 | `RESULT: PASS` (8 gates PASS, 0 changed files) |
+| 11 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p12-12 > logs/feature-check-1.log 2>&1; …` | 0 | `RESULT: PASS` (8 gates PASS, 0 changed files) |
 | 12 | `git status --short` after removing the scratch edits | 0 | no output (clean) |
+| 13 | the same gate command after the report was committed (> `logs/feature-check-2.log`) | 0 | `RESULT: PASS`, `1 changed files` (this report) |
+| 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-12 > logs/submit-check-1.log 2>&1; …` | 0 | `RESULT: PASS - submit`, no FAIL |
 
 Gate table (`logs/feature-check-1.log`): fork-sources PASS, all-sources-reproduce PASS,
 no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity
@@ -123,9 +127,10 @@ exactly the defect the finding describes, and the shipped tree has it.
 
 ## Registration and gates
 
-No product file changed: `feature_check.py` reports `0 changed files` and `RESULT: PASS` (EXIT=0). No new
-test file was added, so `tests/fork-sources.txt` and `tests/upstream-modifications.txt` are untouched, and no
-header/definition pair was edited.
+No product file changed: before the report was added `feature_check.py` reported `0 changed files`; with the
+report committed it counts `1 changed files` (this document) and still `RESULT: PASS` (EXIT=0, both runs in
+the log table). No new test file was added, so `tests/fork-sources.txt` and `tests/upstream-modifications.txt`
+are untouched, and no header/definition pair was edited.
 
 ## Other findings (not fixed here)
 
@@ -138,7 +143,7 @@ header/definition pair was edited.
 - Nothing else in the removal path looked wrong: the take-group's `activeLane` may keep naming a removed
   lane, but that is consistent with the retained clip tags — the take is still in the track and can still be
   chosen (`comp.take_select`), and the composite can no longer name the lane (`removeLane` re-points it,
-  `loadSettings` drops a segment whose lane is absent, `TakeLanePersistence.cpp:186-190`).
+  `loadSettings` drops a segment whose lane is absent, `TakeLanePersistence.cpp:187-192`).
 
 ## Self-check
 
@@ -161,9 +166,9 @@ header/definition pair was edited.
    is persisted in both serialisation contexts (`TakeLanePersistence.cpp:113,146-176`), and `comp.assign`
    cannot write a retired lane (`ControlCommandsComp.cpp:322-328`).
 4. **No collateral damage.** No product file is modified in this branch's diff for this job, so old projects
-   and saved data load and render exactly as before; the gate reports `0 changed files`. The take-lane family
-   (including the project-level `<z:lanes>` upconvert, the take-lanes panel and the MIDI comp lane GUI test)
-   passes 6/6 (`logs/test-5-family.log`, EXIT=0).
+   and saved data load and render exactly as before; the gate's only changed file is this report. The take-lane
+   family (including the project-level `<z:lanes>` upconvert, the take-lanes panel and the MIDI comp lane GUI
+   test) passes 6/6 (`logs/test-5-family.log`, EXIT=0).
 5. **Evidence for ALREADY-FIXED (code/contract).** `src/core/TakeLane.cpp:288-294` (monotonic
    `m_nextLaneIndex++`), `src/core/TakeLanePersistence.cpp:113,146-176` (`nextlane` written and read back),
    `include/TakeLane.h:172-178` and `docs/COMPING.md:32-38` (the intended contract), the guard commit
