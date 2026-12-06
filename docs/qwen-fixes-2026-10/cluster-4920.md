@@ -21,7 +21,7 @@ reader for a marker pair, and it has two callers.
 
 | Caller | Schema for the two fields | Reached by a fraction before the fix? |
 |---|---|---|
-| `warp.add` (`src/core/ControlCommandsWarpEdit.cpp:179`) | `integerProperty(0, MaxSchemaInteger)` and `offsetTicksProperty()` (`:491`) | No — `ControlRegistry::invoke` runs `validateArgs` before the handler (`src/core/ControlRegistry.cpp:255`) and the `integer` type check is `value.isDouble() && std::floor(value.toDouble()) == value.toDouble()` (`src/core/ControlSchema.cpp:50-53`) |
+| `warp.add` (`src/core/ControlCommandsWarpEdit.cpp:179`) | `integerProperty(0, MaxSchemaInteger)` and `offsetTicksProperty()` (`:490-491`) | No — `ControlRegistry::invoke` runs `validateArgs` before the handler (`src/core/ControlRegistry.cpp:255`) and the `integer` type check is `value.isDouble() && std::floor(value.toDouble()) == value.toDouble()` (`src/core/ControlSchema.cpp:50-53`) |
 | `warp.set` → `readMarkerList` (`src/core/ControlCommandsWarpEdit.cpp:78`) | none: its `markers` items are a bare `{"type":"object"}` (`markersProperty()`, `src/core/ControlCommandsWarp.cpp:342`) | **Yes.** The validator never looks inside a marker object, so `readMarker` was the only check the pair got |
 
 The destinations are integers by type: `tick_t` is `std::int32_t` and `f_cnt_t` is
@@ -134,25 +134,63 @@ not integrality). Two narrow consequences, one fixed here, one proposed:
 
 ## Self-check
 
-- **Verdict backed by code:** the "already fixed" half cites `ControlCommandsWarp.cpp:197-206`
-  and the passing `setRefusesMarkerOffsetsPastTickRange`; the real half cites
-  `markersProperty()` (`:342`), `ControlRegistry.cpp:255` and `ControlSchema.cpp:50-53`,
-  and was reproduced by a failing test before the change (`test-1-red.log`).
-- **Test catches the bug:** `test-4-revert.log` (product fix removed) exits 8 with the
-  `88200.5 / offset 48 was accepted` line; `test-5-reapply.log` exits 0 with the fix back.
-  Both come from the same test file, built twice.
-- **Deterministic:** the test drives the registry synchronously with fixed JSON literals.
-  No clock, no sleep, no thread, no file, no random.
-- **Cause and completeness:** one reader (`readMarker`) and both of its callers are
-  covered — the schema-guarded `warp.add` and the unguarded `warp.set` list path. The two
-  casts at `:230-231` now only see whole numbers inside their destination ranges.
-- **Collateral damage:** only out-of-range and fractional values are refused; an integral
-  in-range marker behaves byte for byte as before (asserted by the "normal" case and by
-  the 16-test family run). Nothing persisted changes: save/load does not go through
-  `readMarker`. No command, schema or description changed, so the command snapshot
-  canary does not move.
-- **Undo:** no undo behaviour touched; a refused `warp.set` still takes no checkpoint, which
-  the test asserts by re-reading `tempo_mode`/`source_tempo` after a mixed refusal.
-- **Realtime:** the diff is two double comparisons in a control-thread handler; no
-  allocation, free, lock, wait, log or allocating Qt call.
+Answers to the six ASK items of `submit_check.py 4920` (log `submit-1.log`,
+`RESULT: PASS - submit`, `EXIT=0`).
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it
+   (exit codes)."** Reverted (`git apply -R fix.patch`, `EXIT=0`), rebuilt
+   (`REVERT_BUILD_EXIT=0`), `ctest -R '^ControlWarpCommandsTest$'` → **`REVERT_TEST_EXIT=8`**
+   with `FAIL!  : setRefusesFractionalMarkerFields() '!bad.ok' returned FALSE.
+   (frame 88200.5 / offset 48 was accepted)` (`test-4-revert.log`). Re-applied
+   (`REAPPLY_EXIT=0`), rebuilt (`REAPPLY_BUILD_EXIT=0`), same ctest → **`REAPPLY_TEST_EXIT=0`**,
+   `100% tests passed out of 1` (`test-5-reapply.log`). All eight codes are in `proof-4b.log`.
+2. **"The test is deterministic."** It injects fixed JSON literals (88200.5 / 0.5 / 48.9 /
+   -0.5 and the integral control pair 88200 / 48) through `ControlRegistry::invoke` on the
+   calling thread and reads the map back with `warp.list`. No clock, no sleep, no thread, no
+   file, no random, no event loop iteration count.
+3. **"The fix is at the cause and complete: every caller and sibling checked."** The cause is
+   `readMarker`, the single reader of a `{source_frame, offset_ticks}` object
+   (`include/ControlWarpSupport.h:96-97`). Its callers are `warpAdd`
+   (`ControlCommandsWarpEdit.cpp:179`) and `readMarkerList` for `warp.set`
+   (`ControlCommandsWarpEdit.cpp:78`); both now refuse a fraction, the first at the schema,
+   the second in the reader. The two casts that consumed the values
+   (`ControlCommandsWarp.cpp:230-231`) can now only see whole numbers inside their
+   destination's range.
+4. **"No collateral damage."** Integral markers inside the range behave exactly as before —
+   the test's control case asserts it and the 16-test family run (`test-3-family.log`,
+   `100% tests passed out of 16`) exercises the same commands end to end, including
+   `warp.set` from `SampleClipWarpModesTest`, `SampleClipStretchTest` and
+   `SampleClipRubberBandTest`. Nothing saved goes through `readMarker`: load is
+   `Clip::loadWarp` (`src/core/Clip.cpp:786-800`) reading integer attributes, so every
+   existing project loads as it did. The added check rejects only values that cannot be
+   stored, so no other caller that legitimately fits `f_cnt_t`/`tick_t` is affected.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code that shows it."** The
+   verdict is FIXED, but its overflow half is already fixed on this branch:
+   `src/core/ControlCommandsWarp.cpp:198-206` (`offsetIsTickRange`, called at `:222`) plus
+   the passing `setRefusesMarkerOffsetsPastTickRange` (`tests/src/core/ControlWarpCommandsTest.cpp:276`),
+   from commit `179a43c973`.
+6. **"Sibling commands in the command files you changed."** The changed command file is
+   `src/core/ControlCommandsWarp.cpp`, so the group's seven verbs were checked:
+   - `warp.set` — the bug; fixed in `readMarker`.
+   - `warp.add` — same reader, but its schema declares both fields `integerProperty`
+     (`ControlCommandsWarpEdit.cpp:490-491`), so a fraction is refused before the handler; the
+     test asserts it.
+   - `warp.move` — same schema bound (`:512`); reads its offset at
+     `ControlCommandsWarpEdit.cpp:222`, and the schema makes the cast safe.
+   - `warp.remove` — takes only `source_frame`, schema-bounded `integerProperty`
+     (`ControlCommandsWarpEdit.cpp:530-533`).
+   - `warp.list` — read-only; it reports what the engine holds, through `markerJson`.
+   - `warp.stretch` — no marker numbers at all (`ControlCommandsWarpEdit.cpp:595-600`).
+   - `warp.quantize` — computes its own offsets from the song grid and the transient table
+     (`ControlCommandsWarpQuantize.cpp:57-90`); its arguments are `grid`
+     (`integerProperty(1, 768)`) and `strength` (a ratio, fractional by design, `:137-138`),
+     so it never reaches `readMarker` and is unchanged.
+   No schema, description or command id changed, so `commands_snapshot.json` and the
+   canary figures do not move.
+- **Realtime:** the diff is two double comparisons in a control-thread handler (`readMarker`
+  is reached from `ControlRegistry::invoke`, not from render code); no allocation, free,
+  lock, wait, log or allocating Qt call.
+- **Undo:** no undo behaviour touched; a refused `warp.set` takes no checkpoint, which the
+  test asserts by re-reading `tempo_mode`/`source_tempo` after a mixed refusal, and the
+  existing `markerEditsAreReversibleThroughTheJournal` still passes.
 - **Skipped:** nothing was skipped; no test carries a skip.
