@@ -148,48 +148,21 @@ struct Sf2SynthSwap
 	sample_rate_t sampleRate = 0;
 };
 
-/**
- * A non-owning reference to a single FluidSynth voice. Captures some initial
- * properties of the referenced voice to help manage changes to it over time.
- */
-class FluidVoice
-{
-public:
-	//! Create a reference to the voice currently pointed at by `voice`.
-	explicit FluidVoice(fluid_voice_t* voice) :
-		m_voice{voice},
-		m_id{fluid_voice_get_id(voice)},
-		m_coarseTune{fluid_voice_gen_get(voice, GEN_COARSETUNE)}
-	{ }
-
-	//! Get a pointer to the referenced voice.
-	fluid_voice_t* get() const noexcept { return m_voice; }
-
-	//! Get the original coarse tuning of the referenced voice.
-	float coarseTune() const noexcept { return m_coarseTune; }
-
-	//! Test whether this object still refers to the original voice.
-	bool isValid() const
-	{
-		return fluid_voice_get_id(m_voice) == m_id && fluid_voice_is_playing(m_voice);
-	}
-
-private:
-	fluid_voice_t* m_voice;
-	unsigned int m_id;
-	float m_coarseTune;
-};
-
 //! The state the SF2 player keeps for one playing note.
 struct Sf2PluginData
 {
 	int midiNote;
 	int lastPanning;
 	float lastVelocity;
-	// The soundfonts I checked used at most two voices per note, so space for
-	// four should be safe. This may need to be increased if a soundfont with
-	// more voices per note is found.
-	ArrayVector<FluidVoice, 4> fluidVoices;
+	//! The FluidSynth note id every voice of this note's note-on carries.
+	//! FluidSynth gives one id to the voices it starts for one note, however
+	//! many a layered preset makes of them, so the id names the whole set: the
+	//! per-note updates reach every voice through it instead of a fixed list.
+	unsigned int voiceId{0};
+	//! Set once the note-on reached the synth and its voices are known.
+	bool hasVoices{false};
+	//! The pitch offset in semitones the player last wrote into those voices.
+	float appliedPitch{0.f};
 	//! Set by the render thread once the note-on reached the synth.
 	std::atomic<bool> noteOnDone{false};
 	//! Set when a note-off is queued (slot event or the note's teardown).
@@ -444,6 +417,11 @@ private:
 private:
 	void noteOn( Sf2PluginData * n );
 	void noteOff( Sf2PluginData * n );
+	//! Render thread: writes the pitch offset `pitch` (in semitones) into every
+	//! voice of the note, as the difference to the offset it last wrote, so each
+	//! voice keeps its preset's own coarse tune underneath. Lock free and
+	//! allocation free: it walks the synth's voice list through a stack buffer.
+	void applyPitchToNoteVoices( Sf2PluginData& note, float pitch ) noexcept;
 	void renderFrames( f_cnt_t frames, SampleFrame* buf );
 	//! Claims a free plugin-data slot. Returns nullptr when every slot is taken.
 	Sf2PluginDataSlot* acquirePluginDataSlot(std::uint32_t& generation) noexcept;

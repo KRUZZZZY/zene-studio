@@ -41,11 +41,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
 
 #include <fluidsynth.h>
+#include <QByteArray>
+#include <QFile>
 #include <QLibrary>
 #include <QString>
 
@@ -90,6 +93,164 @@ inline auto fundamentalFrequency(const std::vector<float>& signal, double sample
 	}
 	if (bestLag == 0 || best < 0.5) { return 0.; }
 	return sampleRate / static_cast<double>(bestLag);
+}
+
+
+//! Little-endian 16-bit value appended to `out`.
+inline void putU16(QByteArray& out, std::uint16_t value)
+{
+	out.append(static_cast<char>(value & 0xff));
+	out.append(static_cast<char>((value >> 8) & 0xff));
+}
+
+
+//! Little-endian 32-bit value appended to `out`.
+inline void putU32(QByteArray& out, std::uint32_t value)
+{
+	for (int shift = 0; shift < 32; shift += 8) { out.append(static_cast<char>((value >> shift) & 0xff)); }
+}
+
+
+//! A RIFF chunk: four-character id, its size, its body and the pad an odd
+//! body size needs.
+inline auto riffChunk(const char* id, const QByteArray& body) -> QByteArray
+{
+	QByteArray chunk{id, 4};
+	putU32(chunk, static_cast<std::uint32_t>(body.size()));
+	chunk.append(body);
+	if (body.size() % 2 != 0) { chunk.append('\0'); }
+	return chunk;
+}
+
+
+//! The 20-byte, NUL-padded name a SoundFont record carries.
+inline auto fixedName(const char* name) -> QByteArray
+{
+	QByteArray out{name};
+	out.truncate(19);
+	out.append(QByteArray(20 - out.size(), '\0'));
+	return out;
+}
+
+
+//! One SoundFont generator record: operation number and amount.
+inline auto sfGenerator(std::uint16_t operation, std::int16_t amount) -> QByteArray
+{
+	QByteArray out;
+	putU16(out, operation);
+	putU16(out, static_cast<std::uint16_t>(amount));
+	return out;
+}
+
+
+//! One 440 Hz tone at the SoundFont's own rate, 30000 frames long so the voice
+//! stays on far beyond the periods the test renders, plus the 46 silent frames
+//! the format asks for after the sample data.
+inline auto sampleData() -> QByteArray
+{
+	constexpr int Frames = 30000;
+	constexpr double Pi = 3.14159265358979323846;
+	QByteArray out;
+	for (int i = 0; i < Frames; ++i)
+	{
+		const double value = 0.3 * std::sin(2.0 * Pi * 440.0 * i / 44100.0);
+		putU16(out, static_cast<std::uint16_t>(static_cast<std::int16_t>(value * 32767.0)));
+	}
+	out.append(QByteArray(46 * 2, '\0'));
+	return out;
+}
+
+
+//! The `pdta` chunk of a font whose one preset plays `layers` voices for every
+//! key: each layer is an instrument zone that points at the same sample, so a
+//! note-on creates exactly `layers` FluidSynth voices for one note.
+inline auto layeredFontPresets(int layers) -> QByteArray
+{
+	const auto zone = static_cast<std::uint16_t>(layers);
+	QByteArray phdr = fixedName("Layered");
+	putU16(phdr, 0);                                    // preset
+	putU16(phdr, 0);                                    // bank
+	putU16(phdr, 0);                                    // preset bag
+	putU32(phdr, 0); putU32(phdr, 0); putU32(phdr, 0);  // library, genre, morphology
+	phdr += fixedName("EOP");
+	putU16(phdr, 0); putU16(phdr, 0); putU16(phdr, 1);
+	putU32(phdr, 0); putU32(phdr, 0); putU32(phdr, 0);
+
+	QByteArray pbag;
+	putU16(pbag, 0); putU16(pbag, 0);                   // the preset's one zone
+	putU16(pbag, 1); putU16(pbag, 0);                   // terminal record
+
+	QByteArray pgen = sfGenerator(41, 0);                // instrument: the one below
+	pgen += sfGenerator(0, 0);                           // terminal record
+
+	QByteArray inst = fixedName("Layer");
+	putU16(inst, 0);                                     // first instrument bag
+	inst += fixedName("EOI");
+	putU16(inst, zone);
+
+	QByteArray ibag;
+	QByteArray igen;
+	for (std::uint16_t bag = 0; bag < zone; ++bag)
+	{
+		putU16(ibag, bag); putU16(ibag, 0);
+		igen += sfGenerator(53, 0);                      // sampleID: the one sample
+	}
+	putU16(ibag, zone); putU16(ibag, 0);                 // terminal record
+	igen += sfGenerator(0, 0);                           // terminal record
+
+	QByteArray shdr = fixedName("Sample");
+	putU32(shdr, 0); putU32(shdr, 30000);                // start, end in frames
+	putU32(shdr, 8); putU32(shdr, 29999);                // loop start, loop end
+	putU32(shdr, 44100);                                 // sample rate
+	putU16(shdr, 60);                                    // original key, correction 0
+	putU16(shdr, 0); putU16(shdr, 1);                    // sample link, mono
+	shdr += fixedName("EOS");
+	shdr.append(QByteArray(20 + 6, '\0'));
+
+	QByteArray pdta;
+	pdta += riffChunk("phdr", phdr);
+	pdta += riffChunk("pbag", pbag);
+	pdta += riffChunk("pmod", QByteArray(10, '\0'));
+	pdta += riffChunk("pgen", pgen);
+	pdta += riffChunk("inst", inst);
+	pdta += riffChunk("ibag", ibag);
+	pdta += riffChunk("imod", QByteArray(10, '\0'));
+	pdta += riffChunk("igen", igen);
+	pdta += riffChunk("shdr", shdr);
+	return riffChunk("LIST", QByteArray("pdta", 4) + pdta);
+}
+
+
+//! A SoundFont whose preset layers `layers` voices on every key. Written from
+//! the format's own records, so the test needs no binary asset and every run
+//! builds the same bytes.
+inline auto layeredSoundFont(int layers) -> QByteArray
+{
+	QByteArray info;
+	info += riffChunk("ifil", QByteArray("\x02\x00\x01\x00", 4));
+	info += riffChunk("isng", QByteArray("EMU8000", 8));
+	info += riffChunk("INAM", QByteArray("Zene layered note test", 22));
+
+	QByteArray body("sfbk", 4);
+	body += riffChunk("LIST", QByteArray("INFO", 4) + info);
+	body += riffChunk("LIST", QByteArray("sdta", 4) + riffChunk("smpl", sampleData()));
+	body += layeredFontPresets(layers);
+
+	QByteArray font("RIFF", 4);
+	putU32(font, static_cast<std::uint32_t>(body.size()));
+	font += body;
+	return font;
+}
+
+
+//! Writes the layered font to `path`.
+//! @return false when the file cannot be written.
+inline auto writeLayeredSoundFont(const QString& path, int layers) -> bool
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	const QByteArray font = layeredSoundFont(layers);
+	return file.write(font) == font.size();
 }
 
 

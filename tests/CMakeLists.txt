@@ -802,6 +802,10 @@ src/core/ControlPathRulesTest.cpp
 	# The SF2 player's note path: the note hand-off from the note stage to the
 	# render stage must not allocate on the audio thread.
 	src/plugins/Sf2PlayerRealtimeTest.cpp
+	# Cluster new-p9-456: a layered SoundFont makes more than four voices for one
+	# note, and the player's per-note pitch update has to reach every one of them.
+	# Its own file because the realtime test is at the file-length gate's limit.
+	src/plugins/Sf2PlayerNoteVoiceTest.cpp
 	# Cluster new-p17-202: the real-time-safe hand-off of Watsyn's oscillator
 	# parameters (plugins/Watsyn/WatsynParamHandoff.h) - the editing thread
 	# publishes a set, the audio thread takes it, and a reader taken while a
@@ -2817,6 +2821,22 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# The loaded module resolves the host's engine classes at load time, so
 		# the test executable has to export them (the granular shifter test does
 		# the same).
+		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
+	if(LMMS_TEST_NAME STREQUAL "Sf2PlayerNoteVoiceTest")
+		# Cluster new-p9-456: the test drives the product's own SF2 player module
+		# with a SoundFont it builds itself, then reads the note's voices back
+		# through FluidSynth's own API - so it loads the module (which exists only
+		# where FluidSynth is) and links FluidSynth itself.
+		if(TARGET sf2player)
+			target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+				SF2PLAYER_MODULE="$<TARGET_FILE:sf2player>")
+			add_dependencies(${LMMS_TEST_NAME} sf2player)
+			target_link_libraries(${LMMS_TEST_NAME} PRIVATE fluidsynth)
+		else()
+			target_compile_definitions(${LMMS_TEST_NAME} PRIVATE SF2PLAYER_MODULE="")
+		endif()
 		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()

@@ -3277,6 +3277,10 @@ tests/src/plugins/Sf2PlayerRealtimeTest.cpp
 # plugin module and the helpers that read the player back) lives in its own header, so that the
 # test file stays inside the file-length ratchet.
 tests/src/plugins/Sf2PlayerFixture.h
+# cluster new-p9-456: a layered SoundFont makes more than four voices for one note, and every one
+# of them has to follow the note's pitch; its own file because the realtime test is at the
+# file-length ratchet's limit.
+tests/src/plugins/Sf2PlayerNoteVoiceTest.cpp
 tests/src/plugins/SlicerTWaveformTest.cpp
 # Q050-016 round 2: the MPE test consumer fixture and its probe interface are fork-NEW test
 # code (the playback test's readback surface). Named in both recipe copies above because
