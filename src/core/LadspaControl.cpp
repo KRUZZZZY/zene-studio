@@ -68,17 +68,25 @@ LadspaControl::LadspaControl( Model * _parent, port_desc_t * _port,
 
 		case BufferDataType::Integer:
 		case BufferDataType::Enum:
-			m_knobModel.setRange( static_cast<int>( m_port->max ),
-					  static_cast<int>( m_port->min ),
-					  1 + static_cast<int>( m_port->max -
-							  m_port->min ) / 400 );
+		{
+			// Clamp before converting: plugin hints may be NaN or outside
+			// the int range, and the step span is computed on the clamped
+			// ints in 64 bits so the subtraction cannot overflow either.
+			const int maxInt = ladspaDataToInt( m_port->max );
+			const int minInt = ladspaDataToInt( m_port->min );
+			const long long diff = static_cast<long long>( maxInt ) - minInt;
+			const long long range = diff < 0 ? -diff : diff;
+			m_knobModel.setRange( static_cast<float>( maxInt ),
+					  static_cast<float>( minInt ),
+					  static_cast<float>( 1 + range / 400 ) );
 			m_knobModel.setInitValue(
-					static_cast<int>( m_port->def ) );
+					static_cast<float>( ladspaDataToInt( m_port->def ) ) );
 			connect( &m_knobModel, SIGNAL(dataChanged()),
 						 this, SLOT(knobChanged()));
 			// TODO: careful: we must prevent saved scales
 			m_knobModel.setScaleLogarithmic( m_port->suggests_logscale );
 			break;
+		}
 
 		case BufferDataType::Floating:
 			m_knobModel.setRange( m_port->min, m_port->max,
@@ -164,7 +172,8 @@ void LadspaControl::setValue( LADSPA_Data _value )
 			break;
 		case BufferDataType::Integer:
 		case BufferDataType::Enum:
-			m_knobModel.setValue( static_cast<int>( _value ) );
+			m_knobModel.setValue(
+				static_cast<float>( ladspaDataToInt( _value ) ) );
 			break;
 		case BufferDataType::Floating:
 			m_knobModel.setValue( static_cast<float>( _value ) );

@@ -3744,6 +3744,7 @@ tests/src/plugins/HistoricalBufferResizeTest.cpp
 tests/src/plugins/HydrogenImportLocalFileMngTest.cpp
 tests/src/plugins/LadspaChannelCountFixture.cpp
 tests/src/plugins/LadspaChannelCountsTest.cpp
+tests/src/plugins/LadspaControlIntBoundsTest.cpp
 tests/src/plugins/LadspaGlobalLinkTest.cpp
 tests/src/plugins/Lb302FilterMailboxTest.cpp
 tests/src/plugins/Lb302NotePathTest.cpp

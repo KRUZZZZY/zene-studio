@@ -2428,6 +2428,12 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
+# cluster new-p10-197: huge/NaN integer-port metadata was cast to int unchecked
+# in LadspaControl. Registered LAST for the same reason as the tests above: the
+# mechanical negative control (qwen/negctl.py) reads the test NAMES out of
+# `ctest -N`, and only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/plugins/LadspaControlIntBoundsTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)

@@ -32,6 +32,7 @@
 #include "embed.h"
 #include "Engine.h"
 #include "Ladspa2LMMS.h"
+#include "LadspaBase.h"
 
 namespace lmms::gui
 {
@@ -131,7 +132,7 @@ LadspaPortDialog::LadspaPortDialog( const ladspa_key_t & _key )
 		}
 		else if( manager->isInteger( _key, row ) )
 		{
-			range += QString::number( static_cast<int>( min ) ) +
+			range += QString::number( ladspaDataToInt( min ) ) +
 									" < ";
 		}
 		else
@@ -145,7 +146,7 @@ LadspaPortDialog::LadspaPortDialog( const ladspa_key_t & _key )
 		}
 		else if( manager->isInteger( _key, row ) )
 		{
-			range += QString::number( static_cast<int>( def ) ) + 
+			range += QString::number( ladspaDataToInt( def ) ) + 
 									" < ";
 		}
 		else
@@ -159,7 +160,7 @@ LadspaPortDialog::LadspaPortDialog( const ladspa_key_t & _key )
 		}
 		else if( manager->isInteger( _key, row ) )
 		{
-			range += QString::number( static_cast<int>( max ) );
+			range += QString::number( ladspaDataToInt( max ) );
 		}
 		else
 		{
