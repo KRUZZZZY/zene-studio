@@ -130,6 +130,8 @@ the two new assertions, and passes again once the fix is re-applied.
 ## Self-check
 
 First `submit_check.py` run (log `submit-check-1.log`): `RESULT: PASS - submit`, no FAIL row, five ASK items.
+The final run on this commit is `submit-check-3.log`, also `RESULT: PASS - submit` with the same six PASS rows
+and no FAIL.
 
 1. **The regression fails with the product change reverted and passes with it (exit codes).**
    Reverted (`git apply -R logs/fix.patch`, EXIT 0) → rebuild (`build-5-reverted.log`, EXIT 0) →
