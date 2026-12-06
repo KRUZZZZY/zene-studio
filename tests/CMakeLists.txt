@@ -1378,6 +1378,12 @@ src/core/ControlPathRulesTest.cpp
 	# layout asks for at the width it gets, so its master strip's bottom stays above the edge. One offscreen
 	# screen, written by the test's own main() before QApplication.
 	src/gui/MixerPopOutFitTest.cpp
+	# GUI sweep 050/m0-train-61 (cluster gui-1203-session-b-accessible-mode-large-targets): with accessible mode
+	# on, the main window opened 1600x1055 on a 1600x1000 display because the shell's layout minimum was taller
+	# than the screen and Qt grows a window to its minimum. The real application, accessible config, over a
+	# 1366x768 offscreen screen written by the test's own main() before QApplication: the window asked for the
+	# whole display is the whole display, never more.
+	src/gui/MainWindowScreenFitTest.cpp
 	# 0.5.0 wave 3 themes 8/22: region tabs, footer/header overflow, the Tools home, personal vs project layouts
 	src/gui/ShellHomesTest.cpp
 	# The design tokens: every declared text/surface pair AA, the generated stylesheet AA, the
