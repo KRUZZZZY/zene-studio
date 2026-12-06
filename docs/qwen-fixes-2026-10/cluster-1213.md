@@ -154,11 +154,14 @@ no file was added, so `tests/all-sources.txt` is unchanged.
   (`src/core/ControlCommandsTrackMidiOut.cpp:76`), `device.external_set`'s `enabled:false`
   (`src/core/ControlCommandsExternalDevice.cpp:129`), `device.external_preset_recall`'s portless
   preset (kept as the forgetting path, `:300`), the instrument track's "MIDI output" toggle
-  (`src/gui/tracks/InstrumentTrackView.cpp:367-371`, same model transition, gains the same
-  retention), `MidiPort::loadSettings`/`saveSettings` and `~MidiPort` (read, unchanged), and the
-  three MIDI clients that implement `applyPortMode`/`subscribeWritablePort` (ALSA deletes its port,
-  which is why the restore must re-subscribe; WinMM refuses a subscribe while the output is off,
-  which the restore respects because it runs after the mode is enabled; the dummy is a no-op).
+  (`src/gui/tracks/InstrumentTrackView.cpp:367-371`: it calls the same `setWritable()`, so it reaches
+  the same transition - read, not driven here, and no `src/gui` file changed), `MidiPort::loadSettings`/
+  `saveSettings` and `~MidiPort` (read, unchanged), and the client hooks the new code calls:
+  `MidiAlsaSeq::applyPortMode()` deletes its sequencer port while the output is off
+  (`src/core/midi/MidiAlsaSeq.cpp:566-655`), which is why the restore must re-subscribe;
+  `MidiWinMM::subscribeWritablePort()` refuses a subscribe while the output is off
+  (`src/core/midi/MidiWinMM.cpp:144-153`), which the restore respects because it runs after the mode
+  is enabled; `MidiClient`'s base and the dummy are no-ops (`src/core/midi/MidiClient.cpp:132-135`).
 - **No collateral damage.** Saved data is untouched: `saveSettings` writes `outports` only while
   the output is on and `loadSettings` ignores them while it is off - both unchanged - so an old
   project loads exactly as before and a project saved while disabled still carries no
