@@ -122,10 +122,17 @@ as `needs_context`).
 | 1 | `cmake --build build --target TakeLaneTest TakeLaneCompPlaybackTest -j4` | `build-1.log` | 0 |
 | 2 | `cd build/tests && ctest -R '^(TakeLaneTest\|TakeLaneCompPlaybackTest)$' --output-on-failure` | `test-1.log` | 0 |
 | 3 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 |
+| 4 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5553` | `submit-1.log` | 0 |
 
 Gate table (`gates-1.log`, base `8e48d6bd3`): fork-sources, all-sources-reproduce,
 no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length - all
 PASS, `RESULT: PASS`, `EXIT=0`.
+
+The pre-submit check (`submit-1.log`) reports `PASS  commits on the branch`, `PASS  working tree
+clean`, `PASS  report docs/qwen-fixes-2026-10/cluster-5553.md`, `PASS  tests added or changed -
+claim-only closure: independent QA must verify its cited code/contract`, `PASS  gates
+(feature_check.py)`, then `RESULT: PASS - submit`, `EXIT=0`; its five ASK items are answered in the
+section below.
 
 No RED/GREEN run: the verdict is FALSE-POSITIVE, no product code changed, so there is no fix to
 revert. The evidence is the code references above plus the run of the tests that pin the behaviour.
