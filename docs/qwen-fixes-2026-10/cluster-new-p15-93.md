@@ -137,7 +137,8 @@ cd build/tests && ctest -R '^LinkAudioCodecTest$' --output-on-failure > $L/test-
 The reverted tree rebuilt cleanly (`BUILD_EXIT=0`), so the red is the assertion, not a stale binary or a compile
 error. `$L/fix.patch` is the two product hunks quoted above and nothing else.
 
-Family - the header is included by the stream and socket tests, so both were rebuilt and the whole `-R` family run:
+Family - the header is included by the stream and socket code, so `lmmsobjs` was rebuilt with every build above and
+`LinkAudioStreamTest` was built for this run; then the whole `-R` family was run:
 
 ```
 cmake --build build --target LinkAudioStreamTest -j4 > $L/build-5-stream-test.log 2>&1; echo BUILD_EXIT=$?
