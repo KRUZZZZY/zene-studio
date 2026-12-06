@@ -53,6 +53,15 @@ public:
 	bool claimFree( void * ptr );
 	void finishFree( void * ptr );
 
+	//! Test seam, needed because the release step is a single call: a test can
+	//! only interleave an allocation "while the old free is finishing" if the
+	//! free reports that moment. The hook runs inside finishFree(), after the
+	//! caller's ownership of the block is released and before the block returns
+	//! to alloc(); it must not throw. Null in the product, and the free path only
+	//! loads the pointer (no allocation, lock, wait or log).
+	using ReleaseStepHook = void (*)( LocklessAllocator & allocator, void * block );
+	void setReleaseStepHook( ReleaseStepHook hook ) { m_releaseStepHook = hook; }
+
 
 private:
 	//! Index of the block ptr addresses, or false when ptr is not one of them.
@@ -69,6 +78,8 @@ private:
 
 	std::atomic_size_t m_available;
 	std::atomic_size_t m_startIndex;
+
+	ReleaseStepHook m_releaseStepHook = nullptr;
 
 } ;
 

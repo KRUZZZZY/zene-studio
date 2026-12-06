@@ -222,6 +222,10 @@ void LocklessAllocator::finishFree( void * ptr )
 	int mask = 1 << ( offset % SIZEOF_SET );
 	m_freeState[set].fetch_and(~mask);
 	++m_available;
+	if ( m_releaseStepHook != nullptr )
+	{
+		m_releaseStepHook( *this, ptr );
+	}
 	m_claimState[set].fetch_and(~mask);
 }
 
