@@ -144,6 +144,16 @@ ComboBoxModel* zoomOf(PianoRollWindow& window)
 	return nullptr;
 }
 
+//! The state a step is in while its note is held: the step length start() would set, then one key
+//! down, which advances the step forwards and gives it that length. start() itself shows the step
+//! hint through TextFloat, which needs the GUI main window and crashes headless (see the length
+//! tests below); its first act is setStepsLength(stepLength), which is set directly here.
+void beginHeldStep(StepRecorder& recorder)
+{
+	recorder.setStepsLength(TimePos(192));
+	recorder.notePressed(Note(TimePos(0), TimePos(0), 60));
+}
+
 template <typename Window>
 double medianFrameMs(Window& window)
 {
@@ -188,6 +198,49 @@ private slots:
 
 		QVERIFY(s_trackedPendingStepNoteDeleted);
 		s_trackedPendingStepNote = nullptr;
+	}
+
+	// Stopping while a note is held abandons the step in progress: nothing may stay pending for the
+	// piano roll to paint as the current step note (its paint loop reads getCurStepNotes()).
+	void stoppingWithAHeldNoteDiscardsTheStep()
+	{
+		auto* pianoRoll = new PianoRoll();
+		StepRecorder& recorder = pianoRoll->m_stepRecorder;
+		beginHeldStep(recorder);
+		QCOMPARE(recorder.getCurStepNotes().size(), std::size_t{1});
+
+		recorder.stop();
+
+		QVERIFY(!recorder.isRecording());
+		QVERIFY(recorder.getCurStepNotes().empty());
+		// the step length can still be changed after the stop; it must not revive the abandoned step
+		recorder.setStepsLength(TimePos(96));
+		QVERIFY(recorder.getCurStepNotes().empty());
+		delete pianoRoll;
+	}
+
+	// A release that arrives after recording stopped must not apply the abandoned step to the clip.
+	void aReleaseAfterStoppingAddsNoNote()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+
+		auto* pianoRoll = new PianoRoll();
+		StepRecorder& recorder = pianoRoll->m_stepRecorder;
+		recorder.setCurrentMidiClip(clip);
+		beginHeldStep(recorder);
+
+		recorder.stop();
+		recorder.noteReleased(Note(TimePos(0), TimePos(0), 60));
+
+		QVERIFY2(clip->notes().empty(), "the step abandoned by stop() was written to the clip");
+		// stopping again with no step in progress must change nothing
+		recorder.stop();
+		QVERIFY(clip->notes().empty());
+		delete pianoRoll;
+		delete track;
 	}
 
 	// A zero step length gives an in-progress step zero length; changing the length then has no
