@@ -189,12 +189,13 @@ touched, so no GUI harness or screenshot applies.
   `proc.waitForStarted(30000) && proc.waitForFinished(timeoutMs)`. The start gets its own 30 s cap
   in addition to the command's own timeout, so it can exceed its advertised bound by up to 30 s.
   A follow-up of the same narrow shape (one deadline, remaining time per wait) is worth a cluster.
-* The same "a start cap and a run cap" split appears in `src/core/BounceInPlace.cpp:171`,
-  `src/core/MixerBusFreeze.cpp:117`, `src/core/ControlCommandsProject.cpp:417`,
-  `src/core/ControlCommandsRenderStems.cpp:194` and `src/core/ControlCommandsMasteringRun.cpp:269`.
-  Each advertises one bound and waits for two; each is a separate surface, and I did not touch
-  them here. A single shared "bounded child" helper used by all six sites is the durable fix, and
-  it is a design change, not a bug fix.
+* The same shape - a start cap *in addition to* the run bound - appears in
+  `src/core/BounceInPlace.cpp:171`, `src/core/MixerBusFreeze.cpp:117`,
+  `src/core/ControlCommandsProject.cpp:417`, `src/core/ControlCommandsRenderStems.cpp:194` and, as a
+  `waitForStarted(MasteringChildStartMs)` beside a `MasteringChildLifeMs` timer,
+  `src/core/ControlCommandsMasteringRun.cpp:269`. Each advertises one bound and waits for two; each
+  is a separate surface, and I did not touch them here. A single shared "bounded child" helper used
+  by all six sites is the durable fix, and it is a design change, not a bug fix.
 * No repo-wide static rule is proposed: a pattern such as "a `waitForStarted` followed by a
   `waitForFinished` in one function" would fire on legitimate code that has two independent
   bounds, so it would have to be narrowed per file - the per-site follow-ups above are the honest
