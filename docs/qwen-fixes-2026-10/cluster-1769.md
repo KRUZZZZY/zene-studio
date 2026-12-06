@@ -79,7 +79,7 @@ because the read compares each collected clip's `startPosition()` against `readT
 `time` produces the identical value map for every clip set - the extra clips are skipped either way.
 I did not write a test that passes both before and after a change; that would be a test that proves
 nothing (procedure step 4b). The direction the finding depends on is already pinned by the existing
-test above, and its arithmetic by `tests/src/core/W3EngineTest.cpp:185-188`
+test above, and its arithmetic by `tests/src/core/W3EngineTest.cpp:185-187`
 (`ticksFor(0) == 0`, `ticksFor(449, 100.0) == 4`, `ticksFor(451, 100.0) == 5`).
 
 Not ALREADY-FIXED: there was never a version of this code with the read time ahead of the
@@ -117,7 +117,7 @@ the ones in those logs. `<worktree>` is
   `automation.latency_compensation` and `Song::automatedValuesAt(TimePos(tick))` at explicit tick
   values (`96` and `96 - lag`), with the latency injected by the test-local
   `partd::LatentDelayEffect` (`4000` frames) and the channel alignment (`100` frames); no thread is
-  involved. The assertions I cite (`W3EngineTest.cpp:234`, `:240`, `:185-188`) are pure values.
+  involved. The assertions I cite (`W3EngineTest.cpp:234`, `:240`, `:185-187`) are pure values.
 - **The fix is at the cause and complete:** there is no fix. I checked both consumers of the
   collected list (`TrackContainer.cpp:552-570` absolute, `:462-478` relative), both collection
   entry points (`:541` range, `:544` single clip) and every caller of `fillAutomatedValues`
