@@ -86,7 +86,7 @@ the lane's shared build guard, so `cmake --build` was the only way to drive the 
 | 13 | `cmake --build build --target zene RackAddChainUndoTest -j4` | `test-6.log` | 0 (`EXIT_BUILD=0`) |
 | 14 | `cd build/tests && ctest -R '^RackAddChainUndoTest$' --output-on-failure` | `test-7.log` | 0 (`EXIT_TEST=0`) |
 | 15 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the new test was staged) | `gates-1.log` | **1** - fork-sources and all-sources-reproduce: the recipe derives only tracked paths, and the new test file was untracked |
-| 16 | `git add tests/src/core/RackAddChainUndoTest.cpp tests/CMakeLists.txt tests/fork-sources.txt tests/all-sources.txt include/Rack.h src/core/Rack.cpp src/core/ControlCommandsRack.cpp src/core/ControlDeviceMoves.cpp` | - | 0 |
+| 16 | `git add tests/src/core/RackAddChainUndoTest.cpp tests/CMakeLists.txt tests/fork-sources.txt tests/all-sources.txt include/Rack.h src/core/Rack.cpp src/core/ControlCommandsRack.cpp src/core/ControlDeviceMoves.cpp` (explicit paths, no `-A`) | `git-add.log` | 0 |
 | 17 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-2.log` | 0 - `RESULT: PASS`, every gate PASS |
 | 18 | experiment: the identity carry dropped (`current->addChain()` instead of `addChain(token)` at `src/core/ControlDeviceMoves.cpp:182`, everything else fixed), `cmake --build build --target RackAddChainUndoTest -j4` | `build-7.log` | 0 |
 | 19 | `cd build/tests && ctest -R '^RackAddChainUndoTest$' --output-on-failure` without the carry | `test-8-run.log` | **8** - `undoingTheCreationAfterTheRemovalWasUndoneStillEmptiesTheRack` failed (7 passed, 1 failed) |
@@ -159,8 +159,8 @@ reason unrelated to this change. Run 7 above is the family these files belong to
 - **The completion check itself.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py
   <worktree> new-p21-53` prints every mechanical item PASS (commits, clean tree, report, tests,
   registration, gates) and these ASK items, each answered above and in the sibling list; its last
-  line is `RESULT: PASS - submit`, exit 0 (`submit-1.log`; re-run after the sibling answers and
-  this section: `submit-2.log`, same result).
+  line is `RESULT: PASS - submit`, exit 0 - re-run after each report edit, same result
+  (`submit-1.log`, `submit-2.log`, `submit-3.log`).
 
 ## Other findings
 
