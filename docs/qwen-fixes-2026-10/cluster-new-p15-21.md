@@ -165,7 +165,7 @@ EXIT=8 with the three new slots failing for exactly the reviewer's reasons (`tes
 EXIT=0, build EXIT=0 (`build-7-green.log`), ctest EXIT=0 (`test-6-green.log`). The two round-1 slots keep
 passing in both directions, so the red is the two reported defects and nothing else.
 
-**The test is deterministic: no wall-clock timing, sleeps or races.** No clock, no sleep, no second
+**The test is deterministic: no wall-clock timing, sleeps or races (the seam and the injected values are named here).** No clock, no sleep, no second
 thread. The seam is `AutomationClip::valueAt` - the same call `NotePlayHandle` makes for the note's
 detuning - driven on injected values: fixed curve literals through `note.pitch_curve_set`, a fixed
 progression type set on the clip (what a project's `prog` attribute loads), fixed cut ticks, a fixed note
@@ -173,7 +173,7 @@ length, and comparisons against readings taken from the whole note in the same p
 timer or thread is involved; the cubic case uses a 1e-3-semitone tolerance for float arithmetic, not for
 timing.
 
-**The fix is at the cause and complete: every caller and sibling checked and consistent.** The cause is
+**The fix is at the cause and complete: every caller and sibling of what I changed was checked and stays consistent.** The cause is
 that the halves were re-anchored without the curve's shape. Round 2 takes the value AND the rate from the
 code that plays the curve (`sampleAt`/`sampleBefore`, sharing `valueAt`'s formula), copies the progression
 type and tension, and keeps every point's own curve/tangents. Callers/siblings: `note.slice`
@@ -185,7 +185,7 @@ and `MidiClip::splitNotesAlongLine` (the piano roll knife, `src/tracks/MidiClip.
 `AutomationRenderAllocationTest`, `AutomationScratchWorkTest` and `AutomationPrepassProofTest` all pass in
 the 34-test family run (`test-4-family.log`).
 
-**No collateral damage: old projects and saved data still load as before.** No serialization, loader,
+**No collateral damage: old projects and saved data still load as before, and any limit or check I added does not hit other callers that legitimately exceed it.** No serialization, loader,
 file-format, command, vocabulary or gate change; `Note::splitDetuning` still returns before touching
 anything when a note has no curve (`src/core/Note.cpp:969`), and a curve whose points all lie before the
 cut is not rewritten at all (`trimLeftCurve()` returns without a point when nothing was dropped), so the
