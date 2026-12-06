@@ -86,7 +86,7 @@ All logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-298.r1/logs/`.
 | 12 | `ctest -R Automation -j2 --output-on-failure` (log `test-4-family.log`) | 8 | 22 of the 23 family tests were "Not Run": their binaries were not built in this tree. The one built (`#522`, this finding's test) passed |
 | 13 | `cmake --build build --target <the 20 missing family *Test targets> -j4` (log `build-4-family.log`) | 2 | every binary target built (`Built target ...`); the 2 comes from the last name in the list, `AutomationDocsAgree`, which is a ctest script test, not a CMake target (`No rule to make target 'AutomationDocsAgree'`) |
 | 14 | `ctest -R Automation -j2 --output-on-failure` (log `test-5-family.log`) | **0** | 23/23 family tests passed, 0 failed |
-| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-298` (log `submit-final.log`) | see the log | the pre-submit table for this commit; every FAIL is answered, every ASK item is answered in *Self-check* |
+| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-298` (log `submit-1.log`) | **0** | `RESULT: PASS - submit`: 5 PASS, 0 FAIL, 5 ASK items (answered in *Self-check*). `submit-final.log` is the same check re-run on the final commit |
 
 The RED run in row 7 is not a timing failure: with the guard removed, `addObject()` no longer
 reports the target change at all, so `reached` is false and the test fails on its own assertion
