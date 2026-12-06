@@ -33,12 +33,14 @@
 
 #include "AutomationClip.h"
 #include "AutomationTrack.h"
+#include "AudioEngine.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "MixerPostInserts.h"
 #include "PatternStore.h"
+#include "RealtimeScope.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -255,6 +257,18 @@ void AutomationLatency::poll(bool on)
 }
 
 void AutomationLatency::refresh() { refreshAs(enabled(), false); }
+
+void AutomationLatency::refreshAfterClipEdit()
+{
+	// Off: every bank entry is 0 already, so there is nothing to publish and an old project renders as it did.
+	if (!enabled()) { return; }
+	// On the render thread the walk below would allocate and take each clip's mutex; the poll takes the
+	// edit up, exactly as it did before this hook (an automation edit made under a RealtimeScope is not a
+	// compensation change either: the clip's targets are only added to from the control thread).
+	AudioEngine* const engine = Engine::audioEngine();
+	if (RealtimeScope::isActive() || (engine != nullptr && engine->isRenderThread())) { return; }
+	refresh();  // the poll's own path: fill the free bank and publish it once
+}
 
 void AutomationLatency::refreshAfterProjectLoad()
 {

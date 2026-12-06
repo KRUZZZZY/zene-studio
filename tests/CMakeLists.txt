@@ -1232,6 +1232,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ModulatorToolsTest.cpp
 	# 0.5.0 W3 engine: latency-compensated automation, post-fader inserts, receives, pre-fades.
 	src/core/W3EngineTest.cpp
+	# cluster new-p17-228: a clip that arrives - created with its target, or cloned - is read compensated
+	# from its first block instead of from the next latency poll. A separate target because W3EngineTest.cpp
+	# sits at the file-length ratchet's 500-code-line limit.
+	src/core/AutomationLatencyRefreshTest.cpp
 	# 0.5.0 ED-029 / ED-028: an audio clip's content looped and rotated inside the clip, on rendered PCM.
 	src/core/AudioClipLoopTest.cpp
 	# 0.5.0 L05: fade shapes and handles, automatic and range fades, splits, slices, beat mapping.

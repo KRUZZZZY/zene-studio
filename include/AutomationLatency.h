@@ -89,6 +89,11 @@ public:
 	void setEnabled(bool on);
 	//! Control thread: recompute every automation clip's upstream latency (0 for every clip while off).
 	void refresh();
+	//! Control thread: an automation clip arrived or gained its targets - publish its latency now, so a clip
+	//! that was just created, cloned or given a target is read compensated from its first block instead of
+	//! from the next poll tick. A no-op while compensation is off (every bank entry is 0 already) and on the
+	//! audio thread, where the poll takes the edit up instead.
+	void refreshAfterClipEdit();
 	//! Project load: refresh clips after PDC has been published, while the engine model-change guard is held.
 	void refreshAfterProjectLoad();
 	//! Control thread: frames of latency the audio has been through when it reaches @a model's place - the
