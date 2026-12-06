@@ -550,7 +550,8 @@ private slots:
 		QVERIFY(clip != nullptr);
 		QCOMPARE(clip->getTimeMap().value(0).curve(), AutomationNode::Curve::Hold);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);  // one undo step
-		QCOMPARE(clip->getTimeMap().value(0).curve(), AutomationNode::Curve::Clip);
+		// Back to the curve the draw wrote (ED-184 gives the drawn segments their shape's curve), not Hold.
+		QCOMPARE(int(clip->getTimeMap().value(0).curve()), int(AutomationNode::Curve::Linear));
 	}
 
 	//! ED-199 through the surface: automation.add_trim is a RELATIVE lane right under the track.

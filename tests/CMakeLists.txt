@@ -1053,6 +1053,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ArrangementModesTest.cpp
 	# 0.5.0 L06: automation lanes, trim, shapes, transform, thinning, curves, last touched.
 	src/core/AutomationLanesTest.cpp
+	# ED-184: the curve a drawn shape writes on the segments it generates (the shapes suite above is
+	# at the file-length ratchet, so this companion file holds the draw's own curve cases).
+	src/core/AutomationShapeCurveTest.cpp
 	# 0.5.0 L06 (Q050-022): automation lanes as track children - ownership, folding, delete-with-owner.
 	src/core/AutomationLaneChildrenTest.cpp
 	# 0.5.0 L04 (Q050-283.1): the neutral track - track.add, move, undo, save/load, clone, no clips.
