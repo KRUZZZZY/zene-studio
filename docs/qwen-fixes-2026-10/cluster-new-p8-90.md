@@ -133,13 +133,13 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-90.r1/logs/`.
 | 014 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-90` (after the report commit) | 0 - every item PASS, `RESULT: PASS - submit` |
 
 `git status --porcelain` was empty after the reproduction slot was reverted (`git checkout --
-tests/src/core/ControlPluginBusesTest.cpp`), and the final commit touches only this report.
+tests/src/core/ControlPluginBusesTest.cpp`), and every commit of this job touches only this report.
 
 ## Self-check
 
 **ASK: The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-Not applicable, and there is no product change: the verdict is FALSE-POSITIVE and the commit contains only
-this report (`git show --stat` lists `docs/qwen-fixes-2026-10/cluster-new-p8-90.md`). The temporary
+Not applicable, and there is no product change: the verdict is FALSE-POSITIVE and every commit of this job
+lists only this report (`git show --stat` on each names `docs/qwen-fixes-2026-10/cluster-new-p8-90.md`). The temporary
 reproduction case (logs 003 and 007, EXIT=0) is the *observation*, not a regression test: it asserts the
 finding's facts and that the route and the saved XML come back, and it was run on the unmodified tree and
 then removed. A test that "fails without the fix" cannot exist while there is no fix to make; inventing
@@ -148,8 +148,8 @@ one would pin a behaviour change this report argues against.
 **ASK: The test is deterministic: no wall-clock timing, sleeps or races.**
 The reproduction drove `ControlRegistry::invoke` synchronously (`control.undo` is a stack pop, no timer), and
 asserted on the returned JSON, `InstrumentOutputBuses::routeOf()` and the track's own `saveSettings` XML.
-No sleeps, no `QTest::qWait`, no threads: log 007 passes in 0.8 s, and the same binary was run three times
-(002, 003, 007) with identical results.
+No sleeps, no `QTest::qWait`, no threads: logs 003 (0.84 s) and 007 (0.82 s) are the same case on the two
+builds of it, and both PASS.
 
 **ASK: The fix is at the cause and complete: every caller and sibling of what you changed was checked.**
 Nothing was changed. For the record, the callers of `InstrumentOutputBuses::route()` are
