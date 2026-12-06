@@ -141,14 +141,14 @@ First `submit_check.py` run (log `submit-check-1.log`): `RESULT: PASS - submit`,
    `test-1-red.log`, also EXIT 8 with the same two assertions.
 2. **The test is deterministic: no wall-clock timing, sleeps or races.** It never sleeps, waits or polls:
    every timestamp comes from injected values — a test-local `partd::LatentDelayEffect` that reports
-   exactly 4000 frames (`tests/src/core/AutomationLatencyRefreshTest.cpp:73-75`), the channel's PDC set
-   explicitly to 0 (`setInputLatencyFrames(0)`), ramp nodes at fixed ticks (0 and 192) and a fixed probe
-   tick (96). The expected compensated read is computed from `AutomationLatency::ticksFor(LatencyFrames,
-   Engine::framesPerTick())`, not assumed, and the case asserts `lag >= 1` and a drawn/compensated
-   separation first, so a fixture that could not distinguish the two fails loudly. Nothing waits for the
-   250 ms poll: QTest runs no event loop, so the `QTimer` created by `setEnabled(true)` cannot deliver a
-   timeout, and the assertions run in the same call as the edit. No thread is started by the test, so it
-   has no race window.
+   exactly 4000 frames (`tests/src/core/AutomationLatencyRefreshTest.cpp:53` and `:83`), the channel's PDC
+   set explicitly to 0 (`setInputLatencyFrames(0)`, `:87`), ramp nodes at fixed ticks (0 and 192,
+   `:68-73`) and a fixed probe tick (96, `:57`). The expected compensated read is computed from
+   `AutomationLatency::ticksFor(LatencyFrames, Engine::framesPerTick())`, not assumed, and the case asserts
+   `lag >= 1` and a drawn/compensated separation first, so a fixture that could not distinguish the two
+   fails loudly. Nothing waits for the 250 ms poll: QTest runs no event loop, so the `QTimer` created by
+   `setEnabled(true)` cannot deliver a timeout, and the assertions run in the same call as the edit. No
+   thread is started by the test, so it has no race window.
 3. **The fix is at the cause and complete.** The cause is that the banks (`include/AutomationClip.h:498`)
    are only written by the walk that `refresh()` runs, and no clip edit called it. Both edits the finding
    names now do (`src/core/AutomationClip.cpp:174` copy constructor, `:210` `addObject`), through one new
