@@ -126,9 +126,10 @@ bool pointTime(const QXmlStreamAttributes& attributes, ReadState& state, double*
 }
 
 //! The unit in force for a WHOLE <TempoAutomation> element: its own `timeUnit`
-//! when it declares one, else the one the enclosing lanes left in state. False -
-//! with state.error set - for any effective unit besides beats. Seconds require
-//! a tempo-curve conversion this module will not guess; other units are unsupported.
+//! when it declares one, else the document's own (beats) - a sibling <Lanes>
+//! that declares a unit does not reach it. False - with state.error set - for
+//! any effective unit besides beats. Seconds require a tempo-curve conversion
+//! this module will not guess; other units are unsupported.
 bool automationUnitAccepted(QXmlStreamReader& reader, ReadState& state, const QString& element)
 {
 	QString unit = attribute(reader.attributes(), QStringLiteral("timeUnit"));
@@ -343,9 +344,15 @@ bool parseDocument(QXmlStreamReader& reader, ReadState& state)
 				const auto child = reader.name();  // QStringRef on Qt 5, QStringView on Qt 6
 				if (child == QLatin1String("Lanes"))
 				{
+					// The unit this Lanes declares holds for the timelines INSIDE it, as
+					// parseNestedLanes does for a nested one: a sibling of this element - the
+					// next <Lanes>, a <TempoAutomation> - is not enclosed by it and keeps the
+					// document's own unit.
+					const QString savedUnit = state.timeUnit;
 					const QString unit = attribute(reader.attributes(), QStringLiteral("timeUnit"));
 					if (!unit.isEmpty()) { state.timeUnit = unit; }
 					parseLanes(reader, state);
+					state.timeUnit = savedUnit;
 				}
 				else if (child == QLatin1String("TempoAutomation")
 					|| child == QLatin1String("TimeSignatureAutomation"))

@@ -1540,6 +1540,59 @@ private slots:
 			"the automation refusal does not identify its unknown time unit");
 	}
 
+	//! Cluster new-p8-110: a `timeUnit` a top-level <Lanes> declares holds for the
+	//! timelines INSIDE that Lanes. It used to stay in state after the element
+	//! closed, so the sibling timeline that follows was read in a unit nobody
+	//! declared for it: a <TempoAutomation> declaring none, beside a seconds
+	//! <Lanes>, was refused as a seconds timeline and its points were dropped.
+	void aLanesTimeUnitDoesNotLeakIntoASiblingAutomation()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Arrangement><Lanes timeUnit=\"seconds\"/><TempoAutomation>"
+			"<RealPoint time=\"1.5\" value=\"120\"/></TempoAutomation></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error),
+			qPrintable(QStringLiteral("the unit the sibling <Lanes> declared was applied to a "
+				"<TempoAutomation> that declares none: %1").arg(error)));
+		QCOMPARE(model.tempoPoints.size(), 1);
+		QVERIFY2(std::fabs(model.tempoPoints[0].time - 1.5) < 1e-9,
+			"the automation point's beat time did not survive the read");
+		QCOMPARE(model.tempoPoints[0].value, 120.0);
+	}
+
+	//! The same leak one element over: a second top-level <Lanes> that declares no
+	//! unit used to inherit the first one's, so the notes inside it were refused
+	//! for a unit the document never gave them.
+	void aLanesTimeUnitDoesNotLeakIntoASiblingLanes()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"milliseconds\"/>"
+			"<Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"4\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error),
+			qPrintable(QStringLiteral("the unit the first <Lanes> declared was applied to the "
+				"second, which declares none: %1").arg(error)));
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), 1);
+		QCOMPARE(model.tracks[0].clips[0].notes.size(), 1);
+		QCOMPARE(report.noteCount, 1);
+	}
+
 	//! Luna cluster 5064: an automation point's time is a beat like any other, so
 	//! it goes through the same bounded tick conversion - and is counted in
 	//! `rounded_times` when it is not on the 48-tick grid - instead of being kept
