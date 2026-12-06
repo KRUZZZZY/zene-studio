@@ -81,7 +81,7 @@ clip change, and the destructor (`src/core/StepRecorder.cpp:47-55`) frees what i
 
 | Test | Line | Proves |
 |---|---:|---|
-| `beginHeldStep()` helper | 151 | establishes the state a step is in while its note is held: **recording on** (`recorder.m_isRecording = true`, `:153`, because `start()` needs the GUI main window and crashes headless), step length 192, one key down (`notePressed`, which advances the step and gives it that length) |
+| `beginHeldStep()` helper | 151 | establishes the state a step is in while its note is held: **recording on** (`recorder.m_isRecording = true`, `:153`, because `start()` opens its hint through `TextFloat` and this binary runs without the GUI harness; the file's pre-existing note, `tests/src/gui/PianoRollBenchmarkTest.cpp:254-255`, records that `start()` then "crashes headless"), step length 192, one key down (`notePressed`, which advances the step and gives it that length) |
 | `PianoRollBenchmarkTest::stoppingWithAHeldNoteDiscardsTheStep` | 206 | asserts recording **is active** (`QVERIFY(recorder.isRecording())`, `:211`) with one pending note (`:212`); after `stop()` asserts recording is off (`:216`) and `getCurStepNotes()` — the paint source — is empty (`:217`); changing the step length afterwards does not revive it (`:220`) |
 | `PianoRollBenchmarkTest::aReleaseAfterStoppingAddsNoNote` | 225 | same active-recording setup and assertions (`:236`, `:237`), then `stop()`, `!isRecording()` (`:240`), a late `noteReleased()` (`:241`), and the clip stays empty (`:243`), with no pending step (`:244`) and a second `stop()` changing nothing (`:247`) |
 
@@ -112,11 +112,13 @@ The QA commit `f783bb4cf7` on this branch fixes exactly that, and this session r
   then assert `!recorder.isRecording()` after it (`:216`, `:240`). The pending step is asserted present
   before the stop (`:212`, `:237`) and gone after it (`:217`, `:244`), and the late release is asserted
   to add no note (`:243`).
-- It sets the flag directly rather than calling `start()`: `start()` shows the step hint through
-  `TextFloat` (`StepRecorderWidget::showHint()`, `src/gui/editors/StepRecorderWidget.cpp:102-106`), which
-  needs the GUI main window and crashes headless. The flag is therefore set through the same member the
-  window drives, and the state it produces is asserted, not assumed. (The `start()` GUI entry point is
-  unchanged by this fix and was not driven.)
+- It sets the flag directly rather than calling `start()`: `start()` opens the step hint through
+  `TextFloat` (`StepRecorderWidget::showHint()`, `src/gui/editors/StepRecorderWidget.cpp:102-106`), and this
+  binary runs with `Engine::init(true)` and no GUI harness — the file's pre-existing step-length tests carry
+  the same note (`tests/src/gui/PianoRollBenchmarkTest.cpp:254-255`: start() "needs the GUI main window and
+  crashes headless"). I did not re-observe that crash here. The flag is therefore set through the same
+  member the window drives, and the state it produces is asserted, not assumed. (The `start()` GUI entry
+  point is unchanged by this fix and was not driven.)
 - The red/green evidence below was re-run in this session against that QA commit, so the exit codes
   belong to the tests as they now stand. Red fails at `tests/src/gui/PianoRollBenchmarkTest.cpp:217` and
   `:243`; green passes.
