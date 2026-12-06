@@ -66,22 +66,28 @@ Every caller relies on the helper's append and none appends the same effect twic
 
 ### What I ran (commands and exit codes, copied from the logs in `logs/`)
 
+Run with `WT=/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-126`
+and `LOGS=/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-126.r1/logs`:
+
 ```
-cmake --build <wt>/build --target EffectRackAddTest -j4 > logs/build-1-effectrackaddtest.log 2>&1; echo EXIT=$?
+cmake --build $WT/build --target EffectRackAddTest -j4 > $LOGS/build-1-effectrackaddtest.log 2>&1; echo EXIT=$?
 EXIT=0            # "[100%] Built target EffectRackAddTest"
 
-cd <wt>/build/tests && ctest -R '^EffectRackAddTest$' --timeout 180 --output-on-failure > logs/test-3-effectrackaddtest-ctest.log 2>&1; echo EXIT=$?
+cd $WT/build/tests && ctest -R '^EffectRackAddTest$' --timeout 180 --output-on-failure > $LOGS/test-3-effectrackaddtest-ctest.log 2>&1; echo EXIT=$?
 EXIT=8           # "501 - EffectRackAddTest (Timeout)", Test time 180.15 sec;
                  # log line: "PASS   : EffectRackAddTest::addEffectClickReachesThePicker()"
 
-python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > logs/gates-1.log 2>&1; echo EXIT=$?
-EXIT=0           # RESULT: PASS (all eight rows)
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $WT > $LOGS/gates-1.log 2>&1; echo EXIT=$?
+EXIT=0           # RESULT: PASS (all eight rows); again as gates-2-after-report.log with the report staged: EXIT=0
 
-git show ff65ab7558 -- src/gui/EffectRackView.cpp > logs/history-addEffect.diff 2>&1; echo EXIT=$?
+cd $WT && git show ff65ab7558 -- src/gui/EffectRackView.cpp > $LOGS/history-addEffect.diff 2>&1; echo EXIT=$?
 EXIT=0
 
-git blame -L 186,222 --date=short -- src/core/ControlDeviceHosted.cpp > logs/evidence-blame-controlInstantiateDevice.log 2>&1; echo EXIT=$?
+cd $WT && git blame -L 186,222 --date=short -- src/core/ControlDeviceHosted.cpp > $LOGS/evidence-blame-controlInstantiateDevice.log 2>&1; echo EXIT=$?
 EXIT=0
+
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT new-p9-126 > $LOGS/submit-check-1.log 2>&1; echo EXIT=$?
+EXIT=0           # RESULT: PASS - submit (no FAIL row)
 ```
 
 `addEffectClickReachesThePicker` is the real click: one `QTest::mouseClick` on the rack's
@@ -96,7 +102,7 @@ The sibling slot `addEffectPicksFromTheDevicePicker`, which is the one that asse
 assertion as a result. This build tree builds no plug-in module at all:
 
 ```
-ls <wt>/build/plugins/*/*.so
+ls /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-126/build/plugins/*/*.so
 zsh: no matches found ...        # zero module libraries (87 plugin directories, no .so)
 ```
 
