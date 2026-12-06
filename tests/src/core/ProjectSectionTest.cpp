@@ -103,6 +103,16 @@ class ProjectSectionTest : public QObject
 private:
 	bool m_sawLaunch = false;
 	bool m_mixerOptionsRegisteredAtLaunch = false;
+	bool m_automationSwitchesRegisteredAtLaunch = false;
+
+	//! Whether the registry already holds a section with this element name (never builds one itself).
+	static bool isRegistered(const QString& elementName)
+	{
+		const auto& all = ProjectSection::sections();
+		return std::any_of(all.begin(), all.end(), [&elementName](const ProjectSection* section) {
+			return section->elementName() == elementName;
+		});
+	}
 
 private slots:
 	void initTestCase()
@@ -113,11 +123,8 @@ private slots:
 			= connect(Engine::inst(), &Engine::initProgress, this, [this](const QString& message) {
 				  if (message != QStringLiteral("Launching audio engine threads")) { return; }
 				  m_sawLaunch = true;
-				  const auto& all = ProjectSection::sections();
-				  m_mixerOptionsRegisteredAtLaunch
-					  = std::any_of(all.begin(), all.end(), [](const ProjectSection* section) {
-							return section->elementName() == QStringLiteral("mixer-options");
-						});
+				  m_mixerOptionsRegisteredAtLaunch = isRegistered(QStringLiteral("mixer-options"));
+				  m_automationSwitchesRegisteredAtLaunch = isRegistered(QStringLiteral("automation-switches"));
 			  }, Qt::DirectConnection);
 		Engine::init(true);
 		disconnect(connection);
@@ -132,6 +139,19 @@ private slots:
 		QVERIFY2(m_mixerOptionsRegisteredAtLaunch,
 			"MixerOptions must be created on the main thread before startProcessing, "
 			"not lazily by the mixer's first period");
+	}
+
+	/*! new-p14-408: `AutomationSwitches::writesAt()` is documented as an audio-thread call
+	 *  (include/AutomationSwitches.h), and Song::processAutomations reaches it on the render thread through
+	 *  `AutomationSwitches::instance().writesAt()` (src/core/Song.cpp:826). instance() builds the object and
+	 *  registers a project section, so the singleton must already exist when the audio engine starts;
+	 *  otherwise the session's first automation write would build and register it on the audio thread. */
+	void automationSwitchesIsRegisteredBeforeTheAudioEngineStarts()
+	{
+		QVERIFY(m_sawLaunch);
+		QVERIFY2(m_automationSwitchesRegisteredAtLaunch,
+			"AutomationSwitches must be created on the main thread before startProcessing, "
+			"not lazily by the first automation write on the audio thread");
 	}
 
 	void registeringIsIdempotentAndListed()
