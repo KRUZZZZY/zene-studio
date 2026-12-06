@@ -190,13 +190,24 @@ private:
 	static QString typeName( Type type );
 
 public:
+	//! ARCH-4 S5 (cluster new-p18-21): the ONE spelling of the staged-save
+	//! name, shared by the save that writes it, the recovery that looks for it
+	//! and the hand off that must not overwrite it. The suffix is
+	//! program-owned: no other program and no user writes it, so a file found
+	//! there is a save THIS build was interrupted in, and recovery may act on
+	//! it - adopt a complete one, keep an oversized or unreadable one, discard
+	//! a truncated one. `<file>.new` is NOT this name: users and other tools
+	//! write it, so recovery never adopts or deletes that sidecar, it only
+	//! reports it (see recoverPendingWrite in DataFile.cpp).
+	static QString pendingWritePath( const QString & fileName );
+
 	//! ARCH-4 S5: true when \a doc is a document of this program's own - a
 	//! recognized root (`zene-project`, or the pre-rename `lmms-project`), a
 	//! recognized type, and the content element that type names. An interrupted
-	//! save's <file>.new is adopted over the project, and a temp this build
-	//! leaves behind can only be one of these: bytes that merely PARSE are not
-	//! enough, since `<not-a-project/>` parses too and adopting it would
-	//! replace a valid project with unrelated XML.
+	//! save's pendingWritePath(file) is adopted over the project, and a temp
+	//! this build leaves behind can only be one of these: bytes that merely
+	//! PARSE are not enough, since `<not-a-project/>` parses too and adopting
+	//! it would replace a valid project with unrelated XML.
 	static bool isRecoverableDocument( const QDomDocument & doc );
 
 private:

@@ -71,6 +71,19 @@ QString readText( const QString& path )
 	return QString::fromUtf8( file.readAll() );
 }
 
+//! The exact bytes at \a path. A sidecar that recovery must not touch is
+//! proved by comparing bytes, not by QFile::exists alone: a rewrite, a
+//! truncation or a rename onto it would all pass an existence check.
+QByteArray readBytes( const QString& path )
+{
+	QFile file( path );
+	if( !file.open( QIODevice::ReadOnly ) )
+	{
+		return QByteArray();
+	}
+	return file.readAll();
+}
+
 
 //! Occupy a path with a non-empty directory, so renaming anything onto it is
 //! refused by the OS. This stands in for the destination a real user has that
@@ -243,40 +256,43 @@ private slots:
 	//! the test and would otherwise leave the seam armed for later tests.
 	void saveFaultIsDisarmedWhenTheSaveDoesNotStop();
 
-	//! ARCH-4 S5, SPEC-ARCH-4 1.8 part 2. The other half: a .new truncated
-	//! mid-write must be DISCARDED with its own report line, not adopted - and
-	//! adopting garbage would trade one corrupt file for another. The canonical
-	//! file is left exactly as it was.
-	void truncatedNewFileIsDiscardedWithReport();
+	//! Cluster new-p18-21, superseding the discard assertion 099b0b5c5d added
+	//! for SPEC-ARCH-4 1.8. A `.new` truncated mid-write is not evidence of
+	//! this program's interrupted save: `<file>.new` is a name users and other
+	//! tools write. Recovery must leave it byte for byte, report it by both
+	//! names, and leave the canonical file's bytes unchanged. The discard
+	//! proof now belongs to the program-owned name
+	//! (truncatedOwnedTempIsDiscardedWithReport).
+	void aTruncatedForeignNewFileIsPreservedNotDeleted();
 
-	//! A .new that PARSES is not yet a document: <not-a-project/> parses and has
-	//! a root element, but it is not a Zene or legacy LMMS document at all. The
-	//! recovery renames the temp over the project, so adopting it would replace
-	//! a perfectly good project with unrelated XML. Only a recognized root, a
-	//! recognized type and the content element that type names may be adopted.
-	void unrelatedXmlNewFileIsNotAdopted();
+	//! Cluster new-p18-21, superseding the assertion cluster 5058 added
+	//! (ad4a3d96d8). A `.new` that PARSES is not yet a document: <not-a-project/>
+	//! has a root element and is not a Zene or LMMS document at all. It is not
+	//! adopted - that would replace a good project with unrelated XML - and it
+	//! is not deleted, because nothing shows this program wrote it.
+	void anUnrelatedXmlNewFileIsPreservedNotDeleted();
 
-	//! A .new whose root, type and head are all recognised, but whose content
-	//! element sits under an unrelated wrapper rather than directly under the
-	//! root, is not a document this program writes. Recovery used to search
-	//! every descendant for the content element, so it adopted this temp over
-	//! the valid project and the load then selected the nested song. The content
-	//! element must be the root's own child, so this temp is discarded and the
-	//! project stands.
-	void newFileWithContentNestedUnderAnotherElementIsNotAdopted();
+	//! Cluster new-p18-21, superseding the assertion cluster new-p10-90 added
+	//! (60d490bd54). A `.new` whose root, type and head are recognised but
+	//! whose content element sits under an unrelated wrapper is not a document
+	//! this program writes, so it is not adopted; being a foreign name, it is
+	//! preserved with its bytes intact rather than discarded.
+	void aMisnestedNewFileIsPreservedNotDeleted();
 
-	//! A direct content child is not enough: the loader selects the FIRST element
-	//! of the content name in document order, so a temp with a nested song that
-	//! precedes its direct song would be adopted, and the load would then take
-	//! the nested one. Recovery must accept only a temp whose selected content
-	//! element is the root's own child, so this temp is discarded as well.
-	void newFileWithNestedContentBeforeDirectContentIsNotAdopted();
+	//! Cluster new-p18-21, superseding the assertion cluster new-p10-90 added
+	//! (6ecbd291ff). A direct content child is not enough: the loader selects
+	//! the FIRST element of the content name in document order, so a temp with
+	//! a nested song before its direct song would be adopted and the load would
+	//! then take the nested one. That is still refused - and the file, being a
+	//! foreign name, is kept whole rather than discarded.
+	void aNestedBeforeDirectNewFileIsPreservedNotDeleted();
 
-	//! The recovery parses the temp before the guarded project load does, so a
-	//! deeply nested - but well-formed and complete - .new used to be adopted
-	//! with no depth guard at all. Both parses now carry the same limit, so such
-	//! a temp is discarded with the ordinary report and the project stands.
-	void deeplyNestedNewFileIsRefusedBeforeParsing();
+	//! Cluster new-p18-21, superseding the assertion cluster 2229 added
+	//! (6cf671ac73). Recovery no longer parses a foreign `.new` at all: a
+	//! deeply nested - but well-formed and complete - `.new` is never handed to
+	//! the parser, so the depth limit cannot be reached through it. It is
+	//! reported and preserved, byte for byte, and the project stands.
+	void aDeeplyNestedNewFileIsNeverParsedAndPreserved();
 
 	//! A compressed temp carries its uncompressed size in a 4-byte header, and
 	//! qUncompress allocates EXACTLY what that header claims before it looks at
@@ -330,6 +346,26 @@ private slots:
 	//! still adopts the temp and writes no .bak, so the option keeps its meaning
 	//! on the recovery path too.
 	void adoptionHonoursTheDisableBackupConfiguration();
+
+	//! Cluster new-p18-21. The staged-save name is program-owned, so a sidecar
+	//! this program's saves never write is not recovery's to delete. Three
+	//! contents that all used to reach the "discard incomplete" branch are put
+	//! at <file>.new - empty, a line of prose starting with '<', and a
+	//! malformed PK header - and each must survive byte for byte beside a
+	//! canonical project whose own bytes are unchanged, reported by both names.
+	void foreignSidecarContentsArePreserved_data();
+	void foreignSidecarContentsArePreserved();
+
+	//! Cluster new-p18-21. A foreign sidecar that IS a complete, recognised,
+	//! newer project is still not this program's save: <file>.new is a name
+	//! users and other tools write, so recovery must report it and leave both
+	//! files alone instead of adopting it over the project.
+	void aForeignFileThatLooksLikeAProjectIsStillNotAdopted();
+
+	//! Cluster new-p18-21. The discard proof belongs to the owned name: a
+	//! truncated <file>.zene-new was staged by this program, so recovery still
+	//! discards it and says so, and the canonical file is untouched.
+	void truncatedOwnedTempIsDiscardedWithReport();
 };
 
 #include "DataFileSaveIntegrityTestParts1.h"

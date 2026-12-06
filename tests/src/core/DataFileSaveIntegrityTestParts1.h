@@ -33,7 +33,7 @@ void DataFileSaveIntegrityTest::blockedRenameIsRefusedAndReported() {
 
 	const QString target = dir.filePath( QStringLiteral( "saved.mmp" ) );
 	const QString bak = target + QStringLiteral( ".bak" );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 	QVERIFY( occupy( target ) );
 	QVERIFY( occupy( bak ) );
 
@@ -114,7 +114,7 @@ void DataFileSaveIntegrityTest::backupFailureAlsoRefusesTheSave() {
 	QVERIFY2( !dataFile.writeFile( target ),
 		"the save reported success although the project never reached the file" );
 	QCOMPARE( readText( target ), QStringLiteral( "the previous version" ) );
-	QVERIFY2( QFile::exists( target + QStringLiteral( ".new" ) ),
+	QVERIFY2( QFile::exists( target + QStringLiteral( ".zene-new" ) ),
 		"the refused save did not keep the written project for recovery" );
 }
 void DataFileSaveIntegrityTest::disableBackupRemovalFailureIsRefused() {
@@ -208,7 +208,7 @@ void DataFileSaveIntegrityTest::saveStoppedMidFlightKeepsCanonicalComplete() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 	const QString bak = target + QStringLiteral( ".bak" );
 
 	for( const QString& point : { QStringLiteral( "after-write" ),
@@ -253,10 +253,10 @@ void DataFileSaveIntegrityTest::saveStoppedMidFlightKeepsCanonicalComplete() {
 		{
 			// Before the rename: canonical is still the untouched OLD file
 			// (under the pre-fix move it would be ABSENT here - see the
-			// control above), and the new content waits in .new.
+			// control above), and the new content waits in .zene-new.
 			QCOMPARE( now, oldText );
 			QVERIFY2( QFile::exists( temp ),
-				qPrintable( QStringLiteral( "the staged .new went missing at %1" )
+				qPrintable( QStringLiteral( "the staged save went missing at %1" )
 					.arg( point ) ) );
 			QVERIFY( readText( temp ).contains( QStringLiteral( "s5probe=\"new\"" ) ) );
 			if( point == QLatin1String( "after-backup" ) )
@@ -275,7 +275,7 @@ void DataFileSaveIntegrityTest::orphanedNewFileIsAdoptedWithReport() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 
 	// canonical holds a complete "old" save
 	DataFile first( DataFile::Type::SongProject );
@@ -283,7 +283,7 @@ void DataFileSaveIntegrityTest::orphanedNewFileIsAdoptedWithReport() {
 	QVERIFY( first.writeFile( target ) );
 	const QString oldText = readText( target );
 
-	// Leave a COMPLETE .new the way a real interruption does: fault the
+	// Leave a COMPLETE .zene-new the way a real interruption does: fault the
 	// save right after the temp is written, so the orphan is byte-for-byte
 	// what an interrupted save leaves behind.
 	DataFile second( DataFile::Type::SongProject );
@@ -311,7 +311,7 @@ void DataFileSaveIntegrityTest::orphanedNewFileIsAdoptedWithReport() {
 	QCOMPARE( adoptedProbe, QStringLiteral( "new" ) );
 	QVERIFY( readText( target ).contains( QStringLiteral( "s5probe=\"new\"" ) ) );
 	// ...and the orphan that used to sit there forever is consumed.
-	QVERIFY2( !QFile::exists( temp ), "the adopted .new was not consumed" );
+	QVERIFY2( !QFile::exists( temp ), "the adopted staged save was not consumed" );
 }
 void DataFileSaveIntegrityTest::saveFaultIsDisarmedWhenTheSaveDoesNotStop() {
 	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
@@ -328,7 +328,7 @@ void DataFileSaveIntegrityTest::saveFaultIsDisarmedWhenTheSaveDoesNotStop() {
 	QVERIFY2( saved, "a seam name writeFile() does not check stopped the save" );
 	QVERIFY( readText( target ).contains( QStringLiteral( "s5probe=\"unstopped\"" ) ) );
 }
-void DataFileSaveIntegrityTest::truncatedNewFileIsDiscardedWithReport() {
+void DataFileSaveIntegrityTest::aTruncatedForeignNewFileIsPreservedNotDeleted() {
 	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );
@@ -341,28 +341,34 @@ void DataFileSaveIntegrityTest::truncatedNewFileIsDiscardedWithReport() {
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
 	QVERIFY( first.writeFile( target ) );
-	const QString oldText = readText( target );
+	const QByteArray projectBytes = readBytes( target );
 
-	// A .new cut off mid-tag: well-formed enough to exist, not complete.
-	QVERIFY( writeText( temp, QStringLiteral(
+	// A .new cut off mid-tag. This program's saves never write this name, so
+	// the bytes prove nothing about who wrote it: it is the user's file.
+	const QByteArray sidecar = QByteArrayLiteral(
 		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-		"<zene-project version=\"40\" type=\"song\"><head><s5" ) ) );
+		"<zene-project version=\"40\" type=\"song\"><head><s5" );
+	QVERIFY( writeBytes( temp, sidecar ) );
 
 	QString report;
+	QString probe;
 	{
 		MessageRecorder recorder;
 		DataFile loaded( target );
 		report = recorder.messages();
+		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
 	}
 
-	QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ),
-		qPrintable( QStringLiteral( "discard printed no report line; captured: [%1]" )
+	QVERIFY2( QFile::exists( temp ),
+		"recovery deleted a sidecar this program's saves never write" );
+	QCOMPARE( readBytes( temp ), sidecar );
+	QCOMPARE( readBytes( target ), projectBytes );
+	QCOMPARE( probe, QStringLiteral( "old" ) );
+	QVERIFY2( report.contains( temp ) && report.contains( target ),
+		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
 			.arg( report ) ) );
-	QVERIFY2( !QFile::exists( temp ), "the truncated .new was not discarded" );
-	// The canonical file is untouched by the discard.
-	QCOMPARE( readText( target ), oldText );
 }
-void DataFileSaveIntegrityTest::unrelatedXmlNewFileIsNotAdopted() {
+void DataFileSaveIntegrityTest::anUnrelatedXmlNewFileIsPreservedNotDeleted() {
 	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );
@@ -373,11 +379,14 @@ void DataFileSaveIntegrityTest::unrelatedXmlNewFileIsNotAdopted() {
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
 	QVERIFY( first.writeFile( target ) );
-	const QString oldText = readText( target );
+	const QByteArray projectBytes = readBytes( target );
 
-	// Complete, well-formed XML - of something that is not a project.
-	QVERIFY( writeText( temp, QStringLiteral( "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-		"<not-a-project probe=\"unrelated\"/>\n" ) ) );
+	// Complete, well-formed XML - of something that is not a project. It is
+	// not adopted (that would replace the project with unrelated XML) and it
+	// is not deleted (nobody proved it was this program's to delete).
+	const QByteArray sidecar = QByteArrayLiteral(
+		"<?xml version=\"1.0\"?>\n<not-a-project probe=\"unrelated\"/>\n" );
+	QVERIFY( writeBytes( temp, sidecar ) );
 
 	QString report;
 	QString probe;
@@ -388,14 +397,15 @@ void DataFileSaveIntegrityTest::unrelatedXmlNewFileIsNotAdopted() {
 		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
 	}
 
-	QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ),
-		qPrintable( QStringLiteral( "an unrelated .new was adopted; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( !QFile::exists( temp ), "the unrelated .new was not discarded" );
-	// The valid project is still the project.
+	QVERIFY2( QFile::exists( temp ), "the unrelated .new was deleted" );
+	QCOMPARE( readBytes( temp ), sidecar );
+	QCOMPARE( readBytes( target ), projectBytes );
 	QCOMPARE( probe, QStringLiteral( "old" ) );
-	QCOMPARE( readText( target ), oldText );
+	QVERIFY2( report.contains( temp ) && report.contains( target ),
+		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
+			.arg( report ) ) );
 }
-void DataFileSaveIntegrityTest::newFileWithContentNestedUnderAnotherElementIsNotAdopted() {
+void DataFileSaveIntegrityTest::aMisnestedNewFileIsPreservedNotDeleted() {
 	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );
@@ -406,11 +416,13 @@ void DataFileSaveIntegrityTest::newFileWithContentNestedUnderAnotherElementIsNot
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
 	QVERIFY( first.writeFile( target ) );
-	const QString oldText = readText( target );
+	const QByteArray projectBytes = readBytes( target );
 
-	QVERIFY( writeText( temp, QStringLiteral( "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	const QByteArray sidecar = QByteArrayLiteral(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 		"<zene-project version=\"40\" type=\"song\"><head/>"
-		"<wrapper><song s5probe=\"nested\"/></wrapper></zene-project>\n" ) ) );
+		"<wrapper><song s5probe=\"nested\"/></wrapper></zene-project>\n" );
+	QVERIFY( writeBytes( temp, sidecar ) );
 
 	QString report;
 	QString probe;
@@ -421,9 +433,11 @@ void DataFileSaveIntegrityTest::newFileWithContentNestedUnderAnotherElementIsNot
 		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
 	}
 
-	QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ),
-		qPrintable( QStringLiteral( "a misnested .new was adopted; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( !QFile::exists( temp ), "the misnested .new was not discarded" );
+	QVERIFY2( QFile::exists( temp ), "the misnested .new was deleted" );
+	QCOMPARE( readBytes( temp ), sidecar );
+	QCOMPARE( readBytes( target ), projectBytes );
 	QCOMPARE( probe, QStringLiteral( "old" ) );
-	QCOMPARE( readText( target ), oldText );
+	QVERIFY2( report.contains( temp ) && report.contains( target ),
+		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
+			.arg( report ) ) );
 }

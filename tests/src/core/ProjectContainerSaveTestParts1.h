@@ -262,19 +262,19 @@ void ProjectContainerSaveTest::anInterruptedV2SaveIsRecoveredLikeALegacyOne() {
 	const QString path = dir.filePath( QStringLiteral( "interrupted.mmpz" ) );
 	Engine::getSong()->clearProject();
 	QVERIFY( saveTo( path, QStringLiteral( "legacy" ) ).ok );
-	QVERIFY( writeBytes( path + QStringLiteral( ".new" ), container ) );
+	QVERIFY( writeBytes( path + QStringLiteral( ".zene-new" ), container ) );
 	QVERIFY( run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), path }} ).ok );
 	QCOMPARE( stateOf(), expected );
-	QVERIFY( !QFile::exists( path + QStringLiteral( ".new" ) ) );
+	QVERIFY( !QFile::exists( path + QStringLiteral( ".zene-new" ) ) );
 	QVERIFY( projectcontainer::isContainer( readBytes( path ) ) );
 
 	const QString torn = dir.filePath( QStringLiteral( "torn.mmpz" ) );
 	QVERIFY( writeBytes( torn, container ) );
-	QVERIFY( writeBytes( torn + QStringLiteral( ".new" ), container.left( container.size() / 2 ) ) );
+	QVERIFY( writeBytes( torn + QStringLiteral( ".zene-new" ), container.left( container.size() / 2 ) ) );
 	Engine::getSong()->clearProject();
 	QVERIFY( run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), torn }} ).ok );
 	QCOMPARE( stateOf(), expected );
-	QVERIFY( !QFile::exists( torn + QStringLiteral( ".new" ) ) );
+	QVERIFY( !QFile::exists( torn + QStringLiteral( ".zene-new" ) ) );
 }
 void ProjectContainerSaveTest::anUppercaseSuffixIsRefusedForV2AndNeverMislabelled() {
 	QTemporaryDir dir;
@@ -319,10 +319,10 @@ void ProjectContainerSaveTest::recoveryMeasuresTheContainersDocumentNotItsFile()
 	const QString path = dir.filePath( QStringLiteral( "bound.mmpz" ) );
 	Engine::getSong()->clearProject();
 	QVERIFY( saveTo( path, QStringLiteral( "legacy" ) ).ok );
-	QVERIFY( writeBytes( path + QStringLiteral( ".new" ), container ) );
+	QVERIFY( writeBytes( path + QStringLiteral( ".zene-new" ), container ) );
 	QVERIFY( run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), path }} ).ok );
 	QVERIFY2( projectcontainer::isContainer( readBytes( path ) ), "a complete container within the document limit was not adopted" );
-	QVERIFY( !QFile::exists( path + QStringLiteral( ".new" ) ) );
+	QVERIFY( !QFile::exists( path + QStringLiteral( ".zene-new" ) ) );
 
 	// And the bound still bites: a document over the limit is refused, and left in place.
 	qputenv( "ZENE_TEST_MAX_RECOVERED_BYTES", QByteArray::number( document.size() - 1 ) );
@@ -330,10 +330,10 @@ void ProjectContainerSaveTest::recoveryMeasuresTheContainersDocumentNotItsFile()
 	Engine::getSong()->clearProject();
 	QVERIFY( saveTo( over, QStringLiteral( "legacy" ) ).ok );
 	const QByteArray legacyBefore = readBytes( over );
-	QVERIFY( writeBytes( over + QStringLiteral( ".new" ), container ) );
+	QVERIFY( writeBytes( over + QStringLiteral( ".zene-new" ), container ) );
 	run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), over }} );
 	qunsetenv( "ZENE_TEST_MAX_RECOVERED_BYTES" );
-	QVERIFY( QFile::exists( over + QStringLiteral( ".new" ) ) );
+	QVERIFY( QFile::exists( over + QStringLiteral( ".zene-new" ) ) );
 	QCOMPARE( readBytes( over ), legacyBefore );
 }
 void ProjectContainerSaveTest::aDamagedContainerIsRefusedAndTheSessionSurvives() {

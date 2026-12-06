@@ -42,6 +42,7 @@
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
 #include "ControlVocabulary.h"
+#include "DataFile.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
@@ -126,11 +127,15 @@ bool isTaken(const QString& file)
 }
 
 //! The first of the hand-off folder's own files that already exists, or an empty string when the
-//! folder is free for this hand off. The session save also writes '<copy>.new' on its way to the copy
-//! (DataFile::writeFile renames it over the copy), so that name is held too.
+//! folder is free for this hand off. The session save also writes its staged copy on its way to
+//! the copy (DataFile::pendingWritePath, which is the one spelling of that name; writeFile renames
+//! it over the copy), so that name is held too. A bare '<copy>.new' is held as well even though no
+//! save of this program writes it any more: a hand off never replaces a file it did not write
+//! itself, and that name was reserved before the staged copy became program-owned.
 QString takenFile(const QString& file, const QString& manifestFile)
 {
-	for (const QString& candidate : {file, manifestFile, file + QStringLiteral(".new")})
+	for (const QString& candidate : {file, manifestFile, DataFile::pendingWritePath(file),
+		file + QStringLiteral(".new")})
 	{
 		if (isTaken(candidate)) { return candidate; }
 	}

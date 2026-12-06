@@ -151,7 +151,7 @@ private slots:
 		QVERIFY( dir.isValid() );
 
 		const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-		const QString temp = target + QStringLiteral( ".new" );
+		const QString temp = target + QStringLiteral( ".zene-new" );
 
 		DataFile first( DataFile::Type::SongProject );
 		first.content().setAttribute( "s5probe", "old" );
@@ -175,10 +175,10 @@ private slots:
 		}
 
 		QVERIFY2( !report.contains( QStringLiteral( "Discarded incomplete" ) ),
-			qPrintable( QStringLiteral( "a .new whose read failed was treated as incomplete; captured: [%1]" ).arg( report ) ) );
+			qPrintable( QStringLiteral( "a staged save whose read failed was treated as incomplete; captured: [%1]" ).arg( report ) ) );
 		QVERIFY2( report.contains( QStringLiteral( "Could not read" ) ),
 			qPrintable( QStringLiteral( "no report line for the unreadable container; captured: [%1]" ).arg( report ) ) );
-		QVERIFY2( QFile::exists( temp ), "the .new was deleted after its container read failed" );
+		QVERIFY2( QFile::exists( temp ), "the staged save was deleted after its container read failed" );
 		QCOMPARE( probe, QStringLiteral( "old" ) );  // not adopted while it cannot be checked
 		QCOMPARE( readText( target ), oldText );
 
@@ -188,10 +188,13 @@ private slots:
 		QVERIFY( !QFile::exists( temp ) );
 	}
 
-	//! A container cut short is malformed content, not an I/O failure: its reader
-	//! refuses it on the directory it cannot find, so the temp is still discarded
-	//! with the ordinary report. Keeping unreadable temps must not keep these.
-	void truncatedContainerNewFileIsDiscardedWithReport()
+	//! Cluster new-p18-21, superseding the discard assertion cluster new-p11-72
+	//! added (de9ee899fc). A container cut short at a FOREIGN `<file>.new` is
+	//! not this program's save - only DataFile::pendingWritePath is - so the
+	//! bytes prove nothing about who wrote them. It is reported by both names
+	//! and kept byte for byte; the discard proof for a staged container now
+	//! belongs to ProjectContainerSaveTest, on the owned name.
+	void aTruncatedContainerNewFileIsPreservedNotDeleted()
 	{
 		qunsetenv( "ZENE_TEST_SAVE_FAULT" );
 		qunsetenv( "ZENE_TEST_CONTAINER_READ_FAULT" );
@@ -204,14 +207,15 @@ private slots:
 		DataFile first( DataFile::Type::SongProject );
 		first.content().setAttribute( "s5probe", "old" );
 		QVERIFY( first.writeFile( target ) );
-		const QString oldText = readText( target );
+		const QByteArray projectBytes = readBytes( target );
 
 		QString error;
 		QVERIFY2( writePendingContainer( temp, QStringLiteral( "pending" ), &error ), qPrintable( error ) );
 		const QByteArray whole = readBytes( temp );
 		QVERIFY( projectcontainer::isContainer( whole ) );
 		// Cut in half: the signature survives, the central directory does not.
-		QVERIFY( writeBytes( temp, whole.left( whole.size() / 2 ) ) );
+		const QByteArray torn = whole.left( whole.size() / 2 );
+		QVERIFY( writeBytes( temp, torn ) );
 
 		QString report;
 		QString probe;
@@ -222,14 +226,17 @@ private slots:
 			probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
 		}
 
-		QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ),
-			qPrintable( QStringLiteral( "a truncated container was not discarded; captured: [%1]" ).arg( report ) ) );
-		QVERIFY2( !QFile::exists( temp ), "the truncated container .new was not discarded" );
+		QVERIFY2( QFile::exists( temp ),
+			"recovery deleted a foreign .new this program's saves never write" );
+		QCOMPARE( readBytes( temp ), torn );
+		QCOMPARE( readBytes( target ), projectBytes );
 		QCOMPARE( probe, QStringLiteral( "old" ) );
-		QCOMPARE( readText( target ), oldText );
+		QVERIFY2( report.contains( temp ) && report.contains( target ),
+			qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
+				.arg( report ) ) );
 	}
 
-	//! The FIRST read of a pending save can fail too: DataFile opens the .new and
+	//! The FIRST read of a pending save can fail too: DataFile opens the staged save and
 	//! its read gives back nothing. A file whose read failed was never checked, so
 	//! the recovery must keep it, and adopt it once a read succeeds. Without the
 	//! fix the empty read is taken for a truncated save and the .new is deleted.
@@ -241,7 +248,7 @@ private slots:
 		QVERIFY( dir.isValid() );
 
 		const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-		const QString temp = target + QStringLiteral( ".new" );
+		const QString temp = target + QStringLiteral( ".zene-new" );
 
 		DataFile first( DataFile::Type::SongProject );
 		first.content().setAttribute( "s5probe", "old" );
@@ -285,7 +292,7 @@ private slots:
 		QVERIFY( dir.isValid() );
 
 		const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-		const QString temp = target + QStringLiteral( ".new" );
+		const QString temp = target + QStringLiteral( ".zene-new" );
 
 		DataFile first( DataFile::Type::SongProject );
 		first.content().setAttribute( "s5probe", "old" );
@@ -338,7 +345,7 @@ private slots:
 		QVERIFY( dir.isValid() );
 
 		const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-		const QString temp = target + QStringLiteral( ".new" );
+		const QString temp = target + QStringLiteral( ".zene-new" );
 
 		DataFile first( DataFile::Type::SongProject );
 		first.content().setAttribute( "s5probe", "old" );
