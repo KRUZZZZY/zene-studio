@@ -131,32 +131,75 @@ RESULT: PASS
 
 ## Self-check
 
-1. **The regression test FAILS without the product change and PASSES with it.** With the fix
-   reverted from `logs/fix.patch` (`git apply -R`, EXIT=0) and rebuilt
-   (`build-4-revert.log`, EXIT=0), `ctest -R '^NoteRandomTest$'` from `build/tests` gives EXIT=8
-   with `FAIL!  : NoteRandomTest::probabilityNonFiniteAlwaysPlays() Compared values are not the
-   same / Actual 0 / Expected 32` at `NoteRandomTest.cpp(172)` (`logs/test-4-proof-red.log`). With
-   the patch re-applied (`git apply`, EXIT=0), rebuilt (`build-5-reapply.log`, EXIT=0), the same
-   test gives EXIT=0, `Totals: 11 passed, 0 failed`, and the verbose log names
-   `PASS   : NoteRandomTest::probabilityNonFiniteAlwaysPlays()`
-   (`logs/test-5-proof-green.log`). The first RED run, before any fix, is the same
-   (`logs/test-1-red.log`, EXIT=8). No build failure precedes either assertion: both logs show a
-   completed `Linking CXX executable NoteRandomTest`.
-2. **Deterministic, no skip.** The slot uses the fixed `s_notes` fixture and the fixed seed 9 and
-   calls only the pure `passesProbability`. No clock, sleep, thread, random source or file. There is
-   no `QSKIP`/`QEXPECT_FAIL` anywhere in the file (the case runs on this platform, so none is
-   needed).
-3. **No new control command, no undo change.** `git diff --stat` is
-   `src/core/NoteRandom.cpp | 7 ++++++-` and `tests/src/core/NoteRandomTest.cpp | 20 ++++++++++`
-   only. Nothing under `src/gui`, so no screenshot is required and none is claimed.
-4. **State-sequence artifact not applicable.** Neither changed file matches `src/core/Song*`,
-   `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*`; transport, recording and undo
-   state are untouched.
-5. **Gates.** `feature_check.py` on the final tree: `RESULT: PASS`, 8/8 rows PASS, EXIT=0
-   (`logs/gates-1-feature-check.log`). No gate limit, baseline or test was edited.
-6. **Registration.** No file was added; both changed files were already registered
-   (`tests/fork-sources.txt:2209`, `tests/upstream-modifications.txt:5949`), and
-   `fork-sources` PASSes.
+Answers to the five ASK items of `submit_check.py` (`logs/check-1-submit.log`), then the rest.
+
+1. **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+   Reverted: `git diff -- src/core/NoteRandom.cpp > logs/fix.patch` EXIT=0, `git apply -R
+   logs/fix.patch` EXIT=0, `cmake --build build --target zene NoteRandomTest -j4`
+   (`build-4-revert.log`) EXIT=0, `ctest -R '^NoteRandomTest$' --output-on-failure` from
+   `build/tests` EXIT=**8** with `FAIL!  : NoteRandomTest::probabilityNonFiniteAlwaysPlays()
+   Compared values are not the same / Actual (maskCount(...)): 0 / Expected (NoteCount): 32 / Loc:
+   [../../tests/src/core/NoteRandomTest.cpp(172)]` (`test-4-proof-red.log`). Restored: `git apply
+   logs/fix.patch` EXIT=0, rebuild (`build-5-reapply.log`) EXIT=0, `ctest -R '^NoteRandomTest$' -V`
+   EXIT=**0** with `PASS   : NoteRandomTest::probabilityNonFiniteAlwaysPlays()` and `Totals: 11
+   passed, 0 failed` (`test-5-proof-green.log`). The restored diff is byte-identical to the saved
+   patch (`git diff -- src/core/NoteRandom.cpp | diff - logs/fix.patch` prints `IDENTICAL`,
+   EXIT=0). The first RED run, before any fix existed, is the same failure (`test-1-red.log`,
+   EXIT=8). Neither red run failed to build: both logs end with `Linking CXX executable
+   NoteRandomTest` and `Built target NoteRandomTest`, so the red exit comes from the assertion,
+   not a missing helper.
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** The injected values are
+   `std::numeric_limits<float>::quiet_NaN()` and `std::numeric_limits<float>::infinity()` (used as
+   `+inf` and `-inf`); the seam is the free function `NoteRandom::passesProbability`, which is pure:
+   its only inputs are the probability, the fixed seed 9, and the fixed `s_notes` fixture
+   (`tests/src/core/NoteRandomTest.cpp:57-71`). The slot (`NoteRandomTest.cpp:164-178`) reads no
+   clock, sleeps nowhere, starts no thread and touches no file; the fixture is a compile-time
+   table. The companion assertions use the same fixed seed. There is no `QSKIP` or `QEXPECT_FAIL`
+   in the file.
+3. **The fix is at the cause and complete: every caller and sibling was checked and stays
+   consistent.** The cause is the missing non-finite branch in `passesProbability`
+   (`src/core/NoteRandom.cpp:82`); the sibling is `velocityFactor` in the same file
+   (`NoteRandom.cpp:86-97`), which already tests `!std::isfinite(jitter)` and returns the neutral
+   `1.f` - the new guard uses the same shape. The only product caller is
+   `InstrumentTrack::notePlaysNow` (`src/tracks/InstrumentTrackNotes.cpp:218-231`), which passes
+   `note.probability()`. Every writer of that field already refuses or maps non-finite, so it stays
+   consistent with the roll: `Note::setProbability` (`src/core/Note.cpp:394-401`, non-finite -> 1),
+   the loader `loadMidiDepthValue` (`Note.cpp:100-105`, non-finite -> fallback 1, used at
+   `Note.cpp:729`), `checkProbability` (`src/core/ControlCommandsNoteProbability.cpp:87-102`,
+   `InvalidArgs`), `readChance` (`src/core/ControlCommandsNoteStep.cpp:263-276`, `InvalidArgs`),
+   `note.edit` (`src/core/ControlCommandsNoteEdit.cpp:336`, through the setter). The wide type the
+   value flows into is `float` in all five places, and none of them can now hand the roll a
+   non-finite value; the guard is the backstop that makes the function total.
+4. **No collateral damage: old projects and saved data load as before, and the check hits no
+   legitimate caller.** The guard only changes the answer for non-finite input: for `probability
+   >= 1` it still returns true before touching the hash, for `<= 0` false, and for `0 < p < 1` the
+   roll is untouched. The existing slots that pin those paths still pass in the same run:
+   `probabilityExtremesAreExact` (1, 2 -> all 32 notes; 0, -1 -> none), `probabilityDistribution`
+   (the 50% mask over 2000 notes and its exact reproduction),
+   `sameSeedSameSetDifferentSeedDifferentSet`. Saved-data behaviour is measured by
+   `MidiProbabilityPersistenceTest` (10 slots, including
+   `invalidProbabilityFallsBackToDefault(non-finite)` and `legacyProjectLoadsUnchanged`) and by the
+   `note.probability_set` undo slot of `ControlVerbInverseTest`: both run in the family command,
+   4/4 ctest targets pass, EXIT=0. No limit or range was added, so no caller is newly rejected.
+5. **Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE, so this item does not apply.** The
+   affected code before the change is quoted at the top of this report, and the behaviour it
+   produced is measured: `logs/test-1-red.log` shows `maskCount == 0` for NaN at the old code.
+
+Further checks:
+
+6. **One honest undo step, no command added.** No undo path is touched: only `NoteRandom.cpp` and
+   its test changed. `ControlVerbInverseTest::noteProbabilitySetIsOneUndoableStep` and
+   `noteProbabilitySetRefusesOutsideTheRange` pass unchanged in the family run.
+7. **Realtime.** `passesProbability` runs at note-scheduling time from `notePlaysNow`; the change
+   adds one `std::isfinite` (a bit test) before the existing comparison. No allocation, free, lock,
+   wait, Qt call, I/O or log is added.
+8. **Gates and registration.** `feature_check.py` on the final tree: `RESULT: PASS`, 8/8 rows PASS,
+   EXIT=0 (`logs/gates-1-feature-check.log`); no gate limit, baseline or test was edited. No file
+   was added, and both changed files were already registered (`tests/fork-sources.txt:2209`,
+   `tests/upstream-modifications.txt:5949`); `fork-sources` PASSes.
+9. **No GUI, so no screenshot, and no state-sequence file.** Nothing under `src/gui` changed, so no
+   GUI harness run or screenshot is claimed. Neither changed file matches `src/core/Song*`,
+   `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*`.
 
 ## Other findings
 
