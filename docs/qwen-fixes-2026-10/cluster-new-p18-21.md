@@ -15,11 +15,11 @@ src/core/DataFile.cpp:534 (at 8e48d6bd35):  else if( QFile::remove( pending ) )
 Nothing checked that this program wrote the file. The three contents below all reach that branch because
 each one fails `isCompleteDocument()` with an empty reason, so the branch deletes them:
 
-- an empty `song.mmp.new` — `bytes.isEmpty()` returns false with no reason set (`DataFile.cpp:395-398`);
+- an empty `song.mmp.new` — `bytes.isEmpty()` returns false with no reason set (`DataFile.cpp:393-396`);
 - `'<3 lyrics for the bridge'` — starts with `<`, does not parse, so it is refused as truncated plain XML
-  (`DataFile.cpp:428-431`) with no reason set;
+  (`DataFile.cpp:427-430`) with no reason set;
 - a malformed `PK\x03\x04` header — `isContainer()` is true, `readDocumentContainer()` refuses the
-  malformed content and reports it as *not unreadable* (`DataFile.cpp:412-424`), so the reason stays empty.
+  malformed content and reports it as *not unreadable* (`DataFile.cpp:409-419`), so the reason stays empty.
 
 A complete foreign project at `song.mmp.new` was worse: it was **adopted** over the project.
 
