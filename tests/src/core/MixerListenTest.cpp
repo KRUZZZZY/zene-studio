@@ -349,6 +349,48 @@ private slots:
 		QCOMPARE(faderWithoutDevice, 0.5f);
 	}
 
+	//! Cluster new-p22-26 pin: transport.low_latency's channel walk
+	//! (ControlCommandsLowLatency.cpp addChannel) cuts a real feedback send
+	//! loop instead of recursing into it forever, and still reaches the
+	//! latent effect downstream of the loop-closing send.
+	void lowLatencyTerminatesOnAFeedbackSendLoop()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 2) { mixer->createChannel(); }
+		MixerChannel* a = mixer->mixerChannel(1);
+		MixerChannel* b = mixer->mixerChannel(2);
+		auto* probe = new partd::LatentDelayEffect(&b->m_fxChain, 1000);
+		b->m_fxChain.appendEffect(probe);
+		Engine::audioEngine()->renderNextPeriod();
+		mixer->setFeedbackMode(true);
+		const bool ordinarySend = mixer->createChannelSend(a->index(), b->index()) != nullptr;
+		MixerRoute* loop = mixer->createChannelSend(b->index(), a->index());
+		const bool loopIsFeedback = loop != nullptr && loop->feedback();
+		bool onOk = false;
+		bool bypassed = false;
+		bool restored = false;
+		if (ordinarySend && loopIsFeedback)
+		{
+			onOk = run(QStringLiteral("transport.low_latency"), {{QStringLiteral("enabled"), true},
+				{QStringLiteral("max_ms"), 1}, {QStringLiteral("scope"), QStringLiteral("all")}}).ok;
+			bypassed = probe->dontRun();
+			restored = run(QStringLiteral("transport.low_latency"), {{QStringLiteral("enabled"), false}}).ok
+				&& !probe->dontRun();
+		}
+		b->m_fxChain.removeEffect(probe);
+		delete probe;
+		mixer->setFeedbackMode(false);
+		Engine::getSong()->clearProject();
+		while (mixer->numChannels() <= 3) { mixer->createChannel(); }  // the later tests address channels 1..3
+
+		QVERIFY(ordinarySend);
+		QVERIFY(loopIsFeedback);
+		QVERIFY(onOk);
+		QVERIFY(bypassed);
+		QVERIFY(restored);
+	}
+
 	void findMixerRouteRejectsAnOutOfRangeSender()
 	{
 		QVERIFY(control::findMixerRoute(std::numeric_limits<mix_ch_t>::max(), 0) == nullptr);
