@@ -162,6 +162,18 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
 Registration: no new file was added, so `tests/fork-sources.txt` and `tests/upstream-modifications.txt` are unchanged;
 the three changed paths are already registered (line numbers above).
 
+The same gates ran again on the committed tree, and the pre-submit check was run without a pipe:
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
+  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-93 > $L/gates-2.log 2>&1; echo EXIT=$?
+  gates-2.log: RESULT: PASS (the same eight rows)                                                 EXIT=0
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-93 new-p15-93 > $L/submit-1.log 2>&1; echo EXIT=$?
+  submit-1.log: PASS commits on the branch / working tree clean / report / tests added or changed /
+                gates (feature_check.py) - RESULT: PASS - submit                                     EXIT=0
+```
+
 ## Self-check
 
 Mechanical rows of `submit_check.py` after the commit: commits on the branch, clean tree, report verdict, tests
