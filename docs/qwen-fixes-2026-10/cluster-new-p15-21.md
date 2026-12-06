@@ -200,6 +200,10 @@ untouched. The curve edits ride the checkpoint each path already took, so a slic
 roll's mouse handler - nothing on the audio thread was changed, and no logging or locking was added to a
 render path.
 
+**If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or contract that shows it.** Not applicable:
+the verdict is FIXED, with the RED output quoted above (`test-7-red.log`, EXIT=8) and the cause cited at
+`src/core/ControlCommandsNoteClipboard.cpp:152` / `src/core/Note.cpp:224,326`.
+
 **Sibling commands in the command file I changed.** `src/core/ControlCommandsNoteClipboard.cpp` registers
 `note.remove_many`, `note.slice`, `note.copy`, `note.cut`, `note.paste` and `note.duplicate`. Only
 `note.slice` changes a note's timing in place, so only it cuts a curve: `note.remove_many`/`note.cut`
