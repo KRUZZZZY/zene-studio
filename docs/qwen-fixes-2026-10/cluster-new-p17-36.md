@@ -29,7 +29,7 @@ refuses before the document is built:
 
 - `include/ProjectSection.h:61` - one new virtual with a safe default:
   `QString saveTargetRefusal(const QString& target) const { return QString(); }`. Every other registered section
-  inherits the default (22 registration sites in the tree), so nothing else can refuse a save.
+  inherits the default (20 other registered sections, 21 registration calls in src/core), so nothing else can refuse a save.
 - `src/core/ControlCommandsSubprojects.cpp:118-131` - `SubprojectSection::saveTargetRefusal` refuses a target
   that is one of its links; re-saving the session's OWN file is explicitly allowed, so a file an older build
   already wrote with a self-link stays saveable instead of becoming read-only. Helpers
@@ -68,12 +68,12 @@ assertions are the ones that file would hold. No skips, no sleeps, no wall-clock
 
 - RED (test only, product unchanged): `cmake --build build --target ControlBounceRenderTest -j4 > build-6-red-testonly.log 2>&1` EXIT=0; from `build/tests`:
   `ctest -R ControlBounceRenderTest --output-on-failure > test-4-red.log 2>&1` EXIT=8 - `saved.errorKind` 0 vs 5.
-- GREEN: `cmake --build build --target zene ControlBounceRenderTest ProjectSectionTest SessionSubSceneTest -j4 > build-7-green.log 2>&1` EXIT=0 (418 TUs rebuilt: the header is included across `lmmsobjs`); `ctest -R ControlBounceRenderTest > test-5-green.log 2>&1` EXIT=0; `./ControlBounceRenderTest <the four slots> > test-5b-green-slots.log 2>&1` EXIT=0 (6 passed, 0 failed).
-- 4b, on the final (split) test files: `git diff -- include/ProjectSection.h src/core/ControlCommandsSubprojects.cpp src/core/Song.cpp > .../logs/fix.patch` EXIT=0; `git apply -R .../logs/fix.patch` EXIT=0; `cmake --build build --target zene ControlBounceRenderTest -j4 > build-12-revert-final.log 2>&1` EXIT=0; `ctest -R ControlBounceRenderTest > test-10-revert-final.log 2>&1` EXIT=8 (the two refusal slots fail, 17 passed / 2 failed); `git apply .../logs/fix.patch` EXIT=0; `cmake --build build --target zene ControlBounceRenderTest -j4 > build-13-reapply-final.log 2>&1` EXIT=0; `ctest -R ControlBounceRenderTest > test-11-reapply-final.log 2>&1` EXIT=0 (Passed).
+- GREEN: `cmake --build build --target zene ControlBounceRenderTest ProjectSectionTest SessionSubSceneTest -j4 > build-7-green.log 2>&1` EXIT=0 (418 TUs rebuilt: the header is included across `lmmsobjs`); `ctest -R ControlBounceRenderTest --output-on-failure > test-5-green.log 2>&1` EXIT=0; `./ControlBounceRenderTest savingAnUnsavedSessionOverItsSubprojectIsRefused savingANamedSessionOverItsSubprojectIsRefused aSubprojectLinkedSessionStillSavesUnderAnotherName aProjectAnOlderBuildSavedWithASelfLinkIsStillSaveable > test-5b-green-slots.log 2>&1` EXIT=0 (6 passed, 0 failed).
+- 4b, on the final (split) test files: `git diff -- include/ProjectSection.h src/core/ControlCommandsSubprojects.cpp src/core/Song.cpp > .../logs/fix.patch` EXIT=0; `git apply -R .../logs/fix.patch` EXIT=0; `cmake --build build --target zene ControlBounceRenderTest -j4 > build-12-revert-final.log 2>&1` EXIT=0; `ctest -R ControlBounceRenderTest --output-on-failure > test-10-revert-final.log 2>&1` EXIT=8 (the two refusal slots fail, 17 passed / 2 failed); `git apply .../logs/fix.patch` EXIT=0; `cmake --build build --target zene ControlBounceRenderTest -j4 > build-13-reapply-final.log 2>&1` EXIT=0; `ctest -R ControlBounceRenderTest --output-on-failure > test-11-reapply-final.log 2>&1` EXIT=0 (Passed).
   (The same cycle was run once before the split: build-8-revert/test-7-revert EXIT=8, build-9-reapply/test-8-reapply EXIT=0.)
-- Family / collateral: `ctest -R 'ProjectSectionTest|SessionSubSceneTest' > test-6-family.log 2>&1` EXIT=0 (2/2);
-  `cmake --build build --target ProjectContainerSaveTest PartialLoadTest LibraryProjectsTest -j4 > build-10-save-tests.log 2>&1` EXIT=0; `ctest -R 'ProjectContainerSaveTest|PartialLoadTest|LibraryProjectsTest' > test-6b-save-family.log 2>&1` EXIT=0 (3/3).
-- Split re-check: `build-11-split-green.log` EXIT=0, `ctest -R ControlBounceRenderTest > test-9-split-green.log` EXIT=0, `-functions` listing and a direct run of the four slots `test-9b-split-slots.log` EXIT=0.
+- Family / collateral: `ctest -R 'ProjectSectionTest|SessionSubSceneTest' --output-on-failure > test-6-family.log 2>&1` EXIT=0 (2/2);
+  `cmake --build build --target ProjectContainerSaveTest PartialLoadTest LibraryProjectsTest -j4 > build-10-save-tests.log 2>&1` EXIT=0; `ctest -R 'ProjectContainerSaveTest|PartialLoadTest|LibraryProjectsTest' --output-on-failure > test-6b-save-family.log 2>&1` EXIT=0 (3/3).
+- Split re-check: `build-11-split-green.log` EXIT=0, `ctest -R ControlBounceRenderTest --output-on-failure > test-9-split-green.log` EXIT=0, `-functions` listing and a direct run of the four slots `test-9b-split-slots.log` EXIT=0.
 
 ## Gates
 
