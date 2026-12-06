@@ -2895,6 +2895,10 @@ tests/src/core/ControlServerDrainTest.cpp
 tests/src/core/ControlSurfaceReferenceTest.cpp
 tests/src/core/ControlStemExportTest.cpp
 tests/src/core/ControlStemWavTest.cpp
+# cluster new-p17-36: the save-time self-link regressions, split out of ControlBounceRenderTest.cpp to keep
+# that file inside the 500-line ratchet; assertions and fixtures unchanged by the split.
+tests/src/core/ControlSubprojectSaveTest.h
+docs/qwen-fixes-2026-10/cluster-new-p17-36.md
 tests/src/core/ControlVerbInverseTest.cpp
 tests/src/core/ControlViewMemoryNoSongTest.cpp
 tests/src/core/ControlWarpCommandsTest.cpp

@@ -66,6 +66,33 @@ namespace
 
 constexpr int MaxDepth = 8;
 
+bool samePath(const QString& a, const QString& b)
+{
+	const QString first = QFileInfo(a).canonicalFilePath();
+	return !first.isEmpty() && first == QFileInfo(b).canonicalFilePath();
+}
+
+//! The file @a path names: its canonical path when it exists, else its directory's canonical path plus its own
+//! name - a save's target need not exist yet, and the file it would become is what a refusal is about. Empty
+//! for an empty path, so an untitled session (no file name) never compares equal to a link.
+QString fileIdentity(const QString& path)
+{
+	if (path.isEmpty()) { return QString(); }
+	const QFileInfo info(path);
+	const QString canonical = info.canonicalFilePath();
+	if (!canonical.isEmpty()) { return canonical; }
+	const QFileInfo directory(info.absolutePath());
+	const QString resolved = directory.canonicalFilePath();
+	return resolved.isEmpty() ? info.absoluteFilePath() : QDir(resolved).filePath(info.fileName());
+}
+
+//! Whether @a path and @a target name the same file: canonically when both are there (a symlink, "..", a
+//! different spelling), by directory and name otherwise.
+bool sameSaveTarget(const QString& path, const QString& target)
+{
+	return !path.isEmpty() && !target.isEmpty() && fileIdentity(path) == fileIdentity(target);
+}
+
 struct Subproject
 {
 	int track = 0;
@@ -82,6 +109,26 @@ public:
 
 	QString elementName() const override { return QStringLiteral("subprojects"); }
 	bool shouldPersist() const override { return !entries.empty(); }
+	//! new-p17-36: a link to the file a save would write makes the saved document contain itself. The cycle
+	//! check at add time cannot see that coming - an untitled session has no path to compare a link against
+	//! (containsThisProject), and a save can move the session onto a file it already links to - so the save
+	//! itself is refused. Re-saving the session's OWN file is allowed: a file an older build already wrote
+	//! with a self-link stays saveable instead of becoming read-only, and the refusal is only ever about
+	//! creating the shape.
+	QString saveTargetRefusal(const QString& target) const override
+	{
+		const Song* song = Engine::getSong();
+		if (song == nullptr || sameSaveTarget(target, song->projectFileName())) { return QString(); }
+		for (const Subproject& entry : entries)
+		{
+			if (sameSaveTarget(entry.path, target))
+			{
+				return QStringLiteral("%1 is a subproject of this project: writing this project there would make the "
+					"file link to itself. Save it under another name, or undo the subproject first").arg(target);
+			}
+		}
+		return QString();
+	}
 	void save(QDomDocument& doc, QDomElement& parent) const override
 	{
 		QDomElement list = doc.createElement(elementName());
@@ -117,12 +164,6 @@ SubprojectSection& section()
 		return made;
 	}();
 	return *links;
-}
-
-bool samePath(const QString& a, const QString& b)
-{
-	const QString first = QFileInfo(a).canonicalFilePath();
-	return !first.isEmpty() && first == QFileInfo(b).canonicalFilePath();
 }
 
 //! Whether the project at @a from links to @a target through its subprojects, within @a depth levels.

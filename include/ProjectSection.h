@@ -54,6 +54,12 @@ public:
 	virtual void load(const QDomElement& element) = 0;
 	virtual void clear() = 0;
 
+	//! Why this project must not be written to the file @a target, empty when nothing this section holds
+	//! forbids it - a subproject link that would make the saved document contain itself, for one. Song asks
+	//! every section BEFORE it builds the document (Song::saveProjectFile), so a refusal writes nothing.
+	//! A section that names files leaves the default: its state never makes a project un-writable.
+	virtual QString saveTargetRefusal(const QString& target) const { return QString(); }
+
 	//! Add @a section (owned by its caller, alive for the process) to the registry; idempotent. A section whose
 	//! elementName() is already taken by another registered one is refused and reported: the loader restores only
 	//! the first section that answers to a name, so the second one's state would be saved and never read back.
