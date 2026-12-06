@@ -96,8 +96,9 @@ code-reference (path and line that show the behaviour) or a regression-test)". T
 but no `file`; the check's own wording for that requirement is "a repository file and line". This round's
 manifest,
 `new-p14-395.r2/logs/proof.json`, gives every `code-reference` its repository `file` **and** `line` (`path` and
-`sha256` kept), and the same manifest is left in `new-p14-395.r1/logs/proof.json`, so whichever run folder the
-check reads it finds one manifest.
+`sha256` kept). It lives in this round's run folder: the round-1 folder is mounted read-only this round
+(`write_text` on `new-p14-395.r1/logs/proof.json` -> `OSError: [Errno 30] Read-only file system`), so a
+manifest there cannot be refreshed and this one is the record for the current run.
 
 Nothing about the verdict changed, and the claim was re-proved in this round rather than carried over: the same
 probe was rebuilt and run from `build/tests` (`new-p14-395.r2/logs/probe-build-1.log`, `BUILD_EXIT=0`;
