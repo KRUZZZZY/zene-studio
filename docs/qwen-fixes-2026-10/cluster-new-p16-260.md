@@ -56,14 +56,14 @@ inline auto string128ToQString(const String128 text) -> QString
 * the helper does not trim: `Vst3Host.cpp`'s `fromString128()` is one line
   (`return string128ToQString(text).trimmed();`) so every parameter/bus title keeps trimming,
   and the note-expression title is still stored exactly as the plug-in wrote it
-  (`Vst3HostReports.cpp:135`), which is the behaviour that file had before;
+  (`Vst3HostReports.cpp:136`), which is the behaviour that file had before;
 * `Vst3Host.cpp` stays at its grandfathered 661 code lines (`tests/file-length-baseline.tsv`):
   the call was replaced in place, one line each. `Vst3HostInternals.h` is not in that baseline;
 * nothing was added to an audio path. The conversion runs at load/enumeration, in
   `paramDisplayValue()` and in `refreshNoteExpressions()` — the latter is documented as the
-  GUI thread at `Vst3HostInternals.h:159`. `process()`, `runChunk()` and the MIDI queue never
+  GUI thread at `Vst3HostInternals.h:150`. `process()`, `runChunk()` and the MIDI queue never
   touch it (checked by search: the only `String128` readers in the host are the six
-  `fromString128()` calls and `Vst3HostReports.cpp:135`).
+  `fromString128()` calls and `Vst3HostReports.cpp:136`).
 
 Siblings checked: the fork's host calls no other plug-in string API (`getUnitInfo`,
 `getProgramName`, `IUnitInfo`, program lists: no hits in `plugins/Vst3Effect` or
@@ -146,6 +146,27 @@ RESULT: PASS
 EXIT=0
 ```
 
+Re-run after the commit, same eight PASS rows: `23-feature-check-after-commit.log`, EXIT=0.
+
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+new-p16-260`, unpiped EXIT=0 (`24-submit-check.log`):
+
+```
+PRE-SUBMIT CHECK for new-p16-260
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p16-260.md
+  PASS  tests added or changed - tests/src/plugins/Vst3String128Test.cpp
+  PASS  new test files registered in tests/CMakeLists.txt
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+Its five ASK items are the five bullets in `## Self-check` above.
+
 ## Notes on this lane's build tree
 
 `cmake -S . -B build` is refused here ("bunny-guard: configuring is the parent's job",
@@ -170,7 +191,7 @@ done`, then `Built target Vst3BusMapTest`), and every build after it is logged a
   no fixture, no threads, no clock (`tests/src/plugins/Vst3String128Test.cpp`).
 * **The fix is at the cause and complete.** One conversion, seven call sites: the six
   `fromString128()` uses in `Vst3Host.cpp` (bus name `:227`, title/short title/units
-  `:340-342`, value-to-text `:821`) and the note-expression title in `Vst3HostReports.cpp:135`.
+  `:340-342`, value-to-text `:821`) and the note-expression title in `Vst3HostReports.cpp:136`.
   Search shows no other `String128`, `getUnitInfo`, `getProgramName` or program-list reader in
   `plugins/Vst3Effect` or `plugins/Vst3Instrument`. Trimming behaviour is unchanged per caller
   (parameter titles trimmed, note-expression title verbatim), so nothing outside the bug moves.
