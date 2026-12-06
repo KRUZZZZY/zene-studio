@@ -120,7 +120,7 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-90.r1/logs/`.
 | 001 | `cmake --build build --target ControlPluginBusesTest -j4` (cwd: worktree; first reproduction slot) | 0 |
 | 002 | `ctest -R '^ControlPluginBusesTest$' --output-on-failure` (cwd: `build/tests`) | 0 - 1/1 passed |
 | 003 | `./ControlPluginBusesTest reproUndoOfARouteKeepsTheActivatedBusActive` (cwd: `build/tests`) | 0 - PASS |
-| 004 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `RESULT: PASS` (the shell did not append its exit line to `004-gates.log`; `011` re-runs the same gates and reports PASS) |
+| 004 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `RESULT: PASS` (the shell did not append its exit line to `004-gates.log`; `013` re-runs the same gates and records `EXIT=0`) |
 | 005 | `cmake --build build --target ControlPluginBusesTest -j4` after reverting the slot | 0 |
 | 006 | `cmake --build build --target ControlPluginBusesTest -j4` with the saved-XML comparison added | 0 |
 | 007 | `./ControlPluginBusesTest reproUndoOfARouteKeepsTheActivatedBusActive` (cwd: `build/tests`) | 0 - PASS |
@@ -129,6 +129,8 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-90.r1/logs/`.
 | 010 | `cmake --build build --target InstrumentLayersCommandsTest Vst3BusMapTest -j3` | 0 |
 | 011 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-90` (before the report was committed) | 1 - the two expected items: "nothing committed since the base", untracked report; `gates` PASS |
 | 012 | `ctest -R '^(ControlPluginBusesTest\|InstrumentLayersCommandsTest\|Vst3BusMapTest)$'` (cwd: `build/tests`) | 0 - 3/3 passed |
+| 013 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (after the report commit) | 0 - every row PASS, `RESULT: PASS` |
+| 014 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-90` (after the report commit) | 0 - every item PASS, `RESULT: PASS - submit` |
 
 `git status --porcelain` was empty after the reproduction slot was reverted (`git checkout --
 tests/src/core/ControlPluginBusesTest.cpp`), and the final commit touches only this report.
