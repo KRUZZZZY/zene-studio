@@ -113,18 +113,18 @@ the owned name was ignored.
 
 **The test is deterministic.** No sleep, no wall clock, no race: each case runs in its own `QTemporaryDir`,
 the project is written by `DataFile::writeFile` on the test thread, the resolution order in the
-older/newer cases comes from `setModifiedTime()` (injected epoch seconds, `…Parts2.h:264`), and every
+older/newer cases comes from `setModifiedTime()` (injected epoch seconds, `…Parts2.h:285`), and every
 sidecar is a fixed byte array. Recovery runs synchronously inside the `DataFile` constructor on the same
 thread, so there is nothing to synchronise.
 
 **The fix is at the cause and complete.** The deleted branch was "recovery owns every `.new`": the fix
 gives the staged save a program-owned identity instead. Checked callers and siblings:
 
-- `recoverPendingWrite` has one caller (the `DataFile` file constructor, `DataFile.cpp:653`);
+- `recoverPendingWrite` has one caller (the `DataFile` file constructor, `DataFile.cpp:655`);
 - `writeFile` is the only producer of a staged save (plain, `.mmpz` v2 container and bundle saves all go
   through the same `fullNameTemp`), and every one of them now stages at `pendingWritePath`;
 - the sibling consumer of the staged name is the project hand off's `takenFile()`
-  (`ControlCommandsHandoff.cpp:127-141`): it now reserves `pendingWritePath(file)` as well as the bare
+  (`ControlCommandsHandoff.cpp:129-141`): it now reserves `pendingWritePath(file)` as well as the bare
   `<copy>.new`, and `LibraryProjectsTest::aHandOffNeverReplacesTheSaveTemporary` drives both names (file
   and dangling link) and passes;
 - `<name>.bak.new` is a different name (the backup copy's own staging name) and is deliberately unchanged;
