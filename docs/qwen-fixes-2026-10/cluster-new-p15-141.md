@@ -57,7 +57,7 @@ The test pins the cause (who owns the menu while it runs) instead, deterministic
 
 | Step | Command | Exit |
 | --- | --- | --- |
-| baseline build | `cmake --build build --target NoteEditorFlTest -j4` (`build-1-baseline.log`) | 0 |
+| baseline build | `cmake --build build --target NoteEditorFlTest -j4` (`build-1-baseline.log`; it queued while the test was written and compiled that first version) | 0 |
 | first test build | `cmake --build build --target NoteEditorFlTest -j4` (`build-2-test.log`) | 0 |
 | first RED | `build/tests/NoteEditorFlTest theGridRightClickMenuSetsTheNewLengthAndTheEditorDoesNotOwnIt` (`test-1-red.log`) — revealed that `window.note_editor_set` needs a main window in this binary, so the action step was replaced by the editor setter | 1 |
 | test reworked, build | `cmake --build build --target NoteEditorFlTest -j4` (`build-3-test.log`) | 0 |
@@ -131,11 +131,12 @@ failure on this box (no loadable instrument plugins), not this change. It is rep
 - **No collateral damage: old projects and saved data still load as before, and any limit or check you added does
   not hit other callers that legitimately exceed it.** No file format, model, command or undo change: the menu's
   entries, their `window.note_editor_set` calls, the check marks and the resulting `newLength` are the same (the
-  test asserts the seven entries and the `1/8` check mark). No stylesheet or palette is set on the editor or the
-  shell (`setStyleSheet`/`setPalette` in `src/gui/noteeditor` and `src/gui/shell`: none), so a parentless menu
-  inherits the same application palette and style the parented one did; the grid box's own `QComboBox` stylesheet
-  does not cascade to menus. Nothing is on the audio path and no control command was added, so the
-  ControlCommandsSnapshot and undo stay as they are.
+  test asserts the seven entries and the `1/8` check mark). Neither the editor nor the shell root carries a
+  stylesheet or a palette: the stylesheets in those folders sit on individual child widgets (the lane box,
+  `NoteEditorToolbar.cpp:371`; a separator, `ShellChrome.cpp:64`; the region tabs, `ShellRegionTabs.cpp:106`), and
+  the grid box's own `QComboBox` stylesheet applies to that box, not to a menu parented to the editor. So the menu
+  inherited the application palette and style before and inherits the same ones with no parent. Nothing is on the
+  audio path and no control command was added, so the ControlCommandsSnapshot and undo stay as they are.
 - **Verdict: FIXED (not ALREADY-FIXED or FALSE-POSITIVE)**, so the code-and-contract item does not apply; the
   evidence that it was real is `NoteEditorToolbar.cpp:258` before the change, the Qt destructor contract quoted
   above, and the repository's own precedent at `DeviceCard.cpp:376-380`.
@@ -146,7 +147,7 @@ failure on this box (no loadable instrument plugins), not this change. It is rep
   `src/gui/instrument/EnvelopeGraph.cpp:67`, `src/gui/modals/EffectSelectDialog.cpp:258`,
   `src/gui/shell/ShellChrome.cpp:393`, `src/gui/tracks/FolderSummaryLane.cpp:407`,
   `src/gui/ArrangerRulerLanes.cpp:512` and `src/gui/BrowserSearchView.cpp:307` (plus
-  `BrowserSearchViewMedia.cpp:244`, same file family). None is this finding and none was touched here. A narrowly
+  `BrowserSearchViewMedia.cpp:232`, same file family). None is this finding and none was touched here. A narrowly
   scoped follow-up could apply the established `menu.setParent(nullptr);` pattern (`DeviceCard.cpp:378-380`) or a
   parentless stack menu at each site, one cluster per file, each with its own regression test — I did not widen this
   unit.
