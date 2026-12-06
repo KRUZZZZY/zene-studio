@@ -157,6 +157,26 @@ private slots:
 		QCOMPARE( maskCount( mask( 9, 0.f ) ), 0 );
 	}
 
+	//! A non-finite probability is not a probability: Note::setProbability maps
+	//! every non-finite value to 1, so the note always plays. NaN compares false
+	//! against both bounds and -inf passes the `<= 0` test, so the roll used to
+	//! answer "never plays" and muted the note in every pass instead.
+	void probabilityNonFiniteAlwaysPlays()
+	{
+		using namespace lmms;
+
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float inf = std::numeric_limits<float>::infinity();
+		for( const float probability : { nan, inf, -inf } )
+		{
+			QCOMPARE( maskCount( mask( 9, probability ) ), NoteCount );
+		}
+
+		// the finite bounds still decide: never, and a real split
+		QCOMPARE( maskCount( mask( 9, 0.f ) ), 0 );
+		QVERIFY( maskCount( mask( 9, 0.5f ) ) < NoteCount );
+	}
+
 	//! A 50% roll over many distinct notes keeps roughly half, the same half
 	//! every time for a given seed.
 	void probabilityDistribution()
