@@ -59,17 +59,19 @@ the worktree root, `ctest` ran from `build/tests`.
 | 8 | `git apply -R .../logs/guard-removal.patch` | 0 | guard restored (`git status --porcelain` empty) |
 | 9 | `cmake --build build --target zene SampleEditorDialogTest -j4 > .../logs/build-3.log 2>&1` | 0 | `build-3.log` |
 | 10 | `ctest -R SampleEditorDialogTest --output-on-failure > .../logs/test-3.log 2>&1` | **0** | **GREEN**: `1/1 Test #493: SampleEditorDialogTest ... Passed`, `100% tests passed out of 1`; `test-3.log` |
-| 11 | `FEATURE_CHECK_LOG_DIR=.../logs python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/feature-check-1.log 2>&1` | 0 | table below, `feature-check-1.log` |
+| 11 | `FEATURE_CHECK_LOG_DIR=.../logs python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/feature-check-1.log 2>&1` | 0 | all gates PASS before the commit (0 changed files), `feature-check-1.log` |
+| 12 | same command, after the commit, `> .../logs/feature-check-2.log 2>&1` | 0 | all gates PASS with this report as the one changed file, `feature-check-2.log` - table below |
 
 The only difference between runs 7 and 10 is line 67 of `include/SampleEditorDialog.h`: removed
 in 5-6, restored in 8-9, same test binary target and same test file. That is the RED/GREEN proof
 for the guard that closes this finding, run in the same shape procedure step 4b asks for (reverse
 the product hunk, rebuild, run; restore, rebuild, run).
 
-Gate table (`feature-check-1.log`, run with the tree at the state committed here):
+Gate table (`feature-check-2.log`, run on the commit that holds this report; `feature-check-1.log`
+ran the same command before the commit with 0 changed files and the same result):
 
 ```
-feature-check kads-3514 (base 8e48d6bd3, 0 changed files; logs in .../3514.r1/logs)
+feature-check kads-3514 (base 8e48d6bd3, 1 changed files; logs in .../3514.r1/logs)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
