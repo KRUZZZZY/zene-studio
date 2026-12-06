@@ -115,7 +115,10 @@ All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-395.r1/logs`.
 | 4 | `git checkout -- tests/src/core/RangeEditsTest.cpp` (removes the temporary probe) | 0 | — |
 | 5 | `git log --oneline -S'lockedTrack' -- src/core/ControlCommandsRange.cpp` | `EXIT_LOG_S=0` | `history-1.log` — `cc54951256` |
 | 6 | `git show "a91d7317ce:src/core/ArrangementEdits.cpp" \| sed -n '/^int deleteRange(Track\*/='` (and the same line-number probe over the tip) | `EXIT_HISTORY=0` | `history-1.log` — `152`, tip `176` |
-| 7 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-1.log 2>&1` | `GATE_EXIT=0` | `gate-feature-1.log` — `RESULT: PASS` |
+| 7 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-1.log 2>&1` | `GATE_EXIT=0` | `gate-feature-1.log` — `RESULT: PASS`, 0 changed files (no product change) |
+| 8 | `git diff --stat 8e48d6bd35..HEAD -- src include tests` | 0, empty output | — (no product or test change on the branch) |
+| 9 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-feature-2.log 2>&1` (after this report was committed) | `GATE_EXIT=0` | `gate-feature-2.log` — `RESULT: PASS`, 1 changed file (this report) |
+| 10 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395 > .../submit-check-1.log 2>&1` | `SUBMIT_EXIT=0` | `submit-check-1.log` — `RESULT: PASS - submit`, 5 ASK items answered in Self-check |
 
 The gate table (log row 7, copied from `gate-feature-1.log`):
 
@@ -141,9 +144,40 @@ final gate run after this report was written are recorded in the Self-check sect
 
 ## Self-check
 
-Filled in after the run of
-`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395`; the log and exit code are in
-`submit-check-1.log` and quoted below.
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395` ->
+`RESULT: PASS - submit`, `SUBMIT_EXIT=0` (`submit-check-1.log`): commits on the branch, working tree clean, this
+report present, tests "claim-only closure", gates PASS. The five ASK items it leaves for the report, answered:
+
+- **? The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Not applicable:
+  there is no product change to revert. `git diff 8e48d6bd35..HEAD -- src include tests` is empty; the branch's only
+  commit (`10a7af432f`) adds this report. A test added now would pass on the unchanged code, i.e. the "wrong test"
+  the procedure forbids; what the procedure wants a test for — a defect — does not exist here. What was run instead
+  is the finding's own trigger, driven through `ControlRegistry::instance()->invoke`, which is the socket/menu path
+  (`probe-test-1.log`, `probe-test-2.log`, quoted in Evidence 4): refused, clips unchanged.
+- **? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
+  No test is added, so nothing to make deterministic. The probe took no timing dependency: it created one track with
+  one 3-bar MIDI clip through `Track::create` / `createClip`, set the range through `range.set`, locked the clip
+  through `EditLocks::instance().setClipLocked` (the state, not a clock), invoked the commands synchronously on the
+  test thread and compared tick spans. Both probe runs return the same three refusal lines byte for byte
+  (`probe-test-1.log` lines 38-40 vs `probe-test-2.log` lines 38-40), with `Totals: 17 passed, 0 skipped` each time.
+- **? The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+  consistent.** No change. The caller and sibling census that the verdict rests on is under "Checks the definition
+  of done asks for": two helper call sites (`ControlCommandsRange.cpp:260`, `:271`), the seven range handlers that
+  open with `beginEdit` (`:156`, `:209`, `:257`, `:268`, `:286`, `:344`, `:355`), the ripple-'others' guard
+  (`:254`), `consolidate`'s nested `clip.consolidate` (registry-checked at `ControlRegistry.cpp:483`), and the GUI
+  entry points that run the commands (`src/gui/MenuBarExtras.cpp:134`, `:136`,
+  `src/gui/tracks/FolderSummaryLane.cpp:207`).
+- **? No collateral damage: old projects and saved data still load as before, and any limit or check you added does
+  not hit other callers that legitimately exceed it.** No product file, save element or schema is touched, so a
+  project loads and saves exactly as before (`src/core/EditLocks.cpp` persistence, `<edit-locks>`, unchanged) and no
+  caller sees a new limit or check. The gates agree: `feature_check.py` -> `RESULT: PASS`, `GATE_EXIT=0` on
+  1 changed file (this report) in `gate-feature-2.log`.
+- **? If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
+  it.** `src/core/ControlCommandsRange.cpp:105-127` (`beginEdit`: `lockedTrack` at `:83-91`, refusal at `:114`,
+  before `addUndoStep` at `:123-125`), `:254` (the ripple-'others' refusal), `:260` and `:271` (the only two call
+  sites of `arrangement::deleteRange` / `cropToRange`, `src/core/ArrangementEdits.cpp:176` / `:186`), the helpers'
+  contract in `include/ArrangementEdits.h:75-80` (geometry, not policy), and the registry's own pre-handler lock
+  check at `ControlRegistry.cpp:483`. The run in Evidence 4 shows the trigger refused.
 
 ## Other findings
 
