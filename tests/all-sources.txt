@@ -3397,6 +3397,7 @@ tests/src/core/TakeLaneCompTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TakeLaneTestSupport.h
 tests/src/core/TapTempoTest.cpp
+tests/src/core/TaskCenterOwnerLifetimeTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/TelemetryTest.cpp
 tests/src/core/TelemetryTransportTest.cpp

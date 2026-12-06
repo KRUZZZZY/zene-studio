@@ -933,6 +933,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/HardwareOutputBusTest.cpp
 	# 0.5.0 theme 24: the task area's reporting API and task.* commands
 	src/core/TaskCenterTest.cpp
+	# cluster new-p9-464: an owner destroyed on its own worker forgets its jobs there, and the callbacks those jobs
+	# handed in capture the owner - they must be uncallable before forget() returns. Split out of TaskCenterTest.cpp
+	# to keep that file under the file-length ratchet.
+	src/core/TaskCenterOwnerLifetimeTest.cpp
 	# Destroying a pool drains tasks already queued behind a running task.
 	src/core/ThreadPoolTest.cpp
 	# 0.5.0 F7: surround channels, the surround panner, the downmix

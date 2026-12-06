@@ -113,7 +113,7 @@ quint64 TaskCenter::currentGeneration(const void* owner, int localId) const
 	const auto ownerIt = m_generations.find(owner);
 	if (ownerIt == m_generations.end()) { return 0; }
 	const auto taskIt = ownerIt->second.find(localId);
-	return taskIt != ownerIt->second.end() ? taskIt->second : 0;
+	return taskIt != ownerIt->second.end() ? taskIt->second.value : 0;
 }
 
 void TaskCenter::clearGeneration(const void* owner, int localId, quint64 generation)
@@ -122,26 +122,51 @@ void TaskCenter::clearGeneration(const void* owner, int localId, quint64 generat
 	auto ownerIt = m_generations.find(owner);
 	if (ownerIt == m_generations.end()) { return; }
 	auto taskIt = ownerIt->second.find(localId);
-	if (taskIt == ownerIt->second.end() || taskIt->second != generation) { return; }
+	if (taskIt == ownerIt->second.end() || taskIt->second.value != generation) { return; }
 	ownerIt->second.erase(taskIt);
 	if (ownerIt->second.empty()) { m_generations.erase(ownerIt); }
 }
 
+void TaskCenter::retireCallbacks(const void* owner)
+{
+	std::vector<std::shared_ptr<CallbackGate>> gates;
+	{
+		const std::lock_guard lock(m_generationMutex);
+		const auto ownerIt = m_generations.find(owner);
+		if (ownerIt == m_generations.end()) { return; }
+		gates.reserve(ownerIt->second.size());
+		for (const auto& generation : ownerIt->second)
+		{
+			if (generation.second.gate != nullptr) { gates.push_back(generation.second.gate); }
+		}
+	}
+	// The gates are taken outside m_generationMutex: a cancel or probe that is running holds its gate and may report
+	// back to this center, which takes the generation mutex. A gate is held on its own, never together with another.
+	for (const std::shared_ptr<CallbackGate>& gate : gates)
+	{
+		const std::lock_guard<std::recursive_mutex> lock(gate->mutex);
+		gate->retired = true;
+	}
+}
+
 TaskToken TaskCenter::begin(const void* owner, int localId, TaskSpec spec)
 {
+	// One gate per generation, made before the entry: forget() finds it here even when this begin is still queued.
+	std::shared_ptr<CallbackGate> gate = std::make_shared<CallbackGate>();
 	quint64 generation;
 	{
 		std::lock_guard lock(m_generationMutex);
 		generation = m_nextGeneration++;
-		m_generations[owner][localId] = generation;
+		m_generations[owner][localId] = Generation{generation, gate};  // the map and this begin share the gate
 	}
-	onMainThread([this, owner, localId, generation, spec = std::move(spec)]() mutable {
-		doBegin(owner, localId, generation, std::move(spec));
+	onMainThread([this, owner, localId, generation, gate, spec = std::move(spec)]() mutable {
+		doBegin(owner, localId, generation, std::move(gate), std::move(spec));
 	});
 	return TaskToken(owner, localId, generation);
 }
 
-void TaskCenter::doBegin(const void* owner, int localId, quint64 generation, TaskSpec spec)
+void TaskCenter::doBegin(const void* owner, int localId, quint64 generation, std::shared_ptr<CallbackGate> gate,
+	TaskSpec spec)
 {
 	if (generation != currentGeneration(owner, localId)) { return; }  // a newer begin() for this id has been called
 	if (Entry* stale = findActive(owner, localId))
@@ -154,6 +179,7 @@ void TaskCenter::doBegin(const void* owner, int localId, quint64 generation, Tas
 	entry.owner = owner;
 	entry.localId = localId;
 	entry.generation = generation;
+	entry.gate = std::move(gate);
 	entry.info.id = m_nextId++;
 	entry.info.kind = spec.kind;
 	entry.info.title = spec.title;
@@ -196,6 +222,7 @@ void TaskCenter::doFinish(const void* owner, int localId, quint64 generation, Ta
 	entry->info.finishedMs = now();
 	entry->cancel = nullptr;  // the job's own objects may be gone from here on
 	entry->probe = nullptr;
+	entry->gate.reset();
 	clearGeneration(owner, localId, generation);
 	trimFinished();
 	emit changed();
@@ -203,17 +230,23 @@ void TaskCenter::doFinish(const void* owner, int localId, quint64 generation, Ta
 
 void TaskCenter::forget(const void* owner)
 {
-	onMainThread([this, owner] {
-		std::vector<std::pair<int, quint64>> open;
-		for (const Entry& e : m_entries)
-		{
-			if (e.owner == owner && e.info.active()) { open.emplace_back(e.localId, e.generation); }
-		}
-		for (const auto& [localId, generation] : open)
-		{
-			doFinish(owner, localId, generation, TaskState::Cancelled, QString());
-		}
-	});
+	// Retired here, on whatever thread the owner is destroyed on: the queued cleanup below has not run yet, so until
+	// it does the entry still exists - and the callbacks it holds must not be callable any more.
+	retireCallbacks(owner);
+	onMainThread([this, owner] { doForget(owner); });
+}
+
+void TaskCenter::doForget(const void* owner)
+{
+	std::vector<std::pair<int, quint64>> open;
+	for (const Entry& e : m_entries)
+	{
+		if (e.owner == owner && e.info.active()) { open.emplace_back(e.localId, e.generation); }
+	}
+	for (const auto& [localId, generation] : open)
+	{
+		doFinish(owner, localId, generation, TaskState::Cancelled, QString());
+	}
 }
 
 std::vector<TaskInfo> TaskCenter::tasks() const
@@ -223,7 +256,19 @@ std::vector<TaskInfo> TaskCenter::tasks() const
 	for (const Entry& e : m_entries)
 	{
 		out.push_back(e.info);
-		if (e.info.state == TaskState::Running && e.probe) { out.back().progress = progressFraction(e.probe()); }
+		if (e.info.state != TaskState::Running || e.gate == nullptr) { continue; }
+		// Copies: the probe may report its own end inside the call, which drops this entry's probe and its gate.
+		const std::function<double()> probe = e.probe;
+		const std::shared_ptr<CallbackGate> gate = e.gate;
+		// Read under its gate: a forget() on another thread waits here for a probe that is running, and a probe it has
+		// already retired is not called at all - its owner is being destroyed.
+		const std::lock_guard<std::recursive_mutex> lock(gate->mutex);
+		if (gate->retired)
+		{
+			out.back().cancellable = false;  // a task whose owner is going away cannot be stopped through the list
+			continue;
+		}
+		if (probe) { out.back().progress = progressFraction(probe()); }
 	}
 	return out;
 }
@@ -242,10 +287,14 @@ int TaskCenter::idOf(const void* owner, int localId) const
 bool TaskCenter::cancel(int id)
 {
 	const auto it = std::find_if(m_entries.begin(), m_entries.end(), [id](const Entry& e) { return e.info.id == id; });
-	if (it == m_entries.end() || !it->info.active() || !it->cancel) { return false; }
+	if (it == m_entries.end() || !it->info.active() || !it->cancel || it->gate == nullptr) { return false; }
 	it->info.status = tr("Cancelling...");
 	const std::function<void()> stop = it->cancel;  // a copy: the job may report its end, and so trim the list, inside it
+	const std::shared_ptr<CallbackGate> gate = it->gate;
 	emit changed();
+	// Under the gate its owner is destroyed behind: forget() waits for this, and a callback it has retired never runs.
+	const std::lock_guard<std::recursive_mutex> lock(gate->mutex);
+	if (gate->retired) { return false; }
 	stop();
 	return true;
 }
