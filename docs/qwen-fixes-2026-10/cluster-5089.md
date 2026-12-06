@@ -74,7 +74,7 @@ FALSE-POSITIVE closes with the code and contract below.
 | failure: sharing off, a peer's start stays the peer's | `AbletonLinkInteropTest::startStaysLocalWhenNotShared` | SKIP here |
 | reconfiguration: enable/disable, `set_start_stop_sync` twice | `AbletonLinkInteropTest` (join/leave slots), `ControlLinkCommandsTest::requiredCommandsAreRegistered` | `set_start_stop_sync` round-trip measured (`logs/test-5.log`) |
 | fallback model: no action, by contract | `docs/LINK-SYNC.md:178-180`; `src/core/LinkSync.cpp:325-368` reads neither field | code + contract |
-| audio thread | no code in this cluster runs on it: `followStartStop` is UI-thread (`service()`), the fallback is UI-thread (`include/LinkSync.h:22-26`) | not applicable |
+| audio thread | no code in this cluster runs on it: `followStartStop` is UI-thread (`service()`), the fallback is UI-thread (`include/LinkSync.h:21-24`) | not applicable |
 | platforms | the fallback is the whole path for `WANT_ABLETON_LINK=OFF` (stub, `src/core/AbletonLinkSessionStub.cpp`); start/stop does not act there by the same contract | not applicable |
 
 ## Commands and exit codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/5089.r1/logs`)
