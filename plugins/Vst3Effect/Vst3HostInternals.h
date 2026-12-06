@@ -59,6 +59,14 @@ namespace lmms::vst3
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+/*! The text a plug-in wrote into a String128, as Qt sees it. Untrimmed: the host trims the
+ * parameter titles it builds from this, and a note-expression title is kept as the plug-in wrote
+ * it. The one conversion both host translation units use (Vst3Host.cpp, Vst3HostReports.cpp). */
+inline auto string128ToQString(const String128 text) -> QString
+{
+	return QString::fromUtf16(reinterpret_cast<const char16_t*>(text));
+}
+
 struct HostedPlugin::Impl
 {
 	VST3::Hosting::Module::Ptr module;

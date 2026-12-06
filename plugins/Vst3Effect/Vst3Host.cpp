@@ -116,7 +116,7 @@ void clearCallerOutputs(float* const* outputs, int count, int frames)
 
 auto fromString128(const String128 text) -> QString
 {
-	return QString::fromUtf16(reinterpret_cast<const char16_t*>(text)).trimmed();
+	return string128ToQString(text).trimmed();
 }
 
 /**

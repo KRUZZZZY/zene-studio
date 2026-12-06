@@ -133,7 +133,7 @@ void HostedPlugin::refreshNoteExpressions()
 		if (expressions->getNoteExpressionInfo(d.eventInputBusIndex, 0, i, info) != kResultOk) { continue; }
 		Impl::NoteExpression entry;
 		entry.typeId = info.typeId;
-		entry.title = QString::fromUtf16(reinterpret_cast<const char16_t*>(info.title));
+		entry.title = string128ToQString(info.title);
 		entry.parameter = info.associatedParameterId;
 		entry.hasParameter = (info.flags & NoteExpressionTypeInfo::kAssociatedParameterIDValid) != 0;
 		d.noteExpressions.push_back(entry);
