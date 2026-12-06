@@ -36,6 +36,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <limits>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -506,6 +508,19 @@ void registerLinkSetSessionTempo(ControlRegistry& registry)
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("bpm %1 is outside %2..%3")
 					.arg(requested).arg(link::MinSessionTempo).arg(link::MaxSessionTempo));
+		}
+		// At the top of the revision range no declaration by this instance can be
+		// newer than the one the session holds, so every peer would reject it and
+		// play on at the old tempo. Refused before the undo step: a step recorded
+		// for a change that did not happen is not one honest step.
+		if (!sync->sessionTempoIsDeclarable())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("the session's revision space is exhausted: the highest revision this "
+					"instance has seen is %1 (the top of the field) and its owner sorts at or above this "
+					"instance's id, so a declaration here could not be newer than the one the session "
+					"holds and every peer would reject it. The session tempo stays %2")
+					.arg(std::numeric_limits<quint32>::max()).arg(sync->sessionTempo()));
 		}
 		const double previous = sync->sessionTempo();
 		control::addUndoStep(

@@ -241,6 +241,13 @@ public:
 	void setInstanceName(const QString& name) { m_name = name; }
 
 	double sessionTempo() const;
+	/*! Whether a declaration by this instance could reach the session: it must
+	 *  be STRICTLY newer than the one the session holds, so at the top of the
+	 *  revision range only an owner id that sorts above the current declaration's
+	 *  can still declare, and only once. False is the frozen order declareTempo()
+	 *  describes: a tempo change is refused rather than applied here and left
+	 *  unpublishable. */
+	bool sessionTempoIsDeclarable() const;
 	/*! Declare a session tempo: the timeline is re-anchored so the beat count
 	 *  does not jump, the revision advances and every peer follows. This is
 	 *  also what a local `transport.set_tempo` becomes on the next service

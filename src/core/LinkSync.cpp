@@ -75,18 +75,6 @@ QString revisionOwnerFor(const LinkPeerPacket& packet)
 	return packet.revisionOwner.isEmpty() ? packet.id : packet.revisionOwner;
 }
 
-/*! The revision a local declaration takes: one past the highest this instance
- *  has seen, SATURATED at the top of the field's range instead of wrapping to
- *  zero - a wrapped revision is older than everything the session holds, so the
- *  declaration would reach nobody and the peers would disagree about the order.
- *  At the cap the (revision, owner) order in adoptionIsNewer() still separates
- *  two declarations, exactly as it separates any same-revision pair. */
-quint32 nextRevision(quint32 highestSeen)
-{
-	return highestSeen == std::numeric_limits<quint32>::max()
-		? highestSeen : static_cast<quint32>(highestSeen + 1);
-}
-
 //! Fractional part in [0, period): the phase inside one quantum.
 double wrapPhase(double beats, double period)
 {
@@ -287,14 +275,46 @@ void LinkSyncEngine::onTick()
 	service();
 }
 
+bool LinkSyncEngine::sessionTempoIsDeclarable() const
+{
+	// A declaration is published only if it is STRICTLY newer than the one the
+	// session holds, or every peer rejects it and plays on at the old tempo.
+	// Below the top of the revision field the next revision is strictly greater,
+	// so any declaration wins; AT the top it cannot advance, and only an owner id
+	// that sorts above the current declaration's can still win the
+	// (revision, owner) order - once, because after that the owner is this
+	// instance's own id and is no longer greater than itself.
+	const quint32 highest = highestSeenRevision();
+	return highest != std::numeric_limits<quint32>::max() || m_peerId > m_revisionOwner;
+}
+
 void LinkSyncEngine::declareTempo(double bpm, quint64 nowUs)
 {
+	// A declaration that is not strictly newer than the one the session holds is
+	// rejected by every peer, so applying it here would leave this instance
+	// playing a tempo nobody else plays. Refuse instead: apply nothing, and put
+	// the session's tempo back into the engine (a plain transport.set_tempo is
+	// reconciled on the next service tick this way). m_tempo is above zero
+	// whenever the order is frozen - only a declaration or an adoption, both of
+	// which set it within [MinSessionTempo, MaxSessionTempo], carries the
+	// revision that far.
+	if (!sessionTempoIsDeclarable())
+	{
+		if (m_tempo > 0.0)
+		{
+			applyTempoToEngine(m_tempo);
+		}
+		return;
+	}
 	// Re-anchor FIRST: the beats played at the old tempo must still be beats
 	// after the new one takes effect, or every peer's phase jumps by the
 	// difference (file header, point 2).
+	const quint32 highest = highestSeenRevision();
 	rebase(nowUs);
 	m_tempo = std::clamp(bpm, link::MinSessionTempo, link::MaxSessionTempo);
-	m_revision = nextRevision(highestSeenRevision());
+	// Below the top the next revision wins outright; AT it, only the owner
+	// sessionTempoIsDeclarable() just accepted can (the revision cannot advance).
+	m_revision = highest == std::numeric_limits<quint32>::max() ? highest : highest + 1;
 	m_revisionOwner = m_peerId;
 	m_tempoIsLocal = true;
 	applyTempoToEngine(m_tempo);
