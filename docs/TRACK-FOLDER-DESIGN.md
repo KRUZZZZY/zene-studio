@@ -590,9 +590,10 @@ Two residuals, both stated rather than fixed:
   `channelInputLatency` returning the folder channel's `inputLatencyFrames` does), which is correct
   behaviour and is the same thing that happens today when two tracks share a mixer channel;
 * `LatencyCompensation::MaxFrames` is 16384 frames (`include/LatencyCompensation.h:57`) and the
-  delay is clamped, with `updateLatencyCompensation()` tracking `clamped` so `totalLatencyFrames()`
-  reports only what the graph can honour (`Mixer.cpp:1573-1586`). A folder whose chain exceeds the
-  clamp inherits that bound; it does not add one.
+  delay is clamped, with `updateLatencyCompensation()` tracking `clamped` for `pdc.report` (cluster
+  new-p8-167: the clamp shortens the delay a path is GIVEN, so `totalLatencyFrames()` keeps reporting
+  the graph's actual latency — the last path's, which a clamp cannot lower). A folder whose chain
+  exceeds the clamp inherits that bound; it does not add one.
 
 **UNVERIFIED — and it is the honest state of this answer.** No render was made; the whole of §5.3 is
 read from the code, not measured. What would settle it, exactly:

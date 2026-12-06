@@ -1358,11 +1358,17 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   - Between a plug-in's change and the next poll the alignment is the old one (up to 100 ms for CLAP and
     VST3, 500 ms for LV2); a change is a step, not a cross-fade, as every PDC change is here.
   - An instrument latency above the delay lines' capacity (`LatencyCompensation::MaxFrames`, 16384
-    frames) is clamped like a chain's, and the published total says so, but no warning is logged for an
-    instrument (the once-only warning lives in `EffectChain::refreshLatency`, which an instrument is not
+    frames) is clamped like a chain's - the paths that have to wait for the instrument are delayed by at
+    most the capacity, and `pdc.report`'s `delay_line_clamped` says so - but the instrument's own path
+    still arrives at its full latency, so the published total reports that later onset. *(Corrected
+    2026-12, cluster new-p8-167: the total used to be capped at 16384 and so understated the graph by the
+    clamped-away remainder; the clamp shortens the delay a path is given, never the latency a path
+    already has.)* No warning is logged for an instrument (the once-only warning lives in
+    `EffectChain::refreshLatency`, which an instrument is not
     part of). *(Measured 2026-10-19, Q050-169: `InstrumentLatencyPdcTest::instrumentLatencyAboveTheCapacityIsClampedAndDiagnosed`
-    reports 17000 frames, sees the reference delayed by only 16384 and `pdc.report`'s `delay_line_clamped`
-    set, with no capacity warning.)*
+    reports `OverCapacityLatency` frames (20000), sees the reference delayed by only 16384 and `pdc.report`'s
+    `delay_line_clamped` set, with no capacity warning; re-measured 2026-12, cluster new-p8-167: the published
+    total is that later onset, 20000.)*
   - Only the native CLAP, VST3 and LV2 instrument hosts report, so those three are the supported
     instrument hosts for delay compensation. Built-in instruments report 0 (none is latent). The
     out-of-process, VST2 (Vestige) and Carla paths are unsupported for delay compensation, not for

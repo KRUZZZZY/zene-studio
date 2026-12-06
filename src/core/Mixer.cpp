@@ -2492,15 +2492,19 @@ void Mixer::updateLatencyCompensation()
 		+ std::max(0, m_mixerChannels[0]->m_postInserts.chain().latencyFrames())  // 0.5.0 MX-082
 		+ hardwareio::insertLatency( *m_mixerChannels[0] );
 	const int alignment = m_latencyInputScratch[0];
-	// The alignment point is realised by delaying the earlier paths; no path
-	// can be delayed by more than the ring capacity, so a clamped alignment
-	// cannot be honoured. Publish what the graph can actually apply, keeping
-	// the master chain's own (always applied) latency on top. At or below the
-	// cap this is the exact requested value.
+	// The alignment point is realised by DELAYING the earlier paths; the path
+	// that is already that late needs no delay, so no clamp can move it. A
+	// clamped edge therefore arrives EARLY (its own latency plus the applied
+	// cap, short of the alignment) and shortens no path: the graph's latency
+	// is the LAST path to arrive, which is the alignment point itself,
+	// keeping the master chain's own (always applied) latency on top.
+	// Publishing min(alignment, cap) understated that by the clamped-away
+	// remainder - a path that reports more than the cap really arrives at its
+	// own figure while the report said only the cap - and the number is what a
+	// null test's shift and a render's skip are set from. `clamped` stays the
+	// mixer's own verdict on the delays the graph could not apply.
 	m_latencyCompensationClamped.store(clamped, std::memory_order_relaxed);
-	m_totalLatencyFrames.store(
-		(clamped ? std::min(alignment, cap) : alignment) + masterChain,
-		std::memory_order_relaxed);
+	m_totalLatencyFrames.store(alignment + masterChain, std::memory_order_relaxed);
 }
 
 

@@ -646,13 +646,15 @@ public:
 	void masterMix( SampleFrame* _buf );
 
 	//! PDC (#605): total latency from a source entering the mixer to the
-	//! master output. A null test shifts its dry reference by this amount.
-	//! When a requested alignment exceeds what the delay lines can apply
-	//! (LatencyCompensation::MaxFrames) the value is clamped to that bound, so
-	//! it never advertises a compensation the graph cannot honour; the
+	//! master output - the LAST path to arrive, i.e. the master channel's
+	//! alignment point plus its own always-applied chain. A compensation delay
+	//! above what the delay lines can apply (LatencyCompensation::MaxFrames) is
+	//! clamped, which makes THAT path arrive EARLY and never lengthens the
+	//! graph, so the total stays the alignment point: it is the alignment that
+	//! limits what the graph can honour, not the graph's latency
+	//! (latencyCompensationClamped() is the report of the clamped delays). The
 	//! exceeding chain reports the shortfall once on the control thread
-	//! (EffectChain::refreshLatency). At or below the bound this is the exact
-	//! requested value.
+	//! (EffectChain::refreshLatency).
 	int totalLatencyFrames() const
 	{
 		return m_totalLatencyFrames.load(std::memory_order_relaxed);
