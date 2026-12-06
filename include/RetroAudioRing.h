@@ -197,9 +197,12 @@ public:
 	//! retry budget (counted in refusedSnapshots()). Safe to call with or
 	//! without a snapshot in flight.
 	//!
-	//! When \a overwrittenOut is not null it receives the overwrite count this
-	//! call reports for the window it returns - the count that the copied frames
-	//! are paired with, so a caller never has to read the counter separately.
+	//! When \a overwrittenOut is not null it receives the overwrite count of the
+	//! window this call returns, read inside the same validated region as the
+	//! frames: a period that publishes between the count and the frames changes
+	//! the sequence, the attempt is refused, and the retry reads both again. The
+	//! caller therefore never has to read the counter separately (Luna cluster
+	//! new-p14-242).
 	std::size_t copyOut(SampleFrame* dst, std::size_t maxFrames,
 		std::uint64_t* overwrittenOut = nullptr) noexcept
 	{
@@ -207,18 +210,22 @@ public:
 		{
 			return 0;
 		}
-		// The count the copy reports, taken before the frames the way the
-		// capture has always taken it (Luna cluster 4901).
-		const auto overwritten = m_overwritten.load(std::memory_order_relaxed);
-		if (overwrittenOut != nullptr)
-		{
-			*overwrittenOut = overwritten;
-		}
 
 		for (int attempt = 0; attempt < kSnapshotAttempts; ++attempt)
 		{
 			const auto sequence = m_sequence.load(std::memory_order_acquire);
 			if ((sequence & 1u) != 0u) { continue; }  // the producer is writing
+
+			// The count belongs to the window THIS attempt copies, so it is read
+			// after the odd check and before the head: a period that publishes
+			// here is caught by the sequence re-check below, and the retry reads
+			// the count and the frames again. Reading it before the loop pairs a
+			// newer window with an older count (Luna cluster new-p14-242).
+			const auto overwritten = m_overwritten.load(std::memory_order_relaxed);
+			if (overwrittenOut != nullptr)
+			{
+				*overwrittenOut = overwritten;
+			}
 #ifdef LMMS_TESTING
 			notifyCopyTestHook();  // a test may publish here, between count and frames
 #endif
