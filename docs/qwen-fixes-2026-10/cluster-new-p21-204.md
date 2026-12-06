@@ -97,7 +97,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-204.r1/logs`
 | Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-204` | `gate-2-submit-check.log` | 0 (table below) |
 
 The four family failures are pre-existing and unrelated to this unit; the same four fail in both
-runs, and no source changed between them: `malletsVoiceLimitIsEnforcedPerInstrument`,
+runs, and no product source changed between them (only the temporary probe in the test file was
+added and then reverted): `malletsVoiceLimitIsEnforcedPerInstrument`,
 `malletsVoiceLimitSurvivesDeviceChange` and `slice8PluginsAreLiveAndExact` (the build tree has no
 `thirdparty/stk-rawwaves/*.raw`), and `nonRealtimeLadspaEffectsAreInvalid` (the SWH
 `decimator_1202` fixture is not built). The two skips are pre-existing (`Sf2Player` is not built
