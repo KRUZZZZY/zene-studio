@@ -93,8 +93,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-204.r1/logs`
 | Clean rebuild | `cmake --build build --target PluginPortsMigrationTest -j4` | `build-3.log` | 0 |
 | Clean run, the matrix-dialog slot alone | from `build/tests`: `./PluginPortsMigrationTest ladspaEffectSurvivesFailedInstantiationsDuringSampleRateChange` | `test-3-clean-slot.log` | 0 (PASS) |
 | Clean run, whole family | from `build/tests`: `ctest -R '^PluginPortsMigrationTest$' --output-on-failure` | `test-4-family.log` | 8 (100 passed, 4 failed, 2 skipped) |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1-feature-check.log` | see Gates below |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-204` | `gate-2-submit-check.log` | see Gates below |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1-feature-check.log` | 0 (table below) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-204` | `gate-2-submit-check.log` | 0 (table below) |
 
 The four family failures are pre-existing and unrelated to this unit; the same four fail in both
 runs, and no source changed between them: `malletsVoiceLimitIsEnforcedPerInstrument`,
@@ -119,8 +119,16 @@ in this configuration). The LADSPA dialog slots pass.
 | file-length | PASS, "no new item in your files" |
 | RESULT | PASS |
 
-The completion check (`submit_check.py new-p21-204`) is recorded in `gate-2-submit-check.log` in
-the log folder with its unpiped exit code.
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-204 > gate-2-submit-check.log 2>&1; echo EXIT=$?` — **EXIT 0**:
+
+| Check | Row |
+| --- | --- |
+| commits on the branch | PASS |
+| working tree clean | PASS |
+| report `docs/qwen-fixes-2026-10/cluster-new-p21-204.md` | PASS |
+| tests added or changed | PASS, claim-only closure |
+| gates (feature_check.py) | PASS |
+| RESULT | PASS - submit |
 
 ## Other findings (not fixed here)
 
