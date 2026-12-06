@@ -41,6 +41,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -200,6 +201,18 @@ QString loadByName(const QString& target, const QString& name)
 			{QStringLiteral("device"), device.toObject().value(QStringLiteral("id")).toString()}}).result.value(QStringLiteral("id")).toString();
 	}
 	return QString();
+}
+
+//! Whether this build has the console module, the device mixer.console_apply places (tests/CMakeLists.txt makes
+//! DeviceDspTest depend on the console target, so a case that needs it can require it instead of skipping).
+bool consoleAvailable()
+{
+	for (const QJsonValue& device : run(QStringLiteral("plugin.list"), {{QStringLiteral("kind"), QStringLiteral("effect")}})
+		.result.value(QStringLiteral("devices")).toArray())
+	{
+		if (device.toObject().value(QStringLiteral("name")).toString() == QLatin1String("console")) { return true; }
+	}
+	return false;
 }
 
 void set(const QString& target, const QString& plugin, const char* name, double value)
@@ -500,6 +513,11 @@ private slots:
 	//! used to pass the 0..100 check and reach the consoles. It is refused as InvalidArgs, and the
 	//! console already on a channel keeps its drive.
 	void aNaNDriveIsRefusedAndChangesNothing();
+
+	//! Cluster 5642: a console that cannot be built on a LATER channel fails the whole apply - the reply used to
+	//! claim success with a lower 'added' and no word about the channel - and the consoles the same call already
+	//! placed are taken back, so nothing half-applied stays.
+	void aFailedConsoleFailsTheApplyAndPlacesNothing();
 	void combFeedbackFractionalHalfDelay(); void combFeedbackFractionalQuarterDelay(); void combFeedbackFractionalThreeQuarterDelay(); void combFeedbackIntegerDelayUnchanged(); void combFeedfwdFractionalHalfDelay();
 	void allpassFractionalHalfDelay(); void combFeedbackDualtapFractionalDelays(); void combFeedbackSubSampleClampedToOne(); void combFeedbackReconfiguredFractionalDelay(); void combFeedbackFractionalFeedbackPath();
 	void combFeedfwdFractionalDelays(); void allpassFractionalDelays(); void combFeedbackRingWrapRamp(); void combFeedfwdRingWrapRamp();

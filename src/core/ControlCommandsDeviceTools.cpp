@@ -290,23 +290,35 @@ ControlResult removeConsoles()
 }
 
 //! A console added to every channel without one (from @a state); the changes @a args makes to the
-//! ones already there gathered in @a writes. The channels a console was added to.
-int placeConsoles(const QJsonObject& args, const QString& state, std::vector<std::pair<AutomatableModel*, float>>* writes)
+//! ones already there gathered in @a writes, and the number placed in @a added. False, with @a error
+//! set, when a channel's console could not be built: the caller reports that failure (the registry's
+//! failed-edit rollback then takes back the consoles this call already placed) instead of counting the
+//! channel as one that needed none (cluster 5642).
+bool placeConsoles(const QJsonObject& args, const QString& state,
+	std::vector<std::pair<AutomatableModel*, float>>* writes, int* added, ControlResult* error)
 {
-	int added = 0;
-	ControlResult error;
 	for (int i = 0; i < Engine::mixer()->numChannels(); ++i)
 	{
 		MixerChannel* channel = Engine::mixer()->mixerChannel(i);
+		const QString id = channelIdOf(channel);
 		const std::vector<Effect*> consoles = consolesOn(channel->m_fxChain);
 		for (Effect* console : consoles)
 		{
 			const auto more = consoleWrites(console, args);
 			writes->insert(writes->end(), more.begin(), more.end());
 		}
-		if (consoles.empty() && !recreateDevices(channelChain(channelIdOf(channel)), {state}, -1, &error).isEmpty()) { ++added; }
+		if (!consoles.empty()) { continue; }
+		ControlResult why;
+		if (!recreateDevices(channelChain(id), {state}, -1, &why).isEmpty()) { ++*added; continue; }
+		// An empty result is a console this channel did not get - the rebuild either said why or could not find
+		// the channel at all - and counting it as a channel that needed none is how the apply claimed a success
+		// it did not have.
+		const QString reason = why.errorMessage.isEmpty() ? QStringLiteral("the engine did not build it") : why.errorMessage;
+		*error = ControlResult::failure(why.ok ? ControlErrorKind::Refused : why.errorKind,
+			QStringLiteral("the console could not be built on %1: %2").arg(id, reason));
+		return false;
 	}
-	return added;
+	return true;
 }
 
 ControlResult consoleApply(const QJsonObject& args)
@@ -322,7 +334,8 @@ ControlResult consoleApply(const QJsonObject& args)
 	ControlResult error;
 	if (!consoleTemplate(args, &state, &error)) { return error; }
 	std::vector<std::pair<AutomatableModel*, float>> writes;
-	const int added = placeConsoles(args, state, &writes);
+	int added = 0;
+	if (!placeConsoles(args, state, &writes, &added, &error)) { return error; }
 	const int changed = writeModelsRecorded(writes);
 	if (added > 0 || changed > 0) { Engine::getSong()->setModified(); }
 	return ControlResult::success({{QStringLiteral("added"), added}, {QStringLiteral("changed"), changed},

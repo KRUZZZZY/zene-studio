@@ -395,3 +395,42 @@ void DeviceDspTest::aNaNDriveIsRefusedAndChangesNothing() {
 		{{QStringLiteral("drive"), std::numeric_limits<double>::quiet_NaN()}}).ok);
 	for (int i = 0; i < fresh; ++i) { QCOMPARE(consolesOn(i), 0); }
 }
+
+//! Cluster 5642: a console that cannot be built on a LATER channel fails the whole apply instead of being counted
+//! as a channel that needed none, and the consoles the same call already placed are taken back (the registry's
+//! failed-edit rollback), so nothing half-applied stays in the project.
+void DeviceDspTest::aFailedConsoleFailsTheApplyAndPlacesNothing() {
+	QVERIFY2(consoleAvailable(), "the console fixture must be built: tests/CMakeLists.txt makes this test depend on it");
+	QVERIFY(run(QStringLiteral("project.new")).ok);
+	while (Engine::mixer()->numChannels() <= 3) { Engine::mixer()->createChannel(); }
+	const int channels = Engine::mixer()->numChannels();
+	for (int i = 0; i < channels; ++i) { chainOf(i).clear(); }
+	ProjectJournal* journal = Engine::projectJournal();
+	const int depthBefore = journal->undoDepth();
+
+	// Arm the engine's model-registration refusal - the seam a REBUILT device fails at - when channel 0's console
+	// is appended, so that console is built and every later channel's cannot be. Deterministic: the append of the
+	// first console IS the trigger, so no timing, sleep or thread is involved.
+	bool refusalArmed = false;
+	const auto connection = QObject::connect(&chainOf(0), &Model::dataChanged, &chainOf(0), [&refusalArmed]() {
+		if (refusalArmed) { return; }
+		refusalArmed = true;
+		Engine::audioEngine()->setAutomatableModelRegistrationFailureForTest(true);
+	});
+	const auto disarm = qScopeGuard([&refusalArmed, connection]() {
+		QObject::disconnect(connection);
+		if (refusalArmed) { Engine::audioEngine()->setAutomatableModelRegistrationFailureForTest(false); }
+	});
+
+	const ControlResult applied = run(QStringLiteral("mixer.console_apply"), {{QStringLiteral("drive"), 30.0}});
+
+	QVERIFY2(!applied.ok, qPrintable(QStringLiteral("a console that could not be built on %1 was reported as SUCCESS "
+		"with added=%2 of %3 channels").arg(ch(1)).arg(applied.result.value(QStringLiteral("added")).toInt())
+		.arg(channels)));
+	QVERIFY2(refusalArmed, "the seam never armed: channel 0's console was not appended, so this case proves nothing");
+	QCOMPARE(applied.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(applied.errorMessage.contains(ch(1)),
+		qPrintable(QStringLiteral("the refusal does not say which channel failed: ") + applied.errorMessage));
+	for (int i = 0; i < channels; ++i) { QCOMPARE(consolesOn(i), 0); }
+	QCOMPARE(journal->undoDepth(), depthBefore);
+}
