@@ -82,6 +82,69 @@ CatalogueState& catalogueState()
 	return state;
 }
 
+//! What the last published catalogue holds at \a index.
+enum class PublishedId
+{
+	Unpublished,  //!< nothing was published yet: an id carries no listing claim
+	Missing,      //!< the catalogue was published, but it did not reach \a index
+	Device,       //!< *entry is the device the listing named there
+};
+
+//! Reads the published catalogue at \a index; \a count receives the published
+//! size, so a refusal can say how many devices the listing named.
+PublishedId publishedIdAt(int index, ControlDeviceEntry* entry, int* count)
+{
+	std::lock_guard<std::mutex> lock(catalogueStateMutex());
+	const CatalogueState& state = catalogueState();
+	*count = state.publishedEntries.size();
+	if (!state.published) { return PublishedId::Unpublished; }
+	if (index < 0 || index >= state.publishedEntries.size()) { return PublishedId::Missing; }
+	*entry = state.publishedEntries.at(index);
+	return PublishedId::Device;
+}
+
+//! True when \a a and \a b name the same device. The display name, the kind and
+//! `loadable` are things a listing reports ABOUT a device and may be reported
+//! differently without the device changing, so they are not identity: an index
+//! that still holds its device keeps resolving.
+bool sameDevice(const ControlDeviceEntry& a, const ControlDeviceEntry& b)
+{
+	return a.format == b.format && a.name == b.name && a.file == b.file && a.label == b.label
+		&& a.uri == b.uri && a.className == b.className && a.component == b.component
+		&& a.vst2Id == b.vst2Id;
+}
+
+//! False (and *error set) when \a id no longer names, in \a current, the device
+//! the surface published at \a index - the stale-id refusal of cluster
+//! new-p9-80. True when a dev-<n> still holds its device, or when nothing has
+//! been published (an id a script or an interface action names on its own).
+bool idMatchesPublishedCatalogue(const QString& id, int index, const ControlDeviceEntry& current,
+	ControlResult* error)
+{
+	ControlDeviceEntry listed;
+	int listedCount = 0;
+	switch (publishedIdAt(index, &listed, &listedCount))
+	{
+	case PublishedId::Unpublished:
+		return true;
+	case PublishedId::Missing:
+		*error = ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("'%1' is not in the device catalogue plugin.list last published "
+				"(it named %2 devices): the catalogue changed - call plugin.list again and load "
+				"the id it returns").arg(id).arg(listedCount));
+		return false;
+	case PublishedId::Device:
+		break;
+	}
+	if (sameDevice(listed, current)) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("'%1' names '%2' (%3) in the device catalogue plugin.list last published "
+			"and names '%4' (%5) now: the catalogue changed since that listing - call plugin.list "
+			"again and load the id it returns")
+			.arg(id, listed.name, listed.format, current.name, current.format));
+	return false;
+}
+
 QString ladspaKeyName(const ladspa_key_t& key)
 {
 	return key.first + QLatin1Char('|') + key.second;
@@ -279,6 +342,12 @@ bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index,
 				.arg(id).arg(catalogue.size()));
 		return false;
 	}
+	// The catalogue is rebuilt per query, so index n can point at another device
+	// after the plug-in directory changes. Every dev-<n> consumer resolves here
+	// (plugin.load, plugin.organise, the rack, track presets, Lua, the effect
+	// rack), so the refusal belongs here: an id that moved is refused, never
+	// loaded as the device that took its place.
+	if (!idMatchesPublishedCatalogue(id, wanted, catalogue.at(wanted), error)) { return false; }
 	*entry = catalogue.at(wanted);
 	*index = wanted;
 	return true;
