@@ -307,14 +307,16 @@ void MidiClipView::constructContextMenu( QMenu * _cm )
 
 	if (canMergeSelection(getClickedClips()))
 	{
-		_cm->addAction(
+		auto mergeAction = _cm->addAction(
 			embed::getIconPixmap("edit_merge"),
-			tr("Merge Selection"),
-			[this]() { mergeClips(getClickedClips()); }
-		);
+			tr("Merge Selection") );
+		connect( mergeAction, &QAction::triggered, this,
+			[this]() { mergeClips(getClickedClips()); } );
 	}
 
-	_cm->addAction(embed::getIconPixmap("clear_notes_out_of_bounds"), tr("Clear notes out of bounds"), [this]() { bulkClearNotesOutOfBounds(getClickedClips()); });
+	auto clearOutOfBoundsAction = _cm->addAction(embed::getIconPixmap("clear_notes_out_of_bounds"), tr("Clear notes out of bounds"));
+	connect( clearOutOfBoundsAction, &QAction::triggered, this,
+		[this]() { bulkClearNotesOutOfBounds(getClickedClips()); } );
 
 	if (!isBeat)
 	{
@@ -336,10 +338,11 @@ void MidiClipView::constructContextMenu( QMenu * _cm )
 	_cm->addSeparator();
 	if (m_clip->linkId() > 0)
 	{
-		_cm->addAction(embed::getIconPixmap("edit_copy"), tr("Make Unique"), [this]() {
+		auto makeUniqueAction = _cm->addAction(embed::getIconPixmap("edit_copy"), tr("Make Unique"));
+		connect( makeUniqueAction, &QAction::triggered, this, [this]() {
 			ControlRegistry::instance()->invoke(QStringLiteral("clip.link_make_unique"),
 				{{QStringLiteral("clip"), control::cliplink::clipIdOf(m_clip)}});
-		});
+		} );
 	}
 
 	_cm->addAction( embed::getIconPixmap( "reload" ), tr( "Reset name" ),

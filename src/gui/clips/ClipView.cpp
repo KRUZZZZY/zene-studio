@@ -34,6 +34,7 @@
 #include <cassert>
 
 #include <QMenu>
+#include <QPointer>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSet>
@@ -1164,39 +1165,48 @@ void ClipView::contextMenuEvent( QContextMenuEvent * cme )
 		return;
 	}
 
-	QMenu contextMenu( this );
+	// new-p9-9: the menu must not be a child of this view. exec() runs a nested
+	// loop; deleting the view (a project load) would destroy a parented stack
+	// menu underneath exec(). An unparented stack menu dies exactly once at
+	// scope exit, and the view's destroyed() closes it to end the loop.
+	QMenu contextMenu;
+	const QPointer<ClipView> guard( this );
+	connect( this, &QObject::destroyed, &contextMenu, &QMenu::close );
 
 	if( fixedClips() == false && !EditLocks::instance().locks(m_clip) )
 	{
-		contextMenu.addAction(
+		auto removeAction = contextMenu.addAction(
 			embed::getIconPixmap( "cancel" ),
 			individualClip
 				? tr("Delete (middle mousebutton)")
-				: tr("Delete selection (middle mousebutton)"),
+				: tr("Delete selection (middle mousebutton)") );
+		connect( removeAction, &QAction::triggered, this,
 			[this](){ contextMenuAction( ContextMenuAction::Remove ); } );
 
 		contextMenu.addSeparator();
 
-		contextMenu.addAction(
+		auto cutAction = contextMenu.addAction(
 			embed::getIconPixmap( "edit_cut" ),
 			individualClip
 				? tr("Cut")
-				: tr("Cut selection"),
+				: tr("Cut selection") );
+		connect( cutAction, &QAction::triggered, this,
 			[this](){ contextMenuAction( ContextMenuAction::Cut ); } );
 	}
 
-	contextMenu.addAction(
+	auto copyAction = contextMenu.addAction(
 		embed::getIconPixmap( "edit_copy" ),
 		individualClip
 			? tr("Copy")
-			: tr("Copy selection"),
+			: tr("Copy selection") );
+	connect( copyAction, &QAction::triggered, this,
 		[this](){ contextMenuAction( ContextMenuAction::Copy ); } );
 
 	auto pasteAction = contextMenu.addAction(
 		embed::getIconPixmap("edit_paste"),
-		tr("Paste"),
-		[this](){ contextMenuAction(ContextMenuAction::Paste); }
-	);
+		tr("Paste") );
+	connect( pasteAction, &QAction::triggered, this,
+		[this](){ contextMenuAction(ContextMenuAction::Paste); } );
 
 	pasteAction->setEnabled(
 		Clipboard::hasFormat(Clipboard::MimeType::StringPair) && getTrackView()->getTrackContentWidget()
@@ -1206,21 +1216,21 @@ void ClipView::contextMenuEvent( QContextMenuEvent * cme )
 
 	contextMenu.addSeparator();
 
-	contextMenu.addAction(
+	auto muteAction = contextMenu.addAction(
 		embed::getIconPixmap( "muted" ),
 		(individualClip
 			? tr("Mute/unmute (<%1> + middle click)")
-			: tr("Mute/unmute selection (<%1> + middle click)")).arg(UI_CTRL_KEY),
+			: tr("Mute/unmute selection (<%1> + middle click)")).arg(UI_CTRL_KEY) );
+	connect( muteAction, &QAction::triggered, this,
 		[this](){ contextMenuAction( ContextMenuAction::Mute ); } );
 
 	contextMenu.addSeparator();
 
-	QMenu colorMenu (tr("Clip color"), this);
-	colorMenu.setIcon(embed::getIconPixmap("colorize"));
-	colorMenu.addAction(tr("Change"), this, SLOT(selectColor()));
-	colorMenu.addAction(tr("Reset"), this, SLOT(resetColor()));
-	colorMenu.addAction(tr("Pick random"), this, SLOT(randomizeColor()));
-	contextMenu.addMenu(&colorMenu);
+	// Heap submenu owned by the (stack) menu: deleted exactly once with it.
+	auto* colorMenu = contextMenu.addMenu(embed::getIconPixmap("colorize"), tr("Clip color"));
+	colorMenu->addAction(tr("Change"), this, SLOT(selectColor()));
+	colorMenu->addAction(tr("Reset"), this, SLOT(resetColor()));
+	colorMenu->addAction(tr("Pick random"), this, SLOT(randomizeColor()));
 
 	contextMenu.addAction(
 		m_clip->getAutoResize() ? embed::getIconPixmap("auto_resize_disable") : embed::getIconPixmap("auto_resize"),
@@ -1231,6 +1241,13 @@ void ClipView::contextMenuEvent( QContextMenuEvent * cme )
 	constructContextMenu( &contextMenu );
 
 	contextMenu.exec( QCursor::pos() );
+
+	// The view may have been deleted while exec() ran (destroyed() closed the
+	// menu); touching a member would be use-after-free, so just return.
+	if( !guard )
+	{
+		return;
+	}
 }
 
 // This method processes the actions from the context menu of the Clip View.

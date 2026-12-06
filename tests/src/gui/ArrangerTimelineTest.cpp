@@ -50,6 +50,7 @@
 #include <QMenu>
 #include <QRegularExpression>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QImage>
 #include <QPainter>
 #include <QScrollBar>
@@ -300,6 +301,11 @@ private slots:
 	//! Hidden rows keep QWidget height, but must not claim hit-test space in the arranger.
 	void hiddenTrackRowsDoNotClaimHitTestSpace();
 
+	//! new-p9-9: the clip context menu runs a nested event loop (exec); deleting its view
+	//! from inside that loop (a project load) must end the menu instead of deleting the
+	//! stack menu out from under exec().
+	void aClipContextMenuSurvivesItsViewBeingDeleted();
+
 	//! One Delete gesture over a selection is one undo step, even though each clip removal journals its track.
 	void deletingAClipSelectionCreatesOneUndoStep();
 
@@ -435,6 +441,41 @@ private:
 	SongEditor* m_editor = nullptr;
 	Track* m_track = nullptr;
 };
+
+void ArrangerTimelineTest::aClipContextMenuSurvivesItsViewBeingDeleted()
+{
+	Clip* clip = clipAt(m_track, 0, Bar);
+	QCoreApplication::processEvents();
+	ClipView* view = viewOf(clip);
+	QVERIFY(view != nullptr);
+	QPointer<ClipView> guard(view);
+	bool menuFound = false;
+	bool menuParentedToView = true;
+	QTimer::singleShot(0, view, [view, &menuFound, &menuParentedToView] {
+		QMenu* menu = nullptr;
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<QMenu*>(widget);
+			if (candidate != nullptr && candidate->isVisible()) { menu = candidate; break; }
+		}
+		if (menu == nullptr) { return; }
+		menuFound = true;
+		menuParentedToView = (menu->parentWidget() == view);
+		if (qEnvironmentVariableIsSet("NEW_P9_9_PROOF_PNG"))
+		{
+			menu->grab().save(qEnvironmentVariable("NEW_P9_9_PROOF_PNG"));
+		}
+		view->getTrackView()->getTrackContentWidget()->removeClipView(view);
+		delete view;
+	});
+	const QPoint at = view->rect().center();
+	QContextMenuEvent event(QContextMenuEvent::Mouse, at, view->mapToGlobal(at));
+	QCoreApplication::sendEvent(view, &event);
+	QVERIFY2(menuFound, "the clip context menu never opened");
+	QVERIFY2(!menuParentedToView, "the open menu was a child of the view, so deleting the view deletes the menu");
+	QVERIFY2(guard.isNull(), "the view was not deleted while its menu was open");
+	QVERIFY(viewOf(clip) == nullptr);
+}
 
 #include "ArrangerTimelineTestParts1.h"
 #include "ArrangerTimelineTestParts2.h"
