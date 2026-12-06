@@ -61,7 +61,9 @@ QJsonObject peerJson(const link::LinkPeerView& peer)
 	object.insert(QStringLiteral("id"), peer.id);
 	object.insert(QStringLiteral("name"), peer.name);
 	object.insert(QStringLiteral("tempo"), peer.tempo);
-	object.insert(QStringLiteral("revision"), static_cast<int>(peer.revision));
+	// A quint32 as a JSON number, not narrowed to `int`: link.get_state reports
+	// the revision the wire carries, and that can be past 2^31 (LinkSyncWire.cpp).
+	object.insert(QStringLiteral("revision"), static_cast<double>(peer.revision));
 	object.insert(QStringLiteral("quantum"), peer.quantum);
 	object.insert(QStringLiteral("playing"), peer.playing);
 	object.insert(QStringLiteral("age_ms"), static_cast<double>(peer.ageMs));
@@ -146,7 +148,7 @@ QJsonObject linkStateJson()
 		QJsonArray{link::MinQuantum, link::DefaultQuantum, link::MaxQuantum});
 	result.insert(QStringLiteral("start_stop_sync"), report.startStopSync);
 	result.insert(QStringLiteral("session_tempo"), report.sessionTempo);
-	result.insert(QStringLiteral("session_revision"), static_cast<int>(report.revision));
+	result.insert(QStringLiteral("session_revision"), static_cast<double>(report.revision));
 	result.insert(QStringLiteral("session_revision_owner"), report.revisionOwner);
 	result.insert(QStringLiteral("tempo_is_local"), report.tempoIsLocal);
 	result.insert(QStringLiteral("beat"), report.beat);

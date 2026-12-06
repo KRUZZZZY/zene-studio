@@ -302,6 +302,12 @@ src/core/ControlPathRulesTest.cpp
 	# the model's own arithmetic - the revision total order and the phase a
 	# peer's announcement implies. docs/LINK-SYNC.md.
 	src/core/ControlLinkCommandsTest.cpp
+	# The revision field's range and the counter behind it, split out of the
+	# binary above for the file-length ratchet (Gate 7): a revision past 2^31
+	# crosses the wire intact, the field refuses what it cannot represent
+	# instead of clamping it to zero, and the counter saturates rather than
+	# wrapping (cluster 5094).
+	src/core/LinkRevisionRangeTest.cpp
 	# The project-asset reference group (feature row 38: project collection /
 	# archive, hashing, relink): the three ids with their schemas and their
 	# mutating flags, the three A16 contract rows, the missing-asset DETECTION
@@ -9511,8 +9517,10 @@ set_tests_properties(SampleClipStretchTest SampleClipRubberBandTest SampleClipWa
 # test proves THAT model - its packet codec, revision order and peer table - and those
 # assertions mean nothing for the real Ableton Link backend, which became the default
 # when the library was vendored (WF-051). The Ableton backend has its own proof:
-# AbletonLinkSessionTest and AbletonLinkInteropTest below.
-set_tests_properties(ControlLinkCommandsTest PROPERTIES
+# AbletonLinkSessionTest and AbletonLinkInteropTest below. LinkRevisionRangeTest is
+# the companion binary the file-length ratchet moved the revision-range cases into:
+# same model, same pin.
+set_tests_properties(ControlLinkCommandsTest LinkRevisionRangeTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ZENE_LINK_BACKEND=zene-link-style")
 # Ableton Link joins the multicast group 224.76.78.75:20808, which is shared state by
 # design: a Link participant in a concurrently running test is a legitimate peer, so

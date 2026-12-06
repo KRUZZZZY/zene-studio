@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -72,6 +73,18 @@ constexpr quint64 MaxTransitAgeUs = static_cast<quint64>(link::PeerTimeoutMs) * 
 QString revisionOwnerFor(const LinkPeerPacket& packet)
 {
 	return packet.revisionOwner.isEmpty() ? packet.id : packet.revisionOwner;
+}
+
+/*! The revision a local declaration takes: one past the highest this instance
+ *  has seen, SATURATED at the top of the field's range instead of wrapping to
+ *  zero - a wrapped revision is older than everything the session holds, so the
+ *  declaration would reach nobody and the peers would disagree about the order.
+ *  At the cap the (revision, owner) order in adoptionIsNewer() still separates
+ *  two declarations, exactly as it separates any same-revision pair. */
+quint32 nextRevision(quint32 highestSeen)
+{
+	return highestSeen == std::numeric_limits<quint32>::max()
+		? highestSeen : static_cast<quint32>(highestSeen + 1);
 }
 
 //! Fractional part in [0, period): the phase inside one quantum.
@@ -281,7 +294,7 @@ void LinkSyncEngine::declareTempo(double bpm, quint64 nowUs)
 	// difference (file header, point 2).
 	rebase(nowUs);
 	m_tempo = std::clamp(bpm, link::MinSessionTempo, link::MaxSessionTempo);
-	m_revision = highestSeenRevision() + 1;
+	m_revision = nextRevision(highestSeenRevision());
 	m_revisionOwner = m_peerId;
 	m_tempoIsLocal = true;
 	applyTempoToEngine(m_tempo);
