@@ -99,39 +99,54 @@ QT_QPA_PLATFORM=offscreen python3 /home/kruzzzzy/.config/kads/zene/state/runs/50
 # EXIT=0  model='ableton-link' interop.ableton_link=True version 4.1 start_stop_sync_acted=True  (test-5.log)
 
 python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?
-# EXIT=0  (gates-1.log)
+# EXIT=0  all 8 rows PASS ("1 changed files"; complexity and file-length: "no new
+# item in your files")  (gates-1.log)
+
+python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5089 > logs/submit-check-1.log 2>&1; echo EXIT=$?
+# EXIT=0  "RESULT: PASS - submit", 0 FAIL, 5 ASK items answered below  (submit-check-1.log)
 ```
 
 ## Self-check
 
-1. **The regression test FAILS with the product change reverted and PASSES with
-   it.** Not applicable: the verdict is FALSE-POSITIVE and `git diff
-   <FIX-BASE>..HEAD` contains no product file. The two live proofs of the
-   behaviour are cited, not claimed: they SKIP on this host (`logs/test-3.log`
-   EXIT=77; `logs/test-4.log` "7 skipped"), and I say so rather than reporting
-   their "Passed"/"EXIT=0" as a proof.
-2. **The test is deterministic.** No test was added. For the record, the two
-   existing proofs are not wall-clock free (`ControlLinkInterop` sleeps 4.5 s for
-   the count-in) - a reason they are RUN_SERIAL cross-process tests with a skip
-   bound rather than unit tests, and not something this unit changes.
-3. **The fix is at the cause and complete.** No fix. Every sibling of the code
-   the finding names was checked: the fallback's `observePacket`/`adopt`
-   (`src/core/LinkSync.cpp:325-368`, no play state), the default backend's
-   `followStartStop` (`src/core/AbletonLinkBridge.cpp:202-209`, acts), the
-   command that sets the flag (`src/core/ControlCommandsLink.cpp:430-445`,
-   delegates), the report that advertises it
-   (`src/core/LinkSyncWire.cpp:167,203` and `src/core/ControlCommandsLink.cpp:86`),
-   and the docs that state both halves (`docs/LINK-SYNC.md:138-144,178-180`).
-   They are consistent with each other and with the documented contract.
-4. **No collateral damage.** Nothing in `src/`, `include/` or `plugins/` changed;
-   the commit is this report alone. No saved format, project file, config key,
-   control command or undo step is touched.
-5. **ALREADY-FIXED / FALSE-POSITIVE closure.** The code that shows the reported
-   behaviour is intended for the file named: `src/core/LinkSync.cpp:325-368`
-   (no action, by contract `docs/LINK-SYNC.md:178-180`). The action the finding
-   asks for already exists where it belongs:
-   `src/core/AbletonLinkBridge.cpp:202-209`, reached from
-   `src/core/LinkSync.cpp:223-227` and `src/core/AbletonLinkBridge.cpp:173-181`.
+1. **"The regression test FAILS with your product change reverted and PASSES
+   with it (exit codes)."** Not applicable: the verdict is FALSE-POSITIVE and
+   `git diff 8e48d6bd3..HEAD --name-only` contains no product file
+   (`src/`, `include/`, `plugins/`), so there is nothing to revert. The two live
+   proofs of the behaviour are cited, not claimed: they SKIP on this host
+   (`logs/test-3.log` EXIT=77; `logs/test-4.log` "Totals: 2 passed, 0 failed,
+   7 skipped"), and I say so rather than reporting their ctest "Passed"/"EXIT=0"
+   as a proof of the start crossing a session.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** No
+   test was added. For the record, the two existing proofs are not wall-clock
+   free (`tests/control-link-interop.py:169` sleeps 4.5 s for the count-in), which
+   is why they are RUN_SERIAL cross-process tests with a measured-skip bound
+   rather than unit tests - and not something this unit changes.
+3. **"The fix is at the cause and complete: every caller and sibling of what you
+   changed was checked and stays consistent."** No fix, nothing changed. Every
+   sibling of the code the finding names was read: the fallback's
+   `observePacket`/`adopt` (`src/core/LinkSync.cpp:325-368`, no play state), the
+   default backend's `followStartStop`
+   (`src/core/AbletonLinkBridge.cpp:202-209`, acts), the command that sets the
+   flag (`src/core/ControlCommandsLink.cpp:430-445`, delegates), the report that
+   advertises it (`src/core/LinkSyncWire.cpp:167,203`;
+   `src/core/ControlCommandsLink.cpp:86`), and the docs that state both halves
+   (`docs/LINK-SYNC.md:138-144,178-180`). They agree with each other.
+4. **"No collateral damage: old projects and saved data still load as before,
+   and any limit or check you added does not hit other callers."** Nothing in
+   `src/`, `include/` or `plugins/` changed - the commit is this report alone
+   (`git show --stat HEAD`). No saved format, project file, config key, control
+   command, undo step or gate is touched.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or
+   the intended contract that shows it."** Both:
+   * the file named - `src/core/LinkSync.cpp:325-368` - reads neither
+     `packet.playing` nor `packet.startStopSync`, by the stated contract
+     `docs/LINK-SYNC.md:178-180` ("`start_stop_sync` is a declaration, not an
+     action in this fallback");
+   * the action the finding asks for already exists where it belongs -
+     `src/core/AbletonLinkBridge.cpp:202-209`, reached from
+     `src/core/LinkSync.cpp:223-227` and `src/core/AbletonLinkBridge.cpp:173-181`
+     - and it is the live path in this build (`docs/LINK-SYNC.md:96` default ON;
+     measured `model='ableton-link'`, `logs/test-5.log`).
    `ALREADY-FIXED` would be wrong: the fallback never had this and no commit
    removed it (`git log -S"packet.playing" -- src/core/LinkSync.cpp` is empty).
 
