@@ -122,6 +122,25 @@ public:
 	//! can read the mapping without re-deriving it.
 	int feedbackByte() const;
 
+	/*! Test seam (cluster 5137), inert in the product: a test names ONE point and
+	 *  the next thread that reaches it records "waiting" and spins until the test
+	 *  releases it. That is how an interleaving between the MIDI input thread and
+	 *  the control thread is reproduced exactly - two real threads, one
+	 *  handshake, no sleep and no timing - and how the settings publication is
+	 *  shown to be one step instead of two. The product never calls
+	 *  armTestSeam(): with the seam off each point costs one acquire load of a
+	 *  static int, and nothing here allocates, locks or logs. */
+	enum class SeamPoint
+	{
+		Off,
+		AfterSettingsRead, //!< processInEvent(), right after it read the shared settings
+		FeedbackEnable,    //!< setFeedbackEnabled(true), before the port is touched
+	};
+	static void armTestSeam( SeamPoint point );
+	static void releaseTestSeam();
+	//! 0: idle, 1: a thread is waiting at the armed point, 2: released by the test.
+	static int testSeamState();
+
 public slots:
 	gui::ControllerDialog* createDialog( QWidget * _parent ) override;
 	void updateName();
@@ -132,6 +151,9 @@ protected:
 	void updateValueBuffer() override;
 
 private:
+	//! Parks the calling thread when a test armed \a point (see SeamPoint).
+	static void reachTestSeam( SeamPoint point );
+
 	/*! Whether an incoming hardware value \a value takes this control over:
 	 *  either it is already AT the soft-takeover target (within one MIDI step,
 	 *  because a knob cannot be placed on an arbitrary stored value and

@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 #include <QDomElement>
 
@@ -34,6 +35,56 @@
 
 namespace lmms
 {
+
+namespace
+{
+
+//! The test seam's state (see MidiController::armTestSeam): the point a test
+//! armed, and 0 idle / 1 a thread waiting there / 2 released by the test.
+std::atomic<int> s_seamPoint{static_cast<int>(MidiController::SeamPoint::Off)};
+std::atomic<int> s_seamState{0};
+
+} // namespace
+
+
+void MidiController::armTestSeam( SeamPoint point )
+{
+	s_seamState.store( 0, std::memory_order_release );
+	s_seamPoint.store( static_cast<int>( point ), std::memory_order_release );
+}
+
+
+void MidiController::releaseTestSeam()
+{
+	s_seamState.store( 2, std::memory_order_release );
+}
+
+
+int MidiController::testSeamState()
+{
+	return s_seamState.load( std::memory_order_acquire );
+}
+
+
+void MidiController::reachTestSeam( SeamPoint point )
+{
+	if( s_seamPoint.load( std::memory_order_acquire ) != static_cast<int>( point ) )
+	{
+		return;
+	}
+	s_seamState.store( 1, std::memory_order_release );
+	// A spin BUDGET, not a clock: a test that never releases cannot hang the suite
+	// for ever, and a released seam leaves this at its first check.
+	for( long spin = 0; spin < 100000000L; ++spin )
+	{
+		if( s_seamState.load( std::memory_order_acquire ) != 1 )
+		{
+			break;
+		}
+		std::this_thread::yield();
+	}
+	s_seamPoint.store( static_cast<int>( SeamPoint::Off ), std::memory_order_release );
+}
 
 
 MidiController::MidiController( Model * _parent ) :
@@ -106,6 +157,7 @@ void MidiController::processInEvent(const MidiEvent& event, const TimePos& time,
 				const bool softTakeover = m_softTakeoverEnabled.load(std::memory_order_acquire);
 				const float takeoverTarget = m_softTakeoverTarget.load(std::memory_order_acquire);
 				const bool feedback = m_feedbackEnabled.load(std::memory_order_acquire);
+				reachTestSeam(SeamPoint::AfterSettingsRead);
 
 				if (softTakeover && !softTakeoverCaptured()
 					&& !softTakeoverCapturedBy(incoming, takeoverTarget))
@@ -222,6 +274,7 @@ void MidiController::setFeedbackEnabled(bool enabled)
 	// out as "not the channel the user selected" against any other setting. So
 	// point the output channel at the channel this control receives on, which is
 	// the channel the hardware listens to for its own control's lamp.
+	reachTestSeam(SeamPoint::FeedbackEnable);
 	if (!m_midiPort.isOutputEnabled())
 	{
 		// Remember it only if feedback is the one doing it: a port the user
