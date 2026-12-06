@@ -937,10 +937,36 @@ static const clap_plugin_factory_t s_factory = {
 
 /* ---------------------------------------------------------------- entry --- */
 
+/* cluster 5542: the host hands clap_entry.init() the module path, and CLAP's
+   contract says those bytes are UTF-8. This keeps the bytes of the last init()
+   so a test can assert the ENCODING the host chose -- which is invisible in a
+   path that merely loads, because on POSIX the local encoding and UTF-8 agree
+   for an ordinary name and disagree only on a Windows ANSI code page. A longer
+   path is truncated rather than written past the buffer; no test path is close. */
+#define TEST_PLUGIN_ENTRY_PATH_MAX 1024
+static char s_entry_path[TEST_PLUGIN_ENTRY_PATH_MAX];
+
+CLAP_EXPORT const char* clap_test_entry_path(void);
+
 static bool gain_entry_init(const char* plugin_path)
 {
-	(void)plugin_path;
+	s_entry_path[0] = '\0';
+	if (plugin_path != NULL)
+	{
+		size_t length = strlen(plugin_path);
+		if (length >= TEST_PLUGIN_ENTRY_PATH_MAX) { length = TEST_PLUGIN_ENTRY_PATH_MAX - 1; }
+		memcpy(s_entry_path, plugin_path, length);
+		s_entry_path[length] = '\0';
+	}
 	return true;
+}
+
+/* The bytes of the last init() path (empty before the first one). A test reads it
+   through the module's symbol table: it is the plug-in's own witness of what init()
+   RECEIVED, not the host's record of what it meant to send. */
+const char* clap_test_entry_path(void)
+{
+	return s_entry_path;
 }
 
 static void gain_entry_deinit(void) {}

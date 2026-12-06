@@ -52,6 +52,10 @@
  *       callbacks is FactoryInvalid -- on the ladder, the instance path and the
  *       scan path alike -- and the factory is not kept, so nothing from it is
  *       ever called.
+ *   12. clap_entry.init() receives the module path as UTF-8, whatever the host's
+ *       local 8-bit encoding happens to be (cluster 5542: the loader used to pass
+ *       QFile::encodeName(), which is the ANSI code page on Windows and mangled
+ *       the path in the plug-in's hands while the module itself opened fine).
  *
  * The subjects are real modules built from tests/data/clap-test-plugin/
  * clap-test-broken.c, one per fault, so the faults are structural and a wrong
@@ -140,6 +144,40 @@ auto goodModule() -> QString
 {
 	return QString::fromLatin1(GoodModulePath);
 }
+
+//! A module file name whose UTF-16 form holds an UNPAIRED SURROGATE. It is not a
+//! character, so the two encodings a host can produce disagree about it: the local
+//! encoder substitutes U+FFFD -- the way a Windows ANSI code page substitutes '?'
+//! for a character it cannot represent -- while toUtf8() drops it. On a UTF-8 host
+//! this is the ONE input on which QFile::encodeName() and QString::toUtf8() differ,
+//! which is what lets the entry-path tests below catch the encoding choice here
+//! rather than only on a Windows machine.
+auto surrogateModuleName() -> QString
+{
+	QString name = QStringLiteral("A");
+	name += QChar(0xD800);
+	name += QStringLiteral("B.clap");
+	return name;
+}
+
+//! The fixture's accessor for the bytes its clap_entry.init() was last handed:
+//! the plug-in's own witness of what it RECEIVED, not the host's record of what
+//! it meant to send. Null when the fixture does not export it.
+using EntryPathRecorder = const char* (*)();
+
+auto entryPathRecorder(const loader::Library& library) -> EntryPathRecorder
+{
+	return reinterpret_cast<EntryPathRecorder>(library.module.symbol("clap_test_entry_path"));
+}
+
+//! Copies the good fixture to `fileName` (which may hold characters no local
+//! encoding has, or none at all) inside `dir`, so the path under test is a REAL
+//! module the loader can open. Returns the path, or an empty string on failure.
+auto copyFixtureAs(const QTemporaryDir& dir, const QString& fileName) -> QString
+{
+	const QString target = dir.filePath(fileName);
+	return QFile::copy(goodModule(), target) ? target : QString{};
+}
 } // namespace
 
 class ClapLoaderErrorTest : public QObject
@@ -164,6 +202,8 @@ private slots:
 	void testEveryCodeHasAStableToken();
 	void testScanAndInstanceAgreeOnTheCode();
 	void testMessagesKeepTheirShape();
+	void testEntryInitReceivesTheUtf8Path();
+	void testEntryInitEncodingIsNotTheLocalEncoding();
 
 private:
 	//! Asserts the typed code and its token together: the code is the contract,
@@ -515,6 +555,57 @@ void ClapLoaderErrorTest::testMessagesKeepTheirShape()
 			: one.substring.arg(modulePath);
 		QCOMPARE(error, expected);
 	}
+}
+
+void ClapLoaderErrorTest::testEntryInitReceivesTheUtf8Path()
+{
+	// The realistic half of cluster 5542: a module whose path has characters from
+	// outside ASCII still loads, and the plug-in is handed the UTF-8 bytes of that
+	// path (ClapLoader.h, Library::pathUtf8). Both names are copied modules, so the
+	// loader is driven through its real ladder and the assertion is on the bytes
+	// the plug-in's init() received.
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const std::array<QString, 2> names{{
+		QStringLiteral("plain-gain.clap"),
+		QStringLiteral("caf\u00e9-\u65e5\u672c.clap"),
+	}};
+	for (const QString& name : names)
+	{
+		const QString modulePath = copyFixtureAs(dir, name);
+		QVERIFY2(!modulePath.isEmpty(), qPrintable(name));
+		loader::Library library;
+		loader::Status status;
+		QVERIFY2(loader::load(modulePath, library, status), qPrintable(status.message()));
+		QCOMPARE(library.pathUtf8, modulePath.toUtf8());
+		const auto recorder = entryPathRecorder(library);
+		QVERIFY2(recorder != nullptr, "the fixture must export clap_test_entry_path");
+		QCOMPARE(QByteArray{recorder()}, modulePath.toUtf8());
+	}
+}
+
+void ClapLoaderErrorTest::testEntryInitEncodingIsNotTheLocalEncoding()
+{
+	// The half of cluster 5542 that cannot wait for a Windows machine. On a Windows
+	// ANSI code page QFile::encodeName() mangles every character the code page lacks,
+	// so the plug-in received a path that names no file. Here the local encoder and
+	// UTF-8 agree for an ordinary name, so the assertion is made on the one input
+	// they disagree about, and their disagreement is asserted first: the test can
+	// neither go vacuous nor pass with the local encoding wired back in.
+	const QString name = surrogateModuleName();
+	QVERIFY2(QFile::encodeName(name) != name.toUtf8(),
+		"this host's local encoding and UTF-8 must disagree on an unpaired surrogate");
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QString modulePath = copyFixtureAs(dir, name);
+	QVERIFY2(!modulePath.isEmpty(), "the fixture could not be copied to the surrogate path");
+	loader::Library library;
+	loader::Status status;
+	QVERIFY2(loader::load(modulePath, library, status), qPrintable(status.message()));
+	const auto recorder = entryPathRecorder(library);
+	QVERIFY2(recorder != nullptr, "the fixture must export clap_test_entry_path");
+	QCOMPARE(QByteArray{recorder()}, modulePath.toUtf8());
+	QCOMPARE(library.pathUtf8, modulePath.toUtf8());
 }
 
 } // namespace lmms::clap
