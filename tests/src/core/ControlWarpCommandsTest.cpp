@@ -104,6 +104,18 @@ qint64 offsetOf(const QString& clip, qint64 sourceFrame)
 	return -1;
 }
 
+//! warp.set with ONE marker, written exactly as an agent sends it: the two
+//! fields stay QJsonValues so a case can hand in a number the engine cannot
+//! hold (cluster 4920).
+ControlResult setOneMarker(const QString& clip, const QJsonValue& frame, const QJsonValue& offset)
+{
+	return run(QStringLiteral("warp.set"),
+		{{QStringLiteral("clip"), clip},
+			{QStringLiteral("markers"), QJsonArray{
+				QJsonObject{{QStringLiteral("source_frame"), frame},
+					{QStringLiteral("offset_ticks"), offset}}}}});
+}
+
 const control::ReversibilityEntry* contractRow(const QString& id)
 {
 	return control::ReversibilityTable::instance().lookup(id);
@@ -301,6 +313,74 @@ private slots:
 				{QStringLiteral("offset_ticks"), -3.0e9}});
 		QCOMPARE(moveTooBig.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(offsetOf(clip, 0), qint64(-2147483647));
+	}
+
+	/*! cluster 4920: a marker field is a whole number in the engine - the frame
+	 *  is an f_cnt_t and the offset a tick_t - but warp.set's `markers` items are
+	 *  declared to the schema as bare objects (markersProperty), so the registry's
+	 *  schema check never looks inside one and readMarker is the only check the
+	 *  pair gets. It required a JSON NUMBER and not a whole one, so
+	 *  `source_frame: 88200.5` was silently truncated to 88200 and
+	 *  `offset_ticks: 48.9` to 48: the stored marker was not the one the caller
+	 *  asked for. Both are refused now, and a refusal writes nothing at all.
+	 */
+	void setRefusesFractionalMarkerFields()
+	{
+		const QString clip = makeWarpClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+
+		const QJsonArray cases{
+			QJsonObject{{QStringLiteral("source_frame"), 88200.5},
+				{QStringLiteral("offset_ticks"), 48}},
+			QJsonObject{{QStringLiteral("source_frame"), 0.5},
+				{QStringLiteral("offset_ticks"), 0}},
+			QJsonObject{{QStringLiteral("source_frame"), 88200},
+				{QStringLiteral("offset_ticks"), 48.9}},
+			QJsonObject{{QStringLiteral("source_frame"), 88200},
+				{QStringLiteral("offset_ticks"), -0.5}},
+		};
+		for (const QJsonValue& one : cases)
+		{
+			const QJsonObject marker = one.toObject();
+			const ControlResult bad = setOneMarker(clip,
+				marker.value(QStringLiteral("source_frame")),
+				marker.value(QStringLiteral("offset_ticks")));
+			QVERIFY2(!bad.ok, qPrintable(QStringLiteral("frame %1 / offset %2 was accepted")
+				.arg(marker.value(QStringLiteral("source_frame")).toDouble())
+				.arg(marker.value(QStringLiteral("offset_ticks")).toDouble())));
+			QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+			QCOMPARE(markerCountOf(clip), 0);
+		}
+
+		// The whole-number case still goes through, unchanged - the check narrowed
+		// nothing that legitimately fits the engine's fields.
+		const ControlResult good = setOneMarker(clip, 88200, 48);
+		QVERIFY2(good.ok, qPrintable(good.errorMessage));
+		QCOMPARE(markerCountOf(clip), 1);
+		QCOMPARE(offsetOf(clip, 88200), qint64(48));
+
+		// A refused set that also carried a tempo mode writes NONE of it: the
+		// arguments are read before the checkpoint, so the refusal is total.
+		const ControlResult mixed = run(QStringLiteral("warp.set"),
+			{{QStringLiteral("clip"), clip},
+				{QStringLiteral("mode"), QStringLiteral("source")},
+				{QStringLiteral("source_tempo"), 130.0},
+				{QStringLiteral("markers"), QJsonArray{
+					QJsonObject{{QStringLiteral("source_frame"), 88200},
+						{QStringLiteral("offset_ticks"), 48.9}}}}});
+		QCOMPARE(mixed.errorKind, ControlErrorKind::InvalidArgs);
+		const ControlResult after = run(QStringLiteral("warp.list"), {{QStringLiteral("clip"), clip}});
+		QCOMPARE(after.result.value(QStringLiteral("tempo_mode")).toString(), QStringLiteral("follow"));
+		QCOMPARE(after.result.value(QStringLiteral("source_tempo")).toDouble(), 0.0);
+		QCOMPARE(after.result.value(QStringLiteral("marker_count")).toInt(), 1);
+
+		// warp.add and warp.move declare both fields as integerProperty, so the
+		// registry's schema check refuses a fraction before the handler runs. The
+		// two paths into readMarker therefore answer the same way.
+		QCOMPARE(run(QStringLiteral("warp.add"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 176400.5},
+				{QStringLiteral("offset_ticks"), 96}}).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(markerCountOf(clip), 1);
 	}
 
 	//! Every refusal is a typed error with a message, and it changes nothing.
