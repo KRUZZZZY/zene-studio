@@ -171,6 +171,16 @@ void RingBuffer::setSamplerateAware( bool b )
 	if( b )
 	{
 		connect( Engine::audioEngine(), SIGNAL(sampleRateChanged()), this, SLOT(updateSamplerate()), Qt::UniqueConnection );
+
+		// Awareness can be switched back on after the rate changed while it was off, which leaves
+		// m_samplerate describing a rate the engine no longer runs at. Rebase the stored rate and
+		// the frames through the same resize a sampleRateChanged() signal would have run, so the
+		// buffer keeps its duration and later changes scale from the current rate. Only when the
+		// rate really moved: updateSamplerate() reallocates and clears the buffer on every call.
+		if( Engine::audioEngine()->outputSampleRate() != m_samplerate )
+		{
+			updateSamplerate();
+		}
 	}
 	else
 	{

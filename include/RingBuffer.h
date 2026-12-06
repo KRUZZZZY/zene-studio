@@ -80,6 +80,9 @@ public:
 	void changeSize( float size );
 
 /** \brief Sets whether the ringbuffer size is adjusted for samplerate when samplerate changes
+ *	Enabling it rescales the buffer to the current samplerate when the rate changed while it was
+ *	disabled, so the buffer keeps its size in milliseconds and later changes scale from the
+ *	current rate. The buffered frames are dropped, as they are on any samplerate change.
  *	\param b True if samplerate should affect buffer size
  */
 	void setSamplerateAware( bool b );

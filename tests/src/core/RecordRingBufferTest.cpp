@@ -124,6 +124,16 @@ std::size_t wrappedIndex(std::int64_t offset, std::size_t size)
 		static_cast<std::size_t>(remainder);
 }
 
+//! Writes one marker frame at the ring's position, then reads back the single frame at `offset`.
+SampleFrame markerAtOffset(RingBuffer& ring, const SampleFrame& marker, std::int64_t offset)
+{
+	SampleFrame written = marker;
+	ring.write(&written, f_cnt_t{0}, f_cnt_t{1});
+	SampleFrame observed;
+	ring.read(&observed, offset, f_cnt_t{1});
+	return observed;
+}
+
 } // namespace
 
 
@@ -207,6 +217,68 @@ private slots:
 		ring.read(&observed, static_cast<std::int64_t>(expectedSize), lmms::f_cnt_t{1});
 		QCOMPARE(observed.left(), written.left());
 		QCOMPARE(observed.right(), written.right());
+	}
+
+	//! A rate change that happens while samplerate awareness is off must not leave the stored rate
+	//! stale: re-enabling awareness rebases it and rescales the frames, so the buffer keeps its
+	//! duration and every later change scales from the rate the engine is actually running at.
+	void SamplerateAware_ReenableRebasesStoredRate()
+	{
+		auto* audio = lmms::Engine::audioEngine();
+		auto* device = audio->audioDev();
+		QVERIFY(device != nullptr);
+		SampleRateRestore restore{device, audio->outputSampleRate()};
+		const f_cnt_t period = audio->framesPerPeriod();
+		constexpr f_cnt_t frames = 1024;
+		constexpr lmms::sample_rate_t slowRate = 44100;
+		constexpr lmms::sample_rate_t fastRate = 88200;
+		const SampleFrame marker{0.25f, -0.5f};
+
+		device->setSampleRateForTesting(slowRate);
+		audio->sampleRateChanged();
+
+		RingBuffer ring{frames};
+		ring.setSamplerateAware(true);
+		ring.setSamplerateAware(false);
+
+		// The engine rate doubles while awareness is off. Enabling it again must rebase the stored
+		// rate: 1024 frames asked for at 44.1 kHz are 2048 frames at 88.2 kHz, the same duration.
+		device->setSampleRateForTesting(fastRate);
+		audio->sampleRateChanged();
+		ring.setSamplerateAware(true);
+		const SampleFrame doubled = markerAtOffset(ring, marker, 2 * frames + period);
+		QCOMPARE(doubled.left(), marker.left());
+		QCOMPARE(doubled.right(), marker.right());
+
+		// A later change scales from the rebased rate, not from the stale one: back at 44.1 kHz the
+		// buffer holds the 1024 frames it was asked for, and no longer wraps at 2048 + period.
+		device->setSampleRateForTesting(slowRate);
+		audio->sampleRateChanged();
+		const SampleFrame halved = markerAtOffset(ring, marker, frames + period);
+		QCOMPARE(halved.left(), marker.left());
+		QCOMPARE(halved.right(), marker.right());
+		QCOMPARE(markerAtOffset(ring, marker, 2 * frames + period).left(), 0.0f);
+	}
+
+	//! Enabling awareness when the rate has not changed keeps the stored frames and their contents.
+	void SamplerateAware_ReenableAtTheSameRateKeepsFrames()
+	{
+		const f_cnt_t period = Engine::audioEngine()->framesPerPeriod();
+		constexpr f_cnt_t frames = 1024;
+		RingBuffer ring{frames};
+		const SampleFrame marker{0.25f, -0.5f};
+		SampleFrame written = marker;
+		ring.write(&written, f_cnt_t{0}, f_cnt_t{1});
+
+		ring.setSamplerateAware(false);
+		ring.setSamplerateAware(true);
+
+		// Reading one full buffer ahead wraps to the frame written above: the resize that rescales
+		// a stale rate must not fire when there is nothing to rebase, because it would drop it.
+		SampleFrame observed;
+		ring.read(&observed, static_cast<std::int64_t>(frames + period), f_cnt_t{1});
+		QCOMPARE(observed.left(), marker.left());
+		QCOMPARE(observed.right(), marker.right());
 	}
 
 	//! Negative frame and millisecond offsets address frames before the position, wrapping at zero.
