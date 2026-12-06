@@ -3069,6 +3069,7 @@ tests/src/core/ExportNoiseShaperTest.cpp
 tests/src/core/ExportWavDitherInterleavedTest.h
 tests/src/core/ExportWavDitherTest.cpp
 tests/src/core/ExportWavWriteErrorTest.cpp
+tests/src/core/ExternalMidiDeviceMidiOutRetentionTest.h
 tests/src/core/ExternalMidiDeviceTest.cpp
 tests/src/core/FileSizeLimitTestSupport.h
 tests/src/core/FreezeRegionRepairTest.cpp

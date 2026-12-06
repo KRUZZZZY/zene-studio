@@ -2766,6 +2766,9 @@ tests/session_api_proof_rows.py
 tests/src/core/AuComponentTest.cpp
 tests/src/core/ControlEventHubTest.cpp
 tests/src/core/DrumRackPadsTest.cpp
+# cluster 1213: the save/open and undo half of the MIDI-out port-retention regression, split out to keep
+# ExternalMidiDeviceTest.cpp inside the 500-code-line ratchet (the assertions are unchanged).
+tests/src/core/ExternalMidiDeviceMidiOutRetentionTest.h
 tests/src/core/ExternalMidiDeviceTest.cpp
 tests/src/gui/AuHostingTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp

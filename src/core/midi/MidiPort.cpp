@@ -273,22 +273,15 @@ void MidiPort::saveSettings( QDomDocument& doc, QDomElement& thisElement )
 		thisElement.setAttribute( "inports", rp );
 	}
 
-	if( isOutputEnabled() )
+	// The destinations are written whether the output is on or off: switching it off keeps them (track.midi_out,
+	// device.external_set's 'enabled' false), so a project saved then - and an undo step of the track journal,
+	// which snapshots this element - must carry them. While it is off the map holds none of them; the port's own
+	// record of the choice is m_writablePortsBeforeOff. A port that keeps none writes the attribute only while it
+	// is on, exactly as before, so a project that never switched the output off saves the same bytes it did.
+	const QStringList destinations = isOutputEnabled() ? selectedWritablePorts() : m_writablePortsBeforeOff;
+	if( isOutputEnabled() || !destinations.isEmpty() )
 	{
-		QString wp;
-		for( Map::ConstIterator it = m_writablePorts.begin(); it != m_writablePorts.end(); ++it )
-		{
-			if( it.value() )
-			{
-				wp += it.key() + ",";
-			}
-		}
-		// cut off comma
-		if( wp.length() > 0 )
-		{
-			wp.truncate( wp.length() - 1 );
-		}
-		thisElement.setAttribute( "outports", wp );
+		thisElement.setAttribute( "outports", destinations.join( ',' ) );
 	}
 }
 
@@ -365,6 +358,17 @@ void MidiPort::loadSettings( const QDomElement& thisElement )
 			}
 		}
 		emit writablePortsChanged();
+	}
+	else
+	{
+		// Switched off: the file's destinations are the ones it was set to, kept for the next enable and NOT
+		// subscribed now (subscribing would switch the output on). A file that lists none keeps none - a project
+		// saved before a disabled output carried its destinations loads exactly as it did.
+		m_writablePortsBeforeOff.clear();
+		for( const QString& port : thisElement.attribute( "outports" ).split( ',' ) )
+		{
+			if( !port.isEmpty() && !m_writablePortsBeforeOff.contains( port ) ) { m_writablePortsBeforeOff.append( port ); }
+		}
 	}
 	// Send after restoring the subscriptions: a backend that writes synchronously would otherwise
 	// deliver an undo's patch to the port that was active before the restore.

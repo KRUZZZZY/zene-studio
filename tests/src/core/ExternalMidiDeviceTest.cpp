@@ -306,6 +306,20 @@ private slots:
 		QCOMPARE(track->midiPort()->writablePorts().value(QStringLiteral("Synth:out")), false);
 	}
 
+	//! A destination kept while the output is off is part of the saved project: reopening it and switching the
+	//! output back on sends to it again. The track journal snapshots the same state (see the undo test below).
+	//! Defined in ExternalMidiDeviceMidiOutRetentionTest.h, with the other two: this file is at the 500-code-line
+	//! ratchet and those slots are the newest ones.
+	void aDisabledOutputKeepsItsDestinationThroughSaveAndOpen();
+
+	//! Undo after naming another destination restores the one that was retained while the output was off: the
+	//! journal checkpoint carries it (ProjectJournal::addJournalCheckPoint saves the track's <midiport>).
+	void undoingADestinationChangeRestoresTheRetainedOne();
+
+	//! A project from before a disabled output kept its destination (writable off, no outports) still loads with
+	//! the output off and nothing kept: switching it on subscribes no destination, exactly as before.
+	void aDisabledPortWithoutDestinationsLoadsWithNothingKept();
+
 	//! A refused call changes nothing and takes no undo step.
 	void aRefusedCallChangesNothing()
 	{
@@ -555,6 +569,9 @@ private slots:
 		QCOMPARE(run(QStringLiteral("device.external_get_state"), {{QStringLiteral("track"), control::trackIdOf(sample)}}).errorKind, ControlErrorKind::Refused);
 	}
 };
+
+// The three cluster-1213 save/open and undo slots, split out to keep this file inside the 500-code-line ratchet.
+#include "ExternalMidiDeviceMidiOutRetentionTest.h"
 
 QTEST_MAIN(ExternalMidiDeviceTest)
 #include "ExternalMidiDeviceTest.moc"
