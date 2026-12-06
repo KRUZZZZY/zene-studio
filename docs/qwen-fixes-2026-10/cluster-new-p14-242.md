@@ -14,7 +14,7 @@ by the same snapshot boundary."
 
 On the base commit the producer published the window at `include/RetroAudioRing.h:134` (the even
 sequence) and only then counted the loss at `:141`, i.e. outside the boundary that sequence defines.
-`copyOut()` (`:199-231` on this branch) accepts a copy when the even sequence it read before the copy
+`copyOut()` (`:199-230` on this branch) accepts a copy when the even sequence it read before the copy
 is still the value it reads afterwards; `overwrittenCount()` (`:287`) was not covered by that
 sequence at all, so the count a reader gets can belong to the previous period. The consumer that
 pairs them is `RetroAudioCapture::takeWindow()` (`src/core/RetroAudioCapture.cpp:191-241`): it begins
@@ -46,7 +46,7 @@ assertions in the same tests passed), only the count lagged.
 | File | Change | Why |
 | --- | --- | --- |
 | `include/RetroAudioRing.h:133-147` | the loss is counted at `:142`; the even sequence is published after it at `:144` | the counter is now sequenced before the release store that publishes the window, so a `copyOut()` acquire load of that value covers both |
-| `include/RetroAudioRing.h:284-289` | `overwrittenCount()`'s contract states the ordering | the promise now sits where the getter is |
+| `include/RetroAudioRing.h:282-290` | `overwrittenCount()`'s contract states the ordering | the promise now sits where the getter is |
 | `include/RetroAudioRing.h:151-166`, `:319-327`, `:361-366` | the test seam `setPublishTestHook()` / `notifyPublishTestHook()`, under `#ifdef LMMS_TESTING` | gives the regression a deterministic way to stand at the publication instant (see the test matrix); compiled out of product builds |
 
 A `memory_order_relaxed` counter is enough *provided* it is sequenced before the release store that
