@@ -37,6 +37,7 @@ class QLabel;
 class QLineEdit;
 class QMenuBar;
 class QPushButton;
+class QShowEvent;
 class QTreeWidget;
 
 namespace lmms::gui
@@ -126,6 +127,10 @@ public:
 	QString detailText() const;
 
 protected:
+	//! The filter is the palette's one input, so it takes the keyboard as the palette opens: without this
+	//! the window has no focus widget and the keys typed at it reach the dialog, which ignores them, until
+	//! the person clicks the field (gui-1203 B19).
+	void showEvent(QShowEvent* event) override;
 	bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
