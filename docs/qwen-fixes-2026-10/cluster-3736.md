@@ -4,8 +4,8 @@ ALREADY-FIXED
 
 ## The finding, and where it went
 
-The patrol's site (commit `65ef9cf4d8`, the snapshot it scanned) is
-`src/core/BounceInPlace.cpp:224`:
+The finding's site is `src/core/BounceInPlace.cpp:224`; commit `65ef9cf4d8` (the 0.5.0 W2/W3
+train) shows that line exactly:
 
 ```cpp
 const qint64 wanted = static_cast<qint64>(std::llround((range.end - range.start) * framesPerTick));
@@ -133,7 +133,7 @@ only change here is this report.
 4. **No collateral damage.** This unit changes no product code and no data format: the saved file,
    the command schema and the render arguments are untouched. For in-range ticks the wide
    conversion returns the same value bit for bit, which the test itself asserts for `24..120`, and
-   the other 15 cases in `BounceInPlaceTest` (including
+   the other 14 cases in `BounceInPlaceTest` (plus `initTestCase` and `cleanupTestCase`; including
    `finishedRenderRangeIsUnchangedForOrdinaryAudio` and
    `finishedRenderKeepsItsRangeInsideTheTickRange`) pass in `logs/test-3.log`. No new limit or
    check is added, so no other caller is narrowed.
