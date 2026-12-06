@@ -135,18 +135,53 @@ EXIT=0
 
 ## Self-check
 
-Filled in after `submit_check.py`; every ASK item is answered with the evidence above.
+Answered for the five ASK items of `submit_check.py` (`logs/submit-check-1.log`: every mechanical
+row PASS, `RESULT: PASS - submit`, EXIT 0).
 
-* The red run's failure is a **behavioural** one, not a compile error: the product never consults
-  the clock or the witness (test-5-red-after-revert.log), and with the seam wired but the old
-  algorithm it records `start 2500, finish 2500` (test-6-diagnostic-doubled.log) - i.e. the second
-  wait got a fresh full bound after the startup spent one. The fixed build records
-  `2500, 2400, 2500, 2400` (test-2-green.log, test-7-green-after-reapply.log).
-* No test was weakened or skipped: the new file contains no `QSKIP`/`QEXPECT_FAIL`/`GTEST_SKIP`
-  (`grep` exit 1, this session), no existing test or gate was edited, and the family run above is
-  the unchanged set.
-* One violation of the file-length/undo rules: none. No control command was added, no undo step
-  was recorded, nothing in `src/gui` changed (so no GUI harness/screenshot applies).
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+   `git diff -- src/core/RevisionTimelineGit.cpp > logs/fix.patch` (EXIT 0) ->
+   `git apply -R logs/fix.patch` (EXIT 0) -> `cmake --build build -j4 --target zene RevisionTimelineGitTimeoutTest`
+   (EXIT 0) -> `cd build/tests && ctest -R RevisionTimelineGitTimeout --output-on-failure` **EXIT 8**,
+   three `FAIL!` on the budget assertions (`test-5-red-after-revert.log`). Restored with
+   `git apply logs/fix.patch` (EXIT 0), same build (EXIT 0), same ctest **EXIT 0**
+   (`test-7-green-after-reapply.log`, `2 of 2`).
+   The red failure is behavioural, not a compile error, and it isolates the defect: with the seam
+   present but each wait still given a full bound, the witness records
+   `start 2500, finish 2500, start 2500, finish 2500` and the test fails (`test-6-diagnostic-doubled.log`,
+   EXIT 8). The fixed build records `2500, 2400, 2500, 2400` (`test-2-green.log`, EXIT 0).
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** The seam is
+   `timelineGit::RunHooks` (`src/core/RevisionTimelineGit.h:63`): `nowMs` is the injected clock and
+   `onWait` the witness for each wait's budget. `BudgetProbe` returns a clock whose value only moves
+   when a STARTUP wait is witnessed - it advances by the `startupCostMs` the case chose (100, 200,
+   or the whole 2500) - so "a child that spent most of the bound starting" is an injected
+   timestamp. Every assertion is on the budgets (`QVector<int>`), never on elapsed time: there is
+   no `QTest::qWait`, no `sleep`, no date/time read and no assertion about how long anything took.
+   The one outcome that could be timing-dependent - whether a child whose bound is already spent
+   has exited by the 0 ms poll - is deliberately not asserted; the exhaustion case asserts the
+   budget `0` only.
+3. **The fix is at the cause and complete.** One helper, `runGit()`, and one deadline
+   (`src/core/RevisionTimelineGit.cpp:125`); all five of its call sites are bounded by it - `git log`
+   (`entries()`), `cat-file --batch-check` (`fillCommitSizes()`), `cat-file -s` and `cat-file blob`
+   (`bytesOfCommit()`) - and a `grep` of `waitFor*` in the file shows no other wait on a child.
+   `RevisionTimelineBounds::GitTimeoutMs` has no other user in the tree. The other sites with the
+   same start-cap/run-cap shape are named under "Other findings"; they are different commands, and
+   changing them here would be scope, not completeness.
+4. **No collateral damage.** `git diff --name-only 8e48d6bd35..HEAD` is
+   `src/core/RevisionTimelineGit.{h,cpp}`, the test and its two registrations, and this report - no
+   save format, project loader, undo, transport or command file, so no saved data can round-trip
+   differently. The bound itself is not tightened: 2500 ms is unchanged, the first wait of every
+   child still gets the whole of it (recorded as `start 2500`), and the clamp only shortens the
+   *second* wait by the time the start actually spent - a git command that starts promptly still has
+   the full bound to run in. The tests that read and write real project documents and revision
+   artefacts beside the git half pass: `test-4-family.log` EXIT 0 (`5 of 5`), `RevisionTimelineTest`
+   in `test-7-green-after-reapply.log` EXIT 0.
+5. **ALREADY-FIXED / FALSE-POSITIVE** - not claimed. The verdict is FIXED, and the defect is
+   present on the base: `git show 38da439ce6^:src/core/RevisionTimelineGit.cpp` lines 74 and 80 are
+   two separate `waitFor*` calls, each with a full `Bounds::GitTimeoutMs`.
+
+No skip, no weakened assertion and no gate or ratchet was changed: the new file contains no
+`QSKIP`/`QEXPECT_FAIL`/`GTEST_SKIP` (`grep` exit 1, this session), and nothing under `src/gui` was
+touched, so no GUI harness or screenshot applies.
 
 ## Other findings
 
