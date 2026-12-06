@@ -144,7 +144,7 @@ call site does not have to rediscover it. No gate or test needs to change.
 
 - `RenderPresetMenu.cpp` has no invoker seam (unlike `RenderRangeMenu`'s `setRenderRangeInvoker`,
   `include/RenderRangeMenu.h:58-59`), so the render action itself can only be exercised up to the output
-  picker by a unit test (`tests/src/gui/RenderPresetMenuTest.cpp:157-160` covers the cancel). Not fixed
+  picker by a unit test (`tests/src/gui/RenderPresetMenuTest.cpp:136-139` covers the cancel). Not fixed
   here: it is a test-seam gap, not the reported behaviour.
 - The render blocks the GUI thread for the command's declared bound (up to 630 s). Recorded as a known
   limitation (`docs/KNOWN-LIMITATIONS.md:1746-1755`, `docs/RENDER-CHILD-WAIT.md`), not this finding.
