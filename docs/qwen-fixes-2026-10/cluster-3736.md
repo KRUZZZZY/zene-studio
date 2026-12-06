@@ -81,13 +81,17 @@ All paths are in the worktree; logs are in
    ```
    python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
        /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-3736
-   # logs/gates.log, EXIT=0
+   # before the report commit: logs/gates.log,   EXIT=0, 0 changed files
+   # after the report commit:  logs/gates-2.log, EXIT=0, 1 changed file
    ```
 
-   Table: fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS,
+   Both runs: fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS,
    check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS (no new item),
-   file-length PASS (no new item); `RESULT: PASS`. It was run before this report was committed,
-   so it reports 0 changed files; the report adds only this Markdown file, which no gate measures.
+   file-length PASS (no new item); `RESULT: PASS`. The only file this unit adds is this Markdown
+   report, which no gate measures.
+
+5. Pre-submit check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+   <worktree> 3736` → `logs/submit.log`, EXIT=0, `RESULT: PASS - submit` (no FAIL rows).
 
 No product file is changed by this unit: the defect was fixed on this line on 2026-10-27, and the
 only change here is this report.
