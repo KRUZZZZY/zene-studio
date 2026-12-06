@@ -216,7 +216,19 @@ the state the finding is about rather than a rack screenshot that would look the
 
 ## Self-check
 
-Answers to the five ASK items of `submit_check.py`, then the round-1 review points:
+Answers to the five ASK items of `submit_check.py`, then the round-1 review points. The completion check
+was run twice with the same result (`logs/submit-check.log`, `logs/submit-check2.log`, unpiped EXIT=0):
+
+```text
+PRE-SUBMIT CHECK for new-p15-96
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p15-96.md
+  PASS  tests added or changed - tests/src/gui/InstrumentSetupUiTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
    Reverted: `test-red2.log` EXIT=8, `test-red3.log` EXIT=1 (direct run), and round 1's code in
