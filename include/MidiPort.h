@@ -108,7 +108,7 @@ public:
 
 	Mode mode() const
 	{
-		return m_mode;
+		return static_cast<Mode>(m_mode.load(std::memory_order_acquire));
 	}
 
 	void setMode( Mode mode );
@@ -221,7 +221,12 @@ private:
 	MidiClient* m_midiClient;
 	MidiEventProcessor* m_midiEventProcessor;
 
-	Mode m_mode;
+	/*! The port's mode, as ONE lock-free atomic word: the control thread changes
+	 *  it (setMode(), and a controller's feedback toggle moving the port to
+	 *  Duplex and back) while the thread that delivers a MIDI event reads it -
+	 *  MidiPort::processInEvent's input gate and processOutEvent's output gate.
+	 *  A plain Mode here was a C++ data race (cluster 5137). */
+	std::atomic<int> m_mode;
 
 	IntModel m_inputChannelModel;
 	IntModel m_outputChannelModel;

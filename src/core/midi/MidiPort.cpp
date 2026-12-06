@@ -59,7 +59,7 @@ MidiPort::MidiPort( const QString& name,
 	m_writablePortsMenu( nullptr ),
 	m_midiClient( client ),
 	m_midiEventProcessor( eventProcessor ),
-	m_mode( mode ),
+	m_mode( static_cast<int>( mode ) ),
 	m_inputChannelModel( 0, 0, MidiChannelCount, this, tr( "Input channel" ) ),
 	m_outputChannelModel( 1, 0, MidiChannelCount, this, tr( "Output channel" ) ),
 	m_inputControllerModel(MidiController::NONE, MidiController::NONE, MidiControllerCount - 1, this, tr( "Input controller" )),
@@ -96,8 +96,10 @@ MidiPort::MidiPort( const QString& name,
 	m_readableModel.setJournalling( false );
 	m_writableModel.setJournalling( false );
 
-	m_readableModel.setValue( m_mode == Mode::Input || m_mode == Mode::Duplex );
-	m_writableModel.setValue( m_mode == Mode::Output || m_mode == Mode::Duplex );
+	// The constructor's \a mode parameter shadows mode() here, so read the word.
+	const Mode initialMode = static_cast<Mode>( m_mode.load( std::memory_order_acquire ) );
+	m_readableModel.setValue( initialMode == Mode::Input || initialMode == Mode::Duplex );
+	m_writableModel.setValue( initialMode == Mode::Output || initialMode == Mode::Duplex );
 
 	connect( &m_readableModel, SIGNAL(dataChanged()),
 			this, SLOT(updateMidiPortMode()), Qt::DirectConnection );
@@ -157,7 +159,9 @@ void MidiPort::setName( const QString& name )
 
 void MidiPort::setMode( Mode mode )
 {
-	m_mode = mode;
+	// One release store: the event threads read this while the control thread
+	// changes it (see MidiPort.h). Nothing here allocates or locks.
+	m_mode.store( static_cast<int>( mode ), std::memory_order_release );
 	m_midiClient->applyPortMode( this );
 }
 

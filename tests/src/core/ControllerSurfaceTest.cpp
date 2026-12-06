@@ -33,6 +33,7 @@
 #include <QtTest>
 
 #include <limits>
+#include <thread>
 
 #include "LmmsTypes.h"
 
@@ -128,6 +129,20 @@ public:
 	}
 };
 
+//! Wait, in thread tries rather than in clock time, until the thread inside
+//! MidiController has parked on the armed test seam (MidiController::armTestSeam).
+//! false when the seam was never reached, so a test that armed a point nobody
+//! passes fails there instead of hanging on the join.
+bool waitForTestSeam()
+{
+	for (long spin = 0; spin < 100000000L; ++spin)
+	{
+		if (MidiController::testSeamState() == 1) { return true; }
+		std::this_thread::yield();
+	}
+	return false;
+}
+
 //! The template name this file uses. Deliberately not a name a user would
 //! pick: saveTemplate() writes a REAL file under the user config dir, and the
 //! tests remove it again.
@@ -169,6 +184,9 @@ private slots:
 		// test - the MidiLearnTest discipline.
 		MidiLearn::instance()->setFocusTarget(nullptr);
 		MidiLearn::instance()->setEnabled(false);
+		// ... and never leave the interleaving seam armed either.
+		MidiController::releaseTestSeam();
+		MidiController::armTestSeam(MidiController::SeamPoint::Off);
 	}
 
 	void defaultPeakControllerWithoutEffectReturnsSilence()
@@ -353,99 +371,105 @@ private slots:
 		QCOMPARE(controller->midiPort().outputChannel(), 3);
 	}
 
-	/*! The feedback setting is shared with the MIDI input thread: processInEvent
-	 *  runs on whatever thread the event arrived on (MidiAlsaSeq::run,
-	 *  MidiClientRaw::processParsedEvent, the WinMM and Apple input threads),
-	 *  while the setters run on the control thread - the GUI toggle, the
-	 *  controller.feedback / controller.soft_takeover commands, a mapping
-	 *  template. An event must therefore act on ONE read of the settings: the
-	 *  configuration it started with. Acting on a later read is not only a torn
-	 *  read of a field the other thread is writing, it makes the effect of a
-	 *  user's toggle depend on where in the event it landed.
+	/*! The takeover target and the crossing gate are ONE piece of state, so a
+	 *  target change and the re-arm that goes with it cannot be seen apart.
+	 *  This is the interleaving the split state allowed: an event reads the
+	 *  target, the control thread retargets the control and re-arms the gate,
+	 *  and the event then captures the freshly armed gate against the point it
+	 *  replaced - soft takeover defeated by a knob that never went near the new
+	 *  stored value.
 	 *
-	 *  The seam that makes that interleaving deterministic - no second thread,
-	 *  no sleep, no timing - is Controller::valueChanged(): it is emitted from
-	 *  inside processInEvent, and a DIRECT connection runs the slot right there,
-	 *  so the slot below is the control thread toggling feedback while this very
-	 *  event is in flight. */
-	void AnEventUsesTheFeedbackSettingItStartedWith()
+	 *  The interleaving is exact, not hoped for: the event thread parks on the
+	 *  seam right after its read and the setter runs while it is parked. Two
+	 *  real threads, one handshake, no sleep and no timing. */
+	void ATargetChangeDuringAnEventDoesNotCaptureTheNewGate()
 	{
 		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
-			QStringLiteral("Surface Settings Snapshot Knob"));
+			QStringLiteral("Surface Interleave Target Knob"));
 
-		MidiController* controller = bindThroughMidiLearn(&knob, 6, 22);
+		MidiController* controller = bindThroughMidiLearn(&knob, 3, 40);
 		QVERIFY(controller != nullptr);
+		controller->setSoftTakeoverEnabled(true);
+		controller->setSoftTakeoverTarget(0.2f);
+		QVERIFY(!controller->softTakeoverCaptured());
 
-		// Feedback on, so this event has a write to make.
-		controller->setFeedbackEnabled(true);
-		QVERIFY(controller->feedbackEnabled());
-		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
-		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
+		QSignalSpy moved(controller, SIGNAL(valueChanged()));
 
-		bool flipped = false;
-		const QMetaObject::Connection connection = QObject::connect(controller,
-			&Controller::valueChanged, controller,
-			[controller, &flipped]()
-			{
-				if (flipped) { return; }
-				flipped = true;
-				controller->setFeedbackEnabled(false);
-			}, Qt::DirectConnection);
+		// 25/127 = 0.1969 is AT the 0.2 target (inside one MIDI step) and nowhere
+		// near the 0.6 the setter installs below.
+		MidiController::armTestSeam(MidiController::SeamPoint::AfterSettingsRead);
+		std::thread inputThread([controller]() {
+			controller->midiPort().processInEvent(makeCc(3, 40, 25), TimePos());
+		});
+		const bool parked = waitForTestSeam();
 
-		controller->midiPort().processInEvent(makeCc(6, 22, 100), TimePos());
-		QObject::disconnect(connection);
+		// The control thread's retarget, landing inside that event.
+		controller->setSoftTakeoverTarget(0.6f);
+		MidiController::releaseTestSeam();
+		inputThread.join();
 
-		// The toggle really landed inside the event, and it really turned the
-		// setting off - so the assertion below is about which read the event
-		// used, not about a toggle that never happened.
-		QVERIFY(flipped);
-		QVERIFY(!controller->feedbackEnabled());
+		QVERIFY(parked);
+		QVERIFY2(!controller->softTakeoverCaptured(),
+			"an event that read the old target must not capture the gate re-armed for the new one");
+		QCOMPARE(moved.count(), 0);
+		QCOMPARE(controller->softTakeoverTarget(), 0.6f);
 
-		// The event offered its feedback write because feedback was ON when it
-		// started. The port is no longer an output by the time the write gets
-		// there - setFeedbackEnabled(false) gave it back - so the event is
-		// OFFERED, not written: the counter that is asserted is the one taken
-		// before the port's own gate. A program that re-read the setting would
-		// have offered nothing.
-		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 1);
+		// And the re-armed gate still does its job for the target it now has: a
+		// control-change AT 0.6 captures. The negative control for the assertion
+		// above - it is not "nothing ever captures".
+		controller->midiPort().processInEvent(makeCc(3, 40, 76), TimePos()); // 76/127 = 0.598
+		QVERIFY(controller->softTakeoverCaptured());
+		QCOMPARE(moved.count(), 1);
 	}
 
-	/*! The other direction, and the reason the test above is not "feedback is
-	 *  always on": an event that STARTED with feedback off must not pick the
-	 *  flag up half way through. The slot switches feedback on while the event
-	 *  is in flight; that switch writes the stored value itself - one offered
-	 *  event, the documented behaviour of enabling feedback - and the event
-	 *  under test must add nothing to it. */
-	void AnEventDoesNotPickUpFeedbackSwitchedOnMidEvent()
+	/*! The feedback flag and the port it borrows are one decision: enabling
+	 *  feedback moves the port to Duplex and points its output channel at this
+	 *  control's channel, and only then may an event see "feedback on". This is
+	 *  the interleaving the two-step publication allowed: the flag was stored
+	 *  first, so an event landing inside the toggle read "on" while the port was
+	 *  still an INPUT and handed its write to a port that dropped it - the lamp
+	 *  went stale, and that event read the port's mode across threads with
+	 *  nothing synchronising it.
+	 *
+	 *  The interleaving is exact: the toggle parks on the seam before it touches
+	 *  the port, and the event runs while it is parked. */
+	void FeedbackIsNotVisibleToAnEventUntilThePortCanCarryIt()
 	{
 		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
-			QStringLiteral("Surface Settings Late Feedback Knob"));
+			QStringLiteral("Surface Interleave Feedback Knob"));
 
-		MidiController* controller = bindThroughMidiLearn(&knob, 7, 23);
+		MidiController* controller = bindThroughMidiLearn(&knob, 4, 41);
 		QVERIFY(controller != nullptr);
-		QVERIFY(!controller->feedbackEnabled());
 		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
 		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
+		const quint64 writtenBefore = controller->midiPort().outputEventsWritten();
 
-		bool flipped = false;
-		const QMetaObject::Connection connection = QObject::connect(controller,
-			&Controller::valueChanged, controller,
-			[controller, &flipped]()
-			{
-				if (flipped) { return; }
-				flipped = true;
-				controller->setFeedbackEnabled(true);
-			}, Qt::DirectConnection);
+		MidiController::armTestSeam(MidiController::SeamPoint::FeedbackEnable);
+		std::thread toggleThread([controller]() { controller->setFeedbackEnabled(true); });
+		const bool parked = waitForTestSeam();
 
-		controller->midiPort().processInEvent(makeCc(7, 23, 64), TimePos());
-		QObject::disconnect(connection);
+		// The event that lands inside the toggle. Feedback has not been published
+		// yet, so this event writes nothing rather than handing a write to a port
+		// that cannot carry it.
+		controller->midiPort().processInEvent(makeCc(4, 41, 90), TimePos());
+		const quint64 offeredDuring = controller->midiPort().outputEventsOffered();
 
-		QVERIFY(flipped);
+		MidiController::releaseTestSeam();
+		toggleThread.join();
+
+		QVERIFY(parked);
+		QCOMPARE(offeredDuring, offeredBefore);
 		QVERIFY(controller->feedbackEnabled());
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
+		QCOMPARE(controller->midiPort().outputChannel(), controller->midiPort().inputChannel());
 
-		// Exactly the one write enabling feedback makes; the event itself wrote
-		// nothing, because feedback was off when it started.
-		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 1);
+		// Negative control: once the toggle has published, a control-change DOES
+		// write back, and the count is the two writes that exist - the toggle's
+		// own and this event's.
+		QCOMPARE(controller->midiPort().outputEventsWritten(), writtenBefore + 1);
+		controller->midiPort().processInEvent(makeCc(4, 41, 30), TimePos());
+		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 2);
+		QCOMPARE(controller->midiPort().outputEventsWritten(), writtenBefore + 2);
 	}
 
 	/*! The soft-takeover target is project state: a project saved with takeover
