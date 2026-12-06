@@ -31,8 +31,9 @@ frame from touching the page once the loop returns if the page has gone.
 - There is no `~ShortcutsPage`, so `~QObject` is what runs and deletes `children()`.
 - The page is owned by a destroyable window: `src/gui/ControlCommandsShell.cpp:235-238` -
   `auto* page = new gui::ShortcutsPage(window->menuBar(), window); page->setAttribute(Qt::WA_DeleteOnClose);`
-  - that is the command `window.shortcuts` (Help > Keyboard Shortcuts dispatches it), so the main
-  window owns the page and destroying that window destroys the page.
+  - that is the command `window.shortcuts`, which Help > Keyboard Shortcuts dispatches
+  (`src/gui/MainWindow.cpp:575-576`), so the main window owns the page and destroying that window
+  destroys the page.
 - `src/gui/ShortcutsPage.cpp:203-208` (before the fix) read `this` (`runRow(row)`,
   `runCommand(this, ...)`) after `exec()` returned, so a page destroyed during the loop was also
   used after its death.
