@@ -576,6 +576,7 @@ void TakeLaneModel::clear()
 	m_lanes.clear();
 	m_segments.clear();
 	m_coverEnd.clear();
+	m_lanesInComposite.clear();
 	m_takeGroups.clear();
 	m_nextLaneIndex = 0;
 	m_playAllTakes.store(false, std::memory_order_relaxed);

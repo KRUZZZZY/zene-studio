@@ -6,6 +6,11 @@
  * data that is already ordered, and it allocates nothing. A loaded composite may overlap, which makes endTick
  * non-monotone; m_coverEnd (the running maximum of the ends) is what restores an ordered key to search.
  *
+ * The render path also asks whether the composite names a take's lane at all (laneInComposite, the admission a
+ * MUTED take needs to be scheduled), once per clip it schedules - not once per call, so it has to stay cheap too.
+ * m_lanesInComposite is the composite's lane set, ordered and deduplicated by reindexSegments(), so that question
+ * is a binary search over the lanes instead of a walk of the segments (cluster new-p12-220).
+ *
  * Copyright (c) 2026 Zene Studio contributors
  * This file is part of LMMS - https://lmms.io
  *
@@ -41,18 +46,11 @@ int TakeLaneModel::segmentIndexAt(int tick, int* probes) const
 bool TakeLaneModel::laneInComposite(int laneIndex, int* probes) const
 {
 	int steps = 0;
-	bool named = false;
-	for (const TakeLaneSegment& seg : m_segments)
-	{
-		++steps;
-		if (seg.laneIndex == laneIndex)
-		{
-			named = true;
-			break;
-		}
-	}
+	// The composite's lane set is ordered, so membership is a binary search, not a walk of the segments.
+	const auto named = std::partition_point(m_lanesInComposite.begin(), m_lanesInComposite.end(),
+		[laneIndex, &steps](int lane) { ++steps; return lane < laneIndex; });
 	if (probes != nullptr) { *probes = steps; }
-	return named;
+	return named != m_lanesInComposite.end() && *named == laneIndex;
 }
 
 void TakeLaneModel::reindexSegments()
@@ -64,6 +62,13 @@ void TakeLaneModel::reindexSegments()
 		reach = std::max(reach, m_segments[i].endTick);
 		m_coverEnd[i] = reach;
 	}
+	// The lanes the composite names, once each: laneInComposite() answers the render thread from this.
+	m_lanesInComposite.resize(m_segments.size());
+	std::size_t named = 0;
+	for (const TakeLaneSegment& seg : m_segments) { m_lanesInComposite[named++] = seg.laneIndex; }
+	std::sort(m_lanesInComposite.begin(), m_lanesInComposite.end());
+	m_lanesInComposite.erase(std::unique(m_lanesInComposite.begin(), m_lanesInComposite.end()),
+		m_lanesInComposite.end());
 }
 
 } // namespace lmms

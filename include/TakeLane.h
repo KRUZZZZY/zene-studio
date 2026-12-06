@@ -323,7 +323,8 @@ private:
 	//! Merges neighbouring segments that are the same lane at the same slip.
 	void mergeSegments();
 	int fillGaps(int spanBegin, int spanEnd);
-	//! Recomputes m_coverEnd from m_segments. Every write to m_segments ends with it (under the change lock).
+	//! Recomputes m_coverEnd and m_lanesInComposite from m_segments. Every write to m_segments ends with
+	//! it (under the change lock).
 	void reindexSegments();
 	void publishTakeGroup(int groupId, int activeLane, const std::vector<Clip*>& clips) const;
 
@@ -332,6 +333,11 @@ private:
 	//! m_coverEnd[i] is the largest endTick among m_segments[0..i]: non-decreasing even when a loaded composite
 	//! overlaps, so segmentIndexAt() binary-searches it for the first segment that still covers a tick (cluster new-p8-235).
 	std::vector<int> m_coverEnd;
+	//! The distinct lane indices m_segments names, ascending: laneInComposite() binary-searches it, so the
+	//! render callback's "is this lane comped" answer costs O(log lanes), not a walk of the composite (whose
+	//! segment count no authoring limit and no load bounds). reindexSegments() keeps it level with m_segments
+	//! under the same change lock, so it is never read stale or while it is being written (cluster new-p12-220).
+	std::vector<int> m_lanesInComposite;
 	std::vector<TakeGroupSelection> m_takeGroups;
 	int m_nextLaneIndex = 0;
 	std::atomic<bool> m_playAllTakes{false};
