@@ -118,7 +118,9 @@ files are in `tests/upstream-modifications.txt` with reasons for this cluster, a
 `tests/CMakeLists.txt` row.
 
 Commit holding the product code tested here: **`168d811596`** (branch `bugs/qwen-new-p21-150`); the
-report and the registration rows are in the same commit, `git status` is clean.
+product change, the regression test and the registration rows are in that commit, and the final text
+of this report (the post-commit gate and pre-submit rows) is the follow-up docs commit on top of it.
+`git status` is clean.
 
 ## Self-check
 
