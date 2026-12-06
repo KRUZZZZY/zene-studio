@@ -40,9 +40,14 @@ MidiController::MidiController( Model * _parent ) :
 	Controller( ControllerType::Midi, _parent, tr( "MIDI Controller" ) ),
 	MidiEventProcessor(),
 	m_midiPort( tr( "unnamed_midi_controller" ), Engine::audioEngine()->midiClient(), this, this, MidiPort::Mode::Input ),
-	m_values( pack( ValuePair{ 0.0f, 0.0f } ) )
+	m_values( pack( ValuePair{ 0.0f, 0.0f } ) ),
+	m_gate( packGate( Gate{} ) )
 {
 	static_assert( std::atomic<std::uint64_t>::is_always_lock_free, "the render thread must never take a lock for this" );
+	// The settings are shared with the MIDI input thread (see MidiController.h): a
+	// lock here would be taken on the thread that also delivers the events.
+	static_assert( std::atomic<float>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
+		"the MIDI input path must never take a lock for a controller setting" );
 	setSampleExact( true );
 	connect( &m_midiPort, SIGNAL(modeChanged()),
 			this, SLOT(updateName()));
@@ -93,8 +98,17 @@ void MidiController::processInEvent(const MidiEvent& event, const TimePos& time,
 				unsigned char val = event.controllerValue();
 				const float incoming = static_cast<float>(val) / 127.0f;
 
-				if (m_softTakeoverEnabled && !m_softTakeoverCaptured
-					&& !softTakeoverCapturedBy(incoming))
+				// ONE read of the settings, at entry: the control thread writes
+				// them (a GUI toggle, controller.soft_takeover / controller.feedback,
+				// a template, a project load) while this event is in flight on this
+				// thread, and the event must act on the configuration it started
+				// with - not on a value written half way through it (cluster 5137).
+				const bool softTakeover = m_softTakeoverEnabled.load(std::memory_order_acquire);
+				const float takeoverTarget = m_softTakeoverTarget.load(std::memory_order_acquire);
+				const bool feedback = m_feedbackEnabled.load(std::memory_order_acquire);
+
+				if (softTakeover && !softTakeoverCaptured()
+					&& !softTakeoverCapturedBy(incoming, takeoverTarget))
 				{
 					// Ignore: the hardware has not yet reached the stored value.
 					break;
@@ -105,7 +119,7 @@ void MidiController::processInEvent(const MidiEvent& event, const TimePos& time,
 					std::memory_order_acq_rel, std::memory_order_acquire ) ) {}
 				emit valueChanged();
 
-				if (m_feedbackEnabled)
+				if (feedback)
 				{
 					sendFeedback();
 				}
@@ -123,38 +137,47 @@ void MidiController::processOutEvent(const MidiEvent& event, const TimePos& time
 	m_midiPort.processOutEvent(event, time, offset);
 }
 
-bool MidiController::softTakeoverCapturedBy(float value)
+bool MidiController::softTakeoverCapturedBy(float value, float target)
 {
 	// At the target: within one MIDI step, since a knob cannot be placed on an
 	// arbitrary stored value and refusing this step would mean a surface that
 	// never takes over.
 	const float epsilon = 1.0f / 127.0f;
-	const bool atTarget = std::abs(value - m_softTakeoverTarget) <= epsilon;
+	const bool atTarget = std::abs(value - target) <= epsilon;
 
-	// Crossing: the hardware has been SEEN to pass the target. m_haveRawSample
-	// is false for the first value after arming, which can be at the target but
-	// has not crossed it - so the last value (the one the MODEL accepted,
-	// stale until capture) is not what this compares against.
-	const bool crossed = m_haveRawSample &&
-		((m_previousRawValue <= m_softTakeoverTarget && value >= m_softTakeoverTarget) ||
-		 (m_previousRawValue >= m_softTakeoverTarget && value <= m_softTakeoverTarget));
-
-	// The hardware moved, whether or not the model followed it: that is the
-	// sample the next event is compared against.
-	m_previousRawValue = value;
-	m_haveRawSample = true;
-
-	if (atTarget || crossed)
+	// The gate is ONE atomic word (MidiController.h), so this update and a
+	// re-arm from the control thread cannot interleave half way: the
+	// compare-exchange below lands on a gate that was not re-armed meanwhile,
+	// or it retries against the re-armed one and treats this value as the first
+	// sample of the new arming - which is what a re-arm means.
+	std::uint64_t bits = m_gate.load( std::memory_order_acquire );
+	for(;;)
 	{
-		m_softTakeoverCaptured = true;
-		return true;
+		const Gate current = unpackGate( bits );
+
+		// Crossing: the hardware has been SEEN to pass the target. haveRawSample
+		// is false for the first value after arming, which can be at the target
+		// but has not crossed it - so the last value (the one the MODEL
+		// accepted, stale until capture) is not what this compares against.
+		const bool crossed = current.haveRawSample &&
+			((current.previousRawValue <= target && value >= target) ||
+			 (current.previousRawValue >= target && value <= target));
+
+		// The hardware moved, whether or not the model followed it: that is the
+		// sample the next event is compared against.
+		const bool captured = current.captured || atTarget || crossed;
+		const std::uint64_t next = packGate(Gate{value, true, captured});
+		if( m_gate.compare_exchange_weak( bits, next,
+			std::memory_order_acq_rel, std::memory_order_acquire ) )
+		{
+			return captured;
+		}
 	}
-	return false;
 }
 
 void MidiController::setSoftTakeoverEnabled(bool enabled)
 {
-	m_softTakeoverEnabled = enabled;
+	m_softTakeoverEnabled.store(enabled, std::memory_order_release);
 	if (!enabled)
 	{
 		rearmSoftTakeover();
@@ -163,7 +186,7 @@ void MidiController::setSoftTakeoverEnabled(bool enabled)
 
 void MidiController::setSoftTakeoverTarget(float target)
 {
-	m_softTakeoverTarget = std::clamp(target, 0.0f, 1.0f);
+	m_softTakeoverTarget.store(std::clamp(target, 0.0f, 1.0f), std::memory_order_release);
 	rearmSoftTakeover();
 }
 
@@ -174,7 +197,7 @@ void MidiController::resetSoftTakeover()
 
 void MidiController::setFeedbackEnabled(bool enabled)
 {
-	m_feedbackEnabled = enabled;
+	m_feedbackEnabled.store(enabled, std::memory_order_release);
 	if (!enabled)
 	{
 		// Give back exactly what enabling feedback borrowed, so an input-only
@@ -287,14 +310,14 @@ void MidiController::loadSettings( const QDomElement & _this )
 	Controller::loadSettings( _this );
 
 	m_midiPort.loadSettings( _this );
-	m_softTakeoverEnabled = (_this.attribute("softtakeover", "0") == "1");
+	m_softTakeoverEnabled.store(_this.attribute("softtakeover", "0") == "1", std::memory_order_release);
 	// A project saved before the target was persisted carries no attribute: it
 	// then keeps the default 0.0, as before.
-	m_softTakeoverTarget = std::clamp(
-		_this.attribute("softtakeovertarget", "0").toFloat(), 0.0f, 1.0f);
+	m_softTakeoverTarget.store(std::clamp(
+		_this.attribute("softtakeovertarget", "0").toFloat(), 0.0f, 1.0f), std::memory_order_release);
 	// A freshly loaded control has not been captured by anything yet.
 	rearmSoftTakeover();
-	m_feedbackEnabled = (_this.attribute("feedback", "0") == "1");
+	m_feedbackEnabled.store(_this.attribute("feedback", "0") == "1", std::memory_order_release);
 	m_tookOverPortMode = false;
 	if (_this.hasAttribute("feedbackmodebefore"))
 	{

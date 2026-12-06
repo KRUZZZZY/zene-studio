@@ -353,6 +353,101 @@ private slots:
 		QCOMPARE(controller->midiPort().outputChannel(), 3);
 	}
 
+	/*! The feedback setting is shared with the MIDI input thread: processInEvent
+	 *  runs on whatever thread the event arrived on (MidiAlsaSeq::run,
+	 *  MidiClientRaw::processParsedEvent, the WinMM and Apple input threads),
+	 *  while the setters run on the control thread - the GUI toggle, the
+	 *  controller.feedback / controller.soft_takeover commands, a mapping
+	 *  template. An event must therefore act on ONE read of the settings: the
+	 *  configuration it started with. Acting on a later read is not only a torn
+	 *  read of a field the other thread is writing, it makes the effect of a
+	 *  user's toggle depend on where in the event it landed.
+	 *
+	 *  The seam that makes that interleaving deterministic - no second thread,
+	 *  no sleep, no timing - is Controller::valueChanged(): it is emitted from
+	 *  inside processInEvent, and a DIRECT connection runs the slot right there,
+	 *  so the slot below is the control thread toggling feedback while this very
+	 *  event is in flight. */
+	void AnEventUsesTheFeedbackSettingItStartedWith()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Settings Snapshot Knob"));
+
+		MidiController* controller = bindThroughMidiLearn(&knob, 6, 22);
+		QVERIFY(controller != nullptr);
+
+		// Feedback on, so this event has a write to make.
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->feedbackEnabled());
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
+		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
+
+		bool flipped = false;
+		const QMetaObject::Connection connection = QObject::connect(controller,
+			&Controller::valueChanged, controller,
+			[controller, &flipped]()
+			{
+				if (flipped) { return; }
+				flipped = true;
+				controller->setFeedbackEnabled(false);
+			}, Qt::DirectConnection);
+
+		controller->midiPort().processInEvent(makeCc(6, 22, 100), TimePos());
+		QObject::disconnect(connection);
+
+		// The toggle really landed inside the event, and it really turned the
+		// setting off - so the assertion below is about which read the event
+		// used, not about a toggle that never happened.
+		QVERIFY(flipped);
+		QVERIFY(!controller->feedbackEnabled());
+
+		// The event offered its feedback write because feedback was ON when it
+		// started. The port is no longer an output by the time the write gets
+		// there - setFeedbackEnabled(false) gave it back - so the event is
+		// OFFERED, not written: the counter that is asserted is the one taken
+		// before the port's own gate. A program that re-read the setting would
+		// have offered nothing.
+		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 1);
+	}
+
+	/*! The other direction, and the reason the test above is not "feedback is
+	 *  always on": an event that STARTED with feedback off must not pick the
+	 *  flag up half way through. The slot switches feedback on while the event
+	 *  is in flight; that switch writes the stored value itself - one offered
+	 *  event, the documented behaviour of enabling feedback - and the event
+	 *  under test must add nothing to it. */
+	void AnEventDoesNotPickUpFeedbackSwitchedOnMidEvent()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Settings Late Feedback Knob"));
+
+		MidiController* controller = bindThroughMidiLearn(&knob, 7, 23);
+		QVERIFY(controller != nullptr);
+		QVERIFY(!controller->feedbackEnabled());
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
+
+		bool flipped = false;
+		const QMetaObject::Connection connection = QObject::connect(controller,
+			&Controller::valueChanged, controller,
+			[controller, &flipped]()
+			{
+				if (flipped) { return; }
+				flipped = true;
+				controller->setFeedbackEnabled(true);
+			}, Qt::DirectConnection);
+
+		controller->midiPort().processInEvent(makeCc(7, 23, 64), TimePos());
+		QObject::disconnect(connection);
+
+		QVERIFY(flipped);
+		QVERIFY(controller->feedbackEnabled());
+
+		// Exactly the one write enabling feedback makes; the event itself wrote
+		// nothing, because feedback was off when it started.
+		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 1);
+	}
+
 	/*! The soft-takeover target is project state: a project saved with takeover
 	 *  armed reopens with the target it had, not with a target of zero. The
 	 *  enabled flag alone would reopen a control that captures on the very

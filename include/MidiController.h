@@ -81,17 +81,29 @@ public:
 		return m_midiPort;
 	}
 
+	/*! The soft-takeover and feedback settings, and the crossing gate, are
+	 *  SHARED with the MIDI input thread: processInEvent() runs on whatever
+	 *  thread delivered the event (MidiAlsaSeq::run, the WinMM and Apple input
+	 *  threads, MidiClientRaw's parse path - reached from
+	 *  MidiPort::processInEvent), while every setter below runs on the control
+	 *  thread: a GUI toggle, controller.soft_takeover / controller.feedback, a
+	 *  mapping template, a project load. Each setting is therefore one
+	 *  lock-free atomic, and processInEvent() reads them ONCE, at entry, so an
+	 *  event acts on the configuration it started with rather than on a value
+	 *  another thread wrote half way through it (cluster 5137). Nothing here
+	 *  allocates, locks or logs, so the event path stays realtime-safe. */
+
 	// Soft-takeover: a hardware control only takes over when it crosses the
 	// stored value. Enabled per-controller so a surface can mix bound styles.
-	bool softTakeoverEnabled() const { return m_softTakeoverEnabled; }
+	bool softTakeoverEnabled() const { return m_softTakeoverEnabled.load(std::memory_order_acquire); }
 	void setSoftTakeoverEnabled(bool enabled);
 	void setSoftTakeoverTarget(float target); // 0..1
-	float softTakeoverTarget() const { return m_softTakeoverTarget; }
-	bool softTakeoverCaptured() const { return m_softTakeoverCaptured; }
+	float softTakeoverTarget() const { return m_softTakeoverTarget.load(std::memory_order_acquire); }
+	bool softTakeoverCaptured() const { return gate().captured; }
 	void resetSoftTakeover();
 
 	// LED/feedback output: send the current value back to the controller.
-	bool feedbackEnabled() const { return m_feedbackEnabled; }
+	bool feedbackEnabled() const { return m_feedbackEnabled.load(std::memory_order_acquire); }
 	void setFeedbackEnabled(bool enabled);
 
 	/*! Write the value the model holds back to the hardware as a control-change
@@ -133,15 +145,47 @@ private:
 	 *  armed can only capture by being at the target.
 	 *
 	 *  Records \a value as the new previous raw sample either way: the hardware
-	 *  moved, whether or not the model followed it. */
-	bool softTakeoverCapturedBy(float value);
+	 *  moved, whether or not the model followed it.
+	 *
+	 *  \a target is the soft-takeover target the caller read at the START of
+	 *  the event, so the crossing is judged against the same point the caller
+	 *  gated on. The gate itself is one atomic word (see m_gate): the update is
+	 *  a compare-exchange, so a re-arm from the control thread is never
+	 *  half-applied and a captured flag is never lost against it. */
+	bool softTakeoverCapturedBy(float value, float target);
+
+	/*! The crossing gate, as the one lock-free 64-bit word m_gate holds:
+	 *  the previous raw hardware value in the low 32 bits, then the two flags.
+	 *  Packed rather than kept as three members because the MIDI input thread
+	 *  updates it while the control thread re-arms it: a reader must never see
+	 *  the crossing history of one arming beside the captured flag of another. */
+	struct Gate
+	{
+		float previousRawValue;
+		bool haveRawSample;
+		bool captured;
+	};
+	static std::uint64_t packGate(const Gate& gate) noexcept
+	{
+		return static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(gate.previousRawValue))
+			| (gate.haveRawSample ? std::uint64_t{1} << 32 : std::uint64_t{0})
+			| (gate.captured ? std::uint64_t{1} << 33 : std::uint64_t{0});
+	}
+	static Gate unpackGate(std::uint64_t bits) noexcept
+	{
+		return Gate{std::bit_cast<float>(static_cast<std::uint32_t>(bits)),
+			(bits & (std::uint64_t{1} << 32)) != 0, (bits & (std::uint64_t{1} << 33)) != 0};
+	}
+	Gate gate() const noexcept { return unpackGate(m_gate.load(std::memory_order_acquire)); }
 
 	/*! Forget the crossing history, so the next value is treated as a first
-	 *  sample again. Called whenever the gate is (re)armed. */
+	 *  sample again. Called whenever the gate is (re)armed - and ONE store, so
+	 *  the MIDI input thread never observes a half-armed gate. The hardware
+	 *  value is reset with the flag that says it was seen; the flag alone is
+	 *  what makes it count. */
 	void rearmSoftTakeover()
 	{
-		m_softTakeoverCaptured = false;
-		m_haveRawSample = false;
+		m_gate.store(packGate(Gate{}), std::memory_order_release);
 	}
 
 
@@ -167,24 +211,28 @@ private:
 	}
 	std::atomic<std::uint64_t> m_values;
 
-	bool m_softTakeoverEnabled = false;
-	bool m_softTakeoverCaptured = false;
-	float m_softTakeoverTarget = 0.0f;
+	//! Soft-takeover settings: written by the control thread (the setters below,
+	//! a project load) and read by the MIDI input thread in processInEvent().
+	std::atomic<bool> m_softTakeoverEnabled{false};
+	std::atomic<float> m_softTakeoverTarget{0.0f};
 
-	/*! The previous RAW hardware value, and whether one has been seen yet.
-	 *  The crossing test compares the incoming value against these, NOT
-	 *  against the accepted value: the last one the MODEL accepted, which
-	 *  is stale (or still its initial 0.0) until this control takes over, so
-	 *  comparing against it let the first event after arming capture whenever
-	 *  it happened to sit on the far side of the target. The hardware moving
-	 *  without the model following is exactly the case soft takeover is for.
-	 *  Cleared whenever the gate is (re)armed, so the first sample after that
-	 *  is treated as a first sample - it can be AT the target, but it cannot
-	 *  CROSS it. */
-	float m_previousRawValue = 0.0f;
-	bool m_haveRawSample = false;
+	/*! The soft-takeover crossing gate: the previous RAW hardware value,
+	 *  whether one has been seen yet, and whether the control has been taken
+	 *  over. The crossing test compares the incoming value against the raw
+	 *  sample, NOT against the accepted value: the last one the MODEL accepted,
+	 *  which is stale (or still its initial 0.0) until this control takes over,
+	 *  so comparing against it let the first event after arming capture
+	 *  whenever it happened to sit on the far side of the target. The hardware
+	 *  moving without the model following is exactly the case soft takeover is
+	 *  for. Cleared whenever the gate is (re)armed, so the first sample after
+	 *  that is treated as a first sample - it can be AT the target, but it
+	 *  cannot CROSS it. One atomic word: the MIDI input thread advances it
+	 *  while the control thread re-arms it (see Gate). */
+	std::atomic<std::uint64_t> m_gate;
 
-	bool m_feedbackEnabled = false;
+	//! LED feedback: written by the control thread, read by the MIDI input
+	//! thread in processInEvent().
+	std::atomic<bool> m_feedbackEnabled{false};
 
 	/*! What feedback BORROWED from the port, so disabling it can give the port
 	 *  back. Enabling feedback on an input-only control moves the port to
