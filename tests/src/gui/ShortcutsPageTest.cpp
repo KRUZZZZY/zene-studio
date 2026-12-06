@@ -103,16 +103,36 @@ QAction* presetAction(QMenu* menu, const QString& id)
 	return nullptr;
 }
 
+/*! Renders @a widget into @a shotDir as @a name (an empty @a shotDir: nothing to do), the way the product
+ *  does: its own `window.screenshot` when that widget is the active window, else the `QWidget::grab()` that
+ *  command ends in - the offscreen platform keeps the main window active, so a dialog or a popup comes
+ *  back through grab(). A popup and the window it belongs to are separate native windows, so no single
+ *  window grab can hold both. */
+bool saveShot(QWidget* widget, const QString& shotDir, const QString& name)
+{
+	if (shotDir.isEmpty() || widget == nullptr) { return true; }
+	const QString path = shotDir + QLatin1Char('/') + name;
+	bool saved = false;
+	if (QApplication::activeWindow() == widget)
+	{
+		saved = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}}).ok;
+	}
+	if (!saved) { saved = widget->grab().save(path, "PNG"); }
+	qInfo() << "row menu lifetime capture:" << name << saved;
+	return saved;
+}
+
 /*! Watches the row menu a page opens - `openRowMenu` builds a stack `QMenu` and runs `exec()`, a nested
  *  event loop, so from outside that call the menu's own Show event is the seam that sees it while it is up.
- *  It records what owns the menu at that moment, optionally destroys a widget as the window closing would,
- *  and ends the loop on the loop's next pass (never from inside the show itself, which runs before the
- *  loop starts). */
+ *  It records what owns the menu at that moment, optionally destroys a widget as the window closing would
+ *  (capturing the menu before and after that), and ends the loop on the loop's next pass (never from
+ *  inside the show itself, which runs before the loop starts). */
 class RowMenuWatch : public QObject
 {
 public:
-	RowMenuWatch(const QWidget* page, QWidget* destroy = nullptr, const QString& shot = QString())
-		: m_page(page), m_destroy(destroy), m_shot(shot) {}
+	RowMenuWatch(const QWidget* page, QWidget* destroy = nullptr, const QString& shotDir = QString())
+		: m_page(page), m_destroy(destroy), m_shotDir(shotDir) {}
 
 	bool seen() const { return m_seen; }
 	//! Whether the stack menu was still there the instant the watched widget was destroyed.
@@ -132,37 +152,22 @@ protected:
 		m_owner = parent == nullptr ? QStringLiteral("nothing")
 			: parent == m_page ? QStringLiteral("the page")
 			: QString::fromLatin1(parent->metaObject()->className());
+		saveShot(menu, m_shotDir, QStringLiteral("2-row-menu.png"));
 		if (m_destroy != nullptr)
 		{
 			delete m_destroy;  // the window goes away with the menu open
 			m_survived = !m_menu.isNull();
+			if (m_survived) { saveShot(m_menu.data(), m_shotDir, QStringLiteral("3-row-menu-after-page-destroyed.png")); }
 		}
 		if (m_menu.isNull()) { return false; }
-		const QString shot = m_shot;
-		QTimer::singleShot(0, menu, [menu, shot] {
-			// The menu is up now: the product's own window.screenshot sees what a user sees. A window
-			// manager would have given the popup the focus; the offscreen platform keeps the main window
-			// active, so there the menu is rendered by the same grab() the command ends in.
-			if (!shot.isEmpty())
-			{
-				if (menu->windowHandle() != nullptr) { menu->windowHandle()->requestActivate(); }
-				const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
-					{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
-				const bool ofMenu = QApplication::activeWindow() == menu;
-				if (!ofMenu) { menu->grab().save(shot, "PNG"); }
-				qInfo() << "row menu capture:" << (ofMenu ? "window.screenshot" : "grab fallback") << taken.ok
-					<< taken.result.value(QStringLiteral("width")).toInt()
-					<< taken.result.value(QStringLiteral("height")).toInt();
-			}
-			menu->close();
-		});
+		QTimer::singleShot(0, menu, [menu] { menu->close(); });
 		return false;
 	}
 
 private:
 	const QWidget* m_page = nullptr;
 	QWidget* m_destroy = nullptr;
-	QString m_shot;
+	QString m_shotDir;
 	QPointer<QMenu> m_menu;
 	bool m_seen = false;
 	bool m_survived = false;
@@ -337,8 +342,7 @@ private slots:
 	//! new-p9-426: `openRowMenu` builds its menu on the stack, and `exec()` runs a nested event loop: the
 	//! page, or the window it lives in, can be destroyed while that loop runs. A QObject parent deletes
 	//! its children, so the stack menu must have none - else it is deleted under `exec()` and once more by
-	//! its own destructor. `ZENE_SHORTCUTS_ROW_MENU_SHOT` names a PNG of the open menu, rendered by the
-	//! product's own window.screenshot; unset, nothing is captured and the case stays hermetic.
+	//! its own destructor. The destruction itself is driven in theRowMenuOutlivesThePageThatOpenedIt.
 	void theRowMenuIsNotOwnedByThePage()
 	{
 		QMenuBar bar;
@@ -348,7 +352,7 @@ private slots:
 		auto* table = page.findChild<ListTable*>();
 		QVERIFY2(table != nullptr, "the page has no list to open a row menu from");
 		table->setCurrentCell(0, 0);
-		RowMenuWatch watch(&page, nullptr, qEnvironmentVariable("ZENE_SHORTCUTS_ROW_MENU_SHOT"));
+		RowMenuWatch watch(&page);
 		qApp->installEventFilter(&watch);
 		// The Menu key: ListTable::rowMenuRequested, then the page's openRowMenu, then exec().
 		QTest::keyClick(table, Qt::Key_F10, Qt::ShiftModifier);
@@ -361,18 +365,25 @@ private slots:
 
 	//! new-p9-426, the finding's own scenario: the page is destroyed while the row menu's `exec()` loop
 	//! runs. The stack menu outlives the page, and the page is not touched once the loop returns.
+	//! `ZENE_SHORTCUTS_ROW_MENU_SHOTS` names a folder for the frames of that interaction - the page, its row
+	//! menu, the menu right after the page died and the application after the loop returns; unset, nothing
+	//! is captured and the case stays hermetic.
 	void theRowMenuOutlivesThePageThatOpenedIt()
 	{
 		QMenuBar bar;
 		QMenu* file = bar.addMenu(QStringLiteral("&File"));
 		file->addAction(QStringLiteral("&Save"))->setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
+		const QString shots = qEnvironmentVariable("ZENE_SHORTCUTS_ROW_MENU_SHOTS");
 		auto* page = new ShortcutsPage(&bar);
 		auto* table = page->findChild<ListTable*>();
 		QVERIFY2(table != nullptr, "the page has no list to open a row menu from");
+		page->show();  // the window the finding destroys, with its shortcuts in it
+		QVERIFY(page->isVisible());
+		table->setCurrentCell(0, 0);
+		QVERIFY2(saveShot(page, shots, QStringLiteral("1-page.png")), "the page could not be captured");
 		// The list calls exec(): the page must not take it down while the menu's loop unwinds through it.
 		table->setParent(nullptr);
-		table->setCurrentCell(0, 0);
-		RowMenuWatch watch(page, page);
+		RowMenuWatch watch(page, page, shots);
 		qApp->installEventFilter(&watch);
 		QTest::keyClick(table, Qt::Key_F10, Qt::ShiftModifier);
 		qApp->removeEventFilter(&watch);
@@ -380,6 +391,8 @@ private slots:
 		QVERIFY2(watch.owner() == QStringLiteral("nothing"),
 			qPrintable(QStringLiteral("the stack row menu is owned by %1").arg(watch.owner())));
 		QVERIFY2(watch.survived(), "the page took the stack row menu down with it");
+		QVERIFY2(saveShot(getGUI()->mainWindow(), shots, QStringLiteral("4-application-after-page-destroyed.png")),
+			"the application could not be captured");
 		delete table;
 	}
 
