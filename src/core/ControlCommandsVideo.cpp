@@ -268,14 +268,24 @@ Track* landAudio(const VideoAttachment& video, const QString& wav)
 }
 
 /*! A background extraction's end, back on the main thread (0.5.0 theme 24): the track lands as ONE undo step - the
- *  same step the synchronous run records - when the project still has the clip it started from, unchanged; otherwise nothing is
- *  added and the task says where the WAV is. */
-void landExtracted(const VideoAttachment& video, const QString& wav, const TaskToken& taskToken,
+ *  same step the synchronous run records - when the project is still the document that started it AND still has the
+ *  clip it started from, unchanged; otherwise nothing is added and the task says where the WAV is. The document check
+ *  is what keeps the track out of a project the user switched to while the decode ran: another project can carry the
+ *  same attachment (same path, offset, metadata and clip id), so the clip alone does not say whose extraction this is
+ *  (cluster new-p9-68). */
+void landExtracted(const VideoAttachment& video, const QString& wav, quint64 documentIdentity, const TaskToken& taskToken,
 	const QString& why, bool cancelled)
 {
 	if (!why.isEmpty())
 	{
 		TaskCenter::instance().finish(taskToken, cancelled ? TaskState::Cancelled : TaskState::Failed, why);
+		return;
+	}
+	Song* song = Engine::getSong();
+	if (song == nullptr || song->documentIdentity() != documentIdentity)
+	{
+		TaskCenter::instance().finish(taskToken, TaskState::Failed,
+			QObject::tr("the project was replaced or reloaded while its audio was extracted; the WAV is kept at %1").arg(wav));
 		return;
 	}
 	const VideoAttachment* still = VideoReference::instance().clip(video.id);
@@ -289,11 +299,13 @@ void landExtracted(const VideoAttachment& video, const QString& wav, const TaskT
 	TaskCenter::instance().finish(taskToken, TaskState::Done, track->name());
 }
 
-//! Decode on a worker, listed in the task area with its progress and Cancel; the reply is an acknowledgement.
+//! Decode on a worker, listed in the task area with its progress and Cancel; the reply is an acknowledgement. The
+//! document that owns the extraction is captured here, so its landing cannot reach another one.
 ControlResult extractInBackground(const VideoAttachment& video, const QString& wav)
 {
 	auto control = std::make_shared<VideoExtractControl>();
 	const int local = nextExtraction++;
+	const quint64 documentIdentity = Engine::getSong()->documentIdentity();
 	TaskCenter& tasks = TaskCenter::instance();
 	const TaskToken taskToken = tasks.begin(&ExtractionOwner, local, {QStringLiteral("video_audio"), QObject::tr("Extract audio from %1")
 		.arg(QFileInfo(video.path).fileName()), [control] { control->cancel.store(true); },
@@ -304,14 +316,14 @@ ControlResult extractInBackground(const VideoAttachment& video, const QString& w
 		shutdownConnection = QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &tasks,
 			[weak = std::weak_ptr<VideoExtractControl>(control)] { if (auto live = weak.lock()) { live->cancel.store(true); } });
 	}
-	QThreadPool::globalInstance()->start([control, video, wav, taskToken, shutdownConnection] {
+	QThreadPool::globalInstance()->start([control, video, wav, documentIdentity, taskToken, shutdownConnection] {
 		VideoAudio audio;
 		QString why;
 		extractVideoAudio(video.path, wav, &audio, &why, control.get());
-		QMetaObject::invokeMethod(&TaskCenter::instance(), [video, wav, taskToken, why, shutdownConnection,
+		QMetaObject::invokeMethod(&TaskCenter::instance(), [video, wav, documentIdentity, taskToken, why, shutdownConnection,
 			cancelled = control->cancel.load()] {
 			QObject::disconnect(shutdownConnection);
-			landExtracted(video, wav, taskToken, why, cancelled);
+			landExtracted(video, wav, documentIdentity, taskToken, why, cancelled);
 		}, Qt::QueuedConnection);
 	});
 	return ControlResult::success({{QStringLiteral("background"), true}, {QStringLiteral("task"), tasks.idOf(&ExtractionOwner, local)},

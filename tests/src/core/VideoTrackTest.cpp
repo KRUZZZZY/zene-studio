@@ -396,6 +396,11 @@ private slots:
 	//! the track lands when it completes, as the same ONE undo step.
 	void extractAudioInTheBackgroundLandsWhenItCompletes();
 
+	//! cluster new-p9-68: a background extraction belongs to the project that started it. Switching to another project
+	//! that carries the SAME video attachment leaves the clip check satisfied, so the landing used to add its track to
+	//! the wrong project. The switch here happens before the queued landing runs - no timing, no sleep.
+	void backgroundExtractionDoesNotLandInAnotherProject();
+
 	//! A completed background decode releases its application shutdown callback.
 	void completedBackgroundExtractionDisconnectsItsShutdownHook();
 

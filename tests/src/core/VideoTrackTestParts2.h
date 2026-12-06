@@ -235,3 +235,36 @@ void VideoTrackTest::extractAudioRefusesAHardLinkToItsOwnSource() {
 	QSKIP("a hard link needs a POSIX file system");
 #endif
 }
+void VideoTrackTest::backgroundExtractionDoesNotLandInAnotherProject() {
+#ifdef ZENE_HAVE_FFMPEG
+	QVERIFY2(needClip(), "the test clip could not be made");
+	Song* song = Engine::getSong();
+	song->clearProject();
+	QVERIFY(run(QStringLiteral("video.attach"), {{QStringLiteral("path"), m_clip}, {QStringLiteral("offset"), 192}}).ok);
+	const VideoAttachment attached = VideoReference::instance().attachment();
+	QVERIFY(attached.attached());
+	const quint64 startedIn = song->documentIdentity();
+	const QString out = m_dir.filePath(QStringLiteral("other-project.wav"));
+	const ControlResult started = run(QStringLiteral("video.extract_audio"),
+		{{QStringLiteral("out"), out}, {QStringLiteral("background"), true}});
+	QVERIFY2(started.ok, qPrintable(started.errorMessage));
+	const int task = started.result.value(QStringLiteral("task")).toInt(-1);
+	QVERIFY(task > 0);
+	// The landing is queued to this (the interface) thread and runs only when an event loop is pumped, so the switch
+	// below is strictly before it: the test drives the state the finding describes without a sleep or a race.
+	song->clearProject();
+	QVERIFY(song->documentIdentity() != startedIn);
+	VideoReference::instance().set(attached);  // the other project carries the same attachment, with the same id
+	QVERIFY(VideoReference::instance().attachment() == attached);
+	const auto stateOf = [task] { return taskState(task); };
+	QTRY_VERIFY_WITH_TIMEOUT(stateOf() != TaskState::Running, 20000);
+	QCOMPARE(static_cast<int>(stateOf()), static_cast<int>(TaskState::Failed));
+	QVERIFY2(taskStatus(task).contains(QStringLiteral("project")), qPrintable(taskStatus(task)));
+	QCOMPARE(song->tracks().size(), 0);
+	QVERIFY2(QFileInfo::exists(out), "the extraction's WAV was not kept");
+	song->clearProject();
+#else
+	// This build has no FFmpeg, so no video can be attached or extracted and the switch cannot be driven.
+	QVERIFY(!VideoDecoder::available());
+#endif
+}
