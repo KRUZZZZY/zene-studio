@@ -216,6 +216,36 @@ the state the finding is about rather than a rack screenshot that would look the
 
 ## Self-check
 
+Answers to the five ASK items of `submit_check.py`, then the round-1 review points:
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   Reverted: `test-red2.log` EXIT=8, `test-red3.log` EXIT=1 (direct run), and round 1's code in
+   `test-red.log` EXIT=8. Restored: `test-green3.log` EXIT=0, `test-green4.log` EXIT=0. The exact
+   commands and their EXIT codes are in "Commands and EXIT codes" above; `git apply -R` and `git apply`
+   both exited 0.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+   values it uses)."** The seam is the product's own signal: the case asserts the three facts the probe
+   view records in its destructor, and the destructor runs from the direct-connection emission in
+   `InstrumentTrack::destroyInstrument()` (`src/tracks/InstrumentTrack.cpp:255-256`). No sleep, timer,
+   thread, `processEvents` wait or clock is involved.
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked
+   and stays consistent."** The connection is on the signal the owner emits immediately before
+   `delete m_instrument`; all seven `destroyInstrument()` call sites and every layer-removal path
+   (`removeLayer`, add-rollback, `clear()`, instrument replacement) go through it, and `~Instrument`
+   emits the same signal as a backstop. The four other `QObject::destroyed` users in `src/gui` were
+   checked: none deletes a receiver synchronously or tears down a plug-in view.
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check you
+   added does not hit other callers that legitimately exceed it."** No save/load, project, journal,
+   command, model or undo code is touched; no limit or check was added. The layer and its mix round-trip
+   through `saveAndReload` in the neighbouring case, `rack.layer_remove` still records one undo step, and
+   the panel's "no instrument to open" refusal is unchanged.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract
+   that shows it."** Not applicable: the verdict is FIXED. The defect reproduces on the branch base
+   `8e48d6bd35` (`src/gui/LayerRackPanel.cpp:158` there deletes the window from `QObject::destroyed`),
+   which the RED runs above show.
+
+Round-1 review points:
+
 - **RED is a real failure of the defect, not of the harness.** Reverting only the product file
   (`src/gui/LayerRackPanel.cpp`) turns the case red twice over: against round 1's deferred deletion it
   reports "the layer's instrument view was never torn down" (`test-red.log:78`), and against the branch
