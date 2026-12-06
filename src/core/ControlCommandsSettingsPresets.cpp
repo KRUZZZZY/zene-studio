@@ -29,7 +29,10 @@
  *  - settings.preset_save / _apply / _list / _remove: named sets of them kept in the config file.
  *  Only the catalogue's keys travel - never a folder path (the paths class), never a device's name - so a preset or
  *  a backup moves between machines without carrying anything private. Every write is ONE undo step that
- *  puts each key's previous value back (or deletes a key that did not exist), as settings.set does. */
+ *  puts each key's previous value back (or deletes a key that did not exist), as settings.set does.
+ *  One step is the promise, so a write that would change anything is refused (Busy, nothing written)
+ *  while addUndoStep() could not record it - no engine journal yet, or one that is not journalling
+ *  (cluster 2940): control::addUndoStep drops such a step silently (ControlReversibility.cpp). */
 
 #include <algorithm>
 #include <vector>
@@ -44,7 +47,9 @@
 #include "ControlRegistryGroups.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
+#include "Engine.h"
 #include "JsonFile.h"
+#include "ProjectJournal.h"
 
 namespace lmms
 {
@@ -163,9 +168,28 @@ QJsonObject currentValues()
 	return out;
 }
 
+//! Whether a step pushed now would really be recorded: addUndoStep() (and ProjectJournal::addJournalAction
+//! behind it) drops a step silently when there is no journal or the journal is not journalling, and a
+//! config write that cannot record its promised step must not happen at all (cluster 2940).
+bool undoJournalRecording()
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	return journal != nullptr && journal->isJournalling();
+}
+
+//! The refusal for a write that owes one undo step while none can be recorded: nothing was written.
+ControlResult noUndoJournal()
+{
+	return ControlResult::failure(ControlErrorKind::Busy,
+		QStringLiteral("the engine's undo journal is not recording yet (no engine, or a project is loading), "
+			"so this change cannot be recorded as one undo step; nothing was changed - retry when the engine is ready"));
+}
+
 //! Write @a values (catalogue keys with string values, as an export writes them; @a rejected collects the rest) as ONE
-//! undo step. A number or boolean is not read as a string: QJsonValue::toString would make it an empty setting.
-int applyValues(const QJsonObject& values, QStringList* rejected)
+//! undo step, reporting how many were written in @a applied. A number or boolean is not read as a string:
+//! QJsonValue::toString would make it an empty setting. False only when a write was owed, none happened,
+//! and no journal could record its step - the caller refuses with noUndoJournal() before anything is written.
+bool applyValues(const QJsonObject& values, QStringList* rejected, int* applied)
 {
 	std::vector<KeyState> before;
 	std::vector<KeyState> after;
@@ -175,10 +199,13 @@ int applyValues(const QJsonObject& values, QStringList* rejected)
 		before.push_back(stateOf(it.key()));
 		after.push_back({it.key(), it.value().toString(), true});
 	}
-	if (after.empty()) { return 0; }
+	// Nothing to write owes no step: an all-rejected import keeps its old success answer.
+	if (after.empty()) { *applied = 0; return true; }
+	if (!undoJournalRecording()) { return false; }
 	restore(after);
 	addUndoStep([before] { restore(before); }, [after] { restore(after); });
-	return static_cast<int>(after.size());
+	*applied = static_cast<int>(after.size());
+	return true;
 }
 
 ControlResult appliedReply(int applied, const QStringList& rejected)
@@ -228,7 +255,8 @@ ControlResult importSettings(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, error.isEmpty() ? QStringLiteral("the file is not a settings backup (settings.export writes one)") : error);
 	}
 	QStringList rejected;
-	const int applied = applyValues(doc.value(QStringLiteral("settings")).toObject(), &rejected);
+	int applied = 0;
+	if (!applyValues(doc.value(QStringLiteral("settings")).toObject(), &rejected, &applied)) { return noUndoJournal(); }
 	return appliedReply(applied, rejected);
 }
 
@@ -237,13 +265,15 @@ QJsonObject presets()
 	return QJsonDocument::fromJson(ConfigManager::inst()->value(PresetsSection, PresetsKey).toUtf8()).object();
 }
 
-//! Store @a next as the presets, ONE undo step.
-void storePresets(const QJsonObject& next)
+//! Store @a next as the presets, ONE undo step. False (nothing written) when no journal could record it.
+bool storePresets(const QJsonObject& next)
 {
 	const KeyState before = stateOf(PresetsSection + QLatin1Char('/') + PresetsKey);
 	const KeyState after{before.key, QString::fromUtf8(QJsonDocument(next).toJson(QJsonDocument::Compact)), true};
+	if (!undoJournalRecording()) { return false; }
 	restore({after});
 	addUndoStep([before] { restore({before}); }, [after] { restore({after}); });
+	return true;
 }
 
 ControlResult presetSave(const QJsonObject& args)
@@ -256,7 +286,7 @@ ControlResult presetSave(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("at most %1 presets are kept; remove one first").arg(MaxPresets));
 	}
 	all.insert(name, currentValues());
-	storePresets(all);
+	if (!storePresets(all)) { return noUndoJournal(); }
 	return ControlResult::success({{QStringLiteral("name"), name}, {QStringLiteral("settings"), all.value(name).toObject().size()},
 		{QStringLiteral("count"), all.size()}});
 }
@@ -266,7 +296,9 @@ ControlResult presetApply(const QJsonObject& args)
 	const QString name = args.value(QStringLiteral("name")).toString();
 	if (!presets().contains(name)) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no settings preset '%1'").arg(name)); }
 	QStringList rejected;
-	return appliedReply(applyValues(presets().value(name).toObject(), &rejected), rejected);
+	int applied = 0;
+	if (!applyValues(presets().value(name).toObject(), &rejected, &applied)) { return noUndoJournal(); }
+	return appliedReply(applied, rejected);
 }
 
 ControlResult presetList(const QJsonObject&)
@@ -286,7 +318,7 @@ ControlResult presetRemove(const QJsonObject& args)
 	QJsonObject all = presets();
 	if (!all.contains(name)) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no settings preset '%1'").arg(name)); }
 	all.remove(name);
-	storePresets(all);
+	if (!storePresets(all)) { return noUndoJournal(); }
 	return ControlResult::success({{QStringLiteral("name"), name}, {QStringLiteral("count"), all.size()}});
 }
 

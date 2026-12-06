@@ -43,11 +43,21 @@
  *  ConfigManager is pointed at a file of this test's own, because audio.device_set writes the config
  *  file and a development build would otherwise rewrite <build>/.zenestudio.xml (the isolation
  *  ControlMidiReconnectSharedTest.cpp's initTestCase documents). No wall clock, no sleeps: the state
- *  each case needs is set through the same commands and read back through the other one. */
+ *  each case needs is set through the same commands and read back through the other one.
+ *
+ *  Cluster 2940 adds the settings-preset mutators to the same premise: settings.import,
+ *  settings.preset_apply, settings.preset_save and settings.preset_remove are also registered with
+ *  requiresEngine = false (src/core/ControlCommandsSettingsPresets.cpp), and each promises "One undo
+ *  step" - an action checkpoint on Engine::projectJournal() (src/core/ControlReversibility.cpp).
+ *  With no journal that step is silently dropped, so each must instead refuse typed (Busy) BEFORE
+ *  writing anything. A call that would write nothing (an import of only unknown keys) and the
+ *  validation failures ahead of the write keep their old answers. */
 
 #include <QtTest>
 
+#include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
 
@@ -78,6 +88,65 @@ QString configuredAudioDev()
 QString configuredMidiDev()
 {
 	return ConfigManager::inst()->value(QStringLiteral("audioengine"), QStringLiteral("mididev"));
+}
+
+QString configuredValue(const QString& cls, const QString& attribute)
+{
+	return ConfigManager::inst()->value(cls, attribute);
+}
+
+void setConfiguredValue(const QString& cls, const QString& attribute, const QString& value)
+{
+	ConfigManager::inst()->setValue(cls, attribute, value);
+}
+
+//! A catalogue setting (in the presets file's catalogue) and its value now.
+QString noteLabels()
+{
+	return configuredValue(QStringLiteral("ui"), QStringLiteral("printnotelabels"));
+}
+
+void setNoteLabels(const QString& value)
+{
+	setConfiguredValue(QStringLiteral("ui"), QStringLiteral("printnotelabels"), value);
+}
+
+//! Seed the presets key exactly as a preset_save that already ran would have left it.
+void seedPresets(const QJsonObject& presets)
+{
+	setConfiguredValue(QStringLiteral("ui"), QStringLiteral("settings.presets"),
+		QString::fromUtf8(QJsonDocument(presets).toJson(QJsonDocument::Compact)));
+}
+
+int presetCount()
+{
+	return run(QStringLiteral("settings.preset_list")).result.value(QStringLiteral("presets")).toArray().size();
+}
+
+void clearPresets()
+{
+	ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("settings.presets"));
+}
+
+//! Write a settings backup in settings.export's format to @a path.
+bool writeBackup(const QString& path, const QJsonObject& settings)
+{
+	const QJsonObject doc{{QStringLiteral("format"), QStringLiteral("zene-settings")},
+		{QStringLiteral("settings"), settings}};
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	file.write(QJsonDocument(doc).toJson());
+	file.close();
+	return true;
+}
+
+//! The refusal every preset mutator owes when no undo journal can record its step.
+void verifyNoJournalRefusal(const ControlResult& refused, const QString& id)
+{
+	QVERIFY2(!refused.ok, qPrintable(QStringLiteral("%1 wrote config with no undo journal to record it").arg(id)));
+	QCOMPARE(refused.errorKind, ControlErrorKind::Busy);
+	QVERIFY2(refused.errorMessage.contains(QStringLiteral("undo journal")),
+		qPrintable(QStringLiteral("the refusal does not say why no step was recorded: %1").arg(refused.errorMessage)));
 }
 
 //! The backend names audio.device_list offers this build, in the list's own order.
@@ -213,6 +282,73 @@ private slots:
 			qPrintable(QStringLiteral("the refusal does not name the command that lists them: %1")
 				.arg(refused.errorMessage)));
 		QCOMPARE(configuredAudioDev(), before);
+	}
+
+	//! Cluster 2940: preset_save promises one undo step, so with no journal it must change nothing -
+	//! no preset stored, the file answered Busy naming the journal. Its argument validation is still
+	//! the validation's answer, ahead of any journal question.
+	void presetSaveWithoutAJournalChangesNothing()
+	{
+		QVERIFY2(Engine::projectJournal() == nullptr,
+			"premise: no engine means no undo journal for preset_save to record a step on");
+		clearPresets();
+		setNoteLabels(QStringLiteral("1"));
+		QCOMPARE(run(QStringLiteral("settings.preset_save")).errorKind, ControlErrorKind::InvalidArgs);
+		const ControlResult saved = run(QStringLiteral("settings.preset_save"),
+			{{QStringLiteral("name"), QStringLiteral("studio")}});
+		verifyNoJournalRefusal(saved, QStringLiteral("settings.preset_save"));
+		QCOMPARE(presetCount(), 0);
+		QVERIFY2(configuredValue(QStringLiteral("ui"), QStringLiteral("settings.presets")).isEmpty(),
+			"settings.preset_save stored a preset with no undo step recorded");
+	}
+
+	//! Cluster 2940, the other two storePresets/applyValues paths: a seeded preset can neither be
+	//! applied (its settings would change) nor removed (the preset would be gone), and an unknown
+	//! preset is still NotFound rather than the journal refusal.
+	void presetApplyAndRemoveWithoutAJournalChangeNothing()
+	{
+		seedPresets({{QStringLiteral("studio"),
+			QJsonObject{{QStringLiteral("ui/printnotelabels"), QStringLiteral("0")}}}});
+		setNoteLabels(QStringLiteral("1"));
+		QCOMPARE(run(QStringLiteral("settings.preset_apply"),
+			{{QStringLiteral("name"), QStringLiteral("missing")}}).errorKind, ControlErrorKind::NotFound);
+		verifyNoJournalRefusal(run(QStringLiteral("settings.preset_apply"),
+			{{QStringLiteral("name"), QStringLiteral("studio")}}), QStringLiteral("settings.preset_apply"));
+		QCOMPARE(noteLabels(), QStringLiteral("1"));
+		verifyNoJournalRefusal(run(QStringLiteral("settings.preset_remove"),
+			{{QStringLiteral("name"), QStringLiteral("studio")}}), QStringLiteral("settings.preset_remove"));
+		QCOMPARE(presetCount(), 1);
+	}
+
+	//! Cluster 2940: settings.import takes applyValues too, so a backup that would change a setting
+	//! is refused whole and the setting keeps its value. A file that is not a backup at all is still
+	//! InvalidArgs ahead of the journal question.
+	void settingsImportWithoutAJournalChangesNothing()
+	{
+		setNoteLabels(QStringLiteral("1"));
+		QCOMPARE(run(QStringLiteral("settings.import"),
+			{{QStringLiteral("file"), m_config.filePath(QStringLiteral("none.json"))}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		const QString backup = m_config.filePath(QStringLiteral("cluster2940-backup.json"));
+		QVERIFY(writeBackup(backup, {{QStringLiteral("ui/printnotelabels"), QStringLiteral("0")}}));
+		verifyNoJournalRefusal(run(QStringLiteral("settings.import"),
+			{{QStringLiteral("file"), backup}}), QStringLiteral("settings.import"));
+		QCOMPARE(noteLabels(), QStringLiteral("1"));
+	}
+
+	//! The no-op path owes no step and keeps its old answer: an import whose keys are all unknown
+	//! applies nothing, lists them as ignored, and succeeds even with no journal.
+	void settingsImportOfNothingKnownSucceedsWithoutAJournal()
+	{
+		setNoteLabels(QStringLiteral("1"));
+		const QString backup = m_config.filePath(QStringLiteral("cluster2940-unknown.json"));
+		QVERIFY(writeBackup(backup, {{QStringLiteral("nope/x"), QStringLiteral("1")}}));
+		const ControlResult imported = run(QStringLiteral("settings.import"),
+			{{QStringLiteral("file"), backup}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("applied")).toInt(), 0);
+		QCOMPARE(imported.result.value(QStringLiteral("ignored")).toArray().size(), 1);
+		QCOMPARE(noteLabels(), QStringLiteral("1"));
 	}
 
 	//! The gate itself is untouched: a command that really does need the engine is still refused, typed
