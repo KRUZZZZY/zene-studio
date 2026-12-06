@@ -494,6 +494,9 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{5});
 	}
 
+	//! new-p15-21: the pitch curve a slice must cut with the note (defined in NoteSlicePitchCurveTest.h).
+	void sliceCutsThePitchCurveAtTheCut(); void theKnifeCutSplitsThePitchCurveToo();
+
 	void theClipboardCopiesCutsPastesAndDuplicates()
 	{
 		freshClip({Note(TimePos(12), TimePos(0), 60), Note(TimePos(12), TimePos(24), 62)});
@@ -598,6 +601,8 @@ private:
 		return nullptr;
 	}
 };
+
+#include "NoteSlicePitchCurveTest.h"  // the sliced pitch curve (new-p15-21), split out for the line ratchet
 
 QTEST_MAIN(NoteEditingCommandsTest)
 #include "NoteEditingCommandsTest.moc"

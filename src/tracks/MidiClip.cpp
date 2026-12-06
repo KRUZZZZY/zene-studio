@@ -366,6 +366,9 @@ void MidiClip::splitNotes(const NoteVector& notes, TimePos pos)
 		newNote.setLength(rightLength);
 		newNote.setPos(note->pos() + leftLength);
 
+		// The pitch curve is cut with the note: each half plays the part of it that falls inside it.
+		note->splitDetuning(leftLength, newNote);
+
 		addNote(newNote, false);
 	}
 	notesChanged();
@@ -398,6 +401,9 @@ void MidiClip::splitNotesAlongLine(const NoteVector notes, TimePos pos1, int key
 			auto newNote2 = Note{*note};
 			newNote2.setPos(keyIntercept);
 			newNote2.setLength(note->endPos() - keyIntercept);
+
+			// The pitch curve is cut with the note: each half plays the part of it that falls inside it.
+			newNote1.splitDetuning(keyIntercept - note->pos(), newNote2);
 
 			// Select the short ends
 			if (newNote1.length() < newNote2.length()) { newNote1.setSelected(true); }

@@ -1,0 +1,123 @@
+/*
+ * NoteSlicePitchCurveTest.h - the pitch curve of a sliced note (cluster new-p15-21)
+ *
+ * Copyright (c) 2026 Zene Studio contributors
+ *
+ * This file is part of LMMS - https://lmms.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this program (see COPYING); if not, write to the
+ * Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
+ * Boston, MA 02110-1301 USA.
+ *
+ */
+
+/*! Cluster new-p15-21: a pitch-curve point is a tick from ITS OWN note's start, so the two halves of a
+ *  sliced note cannot carry one curve. The right half used to be a verbatim copy of the whole note's
+ *  curve, so it replayed it from the original start - a note ramping 0 -> +6 semitones over 48 ticks,
+ *  cut at 24, restarted at 0 instead of carrying on from +3.
+ *
+ *  Two paths reach the edit and both are asserted: the note.slice command (the note editor) and
+ *  MidiClip::splitNotesAlongLine (the piano roll's knife). No clock, no sleep, no second thread: the
+ *  fixture builds the clip, the curve is written through note.pitch_curve_set and every assertion reads
+ *  it back through note.pitch_curve_get, on the ids the commands themselves returned.
+ *
+ *  Definitions split from NoteEditingCommandsTest.cpp, which is at 497 of the 500-code-line file-length
+ *  ratchet (Gate 7): the slots are declared there, defined here, and the .cpp includes this header
+ *  before QTEST_MAIN - the companion-file shape cluster new-p12-223 used for the same reason.
+ */
+
+namespace slicecurve
+{
+
+//! Give @a note the pitch curve @a points (tick from its start, semitones), through the command.
+inline void setCurve(MidiClip* clip, Note* note, std::initializer_list<std::pair<int, double>> points)
+{
+	QJsonArray json;
+	for (const auto& point : points)
+	{
+		json.append(QJsonObject{{QStringLiteral("tick"), point.first}, {QStringLiteral("semitones"), point.second}});
+	}
+	const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("note.pitch_curve_set"),
+		{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("note"), control::noteIdOf(note)},
+		{QStringLiteral("points"), json}});
+	if (!result.ok) { qWarning("note.pitch_curve_set refused: %s", qPrintable(result.errorMessage)); }
+}
+
+//! @a note's pitch curve as "tick@value" (three decimals), as `note.pitch_curve_get` reports it.
+inline QStringList curveOf(MidiClip* clip, const Note* note)
+{
+	const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("note.pitch_curve_get"),
+		{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("note"), control::noteIdOf(note)}});
+	if (!result.ok) { qWarning("note.pitch_curve_get refused: %s", qPrintable(result.errorMessage)); return {}; }
+	QStringList out;
+	for (const QJsonValue& value : result.result.value(QStringLiteral("points")).toArray())
+	{
+		const QJsonObject point = value.toObject();
+		out << QStringLiteral("%1@%2").arg(point.value(QStringLiteral("tick")).toInt())
+			.arg(point.value(QStringLiteral("semitones")).toDouble(), 0, 'f', 3);
+	}
+	return out;
+}
+
+} // namespace slicecurve
+
+void NoteEditingCommandsTest::sliceCutsThePitchCurveAtTheCut()
+{
+	freshClip({Note(TimePos(48), TimePos(0), 60)});
+	Note* whole = m_clip->notes().front();
+	slicecurve::setCurve(m_clip, whole, {{0, 0.0}, {48, 6.0}});
+	QCOMPARE(slicecurve::curveOf(m_clip, whole),
+		(QStringList{QStringLiteral("0@0.000"), QStringLiteral("48@6.000")}));
+	const QString leftId = control::noteIdOf(whole);
+	const QJsonObject sliced = ok(QStringLiteral("note.slice"), {{QStringLiteral("clip"), clip()},
+		{QStringLiteral("at"), 24}, {QStringLiteral("notes"), QJsonArray{leftId}}});
+	QCOMPARE(control::noteIdOf(noteAtStart(0, 60)), leftId);  // the left half keeps the note's id
+	QCOMPARE(control::noteIdOf(noteAtStart(24, 60)),
+		sliced.value(QStringLiteral("notes")).toArray().first().toString());
+	// 0 -> +6 semitones over 48 ticks, cut at 24: each half plays the part inside it, so the cut value
+	// (+3) ends the left curve and starts the right one.
+	QCOMPARE(slicecurve::curveOf(m_clip, noteAtStart(0, 60)),
+		(QStringList{QStringLiteral("0@0.000"), QStringLiteral("24@3.000")}));
+	QCOMPARE(slicecurve::curveOf(m_clip, noteAtStart(24, 60)),
+		(QStringList{QStringLiteral("0@3.000"), QStringLiteral("24@6.000")}));
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // ONE step brings the whole note back
+	QCOMPARE(m_clip->notes().size(), std::size_t{1});
+	QCOMPARE(slicecurve::curveOf(m_clip, m_clip->notes().front()),
+		(QStringList{QStringLiteral("0@0.000"), QStringLiteral("48@6.000")}));
+
+	// A cut past the curve's last point: the whole note held +6 there, so the right half carries that
+	// value alone and the left half keeps exactly the points it already had.
+	freshClip({Note(TimePos(48), TimePos(0), 60)});
+	whole = m_clip->notes().front();
+	slicecurve::setCurve(m_clip, whole, {{0, 0.0}, {24, 6.0}});
+	ok(QStringLiteral("note.slice"), {{QStringLiteral("clip"), clip()}, {QStringLiteral("at"), 36},
+		{QStringLiteral("notes"), QJsonArray{control::noteIdOf(whole)}}});
+	QCOMPARE(slicecurve::curveOf(m_clip, noteAtStart(0, 60)),
+		(QStringList{QStringLiteral("0@0.000"), QStringLiteral("24@6.000")}));
+	QCOMPARE(slicecurve::curveOf(m_clip, noteAtStart(36, 60)), (QStringList{QStringLiteral("0@6.000")}));
+}
+
+void NoteEditingCommandsTest::theKnifeCutSplitsThePitchCurveToo()
+{
+	// The piano roll's knife reaches the same edit through MidiClip::splitNotesAlongLine.
+	freshClip({Note(TimePos(96), TimePos(0), 61)});
+	slicecurve::setCurve(m_clip, m_clip->notes().front(), {{0, 0.0}, {96, 8.0}});
+	// The line from key 60 at tick 0 to key 61 at tick 48 crosses key 61 at tick 24.
+	m_clip->splitNotesAlongLine(m_clip->notes(), TimePos(0), 60, TimePos(48), 61, false);
+	QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	QCOMPARE(slicecurve::curveOf(m_clip, noteAtStart(0, 61)),
+		(QStringList{QStringLiteral("0@0.000"), QStringLiteral("24@2.000")}));
+	QCOMPARE(slicecurve::curveOf(m_clip, noteAtStart(24, 61)),
+		(QStringList{QStringLiteral("0@2.000"), QStringLiteral("72@8.000")}));
+}

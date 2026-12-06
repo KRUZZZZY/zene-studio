@@ -813,6 +813,78 @@ void Note::createDetuning()
 }
 
 
+namespace
+{
+
+/*! Put one point of @a curve at @a tick, with @a inValue at it and @a outValue at the end of the
+ *  segment that starts there. With @a shape, the point also takes that other point's own curve and its
+ *  tangents, so a point carried over from another curve keeps its shape (putValues() starts a new point
+ *  with zero tangents and the clip's progression); a null @a shape leaves the point as putValues() made
+ *  it, which is what a point created at a cut wants. */
+void putCurvePoint( AutomationClip* curve, int tick, float inValue, float outValue,
+	const AutomationNode* shape )
+{
+	const TimePos placed = curve->putValues( TimePos( tick ), inValue, outValue, false );
+	if( shape == nullptr ) { return; }
+	AutomationClip::timeMap& map = curve->getTimeMap();
+	auto it = map.find( placed.getTicks() );
+	if( it == map.end() ) { return; }
+	it.value().setInTangent( shape->getInTangent() );
+	it.value().setOutTangent( shape->getOutTangent() );
+	it.value().setLockedTangents( shape->lockedTangents() );
+	it.value().setCurve( shape->curve(), shape->bend() );
+}
+
+} // namespace
+
+
+void Note::splitDetuning( tick_t cutTick, Note& right )
+{
+	if( m_detuning == nullptr || !m_detuning->hasAutomation() || cutTick <= 0 ) { return; }
+
+	AutomationClip* source = m_detuning->automationClip();
+	// The value the curve reads at the cut: what the left half ends on and the right half starts on.
+	// Read before anything changes, and in the map's own value domain, so it is compared against the
+	// stored point values below.
+	const float cutValue = source->valueAt( TimePos( cutTick ) );
+
+	// The right half: the value the curve has at the cut, then every point after it, moved back to the
+	// right half's own start. It gets a curve of its own - a copy of a note shares the source's - before
+	// that source curve is trimmed below.
+	const AutomationClip::timeMap sourceMap = source->getTimeMap();
+	const auto atCut = sourceMap.constFind( cutTick );
+	right.clearDetuning();
+	right.createDetuning();
+	AutomationClip* target = right.detuning()->automationClip();
+	putCurvePoint( target, 0, atCut == sourceMap.end() ? cutValue : atCut->getInValue(),
+		atCut == sourceMap.end() ? cutValue : atCut->getOutValue(),
+		atCut == sourceMap.end() ? nullptr : &atCut.value() );
+	for( auto it = sourceMap.upperBound( cutTick ); it != sourceMap.end(); ++it )
+	{
+		putCurvePoint( target, POS( it ) - cutTick, INVAL( it ), OUTVAL( it ), &it.value() );
+	}
+
+	// The left half keeps the points before the cut. A copy of a note may share its curve, so it edits a
+	// private copy rather than the curve of whoever it was copied from.
+	m_detuning = std::make_shared<DetuningHelper>( *m_detuning );
+	AutomationClip* left = m_detuning->automationClip();
+	AutomationClip::timeMap& map = left->getTimeMap();
+	while( !map.isEmpty() && POS( std::prev( map.constEnd() ) ) >= cutTick )
+	{
+		left->removeNode( TimePos( POS( std::prev( map.constEnd() ) ) ) );
+	}
+	// A segment that ran past the cut now ends there: closing it with the value the curve had at the cut
+	// keeps the half playing what the whole note played, which a linear ramp would otherwise truncate to
+	// its last point's out value. An empty map needs none: before its first point a curve reads the
+	// parameter's initial value, which is no curve at all.
+	if( map.isEmpty() ) { return; }
+	if( cutValue != OUTVAL( std::prev( map.constEnd() ) ) )
+	{
+		putCurvePoint( left, cutTick, cutValue, cutValue, nullptr );
+	}
+}
+
+
 
 
 bool Note::hasDetuningInfo() const

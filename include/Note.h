@@ -404,6 +404,20 @@ public:
 	//! 0.5.0 L07: drop this note's detuning curve (a copy of the note may share it), so a new one starts empty.
 	void clearDetuning() { m_detuning.reset(); }
 
+	/*! Cut this note's pitch curve at @a cutTick ticks from its own start (new-p15-21).
+	 *
+	 *  A curve point is a tick from ITS OWN note's start, so the two halves of a sliced note cannot
+	 *  share one curve: the left half replays it from the original start and the right half would too,
+	 *  starting the curve again at the cut instead of carrying on from the value it had there.
+	 *
+	 *  This note keeps the part that plays before the cut - a point at or after it is dropped, and the
+	 *  segment that ran past it is closed with the value the curve had at the cut, so the half plays
+	 *  exactly what the whole note played before it - and @a right, the half that starts at the cut,
+	 *  gets the value the curve has there plus every later point moved back to its own start. A note
+	 *  with no curve, and a cut at or before its start, are left alone. Control thread only: it builds
+	 *  and edits curve points, which allocates. */
+	void splitDetuning( tick_t cutTick, Note& right );
+
 
 protected:
 	/*! Q050-016 round 3: hand this note's stream reference to the deferred
