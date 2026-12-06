@@ -36,6 +36,10 @@
 #include <QString>
 #include <QVector>
 
+#ifdef LMMS_TESTING
+#include <functional>
+#endif
+
 #include "RevisionTimeline.h"
 
 namespace lmms
@@ -49,6 +53,29 @@ namespace control
  *  here ever fails a timeline. */
 namespace timelineGit
 {
+
+#ifdef LMMS_TESTING
+/*! The seam a regression test drives runGit()'s ONE deadline through (cluster
+ *  5291): which `git` is run, the monotonic clock that deadline is measured
+ *  with, and a witness for the budget each of the child's two waits is given.
+ *  An empty member is the product's own behaviour - the machine's `git`, the
+ *  steady clock, no witness - so nothing here runs in a shipping build. */
+struct RunHooks
+{
+	//! The `git` to run. Empty: QStandardPaths' `git`.
+	std::function<QString()> program;
+	//! Milliseconds on a monotonic clock. Empty: std::chrono::steady_clock.
+	std::function<qint64()> nowMs;
+	//! Called with the budget each wait is given; \a startup names the wait that
+	//! starts the child, the other one is the wait for it to finish.
+	std::function<void(int budgetMs, bool startup)> onWait;
+};
+
+//! Installs \a hooks for this process; empty restores the product's defaults.
+//! No `git` child may be running meanwhile: the git half runs on its caller's
+//! thread, so a test that installs them before its own call owns that.
+void setRunHooksForTest(RunHooks hooks);
+#endif
 
 //! The commits that touched \a projectPath, newest first, each a "git:<short-sha>"
 //! entry whose note is the commit's subject. \a report is filled either way.

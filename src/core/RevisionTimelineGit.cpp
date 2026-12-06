@@ -48,11 +48,24 @@ namespace
 
 using Bounds = RevisionTimelineBounds;
 
+#ifdef LMMS_TESTING
+//! The hooks setRunHooksForTest() installs. Empty means the product's own
+//! `git`, clock and no witness.
+RunHooks& runHooks()
+{
+	static RunHooks hooks;
+	return hooks;
+}
+#endif
+
 //! The `git` to run, resolved once (QStandardPaths caches behind the scenes).
 //! Empty when the machine has none, which is one of the reasons a timeline
 //! reports no git entries.
 QString gitExecutable()
 {
+#ifdef LMMS_TESTING
+	if (runHooks().program) { return runHooks().program(); }
+#endif
 	static const QString path = QStandardPaths::findExecutable(QStringLiteral("git"));
 	return path;
 }
@@ -186,6 +199,13 @@ void fillCommitSizes(const QString& projectPath, QVector<RevisionEntry>* entries
 }
 
 } // namespace
+
+#ifdef LMMS_TESTING
+void setRunHooksForTest(RunHooks hooks)
+{
+	runHooks() = hooks;
+}
+#endif
 
 QVector<RevisionEntry> entries(const QString& projectPath, QJsonObject* report)
 {
