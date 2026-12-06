@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -246,6 +247,41 @@ private slots:
 		level = 0.f;
 		// The held peak falls away (15 % a poll, 20 polls a second) until the reading is under the meter's floor.
 		QTRY_VERIFY_WITH_TIMEOUT((QApplication::sendEvent(&bar, &help), bar.toolTip() == QStringLiteral("Send: < -60 dB")), 6000);
+	}
+
+	void aNonFiniteSampleNeverLatchesTheMeter()
+	{
+		// A faulty plugin can hand the meter one infinite or NaN sample. Folding that sample into the held peak
+		// pinned the bar full for good, because inf * 0.85f is still inf and the tooltip printed "inf dB".
+		float level = 0.f;
+		int polls = 0;
+		LevelBar bar([&level, &polls] { ++polls; return level; }, QStringLiteral("Send"), nullptr);
+		bar.show();
+		QTRY_VERIFY(polls >= 2);
+		const tokens::Palette& pal = tokens::palette();
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);  // silent to begin with
+		QHelpEvent help(QEvent::ToolTip, QPoint(2, 2), bar.mapToGlobal(QPoint(2, 2)));
+
+		level = std::numeric_limits<float>::infinity();
+		int before = polls;
+		QTRY_VERIFY(polls > before);  // one poll read the infinite sample
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);  // it did not light the bar
+		QApplication::sendEvent(&bar, &help);
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("inf"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+
+		level = std::numeric_limits<float>::quiet_NaN();
+		before = polls;
+		QTRY_VERIFY(polls > before);  // one poll read a NaN
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);
+		QApplication::sendEvent(&bar, &help);
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("nan"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+
+		// The source is normal again: the reading is the meter's floor and nothing non-finite is left in the tooltip.
+		level = 0.f;
+		QTRY_COMPARE_WITH_TIMEOUT((QApplication::sendEvent(&bar, &help), bar.toolTip()), QStringLiteral("Send: < -60 dB"), 6000);
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("inf"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("nan"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);
 	}
 
 	void aTrackLevelBarReadsItsOwnTrackNotTheSharedMixerChannel()

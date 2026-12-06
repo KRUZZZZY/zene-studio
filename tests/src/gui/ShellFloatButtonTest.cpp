@@ -28,10 +28,13 @@
 // window manager (the sweep's Xvnc) it has no title bar, so a screenshot looks unchanged. One slot per
 // reported control keeps what the click really does on the record.
 
+#include <algorithm>
+
 #include <QAction>
 #include <QApplication>
 #include <QLabel>
 #include <QPointer>
+#include <QScreen>
 #include <QToolButton>
 #include <QtTest>
 
@@ -44,12 +47,17 @@ using namespace lmms::gui;
 namespace
 {
 
-//! A shell with a plain widget mounted in every panel, shown at a desktop size.
+//! @a value held between @a low and @a high, where a window wider than the area keeps @a low (the fit the
+//! pop-out takes: MainWindow::clampToVisibleArea's, over the whole window).
+int held(int value, int low, int high) { return std::clamp(value, low, std::max(low, high)); }
+
+//! A shell with a plain widget mounted in every panel, shown at a desktop size - or at @a size, for a test that
+//! needs the whole shell on the screen (the offscreen screen is 800x800, so the desktop size overflows it).
 struct World
 {
 	Shell shell;
 
-	World()
+	explicit World(QSize size = QSize(1600, 1000))
 	{
 		for (const ShellPanelSpec& spec : ShellLayout::panels())
 		{
@@ -58,7 +66,7 @@ struct World
 			w->setFocusPolicy(Qt::StrongFocus);
 			shell.mount(spec.id, w);
 		}
-		shell.resize(1600, 1000);
+		shell.resize(size);
 		shell.show();
 	}
 
@@ -135,15 +143,40 @@ private slots:
 
 	//! The window opens exactly over the place the panel had ("a pop-out never sends the panel far from the
 	//! eye", Shell::detachPanel), so a window-manager-less screenshot shows the same pixels - except for the
-	//! button, which says "Dock". That is why the sweep read the Note Editor and the others as unmoved.
+	//! button, which says "Dock". That is why the sweep read the Note Editor and the others as unmoved. The
+	//! shell is smaller than the screen here: a place that leaves room for the window is kept to the pixel. A
+	//! place that leaves none is fitted to the screen instead (aBottomRegionPopOutOpensFullyOnScreen).
 	void aPopOutWindowOpensWhereThePanelWas()
 	{
-		World world;
+		World world(QSize(640, 480));
 		const QString id = QStringLiteral("detail");
 		const QPoint was = world.shell.panel(id)->mapToGlobal(QPoint(0, 0));
 		QVERIFY(world.click(id));
 		QVERIFY(world.shell.isDetached(id));
 		QCOMPARE(world.shell.floatingWindow(id)->geometry().topLeft(), was);
+	}
+
+	//! gui-1129-session-a: "Detaching the mixer keeps its clipped dock position" (review ux05 B09). The Mixer's
+	//! home is the bottom region, and its window is taller than that dock band, so a pop-out that keeps the
+	//! docked place puts its lower controls below the bottom of the screen - the sweep had to drag its header
+	//! upward to reach them. The window opens wholly on the screen instead: moved in as little as it takes, so
+	//! it never jumps further from the eye than the screen needs.
+	void aBottomRegionPopOutOpensFullyOnScreen()
+	{
+		World world;  // the sweep's 1600x1000 desktop, whose bottom edge is the bottom of its screen region
+		const QString id = QStringLiteral("mixer");
+		QVERIFY(world.shell.togglePanel(id));  // "show the Mixer in the lower panel"
+		QCOMPARE(world.shell.panel(id)->parentWidget()->objectName(), QStringLiteral("shellBottom"));
+		const QPoint was = world.shell.panel(id)->mapToGlobal(QPoint(0, 0));
+		QVERIFY(world.click(id));
+		verifyFloating(world, id, QStringLiteral("Mixer - Zene Studio"));
+		const QRect area = QGuiApplication::primaryScreen()->availableGeometry();
+		const QRect shown = world.shell.floatingWindow(id)->geometry();
+		QVERIFY2(area.contains(shown), qPrintable(QStringLiteral("the pop-out %1,%2 %3x%4 is not wholly on %5,%6 %7x%8")
+			.arg(shown.x()).arg(shown.y()).arg(shown.width()).arg(shown.height())
+			.arg(area.x()).arg(area.y()).arg(area.width()).arg(area.height())));
+		QCOMPARE(shown.topLeft(), QPoint(held(was.x(), area.left(), area.right() + 1 - shown.width()),
+			held(was.y(), area.top(), area.bottom() + 1 - shown.height())));
 	}
 
 	//! gui-1030-main-pop-out-the-arranger-panel: the Arranger floats and the centre says where it went.

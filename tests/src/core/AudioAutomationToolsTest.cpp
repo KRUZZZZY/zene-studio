@@ -65,6 +65,15 @@ SampleClip* aClip(Track* track, tick_t at, int seconds = 2)
 	return clip;
 }
 
+//! Stands in for a control command landing mid-save: flips every switch once, right after the first read.
+int g_flipsLeft = 0;
+void flipAllSwitches()
+{
+	if (g_flipsLeft-- <= 0) { return; }
+	AutomationSwitches& s = AutomationSwitches::instance();
+	s.set(!s.reads(), !s.writes(), !s.punchedWrites());
+}
+
 } // namespace
 
 class AudioAutomationToolsTest : public QObject
@@ -184,6 +193,32 @@ private slots:
 		QCOMPARE(root.firstChildElement().attribute(QStringLiteral("punched")), QStringLiteral("1"));
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!switches.punchedWrites());
+	}
+
+	void savingTheSwitchesTakesOneSnapshot()
+	{
+		AutomationSwitches& switches = AutomationSwitches::instance();
+		switches.set(true, true, false);
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("song"));
+		g_flipsLeft = 1;
+		AutomationSwitches::setAfterLoadHookForTest(&flipAllSwitches);
+		switches.save(doc, root);  // a set() lands after save() first reads the switches
+		AutomationSwitches::setAfterLoadHookForTest(nullptr);
+		QVERIFY(switches.punchedWrites() && !switches.reads() && !switches.writes());  // the flip did happen
+		// All attributes come from the state save() began with (all defaults), never a mix of both.
+		const QDomElement saved = root.firstChildElement();
+		QVERIFY(!saved.hasAttribute(QStringLiteral("read")));
+		QVERIFY(!saved.hasAttribute(QStringLiteral("write")));
+		QVERIFY(!saved.hasAttribute(QStringLiteral("punched")));
+
+		switches.set(true, true, false);
+		g_flipsLeft = 1;
+		AutomationSwitches::setAfterLoadHookForTest(&flipAllSwitches);
+		const bool persist = switches.shouldPersist();  // default state at the first read, so nothing to save
+		AutomationSwitches::setAfterLoadHookForTest(nullptr);
+		QVERIFY(!persist);
+		switches.set(true, true, false);
 	}
 };
 

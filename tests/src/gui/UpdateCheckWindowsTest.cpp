@@ -174,6 +174,31 @@ private slots:
 		QCOMPARE(m_feed.requests.size(), 0);
 	}
 
+	/*! gui-1129: the question's title is in its content, not only in the window chrome. A window manager that draws
+	 *  no title bar (the sweep's Xvnc, the offscreen harness) leaves setWindowTitle() invisible, so a prompt that names
+	 *  itself there alone is a box of body text. Both ways in open the same window: the first run, and the menu entry
+	 *  while the setting is off. */
+	void theQuestionCarriesItsTitleInItsContent()
+	{
+		//! The heading the question draws under its title, or nullptr when the content has none.
+		const auto contentHeading = [](QDialog* question) -> QLabel* {
+			if (question == nullptr) { return nullptr; }
+			auto* heading = question->findChild<QLabel*>(QStringLiteral("updateConsentHeading"));
+			const bool names = heading != nullptr && heading->isVisible() && heading->font().bold()
+				&& heading->text() == question->windowTitle();
+			return names ? heading : nullptr;
+		};
+		runUpdateCheckStartup(getGUI()->mainWindow());
+		QDialog* question = openWindow("updateConsentDialog");
+		QVERIFY(question != nullptr);
+		QVERIFY2(contentHeading(question) != nullptr, "the first-run question names itself only in its window title");
+		closeAll();
+		checkForUpdatesAction()->trigger();  // the setting is off, so the menu entry asks first
+		question = openWindow("updateConsentDialog");
+		QVERIFY(question != nullptr);
+		QVERIFY2(contentHeading(question) != nullptr, "the question the menu entry asks names itself only in its window title");
+	}
+
 	void yesSavesAndChecksAndTheNoticeOpensThePage()
 	{
 		runUpdateCheckStartup(getGUI()->mainWindow());

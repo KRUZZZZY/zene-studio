@@ -767,6 +767,28 @@ private slots:
 			QJsonObject{{QStringLiteral("window_ms"), control::UndoCoalesceWindowMs}});
 	}
 
+	//! A file snapshot must reproduce the replaced bytes exactly, even when they are not UTF-8
+	//! (new-p8-74): `previous_content` is text and lossy, `previous_content_base64` is exact.
+	void fileSnapshotPreservesNonUtf8Bytes()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("binary.bin"));
+		QByteArray original;
+		original.append(char(0xff)).append(char(0xfe)).append("AB").append(char(0x80)).append('\0');
+		QFile out(path);
+		QVERIFY(out.open(QIODevice::WriteOnly));
+		QCOMPARE(out.write(original), qint64(original.size()));
+		out.close();
+
+		const QJsonObject snapshot = controlFileSnapshot(path);
+		QVERIFY(snapshot.contains(QStringLiteral("previous_content_base64")));
+		const QByteArray restored = QByteArray::fromBase64(
+			snapshot.value(QStringLiteral("previous_content_base64")).toString().toLatin1());
+		QCOMPARE(restored, original);
+		QCOMPARE(snapshot.value(QStringLiteral("previous_truncated")).toBool(), false);
+	}
+
 	private:
 	QTemporaryDir m_world;
 };

@@ -28,6 +28,7 @@
 #include <cstring>
 #include <type_traits>
 
+#include "LinkAudioSend.h"
 #include "SampleFrame.h"
 
 
@@ -177,18 +178,11 @@ void LinkAudioStream::sendFrames(SampleFrame* frames, f_cnt_t count) noexcept
 	// The sample rate changed: the I/O thread has not dropped the old-rate frames yet, and new
 	// frames must not be mixed with them.
 	if (m_txFlushedEpoch.load(std::memory_order_acquire) < m_txRateEpoch) { return; }
-	std::size_t written = 0;
-	for (f_cnt_t done = 0; done < count;)
-	{
-		const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(count - done), TxChunkFrames);
-		for (std::size_t i = 0; i < n; ++i)
-		{
-			m_txBuf[i * AudioChannels] = frames[done + i].left();
-			m_txBuf[i * AudioChannels + 1] = frames[done + i].right();
-		}
-		written += m_tx.write(m_txBuf.data(), n);
-		done += static_cast<f_cnt_t>(n);
-	}
+	// The ring takes what fits and says how much: the frames it refuses are retried from the
+	// first of them, and the frames of a period it could not take at all end the loop instead
+	// of spinning. One overrun per period is what the report counts.
+	const std::size_t written = sendFramesInChunks(frames, static_cast<std::size_t>(count), TxChunkFrames,
+		m_txBuf.data(), [this](const float* buf, std::size_t n) noexcept { return m_tx.write(buf, n); });
 	if (written < static_cast<std::size_t>(count)) { m_txOverruns.fetch_add(1, std::memory_order_relaxed); }
 }
 

@@ -26,6 +26,7 @@
 
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -36,6 +37,22 @@
 
 namespace lmms::gui
 {
+
+namespace
+{
+
+/*! What the checklist says when it has no row to offer: the master is never listed and the caller's own channel is
+ * left out, so a fresh project (only the master) would otherwise open a blank box with nothing in it. */
+QLabel* emptyStateLabel(QWidget* parent)
+{
+	auto* label = new QLabel(QObject::tr("No channels to choose from.\n"
+		"The master is never offered here; add a channel in the mixer, then pick again."), parent);
+	label->setObjectName(QStringLiteral("channelPickEmptyState"));
+	label->setWordWrap(true);
+	return label;
+}
+
+} // namespace
 
 QStringList pickChannels(QWidget* parent, const QString& title, const QString& exclude)
 {
@@ -54,6 +71,12 @@ QStringList pickChannels(QWidget* parent, const QString& title, const QString& e
 		item->setData(Qt::UserRole, id);
 		item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
 		item->setCheckState(Qt::Unchecked);
+	}
+	if (list->count() == 0)
+	{
+		// An empty checklist is a blank box: say why there is nothing to tick instead of showing it.
+		layout->addWidget(emptyStateLabel(&dialog));
+		list->hide();
 	}
 	layout->addWidget(list);
 	auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);

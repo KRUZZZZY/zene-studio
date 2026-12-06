@@ -448,3 +448,32 @@ void HardwareIoTest::changingAnInsertRouteCancelsAnInProgressPing() {
 		QCOMPARE(insert.settings().measured, -1);
 	}
 }
+void HardwareIoTest::aZeroFramePeriodKeepsTheClickForTheNextPeriod() {
+	AudioEngine* engine = Engine::audioEngine();
+	const f_cnt_t fpp = engine->framesPerPeriod();
+	HardwareInsert insert;
+	HardwareInsert::Settings settings;
+	settings.enabled = true;
+	settings.ret = {10000, 2};  // no engine input can accidentally complete the ping
+	insert.setSettings(settings, fpp);
+	insert.requestPing();
+
+	// A period of no frames: nothing goes out, so the ping is not spent on it.
+	SampleFrame output(0.5f, -0.5f);
+	insert.process(&output, 0, *engine);
+	QVERIFY2(insert.m_send[0][0] == 0.f && insert.m_send[0][1] == 0.f,
+		"a zero-frame period wrote the click into the send block");
+	QVERIFY2(insert.takeSend() == nullptr, "a zero-frame period left a block for the render thread to send");
+	QVERIFY2(insert.pingState() == HardwareInsert::PingState::Requested,
+		"a zero-frame period claimed the ping, so its click is never sent");
+	QVERIFY2(output[0] == 0.5f && output[1] == -0.5f, "a zero-frame period wrote into its output block");
+
+	// The next period that carries frames sends the click and waits for it.
+	std::vector<SampleFrame> block(static_cast<std::size_t>(fpp), SampleFrame(0.25f, 0.25f));
+	insert.process(block.data(), fpp, *engine);
+	QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Waiting));
+	const SampleFrame* click = insert.takeSend();
+	QVERIFY(click != nullptr);
+	QVERIFY2(click[0][0] == HardwareInsert::PingLevel && click[0][1] == HardwareInsert::PingLevel,
+		"the click the zero-frame period swallowed did not go out on the next period");
+}

@@ -34,6 +34,7 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
+#include <QSet>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -51,10 +52,12 @@ namespace
 class CounterSection : public ProjectSection
 {
 public:
+	explicit CounterSection(const QString& name = QStringLiteral("coverage-test-section")) : m_name(name) {}
+
 	int value = 0;
 	int clears = 0;
 
-	QString elementName() const override { return QStringLiteral("coverage-test-section"); }
+	QString elementName() const override { return m_name; }
 	bool shouldPersist() const override { return value != 0; }
 	void save(QDomDocument& doc, QDomElement& parent) const override
 	{
@@ -68,12 +71,27 @@ public:
 		value = 0;
 		++clears;
 	}
+
+private:
+	QString m_name;
 };
 
 bool fileHasElement(const QString& path, const QString& name)
 {
 	QFile file(path);
 	return file.open(QIODevice::ReadOnly) && file.readAll().contains(('<' + name).toUtf8());
+}
+
+//! How many times <@a name ...> opens an element in the saved file (the loader's unit: one element per section).
+int countElementsInFile(const QString& path, const QString& name)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return -1; }
+	const QByteArray contents = file.readAll();
+	const QByteArray marker = ('<' + name).toUtf8();
+	int count = 0;
+	for (int at = contents.indexOf(marker); at >= 0; at = contents.indexOf(marker, at + 1)) { ++count; }
+	return count;
 }
 
 } // namespace
@@ -172,6 +190,54 @@ private slots:
 		song->clearProject();
 		QCOMPARE(section->value, 0);
 		QVERIFY(section->clears > clearsBefore);
+	}
+
+	/*! The registry holds one section per element name, because the loader stops at the first section whose
+	 *  element name matches (SongSections.cpp:191-196). A second section for a name already taken would be
+	 *  saved as a duplicate element and never restored: its state written and lost silently. Registration
+	 *  must refuse it, and the project must keep the one element the loader can read back. */
+	void aSecondSectionForAnElementNameIsRefused()
+	{
+		// The rule refuses nothing the product registers: every registered section's name is distinct.
+		QSet<QString> names;
+		for (const ProjectSection* registered : ProjectSection::sections())
+		{
+			QVERIFY2(!names.contains(registered->elementName()),
+				qPrintable(QStringLiteral("two registered sections answer to <%1>").arg(registered->elementName())));
+			names.insert(registered->elementName());
+		}
+
+		CounterSection* first = new CounterSection(QStringLiteral("duplicate-name-section"));
+		CounterSection* second = new CounterSection(QStringLiteral("duplicate-name-section"));
+		ProjectSection::registerSection(first);
+		const auto before = ProjectSection::sections().size();
+		ProjectSection::registerSection(second);
+
+		const auto& all = ProjectSection::sections();
+		QCOMPARE(static_cast<int>(all.size()), static_cast<int>(before));
+		QCOMPARE(static_cast<int>(std::count_if(all.begin(), all.end(), [](const ProjectSection* section) {
+			return section->elementName() == QStringLiteral("duplicate-name-section");
+		})), 1);
+
+		// Both hold something. The file must carry ONE element of that name: two would mean the second
+		// section's state is written into an element the loader never reads back.
+		first->value = 3;
+		second->value = 5;
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = QDir(dir.path()).filePath(QStringLiteral("duplicate-name.mmp"));
+		Song* song = Engine::getSong();
+		QVERIFY(song->saveProjectFile(path));
+		QCOMPARE(countElementsInFile(path, QStringLiteral("duplicate-name-section")), 1);
+
+		// ... and loading restores the state the section that wrote it holds.
+		first->value = 0;
+		song->loadProject(path);
+		QCOMPARE(first->value, 3);
+		// The registry holds the pointers for the life of the process (as it does for the product's own
+		// sections), so leaving them registered cannot dangle; empty them so no later save writes them.
+		second->value = 0;
+		first->value = 0;
 	}
 };
 

@@ -389,6 +389,91 @@ void registerLayerZoneRemove(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+//! 0.5.0 F2 interface (gui-1129): @a before with the fields @a args names changed; a field left out keeps its value.
+//! A zone's layer is not one of them - moving a zone onto another layer is a removal and an add, not an edit.
+RackZone editedZone(const RackZone& before, const QJsonObject& args)
+{
+	RackZone out = before;
+	out.lowKey = args.value(QStringLiteral("low_key")).toInt(before.lowKey);
+	out.highKey = args.value(QStringLiteral("high_key")).toInt(before.highKey);
+	out.lowVelocity = args.value(QStringLiteral("low_velocity")).toInt(before.lowVelocity);
+	out.highVelocity = args.value(QStringLiteral("high_velocity")).toInt(before.highVelocity);
+	return out;
+}
+
+//! The zone list with the zone at @a index replaced by @a zone, published in one step (RackZones::assign).
+void replaceZone(RackZones& zones, int index, const RackZone& zone)
+{
+	std::vector<RackZone> list;
+	for (int i = 0; i < zones.zoneCount(); ++i) { list.push_back(i == index ? zone : *zones.zone(i)); }
+	zones.assign(std::move(list));
+}
+
+//! rack.layer_zone_set's arguments that write @a zone back as the zone at @a index.
+QJsonObject zoneSetArgs(const QString& trackIdText, const RackZone& zone, int index)
+{
+	return {{QStringLiteral("target"), trackIdText}, {QStringLiteral("zone"), zoneId(index)},
+		{QStringLiteral("low_key"), zone.lowKey}, {QStringLiteral("high_key"), zone.highKey},
+		{QStringLiteral("low_velocity"), zone.lowVelocity}, {QStringLiteral("high_velocity"), zone.highVelocity}};
+}
+
+ControlResult setLayerZone(InstrumentTrack* track, const QJsonObject& args)
+{
+	RackZones& zones = track->layers().zones();
+	const QString id = args.value(QStringLiteral("zone")).toString();
+	const int index = idToIndex(id, QStringLiteral("zone-"));
+	if (zones.zone(index) == nullptr) { return ControlResult::failure(ControlErrorKind::NotFound,
+		QStringLiteral("no zone '%1' (the layer rack has %2)").arg(id).arg(zones.zoneCount())); }
+	const RackZone before = *zones.zone(index);
+	const RackZone wanted = editedZone(before, args);
+	if (!isValidRackZone(wanted, track->layers().layerCount() + 1)) { return zoneArgsRefusal(
+		wanted, track->layers().layerCount() + 1, QStringLiteral("layer")); }
+	replaceZone(zones, index, wanted);
+	const QString trackIdText = trackIdOf(track);
+	addUndoStep([trackIdText, index, before]() {
+		InstrumentLayers* current = layersById(trackIdText);
+		if (current != nullptr && current->zones().zone(index) != nullptr) { replaceZone(current->zones(), index, before); }
+	}, [trackIdText, index, wanted]() {
+		InstrumentLayers* current = layersById(trackIdText);
+		if (current != nullptr && current->zones().zone(index) != nullptr) { replaceZone(current->zones(), index, wanted); }
+	});
+	QJsonObject result = layersState(track); result.insert(QStringLiteral("zone"), zoneId(index));
+	// A zone carries only the values it was created with, so the whole zone is written back rather than a field
+	// replayed: the recorded step puts the previous ranges at the same index, so first-match order is unchanged.
+	result.insert(QStringLiteral("__transaction"), transactionPayload(layerZoneJson(before, index),
+		QStringLiteral("rack.layer_zone_set"), zoneSetArgs(trackIdText, before, index), true,
+		QStringLiteral("action checkpoint: the recorded undo step writes the zone's previous key and velocity ranges "
+			"back at its own index (RackZones::assign of the whole list), so the first-match order is unchanged")));
+	return ControlResult::success(result);
+}
+
+void registerLayerZoneSet(ControlRegistry& registry)
+{
+	ControlCommand cmd;
+	cmd.id = QStringLiteral("rack.layer_zone_set");
+	cmd.group = kGroup;
+	cmd.verb = QStringLiteral("layer_zone_set");
+	cmd.description = QStringLiteral("Change a key/velocity zone (zone-<n>) of an instrument track's layer rack in "
+		"place: its key range (0..127) and its velocity range (0..200). A field left out keeps its value, the zone "
+		"keeps its place in the list - and so in the first-match rule - and the layer it plays on is unchanged "
+		"(moving a zone onto another layer is rack.layer_zone_remove then rack.layer_zone_add). Saved with the "
+		"track. Reversible through the ProjectJournal.");
+	cmd.argsSchema = objectSchema({
+		{QStringLiteral("target"), stringProperty()},
+		{QStringLiteral("zone"), stringProperty()},
+		{QStringLiteral("low_key"), integerProperty(RackZoneMinKey, RackZoneMaxKey)},
+		{QStringLiteral("high_key"), integerProperty(RackZoneMinKey, RackZoneMaxKey)},
+		{QStringLiteral("low_velocity"), integerProperty(RackZoneMinVelocity, RackZoneMaxVelocity)},
+		{QStringLiteral("high_velocity"), integerProperty(RackZoneMinVelocity, RackZoneMaxVelocity)},
+	}, {QStringLiteral("target"), QStringLiteral("zone")});
+	cmd.resultSchema = stateSchema();
+	cmd.mutating = true;
+	cmd.handler = [](const QJsonObject& args) {
+		return withInstrumentTarget(args, [&args](InstrumentTrack* track) { return setLayerZone(track, args); });
+	};
+	registry.registerCommand(cmd);
+}
+
 //! The mix rack.layer_set asks for: @a current with the fields @a args gives changed.
 InstrumentLayers::Mix mixArgs(const InstrumentLayers::Mix& current, const QJsonObject& args)
 {
@@ -490,6 +575,7 @@ void registerRackLayerCommands(ControlRegistry& registry)
 	registerLayerRemove(registry);
 	registerLayerZoneAdd(registry);
 	registerLayerZoneRemove(registry);
+	registerLayerZoneSet(registry);
 	registerLayerSet(registry);
 }
 

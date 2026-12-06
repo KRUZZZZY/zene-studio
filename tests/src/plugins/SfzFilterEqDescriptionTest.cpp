@@ -4,8 +4,17 @@
 //! Cluster new-p21-156: sfizz's FilterHolder and EQHolder keep a pointer to their description.
 //! That pointer must be null before setup() and after reset(), so process() takes the passthrough
 //! branch instead of reading an indeterminate value.
+//!
+//! Cluster new-p21-160: FilterDescription::resonance took Default::filterCutoff as its default.
+//! Both filter specs hold 0.0f (Defaults.cpp:100 and Defaults.cpp:102), so the swapped spec is
+//! invisible to any comparison of values; the declaration is what the source check below reads.
 
 #include <QtTest>
+
+#include <QFile>
+#include <QHash>
+#include <QRegularExpression>
+#include <QStringList>
 
 #include <cmath>
 #include <cstring>
@@ -14,6 +23,7 @@
 
 #include "Config.h"
 #include "EQPool.h"
+#include "FilterDescription.h"
 #include "FilterPool.h"
 #include "Region.h"
 #include "Resources.h"
@@ -84,6 +94,15 @@ int countMismatches(const std::vector<float>& actual, const std::vector<float>& 
 	return mismatches;
 }
 
+//! Reads a repository file by its path under the source root compiled into this test.
+QString readSourceFile(const QString& relativePath)
+{
+	QFile file(QStringLiteral(ZENE_SOURCE_DIR) + relativePath);
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+		return QString();
+	return QString::fromUtf8(file.readAll());
+}
+
 } // namespace
 
 class SfzFilterEqDescriptionTest : public QObject
@@ -145,6 +164,61 @@ private slots:
 
 		holder.get().reset();
 		QCOMPARE(countMismatches(runBlock(holder.get(), input), input), 0);
+	}
+
+	// Every default initializer in a filter or EQ description names the spec of its own field.
+	// Cluster new-p21-160: `float resonance { Default::filterCutoff }` - the cutoff spec, whose
+	// value is also 0.0f, so no comparison of values can see it. The declarations are read here.
+	void descriptionDefaultsNameTheirOwnSpec()
+	{
+		struct Header {
+			QString path;
+			QStringList fields;
+		};
+		const Header headers[] {
+			{ QStringLiteral("/plugins/SfzPlayer/sfizz/src/sfizz/FilterDescription.h"),
+				{ QStringLiteral("cutoff"), QStringLiteral("resonance"), QStringLiteral("gain"),
+					QStringLiteral("keytrack"), QStringLiteral("veltrack"),
+					QStringLiteral("random") } },
+			{ QStringLiteral("/plugins/SfzPlayer/sfizz/src/sfizz/EQDescription.h"),
+				{ QStringLiteral("bandwidth"), QStringLiteral("frequency"), QStringLiteral("gain"),
+					QStringLiteral("vel2frequency"), QStringLiteral("vel2gain") } },
+		};
+		const QRegularExpression initializer(
+			QStringLiteral(R"(\bfloat\s+([A-Za-z_]\w*)\s*\{\s*Default::([A-Za-z_]\w*)\s*\})"));
+
+		for (const Header& header : headers) {
+			const QString text = readSourceFile(header.path);
+			QVERIFY2(!text.isEmpty(), qPrintable(header.path));
+
+			QHash<QString, QString> specOfField;
+			QRegularExpressionMatchIterator matches = initializer.globalMatch(text);
+			while (matches.hasNext()) {
+				const QRegularExpressionMatch match = matches.next();
+				specOfField.insert(match.captured(1), match.captured(2));
+			}
+			// A scan that stopped matching would pass without having read anything, so every field
+			// the header declares has to be seen before its spec is judged.
+			for (const QString& field : header.fields)
+				QVERIFY2(specOfField.contains(field),
+					qPrintable(header.path + QLatin1String(": no default initializer seen for ") + field));
+			for (const QString& field : header.fields) {
+				const QString spec = specOfField.value(field);
+				QVERIFY2(spec.endsWith(field, Qt::CaseInsensitive),
+					qPrintable(header.path + QLatin1String(": ") + field
+						+ QLatin1String(" defaults from Default::") + spec));
+			}
+		}
+	}
+
+	// The effective default is the resonance spec's own value. It equals the cutoff default today,
+	// which is why descriptionDefaultsNameTheirOwnSpec() is the check that catches the swap; this
+	// one records the value the fix must leave alone and the cutoff default it stays clear of.
+	void filterDescriptionResonanceDefaultIsTheResonanceValue()
+	{
+		const sfz::FilterDescription description;
+		QCOMPARE(description.resonance, static_cast<float>(sfz::Default::filterResonance));
+		QCOMPARE(description.cutoff, static_cast<float>(sfz::Default::filterCutoff));
 	}
 };
 

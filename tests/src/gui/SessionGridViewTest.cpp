@@ -49,11 +49,13 @@
 #include <vector>
 
 #include "AccessibleWidgets.h"
+#include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "MenuTestSupport.h"
 #include "SessionAnnouncements.h"
 #include "SessionGridCells.h"
+#include "SessionGridMenus.h"
 #include "SessionGridView.h"
 #include "Song.h"
 #include "Track.h"
@@ -121,6 +123,29 @@ bool setClip(int track, int scene, const QString& name)
 	return run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene},
 		{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), name + QStringLiteral(".wav")},
 		{QStringLiteral("name"), name}}).ok;
+}
+
+/*! gui-1129: what an empty grid's status line has to say. It names the empty grid, it names where
+ *  a person sizes it (the Grid... button's Grid Size... entry), and it never names the raw command
+ *  id a script would call (session.set_grid) - an id is not a name the interface speaks. */
+void verifyEmptyGridText(const QString& line)
+{
+	QVERIFY2(line.contains(QStringLiteral("empty")), qPrintable(line));
+	QVERIFY2(!line.contains(QStringLiteral("session.set_grid")), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("Grid Size...")), qPrintable(line));
+}
+
+/*! gui-1201: what the launcher's status says when a press lands on an empty cell. It says the cell is
+ *  empty and that there is nothing to launch, it says where a clip comes from in the words of the cell's
+ *  own menu (Edit Cell...), and it never spells the command key a script would call (session.set_slot, or
+ *  any other snake_case id) - an id is not a name the interface speaks. */
+void verifyEmptyCellText(const QString& line)
+{
+	QVERIFY2(line.contains(QStringLiteral("empty")), qPrintable(line));
+	QVERIFY2(!line.contains(QStringLiteral("session.")), qPrintable(line));
+	QVERIFY2(!line.contains(QLatin1Char('_')), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("no clip to launch")), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("Edit Cell...")), qPrintable(line));
 }
 
 } // namespace
@@ -260,9 +285,9 @@ private slots:
 		QAction* chain = menuAction(&cell, {QStringLiteral("Follow Action Chain...")});
 		QVERIFY2(chain, "the cell menu should offer the per-cell Follow Action Chain... editor (WF-061)");
 		QCOMPARE(chain->property("controlCommand").toString(), QStringLiteral("session.set_slot"));
-		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("gate")})->trigger();
+		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("Gate")})->trigger();
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("gate"));
-		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("trigger")})->trigger();
+		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("Trigger")})->trigger();
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("trigger"));
 		QVERIFY(menuAction(&cell, {QStringLiteral("Clear Cell")})->isEnabled());
 		QMenu empty;
@@ -286,9 +311,9 @@ private slots:
 
 		QMenu grid;
 		view.populateMenu(&grid, nullptr);
-		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("bar")})->trigger();
+		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("Bar")})->trigger();
 		QCOMPARE(run(QStringLiteral("session.get_state")).result.value(QStringLiteral("quantisation")).toString(), QStringLiteral("bar"));
-		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("none")})->trigger();
+		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("None")})->trigger();
 		QCOMPARE(run(QStringLiteral("session.get_state")).result.value(QStringLiteral("quantisation")).toString(), QStringLiteral("none"));
 		QCOMPARE(view.gridButton()->text(), QStringLiteral("Grid..."));
 	}
@@ -597,6 +622,88 @@ private slots:
 
 		run(QStringLiteral("session.stop_all"));
 		QTRY_COMPARE_WITH_TIMEOUT(playingScene(DRAWN), -1, 3000);
+	}
+
+	/*! gui-1129: an empty Session View (no columns, or no scenes) says so in a person's words, and a
+	 *  raw command id (session.set_grid) never reaches the status line. Both ways into the empty
+	 *  state - session.set_grid with no tracks and with no scenes - say the same thing. */
+	void anEmptyGridSaysWhereToSizeItNotTheCommandId()
+	{
+		GridRestorer restore{};
+		SessionGridView view;
+		for (const auto& [tracks, scenes] : {std::pair{0, 2}, std::pair{2, 0}})
+		{
+			QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("scenes"), scenes}}).ok);
+			view.refresh();
+			QVERIFY2(view.cellButton(0, 0) == nullptr, "an empty grid draws no cell");
+			verifyEmptyGridText(view.statusLine());
+		}
+		// The fixture initTestCase leaves behind (a shrink drops the cells it no longer holds).
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(setClip(0, 0, QStringLiteral("kick")));
+		QVERIFY(setClip(1, 0, QStringLiteral("bass")));
+	}
+
+	/*! gui-1201: a press on an empty cell is refused by session.launch_slot, and the grid shows that
+	 *  refusal in its status line, where it stays after the click until the next action succeeds. The
+	 *  line a person reads must not carry the raw command key the refusal used to name; it must still
+	 *  say the way forward (T13). The same press on a filled cell is accepted and leaves no refusal, so
+	 *  the wording belongs to the empty cell and launching is otherwise untouched. */
+	void anEmptyCellSaysWhereToFillItNotTheCommandId()
+	{
+		GridRestorer restore{};
+		restore.cells.push_back({1, 1});
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 1}, {QStringLiteral("scene"), 1},
+			{QStringLiteral("type"), QStringLiteral("empty")}}).ok);
+		SessionGridView view;
+		view.refresh();
+		const QString idle = view.statusLine();
+		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);  // the last cell: the grid's own bound
+		QVERIFY2(view.statusLine() != idle, qPrintable(view.statusLine()));
+		verifyEmptyCellText(view.statusLine());
+		// The press on a cell that holds a clip is not refused: the refusal is the empty cell's, and the
+		// status it leaves carries no trace of it.
+		QVERIFY(setClip(1, 1, QStringLiteral("snare")));
+		view.refresh();
+		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);
+		QVERIFY2(!view.statusLine().contains(QStringLiteral("no clip to launch")), qPrintable(view.statusLine()));
+	}
+
+	/*! gui-1129: the Grid Size... dialog names itself in words - its title says Grid Size - and it does
+	 *  not spell out the id a script would call. This drives the launcher's own entry, the way the menu
+	 *  does: populateGrid's action opens the form with the grid's current size in it. The footer's
+	 *  contract for every other form (commandFormId names the command) is asserted by CommandFormTest
+	 *  and MasteringReleaseGuiTest, which pass unchanged. */
+	void theGridSizeDialogNamesItselfWithoutTheRawCommandId()
+	{
+		QWidget host;
+		QMenu menu(&host);
+		SessionGridMenus::populateGrid(&menu, 2, 3);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Grid Size...")});
+		QVERIFY2(entry != nullptr, "the grid menu should offer Grid Size...");
+		entry->trigger();
+		auto* form = host.findChild<CommandForm*>();
+		QVERIFY2(form != nullptr, "Grid Size... should open its dialog");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Grid Size"));
+		QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+			"the Grid Size dialog still shows the raw command id");
+		for (QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("session.set_grid")), qPrintable(label->text()));
+		}
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("tracks")).toInt(), 2);  // the dialog still opens on the grid's size
+		QCOMPARE(args.value(QStringLiteral("scenes")).toInt(), 3);
+		// The dialog as it is drawn, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_GRID_SIZE_DIALOG_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the launcher opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
 	}
 
 };

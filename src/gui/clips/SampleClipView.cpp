@@ -37,10 +37,12 @@
 #include <QActionGroup>
 #include <QMenu>
 #include <QPainter>
+#include <QStatusBar>
 
 #include "ArrangementEdits.h"
 #include "ClipEditsMenu.h"
 #include "ClipEffectsDialog.h"
+#include "SampleEditorDialog.h"
 #include "EffectChain.h"
 #include "ClipTransients.h"
 #include "ControlRegistry.h"
@@ -63,6 +65,7 @@
 #include "StemSplitController.h"
 #endif
 #include "StringPairDrag.h"
+#include "TextFloat.h"
 #include "TrackContainerView.h"
 #include "TrackView.h"
 
@@ -115,6 +118,11 @@ void SampleClipView::constructContextMenu(QMenu* cm)
 	/*contextMenu.addAction( embed::getIconPixmap( "record" ),
 				tr( "Set/clear record" ),
 						m_clip, SLOT(toggleRecord()));*/
+
+	// gui-1201: the documented entry ("Sample Editor (a clip's menu, Sample Editor...)", manual)
+	// on the menu a person actually right-clicks. The Inspector's clip menu calls the same
+	// function, so both offer one entry.
+	SampleEditorDialog::addOpenAction(cm, m_clip);
 
 	cm->addAction(
 		embed::getIconPixmap("flip_x"),
@@ -595,7 +603,11 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 	QLinearGradient lingrad(0, 0, 0, height());
 	QColor c = painter.background().color();
 	if (muted) { c = c.darker(150); }
-	if (selected) { c = c.darker(150); }
+	// The selected body is darkened less than a muted one (120, not 150): the waveform is the clip's
+	// content and has to stay legible ON that body, and at 150 the theme's clip ink reaches only 2.2:1
+	// there, 3.0:1 at 130 (GUI SWEEP 050/m0-train-56). Still darker than an unselected clip, so
+	// selection reads, and muted clips keep their own, deader shade.
+	if (selected) { c = c.darker(120); }
 
 	lingrad.setColorAt( 1, c.darker( 300 ) );
 	lingrad.setColorAt( 0, c );
@@ -622,10 +634,9 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 		penColor.setHsv(penColor.hsvHue(), penColor.hsvSaturation() / 4, penColor.value());
 		p.setPen(penColor.darker(250));
 	}
-	if (selected)
-	{
-		p.setPen(p.pen().brush().color().darker(150));
-	}
+	// A selected clip's body above is already darker than an unselected one. Darkening the waveform's
+	// ink WITH it (the inherited behaviour) moves the content towards its own background and was the
+	// second half of the sweep failure, so the ink keeps the colour it has on an unselected clip.
 
 	const int spacing = BORDER_WIDTH + 1;
 	const float ppb = fixedClips() ?
@@ -756,6 +767,21 @@ int SampleClipView::warpShift() const
 	return m_clip->startTimeOffset().getTicks();
 }
 
+namespace
+{
+
+/*! A warp gesture the engine refused: the command's own words, on the status bar and floating over the editor.
+ *  The gesture handlers used to drop the command's result, so a refusal left the musician with no marker and no
+ *  reason (cluster gui-1201). GUI thread only. */
+void reportWarpRefusal(const QString& title, const ControlResult& result)
+{
+	if (result.ok || getGUI() == nullptr || getGUI()->mainWindow() == nullptr) { return; }
+	getGUI()->mainWindow()->statusBar()->showMessage(result.errorMessage, 8000);
+	TextFloat::displayMessage(title, result.errorMessage, embed::getIconPixmap("error", 24, 24), 6000);
+}
+
+} // namespace
+
 void SampleClipView::setWarpEditing(bool editing)
 {
 	m_warpEditing = editing;
@@ -878,8 +904,9 @@ void SampleClipView::finishWarpDrag()
 	// Keep showing the dragged position until the command has landed: the map it writes is the one shown.
 	if (moved)
 	{
-		ControlRegistry::instance()->invoke(QStringLiteral("warp.move"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+		const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("warp.move"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
 			{QStringLiteral("source_frame"), static_cast<qint64>(m_warpDragFrame)}, {QStringLiteral("offset_ticks"), static_cast<qint64>(offset)}});
+		reportWarpRefusal(tr("Warp marker not moved"), result);
 	}
 	m_warpDrag = -1;
 	setNeedsUpdate(true);
@@ -892,8 +919,9 @@ void SampleClipView::addWarpMarkerAt(int x)
 	// The marker pins the frame heard at the click, where it is heard: adding changes no sound, dragging then does.
 	const tick_t offset = warpOffsetAtX(x, overlayFrame(0), warpShift());
 	const f_cnt_t frame = m_clip->sourceFrameAt(TimePos(m_clip->startPosition().getTicks() + warpShift() + static_cast<int>(offset)));
-	ControlRegistry::instance()->invoke(QStringLiteral("warp.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+	const ControlResult added = ControlRegistry::instance()->invoke(QStringLiteral("warp.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
 		{QStringLiteral("source_frame"), static_cast<qint64>(frame)}, {QStringLiteral("offset_ticks"), static_cast<qint64>(offset)}});
+	reportWarpRefusal(tr("Warp marker not added"), added);
 }
 
 void SampleClipView::removeWarpMarkerAt(const QPoint& pos)
@@ -901,8 +929,9 @@ void SampleClipView::removeWarpMarkerAt(const QPoint& pos)
 	const std::vector<WarpGuide> guides = warpGuides(m_clip->warpMarkers(), warpShift());
 	const int index = warpGuideAt(guides, overlayFrame(0), pos);
 	if (index < 0 || EditLocks::instance().locks(m_clip)) { return; }
-	ControlRegistry::instance()->invoke(QStringLiteral("warp.remove"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+	const ControlResult removed = ControlRegistry::instance()->invoke(QStringLiteral("warp.remove"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
 		{QStringLiteral("source_frame"), static_cast<qint64>(guides[static_cast<std::size_t>(index)].sourceFrame)}});
+	reportWarpRefusal(tr("Warp marker not removed"), removed);
 }
 
 } // namespace lmms::gui

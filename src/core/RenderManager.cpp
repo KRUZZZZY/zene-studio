@@ -77,41 +77,53 @@ void RenderManager::renderNextTrack()
 	}
 	m_activeRenderer.reset();
 
-	if (m_tracksToRender.empty())
+	Track* renderTrack = popNextLiveTrack();
+	if (renderTrack == nullptr)
 	{
 		// nothing left to render
 		restoreMutedState();
 		endStemExport();
 		emit finished();
+		return;
+	}
+
+	// mute everything but the track we are about to render
+	for (const auto& track : m_unmuted)
+	{
+		if (track) { track->setMuted(track != renderTrack); }
+	}
+
+	QString path;
+	if (m_exportingStems)
+	{
+		// Stems are queued in track order (see exportStems), so the counter
+		// gives each file the number of the track it came from.
+		path = pathForStem(renderTrack, ++m_stemsRendered, m_stemTotal);
 	}
 	else
 	{
-		// pop the next track from our rendering queue
-		Track* renderTrack = m_tracksToRender.back();
-		m_tracksToRender.pop_back();
-
-		// mute everything but the track we are about to render
-		for (auto track : m_unmuted)
-		{
-			track->setMuted(track != renderTrack);
-		}
-
-		QString path;
-		if (m_exportingStems)
-		{
-			// Stems are queued in track order (see exportStems), so the counter
-			// gives each file the number of the track it came from.
-			path = pathForStem(renderTrack, ++m_stemsRendered, m_stemTotal);
-		}
-		else
-		{
-			// for multi-render, prefix each output file with a different number
-			int trackNum = m_tracksToRender.size() + 1;
-			path = pathForTrack(renderTrack, trackNum);
-		}
-
-		render( path );
+		// for multi-render, prefix each output file with a different number
+		int trackNum = m_tracksToRender.size() + 1;
+		path = pathForTrack(renderTrack, trackNum);
 	}
+
+	render( path );
+}
+
+// Pop the rendering queue up to the next track that still exists. A queued track
+// deleted while an earlier one rendered reads back as null and is dropped; as a
+// stem it still uses up its number, so the files after it keep their track-order
+// index. Null when the queue is exhausted.
+Track* RenderManager::popNextLiveTrack()
+{
+	while (!m_tracksToRender.empty())
+	{
+		Track* track = m_tracksToRender.back();
+		m_tracksToRender.pop_back();
+		if (track) { return track; }
+		if (m_exportingStems) { ++m_stemsRendered; }
+	}
+	return nullptr;
 }
 
 // Collect every unmuted Instrument/Sample track, from the song editor and from
@@ -151,7 +163,27 @@ void RenderManager::renderTracks()
 	// we need to remember which tracks were unmuted to restore state at the end.
 	m_tracksToRender = m_unmuted;
 
+	// Every file is rendered to the length of the whole song, not to the length of
+	// the one track left unmuted for it (see freezeProjectLength).
+	if (!m_unmuted.empty()) { freezeProjectLength(); }
+
 	renderNextTrack();
+}
+
+// Nothing is muted yet, so Song::length() is the whole-project length -- the length
+// the mix renders to. Pin it as the export length: the per-track mute pass in
+// renderNextTrack() would otherwise shrink `updateLength()` to the single track being
+// rendered. Undone by endStemExport().
+void RenderManager::freezeProjectLength()
+{
+	auto* song = Engine::getSong();
+	song->updateLength();
+	m_stemLengthBars = song->length();
+	if (m_stemLengthBars > 0)
+	{
+		song->setExportLengthOverrideBars(m_stemLengthBars);
+		m_lengthFrozen = true;
+	}
 }
 
 // Render each unmuted track into its own file as a stem.
@@ -168,11 +200,7 @@ void RenderManager::exportStems(const StemExportOptions& options)
 		return;
 	}
 
-	// Nothing is muted yet, so this is the whole-project length -- the length the
-	// mix renders to. Freeze it now: the per-stem mute pass below would otherwise
-	// shrink `updateLength()` to the single track being rendered.
-	Engine::getSong()->updateLength();
-	m_stemLengthBars = Engine::getSong()->length();
+	freezeProjectLength();
 
 	m_exportingStems = true;
 	m_stemTotal = static_cast<int>(m_unmuted.size());
@@ -183,9 +211,10 @@ void RenderManager::exportStems(const StemExportOptions& options)
 	m_tracksToRender.assign(m_unmuted.rbegin(), m_unmuted.rend());
 
 	auto* song = Engine::getSong();
-	if (m_stemOptions.alignToProjectLength && m_stemLengthBars > 0)
+	if (!m_stemOptions.alignToProjectLength)
 	{
-		song->setExportLengthOverrideBars(m_stemLengthBars);
+		song->setExportLengthOverrideBars(0);
+		m_lengthFrozen = false;
 	}
 	song->setExportTailBars(std::max(m_stemOptions.tailBars, 0));
 
@@ -195,9 +224,10 @@ void RenderManager::exportStems(const StemExportOptions& options)
 // Put the Song's render-length settings back to the whole-project defaults.
 void RenderManager::endStemExport()
 {
-	if (!m_exportingStems) { return; }
+	if (!m_exportingStems && !m_lengthFrozen) { return; }
 
 	m_exportingStems = false;
+	m_lengthFrozen = false;
 
 	auto* song = Engine::getSong();
 	song->setExportLengthOverrideBars(0);
@@ -269,7 +299,8 @@ void RenderManager::restoreMutedState()
 	{
 		Track* restoreTrack = m_unmuted.back();
 		m_unmuted.pop_back();
-		restoreTrack->setMuted( false );
+		// A track deleted during the export is gone: nothing to restore.
+		if (restoreTrack) { restoreTrack->setMuted( false ); }
 	}
 }
 

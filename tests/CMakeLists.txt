@@ -152,18 +152,28 @@ set(LMMS_TESTS
 	# reachable from a test): a range copied to another file, and the refusal
 	# that keeps a self-trim from truncating the file it is reading.
 	src/core/BounceInPlaceTest.cpp
+	# Cluster new-p14-421: what a bounce's callers report when the previous output cannot be put back -
+	# freeze.tracks collects `trk-<id>: <reason>` per failed target, the queued bounce names the backup.
+	src/core/BounceOutputsTest.cpp
 	# Default bounce paths must keep separate unsaved projects from replacing each other's files.
 	src/core/ControlBounceSupportTest.cpp
 	# The single-track arm (track.set_arm) and its batch sibling: the capture writes a take
 	# that outlives it, so control.undo refuses both instead of disarming and leaving the
 	# take behind.
 	src/core/ControlArmReversibilityTest.cpp
+	# gui-1129: the transport's Record gives a record-armed sample track a clip to record into.
+	src/core/ArmedTrackRecordClipTest.cpp
 	# Cluster new-p21-6: the record-arm query and the track resolver with no song container (Engine::destroy).
 	src/core/ControlTrackRouteNoSongTest.cpp
+	# Cluster new-p21-79: location.save/remove and selection.remove reach storeEntries with no song container
+	# (Engine::destroy), where Engine::getSong()->setModified() was unguarded.
+	src/core/ControlViewMemoryNoSongTest.cpp
 	# Coverage lane (M0): bounce.land, track.flatten, range.bounce and the subproject verbs through a stand-in render child.
 	src/core/ControlBounceRenderTest.cpp
 	# Cluster 917: cancellable bounce jobs apply edits on the main thread after stale-target checks.
 	src/core/ControlRenderJobTest.cpp
+	# Cluster new-p14-51: a queued region freeze whose take cannot be opened refuses before any cut or journal step.
+	src/core/RenderQueueFreezeRefusalTest.cpp
 	# Q050-327: freeze.tracks - concurrent renders behind one task, one undo step, cancel/failure/stale restore, and the menu.
 	src/core/BatchFreezeTest.cpp
 	# Q050-010: a render followed and cancelled through app.tasks, under the id its start reply named.
@@ -214,6 +224,8 @@ set(LMMS_TESTS
 	src/core/ClipWarpPersistenceTest.cpp
 	# Q050-063: warp markers authored over the waveform - double-click adds, drag moves with snap and a live preview.
 	src/gui/Warp/SampleClipWarpEditTest.cpp
+	# cluster gui-1201: a warp gesture the engine refuses says why rather than leaving no marker and no reason.
+	src/gui/Warp/SampleClipWarpRefusalTest.cpp
 	src/core/ConfigMigrationTest.cpp
 	src/core/ControlAutomationScriptTest.cpp
 	# The automation MODES' own proof (feature-list rows 10 and 63, board task
@@ -276,6 +288,8 @@ set(LMMS_TESTS
 	# file-length ratchet, so it is its own binary now - same registry read,
 	# same picker comparison, same built-in amplifier naming Zene Studio.
 	src/core/ControlDeviceVendorTest.cpp
+# Cluster 2896: the absolute-path rule control commands share (Windows drive/UNC vs POSIX).
+src/core/ControlPathRulesTest.cpp
 	# Cluster stress-3: plug-ins whose bus layout is not one stereo in + one stereo out (an odd channel
 	# count: mono x4 mixers, a mono side-chain) are hosted; one with no audio port is refused with why.
 	src/core/ControlHostedBusLayoutTest.cpp
@@ -308,6 +322,7 @@ set(LMMS_TESTS
 	# non-Windows builders, while the runtime call exercises a Windows drive path
 	# on Windows before the empty-session refusal.
 	src/core/ControlRenderOutputPathTest.cpp
+	src/core/RenderChildConfigTest.cpp
 	src/core/ControlRegistryTest.cpp
 	# gui-1105: the 'display' requirement follows the platform, not the agent flag.
 	src/core/ControlRegistryDisplayTest.cpp
@@ -319,6 +334,8 @@ set(LMMS_TESTS
 	src/core/ControlSampleArrayTest.cpp
 	# The undo-record bookkeeping for nested and wrapped commands (one record per journal step).
 	src/core/ControlRegistryNestingTest.cpp
+	# cluster 4039: a mutating command that fails leaves no edit, no undo step and no redo entry behind.
+	src/core/ControlRegistryFailedEditTest.cpp
 	src/core/ControlRegistryObserverTest.cpp
 	src/core/ControlEventHubTest.cpp
 	# Replies held to their declared resultSchema (ZENE_CONTROL_CHECK_RESULTS), and
@@ -383,6 +400,12 @@ set(LMMS_TESTS
 	# it pushed no undo step. Needs a real Engine: the checkpoints are the
 	# Track/Clip journal steps ProjectJournal owns.
 	src/core/ControlSampleOperatorTest.cpp
+	# cluster new-p17-25: sample.generate's ignored arguments - silence accepts
+	# the amplitude and frequency it never reads (one undo step, all-zero
+	# frames), while the tone/white/pink kinds keep the typed 0..1 refusal with
+	# no undo step. A second binary because the file-length ratchet is not
+	# moved for a fix.
+	src/core/ControlSampleGenerateArgsTest.cpp
 	# The sample bakers' NaN and non-finite guards (new-p22-66): NaN gain_db and
 	# target_db, a subnormal peak whose scale overflows float, and an infinite
 	# source sample - each refused before any checkpoint, with no undo step.
@@ -611,6 +634,8 @@ set(LMMS_TESTS
 	src/core/MixerBusFreezeTest.cpp
 	src/core/AudioBusPlayHandleQueueTest.cpp
 	src/core/AutomationRenderAllocationTest.cpp
+	# cluster gui-1201: starting a note (play handle buffer, base detuning, session tuning) allocates nothing on the render thread.
+	src/core/NoteStartAllocationTest.cpp
 	# new-p16-295: the scratch builds its clip and value lists in O(N log N) relocations, not O(N^2).
 	src/core/AutomationScratchWorkTest.cpp
 	src/core/SlicerTPlayheadTest.cpp
@@ -1067,6 +1092,9 @@ set(LMMS_TESTS
 	src/core/NoteCommandTransactionsTest.cpp
 	# 0.5.0 Q050-040 (L07): a note under the playhead starts when its track or clip is unmuted.
 	src/core/UnmuteChaseTest.cpp
+	# cluster new-p16-235: an enabled loop whose begin equals its end renders no range and must
+	# not trap the play head on its first tick; a real loop must still wrap and count the wrap.
+	src/core/SongEmptyLoopRangeTest.cpp
 	# 0.5.0 L07 (Q050-015): what each articulation sends before its note, and the map's edits moving the notes with them.
 	src/core/ArticulationPlaybackTest.cpp
 	# Q050-074.1: each instrument track's synthesis load by track id, and a late period at its song position.
@@ -1084,6 +1112,8 @@ set(LMMS_TESTS
 	src/core/ControlRoomTest.cpp
 	# cluster new-p14-29 (BUG 14): order_by_tracks refuses an index that names no channel, observed before the read.
 	src/core/MixerOrderByTracksTest.cpp
+	# cluster new-p14-27 (BUG 12): an extreme but finite volume_db never reaches a fader as an infinity, so a zero fader is no NaN.
+	src/core/MixerAdjustGainTest.cpp
 	# 0.5.0 L02 (W3): capture a scene, playlists, setlists, marker actions, release and jump.
 	src/core/SessionPerformTest.cpp
 	# 0.5.0 L02 (WF-064): sub-scenes - their commands, their launch and the <z:subscenes> section.
@@ -1096,6 +1126,9 @@ set(LMMS_TESTS
 	src/core/PluginHostMetadataTest.cpp
 	# The record tool commands on an instance with NO audio engine: typed refusals, no null deref.
 	src/core/RecordToolsNoEngineTest.cpp
+	# Cluster new-p9-78: the config-only audio/midi device commands answer with NO engine (the engine-bound
+	# sibling still refuses), so the registry gate no longer blocks the next-start configuration.
+	src/core/SettingsNoEngineTest.cpp
 	# Cluster stress-1 (2026-10-27): a default SampleBuffer and the metronome samples with no engine and no data dir.
 	src/core/SampleBufferNoEngineTest.cpp
 	# Cluster new-p15-181: the engine's render-path disposal of a heap-backed sample play handle.
@@ -1225,6 +1258,10 @@ set(LMMS_TESTS
 	# a whole: a queue with one slot left must refuse the change whole, not
 	# take the checkpoint and strand an empty undo step.
 	src/core/ScriptDawPairReservationTest.cpp
+	# cluster new-p14-284: a Lua model write is ONE undo step - the checkpoint is
+	# taken where the write is applied, not queued by the setter - so the extra
+	# checkpoint the finding asks for would push a second, empty step per write.
+	src/core/ScriptDawModelUndoStepTest.cpp
 	src/core/ScriptEngineTest.cpp
 	# Q050-051: the sandboxed Lua `require` - traversal, absolute and Windows paths,
 	# symlink and junction escapes, cycles, bounds, and the sandbox staying closed in modules.
@@ -1332,6 +1369,15 @@ set(LMMS_TESTS
 	src/gui/ShellTest.cpp
 	# GUI sweep 050/m0-train-24 (cluster gui-1030-*): what a click on a panel's Pop out button and the View > Float or Dock Panel action do
 	src/gui/ShellFloatButtonTest.cpp
+	# cluster gui-1129-session-a-accessibility-knob-keyboard review round 2: a panel dragged onto a second monitor
+	# opens there (the pop-out fit selects the screen under the drop), while a bottom-region pop-out still fits the
+	# shell's own screen. Two offscreen screens, written by the test's own main() before QApplication.
+	src/gui/ShellSecondScreenTest.cpp
+	# cluster gui-1202 (review ux05 B09): the Mixer popped out of the bottom region on the sweep's 1600x1000
+	# display, through its own Pop out button - the window opens wholly on the display with the height its own
+	# layout asks for at the width it gets, so its master strip's bottom stays above the edge. One offscreen
+	# screen, written by the test's own main() before QApplication.
+	src/gui/MixerPopOutFitTest.cpp
 	# 0.5.0 wave 3 themes 8/22: region tabs, footer/header overflow, the Tools home, personal vs project layouts
 	src/gui/ShellHomesTest.cpp
 	# The design tokens: every declared text/surface pair AA, the generated stylesheet AA, the
@@ -1404,6 +1450,10 @@ set(LMMS_TESTS
 	# Q050-121: Project Media's usage/state columns, the Unused view, and the injected
 	# confirmation proving Cancel keeps and Confirm removes only the selected unused file.
 	src/gui/BrowserProjectMediaTest.cpp
+	# gui-1129: the Search view's rows in the Browser panel's own 280 px column (and at the
+	# shell's 220 px floor) - every search control whole inside the view, the metadata toggle
+	# on a row of its own, a click on it, and a wide view still one row.
+	src/gui/BrowserSearchRowsTest.cpp
 	# The shell window's own startup: a floating editor hides its whole frame, and an unattended
 	# first run does not record the skipped setup as done.
 	src/gui/MainWindowTest.cpp
@@ -1419,6 +1469,8 @@ set(LMMS_TESTS
 	src/gui/AccessibilityHelperTest.cpp
 	# R8.5: every surface built on its own, walked - no unnamed focusable widget (a ratchet).
 	src/gui/AccessibilityWalkTest.cpp
+	# gui-1129 B17: the header's New / Open buttons, clicked on an untouched new project, open no unsaved-work question.
+	src/gui/NewProjectPromptTest.cpp
 	# R8.5: a knob takes Tab focus, answers the arrow/page/Home/End keys and is named.
 	src/gui/KnobKeyboardTest.cpp
 	# LFO info text's backing rectangle follows the font rendered by the graph.
@@ -1469,6 +1521,9 @@ set(LMMS_TESTS
 	src/gui/LoopDropWarpTest.cpp
 	# 4218c1e30 rework: the arranger's trim of a linked MIDI clip keeps the notes of the clip and its peers.
 	src/gui/MidiClipLinkedEditTest.cpp
+	# cluster new-p14-174: the arranger Transpose of a linked clip is one undo step over the
+	# whole group; split from MidiClipLinkedEditTest, which Gate 7 keeps at its length limit.
+	src/gui/MidiClipLinkedTransposeTest.cpp
 	# new-p14-176: the beat step menu names and edits the step under the cursor on a clip with millions of steps.
 	src/gui/MidiClipStepMenuTest.cpp
 	# catch-up W1: an XY pad drag is one undo step.
@@ -1484,6 +1539,8 @@ set(LMMS_TESTS
 	src/gui/FolderSummaryLaneTest.cpp
 	# 0.5.0 L06 (Q050-022): a lane is drawn as a collapsible child under its owner in the arranger.
 	src/gui/AutomationLaneChildGuiTest.cpp
+	# gui-1202 (UX B18): an undone removal draws the restored rows back at their own place, not at the end.
+	src/gui/AutomationLaneUndoOrderGuiTest.cpp
 	# 0.5.0 L04 (Q050-283.1): the Song Editor's Add neutral track button makes a drawn neutral row.
 	src/gui/HybridTrackGuiTest.cpp
 	# 0.5.0 L04 (Q050-283.2): the row's Actions menu assigns an instrument, makes it neutral and restores it.
@@ -1498,6 +1555,8 @@ set(LMMS_TESTS
 	src/gui/ExportQualityControlsTest.cpp
 	# 0.5.0 F7: the export dialog's Channels row (stereo / surround)
 	src/gui/ExportChannelsTest.cpp
+	# gui-1129: a finished render's loudness report must not grow the export dialog past the screen.
+	src/gui/ExportProjectDialogReportTest.cpp
 	# The follow-action chain's rows: what the dialog writes for a loaded chance and for an edited one.
 	src/gui/FollowActionEditorTest.cpp
 	# M0 coverage: the Gate, Modulation and Receiver effects' control dialogs, built over the real modules.
@@ -1519,6 +1578,8 @@ set(LMMS_TESTS
 	# M0 coverage: a device's menu (insert, replace, copy, A/B, parameters), the channel picker and the picker organiser.
 	src/gui/EffectDeviceMenuTest.cpp
 	src/gui/EffectPickerOrganiserTest.cpp
+	# gui-1201: the channel picker's empty state - the Mixer bar's Pick... on a project that has only the master.
+	src/gui/ChannelPickDialogTest.cpp
 	# M0 coverage: the plug-in editor window, its host header and the Show plugin editor button.
 	src/gui/PluginNativeEditorTest.cpp
 	# Q050-491: Audio Unit hosting through the product - every build checks the format is offered only where it is
@@ -1581,6 +1642,9 @@ set(LMMS_TESTS
 	src/gui/BrowserDragUrlTest.cpp
 	# File search results queued for an older query are ignored by the current browser search.
 	src/gui/FileSearchJobTest.cpp
+	# cluster new-p21-165: a file browser tree destroyed with a preview playing stops it, and a tree
+	# torn down after the engine drops its handle instead of asking the deleted engine to remove it.
+	src/gui/FileBrowserPreviewTeardownTest.cpp
 	# File revealing uses xdg-open when the MIME query cannot find a directory handler.
 	src/gui/FileRevealerTest.cpp
 	# The song editor's Views menu: visibility sets applied, all tracks shown, saved, removed.
@@ -1607,6 +1671,9 @@ set(LMMS_TESTS
 	# A mixer strip's tooltip names its delay compensation.
 	# A sample clip's Gain and fades (clip.set_gain / clip.set_fade), with one control.undo.
 	src/gui/ClipEditsMenuTest.cpp
+	# gui-1129: a clip muted through the arrangement's context menu is PAINTED muted, and the undo paints
+	# it back (the clip mute model announces through Clip::dataChanged; a selected clip takes a muted tone).
+	src/gui/ClipMuteRepaintTest.cpp
 	# Q050-111: the audio clip's Clip effects... window - add, move, bypass, a parameter and remove, CLICKED.
 	src/gui/ClipEffectsDialogTest.cpp
 	# Q050-125: the clip-gain handle, envelope points and the polarity item are DRAGGED/TRIGGERED on the
@@ -1614,6 +1681,9 @@ set(LMMS_TESTS
 	src/gui/ClipWaveformEditTest.cpp
 	# A sample clip's Warp mode submenu (warp.stretch), Q050-036's five spec modes.
 	src/gui/SampleClipWarpModeMenuTest.cpp
+	# gui-1201: the menu a person right-clicks on a sample clip in the arrangement offers
+	# Sample Editor... and opens the editor on that clip (the same entry the Inspector has).
+	src/gui/SampleClipContextMenuTest.cpp
 	# A track menu's Effect chain presets (chain.save / apply / remove / list) against a real effect.
 	src/gui/ChainPresetMenuTest.cpp
 	# Q050-081: the MIDI mapping editor (list, edit, persist) and the Controller Scripts menu.
@@ -1656,6 +1726,8 @@ set(LMMS_TESTS
 	src/gui/BackgroundTasksGuiTest.cpp
 	# Edit > Plugin Quarantine (plugin.scan_cache_* / plugin.scan_start), over a throwaway scan-cache file.
 	src/gui/PluginQuarantineMenuTest.cpp
+	# cluster gui-1129: the safe-start prompt after a crash - offered once, and what each answer does.
+	src/gui/SafeStartPromptTest.cpp
 	# Help > Crash Reports (crash.enable / disable / list / acknowledge / discard), over throwaway directories.
 	src/gui/CrashReportMenuTest.cpp
 	# Edit > MIDI Clock (clock.master_set / slave_set / get_state), over a throwaway config.
@@ -1667,12 +1739,18 @@ set(LMMS_TESTS
 	src/gui/CommandPaletteTest.cpp
 	# 0.5.0 W1: the schema-built command form, its dispatcher, choice menus and the list dialog.
 	src/gui/CommandFormTest.cpp
+	# gui-1129-session-c-track-delay-offset-v03: a command form the track header's More menu opens
+	# keeps the standard action chrome - the header's 14 px square-button rule must not reach it.
+	src/gui/TrackHeaderOwnedDialogTest.cpp
 	# M3.7: the mixer's VCA strip and the channel's VCA menu; Q050-171: the Groups list spec and the
 	# Clip menu's Move With Edit Group entry.
 	src/gui/VcaStripViewTest.cpp
 	# Q050-438: the documented Revisions list, driven through Project tools > Revisions... and held
 	# against revisions.list's live sources, columns and row actions.
 	src/gui/RevisionsDocsTest.cpp
+# gui-1129: the Revisions list driven through save / mute / save: two selectable entries, a readable
+# comparison, and a Restore that brings the open session back in one undo step.
+	src/gui/RevisionsWorkflowTest.cpp
 	# R5.3: the clip-launch grid - launch, stop and scene-launch from the grid produce the
 	# socket-visible state; every cell focusable and announced; the arrow keys.
 	src/gui/SessionGridViewTest.cpp
@@ -1701,6 +1779,8 @@ set(LMMS_TESTS
 	# 0.5.0 L14 (Q050-235): the touch workspace read once at start, and its launcher cells, scene and stop
 	# actions at 44 x 44 Qt logical pixels with the press landing anywhere in that rectangle.
 	src/gui/TouchWorkspaceTest.cpp
+	# gui-1129: accessible mode keeps the shell's minimum width within a 1600 px screen.
+	src/gui/AccessibleShellSizingTest.cpp
 	# M3 item 6: the take lanes panel - comp, audition and consolidate from its own buttons.
 	src/gui/TakeLanesPanelTest.cpp
 	# 0.5.0 F2 interface: an instrument track's output buses, MIDI parts, layer rack and per-voice modulation.
@@ -1749,6 +1829,8 @@ set(LMMS_TESTS
 	src/gui/PianoRollBenchmarkTest.cpp
 	# The piano roll's live MIDI record pass: a stopped pass leaves no pending start behind.
 	src/gui/PianoRollRecordTest.cpp
+	# Ctrl+Z with the piano roll window active takes back a Note Tools transform (one journal step).
+	src/gui/PianoRollUndoKeyTest.cpp
 	# The piano view's focus handler must tolerate its model not being assigned yet.
 	src/gui/PianoViewFocusTest.cpp
 	# Q050-321.1 stage 1: the instrument window's keyboard as a multi-touch surface - concurrent
@@ -1758,12 +1840,17 @@ set(LMMS_TESTS
 	# BUG new-p10-399: painting the step recorder with a zero tick length completes.
 	src/gui/StepRecorderWidgetTest.cpp
 	src/gui/MidiLearnGuiTest.cpp
+	# cluster gui-1129: the Edit > MIDI Learn item must show its armed state, not only hold it.
+	src/gui/MidiLearnMenuTest.cpp
 	# Hydrogen's TinyXML byte-escape compatibility path, including incomplete input.
 	src/plugins/HydrogenImportLocalFileMngTest.cpp
 	# Saved EQ bands must be drawn on the first curve paint.
 	src/gui/EqCurveTest.cpp
 	# The SlicerT waveform keeps its first and last slice points fixed.
 	src/plugins/SlicerTWaveformTest.cpp
+	# Slice detection normalizes by the peak magnitude: a silent or negative-only sample is not
+	# divided by zero.
+	src/plugins/SlicerTSliceDetectionTest.cpp
 	# BitInvader's note state lives in the note handle: no heap allocation on the render path.
 	src/plugins/BitInvaderAllocationTest.cpp
 	# BitInvader's loadSettings clamps out-of-range wavetable values and refuses malformed payloads.
@@ -1798,6 +1885,9 @@ set(LMMS_TESTS
 	# path, the pitch-preserving path, and the muted pass's allocation budget. Its own
 	# target because Gate 7 measures SampleClipWindowTest.cpp at 494 of its 500 lines.
 	src/tracks/SampleClipMuteCursorTest.cpp
+	# cluster new-p8-212: a warp marker inside a rendered period changes the rate at the marker -
+	# resample, muted and pitch-preserving paths. Its own target: SampleClipWarpTest.cpp is past 500 lines.
+	src/tracks/SampleClipWarpCrossingTest.cpp
 	# cluster 3503: a pattern-store pass past the end of the clip window schedules nothing and latches nothing.
 	src/tracks/SamplePatternPassWindowTest.cpp
 	# cluster new-p12-222: a callback longer than the window's remainder renders only the window -
@@ -1823,6 +1913,10 @@ set(LMMS_TESTS
 	# checked sum is a public static seam - the INT_MAX and size_t boundaries are reachable
 	# without recording, or allocating, more than a few frames.
 	src/core/AudioSampleRecorderTest.cpp
+	# cluster new-p17-131: the browser preview destination (mixer/previewchannel) is a bare mixer channel
+	# index; deleting or moving a channel renumbers others, so the preference must follow the channel it
+	# names (and Mixer::clear() / an index beyond the project must leave it alone).
+	src/core/PreviewOutputTest.cpp
 )
 
 # Ogg is optional; these regressions require the Ogg decoder and compile against the concrete Ogg writer.
@@ -1914,6 +2008,15 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# It opens no socket, so it may run beside the other tests.
 		src/core/AbletonLinkContextStopTest.cpp
 	)
+	# Link's Windows interface scan against a host stand-in for the Windows IP
+	# Helper API (new-p9-413): an answer that carries no list must not be walked.
+	# A Windows host keeps the real SDK headers for every target, so this test -
+	# which puts its own iphlpapi.h first on the include path - is registered on
+	# the hosts that do not have them.
+	IF(NOT WIN32)
+		LIST(APPEND LMMS_TESTS
+			src/core/AbletonLinkWindowsInterfaceScanTest.cpp)
+	ENDIF()
 ENDIF()
 
 # Q050-501: Help > Check for Updates, the question and the notice over the real main window.
@@ -1922,6 +2025,9 @@ IF(ZENE_UPDATE_CHECK_ENABLED)
 ENDIF()
 # Q050-183.1: Settings > Audio's running output box and its test tone, over the real Settings dialog.
 LIST(APPEND LMMS_TESTS src/gui/AudioOutputStatusBoxTest.cpp)
+# gui-1201 (D-FRS4): the workspace itself says when its running audio output is one nobody can
+# hear (the Dummy device, a valid device), over the real main window.
+LIST(APPEND LMMS_TESTS src/gui/AudioOutputNoticeTest.cpp)
 
 # Peer-to-peer collaboration (0.5.0 F6): the invite, the TLS-PSK transport and the port-mapping
 # codecs exist only with Qt Network.
@@ -2029,6 +2135,12 @@ if(LMMS_HAVE_ALSA)
 	list(APPEND LMMS_TESTS src/core/MidiAlsaSeqShutdownTest.cpp)
 endif()
 
+# cluster 5463: an open PortAudio input is published through AudioInputPath, so a record route can
+# select every channel the device granted (PortAudio is faked; no sound hardware).
+if(LMMS_HAVE_PORTAUDIO)
+	list(APPEND LMMS_TESTS src/core/AudioPortAudioInputPathTest.cpp)
+endif()
+
 # The OSS MIDI output guard needs the optional backend and its API.
 if(LMMS_HAVE_OSS)
 	list(APPEND LMMS_TESTS src/core/MidiOssTest.cpp)
@@ -2134,6 +2246,12 @@ set(ZENE_NAM_EIGEN_OPTIONS "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-W
 # control (qwen/negctl.py) cannot read its name out of ctest -N (see the note under the last append).
 list(APPEND LMMS_TESTS src/core/SmfNoteReadTest.cpp)
 
+# cluster new-p14-10: clip.import_file's end-of-song check, in an executable of its own because
+# ClipImportFileTest (the command's own test) is at the 500-code-line file-length cap. Appended here with
+# the same reason as the append above: a test numbered below 100 is printed as "Test   #4:" by ctest -N,
+# which the mechanical negative control (qwen/negctl.py) cannot parse.
+list(APPEND LMMS_TESTS src/core/ClipImportSongLimitTest.cpp)
+
 # cluster new-p9-503: the string model's oversampling count (VibratingString) is never zero.
 # The test compiles the Vibed plug-in's string sources, the same shape as the Vibed tests below.
 list(APPEND LMMS_TESTS src/plugins/VibratingStringTest.cpp)
@@ -2236,12 +2354,19 @@ list(APPEND LMMS_TESTS src/core/WorkerAltStackTest.cpp)
 # starting at the crash site, capped exactly at kMaxCrashFrames on a 200-deep
 # stack, and still written when the fault lands while the loader's lock is held.
 list(APPEND LMMS_TESTS src/core/CrashReporterFramesTest.cpp)
+# Q050-224.3: the same report's frames attributed to modules - rows from a table
+# recorded outside the signal, names and offsets resolved by the next process. A
+# real fault names its own binary and a shared library, an uncovered address is
+# written "unresolved", and a report without frame data reads back unchanged.
+list(APPEND LMMS_TESTS src/core/CrashReporterModulesTest.cpp)
 
 # Q050-054.1: MIDI takes recorded on armed instrument tracks by transport.record - the capture queue,
 # plain and loop passes, undo/redo, the active-take model and save/load (core); the Record menu entry
 # and the header's Record/Stop buttons over the real application (gui). Registered late for the same
 # reason as the tests above: the negative control reads the high-numbered names out of `ctest -N`.
 list(APPEND LMMS_TESTS src/core/MidiTakeRecordTest.cpp src/gui/MidiTakeMenuTest.cpp)
+# new-p14-239: the Replace-mode commit cost bound, split out of MidiTakeRecordTest (file-length gate).
+list(APPEND LMMS_TESTS src/core/MidiTakeReplaceCostTest.cpp)
 # Q050-054.2: MIDI comping through the take lanes GUI.
 list(APPEND LMMS_TESTS src/gui/MidiCompLaneGuiTest.cpp)
 
@@ -2281,6 +2406,27 @@ list(APPEND LMMS_TESTS src/core/JournalBeginGuardTest.cpp)
 # tests above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of
 # `ctest -N`, and only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/core/ControlSessionRecordLandPlaybackTest.cpp)
+
+# cluster gui-1129-session-c-multichannel-surround-device-c-34b5e30a245f: the Inspector's own
+# "Add Insert..." opened the generic plugin.load command form (its help, 'fx-<n>' and "Command ID:
+# plugin.load" on screen) instead of an effect picker. It now opens the DevicePicker the Device
+# panel and the rack use, and loads the chosen dev-<n> into the chain its button stands under.
+# Registered LAST for the same reason as the tests above: the mechanical negative control
+# (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/InspectorChannelRoutingTest.cpp)
+# The same cluster's GUI capture harness: the real interface, one click on the Inspector's own "Add
+# Insert...", the picker rendered by the product's window.screenshot command, then the chain it filled.
+list(APPEND LMMS_TESTS src/gui/InspectorAddInsertCaptureTest.cpp)
+# cluster gui-1201-menu-window-track-manager-t16-005dcb217181: the Track Manager's GUI capture harness - the
+# real Window menu's own "Track Manager..." entry, the shared list it opens, and its CPU (%) column rendered by
+# the product's window.screenshot command (the dialogs the sweep's screenshots show, driven from the product).
+list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
+# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the AudioFileProcessor view's
+# ATTACK / RELEASE / VOICES captions, rendered by the real view and held to WCAG AA between each
+# caption's ink and the backdrop it was drawn on. Registered LAST for the same reason as the tests
+# above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
+# only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -2698,6 +2844,10 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/abseil-cpp
 			${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/simde)
 		target_link_libraries(${LMMS_TEST_NAME} PRIVATE sfzplayer_sfizz)
+		# cluster new-p21-160: the default-initializer regression reads the description headers by
+		# their compiled-in source root, the shape MidiWinMMShortMessageTest established.
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "VstEffectControlsTest")
 		# vsteffect's resource source is generated in the plug-in's build directory; without
@@ -2859,6 +3009,23 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=slicert slicert_EXPORTS)
 		target_link_libraries(${LMMS_TEST_NAME} PRIVATE ${FFTW3F_LIBRARIES} SampleRate::samplerate)
 	endif()
+	# cluster new-p10-378: slice detection normalizes by the peak magnitude. The plug-in's own
+	# findSlices() is compiled into the test (the SlicerTWaveformTest shape), so the detection the
+	# test measures is the shipping one, with its FFTW plan and its 512-frame window.
+	if(LMMS_TEST_NAME STREQUAL "SlicerTSliceDetectionTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerT.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerT.h
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTView.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTView.h
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTWaveform.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTWaveform.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT ${CMAKE_BINARY_DIR}/plugins/SlicerT ${FFTW3F_INCLUDE_DIRS})
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=slicert slicert_EXPORTS)
+		target_link_libraries(${LMMS_TEST_NAME} PRIVATE ${FFTW3F_LIBRARIES} SampleRate::samplerate)
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
 	# BitInvader is a plug-in module, so the test compiles the product's own note code in.
 	# Its generated plugin_export.h (PLUGIN_EXPORT) sits beside the plug-in's build output.
 	if(LMMS_TEST_NAME STREQUAL "BitInvaderAllocationTest" OR LMMS_TEST_NAME STREQUAL "BitInvaderLoadSettingsTest" OR LMMS_TEST_NAME STREQUAL "BitInvaderViewLengthTest")
@@ -2985,6 +3152,9 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "DevicePanelTest"
 		# The rack's "Add effect" adds one real effect from the device picker.
 		OR LMMS_TEST_NAME STREQUAL "EffectRackAddTest"
+		# cluster gui-1129: the Inspector's "Add Insert..." loads one real effect from the device picker.
+		OR LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest"
+		OR LMMS_TEST_NAME STREQUAL "InspectorAddInsertCaptureTest"
 		# The canvas adds one real effect (amplifier) through the device picker's hook.
 		OR LMMS_TEST_NAME STREQUAL "PatcherCanvasTest"
 		# The compatibility probe loads whatever third-party plug-in it is given through the build's hosting modules.
@@ -3072,6 +3242,9 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# Q050-156: the sampler-take tests load the real AudioFileProcessor and SlicerT modules.
 		OR LMMS_TEST_NAME STREQUAL "SamplerTakeTest"
 		OR LMMS_TEST_NAME STREQUAL "SamplerTakeGuiTest"
+		# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the caption-contrast
+		# regression renders the real AudioFileProcessor view, so it loads that module too.
+		OR LMMS_TEST_NAME STREQUAL "AudioFileProcessorViewTest"
 		# Q050-263: the per-slice test loads the real SlicerT module.
 		OR LMMS_TEST_NAME STREQUAL "SlicerTSliceControlsTest"
 		# Cluster new-p12-315: the playhead regression loads the audiofileprocessor module to render a note.
@@ -3091,6 +3264,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# 0.5.0 Q050-141: the touch-layout geometry test creates an instrument automation lane.
 		OR LMMS_TEST_NAME STREQUAL "TouchLayoutTest"
 		OR LMMS_TEST_NAME STREQUAL "UnmuteChaseTest"
+		# cluster gui-1201: the note-start allocation test plays a real instrument (tripleoscillator).
+		OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest"
 		OR LMMS_TEST_NAME STREQUAL "ClipTransposeTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditingCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditRangeTest"
@@ -3100,6 +3275,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# 0.5.0 L06 (Q050-022): the lane-child tests load a real instrument's parameter.
 		OR LMMS_TEST_NAME STREQUAL "AutomationLaneChildrenTest"
 		OR LMMS_TEST_NAME STREQUAL "AutomationLaneChildGuiTest"
+		# gui-1202: the undone-removal row order loads a real instrument, whose parameter the lane takes.
+		OR LMMS_TEST_NAME STREQUAL "AutomationLaneUndoOrderGuiTest"
 		# 0.5.0 W3 engine: post-fader inserts and chain.receive load the build's amplifier and receiver modules.
 		OR LMMS_TEST_NAME STREQUAL "W3EngineTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTest"
@@ -3136,6 +3313,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
 			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
+	endif()
+
+	# cluster gui-1129: the Inspector's "Add Insert..." loads one real effect through plugin.load, so this
+	# build's amplifier module has to exist beside the test binary (the module DevicePanelTest's own loads
+	# reach). Guarded: a build configured without that plug-in is a build where the case cannot run.
+	if((LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest" OR LMMS_TEST_NAME STREQUAL "InspectorAddInsertCaptureTest")
+		AND TARGET amplifier)
+		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
 	# SfzPlayerTest exercises sfizz's state saver directly, including its Abseil dependencies.
@@ -3259,8 +3444,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# Q050-040: the unmute-chase tests play a real instrument (tripleoscillator) on their tracks,
 	# so a targeted build has to bring that module up first.
-	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest")
+	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
+	endif()
+	# cluster gui-1201: the reported-session case adds a ReverbSC to the master channel and loads the
+	# repository's own kick sample, found by the compiled-in source root.
+	if(LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
+		add_dependencies(${LMMS_TEST_NAME} reverbsc)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 	endif()
 	# WF-033: UndoHistoryPersistenceTest's full undo round-trip needs the real instrument
 	# in its baseline, so a targeted build must provide the module before ctest runs.
@@ -3332,6 +3523,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "ScriptDawBindingTest")
 		add_dependencies(${LMMS_TEST_NAME} bassbooster amplifier)
+	endif()
+
+	# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the caption-contrast case
+	# renders the build's own audiofileprocessor module, so a targeted build of the test must build it -
+	# otherwise the view cannot be created and the case would fail for a reason unrelated to the captions.
+	if(LMMS_TEST_NAME STREQUAL "AudioFileProcessorViewTest" AND TARGET audiofileprocessor)
+		add_dependencies(${LMMS_TEST_NAME} audiofileprocessor)
 	endif()
 
 	# Q050-020: the MIDI export test loads the midiexport module through the plug-in factory.
@@ -4115,7 +4313,7 @@ target_compile_definitions(AutomationPrepassProofTest PRIVATE LMMS_AUTOMATION_PR
 # ProjectJournal) and drives it through the Lua binding, so it needs the same
 # headless Qt platform. ScriptDawRemovalUndoTest is the same kind of test.
 set_tests_properties(ScriptDawBindingTest ScriptDawRemovalUndoTest ScriptDawModelRegistrationTest ScriptDawEffectsTest
-	ScriptDawQueueFullTest ScriptDawPairReservationTest PROPERTIES
+	ScriptDawQueueFullTest ScriptDawPairReservationTest ScriptDawModelUndoStepTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The rack command-group tests (rack.* macros and key/velocity zones) construct a
@@ -4319,6 +4517,9 @@ set_tests_properties(MixerStripFeaturesTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(MixerZonesTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerPinnedStripsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(DevicePanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(InspectorAddInsertCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(TrackManagerCpuColumnCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4328,10 +4529,13 @@ set_tests_properties(BrowserTempoKeyGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(BrowserSearchRowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(TrackHeaderOwnedDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VcaStripViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RevisionsDocsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(RevisionsWorkflowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionGridViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionGridRecordTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionLibrarySaveTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4342,6 +4546,7 @@ set_tests_properties(MidiCommandBindingsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_P
 set_tests_properties(MidiWorkflowBindingsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionSubSceneGridTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TouchWorkspaceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(AccessibleShellSizingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TakeLanesPanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InstrumentSetupUiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ShortcutsPageTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4362,6 +4567,7 @@ endif()
 set_tests_properties(WorkspaceAccessTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PianoRollBenchmarkTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PianoRollRecordTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PianoRollUndoKeyTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TouchInstrumentSurfaceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(StepRecorderWidgetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # AccessibilityHelperTest constructs the shell, so it takes the same
@@ -4369,6 +4575,7 @@ set_tests_properties(StepRecorderWidgetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 # none: QColor loads no platform plugin.
 set_tests_properties(AccessibilityHelperTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AccessibilityWalkTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(NewProjectPromptTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(KnobKeyboardTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME KnobAccessibleTargetSizingTest COMMAND KnobKeyboardTest accessibleTargetSurvivesKnobSizingReset)
 set_tests_properties(KnobAccessibleTargetSizingTest PROPERTIES
@@ -4392,7 +4599,9 @@ set_tests_properties(ArrangerZoomBoundTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFO
 set_tests_properties(ArrangerTakePunchTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ArrangerFileDropTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SampleClipWarpEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(SampleClipWarpRefusalTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClipLinkedEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(MidiClipLinkedTransposeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClipStepMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(XyPadPairTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackFolderMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4417,6 +4626,7 @@ set_tests_properties(MixerBusFreezeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(MixerMaskingReportWindowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SurroundPannerTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectDeviceMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ChannelPickDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectPickerOrganiserTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginNativeEditorTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginGestureUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4476,6 +4686,7 @@ if(ZENE_UPDATE_CHECK_ENABLED)
 endif()
 set_tests_properties(ReferenceProjectPanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AudioOutputStatusBoxTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(AudioOutputNoticeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TelemetryConsentDialogTest AafImportMenuTest TrackIconsLevelBarTest TrackGripContrastTest ArrangerKeysNavigatorTest ToolMenuAtPointerTest ArrangerClipboardKeysTest NoteBackgroundAudioTest ArrangerOverlaysVideoLaneTest VideoClipsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteTransformActionsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MpeInputActionTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4486,6 +4697,7 @@ set_tests_properties(ExternalMidiDeviceTest ExternalDeviceCardTest PROPERTIES EN
 set_tests_properties(BrowserTagMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserDragUrlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileSearchJobTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(FileBrowserPreviewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VisibilitySetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CaptureMidiMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ProjectContainerSaveAsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4496,7 +4708,7 @@ set_tests_properties(TrackRenderMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 set_tests_properties(RenderMenuQueueTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BatchFreezeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(GrooveMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-set_tests_properties(ClipEditsMenuTest ClipEffectsDialogTest SampleClipWarpModeMenuTest ClipWaveformEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ClipEditsMenuTest ClipEffectsDialogTest SampleClipWarpModeMenuTest ClipWaveformEditTest SampleClipContextMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ChainPresetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControllerMappingEditorTest ControllerScriptTest MidiOutTimingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RackMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4515,7 +4727,11 @@ set_tests_properties(RenderRangeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 # Engine + ProjectRenderer + AudioFileWave), so it gets the offscreen platform and a render budget.
 set_tests_properties(ExportProjectDialogPresetTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 900)
+# gui-1129's proof renders through the dialog too (the report it then sizes), same budget.
+set_tests_properties(ExportProjectDialogReportTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 900)
 set_tests_properties(PluginQuarantineMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(SafeStartPromptTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CrashReportMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClockMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiReconnectActionTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -5897,6 +6113,7 @@ if(WANT_WASM)
 		# test deliberately does not link lmmsobjs.
 		${CMAKE_SOURCE_DIR}/src/core/CrashReporter.cpp
 		${CMAKE_SOURCE_DIR}/src/core/CrashReporterFormat.cpp
+		${CMAKE_SOURCE_DIR}/src/core/CrashReporterModules.cpp
 		${CMAKE_SOURCE_DIR}/src/core/CrashReporterWindows.cpp
 	)
 	add_test(NAME WasmWorkerPoolTest COMMAND WasmWorkerPoolTest)
@@ -6803,6 +7020,20 @@ if(TARGET carlabase)
 	target_compile_features(CarlaVst2LegacyStateTest PRIVATE cxx_std_20)
 endif()
 
+# cluster new-p16-314: the Carla parameter view's knob and spacer cleanup must not wrap its index on plug-ins
+# with more than 32,767 layout items or 65,535 parameters. Header-only helper, so no Carla library is needed.
+add_executable(CarlaKnobCleanupTest src/plugins/CarlaKnobCleanupTest.cpp)
+add_test(NAME CarlaKnobCleanupTest COMMAND CarlaKnobCleanupTest)
+set_tests_properties(CarlaKnobCleanupTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 120)
+target_include_directories(CarlaKnobCleanupTest PRIVATE
+	${CMAKE_SOURCE_DIR}/plugins/CarlaBase)
+target_link_libraries(CarlaKnobCleanupTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY})
+target_compile_features(CarlaKnobCleanupTest PRIVATE cxx_std_20)
+
 # The raw ReverbSC support loop is a separate C source, so compile that exact
 # implementation into its focused streaming regression test.
 add_executable(ReverbSCRawProcessingTest
@@ -7567,6 +7798,31 @@ if(PYTHON3_EXECUTABLE)
 	set_tests_properties(ClangTemplateKeywordCheck PROPERTIES TIMEOUT 120)
 endif()
 
+# A bare `Type(qualified::name())` statement is ill-formed on the Clang lanes: [dcl.ambig.res]
+# reads it as a declaration of a function with that qualified name, and Clang rejects the
+# translation unit, while GCC parses it as an expression (cluster ci-fd7a243c2685c9ce: the
+# hosted macos-x86_64 build at 3436a808b6 failed on
+# LinkAudioCodecTest.cpp:90 `AudioRing(std::numeric_limits<std::size_t>::max())`). The check
+# scans every first-party test source for the shape, which is red on GCC hosts too, and on a
+# host whose C++ compiler enforces the rule it also parses the real LinkAudioCodecTest
+# translation unit with that unit's own build command. The Windows lanes keep the scan only:
+# there clang++ may be a cross driver whose sysroot is not the lane's, and the scan already
+# covers the defect. The script's fixtures prove both halves can fail.
+if(PYTHON3_EXECUTABLE)
+	find_program(ZENE_VEXING_PARSE_CLANGXX NAMES clang++)
+	set(ZENE_VEXING_PARSE_COMPILER_ARGS --compiler ${CMAKE_CXX_COMPILER})
+	if(NOT WIN32 AND ZENE_VEXING_PARSE_CLANGXX AND NOT ZENE_VEXING_PARSE_CLANGXX STREQUAL CMAKE_CXX_COMPILER)
+		list(APPEND ZENE_VEXING_PARSE_COMPILER_ARGS --compiler ${ZENE_VEXING_PARSE_CLANGXX})
+	endif()
+	add_test(NAME LinkAudioCodecClangParseCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/ci-fd7a243c-link-audio-codec-clang-parse-check.py
+			--root ${CMAKE_SOURCE_DIR}
+			--build ${CMAKE_BINARY_DIR}
+			${ZENE_VEXING_PARSE_COMPILER_ARGS})
+	set_tests_properties(LinkAudioCodecClangParseCheck PROPERTIES TIMEOUT 180)
+endif()
+
 # The VST2 test instrument must keep Darwin's C99 <stdio.h> declarations visible
 # (cluster ci-12f4249981b085d6: macos-arm64 saw snprintf undeclared because the
 # fixture's _POSIX_C_SOURCE hid it). The check compiles the real fixture with the
@@ -7845,6 +8101,19 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
+	# cluster gui-1129: the safe-start notice at the REAL startup - main()'s offer is put on screen
+	# (offer.shown, captured as the ACTIVE window by window.screenshot), it never blocks the
+	# instance, the third-party skip holds for the project load that follows, and a launch with
+	# no crash marker shows nothing. It starts the real binary with a crash marker, a
+	# third-party module and the project that references it.
+	add_test(NAME ControlSafeStartPrompt
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-safe-start-prompt.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlSafeStartPrompt PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	# The note editor over the socket: window.note_editor_set opens a clip and sets the view,
 	# note.edit's batch and its single undo, its whole-batch refusal, the lanes' commands, and
 	# the Edit view rendered with the editor in the centre (docs/NOTE-EDITOR.md).
@@ -7916,6 +8185,15 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			${CMAKE_CURRENT_SOURCE_DIR}/control-touch-workspace.py
 			$<TARGET_FILE:zene>)
 	set_tests_properties(ControlTouchWorkspace PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+	# gui-1129: accessible mode keeps the main window on a 1600 px screen with the note editor open.
+	add_test(NAME ControlAccessibleShell
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-accessible-shell.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlAccessibleShell PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
@@ -8051,6 +8329,27 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			${CMAKE_CURRENT_SOURCE_DIR}/control-devices.py
 			$<TARGET_FILE:zene>)
 	set_tests_properties(ControlDevices PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+	# gui-1129 B17: a project.new nobody has edited must not read as modified (the File > New /
+	# Open "modified since last saving" prompt keys on Song::isModified), driven on the real
+	# windowed binary because the dirtying signal comes from a GUI widget.
+	add_test(NAME ControlNewProjectClean
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-new-project-clean.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlNewProjectClean PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+	# gui-1203 B17: a bounced audio clip is left out of a DAWproject export; the reply counts it
+	# (the number File > Export DAWproject turns into its notice), driven on the real windowed binary.
+	add_test(NAME ControlDawProjectExportLoss
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-dawproject-export-loss.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlDawProjectExportLoss PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
@@ -8288,6 +8587,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			${CMAKE_CURRENT_SOURCE_DIR}/control-crash-reporter.py
 			$<TARGET_FILE:zene>)
 	set_tests_properties(ControlCrashReporter PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
+	# Q050-224.3: a REAL crash (SIGSEGV sent to the running application) leaves a report with
+	# raw frames and module rows and no names; a second real instance on the same working
+	# directory attributes each frame to its module before the report is offered.
+	add_test(NAME ControlCrashReportResolution
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-crash-report-resolution.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlCrashReportResolution PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 600
 	)
@@ -9157,6 +9467,10 @@ set_tests_properties(ControlRecordingRoutesTest PROPERTIES
 # plugin even though nothing opens a window.
 set_tests_properties(ControlSampleOperatorTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p17-25: same shape - a real Engine, a real track/clip journal and
+# control.undo, so it wants a real Qt platform plugin though it opens no window.
+set_tests_properties(ControlSampleGenerateArgsTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControlSampleBakeGuardTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Cluster new-p12-63-port: the default retrospective take path is driven through
@@ -9173,6 +9487,8 @@ set_tests_properties(JournalBeginGuardTest PROPERTIES
 set_tests_properties(ControlSampleStereoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ClipImportFileTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p14-10: the import's end-of-song check drives clip.import_file on a real Engine.
+set_tests_properties(ClipImportSongLimitTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LoopImportWarpTest LoopDropWarpTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The warp.* group edits a SampleClip created through track.add/clip.add, which
 # also wants a real Qt platform plugin even though nothing opens a window.
@@ -9215,6 +9531,14 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	# Context.hpp is Link's own header: the test needs ableton_link's include
 	# directories and ASIO_STANDALONE definitions, like the dispatcher test.
 	target_link_libraries(AbletonLinkContextStopTest PRIVATE ableton_link)
+	IF(NOT WIN32)
+		# The Windows port's own headers (<iphlpapi.h>, <winsock2.h>) do not exist
+		# here; win32-iphlpapi-host/ provides them for this one test, and the port
+		# itself comes from ableton_link's include directories like the two above.
+		target_link_libraries(AbletonLinkWindowsInterfaceScanTest PRIVATE ableton_link)
+		target_include_directories(AbletonLinkWindowsInterfaceScanTest PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/core/win32-iphlpapi-host")
+	ENDIF()
 ENDIF()
 # The browser.* group: BrowserCatalogTest drives libsndfile and the config
 # manager's working directory, ControlBrowserCommandsTest constructs a full
@@ -10072,6 +10396,8 @@ endif()
 
 # Q050-054.1: both construct the real Engine (the second the real application) and need a Qt platform plug-in.
 set_tests_properties(MidiTakeRecordTest MidiTakeMenuTest MidiCompLaneGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# new-p14-239: constructs the real Engine like MidiTakeRecordTest.
+set_tests_properties(MidiTakeReplaceCostTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Qt 5 signal-overload portability (cluster ci-632a20737fe640fa, 2026-11-13). Qt 5 declares
 # QSpinBox::valueChanged twice (int and QString) and Qt 6 only once, so a bare
@@ -10483,3 +10809,22 @@ foreach(module vestige vsteffect NativeLinuxRemoteVstPlugin64)
 		add_dependencies(LegacyVst2ProjectTest ${module})
 	endif()
 endforeach()
+
+# cluster gui-1201-session-b-selected-track-load-plugin: the Selected Track > Load a Plug-in... form
+# regression lives in CommandFormTest, whose ctest entry is numbered below 1000 and so prints as
+# "Test  #630:" - right-aligned, and invisible to the mechanical negative control (qwen/negctl.py),
+# which reads the test names out of `ctest -N` with a "Test #<n>:" pattern. A test the control cannot
+# see is a test the control cannot judge. Registered at the end of the file, where ctest prints the
+# number with one space, the same binary's one regression case gets an entry the control can read;
+# the command names the function, so it runs exactly that case and nothing else is duplicated.
+add_test(NAME SelectedTrackLoadFormTest COMMAND CommandFormTest theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms)
+set_tests_properties(SelectedTrackLoadFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# cluster gui-1201-session-a-layer-rack-zones-t04: the two forms the sweep read as a command interface (a layer
+# zone's Edit... and the Inspector sends' Add Send...) are judged by one case each, in the binary that already
+# drives its surface. Same reason as the entry above: numbered here, ctest prints the number with one space, so
+# the mechanical negative control (qwen/negctl.py) can read the names it has to judge.
+add_test(NAME LayerZoneEditFormTest COMMAND InstrumentSetupUiTest theZoneEditFormReadsInWordsWithoutTheIdFooter)
+set_tests_properties(LayerZoneEditFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME AddSendFormTest COMMAND InspectorChannelRoutingTest theAddSendFormReadsInWordsWithoutTheWireTerms)
+set_tests_properties(AddSendFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

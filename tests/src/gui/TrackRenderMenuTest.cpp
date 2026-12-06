@@ -33,7 +33,13 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include <QApplication>
+#include <QFileInfo>
 #include <QMenu>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QTimer>
 
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -52,6 +58,54 @@ QStringList commandsIn(QMenu& menu)
 	QStringList commands;
 	for (QAction* action : menu.actions()) { commands << action->data().toString(); }
 	return commands;
+}
+
+//! The File action whose command id is @a command, or nullptr.
+QAction* fileAction(QMenu& menu, const QString& command)
+{
+	for (QAction* action : menu.actions())
+	{
+		if (action->data().toString() == command) { return action; }
+	}
+	return nullptr;
+}
+
+//! What a modal dialog showed while the action ran.
+struct SeenDialog
+{
+	bool seen = false;
+	QString title;
+	QString text;
+};
+
+//! Runs inside the dialog's own event loop (queued before the action is triggered, so no wall clock is
+//! involved): records the modal QMessageBox, saves its picture when @a pngPath is set, and closes it.
+void captureModalDialog(SeenDialog* into, const QString& pngPath)
+{
+	auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+	if (box == nullptr) { return; }
+	into->seen = true;
+	into->title = box->windowTitle();
+	into->text = box->text();
+	if (!pngPath.isEmpty()) { box->grab().save(pngPath); }
+	box->accept();
+}
+
+//! Triggers @a action and returns the modal dialog it opened (seen == false when it opened none).
+SeenDialog triggerAndCapture(QAction* action, const QString& pngPath)
+{
+	SeenDialog dialog;
+	QTimer::singleShot(0, [&dialog, pngPath] { captureModalDialog(&dialog, pngPath); });
+	action->trigger();
+	QCoreApplication::processEvents();  // an action that opened nothing still drains the queued capture
+	return dialog;
+}
+
+//! A song with one sample clip, which the DAWproject writer cannot carry.
+void addSampleClip()
+{
+	Track* sample = Track::create(Track::Type::Sample, Engine::getSong());
+	sample->createClip(TimePos(0));
 }
 
 } // namespace
@@ -106,6 +160,69 @@ private slots:
 		QCOMPARE(notice.count(QLatin1Char('\n')), 2);
 
 		forSample.actions().at(2)->trigger();  // an empty track: refused, logged, no dialog
+	}
+
+	//! gui-1203 B17: the export reply says an audio clip was left out; the menu must turn that into text.
+	void exportNoticeNamesTheAudioClipsTheFileOmits()
+	{
+		QVERIFY(dawProjectExportNotice(QJsonObject{{QStringLiteral("loss"), QJsonObject{
+			{QStringLiteral("audio_clips_skipped"), 0}, {QStringLiteral("automation_clips_skipped"), 0}}}}).isEmpty());
+
+		Track* sample = Track::create(Track::Type::Sample, Engine::getSong());
+		QVERIFY(sample->createClip(TimePos(0)) != nullptr);
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const ControlResult exported = ControlRegistry::instance()->invoke(QStringLiteral("dawproject.export"),
+			{{QStringLiteral("path"), dir.filePath(QStringLiteral("a.dawproject"))}});
+		QVERIFY2(exported.ok, qPrintable(exported.errorMessage));
+		QVERIFY(exported.result.value(QStringLiteral("loss")).toObject()
+			.value(QStringLiteral("audio_clips_skipped")).toInt() >= 1);
+
+		const QString notice = dawProjectExportNotice(exported.result);
+		QVERIFY2(notice.contains(QStringLiteral("audio clip")), qPrintable(notice));
+	}
+
+	//! gui-1203 B17, the menu path: File > Export DAWproject on a project with an audio clip opens a warning
+	//! that names it. Set ZENE_DAWPROJECT_NOTICE_PNG to a file path to keep the dialog's picture.
+	void exportMenuShowsTheLossDialog()
+	{
+		addSampleClip();
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString target = dir.filePath(QStringLiteral("menu.dawproject"));
+		DawProjectMenuHooks hooks;
+		hooks.chooseFile = [target](const QString&) { return target; };
+		hooks.forceDialogs = true;
+		setDawProjectMenuHooks(hooks);
+		QMenu file;
+		addDawProjectActions(&file);
+
+		const SeenDialog dialog = triggerAndCapture(fileAction(file, QStringLiteral("dawproject.export")),
+			qEnvironmentVariable("ZENE_DAWPROJECT_NOTICE_PNG"));
+		QVERIFY2(QFileInfo::exists(target), "the menu action did not export");
+		QVERIFY2(dialog.seen, "the export dropped the file's losses without a warning");
+		QCOMPARE(dialog.title, QMenu::tr("Export DAWproject"));
+		QVERIFY2(dialog.text.contains(QStringLiteral("audio clip")), qPrintable(dialog.text));
+		setDawProjectMenuHooks({});
+	}
+
+	//! The same action in an unattended run (no dialog can be answered) logs the notice instead.
+	void exportMenuLogsTheLossWhenUnattended()
+	{
+		addSampleClip();
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString target = dir.filePath(QStringLiteral("logged.dawproject"));
+		DawProjectMenuHooks hooks;
+		hooks.chooseFile = [target](const QString&) { return target; };
+		setDawProjectMenuHooks(hooks);
+		QMenu file;
+		addDawProjectActions(&file);
+
+		QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("^dawproject\\.export: .*audio clip"),
+			QRegularExpression::DotMatchesEverythingOption));
+		fileAction(file, QStringLiteral("dawproject.export"))->trigger();
+		setDawProjectMenuHooks({});
 	}
 };
 

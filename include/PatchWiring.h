@@ -127,6 +127,21 @@ struct PatchEdge
 class LMMS_EXPORT PatchWiring
 {
 public:
+	/**
+	 * The most edges one wiring may hold, and so the longest `edges` array
+	 * fromJson() accepts.
+	 *
+	 * It is enforced there and NOT in addEdge() or linear(): this is a bound on
+	 * what a caller may ASK FOR, while linear() derives a chain's own wiring
+	 * from its effect list, and a bound in the builder would silently truncate
+	 * that derivation instead of refusing a request. The value is a policy
+	 * bound, not today's arity: a chain's graph is one node per effect with one
+	 * input port each, so a legitimate wiring is far inside it, while a request
+	 * one edge past it would otherwise have its whole array copied onto the
+	 * control thread before anything looked at it.
+	 */
+	static constexpr int MaxEdges = 4096;
+
 	auto edges() const -> const std::vector<PatchEdge>& { return m_edges; }
 	auto output() const -> const PatchRef& { return m_output; }
 	auto isEmpty() const -> bool { return m_edges.empty(); }
@@ -151,9 +166,10 @@ public:
 	auto toJson() const -> QJsonArray;
 	/**
 	 * Parses toJson()'s shape. @returns false and sets @a error (if given) when
-	 * an entry is not an object or a reference does not parse; @a wiring is
-	 * left as it was. The output is NOT part of this array - it is a separate
-	 * field of the command's arguments (@see setOutput).
+	 * the array is longer than MaxEdges, when an entry is not an object or a
+	 * reference does not parse; @a wiring is left as it was. The output is NOT
+	 * part of this array - it is a separate field of the command's arguments
+	 * (@see setOutput).
 	 */
 	static auto fromJson(const QJsonArray& array, PatchWiring* wiring, QString* error) -> bool;
 

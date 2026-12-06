@@ -242,6 +242,35 @@ private slots:
 		QCOMPARE(engine->processCommands(), 1);
 		QCOMPARE(m_effect->isEnabled(), !originalEnabled);
 	}
+
+	/*! Cluster new-p14-290: a queued edit waits for processCommands() (auto-apply
+	 *  off), and the channel it names can be deleted meanwhile, taking its effect
+	 *  chain and effects with it. The effect switch, the rename and the fader write
+	 *  (checkpoint + value) must be dropped and reported, never applied to the
+	 *  freed channel or effect. */
+	void queuedEditsOnADeletedChannelAreDropped()
+	{
+		Mixer* mixer = Engine::mixer();
+		const int index = mixer->createChannel();
+		EffectChain* chain = &mixer->mixerChannel(index)->m_fxChain;
+		auto* effect = new racktest::RackParamEffect(chain);
+		chain->appendEffect(effect);
+
+		ScriptEngine* engine = ScriptEngine::instance();
+		engine->processCommands();
+		engine->takeLogMessages();
+		LuaMixerChannel& channel = ScriptDawBindings::newMixerChannel(mixer->mixerChannel(index));
+		ScriptDawBindings::newEffect(channel.id(), effect).setEnabled(!effect->isEnabled());
+		channel.setName(QStringLiteral("gone"));
+		channel.setGain(0.25f);
+		QCOMPARE(engine->pendingCommandCount(), 4);
+
+		mixer->deleteChannel(index);
+		QCOMPARE(engine->processCommands(), 4);
+		QCOMPARE(engine->pendingCommandCount(), 0);
+		QCOMPARE(engine->takeLogMessages().count(QStringLiteral("[error] a queued edit was dropped: "
+			"the object it named was deleted before it was applied")), 4);
+	}
 };
 
 QTEST_MAIN(ScriptDawQueueFullTest)

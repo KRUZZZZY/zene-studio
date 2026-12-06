@@ -29,6 +29,8 @@
 #include <memory>
 #include <vector>
 
+#include <QPointer>
+
 #include "ProjectRenderer.h"
 #include "OutputSettings.h"
 
@@ -129,7 +131,9 @@ private:
 	QString pathForTrack( const Track *track, int num );
 	QString pathForStem( const Track *track, int index, int total ) const;
 	void restoreMutedState();
+	Track* popNextLiveTrack();
 	void collectTracksToRender();
+	void freezeProjectLength();
 	void endStemExport();
 
 	void render( QString outputPath );
@@ -149,14 +153,19 @@ private:
 	//! Why this export failed, in words; the first failure's reason wins.
 	QString m_renderError;
 
-	std::vector<Track*> m_tracksToRender;
-	std::vector<Track*> m_unmuted;
+	// Guarded pointers: a track can be deleted (or removed by undo) while an
+	// earlier one renders, and the queue outlives each render. A deleted track
+	// reads back as null and is skipped, never dereferenced.
+	std::vector<QPointer<Track>> m_tracksToRender;
+	std::vector<QPointer<Track>> m_unmuted;
 
 	// Stem-export state. `m_exportingStems` selects the stem path in
 	// renderNextTrack(); the rest is only meaningful while it is set.
 	StemExportOptions m_stemOptions;
 	bool m_exportingStems = false;
 	int m_stemLengthBars = 0;
+	//! The Song's export-length override is set by this manager and must be put back.
+	bool m_lengthFrozen = false;
 	int m_stemTotal = 0;
 	int m_stemsRendered = 0;
 } ;

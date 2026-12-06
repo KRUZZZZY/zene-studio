@@ -27,11 +27,16 @@
  *  waitForFinished() freezes the interface for the render's whole duration.
  *
  *  Each case builds the real menu, triggers the entry, and looks for the job
- *  the queue recorded. The assertion is made before the child finishes, so it
- *  says what the MENU did rather than how fast the render was: the legacy
+ *  the queue recorded. Most assertions are made before the child finishes, so
+ *  they say what the MENU did rather than how fast the render was: the legacy
  *  command records no queue job at all. The child is this binary pretending to
  *  be `zene render` (the same seam tests/src/core/ControlRenderJobTest.cpp
- *  uses), so no real engine start is paid. */
+ *  uses), so no real engine start is paid.
+ *
+ *  gui-1129: the track menu's Bounce in place must queue `bounce_land`, the one
+ *  operation whose completion lands the render on a new audio track. The cases
+ *  that check the landed result wait for that child's exit - the seam, not a
+ *  clock - and then assert the arrangement, the mute and the single undo step. */
 
 #include <QtTest>
 
@@ -114,6 +119,13 @@ QJsonArray queueJobs()
 		.result.value(QStringLiteral("jobs")).toArray();
 }
 
+//! Whether the queue still holds the current job (its child process or report worker has not finished).
+bool queueRunning()
+{
+	return ControlRegistry::instance()->invoke(QStringLiteral("render.queue_list"))
+		.result.value(QStringLiteral("running")).toBool();
+}
+
 int jobCountFor(const QString& operation)
 {
 	int count = 0;
@@ -133,6 +145,40 @@ Track* trackWithClip(const QString& name)
 	return track;
 }
 
+//! The queue record of the NEWEST job whose operation is @a operation, or an empty object.
+QJsonObject queuedJob(const QString& operation)
+{
+	QJsonObject found;
+	for (const QJsonValue& value : queueJobs())
+	{
+		const QJsonObject job = value.toObject();
+		if (job.value(QStringLiteral("operation")).toString() == operation) { found = job; }
+	}
+	return found;
+}
+
+//! The record of job @a id once it reached a terminal state. The seam is the fake child above:
+//! its exit is the event that completes the job, so nothing here asserts on elapsed time.
+QJsonObject waitForJob(int id)
+{
+	QJsonObject last;
+	QElapsedTimer timer;
+	timer.start();
+	while (timer.elapsed() < 15000)
+	{
+		QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+		const ControlResult report = ControlRegistry::instance()->invoke(QStringLiteral("render.queue_report"),
+			{{QStringLiteral("job"), id}});
+		if (!report.ok) { return {}; }
+		last = report.result;
+		const QString state = last.value(QStringLiteral("state")).toString();
+		if (state == QLatin1String("done") || state == QLatin1String("failed")
+			|| state == QLatin1String("cancelled")) { return last; }
+		QTest::qWait(5);
+	}
+	return last;
+}
+
 } // namespace
 
 class RenderMenuQueueTest : public QObject
@@ -143,6 +189,9 @@ class RenderMenuQueueTest : public QObject
 
 	//! Cancel what the last case queued and wait for the child, so a case never
 	//! starts over another case's job (the same bounded drain ControlRenderJobTest uses).
+	//! A cancelled bounce still owns the queue until its killed child reports, so the wait
+	//! is on the queue being idle, not only on the jobs' states - otherwise the killed job's
+	//! record outlives the clear and the next case's lookup finds it.
 	void cancelAndDrain()
 	{
 		ControlRegistry::instance()->invoke(QStringLiteral("render.queue_cancel"), {{QStringLiteral("all"), true}});
@@ -151,7 +200,7 @@ class RenderMenuQueueTest : public QObject
 		while (timer.elapsed() < 10000)
 		{
 			QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-			bool open = false;
+			bool open = queueRunning();
 			for (const QJsonValue& value : queueJobs())
 			{
 				const QString state = value.toObject().value(QStringLiteral("state")).toString();
@@ -185,8 +234,10 @@ private slots:
 		Engine::getSong()->clearProject();
 	}
 
-	//! The track menu's Bounce in place: async (no waitForFinished in the menu thread).
-	void trackMenuBounceInPlaceQueuesTheOutputBounce()
+	//! gui-1129: the track menu's Bounce in place queues the LANDING job (bounce_land), the one
+	//! whose completion puts the render on a new audio track - not the output-only file render
+	//! that leaves the project untouched. Async, as cluster 917 fixed it: no wait in the menu.
+	void trackMenuBounceInPlaceQueuesTheLanding()
 	{
 		Track* track = trackWithClip(QStringLiteral("Track menu"));
 		QMenu menu;
@@ -194,10 +245,68 @@ private slots:
 		QAction* action = test::menuAction(&menu, {QStringLiteral("Bounce in place")});
 		QVERIFY(action != nullptr);
 		action->trigger();
-		QCOMPARE(jobCountFor(QStringLiteral("bounce")), 1);
-		cancelAndDrain();
-		// render.queue_add is output-only: the track is untouched and no undo step exists.
+		QCOMPARE(jobCountFor(QStringLiteral("bounce_land")), 1);
+		QCOMPARE(jobCountFor(QStringLiteral("bounce")), 0);
+		// The edit is applied when the child finishes, so nothing has landed yet.
 		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), 1);
+		cancelAndDrain();
+	}
+
+	//! ...and when that job completes the bounced audio is IN the project: a new sample track at the
+	//! source's position, the source muted, one undo step back (the sweep saw nothing appear).
+	void trackMenuBounceInPlaceLandsTheAudio()
+	{
+		Track* track = trackWithClip(QStringLiteral("Landed"));
+		QMenu menu;
+		addTrackRenderActions(&menu, track);
+		QAction* action = test::menuAction(&menu, {QStringLiteral("Bounce in place")});
+		QVERIFY(action != nullptr);
+		action->trigger();
+		const QJsonObject job = queuedJob(QStringLiteral("bounce_land"));
+		QVERIFY(!job.isEmpty());
+		const QJsonObject done = waitForJob(job.value(QStringLiteral("job")).toInt());
+		QCOMPARE(done.value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+		QVERIFY(QFileInfo::exists(done.value(QStringLiteral("out")).toString()));
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), 2);
+		Track* landed = Engine::getSong()->tracks().back();
+		QCOMPARE(landed->type(), Track::Type::Sample);
+		QVERIFY(landed->name().startsWith(track->name()));
+		QCOMPARE(static_cast<int>(landed->getClips().size()), 1);
+		QVERIFY(track->isMuted());
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo")).ok);
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), 1);
+		QVERIFY(!track->isMuted());
+	}
+
+	//! The sweep's own repro: freeze the track from this menu first, then Bounce in place. The frozen
+	//! track's menu offers Unfreeze track and Bounce in place, and that bounce still lands audio.
+	void trackMenuBounceInPlaceLandsAudioFromAFrozenTrack()
+	{
+		Track* track = trackWithClip(QStringLiteral("Frozen"));
+		QMenu unfrozen;
+		addTrackRenderActions(&unfrozen, track);
+		QAction* freeze = test::menuAction(&unfrozen, {QStringLiteral("Freeze track")});
+		QVERIFY(freeze != nullptr);
+		freeze->trigger();
+		const QJsonObject frozen = queuedJob(QStringLiteral("freeze_track"));
+		QVERIFY(!frozen.isEmpty());
+		QCOMPARE(waitForJob(frozen.value(QStringLiteral("job")).toInt()).value(QStringLiteral("state")).toString(),
+			QStringLiteral("done"));
+		QVERIFY(track->isFrozen());
+		QMenu frozenMenu;
+		addTrackRenderActions(&frozenMenu, track);
+		QVERIFY(test::menuAction(&frozenMenu, {QStringLiteral("Unfreeze track")}) != nullptr);
+		QAction* bounce = test::menuAction(&frozenMenu, {QStringLiteral("Bounce in place")});
+		QVERIFY(bounce != nullptr);
+		bounce->trigger();
+		const QJsonObject job = queuedJob(QStringLiteral("bounce_land"));
+		QVERIFY(!job.isEmpty());
+		QCOMPARE(waitForJob(job.value(QStringLiteral("job")).toInt()).value(QStringLiteral("state")).toString(),
+			QStringLiteral("done"));
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), 2);
+		QCOMPARE(Engine::getSong()->tracks().back()->type(), Track::Type::Sample);
+		QVERIFY(track->isFrozen());
+		QVERIFY(track->isMuted());
 	}
 
 	//! The shell's Render submenu (the Inspector and the track's More menu).

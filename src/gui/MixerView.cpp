@@ -85,6 +85,7 @@
 #include "ShellSelection.h"
 #include "Song.h"
 #include "SubWindow.h"
+#include "TextFloat.h"
 #include "TrackContainer.h" // For TrackContainer::TrackList typedef
 #include "embed.h"
 
@@ -310,8 +311,16 @@ MixerView::MixerView(Mixer* mixer) :
 		if (strip == nullptr) { return; }
 		MixerChannel* channel = getMixer()->mixerChannel(strip->channelIndex());
 		if (channel == nullptr) { return; }
-		runCommand(this, CommandCall{QStringLiteral("meter.speak"),
+		const ControlResult report = runCommand(this, CommandCall{QStringLiteral("meter.speak"),
 			{{QStringLiteral("channel"), control::channelIdOf(channel)}}, {}, QString(), false});
+		// gui-1201: the sentence is spoken only while an assistive technology is listening
+		// (a11y::announceStatus), so the same words are floated beside the mixer as well. A refusal needs
+		// nothing here: runCommand shows its own notice.
+		const QString spoken = report.result.value(QStringLiteral("spoken")).toString();
+		if (!report.ok || spoken.isEmpty()) { return; }
+		// No title, so the notice's own announcement is the identical sentence the command just spoke: the
+		// repeat window drops it (AccessibleAnnouncements.cpp) and the screen reader says it once.
+		TextFloat::displayMessage(QString(), spoken, QPixmap(), 8000, this);
 	});
 
 	refreshVcaStrips();

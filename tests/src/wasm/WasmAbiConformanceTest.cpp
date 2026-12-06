@@ -203,6 +203,8 @@ private slots:
 	void abiPlanesAreInputThenOutput();
 	// s2: process() without linear memory is refused
 	void abiMemoryExportIsRequired();
+	// s3: a process() whose TYPE is not the ABI's is refused at load, not at call time
+	void abiProcessSignatureIsValidated();
 	// s4.1: channels is an i32 global, defaulted and clamped
 	void abiChannelsIsAGlobalAndIsClamped();
 	// s4.2: latency is an i32 global, defaulted and clamped
@@ -294,6 +296,65 @@ void WasmAbiConformanceTest::abiMemoryExportIsRequired()
 	QVERIFY(!sandbox.hasProcess());
 	QVERIFY2(error.find("memory") != std::string::npos, error.c_str());
 	qInfo("ABI conformance: memory-less process() refused: %s", error.c_str());
+}
+
+void WasmAbiConformanceTest::abiProcessSignatureIsValidated()
+{
+	// s3 fixes the type: process(i32 in, i32 out, i32 frames, f32 rate) -> i32. A module
+	// that exports the right NAME with another type must be refused by the LOAD: accepting
+	// it reports the effect ready and then fails its first block, which quarantines the
+	// module mid-playback instead of telling the user at load time.
+	const std::string wrongTypes[] = {
+		// Too few parameters.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32) "
+		"(result i32) (i32.const 0)))",
+		// The sample rate as i32: the ABI says f32 (s3/s7).
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 i32) "
+		"(result i32) (i32.const 0)))",
+		// An offset as f32.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param f32 i32 i32 f32) "
+		"(result i32) (i32.const 0)))",
+		// No result.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 f32)))",
+		// An i64 result.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 f32) "
+		"(result i64) (i64.const 0)))",
+	};
+	for (const std::string& wat : wrongTypes)
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(!loadWat(sandbox, wat, error),
+			qPrintable("accepted a wrongly typed process(): " + QString::fromStdString(wat)));
+		QVERIFY(!sandbox.hasProcess());
+		QVERIFY2(error.find("process") != std::string::npos, error.c_str());
+	}
+
+	// The check must not reject the ABI's own type, nor a probe module that exports no
+	// process() at all (s1: those stay loadable).
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(loadWat(sandbox, moduleWat("", "", "(i32.const 0)"), error),
+			qPrintable(QString::fromStdString(error)));
+		QVERIFY(sandbox.hasProcess());
+	}
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(loadWat(sandbox, "(module (memory (export \"memory\") 1))", error),
+			qPrintable(QString::fromStdString(error)));
+		QVERIFY(!sandbox.hasProcess());
+	}
+
+	// A rejected load leaves the sandbox able to take a good module afterwards.
+	WasmSandbox reused;
+	std::string error;
+	QVERIFY(!loadWat(reused, wrongTypes[0], error));
+	qInfo("ABI conformance: wrongly typed process() refused at load: %s", error.c_str());
+	QVERIFY2(loadWat(reused, moduleWat("", "", "(i32.const 0)"), error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(reused.hasProcess());
 }
 
 void WasmAbiConformanceTest::abiChannelsIsAGlobalAndIsClamped()

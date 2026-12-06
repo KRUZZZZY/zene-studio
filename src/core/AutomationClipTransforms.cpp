@@ -387,11 +387,10 @@ int AutomationClip::transformRange(int start, int end, double timeScale, int tim
 namespace
 {
 
-//! Douglas-Peucker over @a points[first..last]: marks in @a keep the points that matter.
-void simplify(const std::vector<std::pair<int, float>>& points, std::size_t first, std::size_t last, float tolerance,
-	std::vector<bool>& keep)
+//! The point of @a points strictly inside (first, last) farthest from the chord first-last, and that distance.
+std::pair<std::size_t, float> farthestFromChord(const std::vector<std::pair<int, float>>& points, std::size_t first,
+	std::size_t last)
 {
-	if (last <= first + 1) { return; }
 	const auto [x0, y0] = points[first];
 	const auto [x1, y1] = points[last];
 	float worst = -1.f;
@@ -402,10 +401,29 @@ void simplify(const std::vector<std::pair<int, float>>& points, std::size_t firs
 		const float distance = std::abs(points[i].second - static_cast<float>(y0 + (y1 - y0) * t));
 		if (distance > worst) { worst = distance; at = i; }
 	}
-	if (worst <= tolerance) { return; }
-	keep[at] = true;
-	simplify(points, first, at, tolerance, keep);
-	simplify(points, at, last, tolerance, keep);
+	return {at, worst};
+}
+
+/*! Douglas-Peucker over @a points[first..last]: marks in @a keep the points that matter. The
+ *  ranges still to split wait on an explicit heap stack rather than the call stack: a curve
+ *  whose every split leaves nearly all its points on one side (a zigzag of growing
+ *  amplitude splits off one point at a time) nests one level per point, so recursion could exhaust the thread's
+ *  stack on a large clip. The marks do not depend on the order ranges are taken in. */
+void simplify(const std::vector<std::pair<int, float>>& points, std::size_t first, std::size_t last, float tolerance,
+	std::vector<bool>& keep)
+{
+	std::vector<std::pair<std::size_t, std::size_t>> pending{{first, last}};
+	while (!pending.empty())
+	{
+		const auto [from, to] = pending.back();
+		pending.pop_back();
+		if (to <= from + 1) { continue; }
+		const auto [at, worst] = farthestFromChord(points, from, to);
+		if (worst <= tolerance || at == from) { continue; }  // at == from: every distance was NaN, nothing to split on
+		keep[at] = true;
+		pending.emplace_back(from, at);
+		pending.emplace_back(at, to);
+	}
 }
 
 //! Keep custom-curve nodes and their endpoints as anchors for thinning.

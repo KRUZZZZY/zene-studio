@@ -528,6 +528,11 @@ void AudioJack::shutdownCallback(void* udata)
 {
 	auto thisClass = static_cast<AudioJack*>(udata);
 	thisClass->m_client = nullptr;
+	// Cluster 4598: the capture went with the client. Say so before the restart is queued, so a
+	// restart that fails (or never runs) leaves capture closed, not the dead device reported open.
+	// JACK calls this once per client and no process cycle of it follows (jack2 drops the thread's
+	// RT priority first); the queued emit below already locks and allocates in the same place.
+	AudioInputPath::publishClosed(QStringLiteral("JACK server shut the client down"));
 	emit thisClass->zombified();
 }
 

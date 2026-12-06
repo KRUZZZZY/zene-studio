@@ -90,6 +90,25 @@ QColor padPixelAtRoom(QWidget* pad, double x, double y)
 	return pad->grab().toImage().pixelColor(static_cast<int>(at.x()), static_cast<int>(at.y()));
 }
 
+bool setPan(const QString& channel, double x, double y, double lfe, double spread)
+{
+	return run(QStringLiteral("mixer.surround_pan"), {{QStringLiteral("channel"), channel}, {QStringLiteral("x"), x},
+		{QStringLiteral("y"), y}, {QStringLiteral("lfe"), lfe}, {QStringLiteral("spread"), spread},
+		{QStringLiteral("enabled"), true}}).ok;
+}
+
+//! The visible percentage readout of a panner slider, found by object name: the form shows the number.
+QLabel* readoutNamed(QWidget* window, const char* name)
+{
+	return window->findChild<QLabel*>(QString::fromLatin1(name));
+}
+
+void closePanner(QWidget* window)
+{
+	window->close();
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
 } // namespace
 
 class SurroundPannerTest : public QObject
@@ -202,6 +221,103 @@ private slots:
 		window->close();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY2(stayedUnchanged, "right-click moved the channel or enabled its panner");
+	}
+
+	//! 0.5.0 (gui-1129): the form shows the LFE and Spread numbers, not only the handles.
+	void bothSlidersShowTheirValues()
+	{
+		QVERIFY(setPan(m_channels[2], 0.0, 0.0, 0.1, 0.2));
+		showSurroundPanner(m_channels[2]);
+		QWidget* window = pannerWindow();
+		QVERIFY(window != nullptr);
+		QLabel* lfeValue = readoutNamed(window, "surroundLfeValue");
+		QLabel* spreadValue = readoutNamed(window, "surroundSpreadValue");
+		QVERIFY2(lfeValue != nullptr, "the panner shows no LFE value");
+		QVERIFY2(spreadValue != nullptr, "the panner shows no Spread value");
+		QVERIFY2(lfeValue->isVisible(), "the LFE value is not visible");
+		QVERIFY2(spreadValue->isVisible(), "the Spread value is not visible");
+		const QString lfeText = lfeValue->text();
+		const QString spreadText = spreadValue->text();
+		closePanner(window);
+		QCOMPARE(lfeText, QStringLiteral("10 %"));
+		QCOMPARE(spreadText, QStringLiteral("20 %"));
+	}
+
+	//! Both ends of the 0..100 range read out, and a value past the top clamps to 100 %.
+	void theReadoutsShowBothEndsOfTheRange()
+	{
+		QVERIFY(setPan(m_channels[2], 0.0, 0.0, 0.0, 1.0));
+		showSurroundPanner(m_channels[2]);
+		QWidget* window = pannerWindow();
+		QVERIFY(window != nullptr);
+		auto* lfe = childNamed<QSlider>(window, QStringLiteral("LFE send"));
+		QLabel* lfeValue = readoutNamed(window, "surroundLfeValue");
+		QLabel* spreadValue = readoutNamed(window, "surroundSpreadValue");
+		QVERIFY(lfe != nullptr);
+		QVERIFY(lfeValue != nullptr);
+		QVERIFY(spreadValue != nullptr);
+		QCOMPARE(lfeValue->text(), QStringLiteral("0 %"));
+		QCOMPARE(spreadValue->text(), QStringLiteral("100 %"));
+		lfe->setValue(lfe->maximum() + 50);
+		QCOMPARE(lfeValue->text(), QStringLiteral("100 %"));
+		closePanner(window);
+	}
+
+	//! A keyboard step moves the handle, the number beside it, and the value mixer.surround_pan saves.
+	void aKeyboardStepMovesTheNumberAndTheSavedValue()
+	{
+		QVERIFY(setPan(m_channels[2], -0.2, 0.5, 0.2, 0.3));
+		showSurroundPanner(m_channels[2]);
+		QWidget* window = pannerWindow();
+		QVERIFY(window != nullptr);
+		auto* spread = childNamed<QSlider>(window, QStringLiteral("Spread"));
+		QLabel* spreadValue = readoutNamed(window, "surroundSpreadValue");
+		QVERIFY(spread != nullptr);
+		QVERIFY(spreadValue != nullptr);
+		spread->setFocus();
+		QTest::keyClick(spread, Qt::Key_Right);
+		const int stepped = spread->value();
+		const QString shown = spreadValue->text();
+		const QJsonObject pan = panState(m_channels[2]);
+		const double saved = pan.value(QStringLiteral("spread")).toDouble();
+		if (qEnvironmentVariableIsSet("SURROUND_PANNER_PROOF_PNG"))
+		{
+			const QString path = qEnvironmentVariable("SURROUND_PANNER_PROOF_PNG");
+			QVERIFY2(window->grab().save(path, "PNG"), qPrintable(path));
+		}
+		closePanner(window);
+		QCOMPARE(stepped, 31);
+		QCOMPARE(shown, QStringLiteral("31 %"));
+		QVERIFY2(std::abs(saved - 0.31) < 0.01, "the keyboard step did not reach mixer.surround_pan");
+	}
+
+	//! A route change refreshes the destination and the pad, and leaves both numbers where the user put them.
+	void aRouteChangeKeepsTheSliderValues()
+	{
+		QVERIFY(run(QStringLiteral("mixer.channel_format"), {{QStringLiteral("channel"), m_channels[3]},
+			{QStringLiteral("format"), QStringLiteral("5.1")}}).ok);
+		QVERIFY(setPan(m_channels[2], 0.0, 0.0, 0.4, 0.6));
+		showSurroundPanner(m_channels[2]);
+		QWidget* window = pannerWindow();
+		QVERIFY(window != nullptr);
+		QLabel* lfeValue = readoutNamed(window, "surroundLfeValue");
+		QLabel* spreadValue = readoutNamed(window, "surroundSpreadValue");
+		auto* refresh = window->findChild<QTimer*>(QStringLiteral("surroundPannerRefresh"));
+		QVERIFY(lfeValue != nullptr);
+		QVERIFY(spreadValue != nullptr);
+		QVERIFY(refresh != nullptr);
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), m_channels[2]},
+			{QStringLiteral("to"), m_channels[3]}, {QStringLiteral("amount"), 1.0}}).ok);
+		QVERIFY(QMetaObject::invokeMethod(refresh, "timeout", Qt::DirectConnection));
+		const QString lfeText = lfeValue->text();
+		const QString spreadText = spreadValue->text();
+		closePanner(window);
+		QCOMPARE(lfeText, QStringLiteral("40 %"));
+		QCOMPARE(spreadText, QStringLiteral("60 %"));
+		QVERIFY(run(QStringLiteral("mixer.route_remove"), {{QStringLiteral("channel"), m_channels[2]},
+			{QStringLiteral("to"), m_channels[3]}}).ok);
+		QVERIFY(run(QStringLiteral("mixer.channel_format"), {{QStringLiteral("channel"), m_channels[3]},
+			{QStringLiteral("format"), QStringLiteral("stereo")}}).ok);
 	}
 
 private:

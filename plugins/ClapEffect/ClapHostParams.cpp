@@ -143,6 +143,7 @@ void HostedPlugin::Impl::scanParams()
 			value = sanitizedValue(params[i], value);
 		}
 		paramSlots[i].value.store(value, std::memory_order_relaxed);
+		paramSlots[i].defaultValue.store(params[i].defaultValue, std::memory_order_relaxed);
 	}
 	paramsChanged.store(false, std::memory_order_relaxed);  // a whole new list answers a pending full rescan too
 	++paramsRevision;
@@ -164,7 +165,10 @@ void HostedPlugin::Impl::refreshParamInfo()
 		needsReprepare.store(true, std::memory_order_relaxed);
 		return;
 	}
-	// Only fields the audio thread never reads are written: it may be processing right now.
+	// A field the audio path reads as a plain member is never written here: it may be processing right now.
+	// The descriptor's default is the one field of an info rescan that the audio path needs (the fallback of
+	// a non-finite output-event report), so its mirror in the slot is an atomic and outEventsTryPush reads
+	// that, never this field.
 	for (std::size_t i = 0; i < params.size(); ++i)
 	{
 		params[i].title = fresh[i].title;
@@ -176,6 +180,7 @@ void HostedPlugin::Impl::refreshParamInfo()
 		params[i].modulatablePerNote = fresh[i].modulatablePerNote;
 		params[i].defaultValue = fresh[i].defaultValue;
 		params[i].defaultNormalized = fresh[i].defaultNormalized;
+		paramSlots[i].defaultValue.store(fresh[i].defaultValue, std::memory_order_relaxed);
 	}
 	++paramsRevision;
 }

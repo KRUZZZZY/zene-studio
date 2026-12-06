@@ -24,8 +24,8 @@
 /*! 0.5.0 L04, Q050-283.2 (R-workflow-286), stage 2 of 3: the model half of assigning an instrument.
  *
  *  - track.set_role role=instrument on a neutral row makes it an instrument track playing the named
- *    plug-in, with the SAME trk-<n> id, the same position, name, mute and folder, and every other
- *    track (and its clips) exactly as it was;
+ *    plug-in, with the SAME trk-<n> id, the same position, mute and folder, every other track (and its
+ *    clips) exactly as it was, and the instrument's name (a fresh assignment names the row after it);
  *  - role=neutral switches it back and the row KEEPS the instrument role - plug-in, track settings,
  *    clips and notes - readable as `kept_roles`, saved and loaded with the project, and given back by
  *    the next role=instrument;
@@ -60,6 +60,8 @@ namespace
 {
 
 const QString Synth = QStringLiteral("tripleoscillator");
+//! The name the plug-in gives a track it is loaded into (InstrumentTrack::loadInstrument).
+const QString SynthName = QStringLiteral("TripleOscillator");
 
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
@@ -241,7 +243,7 @@ private slots:
 		QVERIFY2(dynamic_cast<InstrumentTrack*>(trackOf(row)) != nullptr, "the row is not an instrument track");
 		QCOMPARE(pluginOf(row), Synth);
 		QCOMPARE(indexOf(row), index);
-		QCOMPARE(trackOf(row)->name(), QStringLiteral("Idea"));
+		QCOMPARE(trackOf(row)->name(), SynthName);
 		QCOMPARE(trackOf(row)->isMuted(), true);
 		QCOMPARE(control::trackIdOf(trackOf(row)->parentFolder()), folder);
 		QCOMPARE(othersThan(row), others);
@@ -271,7 +273,7 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.redo")).ok);
 		QCOMPARE(pluginOf(row), Synth);
 		QCOMPARE(indexOf(row), 1);
-		QCOMPARE(trackOf(row)->name(), QStringLiteral("Idea"));
+		QCOMPARE(trackOf(row)->name(), SynthName);
 		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), 3);
 
 		const QJsonArray records = ControlRegistry::instance()->transactions();

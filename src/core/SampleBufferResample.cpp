@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "AudioResampler.h"
@@ -53,26 +54,45 @@ void pump(AudioResampler& resampler, const SampleFrame* in, f_cnt_t inFrames, st
 	}
 }
 
+//! True when @a input must be handed back unchanged instead of converted to @a rate: it is empty,
+//! it cannot state its own rate, it already is at @a rate, or @a rate is unusable.
+//!
+//! A rate is unusable when the `int` a SampleBuffer stores cannot represent it (SampleBuffer's
+//! constructor), or when the ratio lands outside libsamplerate's own converter window. The authority
+//! for the window is AudioResampler::process(), which hands that ratio to src_process(): it fails
+//! outside [1/256, 256] with SRC_ERR_BAD_SRC_RATIO (src/3rdparty/libsamplerate/common.h:27). The
+//! same window caps the result at 256x the input, so the caller's `wanted + 8192` cannot overflow.
+bool needsNoConversion(const SampleBuffer& input, sample_rate_t rate)
+{
+	// The result has to carry its rate in an `int`, so a larger target rate cannot be stored at all.
+	if (rate > static_cast<sample_rate_t>(std::numeric_limits<int>::max())) { return true; }
+	if (input.sampleRate() == 0) { return true; }
+	constexpr double MinRatio = 1.0 / 256.0;
+	constexpr double MaxRatio = 256.0;
+	const double ratio = static_cast<double>(rate) / input.sampleRate();
+	return input.empty() || input.sampleRate() == rate || ratio < MinRatio || ratio > MaxRatio;
+}
+
 } // namespace
 
 auto resampleBuffer(const std::shared_ptr<const SampleBuffer>& input, sample_rate_t rate)
 	-> std::shared_ptr<const SampleBuffer>
 {
-	// Luna cluster 5285: the target rate was checked but a zero SOURCE rate was not, and the
-	// ratio below is target/source. A buffer that cannot state its own rate is passed through
-	// untouched, the same way the other unusable cases are.
 	// A zero target rate is an invalid request: nullptr is the failure signal, not the input.
 	if (!input || rate == 0)
 	{
 		return nullptr;
 	}
-	if (input->empty() || input->sampleRate() == 0 || input->sampleRate() == rate)
+	// Luna clusters 5285 and new-p16-204: a buffer that cannot state its own rate, a request for the
+	// rate it already has, and a target rate the converter cannot serve (see needsNoConversion) are
+	// all passed through untouched, the same way the other unusable cases are.
+	if (needsNoConversion(*input, rate))
 	{
 		return input;
 	}
+	const double ratio = static_cast<double>(rate) / input->sampleRate();
 	AudioResampler resampler(AudioResampler::Mode::SincBest, 2);
 	resampler.setRatio(input->sampleRate(), rate);
-	const double ratio = static_cast<double>(rate) / input->sampleRate();
 	const auto wanted = static_cast<f_cnt_t>(std::llround(static_cast<double>(input->size()) * ratio));
 	// Room for the filter's own delay; trimmed to `wanted` at the end.
 	std::vector<SampleFrame> output(static_cast<std::size_t>(wanted) + 8192);

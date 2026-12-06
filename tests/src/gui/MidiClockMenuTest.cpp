@@ -32,6 +32,7 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QDir>
 #include <QJsonObject>
 #include <QMenu>
 #include <QTemporaryDir>
@@ -80,6 +81,16 @@ QMenu* sourceMenu(QMenu* clock)
 	return entry != nullptr ? entry->menu() : nullptr;
 }
 
+//! Evidence only: with ZENE_MIDI_CLOCK_SHOT_DIR set, the rendered menu is saved there.
+void saveShot(QMenu* menu, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_MIDI_CLOCK_SHOT_DIR");
+	if (dir.isEmpty()) { return; }
+	menu->ensurePolished();
+	menu->resize(menu->sizeHint());
+	menu->grab().save(QDir(dir).filePath(name));
+}
+
 } // namespace
 
 class MidiClockMenuTest : public QObject
@@ -101,7 +112,8 @@ private slots:
 		// for the whole run, and a slot that stops early (a failed assertion
 		// returns from the slot) must not leave the slave following.
 		ControlRegistry::instance()->invoke(QStringLiteral("clock.slave_set"),
-			{{QStringLiteral("enabled"), false}, {QStringLiteral("follow_tempo"), false}});
+			{{QStringLiteral("enabled"), false}, {QStringLiteral("follow_tempo"), false},
+				{QStringLiteral("source_port"), QString()}});
 	}
 
 	void cleanupTestCase()
@@ -142,6 +154,61 @@ private slots:
 			!= midiClockStatusText(state(true, true)));
 		QVERIFY(midiClockStatusText(state(true, false))
 			!= midiClockStatusText(state(false, false)));
+	}
+
+	// The line names the follower's source when one is chosen, on every branch; with
+	// "Any Input" (empty source_port) the text is exactly what it was before.
+	void theLineNamesTheChosenSource()
+	{
+		const auto state = [](bool following, bool locked, const QString& port) {
+			return QJsonObject{{QStringLiteral("master"), QJsonObject{{QStringLiteral("enabled"), false},
+					{QStringLiteral("port_ready"), true}}},
+				{QStringLiteral("slave"), QJsonObject{{QStringLiteral("enabled"), following},
+					{QStringLiteral("locked"), locked}, {QStringLiteral("tempo_bpm"), 123.44},
+					{QStringLiteral("source_port"), port}}}};
+		};
+		const QString port = QStringLiteral("System:Timer");
+		QCOMPARE(midiClockStatusText(state(false, false, port)),
+			QStringLiteral("Clock not sending, not following (source: System:Timer)"));
+		QCOMPARE(midiClockStatusText(state(true, false, port)),
+			QStringLiteral("Clock not sending, following: no lock (source: System:Timer)"));
+		QCOMPARE(midiClockStatusText(state(true, true, port)),
+			QStringLiteral("Clock not sending, following: locked at 123.4 BPM (source: System:Timer)"));
+		QCOMPARE(midiClockStatusText(state(false, false, QString())),
+			QStringLiteral("Clock not sending, not following"));
+		QCOMPARE(midiClockStatusText(state(true, true, QString())),
+			QStringLiteral("Clock not sending, following: locked at 123.4 BPM"));
+	}
+
+	// With no MIDI backend the submenu offers "Any Input" alone, so a named source is
+	// set through the command; the menu line must show it when the menu opens, and
+	// choosing "Any Input" must refresh the line AT ONCE (not on the next open), drop
+	// the suffix, and leave both modes as they were.
+	void choosingASourceRefreshesTheLine()
+	{
+		QMenu parent;
+		QMenu* clock = addMidiClockMenu(&parent);
+		QAction* any = item(sourceMenu(clock), QStringLiteral("Any Input"));
+		QVERIFY(any != nullptr);
+		ControlRegistry* registry = ControlRegistry::instance();
+		QVERIFY(registry->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("source_port"), QStringLiteral("System:Timer")}}).ok);
+		emit clock->aboutToShow();
+		QVERIFY2(clock->actions().last()->text().contains(QStringLiteral("System:Timer")),
+			qPrintable(clock->actions().last()->text()));
+		saveShot(clock, QStringLiteral("clock-menu-named-source.png"));
+
+		// Changed behind the menu's back: the line is stale until the choice refreshes it.
+		QVERIFY(registry->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("source_port"), QStringLiteral("System:Announce")}}).ok);
+		const bool sending = clockPart("master").value(QStringLiteral("enabled")).toBool();
+		any->trigger();
+		const QString line = clock->actions().last()->text();
+		QVERIFY2(!line.contains(QStringLiteral("source:")), qPrintable(line));
+		QVERIFY(!line.contains(QStringLiteral("System:")));
+		saveShot(clock, QStringLiteral("clock-menu-any-input.png"));
+		QVERIFY(clockPart("slave").value(QStringLiteral("enabled")).toBool());
+		QCOMPARE(clockPart("master").value(QStringLiteral("enabled")).toBool(), sending);
 	}
 
 	void followingIsSwitchedFromTheMenu()

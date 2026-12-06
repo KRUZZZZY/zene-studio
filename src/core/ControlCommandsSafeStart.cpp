@@ -9,10 +9,12 @@
  * and the two halves' shared vocabulary (ControlCommandsSafeStartShared.h). The
  * group's three WRITERS are in ControlCommandsSafeStartEdit.cpp.
  *
- * The surface is the ONLY way safe-start mode is operated in this release: there
- * is no dialog, no banner and no toolbar button for it (docs/KNOWN-LIMITATIONS.md
- * and docs/RELEASE-NOTES-v0.3.0-alpha.md carry the absence line), and the offer
- * of a normal start is reported here and printed on stderr by main().
+ * The surface is the ONLY way safe-start mode is OPERATED: accepting the normal
+ * start for the next launch, clearing the marker and turning this session's
+ * skip off are the three writers in the edit half. The OFFER itself is made to
+ * a person as ONE non-modal startup notice since cluster gui-1129
+ * (gui::showSafeStartNotice, include/SafeStartPrompt.h), on every launch with a
+ * window - an unattended one included - and on stderr by main() when there is none.
  *
  * WHAT THE ENGINE ACTUALLY SUPPORTS, read off the header rather than assumed:
  *   install, isInstalled, workingDirectory, markerPath, acknowledgedPath,
@@ -154,10 +156,15 @@ ControlResult safeStartHandleGetState()
 
 	// The offer of the normal start, as the state machine actually holds it: the
 	// safe session is the one that can accept it, and accepting it is
-	// safestart.acknowledge. There is no dialog in this release - the offer is
-	// reported HERE and on stderr by main().
+	// safestart.acknowledge. A person is asked the same question by the startup
+	// notice (gui::showSafeStartNotice); it is also read HERE and, for a launch
+	// with no window, in the stderr line main() prints.
 	QJsonObject offer;
 	offer.insert(QStringLiteral("made"), safeStart);
+	// The offer is a NON-MODAL startup notice when there is a window to carry it
+	// (gui::showSafeStartNotice); this says whether that notice was actually displayed,
+	// so "did the person see it?" is answerable here instead of a claim.
+	offer.insert(QStringLiteral("shown"), offerShown());
 	offer.insert(QStringLiteral("accepted"), acknowledged());
 	offer.insert(QStringLiteral("restart_required"), safeStart);
 	offer.insert(QStringLiteral("accept_with"), SafeStartAcknowledgeId);
@@ -269,7 +276,7 @@ void registerSafeStartCommands(ControlRegistry& registry)
 			// {present, process_id, time_unix, project}
 			{QStringLiteral("session"), control::objectProperty()},
 			{QStringLiteral("project_path"), control::stringProperty()},
-			// {made, accepted, restart_required, accept_with, decline_with, text}
+			// {made, shown, accepted, restart_required, accept_with, decline_with, text}
 			{QStringLiteral("offer"), control::objectProperty()},
 			// {present, plugin, file, format, phase}: the plug-in the previous session died inside
 			{QStringLiteral("crash_suspect"), control::objectProperty()},

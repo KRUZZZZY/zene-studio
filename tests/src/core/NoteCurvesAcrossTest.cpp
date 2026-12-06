@@ -44,6 +44,7 @@
 #undef private
 
 #include "AutomationClip.h"
+#include "ClipLinks.h"
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -52,6 +53,7 @@
 #include "InstrumentFunctions.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -69,6 +71,26 @@ QList<int> keysOf(const MidiClip* clip)
 	QList<int> out;
 	for (const Note* note : clip->notes()) { out << note->key(); }
 	return out;
+}
+
+QList<int> shapeOf(const MidiClip* clip)
+{
+	QList<int> out;
+	for (const Note* note : clip->notes()) { out << note->pos().getTicks() << note->length().getTicks(); }
+	return out;
+}
+
+QList<bool> selectionOf(const MidiClip* clip)
+{
+	QList<bool> out;
+	for (const Note* note : clip->notes()) { out << note->selected(); }
+	return out;
+}
+
+QJsonObject scaleTwice(const QJsonArray& clips)
+{
+	return {{QStringLiteral("clips"), clips}, {QStringLiteral("command"), QStringLiteral("note.scale")},
+		{QStringLiteral("args"), QJsonObject{{QStringLiteral("scope"), QStringLiteral("clip")}, {QStringLiteral("time_factor"), 2.0}}}};
 }
 
 } // namespace
@@ -296,6 +318,164 @@ private slots:
 			{QStringLiteral("command"), QStringLiteral("note.transpose")}, {QStringLiteral("args"), QJsonObject{}}}).errorKind,
 			ControlErrorKind::InvalidArgs);  // 'semitones' is required
 		QCOMPARE(keysOf(a), (QList<int>{60}));
+	}
+
+	//! Cluster 4805: a clip the command REFUSES (note.scale moving notes past MaxSongLength) used to be
+	//! skipped while the clips before it kept their edit, and the batch still answered ok. The batch is
+	//! all or nothing: the refusal is returned, every clip is as it was, and so is the undo/redo history.
+	void aRefusedClipRollsTheWholeBatchBack()
+	{
+		MidiClip* fits = clipWith(0, {60, 62});  // notes at 24 and 48: x2 about 24 stays far inside the song
+		MidiClip* tooLong = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(192)));
+		tooLong->addNote(Note(TimePos(24), TimePos(MaxSongLength - 30), 60), false);  // x2 length ends past the song
+		tooLong->rearrangeAllNotes();
+		const auto positions = [](const MidiClip* clip) {
+			QList<int> out;
+			for (const Note* note : clip->notes()) { out << note->pos().getTicks() << note->length().getTicks(); }
+			return out;
+		};
+		const QList<int> fitsBefore = positions(fits);
+		const QList<int> tooLongBefore = positions(tooLong);
+
+		// A redo step in place, so the rollback has history to leave alone.
+		QVERIFY(run(QStringLiteral("note.transpose"), {{QStringLiteral("clip"), control::clipIdOf(fits)}, {QStringLiteral("semitones"), 1}}).ok);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		ProjectJournal* journal = Engine::projectJournal();
+		const int undoDepth = journal->undoDepth();
+		const int redoDepth = journal->redoDepth();
+		QVERIFY(redoDepth > 0);
+		const int recorded = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size();
+
+		for (const bool fitsFirst : {true, false})
+		{
+			const QJsonArray clips = fitsFirst ? QJsonArray{control::clipIdOf(fits), control::clipIdOf(tooLong)}
+				: QJsonArray{control::clipIdOf(tooLong), control::clipIdOf(fits)};
+			const ControlResult done = run(QStringLiteral("note.across"), {{QStringLiteral("clips"), clips},
+				{QStringLiteral("command"), QStringLiteral("note.scale")}, {QStringLiteral("args"), QJsonObject{
+					{QStringLiteral("scope"), QStringLiteral("clip")}, {QStringLiteral("time_factor"), 2.0}}}});
+			QVERIFY2(!done.ok, "a refused clip still let the batch succeed");
+			QCOMPARE(done.errorKind, ControlErrorKind::InvalidArgs);
+			QCOMPARE(positions(fits), fitsBefore);
+			QCOMPARE(positions(tooLong), tooLongBefore);
+			QCOMPARE(journal->undoDepth(), undoDepth);
+			QCOMPARE(journal->redoDepth(), redoDepth);
+			QCOMPARE(run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size(), recorded);
+		}
+
+		// The same batch over the clip that fits is a real edit with ONE undo step.
+		const ControlResult ok = run(QStringLiteral("note.across"), {{QStringLiteral("clips"), QJsonArray{control::clipIdOf(fits)}},
+			{QStringLiteral("command"), QStringLiteral("note.scale")}, {QStringLiteral("args"), QJsonObject{
+				{QStringLiteral("scope"), QStringLiteral("clip")}, {QStringLiteral("time_factor"), 2.0}}}});
+		QVERIFY2(ok.ok, qPrintable(ok.errorMessage));
+		QVERIFY(positions(fits) != fitsBefore);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(positions(fits), fitsBefore);
+	}
+
+	//! Cluster 4805 guard: a clip with nothing to do (an empty clip answers Refused 'has no notes') is still
+	//! reported and skipped, not a reason to refuse the clips that do have notes.
+	void anEmptyClipIsStillSkippedNotFatal()
+	{
+		MidiClip* notes = clipWith(0, {60});
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(192)));
+		const ControlResult done = run(QStringLiteral("note.across"), {{QStringLiteral("clips"),
+			QJsonArray{control::clipIdOf(empty), control::clipIdOf(notes)}}, {QStringLiteral("command"), QStringLiteral("note.transpose")},
+			{QStringLiteral("args"), QJsonObject{{QStringLiteral("semitones"), 2}}}});
+		QVERIFY2(done.ok, qPrintable(done.errorMessage));
+		QCOMPARE(done.result.value(QStringLiteral("edited")).toInt(), 1);
+		QCOMPARE(keysOf(notes), (QList<int>{62}));
+	}
+
+	//! A clip whose note x2 would end past MaxSongLength: note.scale refuses it (InvalidArgs).
+	MidiClip* clipThatRefusesScale()
+	{
+		auto* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(384)));
+		clip->addNote(Note(TimePos(24), TimePos(MaxSongLength - 30), 60), false);
+		clip->rearrangeAllNotes();
+		return clip;
+	}
+
+	//! Review round 2: the edit of a clip with linked copies is mirrored to the copies, which are not named
+	//! in the batch. A refused batch must put the copies back too, not only the clips it names.
+	void aRefusedBatchRestoresLinkedCopiesOutsideIt()
+	{
+		MidiClip* a = clipWith(0, {60, 62});
+		MidiClip* copy = clipWith(192, {60, 62});
+		const int group = ClipLinks::allocateGroupId();
+		a->setLinkId(group);
+		copy->setLinkId(group);
+		MidiClip* refuses = clipThatRefusesScale();
+		const QList<int> before = shapeOf(a);
+		QCOMPARE(shapeOf(copy), before);
+		ProjectJournal* journal = Engine::projectJournal();
+		const int undoDepth = journal->undoDepth();
+
+		const ControlResult done = run(QStringLiteral("note.across"),
+			scaleTwice(QJsonArray{control::clipIdOf(a), control::clipIdOf(refuses)}));
+		QCOMPARE(done.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(shapeOf(a), before);
+		QCOMPARE(shapeOf(copy), before);  // the mirrored write went back too
+		QCOMPARE(journal->undoDepth(), undoDepth);
+		QCOMPARE(copy->linkId(), group);
+
+		// Linked edits still work after the rollback: the group is intact and mirrors again.
+		QVERIFY(run(QStringLiteral("note.across"), scaleTwice(QJsonArray{control::clipIdOf(a)})).ok);
+		QVERIFY(shapeOf(a) != before);
+		QCOMPARE(shapeOf(copy), shapeOf(a));
+	}
+
+	//! Review round 2: a refusal before any clip changed has nothing to put back, and restoring the clips
+	//! anyway recreated their notes and lost which of them were selected.
+	void aRefusalBeforeAnyEditKeepsTheNoteSelection()
+	{
+		MidiClip* fits = clipWith(0, {60, 62, 64});
+		fits->notes()[1]->setSelected(true);
+		MidiClip* refuses = clipThatRefusesScale();
+		refuses->notes()[0]->setSelected(true);
+		const QList<bool> fitsSelection = selectionOf(fits);
+		QCOMPARE(fitsSelection, (QList<bool>{false, true, false}));
+		const Note* const selectedNote = fits->notes()[1];
+
+		const ControlResult done = run(QStringLiteral("note.across"),
+			scaleTwice(QJsonArray{control::clipIdOf(refuses), control::clipIdOf(fits)}));
+		QCOMPARE(done.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(selectionOf(fits), fitsSelection);
+		QCOMPARE(selectionOf(refuses), (QList<bool>{true}));
+		QVERIFY2(fits->notes()[1] == selectedNote, "the clip's notes were recreated though nothing had changed");
+	}
+
+	//! A clip that did change and is put back keeps its selection as well.
+	void aRolledBackClipKeepsItsNoteSelection()
+	{
+		MidiClip* fits = clipWith(0, {60, 62, 64});
+		fits->notes()[0]->setSelected(true);
+		fits->notes()[2]->setSelected(true);
+		MidiClip* refuses = clipThatRefusesScale();
+		const QList<int> before = shapeOf(fits);
+		const ControlResult done = run(QStringLiteral("note.across"),
+			scaleTwice(QJsonArray{control::clipIdOf(fits), control::clipIdOf(refuses)}));
+		QCOMPARE(done.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(shapeOf(fits), before);
+		QCOMPARE(selectionOf(fits), (QList<bool>{true, false, true}));
+	}
+
+	//! Review round 2: a rolled-back edit had already marked a clean project modified.
+	void aRefusedBatchLeavesTheModifiedFlagAsItWas()
+	{
+		Song* song = Engine::getSong();
+		MidiClip* fits = clipWith(0, {60, 62});
+		MidiClip* refuses = clipThatRefusesScale();
+		const QJsonArray clips{control::clipIdOf(fits), control::clipIdOf(refuses)};
+
+		song->noteProjectSaved(song->projectFileName());
+		QVERIFY(!song->isModified());
+		QCOMPARE(run(QStringLiteral("note.across"), scaleTwice(clips)).errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(!song->isModified(), "a rolled-back batch left a clean project marked modified");
+
+		song->setModified();
+		QVERIFY(song->isModified());
+		QCOMPARE(run(QStringLiteral("note.across"), scaleTwice(clips)).errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(song->isModified());  // it was modified before, and stays so
 	}
 
 	void chordStackingRejectsTheFirstKeyPastTheRange()

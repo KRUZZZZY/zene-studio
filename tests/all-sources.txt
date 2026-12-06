@@ -167,11 +167,13 @@ include/AbletonLinkSession.h
 include/AboutDialog.h
 include/Accessibility.h
 include/AccessibilityAudit.h
+include/AccessibilityReportWindow.h
 include/AccessibleCanvas.h
 include/AccessibleWidgets.h
 include/ActionGroup.h
 include/AddTrackMenu.h
 include/Appearance.h
+include/ArmedTrackRecordClips.h
 include/ArrangementEdits.h
 include/ArrangementSections.h
 include/ArrangerAids.h
@@ -258,6 +260,7 @@ include/BrowserPanel.h
 include/BrowserPeakCache.h
 include/BrowserResults.h
 include/BrowserSearch.h
+include/BrowserSearchRow.h
 include/BrowserSearchView.h
 include/BrowserTagMenu.h
 include/BufferManager.h
@@ -341,6 +344,7 @@ include/ControlMixerSupport.h
 include/ControlModulationSupport.h
 include/ControlNoteRecord.h
 include/ControlNoteShared.h
+include/ControlPathRules.h
 include/ControlProjectAssets.h
 include/ControlProjectMedia.h
 include/ControlProjectTransplant.h
@@ -384,6 +388,7 @@ include/CpuDiagnosticsDialog.h
 include/CrashReportMenu.h
 include/CrashReporter.h
 include/CrashReporterFormat.h
+include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
 include/DataFile.h
 include/DawProjectInterchange.h
@@ -519,6 +524,7 @@ include/LfoGraph.h
 include/LibraryCellAudio.h
 include/LibraryCommandMenus.h
 include/LinkAudioFollower.h
+include/LinkAudioSend.h
 include/LinkAudioStream.h
 include/LinkPeerTransport.h
 include/LinkPhaseLock.h
@@ -760,6 +766,7 @@ include/ProjectMarkers.h
 include/ProjectNotes.h
 include/ProjectRecovery.h
 include/ProjectRenderer.h
+include/ProjectRevisionUndo.h
 include/ProjectRevisions.h
 include/ProjectSection.h
 include/ProjectSectionRegistry.h
@@ -807,6 +814,7 @@ include/RetroMidiCapture.h
 include/RetroMidiCaptureSettings.h
 include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
+include/RevisionComparisonText.h
 include/RevisionTimeline.h
 include/RingBuffer.h
 include/RmsHelper.h
@@ -818,6 +826,7 @@ include/RowTableView.h
 include/RubberBandStretch.h
 include/Rubberband.h
 include/SafeStart.h
+include/SafeStartPrompt.h
 include/Sample.h
 include/SampleBuffer.h
 include/SampleBufferResample.h
@@ -1077,6 +1086,7 @@ plugins/Bitcrush/BitcrushControls.h
 plugins/CarlaBase/Carla.cpp
 plugins/CarlaBase/Carla.h
 plugins/CarlaBase/CarlaConfig/config.h
+plugins/CarlaBase/CarlaKnobCleanup.h
 plugins/CarlaBase/CarlaMidiHandoff.h
 plugins/CarlaBase/CarlaRenderBuffers.h
 plugins/CarlaBase/CarlaVst2Discovery.cpp
@@ -1590,6 +1600,7 @@ src/core/AbletonLinkBridge.cpp
 src/core/AbletonLinkSession.cpp
 src/core/AbletonLinkSessionStub.cpp
 src/core/Appearance.cpp
+src/core/ArmedTrackRecordClips.cpp
 src/core/ArrangementEdits.cpp
 src/core/ArrangementSections.cpp
 src/core/ArticulationMap.cpp
@@ -1619,6 +1630,7 @@ src/core/AutomationSwitches.cpp
 src/core/BandLimitedWave.cpp
 src/core/BatchFreeze.cpp
 src/core/BounceInPlace.cpp
+src/core/BounceOutputs.cpp
 src/core/BrowserCatalog.cpp
 src/core/BrowserFeatures.cpp
 src/core/BrowserIndex.cpp
@@ -1955,11 +1967,13 @@ src/core/ControlEventHub.cpp
 src/core/ControlExportPresetSupport.cpp
 src/core/ControlGrooveSupport.cpp
 src/core/ControlHardwareIoSupport.cpp
+src/core/ControlHistoryWalk.h
 src/core/ControlMasteringSupport.cpp
 src/core/ControlMixerSupport.cpp
 src/core/ControlModulationSupport.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlNoteShared.cpp
+src/core/ControlPathRules.cpp
 src/core/ControlProjectAssets.cpp
 src/core/ControlProjectAssetsDocument.cpp
 src/core/ControlProjectAssetsRelink.cpp
@@ -2054,8 +2068,10 @@ src/core/ControllerScript.cpp
 src/core/ControllerSurface.cpp
 src/core/CrashReporter.cpp
 src/core/CrashReporterFormat.cpp
+src/core/CrashReporterModules.cpp
 src/core/CrashReporterWindows.cpp
 src/core/DataFile.cpp
+src/core/DawProjectApplyShared.h
 src/core/DawProjectModel.cpp
 src/core/DawProjectRead.cpp
 src/core/DawProjectReadShared.h
@@ -2234,6 +2250,7 @@ src/core/ProjectKey.cpp
 src/core/ProjectMarkers.cpp
 src/core/ProjectRecovery.cpp
 src/core/ProjectRenderer.cpp
+src/core/ProjectRevisionUndo.cpp
 src/core/ProjectRevisions.cpp
 src/core/ProjectSectionRegistry.cpp
 src/core/ProjectVersion.cpp
@@ -2331,6 +2348,7 @@ src/core/StepRecorder.cpp
 src/core/StripMeters.cpp
 src/core/SurroundExport.cpp
 src/core/TakeLane.cpp
+src/core/TakeLaneLookup.cpp
 src/core/TakeLanePersistence.cpp
 src/core/TakeRecorder.cpp
 src/core/TaskCenter.cpp
@@ -2417,6 +2435,7 @@ src/core/midi/MpeExpression.cpp
 src/core/midi/MpeStreamSnapshot.cpp
 src/gui/AafImportMenu.cpp
 src/gui/AccessibilityAudit.cpp
+src/gui/AccessibilityReportWindow.cpp
 src/gui/AccessibleAnnouncements.cpp
 src/gui/AccessibleCanvas.cpp
 src/gui/AccessibleMode.cpp
@@ -2437,6 +2456,7 @@ src/gui/AudioDeviceSetupWidget.cpp
 src/gui/AutomatableModelView.cpp
 src/gui/AutomationModeMenu.cpp
 src/gui/BrowserResults.cpp
+src/gui/BrowserSearchRow.cpp
 src/gui/BrowserSearchView.cpp
 src/gui/BrowserSearchViewMedia.cpp
 src/gui/BrowserTagMenu.cpp
@@ -2572,7 +2592,9 @@ src/gui/RecordingRecoveryMenu.cpp
 src/gui/ReferenceProjectPanel.cpp
 src/gui/RenderPresetMenu.cpp
 src/gui/RenderRangeMenu.cpp
+src/gui/RevisionComparisonText.cpp
 src/gui/RowTableView.cpp
+src/gui/SafeStartPrompt.cpp
 src/gui/SampleEditorDialog.cpp
 src/gui/SampleRangeFields.cpp
 src/gui/SampleSelectionView.cpp
@@ -2826,11 +2848,13 @@ tests/src/core/AbletonLinkContextStopTest.cpp
 tests/src/core/AbletonLinkEsp32RunnerTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
+tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
 tests/src/core/AllocationProbe.cpp
 tests/src/core/AllocationProbe.h
 tests/src/core/AllocationProbeTest.cpp
 tests/src/core/AppearanceStartupTest.cpp
+tests/src/core/ArmedTrackRecordClipTest.cpp
 tests/src/core/ArrangeToolsTest.cpp
 tests/src/core/ArrangeToolsTestParts1.h
 tests/src/core/ArrangementModesTest.cpp
@@ -2865,6 +2889,7 @@ tests/src/core/AudioFileProcessorWaveViewTest.cpp
 tests/src/core/AudioJackPortRestartTest.cpp
 tests/src/core/AudioOssDeviceConfigTest.cpp
 tests/src/core/AudioOssWriteTest.cpp
+tests/src/core/AudioPortAudioInputPathTest.cpp
 tests/src/core/AudioPortsModelTest.cpp
 tests/src/core/AudioPortsTest.cpp
 tests/src/core/AudioResamplerPoolMemoryTest.cpp
@@ -2891,6 +2916,7 @@ tests/src/core/BatchFreezeTest.cpp
 tests/src/core/BenchmarkBaseline.h
 tests/src/core/BiquadSectionTest.cpp
 tests/src/core/BounceInPlaceTest.cpp
+tests/src/core/BounceOutputsTest.cpp
 tests/src/core/BrowserCatalogQueryTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
@@ -2910,6 +2936,7 @@ tests/src/core/ClipEffectsTest.cpp
 tests/src/core/ClipFadesRenderTest.cpp
 tests/src/core/ClipGainEnvelopeTest.cpp
 tests/src/core/ClipImportFileTest.cpp
+tests/src/core/ClipImportSongLimitTest.cpp
 tests/src/core/ClipJoinRippleTest.cpp
 tests/src/core/ClipLinkPersistenceTest.cpp
 tests/src/core/ClipLinkTest.cpp
@@ -2956,12 +2983,14 @@ tests/src/core/ControlNoteExpressionCommandsTest.cpp
 tests/src/core/ControlNoteNoOpUndoTest.cpp
 tests/src/core/ControlNoteScaleVerbsTest.cpp
 tests/src/core/ControlOscServerTest.cpp
+tests/src/core/ControlPathRulesTest.cpp
 tests/src/core/ControlPluginBusesTest.cpp
 tests/src/core/ControlProjectArchiveTest.cpp
 tests/src/core/ControlProjectMediaTest.cpp
 tests/src/core/ControlProjectTemplateTest.cpp
 tests/src/core/ControlRecordingRoutesTest.cpp
 tests/src/core/ControlRegistryDisplayTest.cpp
+tests/src/core/ControlRegistryFailedEditTest.cpp
 tests/src/core/ControlRegistryNestingTest.cpp
 tests/src/core/ControlRegistryObserverTest.cpp
 tests/src/core/ControlRegistryTest.cpp
@@ -2971,6 +3000,7 @@ tests/src/core/ControlResultSchemaTest.cpp
 tests/src/core/ControlRoomTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
+tests/src/core/ControlSampleGenerateArgsTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlSampleStereoTest.cpp
 tests/src/core/ControlServerDrainTest.cpp
@@ -2992,6 +3022,7 @@ tests/src/core/ControlVcaLockedEditsTest.cpp
 tests/src/core/ControlVcaNestTest.cpp
 tests/src/core/ControlVcaTestSupport.h
 tests/src/core/ControlVerbInverseTest.cpp
+tests/src/core/ControlViewMemoryNoSongTest.cpp
 tests/src/core/ControlWarpCommandsTest.cpp
 tests/src/core/ControlWasmRenderTest.cpp
 tests/src/core/ControllerConversionTest.cpp
@@ -3000,6 +3031,7 @@ tests/src/core/ControllerScriptTest.cpp
 tests/src/core/ControllerSurfaceTest.cpp
 tests/src/core/CrashReporterArmTest.cpp
 tests/src/core/CrashReporterFramesTest.cpp
+tests/src/core/CrashReporterModulesTest.cpp
 tests/src/core/CrashReporterTest.cpp
 tests/src/core/CustomAccessTest.cpp
 tests/src/core/CustomAccessTestParts1.h
@@ -3034,9 +3066,11 @@ tests/src/core/EngineRenderBenchmarkTest.cpp
 tests/src/core/EnvelopeAndLfoParametersTest.cpp
 tests/src/core/ExportDitherTest.cpp
 tests/src/core/ExportNoiseShaperTest.cpp
+tests/src/core/ExportWavDitherInterleavedTest.h
 tests/src/core/ExportWavDitherTest.cpp
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/ExternalMidiDeviceTest.cpp
+tests/src/core/FileSizeLimitTestSupport.h
 tests/src/core/FreezeRegionRepairTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
@@ -3127,11 +3161,13 @@ tests/src/core/MidiRetroCaptureTest.cpp
 tests/src/core/MidiSndioTest.cpp
 tests/src/core/MidiSurfaceInputTest.cpp
 tests/src/core/MidiTakeRecordTest.cpp
+tests/src/core/MidiTakeReplaceCostTest.cpp
 tests/src/core/MidiWinMMShortMessageTest.cpp
 tests/src/core/MidiWorkflowBindingsTest.cpp
 tests/src/core/MissingDevicesPreserveTest.cpp
 tests/src/core/MissingDevicesRound2Test.cpp
 tests/src/core/MixerAbRegressionTest.cpp
+tests/src/core/MixerAdjustGainTest.cpp
 tests/src/core/MixerBusFreezeTest.cpp
 tests/src/core/MixerChannelPanTest.cpp
 tests/src/core/MixerConcurrencyTest.cpp
@@ -3176,6 +3212,7 @@ tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/NoteRandomTest.cpp
 tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
+tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
 tests/src/core/NoteToolsValidationTest.cpp
 tests/src/core/NoteTransformTest.cpp
@@ -3209,6 +3246,7 @@ tests/src/core/PortMappingCodecTest.cpp
 tests/src/core/PortMappingOrchestratorTest.cpp
 tests/src/core/PortableSync.h
 tests/src/core/PresetBindingsTest.cpp
+tests/src/core/PreviewOutputTest.cpp
 tests/src/core/ProjectContainerEntriesTest.cpp
 tests/src/core/ProjectContainerSaveTest.cpp
 tests/src/core/ProjectContainerSaveTestParts1.h
@@ -3254,7 +3292,9 @@ tests/src/core/RemotePluginAudioPortsTest.cpp
 tests/src/core/RemotePluginClientE2ETest.cpp
 tests/src/core/RemotePluginShmFifoNoSysIpcProbe.cpp
 tests/src/core/RemotePluginShmFifoTest.cpp
+tests/src/core/RenderChildConfigTest.cpp
 tests/src/core/RenderJobQueueTest.cpp
+tests/src/core/RenderQueueFreezeRefusalTest.cpp
 tests/src/core/RenderSourceGuardTest.cpp
 tests/src/core/RenderTaskLifecycleTest.cpp
 tests/src/core/RetroAudioCaptureTest.cpp
@@ -3298,6 +3338,7 @@ tests/src/core/ScriptCommandBridgeTest.cpp
 tests/src/core/ScriptDawBindingTest.cpp
 tests/src/core/ScriptDawEffectsTest.cpp
 tests/src/core/ScriptDawModelRegistrationTest.cpp
+tests/src/core/ScriptDawModelUndoStepTest.cpp
 tests/src/core/ScriptDawPairReservationTest.cpp
 tests/src/core/ScriptDawQueueFullTest.cpp
 tests/src/core/ScriptDawRemovalUndoTest.cpp
@@ -3326,6 +3367,7 @@ tests/src/core/SessionSubSceneTest.cpp
 tests/src/core/SessionTransitionsTest.cpp
 tests/src/core/SessionTuningPublicationTest.cpp
 tests/src/core/SessionTuningTest.cpp
+tests/src/core/SettingsNoEngineTest.cpp
 tests/src/core/SidechainInputsTest.cpp
 tests/src/core/SlicerTPlayheadTest.cpp
 tests/src/core/SlideNotesTest.cpp
@@ -3333,6 +3375,7 @@ tests/src/core/SmfInterchangeRoundTripTest.cpp
 tests/src/core/SmfInterchangeTest.cpp
 tests/src/core/SmfInterchangeTestSupport.h
 tests/src/core/SmfNoteReadTest.cpp
+tests/src/core/SongEmptyLoopRangeTest.cpp
 tests/src/core/StableTrackIdsTest.cpp
 tests/src/core/StemExportTest.cpp
 tests/src/core/StemExportTestSupport.h
@@ -3412,9 +3455,13 @@ tests/src/core/WorkerAltStackTest.cpp
 tests/src/core/WriteRefusalGateTest.cpp
 tests/src/core/esp32-freertos-host/freertos/FreeRTOS.h
 tests/src/core/esp32-freertos-host/freertos/task.h
+tests/src/core/win32-iphlpapi-host/iphlpapi.h
+tests/src/core/win32-iphlpapi-host/winsock2.h
+tests/src/core/win32-iphlpapi-host/ws2tcpip.h
 tests/src/gui/AafImportMenuTest.cpp
 tests/src/gui/AccessibilityHelperTest.cpp
 tests/src/gui/AccessibilityWalkTest.cpp
+tests/src/gui/AccessibleShellSizingTest.cpp
 tests/src/gui/AgentSurfaceReportTest.cpp
 tests/src/gui/ArrangerClipboardKeysTest.cpp
 tests/src/gui/ArrangerFileDropTest.cpp
@@ -3429,15 +3476,19 @@ tests/src/gui/ArrangerTimelineTestParts4.h
 tests/src/gui/ArrangerZoomBoundTest.cpp
 tests/src/gui/ArticulationMapEditorTest.cpp
 tests/src/gui/AuHostingTest.cpp
+tests/src/gui/AudioFileProcessorViewTest.cpp
+tests/src/gui/AudioOutputNoticeTest.cpp
 tests/src/gui/AudioOutputStatusBoxTest.cpp
 tests/src/gui/AutomationClipDisconnectTest.cpp
 tests/src/gui/AutomationEditorEditingTest.cpp
 tests/src/gui/AutomationLaneChildGuiTest.cpp
+tests/src/gui/AutomationLaneUndoOrderGuiTest.cpp
 tests/src/gui/AutomationModeMenuTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp
 tests/src/gui/BitInvaderViewLengthTest.cpp
 tests/src/gui/BrowserDragUrlTest.cpp
 tests/src/gui/BrowserProjectMediaTest.cpp
+tests/src/gui/BrowserSearchRowsTest.cpp
 tests/src/gui/BrowserTagMenuTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
 tests/src/gui/CPULoadWidgetTest.cpp
@@ -3449,9 +3500,11 @@ tests/src/gui/CarlaVst2EffectTestSupport.h
 tests/src/gui/CarlaVst2HostingTest.cpp
 tests/src/gui/CarlaVst2TestSupport.h
 tests/src/gui/ChainPresetMenuTest.cpp
+tests/src/gui/ChannelPickDialogTest.cpp
 tests/src/gui/ChordProgressionPanelTest.cpp
 tests/src/gui/ClipEditsMenuTest.cpp
 tests/src/gui/ClipEffectsDialogTest.cpp
+tests/src/gui/ClipMuteRepaintTest.cpp
 tests/src/gui/ClipWaveformEditTest.cpp
 tests/src/gui/CollabPanelTest.cpp
 tests/src/gui/CommandFormTest.cpp
@@ -3478,9 +3531,11 @@ tests/src/gui/EqCurveTest.cpp
 tests/src/gui/EqFader.h
 tests/src/gui/ExportChannelsTest.cpp
 tests/src/gui/ExportProjectDialogPresetTest.cpp
+tests/src/gui/ExportProjectDialogReportTest.cpp
 tests/src/gui/ExportQualityControlsTest.cpp
 tests/src/gui/ExternalDeviceCardTest.cpp
 tests/src/gui/FeedbackModeActionTest.cpp
+tests/src/gui/FileBrowserPreviewTeardownTest.cpp
 tests/src/gui/FileRevealerTest.cpp
 tests/src/gui/FileSearchJobTest.cpp
 tests/src/gui/FolderSummaryLaneTest.cpp
@@ -3491,6 +3546,8 @@ tests/src/gui/GuiTestApplication.h
 tests/src/gui/HelpAccessTest.cpp
 tests/src/gui/HybridTrackGuiTest.cpp
 tests/src/gui/HybridTrackRoleGuiTest.cpp
+tests/src/gui/InspectorAddInsertCaptureTest.cpp
+tests/src/gui/InspectorChannelRoutingTest.cpp
 tests/src/gui/InstrumentSetupUiTest.cpp
 tests/src/gui/ItemListButtonsTest.cpp
 tests/src/gui/ItemListPanelTest.cpp
@@ -3514,12 +3571,14 @@ tests/src/gui/MenuRefusalNoticeTest.cpp
 tests/src/gui/MenuTestSupport.h
 tests/src/gui/MicrotunerScaleFileTest.cpp
 tests/src/gui/MidiClipLinkedEditTest.cpp
+tests/src/gui/MidiClipLinkedTransposeTest.cpp
 tests/src/gui/MidiClipStepMenuTest.cpp
 tests/src/gui/MidiClockMenuTest.cpp
 tests/src/gui/MidiCommandBindingsGuiTest.cpp
 tests/src/gui/MidiCompLaneGuiTest.cpp
 tests/src/gui/MidiControllerMenuTest.cpp
 tests/src/gui/MidiLearnGuiTest.cpp
+tests/src/gui/MidiLearnMenuTest.cpp
 tests/src/gui/MidiReconnectActionTest.cpp
 tests/src/gui/MidiTakeMenuTest.cpp
 tests/src/gui/MidiWorkflowBindingsGuiTest.cpp
@@ -3531,6 +3590,7 @@ tests/src/gui/MixerMeteringTest.cpp
 tests/src/gui/MixerModeVisibilityTestSupport.h
 tests/src/gui/MixerModesTest.cpp
 tests/src/gui/MixerPinnedStripsTest.cpp
+tests/src/gui/MixerPopOutFitTest.cpp
 tests/src/gui/MixerSelectionIdentityTest.cpp
 tests/src/gui/MixerSendsOnFadersTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp
@@ -3540,6 +3600,7 @@ tests/src/gui/ModularSynthViewTest.cpp
 tests/src/gui/ModulatorPanelTest.cpp
 tests/src/gui/MpeInputActionTest.cpp
 tests/src/gui/NStateButtonActivationTest.cpp
+tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/NoteBackgroundAudioTest.cpp
 tests/src/gui/NoteEditorFlTest.cpp
 tests/src/gui/NoteEditorStepInputTest.cpp
@@ -3554,6 +3615,7 @@ tests/src/gui/PatcherCanvasTest.cpp
 tests/src/gui/PerformViewTest.cpp
 tests/src/gui/PianoRollBenchmarkTest.cpp
 tests/src/gui/PianoRollRecordTest.cpp
+tests/src/gui/PianoRollUndoKeyTest.cpp
 tests/src/gui/PianoViewFocusTest.cpp
 tests/src/gui/PinConnectorTest.cpp
 tests/src/gui/PluginCompatEditorProbe.cpp
@@ -3575,7 +3637,10 @@ tests/src/gui/RenderMenuQueueTest.cpp
 tests/src/gui/RenderPresetMenuTest.cpp
 tests/src/gui/RenderRangeMenuTest.cpp
 tests/src/gui/RevisionsDocsTest.cpp
+tests/src/gui/RevisionsWorkflowTest.cpp
 tests/src/gui/RowTableViewTest.cpp
+tests/src/gui/SafeStartPromptTest.cpp
+tests/src/gui/SampleClipContextMenuTest.cpp
 tests/src/gui/SampleClipWarpModeMenuTest.cpp
 tests/src/gui/SampleEditorDialogTest.cpp
 tests/src/gui/SampleEditorDocsTest.cpp
@@ -3592,6 +3657,7 @@ tests/src/gui/SessionTuningMenuTest.cpp
 tests/src/gui/ShellFloatButtonTest.cpp
 tests/src/gui/ShellHomesTest.cpp
 tests/src/gui/ShellLayoutTest.cpp
+tests/src/gui/ShellSecondScreenTest.cpp
 tests/src/gui/ShellTest.cpp
 tests/src/gui/ShortcutsCommandsTest.cpp
 tests/src/gui/ShortcutsPageTest.cpp
@@ -3616,7 +3682,9 @@ tests/src/gui/TouchWorkspaceTest.cpp
 tests/src/gui/TrackAddRoutingTest.cpp
 tests/src/gui/TrackFolderMenuTest.cpp
 tests/src/gui/TrackGripContrastTest.cpp
+tests/src/gui/TrackHeaderOwnedDialogTest.cpp
 tests/src/gui/TrackIconsLevelBarTest.cpp
+tests/src/gui/TrackManagerCpuColumnCaptureTest.cpp
 tests/src/gui/TrackRenderMenuTest.cpp
 tests/src/gui/TrackRouteDropTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
@@ -3630,6 +3698,7 @@ tests/src/gui/VideoClipsGuiTest.cpp
 tests/src/gui/VisibilitySetMenuTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTestSupport.h
+tests/src/gui/Warp/SampleClipWarpRefusalTest.cpp
 tests/src/gui/WcagContrastTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
 tests/src/gui/WindowSelectStartupTest.cpp
@@ -3641,6 +3710,7 @@ tests/src/plugins/AudioPluginTest.cpp
 tests/src/plugins/BitInvaderAllocationTest.cpp
 tests/src/plugins/BitInvaderLoadSettingsTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
+tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaParamFloatModelTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
@@ -3731,6 +3801,7 @@ tests/src/plugins/SfzSimdGainAVXTest.cpp
 tests/src/plugins/SfzSimdHelperAlignmentTest.cpp
 tests/src/plugins/SfzTestSupport.h
 tests/src/plugins/SidInstrument.cpp
+tests/src/plugins/SlicerTSliceDetectionTest.cpp
 tests/src/plugins/SlicerTWaveformTest.cpp
 tests/src/plugins/SlicerTZoomTest.cpp
 tests/src/plugins/SyntheticAudioPlugin.cpp
@@ -3765,6 +3836,7 @@ tests/src/tracks/SampleClipSourceSwapTest.cpp
 tests/src/tracks/SampleClipStretchTest.cpp
 tests/src/tracks/SampleClipTransientRepeatSafetyTest.cpp
 tests/src/tracks/SampleClipTransientRepeatTest.cpp
+tests/src/tracks/SampleClipWarpCrossingTest.cpp
 tests/src/tracks/SampleClipWarpModesTest.cpp
 tests/src/tracks/SampleClipWarpTest.cpp
 tests/src/tracks/SampleClipWindowRemainderTest.cpp

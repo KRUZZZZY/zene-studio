@@ -219,7 +219,9 @@ void HardwareInsert::setMeasured(int measured) noexcept
 
 void HardwareInsert::process(SampleFrame* buffer, f_cnt_t frames, AudioEngine& engine) noexcept
 {
-	if (!m_settings.enabled || m_send.size() < static_cast<std::size_t>(frames)) { return; }
+	// A period that carries no frames has nothing to send and no return to take: it must not claim the
+	// ping (the click would be spent on a block nothing is played from) or write m_send[0].
+	if (!m_settings.enabled || frames == 0 || m_send.size() < static_cast<std::size_t>(frames)) { return; }
 	const sample_rate_t rate = engine.outputSampleRate();
 	invalidateMeasurementForRate(rate);
 	PingWord word = pingWord();

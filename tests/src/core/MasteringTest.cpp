@@ -230,6 +230,31 @@ private slots:
 		m_sourceMetrics = job.sourceMetrics();
 	}
 
+	//! Cluster 5125: a report is the 16-bit file's own readings, exactly - not the
+	//! float signal before encoding, whose low digits differ enough to flip a flag.
+	void reportsMeasureTheEncodedFile()
+	{
+		QCOMPARE(m_outputSettings.getBitDepth(), OutputSettings::BitDepth::Depth16Bit);
+		MasteringJob job(m_outputSettings, ProjectRenderer::ExportFileFormat::Wave,
+			m_dir.filePath(QStringLiteral("encoded")), MasteringJob::defaultCandidates());
+		QString error;
+		QVERIFY2(job.run(&error), qPrintable(error));
+		QVERIFY(!job.reports().isEmpty());
+		for (const auto& report : job.reports())
+		{
+			std::vector<SampleFrame> written;
+			sample_rate_t rate = 0;
+			QVERIFY2(readWav(report.outputFile, written, rate, &error), qPrintable(error));
+			const MasteringMetrics file = MasteringChain::measure(written, rate);
+			const MasteringMetrics& said = report.metrics;
+			QVERIFY2(said.truePeakDbtp == file.truePeakDbtp && said.integratedLufs == file.integratedLufs
+				&& said.shortTermMaxLufs == file.shortTermMaxLufs && said.crestFactorDb == file.crestFactorDb,
+				qPrintable(QStringLiteral("%1 reports %2 dBTP, %3 LUFS-I; its file measures %4, %5")
+					.arg(report.name).arg(said.truePeakDbtp, 0, 'f', 9).arg(said.integratedLufs, 0, 'f', 9)
+					.arg(file.truePeakDbtp, 0, 'f', 9).arg(file.integratedLufs, 0, 'f', 9)));
+		}
+	}
+
 	void reusingJobReportsOnlyTheCurrentRunRenderCount()
 	{
 		ProjectRenderer::resetRenderCount();

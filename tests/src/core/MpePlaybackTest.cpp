@@ -536,6 +536,99 @@ private slots:
 					.arg( wanted, 0, 'f', 4 ) ) );
 	}
 
+	//! Q050-016: an axis with no points is not in the stream at all
+	//! (include/MpeExpression.h:115-117, and the note's scalar snapshot is what
+	//! it holds), so a stream on ONE axis must compose with the captured
+	//! scalars on the others. The empty axes are not scheduled by the stream;
+	//! their snapshot leaves with the note-on, exactly as it does for a note
+	//! that carries no stream (NotePlayHandle::sendMpeExpressionMidi), and
+	//! exactly once - the stream path must not repeat it.
+	void anEmptyStreamAxisKeepsTheCapturedScalar()
+	{
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+
+		Engine::getSong()->tempoModel().setValue( 999 );
+		Engine::updateFramesPerTick();
+		const float framesPerTick = Engine::framesPerTick();
+		QVERIFY( framesPerTick > 0.f );
+		const f_cnt_t frames = m_frames * 8;
+
+		// The composed note: a pitch stream, captured pressure and timbre, and
+		// no points on either of the two other axes.
+		Note note( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+		MpeExpressionStream stream;
+		stream.setPitch( { { 1, 1200 } } );
+		note.setMpeStream( stream );
+		note.setMpeExpression( MpeNoteExpression{ 0, 64, 32 } );
+		QVERIFY( note.hasMpeStream() );
+		QVERIFY( !note.mpeStream().hasPressure() );
+		QVERIFY( !note.mpeStream().hasTimbre() );
+
+		NotePlayHandle handle( m_track, 0, frames, note, nullptr, -1,
+			NotePlayHandle::Origin::MidiClip );
+		renderBlock( &handle );
+
+		const int channel = handle.midiChannel();
+		std::fprintf( stdout, "MPE_EVIDENCE empty axis channel=%d pressure=%d@%llu(count %d) "
+			"timbre=%d@%llu(count %d) pitch=%d\n", channel,
+			probe->value( lmms::testmpe::Axis::Pressure, channel ),
+			static_cast<unsigned long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, channel ) ),
+			probe->eventCount( lmms::testmpe::Axis::Pressure, channel ),
+			probe->value( lmms::testmpe::Axis::Timbre, channel ),
+			static_cast<unsigned long long>( probe->lastOffset( lmms::testmpe::Axis::Timbre, channel ) ),
+			probe->eventCount( lmms::testmpe::Axis::Timbre, channel ),
+			probe->value( lmms::testmpe::Axis::Pitch, channel ) );
+		std::fflush( stdout );
+
+		// The captured snapshots reach the instrument with the note-on: the
+		// finding's pressure 64 and the timbre beside it, once each, at the
+		// note-on's offset 0 (the note starts at position 0).
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, channel ), 64 );
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Timbre, channel ), 32 );
+		QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, channel ), 1 );
+		QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Timbre, channel ), 1 );
+		QCOMPARE( static_cast<long long>(
+			probe->lastOffset( lmms::testmpe::Axis::Pressure, channel ) ), 0LL );
+		QCOMPARE( static_cast<long long>(
+			probe->lastOffset( lmms::testmpe::Axis::Timbre, channel ) ), 0LL );
+		// ... and the axis that does carry points is the stream's.
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Pitch, channel ), 1200 );
+
+		// The third axis, the other way round: a captured pitch bend beside a
+		// stream on another axis. A bend is applied as the note's frequency
+		// ratio (MpeExpressionStreamPlayback.cpp:128-136), so it must reach a
+		// frequency-driven instrument exactly as it does with no stream at all.
+		Note plain( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+		NotePlayHandle plainHandle( m_track, 0, frames, plain, nullptr, -1,
+			NotePlayHandle::Origin::MidiClip );
+		plainHandle.setFrequencyUpdate();
+		renderBlock( &plainHandle );
+
+		Note bent( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+		MpeExpressionStream pressureStream;
+		pressureStream.setPressure( { { 1, 100 } } );
+		bent.setMpeStream( pressureStream );
+		bent.setMpePitchCents( 1200 );
+		QVERIFY( bent.hasMpeStream() );
+		QVERIFY( !bent.mpeStream().hasPitch() );
+		NotePlayHandle bentHandle( m_track, 0, frames, bent, nullptr, -1,
+			NotePlayHandle::Origin::MidiClip );
+		bentHandle.setFrequencyUpdate();
+		renderBlock( &bentHandle );
+
+		std::fprintf( stdout, "MPE_EVIDENCE empty pitch axis plain=%.4f bent=%.4f ratio=%.4f\n",
+			plainHandle.frequency(), bentHandle.frequency(),
+			bentHandle.frequency() / plainHandle.frequency() );
+		std::fflush( stdout );
+		QVERIFY( plainHandle.frequency() > 0.f );
+		QVERIFY2( std::fabs( bentHandle.frequency() / plainHandle.frequency() - 2.0f ) < 1e-3f,
+			qPrintable( QStringLiteral( "the captured bend beside a pressure stream did not reach "
+				"the frequency: %1 Hz against %2 Hz plain (wanted 2x)" )
+				.arg( bentHandle.frequency(), 0, 'f', 4 )
+				.arg( plainHandle.frequency(), 0, 'f', 4 ) ) );
+	}
+
 	//! new-p20-84 (realtime): a period seeks to the stream points that are in
 	//! its window instead of walking every earlier point again. The counter the
 	//! LMMS_TESTING seam increments is deterministic work, not time: a history
@@ -748,6 +841,144 @@ private slots:
 		QVERIFY2( std::fabs( handle.frequency() - 2.f * applied ) < 1e-2f,
 			qPrintable( QStringLiteral( "a new mark did not apply the bend: %1 Hz, wanted %2 Hz" )
 				.arg( handle.frequency(), 0, 'f', 3 ).arg( 2.f * applied, 0, 'f', 3 ) ) );
+	}
+
+	//! new-p20-83: a stream point belongs to the period that contains the FRAME
+	//! its tick rounds to - the same frame mpeStreamPointOffset() sends it at.
+	//! The scheduler used to convert the period's frame bounds to TRUNCATED
+	//! ticks, so whenever a tick lasted longer than one period both bounds were
+	//! the same tick: the half-open window was empty, and a point at tick 0 was
+	//! not sent in the note's first period. It arrived a tick later, or not at
+	//! all, before a short note ended.
+	void tickZeroStreamPointArrivesInTheFirstPeriod()
+	{
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+
+		// The finding's condition at the slowest tempo the engine allows
+		// (include/Song.h MinTempo): one tick lasts longer than one period.
+		const int previousTempo = Engine::getSong()->tempoModel().value();
+		Engine::getSong()->tempoModel().setValue( MinTempo );
+		Engine::updateFramesPerTick();
+		const float framesPerTick = Engine::framesPerTick();
+		QVERIFY2( framesPerTick > 2.f * static_cast<float>( m_frames ),
+			qPrintable( QStringLiteral( "a tick is %1 frames and a period %2 frames: a period holds "
+				"whole ticks, so this tempo cannot show the defect" ).arg( framesPerTick ).arg( m_frames ) ) );
+
+		// The handles below live inside this scope so that every one of them is
+		// gone before the tempo is put back: NotePlayHandle::resize() reacts to a
+		// tempo change with the note still alive (NotePlayHandle.cpp:764).
+		{
+			// ---- the note's FIRST period carries its tick-zero points ----
+			const f_cnt_t frames = m_frames * 64;
+			MpeExpressionStream atZero;
+			atZero.setPitch( { { 0, 1200 } } );
+			atZero.setPressure( { { 0, 64 } } );
+			atZero.setTimbre( { { 0, 32 } } );
+			Note zeroNote( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+			zeroNote.setMpeStream( atZero );
+			NotePlayHandle zeroHandle( m_track, 0, frames, zeroNote, nullptr, -1,
+				NotePlayHandle::Origin::MidiClip );
+
+			// ONE period: the note's first.
+			renderBlock( &zeroHandle );
+			const int zeroChannel = zeroHandle.midiChannel();
+			const struct { lmms::testmpe::Axis axis; const char* name; int value; } zeroCases[] = {
+				{ lmms::testmpe::Axis::Pitch, "pitch", 1200 },
+				{ lmms::testmpe::Axis::Pressure, "pressure", 64 },
+				{ lmms::testmpe::Axis::Timbre, "timbre", 32 },
+			};
+			for( const auto& c : zeroCases )
+			{
+				std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 first period fpt=%.3f period=%u: %s=%d@%lld/%d\n",
+					framesPerTick, static_cast<unsigned>( m_frames ), c.name,
+					probe->value( c.axis, zeroChannel ),
+					static_cast<long long>( probe->lastOffset( c.axis, zeroChannel ) ),
+					probe->eventCount( c.axis, zeroChannel ) );
+			}
+			std::fflush( stdout );
+			for( const auto& c : zeroCases )
+			{
+				const int value = probe->value( c.axis, zeroChannel );
+				const int count = probe->eventCount( c.axis, zeroChannel );
+				const long long offset =
+					static_cast<long long>( probe->lastOffset( c.axis, zeroChannel ) );
+				QVERIFY2( value == c.value && count == 1 && offset == 0,
+					qPrintable( QStringLiteral( "the tick-zero %1 point did not reach the instrument in "
+						"the note's first period at frame 0, exactly once: value=%2 (wanted %3) "
+						"offset=%4 count=%5" ).arg( QLatin1String( c.name ) ).arg( value ).arg( c.value )
+						.arg( offset ).arg( count ) ) );
+			}
+
+			// ---- a point on the NEXT tick arrives in the period that holds its
+			//      frame, and in no other ----
+			MpeExpressionStream twoPoints;
+			twoPoints.setPressure( { { 0, 64 }, { 1, 100 } } );
+			Note twoNote( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+			twoNote.setMpeStream( twoPoints );
+			NotePlayHandle twoHandle( m_track, 0, frames, twoNote, nullptr, -1,
+				NotePlayHandle::Origin::MidiClip );
+
+			// Tick 1's own frame (the frame the offset math rounds it to) and the
+			// period whose frame window contains it.
+			const long long tickFrame = std::llround( framesPerTick );
+			const int tickPeriod = static_cast<int>( tickFrame / static_cast<long long>( m_frames ) );
+			const long long tickOffset = tickFrame - static_cast<long long>( tickPeriod ) * m_frames;
+			QVERIFY2( tickPeriod > 0, "tick 1 falls inside the first period: the boundary this phase "
+				"pins cannot be observed" );
+
+			for( int period = 0; period < tickPeriod; ++period )
+			{
+				renderBlock( &twoHandle );
+			}
+			const int twoChannel = twoHandle.midiChannel();
+			std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 boundary before: tick 1 frame=%lld period=%d "
+				"offset=%lld; pressure=%d@%lld count=%d\n", tickFrame, tickPeriod, tickOffset,
+				probe->value( lmms::testmpe::Axis::Pressure, twoChannel ),
+				static_cast<long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, twoChannel ) ),
+				probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ) );
+			std::fflush( stdout );
+			QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, twoChannel ), 64 );
+			QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ), 1 );
+
+			renderBlock( &twoHandle );
+			std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 boundary after: pressure=%d@%lld count=%d\n",
+				probe->value( lmms::testmpe::Axis::Pressure, twoChannel ),
+				static_cast<long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, twoChannel ) ),
+				probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ) );
+			std::fflush( stdout );
+			QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, twoChannel ), 100 );
+			QCOMPARE( static_cast<long long>(
+				probe->lastOffset( lmms::testmpe::Axis::Pressure, twoChannel ) ), tickOffset );
+			QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ), 2 );
+
+			// ---- a note SHORTER than one tick still hears its tick-zero point ----
+			const f_cnt_t shortFrames = m_frames * 4;
+			QVERIFY( static_cast<float>( shortFrames ) < framesPerTick );
+			MpeExpressionStream shortStream;
+			shortStream.setPressure( { { 0, 90 } } );
+			Note shortNote( TimePos::fromFrames( shortFrames, framesPerTick ), TimePos( 0 ), kKey );
+			shortNote.setMpeStream( shortStream );
+			NotePlayHandle shortHandle( m_track, 0, shortFrames, shortNote, nullptr, -1,
+				NotePlayHandle::Origin::MidiClip );
+			for( int period = 0; period < 4; ++period )
+			{
+				renderBlock( &shortHandle );
+			}
+			const int shortChannel = shortHandle.midiChannel();
+			std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 short note %u frames: pressure=%d@%lld count=%d\n",
+				static_cast<unsigned>( shortFrames ),
+				probe->value( lmms::testmpe::Axis::Pressure, shortChannel ),
+				static_cast<long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, shortChannel ) ),
+				probe->eventCount( lmms::testmpe::Axis::Pressure, shortChannel ) );
+			std::fflush( stdout );
+			QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, shortChannel ), 90 );
+			QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, shortChannel ), 1 );
+		}
+
+		// Leave the shared tempo model as this suite found it.
+		Engine::getSong()->tempoModel().setValue( previousTempo );
+		Engine::updateFramesPerTick();
 	}
 
 private:

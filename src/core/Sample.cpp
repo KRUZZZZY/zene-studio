@@ -106,7 +106,7 @@ bool Sample::play(SampleFrame* dst, PlaybackState* state, size_t numFrames, Loop
 	const auto sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate()) / m_buffer->sampleRate();
 	const auto freqRatio = frequency() / DefaultBaseFreq;
 	const double resampleRatio = sampleRateRatio * freqRatio * ratio;
-	state->m_resampler.setRatio(resampleRatio);
+	state->applyRatio(resampleRatio);
 
 	/*! cluster null-1: a 1:1 read is the source, not the converter's output.
 	 *

@@ -28,11 +28,14 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QComboBox>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QStyle>
+#include <QStyleOptionComboBox>
 
 #include "Accessibility.h"
 #include "ControlRegistry.h"
@@ -45,6 +48,7 @@
 #include "NoteEditor.h"
 #include "ShellChrome.h"
 #include "ShellIcons.h"
+#include "ShellOverflow.h"
 
 namespace lmms::gui
 {
@@ -127,6 +131,25 @@ QAction* checkable(QObject* owner, const QString& icon, const QString& text, con
 	return action;
 }
 
+//! The width the lane chooser needs to draw @a text whole: the box's own style supplies the frame, the
+//! padding (a stylesheet, not a token) and the dropdown arrow, which Qt takes out of the box before it
+//! draws the name (gui-1201: a fixed 84 px left 44 of them for the name and cut "Velocity" to "Velocit").
+int laneChooserWidth(QComboBox* box, const QString& text)
+{
+	QStyleOptionComboBox option;
+	option.initFrom(box);
+	option.rect = box->rect();
+	option.currentText = text;
+	const QFontMetrics metrics = box->fontMetrics();
+	return box->style()
+		->sizeFromContents(QStyle::CT_ComboBox, &option, QSize(metrics.horizontalAdvance(text), metrics.height()), box)
+		.width();
+}
+
+//! The narrowest the lane chooser gets: the width the note lanes were laid out with. A name that needs more
+//! room widens it, so no name is cut.
+constexpr int kLaneBoxWidth = 84;
+
 } // namespace
 
 QWidget* NoteEditor::buildToolbar()
@@ -149,17 +172,23 @@ QWidget* NoteEditor::buildToolbar()
 	m_clipLabel->setMaximumWidth(240);  // a long name is elided (showClipTitle), not let push the tools off
 	row->addWidget(m_clipLabel);
 	row->addSpacing(tokens::space::md);
-	addToolButtons(bar, row);
-	addGridControls(bar, row);
-	addFoldControls(bar, row);
-	addScaleButton(bar, row);
-	addNotesMenu(bar, row);
-	addViewButtons(bar, row);
+	// The controls fit themselves to the width the editor has: what does not fit goes into a More menu instead of
+	// pushing the window wider than the screen (accessible mode's 44 px targets made this row 1281 px at least).
+	auto* tools = new ShellOverflowRow(tr("More note tools"), bar);
+	tools->setLabels(false);
+	tools->setSpacing(tokens::targetSpacing(tokens::space::xxs));
+	row->addWidget(tools, 1);
+	addToolButtons(bar, tools);
+	addGridControls(bar, tools);
+	addFoldControls(bar, tools);
+	addScaleButton(bar, tools);
+	addNotesMenu(bar, tools);
+	addViewButtons(bar, tools);
 	buildLaneChooser();
 	return bar;
 }
 
-void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addToolButtons(QWidget* bar, ShellOverflowRow* row)
 {
 	// The tools, FL's letters (1..7 too).
 	m_tools = new QActionGroup(this);
@@ -174,7 +203,7 @@ void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
 		m_tools->addAction(action);
 		const NoteTool tool = choice.tool;
 		connect(action, &QAction::triggered, this, [this, tool]() { setTool(tool); });
-		row->addWidget(toolButton(bar, action));
+		row->addButton(toolButton(bar, action), 2);  // the tools hide last
 	}
 	setTool(m_state.tool);
 	// Q050-211: Step input - one key, one note (docs/NOTE-EDITOR.md §3a). It arms through the same
@@ -192,7 +221,7 @@ void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
 		const QSignalBlocker quiet(step);
 		step->setChecked(m_state.stepInput);
 	});
-	row->addWidget(toolButton(bar, step));
+	row->addButton(toolButton(bar, step), 1);
 	// Q050-211: Record - what the MIDI keyboard plays is written as it is played (docs/NOTE-EDITOR.md §3b).
 	// Armed and disarmed through the same registered command an agent calls, and the button follows a
 	// command that changes the mode from elsewhere. Step input and Record are exclusive: arming one
@@ -210,11 +239,11 @@ void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
 		const QSignalBlocker quiet(record);
 		record->setChecked(m_state.record);
 	});
-	row->addWidget(toolButton(bar, record));
+	row->addButton(toolButton(bar, record), 1);
 	row->addSpacing(tokens::space::md);
 }
 
-void NoteEditor::addGridControls(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addGridControls(QWidget* bar, ShellOverflowRow* row)
 {
 	// Grid and quantise.
 	m_gridBox = new QComboBox(bar);
@@ -232,7 +261,7 @@ void NoteEditor::addGridControls(QWidget* bar, QHBoxLayout* row)
 	});
 	connect(m_gridBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
 		[this](int index) { setGridTicks(m_gridBox->itemData(index).toInt()); });
-	row->addWidget(m_gridBox);
+	row->addFixed(m_gridBox);
 	auto* quantise = new QAction(shellicons::icon(QStringLiteral("quantize")), tr("Quantise"), this);
 	quantise->setToolTip(tr("Quantise the selected notes, or every note when none is selected, to the grid (groove.quantize)"));
 	quantise->setProperty("controlCommand", QStringLiteral("groove.quantize"));
@@ -242,11 +271,11 @@ void NoteEditor::addGridControls(QWidget* bar, QHBoxLayout* row)
 		run(QStringLiteral("groove.quantize"), {{QStringLiteral("clip"), clipId()}, {QStringLiteral("grid"), std::max(1, m_state.gridTicks)},
 			{QStringLiteral("scope"), noteScope()}});
 	});
-	row->addWidget(toolButton(bar, quantise));
+	row->addButton(toolButton(bar, quantise), 1);
 	row->addSpacing(tokens::space::md);
 }
 
-void NoteEditor::addFoldControls(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addFoldControls(QWidget* bar, ShellOverflowRow* row)
 {
 	// Fold: to the scale, or to the keys in use (both off = every key).
 	m_folds = new QActionGroup(this);
@@ -269,11 +298,11 @@ void NoteEditor::addFoldControls(QWidget* bar, QHBoxLayout* row)
 			m_state.grid.setFold(on != nullptr ? static_cast<NoteFold>(on->data().toInt()) : NoteFold::None);
 			emit stateChanged();
 		});
-		row->addWidget(toolButton(bar, action));
+		row->addButton(toolButton(bar, action));
 	}
 }
 
-void NoteEditor::addScaleButton(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addScaleButton(QWidget* bar, ShellOverflowRow* row)
 {
 	// The scale: its name, a menu of scales and roots (scale.set / scale.root_set).
 	auto* scaleButton = new ShellButton(bar);
@@ -285,18 +314,19 @@ void NoteEditor::addScaleButton(QWidget* bar, QHBoxLayout* row)
 	connect(scaleMenu, &QMenu::aboutToShow, this, [this, scaleMenu]() { fillScaleMenu(scaleMenu); });
 	m_scaleLabel = new QLabel(bar);  // kept for describe(); the button shows the same text
 	m_scaleLabel->hide();
-	connect(this, &NoteEditor::stateChanged, scaleButton, [this, scaleButton]() {
+	connect(this, &NoteEditor::stateChanged, scaleButton, [this, scaleButton, row]() {
 		const QString text = m_state.scaleName.isEmpty() ? tr("No scale") : m_state.scaleName;
 		if (text == scaleButton->text()) { return; }  // stateChanged also fires on every scroll and zoom
 		scaleButton->setText(text);
 		a11y::announce(scaleButton, tr("Scale: %1").arg(text), tr("Choose the scale and its root."));
 		scaleButton->updateGeometry();
+		row->refit();  // a longer name may need the room the last tools had
 	});
-	row->addWidget(scaleButton);
+	row->addFixed(scaleButton);
 	row->addSpacing(tokens::space::md);
 }
 
-void NoteEditor::addViewButtons(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addViewButtons(QWidget* bar, ShellOverflowRow* row)
 {
 	QAction* ghosts = checkable(this, QStringLiteral("ghost"), tr("Ghost notes"), tr("Show the track's other clips"));
 	ghosts->setChecked(m_state.ghosts);
@@ -307,15 +337,14 @@ void NoteEditor::addViewButtons(QWidget* bar, QHBoxLayout* row)
 		const QSignalBlocker quiet(ghosts);
 		ghosts->setChecked(m_state.ghosts);
 	});
-	row->addWidget(toolButton(bar, ghosts));
+	row->addButton(toolButton(bar, ghosts));
 	auto* fit = new QAction(shellicons::icon(QStringLiteral("follow")), tr("Zoom to selection"), this);
 	fit->setToolTip(tr("Fit the selected notes in view, or the whole clip when none is selected (Z)"));
 	fit->setProperty("controlCommand", QStringLiteral("window.note_editor_set"));
 	connect(fit, &QAction::triggered, this, &NoteEditor::zoomToSelection);
-	row->addWidget(toolButton(bar, fit));
+	row->addButton(toolButton(bar, fit));
 	// Theme 10: the clip's notes as an editable list (window.item_list, as Ctrl+Shift+L on the notes).
-	row->addWidget(itemlists::listButton(QStringLiteral("notes"), this, bar));
-	row->addStretch(1);
+	row->addButton(itemlists::listButton(QStringLiteral("notes"), this, bar));
 }
 
 void NoteEditor::buildLaneChooser()
@@ -338,11 +367,20 @@ void NoteEditor::buildLaneChooser()
 	}
 	m_laneBox->setMaxVisibleItems(24);
 	a11y::announce(m_laneBox, tr("Expression lane"), tr("Which per-note value, or which controller curve of the clip, the lane below the notes edits."));
-	m_laneBox->setFixedWidth(84);
 	m_laneBox->setMinimumHeight(tokens::targetSize());  // 0.5.0 Q050-141: a target a finger can hit
 	m_laneBox->setStyleSheet(QStringLiteral("QComboBox { padding: 2px 16px 2px 6px; }"));
-	// The box is as narrow as the keys; its list opens wide enough for every name, and the
-	// tooltip names the lane shown.
+	// The box is as narrow as the keys, and wide enough for the name it draws: the width follows the lane
+	// shown (gui-1201: a fixed 84 px cut "Velocity" to "Velocit" and every longer name further). The lane can
+	// change from here, from setLane/setControllerLane (which blocks this box's signals) and from a command,
+	// so the width follows the state the editor reports, not one of those paths.
+	auto fitLaneBox = [box = m_laneBox, shown = QString()]() mutable {
+		if (shown == box->currentText()) { return; }  // stateChanged also fires on every scroll and zoom
+		shown = box->currentText();
+		box->setFixedWidth(std::max(kLaneBoxWidth, laneChooserWidth(box, shown)));
+	};
+	fitLaneBox();
+	connect(this, &NoteEditor::stateChanged, m_laneBox, fitLaneBox);
+	// Its list opens wide enough for every name, and the tooltip names the lane shown.
 	m_laneBox->view()->setMinimumWidth(m_laneBox->view()->sizeHintForColumn(0) + 2 * tokens::space::md);
 	m_laneBox->setToolTip(m_laneBox->currentText());
 	connect(m_laneBox, qOverload<int>(&QComboBox::currentIndexChanged), this,

@@ -230,6 +230,7 @@ private slots:
 		m_wav = writeToneWav(m_dir.filePath("tone.wav"));
 		m_project = m_dir.filePath("roundtrip.mmp");
 		m_projectAgain = m_dir.filePath("roundtrip-again.mmp");
+		m_namedProject = m_dir.filePath("named-clip.mmp");
 		QVERIFY(QFile::exists(m_wav));
 	}
 
@@ -403,6 +404,73 @@ private slots:
 		QCOMPARE(reversedSpy.count(), 1);
 	}
 
+	//! gui-1129: the clip's NAME is authored state. The Inspector's Name row
+	//! (`src/gui/shell/InspectorPanel.cpp:385`), the arranger's accessible
+	//! description and `clip.list`'s filter all read `Clip::name()`, and
+	//! `clip.import_file` names a dropped sample after its source file
+	//! (`src/core/ControlCommandsClipImportFile.cpp:426`), so the session that
+	//! dropped kick.wav had a clip called "kick". `SampleClip::saveSettings`
+	//! wrote every placement attribute and no name, so the reopened project
+	//! showed "(untitled)" where the session had "kick".
+	//!
+	//! This slot is the QA's repro at the project boundary: name the clip, save
+	//! the project, load it back, read the name of the clip that returns.
+	void aNamedSampleClipKeepsItsNameThroughASaveAndReopen()
+	{
+		Engine::getSong()->clearProject();
+		{
+			SampleTrack track(Engine::getSong());
+			auto* clip = makeFileClip(track, m_wav);
+			clip->setName(QStringLiteral("kick"));
+			QVERIFY(Engine::getSong()->saveProjectFile(m_namedProject));
+		}
+
+		const auto saved = readWholeFile(m_namedProject);
+		QVERIFY(!saved.isEmpty());
+		QCOMPARE(attributesOf(saved, QStringLiteral("sampleclip")).value(QStringLiteral("name")),
+				 QStringLiteral("kick"));
+
+		Engine::getSong()->loadProject(m_namedProject);
+		auto* reloaded = firstSampleClip();
+		QVERIFY(reloaded != nullptr);
+		QCOMPARE(reloaded->name(), QStringLiteral("kick"));
+	}
+
+	//! gui-1129, the element rules the project round trip rests on: a named clip
+	//! writes `name`; a restore takes it back; an element written BEFORE the name
+	//! (an older project, or the journal checkpoint taken before a rename) loads
+	//! unnamed, so the rename's checkpoint is a true inverse; and a clip nobody
+	//! named writes nothing at all, which is what keeps every project saved before
+	//! this attribute byte for byte as it was (the I9 slot above pins that set).
+	void aSampleClipNameIsWrittenRestoredAndResetOnAbsence()
+	{
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeFileClip(track, m_wav);
+
+		QDomDocument doc;
+		QDomElement parent = doc.createElement(QStringLiteral("track"));
+		const QDomElement unnamed = clip->saveState(doc, parent);
+		QVERIFY2(!unnamed.hasAttribute(QStringLiteral("name")),
+				 "an unnamed clip grew a name attribute");
+
+		// Quotes and a non-ASCII character survive the XML escaping unchanged.
+		const QString authored = QStringLiteral("kick \"low\" 鼓");
+		clip->setName(authored);
+		QDomDocument doc2;
+		QDomElement parent2 = doc2.createElement(QStringLiteral("track"));
+		const QDomElement named = clip->saveState(doc2, parent2);
+		QCOMPARE(named.attribute(QStringLiteral("name")), authored);
+
+		SampleTrack otherTrack(Engine::getSong());
+		auto* reloaded = makeFileClip(otherTrack, m_wav);
+		reloaded->restoreState(named);
+		QCOMPARE(reloaded->name(), authored);
+
+		// A checkpoint from before the rename restores "unnamed", not the live name.
+		reloaded->restoreState(unnamed);
+		QVERIFY2(reloaded->name().isEmpty(), "a pre-rename checkpoint left the new name in place");
+	}
+
 	//! Luna cluster 3261: `MidiClip::loadSettings()` reset `m_steps` only when it
 	//! was exactly 0, so a project carrying a negative or astronomically large
 	//! `steps` loaded it verbatim. `MidiClipView`'s beat step-menu then evaluates
@@ -551,6 +619,9 @@ private:
 	QString m_wav;
 	QString m_project;
 	QString m_projectAgain;
+	//! gui-1129: the named-clip round trip's own file, so it never reuses a project
+	//! another slot wrote.
+	QString m_namedProject;
 	QTemporaryDir m_dir;
 
 	//! The first SampleClip in the song, in track then clip order.

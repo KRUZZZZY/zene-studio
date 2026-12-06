@@ -233,6 +233,15 @@ double LinkSyncEngine::sessionTempo() const
 
 void LinkSyncEngine::setSessionTempo(double bpm)
 {
+	// A non-finite BPM is refused before either backend is touched: std::clamp
+	// cannot constrain NaN (its comparisons are all false, so it hands the NaN
+	// back), and the value would otherwise be stored as the session tempo,
+	// published to peers and passed to lround. A refusal writes nothing - the
+	// same rule the link.set_session_tempo handler states before it calls here.
+	if (!std::isfinite(bpm))
+	{
+		return;
+	}
 	if (m_ableton != nullptr)
 	{
 		m_tempo = bpm;

@@ -28,6 +28,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <new>
 
 #include "ArrangementEdits.h"
 #include "CompSlip.h"
@@ -42,6 +44,254 @@
 
 namespace lmms
 {
+
+namespace
+{
+
+//! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6: the slab behind SamplePlayHandle::operator new.
+struct alignas(SamplePlayHandle) SlabSlot
+{
+	std::byte bytes[sizeof(SamplePlayHandle)];
+};
+
+constexpr std::size_t ChunkSlots = SamplePlayHandle::StorageChunkSlots;
+constexpr std::size_t MaxChunks = SamplePlayHandle::MaxStorageChunks;
+constexpr std::size_t MaxSlots = ChunkSlots * MaxChunks;
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "the slab's free-list head must be a lock-free atomic");
+static_assert(MaxSlots < 0xFFFFFFFFu, "a slot index plus one must fit the low half of the head");
+
+//! Chunk 0: static storage, zero-initialised - no allocation at start-up, none at run time. The page stays untouched
+//! until a slot is used.
+SlabSlot s_firstChunk[ChunkSlots];
+//! The chunks, published with release once allocated; entry 0 is constant-initialised, so it is there before main().
+std::atomic<SlabSlot*> s_chunks[MaxChunks] = {std::atomic<SlabSlot*>(s_firstChunk)};
+//! How many chunks are published. Chunks are never freed.
+std::atomic<std::uint32_t> s_chunkCount{1};
+//! Serialises growth (control-thread callers only; nothing realtime ever takes it).
+std::mutex s_growMutex;
+//! The free list's links: slot g points at s_slabNext[g], the index + 1 of the next free slot (0 ends the list).
+std::atomic<std::uint32_t> s_slabNext[MaxSlots];
+//! (tag << 32) | (index + 1) of the first free slot; 0 is empty. The tag changes on every push and pop (ABA).
+std::atomic<std::uint64_t> s_slabHead{0};
+//! The slots never handed out: [0, s_slabFresh) have been, the rest are untouched.
+std::atomic<std::uint32_t> s_slabFresh{0};
+std::atomic<std::size_t> s_inUse{0};
+//! How many SampleClips exist: each may start a handle.
+std::atomic<std::size_t> s_demand{0};
+std::atomic<bool> s_storageLow{false};
+std::atomic<std::uint64_t> s_heapBackedAllocations{0};
+std::atomic<std::uint64_t> s_storageExhaustions{0};
+
+std::size_t slabCapacity() noexcept
+{
+	return static_cast<std::size_t>(s_chunkCount.load(std::memory_order_acquire)) * ChunkSlots;
+}
+
+constexpr std::uint64_t slabHeadWith(std::uint64_t previousHead, std::uint32_t indexPlusOne) noexcept
+{
+	return (((previousHead >> 32) + 1) << 32) | indexPlusOne;
+}
+
+//! Pops a recycled slot (Treiber stack); false when none is free.
+bool popFree(std::uint32_t& index) noexcept
+{
+	std::uint64_t head = s_slabHead.load(std::memory_order_acquire);
+	for (;;)
+	{
+		const auto top = static_cast<std::uint32_t>(head & 0xFFFFFFFFu);
+		if (top == 0) { return false; }
+		const std::uint32_t link = s_slabNext[top - 1].load(std::memory_order_relaxed);
+		if (s_slabHead.compare_exchange_weak(head, slabHeadWith(head, link),
+			std::memory_order_acquire, std::memory_order_acquire))
+		{
+			index = top - 1;
+			return true;
+		}
+	}
+}
+
+//! Takes a never-used slot; false when all the published ones have been handed out. Never counts past them.
+bool takeFresh(std::uint32_t& index) noexcept
+{
+	const auto published = static_cast<std::uint32_t>(slabCapacity());
+	std::uint32_t next = s_slabFresh.load(std::memory_order_relaxed);
+	while (next < published)
+	{
+		if (s_slabFresh.compare_exchange_weak(next, next + 1, std::memory_order_relaxed))
+		{
+			index = next;
+			return true;
+		}
+	}
+	return false;
+}
+
+void pushFree(std::uint32_t index) noexcept
+{
+	std::uint64_t head = s_slabHead.load(std::memory_order_relaxed);
+	do
+	{
+		s_slabNext[index].store(static_cast<std::uint32_t>(head & 0xFFFFFFFFu), std::memory_order_relaxed);
+	}
+	while (!s_slabHead.compare_exchange_weak(head, slabHeadWith(head, index + 1),
+		std::memory_order_release, std::memory_order_relaxed));
+}
+
+//! The slot with global index @a index (chunk * ChunkSlots + slot); its chunk is published.
+SlabSlot* slotPointer(std::uint32_t index) noexcept
+{
+	return s_chunks[index / ChunkSlots].load(std::memory_order_acquire) + index % ChunkSlots;
+}
+
+//! The slot @a pointer is the exact start of; false for anything else (it is not ours).
+bool slotIndexOf(const void* pointer, std::uint32_t& index) noexcept
+{
+	const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+	const std::uint32_t count = s_chunkCount.load(std::memory_order_acquire);
+	for (std::uint32_t chunk = 0; chunk < count; ++chunk)
+	{
+		const auto base = reinterpret_cast<std::uintptr_t>(s_chunks[chunk].load(std::memory_order_acquire));
+		if (address < base || address >= base + ChunkSlots * sizeof(SlabSlot)) { continue; }
+		const std::uintptr_t offset = address - base;
+		if (offset % sizeof(SlabSlot) != 0) { return false; }
+		index = static_cast<std::uint32_t>(chunk * ChunkSlots + offset / sizeof(SlabSlot));
+		return true;
+	}
+	return false;
+}
+
+//! Asks the control thread for more storage. Two atomic stores: safe on the render thread.
+void noteStorageLow() noexcept
+{
+	s_storageLow.store(true, std::memory_order_relaxed);
+	if (AudioEngine* const engine = Engine::audioEngine()) { engine->requestPlayHandleCapacityRefresh(); }
+}
+
+//! Whether the free slots are at or below the low-water mark.
+bool slabIsLow() noexcept
+{
+	return s_inUse.load(std::memory_order_relaxed) + SamplePlayHandle::StorageLowWaterSlots >= slabCapacity();
+}
+
+//! A slab slot for an object of @a size bytes, or nullptr when it does not fit or none is free. Never the heap.
+void* takeSlot(std::size_t size) noexcept
+{
+	std::uint32_t index = 0;
+	if (size > sizeof(SlabSlot) || !(popFree(index) || takeFresh(index))) { return nullptr; }
+	s_inUse.fetch_add(1, std::memory_order_relaxed);
+	if (slabIsLow()) { noteStorageLow(); }
+	return slotPointer(index);
+}
+
+//! Adds one chunk. Control thread only: false under a RealtimeScope, at the maximum, or when the allocation fails.
+bool addChunk()
+{
+	if (RealtimeScope::isActive()) { return false; }
+	const std::lock_guard<std::mutex> lock(s_growMutex);
+	const std::uint32_t count = s_chunkCount.load(std::memory_order_relaxed);
+	if (count >= MaxChunks) { return false; }
+	// Left uninitialised on purpose: the pages are not touched until a handle is constructed in them.
+	SlabSlot* const chunk = new (std::nothrow) SlabSlot[ChunkSlots];
+	if (chunk == nullptr) { return false; }
+	s_chunks[count].store(chunk, std::memory_order_release);
+	s_chunkCount.store(count + 1, std::memory_order_release);
+	return true;
+}
+
+//! How many slots the slab should have: the demand plus the headroom, and more when the render path found it low.
+std::size_t wantedCapacity() noexcept
+{
+	std::size_t target = s_demand.load(std::memory_order_relaxed) + SamplePlayHandle::StorageHeadroomSlots;
+	const bool askedFor = s_storageLow.exchange(false, std::memory_order_relaxed);
+	if (askedFor || slabIsLow())
+	{
+		target = std::max(target, s_inUse.load(std::memory_order_relaxed)
+			+ SamplePlayHandle::StorageLowWaterSlots + ChunkSlots);
+	}
+	return std::min(target, MaxSlots);
+}
+
+} // namespace
+
+void* SamplePlayHandle::operator new(std::size_t size)
+{
+	if (void* const slot = takeSlot(size)) { return slot; }
+	s_heapBackedAllocations.fetch_add(1, std::memory_order_relaxed);
+	return ::operator new(size);
+}
+
+void* SamplePlayHandle::operator new(std::size_t size, const std::nothrow_t&) noexcept
+{
+	if (void* const slot = takeSlot(size)) { return slot; }
+	s_storageExhaustions.fetch_add(1, std::memory_order_relaxed);
+	noteStorageLow();
+	return nullptr;
+}
+
+void SamplePlayHandle::operator delete(void* pointer) noexcept
+{
+	std::uint32_t index = 0;
+	if (slotIndexOf(pointer, index))
+	{
+		s_inUse.fetch_sub(1, std::memory_order_relaxed);
+		pushFree(index);
+		return;
+	}
+	::operator delete(pointer);
+}
+
+void SamplePlayHandle::operator delete(void* pointer, const std::nothrow_t&) noexcept
+{
+	SamplePlayHandle::operator delete(pointer);
+}
+
+std::uint64_t SamplePlayHandle::heapBackedAllocations() noexcept
+{
+	return s_heapBackedAllocations.load(std::memory_order_relaxed);
+}
+
+std::uint64_t SamplePlayHandle::storageExhaustions() noexcept
+{
+	return s_storageExhaustions.load(std::memory_order_relaxed);
+}
+
+std::size_t SamplePlayHandle::storageCapacity() noexcept { return slabCapacity(); }
+
+std::size_t SamplePlayHandle::storageDemand() noexcept { return s_demand.load(std::memory_order_relaxed); }
+
+std::size_t SamplePlayHandle::storageInUse() noexcept { return s_inUse.load(std::memory_order_relaxed); }
+
+bool SamplePlayHandle::isSlabBacked() const noexcept
+{
+	std::uint32_t index = 0;
+	return slotIndexOf(this, index);
+}
+
+bool SamplePlayHandle::topUpStorageOnControlThread()
+{
+	if (RealtimeScope::isActive()) { return false; }
+	const std::size_t target = wantedCapacity();
+	bool added = false;
+	while (slabCapacity() < target && addChunk()) { added = true; }
+	return added;
+}
+
+void SamplePlayHandle::reserveClipStorage()
+{
+	s_demand.fetch_add(1, std::memory_order_relaxed);
+	if (RealtimeScope::isActive())
+	{
+		noteStorageLow();
+		return;
+	}
+	topUpStorageOnControlThread();
+}
+
+void SamplePlayHandle::releaseClipStorage() noexcept
+{
+	std::size_t demand = s_demand.load(std::memory_order_relaxed);
+	while (demand > 0 && !s_demand.compare_exchange_weak(demand, demand - 1, std::memory_order_relaxed)) {}
+}
 
 //! The WSOLA grain and search reach a pitch-keeping mode renders with
 //! (Q050-036). `PreservePitch` is the default pair the row-30 lane measured
@@ -265,9 +515,15 @@ void SamplePlayHandle::snapshotClipEdits(const SampleClip* clip, const SampleWin
 {
 	m_edits = withValidOffsetFades(clip->clipEdits(), clip->length().getTicks());
 	// The comp gate (R3.1) measures against the same span, so the span is taken
-	// for a comped clip too; a clip with neither stays on the early return.
+	// for a comped clip too; a clip with neither stays on the early return. An
+	// auditioned lane IS a comp - the schedule's own predicate
+	// (src/tracks/SampleTrack.cpp:275), and snapshotComp below - so a pass that
+	// starts mid-clip takes the offset even when no segment names the clip's
+	// lane and the clip itself is neutral: the gate's run then begins at the
+	// clip's own edge, not at wherever playback started.
 	const Track* owner = clip->getTrack();
-	const bool comped = owner != nullptr && !owner->takeLanes().segments().empty();
+	const bool comped = owner != nullptr
+		&& (!owner->takeLanes().segments().empty() || owner->takeLanes().auditionLane() >= 0);
 	// ED-177: the automatic fade (a relaxed atomic, set from the UI) applies to unedited clips too.
 	const int autoFadeMs = arrangement::autoFadeMs();
 	if (!comped && !editsOrAutoFade(autoFadeMs)) { return; }
@@ -366,61 +622,38 @@ void SamplePlayHandle::snapshotComp(const SampleClip* clip)
 	const int end = clip->endPosition().getTicks();
 	const int lane = clip->laneIndex();
 	m_comped = true;
-	m_compSpanCount = 0;
+	m_compWindow.configure(lane, start, end, fpt);
 	// Auditioning a lane (comp.audition) replaces the composite: that lane's
 	// takes sound whole and every other lane is silent.
 	if (comp.auditionLane() >= 0)
 	{
-		if (lane == comp.auditionLane())
-		{
-			m_compSpans[0] = {0, static_cast<f_cnt_t>(std::llround((end - start) * fpt))};
-			m_compSpanCount = 1;
-		}
+		if (lane == comp.auditionLane()) { m_compWindow.setWhole(static_cast<f_cnt_t>(std::llround((end - start) * fpt))); }
 		return;
 	}
 	// 0.5.0 E2: a slipped span reads the take slipped - linear clips at their own pitch (include/CompSlip.h).
 	if (m_rendersLinearly && !m_preservePitch) { m_compSlip = CompSlipReaders::create(comp, *clip, m_window.sourceIn, fpt); }
-	for (const TakeLaneSegment& segment : comp.segments())
-	{
-		if (segment.laneIndex != lane || m_compSpanCount >= MaxCompSpans) { continue; }
-		const int from = std::max(segment.beginTick, start);
-		const int to = std::min(segment.endTick, end);
-		if (to <= from) { continue; }
-		m_compSpans[static_cast<std::size_t>(m_compSpanCount++)] = {
-			static_cast<f_cnt_t>(std::llround((from - start) * fpt)),
-			static_cast<f_cnt_t>(std::llround((to - start) * fpt))};
-	}
-	// Fold contiguous spans of THIS lane for the gate. The model keeps a same-lane pair
-	// apart when their slips differ (a seam in what the take reads), but the take itself
-	// is one continuous run there: ramping at their shared tick would fade the take out
-	// and back in although its lane never changed. Genuine lane switches stay holes between
-	// runs and keep their ramps at the run's edges. In place in the fixed array: bounded,
-	// allocation-free, lock-free.
-	int kept = 0;
-	for (int i = 0; i < m_compSpanCount; ++i)
-	{
-		if (kept > 0 && m_compSpans[static_cast<std::size_t>(kept - 1)].second
-			== m_compSpans[static_cast<std::size_t>(i)].first)
-		{
-			m_compSpans[static_cast<std::size_t>(kept - 1)].second
-				= m_compSpans[static_cast<std::size_t>(i)].second;
-			continue;
-		}
-		m_compSpans[static_cast<std::size_t>(kept++)] = m_compSpans[static_cast<std::size_t>(i)];
-	}
-	m_compSpanCount = kept;
+	// The window folds contiguous same-lane spans and holds at most MaxCompSpans runs; applyComp refills it.
+	m_compModel = &comp;
+	m_compWindow.fill(comp.segments(), 0);
 }
 
-void SamplePlayHandle::applyComp(SampleFrame* buffer, f_cnt_t frames) const
+void SamplePlayHandle::applyComp(SampleFrame* buffer, f_cnt_t frames)
 {
 	const f_cnt_t base = m_envelopeStart + m_frame;
 	for (f_cnt_t f = 0; f < frames; ++f)
 	{
 		const f_cnt_t at = base + f;
+		// Refill: playback passed the last run of the window while the composite holds more. This runs on the
+		// audio thread and reads the composite the way snapshotComp already does when the handle is constructed
+		// in SampleTrack::play. Every composite mutation runs under the AudioEngine change guard
+		// (TakeLane.cpp changeLockForEdit), so it never runs mid-period. The model is owned by m_track, which
+		// play() already dereferences. It is bounded, does not allocate and does not lock, and it runs only when
+		// the composite had more runs than the window holds.
+		if (m_compModel != nullptr && m_compWindow.needsRefill(at)) { m_compWindow.fill(m_compModel->segments(), at); }
 		float gain = 0.0f;
-		for (int i = 0; i < m_compSpanCount; ++i)
+		for (int i = 0; i < m_compWindow.count(); ++i)
 		{
-			const auto [from, to] = m_compSpans[static_cast<std::size_t>(i)];
+			const auto [from, to] = m_compWindow.span(i);
 			if (at < from || at >= to) { continue; }
 			// A linear ramp over CompRampFrames at each edge of a contiguous run of this
 			// lane: a run's edges are lane switches or the comp's ends, so the crossfade is
@@ -509,12 +742,12 @@ SamplePlayHandle::~SamplePlayHandle()
 
 bool SamplePlayHandle::handOverToOwner() noexcept
 {
-	// Nothing heap-backed to hand over: the engine deletes this handle where it always did. That is every
-	// handle of every clip with no comp slip, no pre-fades and no audio loop, so the common path is untouched.
-	if (!ownsHeapBackedState()) { return false; }
 	// Off the render path the caller's delete frees immediately; deferring it buys nothing.
 	if (!RealtimeScope::isActive()) { return false; }
-	return retireSelf();
+	// Heap memory is involved - the handle's own state, or the handle itself (it is not in a slab slot): the free
+	// waits for the control thread. A slab slot's delete only pushes an index, so the engine deletes that one here.
+	if (ownsHeapBackedState() || !isSlabBacked()) { return retireSelf(); }
+	return false;
 }
 
 
@@ -580,6 +813,7 @@ void SamplePlayHandle::armPooledVoice(std::shared_ptr<const SampleBuffer> buffer
 void SamplePlayHandle::resetPooledVoice() noexcept
 {
 	m_state.reset();
+	m_spanWarpRatio = 0.0f;
 	m_sample->setBuffer(SampleBuffer::emptyBuffer());
 	m_sample->setAmplification(1.0f);
 	m_sample->setFrequency(DefaultBaseFreq);
@@ -680,11 +914,12 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 				m_volumeModel->value() / DefaultVolume } };*/
 		// SamplePlayHandle always plays the sample at its original pitch;
 		// it is used only for previews, SampleTracks and the metronome.
-		// #597: the fifth argument is the warp's rate for this period - the
+		// #597: the fifth argument of Sample::play is the warp's rate - the
 		// local source-frames-per-output-frame, as a multiple of natural
-		// playback. It is exactly 1.0 for every clip without markers and
-		// without a declared source tempo, which is the value this call
-		// already passed.
+		// playback, one call per warp segment the period crosses
+		// (renderResampled, cluster new-p8-212). It is exactly 1.0 for every
+		// clip without markers and without a declared source tempo, which is
+		// the value this call already passed.
 		//
 		// Row 30: a clip whose stretch mode is PreservePitch does NOT come
 		// through here - its rate change is rendered by the stretcher, which
@@ -699,14 +934,7 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 		}
 		else
 		{
-			const double ratio = warpRatio() / speedHere();
-			// 0.5.0 ED-029: Loop::On only for a looped clip (snapshotAudioLoop); Off, as always, for every other.
-			if (!m_sample->play(workingBuffer, &m_state, frames, m_loopMode, ratio))
-			{
-				zeroSampleFrames(workingBuffer, frames);
-			}
-			// 0.5.0 E2: the slipped spans' frames, from their slipped reads, before the comp gate runs.
-			if (m_compSlip != nullptr) { m_compSlip->render(*m_sample, workingBuffer, frames, m_envelopeStart + m_frame, ratio); }
+			renderResampled(workingBuffer, frames, 0);
 		}
 
 		/*! The clip's fade-and-gain envelope (the fade/crossfade/clip-gain wave).
@@ -750,16 +978,87 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 
 
 
-float SamplePlayHandle::warpRatio() const
+/*! cluster new-p8-212: the resample render, one `Sample::play` per warp segment.
+ *
+ *  `Sample::play` takes one ratio per call, and this used to be one call per
+ *  period with the rate of the frame the period started on - so a marker
+ *  crossed inside the period was rendered at the previous segment's speed
+ *  until the next period, and the source fell behind the timeline the handle's
+ *  length was computed from. Each span now ends where the converter reaches
+ *  the next marker; the span after it takes the new segment's ratio as a STEP
+ *  (`stepRatioOnNextPlay`), because libsamplerate would otherwise glide to it
+ *  over the whole span. The clip's own speed curve stays one value per period,
+ *  as before. A clip with fewer than two markers is one span: the call, its
+ *  ratio and its output are what they always were.
+ */
+void SamplePlayHandle::renderResampled(SampleFrame* dst, f_cnt_t frames, f_cnt_t periodOffset)
+{
+	const float speed = speedHere();
+	for (f_cnt_t done = 0; done < frames;)
+	{
+		const double position = resampledPosition();
+		const float warp = warpRatioAt(position);
+		const double ratio = warp / speed;
+		const f_cnt_t count = framesBeforeNextMarker(position, sourceSpeedFor(ratio), frames - done);
+		if (m_spanWarpRatio > 0.0f && warp != m_spanWarpRatio) { m_state.stepRatioOnNextPlay(); }
+		m_spanWarpRatio = warp;
+		// 0.5.0 ED-029: Loop::On only for a looped clip (snapshotAudioLoop); Off, as always, for every other.
+		if (!m_sample->play(dst + done, &m_state, count, m_loopMode, ratio)) { zeroSampleFrames(dst + done, count); }
+		// 0.5.0 E2: the slipped spans' frames, from their slipped reads, before the comp gate runs.
+		if (m_compSlip != nullptr)
+		{
+			m_compSlip->render(*m_sample, dst + done, count, m_envelopeStart + m_frame + periodOffset + done, ratio);
+		}
+		done += count;
+	}
+}
+
+
+f_cnt_t SamplePlayHandle::framesBeforeNextMarker(double position, double speed, f_cnt_t frames) const
+{
+	// Fewer than two markers is one rate everywhere (WarpMarkers::framesPerTickAt).
+	if (m_naturalFramesPerTick <= 0.0f || m_warp.size() < 2 || !(speed > 0.0)) { return frames; }
+	for (const WarpMarker& marker : m_warp.all())
+	{
+		const double ahead = static_cast<double>(marker.sourceFrame) - position;
+		if (ahead <= 0.0) { continue; }
+		const double outputFrames = std::ceil(ahead / speed);
+		if (outputFrames >= static_cast<double>(frames)) { return frames; }
+		return std::max<f_cnt_t>(1, static_cast<f_cnt_t>(outputFrames));
+	}
+	return frames;
+}
+
+
+double SamplePlayHandle::sourceSpeedFor(double ratio) const
+{
+	const double sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate())
+		/ static_cast<double>(m_sample->sampleRate());
+	const double freqRatio = static_cast<double>(m_sample->frequency()) / DefaultBaseFreq;
+	return ratio > 0.0 ? 1.0 / (ratio * sampleRateRatio * freqRatio) : 1.0;
+}
+
+
+double SamplePlayHandle::resampledPosition() const
+{
+	const int staged = m_state.stagedFrames();
+	return static_cast<double>(std::max(0, m_state.backwards()
+		? m_state.frameIndex() + staged : m_state.frameIndex() - staged));
+}
+
+
+
+
+float SamplePlayHandle::warpRatioAt(double position) const
 {
 	// No usable natural rate: the pre-#597 value of this argument, unchanged.
 	if (m_naturalFramesPerTick <= 0.0f) { return 1.0f; }
 
-	// The rate that governs from the source frame this period starts on. The
-	// render has to pick one rate per period because `Sample::play` takes one
-	// ratio per call; segments are half-open to the right, so a rate change
-	// takes effect at the marker, and within a segment it is exact.
-	const auto frame = std::clamp(static_cast<f_cnt_t>(std::max(0, m_state.frameIndex())),
+	// The rate that governs from `position`. Segments are half-open to the
+	// right, so a rate change takes effect at the marker; the renders split
+	// their periods there (framesBeforeNextMarker), so within a segment the
+	// rate is exact.
+	const auto frame = std::clamp(static_cast<f_cnt_t>(std::max(0.0, std::floor(position))),
 		m_window.sourceIn, m_window.sourceOut);
 	const auto rate = m_warp.framesPerTickAt(frame, m_baseFramesPerTick);
 	if (rate <= 0.0f) { return 1.0f; }
@@ -822,29 +1121,7 @@ void SamplePlayHandle::renderPreservingPitch(SampleFrame* dst, f_cnt_t frames)
 	}
 	const SampleFrame* window = source + static_cast<std::ptrdiff_t>(m_window.sourceIn);
 
-	/*! source frames consumed per output frame.
-	 *
-	 *  `warpRatio()` is `natural / rate` (the converter ratio, output frames
-	 *  per input frame), and the clip's own speed curve (ED-152 / ED-179)
-	 *  divides into it exactly as `play()` divides it into the resample path's
-	 *  ratio (`warpRatio() / speedHere()`), so its reciprocal is the speed the
-	 *  mapping AND the clip's speed edits ask for in source frames per output
-	 *  frame. The sample's own rate ratio and its tuning divide into it exactly
-	 *  as they multiply into the resampler's ratio - the two modes therefore
-	 *  consume the source identically and the difference between them is only
-	 *  the waveform. */
-	const double sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate())
-		/ static_cast<double>(m_sample->sampleRate());
-	const double freqRatio = static_cast<double>(m_sample->frequency()) / DefaultBaseFreq;
-	const double converterRatio = static_cast<double>(warpRatio()) / static_cast<double>(speedHere());
-	const double speed = converterRatio > 0.0
-		? 1.0 / (converterRatio * sampleRateRatio * freqRatio)
-		: 1.0;
-
-	// Owner decision 12: the same speed, the same window, a different stretcher.
-	const f_cnt_t written = m_rubberBand != nullptr
-		? m_rubberBand->render(window, windowFrames, dst, frames, speed)
-		: m_stretcher.process(window, windowFrames, dst, frames, speed);
+	const f_cnt_t written = renderStretchedSpans(window, windowFrames, dst, frames);
 	// The clip's own gain, as Sample::render applies it on the resample path. The
 	// stretcher input stays raw, so this one multiply serves WSOLA and Rubber Band
 	// alike; only the rendered frames are scaled, the zero-filled tail is untouched.
@@ -861,6 +1138,39 @@ void SamplePlayHandle::renderPreservingPitch(SampleFrame* dst, f_cnt_t frames)
 		? m_rubberBand->sourcePosition() : m_stretcher.sourcePosition();
 	m_state.setFrameIndex(static_cast<int>(m_window.sourceIn
 		+ static_cast<f_cnt_t>(std::llround(sourcePosition))));
+}
+
+
+/*! The stretcher's spans for one render, split at every warp marker crossed
+ *  (cluster new-p8-212) exactly as the resample path splits its own; the
+ *  stretcher's cursor is exact, so the span ends on the marker.
+ *
+ *  Source frames consumed per output frame: `warpRatioAt()` is `natural / rate`
+ *  (the converter ratio, output frames per input frame), and the clip's own
+ *  speed curve (ED-152 / ED-179) divides into it exactly as the resample path
+ *  divides it into its ratio, so `sourceSpeedFor` of that quotient - its
+ *  reciprocal with the sample's own rate ratio and tuning - is the speed the
+ *  mapping AND the clip's speed edits ask for. The two modes therefore consume
+ *  the source identically and differ only in the waveform.
+ */
+f_cnt_t SamplePlayHandle::renderStretchedSpans(const SampleFrame* window, f_cnt_t windowFrames,
+	SampleFrame* dst, f_cnt_t frames)
+{
+	const double speedCurve = static_cast<double>(speedHere());
+	for (f_cnt_t done = 0; done < frames;)
+	{
+		const double cursor = m_rubberBand != nullptr ? m_rubberBand->sourcePosition() : m_stretcher.sourcePosition();
+		const double position = static_cast<double>(m_window.sourceIn) + cursor;
+		const double speed = sourceSpeedFor(static_cast<double>(warpRatioAt(position)) / speedCurve);
+		const f_cnt_t count = framesBeforeNextMarker(position, speed, frames - done);
+		// Owner decision 12: the same speed, the same window, a different stretcher.
+		const f_cnt_t written = m_rubberBand != nullptr
+			? m_rubberBand->render(window, windowFrames, dst + done, count, speed)
+			: m_stretcher.process(window, windowFrames, dst + done, count, speed);
+		if (written < count) { return done + written; }
+		done += count;
+	}
+	return frames;
 }
 
 
@@ -893,8 +1203,8 @@ void SamplePlayHandle::advanceSourceSilently(f_cnt_t frames)
 		}
 		return;
 	}
-	// One ratio for the period, exactly as the audible branch takes one per `Sample::play` call.
-	const double ratio = warpRatio() / speedHere();
+	// The audible branch's renders, split at the same warp markers (cluster new-p8-212): the
+	// frames are discarded, so they only have to leave the state where the read after them starts.
 	for (f_cnt_t done = 0; done < frames;)
 	{
 		const f_cnt_t count = std::min<f_cnt_t>(frames - done, DEFAULT_BUFFER_SIZE);
@@ -905,18 +1215,8 @@ void SamplePlayHandle::advanceSourceSilently(f_cnt_t frames)
 		}
 		else
 		{
-			// The return value only decides whether the block ended early; the frames are
-			// discarded either way, so it just has to leave the state where the read after
-			// it starts.
-			if (!m_sample->play(chunk, &m_state, count, m_loopMode, ratio))
-			{
-				zeroSampleFrames(chunk, count);
-			}
-			// 0.5.0 E2: the slipped spans' readers keep step with the handle's own read.
-			if (m_compSlip != nullptr)
-			{
-				m_compSlip->render(*m_sample, chunk, count, m_envelopeStart + m_frame + done, ratio);
-			}
+			// 0.5.0 E2: renderResampled keeps the slipped spans' readers in step with the handle's own read.
+			renderResampled(chunk, count, done);
 		}
 		done += count;
 	}

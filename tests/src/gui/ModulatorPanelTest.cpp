@@ -431,6 +431,30 @@ private slots:
 		}
 		QVERIFY2(said.contains(QStringLiteral("full")), qPrintable(said));
 	}
+
+	// gui-1129: the panel is a window of its own, and in a session whose windows carry no decoration
+	// (the sweep's XWayland desktop) nothing in it ended it - the layout had no Close control at all,
+	// so the only way out was a key the window did not get. Close ends it even with nothing selected,
+	// when every command button is off.
+	void thePanelHasACloseControlWhicheverModulatorIsSelected()
+	{
+		ModulatorPanel panel;
+		auto* closeButton = panel.findChild<QPushButton*>(QStringLiteral("closeModulatorPanel"));
+		QVERIFY2(closeButton != nullptr, "the Modulators panel offers no Close control");
+		panel.selectModulator(-1);
+		QVERIFY(closeButton->isEnabled());
+		panel.show();
+		QVERIFY(panel.isVisible());
+
+		QTest::mouseClick(closeButton, Qt::LeftButton);
+		QVERIFY(!panel.isVisible());
+
+		// The keyboard ends it too (QDialog's own Escape), so no pointer is needed to dismiss it.
+		panel.show();
+		QVERIFY(panel.isVisible());
+		QTest::keyClick(&panel, Qt::Key_Escape);
+		QVERIFY(!panel.isVisible());
+	}
 };
 
 QTEST_MAIN(ModulatorPanelTest)

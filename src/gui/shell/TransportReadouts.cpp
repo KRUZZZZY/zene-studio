@@ -27,6 +27,7 @@
 #include <cmath>
 
 #include <QActionGroup>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QJsonObject>
 #include <QKeyEvent>
@@ -118,10 +119,15 @@ void ReadoutField::refresh()
 
 QSize ReadoutField::sizeHint() const
 {
-	const QFontMetrics value(tokens::font(tokens::TextRole::Display));
-	const QFontMetrics caption(tokens::font(tokens::TextRole::Caption));
-	const int w = std::max(value.horizontalAdvance(m_value.isEmpty() ? QStringLiteral("000") : m_value),
-		caption.horizontalAdvance(m_caption.toUpper()) + 2);
+	// The text engine measures a laid-out string with a fractional advance while QFontMetrics hands back whole
+	// pixels, so a hint built from the integer leaves the field a fraction short of its own value - and the paint
+	// asks elidedText for that room and gets "Overd..." for "Overdub" (gui-1201: the main transport's Rec mode at
+	// first sight, the default project's 98 px field). Reserve the exact advance, rounded up, and both fit.
+	const QFontMetricsF value(tokens::font(tokens::TextRole::Display));
+	const QFontMetricsF caption(tokens::font(tokens::TextRole::Caption));
+	const int w = std::max(static_cast<int>(std::ceil(value.horizontalAdvance(m_value.isEmpty()
+			? QStringLiteral("000") : m_value))),
+		static_cast<int>(std::ceil(caption.horizontalAdvance(m_caption.toUpper()))) + 2);
 	return {w + 2 * tokens::space::md, tokens::size::headerHeight - 2 * tokens::space::sm};
 }
 
@@ -145,11 +151,13 @@ void ReadoutField::paintEvent(QPaintEvent*)
 	p.setFont(tokens::font(tokens::TextRole::Caption));
 	p.setPen(pal.textMuted);
 	p.drawText(QRect(inner.left(), inner.top(), inner.width(), kCaptionHeight), Qt::AlignLeft | Qt::AlignVCenter,
-		m_caption.toUpper());
+		p.fontMetrics().elidedText(m_caption.toUpper(), Qt::ElideRight, inner.width()));
 	p.setFont(tokens::font(tokens::TextRole::Display));
 	p.setPen(pal.text);
+	// A caption or value too long for a field the layout gave less than its sizeHint ends in an ellipsis, never
+	// a silent cut (ComboBox's rule for a value); the whole value stays readable in the accessible description.
 	p.drawText(QRect(inner.left(), inner.top() + kCaptionHeight, inner.width(), inner.height() - kCaptionHeight),
-		Qt::AlignLeft | Qt::AlignVCenter, m_value);
+		Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(m_value, Qt::ElideRight, inner.width()));
 }
 
 void ReadoutField::mousePressEvent(QMouseEvent* event)

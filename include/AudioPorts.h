@@ -428,6 +428,17 @@ inline void AudioPortsRouter<settings>::send(
 	requires (!settings.interleaved)
 {
 	assert(m_ap->in().channelCount() != DynamicChannelCount);
+
+	// new-p14-405: clear the whole buffer before the zero-input guard below. An in-place processor
+	// reads its input from this same buffer, and a dynamic port layout can drop the runtime input
+	// count to zero while the outputs stay - the guard would then hand the processor the block routed
+	// last period instead of silence. The clear is bounded by the buffer's channel count, not by the
+	// runtime input count, because an in-place buffer is max(inputs, outputs) channels wide.
+	for (ch_cnt_t outChannel = 0; outChannel < out.channels(); ++outChannel)
+	{
+		std::fill_n(out.bufferPtr(outChannel), out.frames(), SampleT{});
+	}
+
 	if (m_ap->in().channelCount() == 0) { return; }
 
 	// Ignore all unused track channels for better performance
@@ -439,9 +450,6 @@ inline void AudioPortsRouter<settings>::send(
 	for (ch_cnt_t outChannel = 0; outChannel < out.channels(); ++outChannel)
 	{
 		SampleT* outPtr = out.bufferPtr(outChannel);
-
-		// Zero the output buffer
-		std::fill_n(outPtr, out.frames(), SampleT{});
 
 		for (std::uint8_t inChannelPairIdx = 0; inChannelPairIdx < inSizeConstrained; ++inChannelPairIdx)
 		{

@@ -220,7 +220,11 @@ ControlResult chainCopy(const QJsonObject& args)
 		if (replace)
 		{
 			const std::vector<Effect*> existing = to.chain->effects();  // a copy: the removal changes the chain's list
-			removeDevicesRecorded(destinationResolver(oneArgs), existing);
+			// Devices the journal would not record a removal for stay: copying over them would leave a chain no undo restores.
+			if (removeDevicesRecorded(destinationResolver(oneArgs), existing) < static_cast<int>(existing.size()))
+			{
+				return Copied{{}, QStringLiteral("the undo journal is not recording, so the devices on %1 were not all replaced").arg(to.id)};
+			}
 		}
 		ControlResult why;
 		const QJsonArray ids = recreateDevices(destinationResolver(oneArgs), states, -1, &why);

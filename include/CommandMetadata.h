@@ -50,6 +50,12 @@ LMMS_EXPORT QString commandName(const QString& id);
 LMMS_EXPORT QString commandCategory(const QString& id);
 //! The registered command's whole description (empty for an unknown id).
 LMMS_EXPORT QString commandDescription(const QString& id);
+//! The same description as the forms and the palette say it: the registry's own words with Markdown code
+//! spans and prose snake_case words said the way a musician reads them, and the commands whose description
+//! is written in the script's terms - an argument key a person never types, the id of the command that
+//! follows on - replaced by the names the launcher's menus carry. `control.commands_list`, MCP and the help
+//! centre keep the registry text.
+LMMS_EXPORT QString commandDescriptionInWords(const QString& id);
 
 //! True when running @a id leaves no automatic undo step: the reversibility table classes it
 //! irreversible, or its recorded state is a manual fallback only (SPEC A16).
@@ -91,6 +97,10 @@ LMMS_EXPORT QString pathRoleText(PathRole role);
 LMMS_EXPORT QString choiceLabel(const QJsonValue& value);
 //! A value as a sentence-reader sees it (a whole number in full, a list as "a, b").
 LMMS_EXPORT QString valueText(const QJsonValue& value);
+//! A percentage as the interface reads one: one decimal place ("0.1", "42.5"), never the round-trip digits
+//! of a measured float ("0.1151963472366333"). The "%" a key's unit names is the caller's to add, so a
+//! column titled "CPU (%)" keeps it in the title.
+LMMS_EXPORT QString percentText(double percent);
 //! A command's result as lines of "Label: value" (at most @a maxLines, then "..."), the form's
 //! and the floating message's reading of it instead of raw JSON.
 LMMS_EXPORT QString resultSummary(const QJsonObject& result, int maxLines = 24);

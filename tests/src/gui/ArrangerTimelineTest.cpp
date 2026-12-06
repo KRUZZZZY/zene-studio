@@ -53,6 +53,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QScrollBar>
+#include <QStyleHints>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -102,6 +103,7 @@
 #include "TimeLineWidget.h"
 #include "Track.h"
 #include "TrackView.h"
+#include "TransportReadouts.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -146,6 +148,57 @@ ClipView* viewOf(const Clip* clip)
 	return nullptr;
 }
 
+//! gui-1201: a plain left drag on the ruler from @a from to @a to, as one press, one move and one release.
+void dragOnRuler(QWidget* ruler, const QPoint& from, const QPoint& to)
+{
+	QTest::mousePress(ruler, Qt::LeftButton, Qt::NoModifier, from);
+	QMouseEvent move(QEvent::MouseMove, QPointF(to), QPointF(ruler->mapToGlobal(to)), Qt::NoButton,
+		Qt::LeftButton, Qt::NoModifier);
+	QCoreApplication::sendEvent(ruler, &move);
+	QTest::mouseRelease(ruler, Qt::LeftButton, Qt::NoModifier, to);
+}
+
+//! gui-1201: a case that moves the loop brace puts the one-bar default back on the way out, whatever it
+//! asserted: the suite shares one Song and init() leaves the timeline's loop points alone.
+struct OneBarLoopAtExit
+{
+	Timeline& timeline;
+	~OneBarLoopAtExit()
+	{
+		timeline.setLoopPoints(TimePos(0), TimePos(TimePos::ticksPerBar()));
+		timeline.setLoopEnabled(false);
+	}
+};
+
+//! Counts the paint events one widget receives: a lane that shows a new tempo had to be repainted to show it.
+class PaintCounter final : public QObject
+{
+public:
+	explicit PaintCounter(QObject* parent = nullptr) : QObject(parent) {}
+
+	void reset() { m_count = 0; }
+	int count() const { return m_count; }
+
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() == QEvent::Paint) { ++m_count; }
+		return QObject::eventFilter(watched, event);
+	}
+
+private:
+	int m_count = 0;
+};
+
+/*! Delivers the repaint requests queued for @a widget and its window, and nothing else: no timer fires and no
+ *  other event-loop turn runs, so @a widget paints here only when it was itself asked to repaint. The chord
+ *  lane's poll is what else can ask (ArrangerRulerLanes::followChordTrack): delivering what it queued before a
+ *  measurement keeps it out of it. */
+void deliverQueuedRepaints(QWidget* widget)
+{
+	QCoreApplication::sendPostedEvents(widget, QEvent::UpdateRequest);
+	QCoreApplication::sendPostedEvents(widget->window(), QEvent::UpdateRequest);
+}
+
 } // namespace
 
 class TestTrackLabel final : public TrackLabelButton
@@ -186,6 +239,10 @@ private slots:
 
 	void theRulerHasALaneEachUnderTheBarRuler();
 
+	//! gui-1129: the tempo lane draws the song's tempo when it is painted, so a tempo change has to repaint it -
+	//! the lane kept the old tempo until an unrelated interaction repainted the arranger.
+	void aTempoChangeRepaintsTheTempoLane();
+
 	//! The numbered bar ruler, not the lanes, is what a click seeks on, so it has to be a band of its own with
 	//! a usable height: listed once in the song editor's layout, and clicked near bar 3 it puts the play position
 	//! there, and a drag along it follows the pointer.
@@ -195,6 +252,21 @@ private slots:
 	//! the column used to give it no height and its bar numbers and loop brace were not visible or clickable.
 	//! Checked with no test-side resize (the punch-band test below resizes the ruler itself to get a height).
 	void theRulerHasAUsableLayoutHeight();
+
+	//! gui-1201: the loop brace takes a plain drag on either edge (owner 2026-10-29), but at the minimum zoom a
+	//! one-bar brace is 4 px wide: its two 6 px handles covered each other and the ruler's first bars, so a press
+	//! there edited the loop instead of seeking and playback started from the old position. A press on a brace too
+	//! narrow for its handles to stand apart is a seek, and the arrangement playhead and the transport both move.
+	void aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace();
+
+	//! The other side of gui-1201: a brace with room for its two handles still takes that plain drag, disabled or
+	//! not, so the fix is only about a brace too narrow to aim an edge at.
+	void aLoopBraceWideEnoughKeepsItsPlainDrag();
+
+	//! gui-1201, the round-1 review: a brace NARROWER than its two handles keeps that plain edge drag too - a
+	//! drag still moves the loop, and it does so with the loop enabled as well - while a click there (a press
+	//! with no drag) seeks. Both edges are driven, because at that width the begin's handle reaches over the end.
+	void aNarrowLoopBraceStillMovesUnderAPlainDrag();
 
 	//! 0.5.0 E23: the chord track has a lane under Tempo - it takes room only while the chord track holds a
 	//! chord, follows a chord set and an undo without a signal, and a click on a chord seeks there.

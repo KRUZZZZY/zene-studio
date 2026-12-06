@@ -1834,6 +1834,7 @@ void AudioEngine::topUpPlayHandleCapacityOnControlThread()
 		return;
 	}
 
+	SamplePlayHandle::topUpStorageOnControlThread();
 	const auto renderLock = requestChangesGuard();
 	if (m_playHandleCapacityLow.exchange(false, std::memory_order_relaxed))
 	{

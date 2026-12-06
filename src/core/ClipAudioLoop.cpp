@@ -39,8 +39,14 @@ namespace lmms
 namespace
 {
 
-//! The clip's Sample, read only (SampleClip has no const accessor).
-const Sample& sampleOf(const SampleClip& clip) { return const_cast<SampleClip&>(clip).sample(); }
+/*! Whether @a frames source frames from @a start lie inside the clip's trimmed window [sourceIn, sourceOut): a loop
+ *  outside it would play audio the trim excluded. The window never exceeds the buffer, so this also bounds the loop by
+ *  the file. Both operands are 64-bit (frames is at most f_cnt_t's range), so the sum cannot overflow. */
+bool insideWindow(const SampleClip& clip, std::int64_t start, std::int64_t frames)
+{
+	const SampleWindow own = clip.sampleWindow();
+	return start >= static_cast<std::int64_t>(own.sourceIn) && start + frames <= static_cast<std::int64_t>(own.sourceOut);
+}
 
 bool comped(const SampleClip& clip)
 {
@@ -80,7 +86,7 @@ bool engaged(const SampleClip& clip)
 {
 	const ClipEdits& edits = clip.clipEdits();
 	if (!edits.hasAudioLoop() || !refusal(clip).isEmpty() || comped(clip)) { return false; }
-	return edits.audioLoopStart + edits.audioLoopFrames <= static_cast<std::int64_t>(sampleOf(clip).sampleSize());
+	return insideWindow(clip, edits.audioLoopStart, edits.audioLoopFrames);
 }
 
 std::int64_t elapsedFrames(const SampleClip& clip, TimePos at)
@@ -116,18 +122,18 @@ bool withLoop(const SampleClip& clip, int startTicks, int lengthTicks, ClipEdits
 		edits->audioLoopFrames = 0;
 		return true;
 	}
-	const std::int64_t start = static_cast<std::int64_t>(clip.sampleWindow().sourceIn) + framesFor(clip, startTicks);
+	const SampleWindow own = clip.sampleWindow();
+	const std::int64_t start = static_cast<std::int64_t>(own.sourceIn) + framesFor(clip, startTicks);
 	const std::int64_t frames = framesFor(clip, lengthTicks);
-	const auto size = static_cast<std::int64_t>(sampleOf(clip).sampleSize());
-	if (start < 0)
+	if (start < static_cast<std::int64_t>(own.sourceIn))
 	{
 		*error = QStringLiteral("a loop starting %1 ticks from the clip's start falls before its audio").arg(startTicks);
 		return false;
 	}
-	if (frames <= 0 || start + frames > size)
+	if (frames <= 0 || !insideWindow(clip, start, frames))
 	{
 		*error = QStringLiteral("a loop of %1 ticks from %2 ticks after the clip's start runs past the end of its audio "
-			"(%3 source frames)").arg(lengthTicks).arg(startTicks).arg(size);
+			"(%3 source frames)").arg(lengthTicks).arg(startTicks).arg(own.sourceOut);
 		return false;
 	}
 	edits->audioLoopStart = start;

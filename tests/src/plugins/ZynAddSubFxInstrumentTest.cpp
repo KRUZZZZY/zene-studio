@@ -359,6 +359,45 @@ private slots:
 			"the note started in the block after the one it was scheduled on");
 	}
 
+	//! Whether both planes hold nothing but zeros.
+	static bool isSilent(const std::array<std::vector<float>, 2>& planes)
+	{
+		for (const auto& plane : planes)
+		{
+			for (const float sample : plane)
+			{
+				if (sample != 0.f) { return false; }
+			}
+		}
+		return true;
+	}
+
+	//! A period that is too large to render is silence, and the events scheduled for it do not
+	//! survive into the next period: they were due in a period that never played, so keeping them
+	//! applies them later at frames that belong to another period.
+	void anOversizedPeriodDropsItsScheduledEvents()
+	{
+		InstrumentTrack track{Engine::getSong()};
+		TestInstrument instrument{&track};
+
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+
+		// The reference: one period of this instrument, with nothing scheduled.
+		const auto reference = renderPeriod(instrument, frames);
+
+		// A note due 128 frames into the next period, which is rendered at twice the configured
+		// transport size: the guard renders it as silence instead of overrunning the planes.
+		QVERIFY(instrument.handleMidiEvent(MidiEvent{MidiNoteOn, 0, 60, 100}, TimePos(), 128));
+		const auto oversized = renderPeriod(instrument, 2 * frames);
+		QVERIFY2(isSilent(oversized), "the oversized period was not rendered as silence");
+
+		// The period after it is the reference again: the note was due in the period that was not
+		// rendered, so it is gone, not applied at the start of this one.
+		const auto after = renderPeriod(instrument, frames);
+		QVERIFY2(sameSamples(reference, after, 0, frames),
+			"a note scheduled for the oversized period was applied in the next period");
+	}
+
 	//! Runs the host's audio entry point for one period: the lock attempt, the drain and the render.
 	static void playPeriod(TestInstrument& instrument)
 	{

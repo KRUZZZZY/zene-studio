@@ -89,7 +89,7 @@ NotePlayHandle::NotePlayHandle( InstrumentTrack* instrumentTrack,
 	lock();
 	if( hasParent() == false )
 	{
-		m_baseDetuning = new BaseDetuning(detuning().get());
+		m_baseDetuning = &m_ownBaseDetuning.emplace(detuning().get());
 		m_instrumentTrack->m_processHandles.push_back( this );
 	}
 	else
@@ -149,7 +149,6 @@ NotePlayHandle::~NotePlayHandle()
 
 	if( hasParent() == false )
 	{
-		delete m_baseDetuning;
 		m_instrumentTrack->m_processHandles.removeAll( this );
 	}
 	else
@@ -800,6 +799,9 @@ std::atomic<std::uint64_t> NotePlayHandle::s_generationCounter{0};
 
 void NotePlayHandleManager::init()
 {
+	// Created here on the control thread so the first note does not allocate it on the render thread.
+	SessionTuning::instance();
+
 	s_available = new NotePlayHandle*[INITIAL_NPH_CACHE];
 
 	auto n = static_cast<NotePlayHandle *>(std::malloc(sizeof(NotePlayHandle) * INITIAL_NPH_CACHE));

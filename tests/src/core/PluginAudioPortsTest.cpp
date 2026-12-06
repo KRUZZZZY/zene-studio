@@ -90,9 +90,22 @@ constexpr auto DynamicPlanar = AudioPortsSettings{
 	.buffered = true,
 };
 
+//! Dynamic-channel-count planar in-place processor. Its in-place view is `max(in, out)` channels
+//! wide, so the buffer `send()` writes is also the buffer the processor reads - even when the
+//! runtime input count drops to zero.
+constexpr auto DynamicInplacePlanar = AudioPortsSettings{
+	.kind = AudioDataKind::F32,
+	.interleaved = false,
+	.inputs = DynamicChannelCount,
+	.outputs = DynamicChannelCount,
+	.inplace = true,
+	.buffered = true,
+};
+
 static_assert(Validate<MonoInplace>{}(), "test settings must be valid");
 static_assert(Validate<QuadInplace>{}(), "test settings must be valid");
 static_assert(Validate<DynamicPlanar>{}(), "test settings must be valid");
+static_assert(Validate<DynamicInplacePlanar>{}(), "test settings must be valid");
 
 using InterleavedStereoPorts = PluginAudioPorts<InterleavedStereo>;
 
@@ -373,6 +386,68 @@ private slots:
 		QCOMPARE(input.channels(), ch_cnt_t{2});
 		QCOMPARE(output.channels(), ch_cnt_t{2});
 		QCOMPARE(input.frames(), Engine::audioEngine()->framesPerPeriod());
+	}
+
+	//! Cluster new-p14-405: a dynamic in-place processor that loses all of its inputs must see
+	//! silence, not the block that was routed before. `send()` cleared its in-place buffer only
+	//! after the zero-input guard, so the processor read the previous block's samples.
+	void dynamicInplaceZeroInputClearsProcessorInput()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(frames > 0);
+
+		PluginAudioPorts<DynamicInplacePlanar> ports{false};
+		ports.setChannelCounts(2, 2);
+		ports.init();
+		QCOMPARE(ports.active(), true);
+		QCOMPARE(ports.in().channelCount(), ch_cnt_t{2});
+		QCOMPARE(ports.out().channelCount(), ch_cnt_t{2});
+
+		// Track channel 0 (left) drives processor channel 0, track channel 1 (right) drives
+		// processor channel 1.
+		ports.in().setPin(0, 0, true);
+		ports.in().setPin(1, 1, true);
+
+		constexpr auto level = 0.5f;
+		TestBus firstBus{frames};
+		firstBus.setAll(level, level);
+
+		std::array<float, 2> seen{-1.0f, -1.0f};
+		auto router = ports.getRouter();
+		const auto firstStatus = router.process(firstBus.audioBus(), [&](auto inOut) {
+			seen[0] = inOut.sample(0, 0);
+			seen[1] = inOut.sample(1, 0);
+			return ProcessStatus::Continue;
+		});
+		QCOMPARE(firstStatus, ProcessStatus::Continue);
+		QCOMPARE(seen[0], level);
+		QCOMPARE(seen[1], level);
+
+		// The processor loses both inputs but keeps its two outputs. The in-place buffer keeps its
+		// size (max(0, 2) channels), so anything `send()` leaves there is what the processor reads.
+		ports.setChannelCounts(0, 2);
+		QCOMPARE(ports.in().channelCount(), ch_cnt_t{0});
+		QCOMPARE(ports.out().channelCount(), ch_cnt_t{2});
+
+		TestBus secondBus{frames};
+		secondBus.setAll(0.25f, -0.25f);
+
+		ch_cnt_t seenChannels = 0;
+		bool allSilent = true;
+		const auto secondStatus = router.process(secondBus.audioBus(), [&](auto inOut) {
+			seenChannels = inOut.channels();
+			for (ch_cnt_t channel = 0; channel < inOut.channels(); ++channel)
+			{
+				for (f_cnt_t frame = 0; frame < inOut.frames(); ++frame)
+				{
+					if (inOut.sample(channel, frame) != 0.0f) { allSilent = false; }
+				}
+			}
+			return ProcessStatus::Continue;
+		});
+		QCOMPARE(secondStatus, ProcessStatus::Continue);
+		QCOMPARE(seenChannels, ch_cnt_t{2});
+		QVERIFY(allSilent);
 	}
 
 	//! `PluginAudioPorts<MonoInplace>`/`<QuadInplace>` instantiate the statically

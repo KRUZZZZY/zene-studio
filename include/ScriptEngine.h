@@ -29,6 +29,7 @@
 #include <QFileInfo>
 #include <QMutex>
 #include <QObject>
+#include <QPointer>
 #include <QSemaphore>
 #include <QString>
 #include <QStringList>
@@ -148,9 +149,10 @@ constexpr std::size_t ScriptCommandTextSize = 256;
 
 /*! \brief A single engine mutation requested by a running script.
  *
- * ScriptCommand is a plain old data type on purpose: the queue that carries
- * it is pre-allocated and must never allocate or lock. Strings travel in a
- * fixed-size, NUL-terminated buffer.
+ * The queue that carries a ScriptCommand is pre-allocated and must never
+ * allocate or lock. Strings travel in a fixed-size, NUL-terminated buffer.
+ * The one non-trivial member is the lifetime guard of object0: copying it
+ * only moves an atomic weak reference count.
  */
 struct ScriptCommand
 {
@@ -189,7 +191,30 @@ struct ScriptCommand
 	std::int32_t i3{};
 	float f0{};
 	char text[ScriptCommandTextSize]{};
+	/*! Lifetime guard of object0 (set with setCommandTarget()). A queued
+	 *  command outlives the call that queued it, and its target can be deleted
+	 *  before the apply side drains it (a cleared or replaced project, a
+	 *  removed track, clip or channel). The apply side skips a command whose
+	 *  object0 is set while this guard is null (ScriptDawBindings::
+	 *  applyQueuedCommand), instead of dereferencing a freed object. */
+	QPointer<QObject> lifetime;
 };
+
+//! Name \a target as \a command's object0, alive exactly as long as \a lifetime
+//! (the QObject that \a target is, or that is destroyed together with it).
+template <class T>
+void setCommandTarget(ScriptCommand& command, T* target, QObject* lifetime)
+{
+	command.object0 = target;
+	command.lifetime = lifetime;
+}
+
+//! The usual case: \a target is itself the QObject whose lifetime guards it.
+template <class T>
+void setCommandTarget(ScriptCommand& command, T* target)
+{
+	setCommandTarget(command, target, static_cast<QObject*>(target));
+}
 
 /*! \brief Copy \a text into \a command's fixed payload, or report that it does not fit.
  *

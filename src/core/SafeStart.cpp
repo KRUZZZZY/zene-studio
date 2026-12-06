@@ -97,6 +97,9 @@ struct State
 	unsigned long long safeStartRuns = 0;
 	//! The session-scoped half of the predicate (safestart.set_skip).
 	bool skipEnabled = true;
+	//! Set once the startup notice offering the normal start is on screen
+	//! (gui::showSafeStartNotice); safestart.get_state reports it as offer.shown.
+	bool offerShown = false;
 	SessionRecord previous;
 	//! THIS session's own project, recorded in the marker this session writes.
 	std::string projectPath;
@@ -275,6 +278,23 @@ bool writeAcknowledged(const std::string& path)
 	return file.commit();
 }
 
+//! CONSUME the acknowledgement on behalf of this launch: it only ever meant
+//! "the NEXT launch is a normal one", so it is used up here. It counts as used
+//! up only when the file is really GONE - an acknowledgement left on disk by a
+//! failed removal would be read again by every later launch, and would mask the
+//! crash it was meant to answer and every crash after it. A consumption that
+//! cannot complete degrades to "not acknowledged", the SAFE reading this module
+//! takes for every other failure, so the session runs safe and the next launch
+//! tries again.
+bool consumeAcknowledged(const std::string& path)
+{
+	if (path.empty() || !pathExists(path)) { return false; }
+	if (QFile::remove(QString::fromStdString(path))) { return true; }
+	qWarning("safe-start: the acknowledgement at %s cannot be removed, so this session "
+		"runs safe and the next launch tries again", path.c_str());
+	return false;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -297,6 +317,7 @@ bool install(const std::string& workingDirectory)
 		s.safeStart = false;
 		s.safeStartRuns = 0;
 		s.skipEnabled = true;
+		s.offerShown = false;
 		s.projectPath.clear();
 		s.skipped.clear();
 	};
@@ -361,6 +382,7 @@ void beginSession()
 	s.markerWasPresent = false;
 	s.previousRunMarkerFound = false;
 	s.skipEnabled = true;
+	s.offerShown = false;
 	s.sessionBegun = true;
 	if (!s.installed) { return; }
 
@@ -375,10 +397,11 @@ void beginSession()
 	s.previousRunMarkerFound = s.previous.present;
 
 	// CONSUME the acknowledgement: it only ever meant "the NEXT launch is a
-	// normal one", so it is removed as it is read. A decision taken about one
-	// crash therefore cannot mask a second one.
-	const bool wasAcknowledged = pathExists(acknowledgedFile);
-	if (wasAcknowledged) { QFile::remove(QString::fromStdString(acknowledgedFile)); }
+	// normal one", so it is removed as it is read, and only a successful
+	// removal counts as having read it. A decision taken about one crash
+	// therefore cannot mask a second one, and an acknowledgement that cannot be
+	// unlinked cannot mask the crashes that follow it either.
+	const bool wasAcknowledged = consumeAcknowledged(acknowledgedFile);
 
 	s.safeStart = s.markerWasPresent && !wasAcknowledged;
 	if (s.safeStart) { s.safeStartRuns = s.previous.safeStartRuns + 1; }
@@ -634,5 +657,9 @@ void resetSkippedInstances() { state().skipped.clear(); }
 bool skipEnabled() { return state().skipEnabled; }
 
 void setSkipEnabled(bool enabled) { state().skipEnabled = enabled; }
+
+bool offerShown() { return state().offerShown; }
+
+void setOfferShown(bool shown) { state().offerShown = shown; }
 
 } // namespace lmms::safestart

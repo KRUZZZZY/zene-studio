@@ -98,12 +98,20 @@ auto Rack::chainsToRoute() const -> std::vector<int>
 
 void Rack::rebuildRoutingGraph()
 {
+	wireRoutingGraph();
+	// A re-wire keeps the zone voices, so a note on a chain that is still routed plays on (Luna new-p14-236);
+	// a rack that ends up off the path runs no period that could free them, so it frees them here.
+	if (!m_graphActive) { m_zoneInputs.clear(); }
+}
+
+void Rack::wireRoutingGraph()
+{
 	m_graph->clear();
 	m_chainNodes.clear();
 	m_routedChains.clear();
 	m_input.reset();
 	m_output.reset();
-	m_zoneInputs.clear();
+	m_zoneInputs.releaseBlocks();
 	m_graphActive = false;
 
 	auto* engine = Engine::audioEngine();

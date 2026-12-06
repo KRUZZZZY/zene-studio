@@ -1085,15 +1085,17 @@ bool InstrumentTrack::play( const TimePos & _start, const f_cnt_t _frames,
 		// R3.3: a controller lane follows the same composite as the notes - a take the comp (or an
 		// audition) does not select must not reach the instrument. The clip's own time at this pass
 		// start maps to the song tick playing now.
-		if (!c->controllers().empty()
-			&& (_clip_num >= 0 || compPlays(c, c->startPosition().getTicks()
-				+ c->startTimeOffset().getTicks() + cur_start.getTicks() + passBase)))
+		if (!c->controllers().empty())
 		{
-			if (controllerResumed)
+			const bool selected = _clip_num >= 0 || compPlays(c, c->startPosition().getTicks()
+				+ c->startTimeOffset().getTicks() + cur_start.getTicks() + passBase);
+			// A lane the comp does not select forgets what it sent: another lane moves the controller
+			// meanwhile, so when the comp returns to this one its held value must go out again.
+			if (controllerResumed || !selected)
 			{
 				for (const ControllerLane& lane : c->controllers().lanes()) { lane.lastSent = -1; }
 			}
-			playClipControllers(c, cur_start.getTicks(), _offset);
+			if (selected) { playClipControllers(c, cur_start.getTicks(), _offset); }
 		}
 
 		// get all notes from the given clip...

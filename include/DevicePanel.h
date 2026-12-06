@@ -55,6 +55,7 @@ class Track;
 namespace lmms::gui
 {
 
+class PinConnector;
 class SubWindow;
 
 //! One device as a card: a header (power, name, the device's own editor, remove) over the
@@ -138,7 +139,7 @@ private:
 	int m_shown = 0;
 	int m_total = 0;
 	QPointer<SubWindow> m_editor;
-	QPointer<SubWindow> m_pins;
+	QPointer<PinConnector> m_pins;  //!< windows itself: it is not wrapped in a SubWindow of the card's
 	QLabel* m_activity = nullptr;
 	QToolButton* m_power = nullptr;
 	QToolButton* m_fold = nullptr;

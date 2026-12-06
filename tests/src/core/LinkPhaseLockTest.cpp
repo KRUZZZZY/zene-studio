@@ -49,6 +49,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <limits>
 #include <thread>
 
 #include "AbletonLinkBridge.h"
@@ -167,6 +168,49 @@ private slots:
 		QCOMPARE(out.moveBeats, 0.5);
 	}
 
+	/*! Joining a session that is already playing NEVER counts in, wherever the
+	 *  play head is: the join picks the quantum-aligned offset
+	 *  (include/LinkPhaseLock.h), so the count-in Hold is the local start's and
+	 *  nobody else's. A play head at 9.5 joining a session reading 8.5 (started
+	 *  at its beat 8) catches up in one jump to 8.5 - it is not held for a beat
+	 *  until the session reaches 9.5. The next period must not fall into the
+	 *  Hold either, or the count-in has only moved one period later. */
+	void joiningARunningSessionDoesNotCountIn()
+	{
+		// The same numbers as a LOCAL start: that one still counts in.
+		PhaseLock local;
+		QCOMPARE(local.step(at(8.5, 9.5, true)).action, PhaseAction::Hold);
+
+		PhaseLock lock;
+		PhaseLockInput in = at(8.5, 9.5, true);
+		in.joinRunning = true;
+		in.sessionStartBeat = 8.0;
+		const auto out = lock.step(in);
+		QCOMPARE(out.action, PhaseAction::Jump);
+		QCOMPARE(out.targetBeat, 8.5);
+		QCOMPARE(out.moveBeats, -1.0);
+		QVERIFY(lock.locked());
+
+		const auto next = lock.step(at(8.51, 8.51));
+		QCOMPARE(next.action, PhaseAction::Nudge);
+	}
+
+	/*! The same join with the play head BEHIND the session's beat (1.0 against
+	 *  8.5, session started at its beat 8): also one jump, to 0.5, the aligned
+	 *  position nearest the play head - not a Hold that waits for the session to
+	 *  reach 1.0. */
+	void joiningBehindTheSessionBeatDoesNotCountIn()
+	{
+		PhaseLock lock;
+		PhaseLockInput in = at(8.5, 1.0, true);
+		in.joinRunning = true;
+		in.sessionStartBeat = 8.0;
+		const auto out = lock.step(in);
+		QCOMPARE(out.action, PhaseAction::Jump);
+		QCOMPARE(out.targetBeat, 0.5);
+		QCOMPARE(out.moveBeats, -0.5);
+	}
+
 	//! Locked: a small error is corrected by at most 5 % of one period.
 	void aLockedHeadIsNudgedWithinTheBound()
 	{
@@ -201,6 +245,43 @@ private slots:
 		const auto out = lock.step(at(2.25, 5.0, false));
 		QCOMPARE(out.action, PhaseAction::Jump);
 		QCOMPARE(out.targetBeat, 6.25);
+	}
+
+	/*! A re-lock target past the last tick the timeline can hold. A Link beat is a
+	 *  double whose magnitude is local to the peer (ableton::Link::SessionState
+	 *  beatAtTime), and the play head is reachable near the top of the tick type:
+	 *  `transport.seek` accepts up to 0x7fffffff (src/core/ControlCommandsTransport.cpp:217).
+	 *  The re-lock then asks for a phase-aligned target up to half a quantum past
+	 *  the play head (PhaseLock::relock), and the conversion must hold the play
+	 *  head to the last tick instead of wrapping the cast to a negative one. */
+	void aReLockPastTheLastTickStaysOnTheTimeline()
+	{
+		constexpr double framesPerTick = 1000.0;
+		constexpr tick_t LastTick = std::numeric_limits<tick_t>::max();
+		const double lastBeat = static_cast<double>(LastTick) / 48.0;   // 48 ticks to the beat
+		for (const double beats : {lastBeat + 1.0, lastBeat + 1000.0, 1e9, 1e12})
+		{
+			const link::PlayHead head = link::playHeadForBeat(beats, framesPerTick);
+			QVERIFY2(head.ticks >= 0,
+				qPrintable(QStringLiteral("beat %1 wrapped the play head to tick %2")
+					.arg(beats).arg(head.ticks)));
+			QCOMPARE(head.ticks, LastTick);
+			QCOMPARE(head.frameOffset, 0.0f);
+		}
+	}
+
+	//! Inside the tick range the conversion is exact (and a target before the
+	//! session's start still lands on the first tick): the clamp above changes
+	//! nothing a re-lock can ask for normally.
+	void reLockPositionsInsideTheTickRangeAreUnchanged()
+	{
+		// 0.03125 beat is 1.5 ticks exactly: one whole tick, half a tick of frames.
+		const link::PlayHead head = link::playHeadForBeat(0.03125, 1000.0);
+		QCOMPARE(head.ticks, 1);
+		QCOMPARE(head.frameOffset, 500.0f);
+		const link::PlayHead first = link::playHeadForBeat(-3.0, 1000.0);
+		QCOMPARE(first.ticks, 0);
+		QCOMPARE(first.frameOffset, 0.0f);
 	}
 
 	//! The audio-thread follower, through the function Song::processNextBuffer()

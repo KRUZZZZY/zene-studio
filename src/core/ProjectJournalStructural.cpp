@@ -55,6 +55,8 @@
 #include <utility>
 
 #include "ProjectJournal.h"
+#include "Engine.h"
+#include "Song.h"
 
 namespace lmms
 {
@@ -95,6 +97,25 @@ int ProjectJournal::discardTopSteps( int count )
 		++dropped;
 	}
 	return dropped;
+}
+
+bool ProjectJournal::rollBackTopStep()
+{
+	const StackChangeNotice stackNotice( this );
+	if( m_undoCheckPoints.isEmpty() ) { return false; }
+	CheckPoint step = m_undoCheckPoints.pop();
+	m_retainedBytes -= step.bytes;
+	// The same order undo() uses: objects first (an action may free one of them), then the recorded
+	// operations in reverse push order. restoreStep() captures a redo record, which is dropped.
+	CheckPoint discarded;
+	restoreStep( step, &discarded );
+	for( int i = step.actions.size() - 1; i >= 0; --i )
+	{
+		if( step.actions.at( i ).first ) { step.actions.at( i ).first(); }
+	}
+	Engine::getSong()->setModified();
+	notifyChange( Change::Undo );
+	return true;
 }
 
 int ProjectJournal::discardLoadedSteps()

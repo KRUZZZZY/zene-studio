@@ -426,6 +426,32 @@ private slots:
 		QVERIFY(stateOf(Ghost).isEmpty());
 	}
 
+	//! Two source channels of one name are two needs: the second is not folded into the channel made for the first.
+	void sameNamedSourceChannelsStayApart()
+	{
+		const QString file = m_dir.filePath(QStringLiteral("twins.mmp")), twin = QStringLiteral("Twin");
+		const QString low = addChannel(twin), high = addChannel(twin);
+		QVERIFY(ok(QStringLiteral("mixer.set_volume"), {{QStringLiteral("channel"), low}, {QStringLiteral("volume"), 0.5}}));
+		QVERIFY(ok(QStringLiteral("mixer.set_volume"), {{QStringLiteral("channel"), high}, {QStringLiteral("volume"), 0.25}}));
+		addTrack(Track::Type::Instrument, Lead, low);
+		addTrack(Track::Type::Instrument, Keys, high);
+		QVERIFY(Engine::getSong()->saveProjectFile(file));
+		Engine::getSong()->clearProject();
+		const auto volumeOf = [](const QString& name) { Track* t = trackNamed(name); return t == nullptr ? -1.f : Engine::mixer()->mixerChannel(t->mixerChannelModel()->value())->m_volumeModel.value(); };
+		const ControlResult imported = run(QStringLiteral("project.import_tracks"), {{QStringLiteral("path"), file}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("created_channels")).toArray().size(), 2);
+		QCOMPARE(volumeOf(Lead), 0.5f);
+		QCOMPARE(volumeOf(Keys), 0.25f);
+		QVERIFY(ok(QStringLiteral("control.undo")) && ok(QStringLiteral("control.redo")));  // the redo builds them apart again
+		QCOMPARE(volumeOf(Keys), 0.25f);
+		QVERIFY(ok(QStringLiteral("control.undo")));
+		addChannel(twin);  // a channel this project already has under that name is still reused, as it is, by both
+		QVERIFY(ok(QStringLiteral("project.import_tracks"), {{QStringLiteral("path"), file}}));
+		QCOMPARE(volumeOf(Lead), 1.f);
+		QCOMPARE(volumeOf(Keys), 1.f);
+	}
+
 	//! A malformed volume or pan on an imported channel falls back to the defaults (1.0 and 0.0), whether an attribute or a child element.
 	void malformedImportedChannelValuesFallBackToTheDefaults()
 	{

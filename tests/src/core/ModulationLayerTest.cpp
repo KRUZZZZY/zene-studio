@@ -429,6 +429,127 @@ private slots:
 		QCOMPARE(layer.modulator(0)->source.phase, 0.0f);
 	}
 
+	//! Cluster new-p17-111: an attack attribute that is not a number is a corrupt
+	//! block. QString::toFloat() returns 0 for text it cannot convert, and that 0
+	//! is finite, so attack="bad" loaded as 0 - an immediate peak nobody authored -
+	//! instead of being refused like any other malformed number.
+	void aMalformedAttackIsRefused()
+	{
+		ModulationLayer layer;
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement bad = doc.createElement(QStringLiteral("modulator"));
+		bad.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		bad.setAttribute(QStringLiteral("shape"), QStringLiteral("envelope"));
+		bad.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		bad.setAttribute(QStringLiteral("attack"), QStringLiteral("bad"));
+		root.appendChild(bad);
+		QCOMPARE(layer.loadSettings(root), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+
+		// "nan" converts without an error flag and is refused the same way: it is
+		// not a finite number, and a NaN attack would reach a parameter on the
+		// audio thread.
+		QDomDocument nan;
+		QDomElement nanRoot = nan.createElement(QStringLiteral("modulation-layer"));
+		nan.appendChild(nanRoot);
+		QDomElement notANumber = nan.createElement(QStringLiteral("modulator"));
+		notANumber.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		notANumber.setAttribute(QStringLiteral("shape"), QStringLiteral("envelope"));
+		notANumber.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		notANumber.setAttribute(QStringLiteral("attack"), QStringLiteral("nan"));
+		nanRoot.appendChild(notANumber);
+		QCOMPARE(layer.loadSettings(nanRoot), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+
+		// An absent attack keeps its documented default of 0.1; a numeric one reads
+		// as written, and an out-of-range one is still clamped to 0..1 as before.
+		QDomDocument valid;
+		QDomElement validRoot = valid.createElement(QStringLiteral("modulation-layer"));
+		valid.appendChild(validRoot);
+		const auto addEnvelope = [&valid, &validRoot](const QString& name, const QString& attack) {
+			QDomElement modulator = valid.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), name);
+			modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("envelope"));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			if (!attack.isNull()) { modulator.setAttribute(QStringLiteral("attack"), attack); }
+			validRoot.appendChild(modulator);
+		};
+		addEnvelope(QStringLiteral("Absent"), QString());
+		addEnvelope(QStringLiteral("Quarter"), QStringLiteral("0.25"));
+		addEnvelope(QStringLiteral("Over"), QStringLiteral("2"));
+
+		ModulationLayer loaded;
+		QVERIFY(loaded.loadSettings(validRoot));
+		QCOMPARE(loaded.modulatorCount(), 3);
+		QCOMPARE(loaded.modulator(0)->source.attack, 0.1f);
+		QCOMPARE(loaded.modulator(1)->source.attack, 0.25f);
+		QCOMPARE(loaded.modulator(2)->source.attack, 1.0f);
+
+		// No collateral damage: a step value and a route's depth that are not
+		// numbers still read as their fallback of zero, the value a failed
+		// conversion produced, so nothing outside the attack changes.
+		QDomDocument others;
+		QDomElement othersRoot = others.createElement(QStringLiteral("modulation-layer"));
+		others.appendChild(othersRoot);
+		QDomElement stairs = others.createElement(QStringLiteral("modulator"));
+		stairs.setAttribute(QStringLiteral("name"), QStringLiteral("Stairs"));
+		stairs.setAttribute(QStringLiteral("shape"), QStringLiteral("steps"));
+		stairs.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		stairs.setAttribute(QStringLiteral("steps"), QStringLiteral("bad,0.5"));
+		QDomElement route = others.createElement(QStringLiteral("route"));
+		route.setAttribute(QStringLiteral("channel"), kChannel);
+		route.setAttribute(QStringLiteral("chain"), kDrivenChain);
+		route.setAttribute(QStringLiteral("effect"), 0);
+		route.setAttribute(QStringLiteral("parameter"), QStringLiteral("Gain"));
+		route.setAttribute(QStringLiteral("depth"), QStringLiteral("bad"));
+		stairs.appendChild(route);
+		othersRoot.appendChild(stairs);
+
+		ModulationLayer unchanged;
+		QVERIFY(unchanged.loadSettings(othersRoot));
+		QCOMPARE(unchanged.modulatorCount(), 1);
+		QCOMPARE(unchanged.modulator(0)->source.stepCount, 2);
+		QCOMPARE(unchanged.modulator(0)->source.steps[0], 0.0f);
+		QCOMPARE(unchanged.modulator(0)->source.steps[1], 0.5f);
+		QCOMPARE(unchanged.modulator(0)->routes.front().depth, 0.0f);
+	}
+
+	//! Cluster new-p17-111, round 2: the envelope is the only shape that reads the attack, so
+	//! only its own text is checked. A shape that does not read it keeps the parse it has always
+	//! had - "bad" reads as 0, "nan" as boundedValue()'s fallback of 0.1, a number as written,
+	//! an out-of-range one clamped - so a project that loaded before this fix still loads.
+	void unusedAttackDoesNotRejectOtherShapes()
+	{
+		struct Case
+		{
+			const char* shape;
+			const char* attack;
+			float expected;
+		};
+		const Case cases[] = {{"sine", "bad", 0.0f}, {"sine", "nan", 0.1f}, {"sine", "0.25", 0.25f},
+			{"saw", "2", 1.0f}, {"triangle", "bad", 0.0f}, {"steps", "bad", 0.0f}};
+		for (const Case& one : cases)
+		{
+			QDomDocument doc;
+			QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+			doc.appendChild(root);
+			QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), QStringLiteral("Unread"));
+			modulator.setAttribute(QStringLiteral("shape"), QString::fromLatin1(one.shape));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			modulator.setAttribute(QStringLiteral("steps"), QStringLiteral("0.5"));
+			modulator.setAttribute(QStringLiteral("attack"), QString::fromLatin1(one.attack));
+			root.appendChild(modulator);
+			ModulationLayer layer;
+			QVERIFY2(layer.loadSettings(root), qPrintable(QStringLiteral("shape %1 attack=%2 was refused")
+				.arg(QString::fromLatin1(one.shape), QString::fromLatin1(one.attack))));
+			QCOMPARE(layer.modulatorCount(), 1);
+			QCOMPARE(layer.modulator(0)->source.attack, one.expected);
+		}
+	}
+
 	//! A boolean attribute that is present and is not "0" or "1" is a corrupt
 	//! block. toInt() != 0 read "bad" as false, so a modulator with active="bad"
 	//! loaded and drove nothing; unipolar, pervoice and persample failed the same way.

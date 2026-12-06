@@ -39,6 +39,7 @@
 #include <QFile>
 #include <QMenu>
 #include <QPointer>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -55,6 +56,7 @@
 #include "Fader.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "ListTable.h"
 #include "Mixer.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
@@ -174,7 +176,7 @@ private slots:
 		QCOMPARE(spec.arrayKey, QStringLiteral("groups"));
 		QCOMPARE(spec.columns, QStringList({QStringLiteral("id"), QStringLiteral("name"),
 			QStringLiteral("gain"), QStringLiteral("muted"), QStringLiteral("soloed"),
-			QStringLiteral("member_count")}));
+			QStringLiteral("member_count"), QStringLiteral("member_names")}));
 		const struct { const char* label; const char* id; } expected[] = {
 			{"Rename...", "vca.rename"},
 			{"Remove", "vca.remove"},
@@ -260,6 +262,44 @@ private slots:
 
 		dialog->close();
 		mixer->clearVcaGroups();
+	}
+
+	// gui-1201: the Groups list showed the group and its member COUNT but never a member's name.
+	// The row must say who is in the group - the channel's own name, as the mixer strip shows it.
+	void theGroupsListNamesEachMember()
+	{
+		const QString member = QStringLiteral("Lead Vox");
+		VcaGroup* group = groupOverChannelTwo(member);
+		QVERIFY2(group != nullptr, "the channel menu did not create a group holding the channel");
+		QVERIFY2(CommandLists::vcaGroups().columns.contains(QStringLiteral("member_names")),
+			"the Groups list has no column naming its members");
+		CommandListDialog* dialog = openGroupsList();
+		QVERIFY2(dialog != nullptr, "Project tools > Groups... opened no list dialog");
+		QCOMPARE(dialog->rowCount(), 1);
+		QCOMPARE(membersCell(dialog), member);
+		QVERIFY2(saveProofPng(dialog, QStringLiteral("groups-list-members.png")), "the proof screenshot was not written");
+		dialog->close();
+		Engine::mixer()->clearVcaGroups();
+	}
+
+	// The same column follows membership: a channel that leaves the group leaves the row's cell,
+	// while the group's own row stays.
+	void theGroupsListDropsTheNameOfAChannelThatLeaves()
+	{
+		VcaGroup* group = groupOverChannelTwo(QStringLiteral("Pad"));
+		QVERIFY2(group != nullptr, "the channel menu did not create a group holding the channel");
+		CommandListDialog* dialog = openGroupsList();
+		QVERIFY2(dialog != nullptr, "Project tools > Groups... opened no list dialog");
+		QCOMPARE(membersCell(dialog), QStringLiteral("Pad"));
+
+		// The channel's VCA submenu unticks the group: the group stays, its member list empties.
+		QVERIFY2(unassignFromChannelMenu(), "the channel's VCA submenu does not show the channel as a member");
+		QVERIFY2(group->members().empty(), "unticking the group did not unassign the channel");
+		QVERIFY2(clickRefresh(dialog), "the list has no Refresh button");
+		QCOMPARE(membersCell(dialog), QString());
+		dialog->close();
+		Engine::mixer()->clearVcaGroups();
+		QVERIFY(renameChannelTwo(QStringLiteral("Channel 2")));
 	}
 
 	// Q050-171: the Inspector's Clip menu carries Move With Edit Group..., the vca.edit_move form.
@@ -552,6 +592,83 @@ private:
 			if (action->text() == name) { return action; }
 		}
 		return nullptr;
+	}
+
+	//! Mixer channel 2 named @a name through the registered command (the name the strip shows).
+	static bool renameChannelTwo(const QString& name)
+	{
+		MixerChannel* channel = Engine::mixer()->mixerChannel(2);
+		if (channel == nullptr) { return false; }
+		return ControlRegistry::instance()->invoke(QStringLiteral("mixer.rename_channel"),
+			{{QStringLiteral("channel"), control::channelIdOf(channel)}, {QStringLiteral("name"), name}}).ok;
+	}
+
+	//! The group channel 2's own VCA submenu makes ("New VCA group"), or nullptr.
+	static VcaGroup* groupOverChannelTwo(const QString& channelName)
+	{
+		Engine::mixer()->clearVcaGroups();
+		if (!renameChannelTwo(channelName)) { return nullptr; }
+		QMenu menu;
+		populateVcaMenu(&menu, 2, [] {});
+		menu.actions().last()->trigger();
+		return Engine::mixer()->vcaGroups().empty() ? nullptr : Engine::mixer()->vcaGroups().back();
+	}
+
+	//! Project tools > Groups..., the menu entry the musician opens, and the dialog it shows.
+	static CommandListDialog* openGroupsList()
+	{
+		QMenu projectMenu;
+		ShellCommandMenus::populateProject(&projectMenu);
+		QAction* entry = actionNamed(&projectMenu, QStringLiteral("Groups..."));
+		if (entry == nullptr) { return nullptr; }
+		entry->trigger();
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* dialog = qobject_cast<CommandListDialog*>(widget);
+			if (dialog != nullptr && dialog->isVisible()) { return dialog; }
+		}
+		return nullptr;
+	}
+
+	//! The text row 0 draws in the Groups list's member-names column (the cell the musician reads).
+	static QString membersCell(CommandListDialog* dialog)
+	{
+		const int column = CommandLists::vcaGroups().columns.indexOf(QStringLiteral("member_names"));
+		QTableWidgetItem* cell = column < 0 ? nullptr : dialog->table()->item(0, column);
+		return cell != nullptr ? cell->text()
+			: (column < 0 ? QStringLiteral("<no members column>") : QStringLiteral("<no cell>"));
+	}
+
+	//! Untick the group in channel 2's own VCA submenu (the menu edit); false when the menu does not offer it.
+	static bool unassignFromChannelMenu()
+	{
+		QMenu menu;
+		populateVcaMenu(&menu, 2, [] {});
+		QAction* assigned = menu.actions().isEmpty() ? nullptr : menu.actions().first();
+		if (assigned == nullptr || !assigned->isCheckable() || !assigned->isChecked()) { return false; }
+		assigned->trigger();
+		return true;
+	}
+
+	//! The list's own Refresh button, clicked: the dialog re-reads vca.list.
+	static bool clickRefresh(CommandListDialog* dialog)
+	{
+		for (QPushButton* button : dialog->findChildren<QPushButton*>())
+		{
+			if (button->text() == QStringLiteral("Refresh")) { button->click(); return true; }
+		}
+		return false;
+	}
+
+	//! With GROUPS_LIST_PROOF_DIR set, the dialog as it is drawn is written there as @a name (the run's
+	//! screenshot of the entry point it drove); without it the test writes nothing and still passes.
+	static bool saveProofPng(QWidget* dialog, const QString& name)
+	{
+		const QString dir = qEnvironmentVariable("GROUPS_LIST_PROOF_DIR");
+		if (dir.isEmpty()) { return true; }
+		dialog->resize(1100, 420);  // every column, its title and the member names in one image
+		QCoreApplication::processEvents();
+		return dialog->grab().save(dir + QLatin1Char('/') + name);
 	}
 
 	QTemporaryDir m_home;

@@ -31,6 +31,9 @@
 #include <QDomElement>
 #include <QSet>
 
+#include "Engine.h"
+#include "Song.h"
+
 namespace lmms
 {
 
@@ -77,6 +80,36 @@ void makeIdsUnique(QVector<Marker>& markers, int maxId)
 		// naming two markers, so drop to a free id below them instead.
 		marker.id = next < std::numeric_limits<int>::max() ? next++ : lowestFreeId(taken, maxId);
 		taken.insert(marker.id);
+	}
+}
+
+//! The <marker> elements directly under \a element - the ones load() reads, so a
+//! <marker> nested somewhere deeper is not counted as one it left out.
+int markerElementCount(const QDomElement& element)
+{
+	int count = 0;
+	for (QDomElement child = element.firstChildElement(QStringLiteral("marker")); !child.isNull();
+		child = child.nextSiblingElement(QStringLiteral("marker")))
+	{
+		++count;
+	}
+	return count;
+}
+
+//! Cluster review-b17c98e11-port: markers past the cap are gone from the next
+//! save. A qWarning reaches only stderr, so the loss is also put in the
+//! project's load-error report (Song::collectError, the dialog the user sees
+//! after loading), as the warp-marker loader does for its own cap (Clip.cpp).
+void reportMarkersLeftOut(int stored, int leftOut)
+{
+	qWarning("ProjectMarkers: the project holds more than the %d markers this "
+		"project can carry; %d of them were left out of this load and will not "
+		"be saved again.", ProjectMarkers::MaxMarkers, leftOut);
+	if (Song* song = Engine::getSong())
+	{
+		song->collectError(ProjectMarkers::tr("Markers in the project file: %1 found, but a project "
+			"keeps at most %2; the other %3 were left out and will not be saved again.")
+			.arg(stored).arg(ProjectMarkers::MaxMarkers).arg(leftOut));
 	}
 }
 
@@ -203,15 +236,9 @@ void ProjectMarkers::load(const QDomElement& element)
 			child.attribute(QStringLiteral("name")), child.attribute(QStringLiteral("color")), child.attribute(QStringLiteral("action")),
 			child.attribute(QStringLiteral("args"))});
 	}
-	if (offered < element.elementsByTagName(QStringLiteral("marker")).count())
-	{
-		// The ones that did not fit are gone from the next save, so the loss is
-		// said out loud here instead of showing up as a smaller saved project.
-		qWarning("ProjectMarkers: the project holds more than the %d markers this "
-			"project can carry; %d of them were left out of this load and will not "
-			"be saved again.",
-			MaxMarkers, element.elementsByTagName(QStringLiteral("marker")).count() - offered);
-	}
+	// The ones that did not fit are gone from the next save, so the loss is
+	// said out loud here instead of showing up as a smaller saved project.
+	if (const int stored = markerElementCount(element); offered < stored) { reportMarkersLeftOut(stored, stored - offered); }
 	makeIdsUnique(loaded, MaxMarkers);
 	m_nextId = 1;
 	restore(loaded);

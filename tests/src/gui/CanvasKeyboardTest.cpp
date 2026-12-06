@@ -29,6 +29,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <limits>
 
 #include <QAccessible>
 #include <QJsonArray>
@@ -201,7 +202,34 @@ private slots:
 		QVERIFY(claimedBy(canvas, Qt::Key_Right, Qt::AltModifier));
 		QVERIFY(claimedBy(canvas, Qt::Key_Up, Qt::ControlModifier));
 		QVERIFY(claimedBy(canvas, Qt::Key_Insert, Qt::NoModifier));
+		QVERIFY(claimedBy(canvas, Qt::Key_Right, Qt::ShiftModifier));  // the walk's extension key too
 		QVERIFY(!claimedBy(canvas, Qt::Key_Right, Qt::ControlModifier | Qt::AltModifier));
+	}
+
+	//! gui-1129: the walk extends with plain Shift too. After Alt+Right and Alt+Up the reported sequence
+	//! presses Shift+Right to extend the selection; bare Shift+Right used to reach the horizontal nudge
+	//! and move the cursor note a grid step instead of adding the next note.
+	void shiftExtendsTheNoteWalkWithoutAlt()
+	{
+		QWidget* canvas = m_editor->canvas();
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::AltModifier);  // the first note
+		QCOMPARE(selected(m_clip), QStringList{QStringLiteral("0:60")});
+		QTest::keyClick(canvas, Qt::Key_Up, Qt::AltModifier);  // the chord tone above it
+		QCOMPARE(selected(m_clip), QStringList{QStringLiteral("0:64")});
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::ShiftModifier);  // the next note in time joins the selection
+		QCOMPARE(selected(m_clip), (QStringList{QStringLiteral("0:64"), QStringLiteral("192:62")}));
+		QVERIFY2(noteAt(m_clip, 0, 64) != nullptr, "Shift+Right moved the cursor note instead of extending the selection");
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		// With no note after the last one the key says so and changes nothing.
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::ShiftModifier);
+		QCOMPARE(selected(m_clip), (QStringList{QStringLiteral("0:64"), QStringLiteral("192:62")}));
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		// The vertical Shift nudge stays: Shift+Up moves the whole selection an octave.
+		QTest::keyClick(canvas, Qt::Key_Up, Qt::ShiftModifier);
+		QVERIFY(noteAt(m_clip, 0, 76) != nullptr);
+		QVERIFY(noteAt(m_clip, 192, 74) != nullptr);
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
 	//! BUG 8 (cluster new-p12-154): with no clip the area keeps the focus and paints its no-clip line,
@@ -215,6 +243,7 @@ private slots:
 		QTest::keyClick(canvas, Qt::Key_Left, Qt::AltModifier);
 		QTest::keyClick(canvas, Qt::Key_Up, Qt::AltModifier);
 		QTest::keyClick(canvas, Qt::Key_Down, Qt::AltModifier | Qt::ShiftModifier);
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::ShiftModifier);  // the walk's extension key
 		QTest::keyClick(canvas, Qt::Key_Home);
 		QTest::keyClick(canvas, Qt::Key_End);
 		QTest::keyClick(canvas, Qt::Key_Right, Qt::ControlModifier);
@@ -300,6 +329,36 @@ private slots:
 		QCOMPARE(selected(m_clip), QStringList{QStringLiteral("288:62")});  // and it is the cursor now
 		QVERIFY(undo());
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+	}
+
+	//! BUG 17 (cluster new-p10-270): Insert starts the new note at the END of the cursor note, which is a tick_t plus a
+	//! tick_t - an int plus an int. Near the top of the range that sum overflows, and Insert handed note.add the wrapped
+	//! tick as the new note's position: signed overflow (undefined) and a position the command then refused, with
+	//! nothing said. A note that ends past the last tick note.add takes has no room after it. Both are refused up
+	//! front - the sum widened, the range checked - so no position reaches the command and the refusal is spoken.
+	void insertRefusesAPositionPastTheLastTickInsteadOfWrapping()
+	{
+		QWidget* canvas = m_editor->canvas();
+		const auto selectOnly = [this](const Note* note) {
+			return invoke(QStringLiteral("note.select"), {{QStringLiteral("clip"), m_editor->clipId()},
+				{QStringLiteral("notes"), QJsonArray{control::noteIdOf(note)}}}).ok;
+		};
+		// The end does not fit in a tick_t: 2^31 - 100 + 200 ticks. The model and the MIDI importer take any tick
+		// (MidiImport.cpp:417-424); a project file does not - Note::loadSettings clamps to MaxSongLength.
+		const tick_t nearTop = std::numeric_limits<tick_t>::max() - 100;
+		const Note* high = m_clip->addNote(Note(TimePos(200), TimePos(nearTop), 67, 100), false);
+		QVERIFY(high != nullptr);
+		QVERIFY(selectOnly(high));
+		QTest::keyClick(canvas, Qt::Key_Insert);
+		QCOMPARE(m_clip->notes().size(), std::size_t{4});  // the three from init(), then the one just added
+		QVERIFY2(a11y::lastAnnouncement().contains(QStringLiteral("No room")), qPrintable(a11y::lastAnnouncement()));
+		// A note ending past the last tick note.add takes: refused, not moved back onto that tick.
+		const Note* last = m_clip->addNote(Note(TimePos(24), TimePos(MaxSongLength - 8), 69, 100), false);
+		QVERIFY(last != nullptr);
+		QVERIFY(selectOnly(last));
+		QTest::keyClick(canvas, Qt::Key_Insert);
+		QCOMPARE(m_clip->notes().size(), std::size_t{5});
+		QVERIFY(noteAt(m_clip, static_cast<int>(MaxSongLength), 69) == nullptr);
 	}
 
 	void theAreaIsReadAsACanvasWithTheCursorNote()
@@ -483,6 +542,73 @@ private slots:
 		QVERIFY2(after.result.value(QStringLiteral("composite")).toObject()
 			.value(QStringLiteral("segments")).toArray().isEmpty(),
 			"Enter at the exclusive take-span end must not create a segment past the takes");
+	}
+
+	//! A comp span may end at the top of the tick range: comp.select takes any begin/end a tick
+	//! can hold. A step from there used to add in signed 32-bit and wrap, so the cursor did not
+	//! move at all instead of clamping to the span's end.
+	void theCompCursorClampsAtTheTopOfTheTickRange()
+	{
+		const int top = std::numeric_limits<int>::max();
+		Track* const track = Track::create(Track::Type::Instrument, Engine::getSong());
+		QVERIFY(track != nullptr);
+		const QString trackId = control::trackIdOf(track);
+		const ControlResult lower = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(lower.ok, qPrintable(lower.errorMessage));
+		const ControlResult upper = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(upper.ok, qPrintable(upper.errorMessage));
+		// The span is the product's own: comp.select writes it and comp.get_state reports it.
+		const ControlResult comped = invoke(QStringLiteral("comp.select"), {{QStringLiteral("track"), trackId},
+			{QStringLiteral("begin"), top - 20}, {QStringLiteral("end"), top},
+			{QStringLiteral("lane"), upper.result.value(QStringLiteral("lane")).toInt()}});
+		QVERIFY2(comped.ok, qPrintable(comped.errorMessage));
+		const ControlResult state = invoke(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(state.ok, qPrintable(state.errorMessage));
+		QCOMPARE(state.result.value(QStringLiteral("composite")).toObject().value(QStringLiteral("end")).toInt(), top);
+
+		QWidget host;
+		CompSwipeStrip strip(trackId, &host);
+		strip.resize(400, 60);
+		strip.setState(state.result);
+		QCOMPARE(strip.keyTick(), top - 20);
+		QTest::keyClick(&strip, Qt::Key_Right);
+		QCOMPARE(strip.keyTick(), top);
+	}
+
+	//! comp-at-cursor adds a beat to the cursor and clamps it to the span. At the top of the tick
+	//! range that add wrapped, so Enter asked for no comp at all instead of the last beat.
+	void theCompAtCursorClampsItsBeatAtTheTopOfTheTickRange()
+	{
+		const int top = std::numeric_limits<int>::max();
+		Track* const track = Track::create(Track::Type::Instrument, Engine::getSong());
+		QVERIFY(track != nullptr);
+		const QString trackId = control::trackIdOf(track);
+		const ControlResult lower = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(lower.ok, qPrintable(lower.errorMessage));
+		const ControlResult upper = invoke(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(upper.ok, qPrintable(upper.errorMessage));
+		const ControlResult lanes = invoke(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(lanes.ok, qPrintable(lanes.errorMessage));
+		// The span the strip shows, with no comp segment under the cursor yet - the shape comp.get_state
+		// reports for a track before its first comp, at the top of the tick range.
+		QJsonObject state = lanes.result;
+		state.insert(QStringLiteral("composite"), QJsonObject{{QStringLiteral("begin"), top - 20},
+			{QStringLiteral("end"), top}, {QStringLiteral("segments"), QJsonArray{}}});
+
+		QWidget host;
+		CompSwipeStrip strip(trackId, &host);
+		strip.resize(400, 60);
+		strip.setState(state);
+		QCOMPARE(strip.keyTick(), top - 20);
+		QTest::keyClick(&strip, Qt::Key_Return);
+
+		const ControlResult after = invoke(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}});
+		QVERIFY2(after.ok, qPrintable(after.errorMessage));
+		const QJsonArray segments = after.result.value(QStringLiteral("composite")).toObject()
+			.value(QStringLiteral("segments")).toArray();
+		QCOMPARE(static_cast<int>(segments.size()), 1);
+		QCOMPARE(segments.at(0).toObject().value(QStringLiteral("begin")).toInt(), top - 20);
+		QCOMPARE(segments.at(0).toObject().value(QStringLiteral("end")).toInt(), top);
 	}
 
 	void theArrangerAddsItsOwnClipKeys()

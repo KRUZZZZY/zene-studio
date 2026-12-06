@@ -41,7 +41,9 @@
 
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <cmath>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -186,16 +188,32 @@ private slots:
 
 	void changingAnInsertRouteCancelsAnInProgressPing();
 
+	/*! A period that carries no frames has nothing to send and no return to take: the ping waits
+	 *  for a period that carries frames, so its click goes out instead of being written into a
+	 *  send block nothing is played from (cluster new-p21-183). */
+	void aZeroFramePeriodKeepsTheClickForTheNextPeriod();
+
 	void changingReturnRouteDropsQueuedFrames();
 
 	void destinationsParse();
 
 	void theInterfaceIsNamedPerDeviceAndUndone();
 
+	/*! Cluster new-p15-262: a 'buses' value that is not an array is refused as InvalidArgs before the
+	 *  handler runs, so audioio::parseSide never reads it as an empty list; the stored buses and the
+	 *  undo depth stay as they were. */
+	void aWronglyTypedBusesFieldIsRefusedAndKeepsTheBuses();
+
 	/*! A store that is set but is not a JSON object holds the setups of every device, and it is kept as it is:
 	 *  a write or an undo refuses rather than read it as empty and store that empty object with its one new
 	 *  entry, which would drop every other device's setup. */
 	void aMalformedSetupStoreIsNeverReplaced();
+
+	/*! A stored bus with a start near INT_MAX, a negative start or a width that is not 1 or 2 makes
+	 *  `start + width` wrap past the range test, so the bus survives loading and its name then reads as
+	 *  a destination no output can carry. The honest buses stay, the others are dropped, and the write
+	 *  path refuses exactly the same bus (cluster new-p10-488). */
+	void aCorruptStoredBusNeverBecomesADestination();
 
 	/*! A restart is required whenever the CONFIGURED output count and the RUNNING
 	 *  device's granted count differ - not only when this very call changed the
@@ -228,6 +246,12 @@ private slots:
 	void everythingSurvivesASaveAndLoad();
 
 	void nonFiniteCueSettingsSanitizeToDefaults();
+
+	/*! The other half of that rule, at the command (cluster new-p22-19): 'level < 0 || level > 2' is
+	 *  false for NaN, so a NaN level or pan passed mixer.cue_send / cue_master's guard and landed in
+	 *  the cue mix the project saves, where it contaminates the cue's output. A value that is not a
+	 *  finite number inside its range is refused, never stored or clamped. */
+	void nonFiniteCueFieldsAreRefused();
 
 	/*! A saved route that does not parse leaves the default in force (cluster new-p14-120-port):
 	 *  a hand-edited project can carry output="3/5" (a pair that is not two consecutive channels),
