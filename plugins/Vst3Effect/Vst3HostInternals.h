@@ -61,10 +61,17 @@ using namespace Steinberg::Vst;
 
 /*! The text a plug-in wrote into a String128, as Qt sees it. Untrimmed: the host trims the
  * parameter titles it builds from this, and a note-expression title is kept as the plug-in wrote
- * it. The one conversion both host translation units use (Vst3Host.cpp, Vst3HostReports.cpp). */
+ * it. The one conversion both host translation units use (Vst3Host.cpp, Vst3HostReports.cpp).
+ *
+ * A plug-in may fill all 128 units and leave no terminator, so the text ends at the buffer's
+ * width, never at the first zero that happens to lie past it: Qt is handed the length the scan
+ * found inside the 128 units instead of searching for one itself. */
 inline auto string128ToQString(const String128 text) -> QString
 {
-	return QString::fromUtf16(reinterpret_cast<const char16_t*>(text));
+	constexpr int String128Units = 128;  //!< `typedef TChar String128[128]` (pluginterfaces/vst/vsttypes.h)
+	int length = 0;
+	while (length < String128Units && text[length] != 0) { ++length; }
+	return QString::fromUtf16(reinterpret_cast<const char16_t*>(text), length);
 }
 
 struct HostedPlugin::Impl

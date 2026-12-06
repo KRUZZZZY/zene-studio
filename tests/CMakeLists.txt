@@ -6591,6 +6591,29 @@ if(TARGET lmms_vst3_sdk)
 		lmms_vst3_sdk
 	)
 
+	# The host's String128 -> QString conversion (Vst3HostInternals.h), the one both host
+	# translation units use for the fixed 128-unit strings a plug-in fills in. It compiles no
+	# host source: the conversion is inline in that header, so the test drives it directly with
+	# a buffer a real plug-in would have to be built to produce.
+	add_executable(Vst3String128Test
+		src/plugins/Vst3String128Test.cpp
+	)
+	add_test(NAME Vst3String128Test COMMAND Vst3String128Test)
+	# The header reaches the generated export header through the host's own headers.
+	target_compile_definitions(Vst3String128Test PRIVATE LMMS_STATIC_DEFINE)
+	target_include_directories(Vst3String128Test PRIVATE
+		${CMAKE_BINARY_DIR}
+		${CMAKE_BINARY_DIR}/src
+		${CMAKE_SOURCE_DIR}/include
+		${LMMS_VST3_EFFECT_DIR}
+	)
+	target_compile_features(Vst3String128Test PRIVATE cxx_std_20)
+	target_link_libraries(Vst3String128Test PRIVATE
+		${QT_LIBRARIES}
+		${QT_QTTEST_LIBRARY}
+		lmms_vst3_sdk
+	)
+
 	# Host-level proof: it compiles the shipped host sources itself, exactly as
 	# ClapHostTest does for the CLAP host, and loads the fixture bundle.
 	add_executable(Vst3HostTest
