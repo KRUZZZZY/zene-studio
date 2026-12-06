@@ -114,6 +114,7 @@ void verifyOldGenerationKept(const QTemporaryDir& dir, const QByteArray& previou
 const QStringList kDecoyFiles{ "drums.wav.staging", "other.wav.staging", "vocals.wav.previous" };
 const QString kDecoyDir = QStringLiteral("drums.wav.previous");
 const QString kDecoyInner = QStringLiteral("keep.txt");
+constexpr auto kExportEntries = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
 
 void writeFile(const QString& path, const QByteArray& bytes)
 {
@@ -152,7 +153,7 @@ void verifyOnlyStemsAndDecoys(const QTemporaryDir& dir)
 	QStringList expected{ "bass.wav", "drums.wav", "other.wav", "vocals.wav", kDecoyDir };
 	expected += kDecoyFiles;
 	expected.sort();
-	QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), expected);
+	QCOMPARE(QDir(dir.path()).entryList(kExportEntries, QDir::Name), expected);
 }
 
 void verifyFourOld(const QTemporaryDir& dir, const QByteArray& previous)
@@ -172,6 +173,17 @@ int g_failAt = 0;
 bool failingRename(const QString& from, const QString& to)
 {
 	return ++g_calls != g_failAt && QFile::rename(from, to);
+}
+
+QString g_otherBackup;
+const QByteArray kBlockingFile("a file that appeared during publication");
+
+bool blockThirdPublishAndRestore(const QString& from, const QString& to)
+{
+	++g_calls;
+	if (g_calls == 5) { g_otherBackup = to; } // Third backup.
+	if (g_calls == 6) { writeFile(to, kBlockingFile); } // Before third publish.
+	return QFile::rename(from, to);
 }
 
 bool failingWrite(const QString& path, const SampleBuffer& buffer, int rate, QString* error)
@@ -244,6 +256,8 @@ private slots:
 	//! The publish rename of the third stem fails after its backup was made: the earlier
 	//! generation is restored whole.
 	void aFailedPublishRenameRestoresTheEarlierGeneration();
+	//! A newly occupied final path prevents restoration, so the backup is kept and reported.
+	void anOccupiedFinalPathKeepsAndReportsTheBackup();
 	//! A successful write replaces the four stems and leaves the user's look-alike files alone.
 	void aSuccessfulWriteLeavesFilesNamedLikeItsTemporariesAlone();
 };
@@ -341,7 +355,7 @@ void ControlStemWavTest::aStemSetWritesFourFilesAndNoStagingFile()
 	QVERIFY(dir.isValid());
 	QString error;
 	QVERIFY2(control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error), qPrintable(error));
-	QCOMPARE(QDir(dir.path()).entryList(QDir::Files, QDir::Name),
+	QCOMPARE(QDir(dir.path()).entryList(kExportEntries, QDir::Name),
 		(QStringList{ "bass.wav", "drums.wav", "other.wav", "vocals.wav" }));
 	QCOMPARE(readAll(stemPath(dir, "vocals")).size(), qsizetype(44 + 2 * 8));
 }
@@ -395,6 +409,36 @@ void ControlStemWavTest::aFailedPublishRenameRestoresTheEarlierGeneration()
 	control::StemSetFileOps ops;
 	ops.rename = &failingRename;
 	failedWriteKeepsEverything(ops, 6);
+}
+
+void ControlStemWavTest::anOccupiedFinalPathKeepsAndReportsTheBackup()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QByteArray previous("the stem from before");
+	writeFourOldAndDecoys(dir, previous);
+	g_calls = 0;
+	g_otherBackup.clear();
+	QString error;
+	{
+		control::StemSetFileOps ops;
+		ops.rename = &blockThirdPublishAndRestore;
+		const OpsScope scope(ops);
+		QVERIFY(!control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error));
+	}
+	QVERIFY(!g_otherBackup.isEmpty());
+	QVERIFY2(error.contains(g_otherBackup), qPrintable(error));
+	QCOMPARE(readAll(g_otherBackup), previous);
+	QCOMPARE(readAll(stemPath(dir, "other")), kBlockingFile);
+	for (const char* name : { "drums", "bass", "vocals" })
+	{
+		QCOMPARE(readAll(stemPath(dir, name)), previous);
+	}
+	verifyDecoys(dir);
+
+	const QFileInfo backup(g_otherBackup);
+	QVERIFY(backup.absolutePath() != dir.path());
+	QCOMPARE(backup.dir().entryList(kExportEntries), QStringList{backup.fileName()});
 }
 
 void ControlStemWavTest::aSuccessfulWriteLeavesFilesNamedLikeItsTemporariesAlone()

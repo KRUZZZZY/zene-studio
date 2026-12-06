@@ -42,6 +42,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QTemporaryDir>
 
 #include "SampleBuffer.h"
 #include "SampleFrame.h"
@@ -162,15 +163,12 @@ bool writeStem(const QString& path, const SampleBuffer& buffer, int sampleRate, 
 									  : stemWriteWavFile(path, buffer, sampleRate, error);
 }
 
-//! One stem of the set. The staging and backup names are chosen by this export among names
-//! that are free, so each file below is one this export created and may remove again; the
-//! flags record what was actually done, and a roll-back undoes only that.
+//! Staging and backup files belong to this export's private directory.
 struct Slot
 {
 	QString path;
 	QString staging;
 	QString backup;
-	bool staged = false;
 	bool backedUp = false;
 	bool published = false;
 };
@@ -181,86 +179,62 @@ bool occupied(const QString& path)
 	return info.exists() || info.isSymLink();
 }
 
-//! \a path with \a tag appended, made unique among names that do not exist yet. Empty when
-//! none of a bounded number of candidates is free.
-QString freeSibling(const QString& path, const QString& tag)
-{
-	for (int n = 0; n < 1000; ++n)
-	{
-		const QString candidate = n == 0 ? QStringLiteral("%1.%2").arg(path, tag)
-										 : QStringLiteral("%1.%2-%3").arg(path, tag).arg(n);
-		if (!occupied(candidate)) { return candidate; }
-	}
-	return QString();
-}
-
-//! Refuses, before anything is touched, a set that cannot be published whole.
-bool prepareSlots(const StemSet& stems, const QString& directory, QList<Slot>* parts, QString* error)
+//! Validate all destinations before staging any audio.
+bool prepareSlots(const StemSet& stems, const QDir& output, const QTemporaryDir& work,
+	QList<Slot>* parts, QString* error)
 {
 	for (int i = 0; i < NumStems; ++i)
 	{
 		const QString name = QString::fromLatin1(stemName(static_cast<Stem>(i)));
-		Slot slot;
-		slot.path = QDir(directory).filePath(name + QStringLiteral(".wav"));
 		if (stems[static_cast<size_t>(i)] == nullptr)
 		{
 			*error = QStringLiteral("no '%1' stem to write").arg(name);
 			return false;
 		}
+		const QString filename = name + QStringLiteral(".wav");
+		Slot slot;
+		slot.path = output.filePath(filename);
 		if (QFileInfo(slot.path).isDir())
 		{
 			*error = QStringLiteral("cannot write %1: a directory is in the way").arg(slot.path);
 			return false;
 		}
-		slot.staging = freeSibling(slot.path, QStringLiteral("staging"));
-		if (slot.staging.isEmpty())
-		{
-			*error = QStringLiteral("cannot find a free staging name next to %1").arg(slot.path);
-			return false;
-		}
+		slot.staging = work.filePath(filename);
+		slot.backup = slot.staging + QStringLiteral(".previous");
 		parts->append(slot);
 	}
 	return true;
 }
 
-//! Removes the staging files this export wrote and that were not published.
-void discardStaged(QList<Slot>* parts)
-{
-	for (Slot& slot : *parts)
-	{
-		if (slot.staged) { QFile::remove(slot.staging); }
-		slot.staged = false;
-	}
-}
-
-//! Writes every stem under its own staging name; on any failure none of them is left.
-bool stageSet(const StemSet& stems, int sampleRate, QList<Slot>* parts, QString* error)
+bool stageSet(const StemSet& stems, int sampleRate, const QList<Slot>& parts, QString* error)
 {
 	for (int i = 0; i < NumStems; ++i)
 	{
-		Slot& slot = (*parts)[i];
-		if (!writeStem(slot.staging, *stems[static_cast<size_t>(i)], sampleRate, error))
+		if (!writeStem(parts[i].staging, *stems[static_cast<size_t>(i)], sampleRate, error))
 		{
-			discardStaged(parts);
 			return false;
 		}
-		slot.staged = true;
 	}
 	return true;
 }
 
-//! Undoes what the publish did, newest first: a file this export published goes away, and a
-//! backup this export made returns to its name. Nothing else is touched.
-void rollBack(QList<Slot>* parts, QString* error)
+//! Undo completed operations in reverse order and keep any backup that cannot be restored.
+void rollBack(const QList<Slot>& parts, QTemporaryDir& work, QString* error)
 {
-	for (int i = parts->size() - 1; i >= 0; --i)
+	for (auto it = parts.crbegin(); it != parts.crend(); ++it)
 	{
-		const Slot& slot = parts->at(i);
-		if (slot.published) { QFile::remove(slot.path); }
-		if (slot.backedUp && !occupied(slot.path) && !renameFile(slot.backup, slot.path))
+		const Slot& slot = *it;
+		if (slot.published && !QFile::remove(slot.path) && occupied(slot.path))
 		{
+			*error += QStringLiteral(" (cannot remove the new %1)").arg(slot.path);
+		}
+		if (slot.backedUp && (occupied(slot.path) || !renameFile(slot.backup, slot.path)))
+		{
+			work.setAutoRemove(false);
 			*error += QStringLiteral(" (the previous %1 is kept as %2)").arg(slot.path, slot.backup);
 		}
+		// Clean up staged audio even if the directory has to be kept for recovery.
+		if (!slot.published) { QFile::remove(slot.staging); }
 	}
 }
 
@@ -269,8 +243,8 @@ bool publishOne(Slot* slot, QString* error)
 {
 	if (occupied(slot->path))
 	{
-		slot->backup = freeSibling(slot->path, QStringLiteral("previous"));
-		if (slot->backup.isEmpty() || !renameFile(slot->path, slot->backup))
+		// A directory may have appeared since the destination was validated.
+		if (QFileInfo(slot->path).isDir() || !renameFile(slot->path, slot->backup))
 		{
 			*error = QStringLiteral("cannot replace %1").arg(slot->path);
 			return false;
@@ -282,25 +256,19 @@ bool publishOne(Slot* slot, QString* error)
 		*error = QStringLiteral("cannot publish %1").arg(slot->path);
 		return false;
 	}
-	slot->staged = false;
 	slot->published = true;
 	return true;
 }
 
-bool publishSet(QList<Slot>* parts, QString* error)
+bool publishSet(QList<Slot>* parts, QTemporaryDir& work, QString* error)
 {
 	for (Slot& slot : *parts)
 	{
 		if (!publishOne(&slot, error))
 		{
-			rollBack(parts, error);
-			discardStaged(parts);
+			rollBack(*parts, work, error);
 			return false;
 		}
-	}
-	for (const Slot& slot : *parts)
-	{
-		if (slot.backedUp) { QFile::remove(slot.backup); }
 	}
 	return true;
 }
@@ -316,13 +284,19 @@ StemSetFileOps stemSetFileOpsForTest(const StemSetFileOps& ops)
 
 bool stemWriteStemSet(const StemSet& stems, int sampleRate, const QString& directory, QString* error)
 {
+	const QDir output(directory);
+	QTemporaryDir work(output.absoluteFilePath(QStringLiteral(".zene-stems-XXXXXX")));
+	if (!work.isValid())
+	{
+		*error = QStringLiteral("cannot stage stems in %1: %2").arg(directory, work.errorString());
+		return false;
+	}
 	QList<Slot> parts;
-	if (!prepareSlots(stems, directory, &parts, error) || !stageSet(stems, sampleRate, &parts, error))
+	if (!prepareSlots(stems, output, work, &parts, error) || !stageSet(stems, sampleRate, parts, error))
 	{
 		return false;
 	}
-	// Every stem is complete on disk under its own staging name: only renames are left.
-	return publishSet(&parts, error);
+	return publishSet(&parts, work, error);
 }
 
 

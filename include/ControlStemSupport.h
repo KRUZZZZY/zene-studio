@@ -203,13 +203,11 @@ LMMS_EXPORT bool stemWriteWavFile(const QString& path,
 	int sampleRate,
 	QString* error);
 
-/*! Writes the four stems of \a stems into \a directory as `<stem>.wav`, as ONE
- *  set: either all four files are replaced or none is. A failed write (a full
- *  disk on the third stem, say) leaves every file of an earlier generation as it
- *  was and no staging file behind. The staging and backup files use names that are
- *  free when chosen (`<stem>.wav.staging`, `<stem>.wav.previous`, then `-1`, `-2`...),
- *  so a file of the user's with such a name is never overwritten or removed. The
- *  directory must already exist. False with a typed message on any failure.
+/*! Writes the four stems of \a stems into \a directory as `<stem>.wav`. All WAVs
+ *  are staged in a private directory on the output filesystem before publication.
+ *  If publication fails, completed replacements are rolled back. The error names
+ *  any backups that could not be restored and are kept for recovery.
+ *  The output directory must already exist. Returns false on failure.
  */
 LMMS_EXPORT bool stemWriteStemSet(const StemSet& stems,
 	int sampleRate,
