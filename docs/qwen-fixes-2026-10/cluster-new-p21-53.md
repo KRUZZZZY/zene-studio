@@ -114,6 +114,7 @@ way to drive the tree (a direct `cmake -S . -B build` is refused by it with exit
 | 27 | r2: `git apply logs/fix.patch` (redo identity restored), `cmake --build build --target zene RackAddChainUndoTest -j4` | `r2/test-3.log`, `r2/build-3.log` | 0 (`EXIT_APPLY=0`, `EXIT_BUILD=0`) |
 | 28 | r2: `cd build/tests && ctest -R '^RackAddChainUndoTest$' --output-on-failure` after the restore | `r2/test-3-run.log` | 0 (`EXIT_TEST=0`) - 7 of 7 cases pass |
 | 29 | r2: `cmake --build build --target RackTest RackMacrosTest RackZonesTest RackZoneRoutingTest RackZoneFeedRunTest UndoHonestyTest UndoHonestyStateTest DeviceMovesUndoTest -j4` and `ctest -R '^(...|RackAddChainUndoTest)$' --output-on-failure` | `r2/build-4.log`, `r2/test-4-run.log` | 0, 0 - 9 of 9 passed |
+| 30 | r2: `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` on the committed tree (9 changed files) | `r2/gates-1.log` | 0 - `RESULT: PASS`, every gate PASS |
 
 The wider `ctest -R "Rack|Undo"` run (`test-3.log`, exit 8) is recorded as it happened: 30 of its 35
 entries were `Not Run` because those test binaries are not built in this lane's tree, and the three
