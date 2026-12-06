@@ -39,6 +39,7 @@
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClient.h"
+#include "MidiEvent.h"
 #include "MidiPort.h"
 #include "Song.h"
 
@@ -54,6 +55,7 @@ public:
 	QStringList writable{QStringLiteral("Synth:out"), QStringLiteral("Other:out")};
 	QList<QPair<const MidiPort*, MidiEvent>> sent;
 	QStringList subscribedOut;
+	QStringList unsubscribedOut;
 	QStringList destinationsAtLastSend;
 
 	void processOutEvent(const MidiEvent& event, const TimePos&, const MidiPort* port) override
@@ -69,6 +71,7 @@ public:
 	void subscribeWritablePort(MidiPort*, const QString& dest, bool subscribe) override
 	{
 		if (subscribe) { subscribedOut.append(dest); }
+		else { unsubscribedOut.append(dest); }
 	}
 };
 
@@ -103,6 +106,7 @@ private:
 		track->midiPort()->rebindClientForTest(&m_client);
 		m_client.sent.clear();
 		m_client.subscribedOut.clear();
+		m_client.unsubscribedOut.clear();
 		return track;
 	}
 
@@ -121,6 +125,12 @@ private:
 	{
 		args.insert(QStringLiteral("track"), id(track));
 		return run(QStringLiteral("device.external_set"), args);
+	}
+
+	ControlResult midiOut(const InstrumentTrack* track, QJsonObject args)
+	{
+		args.insert(QStringLiteral("track"), id(track));
+		return run(QStringLiteral("track.midi_out"), args);
 	}
 
 	ControlResult preset(const char* verb, const InstrumentTrack* track, const QString& name)
@@ -215,6 +225,85 @@ private slots:
 		QCOMPARE(off.result.value(QStringLiteral("patch_sent")).toBool(), false);  // set, but there is no output to reach
 		QCOMPARE(outputSince(), QString());
 		QCOMPARE(track->midiPort()->outputProgram(), 40);
+	}
+
+	//! The reported defect: disabling an instrument track's MIDI output stops it but keeps the ports it was
+	//! set to, so enabling it again without naming a port sends to them again - track.midi_out's own contract
+	//! ("'enabled' false stops it and leaves every port").
+	void disablingTheMidiOutputKeepsItsPorts()
+	{
+		InstrumentTrack* track = newTrack();
+		// what a loaded project (or an earlier track.midi_out) leaves the port set to. The command checks a
+		// port name against the ENGINE's client, so the test's recording client is bound to the port here.
+		track->midiPort()->subscribeWritablePort(QStringLiteral("Synth:out"));
+		QVERIFY(track->midiPort()->isWritable());
+		QCOMPARE(track->midiPort()->writablePorts().value(QStringLiteral("Synth:out")), true);
+		QCOMPARE(m_client.subscribedOut, QStringList{QStringLiteral("Synth:out")});
+
+		const ControlResult off = midiOut(track, {{QStringLiteral("enabled"), false}});
+		QVERIFY2(off.ok, qPrintable(off.errorMessage));
+		QCOMPARE(off.result.value(QStringLiteral("enabled")).toBool(), false);
+		QCOMPARE(m_client.unsubscribedOut, QStringList{QStringLiteral("Synth:out")});
+		track->midiPort()->processOutEvent(MidiEvent(MidiNoteOn, 0, 60, 100));
+		QVERIFY(m_client.sent.isEmpty());  // off: the note reaches no destination
+
+		const ControlResult on = midiOut(track, {{QStringLiteral("enabled"), true}});
+		QVERIFY2(on.ok, qPrintable(on.errorMessage));
+		QCOMPARE(on.result.value(QStringLiteral("enabled")).toBool(), true);
+		const QJsonArray ports = on.result.value(QStringLiteral("ports")).toArray();
+		QCOMPARE(ports.size(), 1);
+		QCOMPARE(ports[0].toString(), QStringLiteral("Synth:out"));
+		QCOMPARE(track->midiPort()->writablePorts().value(QStringLiteral("Synth:out")), true);
+		// the destination was subscribed at the client again, not merely remembered
+		QCOMPARE(m_client.subscribedOut, QStringList({QStringLiteral("Synth:out"), QStringLiteral("Synth:out")}));
+		track->midiPort()->processOutEvent(MidiEvent(MidiNoteOn, 0, 60, 100));
+		QCOMPARE(m_client.sent.size(), 1);
+		QCOMPARE(m_client.destinationsAtLastSend, QStringList{QStringLiteral("Synth:out")});
+	}
+
+	//! The same for the External MIDI device: 'enabled' false stops the output and keeps its port, so
+	//! 'enabled' true tells the gear again instead of leaving the device on with nothing to send to.
+	void disablingTheDeviceKeepsItsPort()
+	{
+		InstrumentTrack* track = newTrack();
+		QVERIFY(set(track, {{QStringLiteral("port"), QStringLiteral("Other:out")}, {QStringLiteral("channel"), 7}}).ok);
+		QVERIFY(set(track, {{QStringLiteral("enabled"), false}}).ok);
+		QVERIFY(!track->midiPort()->isWritable());
+		const ControlResult on = set(track, {{QStringLiteral("enabled"), true}});
+		QVERIFY2(on.ok, qPrintable(on.errorMessage));
+		QCOMPARE(on.result.value(QStringLiteral("port")).toString(), QStringLiteral("Other:out"));
+		QCOMPARE(track->midiPort()->writablePorts().value(QStringLiteral("Other:out")), true);
+		QVERIFY(set(track, {{QStringLiteral("program"), 21}}).ok);
+		QCOMPARE(outputSince(), QStringLiteral("pc21@7"));  // the gear is reached again, on its channel
+	}
+
+	//! A port named while the output is off replaces what it sent to before: the old destination is not
+	//! added back as well.
+	void aPortNamedWhileTheOutputIsOffReplacesTheOldOne()
+	{
+		InstrumentTrack* track = newTrack();
+		QVERIFY(set(track, {{QStringLiteral("port"), QStringLiteral("Synth:out")}}).ok);
+		QVERIFY(set(track, {{QStringLiteral("enabled"), false}}).ok);
+		const ControlResult on = set(track, {{QStringLiteral("port"), QStringLiteral("Other:out")}});
+		QVERIFY2(on.ok, qPrintable(on.errorMessage));
+		const QJsonArray ports = on.result.value(QStringLiteral("ports")).toArray();
+		QCOMPARE(ports.size(), 1);
+		QCOMPARE(ports[0].toString(), QStringLiteral("Other:out"));
+	}
+
+	//! A destination the client no longer offers is not subscribed again: switching the output back on
+	//! keeps the ports that are still there and invents none.
+	void aPortGoneWhileTheOutputIsOffIsNotSubscribedAgain()
+	{
+		InstrumentTrack* track = newTrack();
+		QVERIFY(set(track, {{QStringLiteral("port"), QStringLiteral("Synth:out")}}).ok);
+		QVERIFY(set(track, {{QStringLiteral("enabled"), false}}).ok);
+		m_client.writable = QStringList{QStringLiteral("Other:out")};
+		const ControlResult on = set(track, {{QStringLiteral("enabled"), true}});
+		QVERIFY2(on.ok, qPrintable(on.errorMessage));
+		QCOMPARE(on.result.value(QStringLiteral("enabled")).toBool(), true);
+		QCOMPARE(on.result.value(QStringLiteral("port")).toString(), QString());
+		QCOMPARE(track->midiPort()->writablePorts().value(QStringLiteral("Synth:out")), false);
 	}
 
 	//! A refused call changes nothing and takes no undo step.

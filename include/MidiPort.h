@@ -31,6 +31,7 @@
 #include <QString>
 #include <QList>
 #include <QMap>
+#include <QStringList>
 #include <QVector>
 
 #include "Midi.h"
@@ -190,6 +191,10 @@ public:
 
 	void subscribeReadablePort( const QString& port, bool subscribe = true );
 	void subscribeWritablePort( const QString& port, bool subscribe = true );
+	/*! Switches the output off and FORGETS the ports it was set to - a device preset that names no port.
+	 *  Switching the output off (setWritable(false)) keeps them instead: switching it back on subscribes
+	 *  them again, so disabling MIDI output does not silently empty it (track.midi_out). */
+	void clearWritablePorts();
 
 	const Map& readablePorts() const
 	{
@@ -239,6 +244,17 @@ private:
 
 	Map m_readablePorts;
 	Map m_writablePorts;
+
+	//! The destinations the output was set to when it was switched off: switching it back on subscribes
+	//! them again. Disabling the output stops the events, it does not forget the ports.
+	QStringList m_writablePortsBeforeOff;
+
+	//! The ports this port currently sends to (the writable map's true entries).
+	QStringList selectedWritablePorts() const;
+	//! The output was switched off: with @a wasEnabled, keep the destinations it had, then withdraw them.
+	void withdrawWritablePorts( bool wasEnabled );
+	//! The output was switched back on: subscribe the destinations it kept.
+	void restoreWritablePorts();
 
 	QVector<DevicePreset> m_devicePresets;
 	bool m_patchBatch = false;  //!< setOutputPatch() is applying: the models' changes do not send on their own

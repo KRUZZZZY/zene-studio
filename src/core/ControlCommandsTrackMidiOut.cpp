@@ -54,16 +54,6 @@ QJsonObject outputState(InstrumentTrack* track)
 		{QStringLiteral("ports"), ports}, {QStringLiteral("channel"), track->midiPort()->outputChannel()}};
 }
 
-void stopOutput(MidiPort* port)
-{
-	const MidiPort::Map writable = port->writablePorts();
-	for (auto it = writable.constBegin(); it != writable.constEnd(); ++it)
-	{
-		if (it.value()) { port->subscribeWritablePort(it.key(), false); }
-	}
-	port->setWritable(false);
-}
-
 //! MX-062: an instrument track's notes sent out to a MIDI port - a hardware synth, with its audio coming back on an
 //! audio track that monitors the input (record.input_set, track.set_monitor).
 ControlResult midiOut(const QJsonObject& args)
@@ -81,7 +71,9 @@ ControlResult midiOut(const QJsonObject& args)
 	}
 	track->addJournalCheckPoint();
 	MidiPort* midi = track->midiPort();
-	if (!args.value(QStringLiteral("enabled")).toBool(true)) { stopOutput(midi); }
+	// 'enabled' false stops the output and leaves the ports it is set to: the port keeps them, so enabling it
+	// again without naming one sends to them again (the command's own contract).
+	if (!args.value(QStringLiteral("enabled")).toBool(true)) { midi->setWritable(false); }
 	else
 	{
 		if (!port.isEmpty()) { midi->subscribeWritablePort(port, true); }
