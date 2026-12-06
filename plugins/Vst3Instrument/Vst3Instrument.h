@@ -89,7 +89,10 @@ class Vst3Instrument : public AudioPluginExt<Instrument, Vst3InstrumentAudioPort
 public:
 	Vst3Instrument(InstrumentTrack* parent, const Descriptor::SubPluginFeatures::Key* key);
 	~Vst3Instrument() override;
-	QString unavailableReason() const override { return m_plugin.isLoaded() ? QString() : QStringLiteral("the VST3 module or class was not found or could not be loaded"); }
+	//! Q050-018: why this instrument is only a placeholder - the module or class did not load, the loaded
+	//! class is not an instrument (so the host gives it no MIDI input), or the last prepare() attempt failed.
+	//! Empty while the plug-in is a usable instrument (include/Instrument.h:258-260).
+	QString unavailableReason() const override;
 
 	auto vst3Plugin() -> vst3::HostedPlugin* { return &m_plugin; }
 
@@ -181,6 +184,11 @@ private:
 	QTimer* m_pollTimer = nullptr;
 	bool m_syncing = false;
 	std::atomic<bool> m_needsReprepare{false};
+	//! GUI thread: the last prepare() attempt the host made failed, so the loaded plug-in is not set up.
+	//! Raised and cleared by the three prepare() call sites (constructor, reprepare(), enableOutputBus())
+	//! and read by unavailableReason(); atomic because the control surface may read the reason from its
+	//! own thread.
+	std::atomic<bool> m_prepareFailed{false};
 	//! GUI thread: the configuration the last re-prepare attempt used, and how
 	//! many attempts it has had (the retry budget of that configuration).
 	PrepareConfig m_attemptedConfig{};

@@ -7484,6 +7484,10 @@ if(TARGET lmms_vst3_sdk)
 				VST3_INSTRUMENT_PLUGIN_PATH="$<TARGET_FILE:vst3instrument>"
 				VST3_INSTRUMENT_PLUGIN_DIR="$<TARGET_FILE_DIR:vst3instrument>"
 				VST3_TEST_INSTRUMENT_BUNDLE="${LMMS_VST3_TEST_BUNDLE_DIR}"
+				# The EFFECT class a project can name as an instrument (cluster new-p17-199): the
+				# instrument host must say why such a track has no usable instrument. It is the
+				# same SDK sample Vst3HostTest and Vst3EffectIntegrationTest host.
+				VST3_TEST_EFFECT_BUNDLE="${LMMS_VST3_TEST_EFFECT_BUNDLE_DIR}"
 			)
 			# The module resolves LMMS core symbols from the host process, exactly
 			# like the real lmms binary (src/CMakeLists.txt sets ENABLE_EXPORTS ON)
@@ -7492,7 +7496,8 @@ if(TARGET lmms_vst3_sdk)
 				ENABLE_EXPORTS ON)
 			add_dependencies(Vst3InstrumentIntegrationTest
 				vst3instrument
-				vst3-test-instrument)
+				vst3-test-instrument
+				vst3-test-effect)
 			# 0.5.0 MX-094: the effect host opens the fixture's editor at the device's zoom.
 			if(TARGET vst3effect)
 				add_dependencies(Vst3InstrumentIntegrationTest vst3effect)
