@@ -1,110 +1,115 @@
-ALREADY-FIXED
+FIXED
 
-# Cluster new-p12-213 — original-buffer waveform fallback read half the interleaved samples
+# new-p12-213 · Original-buffer waveform fallback
 
-## Verdict
+The bug reproduces on target train `050/m0-train-62` at
+`8e48d6bd35c7c62202d5d0f880e43926500f4e15`. Its fallback uses frame indices
+with a pointer to interleaved floats, so the scan reads the first half of the
+source. The fix in `87605e4349` and `95a5090adc` is included in tested commit
+`4f8883cae9e5cd1d4f05610e3cbe9ea1ec2ac458`. In that commit,
+`src/gui/SampleThumbnail.cpp:155` selects a source width in frames and
+`src/gui/SampleThumbnail.cpp:182` computes the column's frame range.
+`src/gui/SampleThumbnail.cpp:191` passes the range to `peakOfFrameRange`
+(`src/gui/SampleThumbnail.cpp:42`), which initializes the extrema from both
+channels of the first frame and scans both channels in subsequent frames.
 
-ALREADY-FIXED on this branch (`bugs/qwen-new-p12-213`) by two earlier commits for this cluster:
+## Test matrix
 
-- `87605e4349` "Fix original-buffer waveform fallback reading half the sample (cluster new-p12-213)"
-- `95a5090adc` "Fix waveform fallback dropping the larger first-frame channel (cluster new-p12-213, round 2)"
+| Path | Evidence |
+|---|---|
+| Normal waveform and cached source | `SampleEditorDialogTest`, `AudioFileProcessorWaveViewTest` and `SlicerTWaveformTest` passed. The GUI fixture starts within the finest cached width. |
+| Zoom fallback | `originalBufferFallbackAggregatesEveryInterleavedChannel` uses a 100-frame stereo fixture with a sign change in the middle. At 21 pixels the crossing column needs data from both halves. |
+| First-frame stereo extreme | `originalBufferFallbackKeepsFirstFrameLargerChannelPeak` puts the positive maximum in the larger channel of the first frame in a column, with negative values in the remaining frames. |
+| Source range exhaustion | The frame helper returns zero peaks for an empty range at `src/gui/SampleThumbnail.cpp:44`. This was checked by inspection. The cache and its limits are outside the product diff. |
+| Reconfiguration | The real Zoom In button changes a view of 6,000 frames to 3,000 frames. Its screenshot demonstrates the original-buffer fallback. |
+| Audio thread | The change is in QPainter rendering. The helper reads frames and compares values. |
+| Platforms | Built and tested on Linux with Qt 6.12. The software change uses existing `SampleFrame` and standard C++ operations. Qt 5.15, MSVC, macOS and TSan were outside the local run. |
 
-This session re-read the code and re-ran the tests. It made no product change.
+## Commands and results
 
-## Evidence (code, as of this session)
+`LOGS=/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-213.r3/logs`.
+Builds and gates ran from the worktree root. The CTest commands below ran from
+`build/tests`. Each EXIT is the status of the command before log processing.
 
-- `src/gui/SampleThumbnail.cpp:42-57` — `peakOfFrameRange(const SampleFrame*, begin, end)` walks `SampleFrame`s and takes
-  min/max over both channels (`left()` and `right()`) of every frame in `[begin, end)`. `maxPeak` starts from the first
-  frame's larger channel (`:47`).
-- `src/gui/SampleThumbnail.cpp:188-193` — the original-buffer branch (`useOriginalBuffer`) calls
-  `peakOfFrameRange(m_buffer->data(), beginIndex, endIndex)`. `m_buffer->data()` is a `SampleFrame*`, so the width
-  `finerThumbnailWidth = m_buffer->size()` (`:155`, frames) and the indices (`:182-183`) are in the same unit. This is the
-  finding's suggested fix ("index the original data as `SampleFrame`s").
-- The reported defect (indexing the flat float array `data()->data()` with frame indices, so only the first half of the
-  audio was read) is gone from the fallback. The remaining uses of the flat float pointer are `:117-119`, which builds the
-  cached thumbnail from `size() * DEFAULT_CHANNELS` floats (correct), and `:176` (see "Other findings").
-- `git log -S peakOfFrameRange -- src/gui/SampleThumbnail.cpp` lists `87605e4349` as the commit that introduced it.
-
-## Regression tests that exist (tests/src/gui/SampleEditorDialogTest.cpp)
-
-- `originalBufferFallbackAggregatesEveryInterleavedChannel()` — 100-frame stereo sample, +0.5 then -0.5, drawn at 21 px;
-  column 10 straddles the sign change, so both halves must reach the waveform.
-- `originalBufferFallbackKeepsFirstFrameLargerChannelPeak()` — first frame `(0.8, 0.2)` followed by `-0.5` frames at 25 px.
-
-## Commands run this session
-
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-213.r1/logs`. Run by the Haiku assistant; exit codes
-and test names read from its report and confirmed in `test-1.log` by the assistant.
-
-| Command | EXIT | Result |
+| Command | EXIT | Evidence |
 |---|---:|---|
-| `cmake --build build --target zene SampleEditorDialogTest AudioFileProcessorWaveViewTest SlicerTWaveformTest -j4 > logs/build-1.log 2>&1; echo EXIT=$?` | 0 | built |
-| `cd build/tests && ctest -R '^(SampleEditorDialogTest\|AudioFileProcessorWaveViewTest\|SlicerTWaveformTest)$' -V > logs/test-1.log 2>&1; echo EXIT=$?` | 0 | 3/3 tests passed; QtTest totals 3, 29 and 9 passed, 0 failed; both `originalBufferFallback...` cases print `PASS` |
+| `ctest -N -R '^(SampleEditorDialogTest\|AudioFileProcessorWaveViewTest\|SlicerTWaveformTest)$' > "$LOGS/test-1.log" 2>&1` | 0 | Three configured targets listed |
+| `git diff 8e48d6bd35c7c62202d5d0f880e43926500f4e15 4f8883cae9e5cd1d4f05610e3cbe9ea1ec2ac458 -- src/gui/SampleThumbnail.cpp > "$LOGS/fix.patch"` | 0 | Only this cluster's product diff |
+| `git apply -R "$LOGS/fix.patch"` | 0 | `patch-1.log`. Red file matched the train byte for byte, including the signed clip-gain code. Regression tests matched the pinned commit. |
+| `cmake --build build --target zene SampleEditorDialogTest -j4 > "$LOGS/build-1.log" 2>&1` | 0 | Red build |
+| `ctest -R '^SampleEditorDialogTest$' --output-on-failure > "$LOGS/test-2.log" 2>&1` | 8 | One target ran. Both cluster cases failed at their waveform assertions. |
+| `git apply "$LOGS/fix.patch"` | 0 | `patch-1.log`. Restored source and tests matched the pinned commit. |
+| `cmake --build build --target zene SampleEditorDialogTest AudioFileProcessorWaveViewTest SlicerTWaveformTest NoteBackgroundAudioTest ClipGainEnvelopeTest -j4 > "$LOGS/build-2.log" 2>&1` | 0 | Green build |
+| `ctest -R '^(SampleEditorDialogTest\|AudioFileProcessorWaveViewTest\|SlicerTWaveformTest\|NoteBackgroundAudioTest\|ClipGainEnvelopeTest)$' -V > "$LOGS/test-3.log" 2>&1` | 0 | All five targets passed, including both named regressions |
+| `c++ -std=c++20 -shared -fPIC "$LOGS/zoom-input.cpp" -o "$TMPDIR/zoom-input.so" $(pkg-config --cflags --libs Qt6Widgets Qt6Test) > "$LOGS/build-3.log" 2>&1` | 0 | Offscreen Qt input helper, compiled outside the product |
+| `python3 "$LOGS/waveform-gui.py" build/zene "$TMPDIR/zoom-input.so" "$LOGS/sample-editor-zoom.png" > "$LOGS/gui-1.log" 2>&1` | 0 | Real Zoom In click and control-socket screenshot |
+| `FEATURE_CHECK_LOG_DIR="$LOGS/gate-details-1" python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py "$PWD" > "$LOGS/gate-1.log" 2>&1` | 0 | All eight gates passed with the prepared cache for `8e48d6bd35c7c62202d5d0f880e43926500f4e15` |
+| `python3 "$LOGS/validate-proof.py" "$LOGS" "$PWD" > "$LOGS/proof-2.log" 2>&1` | 0 | Brief's field contract, pinned diff, named regressions, GUI exit and screenshot hash verified |
+| `FEATURE_CHECK_LOG_DIR="$LOGS/submit-gate-details-1" python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py "$PWD" new-p12-213 > "$LOGS/submit-1.log" 2>&1` | 0 | Clean-tree preflight returned PASS before the report update |
 
-## Round 2: red/green proof and GUI screenshot (this session)
+The red run reported transparent `#00000000` where it expected white
+`#ffffffff` at pixel `(10, 6)` (`tests/src/gui/SampleEditorDialogTest.cpp:325`)
+and at `(10, 3)` (`tests/src/gui/SampleEditorDialogTest.cpp:347`). The green
+log shows both test names as PASS.
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-213.r2/logs` (`LOGS`). The product fix is the cumulative diff of
-`src/gui/SampleThumbnail.cpp` from `87605e4349^` to HEAD, saved as `LOGS/fix.patch` (`git diff 87605e4349^ HEAD -- src/gui/SampleThumbnail.cpp`, EXIT=0).
-All steps run by Haiku; I checked the exit codes and failure text in `LOGS/test-red.log` and `LOGS/test-green.log` myself.
+## GUI evidence
 
-| Step | Command | EXIT |
-|---|---|---:|
-| Reverse the fix | `git apply -R LOGS/fix.patch` | 0 |
-| RED build | `cmake --build build --target zene SampleEditorDialogTest -j4 > LOGS/build-red.log 2>&1` | 0 |
-| **RED** (`build/tests`) | `ctest -R '^SampleEditorDialogTest$' --output-on-failure > LOGS/test-red.log 2>&1` | **8** |
-| Reapply the fix | `git apply LOGS/fix.patch` | 0 |
-| GREEN build | `cmake --build build --target zene SampleEditorDialogTest -j4 > LOGS/build-green.log 2>&1` | 0 |
-| **GREEN** (`build/tests`) | `ctest -R '^SampleEditorDialogTest$' --output-on-failure > LOGS/test-green.log 2>&1` | **0** |
-| Tree after | `git status --short` | empty |
+The socket harness imported a stereo WAV whose amplitude changes 4:1 at frame
+3,000. It opened the Sample Editor without a zoom argument. The Qt input helper
+clicked the visible **Zoom In** button wired at `src/gui/SampleEditorDialog.cpp:213`.
+The view changed from `[0, 6000)` to `[1498, 4498)`. The 793-pixel waveform
+widget represents the whole source at 1,586 pixels after the click, beyond the
+finest cache width of 1,200 and distinct from the 6,000-frame direct-draw
+width. `window.screenshot` then captured the active dialog. The capture shows
+the focused Zoom In button and a visibly taller waveform on the left than on
+the right. `gui-pixels-1.log` records waveform fill heights of 143 and 35 pixels.
 
-RED output (`test-red.log`): `FAIL! : originalBufferFallbackAggregatesEveryInterleavedChannel()` with `Actual (image.pixelColor(10, 6)): #00000000`,
-`Expected #ffffffff` (`SampleEditorDialogTest.cpp:295`); `FAIL! : originalBufferFallbackKeepsFirstFrameLargerChannelPeak()` with
-`Actual (image.pixelColor(10, 3)): #00000000` (`:317`); `Totals: 27 passed, 2 failed`. GREEN (`test-green.log`): `100% tests passed out of 1`.
-
-GUI harness. Driver `LOGS/gui/shot.py` (built on `tests/control_socket_harness.py`) starts the real `build/zene` offscreen,
-writes a 400-frame stereo WAV (frames 0-199 square wave at +-26000, frames 200-399 at +-6500), then over the control socket runs
-`clip.import_file`, `window.sample_editor {"clip": "clip-10", "zoom": "all"}` (reply `frames 400, view 0..400`) and
-`window.screenshot {"window": "active"}`, then `control.quit`.
-
-- Command: `python3 LOGS/gui/shot.py build/zene LOGS/gui > LOGS/gui/shot.log 2>&1` — **EXIT=0**.
-- Screenshot: `LOGS/gui/sample-editor.png`, 815 x 331, 18763 bytes, sha256 `380b1b0a286267a35531dd1e77d60be54c2e339b02bb271e35e6c99558afea22`.
-- It shows the Sample Editor with a loud first half and a quiet second half across the full width (the old defect would
-  stretch only the loud half over the whole view). A 400-frame sample has a 80-column finest cached thumbnail; the ~800 px view
-  is wider than that and is not 400, so it takes the original-buffer fallback. Both channels carry identical data, so the
-  picture shows one trace; the per-channel logic is covered by the unit tests above, not by the screenshot.
+`sample-editor-zoom.png` has SHA-256
+`3b8e78c5d504401ed26ea1ca31d1393fa299e13b13ec770e97316c094474ecef`.
+The screenshot entry in `proof.json` has only `kind`, `path` and `sha256`.
+The named schema file `/home/kruzzzzy/.config/kads/zene/schemas/proof.json`
+is absent in this lane. Validation used the closed field contract reproduced
+in the brief. Direct validation against the official file remains unverified.
 
 ## Self-check
 
-1. **Test fails with the product change reverted, passes with it.** Yes: RED EXIT=8, GREEN EXIT=0 (table above). The reverted diff is
-   the whole `SampleThumbnail.cpp` change from `87605e4349^`.
-2. **Deterministic.** Yes. The tests render a fixed in-memory `SampleBuffer` (constant `SampleFrame`s) into an offscreen `QImage` and read
-   pixels; no timing, sleeps, threads or files. The seam is `SampleThumbnail::visualize` taking a `QPainter` on a `QImage`.
-3. **Fix at the cause and complete.** The cause was indexing the flat float array by frame count; `peakOfFrameRange` now takes `SampleFrame*`
-   (`src/gui/SampleThumbnail.cpp:42-57`, call at `:188-193`). Siblings checked: the cached-thumbnail branch (`:195-202`) is a separate source
-   and is unaffected; the one-pixel-per-frame branch is outside the finding (see Other findings). `visualize` callers (AudioFileProcessorWaveView,
-   SampleEditorDialog, SlicerT) were re-run: `AudioFileProcessorWaveViewTest`, `SampleEditorDialogTest`, `SlicerTWaveformTest` passed (EXIT 0, above).
-4. **No collateral damage.** Display-only code: no project or saved-data format touches it, no limit or check was added, and the cached path is unchanged.
-5. **ALREADY-FIXED evidence.** `src/gui/SampleThumbnail.cpp:42-57` and `:191` (code); commits `87605e4349` and `95a5090adc`; tests green.
-   Audio thread: `SampleThumbnail::visualize` is GUI paint code; nothing in this branch's change runs on the audio thread.
-
-## Gates
-
-`feature_check.py` fails here before it measures anything: it runs `git -C .../gate-baselines/tree checkout -q --detach <sha>`, which the lane's
-bunny-guard refuses (`logs r1/gate-1.log`: `is not allowed in a Bunny lane`). Other clusters on this train hit the same refusal
-(`cluster-new-p12-260.md`, "Gates"). No product file changed this session, so no new complexity or file-length item can have been added by it.
-This gate is unverified.
-
-## Not verified this session
-
-- `feature_check.py` could not run: it exits 1 (`logs/gate-1.log`) because its own `git checkout --detach` of the baseline tree is refused by the lane's bunny-guard (`is not allowed in a Bunny lane`). No product file changed in this session, so no new complexity or file-length item exists; this is unverified by the gate itself.
+1. **Red and green.** Both named assertions fail on the train's product file
+   (CTest exit 8) and pass after restoring the fixed product file (exit 0).
+   `patch-1.log` verifies the train product file, the pinned regression tests
+   and related train files during red, and the restored files during green.
+2. **Determinism.** Both regression cases pass fixed `SampleFrame` values to
+   `SampleThumbnail::visualize` with a `QPainter` on an in-memory `QImage` and
+   compare exact pixels. There is no time-based assertion, sleep or concurrent
+   action in either case.
+3. **Cause and callers.** The fallback now uses frame indices with frame data.
+   The cached source is built from a flat pointer and a channel-count-scaled
+   length at `src/gui/SampleThumbnail.cpp:117`. Gain is applied after source
+   selection at `src/gui/SampleThumbnail.cpp:204`. Reviewed GUI paint sites in
+   `src/gui/SampleSelectionView.cpp:157`, `src/gui/clips/SampleClipView.cpp:670`
+   and `:837`, `src/gui/TakeWaveform.cpp:76`,
+   `src/gui/editors/AutomationEditor.cpp:1237`,
+   `src/gui/noteeditor/NoteBackgroundAudio.cpp:92`,
+   `plugins/AudioFileProcessor/AudioFileProcessorWaveView.cpp:395`, and
+   `plugins/SlicerT/SlicerTWaveform.cpp:133` and `:201`. They share the same
+   renderer without converting source indices. The direct-draw sibling is
+   documented below.
+4. **Scope.** The product diff contains GUI peak calculations only. There are
+   no changes to project reading or writing, undo, registered commands,
+   audio-thread scheduling, buffer ownership or resource limits. Legacy
+   project loading was assessed from the diff. Local verification focused on
+   the waveform and the train's clip-gain tests.
+5. **Verdict.** The target train reproduces the failure, so the branch is
+   submitting the existing product and test changes as FIXED. The
+   inherited-file registration is in `tests/upstream-modifications.txt:1161`
+   and `:2424`, and the registration gate passed.
 
 ## Other findings
 
-- `src/gui/SampleThumbnail.cpp:174-178` — the exactly-one-pixel-per-frame branch (`drawOriginalBuffer`) still reads
-  `m_buffer->data()->data()[i]`, i.e. the flat float array indexed by frame number. For `i` in `[0, frames)` that covers only
-  the first half of the interleaved data (every other value is the right channel), the same class of defect. The finding
-  explicitly excludes this case ("but not to exactly one pixel per frame"), so it was not changed here.
-- `src/gui/SampleThumbnail.cpp:182-183` clamps `endIndex` to `finerThumbnailWidth - 1`, so the last frame is unreachable in the
-  fallback's last column (noted by the previous round as well).
-
-Delegation: Haiku ran the builds and ctests (round 1 family run; round 2 red/green cycle). DeepSeek was asked for the GUI screenshot but its sandbox could not write to the log folder, so I wrote and ran `shot.py` myself; the PNG hash it reported matched mine.
+- At exactly one pixel per frame, `src/gui/SampleThumbnail.cpp:176` still
+  indexes the interleaved float pointer with a frame counter. This is the
+  distinct direct-draw branch excluded by the finding. A focused follow-up
+  should exercise that branch with unequal stereo channels and a back-half
+  transient.
+- `src/gui/SampleThumbnail.cpp:183` clamps the exclusive end to the last
+  valid index, leaving the final frame out of the fallback. An endpoint
+  follow-up can check a fixture with a peak in its final frame.
