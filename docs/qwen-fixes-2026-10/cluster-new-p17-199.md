@@ -290,6 +290,17 @@ GATES_EXIT=0
 - **No weakened test or gate.** No `QSKIP`/`QEXPECT_FAIL`/`@skip` was added; the only skips
   in the family are the pre-existing third-party-plug-in rows of `Vst3InstrumentTest`. Gate
   limits and baselines are untouched (`feature_check.py` PASS).
+- **No collateral damage.** Every reader of the hook was checked and keeps its meaning
+  (section "Callers and siblings checked"): `capturePlaceholder()` still preserves only
+  devices this session cannot use, save still writes the live settings whenever the reason is
+  empty (`src/tracks/InstrumentTrack.cpp:1212-1219`), and the legacy VST2 conversion path
+  (`:1413`) is untouched. `MissingDevicesPreserveTest` (present devices report nothing, save
+  unchanged) passes, as do the other 11 tests of the family (`test-5-family.log`, EXIT=0).
+  The fix adds no limit, so no caller can "legitimately exceed" anything.
+- **The ALREADY-FIXED/FALSE-POSITIVE ASK does not apply.** The verdict is REAL; the code that
+  shows it is `include/Instrument.h:259-262` (the contract), `Vst3Instrument.cpp:106-114`
+  (the skipped instrument setup) and `Vst3Instrument.h:92` before the fix (the reason that
+  did not mention it).
 - **Registration.** `plugins/Vst3Instrument/*` and
   `tests/src/plugins/Vst3InstrumentIntegrationTest.cpp` were already in
   `tests/fork-sources.txt`; the inherited `tests/CMakeLists.txt` change is registered in
