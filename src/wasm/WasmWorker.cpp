@@ -43,6 +43,10 @@ using ModuleLoadTestHook = void (*)(void*);
 std::atomic<ModuleLoadTestHook> moduleLoadTestHook{nullptr};
 std::atomic<void*> moduleLoadTestContext{nullptr};
 
+using ModuleReadyTestHook = void (*)(void*);
+std::atomic<ModuleReadyTestHook> moduleReadyTestHook{nullptr};
+std::atomic<void*> moduleReadyTestContext{nullptr};
+
 using ProcessBlockTestHook = void (*)(void*);
 std::atomic<ProcessBlockTestHook> processBlockTestHook{nullptr};
 std::atomic<void*> processBlockTestContext{nullptr};
@@ -222,6 +226,20 @@ void WasmWorker::notifyModuleLoadForTest()
 	}
 }
 
+void WasmWorker::setModuleReadyTestHook(ModuleReadyTestHook hook, void* context)
+{
+	moduleReadyTestContext.store(context, std::memory_order_relaxed);
+	moduleReadyTestHook.store(hook, std::memory_order_release);
+}
+
+void WasmWorker::notifyModuleReadyForTest()
+{
+	if (const auto hook = moduleReadyTestHook.load(std::memory_order_acquire))
+	{
+		hook(moduleReadyTestContext.load(std::memory_order_relaxed));
+	}
+}
+
 void WasmWorker::setProcessBlockTestHook(ProcessBlockTestHook hook, void* context)
 {
 	processBlockTestContext.store(context, std::memory_order_relaxed);
@@ -326,6 +344,12 @@ bool WasmWorker::loadModuleOnLane()
 	m_declaredChannels.store(m_sandbox->declaredChannels(), std::memory_order_relaxed);
 	m_declaredLatency.store(m_sandbox->declaredLatency(), std::memory_order_relaxed);
 	m_loadedSampleRate = m_sampleRate.load(std::memory_order_acquire);
+#ifdef LMMS_TESTING
+	// The seam fires before the state store, so a test sees the parameters the
+	// first block after this load will be handed - and the loading thread, which
+	// waits for that store, cannot have changed them yet.
+	notifyModuleReadyForTest();
+#endif
 	m_state.store(State::Ready, std::memory_order_release);
 	return true;
 }
