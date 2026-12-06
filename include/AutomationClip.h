@@ -150,6 +150,14 @@ public:
 	using ObjectsReadProbe = void (*)(const AutomationClip*);
 	static void setObjectsReadProbeForTest(ObjectsReadProbe probe) { s_objectsReadProbe = probe; }
 	inline static ObjectsReadProbe s_objectsReadProbe = nullptr;
+	/*! Test seam: the copy constructor's read of the source's target list
+	 *  (cluster new-p15-272). The report is made on the copying thread, after
+	 *  the list has been copied, and it names the clip that was read - so a
+	 *  test can ask another thread whether that clip's mutex is held at the
+	 *  only moment that matters. Null in product use. */
+	using CopyTargetsProbe = void (*)(const AutomationClip*);
+	static void setCopyTargetsProbeForTest(CopyTargetsProbe probe) { s_copyTargetsProbe = probe; }
+	inline static CopyTargetsProbe s_copyTargetsProbe = nullptr;
 #endif
 
 	// progression-type stuff
@@ -440,6 +448,12 @@ private:
 	float valueAt( timeMap::const_iterator v, std::int64_t offset ) const;
 	//! ED-185: a Bend segment's value (AutomationClipTransforms.cpp).
 	float bendValueAt( timeMap::const_iterator v, std::int64_t offset ) const;
+
+	/*! The copy constructor's target list: copied while @a source's clip mutex
+	 *  is held, because addObject() and removeObject() change that vector under
+	 *  the same mutex (cluster new-p15-272). A member so it can reach the
+	 *  source's lock and list. */
+	static objectVector targetListForCopy( const AutomationClip & source );
 
 	/*! Q050-037: the value the curve holds before its first node - @a target's
 	 *  authored initial value, inverse-scaled to the domain the time map stores;

@@ -138,10 +138,24 @@ int AutomationClip::latencyFrames() const
 }
 
 
+/*! The copy constructor's target list (cluster new-p15-272). A member so it can
+ *  reach the source's clip mutex and list: addObject() and removeObject() change
+ *  m_objects under that mutex.
+ */
+AutomationClip::objectVector AutomationClip::targetListForCopy( const AutomationClip & source )
+{
+	objectVector targets = source.m_objects;
+#ifdef LMMS_TESTING
+	if( s_copyTargetsProbe != nullptr ) { s_copyTargetsProbe( &source ); }
+#endif
+	return targets;
+}
+
+
 AutomationClip::AutomationClip( const AutomationClip & _clip_to_copy ) :
 	Clip(_clip_to_copy),
 	m_autoTrack( _clip_to_copy.m_autoTrack ),
-	m_objects( _clip_to_copy.m_objects ),
+	m_objects( targetListForCopy( _clip_to_copy ) ),
 	m_liveTarget( _clip_to_copy.liveTarget() ),
 	m_tension( _clip_to_copy.m_tension ),
 	m_progressionType(_clip_to_copy.m_progressionType.load(std::memory_order_relaxed)),

@@ -36,13 +36,22 @@
 // for the unfixed build, whose read never returns while the edit holds the
 // lock. With the fix the read does not wait at all, so the result does not
 // depend on timing.
+//
+// Cluster new-p15-272 adds the other side of the same lock: the clip copy
+// constructor reads the source's target list, which addObject() and
+// removeObject() change under m_clipMutex. A copy that reads the list with the
+// mutex free races those writers. Its probe runs on the copying thread, and a
+// second thread's tryLock at that instant - a handshake, not a race - reports
+// whether the read was protected.
 
 #include <QtTest>
 
 #include <QTimer>
 
 #include <chrono>
+#include <cstddef>
 #include <future>
+#include <memory>
 #include <thread>
 
 #include "AudioEngine.h"
@@ -133,6 +142,58 @@ bool returnsWhileTheEditHolds(EditHoldingTheClipLock& edit, Read read)
 	reader.join();
 	return returned;
 }
+
+//! What the copy probe saw: the source of the copy, and what a second thread
+//! found when it asked for that source's clip mutex at the instant the target
+//! list had been copied.
+struct CopyProbeReport
+{
+	const AutomationClip* source = nullptr;
+	bool secondThreadTookTheLock = true;
+	int calls = 0;
+};
+
+CopyProbeReport* t_copyReport = nullptr;
+
+/*! The probe the copy constructor calls after it has read the source's target
+ *  list (cluster new-p15-272). The copying thread holds the source's clip mutex
+ *  when that read is protected, so a tryLock from ANOTHER thread must fail;
+ *  this thread's own tryLock succeeds either way - the mutex is recursive - and
+ *  cannot tell held from free. The second thread's attempt is a handshake, not
+ *  a race: it is answered before the copy continues, and its answer depends only
+ *  on who owns the mutex at that instant. */
+void reportCopyTargetsRead(const AutomationClip* source)
+{
+	if (t_copyReport == nullptr) { return; }
+	t_copyReport->source = source;
+	++t_copyReport->calls;
+	bool secondThreadTookTheLock = true;
+	std::thread ask([source, &secondThreadTookTheLock] {
+		AutomationClip::RenderLock attempt(source);
+		secondThreadTookTheLock = attempt.owns();
+	});
+	ask.join();
+	t_copyReport->secondThreadTookTheLock = secondThreadTookTheLock;
+}
+
+//! Installs the copy probe for a scope, so a failed assertion cannot leave a
+//! clip reporting into a test that has finished.
+class CopyProbeInstalled
+{
+public:
+	explicit CopyProbeInstalled(CopyProbeReport& report)
+	{
+		t_copyReport = &report;
+		AutomationClip::setCopyTargetsProbeForTest(&reportCopyTargetsRead);
+	}
+	~CopyProbeInstalled()
+	{
+		AutomationClip::setCopyTargetsProbeForTest(nullptr);
+		t_copyReport = nullptr;
+	}
+	CopyProbeInstalled(const CopyProbeInstalled&) = delete;
+	CopyProbeInstalled& operator=(const CopyProbeInstalled&) = delete;
+};
 
 } // namespace
 
@@ -305,6 +366,71 @@ private slots:
 		QCOMPARE(controlNode.value().getInValue(), controlValue);
 
 		song->stop();
+	}
+
+	//! The finding itself (cluster new-p15-272): the copy constructor reads the
+	//! source's target list while it holds the source's clip mutex, so a
+	//! concurrent addObject() or removeObject() - which take that same mutex -
+	//! cannot change the vector under the copy.
+	void theCopyReadsItsTargetsUnderTheSourceLock()
+	{
+		FloatModel model{kInit, 0.0f, 1.0f, 0.001f};
+		AutomationTrack track(Engine::getSong());
+		AutomationClip* clip = curveClip(track, model);
+
+		CopyProbeReport report;
+		std::unique_ptr<Clip> copy;
+		{
+			CopyProbeInstalled installed(report);
+			copy.reset(clip->clone());
+		}
+
+		QVERIFY2(copy != nullptr, "the clip did not clone");
+		auto* twin = dynamic_cast<AutomationClip*>(copy.get());
+		QVERIFY2(twin != nullptr, "the clone of an automation clip is not an automation clip");
+		QVERIFY2(report.calls == 1, "the copy constructor did not copy the source's target list");
+		QVERIFY2(report.source == clip, "the copy constructor copied another clip's target list");
+		QVERIFY2(!report.secondThreadTookTheLock,
+			"the copy constructor copied the target list with the source's clip mutex free: a "
+			"concurrent addObject()/removeObject() can change the vector under the copy");
+
+		// The ordinary path is unchanged: the copy carries the target it took.
+		QVERIFY2(twin->objectsSnapshot().size() == 1, "the copy lost its target");
+		QVERIFY2(twin->objectsSnapshot().front().data() == &model, "the copy carries another target");
+		QVERIFY2(twin->liveTarget() == &model, "the copy's live target is not one of its targets");
+	}
+
+	//! The list a copy takes under the lock is the list it carries
+	//! (reconfiguration): a target removed from the source is not in the copy,
+	//! and the copy publishes its own live target from the list it took. A clip
+	//! with no targets copies to a clip with none and no live target
+	//! (exhaustion).
+	void theCopyCarriesTheTargetsItTookUnderTheLock()
+	{
+		FloatModel first{kInit, 0.0f, 1.0f, 0.001f};
+		FloatModel second{kInit, 0.0f, 1.0f, 0.001f};
+		AutomationTrack track(Engine::getSong());
+
+		AutomationClip* clip = new AutomationClip(&track);
+		QVERIFY(clip->addObject(&first));
+		QVERIFY(clip->addObject(&second));
+		QVERIFY2(clip->removeObject(&first),
+			"the first target was not removed: the reconfiguration case is vacuous");
+		const std::unique_ptr<Clip> copy(clip->clone());
+		auto* twin = dynamic_cast<AutomationClip*>(copy.get());
+		QVERIFY(twin != nullptr);
+		QVERIFY2(twin->objectsSnapshot().size() == 1, "the copy carries a different number of targets");
+		QVERIFY2(twin->objectsSnapshot().front().data() == &second,
+			"the copy carries a target the source no longer has");
+		QVERIFY2(twin->liveTarget() == &second, "the copy's live target is not the target it carries");
+
+		// Exhaustion: nothing to copy, nothing live.
+		AutomationClip* empty = new AutomationClip(&track);
+		const std::unique_ptr<Clip> emptyCopy(empty->clone());
+		auto* emptyTwin = dynamic_cast<AutomationClip*>(emptyCopy.get());
+		QVERIFY(emptyTwin != nullptr);
+		QVERIFY2(emptyTwin->objectsSnapshot().empty(), "an empty clip copied with targets");
+		QVERIFY2(emptyTwin->liveTarget() == nullptr, "an empty clip copied with a live target");
 	}
 };
 
