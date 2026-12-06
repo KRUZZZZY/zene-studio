@@ -140,7 +140,7 @@ Proof that the test catches the bug (product change reversed, rebuilt, restored,
   per-period. The new restriction cannot reject a legitimate caller: every in-tree `addJob()`
   caller passes a job that is `Unstarted` or `Done` (the mixer's `m_queued` plus the per-stage
   join cited above), and the ten job-queue/mixer/engine tests above pass unchanged, including
-  the four mixer-routing cases that queue channels from inside `doProcessing()`.
+  the four mixer and routing suites that drive the dependency-driven channel queue.
 * Registration: `include/ThreadableJob.h` is inherited code; its ledger entry is extended in
   `tests/upstream-modifications.txt:2383` with this change and both regressions. The test file is
   already registered in `tests/all-sources.txt:3296`, and changed files under `tests/**` need no
