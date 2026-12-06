@@ -89,6 +89,8 @@ or audio-thread code is touched.
 | 4b GREEN build | `cmake --build build --target EqPeakLifetimeTest eq delay compressor -j4` | 0 | `build-8-4b-green.log` |
 | **4b GREEN run** | `ctest -R "EqPeakLifetimeTest\|EqPeakHandoffTest" --output-on-failure` | **0** | `test-5-4b-green.log` |
 | gates | `FEATURE_CHECK_LOG_DIR=$L python3 …/feature_check.py <worktree>` | **0** | `gates-1-feature-check.log` |
+| gates after the commit | same command | **0** (same 8 PASS rows; `no-upstream-regression` now reads the committed diff) | `gates-2-feature-check-post-commit.log` |
+| pre-submit check | `python3 …/submit_check.py <worktree> new-p21-150` | **0** (`RESULT: PASS - submit`, no FAIL) | `submit-1.log` |
 | registration | `bash tests/all-sources-reproduce.sh` / `bash tests/fork-sources-gate.sh` | 0 / 0 | `gate-1-…`, `gate-2-…` |
 | collateral: the real binary's Device panel | `QT_QPA_PLATFORM=offscreen python3 tests/control-devices.py build/zene "$TMPDIR/zene-p21-150-shots"` | **0** (`PASS: … every check held`) | `check-1-control-devices.log` |
 | built-in editor headless (limitation) | `QT_QPA_PLATFORM=offscreen python3 "$TMPDIR/zene-p21-150/eq-lifetime-drive.py" build/zene …` | 1 — refused by the app: `requires 'plugin.editor_open' requires a display` | `check-2-eq-dialog-unload.log` |
@@ -114,6 +116,9 @@ complexity PASS ("no new item in your files"), file-length PASS ("no new item in
 list; same home as `EqPeakHandoffTest.cpp`, its sibling for this widget). The four inherited product
 files are in `tests/upstream-modifications.txt` with reasons for this cluster, and so is the
 `tests/CMakeLists.txt` row.
+
+Commit holding the product code tested here: **`168d811596`** (branch `bugs/qwen-new-p21-150`); the
+report and the registration rows are in the same commit, `git status` is clean.
 
 ## Self-check
 
