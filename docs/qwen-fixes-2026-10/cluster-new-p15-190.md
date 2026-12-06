@@ -124,6 +124,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-190.r1/logs
 | 9 | `cmake --build build --target ControlAutomationScriptTest -j4` (reverted source) | build-4-reverted.log | 0 |
 | 10 | `cd build/tests && ctest -R '^ScriptEngineTest$\|^ScriptStabilisationTest$\|^ControlAutomationScriptTest$' --output-on-failure` | test-5-family.log | 0 - `100% tests passed out of 3` |
 | 11 | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gate-1-feature_check.log | 0 - `RESULT: PASS`, all 8 rows PASS |
+| 12 | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check-submit2 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-190` | submit-2.log | 0 - `RESULT: PASS - submit`, no FAIL (`submit-1.log` was the same check before the Self-check rewrite: PASS, exit 0) |
 
 ## Registration and gates
 
@@ -151,8 +152,9 @@ EXIT=0
 
 ## Self-check
 
-The five ASK items `submit_check.py` prints for this unit are answered first (run:
-`submit-1.log`, `RESULT: PASS`, EXIT=0); the remaining checks follow.
+The five ASK items `submit_check.py` prints for this unit are answered first (runs:
+`submit-1.log` and `submit-2.log`, both `RESULT: PASS - submit`, EXIT=0, no FAIL); the
+remaining checks follow.
 
 **ASK 1 - "The regression test FAILS with your product change reverted and PASSES with it
 (exit codes)."**
