@@ -61,7 +61,8 @@ Builds stopped at `-j4`; `ctest` ran from `build/tests`.
 | 10 | `ctest -R '^TakeLane(CompTest\|Test\|CompPlaybackTest)$' --output-on-failure` | `test-4.log` | 0 (3/3 passed) |
 | 11 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1.log` | 0 (`RESULT: PASS`, eight rows PASS) |
 | 12 | `git merge-base --is-ancestor c20f92ea59ed5b81937db4535c1c4c83e2f51a81 HEAD` | — | 0 (`ANCESTOR=YES`) |
-| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-269` | `submit-1.log`, `submit-2.log` | 1 before the report/commit existed; final run recorded in `submit-2.log` |
+| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-269` | `submit-1.log`, `submit-2.log`, `submit-3.log` | 1 before the report/commit existed (`submit-1.log`); 0 with `RESULT: PASS - submit` after the report and commit (`submit-2.log`), and again on the final commit (`submit-3.log`) |
+| 14 | `python3 .../feature_check.py <worktree>` on the final commit | `gate-3.log` | 0 (`RESULT: PASS`) |
 
 ### RED (pre-fix arithmetic, `test-2.log`)
 
