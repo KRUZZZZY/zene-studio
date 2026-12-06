@@ -97,9 +97,15 @@ cd .../build/tests && ctest -R "^ControlDeviceCatalogueTest$" --output-on-failur
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
   /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-80 > .../logs/gates-1.log 2>&1; echo EXIT=$?
   -> EXIT=0   (RESULT: PASS; 8/8 gates PASS, complexity and file-length "no new item in your files")
+
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-80 new-p9-80 > .../logs/submit-1.log 2>&1; echo EXIT=$?
+  -> EXIT=0   (RESULT: PASS - submit; no FAIL. The same command re-run after the final commit is
+              .../logs/submit-2.log)
 ```
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-80.r1/logs`.
+Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-80.r1/logs`. The proof manifest is
+`.../logs/proof.json` (three `code-reference` artifacts and the two logs above).
 
 The very first `ctest` attempt (before I built the target) reported `***Not Run` with ctest exit 8
 ("Could not find executable .../build/tests/ControlDeviceCatalogueTest"); that run's log was
