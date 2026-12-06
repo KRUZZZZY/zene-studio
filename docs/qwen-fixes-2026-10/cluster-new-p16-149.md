@@ -194,7 +194,9 @@ Further checks:
    adds one `std::isfinite` (a bit test) before the existing comparison. No allocation, free, lock,
    wait, Qt call, I/O or log is added.
 8. **Gates and registration.** `feature_check.py` on the final tree: `RESULT: PASS`, 8/8 rows PASS,
-   EXIT=0 (`logs/gates-1-feature-check.log`); no gate limit, baseline or test was edited. No file
+   EXIT=0 (`logs/gates-1-feature-check.log`); no gate limit, baseline or test was edited. The same
+   gate re-run on the committed final tree (3 changed files, base `8e48d6bd3`) is
+   `logs/gates-2-final.log`, `RESULT: PASS`, 8/8 rows PASS, EXIT=0. No file
    was added, and both changed files were already registered (`tests/fork-sources.txt:2209`,
    `tests/upstream-modifications.txt:5949`); `fork-sources` PASSes.
 9. **No GUI, so no screenshot, and no state-sequence file.** Nothing under `src/gui` changed, so no
