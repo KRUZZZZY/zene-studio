@@ -12,21 +12,23 @@ name, `automationClipsSkipped` if it did not. So a named audio clip was counted
 twice and an unnamed one was counted as both audio and automation; a clip with
 several media children was counted once per child.
 
-The fix (same function, now `src/core/DawProjectReadTracks.cpp:205-260`):
+The fix (the counting logic now lives in small helpers around `parseClips`,
+`src/core/DawProjectReadTracks.cpp:171-301`; see the Round 2 section):
 
 - Child elements now only set flags: media children `<Clips>`, `<Audio>`,
-  `<Warps>`, `<Video>`, `<Lanes>` set `hasAudioContent` (`:225-231`);
-  `<Points>`/`<Timeline>` set `hasAutomationContent` (`:232-236`). Nothing is
-  counted while the clip is being read.
+  `<Warps>`, `<Video>`, `<Lanes>` (classified by `isAudioClipChild`,
+  `:217-222`) set `ClipContent::hasAudio`; `<Points>`/`<Timeline>`
+  (`isAutomationClipChild`, `:225-229`) set `hasAutomation`. Nothing is
+  counted while the clip is being read (`parseClipContent`, `:234-252`).
 - After `</Clip>` the clip's uncarried content is counted exactly once
-  (`:251-260`): audio content wins, then automation content, then — only for a
+  (`countSkippedClipOnce`, `:268-278`): audio content wins, then automation content, then — only for a
   clip with no classifying content element at all (counted when it has no
   `<Notes>` and positive duration, as before) — the track's declared type
   (`typeName == "sample"`, the same rule the session writer uses at
   `src/core/DawProjectSession.cpp:443-447`), otherwise automation. The clip
   `name` is never consulted for classification.
 - Behaviour outside the bug is preserved: a `<Notes>` clip is still kept
-  (`:239-244`), a notes clip carrying uncarried media content still counts that
+  (`:293-298`), a notes clip carrying uncarried media content still counts that
   content once (as the old per-child increment did), and a contentless
   positive-duration clip on a non-sample track still counts as one automation
   clip, which is what the pre-existing case at
@@ -115,6 +117,8 @@ Answers to the `?` items from
   fix re-applied, rebuild EXIT=0 and the same ctest EXIT=0
   (`test-4-restored.log`). The first RED run before any fix also failed the
   same way (`test-1-red.log`, EXIT=8) while the other 70 tests passed.
+  The round-2 refactor re-proved this against the full product diff since
+  base (Round 2 section): EXIT=8 reverted, EXIT=0 restored.
 - **The test is deterministic: no wall-clock timing, sleeps or races.** The
   test feeds eight fixed inline XML documents to `dawProjectModelFromXml` and
   asserts the loss counts in the returned report; there is no timing, waiting
@@ -122,7 +126,8 @@ Answers to the `?` items from
   itself, with all values written literally in the test table.
 - **The fix is at the cause and complete: every caller and sibling checked.**
   The only counting sites for these two fields are this reader
-  (`DawProjectReadTracks.cpp:251-260` after the fix) and the session writer
+  (`countSkippedClipOnce`, `DawProjectReadTracks.cpp:268-278` after the
+  round-2 split) and the session writer
   (`DawProjectSession.cpp:445,447`), which already counts each session clip
   once by track type; a search over `src/core/DawProject*.cpp` for
   `clip.name.isEmpty` / the increment sites confirmed no other reader path
@@ -143,6 +148,35 @@ Answers to the `?` items from
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable — the verdict is
   FIXED; the defect was reproduced on this branch before the fix (RED evidence
   above), so neither alternative verdict applies.
+
+## Round 2: complexity-ratchet repair (no behaviour change)
+
+Round 1 was sent back by the external check solely for
+`RATCHET REGRESSION: ... parseClips@171-262 CCN rose 23 -> 29`.
+The round-1 inline counting added branches to `parseClips`, so the same logic
+was split into helpers, each CCN <= 10, with no baseline re-anchored and no
+behaviour change: `skipClipWithoutTrack` (`:173`), `readClipHeader` (`:184`),
+`isAudioClipChild` (`:217`), `isAutomationClipChild` (`:225`),
+`parseClipContent` (`:234`), `trackIsSampleTrack` (`:256`) and
+`countSkippedClipOnce` (`:268`), leaving `parseClips` (`:280-301`) a thin loop.
+Evidence (logs in `.../runs/new-p8-116.r2/logs`):
+
+- `bash tests/complexity-gate.sh --check > .../logs/complexity-1.log 2>&1` EXIT=0 —
+  no REGRESSION line for this file; `parseClips` is "no longer over CCN 10"
+  (the baseline entry is now dead weight, deliberately left untouched).
+- `cmake --build build --target DawProjectInterchangeRoundTripTest -j4 > .../logs/build-1-green.log 2>&1` EXIT=0;
+  `ctest -R DawProjectInterchangeRoundTripTest --output-on-failure > .../logs/test-1-green.log 2>&1` EXIT=0.
+- Round-2 proof the test still catches the bug, against the whole product
+  change since base `8e48d6bd35`:
+  `git diff 8e48d6bd35 -- src/core/DawProjectReadTracks.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` EXIT=0;
+  rebuild (`build-2-reverted.log`) EXIT=0; ctest (`test-2-reverted.log`) EXIT=8
+  (`skippedClipsAreCountedOnceByContentNotName`: actual 2, expected 1);
+  `git apply .../logs/fix.patch` EXIT=0; rebuild (`build-3-restored.log`) EXIT=0;
+  ctest (`test-3-restored.log`) EXIT=0; family `ctest -R DawProject`
+  (`test-4-family.log`) EXIT=0.
+- `cmake --build build --target zene -j4 > .../logs/build-4-zene.log 2>&1` EXIT=0;
+  `feature_check.py ... > .../logs/feature-check-1.log 2>&1` EXIT=0 (all PASS,
+  complexity/file-length "no new item in your files").
 
 ## Other findings
 

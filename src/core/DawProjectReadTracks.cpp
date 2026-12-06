@@ -168,6 +168,115 @@ void parseNotes(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip
 	}
 }
 
+//! A clip in a lane that names no track has nowhere to go; skipping it would
+//! lose it silently, so it is a refusal. True when the clip was refused/skipped.
+bool skipClipWithoutTrack(QXmlStreamReader& reader, ReadState& state)
+{
+	if (state.currentTrack >= 0) { return false; }
+	if (state.error.isEmpty())
+	{
+		state.error = QStringLiteral("a <Clip> sits in a lane that names no track, so it has "
+			"no track to belong to");
+	}
+	skipElement(reader);
+	return true;
+}
+
+//! One <Clip>'s header attributes, with its start/duration also returned in
+//! ticks (the tick-range check on a kept clip needs the unrounded pair).
+DawProjectClip readClipHeader(QXmlStreamReader& reader, ReadState& state,
+	qint64* startTicks, qint64* durationTicks)
+{
+	const QXmlStreamAttributes attributes = reader.attributes();
+	*startTicks = ticksFromBeats(state,
+		doubleAttribute(attributes, state, QStringLiteral("time"), 0.0));
+	*durationTicks = ticksFromBeats(state,
+		doubleAttribute(attributes, state, QStringLiteral("duration"), 0.0));
+	DawProjectClip clip;
+	clip.time = static_cast<double>(*startTicks) / DawProjectTicksPerQuarterNote;
+	clip.duration = static_cast<double>(*durationTicks) / DawProjectTicksPerQuarterNote;
+	clip.playStart = static_cast<double>(ticksFromBeats(state,
+		doubleAttribute(attributes, state, QStringLiteral("playStart"), 0.0)))
+		/ DawProjectTicksPerQuarterNote;
+	clip.name = attribute(attributes, QStringLiteral("name"));
+	clip.color = attribute(attributes, QStringLiteral("color"));
+	return clip;
+}
+
+//! What a <Clip>'s children carried: its notes (what this module keeps) and the
+//! uncarried media/automation content that classifies its loss count.
+struct ClipContent
+{
+	bool hasNotes = false;
+	bool hasAudio = false;
+	bool hasAutomation = false;
+};
+
+//! Media children of a clip: <Audio>, <Warps>, <Video>, a nested <Clips> for an
+//! audio clip's events, and <Lanes>.
+bool isAudioClipChild(const QXmlStreamReader& reader)
+{
+	return reader.name() == QLatin1String("Clips") || reader.name() == QLatin1String("Audio")
+		|| reader.name() == QLatin1String("Warps") || reader.name() == QLatin1String("Video")
+		|| reader.name() == QLatin1String("Lanes");
+}
+
+//! Point/timeline children of a clip are automation content.
+bool isAutomationClipChild(const QXmlStreamReader& reader)
+{
+	return reader.name() == QLatin1String("Points")
+		|| reader.name() == QLatin1String("Timeline");
+}
+
+//! Read one <Clip>'s children through its end tag: <Notes> into @a clip, the
+//! rest skipped and only REMEMBERED (cluster new-p8-116) - the loss is counted
+//! once per clip by countSkippedClipOnce, never per element.
+ClipContent parseClipContent(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip)
+{
+	ClipContent content;
+	while (!reader.atEnd())
+	{
+		reader.readNext();
+		if (reader.isEndElement() && reader.name() == QLatin1String("Clip")) { break; }
+		if (!reader.isStartElement()) { continue; }
+		if (reader.name() == QLatin1String("Notes"))
+		{
+			content.hasNotes = true;
+			parseNotes(reader, state, clip);
+		}
+		else if (isAudioClipChild(reader)) { content.hasAudio = true; skipElement(reader); }
+		else if (isAutomationClipChild(reader)) { content.hasAutomation = true; skipElement(reader); }
+		else { skipElement(reader); }
+	}
+	return content;
+}
+
+//! The track a clip belongs to is a sample track (its declared contentType was
+//! audio): the fallback classification for a contentless clip.
+bool trackIsSampleTrack(const ReadState& state)
+{
+	return state.currentTrack < state.model->tracks.size()
+		&& state.model->tracks[state.currentTrack].typeName == QLatin1String("sample");
+}
+
+//! Count a clip's uncarried content ONCE (cluster new-p8-116): content this
+//! module does not carry on a kept <Notes> clip, or a clip with no <Notes> and
+//! a positive duration (counted as before, so a contentless clip is not dropped
+//! silently). Classified by its content elements - never by its name; a
+//! contentless clip falls back to its track's declared type (the sample-track
+//! rule the session writer uses, DawProjectSession.cpp), else automation.
+void countSkippedClipOnce(ReadState& state, const DawProjectClip& clip, const ClipContent& content)
+{
+	const bool hasUncarried = content.hasAudio || content.hasAutomation
+		|| (!content.hasNotes && clip.duration > 0.0);
+	if (!hasUncarried) { return; }
+	if (content.hasAudio || (!content.hasAutomation && trackIsSampleTrack(state)))
+	{
+		state.report->loss.audioClipsSkipped++;
+	}
+	else { state.report->loss.automationClipsSkipped++; }
+}
+
 void parseClips(QXmlStreamReader& reader, ReadState& state)
 {
 	while (!reader.atEnd())
@@ -176,88 +285,18 @@ void parseClips(QXmlStreamReader& reader, ReadState& state)
 		if (reader.isEndElement() && reader.name() == QLatin1String("Clips")) { break; }
 		if (!reader.isStartElement()) { continue; }
 		if (reader.name() != QLatin1String("Clip")) { skipElement(reader); continue; }
-		if (state.currentTrack < 0)
-		{
-			// A clip in a lane that names no track has nowhere to go; skipping it
-			// would lose it silently, so it is a refusal.
-			if (state.error.isEmpty())
-			{
-				state.error = QStringLiteral("a <Clip> sits in a lane that names no track, so it has "
-					"no track to belong to");
-			}
-			skipElement(reader);
-			continue;
-		}
-		const QXmlStreamAttributes attributes = reader.attributes();
-		const qint64 startTicks = ticksFromBeats(state,
-			doubleAttribute(attributes, state, QStringLiteral("time"), 0.0));
-		const qint64 durationTicks = ticksFromBeats(state,
-			doubleAttribute(attributes, state, QStringLiteral("duration"), 0.0));
-		DawProjectClip clip;
-		clip.time = static_cast<double>(startTicks) / DawProjectTicksPerQuarterNote;
-		clip.duration = static_cast<double>(durationTicks) / DawProjectTicksPerQuarterNote;
-		clip.playStart = static_cast<double>(ticksFromBeats(state,
-			doubleAttribute(attributes, state, QStringLiteral("playStart"), 0.0)))
-			/ DawProjectTicksPerQuarterNote;
-		clip.name = attribute(attributes, QStringLiteral("name"));
-		clip.color = attribute(attributes, QStringLiteral("color"));
-
-		// The clip's own children: <Notes> is what this module carries, and the
-		// rest is skipped. The skipped content is only REMEMBERED here, not
-		// counted per element: the loss is counted once per clip below (cluster
-		// new-p8-116), classified by those elements - media children (<Audio>,
-		// <Warps>, <Video>, a nested <Clips> for an audio clip's events) are
-		// audio, point/timeline children are automation - never by the clip name.
-		bool hasNotes = false;
-		bool hasAudioContent = false;
-		bool hasAutomationContent = false;
-		while (!reader.atEnd())
-		{
-			reader.readNext();
-			if (reader.isEndElement() && reader.name() == QLatin1String("Clip")) { break; }
-			if (!reader.isStartElement()) { continue; }
-			const auto child = reader.name();  // QStringRef on Qt 5, QStringView on Qt 6
-			if (child == QLatin1String("Notes"))
-			{
-				hasNotes = true;
-				parseNotes(reader, state, &clip);
-			}
-			else if (child == QLatin1String("Clips") || child == QLatin1String("Audio")
-				|| child == QLatin1String("Warps") || child == QLatin1String("Video")
-				|| child == QLatin1String("Lanes"))
-			{
-				hasAudioContent = true;
-				skipElement(reader);
-			}
-			else if (child == QLatin1String("Points") || child == QLatin1String("Timeline"))
-			{
-				hasAutomationContent = true;
-				skipElement(reader);
-			}
-			else { skipElement(reader); }
-		}
-		if (hasNotes)
+		if (skipClipWithoutTrack(reader, state)) { continue; }
+		qint64 startTicks = 0;
+		qint64 durationTicks = 0;
+		DawProjectClip clip = readClipHeader(reader, state, &startTicks, &durationTicks);
+		const ClipContent content = parseClipContent(reader, state, &clip);
+		if (content.hasNotes)
 		{
 			clip.duration = static_cast<double>(durationWithinTickRange(state, startTicks,
 				durationTicks, QStringLiteral("clip"))) / DawProjectTicksPerQuarterNote;
 			state.model->tracks[state.currentTrack].clips.append(clip);
 		}
-		// Count each clip's uncarried content once: content this module does not
-		// carry on a kept <Notes> clip, or a clip with no <Notes> and a positive
-		// duration (counted as before, so a contentless clip is not dropped
-		// silently). A contentless clip has no classifying element, so it falls
-		// back to its track's declared type - the sample-track rule the session
-		// writer uses (DawProjectSession.cpp) - and otherwise to automation.
-		if (hasAudioContent || hasAutomationContent || (!hasNotes && clip.duration > 0.0))
-		{
-			const bool trackIsSample = state.currentTrack < state.model->tracks.size()
-				&& state.model->tracks[state.currentTrack].typeName == QLatin1String("sample");
-			if (hasAudioContent || (!hasAutomationContent && trackIsSample))
-			{
-				state.report->loss.audioClipsSkipped++;
-			}
-			else { state.report->loss.automationClipsSkipped++; }
-		}
+		countSkippedClipOnce(state, clip, content);
 	}
 }
 
