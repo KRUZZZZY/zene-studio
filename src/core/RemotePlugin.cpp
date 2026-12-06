@@ -131,10 +131,12 @@ void ProcessWatcher::run()
 
 	exec();
 	process.moveToThread(m_plugin->thread());
-	while (!m_quit && m_plugin->messagesLeft())
-	{
-		msleep(200);
-	}
+	// The client is gone, and the messages it sent before it went are not this thread's to drain: the exit
+	// was handled as it arrived (processFinished(), connected to finished() directly) and failed the
+	// instance. Waiting while messagesLeft() reported a readable connection drained nothing and could not
+	// end - a socket whose peer has closed stays readable for ever, poll() reports POLLIN at EOF - so the
+	// thread never finished and the next init() blocked in m_watcher.wait() before its accept()
+	// (cluster new-p14-253).
 	if (!m_quit)
 	{
 		fprintf(stderr, "remote plugin died! invalidating now.\n");

@@ -39,6 +39,7 @@
 #include <thread>
 #include <type_traits>
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -177,11 +178,13 @@ constexpr auto planeOffset(ch_cnt_t channel, f_cnt_t frames) -> std::ptrdiff_t
  * count, then that many int32-length-prefixed strings.
  *
  * Modes:
- *   "reply"        - answer every period request with IdProcessingDone
- *   "silent"       - read and log everything, never answer
- *   "die-on-start" - exit without answering on the first period request, i.e.
- *                    the client dies mid-period
- *   "no-connect"   - exit at once without ever connecting to the socket
+ *   "reply"           - answer every period request with IdProcessingDone
+ *   "silent"          - read and log everything, never answer
+ *   "die-on-start"    - exit without answering on the first period request, i.e.
+ *                       the client dies mid-period
+ *   "no-connect"      - exit at once without ever connecting to the socket
+ *   "exit-after-sync" - exit once the host's sync key has arrived, i.e. a client
+ *                       that really connected and then went away
  */
 auto writeTestPeer(const QString& dir, const QString& python) -> QString
 {
@@ -198,6 +201,7 @@ import socket, struct, sys, time
 
 # RemoteMessageIDs (RemotePluginBase.h)
 ID_QUIT = 3
+ID_SYNC_KEY = 4
 ID_START_PROCESSING = 9
 ID_PROCESSING_DONE = 10
 ID_DEBUG_MESSAGE = 25
@@ -241,6 +245,9 @@ while True:
             break
     log.write(str(message_id) + "\n")
     if message_id == ID_QUIT:
+        break
+    if message_id == ID_SYNC_KEY and mode == "exit-after-sync":
+        # Connected and spoken to; now gone, before any period is asked for.
         break
     if message_id == ID_START_PROCESSING and mode == "die-on-start":
         time.sleep(0.25)  # the host's wait must observe the death, not a reply
@@ -1828,6 +1835,58 @@ private slots:
 		QVERIFY2(ids.contains(IdSyncKey),
 			"the replacement client was sent nothing: the invalid connection of the previous client was "
 			"reused");
+	}
+
+	//! A first client that really connected and then exited must not keep the watcher alive, or the same
+	//! object can never be initialized again (cluster new-p14-253).
+	//!
+	//! `init()` joins the watcher thread before it accepts the next client. The watcher leaves its event
+	//! loop when the client's `finished()` arrives, and then used to wait while `messagesLeft()` reported
+	//! a readable socket - and a socket whose peer has closed stays readable for ever (`poll()` reports
+	//! POLLIN at EOF), so the thread never finished and `init()` blocked in `m_watcher.wait()` instead of
+	//! reaching its `accept()`. Here a real client process connects, receives the host's sync key and
+	//! exits on its own; the watcher is then joined and the same object has to bring up a replacement that
+	//! answers a period.
+	void reinitializationSurvivesTheExitOfTheRealFirstClient()
+	{
+		QTemporaryDir firstDir;
+		QString firstPeer;
+		QString firstLog;
+		QVERIFY2(writeReplacementPeer(firstDir, firstPeer, firstLog),
+			"python3 and a temporary directory are required for the unix-socket client stand-in this "
+			"regression drives");
+
+		QTemporaryDir secondDir;
+		QString secondPeer;
+		QString secondLog;
+		QVERIFY2(writeReplacementPeer(secondDir, secondPeer, secondLog),
+			"python3 and a temporary directory are required for the unix-socket client stand-in this "
+			"regression drives");
+
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		ports.audioPortsModel().setChannelCounts(ch_cnt_t{2}, ch_cnt_t{2});
+		QVERIFY(ports.buffers()->initialized());
+
+		QVERIFY2(plugin.init(firstPeer, false, {firstLog, QStringLiteral("exit-after-sync")}) == false,
+			"the host did not start the client that connects");
+
+		// The client is gone. A join with a deadline, not a sleep: the pass path ends when the watcher
+		// finishes, and the deadline only bounds the failure of a watcher that never does.
+		QVERIFY2(plugin.m_watcher.wait(QDeadlineTimer{10000}),
+			"the watcher thread is still watching the first client after it exited");
+		// The join cannot return before the client logged the key it exits on: no race.
+		QVERIFY2(peerLogIds(firstLog).contains(IdSyncKey),
+			"the first client never received the host's sync key: it never connected");
+
+		// The replacement, on the same object: this is the call that used to block in m_watcher.wait()
+		// before it reached its accept().
+		QVERIFY2(plugin.init(secondPeer, false, {secondLog, QStringLiteral("reply")}) == false
+				&& !plugin.isInvalid(),
+			"the reinitialized instance still holds the invalid connection of the client that exited");
+		QVERIFY2(plugin.process(), "the replacement client did not answer a period after the first exited");
+		QVERIFY2(peerLogIds(secondLog).contains(IdSyncKey),
+			"the replacement client was sent nothing: the instance was not reinitialized");
 	}
 
 	//! A complete IdDebugMessage with no text in it. The host's handler indexed argument 0 of an empty message.

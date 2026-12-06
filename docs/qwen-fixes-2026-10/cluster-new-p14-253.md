@@ -2,213 +2,202 @@ FIXED
 
 # cluster new-p14-253: reinitializing a failed remote plugin reused an invalid connection
 
-The finding names two symptoms. The second one - a replacement shared-memory client is never told the audio
-block's key - was already fixed on this branch by cluster new-p17-143. The first one - the socket transport's
-invalid flag and the socket of the dead client survive reinitialization - was still present, and the socket
-transport is the one this build compiles and runs. That half is fixed here.
+Round 2 - the reviewer's point was real and is fixed here: the socket-transport reset of round 1 handled
+the *simulated* invalid transport, but a client that really connected and then exited kept the watcher
+thread alive on a socket at EOF, so `init()` blocked in `m_watcher.wait()` and never reached the
+`accept()` of the replacement connection. The watcher now finishes when its client goes, and a new
+regression starts a real client, lets it exit, reinitializes the same object and requires the replacement
+to answer a period. The round-1 change and its regression are kept.
 
 ## Verdict evidence
 
-Socket half (REAL before this change):
+### Symptom A - the transport was reused (fixed in round 1, commit b7ef8c91f6)
 
-- `include/RemotePluginBase.h:49-52`: `SYNC_WITH_SHM_FIFO` is defined only when the host lacks
-  `<sys/ipc.h>`/`<semaphore.h>`. `build/lmmsconfig.h` defines both `LMMS_HAVE_SYS_IPC_H` and
-  `LMMS_HAVE_SEMAPHORE_H`, and the compile command of `src/core/RemotePlugin.cpp` carries no
-  `-DSYNC_WITH_SHM_FIFO`, so the socket branch is what this build uses.
-- `include/RemotePluginBase.h:1006-1014` `invalidate()` sets `m_invalid` (socket branch). `isInvalid()`
-  (`:819`) is what `read()` (`:1090`) and `write()` (`:1117`) test, and `write()` returns without writing a
-  single byte while it is true.
-- `src/core/RemotePlugin.cpp:1085` and `:1090`: `processFinished()` sets `m_failed = true` and calls
-  `invalidate()` for a client that went away. `:303-304` (client executable not found) and `:703` (a
-  connection that cannot be read) do the same.
-- `src/core/RemotePlugin.cpp:259-281`: `init()`'s reuse branch, keyed on `m_failed`, cleared `m_failed` and
-  the host's per-connection bookkeeping, but re-created only the shared-memory transport (inside
-  `#ifdef SYNC_WITH_SHM_FIFO`). `m_invalid` and the old socket survived, and the `accept()` at `:364`
-  overwrote the fd without closing it.
-- Consequence, measured: after a failed instance was initialized again, `init()` sent `IdSyncKey` into a
-  transport that dropped it and reported the instance healthy (`failed()` false), so the replacement client
-  was never spoken to and never answered a period. `test-1-red.log` / `test-12-final-red.log` below.
+- `include/RemotePluginBase.h:49-52`: `SYNC_WITH_SHM_FIFO` is defined only on a host without
+  `<sys/ipc.h>`/`<semaphore.h>`; `build/lmmsconfig.h` defines both, so the socket branch is this build's.
+- `invalidate()` (`include/RemotePluginBase.h:1006-1014`) sets `m_invalid`, and `write()` (`:1117`) drops
+  every byte of a send while it is set; `processFinished()` (`src/core/RemotePlugin.cpp:1040-1092`) fails
+  the instance and invalidates on a lost client.
+- `init()`'s reuse branch (`src/core/RemotePlugin.cpp:259-281`) re-created only the shared-memory
+  transport, so `m_invalid` and the dead socket survived; the accept() overwrote the fd without closing it.
+- Fixed by `RemotePluginBase::replaceConnection()` (`include/RemotePluginBase.h:1018-1036`) called from
+  `init()`'s accept arm (`src/core/RemotePlugin.cpp:356-376`).
 
-Shared-memory half (ALREADY-FIXED by cluster new-p17-143):
+### Symptom B - the watcher never finished after a real client exit (fixed in round 2)
 
-- `src/core/RemotePlugin.cpp:396-403` (`init()`): the key of the existing shared audio block is sent on
-  every connection, next to `IdSyncKey`, before `waitForInitDone()` activates the ports. Regression:
-  `clientConnectingToAnExistingBlockIsToldItsKey()` at `tests/src/core/RemotePluginAudioPortsTest.cpp:1724`;
-  report `docs/qwen-fixes-2026-10/cluster-new-p17-143.md`. Nothing in this change touches that path.
+- `src/core/RemotePlugin.cpp:132-139` (before this change: `:132-142`) - `ProcessWatcher::run()` returns
+  from `exec()` when the client's `finished()` arrives (connected directly to `quit()`), moves the QProcess
+  back to the main thread, and then looped `while (!m_quit && m_plugin->messagesLeft()) { msleep(200); }`.
+- `include/RemotePluginBase.h:875-890` - `messagesLeft()` polls the socket for `POLLIN`. A socket whose
+  peer has closed stays readable: `poll()` reports `POLLIN` because a read returns 0 (EOF). The loop
+  therefore never ended, the thread never finished, and the next `init()` blocked at
+  `m_watcher.wait()` (`src/core/RemotePlugin.cpp:313`) before it could start or accept the replacement.
+- Measured: `test-1-red.log` and `test-4-reverse-red.log` fail on the join - the watcher is still running
+  10 s after the client exited (`Totals: 2 passed, 1 failed ... 11260 ms`).
+- The loop comes from upstream LMMS (PR #4371, "process all remaining messages after the process has
+  quit"), whose intent was to let the main thread drain the client's last messages before the instance is
+  invalidated. In this fork that drain cannot happen any more: the exit is handled as `finished()` is
+  emitted (`processFinished()`, `:1040-1092`), which fails the instance and, on the socket transport,
+  invalidates it - `write()`/`read()` then refuse, so the loop drained nothing and only kept the thread
+  alive. It is removed; the death notice and `invalidate()` at `:140-144` stay (the shared-memory branch
+  needs them: `processFinished()` does not invalidate there).
 
-## Fix
+### Symptom C - the shared-memory audio-buffer key (ALREADY-FIXED on this branch)
 
-- `include/RemotePluginBase.h:1018-1036`: new protected socket-transport method
-  `replaceConnection( int _previousSocket )`. It closes the replaced socket (unless it is `-1` or the socket
-  just accepted), clears `m_invalid`, and drops the old connection's partly written frame
-  (`m_txTailOffset`/`m_txTailSize`) and the peeked frame length (`m_peekedFrameBytes`) so the new client
-  cannot receive a fragment of the old connection's bytes.
-- `src/core/RemotePlugin.cpp:356-376`: `init()`'s `accept()` arm calls it. The `accept()` comes first and the
-  old fd is closed after it, so the new connection cannot be handed the old number - the new-p17-143
-  regression above closes its own socket-pair end after `init()` and would close the live connection
-  otherwise.
+- `src/core/RemotePlugin.cpp:396-403`: `init()` sends `IdChangeSharedMemoryKey` with the existing block's
+  key on every connection, next to `IdSyncKey`, before `waitForInitDone()` activates the ports. Added by
+  cluster new-p17-143 (`docs/qwen-fixes-2026-10/cluster-new-p17-143.md`), regression
+  `clientConnectingToAnExistingBlockIsToldItsKey()` at `tests/src/core/RemotePluginAudioPortsTest.cpp:1732`.
+  Nothing in this change touches that path; the test still passes.
 
-Callers and siblings checked: `init()` has two callers, `plugins/VstBase/VstPlugin.cpp:195` and
-`plugins/ZynAddSubFx/ZynAddSubFx.cpp:83`; both start from the same connection point and get the fix. The
-shared-memory sibling keeps its own `reset( new shmFifo(), new shmFifo() )` in the reuse branch
-(`src/core/RemotePlugin.cpp:260-263`); the destructor and `~RemotePluginBase` are unchanged. `#endif` at
-`src/core/RemotePlugin.cpp:376` now carries the `// SYNC_WITH_SHM_FIFO` comment the namespace check asks for
-on a touched block end.
+## Fix (round 2)
 
-Realtime: only `init()` (main thread, `m_commMutex` held) and a header method it calls change.
-`process()`, `processPeriod()` and `updateAudioBuffer()` are untouched; the reset allocates nothing, takes
-no new lock, waits for nothing and logs nothing, and the audio thread skips the period while `init()` holds
-`m_commMutex`.
+`src/core/RemotePlugin.cpp:132-144` - the post-`exec()` wait on `messagesLeft()` is gone; the watcher
+reports the death it did not ask for (`if (!m_quit) { ... invalidate(); }`) and returns, so
+`m_watcher.wait()` in `init()` completes and the replacement connection is started and accepted. No other
+change: `messagesLeft()` itself, the shared-memory path, the round-1 transport reset and
+`processFinished()` are untouched.
+
+Callers and siblings checked: `init()` joins at `:313` and restarts the watcher at `:332`; the destructor
+stops it at `:222-223` (`m_quit` ends `exec()` as before, and the removed loop was already skipped for it);
+`messagesLeft()` keeps its other callers (`include/RemotePluginBase.h:978`, `src/common/RemotePluginBase.cpp:729`).
+Realtime: nothing on the audio thread changed - the watcher runs on its own thread, and the removal
+deletes a 200 ms spin, no lock or allocation is added.
 
 ## Test
 
-`tests/src/core/RemotePluginAudioPortsTest.cpp:1792` `reinitializedInstanceSpeaksToItsReplacementClient()`,
-with helpers `writeReplacementPeer()` (`:1848`) and `failAnInstanceWithAPreviousConnection()` (`:1861`), all
-inside the file's existing `#ifndef SYNC_WITH_SHM_FIFO` region (the transport this bug is about).
+`tests/src/core/RemotePluginAudioPortsTest.cpp:1850` `reinitializationSurvivesTheExitOfTheRealFirstClient()`
+(socket transport, inside the file's existing `#ifndef SYNC_WITH_SHM_FIFO` region), with a new peer mode
+`"exit-after-sync"` (`:186` doc, `:249` script): the client connects, logs the host's `IdSyncKey` and exits
+on its own. The test then joins the watcher (`QThread::wait(QDeadlineTimer{10000})` - a join, not a sleep:
+the pass path ends when the thread finishes, the deadline only bounds the failure of a thread that never
+does), requires the sync key in the client's log (the join cannot return before that write, so there is no
+race), reinitializes the same object with a second real client (`"reply"`), requires `!isInvalid()` and a
+completed period, and requires the replacement to have logged `IdSyncKey`.
 
-The test drives the failure the way a client that goes away does - the QProcess `finished()` signal the
-host's `processFinished()` slot is connected to directly, no sleep and no clock read - and then:
-`init()` a peer that connects, require that the transport is no longer invalid, that the replaced socket is
-closed (`fcntl(previousClient[0], F_GETFD)` fails, deterministic because the old fd is still open at
-`accept()` time), and that one period completes. The peer logs each message before it answers the next one,
-so the completed period proves every message the host sent before it arrived; without the fix the peer is
-sent nothing and the period cannot complete.
+Retained coverage, run in the same command (`test-2-green.log`): `reinitializedInstanceSpeaksToItsReplacementClient()`
+(`:1799`, the transport/invalid-state regression of round 1) and
+`clientConnectingToAnExistingBlockIsToldItsKey()` (`:1732`, the shared-buffer key regression).
 
-Test matrix: normal path (a first connection sends exactly what it sent before - `init()` with no previous
-socket leaves `m_invalid` false and closes nothing); failure (previous client lost - the new test);
-reconfiguration (replacement client inherits the old connection's state - the new test); exhaustion (no
-queue or limit is involved, and none is added); audio thread (unchanged, see above); supported platforms
-(the socket branch is compiled on hosts with `<sys/ipc.h>`; the shared-memory branch, taken by mingw64 and
-the shm probes, compiles the method out - `RemotePluginAudioPortsShmCompileCheck`,
-`RemotePluginShmFifoCompileCheck` and `RemotePluginShmFifoNoSysIpcProbe` were rebuilt, EXIT=0).
+Test matrix: normal path (a first connection and a healthy client - the existing tests); failure (client
+exits - this regression and `clientThatGoesAwayBetweenPeriodsIsReportedFailed`); exhaustion (no queue or
+limit involved, none added); reconfiguration (`init()` on the same object twice - this regression);
+audio thread (unchanged); platform (socket branch of hosts with `<sys/ipc.h>`; the shared-memory branch
+compiles the region out, and `RemotePluginShmFifoTest` / the shm probes were rebuilt).
 
 ## Commands and exit codes
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-253.r1/logs`.
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-253.r2/logs`.
 
-RED, test only (no product change), built:
+RED, test only (the product change reverted), built and run:
 
-    cmake --build build --target RemotePluginAudioPortsTest -j4 > logs/build-1.log 2>&1   EXIT=0
+    cmake --build build --target RemotePluginAudioPortsTest -j4 > logs/build-1-red.log 2>&1   EXIT=0
     cd build/tests && ./RemotePluginAudioPortsTest \
-        reinitializedInstanceSpeaksToItsReplacementClient > logs/test-1-red.log 2>&1        EXIT=1
-      FAIL! '!plugin.isInvalid()' returned FALSE. (the reinitialized instance still holds the invalid
-      connection the previous client left behind)  Loc: RemotePluginAudioPortsTest.cpp(1814)
-      Totals: 2 passed, 1 failed, 0 skipped
+        reinitializationSurvivesTheExitOfTheRealFirstClient > logs/test-1-red.log 2>&1         EXIT=1
+      FAIL! 'plugin.m_watcher.wait(QDeadlineTimer{10000})' returned FALSE. (the watcher thread is still
+      watching the first client after it exited)  Totals: 2 passed, 1 failed ... 11543 ms
 
 GREEN, with the fix:
 
+    cmake --build build --target RemotePluginAudioPortsTest -j4 > logs/build-2-green.log 2>&1  EXIT=0
+    cd build/tests && ./RemotePluginAudioPortsTest \
+        reinitializationSurvivesTheExitOfTheRealFirstClient \
+        reinitializedInstanceSpeaksToItsReplacementClient \
+        clientConnectingToAnExistingBlockIsToldItsKey > logs/test-2-green.log 2>&1                EXIT=0
+      Totals: 5 passed, 0 failed, 0 skipped (1841 ms)
+
     cmake --build build --target zene RemotePluginAudioPortsTest RemotePluginClientE2ETest \
-        RemotePluginShmFifoTest -j4 > logs/build-3.log 2>&1                                 EXIT=0
-    cd build/tests && ./RemotePluginAudioPortsTest \
-        reinitializedInstanceSpeaksToItsReplacementClient > logs/test-2-green.log 2>&1       EXIT=0
-      Totals: 3 passed, 0 failed, 0 skipped
-
-4b, proof that the test catches the bug (final product diff):
-
-    git diff -- src/core/RemotePlugin.cpp include/RemotePluginBase.h > logs/fix.patch        EXIT=0
-    git apply -R logs/fix.patch                                                            EXIT=0
-    cmake --build build --target RemotePluginAudioPortsTest -j4 \
-        > logs/build-7-final-reverse-red.log 2>&1                                          EXIT=0
-    cd build/tests && ./RemotePluginAudioPortsTest \
-        reinitializedInstanceSpeaksToItsReplacementClient > logs/test-12-final-red.log 2>&1 EXIT=1
-      FAIL! '!plugin.isInvalid()' returned FALSE.  Totals: 2 passed, 1 failed, 0 skipped
-    git apply logs/fix.patch                                                               EXIT=0
-    cmake --build build --target RemotePluginAudioPortsTest zene -j4 \
-        > logs/build-8-final-green.log 2>&1                                                EXIT=0
-    cd build/tests && ./RemotePluginAudioPortsTest \
-        reinitializedInstanceSpeaksToItsReplacementClient > logs/test-13-final-green.log 2>&1 EXIT=0
-      Totals: 3 passed, 0 failed, 0 skipped
-
-(The same round before the `#endif` comment was added: `build-4-reverse-red.log` EXIT=0,
-`test-9-reverse-red.log` EXIT=1, `build-5-reapply-green.log` EXIT=0, `test-10-reapply-green.log` EXIT=0.)
-
-Family and probes:
-
+        RemotePluginShmFifoTest -j4 > logs/build-3-targets.log 2>&1                             EXIT=0
     cd build/tests && ctest -R RemotePlugin -E RemotePluginShmFifoQtUsageCheck \
-        --output-on-failure > logs/test-14-family-final2.log 2>&1                           EXIT=0
-      100% tests passed out of 5  (RemotePluginAudioPortsTest, RemotePluginClientE2ETest,
-      RemotePluginShmFifoTest, RemotePluginShmFifoAppleMacroProbeCompile, RemotePluginShmUnusedHelperCheck)
-    cmake --build build --target RemotePluginAudioPortsShmCompileCheck \
-        RemotePluginShmFifoCompileCheck RemotePluginShmFifoNoSysIpcProbe -j4 \
-        > logs/build-6-shm-probes.log 2>&1                                                 EXIT=0
+        --output-on-failure > logs/test-3-family.log 2>&1                                        EXIT=0
+      100% tests passed out of 5
+
+4b, proof that the new test catches the bug (this round's product diff):
+
+    git diff -- src/core/RemotePlugin.cpp > logs/fix.patch                                      EXIT=0
+    git apply -R logs/fix.patch                                                                  EXIT=0
+    cmake --build build --target RemotePluginAudioPortsTest -j4 \
+        > logs/build-4-reverse-red.log 2>&1                                                     EXIT=0
+    cd build/tests && ./RemotePluginAudioPortsTest \
+        reinitializationSurvivesTheExitOfTheRealFirstClient > logs/test-4-reverse-red.log 2>&1   EXIT=1
+      FAIL! 'plugin.m_watcher.wait(QDeadlineTimer{10000})' returned FALSE.  Totals: 2 passed, 1 failed
+    git apply logs/fix.patch                                                                     EXIT=0
+    cmake --build build --target RemotePluginAudioPortsTest zene -j4 \
+        > logs/build-5-reapply-green.log 2>&1                                                    EXIT=0
+    cd build/tests && ./RemotePluginAudioPortsTest \
+        reinitializationSurvivesTheExitOfTheRealFirstClient > logs/test-5-reapply-green.log 2>&1 EXIT=0
+      Totals: 3 passed, 0 failed, 0 skipped (1285 ms)
+    cd build/tests && ctest -R RemotePlugin -E RemotePluginShmFifoQtUsageCheck \
+        --output-on-failure > logs/test-6-family-final.log 2>&1                                  EXIT=0
+      100% tests passed out of 5
 
     python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
         /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p14-253 \
-        > logs/gate-2.log 2>&1                                                             EXIT=0
+        > logs/gate-1.log 2>&1                                                                   EXIT=0
       PASS fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
       no-tautology / doc-figures / complexity / file-length - RESULT: PASS
 
+Round 1 (kept): `test-1-red.log`/`test-12-final-red.log` EXIT=1, `test-2-green.log`/`test-13-final-green.log`
+EXIT=0 in `.../new-p14-253.r1/logs`, with the product diff reverted and re-applied (`fix.patch`, EXIT=0
+each way).
+
 ## Self-check
 
-1. "The regression test FAILS with your product change reverted and PASSES with it (exit codes)." -
-   `git diff -- src/core/RemotePlugin.cpp include/RemotePluginBase.h > logs/fix.patch` EXIT=0,
-   `git apply -R logs/fix.patch` EXIT=0, build EXIT=0 (`build-7-final-reverse-red.log`), test EXIT=1
-   (`test-12-final-red.log`: `FAIL! '!plugin.isInvalid()' returned FALSE`); `git apply logs/fix.patch`
-   EXIT=0, build EXIT=0 (`build-8-final-green.log`), test EXIT=0 (`test-13-final-green.log`: `Totals: 3
-   passed, 0 failed`). The first round, before the `#endif` comment: RED EXIT=1 (`test-1-red.log`), GREEN
-   EXIT=0 (`test-2-green.log`), reverse RED EXIT=1 (`test-9-reverse-red.log`), re-applied GREEN EXIT=0
-   (`test-10-reapply-green.log`).
+1. "The regression test FAILS with your product change reverted and PASSES with it (exit codes)." - This
+   round: `git apply -R logs/fix.patch` EXIT=0, build EXIT=0 (`build-4-reverse-red.log`), run EXIT=1
+   (`test-4-reverse-red.log`, the watcher join); `git apply logs/fix.patch` EXIT=0, build EXIT=0
+   (`build-5-reapply-green.log`), run EXIT=0 (`test-5-reapply-green.log`). Round 1:
+   `...r1/logs/test-12-final-red.log` EXIT=1, `test-13-final-green.log` EXIT=0.
 2. "The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
-   uses)." - No sleep, no clock read, no thread started by the test. Seams: the test class is already a
-   friend of both classes under `LMMS_TESTING`, so it sets `plugin.m_socket` to one end of a `::socketpair`
-   (the seam `TestRemotePluginBase` uses) and drives the failure by emitting `m_process.finished(0,
-   NormalExit)` inside `CachedRunningState<RemotePlugin>::finishProcess()`, which the host's
-   `processFinished()` slot is connected to directly - the same code path a client that goes away takes,
-   without a process. The peer writes each received id to its log (`buffering=1`) before it answers the next
-   message, so the completed period is a happens-before edge, not a timeout: in the fixed run the period is
-   answered, in the red run nothing is sent so the existing bounded period wait returns at its deadline
-   (the file's established pattern, cf. `abandonedWaitLeavesSilenceAndReportsFailure`). Values are fixed:
-   2 in / 2 out, the engine's frames per period.
-3. "The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
-   consistent." - Cause: nothing reset the socket transport when a connection was replaced; every send on
-   the invalid transport is discarded (`write()`), and the old fd was dropped on the floor. The reset sits
-   in the one place a connection is created (`RemotePlugin::init()`'s `accept()` arm), so a first
-   connection (previous fd `-1`, flag already false, empty tail) behaves exactly as before, and a
-   replacement gets a clean transport. Callers of `init()`: `plugins/VstBase/VstPlugin.cpp:195`,
-   `plugins/ZynAddSubFx/ZynAddSubFx.cpp:83` - both go through it. Siblings: the shared-memory transport
-   keeps its own `reset( new shmFifo(), new shmFifo() )` in `init()`'s reuse branch
-   (`src/core/RemotePlugin.cpp:260-263`), and the audio-buffer key send (`:396-403`, new-p17-143) is
-   unchanged and still runs after the reset, so a reinitialized instance now gets both a fresh transport and
-   its existing block's key. `m_invalid` stays `std::atomic<bool>` (`remoteConnectionInvalidFlagIsAtomic`).
+   uses)." - No sleep and no clock read in the test. The client's exit is a real process exit, driven by
+   the peer mode `"exit-after-sync"` (it leaves once the host's sync key arrived). The synchronisation is
+   the thread join `QThread::wait(QDeadlineTimer{10000})`: on the pass path it returns as soon as the
+   watcher finishes (1.3 s for the whole test), and the deadline only bounds the failure. The log read
+   happens after that join, and the peer writes the key (line-buffered) before it exits, so the join is
+   the happens-before edge - no polling, no sleep, no "give it a moment".
+3. "The fix is at the cause and complete: every caller and sibling of what you changed was checked and
+   stays consistent." - Cause: the watcher's post-`exec()` loop waited on a socket readability that never
+   clears at EOF. Removing it is the whole change; `init()`'s join (`:313`) and restart (`:332`), the
+   destructor's stop/join (`:222-223`), the shared-memory path (`messagesLeft()` on the FIFO drains) and
+   `messagesLeft()`'s other callers are unchanged. The round-1 transport reset stays as the fix for the
+   invalid-connection half, and the shared-memory key send (`:396-403`, new-p17-143) is untouched.
 4. "No collateral damage: old projects and saved data load as before, and any limit or check you added does
-   not hit other callers that legitimately exceed it." - No save/load path is touched, no limit and no check
-   is added; the change only affects a connection that replaces another. The full family passes
-   (`test-14-family-final2.log` EXIT=0), including `clientConnectingToAnExistingBlockIsToldItsKey`, which
-   closes its own socket-pair end after `init()` - which is exactly why the replaced fd is closed *after*
-   the `accept()` and cannot be the number the new connection got. The `#endif` comment added in
-   `src/core/RemotePlugin.cpp` is required by the namespace gate on the touched block end.
+   not hit other callers that legitimately exceed it." - No save/load path, no limit and no check is
+   touched. The family passes (`test-3-family.log`, `test-6-family-final.log`, EXIT=0), including every
+   test in the file that starts, kills or abandons a client. Behaviour outside the exit path does not
+   change: a deliberate shutdown still exits `exec()` through `m_quit`.
 5. "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
-   shows it." - The ALREADY-FIXED half is the shared-memory key send: `src/core/RemotePlugin.cpp:396-403`
-   plus its regression `tests/src/core/RemotePluginAudioPortsTest.cpp:1724` and
-   `docs/qwen-fixes-2026-10/cluster-new-p17-143.md`. The half fixed here is not ALREADY-FIXED: the red runs
-   above fail on the current branch.
+   shows it." - The shared-memory key half is ALREADY-FIXED: `src/core/RemotePlugin.cpp:396-403`, test
+   `clientConnectingToAnExistingBlockIsToldItsKey()` at `tests/src/core/RemotePluginAudioPortsTest.cpp:1732`,
+   report `docs/qwen-fixes-2026-10/cluster-new-p17-143.md`. The two other symptoms are REAL and fixed here.
 
-- Registration: no new file, so `tests/fork-sources.txt` is unchanged; both inherited files changed here are
-  already listed in `tests/upstream-modifications.txt` (`include/RemotePluginBase.h` and
-  `src/core/RemotePlugin.cpp`), and the test file is listed there too. `feature_check.py` reports
-  `fork-sources`, `all-sources-reproduce` and `no-upstream-regression` PASS.
-- No test was weakened: no `QSKIP`/`QEXPECT_FAIL` was added (the file's pre-existing `QSKIP`s in other
-  functions are untouched; this test asserts `python3` is present instead of skipping), and no existing
-  assertion changed.
-- Undo and commands: nothing added to `ControlCommandsSnapshot`; no control command was added.
-- Unverified: no real two-process client restart was driven (the failure is injected at the QProcess
-  `finished()` signal), and the change was not built for Windows/macOS here; the method is compiled out on
-  the shared-memory branch, which the `RemotePluginAudioPortsShmCompileCheck`,
-  `RemotePluginShmFifoCompileCheck` and `RemotePluginShmFifoNoSysIpcProbe` builds confirm (EXIT=0).
-
+Reviewer points, item by item:
+- "Reinitializing after a connected client exits can hang while waiting for the old watcher" - fixed:
+  `src/core/RemotePlugin.cpp:132-144`; the new regression drives it with a real client (`test-1-red.log`
+  fails, `test-5-reapply-green.log` passes).
+- "the regression ... fabricates the old connection without starting the watcher" - the new regression
+  starts two real clients; the fabricated-connection test is kept for the transport state, not as the
+  proof of this point.
+- "retain the existing invalid-state and shared-buffer key coverage" - both run in `test-2-green.log`
+  (`Totals: 5 passed, 0 failed`) and in the family run.
+- Registration: no new file; both inherited files changed are already listed in
+  `tests/upstream-modifications.txt`; `feature_check.py` reports fork-sources, all-sources-reproduce and
+  no-upstream-regression PASS.
+- No test was weakened: no `QSKIP`/`QEXPECT_FAIL` added (the peer's `python3` is required with
+  `QVERIFY2`, not skipped), no existing assertion changed; no control command added.
+- Unverified: no TSan run (it does not run on this box); no Windows/macOS build here - the shared-memory
+  branch compiles the region out and its targets were rebuilt (`build-3-targets.log`).
 
 ## Other findings
 
-- `RemotePluginShmFifoQtUsageCheck` cannot pass in this sandbox: it configures a synthetic CMake project
-  whose compiler probe is a `make` invocation, and the bunny build guard queues that nested build behind the
-  shared pool and never grants it a slot. The test hangs until its 180 s timeout
-  (`logs/test-5-qtusage-ctest.log` EXIT=8, `Total Test time (real) = 180.15 sec`); a stand-alone run shows
-  the guard itself as the child that never finishes (`/usr/bin/python3 .../build_guard.py -- /usr/bin/make
-  -f Makefile cmTC_d2996/fast` under `/usr/bin/cmake -S .../fifo-qt-usage-*/qt-linked`). It is unrelated to
-  this change: the script only reads `compile_commands.json` and configures its own project, and it times
-  out the same way with the product fix reverted.
-- `RemotePlugin::init()` calls `m_watcher.wait()` after `m_process` has already been moved back into the
-  watcher thread by a previous `init()`; a second `init()` on an instance whose client is still alive is not
-  driven by any test here. Left alone (outside this bug).
-- `~RemotePlugin()` does not close `m_socket`; the accepted connection is closed only when another
-  connection replaces it (with this fix) or by process exit. Pre-existing, outside this bug.
+- `RemotePluginShmFifoQtUsageCheck` cannot pass in this sandbox: its synthetic CMake project's compiler
+  probe is a `make` invocation that the bunny build guard queues behind the shared pool and never grants a
+  slot, so the test hangs to its 180 s timeout (round 1: `...r1/logs/test-5-qtusage-ctest.log` EXIT=8).
+  Unrelated to this change; the five other `RemotePlugin` tests pass.
+- `init()` on an instance whose client is still *alive* still blocks in `m_watcher.wait()` until that
+  client exits: the watcher only ends with the client. No caller does this today (both callers initialize
+  a fresh or a failed instance); left alone as outside this bug.
+- `~RemotePlugin()` does not close `m_socket`; the accepted connection is closed when another replaces it
+  (round 1) or by process exit. Pre-existing.
+- Unix socket paths must fit `sun_path` (108 bytes): a long `TMPDIR` makes the socket tests fail to bind
+  (the reviewer hit this in round 1). Not a product defect; run ctest with a short `TMPDIR`.
