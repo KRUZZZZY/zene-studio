@@ -10,9 +10,9 @@ cost quadratic string comparisons before the ids were resolved.
 
 **REAL** on this branch. Evidence seen in this session:
 
-- The whole reader is `include/ControlClipLinkSupport.h:174-215` before the fix. At HEAD it held
-  the ids in a `QStringList` (`git show HEAD:include/ControlClipLinkSupport.h`, line 190) and tested
-  `if (seen.contains(id))` for every entry (`:201`) — a linear scan per entry, i.e. n(n-1)/2
+- The whole reader was `include/ControlClipLinkSupport.h:174-212` before the fix. At the base commit
+  it held the ids in a `QStringList` (`git show 8e48d6bd35:include/ControlClipLinkSupport.h`, line 190)
+  and tested `if (seen.contains(id))` for every entry (`:201`) — a linear scan per entry, i.e. n(n-1)/2
   `QString` comparisons for n unique ids.
 - Sole caller: `src/core/ControlCommandsClipLink.cpp:217` (`clip.link_create`), which calls the
   reader BEFORE it resolves any id (`:219`), so the quadratic work happens for every request,
@@ -64,7 +64,7 @@ Existing target: `tests/src/core/ClipLinkTest.cpp` (ctest name `ClipLinkTest`,
 The second new slot, `theClipListDedupeUsesSetMembership`, pins the *algorithmic* contract: equal
 cost for the first and the last id. Its result is identical for a scan and a set, and timing it is
 flaky, so it asserts the reader's shape as text — the same deterministic device
-`tests/src/core/RevisionTimelineTestParts1.h:205-220` uses for its own comparison-tag union. No
+`tests/src/core/RevisionTimelineTestParts1.h:204-220` uses for its own comparison-tag union. No
 clock, no sleep, no thread.
 
 ## Commands and exit codes (all logs in `~/.config/kads/zene/state/runs/new-p16-346.r1/logs`)
@@ -129,7 +129,7 @@ got this cluster's reason appended to its existing `tests/upstream-modifications
 - **At the cause and complete: every caller and sibling checked.** `readClipList` has exactly one
   caller, `src/core/ControlCommandsClipLink.cpp:217`, which reads the list before resolving ids and
   needs no change. Siblings: `note.across` already dedupes with `QSet<QString>` and caps at
-  `MaxClips = 64` on the deduplicated list (`src/core/ControlCommandsNoteAcross.cpp:64`, `:83-88`) —
+  `MaxClips = 64` on the deduplicated list (`src/core/ControlCommandsNoteAcross.cpp:64`, `:80-88`) —
   consistent, untouched. `device.copy`'s `destinations()` (`src/core/ControlCommandsDeviceCopy.cpp:100-104`)
   has the same `QStringList::contains` shape but is a different command family, so it is a follow-up
   below, not a change here.
@@ -140,7 +140,7 @@ got this cluster's reason appended to its existing `tests/upstream-modifications
   cover. The existing refusals (empty, non-string, duplicate) keep their messages and the
   "leaves `out` untouched" contract — that test passes unchanged.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is REAL/FIXED, and the
-  pre-fix code is quoted above (`git show HEAD:...:190`, `:201`).
+  pre-fix code is quoted above (`git show 8e48d6bd35:include/ControlClipLinkSupport.h`, `:190` and `:201`).
 
 ## Other findings
 
