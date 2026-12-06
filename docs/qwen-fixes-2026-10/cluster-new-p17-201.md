@@ -173,13 +173,16 @@ and after the change), 1 skips for a missing fixture (`g4`, no zig).
    (project load, same function), `WasmEffect::loadModule()` called directly
    (the effect's public API; `tests/src/wasm/WasmSandboxTest.cpp` p2 does), and
    the recovery branch `startWorker(previous, ...)` inside
-   `WasmEffect::loadModule`. `WasmWorker::start()` has exactly two callers in
-   the tree - `WasmEffect::startWorker()` and the offline render bench
+   `WasmEffect::loadModule`. `WasmWorker::start()` has exactly two non-test
+   callers in the tree - `WasmEffect::startWorker()` and the offline render
+   bench
    (`src/wasm/WasmOfflineRender.cpp:160`), which sets its own parameter
    immediately after `start()` and runs no audio thread; it is deliberately
-   unchanged. The `WasmSandboxHost` used by the `wasm.*` commands
-   (`src/core/ControlWasmSupport.cpp:96-103`) is a different host with its own
-   parameters and is untouched.
+   unchanged. (The test callers - `WasmSandboxTest.cpp:908`, `:1200` and
+   `WasmWorkerPoolTest` - set their parameters explicitly or do not use them,
+   and they all pass in the runs above.) The `WasmSandboxHost` used by the
+   `wasm.*` commands (`src/core/ControlWasmSupport.cpp:97-103`) is a different
+   host with its own parameters and is untouched.
 4. **ASK: "No collateral damage: old projects and saved data still load as
    before, and any limit or check you added does not hit other callers that
    legitimately exceed it."** `saveSettings()`/`loadSettings()` are unchanged, so
