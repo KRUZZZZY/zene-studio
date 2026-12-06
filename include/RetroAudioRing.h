@@ -132,6 +132,9 @@ public:
 		}
 		m_head.store(head + count, std::memory_order_release);
 		m_sequence.store(sequence + 2, std::memory_order_release);  // even: consistent
+#ifdef LMMS_TESTING
+		notifyPublishTestHook();  // a reader can copy this period from here on
+#endif
 
 		if (head + count > m_capacity)
 		{
@@ -142,6 +145,22 @@ public:
 		}
 		return count;
 	}
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p14-242): called by push() at the instant a period
+	//! is published - slots written, head stored, the even sequence visible to a
+	//! consumer - so a test can observe exactly what a reader sees at that
+	//! moment without a thread, a clock or a race. Compiled out of every product
+	//! build; while no hook is installed push() pays one acquire load of a null
+	//! pointer, so it stays realtime-safe (no allocation, no lock, no wait, no
+	//! log - the same shape as RetroAudioCapture::setPushPauseTestHook).
+	using PublishTestHook = void (*)(void*);
+	static void setPublishTestHook(PublishTestHook hook, void* context) noexcept
+	{
+		s_publishTestContext.store(context, std::memory_order_relaxed);
+		s_publishTestHook.store(hook, std::memory_order_release);
+	}
+#endif
 
 	//! Consumer: ask the producer to stop writing while the window is read.
 	//! The producer acknowledges inside its next push() - and if it never
@@ -293,6 +312,17 @@ private:
 	//! writing every slot faster than it can copy the window.
 	static constexpr int kSnapshotAttempts = 64;
 
+#ifdef LMMS_TESTING
+	static void notifyPublishTestHook() noexcept
+	{
+		const auto hook = s_publishTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr)
+		{
+			hook(s_publishTestContext.load(std::memory_order_relaxed));
+		}
+	}
+#endif
+
 	static std::size_t nextPowerOfTwo(std::size_t value)
 	{
 		// Past the largest power of two a size_t holds, `result <<= 1` wraps to 0 and never ends.
@@ -323,6 +353,13 @@ private:
 	alignas(64) std::atomic<std::uint32_t> m_snapshotEpoch{0};
 	std::atomic<std::uint32_t> m_writerAck{0};
 	std::atomic<bool> m_snapshotPending{false};
+
+#ifdef LMMS_TESTING
+	// The publish seam's state: one inline atomic per hook, so every
+	// translation unit that instantiates push() shares the same one.
+	static inline std::atomic<PublishTestHook> s_publishTestHook{nullptr};
+	static inline std::atomic<void*> s_publishTestContext{nullptr};
+#endif
 } ;
 
 
