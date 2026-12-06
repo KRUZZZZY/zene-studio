@@ -29,6 +29,9 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-161.r1/logs/`. 
 | Run them on the untouched tree | `cd build/tests && ctest -R '^(FilterPoolTest\|SfzFilterEqDescriptionTest)$' --output-on-failure > .../logs/test-1.log 2>&1` | 0 (`100% tests passed out of 2`, 0.37 s) |
 | Gates, before the report existed | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1` | 0 (`RESULT: PASS`, 8 rows PASS) |
 | Gates, with this report in the tree | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-2.log 2>&1` | 0 (`RESULT: PASS`, 1 changed file: this report) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-161 > .../logs/submit-1.log 2>&1` | 0 (`RESULT: PASS - submit`, run at commit `d4a18fb7be`, the commit that added this report) |
+
+The proof manifest for this verdict is `.../logs/proof.json`: code references only, no regression-test artifact, because there is no product change to reverse.
 
 ### Other findings
 
