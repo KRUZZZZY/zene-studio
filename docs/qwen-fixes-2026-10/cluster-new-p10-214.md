@@ -32,7 +32,10 @@ force there. No product change was made.
   engagement move together on the control thread: `setEnabled(true)` sets engaged at `:138` and `m_enabled` at
   `:139`; `setEnabled(false)` clears engaged at `:112` and `m_enabled` at `:114`; the destructor clears engaged
   at `:100` and only then withdraws the session at `:102`. The session is attached before any engagement
-  (`:91-94`). So while the follower is disengaged, the reading is not consulted at all.
+  (`:91-94`). So the reading is consulted only while the follower is engaged, with one exception: inside the
+  three lines of `setEnabled(false)` where engagement is already cleared (`:112`) and `m_enabled` is not yet
+  (`:114`). That window is harmless for the same reason as the table's first row - a disengaged follower makes
+  no audio-thread session access, so the application commit it would take is the correct one.
 - When the reading *is* consulted and says false (engaged, no period in 200 ms), the follow-up is
   `appCommitTempo()` (`:221-231`), which takes the application-commit claim (`LinkAudioFollower::beginAppCommit`,
   `src/core/LinkAudioFollower.cpp:139-150`) so a period that starts between the reading and the commit leaves the
