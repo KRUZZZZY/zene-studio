@@ -138,12 +138,21 @@ Note on row 12: of the 39 tests matching `Session`, 5 passed (including `Session
 31 were **Not Run** because their executables do not exist in this build tree (e.g. `SessionPlaybackTest`,
 `SessionFollowTest`, `SessionSchedulerRenderTest` — `ls` reports "No such file or directory"; they were never built
 here, so they are not claimed as passing), and `ControlSessionTransitions` failed. That failure is pre-existing and
-unrelated to this change: the test contains no `repeat` and no seek (it launches with `session.launch_slot`), the
-retrigger branch requires `LaunchMode::Repeat`, and the two failing checks are audible-output checks fed by a live
-meter that reports `None` for the whole MIDI section (`live midi-idle None LUFS`, `live midi-launched None LUFS`) and
-a render measured at `-400.0 dBFS`; the same test failed on base product code in this tree
-(`docs/qwen-fixes-2026-10/cluster-new-p14-294.md:68`, "pre-existing") and in
-`docs/qwen-fixes-2026-10/cluster-new-p10-62.md:66-69`.
+unrelated to this change:
+
+- the test never selects a launch mode (no `mode` key in `tests/control-session-transitions.py`), so the slot keeps
+  its default, `LaunchMode::Trigger` (`include/SessionModel.h:202`); the retrigger branch this fix changes requires
+  `mode == LaunchMode::Repeat` (`src/core/SessionScheduler.cpp:252`), so the changed code is never reached;
+- the test performs no seek: it launches with `session.launch_slot` (`tests/control-session-transitions.py:146`), and
+  its transport is left running;
+- the two failing checks are audible-output checks fed by a live meter that reports `None` for the whole MIDI section
+  (`live midi-idle None LUFS`, `live midi-launched None LUFS`) and a render measured at `-400.0 dBFS`; the audio
+  cells in the same run measure `-6.7 LUFS`, so the meter itself works;
+- the same test failed on base product code in this tree (`docs/qwen-fixes-2026-10/cluster-new-p14-294.md:68`,
+  "pre-existing") and in `docs/qwen-fixes-2026-10/cluster-new-p10-62.md:66-69`.
+
+I did not re-run `ControlSessionTransitions` with the fix reverted: the two arguments above are code-level (the
+branch is unreachable), and the prior base-code run is the control.
 
 ## Self-check
 
@@ -165,7 +174,9 @@ a render measured at `-400.0 dBFS`; the same test failed on base product code in
 - **No collateral damage.** Nothing persisted changes (launch state is not saved), no command or undo path touched,
   no new limit added, and the 24 pre-existing `SessionSchedulerTest` slots plus
   `repeatRetriggerStopsAtTheEndOfTheTickRange` pass before and after (`test-1-red.log`, `test-2-green.log`).
-  `old projects` are untouched: no loader, schema or attribute is in the diff.
+  `old projects` are untouched: no loader, schema or attribute is in the diff. The wider `-R "Session"` run's only
+  failure, `ControlSessionTransitions`, cannot reach the changed branch (Trigger mode, no seek — see the note under
+  the command table) and fails identically on base product code.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable — the verdict is FIXED, and the pre-fix expression
   (hunk in `logs/fix.patch`) plus the RED exit 8 are the evidence that it was real.
 - **Realtime.** `advanceLaunchState()` runs on the audio thread via `SessionScheduler::advanceSlots`
