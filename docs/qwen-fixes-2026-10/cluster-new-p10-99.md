@@ -115,6 +115,9 @@ Step 14, the gate table (`gates-before-commit.log`):
 RESULT: PASS
 ```
 
+The gates were run again with this report in the tree (`gates-with-report.log`, EXIT=0, the same eight PASS lines),
+and `submit_check.py` re-ran them on the committed tree in its own gate item (`submit-check-2.log`, PASS).
+
 No product file changed this session: after step 8, `git status --porcelain` printed nothing and `git diff --stat`
 was empty. The only file added by this job is this report.
 
