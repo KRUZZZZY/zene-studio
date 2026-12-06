@@ -116,10 +116,14 @@ fluid_synth_get_voicelist( m_synth, voices, poly, static_cast<int>( note.voiceId
 
 `note.voiceId` is `unsigned int`. At or above `INT_MAX` the conversion to `int` is
 implementation-defined, and the value it produces is negative — and FluidSynth reads a negative
-filter as "every playing voice" (`fluid_synth_get_voicelist_internal` selects the whole list when
-`id < 0`, otherwise only voices whose id equals the filter). Such an id would therefore have moved
-the pitch of every sounding voice on the channel, not just the note's. Nothing exercised it:
-FluidSynth counts note ids from zero, so playing notes never reach that range.
+filter as "every playing voice", so such an id selected the whole synth instead of one note. That
+is not a reading of the library alone: on this box (FluidSynth 2.6.2) the RED run below, whose only
+difference from the tree is the reversed `fix.patch`, passes `static_cast<int>(0x80000007)` — a
+negative number — and the voices of *both* sounding notes move, which cannot happen unless the
+voice list came back unfiltered. Nothing else exercised the path: FluidSynth counts note ids from
+zero, so playing notes never reach that range. `fluid_voice_get_id()` returns `unsigned int`
+(`/usr/include/fluidsynth/voice.h:97`, FluidSynth 2.6.2 on this box), which is what makes the loop
+below able to match the id without converting it.
 
 The fix is in two commits:
 
