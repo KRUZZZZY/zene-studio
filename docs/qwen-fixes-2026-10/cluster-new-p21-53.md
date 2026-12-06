@@ -121,12 +121,26 @@ reason unrelated to this change. Run 7 above is the family these files belong to
   - `journalChainRemoval` is the one shared writer of a chain-removal step (`rack.remove_chain`,
     `UndoHonestyStateTest`'s direct call); it answers the same, and its step now also carries the
     identity.
-  - Siblings in the command file the diff touches (`rack.*`): `rack.get_state` (reports counts, not
-    changed), `rack.remove_chain` (unchanged, and its journal now carries the token),
-    `rack.set_selected` / `rack.split` (selection and split, no chain identity), `rack.macro_*`,
-    `rack.zone_*`, `rack.layer_*`, `rack.wrap` (macros, zones and layers are lists of their own and
-    do not name a chain by token; `rack.wrap` calls the API with the default token). None of them
-    can see the new field, and none changed behaviour.
+  - Siblings the completion check names, from the one command file the diff touches
+    (`src/core/ControlCommandsRack.cpp`), each checked against the new field:
+    - `rack.add_chain` - the subject of this fix.
+    - `rack.remove_chain` - calls `journalChainRemoval`, which now records the removed chain's token
+      for its own inverse; the removal itself, its reply and its reversibility class are unchanged.
+    - `rack.get_state` - reports `chain_count` and per-chain device counts; it never names a chain by
+      identity, and the token is not reported (the wire shape is unchanged).
+    - `rack.set_selected`, `rack.split` - a selection index and a split mode; neither stores a chain
+      identity, and `Rack::setSelectedChain` / `Rack::setSplit` are untouched.
+    - `rack.macro_add`, `rack.macro_remove`, `rack.macro_set`, `rack.macro_set_pair`,
+      `rack.macro_target_add`, `rack.macro_target_remove` - macros and their targets live in
+      `RackMacros` and never touch `m_parallelChains` or `m_chainTokens`; their own undo still
+      records a macro index (a separate, pre-existing shape, listed under Other findings).
+    - `rack.layer_add`, `rack.layer_remove`, `rack.layer_set`, `rack.layer_zone_add`,
+      `rack.layer_zone_remove`, `rack.layer_zone_set`, `rack.layers` - the layering commands address
+      devices and zones, not rack chains; they do not read the token vector.
+    - `rack.zone_add`, `rack.zone_remove`, `rack.zone_resolve`, `rack.wrap` - zones own their list and
+      their reindexing already runs inside `Rack::removeChain`; `rack.wrap` calls
+      `Rack::addChain()` with the default (fresh) token and its own step trims a chain count, which
+      is unchanged. None of these can observe the new field, and none changed behaviour.
 - **No collateral damage: old projects and saved data load exactly as before.** Tokens are run-local
   and are never written: `saveSettings` (`src/core/Rack.cpp:404-425`) is untouched, so a saved
   project is byte-identical, and `loadSettings` mints fresh identities for the chains it reads. No
@@ -136,6 +150,10 @@ reason unrelated to this change. Run 7 above is the family these files belong to
 - **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code.** Not applicable - the verdict is
   FIXED, and the defect's code is cited above (`ControlCommandsRack.cpp:184-193` at the base
   commit) against the contract at `ControlReversibilityTableAction.cpp:285-292`.
+- **The completion check itself.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py
+  <worktree> new-p21-53` prints every mechanical item PASS (commits, clean tree, report, tests,
+  registration, gates) and these ASK items, each answered above and in the sibling list; its last
+  line is `RESULT: PASS - submit`, exit 0 (`submit-1.log`).
 
 ## Other findings
 
