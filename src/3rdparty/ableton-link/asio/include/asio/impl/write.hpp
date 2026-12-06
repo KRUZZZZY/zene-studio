@@ -49,7 +49,15 @@ namespace detail
     {
       if (std::size_t max_size = detail::adapt_completion_condition_result(
             completion_condition(ec, tmp.total_consumed())))
-        tmp.consume(s.write_some(tmp.prepare(max_size), ec));
+      {
+        std::size_t bytes_transferred = s.write_some(tmp.prepare(max_size), ec);
+        // Zene patch (new-p16-270): a write that reports zero bytes and no error
+        // made no progress. Stop and report the bytes written, exactly as the
+        // asynchronous write_op below does, instead of asking the peer forever.
+        if (!ec && bytes_transferred == 0)
+          break;
+        tmp.consume(bytes_transferred);
+      }
       else
         break;
     }

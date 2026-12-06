@@ -2003,6 +2003,11 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# specialisation (the header is asio's, so the test needs ableton_link's
 		# include directories and ASIO_STANDALONE definitions).
 		src/core/AbletonLinkWorkDispatcherTest.cpp
+		# The vendored asio's synchronous write loops (asio::write, asio::write_at)
+		# against a peer that reports zero bytes with no error (new-p16-270): the
+		# loop must stop, as the asynchronous twins already do, and a write that
+		# makes progress must still complete.
+		src/core/AbletonLinkZeroProgressWriteTest.cpp
 		# Link's asio Context stopped from a handler running on its own worker
 		# (new-p10-26): no self-join, and the worker is still joined afterwards.
 		# It opens no socket, so it may run beside the other tests.
@@ -9528,6 +9533,9 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	target_include_directories(AbletonLinkEsp32RunnerTest PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}/src/core/esp32-freertos-host")
 	target_link_libraries(AbletonLinkWorkDispatcherTest PRIVATE ableton_link)
+	# The synchronous write loops are asio's too: same include directories and
+	# ASIO_STANDALONE definitions as the dispatcher test.
+	target_link_libraries(AbletonLinkZeroProgressWriteTest PRIVATE ableton_link)
 	# Context.hpp is Link's own header: the test needs ableton_link's include
 	# directories and ASIO_STANDALONE definitions, like the dispatcher test.
 	target_link_libraries(AbletonLinkContextStopTest PRIVATE ableton_link)

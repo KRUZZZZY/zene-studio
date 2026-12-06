@@ -2850,6 +2850,7 @@ tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
+tests/src/core/AbletonLinkZeroProgressWriteTest.cpp
 tests/src/core/AllocationProbe.cpp
 tests/src/core/AllocationProbe.h
 tests/src/core/AllocationProbeTest.cpp

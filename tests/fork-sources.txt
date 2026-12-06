@@ -2784,6 +2784,9 @@ tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+# cluster new-p16-270 (2026-11): the vendored asio's synchronous asio::write and asio::write_at
+# loops stop when a peer reports zero bytes with no error, as their asynchronous twins already do.
+tests/src/core/AbletonLinkZeroProgressWriteTest.cpp
 tests/src/core/win32-iphlpapi-host/iphlpapi.h
 tests/src/core/win32-iphlpapi-host/winsock2.h
 tests/src/core/win32-iphlpapi-host/ws2tcpip.h
