@@ -54,6 +54,7 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
 
 namespace lmms
 {
@@ -181,22 +182,29 @@ void registerRackAddChain(ControlRegistry& registry)
 		// OPERATION (SPEC A16 deliverable 5) - one action step, through the same
 		// Rack::removeChain the remove command uses. A fresh chain carries no
 		// effects, so removing it restores the rack exactly.
-		const int mark = before;
+		const int index = rack.addChain();
+
+		// The step carries the chain's IDENTITY, not its index: a chain added
+		// after this call is the rack's newest one, and removing a chain below
+		// this one moves it, so "the last chain" and "the index it was created
+		// at" are both the wrong chain to take back (cluster new-p21-53). The
+		// holder is shared so the redo can name the chain it makes.
+		auto created = std::make_shared<quint64>(rack.chainToken(index));
 		addUndoStep(
-			[channelIdText, mark]() {
+			[channelIdText, created]() {
 				ControlResult ignored;
 				Rack* current = resolveRack(channelIdText, &ignored);
 				if (current == nullptr) { return; }
-				if (current->chainCount() <= mark) { return; }
-				current->removeChain(current->chainCount() - 1);
+				const int at = current->chainWithToken(*created);
+				if (at < 1) { return; }  // already gone: nothing of this step's is left to take back
+				current->removeChain(at);
 			},
-			[channelIdText]() {
+			[channelIdText, created]() {
 				ControlResult ignored;
 				Rack* current = resolveRack(channelIdText, &ignored);
-				if (current != nullptr) { current->addChain(); }
+				if (current == nullptr) { return; }
+				*created = current->chainToken(current->addChain());
 			});
-
-		const int index = rack.addChain();
 
 		QJsonObject result;
 		result.insert(QStringLiteral("channel"), channelIdText);

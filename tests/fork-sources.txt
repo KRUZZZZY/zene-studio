@@ -832,6 +832,9 @@ tests/src/core/ProjectContainerSaveTestParts1.h
 tests/src/core/ProjectContainerSaveTestParts2.h
 tests/src/core/RackMacrosTestParts1.h
 tests/src/core/RackMacrosTestParts2.h
+# cluster new-p21-53: rack.add_chain's undo removes the chain that call created, not the rack's newest.
+tests/src/core/RackAddChainUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p21-53.md
 # RecordToolsTest fixtures use an existing recovery directory and a live mixer channel.
 tests/src/core/RecordToolsTestParts1.h
 tests/src/core/RecordToolsTestParts2.h

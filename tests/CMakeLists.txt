@@ -761,6 +761,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ProjectVersionTest.cpp
 	src/core/RackMacrosTest.cpp
 	src/core/RackTest.cpp
+	# cluster new-p21-53: rack.add_chain's undo removes the chain that call created, not the rack's newest.
+	src/core/RackAddChainUndoTest.cpp
 	src/core/RackZonesTest.cpp
 	# 0.5.0 E20/E38: rack zones route notes to their chain; a zone's sample plays.
 	src/core/RackZoneRoutingTest.cpp
@@ -4322,6 +4324,8 @@ set_tests_properties(ScriptDawBindingTest ScriptDawRemovalUndoTest ScriptDawMode
 set_tests_properties(RackMacrosTest RackZonesTest RackZoneRoutingTest InstrumentRoutingTest InstrumentLayersCommandsTest
 	InstrumentLayerZonePublishTest InstrumentLatencyPdcTest InstrumentLowLatencyMonitorTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p21-53: the add-chain undo test builds the same full Engine and Mixer.
+set_tests_properties(RackAddChainUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The #602 modulation layer's two tests build a full Engine, a real Mixer and a
 # rack chain, and drive the layer's own save/load, so they need the headless Qt

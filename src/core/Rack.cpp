@@ -84,6 +84,22 @@ auto Rack::chain(int index) const -> EffectChain*
 	return m_parallelChains[index - 1].get();
 }
 
+auto Rack::chainToken(int index) const -> quint64
+{
+	if (index < 1 || index > static_cast<int>(m_chainTokens.size())) { return 0; }
+	return m_chainTokens[index - 1];
+}
+
+auto Rack::chainWithToken(quint64 token) const -> int
+{
+	if (token == 0) { return -1; }
+	for (std::size_t i = 0; i < m_chainTokens.size(); ++i)
+	{
+		if (m_chainTokens[i] == token) { return static_cast<int>(i) + 1; }
+	}
+	return -1;
+}
+
 auto Rack::chainsToRoute() const -> std::vector<int>
 {
 	std::vector<int> routed;
@@ -184,12 +200,17 @@ void Rack::wireRoutingGraph()
 	m_graphActive = true;
 }
 
-auto Rack::addChain() -> int
+auto Rack::addChain(quint64 token) -> int
 {
 	auto* engine = Engine::audioEngine();
 	if (engine != nullptr) { engine->requestChangeInModel(); }
 
 	m_parallelChains.push_back(std::make_unique<EffectChain>(nullptr));
+	// The chain's identity: the one it is re-created under, or a fresh one. The
+	// counter only moves up, so a token of a chain that is gone stays unused.
+	if (token == 0) { token = m_nextChainToken; }
+	m_chainTokens.push_back(token);
+	m_nextChainToken = std::max(m_nextChainToken, token + 1);
 	const int index = chainCount() - 1;
 	rebuildRoutingGraph();
 
@@ -205,6 +226,7 @@ auto Rack::removeChain(int index) -> bool
 	if (engine != nullptr) { engine->requestChangeInModel(); }
 
 	m_parallelChains.erase(m_parallelChains.begin() + (index - 1));
+	m_chainTokens.erase(m_chainTokens.begin() + (index - 1));
 	// The selection has to name a chain that is still there: a chain that was
 	// removed drops the rack back to parallel, a later one slides down.
 	if (m_selectedChain == index) { m_selectedChain = Parallel; }
@@ -237,6 +259,7 @@ void Rack::clear()
 	if (engine != nullptr) { engine->requestChangeInModel(); }
 
 	m_parallelChains.clear();
+	m_chainTokens.clear();
 	m_unsupportedSettings = QDomElement{};
 	m_selectedChain = Parallel;
 	m_split = RackSplit{};
@@ -426,6 +449,8 @@ void Rack::loadSettings(const QDomElement& element)
 		const QDomElement chainState = chainElement.firstChildElement(chain->nodeName());
 		if (!chainState.isNull()) { chain->restoreState(chainState); }
 		m_parallelChains.push_back(std::move(chain));
+		// Identities are run-local: a loaded chain is a new one and takes a fresh token.
+		m_chainTokens.push_back(m_nextChainToken++);
 	}
 
 	// A "selected" that is not an int (or overflows one) names no chain and wires nothing. Readers that
