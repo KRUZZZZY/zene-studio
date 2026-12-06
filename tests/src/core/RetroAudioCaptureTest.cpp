@@ -87,6 +87,62 @@ std::vector<SampleFrame> makeFrames(std::size_t count, std::size_t offset = 0)
 	return frames;
 }
 
+//! What a reader could see at the instant push() published a period: the window
+//! copyOut() hands back and the overwrite count that was published with it
+//! (cluster new-p14-242). Filled by recordPublication() inside the ring's
+//! publish seam.
+struct PublishProbe
+{
+	RetroAudioRing* ring = nullptr;
+	std::vector<SampleFrame> frames;
+	std::size_t copied = 0;
+	std::uint64_t overwritten = 0;
+	int calls = 0;
+};
+
+void recordPublication(void* context)
+{
+	auto* probe = static_cast<PublishProbe*>(context);
+	probe->frames.assign(probe->ring->capacity(), SampleFrame());
+	probe->copied = probe->ring->copyOut(probe->frames.data(), probe->frames.size());
+	probe->overwritten = probe->ring->overwrittenCount();
+	++probe->calls;
+}
+
+//! Installs the ring's publish seam for the duration of a test and always
+//! clears it again: a failing QCOMPARE returns from the slot, and a hook left
+//! pointing at a destroyed probe would corrupt every later push in the run.
+class PublishSeam
+{
+public:
+	PublishSeam(RetroAudioRing::PublishTestHook hook, void* context)
+	{
+		RetroAudioRing::setPublishTestHook(hook, context);
+	}
+	~PublishSeam() { RetroAudioRing::setPublishTestHook(nullptr, nullptr); }
+
+	PublishSeam(const PublishSeam&) = delete;
+	PublishSeam& operator=(const PublishSeam&) = delete;
+};
+
+//! Runs the capture's real consumer path (takeWindow) at the instant the
+//! producer publishes a period. The snapshot it begins cannot be acknowledged
+//! while push() is parked in the seam, so the window comes back from the
+//! quiesce-timeout path the finding describes.
+struct SnapshotProbe
+{
+	RetroAudioCapture* capture = nullptr;
+	RetroAudioCapture::Window window;
+	int calls = 0;
+};
+
+void takeWindowAtPublication(void* context)
+{
+	auto* probe = static_cast<SnapshotProbe*>(context);
+	probe->window = probe->capture->takeWindow();
+	++probe->calls;
+}
+
 } // namespace
 
 
@@ -249,6 +305,81 @@ private slots:
 		QVERIFY(capture.ring().overwrittenCount() > atSnapshot);
 		// A window already taken still reports the count it was copied with.
 		QCOMPARE(static_cast<std::uint64_t>(window.overwritten), atSnapshot);
+	}
+
+	//! cluster new-p14-242: the overwrite count is published WITH the window it
+	//! describes. The ring's publish seam parks the producer at the instant the
+	//! even sequence becomes visible, so this is one thread, no clock and no
+	//! race: a reader there copies the frames the producer just wrote, and the
+	//! count it reads must already include what those frames pushed out.
+	void theOverwriteCountIsPublishedWithTheWindowItDescribes()
+	{
+		RetroAudioRing ring(64);
+		QCOMPARE(ring.capacity(), std::size_t{64});
+
+		PublishProbe probe;
+		probe.ring = &ring;
+		const auto first = makeFrames(64, 0);
+		const auto second = makeFrames(64, 64);
+		{
+			PublishSeam seam(&recordPublication, &probe);
+			QCOMPARE(ring.push(first.data(), first.size()), std::size_t{64});
+			// Nothing has fallen out yet: window and count agree at zero.
+			QCOMPARE(probe.calls, 1);
+			QCOMPARE(probe.copied, std::size_t{64});
+			QCOMPARE(probe.overwritten, std::uint64_t{0});
+
+			QCOMPARE(ring.push(second.data(), second.size()), std::size_t{64});
+		}
+		QCOMPARE(probe.calls, 2);
+		// The reader accepted the NEW frames ...
+		QCOMPARE(probe.copied, std::size_t{64});
+		for (std::size_t i = 0; i < probe.copied; ++i)
+		{
+			QCOMPARE(probe.frames[i].left(), second[i].left());
+			QCOMPARE(probe.frames[i].right(), second[i].right());
+		}
+		// ... and the count published with them already counts the 64 frames
+		// they pushed out of the window (without the fix it is still 0 here).
+		QCOMPARE(probe.overwritten, std::uint64_t{64});
+		QCOMPARE(ring.overwrittenCount(), std::uint64_t{64});
+	}
+
+	//! cluster new-p14-242, the user-visible half: a snapshot that times out
+	//! while the producer is inside push() copies the frames that period
+	//! published, so the window's overwrite count must include them. Driven
+	//! through the real consumer (takeWindow) from inside the publish seam.
+	void aTimedOutSnapshotCarriesTheCountOfTheFramesItCopied()
+	{
+		RetroAudioCapture capture;
+		capture.arm(true);
+		const std::size_t capacity = capture.ring().capacity();
+		const auto chunk = makeFrames(1024, 100);
+		while (capture.ring().bufferedCount() < capacity)
+		{
+			capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()), SampleRate);
+		}
+		const std::uint64_t before = capture.ring().overwrittenCount();
+
+		SnapshotProbe probe;
+		probe.capture = &capture;
+		{
+			PublishSeam seam(&takeWindowAtPublication, &probe);
+			capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()), SampleRate);
+		}
+		QCOMPARE(probe.calls, 1);
+		// The quiesce wait could not be acknowledged: the producer was parked
+		// inside push(), which is the snapshot-timeout path of the finding.
+		QVERIFY(!probe.window.quiesced);
+		QCOMPARE(probe.window.frames.size(), capacity);
+		// The copy holds the frames this period published ...
+		const SampleFrame newest = frameValue(100 + chunk.size() - 1);
+		QCOMPARE(probe.window.frames.back().left(), newest.left());
+		QCOMPARE(probe.window.frames.back().right(), newest.right());
+		// ... and the count that goes with them already includes what they
+		// overwrote (without the fix it still reads `before`).
+		QCOMPARE(static_cast<std::uint64_t>(probe.window.overwritten),
+			before + static_cast<std::uint64_t>(chunk.size()));
 	}
 
 	//! The take writer: a 24-bit STEREO WAV holding exactly the retained frames.

@@ -131,18 +131,20 @@ public:
 			m_slots[(head + i) & m_mask] = frames[i];
 		}
 		m_head.store(head + count, std::memory_order_release);
+		if (head + count > m_capacity)
+		{
+			// The part of the window that fell out of the past. Counted per
+			// frame, because for audio the LOST TIME is the honest unit - and
+			// counted BEFORE the even sequence is published, so a reader that
+			// accepts the frames this period published is covered by the same
+			// boundary as their loss (cluster new-p14-242).
+			const auto lost = std::min<std::uint64_t>(count, head + count - m_capacity);
+			m_overwritten.fetch_add(lost, std::memory_order_relaxed);
+		}
 		m_sequence.store(sequence + 2, std::memory_order_release);  // even: consistent
 #ifdef LMMS_TESTING
 		notifyPublishTestHook();  // a reader can copy this period from here on
 #endif
-
-		if (head + count > m_capacity)
-		{
-			// The part of the window that fell out of the past. Counted per
-			// frame, because for audio the LOST TIME is the honest unit.
-			const auto lost = std::min<std::uint64_t>(count, head + count - m_capacity);
-			m_overwritten.fetch_add(lost, std::memory_order_relaxed);
-		}
 		return count;
 	}
 
@@ -279,7 +281,9 @@ public:
 
 	//! Frames a later push() overwrote: the part of the past that fell out of
 	//! the window. This is the number that says "your window is shorter than
-	//! the time you have been playing".
+	//! the time you have been playing". push() counts the loss before it
+	//! publishes the even sequence of the period that caused it, so a copy that
+	//! accepts those frames reads a count that already includes them.
 	std::uint64_t overwrittenCount() const noexcept
 	{
 		return m_overwritten.load(std::memory_order_relaxed);
