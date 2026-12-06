@@ -129,8 +129,54 @@ the two new assertions, and passes again once the fix is re-applied.
 
 ## Self-check
 
-- ASK answers are added after the first `submit_check.py` run (below), each with the evidence that
-  answers it.
+First `submit_check.py` run (log `submit-check-1.log`): `RESULT: PASS - submit`, no FAIL row, five ASK items.
+
+1. **The regression fails with the product change reverted and passes with it (exit codes).**
+   Reverted (`git apply -R logs/fix.patch`, EXIT 0) → rebuild (`build-5-reverted.log`, EXIT 0) →
+   `ctest -R AutomationLatencyRefreshTest` **EXIT 8**, `FAIL! aNewClipsTargetArrivalPublishesItsLatency()
+   Actual (frames): 0 / Expected: 4000`, `FAIL! aClonedClipStartsWithItsSourcesLatency() Actual
+   (cloneFrames): 0 / Expected: 4000` (`test-4-red-after-revert.log`). Re-applied (`git apply logs/fix.patch`,
+   EXIT 0) → rebuild (`build-6-reapplied.log`, EXIT 0) → same command **EXIT 0**, `100% tests passed out of
+   1` (`test-5-green-reapplied.log`). The first RED run (before any product change existed) is
+   `test-1-red.log`, also EXIT 8 with the same two assertions.
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** It never sleeps, waits or polls:
+   every timestamp comes from injected values — a test-local `partd::LatentDelayEffect` that reports
+   exactly 4000 frames (`tests/src/core/AutomationLatencyRefreshTest.cpp:73-75`), the channel's PDC set
+   explicitly to 0 (`setInputLatencyFrames(0)`), ramp nodes at fixed ticks (0 and 192) and a fixed probe
+   tick (96). The expected compensated read is computed from `AutomationLatency::ticksFor(LatencyFrames,
+   Engine::framesPerTick())`, not assumed, and the case asserts `lag >= 1` and a drawn/compensated
+   separation first, so a fixture that could not distinguish the two fails loudly. Nothing waits for the
+   250 ms poll: QTest runs no event loop, so the `QTimer` created by `setEnabled(true)` cannot deliver a
+   timeout, and the assertions run in the same call as the edit. No thread is started by the test, so it
+   has no race window.
+3. **The fix is at the cause and complete.** The cause is that the banks (`include/AutomationClip.h:498`)
+   are only written by the walk that `refresh()` runs, and no clip edit called it. Both edits the finding
+   names now do (`src/core/AutomationClip.cpp:174` copy constructor, `:210` `addObject`), through one new
+   control-thread entry point (`src/core/AutomationLatency.cpp:261`) that reuses the poll's own publication
+   path. Every caller of `addObject` (the three GUI drop paths and `resolveAllIDs`' load/undo restore) and
+   the other two `refresh()` callers (`setEnabled`, `refreshAfterProjectLoad`) were checked; the siblings
+   `removeObject`, `Track::addClip` and `InlineAutomation::automationClip()` are analysed above with the
+   reason each stays as it is, so nothing is left half-published between the two paths. Every target that
+   includes the changed header was rebuilt: `zene`, `AutomationLatencyRefreshTest`, `W3EngineTest`,
+   `AutomationPreFirstValueTest`, `InstrumentLatencyPdcTest`, `AutomationClipDisconnectTest`
+   (`build-4.log`, EXIT 0), and the five-test family passes (`test-3-family.log`, EXIT 0).
+4. **No collateral damage.** No save/load code and no saved attribute changed, so a project saved before
+   this commit reloads byte for byte (the section still writes only `<automation-latency enabled="1"/>`
+   and only while on). The new hook is a no-op while compensation is off — case 3
+   (`compensationOffPublishesNoLatency`) proves a clip created and cloned with it off keeps frames 0 and is
+   read at the drawn tick — and during a project load `refreshAs` returns early on `song->isLoadingProject()`
+   (`src/core/AutomationLatency.cpp:279-285`), so a load still publishes once through
+   `refreshAfterProjectLoad`. No limit, rejection or check was added anywhere, so no other caller can hit a
+   new bound. The other four area tests (including the project-load and undo cases in `W3EngineTest` and
+   `AutomationPreFirstValueTest`) pass unchanged.
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED. The pre-fix state is
+   shown in the Verdict table (`include/AutomationClip.h:498`, `src/core/AutomationClip.cpp:141-175`,
+   `src/core/AutomationLatency.cpp:54`, `:196`, `:246-259`, `:273-277`), and the RED runs above show the
+   behaviour it produced (frames 0 on a fresh clip and on a clone).
+
+Artifacts by rule: no file under `src/gui` changed (so no screenshot), and no changed file matches
+`src/core/Song*`, `src/core/*Record*`, `src/core/*Undo*`, `src/core/*Transport*`, `src/core/*Take*` or
+`src/core/AudioEngine*` (so no `state-sequence`).
 
 ## Other findings (not fixed here)
 
