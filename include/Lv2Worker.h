@@ -68,6 +68,18 @@ public:
 	LV2_Worker_Status scheduleWork(uint32_t size, const void* data);
 	LV2_Worker_Status respond(uint32_t size, const void* data);
 
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p20-63): queue raw reply bytes into the response
+	//! ring buffer through the producer's own write path, so a regression can
+	//! publish a reply's size header, stop there - the state a preempted worker
+	//! thread is in - and publish the payload afterwards. Returns false when the
+	//! bytes do not fit. Compiled out of the shipped build.
+	bool queueResponseBytesForTesting(const char* bytes, std::size_t count);
+	//! Test seam: the response ring size, so a regression can position the
+	//! writer at a chosen offset for a header or a payload that wraps the end.
+	std::size_t responseBufferSizeForTesting() const { return bufferSize(); }
+#endif
+
 private:
 	// functions
 	void workerFunc();

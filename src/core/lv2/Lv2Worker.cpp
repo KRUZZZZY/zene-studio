@@ -192,6 +192,15 @@ LV2_Worker_Status Lv2Worker::respond(uint32_t size, const void* data)
 }
 
 
+#ifdef LMMS_TESTING
+bool Lv2Worker::queueResponseBytesForTesting(const char* bytes, std::size_t count)
+{
+	if(m_responses.free() < count) { return false; }
+	return m_responses.write(bytes, count) == count;
+}
+#endif
+
+
 
 
 // Let the worker receive work from the audio thread and "work" on it
