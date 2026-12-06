@@ -3707,6 +3707,7 @@ tests/src/gui/WorkspaceAccessTest.cpp
 tests/src/gui/XyPadPairTest.cpp
 tests/src/plugins/AuParameterHandoffTest.cpp
 tests/src/plugins/AudioPluginTest.cpp
+tests/src/plugins/BassBoosterSampleRateHandoffTest.cpp
 tests/src/plugins/BitInvaderAllocationTest.cpp
 tests/src/plugins/BitInvaderLoadSettingsTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp

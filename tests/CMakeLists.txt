@@ -5612,6 +5612,46 @@ endif()
 lmms_link_allocation_probe(DynamicsProcessorSampleRateHandoffTest
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/plugins/DynamicsProcessorSampleRateHandoffTest.cpp")
 
+# Cluster new-p10-524: BassBooster's sample-rate request is a flag the control thread writes
+# and the audio path reads and clears, with no synchronisation. The plugin sources are
+# compiled into this test binary (the DynamicsProcessorSampleRateHandoffTest pattern), so the
+# regression drives the real slot through AudioEngine::sampleRateChanged() and checks the
+# handoff the fix declares, without loading a module.
+add_executable(BassBoosterSampleRateHandoffTest
+	src/plugins/BassBoosterSampleRateHandoffTest.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBooster.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBooster.h
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControls.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControls.h
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControlDialog.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControlDialog.h
+)
+add_test(NAME BassBoosterSampleRateHandoffTest COMMAND BassBoosterSampleRateHandoffTest)
+set_tests_properties(BassBoosterSampleRateHandoffTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(BassBoosterSampleRateHandoffTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster
+	# the generated plugin_export.h (PLUGIN_EXPORT) of the bassbooster plugin
+	${CMAKE_BINARY_DIR}/plugins/BassBooster
+)
+target_static_libraries(BassBoosterSampleRateHandoffTest PRIVATE lmmsobjs)
+target_link_libraries(BassBoosterSampleRateHandoffTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(BassBoosterSampleRateHandoffTest PRIVATE cxx_std_20)
+target_compile_definitions(BassBoosterSampleRateHandoffTest PRIVATE
+	LMMS_TESTING
+	PLUGIN_NAME=bassbooster
+	# the test compiles the plugin sources itself, so PLUGIN_EXPORT must not
+	# be the import attribute of the plugin's own export header
+	PLUGIN_STATIC_DEFINE
+)
+if(TARGET bassbooster)
+	add_dependencies(BassBoosterSampleRateHandoffTest bassbooster)
+endif()
+
 # Cluster new-p12-275: TripleOscillator's user-wave buffer and anti-alias table
 # were published straight onto the model from the control thread while
 # playNoteImpl() read them on the audio thread. The plugin sources are compiled
