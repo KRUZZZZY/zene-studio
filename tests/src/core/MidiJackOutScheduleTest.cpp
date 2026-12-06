@@ -50,6 +50,7 @@
 #include "MidiClient.h"
 #include "MidiJackOutSchedule.h"
 #include "MpscQueue.h"
+#include "TimePos.h"
 
 // Keep the JACK and MIDI dependencies out of the private-access shim below.
 #define private public
@@ -84,6 +85,23 @@ auto message(std::uint8_t status, std::uint8_t key, std::uint32_t frame, std::ui
 	OutMessage result{{status, key, 100}, 3, frame};
 	setCycleIfSupported(result, cycle);
 	return result;
+}
+
+//! Cluster new-p16-130: captures the bytes MidiClientRaw's encoder hands to sendByte() - the
+//! exact byte stream MidiJack::processOutEventAt collects (MidiJack.cpp:234) into its
+//! three-byte OutMessage. No JACK server, engine or thread is involved.
+class CaptureRawClient final : public MidiClientRaw
+{
+public:
+	void sendByte(const unsigned char c) override { bytes.push_back(c); }
+	using MidiClientRaw::processOutEvent;
+	std::vector<unsigned char> bytes;
+};
+
+QStringList* capturedWarnings = nullptr;
+void captureWarning(QtMsgType, const QMessageLogContext&, const QString& message)
+{
+	if (capturedWarnings != nullptr) { capturedWarnings->append(message); }
 }
 
 } // namespace
@@ -163,6 +181,57 @@ private slots:
 		QCOMPARE(midijack::cycleFrame(256, 256), std::uint32_t{255});
 		QCOMPARE(midijack::cycleFrame(9000, 256), std::uint32_t{255});
 		QCOMPARE(midijack::cycleFrame(10, 0), std::uint32_t{0});
+	}
+
+	//! new-p16-130: the encoder MidiJack assembles through sendByte() never emits more than
+	//! three bytes, so its three-byte OutMessage can never truncate a longer message: the
+	//! longest forms are note/CC/pitch-bend/song-position (3), program/pressure/time-code
+	//! (2) and system real-time (1).
+	void encoderEmitsAtMostThreeBytes()
+	{
+		CaptureRawClient raw;
+		raw.processOutEvent(MidiEvent(MidiNoteOn, 0, 60, 100), TimePos(), nullptr);
+		QCOMPARE(raw.bytes.size(), std::size_t{3});
+		QCOMPARE(int(raw.bytes[0]), 0x90);
+		QCOMPARE(int(raw.bytes[1]), 60);
+		QCOMPARE(int(raw.bytes[2]), 100);
+		raw.bytes.clear();
+		raw.processOutEvent(MidiEvent(MidiControlChange, 1, 7, 100), TimePos(), nullptr);
+		QCOMPARE(raw.bytes.size(), std::size_t{3});
+		QCOMPARE(int(raw.bytes[0]), 0xB1);
+		raw.bytes.clear();
+		raw.processOutEvent(MidiEvent(MidiPitchBend, 0, 8192, 0), TimePos(), nullptr);
+		QCOMPARE(raw.bytes.size(), std::size_t{3});
+		QCOMPARE(int(raw.bytes[0]), 0xE0);
+		raw.bytes.clear();
+		raw.processOutEvent(MidiEvent(MidiSongPosition, 0, 0x34, 0x12), TimePos(), nullptr);
+		QCOMPARE(raw.bytes.size(), std::size_t{3});
+		QCOMPARE(int(raw.bytes[0]), 0xF2);
+		raw.bytes.clear();
+		raw.processOutEvent(MidiEvent(MidiProgramChange, 2, 5, 0), TimePos(), nullptr);
+		QCOMPARE(raw.bytes.size(), std::size_t{2});
+		QCOMPARE(int(raw.bytes[0]), 0xC2);
+		raw.bytes.clear();
+		raw.processOutEvent(MidiEvent(MidiSync, 0, 0, 0), TimePos(), nullptr);
+		QCOMPARE(raw.bytes.size(), std::size_t{1});
+		QCOMPARE(int(raw.bytes[0]), 0xF8);
+	}
+
+	//! new-p16-130: a SysEx event hits the encoder's default case and emits zero bytes -
+	//! it is dropped (with the encoder's warning), never truncated to a three-byte prefix,
+	//! and MidiJack::processOutEventAt returns without queueing anything for length 0.
+	void sysExIsDroppedNotTruncatedToAPrefix()
+	{
+		QStringList warnings;
+		capturedWarnings = &warnings;
+		const auto previous = qInstallMessageHandler(&captureWarning);
+		CaptureRawClient raw;
+		const char data[] = "\xF0\x01\x02\x03\xF7";
+		raw.processOutEvent(MidiEvent(MidiSysEx, data, 5), TimePos(), nullptr);
+		qInstallMessageHandler(previous);
+		capturedWarnings = nullptr;
+		QVERIFY(raw.bytes.empty());
+		QVERIFY(warnings.join(QStringLiteral(" ")).contains(QStringLiteral("unhandled MIDI-event 240")));
 	}
 };
 
