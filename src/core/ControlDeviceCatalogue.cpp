@@ -27,6 +27,7 @@
 #include "AuComponent.h"
 
 #include <algorithm>
+#include <mutex>
 
 #include <QHash>
 #include <QSet>
@@ -51,6 +52,35 @@ using namespace control;  // the shared vocabulary lives in ControlVocabulary.h
 
 namespace
 {
+
+//! The catalogue the surface last published (plugin.list), and the catalogue
+//! source the regression injects - the two pieces of state that keep a dev-<n>
+//! from silently naming another device (cluster new-p9-80).
+//!
+//! Guarded by a mutex because the catalogue is resolved off the main thread as
+//! well: the Lua script worker (ScriptEngine moves its worker to a QThread)
+//! resolves a dev-<n> through ScriptDawEdit, and an injected source is read by
+//! the test thread. Neither member is ever touched on the audio thread, so the
+//! lock never sits in a render path. std::mutex rather than QMutex: this file
+//! needs no Qt signal and no recursion.
+struct CatalogueState
+{
+	bool published = false;                  //!< plugin.list has handed out dev-<n> ids
+	QList<ControlDeviceEntry> publishedEntries;  //!< the devices those ids named
+	ControlDeviceCatalogueSource source = nullptr;  //!< test seam; nullptr = discover
+};
+
+std::mutex& catalogueStateMutex()
+{
+	static std::mutex mutex;
+	return mutex;
+}
+
+CatalogueState& catalogueState()
+{
+	static CatalogueState state;
+	return state;
+}
 
 QString ladspaKeyName(const ladspa_key_t& key)
 {
@@ -184,8 +214,24 @@ QString controlDeviceVendor(const ControlDeviceEntry& entry)
 	return maker.trimmed();
 }
 
-QList<ControlDeviceEntry> controlDeviceCatalogue()
+namespace
 {
+
+//! The catalogue this build discovers right now: the plug-in directory as it is
+//! at this instant. controlDeviceCatalogue() hands it out (and publishes it);
+//! controlDeviceById() calls it directly and must not publish, because a load
+//! that published its own view would erase the mismatch it is there to catch.
+QList<ControlDeviceEntry> discoverCatalogue()
+{
+	ControlDeviceCatalogueSource source = nullptr;
+	{
+		std::lock_guard<std::mutex> lock(catalogueStateMutex());
+		source = catalogueState().source;
+	}
+	// The regression injects its catalogue here (cluster new-p9-80); the product
+	// never sets a source, so this is the real discovery in every product run.
+	if (source != nullptr) { return source(); }
+
 	QList<ControlDeviceEntry> out;
 	appendBuiltinDevices(Plugin::Type::Effect, QStringLiteral("effect"), &out);
 	appendBuiltinDevices(Plugin::Type::Instrument, QStringLiteral("instrument"), &out);
@@ -201,9 +247,24 @@ QList<ControlDeviceEntry> controlDeviceCatalogue()
 	return out;
 }
 
+} // namespace
+
+QList<ControlDeviceEntry> controlDeviceCatalogue()
+{
+	QList<ControlDeviceEntry> catalogue = discoverCatalogue();
+	// Handing a catalogue out IS publishing it: whoever asks for it here (a
+	// listing, the device picker, the command form, a preset lookup) may hold a
+	// dev-<n> from it, so it becomes the reference controlDeviceById() compares
+	// against (cluster new-p9-80). The resolver itself uses discoverCatalogue(),
+	// never this function, so a load cannot publish away the mismatch it is
+	// checking for.
+	controlDeviceCataloguePublish(catalogue);
+	return catalogue;
+}
+
 bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index, ControlResult* error)
 {
-	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
+	const QList<ControlDeviceEntry> catalogue = discoverCatalogue();
 	const int wanted = control::idToIndex(id, QStringLiteral("dev-"));
 	if (wanted < 0)
 	{
@@ -221,6 +282,19 @@ bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index,
 	*entry = catalogue.at(wanted);
 	*index = wanted;
 	return true;
+}
+
+void controlDeviceCataloguePublish(const QList<ControlDeviceEntry>& catalogue)
+{
+	std::lock_guard<std::mutex> lock(catalogueStateMutex());
+	catalogueState().published = true;
+	catalogueState().publishedEntries = catalogue;
+}
+
+void controlDeviceCatalogueSetSourceForTest(ControlDeviceCatalogueSource source)
+{
+	std::lock_guard<std::mutex> lock(catalogueStateMutex());
+	catalogueState().source = source;
 }
 
 QJsonObject controlDeviceJson(const ControlDeviceEntry& entry, int index)

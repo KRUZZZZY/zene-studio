@@ -111,6 +111,24 @@ LMMS_EXPORT void controlVst2DeviceEntries(QList<ControlDeviceEntry>* out);
 //! a build that gains a host does not renumber the existing dev-<n> ids.
 LMMS_EXPORT QList<ControlDeviceEntry> controlDeviceCatalogue();
 
+//! Records \a catalogue as the catalogue whose dev-<n> ids a caller may hold.
+//! controlDeviceCatalogue() calls this on every hand-out - a listing, the device
+//! picker, the command form, a preset lookup - and controlDeviceById() compares
+//! the entry it resolves with the entry recorded here, refusing an id the
+//! catalogue has since re-pointed at another device instead of loading that
+//! other device (cluster new-p9-80). Nothing recorded means no check: a dev-<n>
+//! named without ever taking a catalogue (a script's own reference) keeps
+//! resolving exactly as before.
+LMMS_EXPORT void controlDeviceCataloguePublish(const QList<ControlDeviceEntry>& catalogue);
+
+//! Test seam (cluster new-p9-80): the catalogue controlDeviceCatalogue() reports
+//! instead of discovering this build's plug-ins, so a regression can change the
+//! catalogue between a listing and a load deterministically, on every platform
+//! and every plug-in-host option. nullptr restores the real discovery; only a
+//! test sets it, and the product never does.
+using ControlDeviceCatalogueSource = QList<ControlDeviceEntry> (*)();
+LMMS_EXPORT void controlDeviceCatalogueSetSourceForTest(ControlDeviceCatalogueSource source);
+
 //! The catalogue entry whose dev-<n> id is \a id; \a index receives n.
 LMMS_EXPORT bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index,
 	ControlResult* error);

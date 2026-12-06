@@ -43,6 +43,7 @@
 #include "ControlVocabulary.h"
 #include "DevicePicker.h"
 #include "DummyPlugin.h"
+#include "EffectChain.h"
 #include "Engine.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
@@ -243,6 +244,22 @@ private slots:
 	//! is the one the plug-in's own factory reports - the VST3 class's vendor, which the SDK fills from
 	//! PFactoryInfo when the class names none, and the CLAP descriptor's vendor - not "Not reported".
 	void hostedVendorsAreTheFactoriesOwn();
+
+	//! The catalogue is a function of the plug-in directory, so a refresh between
+	//! the listing and the load can re-point a dev-<n> at another device. The id a
+	//! client holds must then be refused - never resolved as the device that took
+	//! its place (cluster new-p9-80).
+	void staleIdIsRefusedAfterTheCatalogueChanges();
+
+	//! The same refresh through plugin.load: the command refuses the stale id
+	//! before it instantiates anything, so no device appears on the target - the
+	//! silent wrong load the finding describes cannot happen.
+	void staleIdCannotBeLoadedOntoATrack();
+
+	//! A refresh that moves devices AFTER the one a client holds leaves that id
+	//! alone: only the ids that moved are refused, and the load they exist for
+	//! still runs.
+	void unchangedIdsStillResolveAfterTheCatalogueChanges();
 };
 
 #include "ControlDeviceCatalogueTestParts1.h"
