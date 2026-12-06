@@ -69,6 +69,7 @@ Run from `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
 | 4b: GREEN proof | `./UndoBoundsTest insertBarIsOneUndoStepForEveryTrack removeBarIsOneUndoStepForEveryTrack` (`013-test-green-final.log`) | **EXIT=0** - 4 passed |
 | 4b: family on the restored tree | `ctest -R "^(UndoBoundsTest\|ReversibilityUndoTest\|UndoHonestyTest\|UndoHonestyStateTest\|JournallingObjectRestoreTest\|ArrangementModesTest)$" --output-on-failure` (`014-ctest-family-final.log`) | EXIT=0 - 6/6 passed |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-1720` (`016-feature-check-final.log`) | EXIT=0 - `RESULT: PASS`, all eight rows PASS |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-1720 1720` (`017-submit-check.log`) | EXIT=0 - `RESULT: PASS - submit`, five PASS rows, no FAIL; the five ASK items are answered below |
 
 Earlier build logs `001-build-red.log` and `002-build-red.log` are test-authoring iterations, kept for honesty: 001 EXIT=2 (moc cannot parse a pointer-to-member parameter inside the `QObject` class), 002 EXIT=2 (`Song::insertBar` is private). Both were fixed in the test (a `bool insert` parameter and the meta-object call above), not in product code.
 
