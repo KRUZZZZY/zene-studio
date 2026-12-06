@@ -319,6 +319,47 @@ private slots:
 		QCOMPARE( scheduler.droppedCommands(), dropped );
 	}
 
+	//! 4928: a stop whose press cannot be queued is REFUSED, not reported as stop_requested.
+	//! The queue is filled to the brim (nothing drains it here); session.stop_slot must say so
+	//! (Busy, like the 4927 launch refusal and session.record_slot's refused stop) instead of
+	//! claiming a stop the scheduler dropped - the clip would keep playing on a success reply.
+	//! After one period drains the queue the same stop is accepted.
+	void aStopSlotIsRefusedWhenTheQueueCannotTakeIt()
+	{
+		buildOneCellGrid();
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		fillQueueLeaving( scheduler, 0 );
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		const ControlResult refused = run( QStringLiteral( "session.stop_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0}} );
+		QVERIFY2( !refused.ok, "a stop that could not queue reported success" );
+		QCOMPARE( refused.errorKind, ControlErrorKind::Busy );
+		QCOMPARE( int( scheduler.commandQueueSpace() ), 0 );  // nothing was queued
+		QCOMPARE( scheduler.droppedCommands(), dropped + 1 );  // the refused push is counted
+
+		drain( scheduler );
+		const ControlResult accepted = run( QStringLiteral( "session.stop_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0}} );
+		QVERIFY2( accepted.ok, qPrintable( accepted.errorMessage ) );
+		QCOMPARE( accepted.result.value( QStringLiteral( "stop_requested" ) ).toBool(), true );
+	}
+
+	//! 4928 (control): session.stop_all queues nothing - it bumps the scheduler's reset
+	//! generation in one atomic increment (SessionScheduler::reset) - so a full queue
+	//! cannot refuse it and it must still report success.
+	void aStopAllSucceedsWhenTheQueueIsFull()
+	{
+		buildOneCellGrid();
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		fillQueueLeaving( scheduler, 0 );
+
+		const ControlResult stopped = run( QStringLiteral( "session.stop_all" ) );
+		QVERIFY2( stopped.ok, qPrintable( stopped.errorMessage ) );
+		QCOMPARE( stopped.result.value( QStringLiteral( "reset_requested" ) ).toBool(), true );
+		drain( scheduler );
+	}
+
 	//! The control: a column taken over by a cell that holds NOTHING produces no
 	//! sound.
 	//!
@@ -363,6 +404,20 @@ private:
 	{
 		while( scheduler.commandQueueSpace() > space ) { QVERIFY( scheduler.requestJump( 0, 0, 0 ) ); }
 		QCOMPARE( scheduler.commandQueueSpace(), space );
+	}
+
+	//! A 1 x 1 grid whose only cell holds pattern 0, on one pattern track. The queue is empty on return.
+	static void buildOneCellGrid()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		QVERIFY( Track::create( Track::Type::Pattern, song ) != nullptr );
+		QVERIFY( run( QStringLiteral( "session.set_grid" ),
+			{{QStringLiteral( "tracks" ), 1}, {QStringLiteral( "scenes" ), 1}} ).ok );
+		QVERIFY( run( QStringLiteral( "session.set_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0},
+			 {QStringLiteral( "type" ), QStringLiteral( "midi" )}, {QStringLiteral( "pattern" ), 0}} ).ok );
+		drain( song->sessionScheduler() );
 	}
 
 	//! 40 pattern tracks under a 60 x 1 grid whose only clip is column 0: the 40 columns a launch can take over, 20

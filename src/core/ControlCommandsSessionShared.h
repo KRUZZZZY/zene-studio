@@ -476,9 +476,11 @@ inline void recordSessionEdit(const QString& before, const SessionModel& model, 
  *  it - launchRequestOf(@a args): its own quantisation unless the call names one, Global resolved against the
  *  session's - and report whether they all resolved to one grid line (@a syncTick, @a inSync). The row is NOT
  *  marked as the launched scene: that is session.launch_scene's (ControlCommandsSessionLaunch.cpp). @a quantisation
- *  receives the first launched cell's resolved quantisation. */
+ *  receives the first launched cell's resolved quantisation. 4928: @a allQueued is false when the bounded queue
+ *  dropped a press partway through (the returned array then holds only the presses that queued, and the caller
+ *  must refuse rather than report the rest as launched). */
 QJsonArray launchCells(const SessionModel& model, Song& song, int scene, const std::vector<int>& columns, int launchable,
-	const QJsonObject& args, int* syncTick, bool* inSync, LaunchQuantisation* quantisation);
+	const QJsonObject& args, int* syncTick, bool* inSync, LaunchQuantisation* quantisation, bool* allQueued);
 
 /*! 4927: false, with @a error set to Busy, when the scheduler's bounded command queue cannot take the grid's
  *  content plus @a launches launch requests. Checked BEFORE anything is queued, so a refused launch queues nothing
