@@ -155,14 +155,31 @@ Gates:
 
 | Command | EXIT | Log |
 | --- | --- | --- |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` | 0 | `gates-1.log` (table below) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` (fix + tests) | 0 | `gates-1.log` (table below) |
 | `python3 tests/rt-safety-sweep.py --check` | 0 | `gate-rt-safety.log` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p14-242` | see `## Self-check` | `submit-1.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p14-242` | 0 | `submit-1.log` - every mechanical row PASS, `RESULT: PASS - submit`, five ASK items answered in `## Self-check` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` (after this report and its `tests/fork-sources.txt` line were committed) | 0 | `gates-2-final.log` - same eight rows PASS, 4 changed files |
 
 `gates-1.log` (unpiped exit 0):
 
 ```
 feature-check kads-new-p14-242 (base 8e48d6bd3, 2 changed files; logs in .../build/feature-check)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
+`gates-2-final.log` (the same gates with the report and its registration line in the tree, unpiped
+exit 0):
+
+```
+feature-check kads-new-p14-242 (base 8e48d6bd3, 4 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
