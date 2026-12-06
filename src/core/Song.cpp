@@ -497,13 +497,26 @@ void Song::processNextBuffer()
 		return verdict != LinkPeriod::Hold;
 	};
 
-	// If nothing is playing, there is nothing to do (the Link follower still sees the stop)
-	if (!m_playing) { followLink(false); return; }
+	const auto publishProjectFrame = [this] {
+		Engine::audioEngine()->publishPeriodStartProjectFrame(*this);
+	};
+
+	// The engine still processes plug-ins on stopped renders, including after a seek.
+	if (!m_playing)
+	{
+		followLink(false);
+		publishProjectFrame();
+		return;
+	}
 
 	// The tempo map, if one is in force, sets the frame/tick rate this block
 	// runs at - BEFORE the value is captured below (docs/TEMPO-MAP.md section 4).
 	followTempoMap();
-	if (!followLink(!m_exporting && m_playMode == PlayMode::Song)) { return; }
+	if (!followLink(!m_exporting && m_playMode == PlayMode::Song))
+	{
+		publishProjectFrame();
+		return;
+	}
 
 	// The modulation layer (#602, docs/MODULATION.md): one pass per block,
 	// reading the publisher's lock-free snapshot. It returns before copying
@@ -559,6 +572,7 @@ void Song::processNextBuffer()
 			break;
 
 		default:
+			publishProjectFrame();
 			return;
 	}
 
@@ -638,9 +652,8 @@ void Song::processNextBuffer()
 
 		if (frameOffsetInPeriod == 0)
 		{
-			// First frame of buffer: update VST sync position.
-			// This must be done after we've corrected the frame/tick count,
-			// but before actually playing any frames.
+			// The first sample is resolved after tick normalization and loop handling.
+			publishProjectFrame();
 			m_vstSyncController.setAbsolutePosition(getPlayPos().getTicks()
 				+ timeline.frameOffset() / static_cast<double>(framesPerTick));
 			m_vstSyncController.update();

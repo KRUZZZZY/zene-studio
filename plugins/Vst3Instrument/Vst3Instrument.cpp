@@ -421,11 +421,7 @@ auto Vst3Instrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 		m_plugin.setTempo(song->getTempo());
 		m_plugin.setTransportPlaying(song->isPlaying());
 	}
-	// VST3's project time is where the block being rendered STARTS - not where the timeline stands
-	// now. The engine captured that position in STAGE 0, before the song advanced for this period,
-	// and integrated every tempo-map segment before it (AudioEngine::periodStartProjectFrame);
-	// reading the live timeline here would report the position the block ENDS at, one period late,
-	// and a whole loop early when a wrap falls inside the period (cluster 5458).
+	// Song resolves the first sample before the engine dispatches the render jobs.
 	if (auto* engine = Engine::audioEngine())
 	{
 		m_plugin.setTransportPosition(engine->periodStartProjectFrame());

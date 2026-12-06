@@ -66,6 +66,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <vector>
@@ -93,6 +94,7 @@
 #include "Song.h"
 #include "TimePos.h"
 #include "Vst3Instrument.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
 
 #ifndef VST3_INSTRUMENT_PLUGIN_PATH
 #define VST3_INSTRUMENT_PLUGIN_PATH ""
@@ -233,6 +235,29 @@ private:
 	QByteArray m_previous;
 };
 
+void verifyInstrumentPeriod(vst3::HostedPlugin& plugin, const char* stage,
+	std::int64_t expected, bool playing)
+{
+	using Context = Steinberg::Vst::ProcessContext;
+	Engine::audioEngine()->renderNextPeriod();
+	QByteArray component;
+	QByteArray controller;
+	QVERIFY(plugin.saveState(&component, &controller));
+
+	constexpr int offset = 2 * sizeof(float); // The fixture's magic and Level.
+	std::int64_t position = -1;
+	std::uint32_t flags = 0;
+	QCOMPARE(component.size(), int(offset + sizeof(position) + sizeof(flags)));
+	std::memcpy(&position, component.constData() + offset, sizeof(position));
+	std::memcpy(&flags, component.constData() + offset + sizeof(position), sizeof(flags));
+	QVERIFY2(position == expected, qPrintable(QStringLiteral("%1: plug-in position %2, expected %3")
+		.arg(QString::fromLatin1(stage)).arg(position).arg(expected)));
+	QCOMPARE((flags & Context::kPlaying) != 0, playing);
+	QCOMPARE(flags & Context::kContTimeValid, std::uint32_t{0});
+	qInfo("5458 instrument %s sample=%lld playing=%d continuous_valid=0",
+		stage, static_cast<long long>(position), playing);
+}
+
 } // namespace
 
 class Vst3InstrumentIntegrationTest : public QObject
@@ -261,6 +286,7 @@ private slots:
 	void testReadOnlyParametersAreNotEffectKnobs();
 	void testReadOnlyParametersAreReportedAndRefusedOverControl();
 	void testAValueTheChunksDoNotCarryIsRestoredFromTheHost();
+	void testEnginePlaybackReportsProjectPosition();
 
 private:
 	//! The real module, loaded exactly as the plugin factory loads it.
@@ -346,6 +372,53 @@ void Vst3InstrumentIntegrationTest::initTestCase()
 void Vst3InstrumentIntegrationTest::cleanupTestCase()
 {
 	Engine::destroy();
+}
+
+void Vst3InstrumentIntegrationTest::testEnginePlaybackReportsProjectPosition()
+{
+	ScopedEnv witness{"VST3_TEST_INSTRUMENT_TRANSPORT_PROBE", "1"};
+	auto* song = Engine::getSong();
+	const auto originalTempo = song->getTempo();
+	auto& timeline = song->getTimeline(Song::PlayMode::Song);
+	struct RestoreTransport
+	{
+		Song& song;
+		bpm_t tempo;
+		~RestoreTransport()
+		{
+			song.stop();
+			song.getTimeline(Song::PlayMode::Song).setLoopEnabled(false);
+			song.setTempo(tempo);
+		}
+	} restore{*song, originalTempo};
+
+	constexpr int tempo = 125;
+	song->stop();
+	song->setTempo(tempo);
+	Engine::updateFramesPerTick();
+	const auto tickFrames = Engine::audioEngine()->outputSampleRate() * 60.0 * 4 / DefaultTicksPerBar / tempo;
+	const auto period = Engine::audioEngine()->framesPerPeriod();
+	QVERIFY(tickFrames >= period);
+
+	auto track = makeTrack();
+	auto* instrument = makeInstrument(track.get());
+	QVERIFY(instrument != nullptr);
+	QCOMPARE(instrument->descriptor(), m_module.descriptor);
+	auto& plugin = *static_cast<Vst3Instrument*>(instrument)->vst3Plugin();
+	QVERIFY(plugin.isPrepared());
+
+	song->setPlayPos(96, Song::PlayMode::Song);
+	verifyInstrumentPeriod(plugin, "stopped seek", std::llround(96 * tickFrames), false);
+
+	timeline.setLoopPoints(TimePos(2), TimePos(6));
+	timeline.setLoopEnabled(true);
+	song->playSong();
+	song->setPlayPos(5, Song::PlayMode::Song);
+	timeline.setFrameOffset(static_cast<float>(tickFrames - period));
+	const auto loopStart = std::llround(2 * tickFrames);
+	verifyInstrumentPeriod(plugin, "before boundary wrap", std::llround(6 * tickFrames) - period, true);
+	verifyInstrumentPeriod(plugin, "boundary wrap", loopStart, true);
+	verifyInstrumentPeriod(plugin, "rolling after wrap", loopStart + period, true);
 }
 
 auto Vst3InstrumentIntegrationTest::makeTrack() -> std::unique_ptr<InstrumentTrack>
