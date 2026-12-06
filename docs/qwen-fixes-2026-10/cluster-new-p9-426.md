@@ -199,7 +199,7 @@ was added, no header changed, and the fork-sources and no-upstream-regression ga
 | exhaustion | empty list (`row == -1`) builds the same menu with disabled entries; existing `thePageEndsItselfFromItsOwnCloseControl` drives the empty state |
 | reconfiguration | page built over a synthetic `QMenuBar` in both new cases, over the live main-window bar in the existing ones |
 | audio thread | no audio/engine/render code touched; the change is in a GUI slot that runs on the GUI thread and allocates nothing new |
-| platforms | only Qt 5.15+/6 API: `QPointer`, `QObject::parent()`, `QWidget::grab()`, `QApplication::activeWindow()`; no deprecated call (an earlier `QApplication::setActiveWindow` was replaced after the compiler's `-Wdeprecated-declarations` warning), no Qt-6-only call, no POSIX path, no `windows.h` name |
+| platforms | only Qt 5.15+/6 API: `QPointer`, `QObject::parent()`, `QWidget::grab()`, `QApplication::activeWindow()` (read-only); no deprecated call - `QApplication::setActiveWindow` is not used and Qt 6's QApplication reference no longer lists that member (checked this session); no Qt-6-only call, no POSIX path, no `windows.h` name |
 
 ## Self-check
 
