@@ -76,7 +76,7 @@ compare-exchange, so no transition can be observed half-done:
 Realtime: `free()` runs on the audio thread through `AudioEngine::renderAudio`
 (`src/core/AudioEngine.cpp:1106`). The new code is lock-free compare-exchanges and one
 atomic store — no allocation, no lock, no wait. The release-step seam
-(`include/LocklessAllocator.h:65-66`, called at `src/core/LocklessAllocator.cpp:229-231`)
+(`include/LocklessAllocator.h:65-66`, called at `src/core/LocklessAllocator.cpp:230-233`)
 is one pointer load in the product and is null unless a test sets it.
 
 ## Regressions (both red/green proven in this session)
