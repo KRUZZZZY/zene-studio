@@ -145,7 +145,8 @@ final gate run after this report was written are recorded in the Self-check sect
 ## Self-check
 
 `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-395` ->
-`RESULT: PASS - submit`, `SUBMIT_EXIT=0` (`submit-check-1.log`): commits on the branch, working tree clean, this
+`RESULT: PASS - submit`, `SUBMIT_EXIT=0` (`submit-check-1.log`, and again as `submit-check-2.log` after this
+Self-check was committed; both exit 0): commits on the branch, working tree clean, this
 report present, tests "claim-only closure", gates PASS. The five ASK items it leaves for the report, answered:
 
 - **? The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Not applicable:
