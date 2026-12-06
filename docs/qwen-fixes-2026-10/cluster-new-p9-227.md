@@ -119,8 +119,10 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-227.r1/logs`.
    the Decision section: `src/core/LinkedModelGroups.cpp:116-126` is the only announcing path, no
    product subscriber to `modelRemoved`, no caller of `clearModels()`. The finding's *harm* was
    unreachable; its *code defect* was real and is what this commit fixes.
-6. **`submit_check.py` result** (run after the commit, log `submit-check-1.log`): recorded below
-   with the exact output in that log.
+6. **`submit_check.py` result** (run after the commit, log `submit-check-1.log`): exit **0**,
+   `RESULT: PASS - submit`. Rows: `commits on the branch` PASS, `working tree clean` PASS,
+   `report docs/qwen-fixes-2026-10/cluster-new-p9-227.md` PASS, `tests added or changed` PASS,
+   `gates (feature_check.py)` PASS. Its five ASK items are answered in items 1-5 above.
 
 ## Other findings (not fixed here, out of scope)
 
