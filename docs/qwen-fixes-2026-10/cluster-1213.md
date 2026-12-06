@@ -99,6 +99,10 @@ cd <worktree> && cmake --build build --target MixerToolsTest ExternalDeviceCardT
 EXIT=0
 cd <worktree>/build/tests && ctest -R "MixerToolsTest|ExternalDeviceCardTest" --output-on-failure > logs/test-5-family.log 2>&1
 EXIT=0   (2/2 passed)
+cd <worktree> && cmake --build build --target ControlMidiReconnectSharedTest ControllerScriptTest -j4 > logs/build-7-more-midi.log 2>&1
+EXIT=0
+cd <worktree>/build/tests && ctest -R "ControlMidiReconnectSharedTest|ControllerScriptTest" --output-on-failure > logs/test-8-more-midi.log 2>&1
+EXIT=0   (2/2 passed)
 ```
 
 4b, the fix reverted and restored:
@@ -175,11 +179,29 @@ no file was added, so `tests/all-sources.txt` is unchanged.
   thread), and `MidiPort::processOutEvent` is byte-identical. No allocation, lock, wait, I/O or
   signal was added to a render-path function; `writablePortsChanged()` is emitted by the existing
   `updateMidiPortMode` after the state is consistent, exactly as before.
-- **Sibling commands in the changed files** (`track.*`): the only command in
-  `ControlCommandsTrackMidiOut.cpp` is `track.midi_out` itself, and its port/channel/enable paths
-  are unchanged apart from the disable path. (`device.external_*`: `external_set`'s port/channel/
-  patch paths are unchanged; `external_preset_recall` keeps the "no port means no destination"
-  behaviour; `_get_state` and `_preset_save/_preset_remove` do not touch the writable model.)
+- **Sibling commands in the command files I changed**, one by one:
+  - `track.midi_out` (`src/core/ControlCommandsTrackMidiOut.cpp:59-85`) - the reported command;
+    its report, port, channel and NotFound paths are unchanged, only the disable path changed
+    (`:76`), and its contract at `:92` now holds.
+  - `device.external_get_state` (`src/core/ControlCommandsExternalDevice.cpp:217`) - reads the
+    port map, channel, bank and program; unchanged, and while the output is off the map is still
+    empty exactly as before.
+  - `device.external_set` (`:225`) - `enabled:false` now stops the output and keeps the port
+    (the same call as `track.midi_out`, `:129`); naming a port still leaves every other port and
+    enables the output (`selectPort`, `:115-125`); channel and patch paths untouched. Proven by
+    `disablingTheDeviceKeepsItsPort` plus the existing `aPortOrChannelChangeSendsNoPatchAndOutputIsOffWhenAsked`
+    and `oneUndoRestoresTheDevice`.
+  - `device.external_preset_save` (`:256`) - stores `selectedPort()` (`:56`), which is empty
+    while the output is off, exactly as before; it never touches the writable model.
+  - `device.external_preset_recall` (`:283`) - a preset with a port still selects it; a preset
+    with NO port now goes through `MidiPort::clearWritablePorts()` (`:300`) instead of the old
+    unsubscribe loop, so "no port" still means no destination (`anEmptyPortPresetRestoresOutputOff`
+    passes).
+  - `device.external_preset_remove` (`:314`) - the preset list only; unaffected.
+  - `device.mpe_get_state` / `device.mpe_set` (`src/core/ControlCommandsDevice.cpp:121` and
+    `:133`) - the MPE *input* switch, one atomic on `MpeExpression`; they never touch a `MidiPort`
+    or its writable model, so this fix cannot affect them. They are in the sibling list only
+    because they share the `device.` group prefix with `device.external_*`.
 - **Qt 5.15 / MSVC / macOS.** Only `QStringList` (Qt 4-era API) and range-for were used; no
   Qt-6-only call, no `windows.h` name, no `std::filesystem`.
 
