@@ -116,6 +116,9 @@ feature-check kads-new-p23-109 (base 8e48d6bd3, 0 changed files; logs in .../bui
 RESULT: PASS
 ```
 
+Re-run on the committed tree (`logs/gates-2.log`): the same eight PASS rows with `1 changed files`
+(this report) and `RESULT: PASS`, `EXIT_GATES=0`.
+
 ## Why there is no product change and no new test
 
 The verdict is FALSE-POSITIVE: the reported behaviour does not exist, so there is no product change to
