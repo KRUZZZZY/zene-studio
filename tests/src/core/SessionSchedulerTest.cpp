@@ -338,6 +338,42 @@ private slots:
 		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 0 );
 	}
 
+	//! A transport seek can skip several grid lines between two periods. The
+	//! clip has to land on the line the clock is actually on: advancing one
+	//! step per period restarts it on lines already in the past, once per
+	//! audio period, and leaves its phase behind the clock.
+	void repeatCatchesUpWithAClockThatJumpedSeveralLines()
+	{
+		SlotDriver slot( LaunchMode::Repeat );
+		slot.send( LaunchCommandType::Press, 0 );
+		slot.run( 0, 191 );
+		QCOMPARE( slot.countEvent( LaunchEvent::Started ), 1 );
+		QCOMPARE( slot.state.startedTick, tick_t( 0 ) );
+
+		// One period sees the transport jump to tick 1000 (bar six, 40 ticks
+		// in). The latest due line is 960, not the next one after 0.
+		slot.run( 1000, 1000 );
+		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 1 );
+		QCOMPARE( slot.state.startedTick, tick_t( 960 ) );
+		QVERIFY( slot.state.startCount == 2u );
+
+		// The rest of that bar is already on that line: no per-period catch-up,
+		// no second start for a bar the clip never played.
+		for( tick_t position = 1004; position < 1152; position += kTickStep )
+		{
+			slot.run( position, position );
+		}
+		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 1 );
+		QCOMPARE( slot.state.startedTick, tick_t( 960 ) );
+		QVERIFY( slot.state.startCount == 2u );
+
+		// A jump that lands on a line retriggers once, on that line.
+		slot.run( 1152, 1152 );
+		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 2 );
+		QCOMPARE( slot.state.startedTick, tick_t( 1152 ) );
+		QVERIFY( slot.state.startCount == 3u );
+	}
+
 	//! `tick_t` is 32-bit (include/LmmsTypes.h:35), so a retrigger line computed
 	//! as `startedTick + retriggerTicks` needs one bit more than its operands
 	//! near the end of the range. A line past the last representable tick can

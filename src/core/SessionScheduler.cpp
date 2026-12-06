@@ -168,29 +168,34 @@ void stopSlot( SlotLaunchState& state, LaunchQuantisation quantisation,
 }
 
 
-//! Repeat, still held: moves `state` onto its next grid line once the clock has
-//! reached it, and says whether it did.
+//! Repeat, still held: moves `state` onto the last grid line at or before the
+//! clock, and says whether it did.
 //!
-//! The line is computed one width wider than `tick_t` (32-bit,
-//! include/LmmsTypes.h:35): the sum needs 33 bits near the end of the range, and
-//! the wrapped line is negative - which the `positionTicks >= line` test reads as
-//! "already reached", so the clip would restart on every period from there on. A
-//! line past the last representable tick is unreachable (the clock it is compared
-//! with is a `tick_t` too), so nothing follows the last line that fits: the slot
-//! keeps playing where it is.
-bool retriggerOnNextGridLine( SlotLaunchState& state, tick_t positionTicks ) noexcept
+//! The clock does not always advance one grid step per audio period: a
+//! transport seek crosses several lines between two periods. Stepping by one
+//! line then makes the clip emit a start for every missed line - one per audio
+//! period, on lines already in the past - and leaves its phase behind the
+//! clock. So the step is the whole number of lines between the line the clip
+//! is on and the clock, which is zero until the next line is due.
+//!
+//! The line taken is never past `positionTicks`, and both are `tick_t`
+//! (32-bit, include/LmmsTypes.h:35), so it is representable without the 33-bit
+//! sum the one-line form needed a range guard for.
+bool retriggerOnLatestDueGridLine( SlotLaunchState& state, tick_t positionTicks ) noexcept
 {
-	const std::int64_t next = static_cast<std::int64_t>( state.startedTick )
-		+ static_cast<std::int64_t>( state.retriggerTicks );
-	if( next > std::numeric_limits<tick_t>::max() )
+	const std::int64_t step = static_cast<std::int64_t>( state.retriggerTicks );
+	if( step <= 0 )
 	{
 		return false;
 	}
-	if( positionTicks < static_cast<tick_t>( next ) )
+	const std::int64_t start = static_cast<std::int64_t>( state.startedTick );
+	const std::int64_t lines
+		= ( static_cast<std::int64_t>( positionTicks ) - start ) / step;
+	if( lines <= 0 )
 	{
 		return false;
 	}
-	state.startedTick = static_cast<tick_t>( next );
+	state.startedTick = static_cast<tick_t>( start + lines * step );
 	++state.startCount;
 	return true;
 }
@@ -247,9 +252,10 @@ LaunchEvent advanceLaunchState( SlotLaunchState& state, LaunchMode mode,
 	if( mode == LaunchMode::Repeat && state.phase == SlotPhase::Playing && state.held
 		&& state.retriggerTicks > 0 )
 	{
-		// The line, and what happens at the end of the tick range, live in
-		// retriggerOnNextGridLine(): no representable line means no retrigger.
-		if( retriggerOnNextGridLine( state, ctx.positionTicks ) )
+		// The line the clock has reached - and the whole lines it jumped over
+		// - live in retriggerOnLatestDueGridLine(): no line due means no
+		// retrigger.
+		if( retriggerOnLatestDueGridLine( state, ctx.positionTicks ) )
 		{
 			return LaunchEvent::Retriggered;
 		}
