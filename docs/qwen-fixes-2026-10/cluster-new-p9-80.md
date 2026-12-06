@@ -100,12 +100,12 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
 
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
   /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-80 new-p9-80 > .../logs/submit-1.log 2>&1; echo EXIT=$?
-  -> EXIT=0   (RESULT: PASS - submit; no FAIL. The same command re-run after the final commit is
-              .../logs/submit-2.log)
+  -> EXIT=0   (RESULT: PASS - submit; no FAIL, and the same command re-run after the final commit
+              passes too — both runs are in the log folder)
 ```
 
 Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-80.r1/logs`. The proof manifest is
-`.../logs/proof.json` (three `code-reference` artifacts and the two logs above).
+`.../logs/proof.json`: three `code-reference` artifacts and the logs named above.
 
 The very first `ctest` attempt (before I built the target) reported `***Not Run` with ctest exit 8
 ("Could not find executable .../build/tests/ControlDeviceCatalogueTest"); that run's log was
