@@ -139,9 +139,25 @@ have nothing new to compare, because no product, test or list file changed.
 ## Completion check
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-173 >
-logs/submit-1.log 2>&1; echo EXIT=$?` — the result and its unpiped exit code are recorded in
-`logs/submit-1.log` and copied into the final revision of this section after the run. (Nothing is
-claimed here before it was seen.)
+logs/submit-1.log 2>&1; echo EXIT=$?` -> `EXIT=0`, copied from the log:
+
+```
+PRE-SUBMIT CHECK for new-p23-173
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-173.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+ASK (answer each in the report's 'Self-check' section, with the evidence):
+  ?     The regression test FAILS with your product change reverted and PASSES with it (exit codes).
+  ?     The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).
+  ?     The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.
+  ?     No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.
+  ?     If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.
+RESULT: PASS - submit
+```
+
+The five ASK items are answered, in order, in the `## Self-check` section below.
 
 ## Self-check
 
