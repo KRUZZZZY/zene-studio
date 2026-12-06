@@ -4936,10 +4936,14 @@ plugins/Compressor/Compressor.cpp	cluster new-p9-122: relaxed atomic stores to t
 
 # cluster new-p21-150 (2026-12-06): EqFader's peak meters are fields of the effect controls, and the
 # dialog that hosts the fader is a window of the GUI shell (MainWindow::addWindowedWidget), so the
-# widget can outlive the object its meters live in. This first change keeps the inherited five-argument
-# constructor (no call site changes) and makes the widget constructible in a build without the GUI
-# application, which is what lets the regression drive a live fader headlessly.
-plugins/Eq/EqFader.h	cluster new-p21-150: the timer connect tolerates a build without a GuiApplication (the SimpleTextFloat precedent), so a headless test can drive the widget's own update slot
+# widget can outlive the object its meters live in. The inherited five-argument constructor stays (the
+# meter owner is the model's parent - the controls parent their models to themselves - so no call site
+# changes and no new argument can be forgotten); the widget watches that object with a QPointer, the
+# way ModelView watches the model it draws, and its update slot stops reading the meters, and drops
+# their addresses, once it is gone. The timer connect also tolerates a build without the GUI
+# application (the SimpleTextFloat precedent), which is what lets the regression drive a live fader.
+# Regression: tests/src/plugins/EqPeakLifetimeTest.cpp.
+plugins/Eq/EqFader.h	cluster new-p21-150: the update slot stops reading the peak meters of a destroyed controls object (QPointer to the model's parent) and the timer connect tolerates a build without a GuiApplication
 tests/CMakeLists.txt	cluster new-p21-150: registers EqPeakLifetimeTest (new target: the fader plus the header the slot lives in, no plugin sources) beside EqPeakHandoffTest
 include/SampleRecordHandle.h	new-p12-217: documents queueOverflows() as diversion to the lossless overflow handoff, not a leaked take.
 src/core/SampleRecordHandle.cpp	new-p12-217: links queue-full retired takes through their existing PendingRecordTake object into a lock-free intrusive handoff, then reaps it on the main thread; covered by RecordingRealtimeTest::fullRetiredTakeQueueStillInstallsClaimedTake.

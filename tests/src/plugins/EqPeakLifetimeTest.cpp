@@ -24,55 +24,70 @@
  *
  */
 
-/*! The finding (new-p21-150): EqFader keeps raw pointers to the peak meters of
+/*! The finding (new-p21-150): EqFader kept raw pointers to the peak meters of
  *  EqControls (EqBand::peakL/peakR carry the same addresses to the per-band
  *  faders), and the dialog the fader lives in is a window of the GUI shell, not
- *  of the plugin (MainWindow::addWindowedWidget), so the controls object - the
- *  effect's own - can be destroyed with that dialog still open. MainWindow's
- *  periodicUpdate then runs EqFader::updateVuMeters on a widget whose meters are
- *  freed memory, and the slot exchanges into it.
+ *  of the plugin (MainWindow::addWindowedWidget), so the controls object can be
+ *  destroyed with that dialog still open. MainWindow::periodicUpdate then runs
+ *  EqFader::updateVuMeters on a widget whose meters are freed memory.
  *
- *  The widget cannot be built headlessly: its constructor asks
- *  getGUI()->mainWindow() for the signal it ticks on (EqFader.h:62), so no test
- *  binary can instantiate one - the same reason EqPeakHandoffTest, the accepted
- *  regression for this widget's handoff, pins its slot in the sources. What this
- *  test pins is the lifetime tie itself, in the two places it has to exist:
+ *  This test drives the real widget: a live EqFader, whose meter owner is a
+ *  QObject holding the two atomics and the fader's model exactly as the three
+ *  controls classes do, and the same private slot the timer invokes. It checks
+ *  the normal tick (the meters are shown and cleared), then deletes the owner
+ *  while the fader stays alive and ticks again - the fader must read nothing and
+ *  show nothing new - then ticks twice more, and finally that a second device's
+ *  fader still works.
  *
- *   1. the constructor takes the controls object, so no call site can hand the
- *      widget meter addresses without saying whose they are;
- *   2. the timer slot checks that object *before* it touches the meters, and
- *      drops the addresses when it is gone.
- *
- *  Both cases also compile against the code before the fix, so the RED run is a
- *  failing test rather than a build failure.
+ *  Deterministic: no timer, no sleep, no thread. The tick is invoked directly on
+ *  the widget (the seam is the slot MainWindow's timer is connected to), and the
+ *  assertions read the fader's own peak fields, which the tick writes as straight
+ *  copies (Fader::setPeak), so no wall-clock hold timer takes part.
  */
 
 #include <atomic>
-#include <type_traits>
+#include <memory>
 
-#include <QByteArray>
-#include <QFile>
+#include <QString>
 #include <QtTest>
 
+#include "AutomatableModel.h"
+#include "Engine.h"
 #include "EqFader.h"
 
+using namespace lmms;
 using namespace lmms::gui;
 
 namespace
 {
 
-QByteArray readSource(const QString& relativePath)
+//! The shape the finding is about: the peak meters are members of the object that
+//! also owns the fader's model - as EqControls, DelayControls and CompressorControls
+//! declare them, each parenting its models to itself (Model::Model(Model*) ->
+//! QObject(parent)), which is what the fader reads its meter owner from.
+class PeakMeterOwner final : public Model
 {
-	QFile file{QCoreApplication::applicationDirPath() + QStringLiteral("/") + relativePath};
-	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) { return {}; }
-	return file.readAll();
+public:
+	PeakMeterOwner() : Model( nullptr, QStringLiteral( "controls" ) ) {}
+
+	std::atomic<float> leftPeak{ 0.0f };
+	std::atomic<float> rightPeak{ 0.0f };
+	FloatModel gainModel{ 0.0f, 0.0f, 1.0f, 0.001f, this, QStringLiteral( "gain" ) };
+};
+
+//! One MainWindow::periodicUpdate tick on the widget: the slot the timer drives.
+bool tick( EqFader& fader )
+{
+	return QMetaObject::invokeMethod( &fader, "updateVuMeters", Qt::DirectConnection );
 }
 
-//! The timer slot and everything the header declares after it (its members).
-QByteArray timerSlotOnwards(const QByteArray& header)
+//! The fader's own decay of the peak line, spelled as the widget spells it.
+constexpr float FallOff = 1.07f;
+
+std::unique_ptr<EqFader> faderFor( PeakMeterOwner& owner )
 {
-	const int from = header.indexOf("void updateVuMeters()");
-	return from < 0 ? QByteArray{} : header.mid(from);
+	return std::make_unique<EqFader>( &owner.gainModel, QStringLiteral( "gain" ), nullptr,
+		&owner.leftPeak, &owner.rightPeak );
 }
 
 } // namespace
@@ -82,42 +97,75 @@ class EqPeakLifetimeTest final : public QObject
 	Q_OBJECT
 
 private slots:
-	//! new-p21-150: before the fix EqFader's constructor is
-	//! (FloatModel*, const QString&, QWidget*, std::atomic<float>*,
-	//! std::atomic<float>*) - the two meter addresses and nothing that says which
-	//! object owns them, while the meters are fields of EqControls
-	//! (EqControls.h:57-77), DelayControls and CompressorControls. With the fix the
-	//! controls object is a required argument.
-	void newP21_150_theConstructorRequiresTheControlsThatOwnTheMeters()
+	void initTestCase() { Engine::init( true ); }
+	void cleanupTestCase() { Engine::destroy(); }
+
+	//! Normal path: with the controls alive, one tick shows what the meters hold and
+	//! clears them in the same atomic step; the next, quiet tick decays the line.
+	void aTickShowsAndClearsTheMetersOfALiveOwner()
 	{
-		QVERIFY2((std::is_constructible_v<EqFader, lmms::FloatModel*, const QString&, QWidget*, QObject*,
-				std::atomic<float>*, std::atomic<float>*>),
-			"EqFader takes the peak atomics without the controls object that owns them: the addresses "
-			"it reads on the GUI timer are fields of EqControls, and the dialog can outlive them");
+		auto owner = std::make_unique<PeakMeterOwner>();
+		auto fader = faderFor( *owner );
+
+		owner->leftPeak.store( 0.5f );
+		owner->rightPeak.store( 0.25f );
+		QVERIFY( tick( *fader ) );
+		QCOMPARE( fader->getPeak_L(), 0.5f );
+		QCOMPARE( fader->getPeak_R(), 0.25f );
+		QCOMPARE( owner->leftPeak.load(), 0.0f );
+		QCOMPARE( owner->rightPeak.load(), 0.0f );
+
+		QVERIFY( tick( *fader ) );
+		QCOMPARE( fader->getPeak_L(), 0.5f / FallOff );
+		QCOMPARE( fader->getPeak_R(), 0.25f / FallOff );
 	}
 
-	//! new-p21-150: updateVuMeters() is the slot MainWindow::periodicUpdate drives
-	//! (EqFader.h:62). It used to start at `getPeak_L()` and go straight to
-	//! `m_lPeak->exchange(0.0f, ...)`, on addresses that belong to the controls
-	//! object. It must check that object's weak reference first, and drop the
-	//! addresses once it is gone, so a dialog left open over a removed effect stops
-	//! reading the plugin's meters instead of exchanging into freed memory.
-	void newP21_150_theTimerSlotStopsReadingTheMetersWhenTheirOwnerIsGone()
+	//! The finding: the device - and with it the controls that own the meters - is
+	//! destroyed while its dialog, and this fader, are still alive. The GUI timer keeps
+	//! firing: nothing may be read from the meters, and nothing may be published.
+	void aTickAfterTheOwnerIsDestroyedReadsNothing()
 	{
-		const auto slot = timerSlotOnwards(readSource(QStringLiteral("../../plugins/Eq/EqFader.h")));
-		QVERIFY(!slot.isEmpty());
-		QVERIFY2(slot.contains("QPointer<QObject> m_peakOwner"),
-			"the slot's meters have no weak reference to the controls object that owns them");
-		QVERIFY2(slot.contains("m_lPeak = nullptr"),
-			"the slot keeps the dead meter addresses instead of dropping them");
-		const int guard = slot.indexOf("m_peakOwner.isNull()");
-		const int read = slot.indexOf("m_lPeak->exchange");
-		QVERIFY2(guard >= 0, "the slot does not check whether the controls object is still alive");
-		QVERIFY2(read >= 0, "the slot no longer reads the meters it is supposed to show");
-		QVERIFY2(guard < read, "the slot reads the meters before it checks that their owner is alive");
+		auto owner = std::make_unique<PeakMeterOwner>();
+		auto fader = faderFor( *owner );
+		owner->leftPeak.store( 0.5f );
+		owner->rightPeak.store( 0.25f );
+		QVERIFY( tick( *fader ) );
+		const float shownLeft = fader->getPeak_L();
+		const float shownRight = fader->getPeak_R();
+		QCOMPARE( shownLeft, 0.5f );
+		QCOMPARE( shownRight, 0.25f );
+
+		owner.reset();
+
+		QVERIFY( tick( *fader ) );
+		QCOMPARE( fader->getPeak_L(), shownLeft );
+		QCOMPARE( fader->getPeak_R(), shownRight );
+		QVERIFY( tick( *fader ) );
+		QVERIFY( tick( *fader ) );
+		QCOMPARE( fader->getPeak_L(), shownLeft );
+		QCOMPARE( fader->getPeak_R(), shownRight );
+	}
+
+	//! Reconfiguration: a second device's fader must show its own meters, not inherit
+	//! the first one's dead owner.
+	void aSecondOwnersFaderStillShowsItsMeters()
+	{
+		auto firstOwner = std::make_unique<PeakMeterOwner>();
+		auto firstFader = faderFor( *firstOwner );
+		firstOwner.reset();
+		QVERIFY( tick( *firstFader ) );
+
+		auto owner = std::make_unique<PeakMeterOwner>();
+		auto fader = faderFor( *owner );
+		owner->leftPeak.store( 0.75f );
+		owner->rightPeak.store( 0.125f );
+		QVERIFY( tick( *fader ) );
+		QCOMPARE( fader->getPeak_L(), 0.75f );
+		QCOMPARE( fader->getPeak_R(), 0.125f );
+		QCOMPARE( owner->leftPeak.load(), 0.0f );
 	}
 };
 
-QTEST_GUILESS_MAIN(EqPeakLifetimeTest)
+QTEST_MAIN( EqPeakLifetimeTest )
 
 #include "EqPeakLifetimeTest.moc"
