@@ -4934,17 +4934,13 @@ plugins/Delay/DelayEffect.cpp	cluster new-p9-122 (new-p16-57): relaxed atomic st
 plugins/Compressor/CompressorControls.h	cluster new-p9-122: the four peak-meter fields are lock-free std::atomic<float> (Eq/Delay sibling)
 plugins/Compressor/Compressor.cpp	cluster new-p9-122: relaxed atomic stores to the peak meters shared with EqFader (Eq/Delay sibling)
 
-# cluster new-p21-150 (2026-12-06): EqFader kept raw std::atomic<float>* to the peak meters, which are
-# fields of the effect controls, while the dialog that hosts the fader is a window of the GUI shell
-# (MainWindow::addWindowedWidget) and can outlive the device. The widget now takes the controls object
-# and watches it with a QPointer, the way ModelView watches the model it draws, and its timer slot
-# stops reading the meters once it is gone. Every Eq/Delay/Compressor call site passes its controls.
-# Regression: tests/src/plugins/EqPeakLifetimeTest.cpp.
-plugins/Eq/EqFader.h	cluster new-p21-150: the peak meters stay unread (and the addresses are dropped) once the controls object that owns them is destroyed
-plugins/Eq/EqControlsDialog.cpp	cluster new-p21-150: passes the Eq controls to the in/out and per-band EqFaders as the meters' owner
-plugins/Delay/DelayControlsDialog.cpp	cluster new-p21-150: passes the Delay controls to its EqFader as the meters' owner
-plugins/Compressor/CompressorControlDialog.cpp	cluster new-p21-150: passes the Compressor controls to its in/out EqFaders as the meters' owner
-tests/CMakeLists.txt	cluster new-p21-150: registers EqPeakLifetimeTest (new target, header-only sources: the widget itself needs a GuiApplication) beside EqPeakHandoffTest
+# cluster new-p21-150 (2026-12-06): EqFader's peak meters are fields of the effect controls, and the
+# dialog that hosts the fader is a window of the GUI shell (MainWindow::addWindowedWidget), so the
+# widget can outlive the object its meters live in. This first change keeps the inherited five-argument
+# constructor (no call site changes) and makes the widget constructible in a build without the GUI
+# application, which is what lets the regression drive a live fader headlessly.
+plugins/Eq/EqFader.h	cluster new-p21-150: the timer connect tolerates a build without a GuiApplication (the SimpleTextFloat precedent), so a headless test can drive the widget's own update slot
+tests/CMakeLists.txt	cluster new-p21-150: registers EqPeakLifetimeTest (new target: the fader plus the header the slot lives in, no plugin sources) beside EqPeakHandoffTest
 include/SampleRecordHandle.h	new-p12-217: documents queueOverflows() as diversion to the lossless overflow handoff, not a leaked take.
 src/core/SampleRecordHandle.cpp	new-p12-217: links queue-full retired takes through their existing PendingRecordTake object into a lock-free intrusive handoff, then reaps it on the main thread; covered by RecordingRealtimeTest::fullRetiredTakeQueueStillInstallsClaimedTake.
 tests/src/core/RecordingRealtimeTest.cpp	cluster 5308: verifies handle destruction leaves clip state and signals untouched until the main-thread reaper; new-p12-217: fills all 256 primary slots and verifies the claimed overflow take is installed.
