@@ -90,7 +90,7 @@ private slots:
 	{
 		Engine::init(true);
 		Engine::audioEngine()->audioDev()->stopProcessing();
-		while (Engine::mixer()->numChannels() <= 8) { Engine::mixer()->createChannel(); }
+		while (Engine::mixer()->numChannels() <= 9) { Engine::mixer()->createChannel(); }
 		ControlRegistry::setReady(true);
 	}
 
@@ -190,19 +190,33 @@ private slots:
 		QCOMPARE(rackOf(channel).chainCount(), 1);
 	}
 
+	/*! The identity has to survive a redo of BOTH steps: add, remove, undo twice, redo twice, undo
+	 *  twice. The redo of the creation must re-create its chain under the SAME identity the step
+	 *  recorded, because the removal step's recorded inverse carries that identity too; a redo that
+	 *  mints a new one leaves the two steps naming different chains, and the last undo - the
+	 *  creation's - then finds nothing to take back and leaves the rack with a chain it should have
+	 *  emptied (the send-back this case exists for). */
 	void undoRemovalAfterRedoingBothSteps()
 	{
-		const int channel = 3;
+		const int channel = 9;
 		QVERIFY(addedChain(channel) >= 1);
 		QVERIFY(run(QStringLiteral("rack.remove_chain"),
 			{{QStringLiteral("channel"), ch(channel)}, {QStringLiteral("chain"), 1}}).ok);
-		QVERIFY(undone());
-		QVERIFY(undone());
-		QVERIFY(redone());
-		QVERIFY(redone());
-		QVERIFY(undone());
-		QVERIFY(undone());
 		QCOMPARE(rackOf(channel).chainCount(), 1);
+		QVERIFY(undone());  // the removal's inverse: the chain is back
+		QCOMPARE(rackOf(channel).chainCount(), 2);
+		QVERIFY(undone());  // the creation
+		QCOMPARE(rackOf(channel).chainCount(), 1);
+		QVERIFY(redone());  // the creation again, and it must keep its identity
+		QCOMPARE(rackOf(channel).chainCount(), 2);
+		QVERIFY(redone());  // the removal again
+		QCOMPARE(rackOf(channel).chainCount(), 1);
+		QVERIFY(undone());  // the removal's inverse: the chain comes back under that identity
+		QCOMPARE(rackOf(channel).chainCount(), 2);
+		QVERIFY(undone());  // and now the creation itself
+		QVERIFY2(rackOf(channel).chainCount() == 1,
+			"undoing the creation after both steps were redone took nothing back: the redo minted a "
+			"new identity, so the step no longer named the chain the removal's inverse restored");
 	}
 };
 
