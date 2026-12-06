@@ -228,7 +228,12 @@ bool timeFrom(const QString& text, tick_t origin, tick_t* out)
 {
 	double seconds = 0.0;
 	if (!secondsFrom(text, &seconds)) { return false; }
-	const tick_t tick = tickAtSeconds(secondsAt(origin) + seconds + HalfMs) - origin;
+	const double instant = secondsAt(origin) + seconds + HalfMs;
+	// Past the last tick there is no instant to land on: the tick <-> time inverse
+	// saturates there (BUG 5409), so the answer would read as a legal - enormous -
+	// span. Refused, the way a time before @a origin already is below.
+	if (!std::isfinite(instant) || instant - HalfMs > secondsAt(MaxTick)) { return false; }
+	const tick_t tick = tickAtSeconds(instant) - origin;
 	if (tick < 0) { return false; }
 	*out = tick;
 	return true;
