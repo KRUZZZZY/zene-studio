@@ -107,9 +107,20 @@ public:
 	//! True when the region is worth writing: armed, or holding a non-empty
 	//! range. False for a timeline that has never punched, which is what keeps
 	//! such a project's saved bytes identical to what it has always had.
+	//!
+	//! "Never punched" is the pristine default and ONLY that: disarmed, with
+	//! both endpoints on the origin. tick_t is signed (LmmsTypes.h) and both
+	//! writers install whatever range they are handed - setPunchRange from the
+	//! GUI or a command, loadSettings verbatim from the file - so asking `> 0`
+	//! per endpoint answered "default" for a region that lies at or before the
+	//! origin ([-10, 0), the range a file carrying punch0pos="-10" produces).
+	//! saveSettings then dropped a region the timeline still held, and
+	//! clearPunch() - whose early return is correct only for the pristine
+	//! default - left it in place, so such a region neither round-tripped nor
+	//! could be taken back off (BUGS new-p8-245).
 	bool shouldPersistPunch() const
 	{
-		return m_punchEnabled || m_punchBegin > 0 || m_punchEnd > 0;
+		return m_punchEnabled || m_punchBegin != 0 || m_punchEnd != 0;
 	}
 	//! Sets the range (normalised, as setLoopPoints is), keeping the arm flag.
 	void setPunchRange(tick_t begin, tick_t end);
