@@ -876,6 +876,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/SessionCheckpointTest.cpp
 	# Q050-044 round 2: both retained checkpoint snapshots count toward the byte cap.
 	src/core/SessionCheckpointBudgetTest.cpp
+	# new-p14-297: the REDO half of the same step - undoing a project.open takes the opened
+	# project's loaded history off the journal, and its redo puts that history back with the
+	# project. Its own file because SessionCheckpointTest.cpp is at the 500-code-line ratchet.
+	src/core/SessionCheckpointRedoTest.cpp
 	src/core/TakeLaneCompTest.cpp
 	# The take lanes' own half of the comping tests (the composite half stays
 	# in TakeLaneCompTest.cpp); the fixtures both halves use are in
@@ -4368,6 +4372,11 @@ set_tests_properties(SessionCheckpointTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 set_tests_properties(SessionCheckpointBudgetTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 300)
+# SessionCheckpointRedoTest (Q050-044, new-p14-297) builds the same full Engine and drives
+# project.save / project.open / control.undo / control.redo around a SAVED undo history.
+set_tests_properties(SessionCheckpointRedoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 # TakeLaneCompTest (comping: the composite and the comp.* command surface, task

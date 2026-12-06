@@ -3445,6 +3445,7 @@ tests/src/core/MissingDevicesRound2Test.cpp
 tests/src/plugins/MissingDevicesNoEntryModule.cpp
 tests/src/core/SessionCheckpointTest.cpp
 tests/src/core/SessionCheckpointBudgetTest.cpp
+tests/src/core/SessionCheckpointRedoTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-101.md
 tests/src/gui/LfoGraphTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-344.md
