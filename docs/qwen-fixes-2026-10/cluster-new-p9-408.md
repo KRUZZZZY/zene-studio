@@ -68,8 +68,9 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-408.r1/logs`
 | `ctest -R '^SampleClipRecordTeardownTest$'` five more times (`logs/test-4-ctest1..5.log`) | `EXIT=0` on each, 1/1 passed |
 | `for i in $(seq 1 15); do ./SampleClipRecordTeardownTest; done` (`logs/test-5-failures.txt`) | `FAILS=2 OF 15` (rc=139 on runs 1 and 12) |
 | `for i in $(seq 1 20); do ./SampleClipRecordTeardownTest; done` (`logs/test-6-run.log`) | `FAILS=0 OF 20` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`logs/gates-1.log`) | `EXIT=0`, eight rows PASS |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-408` (`logs/check-1.log`) | see the final log named in the proof manifest |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` before this report (`logs/gates-1.log`) | `EXIT=0`, eight rows PASS, "0 changed files" |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` with this report committed (`logs/gates-2.log`) | `EXIT=0`, eight rows PASS, "1 changed files" |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-408` (`logs/check-1.log`) | `EXIT=0`, "RESULT: PASS - submit": commits on the branch, working tree clean, report, claim-only closure and gates all PASS, five ASK items listed and answered in the Self-check below |
 
 ## Other findings
 
