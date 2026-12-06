@@ -138,12 +138,15 @@ int AutomationClip::latencyFrames() const
 }
 
 
-/*! The copy constructor's target list (cluster new-p15-272). A member so it can
- *  reach the source's clip mutex and list: addObject() and removeObject() change
- *  m_objects under that mutex.
+/*! The copy constructor's target list (cluster new-p15-272): read while holding
+ *  @a source's clip mutex, because addObject() and removeObject() change that
+ *  vector under the same mutex - an unlocked copy can copy the vector in the
+ *  middle of one of those changes. The mutex is recursive, so the constructor's
+ *  own locked block for the time map still takes it as its owner.
  */
 AutomationClip::objectVector AutomationClip::targetListForCopy( const AutomationClip & source )
 {
+	QMutexLocker m( &source.m_clipMutex );
 	objectVector targets = source.m_objects;
 #ifdef LMMS_TESTING
 	if( s_copyTargetsProbe != nullptr ) { s_copyTargetsProbe( &source ); }
@@ -156,7 +159,9 @@ AutomationClip::AutomationClip( const AutomationClip & _clip_to_copy ) :
 	Clip(_clip_to_copy),
 	m_autoTrack( _clip_to_copy.m_autoTrack ),
 	m_objects( targetListForCopy( _clip_to_copy ) ),
-	m_liveTarget( _clip_to_copy.liveTarget() ),
+	// Published from the list taken above, so the copy never reports a live
+	// target that is not one of its own.
+	m_liveTarget( nullptr ),
 	m_tension( _clip_to_copy.m_tension ),
 	m_progressionType(_clip_to_copy.m_progressionType.load(std::memory_order_relaxed)),
 	m_relative(_clip_to_copy.isRelative()),
@@ -179,6 +184,8 @@ AutomationClip::AutomationClip( const AutomationClip & _clip_to_copy ) :
 			m_timeMap[POS(it)].setClip(this);
 		}
 	}
+	// The live target comes from the same list the copy took under the lock.
+	publishLiveTarget();
 	// The copy carries the original's targets. Told with no clip mutex held: growing the audio thread's
 	// scratch takes the engine change lock, which the render holds while it takes this mutex.
 	if( Song* song = Engine::getSong() ) { song->noteAutomationGrowth( 0, m_objects.size() ); }
