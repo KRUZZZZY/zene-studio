@@ -58,6 +58,7 @@ All output is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-189.r1/log
 | Run them (`build/tests`) | `ctest -R "AutomationTrackTest\|NoteCurvesAcrossTest" --output-on-failure > /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-189.r1/logs/test-1.log 2>&1` | 0 (`100% tests passed out of 2`, `EXIT=0` in the log) |
 | Gates (worktree root) | `FEATURE_CHECK_LOG_DIR=/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-189.r1/logs/feature-check-1 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-189 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-189.r1/logs/feature-check-1.log 2>&1` | 0 (all eight rows PASS, `RESULT: PASS`, `EXIT=0` in the log) |
 | History of the accessor (worktree root) | `git log --oneline -S 'm_autoClip = std::make_unique<AutomationClip>' -- include/InlineAutomation.h` and `git blame -L 85,93 include/InlineAutomation.h` | 0 (output quoted above) |
+| Completion check (worktree root) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-189 new-p21-189 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-189.r1/logs/submit-check-1.log 2>&1` | 0 (`RESULT: PASS - submit`, no FAIL row, `EXIT=0` in the log) |
 
 The two tests are the existing coverage of the cited path, and both pass on the unmodified tree:
 
