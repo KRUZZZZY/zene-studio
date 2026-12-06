@@ -111,6 +111,13 @@ appearance::Options requestedAppearance(const QJsonObject& args, appearance::Opt
 	return next;
 }
 
+//! Whether @a after differs from @a before in the workspace alone (it applies at once; the rest apply from the next start).
+bool onlyTheWorkspaceChanged(const appearance::Options& before, appearance::Options after)
+{
+	after.workspace = before.workspace;
+	return after == before;
+}
+
 ControlResult appearanceCommand(const QJsonObject& args)
 {
 	const appearance::Options before = appearance::options();
@@ -121,7 +128,8 @@ ControlResult appearanceCommand(const QJsonObject& args)
 	{
 		appearance::setOptions(after);
 		addUndoStep([before]() { appearance::setOptions(before); }, [after]() { appearance::setOptions(after); });
-		appearance::noticeAppliesNextStart();  // theme 20: says when the change takes effect
+		// theme 20: says when the change takes effect - unless only the workspace changed, which applies at once
+		if (!onlyTheWorkspaceChanged(before, after)) { appearance::noticeAppliesNextStart(); }
 	}
 	return ControlResult::success(appearance::toJson(appearance::options()));
 }
@@ -163,11 +171,13 @@ void registerHelpCommands(ControlRegistry& registry)
 	add(registry, "app.tour", QStringLiteral("Start a guided tour ('name', as app.tours lists it): each step points at a part of the "
 		"window - showing its panel first when it is hidden - with Back, Next and Close. Interface state."),
 		objectSchema({{QStringLiteral("name"), stringProperty()}}, {QStringLiteral("name")}), false, true, tour);
-	add(registry, "window.appearance", QStringLiteral("How the interface looks, from the next start: 'scale' (0.5..3), the one "
+	add(registry, "window.appearance", QStringLiteral("How the interface looks: 'scale' (0.5..3), the one "
 		"interface zoom - text, icons and controls scale together; an explicit QT_SCALE_FACTOR still wins - 'palette' (dark, "
 		"high_contrast - text at 7:1 on every surface - or light), 'accessible', accessible mode: larger click targets, "
-		"strong focus rings, the high-contrast palette and reduced motion, and 'workspace' (standard or touch): the touch "
-		"workspace holds the launcher's cells, scene and stop buttons to at least 44 x 44 Qt logical pixels at 100% zoom. "
+		"strong focus rings, the high-contrast palette and reduced motion - these three apply from the next start - and "
+		"'workspace' (standard or touch), which applies at once, with no restart: the touch workspace holds the launcher's "
+		"cells, scene and stop buttons to at least 44 x 44 Qt logical pixels at 100% zoom, and the open launcher is re-sized "
+		"when it changes ('workspace_applies' is \"now\"). "
 		"Kept for older callers: 'font_scale' sets the zoom "
 		"when 'scale' is not given, and 'density' sets accessible mode (standard off; comfortable or touch on) when "
 		"'accessible' is not given - it does not choose the workspace. A field left out keeps its value; none reads them. "
