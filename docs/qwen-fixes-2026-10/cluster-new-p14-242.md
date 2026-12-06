@@ -157,7 +157,7 @@ Gates:
 | --- | --- | --- |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` (fix + tests) | 0 | `gates-1.log` (table below) |
 | `python3 tests/rt-safety-sweep.py --check` | 0 | `gate-rt-safety.log` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p14-242` | 0 | `submit-1.log` - every mechanical row PASS, `RESULT: PASS - submit`, five ASK items answered in `## Self-check` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p14-242` | 0 | `submit-1.log` and `submit-2.log` (re-run after the report edits) - every mechanical row PASS, `RESULT: PASS - submit`, five ASK items answered in `## Self-check` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` (after this report and its `tests/fork-sources.txt` line were committed) | 0 | `gates-2-final.log` - same eight rows PASS, 4 changed files |
 
 `gates-1.log` (unpiped exit 0):
