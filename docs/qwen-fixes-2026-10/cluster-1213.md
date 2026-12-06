@@ -182,6 +182,8 @@ no file was added, so `tests/all-sources.txt` is unchanged.
   thread), and `MidiPort::processOutEvent` is byte-identical. No allocation, lock, wait, I/O or
   signal was added to a render-path function; `writablePortsChanged()` is emitted by the existing
   `updateMidiPortMode` after the state is consistent, exactly as before.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED, and the defect
+  was reproduced red on this branch before any product change (`test-2-red.log`, EXIT=8).
 - **Sibling commands in the command files I changed**, one by one:
   - `track.midi_out` (`src/core/ControlCommandsTrackMidiOut.cpp:59-85`) - the reported command;
     its report, port, channel and NotFound paths are unchanged, only the disable path changed
