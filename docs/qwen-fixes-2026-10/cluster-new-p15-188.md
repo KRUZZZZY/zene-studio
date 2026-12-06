@@ -122,6 +122,11 @@ Run from the worktree root unless the working directory says otherwise. Logs:
 | 13 | `cmake --build build --target ControlSessionRecordLandPlaybackTest zene -j4` (restored) | 0 | `build-6-green-restored.log` |
 | 14 | `ctest -R '^ControlSessionRecordLandPlaybackTest$' --output-on-failure` (in `build/tests`) - **GREEN again** | 0 | `test-7-green-restored.log` |
 | 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` |
+| 16 | `git diff HEAD~1 HEAD -- include/SessionArrangementRecorder.h src/core/Song.cpp > .../logs/fix-from-commit.patch` (the reproduction the proof manifest cites: the product hunks alone, taken from the commit) | 0 | `fix-from-commit.patch` |
+| 17 | `git apply -R .../logs/fix-from-commit.patch` (product change reversed from the COMMIT; only those two files are modified) | 0 | - |
+| 18 | `cmake --build build --target ControlSessionRecordLandPlaybackTest -j4` then `ctest -R '^ControlSessionRecordLandPlaybackTest$' --output-on-failure` (in `build/tests`) - **RED** from the commit (build 0, test 8) | 8 | `build-7-red-from-commit.log`, `test-8-red-from-commit.log` |
+| 19 | `git apply .../logs/fix-from-commit.patch` (restored; `git status` clean) | 0 | - |
+| 20 | `cmake --build build --target ControlSessionRecordLandPlaybackTest -j4` then `ctest -R '^ControlSessionRecordLandPlaybackTest$' --output-on-failure` (in `build/tests`) - **GREEN** from the commit (build 0, test 0) | 0 | `build-8-green-from-commit.log`, `test-9-green-from-commit.log` |
 
 The RED output is a behavioural failure, not a build failure (steps 2 and 11 are identical):
 
@@ -169,6 +174,9 @@ RESULT: PASS
   `ctest` **exit 8** with the assertion quoted above. Restored (steps 12-14): `git apply` exit 0,
   rebuild exit 0, `ctest` **exit 0**. Before the fix existed at all (steps 1-2) the same binary
   failed the same way, exit 8 - so the test fails for the bug, not for the patch application.
+  Rows 16-20 repeat the pair from the COMMIT itself (reverse `git diff HEAD~1 HEAD -- <product
+  files>`, rebuild, run: exit 8; re-apply, rebuild, run: exit 0) - that is the reproduction
+  `logs/proof.json` names, and the working tree is clean afterwards.
 - **Deterministic:** yes. No sleeps, timers, threads or wall clock. The test drives the
   scheduler's periods itself (`playOneSpan()`), injects the launch/stop ticks, and reads clip
   ownership through the `LMMS_TESTING` seam `sessionaudio::holdsClipForTest()`. The dummy render
