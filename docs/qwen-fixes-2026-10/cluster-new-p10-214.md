@@ -132,6 +132,8 @@ from `build/tests`; logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10
 | `ctest -R '^AbletonLinkSessionTest$' --output-on-failure` (re-run; pre-existing segfault, see Other findings) | 8 | test-6-session-alone.log |
 | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 …/feature_check.py <worktree>` (before this report existed, 0 changed files) | 0 | gates-1-feature-check.log |
 | same again with this report in the tree (1 changed file); every gate PASS | 0 | gates-2-feature-check.log |
+| `git add docs/qwen-fixes-2026-10/cluster-new-p10-214.md && git commit` (report only, tree clean after) | 0 | - |
+| `python3 …/submit_check.py <worktree> new-p10-214` (no FAIL; five ASK items answered above) | 0 | submit-check-1.log |
 
 `test-3` and `test-4` exit 8 for reasons that have nothing to do with this job: `test-3` counts 21 unbuilt
 binaries as "Not Run", and `test-4`/`test-6` hit a pre-existing segfault in `AbletonLinkSessionTest`
@@ -163,7 +165,40 @@ and no new test to make it fail.
 
 ## Self-check
 
-Answers to every ASK item of `submit_check.py`:
+The five ASK items of `submit_check.py` (its output is in `logs/submit-check-1.log`), answered in order:
+
+**? The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+Not applicable and not claimed: the verdict is `FALSE-POSITIVE`, this branch changes no product file, and
+procedure step 4b has no patch to reverse. `git diff --name-only 8e48d6bd35..HEAD` lists only this report. The
+observation that grounds the verdict was produced by a temporary scout slot, run green
+(`test-2-scout.log`, EXIT=0) and then reverted (`git checkout -- tests/src/core/LinkPhaseLockTest.cpp`, EXIT=0).
+
+**? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
+The observation was taken synchronously on the test thread with no sleep and no clock: one `followLinkSession()`
+with `setEngaged(false)`, read back at once (0); `setEngaged(true)`, one more `followLinkSession()`, read back at
+once (1). No thread was started and no seam was needed; the only ordering fact is that the slot ran before every
+other follower test in the process, so `m_lastPeriodUs` started at 0. The area's existing tests, which this
+verdict leans on, use the `LinkFollowerSeam` (park/release flags) and joined threads, not timing.
+
+**? The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+consistent.** Nothing was changed; every caller and sibling was checked instead (section "Callers and siblings
+checked"): the reading has exactly one call site (`src/core/AbletonLinkBridge.cpp:217`), the timestamp one writer
+and one reader (`src/core/LinkAudioFollower.cpp:263`, `:159`), the report does not carry it
+(`src/core/AbletonLinkBridge.cpp:287-295`), and both sibling paths into the same decision (`declareTempo`,
+`pushLocalTempo`) route through the guarded `commitTempo()`.
+
+**? No collateral damage: old projects and saved data still load as before, and any limit or check you added does
+not hit other callers that legitimately exceed it.** No loader, saver, model, format or limit was touched; the
+branch's only diff is this markdown file, so projects and saved data are byte-identical to the baseline.
+
+**? If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
+it.** Both are given: the code is `src/core/AbletonLinkBridge.cpp:217` (the reading is the left operand of
+`m_enabled &&`, and `m_enabled` is the follower's engaged state: `:138-139`, `:112-114`, `:100-102`) together
+with `src/core/LinkAudioFollower.cpp:178` (a disengaged period returns before loading the session pointer or
+reading any clock), and the intended contract is `include/LinkAudioFollower.h:5-6` ("With sync off that is one
+relaxed atomic load") with `:139-140` ("audioRunning() is a reading of the last period, not a lock").
+
+The earlier, longer list of answers, kept for the detail:
 
 1. *Each new test FAILS with the product change reverted…* - No product change and no new test: this is a
    claim-only closure (`FALSE-POSITIVE` in the first lines, no `src/`, `include/` or `plugins/` file changed).
