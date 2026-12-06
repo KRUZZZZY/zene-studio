@@ -43,12 +43,15 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <memory>
+
 #include <QJsonArray>
 #include <QJsonObject>
 
 #include "ControlCommandsVcaShared.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
+#include "ProjectJournal.h"
 
 namespace lmms
 {
@@ -82,6 +85,20 @@ struct GroupSnapshot
 	std::vector<int> tracks;
 };
 
+/*! The shared state of one `vca.remove` undo/redo pair (new-p21-82). The undo
+ *  restore normally brings the group back under its recorded id; if that id
+ *  is held by an explicit create it renumbers instead, and the redo must
+ *  delete the group the restore actually made - so both steps share the
+ *  snapshot and its id updates in place. `restored` is false until a restore
+ *  has succeeded, which is what stops a redo from deleting the holder group
+ *  by a stale id after a failed restore.
+ */
+struct RemoveRestoreState
+{
+	GroupSnapshot snap;
+	bool restored = false;
+};
+
 GroupSnapshot snapshotGroup(VcaGroup* group)
 {
 	GroupSnapshot snap;
@@ -110,6 +127,22 @@ VcaGroup* restoreGroup(Mixer* mixer, const GroupSnapshot& snap)
 	VcaGroup* group = mixer->createVcaGroup(snap.name, snap.id);
 	if (group == nullptr)
 	{
+		// The recorded id is held (new-p21-82): an explicit create took it
+		// after the remove. Automatic allocation no longer reuses ids, so
+		// this is the explicit path only - and the load path's answer to a
+		// duplicate id (Mixer::loadSettings) is the same one: restore the
+		// group under a fresh id rather than lose it silently. The caller
+		// records the new id so its redo deletes this group, not the
+		// holder. A fresh automatic id cannot collide, so a second failure
+		// is reported through the action-failure channel instead of being
+		// swallowed as a successful undo.
+		group = mixer->createVcaGroup(snap.name);
+	}
+	if (group == nullptr)
+	{
+		control::recordActionRestoreFailure(QStringLiteral(
+			"vca.remove: the group '%1' (vca-%2) could not be re-created, so "
+			"the undo did not restore it").arg(snap.name).arg(snap.id));
 		return nullptr;
 	}
 	group->setPhaseLocked(snap.locked);
@@ -139,9 +172,9 @@ ControlResult createGroup(const QJsonObject& args)
 	if (group == nullptr)
 	{
 		// Mixer::createVcaGroup only fails when the id it picked is taken,
-		// which its own "lowest unused id" scan makes unreachable - but a
-		// command that quietly reported success for a group that was not made
-		// would be the worse answer.
+		// which its never-reused counter makes unreachable short of id
+		// exhaustion - but a command that quietly reported success for a
+		// group that was not made would be the worse answer.
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("the mixer refused to create a VCA group"));
 	}
@@ -157,7 +190,18 @@ ControlResult createGroup(const QJsonObject& args)
 		[mixerRef, id]() { mixerRef->deleteVcaGroup(id); },
 		[mixerRef, id, name]()
 		{
-			if (mixerRef->vcaGroup(id) == nullptr) { mixerRef->createVcaGroup(name, id); }
+			// The sibling of restoreGroup's guard (new-p21-82): if the id
+			// is held by an explicit create, redoing this create must say
+			// so (declineRedo keeps the step on the redo stack and the
+			// command answers typed) instead of silently re-creating
+			// nothing while reporting a redo.
+			if (mixerRef->vcaGroup(id) == nullptr && mixerRef->createVcaGroup(name, id) != nullptr) { return; }
+			if (auto* journal = Engine::projectJournal())
+			{
+				journal->declineRedo(QStringLiteral(
+					"vca.create: vca-%1 is held by another group, so the "
+					"group that was created could not be re-created").arg(id));
+			}
 		});
 
 	QJsonObject result = groupState(group);
@@ -203,9 +247,32 @@ ControlResult removeGroup(const QJsonObject& args)
 	// snapshot with reversible=false because a MixerChannel cannot be recreated
 	// WITH state: a group holds nothing but scalars, flags and id lists.
 	auto mixerRef = mixer;
+	auto restoreState = std::make_shared<RemoveRestoreState>();
+	restoreState->snap = snap;
 	control::addUndoStep(
-		[mixerRef, snap]() { restoreGroup(mixerRef, snap); },
-		[mixerRef, snap]() { mixerRef->deleteVcaGroup(snap.id); });
+		[mixerRef, restoreState]()
+		{
+			if (VcaGroup* restored = restoreGroup(mixerRef, restoreState->snap))
+			{
+				restoreState->snap.id = restored->id();
+				restoreState->restored = true;
+			}
+		},
+		[mixerRef, restoreState]()
+		{
+			if (restoreState->restored)
+			{
+				mixerRef->deleteVcaGroup(restoreState->snap.id);
+				restoreState->restored = false;
+				return;
+			}
+			if (auto* journal = Engine::projectJournal())
+			{
+				journal->declineRedo(QStringLiteral(
+					"vca.remove: the group was not restored, so there is "
+					"nothing to re-remove"));
+			}
+		});
 
 	QJsonObject result;
 	result.insert(QStringLiteral("removed"), id);

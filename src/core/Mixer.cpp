@@ -1273,11 +1273,16 @@ VcaGroup* Mixer::createVcaGroup(const QString& name, int id)
 {
 	if (id < 0)
 	{
-		// Lowest unused id, so ids stay small and a round trip through the
-		// project file re-creates the same ones.
-		id = 0;
+		// The next never-reused id (new-p21-82): the lowest-unused scan
+		// handed a removed group's id to the next new group, so undoing
+		// that remove afterwards re-created nothing - the id was taken.
+		// Explicit ids (a load, an undo restore) still work as before and
+		// advance the counter past themselves; the counter restarts only
+		// with the group set in clearVcaGroups().
+		id = m_nextVcaGroupId;
 		while (vcaGroup(id) != nullptr)
 		{
+			if (id == std::numeric_limits<int>::max()) { return nullptr; }
 			++id;
 		}
 	}
@@ -1288,6 +1293,10 @@ VcaGroup* Mixer::createVcaGroup(const QString& name, int id)
 
 	auto group = new VcaGroup(this, id, name.isEmpty() ? tr("VCA %1").arg(id) : name);
 	m_vcaGroups.push_back(group);
+	if (id >= m_nextVcaGroupId && id != std::numeric_limits<int>::max())
+	{
+		m_nextVcaGroupId = id + 1;
+	}
 	return group;
 }
 
@@ -1350,6 +1359,10 @@ void Mixer::clearVcaGroups()
 		delete group;
 	}
 	m_vcaGroups.clear();
+	// A fresh group set is a fresh id space - the boundary a project load
+	// crosses through clear(), where no undo snapshot of the old set is
+	// live any more. Within a set, ids are never reused (see above).
+	m_nextVcaGroupId = 0;
 	refreshGroups();
 }
 
@@ -3194,7 +3207,8 @@ void Mixer::loadSettings( const QDomElement & _this )
 		}
 
 		// An id the file recorded is preserved (so a group keeps its identity
-		// across a round trip); a file without one gets the lowest free id.
+		// across a round trip); a file without one (or with a duplicate)
+		// gets a fresh, never-reused id.
 		const QString idAttr = groupDom.attribute( "id" );
 		const QString name = groupDom.attribute( "name" );
 		const int requestedId = idAttr.isEmpty() ? -1 : idAttr.toInt();
