@@ -148,9 +148,10 @@ undo".
    thread (`ControlRegistry::setReady(true)` in `initTestCase`) and asserts values: an id that was non-null
    becomes null, and a command's typed refusal. No injected timestamp is needed because nothing is timed.
 3. **"The fix is at the cause and complete"** - there is no cause to fix; the completeness work was checking
-   every caller and sibling of the checkpoint machinery, listed in the table above. The one changed product
-   declaration family (`addJournalCheckPoint`, `restoreStep`) was read end to end, plus every mixer command
-   that pushes a step.
+   every caller and sibling of the checkpoint machinery, listed in the table above. The product declarations
+   the finding points at (`addJournalCheckPoint` in all three forms, `restoreStep`, `restoreState`, `undo`,
+   `freeID`) were read end to end, together with every mixer command that pushes a step - and none of them
+   was changed.
 4. **"No collateral damage"** - no product file changed, so no behaviour, format or bound changes. The only
    tracked change is a new test slot, and `git status` is clean after the commit.
 5. **"If your verdict is FALSE-POSITIVE: the code (file:line) or the intended contract"** - both:
