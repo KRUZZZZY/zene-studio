@@ -204,6 +204,7 @@ private slots:
 	void testEditorScaleRejectsInfinity();
 	void testMainThreadRequestsAreServiced();
 	void testParameterRescansRereadTheList();
+	void testARestartAskedForDuringActivationIsKept();
 	void testARescanKeepsAHostValueNotYetDelivered();
 	void testAnInvalidParamRangeIsNormalized();
 	void testAFiniteRangeWithAnInfiniteSpanIsRejected();
@@ -262,6 +263,8 @@ void ClapHostTest::cleanup()
 	qunsetenv("CLAP_TEST_GESTURE");
 	qunsetenv("CLAP_TEST_GAIN_RESCAN");
 	qunsetenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
+	qunsetenv("CLAP_TEST_GAIN_LAYOUT");
+	qunsetenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE");
 	m_plugin.setEditorScale(1.0);
 	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
 }
@@ -1033,6 +1036,50 @@ void lmms::clap::ClapHostTest::testParameterRescansRereadTheList()
 	plugin.setParamPlain(GainParamId, 0.5);
 	process(plugin, inputs, outputs, TestFrames);
 	QVERIFY2(std::abs(rms(outputs[0]) - 0.25) < 1e-6, qPrintable(QString::number(rms(outputs[0]))));
+}
+
+/*! cluster new-p15-291: a restart (and the port rescan it implies) that the plug-in asks for from
+ *  activate() or from start_processing() must stay pending until the host can service it. prepare()
+ *  cleared its pending restart AFTER those two callbacks, so the request was erased in the very call that
+ *  made it: the next poll found nothing to do and the owner kept the channel counts of the old layout. It
+ *  also read the rescan flags BEFORE activation, so a layout the plug-in announced from activate() was not
+ *  re-read either. The fixture announces a changed clap.audio-ports layout from activate()
+ *  (gain_announce_layout), once per layout, which is what a plug-in that reconfigures itself on
+ *  activation does. */
+void lmms::clap::ClapHostTest::testARestartAskedForDuringActivationIsKept()
+{
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	// An activation that asks for nothing leaves nothing pending - the control for the case below.
+	QVERIFY(!plugin.needsReprepare());
+	QCOMPARE(plugin.busLayout().inputs, 2);
+	const auto before = plugin.layoutRevision();
+
+	// The plug-in's port layout changes and its next activate() announces it: rescan(LIST) + request_restart.
+	qputenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE", "1");
+	qputenv("CLAP_TEST_GAIN_LAYOUT", "mono-sidechain");
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QVERIFY2(plugin.needsReprepare(),
+		"a restart asked for from activate() was cleared before the host could service it");
+	// Still the old layout: a port layout is re-read deactivated, which is what the restart is for.
+	QCOMPARE(plugin.busLayout().inputs, 2);
+	QCOMPARE(plugin.layoutRevision(), before);
+
+	// The servicing prepare: release() deactivates (the restart), rescanWhileInactive() re-reads the
+	// ports it asked about, and activate() finds the layout it announced.
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QVERIFY(plugin.layoutRevision() != before);
+	QCOMPARE(plugin.busLayout().inputs, 3);  // the main stereo port, then the mono side-chain
+	QVERIFY(plugin.busLayout().hasSideChain);
+	QCOMPARE(plugin.busLayout().sideChainChannel, 2);
+	// The announced layout asked for one restart, not one per activation: a host that never clears would
+	// re-prepare the plug-in on every poll from here on.
+	QVERIFY2(!plugin.needsReprepare(), "the serviced announcement is still pending: the host would loop");
+	qunsetenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE");
+	qunsetenv("CLAP_TEST_GAIN_LAYOUT");
 }
 
 /*! A plug-in that reports min > max used to have those bounds stored verbatim, and every later

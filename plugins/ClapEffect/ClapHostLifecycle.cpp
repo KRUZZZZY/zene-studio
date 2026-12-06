@@ -95,6 +95,12 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 	impl.outEvents.ctx = &impl;
 	impl.outEvents.try_push = &Impl::outEventsTryPush;
 
+	// A restart the plug-in asked for from release()/deactivate() has just been serviced by
+	// rescanWhileInactive() above, so this call is done with it - clear the flag BEFORE activate(), so that a
+	// restart or port rescan either activate() or start_processing() asks for stays pending for the next
+	// prepare(), which re-reads the layout deactivated, instead of being erased on the way out of the call
+	// that raised it (cluster new-p15-291). The plug-in is deactivated here, so nothing else can raise it.
+	impl.needsReprepare.store(false, std::memory_order_relaxed);
 	if (!impl.plugin->activate(impl.plugin, sampleRate, 1, static_cast<std::uint32_t>(maxBlockSize)))
 	{
 		setError(error, QStringLiteral("clap_plugin.activate() failed"));
@@ -109,7 +115,6 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 		return false;
 	}
 	impl.prepared = true;
-	impl.needsReprepare.store(false, std::memory_order_relaxed);
 	return true;
 }
 

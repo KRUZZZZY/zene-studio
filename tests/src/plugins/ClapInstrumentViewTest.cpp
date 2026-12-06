@@ -26,16 +26,17 @@
  * ----------------
  * The instrument view shows the plug-in's audio-output channel count ("Audio output: N channel(s)").
  * When ClapInstrument::reprepare() consumes a pending CLAP audio-port list rescan and reads a changed
- * layout, the view must refresh that count. This test directly drives the two reprepare phases; it does
- * not verify that the host poll services a runtime restart request.
+ * layout, the view must refresh that count. The layout slot drives the two phases through the product's
+ * own path: the announcement the fixture makes from activate() has to survive prepare() (cluster
+ * new-p15-291), and the poll() the GUI thread runs every 100 ms is what services it - the slot invokes
+ * that slot directly, so nothing here waits on a timer.
  *
  * The subject is the in-tree fixture tests/data/clap-test-plugin/clap-test-instrument.c in its runtime
  * layout mode (CLAP_TEST_INSTRUMENT_LAYOUT): set before a re-prepare, the single-output class reports a
  * second stereo output port and announces it from activate() using the CLAP list-rescan and restart
  * callbacks. The test builds the real ClapInstrument and its real view, checks the initial count, calls
- * reprepare() to make that announcement, then calls it again to consume the inactive rescan and assert
- * that the label shows the new count. prepare() clears the restart flag raised during activation, so
- * these direct calls are not presented as coverage of poll() servicing that request.
+ * reprepare() to make that announcement, asserts the request is pending, then drives poll() and asserts
+ * that the host re-read the layout and the label shows the new count.
  *
  * Error paths. The fixture's CLAP_TEST_INSTRUMENT_PROCESS_ERROR=n mode writes a marker level
  * into the chunks before its nth process() call and then returns CLAP_PROCESS_ERROR from that
@@ -194,19 +195,24 @@ private slots:
 		QVERIFY2(label != nullptr, "the instrument view shows no audio-output channel count");
 		QVERIFY2(label->text().contains(QStringLiteral("2 channel")), qPrintable(label->text()));
 
-		// The fixture announces its added port during activation. prepare() clears the restart request
-		// from that callback, so this test drives the subsequent reprepare directly and checks both
-		// phases: first the announcement, then the inactive rescan and changed layout read.
+		// The fixture announces its added port from activate(). cluster new-p15-291: that request must
+		// survive the prepare() that made it, so the poll below - what the GUI thread does every 100 ms -
+		// finds it, re-prepares deactivated, re-reads the ports and refreshes the label. Before the fix
+		// prepare() cleared the flag after activate() and this poll found nothing to do, so the label kept
+		// the old count until something else re-prepared the plug-in by hand.
 		qputenv("CLAP_TEST_INSTRUMENT_LAYOUT", "aux");
 		instrument->reprepare();
 		QCOMPARE(instrument->clapPlugin()->busLayout().outputs, 2);
-		QVERIFY(!instrument->clapPlugin()->needsReprepare());
+		QVERIFY2(instrument->clapPlugin()->needsReprepare(),
+			"the restart the plug-in asked for from activate() was cleared before the poll could service it");
 		QVERIFY2(label->text().contains(QStringLiteral("2 channel")), qPrintable(label->text()));
 
-		instrument->reprepare();
+		QVERIFY(QMetaObject::invokeMethod(instrument.get(), "poll"));
 		QCOMPARE(instrument->clapPlugin()->busLayout().outputs, 4);
 		QVERIFY2(label->text().contains(QStringLiteral("4 channel")),
 			qPrintable(QStringLiteral("the audio-output label went stale: ") + label->text()));
+		QVERIFY2(!instrument->clapPlugin()->needsReprepare(),
+			"the serviced announcement is still pending: the poll would re-prepare on every tick");
 
 		qunsetenv("CLAP_TEST_INSTRUMENT_LAYOUT");
 	}

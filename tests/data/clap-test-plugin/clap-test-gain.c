@@ -98,6 +98,12 @@ typedef struct gain_plugin
 	/* cluster new-p16-320: CLAP_TEST_GAIN_LATENCY_REPORT makes this instance announce its latency with
 	   clap_host_latency.changed(), once, so a test can prove the host acts on the report. */
 	bool latency_reported;
+	/* cluster new-p15-291: the audio-port counts this instance last announced to the host, so
+	   CLAP_TEST_GAIN_RESTART_ON_ACTIVATE asks for the rescan and the restart ONCE per layout change
+	   and never on every activation (which no real plug-in does, and would loop a host that honours
+	   the request). */
+	uint32_t announced_input_ports;
+	uint32_t announced_output_ports;
 } gain_plugin_t;
 
 static const clap_plugin_descriptor_t s_descriptor = {
@@ -635,6 +641,28 @@ static const clap_plugin_timer_support_t s_timer = {
 	.on_timer = gain_on_timer,
 };
 
+/* cluster new-p15-291: CLAP_TEST_GAIN_RESTART_ON_ACTIVATE, with CLAP_TEST_GAIN_LAYOUT naming a different
+   port layout than the one this instance last announced: from ACTIVATE(), announce it the CLAP way - a list
+   rescan and a restart, which only a deactivated plug-in may act on - once per layout. This is the plug-in
+   that reconfigures itself while the host is activating it, the case where a host that clears its pending
+   restart after activate() loses the re-read and keeps the old channel counts. */
+static void gain_announce_layout(gain_plugin_t* self)
+{
+	if (getenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE") == NULL) { return; }
+	const uint32_t inputs = gain_audio_ports_count(&self->plugin, true);
+	const uint32_t outputs = gain_audio_ports_count(&self->plugin, false);
+	if (inputs == self->announced_input_ports && outputs == self->announced_output_ports) { return; }
+	self->announced_input_ports = inputs;
+	self->announced_output_ports = outputs;
+	const clap_host_audio_ports_t* host_ports =
+		(const clap_host_audio_ports_t*)self->host->get_extension(self->host, CLAP_EXT_AUDIO_PORTS);
+	if (host_ports != NULL && host_ports->rescan != NULL)
+	{
+		host_ports->rescan(self->host, CLAP_AUDIO_PORTS_RESCAN_LIST);
+	}
+	self->host->request_restart(self->host);
+}
+
 static bool gain_activate(const clap_plugin_t* plugin, double sample_rate, uint32_t min_frames_count,
 	uint32_t max_frames_count)
 {
@@ -661,6 +689,7 @@ static bool gain_activate(const clap_plugin_t* plugin, double sample_rate, uint3
 	{
 		self->host->request_callback(self->host);
 	}
+	gain_announce_layout(self);
 	return true;
 }
 
@@ -926,6 +955,10 @@ static const clap_plugin_t* gain_factory_create_plugin(const clap_plugin_factory
 	self->bypass = 0.0;
 	self->drive = 2.0;
 	self->tone = 0.5;
+	/* cluster new-p15-291: the layout the host is about to read is the one this instance starts with, so
+	   only a layout that CHANGES from here is announced from activate() (gain_announce_layout). */
+	self->announced_input_ports = gain_audio_ports_count(&self->plugin, true);
+	self->announced_output_ports = gain_audio_ports_count(&self->plugin, false);
 	return &self->plugin;
 }
 
