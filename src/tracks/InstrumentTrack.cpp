@@ -367,6 +367,15 @@ bool InstrumentTrack::trackMpeInputEvent( const MidiEvent& event )
 	{
 		return false;
 	}
+	// Cluster 2268: MPE capture is the controller's own stream. An internal event is this
+	// track's MIDI CC rack (processCCEvent), sent on the port's output channel exactly so the
+	// instrument - and the project export - receive it; taking its CC74 as the note's timbre
+	// swallowed the knob whenever that channel was a member channel. The live-input transform
+	// draws the same line (handleInputTransform).
+	if( event.source() != MidiEvent::Source::External )
+	{
+		return false;
+	}
 
 	switch( event.type() )
 	{
