@@ -116,7 +116,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-524.r1/logs
 | 17 | `ctest -R BassBoosterSampleRateHandoffTest --output-on-failure -V` (step 4b GREEN) | 0 | `test-5.log` — six `PASS` lines, `Totals: 6 passed, 0 failed` |
 | 18 | `FEATURE_CHECK_LOG_DIR=…/logs/gates python3 …/feature_check.py <worktree>` (before the test file was tracked) | 1 | `gate-1.log` — `fork-sources` and `all-sources-reproduce` failed because the new file was untracked |
 | 19 | same, after `git add` + commit `22362ae1bc` | 0 | `gate-2.log` — every row PASS, `RESULT: PASS` |
-| 20 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-524` | see the last line of this report | `submit-1.log` |
+| 20 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-524` | 0 | `submit-1.log` — every row PASS, `RESULT: PASS - submit`, and the five ASK items are answered in `## Self-check` |
 
 Step 4b is rows 12-17: the same test binary fails (exit 8) with the product hunks reversed and
 passes (exit 0) with them restored, and both rebuilds are exit 0.
