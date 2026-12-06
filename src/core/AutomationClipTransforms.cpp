@@ -455,6 +455,25 @@ void simplify(const std::vector<std::pair<int, float>>& points, std::size_t firs
 	}
 }
 
+/*! Whether the node @a it starts a segment with a curve of its own: a custom curve (hold, bend,
+ *  smooth, or a linear one that does not merely continue a run of them) or hand-locked tangents.
+ *  @a previous is the curve of the node before it. */
+bool startsOwnSegment(AutomationClip::timeMap::const_iterator it, AutomationNode::Curve previous)
+{
+	if (it.value().lockedTangents()) { return true; }
+	const AutomationNode::Curve curve = it.value().curve();
+	if (curve == AutomationNode::Curve::Clip) { return false; }
+	if (curve != AutomationNode::Curve::Linear) { return true; }
+	return previous != AutomationNode::Curve::Linear;  // the first point of a linear run starts it
+}
+
+//! Whether the node after @a it merely continues a run of linear segments.
+bool continuesLinearRun(const AutomationClip::timeMap& nodes, AutomationClip::timeMap::const_iterator it)
+{
+	const auto next = std::next(it);
+	return next != nodes.end() && next.value().curve() == AutomationNode::Curve::Linear;
+}
+
 /*! Keep custom-curve nodes and their endpoints as anchors for thinning. A point INSIDE a run of
  *  linear segments is the one exception: the line that replaces it is the run's own line through
  *  its kept neighbours, and the simplifier already bounds by the tolerance how far that line
@@ -469,19 +488,12 @@ void markThinningAnchors(const AutomationClip::timeMap& nodes, std::vector<bool>
 	AutomationNode::Curve previous = AutomationNode::Curve::Clip;
 	for (auto it = nodes.begin(); it != nodes.end(); ++it, ++i)
 	{
-		const AutomationNode::Curve curve = it.value().curve();
-		const bool insideLinearRun = curve == AutomationNode::Curve::Linear
-			&& previous == AutomationNode::Curve::Linear;
-		const bool definesOwnSegment = (curve != AutomationNode::Curve::Clip && !insideLinearRun)
-			|| it.value().lockedTangents();
+		const bool definesOwnSegment = startsOwnSegment(it, previous);
 		if (INVAL(it) != OUTVAL(it) || definesOwnSegment) { keep[i] = true; }
 		// The point a custom segment reaches is an anchor too - unless it only continues a linear
 		// run, where the line through the kept neighbours is still that run's own line.
-		const auto next = std::next(it);
-		const bool continuesLinearRun = next != nodes.end()
-			&& next.value().curve() == AutomationNode::Curve::Linear;
-		if (definesOwnSegment && !continuesLinearRun && i + 1 < keep.size()) { keep[i + 1] = true; }
-		previous = curve;
+		if (definesOwnSegment && !continuesLinearRun(nodes, it) && i + 1 < keep.size()) { keep[i + 1] = true; }
+		previous = it.value().curve();
 	}
 }
 
