@@ -103,9 +103,46 @@ Gates:
 
 ## Self-check
 
-Filled in after the first `submit_check.py` run; see the committed version of
-this section (the check itself is run before the final commit and its output
-recorded here).
+Answers to the `?` items from
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-116`
+(EXIT=0, RESULT: PASS; logged as `submit-check-1.log`):
+
+- **The regression test FAILS with the product change reverted and PASSES with
+  it.** Evidence above (procedure 4b): with `src/core/DawProjectReadTracks.cpp`
+  reverted via `git apply -R fix.patch`, rebuild EXIT=0 and
+  `ctest -R DawProjectInterchangeRoundTripTest` EXIT=8
+  (`test-3-reverted.log`: `audioClipsSkipped` actual 2, expected 1); with the
+  fix re-applied, rebuild EXIT=0 and the same ctest EXIT=0
+  (`test-4-restored.log`). The first RED run before any fix also failed the
+  same way (`test-1-red.log`, EXIT=8) while the other 70 tests passed.
+- **The test is deterministic: no wall-clock timing, sleeps or races.** The
+  test feeds eight fixed inline XML documents to `dawProjectModelFromXml` and
+  asserts the loss counts in the returned report; there is no timing, waiting
+  or threading involved — the seam is the pure XML-to-model reader function
+  itself, with all values written literally in the test table.
+- **The fix is at the cause and complete: every caller and sibling checked.**
+  The only counting sites for these two fields are this reader
+  (`DawProjectReadTracks.cpp:251-260` after the fix) and the session writer
+  (`DawProjectSession.cpp:445,447`), which already counts each session clip
+  once by track type; a search over `src/core/DawProject*.cpp` for
+  `clip.name.isEmpty` / the increment sites confirmed no other reader path
+  classified by name (the remaining `name.isEmpty()` in `DawProjectWrite.cpp`
+  only decides whether to write a `name` attribute). The fallback for a
+  contentless clip deliberately mirrors the session writer's sample-track rule.
+- **No collateral damage.** No limit or check was added and no format, save or
+  load behaviour changed besides the two loss counters: notes clips are still
+  kept, contentless positive-duration clips are still counted once (the
+  pre-existing `automationClipsSkipped == 1` case still passes), and old
+  documents load identically. Evidence: the full
+  `DawProjectInterchangeRoundTripTest` binary (71 tests) passes with the fix
+  (`test-4-restored.log` EXIT=0), the `ctest -R DawProject` family passes 3/3
+  (`test-6-family.log` EXIT=0), `zene` rebuilds (EXIT=0), and
+  `feature_check.py` passes with no new complexity/file-length item (EXIT=0).
+  Nothing new runs on the audio thread (import-time XML parsing only, no
+  allocation/locking/logging added) and no control command or undo step changed.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable — the verdict is
+  FIXED; the defect was reproduced on this branch before the fix (RED evidence
+  above), so neither alternative verdict applies.
 
 ## Other findings
 
