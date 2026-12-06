@@ -92,9 +92,10 @@ again when the step runs. Nothing in this family keeps a `MixerChannel*` or a mo
 `tests/src/core/MixerChannelPanTest.cpp`: `aRemovedChannelsPanCheckpointResolvesToNothing` (new slot,
 appended last). It drives the finding's own sequence through the real commands on a live engine -
 `mixer.set_pan` on a channel, `mixer.remove_channel` on it, then one undo - and asserts the two facts the
-verdict rests on: the removed channel's pan (and, by construction, fader) id resolves to `nullptr` in the
-journal after being verified non-null while the channel lived, so the check is not vacuous; and
-`control.undo` refuses the irreversible removal typed instead of unwinding an older step. It is a
+verdict rests on: the removed channel's pan-model id resolves to `nullptr` in the journal after being
+verified non-null while the channel lived, so the check is not vacuous (the fader model of the same channel
+takes the same destructor path - measured for the fader id by the probe above, `journallingObject(8414655) =
+nullptr`); and `control.undo` refuses the irreversible removal typed instead of unwinding an older step. It is a
 **characterisation test for the verdict, not a regression test**: there is no product change, so it passes
 before and after - nothing is claimed that a reversed patch could fail.
 
@@ -124,6 +125,9 @@ branch tip again (`git diff HEAD~1 -- tests/src/core/MixerToolsTest.cpp` is empt
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (after the move) | `gates-2.log` | 0 (8/8 PASS) |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-44` (after the move) | `submit-2.log` | 0 (`RESULT: PASS - submit`) |
 | `git status --porcelain` (after the commits of the test and this report) | `status-1.log`, `status-2.log` | 0, no output - tree clean |
+
+The completion check was run once per commit that changed the report; its newest log in this folder is the
+one after the last commit, always `RESULT: PASS - submit`, exit 0.
 
 Why `ctest -R Mixer` exited 8 and why it is not a regression: this build tree has only `zene` and the test
 targets I built, so 24 of the 26 matching tests are `***Not Run` ("Could not find executable
