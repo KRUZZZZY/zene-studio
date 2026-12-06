@@ -35,16 +35,16 @@ it changes `src/core/ControlServerWin32.cpp`, `include/ControlServer.h` and
 
 HEAD (`src/core/ControlServerWin32.cpp`, read this session):
 
-- `:381-393` `reapWin32ClientThreads()` walks the list and, for each entry whose
+- `:381-394` `reapWin32ClientThreads()` walks the list and, for each entry whose
   `finished` flag is set, calls `thread.join()` and `m_win32ClientThreads.erase(worker)`.
 - `:473` the acceptor calls `reapWin32ClientThreads()` before applying the cap, so a
   disconnected client frees its slot and its thread resources on the next connection.
 - `:474-478` `if (m_win32ClientThreads.size() >= MaxClients)` disconnects and closes the
   just-accepted pipe and `continue`s; no worker, no thread, no buffer is created.
-- `:484-491` is the only worker creation site. Its body runs `win32ClientLoop(pipe)` and
+- `:484-489` is the only worker creation site. Its body runs `win32ClientLoop(pipe)` and
   then `worker->finished.store(true, std::memory_order_release)` (`:488`), which is what the
   reaper looks at.
-- `:678` `closeWin32()` and `:696-701` join the acceptor first and then every worker still
+- `:678` `closeWin32()` and `:696-700` join the acceptor first and then every worker still
   present, before clearing the list, so shutdown is the last resort, not the only cleanup.
 - `include/ControlServer.h:271-275` defines `Win32ClientWorker { std::thread thread;
   std::atomic<bool> finished; }`; `:279` holds them by `std::unique_ptr` so the vector's
@@ -115,14 +115,14 @@ and ancestry above, which is what this verdict needs.
 
 - **Normal path** — one worker per accepted connection, up to 64. Each worker sets
   `finished` when its loop returns (`ControlServerWin32.cpp:488`); the next accept joins and
-  erases it (`:381-393`, called at `:473`).
+  erases it (`:381-394`, called at `:473`).
 - **Failure path** — `CreateNamedPipeW` failure stops the acceptor and logs; it creates no
   worker, so it adds nothing to the list.
 - **Exhaustion path** — at 64 entries the 65th connection is disconnected and closed before
   a worker exists (`:474-478`); the reaper runs before the cap check, so a finished entry
   frees its slot first.
 - **Reconfiguration path** — the acceptor is the only writer of the list and the only
-  reaper; `closeWin32()` joins it before touching the workers (`:678`, `:696-701`), and a
+  reaper; `closeWin32()` joins it before touching the workers (`:678`, `:696-700`), and a
   retried `listen()` calls `close()` first, so the list is never mutated by two threads.
 - **Audio thread** — untouched. This lane changes no product file, and the control
   transport never runs on the audio thread.
@@ -142,15 +142,15 @@ and ancestry above, which is what this verdict needs.
    observe slot reuse after a disconnect; that is code from `3ef17ccc32`, not this lane,
    and it does not execute here.
 3. *The fix is at the cause and complete: every caller and sibling was checked.* — One
-   creation site (`:484-491`), one non-shutdown removal (`:381-393`), one caller of it
-   (`:473`), and shutdown (`:696-701`). The POSIX sibling (`ControlServer.cpp:191`, `:220`)
+   creation site (`:484-489`), one non-shutdown removal (`:381-394`), one caller of it
+   (`:473`), and shutdown (`:696-700`). The POSIX sibling (`ControlServer.cpp:191`, `:220`)
    uses the same `MaxClients` value (`include/ControlServer.h:104`), so both platforms agree.
    No code uses `m_win32ClientThreads` outside the acceptor, the reaper and `closeWin32()`.
 4. *No collateral damage.* — The commit adds this report only; no product file changes, no
    limit is added or moved, and saved projects and session data are untouched.
 5. *ALREADY-FIXED evidence (file:line).* — `src/core/ControlServerWin32.cpp:473` (reap
-   before the cap), `:381-393` (join and erase), `:484-491` (only creation, `finished` set at
-   `:488`), `:696-701` (shutdown joins), `include/ControlServer.h:104` (`MaxClients = 64`),
+   before the cap), `:381-394` (join and erase), `:484-489` (only creation, `finished` set at
+   `:488`), `:696-700` (shutdown joins), `include/ControlServer.h:104` (`MaxClients = 64`),
    `:271-279` (worker type and list), and the pre-fix line
    `3ef17ccc32^:src/core/ControlServerWin32.cpp:351` the finding quotes, plus
    `git merge-base --is-ancestor 3ef17ccc32 HEAD` → 0.
