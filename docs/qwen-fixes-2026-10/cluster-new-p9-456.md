@@ -150,6 +150,13 @@ voices the values written are the same values as before (the same panning and co
 same detuning and microtuner offset), and the only behaviour that changed is that the update is
 skipped when the requested pitch did not change, which writes the identical value anyway.
 
+Checked, and one thing not run: `tests/reference/ORIGIN.tsv` keeps the base-commit copies of
+`plugins/Sf2Player/*` for provenance and they are untouched, and no `partc_ref_sf2player` target
+is configured in this build tree (`build/tests/CMakeFiles` lists 129 `partc_ref_*` targets, none
+of them SF2), so `PluginPortsMigrationTest` — the sample-exact comparison harness — does not
+build or compare this plugin and was not run for this fix. The evidence for the area is the SF2
+family above (`Sf2PlayerRealtimeTest`, `Sf2PlayerNoteVoiceTest`), both run and passing.
+
 **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
 contract that shows it.** Not applicable: the verdict is FIXED, with the RED evidence above.
 
