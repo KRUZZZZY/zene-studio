@@ -440,6 +440,18 @@ GATES_EXIT=0
   MIDI; `receivesMidi()` is only true after a prepare, so it cannot be used to widen the
   check without flagging every unprepared plug-in.
 
+## Reviewer housekeeping (round 2)
+
+- The untracked `Testing/` directory the review saw is not in the worktree's `git status`
+  now, and nothing this session removed or added anything under it or under `build/` except
+  build outputs; no `git clean`, no deletions.
+- Every log of this round is in the designated folder
+  `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-199.r2/logs/` (writable here):
+  `build-1-red.log` .. `build-5-green-restored.log`, `test-2-red.log` ..
+  `test-9-family.log`, `4b-apply-reverse.log`, `4b-apply-forward.log`, `fix.patch`,
+  `gates-feature-check.log`, `gates-feature-check-2.log`, `submit-check-1.log`,
+  `proof.json`.
+
 ## Self-check
 
 - **The verdict is REAL, with code that shows it.** `include/Instrument.h:259-262` states the
