@@ -142,6 +142,10 @@ be newly rejected; the recovery size limits are untouched. The one pre-existing 
 `unreadableNewFileIsPreservedNotDeleted` (root can read the file) did not trigger in this run
 (`0 skipped` in `test-6-green.log`).
 
+**Not a claim-only closure.** The verdict is FIXED and the product change is in this commit, so the
+ALREADY-FIXED / FALSE-POSITIVE evidence item does not apply; the code citations above are the evidence
+for the fix itself.
+
 **The verdict is FIXED, not a claim.** The code above is the fix and the red/green pair is its proof; no
 "already fixed" claim is made.
 
