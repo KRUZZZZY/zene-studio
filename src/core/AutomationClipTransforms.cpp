@@ -464,6 +464,24 @@ float AutomationClip::bendValueAt(timeMap::const_iterator v, std::int64_t offset
 	return static_cast<float>(OUTVAL(v) + (INVAL(next) - OUTVAL(v)) * shaped);
 }
 
+/*! cluster new-p15-21: the rate a Bend segment's value changes at (curve units per tick) - the
+ *  derivative of the shaped() term bendValueAt() scales the segment's rise by. A caller that has to
+ *  re-anchor a truncated Bend segment at a tick needs it to keep the shape it cut through. Past the
+ *  segment's end (t = 1 with a negative bend) the shaped term rises without bound; there the slope is
+ *  reported as 0 rather than as an infinity that no tangent could carry. */
+float AutomationClip::bendSlopeAt(timeMap::const_iterator v, std::int64_t offset) const
+{
+	const auto next = std::next(v);
+	const std::int64_t tickSpan = std::max<std::int64_t>(1, static_cast<std::int64_t>(POS(next)) - POS(v));
+	const double t = std::clamp(static_cast<double>(offset) / tickSpan, 0.0, 1.0);
+	const double bend = v.value().bend();
+	const double shapedSlope = bend >= 0.0
+		? (1.0 + 4.0 * bend) * std::pow(t, 4.0 * bend)
+		: (1.0 - 4.0 * bend) * std::pow(1.0 - t, -4.0 * bend);
+	const double slope = (INVAL(next) - OUTVAL(v)) / static_cast<double>(tickSpan) * shapedSlope;
+	return std::isfinite(slope) ? static_cast<float>(slope) : 0.f;
+}
+
 int AutomationClip::thin(float tolerance)
 {
 	QMutexLocker m(&m_clipMutex);

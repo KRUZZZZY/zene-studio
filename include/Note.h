@@ -410,12 +410,21 @@ public:
 	 *  share one curve: the left half replays it from the original start and the right half would too,
 	 *  starting the curve again at the cut instead of carrying on from the value it had there.
 	 *
-	 *  This note keeps the part that plays before the cut - a point at or after it is dropped, and the
-	 *  segment that ran past it is closed with the value the curve had at the cut, so the half plays
-	 *  exactly what the whole note played before it - and @a right, the half that starts at the cut,
-	 *  gets the value the curve has there plus every later point moved back to its own start. A note
-	 *  with no curve, and a cut at or before its start, are left alone. Control thread only: it builds
-	 *  and edits curve points, which allocates. */
+	 *  Both halves therefore come out of ONE reading of the curve (AutomationClip::sampleAt /
+	 *  sampleBefore: the value at the cut and the rate it is climbing there):
+	 *
+	 *  - the left half keeps the points before the cut, closed with a point at the cut that pins the value
+	 *    it had reached and carries that rate, so its last segment keeps the shape it was cut through;
+	 *  - the right half - @a right, the half that starts at the cut - keeps every later point, moved back
+	 *    to its own start, and opens on a point with the same value and rate, in the shape of the segment
+	 *    the cut fell in. Its progression type and tension come across too, so a Discrete curve still
+	 *    holds and a cubic one still curves.
+	 *
+	 *  A cut before the curve's FIRST point opens the right half with no point at all: the half holds the
+	 *  initial value the whole note held there until the curve begins, instead of ramping up to the
+	 *  shifted first point. A cut after its last point opens it on the value the curve holds. A note with
+	 *  no curve, and a cut at or before its start, are left alone. Control thread only: it builds and
+	 *  edits curve points, which allocates. */
 	void splitDetuning( tick_t cutTick, Note& right );
 
 

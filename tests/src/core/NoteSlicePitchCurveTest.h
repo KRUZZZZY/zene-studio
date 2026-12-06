@@ -37,8 +37,44 @@
  *  before QTEST_MAIN - the companion-file shape cluster new-p12-223 used for the same reason.
  */
 
+#include <cmath>
+#include <vector>
+
+#include "AutomationClip.h"
+#include "DetuningHelper.h"
+
 namespace slicecurve
 {
+
+//! The value @a note's pitch curve reads at @a tick of its own start - what playback reads (the play
+//! handle asks the same AutomationClip::valueAt).
+inline float valueAt(const Note* note, int tick)
+{
+	return note->detuning()->automationClip()->valueAt(TimePos(tick));
+}
+
+//! @a note's pitch curve at every tick of [0, @a length) - the shape, not just its points.
+inline std::vector<float> samples(const Note* note, int length)
+{
+	std::vector<float> out;
+	out.reserve(static_cast<std::size_t>(length));
+	for (int tick = 0; tick < length; ++tick) { out.push_back(valueAt(note, tick)); }
+	return out;
+}
+
+/*! @a note's curve at its own tick 0..@a count-1 must match what the whole note read from @a from on.
+ *  Every tick is compared, not just the points, so a ramp where the curve held - or a hold where it
+ *  ramped - cannot pass: that is exactly what a slice used to do to the segment it cut through. */
+inline void checkCurve(const char* what, const Note* note, int from, int count, const std::vector<float>& reference)
+{
+	for (int tick = 0; tick < count; ++tick)
+	{
+		const float expected = reference[static_cast<std::size_t>(from + tick)];
+		const float actual = valueAt(note, tick);
+		QVERIFY2(std::abs(actual - expected) < 1e-3f, qPrintable(QStringLiteral("%1 reads %2 at its tick %3, the "
+			"whole note read %4 there").arg(QLatin1String(what)).arg(actual).arg(tick).arg(expected)));
+	}
+}
 
 //! Give @a note the pitch curve @a points (tick from its start, semitones), through the command.
 inline void setCurve(MidiClip* clip, Note* note, std::initializer_list<std::pair<int, double>> points)
@@ -120,4 +156,60 @@ void NoteEditingCommandsTest::theKnifeCutSplitsThePitchCurveToo()
 		(QStringList{QStringLiteral("0@0.000"), QStringLiteral("24@2.000")}));
 	QCOMPARE(slicecurve::curveOf(m_clip, noteAtStart(24, 61)),
 		(QStringList{QStringLiteral("0@2.000"), QStringLiteral("72@8.000")}));
+}
+
+/*! A cut BEFORE the curve's first point: the whole note held the initial value (0) until its first point
+ *  and then stepped to it, so the half that starts at the cut must hold it too. A point put at its tick 0
+ *  with that value - the round-1 shape of this fix - ramps up to the first point instead. */
+void NoteEditingCommandsTest::aCutBeforeTheCurveStartsHoldsTheInitialValue()
+{
+	freshClip({Note(TimePos(96), TimePos(0), 60)});
+	Note* whole = m_clip->notes().front();
+	slicecurve::setCurve(m_clip, whole, {{24, 6.0}, {72, 3.0}});
+	// A curve loaded from a project can begin at any tick: drop the point addObject() seeds at tick 0, so
+	// the curve's first point really is the one at 24.
+	whole->detuning()->automationClip()->removeNode(TimePos(0));
+	const std::vector<float> before = slicecurve::samples(whole, 96);
+	QCOMPARE(before[0], before[23]);    // held, not ramping, right up to the first point
+	QVERIFY(before[24] != before[23]);  // and stepped to it
+	ok(QStringLiteral("note.slice"), {{QStringLiteral("clip"), clip()}, {QStringLiteral("at"), 12},
+		{QStringLiteral("notes"), QJsonArray{control::noteIdOf(whole)}}});
+	slicecurve::checkCurve("the left half", noteAtStart(0, 60), 0, 12, before);
+	slicecurve::checkCurve("the right half", noteAtStart(12, 60), 12, 84, before);
+}
+
+/*! A Hold (Discrete) curve keeps its value until the next point. Both halves must stay Discrete: the cut
+ *  puts a linear point at the cut and a fresh right curve defaults to Linear, so a slice used to turn a
+ *  held 4 into a ramp towards 6. */
+void NoteEditingCommandsTest::aHoldCurveKeepsHoldingOnBothSidesOfTheCut()
+{
+	freshClip({Note(TimePos(96), TimePos(0), 60)});
+	Note* whole = m_clip->notes().front();
+	slicecurve::setCurve(m_clip, whole, {{0, 4.0}, {48, 6.0}});
+	whole->detuning()->automationClip()->setProgressionType(AutomationClip::ProgressionType::Discrete);
+	const std::vector<float> before = slicecurve::samples(whole, 96);
+	QCOMPARE(before[0], 4.f);
+	QCOMPARE(before[47], 4.f);
+	QCOMPARE(before[48], 6.f);
+	ok(QStringLiteral("note.slice"), {{QStringLiteral("clip"), clip()}, {QStringLiteral("at"), 24},
+		{QStringLiteral("notes"), QJsonArray{control::noteIdOf(whole)}}});
+	slicecurve::checkCurve("the left half", noteAtStart(0, 60), 0, 24, before);
+	slicecurve::checkCurve("the right half", noteAtStart(24, 60), 24, 72, before);
+}
+
+/*! A cubic Hermite curve is a spline, so cutting through a segment has to re-anchor that segment's shape:
+ *  the value AND the rate at the cut, on both halves, keeping the cubic progression. A fresh Linear right
+ *  curve, and a cut point with no tangent, both bend the notes audibly away from what the whole note read. */
+void NoteEditingCommandsTest::aCubicCurveKeepsItsShapeOnBothSidesOfTheCut()
+{
+	freshClip({Note(TimePos(96), TimePos(0), 60)});
+	Note* whole = m_clip->notes().front();
+	slicecurve::setCurve(m_clip, whole, {{0, 0.0}, {24, 6.0}, {48, 0.0}, {72, 4.0}});
+	whole->detuning()->automationClip()->setProgressionType(AutomationClip::ProgressionType::CubicHermite);
+	const std::vector<float> before = slicecurve::samples(whole, 96);
+	QVERIFY2(before[12] > before[6], "the fixture is not a curve");  // a spline, not a straight line
+	ok(QStringLiteral("note.slice"), {{QStringLiteral("clip"), clip()}, {QStringLiteral("at"), 12},
+		{QStringLiteral("notes"), QJsonArray{control::noteIdOf(whole)}}});
+	slicecurve::checkCurve("the left half", noteAtStart(0, 60), 0, 12, before);
+	slicecurve::checkCurve("the right half", noteAtStart(12, 60), 12, 84, before);
 }
