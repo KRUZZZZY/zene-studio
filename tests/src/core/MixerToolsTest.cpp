@@ -593,40 +593,6 @@ private slots:
 		QCOMPARE(options.crossfader(), -0.5f);
 		QCOMPARE(selected->m_crossfadeSideModel.value(), 1);
 	}
-
-	//! cluster new-p9-44: a fader checkpoint cannot outlive the channel that owns it. The journal holds a
-	//! checkpoint as the model's ID plus its serialised XML (ProjectJournal.h, SavedObject), never as a
-	//! pointer, and the model's destructor releases that ID (JournallingObject.cpp, freeID). So deleting the
-	//! channel makes the recorded ID resolve to nothing - and the earlier fader change cannot be replayed
-	//! onto a freed model behind the caller's back: mixer.remove_channel is irreversible, and control.undo
-	//! refuses it typed instead of unwinding an older step.
-	void aRemovedChannelsFaderCheckpointResolvesToNothing()
-	{
-		Engine::getSong()->clearProject();
-		Mixer* mixer = Engine::mixer();
-		while (static_cast<int>(mixer->numChannels()) < 3) { mixer->createChannel(); }
-		ProjectJournal* journal = Engine::projectJournal();
-		journal->clearJournal();
-
-		// An edit on the fader of a channel that is then removed - the finding's "change a channel model".
-		const int victim = static_cast<int>(mixer->createChannel());
-		const QString victimId = control::channelIdOf(mixer->mixerChannel(victim));
-		const jo_id_t fader = mixer->mixerChannel(victim)->m_volumeModel.id();
-		QVERIFY(run(QStringLiteral("mixer.set_volume"),
-			{{QStringLiteral("channel"), victimId}, {QStringLiteral("volume"), 0.5}}).ok);
-		// Registered while it lives: the check below is not vacuous.
-		QVERIFY(journal->journallingObject(fader) != nullptr);
-		QVERIFY(journal->canUndo());
-
-		QVERIFY(run(QStringLiteral("mixer.remove_channel"), {{QStringLiteral("channel"), victimId}}).ok);
-
-		QVERIFY2(journal->journallingObject(fader) == nullptr,
-			"the journal still resolves a deleted channel's fader id to an object");
-		// One Ctrl+Z's worth of undo, on the command path: a typed refusal, never an older step.
-		const ControlResult refused = run(QStringLiteral("control.undo"));
-		QVERIFY2(!refused.ok, "control.undo claimed an inverse for an irreversible channel removal");
-		QVERIFY(refused.errorKind == ControlErrorKind::Irreversible);
-	}
 };
 
 QTEST_MAIN(MixerToolsTest)

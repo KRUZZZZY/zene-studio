@@ -89,13 +89,20 @@ again when the step runs. Nothing in this family keeps a `MixerChannel*` or a mo
 
 ## The committed test
 
-`tests/src/core/MixerToolsTest.cpp`: `aRemovedChannelsFaderCheckpointResolvesToNothing` (new slot, appended
-last). It drives the finding's own sequence through the real commands on a live engine and asserts the two
-facts the verdict rests on: the removed channel's fader id resolves to `nullptr` in the journal (after being
-verified non-null while the channel lived, so the check is not vacuous), and `control.undo` refuses the
-irreversible removal typed instead of unwinding an older step. It is a **characterisation test for the
-verdict, not a regression test**: there is no product change, so it passes before and after - nothing is
-claimed that a reversed patch could fail.
+`tests/src/core/MixerChannelPanTest.cpp`: `aRemovedChannelsPanCheckpointResolvesToNothing` (new slot,
+appended last). It drives the finding's own sequence through the real commands on a live engine -
+`mixer.set_pan` on a channel, `mixer.remove_channel` on it, then one undo - and asserts the two facts the
+verdict rests on: the removed channel's pan (and, by construction, fader) id resolves to `nullptr` in the
+journal after being verified non-null while the channel lived, so the check is not vacuous; and
+`control.undo` refuses the irreversible removal typed instead of unwinding an older step. It is a
+**characterisation test for the verdict, not a regression test**: there is no product change, so it passes
+before and after - nothing is claimed that a reversed patch could fail.
+
+The slot was first written in `tests/src/core/MixerToolsTest.cpp` (`test-3-newslot.log`) and moved here when
+the file-length gate flagged that file at 521 code lines: `submit-1.log` records `FAIL file-length - NEW: new
+file over 500 lines: tests/src/core/MixerToolsTest.cpp (521)`. `MixerToolsTest.cpp` is byte-identical to the
+branch tip again (`git diff HEAD~1 -- tests/src/core/MixerToolsTest.cpp` is empty), and the gate is green in
+`gates-2.log`. No gate, limit or baseline was touched.
 
 ## Commands and exit codes (copied from the logs in the run's log folder)
 
@@ -103,27 +110,34 @@ claimed that a reversed patch could fail.
 | --- | --- | --- |
 | `cmake --build build --target MixerToolsTest -j4` (temporary probe) | `build-1-experiment.log` | 0 |
 | `cd build/tests && ./MixerToolsTest experimentRemovedChannelCheckpoint` | `test-1-experiment.log` | 0 |
-| `cmake --build build --target MixerToolsTest -j4` (committed test) | `build-2-test.log` | 0 |
+| `cmake --build build --target MixerToolsTest -j4` (test, first home) | `build-2-test.log` | 0 |
 | `cd build/tests && ctest -R MixerTools --output-on-failure` | `test-2-mixertools.log` | 0 |
 | `cd build/tests && ./MixerToolsTest aRemovedChannelsFaderCheckpointResolvesToNothing` | `test-3-newslot.log` | 0 |
 | `cd build/tests && ctest -R Mixer` | `test-4-mixer-family.log` | 8 - see below |
 | `cmake --build build --target MixerChannelPanTest MixerListenTest MixerAdjustGainTest MixerOrderByTracksTest -j4` | `build-3-family.log` | 0 |
 | `cd build/tests && ctest -R "MixerToolsTest\|MixerChannelPanTest\|MixerListenTest\|MixerAdjustGainTest\|MixerOrderByTracksTest" --output-on-failure` | `test-5-family.log` | 0 (5/5 passed) |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 (8/8 PASS) |
+| `cmake --build build --target MixerChannelPanTest MixerToolsTest -j4` (test moved) | `build-4-moved.log` | 0 |
+| `cd build/tests && ctest -R "MixerToolsTest\|MixerChannelPanTest\|MixerListenTest\|MixerAdjustGainTest\|MixerOrderByTracksTest" --output-on-failure` | `test-6-family-moved.log` | 0 (5/5 passed) |
+| `cd build/tests && ./MixerChannelPanTest aRemovedChannelsPanCheckpointResolvesToNothing` | `test-7-panslot.log` | 0 (`PASS`, 3 passed / 0 failed) |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (first run, before the move) | `gates-1.log` | 0 (8/8 PASS) |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-44` (first run) | `submit-1.log` | 1 - the file-length FAIL quoted above |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (after the move) | `gates-2.log` | 0 (8/8 PASS) |
 
 Why `ctest -R Mixer` exited 8 and why it is not a regression: this build tree has only `zene` and the test
 targets I built, so 24 of the 26 matching tests are `***Not Run` ("Could not find executable
 …/build/tests/MixerBusFreezeTest"), and the two that exist ran and passed (`MixerFadersPortability`).
 `test-4-mixer-family.log` names all 24. After building the four mixer tests this finding touches, the same
-selection passes 5/5 (`test-5-family.log`, exit 0), including `MixerListenTest`, whose own
-`aSendPanUndoFollowsItsChannelsThroughAReorder` already covers "send pan -> delete the channel -> undo".
+selection passes 5/5 (`test-5-family.log`, `test-6-family-moved.log`, exit 0), including `MixerListenTest`,
+whose own `aSendPanUndoFollowsItsChannelsThroughAReorder` already covers "send pan -> delete the channel ->
+undo".
 
 ## Self-check
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it"** - not applicable and
    said so plainly: the verdict is FALSE-POSITIVE, there is **no product change** (`git diff` for
    `src/`, `include/`, `plugins/` is empty), so step 4b cannot produce a red/green pair. The committed test
-   is a characterisation test; it passed before any edit and passes now (`test-3-newslot.log`, exit 0).
+   is a characterisation test; it passed the first time it was run, in either home
+   (`test-3-newslot.log`, `test-7-panslot.log`, both exit 0).
 2. **"The test is deterministic"** - no clock, no sleep, no thread. It drives commands on the engine's UI
    thread (`ControlRegistry::setReady(true)` in `initTestCase`) and asserts values: an id that was non-null
    becomes null, and a command's typed refusal. No injected timestamp is needed because nothing is timed.
