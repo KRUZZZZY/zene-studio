@@ -41,13 +41,30 @@ public:
 	void * alloc();
 	void free( void * ptr );
 
+	//! Two-phase free for a caller that has to run the block's destructor.
+	//! claimFree() validates the pointer and claims the block for the caller;
+	//! finishFree() returns it to alloc() after the destructor ran. A claimed
+	//! block is not allocatable until it is finished, so no alloc() can
+	//! construct over an object that is still being destroyed. claimFree()
+	//! answers false - and changes nothing - for a pointer that is not one of
+	//! this pool's blocks, for a block that is not in use, and for a block whose
+	//! free is already in progress; a duplicate free therefore never reaches a
+	//! destructor.
+	bool claimFree( void * ptr );
+	void finishFree( void * ptr );
+
 
 private:
+	//! Index of the block ptr addresses, or false when ptr is not one of them.
+	bool blockIndex( const void * ptr, size_t & index ) const;
+
 	char * m_pool;
 	size_t m_capacity;
 	size_t m_elementSize;
 
 	std::atomic_int * m_freeState;
+	//! Blocks claimed by claimFree() whose finishFree() has not run yet.
+	std::atomic_int * m_claimState;
 	size_t m_freeStateSets;
 
 	std::atomic_size_t m_available;
@@ -77,6 +94,16 @@ public:
 	void free( T * ptr )
 	{
 		LocklessAllocator::free( ptr );
+	}
+
+	bool claimFree( T * ptr )
+	{
+		return LocklessAllocator::claimFree( ptr );
+	}
+
+	void finishFree( T * ptr )
+	{
+		LocklessAllocator::finishFree( ptr );
 	}
 
 } ;

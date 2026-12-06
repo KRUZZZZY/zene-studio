@@ -80,6 +80,9 @@ LocklessAllocator::LocklessAllocator( size_t nmemb, size_t size )
 	m_freeState = new std::atomic_int[m_freeStateSets];
 	std::fill(m_freeState, m_freeState + m_freeStateSets, 0);
 
+	m_claimState = new std::atomic_int[m_freeStateSets];
+	std::fill(m_claimState, m_claimState + m_freeStateSets, 0);
+
 	m_available = m_capacity;
 	m_startIndex = 0;
 }
@@ -97,6 +100,7 @@ LocklessAllocator::~LocklessAllocator()
 
 	delete[] m_pool;
 	delete[] m_freeState;
+	delete[] m_claimState;
 }
 
 
@@ -158,28 +162,84 @@ void * LocklessAllocator::alloc()
 
 void LocklessAllocator::free( void * ptr )
 {
-	ptrdiff_t diff = (char *)ptr - m_pool;
-	if( diff < 0 || diff % m_elementSize )
+	size_t offset = 0;
+	if( !blockIndex( ptr, offset ) )
 	{
-invalid:
 		fprintf( stderr, "LocklessAllocator: Invalid pointer\n" );
 		return;
-	}
-	size_t offset = diff / m_elementSize;
-	if( offset >= m_capacity )
-	{
-		goto invalid;
 	}
 	size_t set = offset / SIZEOF_SET;
 	int bit = offset % SIZEOF_SET;
 	int mask = 1 << bit;
-	int prevState = m_freeState[set].fetch_and(~mask);
-	if ( !( prevState & mask ) )
+	if ( !( m_freeState[set].fetch_and(~mask) & mask ) )
 	{
 		fprintf( stderr, "LocklessAllocator: Block not in use\n" );
 		return;
 	}
 	++m_available;
+}
+
+
+// A free that has to destroy the block's object first runs in two steps, so the
+// destructor only ever sees a block this caller owns and the block cannot be
+// handed to alloc() while that destructor runs: claimFree() takes the claim,
+// the caller destroys, finishFree() returns the block. The in-use bit stays set
+// until finishFree(), which is what keeps alloc() away from a block whose
+// object is still being destroyed.
+bool LocklessAllocator::claimFree( void * ptr )
+{
+	size_t offset = 0;
+	if( !blockIndex( ptr, offset ) )
+	{
+		fprintf( stderr, "LocklessAllocator: Invalid pointer\n" );
+		return false;
+	}
+	size_t set = offset / SIZEOF_SET;
+	int mask = 1 << ( offset % SIZEOF_SET );
+	if ( m_claimState[set].fetch_or(mask) & mask )
+	{
+		// Another free of this block is still destroying its object.
+		return false;
+	}
+	if ( !( m_freeState[set].load() & mask ) )
+	{
+		m_claimState[set].fetch_and(~mask);
+		fprintf( stderr, "LocklessAllocator: Block not in use\n" );
+		return false;
+	}
+	return true;
+}
+
+
+void LocklessAllocator::finishFree( void * ptr )
+{
+	size_t offset = 0;
+	if( !blockIndex( ptr, offset ) )
+	{
+		return;
+	}
+	size_t set = offset / SIZEOF_SET;
+	int mask = 1 << ( offset % SIZEOF_SET );
+	m_freeState[set].fetch_and(~mask);
+	++m_available;
+	m_claimState[set].fetch_and(~mask);
+}
+
+
+bool LocklessAllocator::blockIndex( const void * ptr, size_t & index ) const
+{
+	ptrdiff_t diff = (const char *)ptr - m_pool;
+	if( diff < 0 || diff % (ptrdiff_t)m_elementSize )
+	{
+		return false;
+	}
+	size_t offset = (size_t)diff / m_elementSize;
+	if( offset >= m_capacity )
+	{
+		return false;
+	}
+	index = offset;
+	return true;
 }
 
 

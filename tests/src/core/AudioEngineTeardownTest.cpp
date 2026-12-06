@@ -424,6 +424,39 @@ private slots:
 		list.free(reused);
 	}
 
+	//! A duplicate free must be rejected BEFORE the element's destructor runs
+	//! again. The allocator recognised the duplicate, but only after
+	//! LocklessList::free had already destroyed an element whose lifetime ended
+	//! on the first free, so a non-trivial value was destroyed twice.
+	void locklessListRejectsADuplicateFreeWithoutDestroyingAgain()
+	{
+		LifetimeProbe::reset();
+		lmms::LocklessList<LifetimeProbe> list(1);
+		LifetimeProbe source{42};
+		list.push(source);
+		auto* element = list.popList();
+		QVERIFY(element != nullptr);
+
+		const int destructionsAfterPush = LifetimeProbe::destructions;
+		list.free(element);
+		QCOMPARE(LifetimeProbe::destructions, destructionsAfterPush + 1);
+
+		list.free(element);
+		QCOMPARE(LifetimeProbe::destructions, destructionsAfterPush + 1);
+
+		// The rejected free must not keep the block claimed: the slot is
+		// reusable and freeing the reused slot destroys exactly once.
+		QVERIFY(list.push(LifetimeProbe{7}));
+		auto* reused = list.popList();
+		QVERIFY(reused != nullptr);
+		QVERIFY(reused == element);
+		const int destructionsAfterReuse = LifetimeProbe::destructions;
+		list.free(reused);
+		QCOMPARE(LifetimeProbe::destructions, destructionsAfterReuse + 1);
+		list.free(reused);
+		QCOMPARE(LifetimeProbe::destructions, destructionsAfterReuse + 1);
+	}
+
 	void initTestCase()
 	{
 		Engine::init(true);
