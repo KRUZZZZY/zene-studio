@@ -1131,6 +1131,7 @@ void Sf2Instrument::applyPitchToNoteVoices( Sf2PluginData& note, float pitch ) n
 	fluid_synth_get_voicelist( m_synth, voices, poly, static_cast<int>( note.voiceId ) );
 	for (int i = 0; i < poly && voices[i]; ++i)
 	{
+		if (fluid_voice_get_id(voices[i]) != note.voiceId) { continue; }
 		fluid_voice_gen_set( voices[i], GEN_COARSETUNE,
 			fluid_voice_gen_get( voices[i], GEN_COARSETUNE ) + delta );
 		fluid_voice_update_param( voices[i], GEN_COARSETUNE );
