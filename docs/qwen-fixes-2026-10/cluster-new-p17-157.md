@@ -48,6 +48,7 @@ EXIT=0   (PASS   : SafeStartTest::thePredicateOnlySkipsThirdPartyFiles())
 | `ctest -R 'SafeStart' --output-on-failure` (from `build/tests`) | `logs/test-4.log` | 0 |
 | `./SafeStartTest thePredicateOnlySkipsThirdPartyFiles` (from `build/tests`) | `logs/test-3.log` | 0 |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `logs/gates-1.log` | 0 |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-157` | `logs/submit-1.log` | 0 |
 
 `logs/test-1.log` (EXIT=8) and `logs/test-2.log` (EXIT=8) are kept as the record of the first attempts, where `SafeStartTest`, `SafeStartLoadPathTest` and `SafeStartPromptTest` were reported "Not Run"/absent because those test targets had not been built in this tree yet; the two builds above fixed that, and `logs/test-4.log` is the same `ctest -R SafeStart` command green (4/4).
 
