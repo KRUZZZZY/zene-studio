@@ -53,7 +53,7 @@ change; the first version of this work pushed it to 558 and Gate 7 refused it).
 - `thinningStillThinsADrawnShape` - `thin()` still removes the two collinear samples and the
   remaining segment is still the drawn straight line.
 
-`tests/src/core/AutomationLanesTest.cpp:553` changed one expectation: after undoing
+`tests/src/core/AutomationLanesTest.cpp:554` changed one expectation: after undoing
 `automation.set_curve`, the point returns to the curve the DRAW wrote (`Linear`), not `Clip`. The
 check keeps its exact-value strength and still fails if the undo does not restore the previous curve.
 
@@ -163,7 +163,7 @@ slot fixed it, and the direct run `test-9-direct.log` plus `test-10` are green.
   rewritten, so a Discrete clip's other segments still step. No limit or refusal was added or moved:
   the two guards of `drawShape()` (`end <= start`, `step <= 0`, the `DrawShapeMaxPoints` ceiling)
   still return before the mutex is taken and before the range is cleared, and the fix only writes
-  after them. The one existing test touched (`AutomationLanesTest.cpp:553`) kept its exact-value
+  after them. The one existing test touched (`AutomationLanesTest.cpp:554`) kept its exact-value
   form; no test was skipped, weakened or removed, and no gate limit or baseline was changed.
 - **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code that shows it.** Not applicable -
   the verdict is FIXED. The evidence for REAL is above: `include/AutomationNode.h:190` (the default
