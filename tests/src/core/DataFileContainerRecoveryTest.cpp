@@ -236,6 +236,37 @@ private slots:
 				.arg( report ) ) );
 	}
 
+	void truncatedOwnedContainerIsDiscardedWithReport()
+	{
+		qunsetenv( "ZENE_TEST_SAVE_FAULT" );
+		qunsetenv( "ZENE_TEST_CONTAINER_READ_FAULT" );
+		QTemporaryDir dir;
+		QVERIFY( dir.isValid() );
+		const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
+		const QString temp = target + QStringLiteral( ".zene-new" );
+		DataFile first( DataFile::Type::SongProject );
+		first.content().setAttribute( "s5probe", "old" );
+		QVERIFY( first.writeFile( target ) );
+		const QByteArray original = readBytes( target );
+		QString error;
+		QVERIFY2( writePendingContainer( temp, QStringLiteral( "pending" ), &error ), qPrintable( error ) );
+		const QByteArray whole = readBytes( temp );
+		QVERIFY( projectcontainer::isContainer( whole ) );
+		QVERIFY( writeBytes( temp, whole.left( whole.size() / 2 ) ) );
+		QString report;
+		QString probe;
+		{
+			MessageRecorder recorder;
+			DataFile loaded( target );
+			report = recorder.messages();
+			probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
+		}
+		QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ), qPrintable( report ) );
+		QVERIFY( !QFile::exists( temp ) );
+		QCOMPARE( probe, QStringLiteral( "old" ) );
+		QCOMPARE( readBytes( target ), original );
+	}
+
 	//! The FIRST read of a pending save can fail too: DataFile opens the staged save and
 	//! its read gives back nothing. A file whose read failed was never checked, so
 	//! the recovery must keep it, and adopt it once a read succeeds. Without the

@@ -293,6 +293,8 @@ private slots:
 	//! the parser, so the depth limit cannot be reached through it. It is
 	//! reported and preserved, byte for byte, and the project stands.
 	void aDeeplyNestedNewFileIsNeverParsedAndPreserved();
+	void invalidOwnedDocumentsAreDiscarded_data();
+	void invalidOwnedDocumentsAreDiscarded();
 
 	//! A compressed temp carries its uncompressed size in a 4-byte header, and
 	//! qUncompress allocates EXACTLY what that header claims before it looks at

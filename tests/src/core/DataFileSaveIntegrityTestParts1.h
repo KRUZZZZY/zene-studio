@@ -441,3 +441,44 @@ void DataFileSaveIntegrityTest::aMisnestedNewFileIsPreservedNotDeleted() {
 		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
 			.arg( report ) ) );
 }
+
+void DataFileSaveIntegrityTest::invalidOwnedDocumentsAreDiscarded_data() {
+	QTest::addColumn<QByteArray>( "document" );
+	QTest::newRow( "unrelated" ) << QByteArrayLiteral( "<not-a-project probe=\"unrelated\"/>" );
+	QTest::newRow( "misnested" ) << QByteArrayLiteral(
+		"<zene-project version=\"40\" type=\"song\"><head/><wrapper><song s5probe=\"nested\"/>"
+		"</wrapper></zene-project>" );
+	QTest::newRow( "nested-before-direct" ) << QByteArrayLiteral(
+		"<zene-project version=\"40\" type=\"song\"><head/><wrapper><song s5probe=\"nested\"/>"
+		"</wrapper><song s5probe=\"direct\"/></zene-project>" );
+	QByteArray deep = QByteArrayLiteral( "<zene-project version=\"40\" type=\"song\"><head/><song>" );
+	for( int i = 0; i < MaxProjectXmlDepth + 16; ++i ) { deep += "<x>"; }
+	for( int i = 0; i < MaxProjectXmlDepth + 16; ++i ) { deep += "</x>"; }
+	deep += "</song></zene-project>";
+	QTest::newRow( "too-deep" ) << deep;
+}
+void DataFileSaveIntegrityTest::invalidOwnedDocumentsAreDiscarded() {
+	QFETCH( QByteArray, document );
+	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
+	const QString temp = target + QStringLiteral( ".zene-new" );
+	DataFile first( DataFile::Type::SongProject );
+	first.content().setAttribute( "s5probe", "old" );
+	QVERIFY( first.writeFile( target ) );
+	const QByteArray original = readBytes( target );
+	QVERIFY( writeBytes( temp, document ) );
+	QString report;
+	QString probe;
+	{
+		MessageRecorder recorder;
+		DataFile loaded( target );
+		report = recorder.messages();
+		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
+	}
+	QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ), qPrintable( report ) );
+	QVERIFY( !QFile::exists( temp ) );
+	QCOMPARE( probe, QStringLiteral( "old" ) );
+	QCOMPARE( readBytes( target ), original );
+}
