@@ -841,6 +841,13 @@ src/core/ControlPathRulesTest.cpp
 	# the restore wrote, and leaves a newer file at the path in place. Its own file
 	# so RevisionTimelineTest does not grow past the file-length ratchet.
 	src/core/RevisionRestoreCreatedFileUndoTest.cpp
+	# Luna cluster 5291: a `git` child gets ONE deadline, not one per wait. The
+	# seam supplies the program, the clock and a witness for the budget each wait
+	# is handed, so "a child that spent most of the bound starting" is a number
+	# this test chooses instead of 2.5 s it sleeps for - and the stand-in `git` is
+	# this executable itself, so the case needs neither a repository nor the
+	# machine's git.
+	src/core/RevisionTimelineGitTimeoutTest.cpp
 	# ARCH-4 S1b: the elements a loader did not claim, kept verbatim so that
 	# opening and re-saving cannot destroy them (SPEC-ARCH-4 1.6.1). The
 	# mechanism's own slots are unit-level; the owed proof is the integration
@@ -2907,6 +2914,11 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 
 	target_compile_features(${LMMS_TEST_NAME} PRIVATE cxx_std_20)
+	if(LMMS_TEST_NAME STREQUAL "RevisionTimelineGitTimeoutTest")
+		# The seam it drives (cluster 5291) lives in the timeline's git half,
+		# a src/core header no include/ header names.
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/src/core")
+	endif()
 	if(LMMS_TEST_NAME STREQUAL "PatmanLoadTest")
 		target_sources(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/Patman/Patman.cpp

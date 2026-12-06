@@ -5,6 +5,9 @@
  *
  * Bounded by RevisionTimelineBounds::GitTimeoutMs, because a control handler
  * runs on the UI thread and an unbounded child would stall the whole surface.
+ * ONE deadline covers the whole child: starting it and waiting for it to finish
+ * share that bound instead of each taking a full one (cluster 5291), so no git
+ * command can hold the caller for nearly twice what the bound advertises.
  * Optional in both directions: a machine without git, a project outside any
  * repository, and a command that fails all produce NO entries and a `git` object
  * that says which - a timeline is never failed by its git half.
@@ -35,6 +38,9 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTimeZone>
+
+#include <algorithm>
+#include <chrono>
 
 namespace lmms
 {
@@ -70,7 +76,43 @@ QString gitExecutable()
 	return path;
 }
 
-//! Runs \a args under \a dir, bounded by the shared timeout. False when git is
+//! "Now" on a monotonic clock, in milliseconds: the origin of the ONE deadline a
+//! `git` child gets. Replaceable by the test seam, so a regression test can age
+//! that deadline instead of waiting for it.
+qint64 monotonicNowMs()
+{
+#ifdef LMMS_TESTING
+	if (runHooks().nowMs) { return runHooks().nowMs(); }
+#endif
+	return std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/*! Milliseconds left of the budget that runs until @a deadline, and never more
+ *  than Bounds::GitTimeoutMs: what EACH wait of one child is given, so starting
+ *  the child and waiting for it share a single bound instead of each spending a
+ *  full one (cluster 5291). Zero once the deadline has passed - QProcess reads 0
+ *  as "not at all" - so the child is given up on rather than waited out again. */
+int remainingBudgetMs(const qint64 deadline)
+{
+	const qint64 left = deadline - monotonicNowMs();
+	if (left <= 0) { return 0; }
+	return static_cast<int>(std::min<qint64>(left, Bounds::GitTimeoutMs));
+}
+
+//! One bounded wait on @a process - starting it, or waiting for it to finish -
+//! spending only what is left of @a deadline.
+bool waitWithin(QProcess& process, const qint64 deadline, const bool startup)
+{
+	const int budgetMs = remainingBudgetMs(deadline);
+#ifdef LMMS_TESTING
+	if (runHooks().onWait) { runHooks().onWait(budgetMs, startup); }
+#endif
+	return startup ? process.waitForStarted(budgetMs) : process.waitForFinished(budgetMs);
+}
+
+//! Runs \a args under \a dir, bounded by ONE deadline: startup and execution
+//! share the timeout rather than each taking a full one. False when git is
 //! absent, the command could not start, it timed out, or it exited non-zero -
 //! every one of which means "no git entries" and never "a failed timeline".
 //! \a input, when set, is written to the child's stdin (cat-file's batch modes
@@ -80,17 +122,18 @@ bool runGit(const QString& dir, const QStringList& args, QByteArray* out,
 {
 	const QString git = gitExecutable();
 	if (git.isEmpty()) { return false; }
+	const qint64 deadline = monotonicNowMs() + Bounds::GitTimeoutMs;
 	QProcess process;
 	process.setWorkingDirectory(dir);
 	process.setStandardErrorFile(QProcess::nullDevice());
 	process.start(git, args);
-	if (!process.waitForStarted(Bounds::GitTimeoutMs)) { return false; }
+	if (!waitWithin(process, deadline, true)) { return false; }
 	if (!input.isEmpty())
 	{
 		process.write(input);
 		process.closeWriteChannel();
 	}
-	if (!process.waitForFinished(Bounds::GitTimeoutMs))
+	if (!waitWithin(process, deadline, false))
 	{
 		process.kill();
 		process.waitForFinished();
