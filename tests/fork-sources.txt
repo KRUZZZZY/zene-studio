@@ -3153,6 +3153,7 @@ tests/src/core/StripMeterModeTest.cpp
 tests/src/core/SurroundTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TapTempoTest.cpp
+tests/src/core/TaskCenterCallbackGateTest.cpp
 tests/src/core/TaskCenterOwnerLifetimeTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp

@@ -113,7 +113,7 @@ quint64 TaskCenter::currentGeneration(const void* owner, int localId) const
 	const auto ownerIt = m_generations.find(owner);
 	if (ownerIt == m_generations.end()) { return 0; }
 	const auto taskIt = ownerIt->second.find(localId);
-	return taskIt != ownerIt->second.end() ? taskIt->second.value : 0;
+	return taskIt != ownerIt->second.end() ? taskIt->second : 0;
 }
 
 void TaskCenter::clearGeneration(const void* owner, int localId, quint64 generation)
@@ -122,42 +122,45 @@ void TaskCenter::clearGeneration(const void* owner, int localId, quint64 generat
 	auto ownerIt = m_generations.find(owner);
 	if (ownerIt == m_generations.end()) { return; }
 	auto taskIt = ownerIt->second.find(localId);
-	if (taskIt == ownerIt->second.end() || taskIt->second.value != generation) { return; }
+	if (taskIt == ownerIt->second.end() || taskIt->second != generation) { return; }
 	ownerIt->second.erase(taskIt);
 	if (ownerIt->second.empty()) { m_generations.erase(ownerIt); }
 }
 
 void TaskCenter::retireCallbacks(const void* owner)
 {
-	std::vector<std::shared_ptr<CallbackGate>> gates;
+	std::shared_ptr<CallbackGate> gate;
 	{
 		const std::lock_guard lock(m_generationMutex);
-		const auto ownerIt = m_generations.find(owner);
-		if (ownerIt == m_generations.end()) { return; }
-		gates.reserve(ownerIt->second.size());
-		for (const auto& generation : ownerIt->second)
-		{
-			if (generation.second.gate != nullptr) { gates.push_back(generation.second.gate); }
-		}
+		const auto gateIt = m_gates.find(owner);
+		if (gateIt == m_gates.end()) { return; }
+		gate = gateIt->second;
 	}
-	// The gates are taken outside m_generationMutex: a cancel or probe that is running holds its gate and may report
-	// back to this center, which takes the generation mutex. A gate is held on its own, never together with another.
-	for (const std::shared_ptr<CallbackGate>& gate : gates)
+	if (gate == nullptr) { return; }
+	// Retired while holding it: this waits for a callback of this owner that is running right now - any generation of
+	// it, and one that ended its own task inside itself - and no later one starts. The gate is taken outside
+	// m_generationMutex: that callback may report back to this center, which takes that mutex. Until it is taken out of
+	// the map, a begin() racing this forget() reuses it, and that task's callbacks do not run - the safe direction.
 	{
 		const std::lock_guard<std::recursive_mutex> lock(gate->mutex);
 		gate->retired = true;
 	}
+	const std::lock_guard lock(m_generationMutex);
+	const auto gateIt = m_gates.find(owner);
+	if (gateIt != m_gates.end() && gateIt->second == gate) { m_gates.erase(gateIt); }
 }
 
 TaskToken TaskCenter::begin(const void* owner, int localId, TaskSpec spec)
 {
-	// One gate per generation, made before the entry: forget() finds it here even when this begin is still queued.
-	std::shared_ptr<CallbackGate> gate = std::make_shared<CallbackGate>();
+	std::shared_ptr<CallbackGate> gate;
 	quint64 generation;
 	{
 		std::lock_guard lock(m_generationMutex);
+		std::shared_ptr<CallbackGate>& slot = m_gates[owner];
+		if (slot == nullptr) { slot = std::make_shared<CallbackGate>(); }
+		gate = slot;
 		generation = m_nextGeneration++;
-		m_generations[owner][localId] = Generation{generation, gate};  // the map and this begin share the gate
+		m_generations[owner][localId] = generation;
 	}
 	onMainThread([this, owner, localId, generation, gate, spec = std::move(spec)]() mutable {
 		doBegin(owner, localId, generation, std::move(gate), std::move(spec));
@@ -307,6 +310,20 @@ int TaskCenter::clearFinished()
 	const int removed = static_cast<int>(before - m_entries.size());
 	if (removed > 0) { emit changed(); }
 	return removed;
+}
+
+int TaskCenter::callbacksKeptForTesting(const void* owner) const
+{
+	std::shared_ptr<CallbackGate> gate;
+	{
+		const std::lock_guard lock(m_generationMutex);
+		const auto gateIt = m_gates.find(owner);
+		if (gateIt == m_gates.end()) { return 0; }
+		gate = gateIt->second;
+	}
+	if (gate == nullptr) { return 0; }
+	const std::lock_guard<std::recursive_mutex> lock(gate->mutex);
+	return gate->retired ? 0 : 1;
 }
 
 void TaskCenter::trimFinished()

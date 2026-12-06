@@ -135,26 +135,27 @@ public:
 	//! Forget every ended task; how many were removed.
 	int clearFinished();
 
+	//! Testing seam (cluster new-p9-464): 1 while a forget() on another thread would still have to wait for this
+	//! owner's callbacks - one that is running right now, or that a later report could start - and 0 once every one
+	//! of them is retired. Read-only.
+	int callbacksKeptForTesting(const void* owner) const;
+
 signals:
 	//! A task began, moved or ended (always emitted on the main thread).
 	void changed();
 
 private:
-	/*! One generation's callbacks and the lock that retires them: the main thread holds it while it runs the owner's
-	 *  cancel or probe, and a thread that forgets the owner holds it while it retires them. So a callback that was
-	 *  running when its owner died finishes before forget() returns, and no later one starts - the capture it holds is
-	 *  freed by then. Recursive: a callback may report to this center or forget its owner from inside itself. */
+	/*! All of one owner's callbacks and the lock that retires them - one gate per OWNER, not one per task or per
+	 *  generation. So a begin() that replaces the generation of a local id, and a callback that ends its own task
+	 *  from inside itself, leave the callbacks behind a gate that forget() still finds and waits on.
+	 *  The main thread holds it while it runs that owner's cancel or probe; a thread that forgets the owner holds it
+	 *  while it retires them. So a callback that was running when its owner died finishes before forget() returns, and
+	 *  no later one starts - the capture it holds is freed by then. Recursive: a callback may report to this center,
+	 *  end its own task, or forget its own owner from inside itself. */
 	struct CallbackGate
 	{
 		std::recursive_mutex mutex;
 		bool retired = false;
-	};
-
-	//! The generation that is current for one (owner, localId), with the gate that retires its callbacks.
-	struct Generation
-	{
-		quint64 value = 0;
-		std::shared_ptr<CallbackGate> gate;
 	};
 
 	struct Entry
@@ -184,8 +185,11 @@ private:
 
 	std::vector<Entry> m_entries;
 	int m_nextId = 1;
+	//! Guards m_generations and m_gates: begin(), forget() and a report may touch them on any thread.
 	mutable std::mutex m_generationMutex;
-	std::unordered_map<const void*, std::unordered_map<int, Generation>> m_generations;
+	std::unordered_map<const void*, std::unordered_map<int, quint64>> m_generations;
+	//! The owner's one gate, kept from its first begin() until a forget() retires it - nothing else may drop it.
+	std::unordered_map<const void*, std::shared_ptr<CallbackGate>> m_gates;
 	quint64 m_nextGeneration = 1;
 };
 

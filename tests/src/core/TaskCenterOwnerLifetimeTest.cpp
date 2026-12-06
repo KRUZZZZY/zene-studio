@@ -131,7 +131,7 @@ private slots:
 		QVERIFY(!taskWithId(listed, id).cancellable);
 		QCOMPARE(ended.state, TaskState::Cancelled);
 
-		// A job the same owner starts afterwards runs its callbacks: forgetting one generation does not retire the next.
+		// A job the same owner starts afterwards runs its callbacks: forget() leaves nothing retired behind for it.
 		int later = 0;
 		const TaskToken laterToken = tasks.begin(&m_owner, 2, {QStringLiteral("index"), QStringLiteral("Index"),
 			[&later] { ++later; }, {}, false});
@@ -139,6 +139,42 @@ private slots:
 		tasks.finish(laterToken, TaskState::Cancelled);
 		QVERIFY(laterCancelled);
 		QCOMPARE(later, 1);
+	}
+
+	/*! begin() for an owner and local id that already has a task maps a new generation, and the old entry stays listed
+	 *  - and callable - until the main thread runs the queued replacement. A forget() from another thread must reach
+	 *  that older generation too: its callbacks capture the same owner, which is freed as forget() returns. */
+	void aSupersededGenerationIsForgottenWithTheRest()
+	{
+		TaskCenter& tasks = TaskCenter::instance();
+		CallbackTarget first;
+		tasks.begin(&m_owner, 3, {QStringLiteral("stem_split"), QStringLiteral("Split stems"),
+			[&first] { first.cancelled(); }, [&first] { return first.probed(); }, false});
+		const int firstId = tasks.idOf(&m_owner, 3);
+		QVERIFY(firstId > 0);
+		QVERIFY(taskWithId(tasks.tasks(), firstId).cancellable);
+
+		// The replacement is begun on the owner's own worker, so its begin is still queued and the old entry is the
+		// listed one; the owner is then forgotten on that same thread.
+		CallbackTarget second;
+		std::thread worker([this, &second] {
+			TaskCenter::instance().begin(&m_owner, 3, {QStringLiteral("stem_split"), QStringLiteral("Split again"),
+				[&second] { second.cancelled(); }, [&second] { return second.probed(); }, false});
+			TaskCenter::instance().forget(&m_owner);
+		});
+		worker.join();
+		first.destroyed = true;
+		second.destroyed = true;
+
+		const bool cancelled = tasks.cancel(firstId);
+		const std::vector<TaskInfo> listed = tasks.tasks();
+		drainTaskCenterEvents(tasks);  // the queued replacement, and forget()'s cleanup, run here
+		QCOMPARE(first.callsAfterDestruction, 0);
+		QCOMPARE(second.callsAfterDestruction, 0);
+		QVERIFY(!cancelled);
+		QCOMPARE(taskWithId(listed, firstId).progress, -1.0);  // the old entry's probe was not read
+		QVERIFY(!taskWithId(listed, firstId).cancellable);
+		QCOMPARE(tasks.idOf(&m_owner, 3), -1);
 	}
 };
 
