@@ -16,8 +16,8 @@ and fails *behaviourally* (evidence in "4b" below).
 | --- | --- |
 | `plugins/Eq/EqControls.h:70-85` | the 16 peak meters, declared as `std::atomic<float>` **fields of `EqControls`** |
 | `plugins/Delay/DelayControls.h`, `plugins/Compressor/CompressorControls.h` | the same fields on the two sibling controls the shared widget serves |
-| `plugins/Eq/EqFader.h:70` (before) | the widget stores `m_lPeak`/`m_rPeak` = those addresses |
-| `plugins/Eq/EqFader.h:83-120` (before) | `updateVuMeters()` runs on the main window's timer and does `m_lPeak->exchange(0.0f, …)` |
+| `plugins/Eq/EqFader.h:57-58, 106-107` (before, at `8e48d6bd35`) | the widget stores `m_lPeak`/`m_rPeak` = those addresses |
+| `plugins/Eq/EqFader.h:59, 72-100` (before) | the connect to `periodicUpdate`, and `updateVuMeters()` doing `m_lPeak->exchange(0.0f, …)` on the timer |
 | `plugins/Eq/EqControlsDialog.cpp:77,83,93` | the Eq dialog hands it `&controls->m_inPeakL` … `getBandModels(i)->peakL` |
 | `plugins/Eq/EqParameterWidget.h:67-71` | `EqBand::peakL/peakR` carry the same addresses to the per-band faders |
 
