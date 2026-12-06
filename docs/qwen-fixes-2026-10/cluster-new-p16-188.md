@@ -62,7 +62,7 @@ leaves both the in-flight flag clear and the progress equal to the sample.
   window is copied (5 events, the raced one last) and no copy is refused.
 
 On the round-1 handshake this fails at `:394`; on the round-2 handshake it passes. Both handshakes
-in the test are flag handshakes with a bounded yield loop (`waitForFlag`, `:64-73`): no sleep, no
+in the test are flag handshakes with a bounded yield loop (`waitForFlag`, `:72-80`): no sleep, no
 wall-clock decision, and the flags are set before the assertion, never raced.
 
 ### Test matrix
@@ -129,7 +129,7 @@ RESULT: PASS
   (`test-4-green.log`). Before the fix existed at all, the same test failed on the round-1 tree
   (`test-1.log`, exit 8), so it is the new test that fails, not a stale assertion.
 - **The test is deterministic: no wall-clock timing, sleeps or races.** It uses two flag handshakes
-  (`waitForFlag`, `RetroMidiRingTest.cpp:64-73`): the pre-write seam pauses the producer, the
+  (`waitForFlag`, `RetroMidiRingTest.cpp:72-80`): the pre-write seam pauses the producer, the
   post-publication seam releases it and waits for `push()` to return, and the producer is joined
   before any assertion. The bounded yield loops only bound a hang; the outcome does not depend on
   time. The seam is `LMMS_TESTING`-only (`include/RetroMidiRing.h:283-294`, runner at `:350-359`).
@@ -140,7 +140,7 @@ RESULT: PASS
   - The reviewer's window is the reason the sample moved before the publish: the in-flight sample in
     round 1 was removed, not reordered, so there is no post-publish gap left to lose a push. The
     in-flight flag still covers "a push is writing right now" (`writerIdle()` `:216`).
-  - Sibling: `include/RetroAudioRing.h:151-176` carries the same handshake and the same exposure,
+  - Sibling: `include/RetroAudioRing.h:149-161` carries the same handshake and the same exposure,
     with the live consumer `src/core/RetroAudioCapture.cpp:201-208`. It is not changed here: out of
     this finding's file and scope, it needs its own deterministic seam, and its consumer's
     no-acknowledgement timeout path is asserted by `RetroAudioCaptureTest.cpp:566-573`. Listed under
@@ -167,11 +167,12 @@ RESULT: PASS
 
 ## Other findings
 
-- `include/RetroAudioRing.h:151-176` (`push()`, `beginSnapshot()`, `writerIdle()`) has the same
-  race with a live production consumer (`src/core/RetroAudioCapture.cpp:201-208`: a period that read
-  `snapshotInFlight()` as false just before `beginSnapshot()`, followed by a stopped engine, spends
-  the whole `QuiesceTimeoutMs` in the quiesce spin and can return `quiesced == false`). It deserves
-  its own cluster with its own seam; deliberately not changed here.
+- `include/RetroAudioRing.h:149-161` (`beginSnapshot()`, `writerIdle()`) and its `push()`
+  (`:109-144`) carry the same handshake with the same exposure, and this ring has a live production
+  consumer (`src/core/RetroAudioCapture.cpp:201-208`: a period that read `snapshotInFlight()` as
+  false just before `beginSnapshot()`, followed by a stopped engine, spends the whole
+  `QuiesceTimeoutMs` in the quiesce spin and can return `quiesced == false`). It deserves its own
+  cluster with its own seam; deliberately not changed here.
 - Round 1's `m_pushInFlightAtRequest` design is superseded by `m_sequenceAtRequest`; there is no
   leftover reference to the old member (`grep` over the tree finds none outside this report).
 - No other problems were observed in the files this job touched.
