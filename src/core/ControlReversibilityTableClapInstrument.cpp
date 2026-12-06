@@ -75,13 +75,14 @@ const ReversibilityRow kClapInstrumentRows[] = {
 	R("plugin.output_bus_route", RC::TrueInverse, true,
 		"a route is one channel id per bus, held by the instrument's InstrumentOutputBuses and saved with the track",
 		"action checkpoint: the recorded undo step routes the bus back to the channel it had (or nowhere) through "
-		"InstrumentOutputBuses::route; a VST3 aux bus the route activated stays active (no audible effect while "
-		"unrouted)",
+		"InstrumentOutputBuses::route and switches off the buses the route switched on (restoreActivation), so a "
+		"VST3 aux bus that was inactive is inactive again; the redo switches them on again",
 		""),
 	R("plugin.output_buses_create_channels", RC::TrueInverse, true,
 		"the command creates mixer channels and routes buses to them; neither existed before",
 		"action checkpoint: the recorded undo step un-routes every bus it routed and deletes the channels it created "
-		"(Mixer::deleteChannel, found by persistent id); the redo creates and routes them again",
+		"(Mixer::deleteChannel, found by persistent id) and switches off the buses the setup switched on; the redo "
+		"creates, routes and switches them on again",
 		""),
 	R("plugin.midi_parts", RC::NotMutating, false,
 		"reads an instrument track's MIDI parts (InstrumentMidiParts, a RackZones list)",

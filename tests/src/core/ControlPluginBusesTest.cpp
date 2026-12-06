@@ -27,7 +27,9 @@
  *  instrument tests/src/plugins/BusesTestInstrument.cpp: Main plus Kick and Snare active, Aux that turns on when
  *  asked, Locked that never does): the listing and its fields, routing a bus to a channel and un-routing it,
  *  the refusals (a parallel bus, a missing channel, a bus past the list, a bus the plug-in will not activate, an
- *  instrument with no buses at all), that routing to the channel a bus already uses records no undo step, the
+ *  instrument with no buses at all), that routing to the channel a bus already uses records no undo step, that
+ *  ONE undo restores BOTH the route and the bus activation it changed (and the redo switches the bus on again),
+ *  that a refused setup leaves no bus it switched on active, the
  *  one-step "a channel per bus" setup with its undo, and that the setup is atomic: a bus the plug-in will not
  *  activate refuses the whole command and leaves no channel and no route behind. */
 
@@ -154,6 +156,70 @@ private slots:
 			ControlErrorKind::Refused);
 		QCOMPARE(run(QStringLiteral("plugin.output_buses"), {{QStringLiteral("target"), QStringLiteral("trk-999999")}}).errorKind,
 			ControlErrorKind::NotFound);
+	}
+
+	//! plugin.output_buses for the target track, freshly.
+	ControlResult busesStateNow()
+	{
+		return run(QStringLiteral("plugin.output_buses"), {{QStringLiteral("target"), m_target}});
+	}
+
+	//! Whether the listing now reports bus @a bus active (the plug-in's own layout, not the route).
+	bool busIsActive(int bus)
+	{
+		const ControlResult state = busesStateNow();
+		return state.ok && busEntry(state, bus).value(QStringLiteral("active")).toBool();
+	}
+
+	ControlResult routeTo(int bus, const QString& channel)
+	{
+		return run(QStringLiteral("plugin.output_bus_route"), {{QStringLiteral("target"), m_target},
+			{QStringLiteral("bus"), bus}, {QStringLiteral("channel"), channel}});
+	}
+
+	//! Cluster new-p8-90: routing a bus the plug-in kept off switches it on, so ONE undo puts BOTH the
+	//! route and the activation back, and the redo switches the bus on again - one honest step either way.
+	void undoOfARouteRestoresTheInactiveBusAndRedoSwitchesItOnAgain()
+	{
+		QVERIFY2(!busIsActive(3), "the case needs Aux to start inactive");
+		const QString channel = channelId(Engine::mixer()->createChannel());
+
+		const ControlResult routed = routeTo(3, channel);
+		QVERIFY2(routed.ok, qPrintable(routed.errorMessage));
+		QVERIFY(busIsActive(3));
+		QCOMPARE(QStringLiteral("ch-%1").arg(model()->routeOf(3)), channel);
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(model()->routeOf(3), -1);
+		QVERIFY2(!busIsActive(3), "the undo restored the route but left the bus it switched on active");
+
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(QStringLiteral("ch-%1").arg(model()->routeOf(3)), channel);
+		QVERIFY2(busIsActive(3), "the redo routed the bus but did not switch it on again");
+
+		// Back to the state the following cases expect: no route, Aux off.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(model()->routeOf(3), -1);
+		QVERIFY(!busIsActive(3));
+	}
+
+	//! The sibling path: create_channels routes every unrouted bus, so it switches dormant buses on too.
+	//! A later bus refuses this setup, and the rollback runs the SAME helper its undo runs - so the buses
+	//! it switched on are off again and nothing is left behind.
+	void aRefusedCreateChannelsSetupSwitchesTheBusesItSwitchedOnOffAgain()
+	{
+		QVERIFY2(!busIsActive(3), "the case needs Aux to start inactive");
+		const auto channelsBefore = Engine::mixer()->numChannels();
+		const int stepsBefore = transactionCount();
+
+		const ControlResult refused = run(QStringLiteral("plugin.output_buses_create_channels"),
+			{{QStringLiteral("target"), m_target}});
+		QVERIFY2(!refused.ok, "the command hid the bus the plug-in would not activate");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(Engine::mixer()->numChannels(), channelsBefore);
+		QCOMPARE(model()->routedCount(), 0);
+		QCOMPARE(transactionCount(), stepsBefore);
+		QVERIFY2(!busIsActive(3), "the refused setup left the bus it switched on active");
 	}
 
 	void aBusIsRoutedToAChannelUnroutedAndUndone()

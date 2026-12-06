@@ -169,6 +169,8 @@ private:
 	void applyChannelCounts();
 	//! MX-114: activates output buses 1..@a bus (re-preparing the plug-in) when a route asks for one.
 	bool enableOutputBus(int bus);
+	//! MX-114: switches output bus @a bus off again - the undo of a route that activated it - re-preparing.
+	bool disableOutputBus(int bus);
 	/*! MX-157 (BUGS 11.34), GUI thread: the plug-in's latency (IAudioProcessor::getLatencySamples) after
 	 *  its last prepare, reported to the track's delay compensation (Instrument::reportLatency). A
 	 *  kLatencyChanged from the plug-in only raises m_latencyChanged - it may come from any thread - and

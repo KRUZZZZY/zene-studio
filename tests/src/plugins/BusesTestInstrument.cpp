@@ -31,7 +31,8 @@
  *
  *    1 Kick   active from the start
  *    2 Snare  active from the start
- *    3 Aux    inactive until a host asks for it (as a VST3 aux bus is); the enable hook activates it
+ *    3 Aux    inactive until a host asks for it (as a VST3 aux bus is); the enable hook activates it and
+ *             the disable hook switches it off again, the way the undo of a route does (cluster new-p8-90)
  *    4 Locked inactive, and the enable hook REFUSES it (a plug-in that will not turn the bus on)
  *
  *  It renders nothing. Never installed: tests/CMakeLists.txt builds it into its own directory, and the test that
@@ -92,6 +93,7 @@ public:
 		};
 		m_buses.setLayout( m_layout );
 		m_buses.setEnableHook( [this]( int bus ) { return enableBus( bus ); } );
+		m_buses.setDisableHook( [this]( int bus ) { return disableBus( bus ); } );
 	}
 
 	auto outputBuses() -> InstrumentOutputBuses* override { return &m_buses; }
@@ -111,6 +113,17 @@ private:
 	{
 		if( bus != 3 ) { return false; }
 		m_layout[3].firstChannel = 6;
+		m_buses.setLayout( m_layout );
+		return true;
+	}
+
+	//! The host switching a bus off again - the undo of a route that switched it on (cluster new-p8-90).
+	//! Only Aux can go off; a bus already off reports the state asked for.
+	bool disableBus( int bus )
+	{
+		if( bus != 3 ) { return false; }
+		if( m_layout[3].firstChannel < 0 ) { return true; }
+		m_layout[3].firstChannel = -1;
 		m_buses.setLayout( m_layout );
 		return true;
 	}

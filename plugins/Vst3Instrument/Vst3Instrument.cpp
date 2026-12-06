@@ -118,6 +118,7 @@ Vst3Instrument::Vst3Instrument(InstrumentTrack* parent,
 		// MX-114/MX-120: the output buses a route can send to a channel, and the note expressions.
 		m_outputBuses.setLayout(vst3::outputBusesOf(m_plugin.outputBusDescriptors()));
 		m_outputBuses.setEnableHook([this](int bus) { return enableOutputBus(bus); });
+	m_outputBuses.setDisableHook([this](int bus) { return disableOutputBus(bus); });
 		m_plugin.refreshNoteExpressions();
 		m_noteIds.store(m_plugin.hasNoteExpressions(), std::memory_order_relaxed);
 
@@ -236,6 +237,29 @@ bool Vst3Instrument::enableOutputBus(int bus)
 	cacheLatency();  // MX-157
 	m_processGate.endReconfigure();
 	return activated;
+}
+
+bool Vst3Instrument::disableOutputBus(int bus)
+{
+	auto* engine = Engine::audioEngine();
+	if (engine == nullptr || !m_plugin.isInstrument()) { return false; }
+	// The same bracket as enableOutputBus: a VST3 bus is (de)activated on an inactive component, and the
+	// transport's channel count follows the new layout before the next block.
+	engine->requestChangeInModel();
+	m_processGate.beginReconfigure();
+	m_plugin.release();
+	const bool deactivated = m_plugin.deactivateOutputBuses(bus);
+	QString error;
+	if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
+	{
+		qWarning() << "VST3: re-prepare after deactivating output bus" << bus << "failed:" << error;
+	}
+	applyChannelCounts();
+	m_outputBuses.setLayout(vst3::outputBusesOf(m_plugin.outputBusDescriptors()));
+	engine->doneChangeInModel();
+	cacheLatency();  // MX-157
+	m_processGate.endReconfigure();
+	return deactivated;
 }
 
 void Vst3Instrument::cacheLatency()

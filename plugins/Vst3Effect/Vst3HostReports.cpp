@@ -119,6 +119,27 @@ auto HostedPlugin::activateOutputBuses(int upTo) -> bool
 	return activated;
 }
 
+auto HostedPlugin::deactivateOutputBuses(int bus) -> bool
+{
+	auto& d = *m_impl;
+	if (d.prepared || !d.component) { return false; }
+	if (bus < 1 || bus >= static_cast<int>(d.outputBusDescs.size())) { return false; }
+	// VST3 keeps the bus indexes and lets the host provide fewer buffers only for the LAST buses, so a
+	// bus can go off only while no later one is active.
+	for (int later = bus + 1; later < static_cast<int>(d.outputBusDescs.size()); ++later)
+	{
+		if (d.outputBusDescs[static_cast<std::size_t>(later)].active) { return false; }
+	}
+	auto& desc = d.outputBusDescs[static_cast<std::size_t>(bus)];
+	if (!desc.active) { return true; }  // already off: the state asked for
+	if (d.component->activateBus(kAudio, kOutput, bus, false) != kResultOk) { return false; }
+	desc.active = false;
+	std::vector<BusDescriptor> all = d.inputBusDescs;
+	all.insert(all.end(), d.outputBusDescs.begin(), d.outputBusDescs.end());
+	d.layout = mapBuses(all);
+	return true;
+}
+
 void HostedPlugin::refreshNoteExpressions()
 {
 	auto& d = *m_impl;

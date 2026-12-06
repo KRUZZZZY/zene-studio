@@ -175,6 +175,11 @@ public:
 	 *  bus indexes - and re-reads the layout. GUI thread, and only while not prepared (VST3 activates
 	 *  buses on an inactive component). False when the component refuses one. */
 	auto activateOutputBuses(int upTo) -> bool;
+	/*! Switches output bus @a bus off again - the undo of a route that activated it, cluster new-p8-90 -
+	 *  and re-reads the layout. GUI thread, and only while not prepared (like activateOutputBuses). False
+	 *  when a later bus is still active (VST3 lets the host provide fewer buffers only for the LAST
+	 *  buses), when the bus is off already, or when the component refuses. */
+	auto deactivateOutputBuses(int bus) -> bool;
 	/*! 0.5.0 MX-120: reads the note-expression types the plug-in declares on its event input bus
 	 *  (INoteExpressionController, channel 0). GUI thread; none when it has no such controller. */
 	void refreshNoteExpressions();
