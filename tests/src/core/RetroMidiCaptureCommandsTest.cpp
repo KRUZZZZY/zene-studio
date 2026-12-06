@@ -732,6 +732,69 @@ private slots:
 			QJsonObject{{QStringLiteral("armed"), false}});
 	}
 
+	//! A window stamped past the end of the timeline does not wrap the bar
+	//! rounding into a short clip. The stamp is not always a song position: the
+	//! ALSA sequencer records its own queue tick (`ev->time.tick`,
+	//! src/core/midi/MidiAlsaSeq.cpp:1003), which no schema and no song-length
+	//! check bounds, so a window can reach the top of tick_t.
+	//!
+	//! `span + bar - 1` overflowed signed tick_t there. With a span of
+	//! INT32_MAX - 16 and a 192-tick bar the sum wrapped negative, the division
+	//! and the multiplication stayed negative, the one-bar minimum won and the
+	//! clip came out ONE BAR long - every tick of the window dropped. The
+	//! rounding is 64-bit now and the length is capped at MaxSongLength, the
+	//! largest length this command's own resultSchema (and clip.add's `length`
+	//! argument) admits.
+	//!
+	//! The window holds controller events only, so the note matcher writes no
+	//! note: the writer bounds its reported `window_end` by the NOTE events,
+	//! and a note at the far tick would put that reply field outside the
+	//! command's schema and hide the length under a schema refusal.
+	void aWindowStampedPastTheTimelineClampsItsLengthInsteadOfWrapping()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
+		QVERIFY(registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), true}}).ok);
+		const tick_t bar = Engine::getSong()->ticksPerBar();
+		QVERIFY(bar > 0);
+
+		QString trackId;
+		QString unusedClipId;
+		makeInstrumentClip(&trackId, &unusedClipId);
+
+		// The far edge: span + bar - 1 is past INT32_MAX from tick 0, so the
+		// 32-bit rounding used to wrap.
+		constexpr tick_t pastTheTimeline = INT32_MAX - 16;
+		QVERIFY(pastTheTimeline > MaxSongLength);
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i)
+		{
+			capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		}
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), pastTheTimeline);
+		// The capture edge, made deterministic: a stale published tick from
+		// another case could stretch the window further.
+		const tick_t previousPublishedTick = RetroMidiCapture::publishedTick();
+		RetroMidiCapture::publishTick(0);
+		const ControlResult captured = registry->invoke(
+			QStringLiteral("midi.retro_capture_to_clip"),
+			QJsonObject{{QStringLiteral("track"), trackId}});
+		RetroMidiCapture::publishTick(previousPublishedTick);
+
+		QVERIFY2(captured.ok, qPrintable(captured.errorMessage));
+		QCOMPARE(captured.result.value(QStringLiteral("position")).toInt(), 0);
+		QCOMPARE(captured.result.value(QStringLiteral("length")).toInt(),
+			static_cast<int>(MaxSongLength));
+		MidiClip* clip = resolvedClip(captured.result.value(QStringLiteral("clip")).toString());
+		QVERIFY(clip != nullptr);
+		QCOMPARE(clip->length().getTicks(), MaxSongLength);
+
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+		registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), false}});
+	}
+
 	//! An unmatched note remains held through the capture edge, even when no
 	//! later MIDI event arrives to carry that tick.
 	void heldNoteClosesAtCaptureEdge()

@@ -59,7 +59,7 @@ a file saved by this build may not open in a later or older build, so keep backu
 person, can drive the open session over a local UNIX socket. It is opt-in and off by default: an
 instance not started that way has no socket at all. The tree's committed command snapshot
 (`tools/mcp-zene-control/zene_control/commands_snapshot.json`, captured from a live instance and held
-equal to the binary by the `ControlCommandsSnapshot` test) holds **<!-- canary -->935 ids / 78 groups<!-- /canary -->**;
+equal to the binary by the `ControlCommandsSnapshot` test) holds **<!-- canary -->940 ids / 78 groups<!-- /canary -->**;
 the eight `wasm.*` commands are registered on top of that only where the wasmtime C API is found,
 which no release job provisions. Every command carries a JSON schema and a declared reversibility
 class (the A16 contract; in the reference configuration 361 rows - 166 `true_inverse` / 39
@@ -126,7 +126,8 @@ than it, so a stale recovery file no longer strands you at a prompt before autos
 - a plugin scan cache with a quarantine list — the JSON data layer the socket drives **and a GUI**:
   **Project tools ▸ Plug-in Modules...** lists every file the scan found with its per-file status (and
   its name, or the error it failed with) and offers **Quarantine...** (with a reason), **Release** and
-  **Rescan**; **Edit ▸ Plugin Quarantine** adds and releases entries too. The same actions are the
+  **Rescan**; **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, which says when none is
+  quarantined and offers the same add and release. The same actions are the
   commands `plugin.scan_cache_list` / `plugin.scan_cache_quarantine_add` /
   `plugin.scan_cache_quarantine_remove` / `plugin.rescan`, so the interface and the agent surface are
   one implementation;

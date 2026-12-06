@@ -194,6 +194,51 @@ private slots:
 		QVERIFY(back == options);
 	}
 
+	//! new-p17-50: the latency override a project records is read clamped to the option's range, not
+	//! dropped. A value past the range - including one past the integer type the option holds - is the
+	//! top of the range (DeviceOptions.h's MaxLatencyOverride), and only text that is not a whole number
+	//! is the device's own latency again.
+	void aLatencyOverridePastTheRangeIsClampedNotDropped()
+	{
+		const auto load = [](const QString& attribute) {
+			QDomDocument document;
+			QDomElement element = document.createElement(QStringLiteral("device"));
+			if (!attribute.isNull()) { element.setAttribute(QStringLiteral("latency-override"), attribute); }
+			DeviceOptions options;
+			options.load(element);
+			return options.latencyOverride.load();
+		};
+		// In range, either end of it, kept as saved.
+		QCOMPARE(load(QStringLiteral("0")), 0);
+		QCOMPARE(load(QStringLiteral("512")), 512);
+		QCOMPARE(load(QStringLiteral("-1")), -1);
+		QCOMPARE(load(QStringLiteral("1048576")), DeviceOptions::MaxLatencyOverride);
+		// Past the top of the range: the top of the range, whatever the value's width.
+		QCOMPARE(load(QStringLiteral("1048577")), DeviceOptions::MaxLatencyOverride);
+		QCOMPARE(load(QStringLiteral("2147483648")), DeviceOptions::MaxLatencyOverride);
+		QCOMPARE(load(QStringLiteral("123456789012345678901234567890")), DeviceOptions::MaxLatencyOverride);
+		// Below the bottom of the range: the device's own latency.
+		QCOMPARE(load(QStringLiteral("-2")), -1);
+		QCOMPARE(load(QStringLiteral("-2147483648")), -1);
+		QCOMPARE(load(QStringLiteral("-123456789012345678901234567890")), -1);
+		// Not a whole number: the device's own latency, as before.
+		QCOMPARE(load(QStringLiteral("512.5")), -1);
+		QCOMPARE(load(QStringLiteral("no latency")), -1);
+		QCOMPARE(load(QStringLiteral("")), -1);   // written empty
+		QCOMPARE(load(QString()), -1);            // absent from the file
+		// Loading again replaces what was there.
+		QDomDocument document;
+		QDomElement element = document.createElement(QStringLiteral("device"));
+		element.setAttribute(QStringLiteral("latency-override"), QStringLiteral("2147483648"));
+		DeviceOptions options;
+		options.load(element);
+		QCOMPARE(options.latencyOverride.load(), DeviceOptions::MaxLatencyOverride);
+		QVERIFY(!options.isDefault());
+		element.setAttribute(QStringLiteral("latency-override"), QStringLiteral("256"));
+		options.load(element);
+		QCOMPARE(options.latencyOverride.load(), 256);
+	}
+
 	//! applyOptions' assignment runs while the audio thread reads keepRunning (Effect::handleAutoQuit):
 	//! the last options written are the ones the device and the chain's compensation end with.
 	void optionsAreWrittenWhileTheAudioThreadReadsThem()

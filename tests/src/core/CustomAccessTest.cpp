@@ -182,6 +182,9 @@ private slots:
 
 	void theTunerReadsANote();
 
+	//! A non-finite reference is not a pitch reference: refused typed, with the tuner exactly as it was.
+	void aNonFiniteTunerReferenceIsRefused();
+
 	void workflowsAreKeptWithTheProjectWhenChosen();
 
 	//! Design theme 19: a run that stops says which step failed and why, what applied and what did not run; it

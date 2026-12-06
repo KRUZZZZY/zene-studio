@@ -83,8 +83,10 @@ float bestLag(const std::vector<float>& d, int maxLag)
 float pitchAt(const float* mono, std::size_t count, std::size_t frame, int size, int rate)
 {
 	const int maxLag = size / 2;
+	// A rate is the scale a lag is read in: without a positive one there is no Hz to report, and a
+	// negative one would turn the lag into a negative frequency.
 	// frame + size is not compared directly: a large frame would wrap that sum past count.
-	if (maxLag < 4 || frame > count || static_cast<std::size_t>(size) > count - frame) { return 0.f; }
+	if (rate <= 0 || maxLag < 4 || frame > count || static_cast<std::size_t>(size) > count - frame) { return 0.f; }
 	std::vector<float> d(static_cast<std::size_t>(maxLag), 0.f);
 	for (int tau = 1; tau < maxLag; ++tau)
 	{
@@ -225,6 +227,8 @@ struct Segmenter
 
 std::vector<PitchNote> detectNotes(const float* mono, std::size_t count, int rate, float gate, f_cnt_t minFrames)
 {
+	// No sample rate, no key: every window would be analysed and then rejected. Refuse before the work.
+	if (rate <= 0) { return {}; }
 	// Decimated first: the difference function is quadratic in the window, so this keeps a long clip fast.
 	const int factor = std::max(1, rate / AnalysisRate);
 	const std::vector<float> low = decimate(mono, count, factor);

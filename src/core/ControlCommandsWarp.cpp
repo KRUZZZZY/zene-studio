@@ -183,6 +183,16 @@ SampleClip* resolveSampleClip(const QJsonObject& args, ClipRef* ref, ControlResu
 	return clip;
 }
 
+//! A marker offset is a tick_t (int32). A JSON number outside that range cannot be cast to
+//! it (a double-to-int conversion out of range is undefined behaviour), so refuse it first.
+static bool offsetIsTickRange(const QJsonValue& offset)
+{
+	if (!offset.isDouble()) { return false; }
+	const double ticks = offset.toDouble();
+	return ticks >= static_cast<double>(std::numeric_limits<tick_t>::min())
+		&& ticks <= static_cast<double>(std::numeric_limits<tick_t>::max());
+}
+
 bool readMarker(const QJsonValue& value, WarpMarker* marker, ControlResult* error)
 {
 	if (!value.isObject())
@@ -197,11 +207,12 @@ bool readMarker(const QJsonValue& value, WarpMarker* marker, ControlResult* erro
 	const QJsonValue offsetValue = object.value(QStringLiteral("offset_ticks"));
 	const double sourceFrame = frameValue.toDouble(-1.0);
 	if (!frameValue.isDouble() || sourceFrame < 0.0
-		|| sourceFrame > static_cast<double>(MaxSchemaInteger) || !offsetValue.isDouble())
+		|| sourceFrame > static_cast<double>(MaxSchemaInteger) || !offsetIsTickRange(offsetValue))
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("a marker needs an integer 'source_frame' in 0..%1 and an integer "
-				"'offset_ticks'").arg(MaxSchemaInteger));
+				"'offset_ticks' in %2..%3").arg(MaxSchemaInteger)
+				.arg(std::numeric_limits<tick_t>::min()).arg(std::numeric_limits<tick_t>::max()));
 		return false;
 	}
 	marker->sourceFrame = static_cast<f_cnt_t>(sourceFrame);

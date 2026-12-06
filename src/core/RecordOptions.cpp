@@ -51,6 +51,12 @@ const QString kSection = QStringLiteral("recording");
 std::atomic<tick_t> s_countInFrom{0};
 std::atomic<tick_t> s_countInUntil{-1};
 bool s_gateOpened = false;  //!< UI thread: this pass opened the punch gate itself
+#ifdef LMMS_TESTING
+std::atomic<std::uint64_t> s_idsExamined{0};  //!< beforePassIdsExamined()
+void countExamined(std::uint64_t ids) { s_idsExamined.fetch_add(ids, std::memory_order_relaxed); }
+#else
+void countExamined(std::uint64_t) {}
+#endif
 
 int configInt(const char* key, int fallback)
 {
@@ -181,18 +187,33 @@ std::shared_ptr<const SampleBuffer> overdubMix(const SampleBuffer& existing, con
 int replaceOverlapped(MidiClip* clip, const Note& recorded, const std::vector<int>& beforePass)
 {
 	if (clip == nullptr || options().mode != Mode::Replace) { return 0; }
+	countExamined(beforePass.size());
+	return replaceOverlapped(clip, recorded, std::unordered_set<int>(beforePass.begin(), beforePass.end()));
+}
+
+int replaceOverlapped(MidiClip* clip, const Note& recorded, const std::unordered_set<int>& beforePass)
+{
+	if (clip == nullptr || options().mode != Mode::Replace) { return 0; }
 	int removed = 0;
 	const NoteVector existing = clip->notes();  // a copy: removing changes the clip's list
 	for (Note* note : existing)
 	{
-		const bool before = std::find(beforePass.begin(), beforePass.end(), note->id()) != beforePass.end();
 		const bool overlaps = note->pos() < recorded.endPos() && recorded.pos() < note->endPos();
-		if (!before || !overlaps) { continue; }
+		if (!overlaps) { continue; }
+		countExamined(1);
+		if (beforePass.count(note->id()) == 0) { continue; }
 		clip->removeNote(note);
 		++removed;
 	}
 	return removed;
 }
+
+#ifdef LMMS_TESTING
+std::uint64_t beforePassIdsExamined()
+{
+	return s_idsExamined.load(std::memory_order_relaxed);
+}
+#endif
 
 tick_t beginPass(Song* song)
 {

@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 
 #include "AutomationClip.h"
 #include "AutomationTrack.h"
@@ -136,6 +137,29 @@ QVector<Clip*> clipsWithin(Track* track, tick_t start, tick_t end)
 	return out;
 }
 
+namespace
+{
+
+//! @a ticks brought back into what a clip position can hold: never before the song's start, never past
+//! the top of tick_t. A tick sum that leaves the range is undefined behaviour, and what a 32-bit add
+//! wraps to is a wrong position - a clip near the top of the range used to jump back to tick 0.
+tick_t clampedTick(std::int64_t ticks)
+{
+	return static_cast<tick_t>(std::clamp<std::int64_t>(ticks, 0, std::numeric_limits<tick_t>::max()));
+}
+
+//! Where a clip of @a length ticks starting at @a start lands after a shift of @a delta (a ripple or a
+//! delete's gap-closing): the sum in 64 bits, clamped so the clip's own end stays representable -
+//! Clip::endPosition() and Track::length() add the length to this position in tick_t.
+tick_t shiftedStart(tick_t start, tick_t delta, tick_t length)
+{
+	const std::int64_t top = std::numeric_limits<tick_t>::max();
+	const std::int64_t sum = static_cast<std::int64_t>(start) + delta;
+	return clampedTick(std::min<std::int64_t>(sum, top - std::max<tick_t>(0, length)));
+}
+
+} // namespace
+
 int shiftClipsFrom(Track* track, tick_t from, tick_t delta)
 {
 	int moved = 0;
@@ -143,7 +167,7 @@ int shiftClipsFrom(Track* track, tick_t from, tick_t delta)
 	{
 		const tick_t start = clip->startPosition().getTicks();
 		if (start < from) { continue; }
-		clip->movePosition(TimePos(std::max<tick_t>(0, start + delta)));
+		clip->movePosition(TimePos(shiftedStart(start, delta, clip->length().getTicks())));
 		++moved;
 	}
 	return moved;
@@ -258,7 +282,7 @@ int rippleShift(Track* track, tick_t from, tick_t delta, const Clip* keep)
 		{
 			const tick_t start = clip->startPosition().getTicks();
 			if (clip == keep || start < from) { continue; }
-			clip->movePosition(TimePos(std::max<tick_t>(0, start + delta)));
+			clip->movePosition(TimePos(shiftedStart(start, delta, clip->length().getTicks())));
 			++moved;
 		}
 	}

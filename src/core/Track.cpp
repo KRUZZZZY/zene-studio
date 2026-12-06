@@ -818,6 +818,25 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 		m_revisionContentHash);
 }
 
+namespace
+{
+
+/*! The folder a loading \a track may be linked into now: the one \a folderId
+ *  names when it already exists AND may hold the track, else nullptr (the
+ *  container root, as for a dangling id). It goes through TrackFolder::canHold,
+ *  the gate the post-load pass and the control command use, so a link that
+ *  would close a parent cycle (a track naming itself, a folder that is already
+ *  its own descendant) is never built: every walk that follows parent pointers
+ *  terminates on an acyclic relation only. */
+TrackFolder* loadableParentFolder( Track* track, int folderId )
+{
+	if( folderId < 0 ) { return nullptr; }
+	TrackFolder* folder = track->trackContainer()->findTrackFolderById( folderId );
+	return folder != nullptr && folder->canHold( track, nullptr ) ? folder : nullptr;
+}
+
+} // namespace
+
 /*! \brief Load the settings from a file
  *
  *  We load the track's type and muted state and solo state, then clear out our
@@ -1049,8 +1068,7 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 			? element.attribute( "mixlink", trackRestoreDefault( "mixlink" ) ).toInt() : -1;
 	}
 	{
-		TrackFolder* resolved = m_pendingFolderId >= 0
-			? m_trackContainer->findTrackFolderById( m_pendingFolderId ) : nullptr;
+		TrackFolder* resolved = loadableParentFolder( this, m_pendingFolderId );
 		if( resolved != m_parentFolder ) { setParentFolder( resolved ); }
 	}
 	// Clip attributes name their take groups; the model carries each group's
@@ -1376,18 +1394,40 @@ bool Track::freezeTo(const QString& path, tick_t startTicks, tick_t endTicks,
 		if (error != nullptr) { *error = QStringLiteral("a region must end past its start"); }
 		return false;
 	}
+	std::shared_ptr<const SampleBuffer> buffer = openFrozenTakeAudio(path, error);
+	return buffer != nullptr && freezeToAudio(std::move(buffer), path, startTicks, endTicks, mutedClips, error, region);
+}
+
+
+std::shared_ptr<const SampleBuffer> Track::openFrozenTakeAudio(const QString& path, QString* error)
+{
 	if (path.isEmpty())
 	{
 		if (error != nullptr) { *error = QStringLiteral("the take names no audio file"); }
-		return false;
+		return nullptr;
 	}
 	std::shared_ptr<const SampleBuffer> buffer = SampleBuffer::fromFile(path);
 	if (buffer == nullptr || buffer->empty())
 	{
-		if (error != nullptr)
-		{
-			*error = QStringLiteral("'%1' could not be opened as audio").arg(path);
-		}
+		if (error != nullptr) { *error = QStringLiteral("'%1' could not be opened as audio").arg(path); }
+		return nullptr;
+	}
+	return buffer;
+}
+
+
+//! new-p14-51: freezeTo()'s install half, for a caller that opened the take's audio before it edited anything.
+bool Track::freezeToAudio(std::shared_ptr<const SampleBuffer> buffer, const QString& path, tick_t startTicks,
+		tick_t endTicks, const std::vector<FrozenTake::MutedClip>& mutedClips, QString* error, bool region)
+{
+	if (region && !isValidRegionWindow(startTicks, endTicks))
+	{
+		if (error != nullptr) { *error = QStringLiteral("a region must end past its start"); }
+		return false;
+	}
+	if (buffer == nullptr || buffer->empty())
+	{
+		if (error != nullptr) { *error = QStringLiteral("'%1' could not be opened as audio").arg(path); }
 		return false;
 	}
 	subscribeFrozenTakeSignals();
@@ -1398,6 +1438,9 @@ bool Track::freezeTo(const QString& path, tick_t startTicks, tick_t endTicks,
 	if (s_frozenTakeLockProbeForTest != nullptr) { s_frozenTakeLockProbeForTest(); }
 #endif
 	const auto renderLock = Engine::audioEngine()->requestChangesGuard();
+	// Cluster 5428: a take being replaced hands back the clips it muted first. Its record is
+	// overwritten below, so without this unfreeze() could never restore them.
+	unmuteFrozenClips(m_frozen.mutedClips, m_clips);
 	for (const FrozenTake::MutedClip& muted : mutedClips)
 	{
 		if (Clip* clip = clipAt(m_clips, muted.startTicks, muted.lengthTicks))

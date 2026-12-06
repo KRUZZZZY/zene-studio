@@ -386,6 +386,16 @@ struct ChannelValues
 	int audioChannels = 2;
 };
 
+//! A <Channel>'s audioChannels. LMMS' mixer strips are stereo, so any other count is
+//! read but cannot be applied: it is counted in the loss report instead of vanishing
+//! (a track's own channel as well as a mixer strip).
+int channelCountAttribute(const QXmlStreamAttributes& attributes, ReadState& state)
+{
+	const int count = intAttribute(attributes, state, QStringLiteral("audioChannels"), 2);
+	if (count != 2) { state.report->loss.audioChannelsNotApplied++; }
+	return count;
+}
+
 //! Read the <Channel> element the reader is standing on, through its end tag.
 ChannelValues parseChannel(QXmlStreamReader& reader, ReadState& state)
 {
@@ -395,7 +405,7 @@ ChannelValues parseChannel(QXmlStreamReader& reader, ReadState& state)
 	values.name = attribute(attributes, QStringLiteral("name"));
 	values.role = attribute(attributes, QStringLiteral("role"));
 	values.destination = attribute(attributes, QStringLiteral("destination"));
-	values.audioChannels = intAttribute(attributes, state, QStringLiteral("audioChannels"), 2);
+	values.audioChannels = channelCountAttribute(attributes, state);
 	values.solo = flagAttribute(attributes, state, QStringLiteral("solo"));
 
 	while (!reader.atEnd())

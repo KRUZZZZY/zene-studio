@@ -61,7 +61,7 @@ public:
 	TakeRecorder& operator=(const TakeRecorder&) = delete;
 
 	//! Open @a path as a stereo take at @a sampleRate and start writing; false (with @a why) when one
-	//! is already being written or the file cannot be opened.
+	//! is already being written, the file cannot be opened, or the writer thread cannot be started.
 	bool start(const QString& path, int sampleRate, QString* why);
 	//! Write out what is left and close the take. Idempotent.
 	void stop();
@@ -86,12 +86,26 @@ public:
 	//! A new take's default path: the user's sample folder, Recordings/, by the time it started.
 	static QString defaultTakePath();
 
+#ifdef LMMS_TESTING
+	//! Inject one portable writer-thread start failure for the lifecycle regression test.
+	static void failNextWriterThreadStartForTesting() noexcept;
+#endif
+
 private:
 	void writerLoop();
 	//! push()'s copy of @a frames into the ring (what does not fit is dropped and counted).
 	void copyIn(const SampleFrame* frames, f_cnt_t count) noexcept;
 	//! Writes the ring's frames from @a read on; false when there were none.
 	bool writeAvailable();
+	//! start()'s first step: creates @a path empty for a new take (an existing file is never truncated), or
+	//! reports the refusal through @a why and returns false.
+	bool createTakeFile(const QString& path, QString* why);
+	//! start()'s second step: opens @a path as the take's stereo WAV; a failure removes the file
+	//! createTakeFile() made, reports it through @a why and returns false.
+	bool openTakeFile(const QString& path, int sampleRate, QString* why);
+	//! start()'s last step: starts the disk-writer thread; a failure closes and removes the take
+	//! openTakeFile() opened, reports it through @a why and returns false.
+	bool startWriterThread(const QString& path, QString* why);
 
 	std::vector<float> m_ring;
 	std::vector<float> m_batch;

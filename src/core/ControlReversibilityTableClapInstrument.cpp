@@ -120,6 +120,11 @@ const ReversibilityRow kClapInstrumentRows[] = {
 	R("rack.layer_zone_remove", RC::TrueInverse, true,
 		"a removed zone is pure data",
 		"action checkpoint: the recorded undo step re-inserts the captured zone at its own index", ""),
+	R("rack.layer_zone_set", RC::TrueInverse, true,
+		"a zone is pure data - a key range, a velocity range and the layer it plays on - at a fixed index of the zone list",
+		"action checkpoint: the recorded undo step writes the captured zone's previous key and velocity ranges back at "
+		"its own index (RackZones::assign of the whole list), so the first-match order is unchanged",
+		""),
 	R("rack.layer_set", RC::TrueInverse, true,
 		"a layer's mix (mute, solo, level) is three values of the layer rack's own data, published as each layer bus's gain",
 		"action checkpoint: the recorded undo step writes the layer's previous mix back (InstrumentLayers::setMix), which "

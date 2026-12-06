@@ -41,6 +41,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -335,6 +336,53 @@ private slots:
 		slot.run( 37, 1200 );
 		QCOMPARE( slot.countEvent( LaunchEvent::Started ), 1 );
 		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 0 );
+	}
+
+	//! `tick_t` is 32-bit (include/LmmsTypes.h:35), so a retrigger line computed
+	//! as `startedTick + retriggerTicks` needs one bit more than its operands
+	//! near the end of the range. A line past the last representable tick can
+	//! never be reached - the clock it is compared against is a `tick_t` too -
+	//! so the slot keeps playing instead of wrapping: the old sum went negative,
+	//! and `positionTicks >= next` reads a negative line as "already reached",
+	//! which restarted the clip on every period from there on.
+	void repeatRetriggerStopsAtTheEndOfTheTickRange()
+	{
+		constexpr tick_t kMaxTick = std::numeric_limits<tick_t>::max();
+
+		// A held Repeat slot whose next grid line lies past the end of the range.
+		SlotLaunchState state;
+		state.phase = SlotPhase::Playing;
+		state.held = true;
+		state.startedTick = kMaxTick - 100;   // next line: 92 ticks past the end
+		state.retriggerTicks = kTicksPerBar;
+		state.startCount = 1;
+
+		QCOMPARE( int( advanceLaunchState( state, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::None ) );
+		QCOMPARE( state.startedTick, tick_t( kMaxTick - 100 ) );
+		QVERIFY( state.startCount == 1u );
+		// ...and it stays that way: a wrapped line would retrigger every period.
+		QCOMPARE( int( advanceLaunchState( state, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::None ) );
+		QVERIFY( state.startCount == 1u );
+
+		// The last grid line that does fit still retriggers, so the guard only
+		// rejects what cannot be represented.
+		SlotLaunchState last;
+		last.phase = SlotPhase::Playing;
+		last.held = true;
+		last.startedTick = kMaxTick - kTicksPerBar;   // next line: exactly kMaxTick
+		last.retriggerTicks = kTicksPerBar;
+		last.startCount = 1;
+
+		QCOMPARE( int( advanceLaunchState( last, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::Retriggered ) );
+		QCOMPARE( last.startedTick, kMaxTick );
+		QVERIFY( last.startCount == 2u );
+		// At the last tick there is no line after it: no further retrigger.
+		QCOMPARE( int( advanceLaunchState( last, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::None ) );
+		QVERIFY( last.startCount == 2u );
 	}
 
 	//! None quantisation fires on the very next period instead of waiting for a

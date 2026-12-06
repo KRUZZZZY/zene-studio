@@ -76,6 +76,34 @@ const Plugin::Descriptor s_lockWatchingDescriptor{
 	"lockwatchinginstrument", "Lock-watching instrument", "Proves the note path holds no lock",
 	"Zene Studio test suite", 0x0100, Plugin::Type::Instrument, nullptr, nullptr, nullptr};
 
+//! Enables the track's instrument filter through the project-load path (the sound-shaping
+//! element the track's own settings carry), which is how a saved project reaches these
+//! models: InstrumentSoundShaping has no public accessor for them.
+void loadSoundShapingFilter(InstrumentTrack& track, int type, bool enabled)
+{
+	QDomDocument doc;
+	QDomElement settings = doc.createElement(QStringLiteral("instrumenttrack"));
+	QDomElement shaping = doc.createElement(QStringLiteral("eldata"));
+	shaping.setAttribute(QStringLiteral("ftype"), type);
+	shaping.setAttribute(QStringLiteral("fwet"), enabled ? 1 : 0);
+	shaping.setAttribute(QStringLiteral("fcut"), QStringLiteral("1000"));
+	shaping.setAttribute(QStringLiteral("fres"), QStringLiteral("0.5"));
+	settings.appendChild(shaping);
+	track.loadTrackSpecificSettings(settings);
+}
+
+//! A deterministic, non-constant stereo signal: (frame % 7) / 7 - 0.5 on both channels.
+std::vector<SampleFrame> testSignal(f_cnt_t frames)
+{
+	std::vector<SampleFrame> buffer(frames);
+	for (f_cnt_t frame = 0; frame < frames; ++frame)
+	{
+		const sample_t value = static_cast<sample_t>(frame % 7) / 7.0f - 0.5f;
+		buffer[frame][0] = buffer[frame][1] = value;
+	}
+	return buffer;
+}
+
 /*! cluster new-p9-189: records, from inside the instrument callback, whether the track's
  *  note path holds the legacy m_midiNotesMutex there, and counts the note messages. The
  *  audio thread calls handleMidiEvent() from sendNoteOn()/sendNoteOff(), so a lock held
@@ -331,6 +359,78 @@ private slots:
 		QVERIFY2(!piano->isKeyPressed(69), "the note-off left the piano key pressed");
 
 		disconnect(pianoProbe);
+	}
+
+	/*! cluster new-p12-96: the first filtered period allocates nothing.
+	 *
+	 *  A note handle owns its filter state only while the instrument's filter is enabled.
+	 *  Before this fix that state was built lazily in
+	 *  InstrumentSoundShaping::processAudioBuffer - the audio thread - with
+	 *  std::make_unique, and BasicFilters::setFilterType allocated its second stage for the
+	 *  double types, so the first period of the first filtered note called operator new on
+	 *  the render path, which can drop the period out.
+	 *
+	 *  Each type below drives the real track, its real sound-shaping and a real note
+	 *  handle. A dry track renders the same signal with the filter off; a fresh measured
+	 *  track's first filtered period is then counted. The filtered output must differ from
+	 *  the dry one, or the filter was never applied and the count means nothing.
+	 */
+	void theFirstFilteredPeriodAllocatesNothing()
+	{
+		constexpr f_cnt_t frames = 64;
+		const std::array<BasicFilters<>::FilterType, 4> types{{
+			BasicFilters<>::FilterType::LowPass,
+			BasicFilters<>::FilterType::HiPass,
+			BasicFilters<>::FilterType::DoubleLowPass,
+			BasicFilters<>::FilterType::DoubleMoog,
+		}};
+		for (const auto type : types)
+		{
+			const QString typeName = QString::number(static_cast<int>(type));
+
+			// The dry reference: the same track path with the filter switched off.
+			InstrumentTrack dryTrack(Engine::getSong());
+			QVERIFY(dryTrack.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+			loadSoundShapingFilter(dryTrack, static_cast<int>(type), false);
+			const Note dryNote(TimePos(48), TimePos(0), 60);
+			NotePlayHandle* dryHandle = NotePlayHandleManager::acquire(&dryTrack, 0, frames, dryNote,
+					nullptr, 0, NotePlayHandle::Origin::MidiInput);
+			QVERIFY(dryHandle != nullptr);
+			std::vector<SampleFrame> dry = testSignal(frames);
+			dryTrack.processAudioBuffer(dry.data(), frames, dryHandle);
+
+			// The measured track: the filter is on before its note handle exists.
+			InstrumentTrack track(Engine::getSong());
+			QVERIFY(track.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+			loadSoundShapingFilter(track, static_cast<int>(type), true);
+			const Note note(TimePos(48), TimePos(0), 60);
+			NotePlayHandle* handle = NotePlayHandleManager::acquire(&track, 0, frames, note,
+					nullptr, 0, NotePlayHandle::Origin::MidiInput);
+			QVERIFY(handle != nullptr);
+			std::vector<SampleFrame> filtered = testSignal(frames);
+
+			const ProbeCounts counts = countAllocationsOf(
+					[&] { track.processAudioBuffer(filtered.data(), frames, handle); });
+
+			QVERIFY2(counts.allocations == 0, qPrintable(typeName
+					+ QStringLiteral(": the first filtered period allocated %1 time(s) on the render path")
+						.arg(counts.allocations)));
+			QVERIFY2(counts.frees == 0, qPrintable(typeName
+					+ QStringLiteral(": the first filtered period freed %1 time(s) on the render path")
+						.arg(counts.frees)));
+
+			bool differs = false;
+			for (f_cnt_t frame = 0; frame < frames; ++frame)
+			{
+				if (filtered[frame][0] != dry[frame][0] || filtered[frame][1] != dry[frame][1])
+				{
+					differs = true;
+					break;
+				}
+			}
+			QVERIFY2(differs, qPrintable(typeName
+					+ QStringLiteral(": the filter did not change the rendered audio")));
+		}
 	}
 
 	/*! cluster new-p9-189: the per-key running-note count keeps the behaviour it had under

@@ -104,6 +104,11 @@ public:
 	static int parallelLimit();
 	//! sha256 of @a track's own XML (the stale-target check); empty when it cannot be captured.
 	static QByteArray trackFingerprint(const Track* track);
+	/*! Puts every installed take back and returns one `trk-<id>: <reason>` line per target whose
+	 *  previous output could not be put back, `; `-joined (empty when every one was). applyAll
+	 *  appends it to the job error on both of its failure paths, so the backup path of a preserved
+	 *  output reaches the user and toJson() instead of being forgotten with the target. */
+	static QString rollbackOutputs(BatchFreezeJob& job);
 
 	//! Start @a job (prepared renders and fingerprints filled in); its id, or -1 (its renders discarded) when
 	//! MaxBatches are still running.

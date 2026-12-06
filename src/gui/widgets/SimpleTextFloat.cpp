@@ -27,6 +27,7 @@
 #include <QTimer>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QWindow>
 
 #include "GuiApplication.h"
 #include "MainWindow.h"
@@ -81,7 +82,27 @@ void SimpleTextFloat::showWithDelay(int msecBeforeDisplay, int msecDisplayTime)
 
 void SimpleTextFloat::show()
 {
+	followWindowOfSource();
 	QWidget::show();
+}
+
+// This float is one shared widget parented to the main window. A control in another top-level window
+// (a popped-out Mixer) would show its value underneath that window, so the float stacks above the
+// window of the control that owns it instead.
+void SimpleTextFloat::followWindowOfSource()
+{
+	const auto* sourceWidget = qobject_cast<const QWidget*>(m_source.data());
+	if (sourceWidget == nullptr) { return; }
+
+	QWindow* sourceWindow = sourceWidget->window()->windowHandle();
+	if (sourceWindow == nullptr) { return; }
+
+	create();  // the native window must exist to take a transient parent
+	QWindow* ownWindow = windowHandle();
+	if (ownWindow != nullptr && ownWindow != sourceWindow && ownWindow->transientParent() != sourceWindow)
+	{
+		ownWindow->setTransientParent(sourceWindow);
+	}
 }
 
 void SimpleTextFloat::hide()

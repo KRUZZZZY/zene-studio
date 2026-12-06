@@ -401,6 +401,21 @@ private slots:
 		QCOMPARE(run(QStringLiteral("tuner.get_state")).result.value(QStringLiteral("source")).toString(), QStringLiteral("off"));
 	}
 
+	void closingOneTunerWindowKeepsTheOtherListening()
+	{
+		const auto source = [] { return run(QStringLiteral("tuner.get_state")).result.value(QStringLiteral("source")).toString(); };
+		{
+			TunerWindow first;
+			{
+				TunerWindow second;  // e.g. opened while the first was closed but not yet deleted
+				QCOMPARE(source(), QStringLiteral("input"));
+			}
+			QCOMPARE(source(), QStringLiteral("input"));  // the first is still open and still listening
+			QCOMPARE(first.refresh(), QStringLiteral("-"));
+		}
+		QCOMPARE(source(), QStringLiteral("off"));  // the last window closing switches the tuner off
+	}
+
 	void namelessControlsAreNamedFromWhatTheyCarry()
 	{
 		QWidget root;

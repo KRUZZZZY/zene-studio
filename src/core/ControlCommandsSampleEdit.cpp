@@ -307,6 +307,13 @@ void registerSampleReverse(ControlRegistry& registry)
 		ControlResult error;
 		if (!resolveBakeTarget(args, &target, &error)) { return error; }
 		const auto& source = target.clip->sample();
+		// Reversing mirrors every source frame, so a warp marker would pin the mirrored audio (the same
+		// refusal sample.edit_range reverse makes for a range holding one).
+		if (!target.clip->warpMarkers().empty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the clip's warp markers pin "
+				"frames that reversing the source would mirror (warp.remove them first)"));
+		}
 		std::vector<SampleFrame> baked = sampleops::reverse(
 			source.data(), static_cast<f_cnt_t>(source.sampleSize()));
 		QJsonObject result;

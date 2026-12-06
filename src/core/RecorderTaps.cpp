@@ -44,6 +44,14 @@ namespace
 //! point, the side and the source a byte each.
 using Entry = std::atomic<std::uint64_t>;
 
+// The mixer workers and the render thread read the table (channelAt(), master(), audioTapped()): a target
+// whose 64-bit atomic takes a lock would lock on the audio path, so it must not build. The word cannot be
+// narrowed instead: a channel id is any int, and mixer channels are unbounded.
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+	"the recorder tap table requires an always-lock-free 64-bit atomic");
+static_assert(std::atomic<int>::is_always_lock_free,
+	"the recorder tapped-route count requires an always-lock-free int atomic");
+
 std::uint64_t pack(const Tap& tap)
 {
 	const std::uint32_t channel = static_cast<std::uint32_t>(tap.channelId) + 1u;

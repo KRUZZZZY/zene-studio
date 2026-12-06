@@ -196,6 +196,59 @@ private slots:
 #endif
 	}
 
+	//! Cluster 4860: a device the plugin itself reports as in-process has no client
+	//! in its slot, so a client that died earlier (the family's history) must not
+	//! turn its state into client-exited / refused-crash-loop. The history stays
+	//! readable beside the state, in the record and in the refusal fields.
+#if !defined(Q_OS_WIN) && defined(OUTOFPROC_ZYN_PLUGIN_PATH) && defined(OUTOFPROC_ZYN_CLIENT_PATH)
+	void aDeviceSwitchedToInProcessAfterCrashesReportsInProcess()
+	{
+		// Compiled only where this build has the Zyn module and client (the same
+		// guard tests/CMakeLists.txt uses for the defines); there the load is a
+		// requirement, not a skip.
+		std::unique_ptr<InstrumentTrack> track;
+		const QString unavailable = loadZynClientOrSkipReason(&track);
+		QVERIFY2(unavailable.isEmpty(), qPrintable(unavailable));
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		HostTracker& tracker = HostTracker::instance();
+		const QString client = QString::fromLatin1(ZynClient);
+		tracker.resetAll();
+
+		const QJsonObject address{
+			{QStringLiteral("target"), control::trackIdOf(track.get())},
+			{QStringLiteral("plugin"), QStringLiteral("inst")}};
+		const ControlResult mode = registry->invoke(QStringLiteral("oop.set_mode"), QJsonObject{
+			{QStringLiteral("target"), address.value(QStringLiteral("target")).toString()},
+			{QStringLiteral("plugin"), QStringLiteral("inst")},
+			{QStringLiteral("mode"), QStringLiteral("in-process")}});
+		QVERIFY2(mode.ok, qPrintable(mode.errorMessage));
+		QCOMPARE(hostingField(registry, address, QStringLiteral("plugin_reports")),
+			QStringLiteral("in-process"));
+
+		// One earlier client death, below the bound: no refusal, but exits > 0.
+		tracker.noteStarted(client, 31337, QStringLiteral("test"));
+		tracker.noteExited(client, 1, true, QStringLiteral("test"));
+		QCOMPARE(hostingField(registry, address, QStringLiteral("state")), QStringLiteral("in-process"));
+		// (the mode switch above may have recorded the device's own client going
+		// away too, so the history is "at least the death seeded here")
+		QVERIFY(clientRecord(registry, client).value(QStringLiteral("exits")).toInt() >= 1);
+
+		// Up to the bound: the family is refused for out-of-process, which is a fact
+		// about the family (`refused`), not about this in-process device's state.
+		for (int i = 1; i < HostTracker::maxCrashesPerClient(); ++i)
+		{
+			tracker.noteStarted(client, 31337 + i, QStringLiteral("test"));
+			tracker.noteExited(client, 1, true, QStringLiteral("test"));
+		}
+		QVERIFY(tracker.refusedByCrashLoop(client, nullptr));
+		QCOMPARE(hostingField(registry, address, QStringLiteral("state")), QStringLiteral("in-process"));
+		QVERIFY(deviceHosting(registry, address).value(QStringLiteral("refused")).toBool());
+
+		tracker.resetAll();
+	}
+#endif
+
 private:
 #ifndef Q_OS_WIN
 	//! SIGKILL the client, then read the death off the SURFACE: the pid is gone

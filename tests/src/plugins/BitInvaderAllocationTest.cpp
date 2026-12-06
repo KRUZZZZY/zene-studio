@@ -8,9 +8,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <functional>
+#include <future>
+#include <limits>
 #include <memory>
 #include <span>
+#include <thread>
 #include <vector>
 
 #include <QDomDocument>
@@ -24,6 +31,7 @@
 #include "InstrumentTrack.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
+#include "SessionTuning.h"
 #include "Song.h"
 #include "base64.h"
 
@@ -48,6 +56,40 @@ Wavetable squareWave()
 		shape[i] = i < shape.size() / 2 ? 1.0f : -1.0f;
 	}
 	return shape;
+}
+
+//! A wavetable whose every sample is its own index, so a rendered sample names the position
+//! the render read.
+Wavetable rampWave()
+{
+	Wavetable shape{};
+	for (std::size_t i = 0; i < shape.size(); ++i)
+	{
+		shape[i] = static_cast<float>(i);
+	}
+	return shape;
+}
+
+//! How long one watched render may take. The bound is a watchdog for a render that never
+//! returns, not a measurement: a correct render of these frames takes microseconds.
+constexpr std::chrono::milliseconds StuckRenderBudget{2000};
+
+//! Runs \a work on its own thread and reports whether it finished inside \a budget. A worker
+//! that does not finish is left detached, so the state it reads has to outlive the test run -
+//! the caller leaks it, because the case under test is a render that never returns.
+bool finishesWithin(std::chrono::milliseconds budget, std::function<void()> work)
+{
+	auto task = std::make_shared<std::packaged_task<void()>>(std::move(work));
+	auto finished = std::make_shared<std::future<void>>(task->get_future());
+	std::thread worker{[task] { (*task)(); }};
+	if (finished->wait_for(budget) != std::future_status::ready)
+	{
+		worker.detach();
+		return false;
+	}
+	worker.join();
+	finished->get();
+	return true;
 }
 
 //! Replaces the wavetable through a settings round trip, the way a project load does.
@@ -119,6 +161,143 @@ private:
 	std::vector<SampleFrame> m_buffer;
 };
 
+//! One malformed pitch and what a render has to do with it.
+struct BadPitch
+{
+	const char* name;
+	float frequency;
+	//! Whether the pitch still gives a step. The others give none, so their read position must
+	//! stay where it is instead of being wrapped from a value the step produced.
+	bool advances;
+};
+
+//! The pitches the regression injects: a step that cannot be wrapped at all, one that is
+//! enormous but wrapable, an undefined one, and one that runs backwards.
+constexpr std::array<BadPitch, 4> MalformedPitches{{
+	{"infinite", std::numeric_limits<float>::infinity(), false},
+	{"1e30", 1.0e30f, true},
+	{"NaN", std::numeric_limits<float>::quiet_NaN(), false},
+	{"negative", -440.0f, false},
+}};
+
+//! Samples each pitch is rendered for.
+constexpr int BoundedRenderFrames = 64;
+
+//! What one rendered sample showed.
+enum class RenderFault
+{
+	None,
+	SampleOutsideTheWavetable,
+	PositionMoved,
+};
+
+//! The first sample of a watched render that broke the contract.
+struct RenderReport
+{
+	RenderFault fault{RenderFault::None};
+	int pitch{-1};
+	int frame{-1};
+	sample_t sample{0.0f};
+};
+
+//! One note and one render state per malformed pitch: the read position lives in the state, so
+//! each pitch needs its own.
+class PitchProbes
+{
+public:
+	PitchProbes(const std::array<BadPitch, 4>& pitches, Wavetable& shape, f_cnt_t frames,
+		sample_rate_t rate)
+	{
+		for (const auto& pitch : pitches)
+		{
+			m_notes.push_back(std::make_unique<HeldNote>(frames));
+			// frequency() hands out the handle's own state. Writing it injects the values an
+			// overflowing detune or MPE bend leaves in NotePlayHandle::updateFrequency().
+			const_cast<float&>(m_notes.back()->handle().frequency()) = pitch.frequency;
+			m_synths.push_back(std::make_unique<BSynth>(shape.data(), &m_notes.back()->handle(),
+				false, 1.0f, rate));
+		}
+	}
+
+	BSynth& synth(std::size_t index) { return *m_synths[index]; }
+
+	//! Leaks the states a stuck worker is still reading; the process exits with the test.
+	void keepAliveForAStuckWorker()
+	{
+		for (auto& note : m_notes) { note.release(); }
+		for (auto& synth : m_synths) { synth.release(); }
+	}
+
+private:
+	std::vector<std::unique_ptr<HeldNote>> m_notes;
+	std::vector<std::unique_ptr<BSynth>> m_synths;
+};
+
+//! The fault \a sample shows, given what its pitch may do.
+RenderFault faultOf(sample_t sample, const Wavetable& shape, bool advances)
+{
+	// A non-interpolated render returns one of the wavetable's own samples, so a read position
+	// that left [0, sample_length) shows up as a value the ramp wavetable does not hold.
+	if (!std::isfinite(sample)) { return RenderFault::SampleOutsideTheWavetable; }
+	if (sample < shape.front() || sample > shape.back())
+	{
+		return RenderFault::SampleOutsideTheWavetable;
+	}
+	if (!advances && sample != shape.front()) { return RenderFault::PositionMoved; }
+	return RenderFault::None;
+}
+
+//! Renders one pitch for ::BoundedRenderFrames and reports the first sample that breaks it.
+RenderReport renderOnePitch(BSynth& synth, const Wavetable& shape, bool advances, int pitch)
+{
+	for (int frame = 0; frame < BoundedRenderFrames; ++frame)
+	{
+		const sample_t sample = synth.nextStringSample(static_cast<float>(WavetableSamples));
+		const RenderFault fault = faultOf(sample, shape, advances);
+		if (fault != RenderFault::None)
+		{
+			return RenderReport{fault, pitch, frame, sample};
+		}
+	}
+	return RenderReport{};
+}
+
+//! Renders every malformed pitch under the watchdog; \a firstFault carries the first sample
+//! that broke the contract. A render that does not finish is left detached, so the caller has
+//! to keep its state alive.
+bool watchedRendersFinish(PitchProbes& probes, const Wavetable& shape, RenderReport& firstFault)
+{
+	return finishesWithin(StuckRenderBudget, [&] {
+		for (std::size_t c = 0; c < MalformedPitches.size(); ++c)
+		{
+			const RenderReport report = renderOnePitch(probes.synth(c), shape,
+				MalformedPitches[c].advances, static_cast<int>(c));
+			if (report.fault != RenderFault::None)
+			{
+				firstFault = report;
+				return;
+			}
+		}
+	});
+}
+
+//! The failure message for \a report, or an empty string when the render broke no contract.
+QString renderFaultMessage(const RenderReport& report, const Wavetable& shape)
+{
+	if (report.fault == RenderFault::None) { return {}; }
+	const QString pitch = QString::fromLatin1(
+		MalformedPitches[static_cast<std::size_t>(report.pitch)].name);
+	if (report.fault == RenderFault::SampleOutsideTheWavetable)
+	{
+		return QStringLiteral("pitch %1 rendered %2 at frame %3, which the wavetable does not "
+			"hold: the read position left [0, %4)")
+			.arg(pitch).arg(report.sample).arg(report.frame).arg(WavetableSamples);
+	}
+	return QStringLiteral("pitch %1 rendered %2 at frame %3: a pitch without a step must keep "
+		"the read position at the wavetable's first sample %4")
+		.arg(pitch).arg(report.sample).arg(report.frame).arg(shape.front());
+}
+
 } // namespace
 
 class BitInvaderAllocationTest : public QObject
@@ -135,6 +314,7 @@ private slots:
 
 	void cleanupTestCase()
 	{
+		SessionTuning::instance()->reset();
 		Engine::getSong()->clearProject();
 		Engine::destroy();
 		NotePlayHandleManager::free();
@@ -195,6 +375,67 @@ private slots:
 		fresh.playPeriod();
 		QVERIFY2(!sameFrames(fresh.buffer(), untouchedFirst),
 			"a note started after the edit must use the new wavetable");
+	}
+
+	//! The step scales with the note frequency, and the wrap used to subtract one period per
+	//! iteration: an enormous frequency needed millions of subtractions per frame and an
+	//! infinite one never left the loop, so the audio thread never returned (cluster
+	//! new-p10-542). An unusable pitch must keep the render bounded and the sample finite.
+	void extremeNoteFrequencyKeepsTheRenderBounded()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		const auto rate = Engine::audioEngine()->baseSampleRate();
+
+		// 1e30 Hz is not hypothetical: the session tuning table accepts any finite positive
+		// frequency a float holds, and a note takes that frequency into its handle.
+		SessionTuning* const tuning = SessionTuning::instance();
+		QVERIFY2(tuning->setNoteFrequency(DefaultKey, 1.0e30, QStringLiteral("test"), nullptr),
+			"the session table must accept a frequency a float can hold");
+		{
+			HeldNote tuned{frames};
+			QVERIFY2(tuned.handle().frequency() > 1.0e29f,
+				qPrintable(QStringLiteral("a 1e30 Hz tuning must reach the note handle, took %1 Hz")
+					.arg(tuned.handle().frequency())));
+		}
+		tuning->reset();
+
+		// One render state per pitch. They are built here and leaked only if a render gets
+		// stuck, so a detached worker keeps reading valid memory.
+		Wavetable shape = rampWave();
+		PitchProbes probes{MalformedPitches, shape, frames, rate};
+		RenderReport firstFault;
+		const bool finished = watchedRendersFinish(probes, shape, firstFault);
+		if (!finished) { probes.keepAliveForAStuckWorker(); }
+		QVERIFY2(finished,
+			"a malformed note frequency must not stall nextStringSample: the render did not "
+			"finish inside the 2 s watchdog");
+
+		const QString fault = renderFaultMessage(firstFault, shape);
+		if (!fault.isEmpty()) { QFAIL(qPrintable(fault)); }
+	}
+
+	//! The guard must not freeze a healthy note: an ordinary pitch still moves the read
+	//! position through the wavetable.
+	void normalNoteFrequencyStillAdvancesTheWavetable()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		const auto rate = Engine::audioEngine()->baseSampleRate();
+		Wavetable shape = squareWave();
+		HeldNote note{frames};
+		QVERIFY2(note.handle().frequency() > 0.0f,
+			qPrintable(QStringLiteral("the fixture note must carry a real frequency, took %1 Hz")
+				.arg(note.handle().frequency())));
+
+		BSynth synth{shape.data(), &note.handle(), false, 1.0f, rate};
+		std::array<sample_t, 64> rendered{};
+		for (auto& sample : rendered)
+		{
+			sample = synth.nextStringSample(static_cast<float>(WavetableSamples));
+		}
+
+		const bool moved = std::any_of(rendered.begin(), rendered.end(),
+			[first = rendered[0]](sample_t sample) { return sample != first; });
+		QVERIFY2(moved, "a note with a real frequency must move through the wavetable");
 	}
 };
 

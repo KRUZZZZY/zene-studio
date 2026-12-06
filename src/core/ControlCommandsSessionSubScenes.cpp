@@ -162,6 +162,7 @@ ControlResult launchSubScene(const QJsonObject& args)
 	}
 	Song& song = *Engine::getSong();
 	const int launchable = launchableColumnCount(*model, song);
+	if (!launchFitsQueue(*model, song, launchRequestCount(*model, subScene.scene, subScene.tracks, launchable), &error)) { return error; }
 	int syncTick = 0;
 	bool inSync = true;
 	LaunchQuantisation quantisation = LaunchQuantisation::None;

@@ -371,6 +371,12 @@ int rotateProjectRevision(const QString& projectPath, bool* refused, QString* re
 	return countRetainedRevisions(projectPath);
 }
 
+bool copyProjectRevisionFile(const QString& from, const QString& to)
+{
+	bool refused = false;
+	return copyRevision(from, to, &refused);
+}
+
 QJsonObject projectRevisionState(const QString& projectPath)
 {
 	QJsonArray revisions;

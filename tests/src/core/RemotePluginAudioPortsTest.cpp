@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <thread>
 #include <type_traits>
 
 #include <QDir>
@@ -483,6 +484,87 @@ private slots:
 		QVERIFY(!plugin.isRunning());
 	}
 
+	//! A client that goes away between periods must leave the instance failed,
+	//! not merely silent (cluster new-p14-260).
+	//!
+	//! `process()` returns on its `m_failed || !isRunning()` check before it
+	//! records a lost connection, and the exit itself was recorded only in the
+	//! crash accounting (`oop::HostTracker`) - never as this instance's own
+	//! failure. So `failed()` stayed false for a client that was no longer
+	//! there: the host called a dead instance healthy, and `init()` on a reused
+	//! object did not clear the dead connection's state, because its reset block
+	//! is keyed on `m_failed`. The exit is driven through the QProcess
+	//! `finished()` signal the host's `processFinished()` slot is connected to,
+	//! so nothing here is timed, slept on or raced.
+	void clientThatGoesAwayBetweenPeriodsIsReportedFailed()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(frames > 0);
+
+		constexpr auto channelsIn = ch_cnt_t{2};
+		constexpr auto channelsOut = ch_cnt_t{2};
+
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+
+		// The state a completed handshake leaves: connected and not failed.
+		QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+		plugin.m_failed = false;
+		QVERIFY(!plugin.failed());
+		ports.audioPortsModel().setChannelCounts(channelsIn, channelsOut);
+		QCOMPARE(ports.buffers()->initialized(), true);
+
+		auto out = ports.buffers()->output();
+		// What the client wrote for the last period it answered: only a processed
+		// period may replace it.
+		std::fill(out.bufferPtr(0), out.bufferPtr(0) + frames, 1.0f);
+
+		// The client dies between periods: the QProcess emits finished(), which the
+		// host's processFinished() slot is connected to directly.
+		QVERIFY(CachedRunningState<RemotePlugin>::finishProcess(plugin));
+		QVERIFY(!plugin.isRunning());
+
+		// Not merely silent: the host's own record says the instance is unusable.
+		QVERIFY2(plugin.failed(),
+			"a client that went away between periods is still reported as not failed");
+
+		// And the next period is not processed: the planes hold silence, not the
+		// samples of the period the dead client last answered.
+		QCOMPARE(plugin.process(), false);
+		for (ch_cnt_t channel = 0; channel < channelsOut; ++channel)
+		{
+			for (f_cnt_t frame = 0; frame < frames; ++frame)
+			{
+				QCOMPARE(out.sample(channel, frame), 0.0f);
+			}
+		}
+	}
+
+	//! The other side of the same record: a client this host deliberately stops
+	//! is not a failed instance (cluster new-p14-260).
+	//!
+	//! The destructor's IdQuit/terminate/kill path sets m_hostShutdownRequested
+	//! before the client goes away, so the exit it causes must be reported as a
+	//! shutdown - the same distinction `oop::HostTracker` draws for the crash
+	//! accounting. Recording the client's death as a failure must not turn a
+	//! normal end of use into one.
+	void deliberateShutdownIsNotReportedFailed()
+	{
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+
+		QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+		plugin.m_failed = false;
+		QVERIFY(!plugin.failed());
+
+		// The flag the destructor sets before it takes the client down.
+		plugin.m_hostShutdownRequested = true;
+		QVERIFY(CachedRunningState<RemotePlugin>::finishProcess(plugin));
+
+		QVERIFY(!plugin.isRunning());
+		QVERIFY2(!plugin.failed(), "the exit this host asked for was recorded as a failure");
+	}
+
 	//! The socket reader, audio sender and watcher can invalidate or inspect the
 	//! same transport at once, so its connection flag must be atomic.
 	void remoteConnectionInvalidFlagIsAtomic()
@@ -508,6 +590,53 @@ private slots:
 
 		controller.activate(512);
 		QCOMPARE(controller.activateCalls(), 1);
+	}
+
+	/**
+	 * Detaching the buffers must not race with audio processing.
+	 *
+	 * The render thread reads the controller's buffer pointer for the whole period, under
+	 * the audio engine's change mutex. A stand-in thread holds that mutex, as the render
+	 * thread does. disconnectBuffers() must park behind it (modelChangeWaiters() counts a
+	 * thread parked in requestChangeInModel()) and must not change the pointer until the
+	 * period is over. No sleep and no elapsed time: the observation is the waiter count.
+	 */
+	void DisconnectBuffersWaitsForRendering()
+	{
+		TestAudioPortsModel model{false};
+		TestAudioPortsController controller{model};
+		RemotePlugin plugin{controller};
+		QCOMPARE(controller.buffers(), &plugin);
+
+		auto* const engine = Engine::audioEngine();
+		std::atomic<bool> held{false};
+		std::atomic<bool> release{false};
+		std::thread renderStandIn{[&] {
+			engine->requestChangeInModel();
+			held = true;
+			while (!release) { std::this_thread::yield(); }
+			engine->doneChangeInModel();
+		}};
+		while (!held) { std::this_thread::yield(); }
+
+		std::atomic<bool> finished{false};
+		std::thread detacher{[&] {
+			controller.disconnectBuffers();
+			finished = true;
+		}};
+
+		// Either the detacher parks behind the render period, or it finished without waiting.
+		while (engine->modelChangeWaiters() == 0 && !finished) { std::this_thread::yield(); }
+		const bool finishedWhileRendering = finished;
+		const bool pointerChangedWhileRendering = controller.buffers() != &plugin;
+
+		release = true;
+		renderStandIn.join();
+		detacher.join();
+
+		QVERIFY2(!finishedWhileRendering, "disconnectBuffers() completed while the render period held the model");
+		QVERIFY2(!pointerChangedWhileRendering, "the buffer pointer changed during the render period");
+		QCOMPARE(controller.buffers(), nullptr);
 	}
 
 	/**
@@ -820,6 +949,66 @@ private slots:
 		QCOMPARE(ports.buffers()->output().channels(), channelsOut);
 	}
 
+	//! The wire format carries each integer argument as text, and message::getInt() parsed it with
+	//! atoi(): "x" read as 0, "3x" read as 3, and a value outside int's range was undefined
+	//! behaviour. The count range check ran after that conversion, so a malformed report reached the
+	//! ports model as a count the client never sent - 0 inputs is a legal report
+	//! (AudioPortsModel::setProcessorChannelCountsImpl refuses only 0/0, src/core/AudioPortsModel.cpp:277),
+	//! so "x"/2 was applied as 0 input planes, and "x"/x was only stopped by that 0/0 refusal - and
+	//! nothing marked the message malformed (cluster new-p14-252). A count that is not a complete,
+	//! in-range integer must be refused exactly like an out-of-range one: nothing is applied, the
+	//! block stays as it was, and the instance is failed.
+	void malformedChannelCountArgumentsAreRefused()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(frames > 0);
+
+		constexpr auto channelsIn = ch_cnt_t{2};
+		constexpr auto channelsOut = ch_cnt_t{2};
+
+		struct MalformedCount
+		{
+			const char* in;
+			const char* out;
+		};
+		// Each case gets its own host: a refusal fails the instance, so a shared one would already be
+		// failed for the next case and its outcome would prove nothing.
+		const std::array<MalformedCount, 4> cases{{
+			{"x", "x"},           // the finding's case: no number at all
+			{"x", "2"},           // atoi()'s 0 for "x" is a legal count, so it was applied
+			{"3x", "2"},          // a prefix of a number is not the number the protocol carries
+			{"2", "99999999999"}  // outside int's range: atoi() had undefined behaviour here
+		}};
+
+		for (const auto& malformed : cases)
+		{
+			const auto where = QStringLiteral("%1 in / %2 out")
+				.arg(QString::fromLatin1(malformed.in), QString::fromLatin1(malformed.out));
+
+			TestRemotePluginAudioPorts ports{false, nullptr};
+			RemotePlugin plugin{ports.controller()};
+			plugin.m_failed = false; // the state a completed handshake leaves
+			QVERIFY(!plugin.failed());
+
+			ports.audioPortsModel().setChannelCounts(channelsIn, channelsOut);
+			QCOMPARE(ports.buffers()->initialized(), true);
+			auto inBefore = ports.buffers()->input();
+			auto outBefore = ports.buffers()->output();
+
+			plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount)
+				.addString(malformed.in).addString(malformed.out));
+
+			QVERIFY2(plugin.failed(),
+				qPrintable(QStringLiteral("the malformed report %1 was not refused").arg(where)));
+			// Refused all the way: neither the counts nor the block moved.
+			QCOMPARE(ports.audioPortsModel().in().channelCount(), channelsIn);
+			QCOMPARE(ports.audioPortsModel().out().channelCount(), channelsOut);
+			QCOMPARE(ports.buffers()->input().bufferPtr(0), inBefore.bufferPtr(0));
+			QCOMPARE(ports.buffers()->output().bufferPtr(0), outBefore.bufferPtr(0));
+			QCOMPARE(ports.buffers()->frames(), frames);
+		}
+	}
+
 	//! A refused count is a coordinated protocol outcome, not only a log line (cluster new-p12-212).
 	//!
 	//! The client stores its own counts before it sends IdChangeInputOutputCount
@@ -895,6 +1084,9 @@ private slots:
 		QCOMPARE(ports.buffers()->initialized(), true);
 		const auto negative = RemotePlugin::message(IdChangeInputOutputCount).addInt(-1).addInt(2);
 		const auto oversized = RemotePlugin::message(IdChangeInputOutputCount).addInt(2).addInt(100000);
+		// A count that is not an integer at all takes the same refusal path, so it must log and
+		// allocate as little as the out-of-range ones do (cluster new-p14-252).
+		const auto malformed = RemotePlugin::message(IdChangeInputOutputCount).addString("x").addString("x");
 
 		const QtMessageHandler previous = qInstallMessageHandler(countWarnings);
 		g_warningsSeen = 0;
@@ -902,6 +1094,7 @@ private slots:
 		lmms::test::resetAllocationCount();
 		plugin.processMessage(negative);
 		plugin.processMessage(oversized);
+		plugin.processMessage(malformed);
 		const std::uint64_t allocations = lmms::test::tlAllocationCount;
 		lmms::test::tlCountAllocations = false;
 		qInstallMessageHandler(previous);
@@ -919,6 +1112,19 @@ private slots:
 		RemotePlugin plugin{ports.controller()};
 		plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount).addInt(-1).addInt(2));
 		QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("out-of-range channel count")));
+		QVERIFY(plugin.reportRefusedChannelCounts());
+		QVERIFY(!plugin.reportRefusedChannelCounts());
+	}
+
+	//! A malformed count is reported as what it is. The out-of-range warning prints the counts it
+	//! recorded, and for a malformed argument there is no count to print: atoi()'s 0 would be read
+	//! as "the client asked for 0", which is exactly the coercion this refusal exists to end.
+	void malformedChannelCountIsReportedFromTheMainThread()
+	{
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount).addString("x").addString("x"));
+		QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("not a complete integer")));
 		QVERIFY(plugin.reportRefusedChannelCounts());
 		QVERIFY(!plugin.reportRefusedChannelCounts());
 	}
@@ -1004,6 +1210,49 @@ private slots:
 			const auto result = receiver.receiveFrameBefore(std::chrono::steady_clock::now(), message, true);
 			QVERIFY(result == RemotePluginBase::ReceiveResult::Lost);
 			QVERIFY(receiver.isInvalid());
+		}
+
+		::close(sockets[1]);
+	}
+
+	//! The audio thread decodes a client message in bounded mode, where every argument is a view into
+	//! the frame buffer instead of an owned string: that is message::getInt()'s other path (see
+	//! RemotePlugin::collectProcessingReplies()). A malformed count must be refused there too - from
+	//! the bytes a real client writes, not from a message built in memory.
+	void malformedChannelCountsInABoundedFrameAreRefused()
+	{
+		int sockets[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+
+		{
+			TestRemotePluginBase receiver{sockets[0]};
+			std::array<char, 128> frameBytes{};
+			const auto frameSize = TestRemotePluginBase::frameFromMessage(frameBytes.data(), frameBytes.size(),
+				RemotePlugin::message(IdChangeInputOutputCount).addString("x").addInt(3));
+			QVERIFY(frameSize > 0);
+			QVERIFY(::write(sockets[1], frameBytes.data(), frameSize)
+				== static_cast<ssize_t>(frameSize));
+
+			RemotePluginBase::message decoded;
+			QVERIFY(receiver.receiveFrameBefore(std::chrono::steady_clock::now(), decoded, true)
+				== RemotePluginBase::ReceiveResult::Got);
+			QCOMPARE(decoded.size(), std::size_t{2});
+
+			TestRemotePluginAudioPorts ports{false, nullptr};
+			RemotePlugin plugin{ports.controller()};
+			plugin.m_failed = false;
+			ports.audioPortsModel().setChannelCounts(ch_cnt_t{2}, ch_cnt_t{2});
+			QCOMPARE(ports.buffers()->initialized(), true);
+			auto inBefore = ports.buffers()->input();
+
+			// The decoded message's arguments point into the receiver's frame buffer, which is still
+			// alive here: no second receive happens between the decode and the handler.
+			plugin.processMessage(decoded);
+
+			QVERIFY(plugin.failed());
+			QCOMPARE(ports.audioPortsModel().in().channelCount(), ch_cnt_t{2});
+			QCOMPARE(ports.audioPortsModel().out().channelCount(), ch_cnt_t{2});
+			QCOMPARE(ports.buffers()->input().bufferPtr(0), inBefore.bufferPtr(0));
 		}
 
 		::close(sockets[1]);
@@ -1262,6 +1511,44 @@ private slots:
 		::close(sockets[1]);
 	}
 
+	//! cluster new-p15-174: the main-thread busy wait spins the event loop, and the deferred timer's pump
+	//! must not read the IdInitDone the wait is blocked on. The first queued event is the client's IdInitDone
+	//! arriving followed by the timer's pump (both run inside the wait's own event pass, i.e. the pump runs
+	//! while the wait is active); the second is the peer going away, which is the only way the buggy wait,
+	//! whose reply was already taken, ever ends - failed. No wall clock is involved: both events are queued
+	//! before the wait starts and run in order in its first event pass.
+	void deferredPumpDoesNotTakeTheReplyAnInitWaitIsBlockedOn()
+	{
+		int sockets[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+
+		{
+			TestRemotePluginAudioPorts ports{false, nullptr};
+			RemotePlugin plugin{ports.controller()};
+			plugin.m_socket = sockets[0];
+			QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+			plugin.m_failed = false;
+
+			const std::int32_t frame[] = {IdInitDone, 0};
+			QMetaObject::invokeMethod(&plugin, [&]
+			{
+				const auto written = ::write(sockets[1], frame, sizeof(frame));
+				QVERIFY(written == static_cast<ssize_t>(sizeof(frame)));
+				plugin.applyDeferredClientRequests();
+			}, Qt::QueuedConnection);
+			QMetaObject::invokeMethod(&plugin, [&] { ::shutdown(sockets[1], SHUT_WR); }, Qt::QueuedConnection);
+
+			plugin.waitForInitDone(true);
+
+			QVERIFY2(!plugin.failed(),
+				"the wait ended failed: the deferred pump took IdInitDone while the wait was blocked on it");
+			QVERIFY(plugin.m_initDoneSeen);
+		}
+
+		::close(sockets[1]);
+		::close(sockets[0]);
+	}
+
 	//! A client can send a debug text and then its IdProcessingDone during a period. The audio thread
 	//! reads both, but decoding the text must not allocate: the arguments are views into a preallocated
 	//! frame buffer. The peer writes both frames in one go, so the period really consumes the debug
@@ -1415,6 +1702,78 @@ private slots:
 		QCOMPARE(ports.audioPortsModel().out().channelCount(), ch_cnt_t{2});
 		QCOMPARE(ports.buffers()->input().bufferPtr(0), inBefore.bufferPtr(0));
 		QCOMPARE(ports.buffers()->output().bufferPtr(0), outBefore.bufferPtr(0));
+	}
+
+	/*!
+	 * A client that connects while the shared audio block already exists - the
+	 * state a reinitialisation leaves behind - has to be told the block's key.
+	 *
+	 * Reinitialising a plugin object after a client failure keeps the block: the
+	 * channel counts and the frame count do not change, so activation reaches
+	 * updateAudioBuffer()'s unchanged-dimensions short-circuit, which returns
+	 * without naming the block. The block is only ever named from that create
+	 * path, so a client that connects on top of it never attaches it and renders
+	 * nothing for as long as it lives.
+	 *
+	 * The state is driven directly instead of through a client death: the block
+	 * is the one a previous client left behind, and the client that connects on
+	 * top of it is a fresh one, which is exactly what a reinitialisation
+	 * produces. The period it answers proves the messages before it arrived - the
+	 * peer logs each message before it answers the next one.
+	 */
+	void clientConnectingToAnExistingBlockIsToldItsKey()
+	{
+		// The peer is mandatory here: this regression must fail, not silently pass,
+		// on a host that cannot run the socket-protocol stand-in.
+		const auto python = QStandardPaths::findExecutable(QStringLiteral("python3"));
+		QVERIFY2(!python.isEmpty(),
+			"python3 is required for the unix-socket client stand-in this regression drives");
+
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const auto peer = writeTestPeer(dir.path(), python);
+		QVERIFY(!peer.isEmpty());
+		const auto logPath = dir.filePath(QStringLiteral("peer.log"));
+
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+
+		// Allocating the block writes its key to the client, so the object needs a
+		// connection for it: the same fd seam TestRemotePluginBase uses. It stands
+		// for the previous client's connection, which init() replaces below.
+		int previousClient[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, previousClient) == 0);
+		plugin.m_socket = previousClient[0];
+
+		// The block a previous client left behind, at the dimensions this plugin
+		// object keeps across init().
+		ports.audioPortsModel().setChannelCounts(ch_cnt_t{2}, ch_cnt_t{2});
+		QVERIFY(ports.buffers()->initialized());
+		const auto* existingFirstPlane = ports.buffers()->input().bufferPtr(0);
+		QVERIFY(existingFirstPlane != nullptr);
+
+		// The replacement client, on the host's only connection point.
+		QVERIFY2(plugin.init(peer, false, {logPath, QStringLiteral("reply")}) == false,
+			"the host started a client that connects");
+		::close(previousClient[0]);
+		::close(previousClient[1]);
+		QVERIFY2(plugin.isRunning(), "the client stand-in did not start: this regression cannot pass without it");
+		QVERIFY(!plugin.failed());
+
+		// One period. The peer answers it only after reading (and logging) every
+		// message sent before it, so a completed period proves the messages this
+		// client was sent did arrive - the log is not raced.
+		QVERIFY2(plugin.process(), "the client stand-in did not answer the period");
+
+		const auto ids = peerLogIds(logPath);
+		QVERIFY2(ids.contains(IdSyncKey), "the peer logged nothing the host sent: the log proves nothing");
+		QVERIFY2(ids.contains(IdChangeSharedMemoryKey),
+			"the client that connected on top of the existing block was never told its key");
+		QCOMPARE(ids.count(IdChangeSharedMemoryKey), 1);
+
+		// And it is the same block: the dimensions did not change, so nothing
+		// re-created it and there is no second create-path key to lean on.
+		QCOMPARE(ports.buffers()->input().bufferPtr(0), existingFirstPlane);
 	}
 
 	//! A complete IdDebugMessage with no text in it. The host's handler indexed argument 0 of an empty message.

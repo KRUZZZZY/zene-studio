@@ -25,6 +25,7 @@
 #include "MixerBusFreeze.h"
 
 #include "BounceInPlace.h"
+#include "ControlExportPresetSupport.h"
 
 #include <algorithm>
 #include <atomic>
@@ -108,10 +109,11 @@ bool runChild(const BounceInPlace::PreparedRender& prepared, int channelId, QStr
 	QProcess renderer;
 	renderer.setStandardOutputFile(QProcess::nullDevice());
 	renderer.setStandardErrorFile(QProcess::nullDevice());
-	renderer.start(QCoreApplication::applicationFilePath(),
-		{QStringLiteral("render"), prepared.projectPath, QStringLiteral("-o"), prepared.stagedPath,
-			QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"), QString::number(prepared.sampleRate),
-			QStringLiteral("--float"), QStringLiteral("--capture-channel"), QString::number(channelId)});
+	QStringList arguments{QStringLiteral("render"), prepared.projectPath, QStringLiteral("-o"), prepared.stagedPath,
+		QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"), QString::number(prepared.sampleRate),
+		QStringLiteral("--float"), QStringLiteral("--capture-channel"), QString::number(channelId)};
+	arguments += controlRenderChildConfigArgs();
+	renderer.start(QCoreApplication::applicationFilePath(), arguments);
 	const bool finished = renderer.waitForStarted(30000) && renderer.waitForFinished(600000);
 	if (!finished) { renderer.kill(); }
 	const int exitCode = finished ? renderer.exitCode() : -1;
@@ -140,8 +142,8 @@ BounceInPlace::Result measure(const BounceInPlace::PreparedRender& prepared)
 	result.sha256 = BounceInPlace::sha256OfFile(prepared.stagedPath);
 	result.path = prepared.outputPath;
 	result.range.start = 0;
-	result.range.end = static_cast<tick_t>(std::llround(
-		static_cast<double>(std::max<qint64>(result.frames, 0)) / Engine::framesPerTick(prepared.sampleRate)));
+	result.range.end = BounceInPlace::ticksAfterFrames(
+		0, std::max<qint64>(result.frames, 0), Engine::framesPerTick(prepared.sampleRate));
 	if (result.frames <= 0 || result.sha256.isEmpty())
 	{
 		return BounceInPlace::Result::failure(QStringLiteral("the bus render produced no audio"));

@@ -156,7 +156,17 @@ public:
 	//! Install the finished staged WAV, preserving any old destination for rollback.
 	static bool installPreparedOutput(PreparedRender* prepared, QString* error);
 	static void commitPreparedOutput(PreparedRender* prepared);
-	static void rollbackPreparedOutput(PreparedRender* prepared);
+	/*! Puts a preserved previous output back - after a failed install, or after an install that
+	 *  is being undone. Clears `installed` as soon as the installed render is really gone, so a
+	 *  retry can never delete a file that appeared at the destination after a failure; it refuses
+	 *  to restore onto an occupied destination, and keeps backupPath and replacedPrevious - naming
+	 *  the backup in @a error - until a rename actually succeeds. Returns false with that retained
+	 *  state reachable when the previous output is not back yet. Defined in BounceOutputs.cpp. */
+	static bool rollbackPreparedOutput(PreparedRender* prepared, QString* error);
+	//! Appends @a detail to @a error after `; ` (or alone when @a error is empty); ignores an empty detail.
+	static void appendReason(QString* error, const QString& detail);
+	//! True when @a outPath names the session the user has open, which a bounce must not replace.
+	static bool namesOpenProject(const QString& outPath);
 	//! Remove all job-owned scratch and any uncommitted staged output.
 	static void discardPreparedRender(PreparedRender* prepared);
 
@@ -190,6 +200,13 @@ public:
 	//! Frames from tick @a from to @a to, following the tempo map when it is active and non-empty.
 	static double framesBetweenTicks(tick_t from, tick_t to, float framesPerTick, const TempoMap& map,
 			int globalTempo, int sampleRate);
+
+	/*! The tick @a frames of audio after tick @a start at @a framesPerTick frames per tick: the inverse of
+	 *  framesBetweenTicks() at one rate, for a render that follows no tempo map. The duration is rounded
+	 *  and added in a wider type, and the result SATURATES at the end of the tick range: a render longer
+	 *  than the timeline can express reports the last tick instead of narrowing to an
+	 *  implementation-defined - often negative - one. A rate that is not positive adds no ticks. */
+	static tick_t ticksAfterFrames(tick_t start, qint64 frames, float framesPerTick);
 
 	//! sha256 of a file, empty when it cannot be read.
 	static QString sha256OfFile(const QString& path);

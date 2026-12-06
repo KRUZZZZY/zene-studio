@@ -202,6 +202,42 @@ private slots:
 		QVERIFY(gainAt(frames - 1) > 0.99f);
 	}
 
+	//! The rendered consequence of the owner ruling (docs/m0-design/decisions-r3-clips.md section 2): the default
+	//! crossfade clamps both ramps to the shared span but writes EDGE fades only, so the outer clip stays at unity
+	//! under the contained clip - [20, 40) is not ducked and its ramp stays at its own end, [80, 100). The explicit
+	//! container gesture is the one that ducks it. Ticks stand in for frames: the ramps are ratios.
+	void theDefaultCrossfadeDoesNotDuckTheOuterClipUnderTheContainedClip()
+	{
+		Clip* earlier = clipAt(m_track, 0, 100);          // [0, 100)
+		Clip* later = clipAt(m_track, 20, 20);            // [20, 40), wholly inside it
+		QCOMPARE(arrangement::applyOverlap(later, arrangement::Overlap::Crossfade), 1);
+		const auto outerGain = [&](f_cnt_t frame) {
+			const ClipEdits outer = earlier->clipEdits();
+			return clipFadeGainAt(frame, static_cast<f_cnt_t>(earlier->length().getTicks()),
+				static_cast<f_cnt_t>(outer.fadeInTicks), static_cast<f_cnt_t>(outer.fadeOutTicks),
+				outer.fadeInShape, outer.fadeOutShape, static_cast<f_cnt_t>(outer.fadeInOffsetTicks),
+				static_cast<f_cnt_t>(outer.fadeOutOffsetTicks), outer.fadeOffsetGap);
+		};
+		for (f_cnt_t frame = 20; frame < 40; ++frame) { QCOMPARE(outerGain(frame), 1.0f); }
+		// The clamped ramp is the outer clip's own edge fade: full a tick before it, silent at its last frame.
+		QVERIFY(outerGain(79) > 0.999f);
+		QVERIFY(outerGain(99) < 0.1f);
+
+		// The explicit gesture ducks it instead: down over [20, 30), back up over [30, 40).
+		later->setClipEdits(ClipEdits());
+		ClipEdits authored = later->clipEdits();
+		authored.fadeInTicks = 10;
+		authored.fadeOutTicks = 10;
+		later->setClipEdits(authored);
+		QString why;
+		QCOMPARE(arrangement::applyOverlap(later, arrangement::Overlap::Crossfade, &why, true), 1);
+		QVERIFY2(why.isEmpty(), qPrintable(why));
+		QVERIFY(outerGain(20) > 0.999f);
+		QVERIFY(outerGain(25) < 0.75f);   // sin(pi/4) in the middle of the ramp down
+		QVERIFY(outerGain(30) < 0.01f);   // silent under the contained clip's midpoint...
+		QVERIFY(outerGain(39) > 0.9f);    // ...and back up by its end
+	}
+
 	void aMoveSnapsToAnEdgeOrAMarkerOnlyWhenClose()
 	{
 		Clip* other = clipAt(m_track, 0, Bar);
@@ -240,6 +276,42 @@ private slots:
 		run(QStringLiteral("arrangement.modes"), {{QStringLiteral("ripple"), QStringLiteral("off")}});
 	}
 
+	//! A ripple shift whose sum runs past the top of tick_t lands on the last tick the clip's length fits in:
+	//! the sum is taken in 64 bits, so 3 + (top - 1) cannot wrap to a negative tick - which the clamp at 0
+	//! then turned into a jump back to the song's start.
+	void aRippleShiftPastTheTopOfTheTickRangeStopsThere()
+	{
+		const tick_t top = std::numeric_limits<tick_t>::max();
+		Clip* moved = clipAt(m_track, 1, 1);
+		Clip* oneTick = clipAt(m_track, 3, 1);
+		Clip* twoTicks = clipAt(m_track, Bar, 2);
+		QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("ripple"), QStringLiteral("track")}}).ok);
+		QCOMPARE(arrangement::rippleShift(m_track, 1, 0, moved), 0);  // no distance, nothing to shift
+		QCOMPARE(arrangement::rippleShift(m_track, 1, top - 1, moved), 2);
+		QCOMPARE(moved->startPosition().getTicks(), 1);              // the kept clip stays where it was
+		QCOMPARE(oneTick->startPosition().getTicks(), top - 1);      // its one tick ends exactly at the top
+		QCOMPARE(oneTick->endPosition().getTicks(), top);
+		QCOMPARE(twoTicks->startPosition().getTicks(), top - 2);     // two ticks long: two ticks lower
+		QCOMPARE(twoTicks->endPosition().getTicks(), top);
+		// With the mode off the shift does not run at all: the clamp is not what is holding the clips still.
+		QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("ripple"), QStringLiteral("off")}}).ok);
+		QCOMPARE(arrangement::rippleShift(m_track, 0, top - 1), 0);
+		QCOMPARE(oneTick->startPosition().getTicks(), top - 1);
+	}
+
+	//! The track-wide shift a delete's ripple closes the gap with (shiftClipsFrom) takes the same sum, so it
+	//! stops inside the range too; a shift that stays inside it is unchanged.
+	void aTrackWideShiftPastTheTopOfTheTickRangeStopsThere()
+	{
+		const tick_t top = std::numeric_limits<tick_t>::max();
+		Clip* nearTop = clipAt(m_track, 3, 2);
+		QCOMPARE(arrangement::shiftClipsFrom(m_track, 0, top - 1), 1);
+		QCOMPARE(nearTop->startPosition().getTicks(), top - 2);
+		QCOMPARE(nearTop->endPosition().getTicks(), top);
+		QCOMPARE(arrangement::shiftClipsFrom(m_track, 0, -2), 1);   // in range: exactly start + delta
+		QCOMPARE(nearTop->startPosition().getTicks(), top - 4);
+	}
+
 	void aCommandMoveTrimsUnderTheOverlapModeAndUndoesAsOne()
 	{
 		clipAt(m_track, 0, 2 * Bar);
@@ -250,6 +322,32 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(spans(m_track), (QList<QPair<int, int>>{{0, 2 * Bar}, {4 * Bar, 5 * Bar}}));
 		run(QStringLiteral("arrangement.modes"), {{QStringLiteral("overlap"), QStringLiteral("free")}});
+	}
+
+	//! The destination end is summed in 64 bits: a clip longer than the tick range cannot be moved to a
+	//! position its end would wrap from, which would hide the clips it lands on from the overlap mode and
+	//! hand a wrapped start to a ripple. The position is schema-bounded, a clip's length is not -
+	//! MidiClip::loadSettings reads `len` with toInt() and does not bound it (src/tracks/MidiClip.cpp:553).
+	void aMoveWhoseDestinationEndWrapsTheTickRangeIsRefused()
+	{
+		Clip* moved = clipAt(m_track, 0, 4 * Bar);
+		moved->changeLength(TimePos(std::numeric_limits<tick_t>::max()));
+		QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("overlap"), QStringLiteral("trim")}}).ok);
+		const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+		const ControlResult refused = run(QStringLiteral("clip.move"),
+			{{QStringLiteral("clip"), control::clipIdOf(moved)}, {QStringLiteral("position"), Bar}});
+		QVERIFY2(!refused.ok, "a move whose destination end wraps the tick range was applied");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(moved->startPosition().getTicks(), 0);
+		QCOMPARE(moved->length().getTicks(), std::numeric_limits<tick_t>::max());
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+
+		// An end exactly on the largest tick is representable, so the same clip is moved onto it.
+		moved->changeLength(TimePos(std::numeric_limits<tick_t>::max() - Bar));
+		const ControlResult taken = run(QStringLiteral("clip.move"),
+			{{QStringLiteral("clip"), control::clipIdOf(moved)}, {QStringLiteral("position"), Bar}});
+		QVERIFY2(taken.ok, qPrintable(taken.errorMessage));
+		QCOMPARE(moved->startPosition().getTicks(), Bar);
 	}
 
 	//! ED-009: an audition silences the other tracks while it lasts and puts everything back -

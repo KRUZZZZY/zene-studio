@@ -74,6 +74,12 @@ public:
 
 		void setFrameIndex(int index) { m_frameIndex = index; }
 		void setBackwards(bool backwards) { m_backwards = backwards; }
+		//! cluster new-p8-212: source frames `Sample::play` has staged ahead of the converter and the
+		//! converter has not read yet - `frameIndex()` less these is where the converter's input stands.
+		auto stagedFrames() const -> int { return static_cast<int>(m_bufferView.size()); }
+		//! cluster new-p8-212: the next `Sample::play` applies its ratio at once instead of letting the
+		//! converter glide to it over the block - a warp marker is a step in rate, not a ramp.
+		void stepRatioOnNextPlay() { m_stepRatio = true; }
 		//! Rewind a preallocated voice for reuse. The resampler is reset in place; no state is allocated or freed.
 		void reset()
 		{
@@ -81,14 +87,23 @@ public:
 			m_bufferView = {};
 			m_frameIndex = 0;
 			m_backwards = false;
+			m_stepRatio = false;
 		}
 
 	private:
+		void applyRatio(double ratio)
+		{
+			if (m_stepRatio) { m_resampler.setRatioNow(ratio); }
+			else { m_resampler.setRatio(ratio); }
+			m_stepRatio = false;
+		}
+
 		AudioResampler m_resampler;
 		std::array<SampleFrame, DEFAULT_BUFFER_SIZE> m_buffer;
 		std::span<SampleFrame> m_bufferView;
 		int m_frameIndex = 0;
 		bool m_backwards = false;
+		bool m_stepRatio = false;
 		friend class Sample;
 	};
 

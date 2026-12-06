@@ -39,6 +39,7 @@ namespace lmms::test
 
 thread_local bool tlCountAllocations = false;
 thread_local std::uint64_t tlAllocationCount = 0;
+thread_local std::uint64_t tlAllocationBytes = 0;
 thread_local std::uint64_t tlFreeCount = 0;
 thread_local bool tlTrackArrayBlocks = false;
 thread_local std::uint64_t tlMismatchedArrayReleases = 0;
@@ -91,7 +92,7 @@ bool untrackArrayBlock(void* ptr) noexcept
 
 void* operator new(std::size_t size)
 {
-	lmms::test::noteAllocation();
+	lmms::test::noteAllocation(size);
 	if (void* ptr = std::malloc(size != 0 ? size : 1)) { return ptr; }
 	throw std::bad_alloc();
 }
@@ -105,7 +106,7 @@ void* operator new[](std::size_t size)
 
 void* operator new(std::size_t size, const std::nothrow_t&) noexcept
 {
-	lmms::test::noteAllocation();
+	lmms::test::noteAllocation(size);
 	return std::malloc(size != 0 ? size : 1);
 }
 
@@ -118,7 +119,7 @@ void* operator new[](std::size_t size, const std::nothrow_t& tag) noexcept
 
 void* operator new(std::size_t size, std::align_val_t align)
 {
-	lmms::test::noteAllocation();
+	lmms::test::noteAllocation(size);
 	const std::size_t alignment = static_cast<std::size_t>(align);
 	const std::size_t bytes = size != 0 ? size : 1;
 #ifdef _WIN32

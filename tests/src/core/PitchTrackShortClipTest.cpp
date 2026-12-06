@@ -68,6 +68,25 @@ private slots:
 		QCOMPARE(notes.front().start, f_cnt_t{0});
 		QCOMPARE(notes.front().end, static_cast<f_cnt_t>(audio.size()));
 	}
+
+	//! The rate is the scale from a lag to Hz. A nonpositive one has no Hz to report, so pitchAt() returns
+	//! 0 rather than a negative frequency and detectNotes() yields nothing instead of analysing every
+	//! window only to reject it.
+	void nonpositiveSampleRatesYieldNoPitch()
+	{
+		constexpr int rate = 44100;
+		const std::vector<float> audio = tone(440.0, rate, 1.0);
+		QVERIFY(pitchtrack::pitchAt(audio.data(), audio.size(), 0, 1024, rate) > 0.f);
+		QCOMPARE(pitchtrack::pitchAt(audio.data(), audio.size(), 0, 1024, 0), 0.f);
+		QVERIFY2(pitchtrack::pitchAt(audio.data(), audio.size(), 0, 1024, -rate) == 0.f,
+			"a negative sample rate turned the lag into a negative frequency");
+		QVERIFY(pitchtrack::detectNotes(audio.data(), audio.size(), 0).empty());
+		QVERIFY(pitchtrack::detectNotes(audio.data(), audio.size(), -rate).empty());
+		// The same clip at a real rate still yields its note: only nonpositive rates are refused.
+		const std::vector<pitchtrack::PitchNote> notes = pitchtrack::detectNotes(audio.data(), audio.size(), rate);
+		QCOMPARE(notes.size(), std::size_t{1});
+		QCOMPARE(notes.front().key, 69);
+	}
 };
 
 QTEST_APPLESS_MAIN(PitchTrackShortClipTest)

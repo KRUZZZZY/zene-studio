@@ -23,6 +23,7 @@
  */
 
 #include "Song.h"
+#include "ArmedTrackRecordClips.h"
 #include <QTextStream>
 #include <QCoreApplication>
 #include <QDebug>
@@ -701,6 +702,15 @@ void Song::processNextBuffer()
 
 bool Song::enforceLoop(const TimePos& begin, const TimePos& end, bool wrapping)
 {
+	// cluster new-p16-235: an empty (or, by way of a caller this does not control, reversed) range is
+	// not a loop. There is nothing to wrap to, and moving the play head to `begin` there would put it
+	// back on its own start on every tick: the position never leaves `begin`, and every period renders
+	// from it again. The timeline normalises a reversed pair in its setters (Timeline::setLoopPoints),
+	// so the empty pair a project file can still carry (lp0pos == lp1pos with the loop enabled) is the
+	// reachable case; a pattern of zero length is the same shape through this function's other caller.
+	// Two comparisons, on the render thread, with nothing to allocate or lock.
+	if (begin >= end) { return false; }
+
 	const bool playedToEnd = getPlayPos() >= end;
 	if (!playedToEnd && getPlayPos() >= begin) { return false; }
 	// 0.5.0 W2: counted BEFORE setTicks announces the jump, so a listener of that jump already sees the
@@ -1087,6 +1097,8 @@ void Song::startSongPlayback( bool recording )
 	// and playAndRecord's flag was set after this returned, so a period in THAT gap marked
 	// a record clip as playing without starting its handle and the take stayed empty. The
 	// model lock is recursive, so the slots' own requestChangeInModel() nests.
+	// A record pass gives every armed sample track a clip to record into, before the transport runs.
+	if( recording || latched ) { armedtrack::prepareRecordClips( this, TimePos( getPlayPos( PlayMode::Song ).getTicks() ) ); }
 	Engine::audioEngine()->requestChangeInModel();
 	if( recording || latched ) { m_recording = true; }
 
@@ -1534,7 +1546,9 @@ void Song::followTempoMap()
 	// An empty OR inactive map is exactly today's engine, and the audio thread
 	// must pay nothing for it: no snapshot copy, no arithmetic, no write to the
 	// frame/tick scalar. This early return IS the byte-identity guarantee on the
-	// timing path, and TempoMapTest measures it.
+	// timing path, and TempoMapTest measures it. The ONE exception is the block
+	// that sees a map it had applied go inactive: that block hands the engine's
+	// own rate back (see below), once, because the scalar it wrote does not revert.
 	// The map is read pinned (include/TempoMap.h, TempoMapPublisher::withRealtimeMap): bounded, no lock, no
 	// allocation, no data race, and the active flag comes from the pinned map itself. A read that loses every
 	// attempt to a publication keeps the tempo already applied; the next block reads again.
@@ -1550,7 +1564,17 @@ void Song::followTempoMap()
 	if( !pinned ) { return; }
 	if( !active )
 	{
-		m_tempoMapAppliedTempo = -1;
+		// A map that has just been cleared or switched off must hand the engine's own
+		// rate back: the frame/tick scalar holds the tempo this follower last APPLIED,
+		// and nothing reverts it by itself, so dropping the map without this leaves
+		// playback at the old mapped tempo until some other writer touches the scalar
+		// (Luna 5385). -1 means no mapped tempo is applied, which is the byte-identity
+		// case: an empty or never-active map writes nothing at all.
+		if( m_tempoMapAppliedTempo.load( std::memory_order_relaxed ) != -1 )
+		{
+			m_tempoMapAppliedTempo.store( -1, std::memory_order_relaxed );
+			Engine::updateFramesPerTick();
+		}
 		return;
 	}
 	if( bpm == m_tempoMapAppliedTempo ) { return; }
@@ -1768,6 +1792,20 @@ void Song::clearProject()
 	m_recordLatched = false;
 	m_recording = false;
 
+	// The punch region is project state too, and capture is gated by it: a
+	// region armed in one project must not cut the next one's takes to a range
+	// nobody asked for (BUGS new-p17-183 BUG 15). Nothing else resets it on this
+	// path - the <timeline> reader is the only other writer and it runs only for
+	// a file that carries the section, which `project.new` never writes and a
+	// project that never punched does not either. clearPunch() publishes through
+	// the punchChanged connection, and the store below publishes the cleared
+	// state even when there was nothing to clear (the state a "record from here"
+	// gate leaves on the render thread, RecordOptions::beginPass).
+	Timeline& punchTimeline = getTimeline( PlayMode::Song );
+	punchTimeline.clearPunch();
+	Engine::audioEngine()->setPunchWindow( punchTimeline.punchArmed(),
+		punchTimeline.punchBegin(), punchTimeline.punchEnd() );
+
 	for (auto i = std::size_t{0}; i < PlayModeCount; i++)
 	{
 		setPlayPos( 0, ( PlayMode )i );
@@ -1850,9 +1888,17 @@ void Song::clearProject()
 	m_notLoadedSections.clear();
 
 	// The tempo map is project state, so a new project starts with none: a map
-	// from one project must not retime the next (docs/TEMPO-MAP.md).
+	// from one project must not retime the next (docs/TEMPO-MAP.md). Dropping the
+	// follower's memo is what makes the next project's map apply from scratch, and
+	// it has to come with the engine's own rate, because the scalar may still hold
+	// the previous project's mapped tempo and no other writer runs on this path
+	// (Luna 5385).
 	m_tempoMap.edit([](TempoMap& map) { map.clear(); return true; });
-	m_tempoMapAppliedTempo = -1;
+	if( m_tempoMapAppliedTempo.load( std::memory_order_relaxed ) != -1 )
+	{
+		m_tempoMapAppliedTempo.store( -1, std::memory_order_relaxed );
+		Engine::updateFramesPerTick();
+	}
 
 	// The groove pool is project state too. A groove from one project must not
 	// be applicable to the next one's clips, and the pool is written to the
@@ -1973,6 +2019,16 @@ void Song::createNewProjectFromTemplate( const QString & templ )
 	setProjectFileName("");
 	// update window title
 	m_loadOnLaunch = false;
+
+	// gui-1129 (B17): loadProject() left the document clean, but work it
+	// deferred (queued slots from the load and from the file-name change above)
+	// would still run later and mark the NEW, untouched project modified, so
+	// Ctrl+N then Ctrl+O prompted to save it. Drain it now and reset the flag,
+	// as the fallback path in createNewProject() does. A refused load leaves the
+	// PREVIOUS project loaded, whose unsaved edits must keep their marker.
+	if( !m_loadRefusal.isEmpty() ) { return; }
+	QCoreApplication::sendPostedEvents();
+	setModified(false);
 }
 
 
@@ -2834,10 +2890,25 @@ void Song::restoreKeymapStates(const QDomElement &element)
  *  this section the track ids resolve; a file that puts it earlier declines
  *  rather than half-loads. TakeLaneModel::loadSettings clears each model
  *  before filling it, so a section that names one track and not another leaves
- *  the other empty - reset-on-absence rides s4's rule, unchanged. */
+ *  the other empty - reset-on-absence rides s4's rule, unchanged.
+ *
+ *  The answer is ALL-OR-NOTHING (cluster 5390, BUG 16): every group is resolved
+ *  BEFORE the first model is written, because false means the walk keeps the
+ *  element verbatim as unclaimed and the next save re-emits it. Applying a
+ *  group on the way through left its lanes in memory beside that preserved
+ *  copy - the track half-loaded, and the writer's own <z:lanes> written next to
+ *  the file's original one. Nothing below the resolution pass can refuse: a
+ *  group whose track exists is loaded by TakeLaneModel::loadSettings, which
+ *  takes any element. */
 static bool loadLanesSection( const Song & song, const QDomElement & section )
 {
 	if( section.attribute( QStringLiteral( "v" ) ) != QLatin1String( "1" ) ) { return false; }
+	struct Target
+	{
+		QDomElement group;
+		Track * track;
+	};
+	QVector<Target> targets;
 	for( QDomNode node = section.firstChild(); ! node.isNull(); node = node.nextSibling() )
 	{
 		if( ! node.isElement() || node.nodeName() != QLatin1String( "z:tracklanes" ) )
@@ -2849,8 +2920,12 @@ static bool loadLanesSection( const Song & song, const QDomElement & section )
 		const int trackId = group.attribute( QStringLiteral( "track" ) ).toInt( & ok );
 		Track * track = ok ? song.findTrackById( trackId ) : nullptr;
 		if( track == nullptr ) { return false; }
-		track->takeLanes().loadSettings( group );
-		track->takeLanes().synchronizeTakePlayback( track->getClips() );
+		targets.append( Target{ group, track } );
+	}
+	for( const Target & target : targets )
+	{
+		target.track->takeLanes().loadSettings( target.group );
+		target.track->takeLanes().synchronizeTakePlayback( target.track->getClips() );
 	}
 	return true;
 }

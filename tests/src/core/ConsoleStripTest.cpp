@@ -395,6 +395,34 @@ private slots:
 		QCOMPARE(older, fresh);  // bit for bit: the glue stage is skipped while off
 	}
 
+	//! A bypassed (zero-gain) EQ band must not keep its filter history: raising the gain again on
+	//! silence must produce silence, not a burst replayed from the old audio.
+	void aReEnabledEqBandStartsFromCleanHistory()
+	{
+		MixerChannel* c = channel(1);
+		const f_cnt_t frames = 8;
+		c->m_eqLowModel.setValue(12.f);
+		c->m_eqMidModel.setValue(0.f);
+		c->m_eqHighModel.setValue(0.f);
+		std::fill(c->m_eqState.begin(), c->m_eqState.end(), 0.f);
+		for (f_cnt_t f = 0; f < frames; ++f) { c->m_buffer[f] = SampleFrame(0.5f, 0.5f); }
+		mixerstrip::applyChannelEq(*c, frames);  // the low band now holds history
+		QVERIFY(c->m_eqState[0] != 0.f);
+		c->m_eqLowModel.setValue(0.f);  // all flat: bypassed
+		for (f_cnt_t f = 0; f < frames; ++f) { c->m_buffer[f] = SampleFrame(0.5f, 0.5f); }
+		mixerstrip::applyChannelEq(*c, frames);
+		for (const float s : c->m_eqState) { QCOMPARE(s, 0.f); }
+		c->m_eqLowModel.setValue(12.f);  // enabled again, on silence
+		for (f_cnt_t f = 0; f < frames; ++f) { c->m_buffer[f] = SampleFrame(0.f, 0.f); }
+		mixerstrip::applyChannelEq(*c, frames);
+		for (f_cnt_t f = 0; f < frames; ++f)
+		{
+			QCOMPARE(c->m_buffer[f][0], 0.f);
+			QCOMPARE(c->m_buffer[f][1], 0.f);
+		}
+		c->m_eqLowModel.setValue(0.f);
+	}
+
 	//! The glue stage on every test channel, at the largest period, block after block: no allocation on the
 	//! processing path, a finite output, and a bounded reduction.
 	void theGlueAllocatesNothingWhileProcessing()
@@ -412,6 +440,29 @@ private slots:
 			for (int i = 1; i <= 3; ++i) { QVERIFY(squareBlockStaysBounded(i, b % 2 == 0 ? 1.f : 0.001f, &at)); }
 		}
 		QCOMPARE(test::tlAllocationCount, std::uint64_t{0});
+	}
+
+	//! Cluster new-p14-186: reset() zeroed the strip EQ settings but not the biquad memories, so a reused channel
+	//! that got its EQ switched on again emitted a transient from the old samples (silence in must be silence out).
+	void resettingAStripClearsItsEqFilterHistory()
+	{
+		for (int pass = 0; pass < 2; ++pass)  // 0: mixerstrip::reset, 1: Mixer::clearChannel
+		{
+			MixerChannel* c = channel(3);
+			const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+			c->m_eqLowModel.setValue(12.f);
+			std::fill(c->m_buffer, c->m_buffer + fpp, SampleFrame(0.5f, 0.5f));
+			mixerstrip::applyChannelEq(*c, fpp);
+			QVERIFY(std::any_of(c->m_eqState.begin(), c->m_eqState.end(), [](float s) { return s != 0.f; }));
+
+			if (pass == 0) { mixerstrip::reset(*c); } else { Engine::mixer()->clearChannel(3); }
+
+			c->m_eqLowModel.setValue(12.f);
+			std::fill(c->m_buffer, c->m_buffer + fpp, SampleFrame(0.f, 0.f));
+			mixerstrip::applyChannelEq(*c, fpp);
+			for (f_cnt_t f = 0; f < fpp; ++f) { QCOMPARE(c->m_buffer[f][0], 0.f); QCOMPARE(c->m_buffer[f][1], 0.f); }
+			mixerstrip::reset(*c);
+		}
 	}
 };
 

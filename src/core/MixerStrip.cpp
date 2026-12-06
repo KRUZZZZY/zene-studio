@@ -122,12 +122,17 @@ void runBand(MixerChannel& channel, const Biquad& q, float* state, f_cnt_t frame
 void applyChannelEq(MixerChannel& channel, f_cnt_t frames)
 {
 	const float gains[3] = {channel.m_eqLowModel.value(), channel.m_eqMidModel.value(), channel.m_eqHighModel.value()};
-	if (gains[0] == 0.f && gains[1] == 0.f && gains[2] == 0.f) { return; }
 	const double rate = Engine::audioEngine()->outputSampleRate();
 	const double freqs[3] = {100.0, channel.m_eqMidFreqModel.value(), 8000.0};
 	for (int b = 0; b < 3; ++b)
 	{
-		if (gains[b] == 0.f) { continue; }
+		if (gains[b] == 0.f)
+		{
+			// A bypassed band sees no audio, so its memories go stale: clear them, or re-enabling the band
+			// would replay old history through the new coefficients as a burst.
+			std::fill_n(channel.m_eqState.data() + b * 8, 8, 0.f);
+			continue;
+		}
 		runBand(channel, band(freqs[b], gains[b], rate, b == 1, b == 2), channel.m_eqState.data() + b * 8, frames);
 	}
 }
@@ -153,7 +158,8 @@ std::array<float, 2> sendLevel(MixerRoute& route)
 {
 	const MixerChannel* from = route.sender();
 	if (!route.enabled() || from->m_muted.load(std::memory_order_relaxed)) { return {0.f, 0.f}; }
-	if (!route.preFader() && !route.feedback() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
+	// A feedback send carries the baked signal too (postinserts::writeFeedback).
+	if (!route.preFader() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
 	{
 		const float amount = route.amount()->value();
 		return {from->m_liveBakedPeakLeft.get() * amount, from->m_liveBakedPeakRight.get() * amount};
@@ -163,7 +169,9 @@ std::array<float, 2> sendLevel(MixerRoute& route)
 }
 
 //! MX-172: a channel on the crossfader takes its side's gain (MixerOptions' balance gains of the position); skipped
-//! while it is on neither side, or at full gain.
+//! while it is on neither side, or at full gain. Luna cluster new-p10-256: the speakers beyond the pair are the
+//! same channel output and take the gain too (the side planes, read after this stage by the panner's receivers,
+//! by the direct out and by the master mix).
 void applyCrossfade(MixerChannel& channel, f_cnt_t frames)
 {
 	const int side = channel.m_crossfadeSideModel.value();
@@ -177,6 +185,14 @@ void applyCrossfade(MixerChannel& channel, f_cnt_t frames)
 	{
 		channel.m_buffer[f][0] *= gain;
 		channel.m_buffer[f][1] *= gain;
+	}
+	ChannelSurround& s = channel.m_surround;
+	if (!s.isSurround() || !s.written()) { return; }
+	const f_cnt_t n = std::min(frames, s.frames());
+	for (int c = 2; c < surround::channelCount(s.format()); ++c)
+	{
+		float* plane = s.plane(c);
+		for (f_cnt_t f = 0; f < n; ++f) { plane[f] *= gain; }
 	}
 }
 
@@ -423,6 +439,7 @@ void reset(MixerChannel& c)
 	c.m_soloSafeModel.setValue(false);
 	stripmeters::setMode(c, 0);  // Q050-108
 	c.setOffsetFrames(0);  // Q050-339
+	c.m_eqState.fill(0.f);  // the EQ biquad memories go with the settings, so a reused channel starts clean
 }
 
 bool additiveSolo()
@@ -460,6 +477,7 @@ void Mixer::applyAdditiveSolo()
 	}
 	activateSolo();
 	for (MixerChannel* channel : soloed) { channel->unmuteForSolo(); }
+	keepSidechainSourcesForSolo();
 	m_lastSoloed = soloed.front()->index();
 }
 

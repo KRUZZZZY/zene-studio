@@ -638,7 +638,7 @@ void LuaFloatModel::setValue(float value)
 	if (!model) { return; }
 	ScriptCommand command;
 	command.type = ScriptCommand::Type::SetModelValue;
-	command.object0 = model;
+	setCommandTarget(command, model);
 	command.f0 = value;
 	if (!ScriptEngine::instance()->enqueue(command))
 	{

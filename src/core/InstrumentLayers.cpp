@@ -433,10 +433,11 @@ auto InstrumentLayers::layerMask(int key, int volume) const -> std::uint32_t
 
 auto InstrumentLayers::basePlays(int key, int volume) const -> bool
 {
-	if (!active()) { return true; }
 	bool zoned = false;
 	for (int i = 0; i < m_zones.zoneCount() && !zoned; ++i) { zoned = m_zones.zone(i)->chain == 0; }
-	// A track instrument nobody gave a zone plays every note, as it did before the rack had layers.
+	// A track instrument nobody gave a zone plays every note, as it did before the rack had layers - and a
+	// zone naming layer 0 gates it whether or not the rack holds another layer (cluster new-p12-97): that
+	// zone outlives the layer it was added beside, and a saved rack may hold it with no layer at all.
 	return !zoned || (layerMask(key, volume) & 1u) != 0;
 }
 

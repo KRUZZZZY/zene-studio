@@ -46,7 +46,8 @@ namespace lmms::gui
  *  collab.join call it whenever a person can answer (not in an unattended run). */
 LMMS_EXPORT bool collabConsentPrompt(const QString& title, const QString& text);
 
-//! collab.show_panel: shows (creating on first use) the panel beside the main window.
+//! collab.show_panel: shows (creating on first use) the panel over the main window, fitted inside the screen with
+//! room above it for its title bar.
 LMMS_EXPORT ControlResult showCollabPanel();
 
 /*! Every button runs a registered collab.* command, so the panel, a menu entry, Lua, the socket and MCP are

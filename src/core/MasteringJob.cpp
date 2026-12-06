@@ -491,27 +491,49 @@ bool MasteringJob::run(QString* error)
 
 	for (int i = 0; i < m_candidates.size(); ++i)
 	{
-		const MasteringCandidate& candidate = m_candidates.at(i);
+		if (!masterCandidate(i, error))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool MasteringJob::masterCandidate(int index, QString* error)
+{
+	const MasteringCandidate& candidate = m_candidates.at(index);
+	const QString outputFile = pathForCandidate(index + 1, candidate.name);
+	{
 		// The branch: a private copy of the one render, mastered by this
 		// candidate's chain. No second render happens here or anywhere below.
 		std::vector<SampleFrame> frames = m_source;
 		MasteringChain(candidate.chainSettings()).process(frames, m_sampleRate);
-
-		MasteringCandidateReport report = measureCandidate(candidate, frames);
-		if (!std::isfinite(report.metrics.integratedLufs)
-			|| !std::isfinite(report.metrics.truePeakDbtp))
-		{
-			*error = QStringLiteral("candidate %1 produced no measurable signal")
-				.arg(candidate.name);
-			return false;
-		}
-		report.outputFile = pathForCandidate(i + 1, candidate.name);
-		if (!writeCandidate(candidate, frames, report.outputFile, error))
+		if (!writeCandidate(candidate, frames, outputFile, error))
 		{
 			return false;
 		}
-		m_reports.append(report);
 	}
+
+	// The report describes the delivered file: the bytes just written are read
+	// back, so the output bit depth's quantisation is part of every reading and
+	// of every pass flag.
+	std::vector<SampleFrame> delivered;
+	sample_rate_t deliveredRate = m_sampleRate;
+	if (!readSourceMix(outputFile, delivered, deliveredRate, error))
+	{
+		return false;
+	}
+	MasteringCandidateReport report = measureCandidate(candidate, delivered);
+	if (!std::isfinite(report.metrics.integratedLufs)
+		|| !std::isfinite(report.metrics.truePeakDbtp))
+	{
+		QFile::remove(outputFile);
+		*error = QStringLiteral("candidate %1 produced no measurable signal")
+			.arg(candidate.name);
+		return false;
+	}
+	report.outputFile = outputFile;
+	m_reports.append(report);
 	return true;
 }
 

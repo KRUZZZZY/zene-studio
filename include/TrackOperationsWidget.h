@@ -52,6 +52,7 @@ public:
 protected:
 	void paintEvent( QPaintEvent * pe ) override;
 	bool confirmRemoval();
+	bool confirmUnrecoverableRemoval();
 
 
 private slots:

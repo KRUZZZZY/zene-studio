@@ -120,6 +120,48 @@ private slots:
 			ControlErrorKind::InvalidArgs);
 	}
 
+	/*! The grid quantised onto is the SONG's, not the clip's own: a marker's
+	 *  audio sounds at `origin + offsetTicks`, so the tick that has to land on
+	 *  a grid step is the absolute timeline tick. With the same four bursts and
+	 *  the clip at tick 10, the grid steps on the timeline are 0, 48, 96, 144
+	 *  and the transients sound at 20, 68, 116, 164 - they belong there.
+	 *  Rounding the clip-relative tick instead put them at 10, 58, 106, 154: a
+	 *  grid ten ticks off the song's, which moves with the clip, so a clip
+	 *  dropped a little late would sound a little late however often it was
+	 *  quantised (docs/WARP.md: the snap is the PROJECT grid). */
+	void theGridIsTheSongsNotTheClipsOrigin()
+	{
+		SampleClip* clip = test::sampleClipOf(clicks(true));
+		clip->movePosition(TimePos(10));
+		const tick_t origin = clip->startPosition().getTicks() + clip->startTimeOffset().getTicks();
+		QCOMPARE(static_cast<int>(origin), 10);
+		const QString id = control::clipIdOf(clip);
+		const ControlResult done = run(QStringLiteral("warp.quantize"),
+			{{QStringLiteral("clip"), id}, {QStringLiteral("grid"), 48}});
+		QVERIFY2(done.ok, qPrintable(done.errorMessage));
+		QCOMPARE(done.result.value(QStringLiteral("transients")).toInt(), 4);
+		const WarpMarkers& warp = clip->warpMarkers();
+		QCOMPARE(warp.size(), 4);
+		for (int i = 0; i < warp.size(); ++i)
+		{
+			const tick_t onTimeline = origin + warp[i].offsetTicks;
+			QVERIFY2(onTimeline % 48 == 0, qPrintable(QStringLiteral("marker %1 sounds at tick %2, off the 48 tick grid")
+				.arg(i).arg(onTimeline)));
+			QCOMPARE(static_cast<int>(onTimeline), 48 * i);
+		}
+		// One undo takes the whole set back, as everywhere else in the group.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(clip->warpMarkers().empty());
+		// Strength 0 moves nothing, so the transients stay where they sound.
+		QVERIFY(run(QStringLiteral("warp.quantize"), {{QStringLiteral("clip"), id}, {QStringLiteral("grid"), 48},
+			{QStringLiteral("strength"), 0.0}}).ok);
+		QCOMPARE(clip->warpMarkers().size(), 4);
+		for (int i = 0; i < clip->warpMarkers().size(); ++i)
+		{
+			QVERIFY(std::abs(origin + clip->warpMarkers()[i].offsetTicks - (BurstTicks[i] + 10)) <= 10);
+		}
+	}
+
 	/*! A transient may play BEFORE the clip's own origin - the engine's rule for
 	 *  marker offsets is "strictly increasing", not "non-negative", and
 	 *  offsetTicksProperty() therefore declares the bound signed. A clip whose

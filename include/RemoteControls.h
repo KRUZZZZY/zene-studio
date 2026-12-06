@@ -54,6 +54,12 @@ class LMMS_EXPORT RemoteControls : public QObject, public MidiSurfaceInput<Remot
 	Q_OBJECT
 public:
 	static constexpr int Knobs = 8;
+	//! CC 120-127 are MIDI's channel-mode messages (All Sound Off, All Notes Off, ...), not controls:
+	//! a knob page has to end at CC 119, the highest ordinary controller number.
+	static constexpr int LastOrdinaryCc = 119;
+	//! The first CC of the highest knob page (112..119), and the bound both the command's schema and
+	//! RemoteControls::connect use.
+	static constexpr int MaxFirstCc = LastOrdinaryCc - (Knobs - 1);
 
 	RemoteControls();
 	~RemoteControls() override;

@@ -26,8 +26,8 @@
 /*! Q050-016, the playback half of the MPE expression event streams.
  *
  *  A note's stream (MpeExpressionStream, three axes of (tick, value) points) is
- *  read here, once per period, and each point whose tick falls inside the
- *  period is sent to the instrument at its own frame offset:
+ *  read here, once per period, and each point whose FRAME falls inside the
+ *  period is sent to the instrument at that offset inside it:
  *
  *    - pitch   -> MidiPitchBend, on the note's own channel, at the point's
  *                 offset, and a frequency update for the built-in synthesisers
@@ -40,9 +40,11 @@
  *  captured expression instead of erasing it, and a note with no stream takes
  *  the unchanged scalar path (sendMpeExpressionMidi). This file adds no state
  *  to the handle: it recomputes the current window from m_totalFramesPlayed, so
- *  a point is sent exactly once (the windows are half-open, [startTick,
- *  endTick)). The points are sorted, so each axis seeks to its first point in
- *  the window with a binary search instead of walking the stream's history.
+ *  a point is sent exactly once (the windows are half-open in FRAMES,
+ *  [startFrame, startFrame + framesThisPeriod), the frame being the one
+ *  mpeStreamPointOffset() sends the point at). The points are sorted, so each
+ *  axis seeks to its first point in the window with a binary search instead of
+ *  walking the stream's history.
  *
  *  Realtime contract (absolute): the audio thread reads the note's own vectors
  *  (no allocation), takes no lock, does no I/O and emits no Qt signal. The only
@@ -100,6 +102,16 @@ inline void noteMpeStreamPointExamined()
 {
 }
 #endif
+
+/*! The frame within the note a stream point's tick rounds to - the one place
+ *  the tick-to-frame mapping is defined, so the window a point is assigned to
+ *  and the offset it is sent at cannot drift apart. 64-bit throughout: on
+ *  LLP64 `long` is 32 bits, and frame positions past 2^31 are real (see the
+ *  header's note on mpeStreamPointOffset). */
+inline std::int64_t mpeStreamPointFrame( tick_t tick, double framesPerTick )
+{
+	return std::llround( static_cast<double>( tick ) * framesPerTick );
+}
 
 } // namespace
 
@@ -203,12 +215,14 @@ f_cnt_t NotePlayHandle::mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
 {
 	// 64-bit throughout (see the header): on LLP64 `long` is 32 bits, so the
 	// old std::lround/`long` spelling truncated frame positions past 2^31.
-	const std::int64_t frame = std::llround( static_cast<double>( tick ) * framesPerTick );
+	const std::int64_t frame = mpeStreamPointFrame( tick, framesPerTick );
 	std::int64_t delta = frame - static_cast<std::int64_t>( startFrame );
-	// A tick is assigned to a period by the integer tick window, but the frame
-	// it rounds to can sit a hair before the period's first frame; clamp it to
-	// the period start so a point on a boundary is emitted here, not dropped
-	// between two periods.
+	// A point is assigned to a period by this frame (scheduleMpeStreamAxis), so
+	// for every point the window contains the delta lies in
+	// [0, framesThisPeriod). The two tests below are what makes this pure
+	// function honest for any input the scheduler might hand it: a frame before
+	// the period's first one is clamped to its start, and a frame at or past its
+	// end is "not in this period".
 	if( delta < 0 )
 	{
 		delta = 0;
@@ -224,7 +238,7 @@ f_cnt_t NotePlayHandle::mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
 
 
 void NotePlayHandle::scheduleMpeStreamAxis( const std::vector<MpeExpressionPoint>* points,
-	int axis, int base, bool firstPeriod, f_cnt_t startFrame, tick_t startTick, tick_t endTick,
+	int axis, int base, bool firstPeriod, f_cnt_t startFrame, tick_t startTick,
 	f_cnt_t framesThisPeriod, f_cnt_t periodStart, float framesPerTick )
 {
 	if( points->empty() )
@@ -240,11 +254,21 @@ void NotePlayHandle::scheduleMpeStreamAxis( const std::vector<MpeExpressionPoint
 		sendMpeExpressionAxisEvent( axis, base, periodStart );
 	}
 
+	// Points are assigned to a period by the FRAME their tick rounds to and by
+	// the period's own frame bounds, [startFrame, startFrame + framesThisPeriod).
+	// A window in ticks cannot express that: converted from these bounds it is
+	// empty whenever a period is shorter than one tick, and a point at tick 0
+	// then fell out of the note's first period entirely (new-p20-83).
+	const std::int64_t start = static_cast<std::int64_t>( startFrame );
+	const std::int64_t end = start + static_cast<std::int64_t>( framesThisPeriod );
+
 	// Seek to this period's first point instead of walking the stream from its
 	// start: the points are sorted (MpeExpressionStream::setPitch sorts them),
 	// so lower_bound lands in O(log n) comparisons and past points are never
-	// visited. The audio thread must not pay for the stream's whole history on
-	// every period (new-p20-84).
+	// visited. The truncated tick of startFrame is at or before the first point
+	// whose frame the period contains, so the seek never skips one. The audio
+	// thread must not pay for the stream's whole history on every period
+	// (new-p20-84).
 	auto point = std::lower_bound( points->begin(), points->end(), startTick,
 		[]( const MpeExpressionPoint& candidate, tick_t tick )
 		{
@@ -252,18 +276,23 @@ void NotePlayHandle::scheduleMpeStreamAxis( const std::vector<MpeExpressionPoint
 		} );
 	for( ; point != points->end(); ++point )
 	{
-		if( point->tick >= endTick )
+		const std::int64_t frame = mpeStreamPointFrame( point->tick, framesPerTick );
+		if( frame >= end )
 		{
 			break;	// sorted: every later point is later still
 		}
 		noteMpeStreamPointExamined();
-		const f_cnt_t at = mpeStreamPointOffset( point->tick, startFrame, framesThisPeriod,
-			periodStart, framesPerTick );
-		if( at == kNoMpeStreamOffset )
+		if( frame < start )
 		{
+			// The frame belongs to an earlier period, where it was already
+			// sent: the seek names at most one such candidate per period.
 			continue;
 		}
-		sendMpeExpressionAxisEvent( axis, point->value, at );
+		// The offset is mpeStreamPointOffset()'s answer, not a second copy of
+		// its arithmetic here, so the two can never disagree.
+		sendMpeExpressionAxisEvent( axis, point->value,
+			mpeStreamPointOffset( point->tick, startFrame, framesThisPeriod, periodStart,
+				framesPerTick ) );
 	}
 }
 
@@ -289,17 +318,18 @@ void NotePlayHandle::scheduleMpeExpressionStream( f_cnt_t framesThisPeriod )
 	// The note starts `offset()` frames into its first period and at frame 0 of
 	// every later one, exactly like the note-on's own offset.
 	const f_cnt_t periodStart = firstPeriod ? offset() : 0;
-	// Half-open tick window: a point on the boundary belongs to the later
-	// period only, so no point is emitted twice.
+	// The period's FRAME bounds decide which points it sends: the window is
+	// [m_totalFramesPlayed, m_totalFramesPlayed + framesThisPeriod). The seek
+	// bound is the tick that frame sits at - at or before the first point the
+	// window contains.
 	const tick_t startTick = mpeStreamTick( startFrame );
-	const tick_t endTick = mpeStreamTick( startFrame + framesThisPeriod );
 
 	scheduleMpeStreamAxis( &stream.pitch(), PitchAxis, mpePitchCents(), firstPeriod, startFrame,
-		startTick, endTick, framesThisPeriod, periodStart, framesPerTick );
+		startTick, framesThisPeriod, periodStart, framesPerTick );
 	scheduleMpeStreamAxis( &stream.pressure(), PressureAxis, mpePressure(), firstPeriod, startFrame,
-		startTick, endTick, framesThisPeriod, periodStart, framesPerTick );
+		startTick, framesThisPeriod, periodStart, framesPerTick );
 	scheduleMpeStreamAxis( &stream.timbre(), TimbreAxis, mpeTimbre(), firstPeriod, startFrame,
-		startTick, endTick, framesThisPeriod, periodStart, framesPerTick );
+		startTick, framesThisPeriod, periodStart, framesPerTick );
 
 	// Built-in synthesisers are tuned from m_frequency per period, so a
 	// streamed pitch curve retunes them from the next period's update. The

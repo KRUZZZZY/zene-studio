@@ -39,7 +39,16 @@ class DrumSynth
 {
 public:
 	DrumSynth() = default;
-	int GetDSFileSamples(QString dsfile, int16_t*& wave, int channels, sample_rate_t Fs);
+	//! Renders @a dsfile into @a wave (new[]-allocated, the caller owns it) and returns the file's full length in frames.
+	//! With @a maxFrames > 0 only the leading whole 1200-frame blocks that cover @a maxFrames are rendered and allocated
+	//! (see renderedFrameCount()), so @a wave then holds fewer frames than the return value; 0 renders the whole file.
+	int GetDSFileSamples(QString dsfile, int16_t*& wave, int channels, sample_rate_t Fs, std::int64_t maxFrames = 0);
+	//! The frames GetDSFileSamples() stores in @a wave for a file of @a length frames and a window of @a maxFrames.
+	static long renderedFrameCount(long length, std::int64_t maxFrames);
+#ifdef LMMS_TESTING
+	//! Test seam: the frame count the most recent GetDSFileSamples() on this thread sized and rendered its buffer for.
+	static long lastRenderedFramesForTesting();
+#endif
 	int LongestEnv();
 	static long noiseBandStepCount(double quotient);
 

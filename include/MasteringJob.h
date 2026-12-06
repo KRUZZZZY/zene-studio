@@ -90,7 +90,8 @@ struct MasteringCandidateReport
 	float targetLufs = 0.0f;
 	float toleranceLu = 0.0f;
 	float ceilingDbtp = 0.0f;
-	//! Measured from the processed signal, in memory (not re-read from the file).
+	//! Measured from the delivered file, re-read after it was encoded at the
+	//! output bit depth, so the readings and pass flags describe those bytes.
 	MasteringMetrics metrics;
 	//! metrics.integratedLufs - targetLufs.
 	float lufsResidual = 0.0f;
@@ -179,6 +180,8 @@ public:
 private:
 	bool renderSourceMix(QString* error);
 	bool loadSourceMix(QString* error);
+	//! Masters, writes and measures candidate \p index; appends its report.
+	bool masterCandidate(int index, QString* error);
 	MasteringCandidateReport measureCandidate(const MasteringCandidate& candidate,
 		const std::vector<SampleFrame>& frames) const;
 	bool writeCandidate(const MasteringCandidate& candidate, const std::vector<SampleFrame>& frames,

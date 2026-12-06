@@ -89,7 +89,7 @@ NotePlayHandle::NotePlayHandle( InstrumentTrack* instrumentTrack,
 	lock();
 	if( hasParent() == false )
 	{
-		m_baseDetuning = new BaseDetuning(detuning().get());
+		m_baseDetuning = &m_ownBaseDetuning.emplace(detuning().get());
 		m_instrumentTrack->m_processHandles.push_back( this );
 	}
 	else
@@ -149,7 +149,6 @@ NotePlayHandle::~NotePlayHandle()
 
 	if( hasParent() == false )
 	{
-		delete m_baseDetuning;
 		m_instrumentTrack->m_processHandles.removeAll( this );
 	}
 	else
@@ -301,6 +300,13 @@ void NotePlayHandle::play( std::span<SampleFrame> buffer )
 		m_keyswitchDown = false;
 		m_instrumentTrack->releaseKeyswitch( m_articulation.keyswitch, midiChannel(), TimePos(), 0 );
 	}
+
+	// MPE (task #601, cluster 3192): the live expression published for this note's own channel is
+	// applied HERE, by the render thread that owns the handle, so the pitch the frequency update
+	// below reads, and the pressure/timbre MpeSynthExpression reads, are never written by the
+	// thread that delivered the MIDI event. Applied before the note-on block, so the note starts
+	// with the expression it has now instead of sending it twice.
+	m_instrumentTrack->applyLiveMpeExpression( *this );
 
 	/* It is possible for NotePlayHandle::noteOff to be called before NotePlayHandle::play,
 	 * which results in a note-on message being sent without a subsequent note-off message.
@@ -793,6 +799,9 @@ std::atomic<std::uint64_t> NotePlayHandle::s_generationCounter{0};
 
 void NotePlayHandleManager::init()
 {
+	// Created here on the control thread so the first note does not allocate it on the render thread.
+	SessionTuning::instance();
+
 	s_available = new NotePlayHandle*[INITIAL_NPH_CACHE];
 
 	auto n = static_cast<NotePlayHandle *>(std::malloc(sizeof(NotePlayHandle) * INITIAL_NPH_CACHE));

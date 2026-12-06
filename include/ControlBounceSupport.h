@@ -58,6 +58,12 @@ LMMS_EXPORT QJsonObject renderJson(const BounceInPlace::Result& rendered);
 //! the clips now inside it (the ones the freeze mutes); \a cut lists the clips that were cut, as they were.
 LMMS_EXPORT std::vector<Track::FrozenTake::MutedClip> isolateFreezeRegion(Track* track,
 	const BounceInPlace::Range& range, QJsonArray* cut);
+//! Installs \a rendered as \a track's frozen take: one journal checkpoint, then (for a region) the
+//! isolateFreezeRegion() cuts, then the freeze - one undo step. Everything that can refuse (the region window,
+//! the take's audio) is checked BEFORE the checkpoint and the cuts, so a refusal (false, \a error filled)
+//! leaves the arrangement and the journal untouched. freeze.track/freeze.region and the render queue share it.
+LMMS_EXPORT bool installFreezeTake(Track* track, const BounceInPlace::Result& rendered,
+	const BounceInPlace::Range& range, bool wholeTrack, QJsonArray* cut, QString* error);
 //! Adds `audio_missing` and `recovery` to a frozen-take report when the take's file is gone: the ways out are
 //! project.missing_assets / project.relink (point it at the moved file) and freeze.unfreeze (undoable).
 LMMS_EXPORT void insertFrozenRecovery(Track* track, QJsonObject* report);
