@@ -108,6 +108,27 @@ both before and after, as intended.
   and writes nothing.
 - Registration/gates: no new product or test file (both files were already registered); no header
   changed; `feature_check.py` RESULT: PASS (row 14). No skip was added to any test.
+- Verdict evidence item: not applicable - this verdict is FIXED, not ALREADY-FIXED or
+  FALSE-POSITIVE. The REAL evidence is the dropped-step mechanism above
+  (`ControlReversibility.cpp:147-152`, `ProjectJournal.cpp:314-318`) against the unconditional
+  "One undo step." descriptions (`ControlCommandsSettingsPresets.cpp:343-351`).
+- Exit codes for the red/green item: without the product change the test exited 8 (rows 2 and 10:
+  build EXIT 0, then `ctest` EXIT 8 with assertion failures in the three new slots); with it the
+  same ctest exited 0 (rows 4, 13, and row 6 together with `CustomAccessTest`).
+- Sibling commands, one by one:
+  - `settings.import` and `settings.preset_apply`: fixed, both go through `applyValues`
+    (:192-209; callers :259, :300) - refused Busy before any write when no journal records.
+  - `settings.preset_save` and `settings.preset_remove`: fixed, both go through `storePresets`
+    (:269-277; callers :289, :321) - same refusal.
+  - `settings.export`, `settings.search`, `settings.preset_list`: read-only / file-only commands
+    that write no config and promise no undo step - unaffected, and `preset_list` is what the new
+    slots read back to prove nothing was stored or removed.
+  - `settings.get`: read-only config read in `ControlCommandsSettings.cpp` - unaffected.
+  - `settings.set`: the one same-pattern sibling that is not changed by this fix. It is a
+    different command in a different file (`ControlCommandsSettings.cpp:164-248`) whose
+    registration comment (:170-176) declares pre-engine writability the point of the command, and
+    this finding names only the presets file. It is recorded under Other findings above for an
+    owner decision rather than silently changed here.
 
 ## Other findings
 
