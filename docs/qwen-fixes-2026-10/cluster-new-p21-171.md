@@ -93,9 +93,9 @@ garbage threads (`plugins/SfzPlayer/sfizz/src/sfizz/FilePool.h:372-373`), which 
 
 Two threads would both have to be inside `getShapeCurve`/`clearUnusedCurves` for the `flat_hash_map` to race. The only caller
 of either is the parse path, and the parse path is entered from one thread per instrument. "Concurrent voice init on the
-audio thread" is not a path that exists: voice init cannot call the cache at all (section 1). Adding a mutex would add an
-unlocked-object-free serialisation to a single-threaded path and change nothing observable - and it is the audio thread that
-the finding worries about, where nothing may lock.
+audio thread" is not a path that exists: voice init cannot call the cache at all (section 1). A mutex here would serialise a
+path that has one thread and would change nothing observable - and the thread the finding worries about is the audio thread,
+where nothing may lock.
 
 ## What I did not do, and why
 
@@ -114,7 +114,7 @@ Nothing is tested because nothing changed; the table records why each path is ou
 | Path | Case | Why it cannot reach the cache off one thread |
 | --- | --- | --- |
 | normal path | open an .sfz, render it | parse on the UI thread (`SfzPlayer.cpp:188-191`); render reads `point.curve()` only (`FlexEnvelope.cpp:278`) |
-| failure | unreadable / region-less file | `installSynth` returns before `m_synth.replace` (`SfzPlayer.cpp:192-204`); still one thread |
+| failure | unreadable / region-less file | `installSynth` returns before `m_synth.replace` (`SfzPlayer.cpp:192-201`); still one thread |
 | exhaustion | polyphony / voice count changes | rebuild through `scheduleReload`, posted to the object's thread (`SfzPlayer.cpp:236-245`) |
 | reconfiguration | sample-rate change, export preload, quality/oversampling | `scheduleReload`, `exportPreparing`/`exportFinished` - all main thread (section 3) |
 | audio thread | every render period | no cache access; no lock, allocation or call into the parser is added by this report |
