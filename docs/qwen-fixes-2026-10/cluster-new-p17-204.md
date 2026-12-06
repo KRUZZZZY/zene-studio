@@ -135,6 +135,22 @@ the committed regression test detects this defect and is not vacuous.
    `tests/reference/Watsyn/Watsyn.cpp:554-566` and `tests/reference/WaveShaper/WaveShaperControls.cpp:75-81`,
    which are non-shipped reference snapshots.
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-204`
+→ EXIT=0, `logs/submit-check-1.log`:
+
+```
+PASS  commits on the branch
+PASS  working tree clean
+PASS  report docs/qwen-fixes-2026-10/cluster-new-p17-204.md
+PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+Its five ASK items are answered in the `## Self-check` section above (items 1-5, in order).
+
 ## Other findings
 
 - `tests/reference/Watsyn/Watsyn.cpp:554-566` and `tests/reference/WaveShaper/WaveShaperControls.cpp:75-81`
