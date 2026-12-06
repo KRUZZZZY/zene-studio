@@ -77,6 +77,10 @@ Why the pairing is exact, not merely closer:
 - The rate-tag loop in `copyTagValidated()` re-takes both count and frames on a retry, so the window
   that is finally labelled with a rate also carries the count of that same copy.
 
+The two regressions also reverse round 1's direction: round 1 drove the consumer from inside the
+producer's publication, round 2 drives the producer's publication from inside the consumer's copy -
+between its count read and its frame reads - which is the ordering the review asked for.
+
 The blocked window is gone: `takeWindow` has no separate counter read left (`window.overwritten` at
 `:222` comes from the copy), so nothing can slip between a count read and a frame read. On a refused
 window (no consistent copy) the field carries the last attempt's observation; frames are cleared and
