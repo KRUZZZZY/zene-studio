@@ -40,6 +40,7 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFileInfo>
 #include <QLabel>
 #include <QPointer>
@@ -234,6 +235,27 @@ CommandListDialog* zonesDialog(LayerRackPanel& panel)
 	return panel.findChild<CommandListDialog*>();
 }
 
+//! cluster new-p15-96 evidence: with ZENE_UI_SHOT_DIR set, write a rendering of @a widget to <dir>/@a name. The
+//! product's own window.screenshot serves a window this platform gives an active window (the offscreen platform
+//! keeps no active-window bookkeeping of its own, and a panel that is not a window is not one it can name), so a
+//! widget it cannot reach is rendered by its own grab() - as captureInteraction does. Inert when the variable is
+//! unset.
+void captureWindow(const QString& name, QWidget* widget)
+{
+	const QString dir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
+	if (dir.isEmpty() || widget == nullptr) { return; }
+	const QString path = QDir(dir).filePath(name);
+	widget->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == widget
+		&& run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}}).ok)
+	{
+		return;
+	}
+	widget->grab().save(path);
+}
+
 const RackZone* partOf(const QString& track, int index)
 {
 	return trackOf(track)->midiParts().zones().zone(index);
@@ -258,6 +280,28 @@ QString layerTemplateXml(InstrumentTrack* track)
 	doc.appendChild(wrapper);
 	QDomElement state = track->saveState(doc, wrapper);
 	state.removeChild(state.firstChildElement(QStringLiteral("journallingObject")));
+	QString xml;
+	QTextStream stream(&xml);
+	state.save(stream, -1);
+	return xml;
+}
+
+//! cluster new-p15-96: layerTemplateXml() with an <instrument> of @a instrument added - the same track element an
+//! inserted layer (the undo of a removal) is read from, and the only way to give a layer an instrument in a build
+//! whose device modules are not there for Add Layer... to list. A build without that module loads the
+//! missing-device placeholder, whose view is the same InstrumentView every other instrument's window holds.
+QString layerXmlWithInstrument(InstrumentTrack* track, const QString& instrument)
+{
+	QDomDocument doc;
+	QDomElement wrapper = doc.createElement(QStringLiteral("wrapper"));
+	doc.appendChild(wrapper);
+	QDomElement state = track->saveState(doc, wrapper);
+	state.removeChild(state.firstChildElement(QStringLiteral("journallingObject")));
+	QDomElement settings = state.firstChildElement(QStringLiteral("instrumenttrack"));
+	if (settings.isNull()) { return QString(); }
+	QDomElement element = doc.createElement(QStringLiteral("instrument"));
+	element.setAttribute(QStringLiteral("name"), instrument);
+	settings.appendChild(element);
 	QString xml;
 	QTextStream stream(&xml);
 	state.save(stream, -1);
@@ -483,6 +527,9 @@ private slots:
 		QTest::mouseClick(panel.removeButton(1), Qt::LeftButton);
 		QCOMPARE(trackOf(track)->layers().layerCount(), 0);
 		QCOMPARE(panel.rowCount(), 1);
+		// The window is retired from the event loop (cluster new-p15-96), so it goes on the next turn of it, not
+		// inside the instrument's destructor.
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY2(opened.isNull(), "the layer's instrument window outlived the layer");
 		REV_UNDO_OR_FAIL();
 		QCOMPARE(trackOf(track)->layers().layerCount(), 1);
@@ -498,6 +545,53 @@ private slots:
 			QVERIFY2(ControlRegistry::instance()->hasCommand(button->property("controlCommand").toString()),
 				qPrintable(QStringLiteral("an undeclared button: ") + button->text()));
 		}
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster new-p15-96: a layer's instrument window is retired from the event loop, never from inside the hosted
+	//! instrument's own destructor. Every removal path - this row's Remove, the socket, the undo of an add - ends in
+	//! InstrumentLayers::removeLayer's `delete track`, so the instrument's `destroyed` signal is the only notice the
+	//! window gets, and the plugin view that instrument built can still be using the instrument's own handles while
+	//! its teardown runs (CarlaInstrumentView::~CarlaInstrumentView hands its fHandle back to the plug-in;
+	//! ManageVestigeInstrumentView::~ManageVestigeInstrumentView reads m_vi->knobFModel). The probe below is
+	//! connected to that signal after the panel's own handler: it must still see the window and the view it holds,
+	//! and both are gone by the end of the same turn of the event loop.
+	void theLayerWindowIsRetiredAfterTheInstrumentIsGone()
+	{
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		InstrumentTrack* parent = trackOf(track);
+		QVERIFY(parent != nullptr);
+		const QString layer = layerXmlWithInstrument(parent, QStringLiteral("tripleoscillator"));
+		QVERIFY(!layer.isEmpty());
+		QCOMPARE(parent->layers().insertLayer(1, layer), 1);
+		LayerRackPanel panel(track);
+		panel.refresh();
+		panel.show();
+		QCOMPARE(panel.rowCount(), 2);
+		captureWindow(QStringLiteral("new-p15-96-layer-rack-with-layer.png"), &panel);
+		QTest::mouseClick(panel.openButton(1), Qt::LeftButton);
+		const QPointer<QWidget> window = windowEndingWith(QStringLiteral("layer-1"));
+		QVERIFY2(!window.isNull(), "Open showed no window for layer-1's instrument");
+		const QPointer<QWidget> view = window->findChild<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+		QVERIFY2(!view.isNull(), "the layer window holds no view of its instrument");
+		const Instrument* instrument = parent->layers().layer(1)->instrument();
+		QVERIFY(instrument != nullptr);
+
+		bool windowAliveInTheTeardown = false;
+		bool viewAliveInTheTeardown = false;
+		connect(instrument, &QObject::destroyed, &panel, [&] {
+			windowAliveInTheTeardown = !window.isNull();
+			viewAliveInTheTeardown = !view.isNull();
+		});
+		QTest::mouseClick(panel.removeButton(1), Qt::LeftButton);
+		QCOMPARE(parent->layers().layerCount(), 0);
+		QVERIFY2(windowAliveInTheTeardown, "the layer window was deleted inside the instrument's destructor");
+		QVERIFY2(viewAliveInTheTeardown, "the layer's plugin view was torn down inside the instrument's destructor");
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the turn of the loop that retires it
+		QVERIFY2(window.isNull(), "the layer window outlived the layer");
+		QVERIFY2(view.isNull(), "the layer's plugin view outlived the layer");
+		captureWindow(QStringLiteral("new-p15-96-layer-window-retired.png"), &panel);
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 

@@ -153,9 +153,20 @@ QWidget* LayerRackPanel::openLayer(int layer)
 	auto* column = new QVBoxLayout(window);
 	column->setContentsMargins(0, 0, 0, 0);
 	column->addWidget(instrument->createView(window));
-	// The window goes with the layer: removing it (here or from the socket) deletes the instrument.
+	// The window goes with the layer: removing it (here or from the socket) deletes the instrument, and that
+	// destruction is the only notice this window gets. Retire it from the event loop rather than deleting it
+	// inside the instrument's destructor: the view it holds was built BY that instrument and can still be using
+	// the instrument's own handles while its teardown runs (CarlaInstrumentView::~CarlaInstrumentView hands its
+	// fHandle back to the plug-in; ManageVestigeInstrumentView::~ManageVestigeInstrumentView reads m_vi). The
+	// strip VcaStripView retires itself the same way when the model it shows goes.
 	const QPointer<QWidget> guarded = window;
-	connect(instrument, &QObject::destroyed, window, [guarded] { delete guarded.data(); });
+	connect(instrument, &QObject::destroyed, window, [guarded] {
+		if (guarded != nullptr)
+		{
+			guarded->hide();
+			guarded->deleteLater();
+		}
+	});
 	window->show();
 	return window;
 }
