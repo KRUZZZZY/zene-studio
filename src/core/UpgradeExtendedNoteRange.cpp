@@ -49,6 +49,54 @@ struct PatternAnalysisResult
 };
 
 /**
+ * @brief Reads the id an element was saved with.
+ * @param element The element to read the id from.
+ * @param id Set to the id if the read succeeds and left untouched otherwise.
+ * @return false if the element does not carry an id that is a number.
+ * A save file can carry a malformed id. 0 is a valid saved id (ProjectJournal::idToSave()
+ * clears the top bit, so a real object can be saved with id 0), so the id a failed
+ * conversion would give must not be used: it would alias that object.
+ */
+static bool readSavedId(QDomElement const & element, unsigned int & id)
+{
+	bool converted = false;
+	unsigned int const value = element.attribute("id").toUInt(&converted);
+	if (!converted)
+	{
+		return false;
+	}
+	id = value;
+	return true;
+}
+
+/**
+ * @brief Records the id of an automated base note so that its automations can be found later.
+ * @param baseNote The saved base note element.
+ * @param automatedBaseNoteIds The set of ids of automated base notes, extended by this id.
+ * A base note whose saved id is not a number names no object, so no id is recorded for it.
+ */
+static void addAutomatedBaseNoteId(QDomElement const & baseNote, std::set<unsigned int> & automatedBaseNoteIds)
+{
+	unsigned int id = 0;
+	if (readSavedId(baseNote, id))
+	{
+		automatedBaseNoteIds.insert(id);
+	}
+}
+
+/**
+ * @brief Checks if an element that automates something targets one of the automated base notes.
+ * @param element The saved automation target element.
+ * @param automatedBaseNoteIds The set of ids of automated base notes.
+ * An id that is not a number names no object, so it never targets a base note.
+ */
+static bool isAutomatedBaseNoteId(QDomElement const & element, std::set<unsigned int> const & automatedBaseNoteIds)
+{
+	unsigned int id = 0;
+	return readSavedId(element, id) && automatedBaseNoteIds.find(id) != automatedBaseNoteIds.end();
+}
+
+/**
  * @brief Helper function that checks for an automation pattern if it contains automation for
  * targets that are base notes and/or other targets.
  * @param automationPattern The automation pattern to be checked.
@@ -64,10 +112,9 @@ static PatternAnalysisResult analyzeAutomationPattern(QDomElement const & automa
 	QDomElement object = automationPattern.firstChildElement("object");
 	while (!object.isNull())
 	{
-		unsigned int const id = object.attribute("id").toUInt();
-
-			   // Check if the automated object is a base note.
-		if (automatedBaseNoteIds.find(id) != automatedBaseNoteIds.end())
+			   // Check if the automated object is a base note. An id that is not a number
+			   // names no object, so it cannot be one of the base notes.
+		if (isAutomatedBaseNoteId(object, automatedBaseNoteIds))
 		{
 			hasBaseNoteAutomations = true;
 		}
@@ -162,8 +209,7 @@ static void fixInstrumentBaseNoteAndCollectIds(QDomElement & instrument, std::se
 
 					   // The ids of base notes are of type jo_id_t which are in fact uint32_t.
 					   // So let's just use these here to save some casting.
-				unsigned int const id = baseNote.attribute("id").toUInt();
-				automatedBaseNoteIds.insert(id);
+				addAutomatedBaseNoteId(baseNote, automatedBaseNoteIds);
 			}
 		}
 	}
@@ -360,9 +406,7 @@ static void fixAutomationTracks(QDomElement & song, std::set<unsigned int> const
 				QDomElement object = automationPattern.firstChildElement("object");
 				while (!object.isNull())
 				{
-					unsigned int const id = object.attribute("id").toUInt();
-
-					if (automatedBaseNoteIds.find(id) != automatedBaseNoteIds.end())
+					if (isAutomatedBaseNoteId(object, automatedBaseNoteIds))
 					{
 						QDomElement objectToRemove = object;
 						object = object.nextSiblingElement("object");
@@ -390,9 +434,7 @@ static void fixAutomationTracks(QDomElement & song, std::set<unsigned int> const
 				QDomElement object = automationPattern.firstChildElement("object");
 				while (!object.isNull())
 				{
-					unsigned int const id = object.attribute("id").toUInt();
-
-					if (automatedBaseNoteIds.find(id) == automatedBaseNoteIds.end())
+					if (!isAutomatedBaseNoteId(object, automatedBaseNoteIds))
 					{
 						QDomElement objectToRemove = object;
 						object = object.nextSiblingElement("object");
