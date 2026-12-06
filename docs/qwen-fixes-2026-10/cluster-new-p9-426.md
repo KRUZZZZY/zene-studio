@@ -176,7 +176,12 @@ was added, no header changed, and both gates above pass.
   single connection at `src/gui/ShortcutsPage.cpp:154` (`ListTable::rowMenuRequested`) plus the two
   new tests - no other caller exists (fff search, `openRowMenu`). `runRow` (the other path into the
   row) is untouched. No header changed, so no other target needed rebuilding; `zene` and the test
-  were rebuilt anyway for every proof run.
+  were rebuilt anyway for every proof run. Siblings: the other `openRowMenu` family members were
+  checked - `CommandListDialog::openRowMenu` (`src/gui/CommandListDialog.cpp:311-321`) and fourteen
+  more `QMenu menu(this);` sites listed under *Other findings* carry the same pattern. They are
+  separate defects in separate entry points, so this unit neither changes them nor leaves them
+  inconsistent with its own code; each would need its own entry-point test and screenshot, which is
+  the follow-up unit proposed there.
 - **No collateral damage.** Nothing in the page's construction, rows, ordering, accessibility text,
   sort submenu or commands changed; only the menu's ownership and the post-loop guard. No project
   data, save format, undo step or command surface is touched (no file under `src/core`), so old
