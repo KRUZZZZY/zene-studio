@@ -30,8 +30,8 @@ A forward seek is one period with a much larger `positionTicks`, and nothing res
 The product contract is "while held it **starts over at every grid line**" (`docs/SESSION-SCHEDULER.md:120`). With a
 position of 1000 and a bar grid of 192, the old helper set `startedTick = 192` — a line four bars in the past — and
 repeated that for 384, 576, 768, 960 over the following periods: four `Retriggered` events for bars the clip never
-played. `afterLaunchEvents` publishes each of those lines (`publishStart`, `src/core/SessionFollow.cpp:217-221`) and
-records an arrangement start/stop pair on it (`:234-235`), and the render position is derived from that origin:
+played. `afterLaunchEvents` publishes each of those lines (`publishStart`, `src/core/SessionFollow.cpp:220`) and
+records an arrangement start/stop pair on it (`:229-230`), and the render position is derived from that origin:
 `tick_t position = m_positionTicks - origin` (`src/core/SessionPlayback.cpp:186-193`), so during the catch-up periods
 the clip rendered 1000-192 = 808 ticks in, then 424, then 40 — walking backwards through positions it never reached.
 
@@ -91,15 +91,15 @@ the area's existing test file, `tests/src/core/SessionSchedulerTest.cpp:345`.
   (`src/core/SessionScheduler.cpp:252-262`), and that is the only place a retrigger event is produced; the engine
   reaches it from `SessionScheduler::advanceSlots` (`:453-470`), once per active slot per period.
 - Other producers of `startedTick` are untouched and stay consistent: the launch line
-  (`src/core/SessionScheduler.cpp:236-241`), the Follow Action outcomes (`src/core/SessionFollow.cpp:339,357`) and the
-  scene-follow jump (`src/core/SessionSceneFollow.cpp:288`).
-- Consumers only read the value: `afterLaunchEvents` (`src/core/SessionFollow.cpp:211-245` — counters, published
+  (`src/core/SessionScheduler.cpp:234-240`), the Follow Action outcomes (`src/core/SessionFollow.cpp:339,357`) and the
+  scene-follow jump (`src/core/SessionSceneFollow.cpp:298`).
+- Consumers only read the value: `afterLaunchEvents` (`src/core/SessionFollow.cpp:211-251` — counters, published
   start line, phase origin, recorder ring), the render position (`src/core/SessionPlayback.cpp:168,186-193`) and the
   audio recorder's slot start (`src/core/SessionAudioRecorder.cpp:136`). The fix moves the value onto a line that is
   actually due, so every one of them now gets a real line.
-- Siblings deliberately unchanged, listed under Other findings: the `LaunchPending` branch (`:236-241`) still starts
+- Siblings deliberately unchanged, listed under Other findings: the `LaunchPending` branch (`:234-240`) still starts
   a launch at the line it was scheduled for even if a seek jumped past it, and `evaluateFollow`'s
-  `followNextTick += step` (`src/core/SessionFollow.cpp:264-270`) advances one action time per period, the same
+  `followNextTick += step` (`src/core/SessionFollow.cpp:307`, due test at `:254-265`) advances one action time per period, the same
   one-step shape in a different feature. Both are separate behaviour decisions and neither is this finding.
 
 ## No collateral damage
@@ -196,10 +196,10 @@ branch is unreachable), and the prior base-code run is the control.
 
 Not fixed here (outside this finding's scope):
 
-1. `src/core/SessionScheduler.cpp:236-241` — a `LaunchPending` slot fires at the line it was scheduled for even if a
+1. `src/core/SessionScheduler.cpp:234-240` — a `LaunchPending` slot fires at the line it was scheduled for even if a
    seek jumped past it, so the same seek publishes a start on a line already in the past (once, not per period). It
    changes what `pendingTick` means for every launch, so it needs its own decision.
-2. `src/core/SessionFollow.cpp:264-270` — `slot.followNextTick += step` advances one action time per period, so a
+2. `src/core/SessionFollow.cpp:307` (`followActionDue`, `:254-265`) — `slot.followNextTick += step` advances one action time per period, so a
    clock jump fires the Follow chain once per period on past action times (a scene jump per action). The same shape
    as this bug, in the Follow Action feature.
 3. `ControlSessionTransitions` (row 12 above) fails in this tree for live-metered MIDI audio; pre-existing, evidenced
