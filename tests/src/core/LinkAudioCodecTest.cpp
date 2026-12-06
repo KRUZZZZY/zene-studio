@@ -36,6 +36,25 @@
 
 using namespace lmms::link;
 
+namespace
+{
+
+//! What the fill probe moved inside AudioRing::fill's window: the frames the consumer read there and
+//! the frames the producer wrote after it.
+std::size_t s_readInWindow = 0;
+std::size_t s_writtenInWindow = 0;
+
+//! Installs the ring's fill probe for the scope, so a failing assertion cannot leave it installed.
+struct FillProbeScope
+{
+	explicit FillProbeScope(void (*probe)(AudioRing*)) { AudioRing::setFillProbeForTest(probe); }
+	~FillProbeScope() { AudioRing::setFillProbeForTest(nullptr); }
+	FillProbeScope(const FillProbeScope&) = delete;
+	FillProbeScope& operator=(const FillProbeScope&) = delete;
+};
+
+} // namespace
+
 class LinkAudioCodecTest : public QObject
 {
 	Q_OBJECT
@@ -90,6 +109,44 @@ private slots:
 	void rejectsCapacityThatCannotBeRounded()
 	{
 		QVERIFY_EXCEPTION_THROWN((AudioRing(std::numeric_limits<std::size_t>::max())), std::length_error);
+	}
+
+	// fill() is a snapshot across two loads: the consumer's tail first, then the producer's head. A consumer
+	// that takes the frames and a producer that refills them inside that window used to make the difference
+	// larger than the ring can hold: a full ring of 8 reported 16 (head 16 - tail 0). The seam moves both
+	// counters in exactly that window, so the case runs with no thread and no race.
+	void fillIsBoundedWhenBothSidesAdvanceBetweenTheCounterLoads()
+	{
+		AudioRing ring(8);
+		float frames[AudioChannels * 8] = {};
+		QCOMPARE(ring.write(frames, 8), std::size_t{8});   // full: head 8, tail 0
+		QCOMPARE(ring.fill(), std::size_t{8});             // control: an exact snapshot with nothing moving
+		s_readInWindow = 0;
+		s_writtenInWindow = 0;
+		std::size_t reported = 0;
+		{
+			FillProbeScope probe(&LinkAudioCodecTest::advanceBothCounters);
+			reported = ring.fill();                        // tail 0 -> 8 and head 8 -> 16 inside this call
+		}
+		QCOMPARE(s_readInWindow, std::size_t{8});
+		QCOMPARE(s_writtenInWindow, std::size_t{8});
+		const auto asText = [](std::size_t n) { return QString::number(static_cast<qulonglong>(n)); };
+		QVERIFY2(reported <= ring.capacity(),
+			qPrintable(asText(reported) + " frames reported by a ring that holds " + asText(ring.capacity())));
+		QCOMPARE(reported, std::size_t{8});
+		QCOMPARE(ring.fill(), std::size_t{8});                        // the counters agree again: 16 - 8
+		QCOMPARE(ring.skip(ring.fill()), std::size_t{8});             // the stream's flush still drops exactly them
+		QCOMPARE(ring.fill(), std::size_t{0});
+	}
+
+private:
+	//! Moves both counters of \a ring inside AudioRing::fill's window: the consumer takes the 8 frames the
+	//! ring holds, then the producer writes 8 more, so head - tail is 16 while the ring holds 8.
+	static void advanceBothCounters(AudioRing* ring)
+	{
+		float frames[AudioChannels * 8] = {};
+		s_readInWindow = ring->read(frames, 8);
+		s_writtenInWindow = ring->write(frames, 8);
 	}
 };
 

@@ -132,6 +132,14 @@ public:
 	//! Consumer: drop up to \a frames; returns the frames dropped.
 	std::size_t skip(std::size_t frames);
 
+#ifdef LMMS_TESTING
+	/*! Test seam: \a probe runs inside fill(), between the load of the consumer's tail and the
+	 *  load of the producer's head, so a test can move both counters inside that window and pin
+	 *  the snapshot fill() returns for it - with no thread and no race. It is null in the product;
+	 *  a test build without a probe pays one pointer test per call. */
+	static void setFillProbeForTest(void (*probe)(AudioRing*));
+#endif
+
 private:
 	const std::size_t m_capacity;
 	std::vector<float> m_data;
