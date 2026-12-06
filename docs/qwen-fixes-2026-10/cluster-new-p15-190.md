@@ -151,15 +151,68 @@ EXIT=0
 
 ## Self-check
 
-**ASK - Each new test FAILS with your product change reverted, then PASSES restored.**
-Not applicable: the verdict is FALSE-POSITIVE and there is no product change, so no
-regression test is claimed. The scenario the finding describes was instead *driven*: a
-temporary probe issued `script.run` from a foreign thread and observed the engine apply on
-`"Qt mainThread"` (test-4-probe-alone.log, exit 0), then was reverted (empty `git status` /
-`git diff`) and the saved test binary rebuilt (build-4-reverted.log, exit 0). The existing
-guards of the same invariant pass on the clean tree: test-5-family.log, exit 0.
+The five ASK items `submit_check.py` prints for this unit are answered first (run:
+`submit-1.log`, `RESULT: PASS`, EXIT=0); the remaining checks follow.
 
-**ASK - Every acceptance criterion is proven by a test you ran yourself.**
+**ASK 1 - "The regression test FAILS with your product change reverted and PASSES with it
+(exit codes)."**
+There is no product change, so no regression test and no `red_exit`/`green_exit` is claimed
+in `proof.json`. The verdict is FALSE-POSITIVE: the code path the finding describes cannot be
+reached by a product caller, so there is nothing to make fail first. What was run instead is
+the finding's own scenario, driven through the entry point a foreign thread uses: the
+temporary probe issued `script.run` from a `std::thread` and the engine applied on
+`"Qt mainThread"` (test-4-probe-alone.log, exit 0). The probe was then reverted - `git
+status --porcelain` and `git diff` both empty, the test binary rebuilt from the restored
+source (build-4-reverted.log, exit 0) - and the tree's own guards of the same invariant pass
+(test-5-family.log, exit 0, `100% tests passed out of 3`).
+
+**ASK 2 - "The test is deterministic: no wall-clock timing, sleeps or races (name the seam
+or injected values it uses)."**
+The probe decided nothing with time: it started the caller thread, then looped
+`QCoreApplication::processEvents(...)` while an `std::atomic<bool> finished` was false, joined
+the thread, and compared `ScriptEngine::lastApplyThread()` with `QThread::currentThread()`.
+The thread identities are the seam; no sleep and no timeout chooses the outcome (the
+`processEvents` timeout only yields the loop). The guards it leans on
+(`ScriptEngineTest::testApplyRunsOnApplySideThread`,
+`ScriptStabilisationTest::luaErrorIsSurvivedAndTheEngineStaysUsable`) are identity comparisons
+for the same reason. Local TSan does not run on this box, so the race argument is the design
+one written above, not a TSan report.
+
+**ASK 3 - "The fix is at the cause and complete: every caller and sibling of what you changed
+was checked and stays consistent."**
+Nothing is changed, and the call graph was walked completely before the verdict: every caller
+of `runFile`/`runString` in `src/` - `ControlCommandsScript.cpp:224`, `:230`;
+`main.cpp:1667`; `ScriptClock.cpp:386` - and each one is on the control/main thread (points 2
+and 3 above). The siblings of the pump were checked as well: `processCommands()`
+(`ScriptEngine.cpp:453-465`), `flushCommandsForRead()` (`:734-753`, which never applies on the
+worker), the post-run auto-apply (`:433-436`), the nested-run refusal (`:379-386`) and the
+read-only `audioThreadTick()` used by the audio thread; and the layer above, the socket
+(`ControlServer.cpp:565`) and the registry (`ControlRegistry.cpp:219-230`, `:274`). No Lua
+binding calls `runFile`/`runString` (they only `enqueue`/flush).
+
+**ASK 4 - "No collateral damage: old projects and saved data still load as before, and any
+limit or check you added does not hit other callers that legitimately exceed it."**
+No product, data, schema, limit or check was touched: the commit adds this report and nothing
+else (`git show --stat` = 1 file, 215 insertions in the first commit; the Self-check rewrite is
+a second documentation-only commit).
+
+**ASK 5 - "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the
+intended contract that shows it."**
+`src/core/ControlRegistry.cpp:219-230` and `:274` (every command, hence every script start,
+is marshalled to the UI thread); `src/core/ControlServer.cpp:565` (every wire line goes
+through the registry); `src/core/ScriptEngine.cpp:418-429` and `:736-753` (the pump applies on
+the caller because the caller is the apply side); `include/ScriptClock.h:14-17` and `:148-150`
+(the product states that contract: "the engine apply side pumped on the calling (control)
+thread", "the registry guarantees handlers run on the UI thread");
+`src/gui/MainWindow.cpp:378-382` (the menu/shortcut path states the same).
+
+**Additional checks**
+
+**Each new test FAILS with your product change reverted, then PASSES restored.**
+Covered by ASK 1: no new test is claimed; the probe is described above and its log is in
+`proof.json`.
+
+**Every acceptance criterion is proven by a test you ran yourself.**
 The finding carries no acceptance criteria. The criterion it implies - "a script started from
 a worker thread must not mutate engine state there" - is proven by the probe above (applied on
 `"Qt mainThread"`, issued from `0x7fa2980013f0`) and by
