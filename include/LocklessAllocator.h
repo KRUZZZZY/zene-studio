@@ -42,14 +42,17 @@ public:
 	void free( void * ptr );
 
 	//! Two-phase free for a caller that has to run the block's destructor.
-	//! claimFree() validates the pointer and claims the block for the caller;
-	//! finishFree() returns it to alloc() after the destructor ran. A claimed
-	//! block is not allocatable until it is finished, so no alloc() can
-	//! construct over an object that is still being destroyed. claimFree()
-	//! answers false - and changes nothing - for a pointer that is not one of
-	//! this pool's blocks, for a block that is not in use, and for a block whose
-	//! free is already in progress; a duplicate free therefore never reaches a
-	//! destructor.
+	//! claimFree() validates the pointer and takes the block's ownership for the
+	//! caller (in use -> destroying); only the caller that made that transition
+	//! may destroy the block's object. finishFree() releases the ownership and
+	//! only then returns the block to alloc(), so a block is never allocatable
+	//! while a claim on it is outstanding and a new owner can never meet the
+	//! previous owner's claim. Both transitions are one compare-exchange on the
+	//! block's own ownership word, so neither can be observed half-done.
+	//! claimFree() answers false - and changes nothing - for a pointer that is not
+	//! one of this pool's blocks, for a block that is not in use, and for a block
+	//! whose free is already in progress; a duplicate free therefore never
+	//! reaches a destructor.
 	bool claimFree( void * ptr );
 	void finishFree( void * ptr );
 
@@ -67,13 +70,29 @@ private:
 	//! Index of the block ptr addresses, or false when ptr is not one of them.
 	bool blockIndex( const void * ptr, size_t & index ) const;
 
+	//! One word per block, moved between these states by a single
+	//! compare-exchange. A separate in-use bitmap and claim bitmap (the first
+	//! shape of this fix) could hand a block out while its old claim was still
+	//! set, so the new owner's free was rejected and the block leaked.
+	enum BlockState : int
+	{
+		BlockFree = 0,       //!< allocatable
+		BlockInUse = 1,      //!< handed out by alloc()
+		BlockDestroying = 2, //!< claimed by claimFree(); its destructor runs
+	};
+
+	//! Clears the block's in-use bit and counts it. The caller has already set
+	//! its state to BlockFree, so the block becomes allocatable only now - after
+	//! the previous owner's claim is gone.
+	void releaseBlock( size_t index );
+
 	char * m_pool;
 	size_t m_capacity;
 	size_t m_elementSize;
 
 	std::atomic_int * m_freeState;
-	//! Blocks claimed by claimFree() whose finishFree() has not run yet.
-	std::atomic_int * m_claimState;
+	//! Ownership of every block: BlockState, one word per block.
+	std::atomic_int * m_blockState;
 	size_t m_freeStateSets;
 
 	std::atomic_size_t m_available;

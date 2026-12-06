@@ -80,13 +80,12 @@ LocklessAllocator::LocklessAllocator( size_t nmemb, size_t size )
 	m_freeState = new std::atomic_int[m_freeStateSets];
 	std::fill(m_freeState, m_freeState + m_freeStateSets, 0);
 
-	m_claimState = new std::atomic_int[m_freeStateSets];
-	std::fill(m_claimState, m_claimState + m_freeStateSets, 0);
+	m_blockState = new std::atomic_int[m_capacity];
+	std::fill(m_blockState, m_blockState + m_capacity, BlockFree);
 
 	m_available = m_capacity;
 	m_startIndex = 0;
 }
-
 
 
 
@@ -100,7 +99,7 @@ LocklessAllocator::~LocklessAllocator()
 
 	delete[] m_pool;
 	delete[] m_freeState;
-	delete[] m_claimState;
+	delete[] m_blockState;
 }
 
 
@@ -150,8 +149,12 @@ void * LocklessAllocator::alloc()
 			if (m_freeState[set].compare_exchange_weak(freeState,
 							freeState | 1 << bit ) )
 			{
-				return m_pool + ( SIZEOF_SET * set + bit )
-								* m_elementSize;
+				const size_t index = SIZEOF_SET * set + bit;
+				// The bit is taken before the ownership word says "in use": a
+				// stale free of this block is then rejected by that word, never
+				// by the bit, so it cannot unpick the new owner.
+				m_blockState[index].store( BlockInUse );
+				return m_pool + index * m_elementSize;
 			}
 		}
 	}
@@ -162,71 +165,84 @@ void * LocklessAllocator::alloc()
 
 void LocklessAllocator::free( void * ptr )
 {
-	size_t offset = 0;
-	if( !blockIndex( ptr, offset ) )
+	size_t index = 0;
+	if( !blockIndex( ptr, index ) )
 	{
 		fprintf( stderr, "LocklessAllocator: Invalid pointer\n" );
 		return;
 	}
-	size_t set = offset / SIZEOF_SET;
-	int bit = offset % SIZEOF_SET;
-	int mask = 1 << bit;
-	if ( !( m_freeState[set].fetch_and(~mask) & mask ) )
+	int expected = BlockInUse;
+	if ( !m_blockState[index].compare_exchange_strong(expected, BlockFree) )
 	{
 		fprintf( stderr, "LocklessAllocator: Block not in use\n" );
 		return;
 	}
-	++m_available;
+	releaseBlock( index );
 }
 
 
 // A free that has to destroy the block's object first runs in two steps, so the
 // destructor only ever sees a block this caller owns and the block cannot be
-// handed to alloc() while that destructor runs: claimFree() takes the claim,
-// the caller destroys, finishFree() returns the block. The in-use bit stays set
-// until finishFree(), which is what keeps alloc() away from a block whose
-// object is still being destroyed.
+// handed to alloc() while that destructor runs: claimFree() takes the ownership
+// (in use -> destroying), the caller destroys, finishFree() releases it.
+//
+// The ownership is one word per block on purpose. The first shape of this fix
+// kept an in-use bitmap and a claim bitmap apart, and finishFree() had to clear
+// two words in some order: whichever order it chose, one of the two states was
+// briefly wrong, and a block reused in that gap met the previous owner's claim,
+// which rejected the new owner's valid free and leaked the block. One
+// compare-exchange per transition leaves no such gap: the block only becomes
+// allocatable after its ownership is free again.
 bool LocklessAllocator::claimFree( void * ptr )
 {
-	size_t offset = 0;
-	if( !blockIndex( ptr, offset ) )
+	size_t index = 0;
+	if( !blockIndex( ptr, index ) )
 	{
 		fprintf( stderr, "LocklessAllocator: Invalid pointer\n" );
 		return false;
 	}
-	size_t set = offset / SIZEOF_SET;
-	int mask = 1 << ( offset % SIZEOF_SET );
-	if ( m_claimState[set].fetch_or(mask) & mask )
+	int expected = BlockInUse;
+	if ( m_blockState[index].compare_exchange_strong(expected, BlockDestroying) )
 	{
-		// Another free of this block is still destroying its object.
-		return false;
+		return true;
 	}
-	if ( !( m_freeState[set].load() & mask ) )
+	if ( expected == BlockFree )
 	{
-		m_claimState[set].fetch_and(~mask);
 		fprintf( stderr, "LocklessAllocator: Block not in use\n" );
-		return false;
 	}
-	return true;
+	// else: another free of this block is still destroying its object.
+	return false;
 }
 
 
 void LocklessAllocator::finishFree( void * ptr )
 {
-	size_t offset = 0;
-	if( !blockIndex( ptr, offset ) )
+	size_t index = 0;
+	if( !blockIndex( ptr, index ) )
 	{
 		return;
 	}
-	size_t set = offset / SIZEOF_SET;
-	int mask = 1 << ( offset % SIZEOF_SET );
-	m_freeState[set].fetch_and(~mask);
-	++m_available;
+	int expected = BlockDestroying;
+	if ( !m_blockState[index].compare_exchange_strong(expected, BlockFree) )
+	{
+		return;
+	}
 	if ( m_releaseStepHook != nullptr )
 	{
 		m_releaseStepHook( *this, ptr );
 	}
-	m_claimState[set].fetch_and(~mask);
+	releaseBlock( index );
+}
+
+
+void LocklessAllocator::releaseBlock( size_t index )
+{
+	size_t set = index / SIZEOF_SET;
+	int mask = 1 << ( index % SIZEOF_SET );
+	// Last step, on purpose: the block becomes allocatable only once its
+	// ownership is free, so a new owner never meets the previous owner's claim.
+	m_freeState[set].fetch_and(~mask);
+	++m_available;
 }
 
 

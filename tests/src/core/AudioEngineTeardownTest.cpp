@@ -74,6 +74,7 @@
 #include "LmmsSemaphore.h"
 #endif
 #include "LocklessList.h"
+#include "LocklessAllocator.h"
 
 #include <cstddef>
 #include <type_traits>
@@ -152,6 +153,42 @@ struct LifetimeProbe
 
 	int value;
 };
+
+//! What the release-step hook sees while an old free is finishing.
+struct ReleaseStepObservation
+{
+	static inline void* releasedBlock = nullptr;
+	static inline void* blockHandedOut = nullptr;
+	static inline bool releasedBlockHandedOut = false;
+	static inline bool newOwnerFreeAccepted = true;
+	static inline bool inHook = false;
+};
+
+//! Runs inside finishFree(), between "the old owner released the block" and "the
+//! block returns to the pool". It does what a concurrent alloc() and a new
+//! owner's free do: take a block and free it again.
+void releaseStepHook( lmms::LocklessAllocator & allocator, void * block )
+{
+	if( ReleaseStepObservation::inHook )
+	{
+		return;
+	}
+	ReleaseStepObservation::inHook = true;
+	ReleaseStepObservation::releasedBlock = block;
+	ReleaseStepObservation::blockHandedOut = allocator.alloc();
+	ReleaseStepObservation::releasedBlockHandedOut =
+		ReleaseStepObservation::blockHandedOut == block;
+	if( ReleaseStepObservation::blockHandedOut != nullptr )
+	{
+		ReleaseStepObservation::newOwnerFreeAccepted =
+			allocator.claimFree( ReleaseStepObservation::blockHandedOut );
+		if( ReleaseStepObservation::newOwnerFreeAccepted )
+		{
+			allocator.finishFree( ReleaseStepObservation::blockHandedOut );
+		}
+	}
+	ReleaseStepObservation::inHook = false;
+}
 
 } // namespace
 
@@ -455,6 +492,42 @@ private slots:
 		QCOMPARE(LifetimeProbe::destructions, destructionsAfterReuse + 1);
 		list.free(reused);
 		QCOMPARE(LifetimeProbe::destructions, destructionsAfterReuse + 1);
+	}
+
+	//! Regression for the reallocation/free interleaving: while an old free is
+	//! finishing, its block must not be handed out again. When it is, the new
+	//! owner's perfectly valid free meets the old owner's claim, is rejected, and
+	//! the block stays allocated for good - the leak the reviewer reproduced with
+	//! a racing loop. The release-step seam runs the allocation at exactly that
+	//! point on THIS thread, so the case is deterministic and needs no clock and
+	//! no second thread.
+	void locklessAllocatorDoesNotHandOutABlockBeingReleased()
+	{
+		typedef ReleaseStepObservation Obs;
+		lmms::LocklessAllocator allocator(1, sizeof(int));
+
+		void* block = allocator.alloc();
+		QVERIFY(block != nullptr);
+		QVERIFY(allocator.claimFree(block));
+
+		Obs::releasedBlock = nullptr;
+		Obs::blockHandedOut = nullptr;
+		Obs::releasedBlockHandedOut = false;
+		Obs::newOwnerFreeAccepted = true;
+		Obs::inHook = false;
+		allocator.setReleaseStepHook(&releaseStepHook);
+		allocator.finishFree(block);
+		allocator.setReleaseStepHook(nullptr);
+
+		QVERIFY(Obs::releasedBlock == block);
+		QVERIFY(!Obs::releasedBlockHandedOut);
+		QVERIFY(Obs::newOwnerFreeAccepted);
+
+		// The released block is back in the pool, and its next free is accepted.
+		void* again = allocator.alloc();
+		QVERIFY(again == block);
+		QVERIFY(allocator.claimFree(again));
+		allocator.finishFree(again);
 	}
 
 	void initTestCase()
