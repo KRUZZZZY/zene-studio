@@ -212,7 +212,7 @@ int findEndOfCentralDirectory(const QByteArray& bytes)
 
 //! Finds and checks the directory. False - with \a error - when there is none to read.
 bool locateDirectory(const QString& path, const QByteArray& bytes, int* centralOffset, int* count,
-	QString* error)
+	int* directoryEnd, QString* error)
 {
 	const auto refuse = [&](const QString& why) {
 		if (error) { *error = why; }
@@ -243,26 +243,27 @@ bool locateDirectory(const QString& path, const QByteArray& bytes, int* centralO
 	}
 	*centralOffset = static_cast<int>(offset);
 	*count = readU16(bytes, endOffset + 10);
+	*directoryEnd = endOffset;  // the declared directory ends where the end record starts
 	return true;
 }
 
 //! Decodes the record at \a cursor. False when the record, its name, its extra field or its
-//! comment runs past the file (the directory is truncated); \a next is where the following
-//! record starts. The offsets are worked out past int, and \a next is checked against the file
+//! comment runs past the declared directory (the directory is truncated); \a next is where the following
+//! record starts. The offsets are worked out past int, and \a next is checked against the directory
 //! before it becomes a cursor: the four lengths a record carries can sum past INT_MAX on a file
 //! this reader accepts (it refuses only past 2 GiB), and readU16/readU32 do not bounds-check, so
 //! a wrapped cursor would be read out of bounds.
-bool decodeCentral(const QByteArray& bytes, int cursor, CentralEntry* entry, int* next)
+bool decodeCentral(const QByteArray& bytes, int directoryEnd, int cursor, CentralEntry* entry, int* next)
 {
 	const qint64 headerAt = cursor;
-	if (headerAt < 0 || headerAt + CentralHeaderSize > bytes.size()
+	if (headerAt < 0 || headerAt + CentralHeaderSize > directoryEnd
 		|| readU32(bytes, cursor) != CentralHeaderSignature)
 	{
 		return false;
 	}
 	const quint16 nameLength = readU16(bytes, cursor + 28);
 	const qint64 nameAt = headerAt + CentralHeaderSize;
-	if (nameAt + nameLength > bytes.size()) { return false; }
+	if (nameAt + nameLength > directoryEnd) { return false; }
 	entry->flags = readU16(bytes, cursor + 8);
 	entry->method = readU16(bytes, cursor + 10);
 	entry->crc = readU32(bytes, cursor + 16);
@@ -272,7 +273,7 @@ bool decodeCentral(const QByteArray& bytes, int cursor, CentralEntry* entry, int
 	entry->name = QString::fromUtf8(bytes.mid(static_cast<int>(nameAt), nameLength));
 	const qint64 following = nameAt + nameLength + readU16(bytes, cursor + 30)
 		+ readU16(bytes, cursor + 32);
-	if (following > bytes.size()) { return false; }
+	if (following > directoryEnd) { return false; }
 	*next = static_cast<int>(following);
 	return true;
 }
@@ -281,19 +282,19 @@ bool decodeCentral(const QByteArray& bytes, int cursor, CentralEntry* entry, int
 //! count is the ZIP64 sentinel: 0xFFFF is then a real count when nothing follows it (a classic archive of exactly
 //! 65,535 entries), and the sentinel of an archive this reader cannot count when a record does. The directory ends
 //! where the end record starts (findEndOfCentralDirectory), so a record signature found there is a further entry.
-bool holdsRecordPastCount(const QByteArray& bytes, int centralOffset, int count)
+bool holdsRecordPastCount(const QByteArray& bytes, int directoryEnd, int centralOffset, int count)
 {
 	int cursor = centralOffset;
 	for (int index = 0; index < count; index++)
 	{
 		CentralEntry entry;
 		int next = 0;
-		if (!decodeCentral(bytes, cursor, &entry, &next)) { return false; }  // a truncated directory is reported later
+		if (!decodeCentral(bytes, directoryEnd, cursor, &entry, &next)) { return false; }  // a truncated directory is reported later
 		cursor = next;
 	}
 	// Past int, like decodeCentral's own offsets: a cursor near the end of a file this reader accepts
 	// must not wrap before the header is looked for.
-	return static_cast<qint64>(cursor) + CentralHeaderSize <= bytes.size()
+	return static_cast<qint64>(cursor) + CentralHeaderSize <= directoryEnd
 		&& readU32(bytes, cursor) == CentralHeaderSignature;
 }
 
@@ -565,13 +566,13 @@ bool readable(Scan& scan, CentralEntry* entry)
 }
 
 //! Walks \a count central-directory records, filing every entry that reads and noting every one that does not.
-void scanDirectory(Scan& scan, int cursor, int count)
+void scanDirectory(Scan& scan, int directoryEnd, int cursor, int count)
 {
 	for (int index = 0; index < count; index++)
 	{
 		CentralEntry entry;
 		int next = 0;
-		if (!decodeCentral(scan.bytes, cursor, &entry, &next))
+		if (!decodeCentral(scan.bytes, directoryEnd, cursor, &entry, &next))
 		{
 			note(scan, QString(), DeviationTruncatedDirectory,
 				QStringLiteral("the central directory ends after %1 of the %2 entries it declares; "
@@ -594,8 +595,9 @@ bool dawProjectZipReadTolerant(const QString& path, std::vector<DawProjectEntry>
 	if (!readWhole(path, &bytes, error, unreadable)) { return false; }
 	int centralOffset = 0;
 	int count = 0;
-	if (!locateDirectory(path, bytes, &centralOffset, &count, error)) { return false; }
-	if (count == Zip64CountMarker && holdsRecordPastCount(bytes, centralOffset, count))
+	int directoryEnd = 0;
+	if (!locateDirectory(path, bytes, &centralOffset, &count, &directoryEnd, error)) { return false; }
+	if (count == Zip64CountMarker && holdsRecordPastCount(bytes, directoryEnd, centralOffset, count))
 	{
 		// The real count is in a ZIP64 record this reader does not decode; read as a count, the first
 		// 65,535 entries would be listed and the rest dropped with no line in the report.
@@ -610,7 +612,7 @@ bool dawProjectZipReadTolerant(const QString& path, std::vector<DawProjectEntry>
 	DawProjectZipReport local;
 	std::vector<DawProjectEntry> found;
 	Scan scan{bytes, limits, retain, &local, &found};
-	scanDirectory(scan, centralOffset, count);
+	scanDirectory(scan, directoryEnd, centralOffset, count);
 	if (entries != nullptr) { *entries = std::move(found); }
 	if (report != nullptr) { *report = std::move(local); }
 	return true;
