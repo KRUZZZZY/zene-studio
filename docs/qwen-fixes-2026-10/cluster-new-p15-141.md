@@ -74,8 +74,8 @@ The test pins the cause (who owns the menu while it runs) instead, deterministic
 | 4b restore | `git apply logs/fix.patch` (`reverse-apply-2.log`) | 0 |
 | 4b rebuild restored | `cmake --build build --target NoteEditorFlTest zene -j4` (`build-7-restored.log`) | 0 |
 | 4b GREEN | the same test binary (`test-7-restored-green.log`): `Totals: 3 passed, 0 failed` | 0 |
-| family build (restored) | `cmake --build build --target NoteEditorTest NoteEditorStepInputTest -j4` (`build-5-family.log`) | 0 |
-| family (final binaries) | `cd build/tests && ctest -R NoteEditor --output-on-failure` (`test-8-family-final.log`) | 8 |
+| family build (restored) | `cmake --build build --target NoteEditorTest NoteEditorStepInputTest NoteEditorFlTest zene -j4` (`build-11-family-final.log`, relinks `NoteEditorTest`) | 0 |
+| family (final binaries) | `cd build/tests && ctest -R NoteEditor --output-on-failure` (`test-9-family-final.log`; the same run is in `test-8-family-final.log`) | 8 |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-1-feature-check.log`): all eight rows PASS, `RESULT: PASS` | 0 |
 | GUI harness | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene <logs>/shots/control-shell` (`gui-3-control-shell.log`): `PASS: shell control-surface driver (every check held)` | 0 |
 | GUI driver | `QT_QPA_PLATFORM=offscreen ZENE_PROOF_SCREENSHOT=<logs>/shots/grid-menu.png build/tests/NoteEditorStepInputTest zzProofGridMenu` (`gui-2-probe.log`): `popup: QMenu ... parent: 0x0`, `window.screenshot main: true`, `new length after the menu: 24` | 0 |
