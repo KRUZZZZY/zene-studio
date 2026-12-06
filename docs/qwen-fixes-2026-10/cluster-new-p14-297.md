@@ -116,8 +116,9 @@ Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py
 `logs/gates-1.log` exit 1 was the file-length ratchet on the oversized test file, before the split.)
 
 Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
-new-p14-297` -> `logs/submit_check-1.log`, `RESULT: PASS - submit`, `EXIT=0` (no FAIL; the five ASK
-items are answered below).
+new-p14-297` -> `logs/submit_check-1.log` and, re-run after this report was committed,
+`logs/submit_check-2.log`: `RESULT: PASS - submit`, `EXIT=0` both times (no FAIL; the five ASK items are
+answered below).
 
 ## Self-check
 
