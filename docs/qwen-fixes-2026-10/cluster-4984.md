@@ -93,3 +93,4 @@ Delegation: Sonnet wrote the regression slots first (red, `sonnet-test-1.log`) a
 - Commands: no control command was added, and ids and schemas are unchanged; only the `plugin.preset_list` description text changed, matched in the offline snapshot.
 - Realtime: nothing new runs on the audio thread.
 - Registration: no new files. The fork-sources and no-upstream-regression gates pass.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable. The verdict is FIXED; see Evidence for the defect at file:line.
