@@ -31,6 +31,13 @@ every later count inherited the 904-frame deficit. The ring content itself was r
 counter agreed with each other); only the count was wrong. The red runs below show exactly 4096 for a
 5000-frame push and 4224 for 5000 + 128.
 
+Reach, stated plainly: `push()` takes any `f_cnt_t` count and documents itself for "the newest frames of the
+block", so the contract must hold for every count it accepts — the finding's 5000-frame push is a direct call
+to it. The one caller in the tree today, `mixerstrip::updateMeters` (`src/core/MixerStrip.cpp:324`), is handed
+the render period, which `AudioEngine` caps at `DEFAULT_BUFFER_SIZE` = 256 frames (`include/AudioEngine.h:77`,
+`src/core/AudioEngine.cpp:491`), so no running project misreports `frames_seen` today. This is a latent
+contract defect in the tap, not a live misreport — still a defect, and the cheapest moment to fix it.
+
 ## The fix — `src/core/PhaseScopeTap.cpp`
 
 - `:63` — `first` unchanged: the ring still keeps only its newest `Capacity` frames.
@@ -81,7 +88,7 @@ built first.
 | # | command | exit | log |
 | --- | --- | --- | --- |
 | 1 | `cmake --build build --target PhaseScopeTapTest -j4` | 0 | `build-1.log` (ends `[100%] Built target PhaseScopeTapTest`; process exit 0) |
-| 2 | `cd build/tests && ctest -R '^PhaseScopeTapTest$' --output-on-failure` | 0 | `test-0-baseline.log` — `1/1 Passed`, 8 tests, before any change |
+| 2 | `cd build/tests && ctest -R '^PhaseScopeTapTest$' --output-on-failure` | 0 | `test-0-baseline.log` — `1/1 Passed`, before any change |
 | 3 | `cmake --build build --target PhaseScopeTapTest -j4` (tests added, product unchanged) | 0 | `build-2-red.log` |
 | 4 | `cd build/tests && ctest -R '^PhaseScopeTapTest$' --output-on-failure` | **8** | `test-1-red.log` — `FAIL! anOversizedPushCountsEveryFrameItWasGiven … Actual (tap().written()): 4096 Expected (count): 5000`; `FAIL! anOversizedPushLeavesTheLaterCountsExact … Actual 4224 Expected 4324` |
 | 5 | `cmake --build build --target zene PhaseScopeTapTest -j4` (with the fix) | 0 | `build-3-green.log` |
@@ -113,7 +120,7 @@ FEATURE_CHECK_LOG_DIR=…/logs/feature-check python3 ~/.local/share/zene-bunny-f
 ```
 
 `gates-2.log` (final tree: fix, tests, this report — `gates-1.log` is the same table over the two code files
-only):
+only, and `gates-3.log` is the same table again on the committed tree):
 
 ```
 feature-check kads-new-p15-149 (base 8e48d6bd3, 3 changed files; logs in …/logs/feature-check)
@@ -148,14 +155,15 @@ Registration needed no edit: `src/core/PhaseScopeTap.cpp` is already in `tests/f
    (`aRacingReaderNeverSeesATornFrame`, `aChannelChangeDuringACopyIsRefusedNotMixed`) are the ones that guard
    the concurrency, and they still pass (step 9). `anOversizedPushAllocatesNothing` counts allocations in the
    calling thread only around the `push()` call.
-3. **The fix is at the cause and complete; callers and siblings checked.** Callers of `push()`:
-   `src/core/MixerStrip.cpp:324` pushes `framesPerPeriod` — under `Capacity` in the usual configuration
-   (unchanged arithmetic) and, when a buffer larger than 4096 frames is configured, now counted honestly.
+3. **The fix is at the cause and complete; callers and siblings checked.** Caller of `push()`:
+   `src/core/MixerStrip.cpp:324` pushes the render period (≤ 256 frames, `include/AudioEngine.h:77`), so it
+   never reaches `Capacity` and its arithmetic is the pre-fix arithmetic; the changed path is reached only
+   through the tap's own API, which accepts any count (the finding's 5000-frame push).
    Consumers of `written()`: `src/gui/PhaseScopeView.cpp:193-198` (`count = min(written, Shown)`, a
    `written != m_lastWritten` refresh test — both stay correct with a monotone, honest count) and
    `src/gui/ControlCommandsMixerView.cpp:313` (`frames_seen`, the agent-visible count the fix corrects).
    `latest()` was not changed and its `start = m_head - count` rule is what the slot rule now matches.
-   Sibling: `src/core/TunerTap.cpp:53-67` has the same `count - first` shape but exposes no written()-style
+   Sibling: `src/core/TunerTap.cpp:53-70` has the same `count - first` shape but exposes no written()-style
    counter — its `m_head` is a ring position that its own slot rule matches, so no contract is broken there
    (see Other findings).
 4. **No collateral damage.** No serialized data, project file, undo entry or command changes: the tap is
@@ -169,10 +177,10 @@ Registration needed no edit: `src/core/PhaseScopeTap.cpp` is already in `tests/f
 
 ## Other findings
 
-- `src/core/TunerTap.cpp:53-67` — the same "advance by `count - first`" shape, checked and **not** the same
+- `src/core/TunerTap.cpp:53-70` — the same "advance by `count - first`" shape, checked and **not** the same
   bug: the tuner exposes no `written()`-style counter, so its `m_head` is a ring position, not a frame count,
-  and `latest()` (`TunerTap.cpp:69-82`) reads it with the same `(start + i) & Mask` rule the push writes with.
-  Its oversized-push overrun check is conservative rather than wrong: with `Capacity` 8192, a 9000-frame push
+  and `latest()` reads it with the same `(start + i) & Mask` rule the push writes with. Its oversized-push
+  overrun check (`TunerTap.cpp:88`) is conservative rather than wrong: with `Capacity` 8192, a 9000-frame push
   starting at head 10000 stores `m_reserved` 18192, and a reader's window start `10000 - requested` gives
   `reserved - start = 8192 + requested > 8192`, so the copy is refused while the push runs. No change proposed;
   recorded so nobody "fixes" the sibling by reflex.
