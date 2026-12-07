@@ -65,6 +65,20 @@ bool finiteFeatureNumber(const QJsonObject& o, const QString& key, double* value
 	return std::isfinite(*value);
 }
 
+//! The qint64 a JSON field names, or 0 when it is absent, not a number, non-finite, or outside
+//! qint64's range - the fallback a missing field already got from toDouble(). Casting a double
+//! outside that range to qint64 is undefined behaviour, so the range is checked first:
+//! double(qint64 max) rounds up to exactly 2^63, so the upper bound is strict, while
+//! double(qint64 min) is exactly -2^63 and stays in range.
+qint64 jsonQint64(const QJsonValue& field)
+{
+	if (!field.isDouble()) { return 0; }
+	const double number = field.toDouble();
+	if (!std::isfinite(number) || number < static_cast<double>(std::numeric_limits<qint64>::min())
+		|| number >= static_cast<double>(std::numeric_limits<qint64>::max())) { return 0; }
+	return static_cast<qint64>(number);
+}
+
 bool inFeatureRange(double value, double minimum, double maximum)
 {
 	return value >= minimum && value <= maximum;
@@ -127,8 +141,8 @@ BrowserIndexEntry entryFrom(const QJsonObject& o)
 	e.path = o.value(QStringLiteral("p")).toString();
 	e.name = QFileInfo(e.path).fileName();
 	browserKindFromName(o.value(QStringLiteral("k")).toString(), &e.kind);
-	e.sizeBytes = static_cast<qint64>(o.value(QStringLiteral("s")).toDouble());
-	e.modifiedMs = static_cast<qint64>(o.value(QStringLiteral("m")).toDouble());
+	e.sizeBytes = jsonQint64(o.value(QStringLiteral("s")));
+	e.modifiedMs = jsonQint64(o.value(QStringLiteral("m")));
 	e.features = featuresFrom(o.value(QStringLiteral("f")).toObject());
 	return e;
 }
@@ -366,7 +380,7 @@ void BrowserIndex::loadLocked() const
 		if (static_cast<int>(m_entries.size()) >= MaxEntries) { m_status.truncated = true; break; }
 		m_entries.push_back(std::move(entry));
 	}
-	m_status.builtMs = static_cast<qint64>(all.value(QStringLiteral("built_ms")).toDouble());
+	m_status.builtMs = jsonQint64(all.value(QStringLiteral("built_ms")));
 	for (const QJsonValue& dir : all.value(QStringLiteral("dirs")).toArray()) { m_status.dirs << dir.toString(); }
 	m_status.entries = static_cast<int>(m_entries.size());
 }

@@ -29,6 +29,8 @@
 
 #include <QtTest>
 
+#include <limits>
+
 #include <QDir>
 #include <QFile>
 #include <QStringList>
@@ -95,6 +97,14 @@ QByteArray readStore(const QString& path)
 {
 	QFile file(path);
 	return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+//! cluster new-p9-606: replace the index store at @a path with @a json; true when every byte landed.
+bool writeIndexStore(const QString& path, const QByteArray& json)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
+	return file.write(json) == json.size();
 }
 
 } // namespace
@@ -181,6 +191,48 @@ private slots:
 		QCOMPARE(names(), published);
 		QVERIFY2(index.status().error.isEmpty(), qPrintable(index.status().error));
 #endif
+	}
+
+	//! cluster new-p9-606: a hand-edited index whose numbers do not fit qint64 (s, m, built_ms)
+	//! loads them as 0 - the same fallback a missing field already got - instead of an
+	//! out-of-range floating-to-integer conversion. In-range values, including qint64's
+	//! minimum, load exactly as before, and the entry itself is kept.
+	void outOfRangeIndexNumbersAreLoadedAsZero()
+	{
+		BrowserIndex& index = BrowserIndex::instance();
+
+		QVERIFY(writeIndexStore(index.storePath(),
+			QByteArrayLiteral("{\"built_ms\":1700000000000,\"entries\":[{\"p\":\"/library/a.wav\","
+				"\"k\":\"audio\",\"s\":123,\"m\":456}]}")));
+		index.reload();
+		const auto normal = index.entries();
+		QCOMPARE(static_cast<int>(normal.size()), 1);
+		QCOMPARE(normal.at(0).sizeBytes, qint64(123));
+		QCOMPARE(normal.at(0).modifiedMs, qint64(456));
+		QCOMPARE(index.status().builtMs, qint64(1700000000000LL));
+
+		QVERIFY(writeIndexStore(index.storePath(),
+			QByteArrayLiteral("{\"built_ms\":1e100,\"entries\":[{\"p\":\"/library/huge.wav\","
+				"\"k\":\"audio\",\"s\":1e100,\"m\":-1e100}]}")));
+		index.reload();
+		const auto huge = index.entries();
+		QCOMPARE(static_cast<int>(huge.size()), 1);
+		QCOMPARE(huge.at(0).path, QStringLiteral("/library/huge.wav"));
+		QCOMPARE(huge.at(0).sizeBytes, qint64(0));
+		QCOMPARE(huge.at(0).modifiedMs, qint64(0));
+		QCOMPARE(index.status().builtMs, qint64(0));
+
+		// double(qint64 max) rounds up to exactly 2^63, which is already out of range; -2^63 is
+		// qint64's minimum and a legitimate value that must survive.
+		QVERIFY(writeIndexStore(index.storePath(),
+			QByteArrayLiteral("{\"built_ms\":-9223372036854775808,\"entries\":[{\"p\":\"/library/edge.wav\","
+				"\"k\":\"audio\",\"s\":9223372036854775808,\"m\":-9223372036854775808}]}")));
+		index.reload();
+		const auto edge = index.entries();
+		QCOMPARE(static_cast<int>(edge.size()), 1);
+		QCOMPARE(edge.at(0).sizeBytes, qint64(0));
+		QCOMPARE(edge.at(0).modifiedMs, std::numeric_limits<qint64>::min());
+		QCOMPARE(index.status().builtMs, std::numeric_limits<qint64>::min());
 	}
 
 private:
