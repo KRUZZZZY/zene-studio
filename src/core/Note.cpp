@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 #include "Note.h"
 #include "DetuningHelper.h"
@@ -865,7 +866,54 @@ struct CutPlan
 	//! The last point at or before the cut (-1: none), and the first one after it (-1: none).
 	int segmentTick = -1;
 	int afterTick = -1;
+	//! Only when the cut falls strictly INSIDE a segment whose shape a shorter piece cannot reproduce (see
+	//! shapeIsCarried): the value the curve read at every tick between segmentTick and afterTick, exclusive,
+	//! taken before either half is touched (index: tick - segmentTick - 1). Empty: the shape is carried.
+	std::vector<float> baked;
 };
+
+//! Can the segment that starts at the plan's segmentTick keep its shape when a cut shortens it? A Hermite
+//! piece does (its tangents are a slope per tick over the tension: a cubic restricted to a sub-interval is
+//! the cubic through the value and slope at its ends) and so does any Hold or Linear one. A Bend segment
+//! with a bend, and a cubic one whose tension is 0 (no tangent reaches the spline, so the slope at the cut
+//! has nowhere to live), are re-shaped by being shortened - those are baked instead.
+bool shapeIsCarried( const CutPlan& plan )
+{
+	const AutomationNode* node = pointOf( plan.map, plan.segmentTick );
+	if( node == nullptr ) { return true; }
+	using Curve = AutomationNode::Curve;
+	if( node->curve() == Curve::Bend ) { return node->bend() == 0.f; }
+	const bool cubic = node->curve() == Curve::Smooth
+		|| ( node->curve() == Curve::Clip && plan.progression == AutomationClip::ProgressionType::CubicHermite );
+	return !cubic || plan.tension != 0.f;
+}
+
+//! Record what @a source reads at every tick the cut separates, when the segment it falls in has to be baked.
+void recordBakedSegment( const AutomationClip* source, CutPlan& plan )
+{
+	const bool inside = plan.segmentTick >= 0 && plan.segmentTick < plan.tick && plan.afterTick > plan.tick;
+	if( !inside || shapeIsCarried( plan ) ) { return; }
+	for( int tick = plan.segmentTick + 1; tick < plan.afterTick; ++tick )
+	{
+		plan.baked.push_back( source->valueAt( TimePos( tick ) ) );
+	}
+}
+
+//! The baked value at @a tick (a tick of the ORIGINAL curve, strictly inside the cut segment).
+float bakedAt( const CutPlan& plan, int tick )
+{
+	return plan.baked[static_cast<std::size_t>( tick - plan.segmentTick - 1 )];
+}
+
+//! One in==out Linear-bound point per tick of the cut segment that falls in [@a from, @a to] of the
+//! ORIGINAL curve, @a shift ticks earlier on @a curve (the right half moves back by the cut, the left none).
+void putBakedPoints( AutomationClip* curve, const CutPlan& plan, int from, int to, int shift )
+{
+	for( int tick = from; tick <= to; ++tick )
+	{
+		putCurvePoint( curve, tick - shift, bakedAt( plan, tick ), bakedAt( plan, tick ) );
+	}
+}
 
 CutPlan planCut( AutomationClip* source, tick_t cutTick )
 {
@@ -879,6 +927,7 @@ CutPlan planCut( AutomationClip* source, tick_t cutTick )
 	const auto after = plan.map.upperBound( cutTick );
 	plan.segmentTick = after == plan.map.begin() ? -1 : POS( std::prev( after ) );
 	plan.afterTick = after == plan.map.end() ? -1 : POS( after );
+	recordBakedSegment( source, plan );
 	return plan;
 }
 
@@ -901,39 +950,45 @@ void buildRightCurve( AutomationClip* target, const CutPlan& plan )
 	else if( plan.segmentTick >= 0 ) { putCurvePoint( target, 0, plan.opening.value, plan.opening.value ); }
 	else if( startsLater ) { target->removeNode( TimePos( 0 ) ); }  // the seed addObject() put, not a point of the curve
 	else { putCurvePoint( target, 0, plan.closing.value, plan.closing.value ); }
+	if( !plan.baked.empty() ) { putBakedPoints( target, plan, plan.tick + 1, plan.afterTick - 1, plan.tick ); }
 	for( auto it = plan.map.constBegin(); it != plan.map.constEnd(); ++it )
 	{
 		if( POS( it ) > plan.tick ) { putCurvePoint( target, POS( it ) - plan.tick, INVAL( it ), OUTVAL( it ) ); }
 	}
 }
 
-/*! Every point of a half keeps the shape it had: a carried-over point its own curve, bend, tangents and
- *  locked flag; the cut's own point (tick 0, which has no point to copy) the curve of the segment it was
- *  cut out of, and the rate the curve was climbing there as its tangent. */
+/*! The cut's own point at tick 0 of the right half (no point of the original to copy): a baked segment
+ *  runs Linear to the next baked point; any other takes the curve of the segment it was cut out of, and the
+ *  rate the curve was climbing there as its tangent. */
+void shapeOpeningPoint( AutomationNode& node, const CutPlan& plan )
+{
+	if( !plan.baked.empty() ) { node.setCurve( AutomationNode::Curve::Linear ); return; }
+	if( const AutomationNode* segment = pointOf( plan.map, plan.segmentTick ) )
+	{
+		node.setCurve( segment->curve(), segment->bend() );
+	}
+	const float slope = tangentFor( plan.opening.slope, plan.tension );
+	node.setInTangent( slope );
+	node.setOutTangent( slope );
+}
+
+/*! Every point of the right half keeps the shape it had: a carried-over point its own curve, bend, tangents
+ *  and locked flag; the cut's own point (tick 0) the shape shapeOpeningPoint() gives it. A point that is
+ *  neither is a baked one, and a baked point is a straight line to the next. */
 void shapeCutCurve( AutomationClip* curve, const CutPlan& plan )
 {
 	AutomationClip::timeMap& map = curve->getTimeMap();
 	for( auto it = map.begin(); it != map.end(); ++it )
 	{
 		const AutomationNode* from = pointOf( plan.map, POS( it ) + plan.tick );
-		if( from != nullptr ) { copyPointShape( curve, POS( it ), *from ); continue; }
-		if( POS( it ) != 0 ) { continue; }
-		if( const AutomationNode* segment = pointOf( plan.map, plan.segmentTick ) )
-		{
-			it.value().setCurve( segment->curve(), segment->bend() );
-		}
-		const float slope = tangentFor( plan.opening.slope, plan.tension );
-		it.value().setInTangent( slope );
-		it.value().setOutTangent( slope );
+		if( from != nullptr ) { copyPointShape( curve, POS( it ), *from ); }
+		else if( POS( it ) != 0 ) { it.value().setCurve( AutomationNode::Curve::Linear ); }
+		else { shapeOpeningPoint( it.value(), plan ); }
 	}
 }
 
-/*! The half that ends at the cut: its points at or after the cut are dropped, and when the segment that
- *  ran past the cut was not simply held, a point at the cut pins the value it had reached and carries the
- *  rate it was climbing at, so the last segment keeps the shape it had. A curve whose points all lie
- *  before the cut is not touched at all, and one that begins at or after it ends up with no points - both
- *  are exactly what the whole note played over that span. */
-void trimLeftCurve( AutomationClip* left, const CutPlan& plan )
+//! Drop every point of @a left at or after the cut; whether any went.
+bool dropPointsFromCut( AutomationClip* left, const CutPlan& plan )
 {
 	AutomationClip::timeMap& map = left->getTimeMap();
 	bool dropped = false;
@@ -942,23 +997,58 @@ void trimLeftCurve( AutomationClip* left, const CutPlan& plan )
 		left->removeNode( TimePos( POS( std::prev( map.constEnd() ) ) ) );
 		dropped = true;
 	}
-	if( !dropped || map.isEmpty() ) { return; }
-	putCurvePoint( left, plan.tick, plan.closing.value, plan.closing.value );
-	// Removing points regenerates their neighbours' tangents, so the kept points take their own shape
-	// back from the source - and the pinning point takes the shape of the segment that ended on it.
+	return dropped;
+}
+
+/*! Removing and adding points regenerates their neighbours' tangents, so each kept point takes its own shape
+ *  back from the source (a baked one - no point of the source - is a straight line to the next). Returns the
+ *  last of the source's points before the cut, the segment that ended on it. */
+const AutomationNode* restoreKeptShapes( AutomationClip* left, const CutPlan& plan )
+{
 	const AutomationNode* segment = nullptr;
+	AutomationClip::timeMap& map = left->getTimeMap();
 	for( auto it = map.begin(); it != map.end(); ++it )
 	{
 		if( POS( it ) >= plan.tick ) { continue; }
-		segment = pointOf( plan.map, POS( it ) );
-		if( segment != nullptr ) { copyPointShape( left, POS( it ), *segment ); }
+		const AutomationNode* from = pointOf( plan.map, POS( it ) );
+		if( from == nullptr ) { it.value().setCurve( AutomationNode::Curve::Linear ); continue; }
+		segment = from;
+		copyPointShape( left, POS( it ), *from );
 	}
+	return segment;
+}
+
+//! The pinning point at the cut takes the shape of the segment that ended on it (@a segment): its curve and
+//! the rate it was climbing at. A baked segment is Linear from its start to the cut instead.
+void shapeClosingPoint( AutomationClip* left, const CutPlan& plan, const AutomationNode* segment )
+{
+	AutomationClip::timeMap& map = left->getTimeMap();
 	auto closing = map.find( plan.tick );
 	if( segment == nullptr || closing == map.end() ) { return; }
+	if( !plan.baked.empty() )
+	{
+		closing.value().setCurve( AutomationNode::Curve::Linear );
+		map.find( plan.segmentTick ).value().setCurve( AutomationNode::Curve::Linear );
+		return;
+	}
 	closing.value().setCurve( segment->curve(), segment->bend() );
 	const float slope = tangentFor( plan.closing.slope, plan.tension );
 	closing.value().setInTangent( slope );
 	closing.value().setOutTangent( slope );
+}
+
+/*! The half that ends at the cut: its points at or after the cut are dropped, and when the segment that
+ *  ran past the cut was not simply held, a point at the cut pins the value it had reached and carries the
+ *  rate it was climbing at, so the last segment keeps the shape it had (a baked one - see shapeIsCarried -
+ *  gets a point per tick instead). A curve whose points all lie before the cut is not touched at all, and
+ *  one that begins at or after it ends up with no points - both are exactly what the whole note played over
+ *  that span. */
+void trimLeftCurve( AutomationClip* left, const CutPlan& plan )
+{
+	if( !dropPointsFromCut( left, plan ) || left->getTimeMap().isEmpty() ) { return; }
+	if( !plan.baked.empty() ) { putBakedPoints( left, plan, plan.segmentTick + 1, plan.tick - 1, 0 ); }
+	putCurvePoint( left, plan.tick, plan.closing.value, plan.closing.value );
+	shapeClosingPoint( left, plan, restoreKeptShapes( left, plan ) );
 }
 
 } // namespace

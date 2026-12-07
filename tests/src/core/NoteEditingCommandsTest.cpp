@@ -496,7 +496,7 @@ private slots:
 
 	//! new-p15-21: the pitch curve a slice must cut with the note (defined in NoteSlicePitchCurveTest.h).
 	void sliceCutsThePitchCurveAtTheCut(); void theKnifeCutSplitsThePitchCurveToo();
-	void aCutBeforeTheCurveStartsHoldsTheInitialValue(); void aHoldCurveKeepsHoldingOnBothSidesOfTheCut(); void aCubicCurveKeepsItsShapeOnBothSidesOfTheCut();
+	void aCutBeforeTheCurveStartsHoldsTheInitialValue(); void aHoldCurveKeepsHoldingOnBothSidesOfTheCut(); void aCubicCurveKeepsItsShapeOnBothSidesOfTheCut(); void aBendCurveKeepsItsShapeOnBothSidesOfTheCut(); void aCubicCurveWithoutTensionKeepsItsShapeOnBothSidesOfTheCut(); void aMixedPerPointCurveKeepsItsShapeOnBothSidesOfTheCut();
 
 	void theClipboardCopiesCutsPastesAndDuplicates()
 	{

@@ -1,6 +1,78 @@
 FIXED
 
-# cluster new-p15-21 - slicing a note did not split its pitch curve (round 2)
+# cluster new-p15-21 - slicing a note did not split its pitch curve (round 3)
+
+## Round 3 - what was left, and what changed
+
+The round-2 code on this branch already passed the review's two named cases (a cut before a delayed first
+point holds the initial value: `src/core/Note.cpp:943-957`, `startsLater`; Hold / Linear / cubic carried
+with the progression and per-point shape: `shapeCutCurve()` `:978`). The red evidence for those is the
+round-2 section below. What round 2 could NOT carry exactly is a segment whose shape depends on its own
+span or on tangents that do not exist: a **Bend** segment with a bend (shaped(t) is parameterised from the
+segment's own ends, so a shortened piece bends differently) and a **cubic segment with tension 0**
+(`valueAt` multiplies every tangent by the tension, so the slope at the cut has nowhere to live). Round 2
+copied the Bend onto the shortened piece and wrote a slope that no tangent carried; the new regressions
+show the audible result (red below).
+
+Round 3 bakes exactly those segments (the diagnostic checkpoint's design) and leaves the exact path alone:
+
+- `shapeIsCarried()` (`src/core/Note.cpp:880`): Hold, Linear, a Bend with bend 0 (shaped(t) = t, linear),
+  and a cubic segment (per-point `Smooth`, or `Clip` in a CubicHermite clip) with tension != 0 are carried
+  as before. A Bend with a non-zero bend, and a cubic segment with tension 0, are not.
+- `recordBakedSegment()` (`:892`), called by `planCut()` BEFORE either half is touched: only when the cut
+  falls strictly inside a segment (`segmentTick < cut < afterTick`; a cut on a point, before the first
+  point or after the last one has no segment shape to bake), it records the original `valueAt` of every
+  tick strictly between `segmentTick` and `afterTick` into `CutPlan::baked`.
+- `buildRightCurve()` (`:943`) adds one in==out point per tick across the right piece (`putBakedPoints`),
+  `shapeOpeningPoint()` / `shapeCutCurve()` (`:978`) give the segment's start node (tick 0) and every baked
+  point `Curve::Linear`. The next ORIGINAL point keeps its curve and tangents (`copyPointShape`), so later
+  segments are untouched.
+- `trimLeftCurve()` (`:1046`) does the same for the left piece (`restoreKeptShapes()`,
+  `shapeClosingPoint()`): baked points from `segmentTick+1` to `cut-1`, the pinning point at the cut, and
+  the segment's start node (`segmentTick`) set Linear instead of copying the Bend / cubic curve.
+
+Limit, stated: a baked piece is exact at every integer tick (what `valueAt(TimePos)` and the tests read),
+and linear between ticks. Cost: one point per tick of the cut segment, on the two halves together.
+
+New regressions (same file, `tests/src/core/NoteSlicePitchCurveTest.h:251-`, declared on the existing slot
+line `tests/src/core/NoteEditingCommandsTest.cpp:499`), each comparing every tick of both halves with the
+whole note's reading taken before the cut, through `note.slice`:
+
+| Slot | Curve | Cuts |
+|---|---|---|
+| `aBendCurveKeepsItsShapeOnBothSidesOfTheCut` | `{0:0, 40:6, 80:2}`, node 0 Bend +0.6, node 40 Bend -0.6 | 1, 10, 25, 40 (on a point), 60, 79, 90 (past the last point) |
+| `aCubicCurveWithoutTensionKeepsItsShapeOnBothSidesOfTheCut` | CubicHermite, tension 0, `{0:0, 24:6, 48:0, 72:4}` | 1, 12, 23, 24 (on a point), 36, 48 (on a point), 60, 80 (past the last point) |
+| `aMixedPerPointCurveKeepsItsShapeOnBothSidesOfTheCut` | CubicHermite clip, node 0 Hold, 20 clip-cubic, 40 Linear, 60 Bend -0.4, `{0:1, 20:6, 40:2, 60:5, 80:1}` | 10, 20, 30, 40, 50, 60, 70, 95 |
+
+### Round-3 proof (step 4b; product file `src/core/Note.cpp` only)
+
+```
+git diff -- src/core/Note.cpp > logs/fix.patch       EXIT=0 (207 lines)
+git apply -R logs/fix.patch                          EXIT=0
+cmake --build build --target NoteEditingCommandsTest -j4   EXIT=0   (build-12-red.log)
+cd build/tests && ctest -R NoteEditingCommandsTest --output-on-failure   EXIT=8   (test-12-red.log)
+git apply logs/fix.patch                             EXIT=0
+cmake --build build --target NoteEditingCommandsTest -j4   EXIT=0   (build-12-green.log)
+cd build/tests && ctest -R NoteEditingCommandsTest --output-on-failure   EXIT=0   (test-12-green.log)
+```
+
+Red (`test-12-red.log`, 25 passed, 3 failed; the five older slice slots pass): `aBendCurve...` fails 6
+times ("the right half reads 0.0539017 at its tick 1, the whole note read 0.074453 there"),
+`aCubicCurveWithoutTension...` 8 times ("the left half reads 0.0590278 at its tick 1, the whole note read
+0.0303819 there"), `aMixedPerPointCurve...` once ("the left half reads 4.19961 at its tick 61, the whole
+note read 4.50059 there"). Green (`test-12-green.log`): all pass. One earlier green run (`test-10.log`,
+EXIT=8) failed only on my own fixture assertion in the Bend slot (`valueAt(60) > 4` on a falling segment);
+I corrected the fixture sanity check, not any expectation about the halves (`test-11.log` EXIT=0).
+
+Gates (round 3), `feature-1.log`: EXIT=0, all eight rows PASS (fork-sources, all-sources-reproduce,
+no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length).
+
+Delegation: Haiku ran every build / ctest / gate command and the red-green patch reversal (four starts);
+I wrote the fix, the tests and this report and reviewed the results.
+
+---
+
+# Round 2 (kept: the evidence for the delayed-first-point, Hold and cubic cases)
 
 Round 1 cut the curve at the cut point but got two things wrong, and the reviewer was right on both:
 
@@ -67,9 +139,9 @@ anything is touched):
 `Note::splitDetuning` itself (`src/core/Note.cpp:967-982`) is now just the orchestration, and its header
 contract (`include/Note.h:407-428`) states the behaviour this round implements.
 
-**What is not exact, stated:** a Bend segment is re-anchored at the cut value with the same bend parameter
-and the derivative there; a bend is parameterised from its own start, so a truncated one is close, not
-identical. No project file, control command, undo step or audio-thread path is touched: the work is the
+**What round 2 left inexact (fixed in round 3 above):** a Bend segment was re-anchored at the cut value
+with the same bend parameter and the derivative there; a bend is parameterised from its own start, so a
+truncated one was close, not identical (likewise tension-0 cubics). No project file, control command, undo step or audio-thread path is touched: the work is the
 command handler / piano-roll knife on the control thread, one checkpoint each, and `valueAt`'s results are
 unchanged (the same expressions, term for term).
 
@@ -218,9 +290,9 @@ curves leave with them), `note.copy` puts whole notes on the process clipboard (
   through a command always has a point at 0, and a test that wants a delayed first point has to remove it -
   a loaded project's curve has no such seed. Worth stating in the class's own documentation; not changed
   here.
-- A Bend segment cannot be truncated exactly (its shape is parameterised from its own start), so a cut
-  through one is re-anchored at the cut value with the same bend parameter and the derivative there:
-  close, not identical. Hold, Linear and CubicHermite are exact.
+- (Round 3) A Bend segment (non-zero bend) and a tension-0 cubic cannot be truncated by moving end
+  points, so a cut through one now bakes a point per tick (exact at integer ticks, linear between them).
+  Hold, Linear and tension != 0 CubicHermite stay on the exact tangent path.
 - `note.ratchet`, `note.repeat` and `note.flam` still shorten or repeat notes without trimming the pitch
   curve - the same class of defect as `note.slice` had, in a different verb family. Not touched here.
 - The lane build tree cannot take a new test target: configuring is refused by the build guard, so new

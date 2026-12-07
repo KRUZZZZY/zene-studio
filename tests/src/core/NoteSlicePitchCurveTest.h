@@ -106,6 +106,36 @@ inline QStringList curveOf(MidiClip* clip, const Note* note)
 	return out;
 }
 
+//! The note of @a clip that starts at @a tick, or nullptr.
+inline const Note* noteStartingAt(MidiClip* clip, int tick)
+{
+	for (const Note* note : clip->notes()) { if (note->pos().getTicks() == tick) { return note; } }
+	return nullptr;
+}
+
+//! Give the point at @a tick of @a note's curve its own @a curve (and @a bend) to the next point.
+inline void setNodeCurve(Note* note, int tick, AutomationNode::Curve curve, float bend = 0.f)
+{
+	note->detuning()->automationClip()->getTimeMap().find(tick).value().setCurve(curve, bend);
+}
+
+//! Slice the note of @a clip that starts at 0 at @a at (through note.slice), then check that both halves
+//! read every tick as the whole note, @a length ticks long, did.
+inline void sliceAndCompare(MidiClip* clip, int at, int length)
+{
+	const Note* whole = noteStartingAt(clip, 0);
+	QVERIFY(whole != nullptr);
+	const std::vector<float> before = samples(whole, length);
+	const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("note.slice"),
+		{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("at"), at},
+		{QStringLiteral("notes"), QJsonArray{control::noteIdOf(whole)}}});
+	QVERIFY2(result.ok, qPrintable(result.errorMessage));
+	const Note* right = noteStartingAt(clip, at);
+	QVERIFY2(right != nullptr, qPrintable(QStringLiteral("no right half at %1").arg(at)));
+	checkCurve("the left half", noteStartingAt(clip, 0), 0, at, before);
+	checkCurve("the right half", right, at, length - at, before);
+}
+
 } // namespace slicecurve
 
 void NoteEditingCommandsTest::sliceCutsThePitchCurveAtTheCut()
@@ -212,4 +242,58 @@ void NoteEditingCommandsTest::aCubicCurveKeepsItsShapeOnBothSidesOfTheCut()
 		{QStringLiteral("notes"), QJsonArray{control::noteIdOf(whole)}}});
 	slicecurve::checkCurve("the left half", noteAtStart(0, 60), 0, 12, before);
 	slicecurve::checkCurve("the right half", noteAtStart(12, 60), 12, 84, before);
+}
+
+/*! A Bend segment is shaped over ITS OWN span (shaped(t), t = 0..1 between its two points), so moving a
+ *  cut's end points re-shapes it: the half that keeps a Bend point over a shorter span bends differently.
+ *  Both signs of bend, every kind of cut: inside either segment, one tick from its ends, ON a point, and
+ *  past the last point (where the curve holds). */
+void NoteEditingCommandsTest::aBendCurveKeepsItsShapeOnBothSidesOfTheCut()
+{
+	for (const int at : {1, 10, 25, 40, 60, 79, 90})
+	{
+		freshClip({Note(TimePos(96), TimePos(0), 60)});
+		Note* whole = m_clip->notes().front();
+		slicecurve::setCurve(m_clip, whole, {{0, 0.0}, {40, 6.0}, {80, 2.0}});
+		slicecurve::setNodeCurve(whole, 0, AutomationNode::Curve::Bend, 0.6f);
+		slicecurve::setNodeCurve(whole, 40, AutomationNode::Curve::Bend, -0.6f);
+		QVERIFY2(slicecurve::valueAt(whole, 20) < 3.f, "the fixture is not a positive bend");
+		QVERIFY2(slicecurve::valueAt(whole, 60) < 3.5f, "the fixture is not a negative bend");  // 6 -> 2: linear reads 4
+		slicecurve::sliceAndCompare(m_clip, at, 96);
+	}
+}
+
+/*! A cubic curve with tension 0 has no tangents in the spline (valueAt(): m1 = tangent * span * tension),
+ *  so a smoothstep through the points cannot be re-anchored with a slope at the cut: it must be baked. */
+void NoteEditingCommandsTest::aCubicCurveWithoutTensionKeepsItsShapeOnBothSidesOfTheCut()
+{
+	for (const int at : {1, 12, 23, 24, 36, 48, 60, 80})
+	{
+		freshClip({Note(TimePos(96), TimePos(0), 60)});
+		Note* whole = m_clip->notes().front();
+		slicecurve::setCurve(m_clip, whole, {{0, 0.0}, {24, 6.0}, {48, 0.0}, {72, 4.0}});
+		AutomationClip* curve = whole->detuning()->automationClip();
+		curve->setProgressionType(AutomationClip::ProgressionType::CubicHermite);
+		curve->setTension(QStringLiteral("0"));
+		QVERIFY2(std::abs(slicecurve::valueAt(whole, 6) - 1.5f) > 0.1f, "the fixture is a straight line");
+		slicecurve::sliceAndCompare(m_clip, at, 96);
+	}
+}
+
+/*! One cubic clip whose points choose their own curve - Hold, the clip's cubic, Linear, then a Bend - cut in
+ *  every one of them, so each segment is carried (or baked) by its own rule and the segments around the cut
+ *  stay untouched. */
+void NoteEditingCommandsTest::aMixedPerPointCurveKeepsItsShapeOnBothSidesOfTheCut()
+{
+	for (const int at : {10, 20, 30, 40, 50, 60, 70, 95})
+	{
+		freshClip({Note(TimePos(96), TimePos(0), 60)});
+		Note* whole = m_clip->notes().front();
+		slicecurve::setCurve(m_clip, whole, {{0, 1.0}, {20, 6.0}, {40, 2.0}, {60, 5.0}, {80, 1.0}});
+		whole->detuning()->automationClip()->setProgressionType(AutomationClip::ProgressionType::CubicHermite);
+		slicecurve::setNodeCurve(whole, 0, AutomationNode::Curve::Hold);
+		slicecurve::setNodeCurve(whole, 40, AutomationNode::Curve::Linear);
+		slicecurve::setNodeCurve(whole, 60, AutomationNode::Curve::Bend, -0.4f);
+		slicecurve::sliceAndCompare(m_clip, at, 96);
+	}
 }
