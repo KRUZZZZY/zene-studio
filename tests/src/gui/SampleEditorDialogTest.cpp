@@ -220,6 +220,34 @@ private slots:
 		delete clip;
 	}
 
+	//! new-p9-61: the editor is opened with a raw clip pointer over the main window, so it can outlive
+	//! that clip. Deleting the clip must close/clear the editor: a still-visible editor with the dead
+	//! clip's stale frames and live edit buttons is the reported bug.
+	void editorClosesAndClearsWhenItsClipIsDeleted()
+	{
+		SampleClip* clip = toneClip(m_track);
+		SampleEditorDialog* dialog = SampleEditorDialog::openFor(clip, nullptr);
+		QVERIFY(dialog != nullptr);
+		// Keep the object after its close so the cleared state itself can be inspected.
+		dialog->setAttribute(Qt::WA_DeleteOnClose, false);
+		QPointer<SampleEditorDialog> guarded = dialog;
+		QVERIFY(dialog->isVisible());
+		dialog->setRange(1000, 5000);
+		QVERIFY(button(dialog, QStringLiteral("Silence"))->isEnabled());
+
+		delete clip;
+		clip = nullptr;
+		QCoreApplication::processEvents();
+
+		QVERIFY(guarded != nullptr);
+		QCOMPARE(guarded->clip(), static_cast<SampleClip*>(nullptr));
+		QVERIFY2(!guarded->isVisible(), "the sample editor stayed open after its clip was deleted");
+		QCOMPARE(guarded->view()->frames(), 0);
+		QVERIFY2(!button(guarded, QStringLiteral("Silence"))->isEnabled(),
+			"edit buttons stayed enabled for a deleted clip");
+		delete dialog;
+	}
+
 	void undoOfADeleteRedrawsTheOpenEditorAtTheRestoredLength()
 	{
 		// gui-1202: Ctrl+Z restores the clip's audio, and the open editor must show it, not the edited source.

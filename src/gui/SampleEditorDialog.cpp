@@ -131,6 +131,13 @@ SampleEditorDialog::SampleEditorDialog(SampleClip* clip, QWidget* parent) :
 	if (clip != nullptr)
 	{
 		connect(clip, &SampleClip::sampleChanged, this, [this] { if (!m_clip.isNull()) { m_view->setClip(m_clip); } });
+		// new-p9-61: this dialog is parented to the main window, so it outlives a deleted clip. The
+		// QPointer members already go null, but that left a visible editor over the dead clip's stale
+		// frames with its edit buttons still enabled. Queued, so the pointers are already cleared when
+		// it runs (and a modal child such as the split destinations is rejected by its own handler
+		// below before this dialog's deferred deletion lands): clear the view, then close.
+		connect(clip, &QObject::destroyed, this,
+			[this] { m_view->setClip(nullptr); close(); }, Qt::QueuedConnection);
 	}
 	// The whole-source buttons follow the source layout, not the selection.
 	syncFields();
@@ -415,9 +422,15 @@ bool SampleEditorDialog::splitStereoToFiles(SampleClip* clip, QWidget* parent, C
 	StereoDestinationDialog dialog(
 		join(directory, base + QStringLiteral(" - left.wav")),
 		join(directory, base + QStringLiteral(" - right.wav")), parent);
+	// new-p9-61: exec() runs a nested event loop, so the clip can be deleted (and project replaced)
+	// while the destinations are still being asked for. Reject them then, and re-check the guarded
+	// pointer afterwards instead of dereferencing the raw one in clipIdOf below.
+	const QPointer<SampleClip> guarded(clip);
+	connect(clip, &QObject::destroyed, &dialog, [&dialog] { dialog.reject(); }, Qt::QueuedConnection);
 	if (dialog.exec() != QDialog::Accepted) { return false; }
+	if (guarded.isNull()) { return false; }
 	*result = runCommand(parent, CommandCall{QStringLiteral("sample.split_stereo"),
-		{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("left_path"), dialog.leftPath()},
+		{{QStringLiteral("clip"), control::clipIdOf(guarded.data())}, {QStringLiteral("left_path"), dialog.leftPath()},
 			{QStringLiteral("right_path"), dialog.rightPath()}}, {}, {}, false});
 	return true;
 }
