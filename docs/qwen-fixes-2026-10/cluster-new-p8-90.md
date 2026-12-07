@@ -2,181 +2,147 @@ FIXED
 
 # cluster new-p8-90 - `plugin.output_bus_route` restores the bus activation state
 
-**Verdict: FIXED.** Round 1's FALSE-POSITIVE is withdrawn: routing a dormant VST3 auxiliary bus changes the
-activation state that `plugin.output_buses` reports, so an undo that left the bus on left observable state
-changed. The route now records the buses it switched on and switches them off again inside the same
-recorded step; `plugin.output_buses_create_channels` does the same through the one helper its undo and its
-rollback share. No control command, result schema or description changed (the commands snapshot canary is
-untouched).
+**Verdict: FIXED (round 3).** Routing a dormant VST3 auxiliary bus changes the activation that
+`plugin.output_buses` reports (`active`, `src/core/ControlCommandsPluginBuses.cpp:104`), so an undo that leaves the
+bus on leaves observable state changed. Round 1's FALSE-POSITIVE is withdrawn. Round 2's fix recorded only the buses
+a route switched on and had two holes this round closes: (a) the VST3 host refused to switch a bus off while a later
+bus was on, so a layout with a hole could not be restored, and (b) the transaction advertised
+`plugin.output_bus_route` back to the old channel as its inverse, which restores the route but not the activation, so
+a client replaying `transaction.inverse` still left the bus on.
 
-## 1. The defect, reproduced before the fix
+## 1. Root cause
 
-The command captured only the previous channel (`src/core/ControlCommandsPluginBuses.cpp:182` before the
-change) and restored only that route (`:195`), while `InstrumentOutputBuses::route()` asked the host's
-enable hook and reported nothing back (`src/core/InstrumentOutputBuses.cpp:181-192`): there was no way for
-the undo to switch the bus off. RED run - the two new cases against the untouched product, log `005`, EXIT=2:
+`InstrumentOutputBuses::route()` asks the host's enable hook to switch a bus on (for VST3: the bus and every bus
+before it, `Vst3Instrument::enableOutputBus`), but nothing took the activation back. The undo step recorded the
+previous channel only (`ControlCommandsPluginBuses.cpp` before this work: capture at `:182`, restore at `:195`).
 
-```
-FAIL!  : ControlPluginBusesTest::undoOfARouteRestoresTheInactiveBusAndRedoSwitchesItOnAgain()
-         '!busIsActive(3)' returned FALSE. (the undo restored the route but left the bus it switched on active)
-   Loc: [../../tests/src/core/ControlPluginBusesTest.cpp(192)]
-```
+## 2. The fix (snapshot the activation, restore exactly that)
 
-## 2. The fix, file by file
-
-| file:line (after the fix) | change and why |
+| file:line | change |
 |---|---|
-| `include/InstrumentOutputBuses.h:78`, `:92` | `DisableHook` + `setDisableHook()`, the inverse of the existing one-way `EnableHook`; the class comment states the round trip (inactive -> route -> inactive). |
-| `include/InstrumentOutputBuses.h:94-105`, `:157-163` | `route()` takes an optional out-vector, new `restoreActivation()`, and three small private helpers (`activeInLayout`, `activate`, `deactivate`) so each function stays under the CCN limit. |
-| `src/core/InstrumentOutputBuses.cpp:181-215` | `activeInLayout()`, and `activate()`: the capture around the hook, reporting what the host actually switched on - also after a refusal, so the caller can put it back - plus `route()`, which asks for the activation only when the bus is off. |
-| `src/core/InstrumentOutputBuses.cpp:203-230` | `deactivate()` and `restoreActivation()`: highest bus first (VST3 lets the host drop buffers only for the *last* buses), skips a bus that is routed now or already off, and reports false when the host refuses - the undo is best-effort exactly like the route itself. |
-| `plugins/Vst3Effect/Vst3Host.h:178-182`, `plugins/Vst3Effect/Vst3HostReports.cpp:122-141` | `HostedPlugin::deactivateOutputBuses()`: only on an unprepared component (the same precondition as `activateOutputBuses`, `:97-100`), refuses while a later bus is still active, sends `IComponent::activateBus(kAudio,kOutput,bus,false)`, marks the descriptor inactive and re-reads the layout - so the next `prepare()` does not switch it on again (`Vst3Host.cpp:467-470`). |
-| `plugins/Vst3Instrument/Vst3Instrument.h:173`, `.cpp:121`, `.cpp:242-263` | `disableOutputBus()` mirrors `enableOutputBus()`: `requestChangeInModel` + process gate, `release()`, deactivate, `prepare()`, `applyChannelCounts()`, re-report the layout, latency, `doneChangeInModel()`. The hook is wired next to the enable hook. |
-| `src/core/ControlCommandsPluginBuses.cpp:183-191` | the route command captures `switchedOn` and, on a refusal, switches them back off before refusing. |
-| `src/core/ControlCommandsPluginBuses.cpp:199-207` | the recorded undo step routes the bus back **and** calls `restoreActivation(switchedOn)` - still ONE step; the redo re-routes, which switches the bus on again through the enable hook. |
-| `src/core/ControlCommandsPluginBuses.cpp:276-287`, `:307` | `undoCreated()` is the inverse of a created setup, shared by the rollback of a refused call and the recorded undo step: un-route each bus (highest first), delete its channel, then `restoreActivation(switchedOn)`. |
-| `src/core/ControlReversibilityTableClapInstrument.cpp:75-80`, `:81-85` | the two rows now state what the inverse does (it switches the buses off again / on again) instead of the old "a VST3 aux bus the route activated stays active" disclosure. Class and `reversible` are unchanged, and they are now honest. |
-| `tests/src/plugins/BusesTestInstrument.cpp:95`, `:118-127` | the stand-in plug-in gets the host's deactivate side (only Aux can go off; a bus already off reports the state asked for), so the activation round trip is measurable without an SDK. |
+| `include/InstrumentOutputBuses.h:77-107` | `DisableHook`/`setDisableHook()`; `Activation` (one bool per bus), `activation()` and `restoreActivation(before)`; `route()` is back to `(bus, channel)`. |
+| `src/core/InstrumentOutputBuses.cpp:205-224` | `activation()` snapshots buses 0..n from the layout the host reported; `restoreActivation()` switches off, highest first, every bus 1..n that was inactive in the snapshot and is active now - no route guard, no "later bus is on" refusal, so any bus returns to its original state. |
+| `plugins/Vst3Effect/Vst3HostReports.cpp:122-138` | `HostedPlugin::deactivateOutputBuses()` no longer refuses when a later bus is active (comment says why: the restored state may have a hole the plug-in already ran in). Still only on an unprepared component, still false when the component refuses. |
+| `plugins/Vst3Instrument/Vst3Instrument.cpp:121,242-262` | `disableOutputBus()` mirrors `enableOutputBus()`: `requestChangeInModel` + process gate, `release()`, deactivate, `prepare()`, layout re-report - one release/prepare cycle per bus. Indentation of the hook line fixed. |
+| `src/core/ControlCommandsPluginBuses.cpp:185-190` | route: `before = buses.activation()`; a refused route calls `restoreActivation(before)` so no bus a half-successful enable switched on stays on. |
+| `src/core/ControlCommandsPluginBuses.cpp:193-217` | a route is a step when the channel OR the activation changed; the undo is `route(bus, previous)` + `restoreActivation(before)`; the transaction's inverse is now `control.undo` with empty args (as `create_channels` does), with the mechanism text naming the activation restore. |
+| `src/core/ControlCommandsPluginBuses.cpp:277-336` | create_channels: `before = buses.activation()` taken once; `undoCreated(buses, created, before)` is shared by the rollback of a refused call and the recorded undo step (un-route highest first, delete channels, `restoreActivation(before)`); the redo re-creates and re-routes (which re-activates). |
+| `src/core/ControlReversibilityTableClapInstrument.cpp:75-86` | the two rows state what the undo now does (and, for the route, that the advertised inverse is `control.undo`) - the old "stays active" admission is gone. |
 
-## 3. Callers and siblings checked
+No control command was added; no command description or schema changed (the commands-snapshot canary is untouched).
+The `<outputbuses>` save format and `loadSettings()` are untouched.
 
-- Every caller of `InstrumentOutputBuses::route()`: the route command's undo/redo
-  (`ControlCommandsPluginBuses.cpp:203-207`), `createChannelFor` (`:256`, now passes the out-vector),
-  `undoCreated` (`:286`), `loadSettings` (`src/core/InstrumentOutputBuses.cpp:242` - a project load
-  activates buses as before and records no undo step, so nothing changed for saved data), and the tests'
-  `cleanup()`. The new parameter defaults to `nullptr`, so all of them compile and behave unchanged.
-- The sibling `plugin.output_buses_create_channels`: it accumulated activations and now restores them in
-  its undo *and* in its rollback (the same `undoCreated`), covered by the second new case.
-- CLAP and LV2 instruments set no enable hook and have no inactive bus (`ClapInstrument.cpp:152`,
-  `Lv2Instrument.cpp:252` build layouts with real channel offsets), so they have nothing to restore and
-  `restoreActivation()` answers false without touching them.
+## 3. Tests (command path, per-bus assertions)
 
-## 4. Realtime, undo and commands
+`tests/src/core/ControlPluginBusActivationTest.cpp` (new, registered in `tests/CMakeLists.txt`,
+`tests/fork-sources.txt`, `tests/all-sources.txt`) drives `ControlRegistry::invoke` and reads the per-bus `active` and
+`channel` fields of `plugin.output_buses` (a string such as `+--+-` = Main on, Kick/Snare off, Aux on, Tail off):
 
-- Nothing added runs on the audio thread. The capture is a control-thread `std::vector`; the disable hook
-  runs in the same control/GUI-thread bracket as the existing enable hook (`requestChangeInModel` plus the
-  process gate plus `release()`/`prepare()`), and the audio side (`deliver`/`routedBuffer`/`send`) is
-  untouched. Races are argued, not measured (local TSan does not run on this box): the layout is only
-  written on the control thread under the model-change guard, and the audio thread reads the published
-  slots under the same guard contract as before.
-- The undo stays ONE recorded step: the route restore and the deactivation are the same `addUndoStep`
-  pair; the create-channels undo is still the one step it was.
-- No control command was added and no description, schema or snapshot entry changed.
+- `routeUndoRedoRestoresTheSparseActivationBusByBus`: route bus 2 (`+--+-` -> `++++-`), `control.undo` (`+--+-`, no
+  route), `control.redo` (`++++-`, route back), undo again. Aux (bus 3) stays on throughout: the hole case.
+- `theAdvertisedInverseOfARouteRestoresTheActivation`: the transaction's `inverse.op` is `control.undo`; replaying it
+  from `ControlRegistry::transactions()` restores `+--+-` and no route.
+- `reroutingAnActiveBusTouchesNoActivationAndTheFirstUndoSwitchesItOff`: second route of an already-routed bus moves
+  only the route; first undo keeps the bus on, second switches it off.
+- `createChannelsUndoRedoRestoresTheSparseActivationBusByBus` and
+  `theAdvertisedInverseOfCreateChannelsRestoresTheActivation`: the sibling path (routes 1..4, `+++++` -> `+--+-`,
+  channels removed, redo, replayed inverse).
+- `aRefusedRouteLeavesTheActivationAsItWas`: Locked refuses; activation, routes and the undo stack are unchanged.
 
-## 5. Test matrix
+The existing `ControlPluginBusesTest` keeps the round-2 cases (route/undo/redo of Aux and the refused
+create_channels rollback). `tests/src/plugins/BusesTestInstrument.cpp` gained a SPARSE layout
+(`loadSettings(<busestestinstrument layout="sparse"/>)`: Kick, Snare, Tail off, Aux on; the enable hook activates the
+bus and every bus before it like a VST3 host; the disable hook switches off any bus). The disable hook is installed
+through a template `requires` probe so the stand-in still compiles against a tree without
+`setDisableHook` - that is what lets the test fail on behaviour, not on a build error, with the product reversed.
 
-| path | case | evidence |
+Deterministic: every step is a synchronous registry call; no timer, sleep, thread, clock or wait. The state is read
+back through the same command surface a client uses.
+
+## 4. Reproduction record (RED / GREEN), logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-90.r3/logs`
+
+All product files of the WHOLE fix (rounds 2 and 3) were reversed, tests kept:
+
+| step | command | EXIT |
 |---|---|---|
-| normal | route a dormant bus -> active; one `control.undo` -> route gone **and** bus off; `control.redo` -> route back **and** bus on; a second undo leaves it off | `undoOfARouteRestoresTheInactiveBusAndRedoSwitchesItOnAgain`, log `009` PASS, `018` PASS |
-| failure | a create-channels setup that a later bus refuses leaves no channel, no route, no transaction **and** no bus it switched on | `aRefusedCreateChannelsSetupSwitchesTheBusesItSwitchedOnOffAgain`, log `009`/`018` PASS |
-| exhaustion | not applicable: no count, cap or buffer size changed | - |
-| reconfiguration / host lifecycle | deactivation only on an unprepared component, only for the last active bus, and the layout re-reported so the next `prepare()` keeps it off; a bus already off reports success; a routed bus is never switched off by `restoreActivation` | code cited in section 2; the VST3 path compiles into `vst3instrument` (log `007`, EXIT=0) |
-| audio thread | no new code on it (section 4) | - |
-| platform | no Qt-6-only API, no POSIX path handling, no new file, the header change rebuilt `zene`, the three plugin modules and every test that includes it | logs `007`, `014`, `017` EXIT=0 |
+| patch | `git diff 27624ff427 HEAD -- src include plugins > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
+| RED build | `cmake --build build --target ControlPluginBusActivationTest buses_test_instrument -j4 > logs/build-red-1.log` | 0 |
+| RED run | `cd build/tests && ctest -R ControlPluginBusActivationTest --output-on-failure > logs/test-red-1.log` | **8** |
+| restore | `git apply logs/fix.patch` | 0 |
+| GREEN build | `cmake --build build --target ControlPluginBusActivationTest ControlPluginBusesTest buses_test_instrument vst3effect vst3instrument -j4 > logs/build-green-4.log` | 0 |
+| GREEN run | `ctest -R "ControlPluginBus|InstrumentRoutingTest|InstrumentLatencyPdcTest|Vst3BusMapTest" > logs/test-family-1.log` (after building those targets plus `clapinstrument`, `lv2instrument`: `build-family-1.log`, EXIT=0) | **0** (5/5 passed) |
 
-The success path of `create_channels` (undo after a *completed* setup that activated a bus) cannot be driven
-with this stand-in: its only bus the hook can switch on (`Aux`) is followed by `Locked`, which refuses every
-activation, so the command always refuses with the fixture's own layout (that is the case above, and the
-existing `oneStepMakesAChannelForEveryUnroutedBusAndOneUndoRemovesThem` documents the same limit). Its undo
-and the rollback share `undoCreated`, which the case above drives, so the restore it performs is the same
-code.
+RED, from `test-red-1.log` (reported by the run, 5 of 8 slots fail; the refusal case passes both ways, as it should):
+`routeUndoRedoRestoresTheSparseActivationBusByBus` Actual `++++-` Expected `+--+-` (line 195);
+`theAdvertisedInverseOfARouteRestoresTheActivation` Actual `plugin.output_bus_route` Expected `control.undo` (line 216);
+`reroutingAnActiveBus...` Actual `++-+-` Expected `+--+-` (line 240);
+`createChannelsUndoRedoRestoresTheSparseActivationBusByBus` and
+`theAdvertisedInverseOfCreateChannelsRestoresTheActivation` Actual `+++++` Expected `+--+-`.
+(A first green run on the same tree: `build-green-3.log` EXIT=0, `test-green-3.log` EXIT=0, 2/2.)
 
-## 6. Commands and exit codes (this session)
+Note on `test-green-4.log` (EXIT=8): the filter `ControlPluginBus|ControlReversib` also matched
+`ControlReversibilityTranscript`, which fails with `the LADSPA host plugin 'ladspaeffect' is not in this build` - an
+environment gap in this build tree, unrelated to buses (the two bus tests in that log passed). I did not re-run it
+on the base.
 
-Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-90.r2/logs/`.
+## 5. Gates
 
-| # | command | exit |
-|---|---|---|
-| 001 | `cmake --build build --target ControlPluginBusesTest -j4` (the header was being edited in parallel) | 2 - my own mid-build edit; superseded by 004 |
-| 002 | `./ControlPluginBusesTest undoOfARoute... aRefusedCreateChannels...` (old binary) | 1 - "Function not found"; superseded by 005 |
-| 003 | the 001 build, still with the half-applied header | 2 - `no declaration matches ... route(int,int)`; superseded by 004 |
-| 004 | `cmake --build build --target ControlPluginBusesTest -j4` (baseline product + the new tests) | 0 |
-| 005 | `./ControlPluginBusesTest undoOfARoute... aRefusedCreateChannels...` (baseline product) | 2 - RED: `'!busIsActive(3)' returned FALSE` |
-| 006 | `cmake --build build -j4` | 97 - the build guard refuses full builds ("name a target") |
-| 007 | `cmake --build build --target zene ControlPluginBusesTest buses_test_instrument vst3instrument clapinstrument lv2instrument -j4` | 0 - every target that includes the changed headers |
-| 008 | `./ControlPluginBusesTest undoOfARoute... aRefusedCreateChannelsSetupSwitchesTheBusesItSwitchedOnOff` | 1 - a mistyped case name ("Function not found"); rerun as 009 |
-| 009 | `./ControlPluginBusesTest undoOfARoute... aRefused...OffAgain` | 0 - both new cases PASS |
-| 010 | `ctest -R '^(ControlPluginBusesTest\|InstrumentLayersCommandsTest\|Vst3BusMapTest)$'` | 8 - `InstrumentLayersCommandsTest` SEGFAULTs (section 8); the other two PASS |
-| 011 | `./InstrumentLayersCommandsTest` | 139 - SEGV in `lilv_plugin_get_name` via `layerJson` -> `Plugin::displayName` |
-| 012 | `cmake --build build --target InstrumentLayersCommandsTest InstrumentLatencyPdcTest -j4` | 0 |
-| 013 | `ctest -R '^(ControlPluginBusesTest\|InstrumentLayersCommandsTest\|Vst3BusMapTest\|InstrumentLatencyPdcTest)$'` | 8 - the same layers crash; the other three PASS |
-| 014 | first reversal: `git diff -- <product files + the stand-in's hook> > logs/fix.patch && git apply -R logs/fix.patch`, then the 007 build | 0 |
-| 015 | the two cases against that reversed tree | 2 - RED (pre-split product) |
-| 016 | `./InstrumentLayersCommandsTest` against that reversed tree | 139 - the same LV2 crash, so it is not this fix |
-| 017 | `git apply logs/fix.patch`, then the 007 build | 0 |
-| 018 | the two cases, restored | 0 - GREEN (pre-split product) |
-| 019 | `ctest -R '^(ControlPluginBusesTest\|InstrumentRoutingTest\|Vst3BusMapTest\|InstrumentLatencyPdcTest)$'` | 8 - `InstrumentRoutingTest` not built yet |
-| 020 | `cmake --build build --target InstrumentRoutingTest -j4` | 0 |
-| 021 | the 019 ctest | 0 - 4/4 passed |
-| 022 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 1 - `complexity` FAIL: `route` CCN 15; fixed by the split |
-| 023 | the 007 build after splitting `route()` into `activeInLayout`/`activate`/`deactivate` | 0 |
-| 024 | the 019 ctest after the split | 0 - 4/4 passed |
-| 025 | **final reversal**: `git diff -- <product files + the stand-in's hook> > logs/fix.patch && git apply -R logs/fix.patch` (445 lines), then the 007 build | 0 / 0 |
-| 026 | `./ControlPluginBusesTest undoOfARoute... aRefused...OffAgain` (final patch reversed) | **2** - RED |
-| 027 | `git apply logs/fix.patch`, then the 007 build | 0 / 0 |
-| 028 | the 019 ctest, restored | 0 - 4/4 passed |
-| 029 | `./ControlPluginBusesTest undoOfARoute... aRefused...OffAgain` (final patch in place) | **0** - GREEN |
-| 030 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 - every row PASS, `RESULT: PASS` |
+`python3 .../feature_check.py <worktree>` -> `gate-2.log`, EXIT=0, all eight rows PASS (the first run, `gate-1.log`
+EXIT=1, was the two source manifests not being in sorted order; fixed in the second commit). `submit_check.py`
+-> `submit-1.log` EXIT=0.
 
 ## Self-check
 
 **ASK: The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-Reverse proof against the FINAL product code, exactly as logged (log `025`): `git diff -- <product files +
-the stand-in's host hook> > .../logs/fix.patch && git apply -R .../logs/fix.patch` (EXIT=0), rebuild (EXIT=0),
-run -> log `026`, **EXIT=2** with
-`'!busIsActive(3)' returned FALSE (the undo restored the route but left the bus it switched on active)`.
-Then `git apply .../logs/fix.patch` (EXIT=0), rebuild (log `027`, EXIT=0), run -> log `029`, **EXIT=0**, both
-cases PASS (and the family, log `028`, 4/4). An earlier identical pair on the pre-split product is logs
-`014`-`018`. The patch deliberately excludes `tests/src/core/ControlPluginBusesTest.cpp` so the same assertions run
-in both states; it includes `tests/src/plugins/BusesTestInstrument.cpp` because that stand-in wires the host
-hook the baseline model does not declare - without it the reversed tree would not compile, and the case
-would prove nothing.
+Yes: reverse patch of all product files EXIT=0, rebuild EXIT=0, run EXIT=8 with five behaviour failures (table in
+section 4, `test-red-1.log`); re-apply EXIT=0, rebuild EXIT=0, run EXIT=0 (`test-family-1.log`, 5/5). The red run
+fails on assertions about `active` and `inverse.op`, not on a missing API (the stand-in builds either way).
 
 **ASK: The test is deterministic: no wall-clock timing, sleeps or races.**
-Both cases drive `ControlRegistry::invoke` synchronously (`route` / `create_channels` / `control.undo` /
-`control.redo`) and read `plugin.output_buses` and `InstrumentOutputBuses::routeOf`; no `QTest::qWait`, no
-timers, no threads, no injected clock. They passed on every run of the restored tree (`009`, `018`, `021`, `024`, `028`, `029`)
-and failed on every run of the reversed one (`005`, `015`, `026`).
+Every step is a synchronous `ControlRegistry::invoke`; the layout is set through `restoreState()` on the test
+instrument; no `qWait`, timer, thread or clock. The seam is the stand-in's `loadSettings` layout switch.
 
-**ASK: The fix is at the cause and complete: every caller and sibling of what you changed was checked.**
-Section 3 lists every caller of `route()` and the `create_channels` sibling; the new parameter defaults to
-`nullptr`, the load path is untouched, and CLAP/LV2 (no enable hook) have nothing to restore. The header
-change was rebuilt into every target that includes it (log `007`: `zene`, `buses_test_instrument`,
-`vst3instrument`, `clapinstrument`, `lv2instrument`, `ControlPluginBusesTest`).
+**ASK: The fix is at the cause and complete.**
+Callers of `InstrumentOutputBuses::route`: the two command paths (route, create_channels incl. its redo), the load
+path (`loadSettings`, no undo, unchanged semantics) and `InstrumentRoutingTest`; the 3-argument overload of round 2
+is gone, so nothing else sees an API change. Enable-hook users: `Vst3Instrument.cpp:120`, the stand-in,
+`InstrumentRoutingTestParts1.h:156`. CLAP/LV2 set no disable hook: they have no inactive buses, so `restoreActivation`
+has nothing to switch off. Targets including the header were rebuilt: `zene`, `buses_test_instrument`, `vst3effect`,
+`vst3instrument`, `clapinstrument`, `lv2instrument`, `InstrumentRoutingTest`, `InstrumentLatencyPdcTest`,
+`Vst3BusMapTest`, the two bus tests (`build-green-4.log`, `build-family-1.log`, EXIT=0).
+Not verified: the real VST3 host path with a multi-aux-bus plug-in - there is no such fixture in the tree; it
+compiles, `Vst3ChunkProbeTest` and `Vst3InstrumentTest` pass (`test-vst3-1.log`, EXIT=0), and the behaviour is
+measured on the stand-in only. Known pre-existing limit left alone: the VST3 host packs only ACTIVE output buses
+into ProcessData (`plugins/Vst3Effect/Vst3BusMap.cpp:35-57`), so a layout with a hole misaligns bus indexes; the
+restore only returns to a state the plug-in already ran in and never creates a new hole.
 
-**ASK: No collateral damage: old projects and saved data still load as before, and any limit or check you
-added does not hit other callers.**
-`saveSettings`/`loadSettings` were not touched: the `<outputbuses>` format is unchanged and a load still
-routes (and activates) exactly as before, with no undo step. The new refusals are only VST3 deactivation
-preconditions (unprepared component, no later active bus) that no other caller uses, and the route itself
-keeps its old refusals. The bus-area suites pass: `ControlPluginBusesTest`, `InstrumentRoutingTest`,
-`InstrumentLatencyPdcTest`, `Vst3BusMapTest` (logs `021`, `024`, `028`, each EXIT=0).
+**ASK: No collateral damage.**
+`saveSettings`/`loadSettings` untouched (old projects load as before; a load routes and activates as before and
+records no undo step). The only behaviour dropped is the VST3 "later bus is on" refusal of the round-2 deactivation,
+which no other caller used. A command that changes nothing still records no step. Realtime: nothing on the audio
+thread changed - `activation()`/`restoreActivation()` and `disableOutputBus()` run on the control/GUI thread and use
+the same `requestChangeInModel` + process-gate bracket as `enableOutputBus()`; no allocation, lock or log was added
+to a render path. Local TSan does not run on this box; this is reasoned from the design.
 
-**ASK: If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract.**
-Not applicable: the verdict is FIXED and the RED/GREEN pair above proves it. (Round 1's FALSE-POSITIVE is
-withdrawn; its reasoning about the *saved* XML was right but the activation is reported by
-`plugin.output_buses`, so it is observable state the command changes.)
+**ASK: ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED.
 
-**ASK: sibling commands in the changed command files - confirm each is consistent with the fix.**
-`src/core/ControlCommandsPluginBuses.cpp` registers three commands. `plugin.output_buses` is read-only and
-unchanged. `plugin.output_bus_route` and `plugin.output_buses_create_channels` are the two that route buses;
-both now restore the activation, and no other command in the file touches `InstrumentOutputBuses`. The check
-also lists `modulator.*` and `rack.*` because the OTHER file it matched,
-`src/core/ControlReversibilityTableClapInstrument.cpp`, holds their A16 rows: in that file I changed only the
-`plugin.output_bus_route` and `plugin.output_buses_create_channels` mechanism texts, so every `modulator.*`
-and `rack.*` row, and every handler behind it (`ControlCommandsModulation.cpp`,
-`ControlCommandsRackLayers.cpp`), is byte-for-byte unchanged and unaffected. `rack.layer_add` is exercised by
-`InstrumentLayersCommandsTest`, whose pre-existing LV2 crash is recorded in section 8.
+**ASK: Sibling commands in the changed command files.**
+`ControlCommandsPluginBuses.cpp` registers three commands: `plugin.output_buses` (read-only, unchanged),
+`plugin.output_bus_route` and `plugin.output_buses_create_channels` (the two routing commands; both restore the
+activation, covered by the tests above). The check lists `modulator.*` and `rack.*` because it matched
+`src/core/ControlReversibilityTableClapInstrument.cpp`, which holds their rows: I changed only the mechanism text of the
+`plugin.output_bus_route` and `plugin.output_buses_create_channels` rows; every `modulator.*` and `rack.*` row and
+handler (`ControlCommandsModulation.cpp`, `ControlCommandsRackLayers.cpp`) is unchanged and unaffected.
 
 ## Other findings
 
-- **`InstrumentLayersCommandsTest` crashes in an LV2 display-name path, before and after this fix.** It
-  SEGFAULTs in `overlappingClipNotesKeepTheirOwnBaseNoteOffRouting` ->
-  `rack.layer_add` -> `layersState` -> `layerJson` -> `Plugin::displayName()` ->
-  `Lv2SubPluginFeatures::displayName()` -> `lilv_plugin_get_name(nullptr)`
-  (`src/core/ControlCommandsRackLayers.cpp:69`). It reproduces identically with the product patch reversed
-  (log `016`, EXIT=139, the same frame), so it is not caused by this change and I did not touch it. The
-  bus-area suites above are green.
-- The `plugin.output_buses_create_channels` transaction payload now names the activation restore; the
-  command *descriptions* are untouched on purpose (they are in
-  `tools/mcp-zene-control/zene_control/commands_snapshot.json`, the canary).
+- `ControlReversibilityTranscript` fails in this build tree because `ladspaeffect` is not built (see section 4); not
+  related to this change.
+- `InstrumentLayersCommandsTest` segfaulted in an LV2 display-name path (`ControlCommandsRackLayers.cpp:69` ->
+  `lilv_plugin_get_name(nullptr)`) in round 2's session, with and without the fix; not touched here.
+- Follow-up worth a unit of its own: the VST3 host's ProcessData bus packing (`Vst3BusMap.cpp`) assumes active
+  buses are contiguous from index 0; a plug-in that ships with a default-active bus after an inactive one would be
+  misaligned regardless of this change.
+
+Delegation: Haiku ran the first builds and test runs (green, VST3 build, red) and listed the VST3 targets; its five
+starts were then used up, so the final rebuild, the family run, the gates and the report were done by me.
