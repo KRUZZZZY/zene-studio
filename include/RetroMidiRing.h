@@ -314,7 +314,7 @@ public:
 		s_pushTailTestHookContext.store(context, std::memory_order_relaxed);
 		s_pushTailTestHook.store(hook, std::memory_order_release);
 	}
-#endif
+#endif // LMMS_TESTING
 
 	//! Events retained right now, clamped to capacity().
 	std::size_t bufferedCount() const noexcept
