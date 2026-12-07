@@ -63,16 +63,19 @@ using namespace control;  // the shared vocabulary lives in ControlVocabulary.h
 namespace
 {
 
-//! Why a Timeline checkpoint is a real inverse here: the region is part of the
-//! timeline's own serialized state (`<timeline>`'s punch0pos/punch1pos/
-//! punchstate), and Timeline::loadSettings CLEARS it when those attributes are
-//! absent - which is what lets a checkpoint taken before the first punch call
-//! take the region back off.
+//! Why a Timeline checkpoint is a real inverse here, in BOTH directions: the
+//! region is part of the timeline's own serialized state (`<timeline>`'s
+//! punch0pos/punch1pos/punchstate), and Timeline::loadSettings CLEARS it when
+//! those attributes are absent - which is what lets a checkpoint taken before the
+//! first punch call take the region back off - and INSTALLS them verbatim when
+//! they are present, which is what puts a cleared region back exactly, including
+//! one that lies at or before the origin that transport.punch_set must refuse.
 const QString ClausePunchRegion = QStringLiteral("ProjectJournal (Timeline checkpoint: "
 	"Timeline::saveState writes the region onto the <timeline> element and "
 	"Timeline::loadSettings clears it when the element carries no punch attribute, "
 	"so restoring the pre-punch checkpoint removes the region rather than leaving it "
-	"in place)");
+	"in place - and, the attributes present, installs them verbatim, which puts a "
+	"cleared region back exactly, even one at or before the origin)");
 
 //! The recorded inverse of a punch call: the op and args that put the previous
 //! region back.
@@ -151,20 +154,50 @@ QString parsePunchRange(const QJsonObject& args, tick_t* start, tick_t* end)
 	return QString();
 }
 
-//! The inverse that puts a punch state back. punch_set cannot express "there was
-//! no region" (an empty range is refused), so the inverse of the FIRST punch
-//! call is punch_clear and every later one is punch_set with the old values.
+//! True when `transport.punch_set` can state the range exactly: its own
+//! validation (parsePunchRange) accepts [begin, end) only inside the timeline's
+//! span, 0 <= begin < end <= MaxSongLength.
+bool punchSetExpresses(tick_t begin, tick_t end)
+{
+	return begin >= 0 && end > begin && end <= MaxSongLength;
+}
+
+//! The inverse that puts a punch state back.
+//!
+//! `transport.punch_set` is the family's only writer, and it refuses a start
+//! before the origin and an empty range (parsePunchRange), so it can state the
+//! prior region only when punchSetExpresses() holds. Every other prior state - a
+//! region that lies at or before the origin, which Timeline::loadSettings
+//! installs verbatim from a project file, or an armed region of no ticks (a file
+//! can carry punchstate=1 with a zero range) - can only be put back by the
+//! Timeline checkpoint the journal holds, which is the op `control.undo` names
+//! (the marker clip.delete and the chord-clip edits record; transactionPayload's
+//! default `applies: journal` unwinds it). Naming `transport.punch_clear` there
+//! was a lie: that is the op which was just performed, and the cleared timeline
+//! refuses it ("there is no punch region to clear"), so the record restored
+//! nothing (BUGS new-p8-245, round 2).
 PunchInverse punchInverseFor(const QJsonObject& before)
 {
-	if (before.value(QStringLiteral("punch_end")).toDouble() <= 0)
+	const tick_t begin = static_cast<tick_t>(before.value(QStringLiteral("punch_begin")).toDouble());
+	const tick_t end = static_cast<tick_t>(before.value(QStringLiteral("punch_end")).toDouble());
+	const bool armed = before.value(QStringLiteral("punch_enabled")).toBool();
+	if (!armed && begin == 0 && end == 0)
 	{
+		// The pristine default: the inverse of the FIRST punch call, which
+		// punch_set cannot express (an empty range is refused).
 		return PunchInverse{QStringLiteral("transport.punch_clear"), QJsonObject{}};
 	}
-	QJsonObject args;
-	args.insert(QStringLiteral("start"), before.value(QStringLiteral("punch_begin")));
-	args.insert(QStringLiteral("end"), before.value(QStringLiteral("punch_end")));
-	args.insert(QStringLiteral("enabled"), before.value(QStringLiteral("punch_enabled")));
-	return PunchInverse{QStringLiteral("transport.punch_set"), args};
+	if (punchSetExpresses(begin, end))
+	{
+		QJsonObject args;
+		args.insert(QStringLiteral("start"), before.value(QStringLiteral("punch_begin")));
+		args.insert(QStringLiteral("end"), before.value(QStringLiteral("punch_end")));
+		args.insert(QStringLiteral("enabled"), before.value(QStringLiteral("punch_enabled")));
+		return PunchInverse{QStringLiteral("transport.punch_set"), args};
+	}
+	// Not expressible through the family's writer: the Timeline checkpoint is the
+	// inverse, and `control.undo` is the op that names it.
+	return PunchInverse{QStringLiteral("control.undo"), QJsonObject{}};
 }
 
 //! The A16 result: the after-state plus the transaction the registry records.
@@ -274,8 +307,9 @@ void registerTransportPunchClear(ControlRegistry& registry)
 		"timeline in the state a project that never punched has (which is also what gets "
 		"written to the project file: the punch attributes are omitted). Refused, typed, when "
 		"there is no region to clear. Reversible through the ProjectJournal (Timeline "
-		"checkpoint: the recorded inverse is transport.punch_set with the region that was "
-		"cleared).");
+		"checkpoint: the recorded inverse puts back exactly what was cleared - "
+		"transport.punch_set with its range and arm flag, or control.undo for a region "
+		"transport.punch_set must refuse, one at or before the origin).");
 	cmd.argsSchema = objectSchema({});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("punch_begin"), integerProperty()},

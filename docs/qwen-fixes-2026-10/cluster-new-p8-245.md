@@ -1,292 +1,251 @@
 FIXED
 
-# new-p8-245 (BUG 1): "Negative punch ranges are not persisted or cleared"
+# new-p8-245 (BUG 1): "Negative punch ranges are not persisted or cleared" — round 2
 
-Verdict: REAL and FIXED at HEAD `8e48d6bd35` of `bugs/qwen-new-p8-245`. The finding's mechanism is exact: the
-persist/clear decision for the transport's punch region asked `> 0` of each endpoint of a **signed** tick type,
-so a region that lies at or before the origin was classified as "never punched" — the save omitted it and the
-reset skipped it, leaving a range that neither round-tripped nor could be taken back off.
+The verdict stays FIXED. Round 1 fixed the cause of the finding (the persist/clear predicate); round 2 closes the
+reviewer's finding on top of it: **the newly legal clear of a loaded negative range recorded an inverse that
+could not restore it.** That is now fixed at its cause, and the record named by `transport.punch_clear` puts
+back the exact prior range and arm flag. Both the round-1 persistence/reset coverage and the new command-level
+coverage are in `tests/src/core/TimelineTest.cpp` and pass.
 
-## 1. Decision, with the code that shows it
+## 1. The reviewer's finding, confirmed in the code and by a failing test
 
-The region is project state. `include/Timeline.h:89-90` says the range "is written with the timeline and
-survives a save/load"; the three members and their pristine default are `include/Timeline.h:157-161`
-(`m_punchBegin = 0`, `m_punchEnd = 0`, `m_punchEnabled = false`).
+The mechanism the reviewer named is exactly what the code did, and what the new tests caught:
 
-Before the fix, the one predicate that both the writer and the reset consult was
-(`include/Timeline.h:107-109` at the time, now `include/Timeline.h:121-124`):
+- `transport.punch_clear` refuses only when the region is not worth persisting —
+  `src/core/ControlCommandsPunch.cpp:250` (was `:217`). With round 1's predicate a loaded `[-10, 0)` passes, so
+  the clear succeeds and removes a real region.
+- The inverse was chosen by `punch_end <= 0` — `punchInverseFor`, round-1 tree line `:159`. That condition
+  covers every region that lies at or before the origin, and an armed region of no ticks, and answered
+  `transport.punch_clear` for all of them.
+- `withPunchTransaction` records it with `reversible: true` — `src/core/ControlCommandsPunch.cpp:204-210`
+  (the reviewer's `:175`).
+- But `transport.punch_clear` is **the op that was just performed**: the cleared timeline answers it with
+  `refused / "there is no punch region to clear"` (`src/core/ControlCommandsPunch.cpp:250-254`). A reader or
+  agent that applies the recorded inverse therefore restores nothing, while the record claims the clear is
+  reversible.
+- `transport.punch_set` cannot express the prior state either: `parsePunchRange` refuses a start before the
+  origin (`src/core/ControlCommandsPunch.cpp:147`) and refuses an empty range (`:148-152`). So neither punch
+  command can state `[-10, 0)`, and the only mechanism that can put it back is the Timeline checkpoint the
+  journal holds.
 
-```cpp
-	bool shouldPersistPunch() const
-	{
-		return m_punchEnabled || m_punchBegin > 0 || m_punchEnd > 0;
-	}
+Evidence from this session, with the round-2 product change reverted and everything else in place — the two
+new slots fail at assertions about exactly this behaviour (`test-5-red-exact.log`, `EXIT=8`):
+
+```
+FAIL!  : TimelineTest::ClearingALoadedNegativePunchRangeRecordsAnInverseThatRestoresIt() 'inverseOp != QStringLiteral("transport.punch_clear")' returned FALSE. (the clear recorded itself as its own inverse, which the cleared timeline refuses)
+   Loc: [../../tests/src/core/TimelineTest.cpp(353)]
+FAIL!  : TimelineTest::ClearingAnEmptyArmedRegionRestoresTheArmFlag() 'replayed.ok' returned FALSE. (there is no punch region to clear)
+   Loc: [../../tests/src/core/TimelineTest.cpp(390)]
 ```
 
-Its own doc comment states the contract it must implement: "True when the region is worth writing: armed, or
-holding a **non-empty range**. False for a timeline that has never punched" (`include/Timeline.h:107-109`).
-`[-10, 0)` is a non-empty range and is **not** the never-punched default, so the predicate contradicted its
-documented contract on every state with a negative endpoint.
+The round-1 work this builds on is unchanged: `shouldPersistPunch()` tests `!= 0` rather than `> 0`
+(`include/Timeline.h:121-124`), so a region at or before the origin is written by `saveSettings`
+(`src/core/Timeline.cpp:122-127`) and cleared by `clearPunch()` (`src/core/Timeline.cpp:97-104`), and the
+reset-on-absence path in `loadSettings` (`src/core/Timeline.cpp:144`) takes it back off. Those three slots
+(`NegativePunchRangeIsPersisted`, `RestoringACheckpointDropsANegativePunchRange`,
+`PristineTimelineWritesNoPunchAttributes`) are retained and pass (`test-9-final.log`).
 
-`tick_t` is signed: `include/LmmsTypes.h:35` `using tick_t = std::int32_t;`. Nothing in the model rejects a
-negative range:
+## 2. The fix (`src/core/ControlCommandsPunch.cpp`)
 
-- `Timeline::setPunchRange` (`src/core/Timeline.cpp:81-88`) only swaps an inverted pair; it installs the
-  endpoints it is given.
-- `Timeline::loadSettings` (`src/core/Timeline.cpp:130-152`) reads `punch0pos`/`punch1pos` with
-  `attribute(...).toInt()` at `src/core/Timeline.cpp:148-149` — no sign check, no clamp — so a project file
-  carrying `punch0pos="-10" punch1pos="0"` installs `[-10, 0)` verbatim. That is the finding's "when".
-  (`transport.punch_set` is *not* a producer: `src/core/ControlCommandsPunch.cpp:144` refuses a negative
-  start. The file is, and `setPunchRange` is a public model API with an unconstrained signed parameter. The
-  GUI drag path is not a producer either — `TimeLineWidget::getClickedTime` clamps the pixel delta at
-  `src/gui/editors/TimeLineWidget.cpp:372` — which is precisely why the model, not one producer, has to be
-  right about the state a file can create.)
-
-The three consequences, all from that one predicate:
-
-1. **Save drops it.** `Timeline::saveSettings` writes the three attributes only inside
-   `if (shouldPersistPunch())` (`src/core/Timeline.cpp:122-127`). For `[-10, 0)` the branch was not taken, so a
-   project that held the range re-saved without `punch0pos`, `punch1pos` or `punchstate`: the region was lost
-   from the file.
-2. **The reset skips it.** `Timeline::loadSettings` resets the region *before* reading the attributes, through
-   `clearPunch()` (`src/core/Timeline.cpp:144`), and `clearPunch()` early-returns on the same predicate
-   (`src/core/Timeline.cpp:99`). Restoring a checkpoint that predates the first punch call — an element with
-   no punch attribute — therefore left `[-10, 0)` in place. That is the finding's "the stale range survives the
-   restore". The same mechanism is what makes `transport.punch_set` reversible
-   (`src/core/ControlCommandsPunch.cpp:66-70` and `src/core/Timeline.cpp:138-144`): "a value serialised only
-   when non-default cannot be taken back unless the loader resets it".
-3. **A project reset kept it.** `Song::clearProject()` drops the region through the same call
-   (`src/core/Song.cpp:1804-1807`) and then publishes the result to the render thread with
-   `AudioEngine::setPunchWindow`. With a negative region `clearPunch()` cleared nothing, so for
-   `punchstate=1` + `[-10, 0)` the engine kept an armed window after a project replacement.
-
-So the finding is REAL: the state is reachable from a file the product itself writes attributes for, it has
-one cause, and the two symptoms the finding names are that cause seen from the writer and the reader.
-
-## 2. The fix (`include/Timeline.h:121-124`)
+`punchInverseFor` now answers the question the record is supposed to answer — *what op puts the prior state
+back?* — for every state the model can hold, and it decides with the writer's own validation rather than with
+the sign of one endpoint (`src/core/ControlCommandsPunch.cpp:157-201`):
 
 ```cpp
-	bool shouldPersistPunch() const
-	{
-		return m_punchEnabled || m_punchBegin != 0 || m_punchEnd != 0;
-	}
+//! True when `transport.punch_set` can state the range exactly: its own
+//! validation (parsePunchRange) accepts [begin, end) only inside the timeline's
+//! span, 0 <= begin < end <= MaxSongLength.
+bool punchSetExpresses(tick_t begin, tick_t end)
+{
+	return begin >= 0 && end > begin && end <= MaxSongLength;
+}
+
+PunchInverse punchInverseFor(const QJsonObject& before)
+{
+	...
+	if (!armed && begin == 0 && end == 0)      // the pristine default: the inverse of the FIRST punch call
+		return PunchInverse{QStringLiteral("transport.punch_clear"), QJsonObject{}};
+	if (punchSetExpresses(begin, end))         // the family's writer can state it exactly
+		return PunchInverse{QStringLiteral("transport.punch_set"), args};   // start/end/enabled
+	return PunchInverse{QStringLiteral("control.undo"), QJsonObject{}};    // the Timeline checkpoint
+}
 ```
 
-Why this is the cause and not a symptom patch: the invariant the two other functions rely on is
-"`shouldPersistPunch()` is true **exactly** when the region is not the pristine default (disarmed, `0..0`)".
-Over the signed domain `> 0` fails that identity; `!= 0` is the identity, because a state is non-default iff
-it is enabled or an endpoint is off the origin. With it:
+Why `control.undo` is the honest and effective inverse for the other states:
 
-- `saveSettings` writes iff non-default — what its comment claims;
-- `clearPunch()`'s early return is correct by construction: it is entered only when the state already **is** the
-  default, so the reset-on-absence path in `loadSettings` takes any real region back off.
+- `transactionPayload` leaves `inverse.applies` at its default `journal` (`ControlEditSupport.cpp:519-531`), and
+  `control.undo` dispatches a command only when `applies == "command"` (`ControlCommandsControl.cpp:384-402`).
+  So the record names the mechanism that is actually used: the ProjectJournal step the writers take
+  (`addJournalCheckPoint`, `src/core/ControlCommandsPunch.cpp:235` and `:257`).
+- The Timeline checkpoint is a serialized `<timeline>` element, which carries `punch0pos`/`punch1pos`/
+  `punchstate`; `loadSettings` installs them verbatim, so the unwind restores the range **and** the arm flag
+  exactly, including a range `punch_set` must refuse.
+- `control.undo` is the established marker for a checkpoint inverse in this codebase, not an invention here:
+  `ControlChordSupport.cpp:116`, `ControlCommandsAudioSlice.cpp:172`, `ControlCommandsClipArrange.cpp:88`,
+  `ControlCommandsBusFreeze.cpp:163`, `ControlCommandsBrowserMedia.cpp:338`, and the registry's own
+  asynchronous-completion record `ControlTransactions.cpp:119-120` — all record `control.undo` with empty args.
+- Its schema takes no arguments (`objectSchema({})`, and `ControlVocabulary.cpp:66` sets
+  `additionalProperties: false`), so the record carries `{}` and stays dispatchable — no schema change, no new
+  command id, the ControlCommandsSnapshot canary's id list does not move.
 
-Why not the finding's other option ("reject negative punch positions when loading"): rejecting at the loader
-would sanitise one producer while leaving the model's predicate wrong for the public `setPunchRange` path, and
-it would change how an existing file loads (a held region would silently disappear, and the next save would
-strip its attributes — the same data loss, moved). The `!= 0` form changes no behaviour outside the bug and
-keeps every old file loading exactly as before.
+Two descriptions that stated the old, now-false contract were corrected with it: `ClausePunchRegion`
+(`src/core/ControlCommandsPunch.cpp:66-79`) now says the checkpoint removes a region **and** reinstates one
+(the transcript's "Timeline checkpoint" assertion still holds), the `transport.punch_clear` description
+(`:306-312`) names both forms of the recorded inverse, and the reversibility table's mechanism text for that row
+(`src/core/ControlReversibilityTableLive.cpp:527-534`) does the same.
 
-**Strict-superset argument (this is the collateral-damage proof, not an assertion):** for any endpoint `x`,
-`x > 0 ⇒ x ≠ 0`. So every state for which the old predicate was true is still true, and every state it cleared
-is still cleared. The only states whose classification changes are the ones the finding is about:
-`!enabled && begin <= 0 && end <= 0 && (begin < 0 || end < 0)`. A state with both endpoints `>= 0` — every
-state the product can produce through `transport.punch_set` (`src/core/ControlCommandsPunch.cpp:144-150`) and
-every state in an existing project file written by this build — is classified exactly as before.
+## 3. The command-level regression (`tests/src/core/TimelineTest.cpp`)
 
-## 3. Callers and siblings checked
+Four slots, each driving the real registry (`ControlRegistry::setReady(true)` + `instance()`, the readiness
+`main.cpp` gives it), reading the A16 record the command left (`ControlRegistry::lastTransaction()`,
+`src/core/ControlTransactions.cpp:126`) and then **applying the op and args the record names** and checking the
+state it leaves:
 
-| site | what it does with the predicate | after the fix |
-| --- | --- | --- |
-| `src/core/Timeline.cpp:122` `saveSettings` | writes the three attributes iff true | a negative region is now written (the fix) |
-| `src/core/Timeline.cpp:99` `clearPunch` | early-returns when false | a negative region is now cleared (the fix) |
-| `src/core/Timeline.cpp:144` `loadSettings` reset | calls `clearPunch()` before reading | a punch-free checkpoint now removes it (the fix) |
-| `src/core/Song.cpp:1805` `clearProject` | `clearPunch()` then publishes the window | a project reset now drops it too |
-| `src/core/ControlCommandsPunch.cpp:217` `transport.punch_clear` | refuses when false | clears a negative region instead of refusing; same command, same schema, no new ids |
-| `src/gui/editors/SongEditor.cpp:1212`, `src/gui/editors/TimeLineWidget.cpp:761` | enable the Clear action | correctly enabled for a negative region (it now does something) |
-| `include/Timeline.h:102` `punchArmed()` | `enabled && end > begin` | untouched — already correct for signed ranges |
-| `src/gui/editors/TimeLineWidget.cpp:321,333-365,419` punch band drawing | `end > begin`, `abs()` | untouched, geometric and sign-agnostic |
-| `src/core/ControlCommandsPunch.cpp:157-168` `punchInverseFor` | `punch_end <= 0` ⇒ "there was no region" ⇒ inverse `punch_clear` | deliberately **unchanged**, see below |
+| slot (line) | prior state → clear → replayed record → state |
+| --- | --- |
+| `ClearingALoadedNegativePunchRangeRecordsAnInverseThatRestoresIt` (330) | `disarmed [-10, 0)` (loaded from the finding's `<timeline>` element) → `punch_clear` → `disarmed [0, 0)` → record `control.undo` → `disarmed [-10, 0)` |
+| `ClearingAnEmptyArmedRegionRestoresTheArmFlag` (369) | `armed [0, 0)` → clear → `disarmed [0, 0)` → record `control.undo` → `armed [0, 0)` (the arm flag, which the old record could not restore at all) |
+| `ClearingAnExpressiblePunchRangeRecordsPunchSetAsItsInverse` (398) | `armed [96, 192)` → clear → record `transport.punch_set{96, 192, enabled:true}` → replaying it → `armed [96, 192)` |
+| `TheFirstPunchCallStillRecordsPunchClear` (430) | pristine → `punch_set` → record `transport.punch_clear` → replaying it → pristine |
 
-`punchInverseFor` is the one sibling I left alone on purpose. Correcting its "no region" test for a negative
-before-state would make the inverse `transport.punch_set` with `start=-10`, which the same command family
-refuses (`src/core/ControlCommandsPunch.cpp:144`) — undo would then replay a refused command and change
-nothing. Degrading to `punch_clear` restores the pristine default, which is what it did before this change and
-is strictly better than a refused undo. Making a pre-origin region a first-class, undoable, command-creatable
-state is a feature (it needs `punch_set`'s validation, its schema and the commands snapshot to move together),
-not this bug fix. Recorded under Other findings.
+The first two are the detecting slots (they fail on the round-2 product change reverted, section 5); the last two
+are guards that the documented behaviour outside the bug did not move — a region `punch_set` can express keeps
+its exact `transport.punch_set` inverse, and the first punch call still records `punch_clear`.
 
-Realtime: the predicate runs on save/load, in the command handler and in two GUI action enablements — never on
-the audio thread. `AudioEngine` only reads the window it was given (`Song::punchChanged` →
-`setPunchWindow`, `src/core/Song.cpp:254`). The change adds no allocation, lock, wait, I/O or logging. The only
-new work is that `clearPunch()` now emits `punchChanged()` in the case where it used to return early; that
-emission is on the control thread and is the same one the non-negative path has always made.
+Determinism: no timer, no thread, no sleep, no file, no clock. The seams are the public command registry
+(`ControlRegistry::invoke`), the public transaction accessor, and the timeline's own accessors; the values are
+the literals `-10`, `0`, `96`, `192` and the arm flag. The state is restored synchronously by the journal unwind
+inside the `control.undo` call, so there is nothing to wait for.
 
-Undo: no command added or changed, so `tools/mcp-zene-control/zene_control/commands_snapshot.json` is untouched
-and the ControlCommandsSnapshot canary does not move. `transport.punch_set` / `punch_clear` keep their one
-Timeline checkpoint each; a checkpoint restore is one step, and it is now honest for a negative region too.
+The round-1 slots remain in the same file (`:246`, `:284`, `:303`), unchanged.
 
-## 4. Regression tests (`tests/src/core/TimelineTest.cpp`)
-
-Three new slots in the existing file for the area, plus two private fixtures
-(`negativePunchTimelineElement`, `emptyTimelineElement`):
-
-- `NegativePunchRangeIsPersisted` — loads the finding's element (`punch0pos="-10"`, `punch1pos="0"`, no
-  `punchstate`), requires `shouldPersistPunch()`, requires the saved `<timeline>` to carry
-  `punch0pos=-10`/`punch1pos=0`/`punchstate=0`, then feeds those three attributes to a fresh `Timeline` and
-  requires `[-10, 0)` back, disarmed.
-- `RestoringACheckpointDropsANegativePunchRange` — installs the same range, then restores a `<timeline>`
-  element with no punch attribute at all (the checkpoint taken before the first punch call) and requires
-  `0..0`, disarmed and no longer worth writing.
-- `PristineTimelineWritesNoPunchAttributes` — the boundary in the other direction: a fresh timeline writes
-  none of the three attributes. It passes before and after the fix; it is there to pin the byte-identity
-  contract the fix must not move, not to detect the bug.
-
-Determinism: no timer, no sleep, no thread, no file, no clock. The seam is the public
-`SerializingObject::saveState` / `SerializingObject::restoreState` pair
-(`include/SerializingObject.h:48-50`) — the same two calls the project writer and the journal checkpoint use —
-with the values injected as the literals `-10` and `0`. The observable is the attribute set of the produced
-element plus the timeline's own accessors, so the result is identical on every run and every platform.
-
-**State sequence the tests drive**
-
-`NegativePunchRangeIsPersisted`: `disarmed 0..0` → restore(`punch0pos=-10, punch1pos=0`) →
-`disarmed -10..0`, `shouldPersistPunch()` true → `saveState` → element carries `-10/0/0` → fresh `Timeline`
-restore → `disarmed -10..0`.
-
-`RestoringACheckpointDropsANegativePunchRange`: `disarmed 0..0` → restore(file shape) → `disarmed -10..0` →
-restore(element with no punch attribute) → `disarmed 0..0`, `shouldPersistPunch()` false.
-
-## 5. Commands and EXIT codes
-
-Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-245.r1/logs`. No command below was piped.
+## 4. Commands and EXIT codes (round 2; logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-245.r2/logs`)
 
 | step | command | exit | log |
 | --- | --- | --- | --- |
 | RED build (test only, product unchanged) | `cmake --build build --target TimelineTest -j4` | 0 | `build-1-red.log` |
 | RED run | `cd build/tests && ctest -R '^TimelineTest$' --output-on-failure` | **8** | `test-1-red.log` |
-| GREEN build (`zene` + the punch family) | `cmake --build build --target zene TimelineTest PunchWindowTest RecordingLatencyTest ArrangerTakePunchTest PianoRollRecordTest -j4` | 0 | `build-2-green.log` |
+| GREEN build (`zene` + test) | `cmake --build build --target zene TimelineTest -j4` | 0 | `build-2-green.log` |
 | GREEN run | `cd build/tests && ctest -R '^TimelineTest$' --output-on-failure` | **0** | `test-2-green.log` |
-| family run | `cd build/tests && ctest -R '^(PunchWindowTest\|RecordingLatencyTest\|ArrangerTakePunchTest\|PianoRollRecordTest\|ControlPunchTranscript)$' --output-on-failure` | 0 (5/5) | `test-3-punch-family.log` |
-| 4b: capture the product patch | `git diff -- include/Timeline.h > .../logs/fix.patch` | 0 (`EXIT_GIT_DIFF`) | `git-1-diff-and-revert.log` |
+| family (first pass) | `ctest -R '^(TimelineTest\|PunchWindowTest\|ArrangerTakePunchTest\|RecordingLatencyTest\|PianoRollRecordTest\|ReversibilityContractTest\|ReversibilityUndoTest\|ControlReversibilityTranscript\|ControlPunchTranscript\|ControlCommandsSnapshot)$' --output-on-failure` | 8 (7/10; two not built, one pre-existing, see 6) | `test-3-family.log` |
+| build the two reversibility tests | `cmake --build build --target ReversibilityContractTest ReversibilityUndoTest ControlReversibilityTranscript -j4` | 2 (only the third name, a script, is not a make target; both executables linked) | `build-3-rev.log` |
+| run them | `ctest -R '^(ReversibilityContractTest\|ReversibilityUndoTest)$' --output-on-failure` | **0** (2/2) | `test-4-rev.log` |
+| 4b: capture the product patch | `git diff -- src/core/ControlCommandsPunch.cpp src/core/ControlReversibilityTableLive.cpp > .../logs/fix.patch` | 0 (`EXIT_GIT_DIFF`) | `git-1-diff-and-revert.log` |
 | 4b: remove the fix | `git apply -R .../logs/fix.patch` | 0 (`EXIT_GIT_APPLY_REVERSE`) | `git-1-diff-and-revert.log` |
-| 4b: RED rebuild (fix reverted) | `cmake --build build --target zene TimelineTest FreezeRegionRepairTest FrozenTakeRoundTwoTest MidiTakeRecordTest MidiTakeReplaceCostTest RecordingLatencyTest SongEmptyLoopRangeTest ArrangerKeysNavigatorTest ArrangerTakePunchTest NStateButtonActivationTest PianoRollRecordTest PunchWindowTest -j4` | 0 | `build-5-red-exact.log` |
-| 4b: RED run (fix reverted) | `cd build/tests && ctest -R '^TimelineTest$' --output-on-failure` | **8** | `test-6-red-exact.log` |
+| 4b: RED rebuild | `cmake --build build --target zene TimelineTest -j4` | 0 | `build-4-red-exact.log` |
+| 4b: RED run | `cd build/tests && ctest -R '^TimelineTest$' --output-on-failure` | **8** (14 passed, 2 failed) | `test-5-red-exact.log` |
 | 4b: restore the fix | `git apply .../logs/fix.patch` | 0 (`EXIT_GIT_APPLY`) | `git-2-apply.log` |
-| 4b: rebuild with the fix | same 13-target `cmake --build` as above | 0 | `build-6-green-exact.log` |
-| 4b: GREEN run (fix restored), 13 tests | `cd build/tests && ctest -R '^(TimelineTest\|PunchWindowTest\|RecordingLatencyTest\|ArrangerTakePunchTest\|PianoRollRecordTest\|FreezeRegionRepairTest\|FrozenTakeRoundTwoTest\|MidiTakeRecordTest\|MidiTakeReplaceCostTest\|SongEmptyLoopRangeTest\|ArrangerKeysNavigatorTest\|NStateButtonActivationTest\|ControlPunchTranscript)$' --output-on-failure` | **0** (13/13) | `test-7-green-exact.log` |
-| early gate run | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0, `RESULT: PASS` | `gates-1.log` |
-| final gate run | same | 0, `RESULT: PASS` | `gates-2-final.log` |
+| 4b: rebuild with the fix | `cmake --build build --target zene TimelineTest -j4` | 0 | `build-5-green-exact.log` |
+| 4b: GREEN run | `cd build/tests && ctest -R '^TimelineTest$' --output-on-failure` | **0** | `test-6-green-exact.log` |
+| family with the fix (same selection as above) | `ctest -R '^(...)$' --output-on-failure` | 8 (9/10; `ControlReversibilityTranscript` only) | `test-7-family-exact.log` |
+| pre-existing proof: revert again | `git apply -R .../logs/fix.patch` | 0 (`EXIT_GIT_APPLY_REVERSE_2`) | `git-3-revert-for-preexisting.log` |
+| rebuild without the change, run that one test | `cmake --build build --target zene -j4`; `ctest -R '^ControlReversibilityTranscript$' --output-on-failure` | 0 / **8** (same failure) | `build-6-nochange.log`, `test-8-preexisting.log` |
+| restore the fix | `git apply .../logs/fix.patch` | 0 (`EXIT_GIT_APPLY_2`) | `git-4-apply-final.log` |
+| final rebuild + run | `cmake --build build --target zene TimelineTest -j4`; `ctest -R '^TimelineTest$' --output-on-failure` | 0 / **0** | `build-7-final.log`, `test-9-final.log` |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0, `RESULT: PASS`, every row PASS | `gates-1.log` |
 
-The two runs that carry the 4b proof (`test-6-red-exact.log`, fix reverted):
+Round 1's own red/green cycle (predicate fix) is recorded in the round-1 log folder
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-245.r1/logs` (`test-6-red-exact.log` `EXIT=8`,
+`test-7-green-exact.log` `EXIT=0`, 13/13) and its tests are re-run green here (`test-9-final.log`).
 
-```
-FAIL!  : TimelineTest::NegativePunchRangeIsPersisted() 'timeline.shouldPersistPunch()' returned FALSE. (a region before the origin was treated as the never-punched default)
-FAIL!  : TimelineTest::RestoringACheckpointDropsANegativePunchRange() Compared values are not the same
-   Actual   (timeline.punchBegin()): -10
-   Expected (tick_t{0})            : 0
-Totals: 10 passed, 2 failed, 0 skipped, 0 blacklisted, 585ms
-EXIT=8
-```
+## 5. Why the fix is at the cause and complete
 
-Both failures are assertions about the reported behaviour, and the reversed build itself succeeded
-(`build-5-red-exact.log`, `EXIT=0`, `[100%] Built target PunchWindowTest`), so the red run is not a build
-failure. With the fix restored the same binary selection is `13/13` green, `TimelineTest` included:
-
-```
- 6/13 Test #471: TimelineTest .....................   Passed    0.70 sec
-100% tests passed out of 13
-EXIT=0
-```
-
-The final gate table (`gates-2-final.log`):
-
-```
-  PASS  fork-sources            exit 0
-  PASS  all-sources-reproduce   exit 0
-  PASS  no-upstream-regression  exit 0
-  PASS  check-namespace         exit 0
-  PASS  no-tautology            exit 0
-  PASS  doc-figures             exit 0
-  PASS  complexity              no new item in your files
-  PASS  file-length             no new item in your files
-RESULT: PASS
-EXIT=0
-```
-
-The completion check re-runs the same gate script after the commit: `python3 .../submit_check.py <worktree>
-new-p8-245` prints `PASS gates (feature_check.py)` and `RESULT: PASS - submit` (`submit-check-2.log`,
-`EXIT=0`), with every mechanical row PASS: commits on the branch, working tree clean, the report present,
-tests added, gates green.
+- **One producer.** `punchInverseFor` is the only place an inverse is built for either writer
+  (`withPunchTransaction`, `src/core/ControlCommandsPunch.cpp:204-210`, used by `punchSet` `:239` and
+  `punchClear` `:260`). Both now get an inverse that can express the prior state.
+- **The classification matches the writer's own rule.** `punchSetExpresses()` mirrors `parsePunchRange`
+  (`:138-155`) instead of guessing from the sign of `end`, so "what `punch_set` accepts" and "when the record
+  names `punch_set`" cannot drift apart.
+- **The dispatcher agrees.** `undoByCommand` (`ControlCommandsControl.cpp:384-402`) only invokes the recorded
+  op when `applies == "command"`; the punch records keep the `journal` default, so naming `control.undo` is
+  consistent with the path `control.undo` actually takes, and replaying the record by hand (what the tests do)
+  does the same thing.
+- **Siblings checked.** `transport.punch_set` still refuses a negative start and an empty range, and the
+  transcript's refusal cases still pass (`ControlPunchTranscript`, `test-7-family-exact.log`) — the fix did not
+  widen the command surface. The pristine-default case still records `punch_clear` (`TheFirstPunchCallStill…`),
+  and an expressible prior region still records `punch_set` with the exact range and flag
+  (`ClearingAnExpressible…`). The reversibility class for both commands is unchanged (`TrueInverse`, `true`,
+  `ControlReversibilityTableLive.cpp:519-534`), so `control.undo`, the table and the transcripts keep agreeing.
+- **Undo is still one step.** The writers take exactly one Timeline checkpoint each; the recorded inverse is
+  the name of that one step, and no command was added or changed (`ControlCommandsSnapshot` passes, ids
+  unchanged).
+- **Realtime.** Nothing here runs on the audio thread: the changed code is a command handler on the control
+  thread plus one table string. No allocation, lock, wait, logging or I/O was added anywhere in the diff.
 
 ## 6. No collateral damage
 
-- **Saved data.** The new predicate is a strict superset of the old one (`x > 0 ⇒ x ≠ 0`), so no project state
-  that used to be written stops being written, and no state that used to be cleared stops being cleared. A
-  project that never punched still writes none of the three attributes — pinned by
-  `PristineTimelineWritesNoPunchAttributes` — so its saved bytes are unchanged.
-- **Loading.** `loadSettings` is untouched: no new validation, no clamping, no new refusal. Every existing file
-  loads exactly as before; the only files whose *next* save differs are the ones that hold a negative region,
-  which is the data the bug used to lose.
-- **No new limit or check**, so no other caller can be newly refused. `transport.punch_set` still refuses
-  `start < 0` (`src/core/ControlCommandsPunch.cpp:144`); its schema and `commands_snapshot.json` are untouched.
-- **Wider rebuild.** `include/Timeline.h` is a header, so every target whose sources include it was rebuilt and
-  run: `TimelineTest`, `FreezeRegionRepairTest`, `FrozenTakeRoundTwoTest`, `MidiTakeRecordTest`,
-  `MidiTakeReplaceCostTest`, `RecordingLatencyTest`, `SongEmptyLoopRangeTest`, `ArrangerKeysNavigatorTest`,
-  `ArrangerTakePunchTest`, `NStateButtonActivationTest`, `PianoRollRecordTest`, `PunchWindowTest`, plus the
-  `zene` application and `ControlPunchTranscript` (the command-surface driver) — 13/13 pass,
-  `test-7-green-exact.log`, `EXIT=0`.
+- **The command surface is unchanged.** Same ids, same args schemas, same refusals: `transport.punch_set` still
+  refuses a negative start (`:147`) and an empty range (`:148-152`), and `ControlPunchTranscript` — which
+  asserts those refusals, the round trip, the undo and the "mechanism names a Timeline checkpoint" rule —
+  passes unchanged.
+- **Only the recorded inverse changes**, and only for prior states `transport.punch_set` cannot express
+  (`begin < 0`, or `end <= begin`). Everything a positive-range or pristine state recorded before, it records
+  now.
+- **Persistence and loading are untouched** by round 2: `saveSettings`/`loadSettings`/`shouldPersistPunch` are as
+  round 1 left them, and the round-1 slots still pass.
+- **The family.** `TimelineTest`, `PunchWindowTest`, `RecordingLatencyTest`, `ArrangerTakePunchTest`,
+  `PianoRollRecordTest`, `ReversibilityContractTest`, `ReversibilityUndoTest`, `ControlPunchTranscript` and
+  `ControlCommandsSnapshot` all pass (`test-7-family-exact.log`; the two C++ reversibility tests were built for
+  the first time in this tree — `build-3-rev.log` — and pass).
+- `ControlReversibilityTranscript` fails on this box, and **fails identically with the product change reverted**
+  (`test-8-preexisting.log`, `EXIT=8`, same assertion): `plugin.load` answers
+  `not_found: "the LADSPA host plugin 'ladspaeffect' is not in this build"`, a build-configuration fact in the
+  coalescing section of that transcript (`tests/control-reversibility-transcript.py:452`), not this change.
 
 ## 7. Files changed
 
-- `include/Timeline.h` — the predicate and a comment that states the invariant (the fix). Registered in
-  `tests/upstream-modifications.txt` with its reason.
-- `tests/src/core/TimelineTest.cpp` — three regression slots and two fixtures. Registered likewise.
-- `tests/upstream-modifications.txt` — the two reason lines for cluster new-p8-245.
+- `src/core/ControlCommandsPunch.cpp` — `punchInverseFor` + `punchSetExpresses`, `ClausePunchRegion`, the
+  `transport.punch_clear` description. Fork-authored (listed in `tests/fork-sources.txt`), so no divergence
+  ledger entry is needed.
+- `src/core/ControlReversibilityTableLive.cpp` — the `transport.punch_clear` mechanism text only. Fork-authored.
+- `tests/src/core/TimelineTest.cpp` — the four command-level slots and `commandsReady()`. Inherited file:
+  registered in `tests/upstream-modifications.txt`.
+- `tests/upstream-modifications.txt` — the round-2 reason line for it.
 - this report.
 
 ## Other findings
 
-- `ControlCommandsPunch::punchInverseFor` (`src/core/ControlCommandsPunch.cpp:157-168`) decides "there was no
-  region" with `punch_end <= 0`, so the inverse of a `punch_set` performed while the transport held a
-  pre-origin region is `punch_clear` rather than a restore of that region. Deliberate here (see section 3): the
-  alternative would replay a `punch_set` the same family refuses. If a later unit makes pre-origin regions
-  authorable, `punch_set`'s validation, this predicate and the command's schema have to move together.
-- No other defect was observed in the punch paths while checking the siblings above.
+- The committed offline bundle `tools/mcp-zene-control/zene_control/commands_snapshot.json` copies each
+  command's description, so `transport.punch_clear`'s text there is now one edit behind the live registry. Its
+  freshness ratchet compares ids, not text, and passes (`ControlCommandsSnapshot`, `test-7-family-exact.log`);
+  regenerating the bundle from a live instance is the documented follow-up if the owner wants the text in sync.
+- `ControlReversibilityTranscript` is red on this machine on a missing LADSPA host plugin, with and without this
+  change (section 6). Out of scope here.
+- The reviewer noted an untracked `Testing/` directory in the initial worktree. It is not in `git status` now
+  (the tree is clean at the end of this round) and was never touched by this work; it is ctest's own output
+  under the build tree.
 
 ## Self-check
 
-Answers to `submit_check.py`'s ASK items for this unit, each with the run that shows it.
-
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
-   Reverted: `git diff -- include/Timeline.h > .../logs/fix.patch` (`EXIT_GIT_DIFF=0`) then
-   `git apply -R .../logs/fix.patch` (`EXIT_GIT_APPLY_REVERSE=0`, `git-1-diff-and-revert.log`) → rebuild
-   (`build-5-red-exact.log`, `EXIT=0`) → `ctest -R '^TimelineTest$' --output-on-failure` →
-   **`EXIT=8`**, both new slots fail at assertions about the reported behaviour (`test-6-red-exact.log`).
-   Restored: `git apply .../logs/fix.patch` (`EXIT_GIT_APPLY=0`, `git-2-apply.log`) → rebuild
-   (`build-6-green-exact.log`, `EXIT=0`) → the same selection plus the 12 related binaries → **`EXIT=0`**,
-   `13/13` passed (`test-7-green-exact.log`).
+   Reverted: `git diff -- src/core/ControlCommandsPunch.cpp src/core/ControlReversibilityTableLive.cpp > fix.patch`
+   (`EXIT_GIT_DIFF=0`) then `git apply -R .../logs/fix.patch` (`EXIT_GIT_APPLY_REVERSE=0`,
+   `git-1-diff-and-revert.log`) → `cmake --build build --target zene TimelineTest -j4` (`EXIT=0`,
+   `build-4-red-exact.log`) → `ctest -R '^TimelineTest$' --output-on-failure` → **`EXIT=8`**, 14 passed / 2
+   failed, the two failures quoted in section 1 (`test-5-red-exact.log`). Restored: `git apply .../logs/fix.patch`
+   (`EXIT_GIT_APPLY=0`, `git-2-apply.log`) → rebuild (`EXIT=0`, `build-5-green-exact.log`) → same ctest
+   selection → **`EXIT=0`** (`test-6-green-exact.log`), and the final rebuild/run after the last revert cycle is
+   `EXIT=0`/`EXIT=0` (`build-7-final.log`, `test-9-final.log`).
 2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
-   uses)."** No timer, sleep, thread or file. The seam is `SerializingObject::saveState` /
-   `SerializingObject::restoreState` (`include/SerializingObject.h:48-50`), the same calls the project writer
-   and the journal checkpoint use; the injected values are the literals `-10`, `0` and the arm flag `false`.
-   The observables are the serialized attributes and `punchBegin()/punchEnd()/punchEnabled()/punchArmed()`.
+   uses)."** No timer, sleep, thread, file or clock. Seams: `ControlRegistry::invoke` (the same entry the control
+   socket and the GUI actions use) with `ControlRegistry::setReady(true)`, the public
+   `ControlRegistry::lastTransaction()` (`src/core/ControlTransactions.cpp:126`), and `Timeline`'s accessors.
+   Injected values: the literals `-10`, `0`, `96`, `192` and the arm flag. The restore happens synchronously in
+   the `control.undo` call (journal unwind), so there is nothing to wait for.
 3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
-   consistent."** Section 3 lists every reader of `shouldPersistPunch()` (`src/core/Timeline.cpp:122`,
-   `src/core/Timeline.cpp:99`, `src/core/ControlCommandsPunch.cpp:217`, `src/gui/editors/SongEditor.cpp:1212`,
-   `src/gui/editors/TimeLineWidget.cpp:761`) and the caller that depends on `clearPunch()`'s early return
-   (`src/core/Song.cpp:1805`). All of them want "non-default", which is now exactly what the predicate means.
-   The one sibling that does not follow automatically, `punchInverseFor`, is explained and left unchanged with
-   its reason. `punchArmed()` and the band geometry already handle signed ranges and are untouched.
+   consistent."** Section 5. `punchInverseFor` is the single inverse builder for both writers; its
+   expressibility test now mirrors `parsePunchRange` instead of the sign of `end`; the `applies: journal`
+   default is what `undoByCommand` reads; the two documented descriptions and the reversibility table row that
+   repeated the old claim were corrected with it; the pristine and expressible cases keep their documented
+   inverses (guard slots); `punch_set`'s own validation is unchanged, so the transcript's refusal cases still
+   pass.
 4. **"No collateral damage: old projects and saved data still load as before, and any limit or check you added
-   does not hit other callers that legitimately exceed it."** Section 6: the predicate is a strict superset, so
-   every previously-written state is still written and every previously-cleared state is still cleared; the
-   loader is untouched; no limit or check was added. `PristineTimelineWritesNoPunchAttributes` pins the
-   never-punched byte-identity contract, and `ControlPunchTranscript` (which asserts that a punched session
-   saves the three attributes and a never-punched one writes none) passes unchanged.
+   does not hit other callers that legitimately exceed it."** No limit or check was added; the command surface
+   is unchanged (same ids, schemas, refusals — `ControlPunchTranscript` passes); persistence/loading untouched by
+   round 2; nine of the ten family tests pass and the tenth fails identically without the change
+   (`test-8-preexisting.log`).
 5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
-   shows it."** Not applicable: the verdict is FIXED. The evidence it is not already fixed is the reverted run
-   in item 1 — at the branch HEAD the predicate was `> 0` (`include/Timeline.h:107-109` as it stood) and the
-   two slots failed; the evidence it is not a false positive is that the loader installs the range verbatim
-   (`src/core/Timeline.cpp:148-149`) and the writer/reset gate on the predicate
-   (`src/core/Timeline.cpp:122`, `:99`).
+   shows it."** Not applicable: the verdict is FIXED. The reviewer's defect was real and is documented above with
+   the code that did it (`src/core/ControlCommandsPunch.cpp:250`, round-1 `punchInverseFor:159`,
+   `withPunchTransaction:208`) and the failing assertions it produced (`test-5-red-exact.log`).
