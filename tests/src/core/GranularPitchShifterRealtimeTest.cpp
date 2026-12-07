@@ -24,6 +24,7 @@
 
 #include <QDomDocument>
 #include <QLibrary>
+#include <QPointer>
 #include <QTimer>
 
 #include <algorithm>
@@ -161,6 +162,7 @@ private slots:
 	void sampleRateHandoffDoesNotAllocateAndKeepsPitchShift();
 	void sampleRateHandoffCompletesBeforeTheNextBlock();
 	void retiredBuffersAreReclaimedWithoutAnotherUpdate();
+	void destructorStopsReclaimTimerFirst();
 	void savedOutOfRangeValueIsBoundedByTheControlModel();
 
 private:
@@ -362,6 +364,56 @@ void GranularPitchShifterRealtimeTest::retiredBuffersAreReclaimedWithoutAnotherU
 	QMetaObject::invokeMethod(reclaimTimer, "timeout", Qt::DirectConnection);
 	test::tlCountAllocations = false;
 	QCOMPARE(test::tlFreeCount, std::uint64_t{0});
+}
+
+
+void GranularPitchShifterRealtimeTest::destructorStopsReclaimTimerFirst()
+{
+	auto effect = std::unique_ptr<Effect>(
+		static_cast<Effect*>(m_pluginEntry(nullptr, nullptr)));
+	QVERIFY(effect != nullptr);
+
+	std::array<SampleFrame, RenderFrames> samples{};
+	renderOneBlock(effect.get(), samples); // applies the constructor's 5 s buffer
+
+	QDomDocument settings;
+	QVERIFY(settings.setContent(QStringLiteral(
+		"<effect><GranularPitchShifterControls><range value=\"4\"/></GranularPitchShifterControls></effect>")));
+	effect->loadSettings(settings.documentElement()); // prepares the 120 s buffer off the audio thread
+	renderOneBlock(effect.get(), samples); // applies it and retires the old 5 s ring buffer
+
+	QTimer* reclaimTimer = effect->findChild<QTimer*>(
+		QStringLiteral("granularRetiredBufferReclaimTimer"));
+	QVERIFY2(reclaimTimer != nullptr,
+		"the named retired-buffer reclamation timer is missing");
+	QVERIFY2(reclaimTimer->isActive(),
+		"the reclamation timer must be running before destruction, otherwise this test observes nothing");
+	const QPointer<QTimer> reclaimTimerGuard = reclaimTimer;
+
+	// Qt emits QObject::destroyed() after the derived destructor body and its member
+	// destructors have run, and destroys child objects only afterwards, so this
+	// handler sees the timer exactly as the destructor left it: still active if the
+	// body never stopped it, inactive only if the body stopped it before reclaiming.
+	// No event loop, sleep or wall-clock timing is involved.
+	bool destroyedObserved = false;
+	bool reclaimTimerAliveAtDestroyed = false;
+	bool reclaimTimerActiveAtDestroyed = false;
+	QObject::connect(effect.get(), &QObject::destroyed, this, [&] {
+		destroyedObserved = true;
+		reclaimTimerAliveAtDestroyed = !reclaimTimerGuard.isNull();
+		reclaimTimerActiveAtDestroyed =
+			reclaimTimerAliveAtDestroyed && reclaimTimerGuard->isActive();
+	});
+
+	effect.reset(); // frees the prepared buffers and reclaims the retired ring buffer
+
+	QVERIFY2(destroyedObserved, "the effect's destroyed() signal was not observed");
+	QVERIFY2(reclaimTimerAliveAtDestroyed,
+		"the child timer was already gone at destroyed(): Qt destroys children after "
+		"this signal, so the observation point would be invalid");
+	QVERIFY2(!reclaimTimerActiveAtDestroyed,
+		"the reclamation timer was still active when the destructor finished freeing "
+		"the prepared/retired buffers; it must be stopped before that reclaim starts");
 }
 
 

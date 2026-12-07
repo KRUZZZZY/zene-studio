@@ -92,6 +92,7 @@ GranularPitchShifterEffect::GranularPitchShifterEffect(Model* parent, const Desc
 
 GranularPitchShifterEffect::~GranularPitchShifterEffect()
 {
+	if (m_reclaimTimer != nullptr) { m_reclaimTimer->stop(); }
 	delete m_preparedBuffers.exchange(nullptr, std::memory_order_acq_rel);
 	reclaimRetiredBuffers();
 }
