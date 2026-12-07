@@ -186,7 +186,7 @@ RemotePlugin::RemotePlugin(RemotePluginAudioPortsController& audioPorts) :
 	}
 #endif
 
-	m_audioPorts->connectBuffers(this);
+	audioPorts.connectBuffers(this);
 
 	connect( &m_process, SIGNAL(finished(int,QProcess::ExitStatus)),
 		this, SLOT(processFinished(int,QProcess::ExitStatus)),
@@ -207,6 +207,32 @@ RemotePlugin::RemotePlugin(RemotePluginAudioPortsController& audioPorts) :
 
 
 
+RemotePluginAudioPortsController::~RemotePluginAudioPortsController()
+{
+	// The plug-in outlived the effect that owns these ports (a holder such
+	// as the VST2 control dialog's QSharedPointer kept it alive): sever it
+	// now, while both objects are still alive, so its destructor and any
+	// later operation find no controller instead of a dangling one. When
+	// the plug-in dies first it has already cleared m_buffers through
+	// disconnectBuffers(), and there is nothing to sever.
+	if (m_buffers != nullptr)
+	{
+		auto* const buffers = m_buffers;
+		m_buffers = nullptr;
+		buffers->detachAudioPortsController();
+	}
+}
+
+
+
+void RemotePlugin::detachAudioPortsController()
+{
+	m_audioPorts.store(nullptr, std::memory_order_release);
+	m_failed = true;
+}
+
+
+
 RemotePlugin::~RemotePlugin()
 {
 	m_deferredTimer.stop();
@@ -214,8 +240,13 @@ RemotePlugin::~RemotePlugin()
 	reportDeferredClientRequests();
 
 	// Detach from the audio ports controller before the shared buffer is
-	// destroyed, so the controller never holds a freed buffer view.
-	m_audioPorts->disconnectBuffers();
+	// destroyed, so the controller never holds a freed buffer view. The
+	// controller may already be gone (it severed this plug-in when it was
+	// destroyed - cluster new-p15-239); then there is nothing to detach from.
+	if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+	{
+		controller->disconnectBuffers();
+	}
 
 	m_watcher.stop();
 	m_watcher.wait();
@@ -427,8 +458,16 @@ void RemotePlugin::waitForInitDone(bool busyWaiting)
 		// The remote side exists now, so its buffers do too: activate the audio
 		// ports, which allocates the shared audio block for this plugin's
 		// channel counts (RemotePluginAudioPorts::activate() -> updateBuffers()
-		// -> updateAudioBuffer()).
-		m_audioPorts->activate(Engine::audioEngine()->framesPerPeriod());
+		// -> updateAudioBuffer()). A severed plug-in (its controller died
+		// first, new-p15-239) has no ports left to activate and is failed.
+		if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+		{
+			controller->activate(Engine::audioEngine()->framesPerPeriod());
+		}
+		else
+		{
+			m_failed = true;
+		}
 	}
 }
 
@@ -729,8 +768,11 @@ void RemotePlugin::applyDeferredClientRequests()
 		m_countChangePending = false;
 		if (!m_failed)
 		{
-			m_audioPorts->audioPortsModel().setChannelCounts(
-				static_cast<ch_cnt_t>(m_pendingInCount), static_cast<ch_cnt_t>(m_pendingOutCount));
+			if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+			{
+				controller->audioPortsModel().setChannelCounts(
+					static_cast<ch_cnt_t>(m_pendingInCount), static_cast<ch_cnt_t>(m_pendingOutCount));
+			}
 		}
 	}
 	unlock();
@@ -953,7 +995,10 @@ void RemotePlugin::pumpBeforeBuffer()
 		processMessage(m);
 		if (m.id == IdInitDone && !m_failed)
 		{
-			m_audioPorts->activate(Engine::audioEngine()->framesPerPeriod());
+			if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+			{
+				controller->activate(Engine::audioEngine()->framesPerPeriod());
+			}
 		}
 		if (m_audioBuffer) { break; }
 	}
@@ -1252,8 +1297,19 @@ bool RemotePlugin::processMessage( const message & _m )
 				m_deferredWork = true;
 				break;
 			}
-			m_audioPorts->audioPortsModel().setChannelCounts(
-				static_cast<ch_cnt_t>(inCount), static_cast<ch_cnt_t>(outCount));
+			// A plug-in severed from its controller (the controller died while
+			// a holder kept the plug-in alive, new-p15-239) has no ports left
+			// to resize: refuse like every other unusable report instead of
+			// dereferencing the dead controller.
+			if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+			{
+				controller->audioPortsModel().setChannelCounts(
+					static_cast<ch_cnt_t>(inCount), static_cast<ch_cnt_t>(outCount));
+			}
+			else
+			{
+				m_failed = true;
+			}
 			break;
 		}
 

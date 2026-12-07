@@ -280,10 +280,27 @@ public:
 		return reply;
 	}
 
-	//! Audio ports controller this plugin is connected to. It is never null: the
-	//! constructor requires one (Part C - the legacy single/interleaved-buffer
-	//! processing path is gone, so every RemotePlugin has ports).
-	auto audioPorts() -> RemotePluginAudioPortsController& { return *m_audioPorts; }
+	//! Audio ports controller this plugin is connected to. Precondition: the
+	//! controller is still alive - a plug-in that can outlive its owner (the
+	//! VST2 control dialog holds its plug-in in a QSharedPointer) must use
+	//! audioPortsController() and handle the severed case instead. The
+	//! constructor requires a controller (Part C - the legacy
+	//! single/interleaved-buffer processing path is gone, so every
+	//! RemotePlugin starts with ports).
+	auto audioPorts() -> RemotePluginAudioPortsController&
+	{
+		return *m_audioPorts.load(std::memory_order_acquire);
+	}
+
+	//! The audio ports controller this plugin is connected to, or null once
+	//! that controller has been destroyed and this plug-in severed from it
+	//! (detachAudioPortsController()). Callers that can run after the owning
+	//! effect is gone - settings save/load on a dialog-held plug-in - must
+	//! use this handle and skip the ports when it is null.
+	auto audioPortsController() const -> RemotePluginAudioPortsController*
+	{
+		return m_audioPorts.load(std::memory_order_acquire);
+	}
 
 	//! pid of the client process, or 0 when none is running. Feature row 80
 	//! (out-of-process hosting, board card #670) reports this through `oop.*`;
@@ -473,7 +490,22 @@ private:
 	//! reads nothing while it is non-zero, so a nested event loop cannot take the reply a wait is blocked on.
 	int m_explicitWaitDepth = 0;
 
-	RemotePluginAudioPortsController* const m_audioPorts = nullptr;
+	//! Called by ~RemotePluginAudioPortsController when the controller dies
+	//! while this plug-in is still connected to it (m_buffers still points
+	//! here): severs the link and fails the instance, so no later operation
+	//! dereferences the dead controller. Atomic stores only - no lock, no
+	//! allocation, no logging - and the controller is destroyed by its owner
+	//! under the same model-change exclusion that already governs every
+	//! other ports teardown, so the audio thread cannot be rendering
+	//! through this plug-in at the same time.
+	void detachAudioPortsController();
+	friend class RemotePluginAudioPortsController;
+
+	//! The connected audio ports controller, null after
+	//! detachAudioPortsController(). Atomic because the plug-in's own
+	//! thread (message handling in a period) and the control thread that
+	//! destroys the controller both touch it.
+	std::atomic<RemotePluginAudioPortsController*> m_audioPorts{nullptr};
 
 	//! The block the client reads and writes. Only process() touches it, and only while a request is
 	//! outstanding or after its reply.

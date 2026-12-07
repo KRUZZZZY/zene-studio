@@ -36,7 +36,9 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <thread>
+#include <utility>
 #include <type_traits>
 
 #include <QDir>
@@ -347,6 +349,27 @@ class RemotePluginAudioPortsTest : public QObject
 		}
 	};
 
+	//! Lifetime-safe audio-ports handle seam (cluster new-p15-239). A remote
+	//! plug-in can be kept alive past the effect that owns its controller (the
+	//! VST2 control dialog holds the plug-in in a QSharedPointer), so the
+	//! plug-in must be able to observe that its controller is gone instead of
+	//! dereferencing a dangling pointer. Detection fails closed: without the
+	//! nullable handle the regression fails at run time, while the controller
+	//! is still alive, instead of failing to compile or crashing on freed
+	//! memory in the unfixed tree.
+	template<typename T, typename = void>
+	struct AudioPortsControllerHandle
+	{
+		static bool hasHandle(T&) { return false; }
+		static RemotePluginAudioPortsController* handle(T&) { return nullptr; }
+	};
+	template<typename T>
+	struct AudioPortsControllerHandle<T, std::void_t<decltype(std::declval<T&>().audioPortsController())>>
+	{
+		static bool hasHandle(T&) { return true; }
+		static auto handle(T& plugin) { return plugin.audioPortsController(); }
+	};
+
 	template<typename T, typename = void>
 	struct RemoteInvalidFlagIsAtomic : std::false_type {};
 	template<typename T>
@@ -590,6 +613,48 @@ private slots:
 
 		controller.activate(512);
 		QCOMPARE(controller.activateCalls(), 1);
+	}
+
+	//! A plug-in kept alive past its controller must be severed from it, not
+	//! left holding a dangling pointer (cluster new-p15-239).
+	//!
+	//! The VST2 control dialog holds its plug-in in a QSharedPointer
+	//! (plugins/VstEffect/VstEffectControlDialog.h), so removing the effect
+	//! while the dialog is open destroys the effect's audio ports - the
+	//! RemotePluginAudioPortsController the plug-in was constructed with -
+	//! while the plug-in lives on. Its destructor then called
+	//! disconnectBuffers() on freed ports, and every channel-count or
+	//! deferred-request operation dereferenced the same dead controller.
+	//!
+	//! The controller's death must sever the plug-in: the nullable handle
+	//! reads null, the instance is failed (so periods render silence and the
+	//! deferred pump stands down), a channel-count report is refused without
+	//! touching ports, and destroying the plug-in last is safe. No client
+	//! process, clock or thread is involved: the ports object is dropped
+	//! explicitly while the plug-in is held in a QSharedPointer, exactly the
+	//! outliving holder the finding names. Declaration order (ports first,
+	//! plug-in second) keeps the unfixed tree's failure clean: it reports
+	//! the missing handle while both objects are still alive.
+	void pluginOutlivingItsControllerIsSeveredSafely()
+	{
+		auto ports = std::make_unique<TestRemotePluginAudioPorts>(false, nullptr);
+		auto plugin = QSharedPointer<RemotePlugin>{new RemotePlugin{ports->controller()}};
+
+		QVERIFY2(AudioPortsControllerHandle<RemotePlugin>::hasHandle(*plugin),
+			"RemotePlugin has no lifetime-safe audio-ports handle");
+		QVERIFY(AudioPortsControllerHandle<RemotePlugin>::handle(*plugin) == &ports->controller());
+		plugin->m_failed = false; // the state a completed handshake leaves
+
+		ports.reset(); // the effect and its audio ports go; the plug-in stays
+
+		QVERIFY2(AudioPortsControllerHandle<RemotePlugin>::handle(*plugin) == nullptr,
+			"the plug-in still points at its destroyed audio-ports controller");
+		QVERIFY2(plugin->failed(), "the severed plug-in is not failed");
+		QCOMPARE(plugin->process(), false);
+		plugin->processMessage(RemotePlugin::message(IdChangeInputOutputCount).addInt(3).addInt(2));
+		QVERIFY(plugin->failed());
+		plugin->applyDeferredClientRequests();
+		plugin.reset();
 	}
 
 	/**
