@@ -167,6 +167,15 @@ QDomElement Effect::preservedXmlWithChangedGenericSettings( QDomDocument & _doc,
 	{
 		if (!now.contains( it.key() )) { merged.removeAttribute( it.key() ); }
 	}
+	// new-p17-54: the stable id is not merged by the loops above when the file
+	// carried none (or an unusable one) - the loaded snapshot then holds the id
+	// the constructor assigned on load, which is the id held now, so the diff
+	// writes nothing and the next open would assign a different one, orphaning
+	// a cached fx-<n>. Write the current id unless the file already carries
+	// it, as saveGenericSettings() does for a device that is present; a valid
+	// id already in the file keeps its exact bytes.
+	const QString currentId = QString::number( id() );
+	if( merged.attribute( QStringLiteral( "id" ) ) != currentId ) { merged.setAttribute( QStringLiteral( "id" ), currentId ); }
 	return merged;
 }
 

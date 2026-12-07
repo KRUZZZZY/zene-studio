@@ -117,7 +117,9 @@ public:
 	 * options - and a setting the user changed on it must survive the save.
 	 * So the settings that differ from the ones the device was loaded with are
 	 * written into the file's copy (new-p14-97); a placeholder nobody touched
-	 * keeps the file's bytes exactly.
+	 * keeps the file's bytes exactly, except that its stable id is written
+	 * when the file carried none or an unusable one - the id it was assigned
+	 * on load, so fx-<n> survives the save/open cycle (new-p17-54).
 	 *
 	 * @param _doc the document the copy is imported into (the one being saved)
 	 * @param _preserved the file's own XML for this device

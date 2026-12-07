@@ -133,6 +133,56 @@ QDomElement makeFxChain(QDomDocument& doc, const QDomElement& effect)
 	return chain;
 }
 
+//! new-p17-54: a wrapper whose plug-in binary is missing, for the unavailable-device save path.
+class UnavailablePlaceholderEffect : public Effect
+{
+public:
+	UnavailablePlaceholderEffect(Model* parent) :
+		Effect{&s_descriptor, parent, nullptr},
+		m_controls(this)
+	{
+	}
+
+	EffectControls* controls() override { return &m_controls; }
+
+	QString unavailableReason() const override
+	{
+		return QStringLiteral("the plug-in binary is not available");
+	}
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Sleep; }
+
+private:
+	DummyEffectControls m_controls;
+
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor UnavailablePlaceholderEffect::s_descriptor
+{
+	"unavailableplaceholder",
+	"Unavailable placeholder effect",
+	"A device whose plug-in binary is missing",
+	"LMMS",
+	0x0100,
+	Plugin::Type::Effect,
+	nullptr,
+	nullptr,
+	nullptr
+};
+
+//! The XML a file held for such a device, with no `id` attribute (an older project).
+QDomElement preservedPlaceholderXml(QDomDocument& file)
+{
+	if (!file.setContent(QStringLiteral(
+			"<effect name=\"ghostp17\" wet=\"1\" on=\"1\"><ghostp17><state>QUJD</state></ghostp17></effect>")))
+	{
+		return QDomElement();
+	}
+	return file.documentElement();
+}
+
 } // namespace
 
 class MissingDevicesRound2Test : public QObject
@@ -366,6 +416,118 @@ private slots:
 		QCOMPARE(stripIds(canon(secondRoot.firstChildElement(QStringLiteral("effect")))), expected);
 		QCOMPARE(loadedRoot.elementsByTagName(QStringLiteral("effect")).size(), 1);
 		QVERIFY(loadedEffect.parentNode() == loadedRoot);
+	}
+
+	//! new-p17-54: an older project's placeholder effect carried no `id`; the load
+	//! assigns one, and the save must write it into the preserved XML - otherwise
+	//! the next open assigns a different fx-<n> and a cached address is orphaned.
+	void aPlaceholderWithoutAnIdInTheFileKeepsItsAssignedIdOnSave()
+	{
+		const QString effectXml = QStringLiteral(
+			"<effect name=\"ghostp17\"><key><attribute name=\"file\" value=\"ghostp17.so\"/></key>"
+			"<ghostp17><state>QUJD</state></ghostp17></effect>");
+		QDomDocument loaded;
+		QVERIFY(loaded.setContent(QStringLiteral("<fxchain numofeffects=\"1\" enabled=\"1\">%1</fxchain>").arg(effectXml)));
+		EffectChain chain{nullptr};
+		chain.loadSettings(loaded.documentElement());
+		QCOMPARE(chain.effects().size(), std::size_t{1});
+		Effect* placeholder = chain.effects().front();
+		QVERIFY(dynamic_cast<DummyEffect*>(placeholder) != nullptr);
+		QVERIFY(placeholder->id() >= 0);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("fxchain"));
+		doc.appendChild(root);
+		chain.saveSettings(doc, root);
+		const QDomElement saved = root.firstChildElement(QStringLiteral("effect"));
+		QVERIFY(!saved.isNull());
+		QCOMPARE(saved.attribute(QStringLiteral("id")), QString::number(placeholder->id()));
+		QCOMPARE(saved.firstChildElement(QStringLiteral("ghostp17"))
+				.firstChildElement(QStringLiteral("state")).text(),
+			QStringLiteral("QUJD"));
+
+		// reopening the saved chain restores the same stable id
+		EffectChain reopened{nullptr};
+		reopened.loadSettings(root);
+		QCOMPARE(reopened.effects().size(), std::size_t{1});
+		QCOMPARE(reopened.effects().front()->id(), placeholder->id());
+	}
+
+	//! new-p17-54: the same through the wrapper path - a device whose plug-in
+	//! binary is missing writes back its preserved XML with its assigned id.
+	void anUnavailableDeviceWithoutAnIdInTheFileKeepsItsAssignedIdOnSave()
+	{
+		EffectChain chain{nullptr};
+		auto* device = new UnavailablePlaceholderEffect(&chain);
+		chain.appendEffect(device);
+
+		QDomDocument file;
+		device->setPreservedPluginData(preservedPlaceholderXml(file));
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("fxchain"));
+		doc.appendChild(root);
+		chain.saveSettings(doc, root);
+
+		const QDomElement saved = root.firstChildElement(QStringLiteral("effect"));
+		QVERIFY(!saved.isNull());
+		QCOMPARE(saved.attribute(QStringLiteral("id")), QString::number(device->id()));
+		QCOMPARE(saved.firstChildElement(QStringLiteral("ghostp17"))
+				.firstChildElement(QStringLiteral("state")).text(),
+			QStringLiteral("QUJD"));
+	}
+
+	//! new-p17-54: a file whose `id` is not a usable number is upgraded the same
+	//! way - the placeholder keeps the id assigned at load and the save writes it.
+	void aPlaceholderWithAnInvalidIdInTheFileKeepsItsAssignedIdOnSave()
+	{
+		const QString effectXml = QStringLiteral(
+			"<effect name=\"ghostp17\" id=\"notanumber\"><key><attribute name=\"file\" value=\"ghostp17.so\"/></key>"
+			"<ghostp17><state>QUJD</state></ghostp17></effect>");
+		QDomDocument loaded;
+		QVERIFY(loaded.setContent(QStringLiteral("<fxchain numofeffects=\"1\" enabled=\"1\">%1</fxchain>").arg(effectXml)));
+		EffectChain chain{nullptr};
+		chain.loadSettings(loaded.documentElement());
+		QCOMPARE(chain.effects().size(), std::size_t{1});
+		Effect* placeholder = chain.effects().front();
+		QVERIFY(dynamic_cast<DummyEffect*>(placeholder) != nullptr);
+		QVERIFY(placeholder->id() >= 0);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("fxchain"));
+		doc.appendChild(root);
+		chain.saveSettings(doc, root);
+		const QDomElement saved = root.firstChildElement(QStringLiteral("effect"));
+		QVERIFY(!saved.isNull());
+		QCOMPARE(saved.attribute(QStringLiteral("id")), QString::number(placeholder->id()));
+	}
+
+	//! new-p17-54 (no collateral damage): a file carrying a valid `id` keeps
+	//! exactly that id on the placeholder and on the save.
+	void aPlaceholderWithAValidIdInTheFileKeepsThatIdOnSave()
+	{
+		const QString effectXml = QStringLiteral(
+			"<effect name=\"ghostp17\" id=\"4242\"><key><attribute name=\"file\" value=\"ghostp17.so\"/></key>"
+			"<ghostp17><state>QUJD</state></ghostp17></effect>");
+		QDomDocument loaded;
+		QVERIFY(loaded.setContent(QStringLiteral("<fxchain numofeffects=\"1\" enabled=\"1\">%1</fxchain>").arg(effectXml)));
+		EffectChain chain{nullptr};
+		chain.loadSettings(loaded.documentElement());
+		QCOMPARE(chain.effects().size(), std::size_t{1});
+		Effect* placeholder = chain.effects().front();
+		QVERIFY(dynamic_cast<DummyEffect*>(placeholder) != nullptr);
+		QCOMPARE(placeholder->id(), 4242);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("fxchain"));
+		doc.appendChild(root);
+		chain.saveSettings(doc, root);
+		const QDomElement saved = root.firstChildElement(QStringLiteral("effect"));
+		QVERIFY(!saved.isNull());
+		QCOMPARE(saved.attribute(QStringLiteral("id")), QStringLiteral("4242"));
+		QCOMPARE(saved.firstChildElement(QStringLiteral("ghostp17"))
+				.firstChildElement(QStringLiteral("state")).text(),
+			QStringLiteral("QUJD"));
 	}
 };
 
