@@ -8892,7 +8892,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Disarm the crash reporter's signal handlers (crashreporter::uninstall): the default disposition is restored for exactly the signals install() claimed, so a crash is no longer reported and the process dies as it would without the reporter. Deletes NOTHING - the report, its directory and the session marker survive, and crash.list_reports still names them. Refuses when it is not armed. Reversible through control.undo, which dispatches crash.enable with the directory captured before the call.",
+      "description": "Disarm the crash reporter's signal handlers (crashreporter::uninstall): the disposition in place before install() is restored for exactly the signals install() claimed (the default disposition where none had been installed), so a crash is no longer reported by this reporter, any pre-existing handler resumes, and the process dies as it would without the reporter. Deletes NOTHING - the report, its directory and the session marker survive, and crash.list_reports still names them. Refuses when it is not armed. Reversible through control.undo, which dispatches crash.enable with the directory captured before the call.",
       "group": "crash",
       "id": "crash.disable",
       "mutating": true,

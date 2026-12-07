@@ -65,6 +65,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -154,6 +155,64 @@ QByteArray slurp(const QString& path)
 	return f.readAll();
 }
 
+// ---- dispositions installed BEFORE the reporter (cluster new-p10-93) ----
+// A host/sanitizer handler the reporter used to shadow on install() and then
+// discard on uninstall(), leaving SIG_DFL behind it.
+void priorHandlerPlain(int) {}
+void priorHandlerPlainOther(int) {}
+void priorHandlerSiginfo(int, siginfo_t*, void*) {}
+void priorHandlerReplacement(int) {}
+
+int s_priorForwardFd = -1;
+void priorHandlerForwarding(int)
+{
+	if (s_priorForwardFd >= 0)
+	{
+		const char marker = 'F';
+		const ssize_t ignored = ::write(s_priorForwardFd, &marker, 1);
+		(void) ignored;
+	}
+}
+
+struct sigaction makePlainAction(sighandler_t handler)
+{
+	struct sigaction action;
+	std::memset(&action, 0, sizeof(action));
+	action.sa_handler = handler;
+	sigemptyset(&action.sa_mask);
+	return action;
+}
+
+struct sigaction makeSiginfoAction()
+{
+	struct sigaction action;
+	std::memset(&action, 0, sizeof(action));
+	action.sa_sigaction = &priorHandlerSiginfo;
+	action.sa_flags = SA_SIGINFO;
+	sigemptyset(&action.sa_mask);
+	return action;
+}
+
+struct sigaction makeIgnoreAction()
+{
+	struct sigaction action;
+	std::memset(&action, 0, sizeof(action));
+	action.sa_handler = SIG_IGN;
+	sigemptyset(&action.sa_mask);
+	return action;
+}
+
+bool queryAction(int sig, struct sigaction& out)
+{
+	std::memset(&out, 0, sizeof(out));
+	return ::sigaction(sig, nullptr, &out) == 0;
+}
+
+void applyAction(int sig, const struct sigaction& action)
+{
+	::sigaction(sig, &action, nullptr);
+}
+
 #endif // !Q_OS_WIN
 
 } // namespace
@@ -225,6 +284,160 @@ private slots:
 			"rollback must restore the earlier SIGSEGV disposition");
 		QVERIFY2(afterBus.sa_handler == originalBus.sa_handler,
 			"the signal whose installation failed must keep its prior disposition");
+	}
+
+	// -----------------------------------------------------------------------
+	// 1b. uninstall() restores the dispositions that were there BEFORE
+	//     install(): a plain handler (with its mask), a SA_SIGINFO handler,
+	//     another plain handler and SIG_IGN each come back exactly - not
+	//     SIG_DFL. A repeat install() while armed must not recapture (it
+	//     would save the reporter's own handler), and a second
+	//     install/uninstall cycle restores the same originals again.
+	// -----------------------------------------------------------------------
+	void uninstall_restores_prior_handlers()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		const std::string workDir = dir.path().toStdString();
+
+		struct sigaction origSegv, origBus, origIll, origAbrt;
+		QVERIFY(queryAction(SIGSEGV, origSegv));
+		QVERIFY(queryAction(SIGBUS, origBus));
+		QVERIFY(queryAction(SIGILL, origIll));
+		QVERIFY(queryAction(SIGABRT, origAbrt));
+		if (isInstalled()) { uninstall(); }
+
+		struct sigaction segv = makePlainAction(&priorHandlerPlain);
+		sigaddset(&segv.sa_mask, SIGTERM);
+		const struct sigaction bus = makePlainAction(&priorHandlerPlainOther);
+		const struct sigaction abrt = makeSiginfoAction();
+		applyAction(SIGSEGV, segv);
+		applyAction(SIGBUS, bus);
+		applyAction(SIGILL, makeIgnoreAction());
+		applyAction(SIGABRT, abrt);
+
+		const bool armed1 = install(workDir) && handlersArmed();
+		const bool armed2 = install(workDir);
+		const bool disarmed1 = uninstall();
+		struct sigaction afterSegv, afterBus, afterIll, afterAbrt;
+		const bool queried1 = queryAction(SIGSEGV, afterSegv) && queryAction(SIGBUS, afterBus)
+			&& queryAction(SIGILL, afterIll) && queryAction(SIGABRT, afterAbrt);
+		const bool rearmed = install(workDir) && handlersArmed();
+		const bool disarmed2 = uninstall();
+		struct sigaction againSegv, againBus, againIll, againAbrt;
+		const bool queried2 = queryAction(SIGSEGV, againSegv) && queryAction(SIGBUS, againBus)
+			&& queryAction(SIGILL, againIll) && queryAction(SIGABRT, againAbrt);
+
+		if (isInstalled()) { uninstall(); }
+		applyAction(SIGSEGV, origSegv);
+		applyAction(SIGBUS, origBus);
+		applyAction(SIGILL, origIll);
+		applyAction(SIGABRT, origAbrt);
+
+		QVERIFY(armed1);
+		QVERIFY(armed2);
+		QVERIFY(disarmed1);
+		QVERIFY(queried1);
+		QVERIFY2(afterSegv.sa_handler == &priorHandlerPlain,
+			"uninstall() must restore the pre-install SIGSEGV handler, not SIG_DFL");
+		QVERIFY2(sigismember(&afterSegv.sa_mask, SIGTERM) == 1,
+			"uninstall() must restore the pre-install SIGSEGV mask too");
+		QVERIFY2(afterBus.sa_handler == &priorHandlerPlainOther,
+			"uninstall() must restore the pre-install SIGBUS handler");
+		QVERIFY2(afterAbrt.sa_sigaction == &priorHandlerSiginfo
+			&& (afterAbrt.sa_flags & SA_SIGINFO) != 0,
+			"uninstall() must restore the pre-install SA_SIGINFO SIGABRT handler with its flag");
+		QVERIFY2(afterIll.sa_handler == SIG_IGN,
+			"uninstall() must restore a pre-install SIG_IGN, not replace it with SIG_DFL");
+		QVERIFY(rearmed);
+		QVERIFY(disarmed2);
+		QVERIFY(queried2);
+		QVERIFY2(againSegv.sa_handler == &priorHandlerPlain && againAbrt.sa_sigaction == &priorHandlerSiginfo,
+			"a second install/uninstall cycle must restore the same original handlers");
+		QVERIFY2(againIll.sa_handler == SIG_IGN,
+			"a second cycle must still restore the original SIG_IGN");
+	}
+
+	// -----------------------------------------------------------------------
+	// 1c. uninstall() removes only what install() put there: a handler some
+	//     other code installed OVER the reporter's while it was armed is
+	//     not this uninstall's to discard - the other signals still get
+	//     their pre-install dispositions back.
+	// -----------------------------------------------------------------------
+	void uninstall_does_not_clobber_replacement_handler()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		const std::string workDir = dir.path().toStdString();
+
+		struct sigaction origSegv, origAbrt;
+		QVERIFY(queryAction(SIGSEGV, origSegv));
+		QVERIFY(queryAction(SIGABRT, origAbrt));
+		if (isInstalled()) { uninstall(); }
+
+		applyAction(SIGSEGV, makePlainAction(&priorHandlerPlain));
+		applyAction(SIGABRT, makePlainAction(&priorHandlerPlainOther));
+		const bool armed = install(workDir) && handlersArmed();
+		applyAction(SIGSEGV, makePlainAction(&priorHandlerReplacement));
+		const bool disarmed = uninstall();
+		struct sigaction afterSegv, afterAbrt;
+		const bool queried = queryAction(SIGSEGV, afterSegv) && queryAction(SIGABRT, afterAbrt);
+
+		if (isInstalled()) { uninstall(); }
+		applyAction(SIGSEGV, origSegv);
+		applyAction(SIGABRT, origAbrt);
+
+		QVERIFY(armed);
+		QVERIFY(disarmed);
+		QVERIFY(queried);
+		QVERIFY2(afterSegv.sa_handler == &priorHandlerReplacement,
+			"uninstall() must leave a handler installed over the reporter's alone");
+		QVERIFY2(afterAbrt.sa_handler == &priorHandlerPlainOther,
+			"uninstall() must still restore signals the reporter still owns");
+	}
+
+	// -----------------------------------------------------------------------
+	// 1d. While installed, a crash is forwarded to the handler that was
+	//     there before install() - after the report is written - and the
+	//     process still dies by the signal. A forked child raises SIGSEGV;
+	//     the prior handler writes one byte to a pipe, which the parent
+	//     reads only after the child is reaped (no sleeps, no races).
+	// -----------------------------------------------------------------------
+	void crash_forwards_to_prior_handler()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		const std::string workDir = dir.path().toStdString();
+
+		struct sigaction origSegv;
+		QVERIFY(queryAction(SIGSEGV, origSegv));
+		if (isInstalled()) { uninstall(); }
+
+		int pipeFds[2] = {-1, -1};
+		const bool piped = ::pipe(pipeFds) == 0
+			&& ::fcntl(pipeFds[0], F_SETFL, O_NONBLOCK) == 0;
+		applyAction(SIGSEGV, makePlainAction(&priorHandlerForwarding));
+		s_priorForwardFd = pipeFds[1];
+		const bool armed = install(workDir) && handlersArmed();
+
+		int diedBy = -2;
+		const bool waited = piped && armed && childRaises(SIGSEGV, &diedBy);
+		char marker = '\0';
+		const ssize_t got = ::read(pipeFds[0], &marker, 1);
+		const bool reported = !slurp(reportPathIn(dir)).isEmpty();
+		::close(pipeFds[0]);
+		::close(pipeFds[1]);
+		s_priorForwardFd = -1;
+		if (isInstalled()) { uninstall(); }
+		applyAction(SIGSEGV, origSegv);
+
+		QVERIFY(piped);
+		QVERIFY(armed);
+		QVERIFY2(waited, "the crashing child hung");
+		QVERIFY2(diedBy == SIGSEGV, "after forwarding, the child must still die by SIGSEGV");
+		QVERIFY2(got == 1 && marker == 'F',
+			"the pre-install SIGSEGV handler must be called while the reporter is installed");
+		QVERIFY2(reported, "the reporter must still write its own report before forwarding");
 	}
 
 	// -----------------------------------------------------------------------

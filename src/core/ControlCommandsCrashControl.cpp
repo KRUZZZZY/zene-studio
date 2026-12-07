@@ -265,8 +265,9 @@ ControlResult handleEnable(const QJsonObject& args)
 		pairedCommandTransaction(before, DisableName, QJsonObject{},
 			QStringLiteral("snapshot: no ProjectJournal checkpoint can hold a signal disposition - the "
 				"reporter is not a JournallingObject and none of this is project state - so the recorded "
-				"inverse is the paired COMMAND crash.disable (applies=command). It restores the default "
-				"disposition for the same signal set; the report directory, the pending report and the "
+				"inverse is the paired COMMAND crash.disable (applies=command). It restores the disposition "
+				"that was in place before crash.enable for the same signal set (the default disposition "
+				"where that was the prior one); the report directory, the pending report and the "
 				"session marker are files and are untouched by either direction")));
 	return ControlResult::success(result);
 }
@@ -375,8 +376,10 @@ void registerCrashControlCommands(ControlRegistry& registry)
 		cmd.group = QStringLiteral("crash");
 		cmd.verb = QStringLiteral("disable");
 		cmd.description = QStringLiteral("Disarm the crash reporter's signal handlers (crashreporter::"
-			"uninstall): the default disposition is restored for exactly the signals install() claimed, "
-			"so a crash is no longer reported and the process dies as it would without the reporter. "
+			"uninstall): the disposition in place before install() is restored for exactly the signals "
+			"install() claimed (the default disposition where none had been installed), so a crash is "
+			"no longer reported by this reporter, any pre-existing handler resumes, and the process "
+			"dies as it would without the reporter. "
 			"Deletes NOTHING - the report, its directory and the session marker survive, and "
 			"crash.list_reports still names them. Refuses when it is not armed. Reversible through "
 			"control.undo, which dispatches crash.enable with the directory captured before the call.");

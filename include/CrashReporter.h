@@ -35,9 +35,12 @@ namespace lmms::crashreporter
 // What this is
 // ---------------------------------------------------------------------------
 // The smallest honest crash reporter: a POSIX signal handler writes ONE
-// bounded text file next to the user's working directory and the process then
-// dies exactly as it would have without us.  The next launch notices the file
-// and offers it to the user, who can attach it to a bug report by hand.
+// bounded text file next to the user's working directory, forwards the crash
+// to the handler that was there before install() (if that was a real handler
+// - SIG_DFL/SIG_IGN have nothing to forward to), and the process then dies
+// exactly as it would have without us when that handler returns.  The next
+// launch notices the file and offers it to the user, who can attach it to a
+// bug report by hand.
 //
 // There is no upload, no socket, no DNS, no telemetry and no network code of
 // any kind in this translation unit.  If it ever needs a network, that is a
@@ -177,8 +180,14 @@ struct CrashInfo
 // Install the handlers.  `workingDirectory` must already exist (the reporter
 // never creates it, so it cannot pre-empt the first-run "create the working
 // directory?" prompt); an fd to it is kept open for the handler.  Safe to call
-// again (re-points the fd).  Returns false if the directory cannot be opened,
-// in which case nothing at all is installed or created.
+// again (re-points the fd; the dispositions saved by the first install are
+// kept, never overwritten with our own handler).  The disposition each
+// signal carried beforehand - a sanitizer's handler, SIG_IGN, SIG_DFL - is
+// saved: the handler forwards crashes to a real prior handler while armed,
+// and uninstall() puts the saved dispositions back.  Returns false if the
+// directory cannot be opened, in which case nothing at all is installed or
+// created; a sigaction() failure part-way rolls the signals already claimed
+// back to their saved dispositions.
 // No-op on Windows.
 bool install(const std::string& workingDirectory);
 
@@ -191,13 +200,21 @@ bool install(const std::string& workingDirectory);
 bool installAlternateStackForCurrentThread();
 
 // --- arming and disarming (crash.enable / crash.disable, board task #643) ---
-// install() is the ARM half and this is its inverse.  It restores the default
-// disposition for exactly the signals install() claimed (one shared list in the
-// .cpp, so the two directions cannot drift), drops the report-directory fd, and
-// leaves s_installed false.  It does NOT delete anything and does NOT touch the
-// remembered directory - so crash.enable can re-arm to the same place with no
-// arguments.  The handler's alternate stack stays registered and is inert once
-// no handler is installed with SA_ONSTACK.
+// install() is the ARM half and this is its inverse.  It restores, for exactly
+// the signals install() claimed (one shared list in the .cpp, so the two
+// directions cannot drift), the disposition install() saved - so a handler
+// the host process had installed before us (a sanitizer's, say) is back in
+// place, not discarded for SIG_DFL, and its mask/flags come back with it.
+// A signal somebody else has since replaced ours on is left alone:
+// uninstall() removes only what install() put there.  It drops the
+// report-directory fd and leaves s_installed false.  It does NOT delete
+// anything and does NOT touch the remembered directory - so crash.enable
+// can re-arm to the same place with no arguments (re-saving the restored
+// dispositions as the new prior ones).  The handler's alternate stack stays
+// registered and is inert once no handler is installed with SA_ONSTACK.
+// While armed, a crash is forwarded to the saved handler after the report
+// is written (see the top of this header); a saved SIG_DFL/SIG_IGN has no
+// handler to forward to, and the reporter then dies by the signal as before.
 //
 // Returns false when the reporter was not installed: that is not a state
 // change, and the caller says so rather than reporting a success.

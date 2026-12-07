@@ -203,9 +203,15 @@ One `volatile sig_atomic_t` guard. A second entry finds the guard set, refuses
 to write, and goes straight to re-raise — no recursion, no hang, no extra
 syscalls. The signal being handled is also masked for the handler's duration, so
 the *same* signal cannot re-enter; a *different* signal can, and the guard
-catches it. The handler then always restores the default disposition, unblocks
-the signal and re-raises it, so the process **still dies by the signal** exactly
-as it would have without the reporter (verified: exit status 139 for SIGSEGV).
+catches it. After writing, the handler forwards the crash to the handler that
+was in place before `install()` claimed the signal, if that was a real handler
+(a host's or a sanitizer's), with its original siginfo/context; a prior handler
+that terminates the process ends it there. The handler then restores the default
+disposition, unblocks the signal and re-raises it, so the process **still dies
+by the signal** exactly as it would have without the reporter (verified: exit
+status 139 for SIGSEGV). `uninstall()` restores the saved pre-`install()`
+dispositions (leaving a handler someone installed over the reporter's alone),
+so disabling the reporter hands the signal back to its original owner.
 
 ### 2.5 Files, lifecycle, and the offer
 

@@ -103,9 +103,72 @@ alignas(16) thread_local char s_altStack[32 * 1024];
 bool s_installed = false;
 constexpr int kCrashSignalCount = 5;
 
+// The dispositions that were in place BEFORE install() claimed each signal
+// (indexed like handlerSignals()' list), and how many of them are saved.
+// Written on the main thread by install(), read back by uninstall() to put
+// the host's own handlers - a sanitizer's, say - back exactly instead of
+// discarding them for SIG_DFL.  Only the first s_previousCount entries (the
+// count at the successful install) are meaningful.
+struct sigaction s_previous[kCrashSignalCount];
+int s_previousCount = 0;
+
+// Handler-visible mirrors of the saved handlers: the handler forwards a
+// crash to the handler install() displaced, and it may only load lock-free
+// atomics while doing so.  s_previous above keeps the full struct (mask
+// included) for uninstall(); these two arrays are its address/flags half,
+// published per signal by install() and cleared by uninstall().
+std::atomic<uintptr_t> s_previousHandler[kCrashSignalCount];
+std::atomic<int> s_previousFlags[kCrashSignalCount];
+// Claimed while a crash is being forwarded, so a prior handler that raises
+// again (abort() on its way out) neither rewrites the report nor forwards
+// a second time.  Cleared by install()/uninstall(); a prior handler is a
+// crash handler - it terminates the process, or we do, just below.
+std::atomic<int> s_forwarding{0};
+
 // The directory the public, main-thread API uses.  The handler does not read
 // this; it only uses s_dirFd.
 std::string s_dir;
+
+// handlerSignals() is defined below with the other main-thread helpers; the
+// handler's forwarding step reads the same one list.
+const int* handlerSignals(int& count);
+void zeneCrashSignalHandler(int signum, siginfo_t* info, void* context);
+
+int previousIndexForSignal(int signum, const int* signals, int count)
+{
+	for (int i = 0; i < count; ++i)
+	{
+		if (signals[i] == signum) { return i; }
+	}
+	return -1;
+}
+
+// Forward a crash, after our report, to the real handler install() displaced
+// for this signal - called with the ORIGINAL siginfo/context, in whatever
+// convention (SA_SIGINFO or plain) that handler registered.  No handler, a
+// SIG_DFL/SIG_IGN disposition (addresses 0/1), and our own handler are not
+// forwarded to: the die-by-signal path in the handler below is then exactly
+// the pre-reporter behaviour.  A prior handler that returns falls through
+// to that same path, so this handler never returns into a corrupt frame.
+void forwardToPreviousHandler(int signum, siginfo_t* info, void* context)
+{
+	if (s_forwarding.exchange(1) != 0) { return; }
+	int count = 0;
+	const int* signals = handlerSignals(count);
+	const int index = previousIndexForSignal(signum, signals, count);
+	if (index < 0 || index >= s_previousCount) { return; }
+	const uintptr_t previous = s_previousHandler[index].load(std::memory_order_relaxed);
+	if (previous <= 1
+		|| previous == reinterpret_cast<uintptr_t>(&zeneCrashSignalHandler)) { return; }
+	if ((s_previousFlags[index].load(std::memory_order_relaxed) & SA_SIGINFO) != 0)
+	{
+		using SiginfoHandler = void (*)(int, siginfo_t*, void*);
+		reinterpret_cast<SiginfoHandler>(previous)(signum, info, context);
+		return;
+	}
+	using PlainHandler = void (*)(int);
+	reinterpret_cast<PlainHandler>(previous)(signum);
+}
 
 // ---- the signal handler ----
 // Calls only async-signal-safe entry points: openat, write, close, sigaction,
@@ -144,7 +207,19 @@ void zeneCrashSignalHandler(int signum, siginfo_t* info, void* context)
 	ci.processId = static_cast<unsigned long long>(::getpid());
 	ci.unixTime = static_cast<unsigned long long>(::time(nullptr));
 
-	writeReportIfIdle(ci);
+	// A nested entry from inside forwardToPreviousHandler() (the prior
+	// handler raising the signal again on its way out) must not overwrite
+	// this report or forward a second time; it falls through to die.
+	if (s_forwarding.load(std::memory_order_relaxed) == 0)
+	{
+		writeReportIfIdle(ci);
+	}
+
+	// The handler that was here before install() gets the crash too, with
+	// its original siginfo/context (forwardToPreviousHandler).  One that
+	// terminates the process ends it there; one that returns is followed
+	// by the die path below.
+	forwardToPreviousHandler(signum, info, context);
 
 	// Die exactly the way this process would have died without the reporter:
 	// restore the default disposition, unblock the signal and re-raise it, so
@@ -315,29 +390,46 @@ bool install(const std::string& workingDirectory)
 
 	int count = 0;
 	const int* signals = handlerSignals(count);
-	struct sigaction previous[kCrashSignalCount];
+	s_forwarding.store(0, std::memory_order_relaxed);
 	for (int i = 0; i < count; ++i)
 	{
-		if (sigaction(signals[i], &sa, &previous[i]) != 0)
+		// Save the displaced disposition in s_previous, not a local: this is
+		// what uninstall() restores, and (via the atomics) what the handler
+		// forwards to.  A repeat install() never reaches here (s_installed
+		// returned above), so it cannot recapture our own handler over the
+		// host's.
+		if (sigaction(signals[i], &sa, &s_previous[i]) != 0)
 		{
 			for (int rollback = i; rollback > 0; --rollback)
 			{
-				sigaction(signals[rollback - 1], &previous[rollback - 1], nullptr);
+				sigaction(signals[rollback - 1], &s_previous[rollback - 1], nullptr);
+				s_previousHandler[rollback - 1].store(0, std::memory_order_relaxed);
+				s_previousFlags[rollback - 1].store(0, std::memory_order_relaxed);
 			}
+			s_previousCount = 0;
 			if (const int fd = s_dirFd.exchange(-1); fd >= 0) { ::close(fd); }
 			return false;
 		}
+		s_previousHandler[i].store(
+			reinterpret_cast<uintptr_t>(s_previous[i].sa_handler), std::memory_order_relaxed);
+		s_previousFlags[i].store(s_previous[i].sa_flags, std::memory_order_relaxed);
 	}
 
+	s_previousCount = count;
 	s_installed = true;
 	return true;
 }
 
-/*! Restore the default disposition for exactly the signals install() claimed
- *  (one shared list: handlerSignals), drop the report-directory fd and clear
- *  s_installed. It deletes nothing and keeps the remembered directory, so
- *  crash.enable re-arms to the same place. See include/CrashReporter.h for the
- *  full statement of what "disarmed" does and does not mean.
+/*! Restore, for exactly the signals install() claimed (one shared list:
+ *  handlerSignals), the disposition that was there before install() - the
+ *  one saved in s_previous - then drop the report-directory fd and clear
+ *  s_installed.  A signal whose current disposition no longer names our
+ *  handler was replaced by somebody else while we were armed; theirs stays
+ *  (uninstall() removes only what install() put there).  It deletes nothing
+ *  and keeps the remembered directory, so crash.enable re-arms to the same
+ *  place - and re-saves the just-restored dispositions as it does.  See
+ *  include/CrashReporter.h for the full statement of what "disarmed" does
+ *  and does not mean.
  */
 bool uninstall()
 {
@@ -352,9 +444,17 @@ bool uninstall()
 	const int* signals = handlerSignals(count);
 	for (int i = 0; i < count; ++i)
 	{
-		sigaction(signals[i], &dfl, nullptr);
+		struct sigaction current;
+		std::memset(&current, 0, sizeof(current));
+		if (sigaction(signals[i], nullptr, &current) != 0
+			|| current.sa_sigaction != &zeneCrashSignalHandler) { continue; }
+		sigaction(signals[i], i < s_previousCount ? &s_previous[i] : &dfl, nullptr);
+		s_previousHandler[i].store(0, std::memory_order_relaxed);
+		s_previousFlags[i].store(0, std::memory_order_relaxed);
 	}
 
+	s_previousCount = 0;
+	s_forwarding.store(0, std::memory_order_relaxed);
 	if (const int old = s_dirFd.exchange(-1); old >= 0) { ::close(old); }
 	s_installed = false;
 	return true;
