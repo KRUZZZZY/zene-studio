@@ -57,20 +57,23 @@ void PhaseScopeTap::push(int index, const SampleFrame* frames, f_cnt_t count) no
 	if (m_writing.exchange(true, std::memory_order_acquire)) { return; }
 	const bool fresh = m_applied.load(std::memory_order_relaxed) != state;
 	const std::uint64_t head = fresh ? 0 : m_head.load(std::memory_order_relaxed);
+	// A push larger than the ring keeps only its newest Capacity frames - the ring holds no more - but every
+	// frame it was given counts: the head is the number of frames pushed, and each kept frame sits at the ring
+	// position that count gives it, so written() and latest() agree on where the ring ends.
 	const f_cnt_t first = count > Capacity ? count - Capacity : 0;
 	// Bracket every write with an odd generation and back to even (a seqlock), so a reader refuses a copy
 	// if any push changes the slots it sampled.
 	m_generation.fetch_add(1, std::memory_order_relaxed);
 	// Announced before the slots change (the seqlock shape: store, release fence, then the writes).
-	m_reserved.store(head + (count - first), std::memory_order_relaxed);
+	m_reserved.store(head + count, std::memory_order_relaxed);
 	std::atomic_thread_fence(std::memory_order_release);
 	for (f_cnt_t i = first; i < count; ++i)
 	{
-		const std::uint64_t slot = (head + i - first) & Mask;
+		const std::uint64_t slot = (head + i) & Mask;
 		m_left[slot].store(frames[i][0], std::memory_order_relaxed);
 		m_right[slot].store(frames[i][1], std::memory_order_relaxed);
 	}
-	m_head.store(head + (count - first), std::memory_order_release);
+	m_head.store(head + count, std::memory_order_release);
 	// latest() and written() only read a generation whose reset and first write are both complete.
 	if (fresh) { m_applied.store(state, std::memory_order_release); }
 	m_generation.fetch_add(1, std::memory_order_release);

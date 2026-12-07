@@ -166,6 +166,62 @@ private slots:
 		QVERIFY(!tap().latest(left.data(), right.data(), PhaseScopeTap::Capacity + 1));  // beyond the ring
 	}
 
+	//! cluster new-p15-149 (BUG 5): a push larger than the ring keeps only its newest Capacity frames - right
+	//! for the ring - and still counts every frame it was given, as written() promises: "frames pushed since
+	//! the channel was chosen" (PhaseScopeTap.h:96-97).
+	void anOversizedPushCountsEveryFrameItWasGiven()
+	{
+		tap().setChannel(3);
+		const auto count = static_cast<f_cnt_t>(PhaseScopeTap::Capacity) + 904;  // 5000: the finding's push
+		const auto frames = ramp(0.f, count);
+		tap().push(3, frames.data(), count);
+		QCOMPARE(tap().written(), count);  // 5000, not the 4096 the ring could hold
+		std::vector<float> left(PhaseScopeTap::Capacity);
+		std::vector<float> right(PhaseScopeTap::Capacity);
+		QVERIFY(tap().latest(left.data(), right.data(), left.size()));
+		// The newest Capacity frames are the ones kept, at the ring positions their own count gives them:
+		// frames 904..4999 of the push.
+		QCOMPARE(left.front(), static_cast<float>(count - PhaseScopeTap::Capacity));
+		QCOMPARE(left.back(), static_cast<float>(count - 1));
+		QCOMPARE(right.front(), -static_cast<float>(count - PhaseScopeTap::Capacity));
+		QCOMPARE(right.back(), -static_cast<float>(count - 1));
+	}
+
+	//! The frames an oversized push used to drop stay missing from every count after it (the finding's "later
+	//! counts remain short by 904"); a channel change after one starts again from zero.
+	void anOversizedPushLeavesTheLaterCountsExact()
+	{
+		tap().setChannel(2);
+		const auto big = static_cast<f_cnt_t>(PhaseScopeTap::Capacity) + 100;
+		const auto first = ramp(0.f, big);
+		tap().push(2, first.data(), big);
+		const auto more = ramp(9000.f, 128);
+		tap().push(2, more.data(), static_cast<f_cnt_t>(more.size()));
+		QCOMPARE(tap().written(), big + more.size());  // 4324, not 4224: the 100 dropped frames still count
+		std::vector<float> left(128);
+		std::vector<float> right(128);
+		QVERIFY(tap().latest(left.data(), right.data(), left.size()));
+		QCOMPARE(left.front(), 9000.f);
+		QCOMPARE(left.back(), 9127.f);
+		tap().setChannel(5);
+		QCOMPARE(tap().written(), std::uint64_t{0});  // nothing has been fed to the new channel yet
+		const auto fresh = ramp(1.f, 64);
+		tap().push(5, fresh.data(), 64);
+		QCOMPARE(tap().written(), std::uint64_t{64});
+	}
+
+	//! The oversized path is the same loop over more frames, not a second one: still nothing allocated.
+	void anOversizedPushAllocatesNothing()
+	{
+		const auto frames = ramp(1.f, static_cast<std::size_t>(PhaseScopeTap::Capacity) + 1);
+		tap().setChannel(6);
+		test::resetAllocationCount();
+		test::tlCountAllocations = true;
+		tap().push(6, frames.data(), static_cast<f_cnt_t>(frames.size()));
+		test::tlCountAllocations = false;
+		QCOMPARE(test::tlAllocationCount, std::uint64_t{0});
+	}
+
 	void choosingAnotherChannelForgetsTheOld()
 	{
 		tap().setChannel(1);
