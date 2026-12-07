@@ -197,6 +197,39 @@ Gates and main binary:
   (`submit_check.py`) result is recorded in the session log for this run; any `?`
   items it raises are answered by the evidence in the sections above.
 
+Explicit answers to the completion check's ASK items:
+
+1. Red/green: with the product patch reverted (`git apply -R .../logs/fix.patch`,
+   exit 0, then rebuild exit 0) the test fails, `ctest` exit 8, failing assertion
+   `!reclaimTimerActiveAtDestroyed` at
+   `tests/src/core/GranularPitchShifterRealtimeTest.cpp:414`
+   (`test-4-red-without-fix.log`, and identically `test-1-red.log` before the fix);
+   with the patch restored the same `ctest` exits 0 (`test-5-green-restored.log`,
+   `test-2-green.log`). The proof manifest's `red_exit` is 8 and `green_exit` is 0.
+2. Determinism: no wall-clock timing, sleeps, event-loop pumping or racing threads.
+   The seam is Qt's documented ordering that `QObject::destroyed()` is emitted before
+   child objects are destroyed (Qt 6.12 and Qt 5.15 `qobject.html`, URLs in the
+   regression-test section), read through a `QPointer<QTimer>` guard at
+   `GranularPitchShifterRealtimeTest.cpp:391-416`; the retired-buffer state is built
+   with two hand-rendered blocks and a synchronous `unique_ptr::reset()`.
+3. Cause/completeness: the one-line `stop()` sits at the top of the destructor,
+   before the prepared-buffer delete and retired-buffer reclaim it must precede
+   (`GranularPitchShifterEffect.cpp:95-97`). The class's only timer (created/started
+   at `:82-89`, member at `GranularPitchShifterEffect.h:184`) is the one stopped;
+   the other reclaim callers (`sampleRateNeedsUpdate()` `:296`, timer tick
+   `:358-363`) run only while the effect is alive and are unchanged. The sibling
+   destructor pattern in `src/core/ControllerScript.cpp:223-227` was checked.
+4. Collateral damage: no header, save format, project-loading, undo, GUI or command
+   change, and no limit or check was added (the `nullptr` guard only covers a timer
+   pointer that was never assigned), so no legitimate caller can be rejected and no
+   saved-data path changes. The pre-existing handoff/reclamation cases in the same
+   binary pass with the fix (family run `ctest -R Granular` exit 0,
+   `test-3-family.log`); old projects therefore load and render as before.
+5. ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable — the verdict is FIXED
+   (REAL). The defect shown by the red run is that the timer was still active after
+   the destructor body freed the buffers (`GranularPitchShifterEffect.cpp:93-97`
+   pre-fix, versus the stopped timer at `:95` post-fix).
+
 ## Other findings
 
 None noticed in the touched paths.
