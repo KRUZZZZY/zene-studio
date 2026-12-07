@@ -464,12 +464,17 @@ void Mixer::applyAdditiveSolo()
 	// when the last solo goes.
 	std::vector<MixerChannel*> soloed;
 	// Luna cluster 1523: a channel solo now owns the mute state.
+	// cluster new-p15-130: a group solo owned it until now, so restore its
+	// saved mutes before activateSolo() overwrites them (toggledSolo()
+	// already ended the group solo on the way here; this covers the direct
+	// callers such as Mixer::deleteChannel).
+	const bool groupSoloActive = m_soloingGroup != nullptr;
 	m_soloingGroup = nullptr;
 	for (MixerChannel* channel : m_mixerChannels)
 	{
 		if (channel->m_soloModel.value()) { soloed.push_back(channel); }
 	}
-	if (m_lastSoloed != -1) { deactivateSolo(); }
+	if (m_lastSoloed != -1 || groupSoloActive) { deactivateSolo(); }
 	if (soloed.empty())
 	{
 		m_lastSoloed = -1;

@@ -1214,7 +1214,16 @@ void Mixer::toggledSolo()
 	int soloedChan = -1;
 	bool resetSolo = m_lastSoloed != -1;
 	// Luna cluster 1523: a channel solo now owns the mute state.
-	m_soloingGroup = nullptr;
+	// cluster new-p15-130: end (and restore) the group solo first. Clearing
+	// the pointer alone left activateSolo() below to overwrite
+	// m_muteBeforeSolo with the group-solo-muted state, so clearing this
+	// channel solo kept the channels the group solo had muted muted (and a
+	// force-unmuted member unmuted) with no solo left to restore them.
+	if (m_soloingGroup != nullptr)
+	{
+		m_soloingGroup = nullptr;
+		deactivateSolo();
+	}
 	// 0.5.0 L08 (MX-029): additive solo keeps the earlier solos (MixerStrip.cpp).
 	if (mixerstrip::additiveSolo()) { applyAdditiveSolo(); return; }
 	//untoggle if lastsoloed is entered
@@ -1416,6 +1425,17 @@ void Mixer::applyGroupSolo(VcaGroup* group, bool soloed)
 		{
 			other->soloModel()->setValue(false);
 		}
+	}
+
+	// cluster new-p15-130 (the reverse switch): a channel solo owns the mute
+	// state here, and activateSolo() would overwrite its saved pre-solo
+	// mutes with the channel-solo-muted state. Restore first, exactly as a
+	// channel solo taking over from a group solo does in toggledSolo(). The
+	// same-group re-entry case (m_soloingGroup == group) is restored too.
+	if (m_lastSoloed != -1 || m_soloingGroup == group)
+	{
+		deactivateSolo();
+		m_lastSoloed = -1;
 	}
 
 	activateSolo();

@@ -73,6 +73,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "MixerStrip.h"
 #include "SampleFrame.h"
 #include "VcaGroup.h"
 
@@ -330,6 +331,37 @@ VcaGroup* makeGroup(Mixer* mixer, const std::vector<int>& members,
 		}
 	}
 	return group;
+}
+
+//! The pre-solo mute pattern the solo-switching tests start from, indexed by
+//! channel (master unused): channel 1 (a non-member) and channel 6 (a member)
+//! muted, every other channel audible. A member is included so a snapshot
+//! taken mid-solo (when the member has been force-unmuted) is caught too.
+const bool kPreSoloMutes[kChannels] = {false, true, false, false, false, false, true, false, false};
+
+void applyPreSoloMutes(Mixer* mixer)
+{
+	for (int ch = 1; ch < kChannels; ++ch)
+	{
+		mixer->mixerChannel(ch)->m_muteModel.setValue(kPreSoloMutes[ch]);
+	}
+}
+
+//! Empty when every channel's mute equals the pre-solo pattern; else a list of
+//! the channels that differ, so a failure names the stolen mutes.
+QString preSoloMuteMismatch(Mixer* mixer)
+{
+	QString mismatch;
+	for (int ch = 1; ch < kChannels; ++ch)
+	{
+		if (mixer->mixerChannel(ch)->m_muteModel.value() != kPreSoloMutes[ch])
+		{
+			mismatch += QStringLiteral(" ch%1(muted=%2,want=%3)")
+				.arg(ch).arg(mixer->mixerChannel(ch)->m_muteModel.value() ? 1 : 0)
+				.arg(kPreSoloMutes[ch] ? 1 : 0);
+		}
+	}
+	return mismatch;
 }
 
 //! The pre-#622 project shape the D1 harness uses: <mixerchannel> with
@@ -848,6 +880,109 @@ private slots:
 					.arg(ch)));
 		}
 		evidence(QStringLiteral("solo_link_off_cleared members_restored=1"));
+	}
+
+	//! cluster new-p15-130: soloing a group saved every channel's pre-solo mute
+	//! in m_muteBeforeSolo; soloing a channel then cleared m_soloingGroup
+	//! WITHOUT restoring, so the channel solo's activateSolo() overwrote the
+	//! snapshot with the group-solo-muted state. Clearing the channel solo
+	//! then left the group-muted channels muted (and the force-unmuted member
+	//! unmuted) with no solo left to restore them.
+	void groupSoloThenChannelSoloRestoresPreSoloMutes()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, kMembers);
+		QVERIFY(group != nullptr);
+		mixerstrip::setAdditiveSolo(false);
+		mixer->toggledSolo(); // normalise the mixer's single-solo latch
+		applyPreSoloMutes(mixer);
+
+		group->soloModel()->setValue(true);
+		QVERIFY2(mixer->mixerChannel(3)->m_muteModel.value(),
+			"non-member 3 was not muted by the group solo");
+		QVERIFY2(!mixer->mixerChannel(2)->m_muteModel.value(),
+			"member 2 is not audible while the group is soloed");
+
+		mixer->mixerChannel(3)->m_soloModel.setValue(true);
+		QVERIFY2(!mixer->mixerChannel(3)->m_muteModel.value(),
+			"the soloed channel 3 is muted");
+		QVERIFY2(mixer->mixerChannel(2)->m_muteModel.value(),
+			"member 2 stayed audible under the channel solo");
+
+		mixer->mixerChannel(3)->m_soloModel.setValue(false);
+		const QString mismatch = preSoloMuteMismatch(mixer);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(QStringLiteral(
+			"group solo -> channel solo -> clear did not restore the pre-solo mutes:%1")
+			.arg(mismatch)));
+		evidence(QStringLiteral("group_then_channel_solo pre_solo_mutes_restored=1"));
+	}
+
+	//! The additive sibling of the same switch (Mixer::applyAdditiveSolo): the
+	//! channel solo takes over from the group solo the same way, so the group
+	//! solo's saved mutes must survive it too.
+	void groupSoloThenAdditiveChannelSoloRestoresPreSoloMutes()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, kMembers);
+		QVERIFY(group != nullptr);
+		mixerstrip::setAdditiveSolo(false);
+		mixer->toggledSolo(); // normalise the mixer's single-solo latch
+		applyPreSoloMutes(mixer);
+
+		group->soloModel()->setValue(true);
+		QVERIFY2(mixer->mixerChannel(3)->m_muteModel.value(),
+			"non-member 3 was not muted by the group solo");
+
+		mixerstrip::setAdditiveSolo(true);
+		mixer->mixerChannel(3)->m_soloModel.setValue(true);
+		QVERIFY2(!mixer->mixerChannel(3)->m_muteModel.value(),
+			"the soloed channel 3 is muted");
+		mixer->mixerChannel(3)->m_soloModel.setValue(false);
+		mixerstrip::setAdditiveSolo(false);
+
+		const QString mismatch = preSoloMuteMismatch(mixer);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(QStringLiteral(
+			"group solo -> additive channel solo -> clear did not restore the pre-solo mutes:%1")
+			.arg(mismatch)));
+		evidence(QStringLiteral("group_then_additive_solo pre_solo_mutes_restored=1"));
+	}
+
+	//! The reverse switch has the same shape: a channel solo saved the
+	//! pre-solo mutes, then a group solo's activateSolo() overwrote them with
+	//! the channel-solo-muted state, so clearing the group solo left every
+	//! channel the channel solo had muted still muted.
+	void channelSoloThenGroupSoloRestoresPreSoloMutes()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, kMembers);
+		QVERIFY(group != nullptr);
+		mixerstrip::setAdditiveSolo(false);
+		mixer->toggledSolo(); // normalise the mixer's single-solo latch
+		applyPreSoloMutes(mixer);
+
+		mixer->mixerChannel(3)->m_soloModel.setValue(true);
+		QVERIFY2(!mixer->mixerChannel(3)->m_muteModel.value(),
+			"the soloed channel 3 is muted");
+		QVERIFY2(mixer->mixerChannel(2)->m_muteModel.value(),
+			"channel 2 was not muted by the channel solo");
+
+		group->soloModel()->setValue(true);
+		QVERIFY2(!mixer->mixerChannel(2)->m_muteModel.value(),
+			"member 2 is not audible while the group is soloed");
+		QVERIFY2(mixer->mixerChannel(3)->m_muteModel.value(),
+			"non-member 3 is audible while the group is soloed");
+
+		group->soloModel()->setValue(false);
+		// Leave no solo flag behind for the next test's graph.
+		mixer->mixerChannel(3)->m_soloModel.setValue(false);
+		const QString mismatch = preSoloMuteMismatch(mixer);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(QStringLiteral(
+			"channel solo -> group solo -> clear did not restore the pre-solo mutes:%1")
+			.arg(mismatch)));
+		evidence(QStringLiteral("channel_then_group_solo pre_solo_mutes_restored=1"));
 	}
 
 	// -- 4. persistence -------------------------------------------------------
