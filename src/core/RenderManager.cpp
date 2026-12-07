@@ -58,7 +58,7 @@ void RenderManager::abortProcessing()
 		m_activeRenderer->abortProcessing();
 	}
 	restoreMutedState();
-	endStemExport();
+	endTrackExport();
 }
 
 // Called to render each new track when rendering tracks individually.
@@ -82,7 +82,7 @@ void RenderManager::renderNextTrack()
 	{
 		// nothing left to render
 		restoreMutedState();
-		endStemExport();
+		endTrackExport();
 		emit finished();
 		return;
 	}
@@ -164,25 +164,24 @@ void RenderManager::renderTracks()
 	m_tracksToRender = m_unmuted;
 
 	// Every file is rendered to the length of the whole song, not to the length of
-	// the one track left unmuted for it (see freezeProjectLength).
-	if (!m_unmuted.empty()) { freezeProjectLength(); }
+	// the one track left unmuted for it.
+	if (!m_unmuted.empty()) { prepareTrackExportLength(true); }
 
 	renderNextTrack();
 }
 
-// Nothing is muted yet, so Song::length() is the whole-project length -- the length
-// the mix renders to. Pin it as the export length: the per-track mute pass in
-// renderNextTrack() would otherwise shrink `updateLength()` to the single track being
-// rendered. Undone by endStemExport().
-void RenderManager::freezeProjectLength()
+// Compute the whole-project length before isolating tracks. For aligned exports,
+// pin it so the subsequent mute passes do not shorten it. Unaligned stems use
+// the length derived from each isolated track.
+void RenderManager::prepareTrackExportLength(bool alignToProjectLength)
 {
 	auto* song = Engine::getSong();
 	song->updateLength();
 	m_stemLengthBars = song->length();
-	if (m_stemLengthBars > 0)
+	if (!alignToProjectLength || m_stemLengthBars > 0)
 	{
-		song->setExportLengthOverrideBars(m_stemLengthBars);
-		m_lengthFrozen = true;
+		m_savedExportLengthOverrideBars = song->exportLengthOverrideBars();
+		song->setExportLengthOverrideBars(alignToProjectLength ? m_stemLengthBars : 0);
 	}
 }
 
@@ -200,7 +199,7 @@ void RenderManager::exportStems(const StemExportOptions& options)
 		return;
 	}
 
-	freezeProjectLength();
+	prepareTrackExportLength(m_stemOptions.alignToProjectLength);
 
 	m_exportingStems = true;
 	m_stemTotal = static_cast<int>(m_unmuted.size());
@@ -211,27 +210,27 @@ void RenderManager::exportStems(const StemExportOptions& options)
 	m_tracksToRender.assign(m_unmuted.rbegin(), m_unmuted.rend());
 
 	auto* song = Engine::getSong();
-	if (!m_stemOptions.alignToProjectLength)
-	{
-		song->setExportLengthOverrideBars(0);
-		m_lengthFrozen = false;
-	}
+	m_savedExportTailBars = song->exportTailBars();
 	song->setExportTailBars(std::max(m_stemOptions.tailBars, 0));
 
 	renderNextTrack();
 }
 
-// Put the Song's render-length settings back to the whole-project defaults.
-void RenderManager::endStemExport()
+void RenderManager::endTrackExport()
 {
-	if (!m_exportingStems && !m_lengthFrozen) { return; }
-
 	m_exportingStems = false;
-	m_lengthFrozen = false;
 
 	auto* song = Engine::getSong();
-	song->setExportLengthOverrideBars(0);
-	song->setExportTailBars(1);
+	if (m_savedExportLengthOverrideBars)
+	{
+		song->setExportLengthOverrideBars(*m_savedExportLengthOverrideBars);
+		m_savedExportLengthOverrideBars.reset();
+	}
+	if (m_savedExportTailBars)
+	{
+		song->setExportTailBars(*m_savedExportTailBars);
+		m_savedExportTailBars.reset();
+	}
 }
 
 

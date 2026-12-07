@@ -27,6 +27,7 @@
 #define LMMS_RENDER_MANAGER_H
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <QPointer>
@@ -133,8 +134,8 @@ private:
 	void restoreMutedState();
 	Track* popNextLiveTrack();
 	void collectTracksToRender();
-	void freezeProjectLength();
-	void endStemExport();
+	void prepareTrackExportLength(bool alignToProjectLength);
+	void endTrackExport();
 
 	void render( QString outputPath );
 
@@ -164,10 +165,12 @@ private:
 	StemExportOptions m_stemOptions;
 	bool m_exportingStems = false;
 	int m_stemLengthBars = 0;
-	//! The Song's export-length override is set by this manager and must be put back.
-	bool m_lengthFrozen = false;
 	int m_stemTotal = 0;
 	int m_stemsRendered = 0;
+
+	// Each saved setting is present only while this manager overrides it.
+	std::optional<int> m_savedExportLengthOverrideBars;
+	std::optional<int> m_savedExportTailBars;
 } ;
 
 
