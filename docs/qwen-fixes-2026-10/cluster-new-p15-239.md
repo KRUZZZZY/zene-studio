@@ -117,6 +117,8 @@ new-p15-239) in the same commit; the file ends with a newline.
 - Collateral: no saved-format, protocol or command change; severed save/load skips ports only when there is no owning effect left; no new limit rejects any legitimate caller.
 - Realtime/undo/commands: no audio-thread allocation/lock/log/wait added (atomic load/store only); no undo step or control command touched.
 - Registration/gates: `tests/upstream-modifications.txt` entries added for all five changed files; `feature_check.py` EXIT=0 (`gates-2.log`, all PASS); `zene` rebuilt with the header change.
+- Determinism: the test uses no wall-clock timing, sleeps or threads and no client process; its seam is the explicit destruction order (`ports.reset()` while the plug-in is held in a `QSharedPointer`, declaration order ports-then-plug-in) plus the fails-closed `AudioPortsControllerHandle` detection, and the handshake state is injected directly (`m_failed = false`).
+- ALREADY-FIXED/FALSE-POSITIVE evidence item: not applicable - the verdict is FIXED, with the pre-fix dangling-pointer evidence cited at the top of this report.
 - GUI harness/screenshot: no file under `src/gui/` changed (the dialog file itself is untouched; the fix is in the remote-plug-in lifetime layer), so no GUI screenshot entry point applies. State-sequence manifest: no file matching `Song*`, `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*` changed.
 
 ## Other findings
