@@ -35,39 +35,42 @@ Fix (all in `src/core/ControlCommandsMixerSurround.cpp`):
   changed on the audio/render path (command handler only).
 
 Regression test:
-- `tests/src/core/SurroundTest.cpp` slot
-  `aZeroDownmixGainReplaysThroughItsInverse` (declaration), defined in the
-  registered companion `tests/src/core/SurroundZeroDownmixTest.h` (split to
-  keep SurroundTest.cpp at the 500-code-line ratchet; one pre-existing tiny
-  slot, `aValidFormatRejectsANullOutput`, moved there with its assertion
-  unchanged). The test loads a zero-gain downmix through
+- Standalone binary `tests/src/core/SurroundDownmixZeroGainTest.cpp`, slot
+  `aZeroDownmixGainReplaysThroughItsInverse`, registered in
+  `tests/CMakeLists.txt` (LMMS_TESTS list and the offscreen-properties list)
+  and in `tests/fork-sources.txt` / `tests/all-sources.txt`. It is a
+  separate binary so `tests/src/core/SurroundTest.cpp` stays byte-identical
+  to base `8e48d6bd35` (`git diff 8e48d6bd35 -- tests/src/core/SurroundTest.cpp`
+  is empty): round 1 had moved one pre-existing slot's assertion out of that
+  file to satisfy the 500-code-line ratchet, which the external weakening
+  check rightly flagged; the assertion is back in place and the regression
+  lives in its own file instead. The test loads a zero-gain downmix through
   `surround::loadMixer`, moves away via `mixer.downmix_options`, replays the
   recorded transaction inverse from `ControlRegistry::lastTransaction()`,
   and requires exact state equality with the zero options; it also
   checks -144 dB directly yields zero and -200 dB is still `InvalidArgs`.
 
-Commands run (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-31.r1/logs/):
-- RED build: `cmake --build build --target SurroundTest -j4` > build-2.log — EXIT=0
-- RED test: `ctest -R SurroundTest --output-on-failure` (from build/tests) > test-2.log — EXIT=8
-  (`'replay.ok' returned FALSE. (center_db: -144 is below the minimum -60)`, Totals: 15 passed, 1 failed)
-- GREEN build: `cmake --build build --target zene SurroundTest -j4` > build-8.log — EXIT=0
-- GREEN test: `ctest -R SurroundTest --output-on-failure` > test-9.log — EXIT=0 (100% passed)
-- Snapshot: `ctest -R ControlCommandsSnapshot --output-on-failure` > test-10.log — EXIT=0
-- 4b proof: `git diff -- src/core/ControlCommandsMixerSurround.cpp tools/mcp-zene-control/zene_control/commands_snapshot.json > .../logs/fix.patch` — EXIT=0;
-  `git apply -R .../logs/fix.patch` — EXIT=0; rebuild > build-7.log — EXIT=0;
-  `ctest -R SurroundTest` > test-8.log — EXIT=8 (same replay.ok failure);
-  `git apply .../logs/fix.patch` — EXIT=0; rebuild > build-8.log — EXIT=0;
-  `ctest -R SurroundTest` > test-9.log — EXIT=0.
+Commands run (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-31.r2/logs/):
+- GREEN (fix present) build: `cmake --build build --target SurroundDownmixZeroGainTest SurroundTest -j4` > build-4.log — EXIT=0
+- GREEN test: `ctest -R 'SurroundDownmixZeroGainTest|SurroundTest' --output-on-failure` (from build/tests) > test-5.log — EXIT=0
+- 4b proof: `git diff 8e48d6bd35 -- src/core/ControlCommandsMixerSurround.cpp tools/mcp-zene-control/zene_control/commands_snapshot.json > .../logs/fix.patch` — EXIT=0;
+  `git apply -R .../logs/fix.patch` — EXIT=0; rebuild > build-5.log — EXIT=0;
+  `ctest -R SurroundDownmixZeroGainTest` > test-6.log — EXIT=8
+  (`'replay.ok' returned FALSE. (center_db: -144 is below the minimum -60)`);
+  `git apply .../logs/fix.patch` — EXIT=0; rebuild > build-6.log — EXIT=0;
+  `ctest -R 'SurroundDownmixZeroGainTest|SurroundTest'` > test-7.log — EXIT=0.
+- Snapshot: `ctest -R ControlCommandsSnapshot --output-on-failure` > test-8.log — EXIT=0
+- Gates: `feature_check.py` > feature-check-1.log — EXIT=0, RESULT: PASS (all 8 gates).
 
 ## Self-check
 
 - Regression test fails without / passes with the fix: with the product
   patch reversed (`git apply -R logs/fix.patch`, EXIT=0, rebuild EXIT=0) the
-  test failed, `ctest -R SurroundTest` EXIT=8 (test-8.log:
+  test failed, `ctest -R SurroundDownmixZeroGainTest` EXIT=8 (test-6.log:
   `'replay.ok' returned FALSE. (center_db: -144 is below the minimum -60)`);
   with it re-applied (`git apply`, EXIT=0, rebuild EXIT=0) EXIT=0
-  (test-9.log: 100% passed). Same pair as the initial RED (test-2.log,
-  EXIT=8) / GREEN runs above.
+  (test-7.log: both SurroundDownmixZeroGainTest and SurroundTest passed,
+  100%).
 - Deterministic: no timing, sleeps or races. The test injects the stored
   state through the project-load seam `surround::loadMixer` with explicit
   zero linear gains, drives commands in-process via
@@ -83,7 +86,10 @@ Commands run (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-31.r1/
   `toDb` (lines 63-65) and `fromDb` (lines 68-70) maps the floor to exact
   zero, so reported state and generated inverse now replay. The committed
   commands snapshot was synced for the three minimums/description and
-  `ControlCommandsSnapshot` passes (test-10.log, EXIT=0).
+  `ControlCommandsSnapshot` passes (test-8.log, EXIT=0). No existing test
+  assertion was moved or removed: `tests/src/core/SurroundTest.cpp` is
+  byte-identical to base (empty diff vs 8e48d6bd35), so its
+  `aValidFormatRejectsANullOutput` QVERIFY is intact in place.
 - No collateral damage: the project save/load format is untouched
   (MixerSurround.cpp load/save clamps unchanged; zero gains already
   loaded), so old projects load as before. The only limit change widens

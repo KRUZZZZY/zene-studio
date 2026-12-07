@@ -3389,10 +3389,10 @@ tests/src/core/StemSplitPipelineTest.cpp
 tests/src/core/StereoDelay.cpp
 tests/src/core/StripMeterModeTest.cpp
 tests/src/core/SurroundDevicePathTest.cpp
+tests/src/core/SurroundDownmixZeroGainTest.cpp
 tests/src/core/SurroundExportTest.cpp
 tests/src/core/SurroundExportTestSupport.h
 tests/src/core/SurroundTest.cpp
-tests/src/core/SurroundZeroDownmixTest.h
 tests/src/core/SystemSemaphoreTest.cpp
 tests/src/core/TakeLaneCompTest.cpp
 tests/src/core/TakeLaneTest.cpp
