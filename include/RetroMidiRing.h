@@ -168,6 +168,9 @@ public:
 		m_slots[index].hi.store(words[1], std::memory_order_release);
 		m_head.store(head + 1, std::memory_order_release);
 		m_sequence.store(sequence + 2, std::memory_order_release);
+#ifdef LMMS_TESTING
+		runPushTailTestHook();
+#endif
 		m_pushInFlight.store(false, std::memory_order_release);
 
 		if (head >= m_capacity)
@@ -292,6 +295,18 @@ public:
 		s_snapshotTestHookContext.store(context, std::memory_order_relaxed);
 		s_snapshotTestHook.store(hook, std::memory_order_release);
 	}
+
+	//! Test seam: a function called by push() after the write is published
+	//! (m_sequence is even again) and before the in-flight flag is cleared. A
+	//! test uses it to publish a snapshot request while a push that read the old
+	//! pending flag is complete in every way but one (cluster new-p16-188
+	//! round 3). Compiled out when LMMS_TESTING is not defined.
+	using PushTailTestHook = void (*)(void*);
+	static void setPushTailTestHook(PushTailTestHook hook, void* context) noexcept
+	{
+		s_pushTailTestHookContext.store(context, std::memory_order_relaxed);
+		s_pushTailTestHook.store(hook, std::memory_order_release);
+	}
 #endif
 
 	//! Events retained right now, clamped to capacity().
@@ -353,6 +368,14 @@ private:
 		if (hook != nullptr) { hook(s_snapshotTestHookContext.load(std::memory_order_relaxed)); }
 	}
 
+	static void runPushTailTestHook() noexcept
+	{
+		const auto hook = s_pushTailTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_pushTailTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
+	inline static std::atomic<PushTailTestHook> s_pushTailTestHook{nullptr};
+	inline static std::atomic<void*> s_pushTailTestHookContext{nullptr};
 	inline static std::atomic<PushTestHook> s_pushTestHook{nullptr};
 	inline static std::atomic<void*> s_pushTestHookContext{nullptr};
 	inline static std::atomic<SnapshotTestHook> s_snapshotTestHook{nullptr};

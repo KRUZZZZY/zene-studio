@@ -401,6 +401,47 @@ private slots:
 		ring.endSnapshot();
 	}
 
+	//! cluster new-p16-188 (round 3): a push that read the old pending flag has
+	//! written and published its event and is only a store short of clearing its
+	//! in-flight flag when the request is published. The request sees an even
+	//! sequence and, if it records only that, cannot tell the push is over once
+	//! it clears the flag: nothing is in flight, nothing moved, no ack arrives.
+	void SnapshotRacedByAPushInItsTail_BecomesIdleWithoutALaterEvent()
+	{
+		RetroMidiRing ring{64};
+		for (std::uint64_t i = 0; i < 4; ++i) { QVERIFY(ring.push(testEvent(i))); }
+
+		struct Request
+		{
+			RetroMidiRing* ring;
+			bool requested;
+		} request{&ring, false};
+		RetroMidiRing::setPushTailTestHook([](void* context)
+		{
+			auto* request = static_cast<Request*>(context);
+			request->ring->beginSnapshot();
+			request->requested = true;
+		}, &request);
+		QVERIFY(ring.push(testEvent(4)));
+		RetroMidiRing::setPushTailTestHook(nullptr, nullptr);
+		QVERIFY(request.requested);
+
+		// The push is over, acknowledged nothing, and no event follows.
+		QVERIFY(ring.writerIdle());
+
+		std::vector<RetroMidiEvent> out(8);
+		QCOMPARE(asNumber(ring.copyOut(out.data(), out.size())), asNumber(5));
+		QVERIFY(sameEvent(out[4], testEvent(4)));
+		QCOMPARE(asNumber(ring.refusedSnapshots()), asNumber(0));
+
+		// The request still holds the producer: a later push is dropped.
+		QVERIFY(!ring.push(testEvent(5)));
+		QCOMPARE(asNumber(ring.pausedDropCount()), asNumber(1));
+		QVERIFY(ring.writerIdle());
+		QCOMPARE(asNumber(ring.copyOut(out.data(), out.size())), asNumber(5));
+		ring.endSnapshot();
+	}
+
 	//! copyOut() without a snapshot is still safe: it is the producer that is
 	//! moving, not the window, and a torn copy is refused rather than returned.
 	void CopyOut_WithoutASnapshotIsSafeWhileTheProducerRuns()
