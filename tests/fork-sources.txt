@@ -4364,6 +4364,8 @@ docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 docs/qwen-fixes-2026-10/cluster-2252.md
 # cluster new-p14-180: the portable device-change watch the WinMM client polls.
 include/MidiWinMMDeviceWatch.h
+# cluster new-p14-180: the portable refresh steps MidiWinMM::updateDeviceList() delegates to.
+include/MidiWinMMDeviceRefresh.h
 # cluster new-p14-180: companion cases for MidiWinMMShortMessageTest (device refresh keeps subscriptions).
 tests/src/core/MidiWinMMSubscriptionRefreshTest.h
 docs/qwen-fixes-2026-10/cluster-new-p14-180.md

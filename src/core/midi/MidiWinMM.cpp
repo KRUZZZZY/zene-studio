@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include "MidiWinMMDeviceRefresh.h"
 #include "MidiWinMMOutput.h"
 #include "MidiWinMMShortMessage.h"
 
@@ -48,6 +49,7 @@ MidiWinMM::MidiWinMM() :
 	m_inputSubs()
 {
 	openDevices();
+	startInputDevices();
 
 	// Cluster new-p14-180: nothing used to call updateDeviceList(), so a device change was
 	// never noticed. The list just opened is the baseline; a later difference refreshes.
@@ -248,8 +250,14 @@ void MidiWinMM::updateDeviceList()
 	closeDevices();
 	openDevices();
 
-	emit readablePortsChanged();
-	emit writablePortsChanged();
+	// Cluster new-p14-180: the subscriptions, the port lists and the reconnect memory follow
+	// the reopened devices before any reopened input is started.
+	MidiWinMMDeviceRefresh::apply( *this, m_inputSubs, [this]
+	{
+		emit readablePortsChanged();
+		emit writablePortsChanged();
+	} );
+	startInputDevices();
 }
 
 
@@ -288,8 +296,6 @@ void MidiWinMM::closeDevices()
 void MidiWinMM::openDevices()
 {
 	m_inputDevices.clear();
-	// Started only once the map is complete: a callback reads it from the WinMM thread.
-	std::vector<HMIDIIN> started;
 	for( unsigned int i = 0; i < midiInGetNumDevs(); ++i )
 	{
 		MIDIINCAPSW c;
@@ -301,12 +307,7 @@ void MidiWinMM::openDevices()
 		if( res == MMSYSERR_NOERROR )
 		{
 			m_inputDevices[hm] = QString::fromWCharArray(c.szPname);
-			started.push_back( hm );
 		}
-	}
-	for( const HMIDIIN hm : started )
-	{
-		midiInStart( hm );
 	}
 
 	m_outputDevices.clear();
@@ -330,6 +331,19 @@ void MidiWinMM::openDevices()
 		outputs.emplace_back( it.value(), reinterpret_cast<std::uintptr_t>( it.key() ) );
 	}
 	m_output.setDevices( std::move( outputs ) );
+}
+
+
+
+
+void MidiWinMM::startInputDevices()
+{
+	// Started only once the map and the subscriptions are final: a callback reads both from the
+	// WinMM thread (cluster new-p14-180).
+	for( QMap<HMIDIIN, QString>::ConstIterator it = m_inputDevices.begin(); it != m_inputDevices.end(); ++it )
+	{
+		midiInStart( it.key() );
+	}
 }
 
 

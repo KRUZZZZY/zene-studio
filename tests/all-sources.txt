@@ -621,6 +621,7 @@ include/MidiSurfaceInput.h
 include/MidiTakeCapture.h
 include/MidiTakeRecorder.h
 include/MidiWinMM.h
+include/MidiWinMMDeviceRefresh.h
 include/MidiWinMMDeviceWatch.h
 include/MidiWinMMOutRouting.h
 include/MidiWinMMOutput.h

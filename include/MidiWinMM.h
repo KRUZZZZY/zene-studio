@@ -135,7 +135,8 @@ public:
 
 
 private:// slots:
-	//! Closes and reopens every device; the subscriptions are kept (cluster new-p14-180).
+	//! Closes and reopens every device, then lets MidiWinMMDeviceRefresh bring the subscriptions,
+	//! the port lists and the reconnect memory up to date (cluster new-p14-180).
 	//! Reached from the device watch's timer on the GUI thread.
 	void updateDeviceList();
 
@@ -144,7 +145,10 @@ private:// slots:
 
 
 private:
+	//! Opens every device and publishes the outputs; the inputs are not started yet.
 	void openDevices();
+	//! midiInStart() on every opened input, once the subscriptions are final.
+	void startInputDevices();
 	void closeDevices();
 
 	static void WINAPI CALLBACK inputCallback( HMIDIIN _hm, UINT _msg,
