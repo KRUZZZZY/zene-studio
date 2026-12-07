@@ -1,6 +1,6 @@
 --- a/include/MidiWinMMOutput.h
 +++ b/include/MidiWinMMOutput.h
-@@ -129,8 +129,6 @@
+@@ -131,8 +131,6 @@
  	void clearDevices()
  	{
  		m_accepting.store( false, std::memory_order_seq_cst );

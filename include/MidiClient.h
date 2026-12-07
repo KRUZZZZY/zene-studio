@@ -135,10 +135,11 @@ public:
 	/*!
 	 * \c true only for a client that re-reads its port inventory on its own and
 	 * acts when it differs - MidiAlsaSeq's one-second poll of the sequencer's
-	 * client and port tables. It is the engine's own answer to "does this
-	 * backend expose hotplug notice", so a backend whose changes this build does
-	 * not consume cannot be reported as one that does: the base returns false
-	 * and no other client class in this build overrides it.
+	 * client and port tables, and MidiWinMM's two-second poll of the WinMM
+	 * device list (cluster new-p14-180). It is the engine's own answer to "does
+	 * this backend expose hotplug notice", so a backend whose changes this build
+	 * does not consume cannot be reported as one that does: the base returns
+	 * false and no other client class in this build overrides it.
 	 */
 	virtual bool noticesPortChanges() const
 	{

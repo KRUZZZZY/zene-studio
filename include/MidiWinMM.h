@@ -127,6 +127,13 @@ public:
 		return false;
 	}
 
+	//! Cluster new-p14-180: the device watch re-reads the WinMM device list every two seconds
+	//! and a change refreshes the ports and runs the reconnect memory (MidiWinMMDeviceRefresh).
+	bool noticesPortChanges() const override
+	{
+		return true;
+	}
+
 	//! Cluster new-p9-276: realtime output is handed to a bounded queue; the worker drains it.
 	std::uint64_t outputQueueOverflowCount() const noexcept override
 	{

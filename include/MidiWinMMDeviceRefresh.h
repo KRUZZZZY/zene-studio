@@ -25,6 +25,8 @@
 #ifndef LMMS_MIDI_WINMM_DEVICE_REFRESH_H
 #define LMMS_MIDI_WINMM_DEVICE_REFRESH_H
 
+#include <iterator>
+
 #include <QStringList>
 
 #include "MidiClient.h"
@@ -53,10 +55,24 @@ public:
 	template<typename SubMap, typename EmitChanged>
 	static int apply( MidiClient& client, SubMap& inputSubs, EmitChanged emitChanged )
 	{
-		(void) client;
-		(void) inputSubs;
+		// (a) A subscription whose device is gone is dropped, as the port drops its selection in
+		// (b); one whose device is still present stays. The output side does the same in
+		// MidiWinMMOutput::setDevices().
+		retainPresent( inputSubs, client.readablePorts() );
+		// (b) The ports re-read the lists (MidiPort::updateReadablePorts/updateWritablePorts).
 		emitChanged();
-		return 0;
+		// (c) A device that was lost and is back is re-subscribed through the port.
+		return client.reconnect().reconcile( client.readablePorts(), client.writablePorts() );
+	}
+
+	//! Erases every entry of @a subs whose device name is not in @a present.
+	template<typename SubMap>
+	static void retainPresent( SubMap& subs, const QStringList& present )
+	{
+		for( auto it = subs.begin(); it != subs.end(); )
+		{
+			it = present.contains( it.key() ) ? std::next( it ) : subs.erase( it );
+		}
 	}
 };
 

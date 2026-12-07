@@ -6415,3 +6415,6 @@ plugins/Eq/EqFilter.h	new-p15-61: clampFrequency keeps every EQ filter cutoff in
 src/core/midi/MidiWinMM.cpp	BUG new-p14-180: closeDevices() no longer clears m_inputSubs (keyed by device name); a device refresh keeps the ports' input subscriptions. Output side is covered by MidiWinMMShortMessageTest (subscriptionSurvivesDeviceRefresh); the Windows-only input half is not driven on this platform.
 include/MidiWinMM.h	cluster new-p14-180: owns a MidiWinMMDeviceWatch and a QTimer so a device-list change reaches updateDeviceList() (it had no caller); probeDeviceNames() is the watch probe.
 src/core/midi/MidiWinMM.cpp	cluster new-p14-180: the constructor primes the device watch and polls it from a 2 s GUI-thread timer; openDevices() starts the inputs only after the device map is complete. Wiring checked by MidiWinMMShortMessageTest::clientPollsTheWatchAndRefreshes; the Windows body is not run on Linux.
+tests/CMakeLists.txt	cluster new-p14-180: registers MidiWinMMDeviceRefreshTest and gives it ZENE_SOURCE_DIR for the Windows wiring check.
+include/MidiClient.h	cluster new-p14-180: the noticesPortChanges() note names MidiWinMM's two-second device-list poll beside MidiAlsaSeq's.
+include/MidiWinMM.h	cluster new-p14-180: noticesPortChanges() answers true, and input is started by startInputDevices() after the refresh hook has settled the subscriptions.

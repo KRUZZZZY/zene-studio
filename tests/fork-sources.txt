@@ -4368,4 +4368,6 @@ include/MidiWinMMDeviceWatch.h
 include/MidiWinMMDeviceRefresh.h
 # cluster new-p14-180: companion cases for MidiWinMMShortMessageTest (device refresh keeps subscriptions).
 tests/src/core/MidiWinMMSubscriptionRefreshTest.h
+# cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions (fake client, real ports).
+tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-180.md

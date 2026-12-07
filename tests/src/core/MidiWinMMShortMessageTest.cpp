@@ -481,12 +481,9 @@ private slots:
 		QCOMPARE(sink.sent[0].message, 0x1234u);
 	}
 
-	//! Cluster new-p14-180: a device refresh keeps the selected output subscriptions.
+	//! Cluster new-p14-180: a device refresh keeps the output subscription of a present device and drops a gone one's.
 	void subscriptionSurvivesDeviceRefresh() { winmm_refresh_test::subscriptionSurvivesRefresh(); }
-	void subscriptionFollowsDeviceAcrossRefresh() { winmm_refresh_test::subscriptionFollowsDeviceAcrossRefreshes(); }
-	void steadyDeviceListDoesNotRefresh() { winmm_refresh_test::steadyDeviceListDoesNotRefresh(); }
-	void deviceListChangeRefreshesAndKeepsRoutes() { winmm_refresh_test::deviceListChangeRefreshesAndKeepsRoutes(); }
-	void clientPollsTheWatchAndRefreshes() { winmm_refresh_test::clientPollsTheWatchAndRefreshes(); }
+	void subscriptionDroppedWhenDeviceLeaves() { winmm_refresh_test::goneDeviceDropsItsSubscription(); }
 };
 
 QTEST_GUILESS_MAIN(MidiWinMMShortMessageTest)

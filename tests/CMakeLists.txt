@@ -621,6 +621,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiClockSourceTest.cpp
 	src/core/MidiInputGateTest.cpp
 	src/core/MidiWinMMShortMessageTest.cpp
+	# cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions.
+	src/core/MidiWinMMDeviceRefreshTest.cpp
 	src/core/MidiLearnThreadTest.cpp
 	src/core/MidiSurfaceInputTest.cpp
 	src/core/MidiRetroCaptureTest.cpp
@@ -2491,6 +2493,10 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 	# WinMM short-message packing: the regression reads the output path's source by its compiled-in root.
 	if(LMMS_TEST_NAME STREQUAL "MidiWinMMShortMessageTest")
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+	endif()
+	if(LMMS_TEST_NAME STREQUAL "MidiWinMMDeviceRefreshTest")
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
 			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 	endif()
