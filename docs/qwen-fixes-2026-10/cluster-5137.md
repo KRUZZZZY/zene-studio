@@ -147,6 +147,8 @@ feedback (the `controller.feedback` result's `mode` field now reports the real p
 no longer writes the two `feedback*before` attributes). A legacy project loads with its output channel given
 back as described above. Nothing limits or rejects any caller.
 
+**ASK 5 (ALREADY-FIXED / FALSE-POSITIVE).** Not applicable: the verdict is FIXED.
+
 **What is not proven.** ThreadSanitizer does not run on this box. The absence of a data race is argued from
 the design (no shared non-atomic field remains between the feedback toggle and the event path) and is held by
 the observable proxy (`mode()`, the subscriptions and input delivery are unchanged by a toggle that lands
