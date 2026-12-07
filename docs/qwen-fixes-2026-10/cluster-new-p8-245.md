@@ -246,6 +246,20 @@ Round 1's own red/green cycle (predicate fix) is recorded in the round-1 log fol
    round 2; nine of the ten family tests pass and the tenth fails identically without the change
    (`test-8-preexisting.log`).
 5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
-   shows it."** Not applicable: the verdict is FIXED. The reviewer's defect was real and is documented above with
+   shows it."** Not applicable: the verdict is FIXED.
+6. **"Sibling commands in the command files you changed - confirm each is consistent with your fix (or say why it
+   is not affected): automation.add_point, automation.add_trim, automation.clear, automation.draw_shape,
+   automation.editor_mode, automation.get_state, automation.lane_add, automation.lanes_set_collapsed,
+   automation.last_touched, automation.latency_compensation, automation.mode_set, automation.move_point,
+   automation.ramp_get, automation.ramp_set, automation.record_mode_set."** None of them is affected.
+   `src/core/ControlReversibilityTableLive.cpp` changed only the mechanism *text* of the `transport.punch_clear`
+   row (`:527-534`); every row's class and reversible flag, `automation.*` rows included, is untouched, and the
+   two tests that walk that table pass (`ReversibilityContractTest`, `ReversibilityUndoTest`,
+   `test-4-rev.log`, 2/2). In `src/core/ControlCommandsPunch.cpp` the changed code is the punch group's own
+   handler pair and its shared inverse builder — `punchInverseFor`, `punchSetExpresses` and `ClausePunchRegion`
+   live in that file's anonymous namespace and have no caller outside it (the only callers are `punchSet` and
+   `punchClear`), so no `automation.*` command reaches them. The registry's command set is unchanged:
+   `ControlCommandsSnapshot` passes (`test-7-family-exact.log`).
+ The reviewer's defect was real and is documented above with
    the code that did it (`src/core/ControlCommandsPunch.cpp:250`, round-1 `punchInverseFor:159`,
    `withPunchTransaction:208`) and the failing assertions it produced (`test-5-red-exact.log`).
