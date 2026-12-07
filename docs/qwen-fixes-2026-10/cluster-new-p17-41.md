@@ -86,6 +86,8 @@ The worktree is `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-pr
 | Gates, before the commit | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1-feature-check-precommit.log` |
 | Gates, on the committed tree (commit `e2383743b6`) | the same command | 0 | `gates-2-feature-check-final.log` |
 | Probe reverted | `git checkout -- tests/src/gui/TrackAddRoutingTest.cpp` | 0 | - |
+| Reverted file rebuilt | `cmake --build build --target TrackAddRoutingTest -j4` | 0 | `build-2-revert.log` |
+| Restored file, whole test binary | `cd build/tests && ctest -R '^TrackAddRoutingTest$' --output-on-failure` | 0 | `test-6-after-revert.log` |
 
 The gates table, copied from `gates-2-feature-check-final.log` (the final run; the pre-commit run
 printed the same eight PASS rows with `0 changed files`):
@@ -130,7 +132,9 @@ reported defect; the finding read the `return` as skipping the delete without re
 - **ASK 3 - fix at the cause and complete:** no fix. Every caller of `control::removeTrack` and the
   sibling GUI delete path were walked (see the matrix); all end in one `delete t`.
 - **ASK 4 - no collateral damage:** no product, saved-data or registration file changed; old
-  projects load exactly as before. The only repository file added is this report.
+  projects load exactly as before. The only repository file added is this report. The temporary
+  GUI probe was reverted, that file rebuilt (`build-2-revert.log`, `EXIT=0`) and its whole test
+  binary re-run (`test-6-after-revert.log`, `EXIT=0`).
 - **ASK 5 - FALSE-POSITIVE evidence:** `src/core/ControlEditSupport.cpp:469` calls
   `TrackContainerView::deleteTrackView`, and `src/gui/editors/TrackContainerView.cpp:484` is
   `delete t;`; `src/core/Track.cpp:444` then removes the track from the container
