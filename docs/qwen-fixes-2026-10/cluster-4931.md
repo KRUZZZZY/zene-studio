@@ -126,24 +126,54 @@ FIXED on this tree; not re-touched here.)
 
 ## Self-check
 
-- Verdict ALREADY-FIXED, not a new fix: evidence above is current-tree
-  file:line (`ControlCommandsSessionRecordInternal.h:191-204`,
-  `ControlCommandsSessionRecordLand.cpp:460-490,557-576`) plus ancestor commit
-  `383e29b8c1` verified with `git merge-base --is-ancestor` EXIT=0 this session.
-- Regression test exists in-tree and bites: with the original per-pair shape
-  temporarily restored, `aPassAtTheUndoCapsBoundIsStillOneUndo` fails (Actual 2,
-  Expected 1; test-4.log EXIT=8); with the tree as-is the family passes
-  (test-5.log EXIT=0, 2/2). The mutation was fully reverted
-  (`git apply -R` EXIT=0, tree clean) before the GREEN run, so no product code
-  in this lane differs from the tested ancestor code.
-- Deterministic: fixed ticks and the journal's own undo accounting; no
-  wall-clock, sleeps or races; no skip markers in the test.
-- No collateral damage: no product change at all in this lane; old projects,
-  saved data, command surface and undo semantics are exactly the ancestor tree's.
+Answers to submit_check.py's ASK items (logs/submit-check-1.log, RESULT: PASS):
+
+- ? "The regression test FAILS with your product change reverted and PASSES with
+  it (exit codes)." - This lane makes no product change (verdict ALREADY-FIXED);
+  instead the original bug was temporarily recreated by patch
+  (logs/mutation-original-bug.patch: per-pair `track->addJournalCheckPoint()`
+  in `landPairState()`, composite call removed). Without the fix shape:
+  build logs/build-4.log EXIT=0, ctest logs/test-4.log EXIT=8
+  (`aPassAtTheUndoCapsBoundIsStillOneUndo`, Actual 2 vs Expected 1 at
+  ControlSessionRecordLandUndoTest.cpp:212). Mutation reverted with
+  `git apply -R` EXIT=0; with the tree as-is: build logs/build-5.log EXIT=0,
+  ctest logs/test-5.log EXIT=0 (2/2 family). An earlier additive mutation gave
+  the same assertion failure, Actual 3 (logs/test-2.log EXIT=8).
+- ? "The test is deterministic: no wall-clock timing, sleeps or races (name the
+  seam or injected values it uses)." - Fixed recorder ticks 0/96/192/288 are
+  injected via `recordStart`/`recordStop`; the seam is the journal's own undo
+  accounting: `ProjectJournal::setMaxUndoStates(1)`, `undoDepth()`,
+  `evictedSteps()` (ControlSessionRecordLandUndoTest.cpp:134-218). No clock,
+  sleep, thread or skip marker.
+- ? "The fix is at the cause and complete: every caller and sibling of what you
+  changed was checked and stays consistent." - Nothing was changed in this
+  lane. The in-tree fix was checked complete: `landPairState()`'s only caller
+  is the handler loop (ControlCommandsSessionRecordLand.cpp:569) and it holds
+  no checkpoint (:460-490); `checkpointLandTracks()`'s only caller is :560,
+  before that loop; the composite covers distinct tracks across all pairs
+  (ControlCommandsSessionRecordInternal.h:191-204), matching the command
+  description (:507-508) and transaction text (:625-631). The TAP sibling
+  (ControlCommandsSessionRecord.cpp) lands no clips and is unaffected.
+- ? "No collateral damage: old projects and saved data still load as before,
+  and any limit or check you added does not hit other callers that legitimately
+  exceed it." - No product change, no new limit or check in this lane; saved
+  data, project format, command surface and undo semantics are byte-identical
+  to the ancestor tree that already carried the fix. The composite checkpoint
+  pushes one step total instead of N, so it evicts fewer user steps, never
+  rejects a caller.
+- ? "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line)
+  or the intended contract that shows it." - ALREADY-FIXED:
+  `src/core/ControlCommandsSessionRecordInternal.h:191-204` (one composite
+  `addJournalCheckPoint(touched)` over distinct tracks),
+  `src/core/ControlCommandsSessionRecordLand.cpp:557-560` (taken once before
+  the loop) and `:460-490` (no per-pair checkpoint in `landPairState`); the
+  contract at `:507-508`. Ancestor commit `383e29b8c1` verified in-tree this
+  session (`git merge-base --is-ancestor 383e29b8c1 HEAD` EXIT=0).
 - Realtime/undo/commands: nothing added on any thread; undo remains the single
   composite step the code already takes; `ControlCommandsSnapshot` surface is
   untouched (no command added/renamed/removed).
 - Gates: `feature_check.py` EXIT=0 RESULT: PASS (logs/feature-check-1.log), and
-  EXIT=0 RESULT: PASS with this report file present (logs/feature-check-2.log).
+  EXIT=0 RESULT: PASS with this report file present (logs/feature-check-2.log);
+  `submit_check.py` EXIT=0 RESULT: PASS (logs/submit-check-1.log).
 - Registration: no new product or test file in this lane (report only), so
   `tests/fork-sources.txt` / `tests/upstream-modifications.txt` are unchanged.
