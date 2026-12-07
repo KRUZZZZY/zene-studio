@@ -54,14 +54,20 @@ using namespace control::hardware;
 namespace
 {
 
+//! The silence floor: a stored zero gain (a project may save one, MixerSurround's
+//! loadMixer clamps linear gains to 0..) reports as this dB, and this dB reads back
+//! as exact zero - so the generated downmixArgs inverse replays for a zero gain
+//! instead of being refused below the accepted range.
+constexpr double SilenceDb = -144.0;
+
 double toDb(float gain)
 {
-	return gain > 0.f ? 20.0 * std::log10(static_cast<double>(gain)) : -144.0;
+	return gain > 0.f ? std::max(SilenceDb, 20.0 * std::log10(static_cast<double>(gain))) : SilenceDb;
 }
 
 float fromDb(double db)
 {
-	return static_cast<float>(std::pow(10.0, db / 20.0));
+	return db <= SilenceDb ? 0.f : static_cast<float>(std::pow(10.0, db / 20.0));
 }
 
 QJsonObject panJson(const surround::PanPosition& pan)
@@ -249,9 +255,9 @@ bool readDownmix(const QJsonObject& args, surround::DownmixOptions* options, Con
 {
 	if (args.value(QStringLiteral("reset")).toBool(false)) { *options = surround::DownmixOptions{}; }
 	options->lfeOn = args.value(QStringLiteral("lfe")).toBool(options->lfeOn);
-	return readDb(args, QStringLiteral("center_db"), -60.0, 6.0, &options->centre, error)
-		&& readDb(args, QStringLiteral("surround_db"), -60.0, 6.0, &options->surround, error)
-		&& readDb(args, QStringLiteral("lfe_db"), -60.0, 12.0, &options->lfe, error);
+	return readDb(args, QStringLiteral("center_db"), SilenceDb, 6.0, &options->centre, error)
+		&& readDb(args, QStringLiteral("surround_db"), SilenceDb, 6.0, &options->surround, error)
+		&& readDb(args, QStringLiteral("lfe_db"), SilenceDb, 12.0, &options->lfe, error);
 }
 
 QJsonObject downmixArgs(const surround::DownmixOptions& options)
@@ -330,9 +336,10 @@ void registerSurroundCommands(ControlRegistry& registry)
 	defineCommand(registry, QStringLiteral("mixer.downmix_options"), QStringLiteral("How surround folds into fewer speakers (into "
 		"stereo, a surround master on a stereo device, and every export): 'center_db' and 'surround_db' (-3 dB each by default, "
 		"ITU-R BS.775), 'lfe' true to keep the LFE (dropped by default) at 'lfe_db' (0 by default); 'reset' true for the defaults "
-		"first. The project's; saved with it; one undo step."),
-		{{QStringLiteral("center_db"), rangeProperty(-60.0, 6.0)}, {QStringLiteral("surround_db"), rangeProperty(-60.0, 6.0)},
-			{QStringLiteral("lfe"), booleanProperty()}, {QStringLiteral("lfe_db"), rangeProperty(-60.0, 12.0)}, {QStringLiteral("reset"), booleanProperty()}},
+		"first. -144 dB is silence: zero gain, so a stored zero gain replays through the ranges below. The project's; saved "
+		"with it; one undo step."),
+		{{QStringLiteral("center_db"), rangeProperty(SilenceDb, 6.0)}, {QStringLiteral("surround_db"), rangeProperty(SilenceDb, 6.0)},
+			{QStringLiteral("lfe"), booleanProperty()}, {QStringLiteral("lfe_db"), rangeProperty(SilenceDb, 12.0)}, {QStringLiteral("reset"), booleanProperty()}},
 		{}, true, downmixOptions);
 	defineCommand(registry, QStringLiteral("mixer.surround_get"), QStringLiteral("Every channel's speaker format, its channel count "
 		"and roles (one 'M' for mono; empty speakers and indices 1..N for a discrete layout), surround panner, the surround "

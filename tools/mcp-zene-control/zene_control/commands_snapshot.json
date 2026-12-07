@@ -14844,7 +14844,7 @@
         "properties": {
           "center_db": {
             "maximum": 6,
-            "minimum": -60,
+            "minimum": -144,
             "type": "number"
           },
           "lfe": {
@@ -14852,7 +14852,7 @@
           },
           "lfe_db": {
             "maximum": 12,
-            "minimum": -60,
+            "minimum": -144,
             "type": "number"
           },
           "reset": {
@@ -14860,14 +14860,14 @@
           },
           "surround_db": {
             "maximum": 6,
-            "minimum": -60,
+            "minimum": -144,
             "type": "number"
           }
         },
         "required": [],
         "type": "object"
       },
-      "description": "How surround folds into fewer speakers (into stereo, a surround master on a stereo device, and every export): 'center_db' and 'surround_db' (-3 dB each by default, ITU-R BS.775), 'lfe' true to keep the LFE (dropped by default) at 'lfe_db' (0 by default); 'reset' true for the defaults first. The project's; saved with it; one undo step.",
+      "description": "How surround folds into fewer speakers (into stereo, a surround master on a stereo device, and every export): 'center_db' and 'surround_db' (-3 dB each by default, ITU-R BS.775), 'lfe' true to keep the LFE (dropped by default) at 'lfe_db' (0 by default); 'reset' true for the defaults first. -144 dB is silence: zero gain, so a stored zero gain replays through the ranges below. The project's; saved with it; one undo step.",
       "group": "mixer",
       "id": "mixer.downmix_options",
       "mutating": true,

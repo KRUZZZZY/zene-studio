@@ -223,10 +223,7 @@ private slots:
 		Engine::destroy();
 	}
 
-	void aValidFormatRejectsANullOutput()
-	{
-		QVERIFY(!surround::formatFromName(QStringLiteral("5.1"), nullptr));
-	}
+	void aValidFormatRejectsANullOutput();
 
 	void negativeHardwareChannelReadsAsSilence()
 	{
@@ -579,6 +576,8 @@ private slots:
 		mixer->clear();
 	}
 
+	void aZeroDownmixGainReplaysThroughItsInverse();
+
 private:
 	//! Channel 1 into channel 3, a 5.1 bus on outputs 1-6; the master moved to 7/8 out of its way, and
 	//! carrying only what the bus sends it (channel 2 no longer sends to it).
@@ -610,6 +609,8 @@ private:
 		return static_cast<qulonglong>(test::tlAllocationCount);
 	}
 };
+
+#include "SurroundZeroDownmixTest.h"
 
 QTEST_MAIN(SurroundTest)
 #include "SurroundTest.moc"

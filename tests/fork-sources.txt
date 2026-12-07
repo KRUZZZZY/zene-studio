@@ -3147,6 +3147,9 @@ docs/qwen-fixes-2026-10/cluster-Q050-059.1.md
 tests/src/core/StereoDelay.cpp
 tests/src/core/StripMeterModeTest.cpp
 tests/src/core/SurroundTest.cpp
+# cluster new-p11-31: split zero-downmix regression, with assertions in the companion.
+tests/src/core/SurroundZeroDownmixTest.h
+docs/qwen-fixes-2026-10/cluster-new-p11-31.md
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TapTempoTest.cpp
 tests/src/core/TaskCenterTest.cpp
