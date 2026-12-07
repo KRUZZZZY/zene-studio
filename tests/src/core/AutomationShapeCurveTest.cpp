@@ -27,8 +27,9 @@
  *  curve is the segment that starts at it: the segments a draw writes take the SHAPE's curve, not
  *  the clip's progression - which a new clip sets to Discrete, where a drawn sine, triangle or saw
  *  played as held steps. The points outside the range keep the clip's curve, a square and a random
- *  draw stay stepped, the curve survives a save, and thinning still thins through the linear run a
- *  draw writes. Everything here drives AutomationClip::drawShape and thin() directly; the command
+ *  draw stay stepped, the curve survives a save, thinning still thins through the linear run a draw
+ *  writes, and the point where that run changes to another curve keeps the segment after the shape
+ *  discrete. Everything here drives AutomationClip::drawShape and thin() directly; the command
  *  surface over the same functions is AutomationLanesTest's. */
 
 #include <QtTest>
@@ -189,6 +190,12 @@ private slots:
 		QVERIFY2(std::abs(levelAt(clip, 48) - 50.f) < 1e-4f, "the thinned triangle holds instead of ramping");
 	}
 
+	/*! ED-187 beside ED-184, round 2: the point where a drawn linear run changes to another curve
+	 *  STARTS the next segment, so thinning must keep it. A sine's last sample (tick 192 here) sits
+	 *  exactly on the straight line from the sample before it (144, value 0) to the point after the
+	 *  shape (240, value 100), so without that boundary the simplifier removes it and the discrete
+	 *  segment after the shape - a hold at 50 - becomes part of the ramp: 75 at tick 216 instead of
+	 *  50. The value of the following segment is the assertion that matters. */
 	void thinningPreservesTheSegmentAfterADrawnShape()
 	{
 		FloatModel model{50.f, 0.f, 100.f, 1.f};
@@ -196,10 +203,13 @@ private slots:
 		AutomationClip* clip = freshClip(track, &model);
 		clip->putValue(TimePos(240), 100.f, false, true);
 		clip->drawShape(0, 192, AutomationClip::Shape::Sine, 1, 0.f, 100.f, 48);
-		QVERIFY(std::abs(levelAt(clip, 216) - 50.f) < 1e-4f);
+		QCOMPARE(levelAt(clip, 216), 50.f);  // the shape's last sample holds, out of the drawn range
+
 		clip->thin(0.01f);
-		QVERIFY(clip->getTimeMap().contains(192));
-		QVERIFY(std::abs(levelAt(clip, 216) - 50.f) < 1e-4f);
+		QCOMPARE(levelAt(clip, 216), 50.f);  // the segment after the shape still holds at its last sample
+		QCOMPARE(levelAt(clip, 232), 50.f);  // all the way to the point that follows it
+		QVERIFY2(clip->getTimeMap().contains(192), "thinning removed the point where the drawn run changes curve");
+		QVERIFY(carries(clip, 192, AutomationNode::Curve::Clip));  // still the clip's progression, not the run's ramp
 	}
 };
 

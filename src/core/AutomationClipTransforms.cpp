@@ -490,7 +490,10 @@ void markThinningAnchors(const AutomationClip::timeMap& nodes, std::vector<bool>
 	{
 		const bool definesOwnSegment = startsOwnSegment(it, previous);
 		if (INVAL(it) != OUTVAL(it) || definesOwnSegment) { keep[i] = true; }
-		// The end of a linear run also starts the next segment; keep its curve boundary.
+		// The node that ENDS a linear run starts the next segment, so its own curve (or the clip's)
+		// governs from there on: keeping it is what stops thinning from handing the segment after the
+		// run - a hold, say - to the ramp. A drawn shape's last sample is exactly this point, and it
+		// can sit on the line the simplifier would replace it with.
 		if (previous == AutomationNode::Curve::Linear && it.value().curve() != AutomationNode::Curve::Linear)
 		{
 			keep[i] = true;
