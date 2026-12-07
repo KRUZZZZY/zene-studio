@@ -208,6 +208,35 @@ private slots:
 		QVERIFY2(sanitizedFileExists, "per-track export did not remove forbidden filename characters");
 	}
 
+	//! gui-1202: File > Export Tracks (renderTracks) mutes every track but the one it
+	//! renders, so each file used to be cut to that one track's length (3, 5 and 7
+	//! bars here). Every file must be the length of the whole song -- the mix's --
+	//! and the Song's render-length override must be put back afterwards.
+	void perTrackExportFilesShareTheSongLength()
+	{
+		const QString dir = QDir(m_dir.path()).filePath("per-track-length");
+		QVERIFY(QDir().mkpath(dir));
+		{
+			RenderManager manager(settings(), ProjectRenderer::ExportFileFormat::Wave, dir);
+			QEventLoop loop;
+			bool ended = false;
+			QObject::connect(&manager, &RenderManager::finished, &loop,
+				[&ended, &loop]() { ended = true; loop.quit(); });
+			QTimer::singleShot(120000, &loop, &QEventLoop::quit);   // hang guard only
+			manager.renderTracks();
+			if (!ended) { loop.exec(); }
+			QVERIFY(ended);
+		}
+		stopHeadlessDevice();
+
+		const std::vector<Wav> files = readStems(dir);
+		QCOMPARE(int(files.size()), 3);
+		QString why;
+		QVERIFY2(allStemsAligned(files, m_mix, &why), qPrintable(why));
+		QCOMPARE(Engine::getSong()->exportLengthOverrideBars(), 0);
+		QCOMPARE(Engine::getSong()->exportTailBars(), 1);
+	}
+
 	//! BUG new-p17-146: a stem whose renderer never became ready - no output file
 	//! was opened at all, the case an unwritable destination or a full disk
 	//! produces - used to be logged and skipped, and the export then emitted

@@ -765,7 +765,9 @@ struct MTSClient
                             sysex_ctr++;
                             if ((sysex_ctr & 3) == 3)
                             {
-                                if (!(note == 0x7F && sysex_value == 16383))
+                                // 7F 7F 7F ("no change") packs to 0x1FFFFF, not to 16383
+                                // (the fraction mask): such an entry keeps the note's tuning.
+                                if (sysex_value != 0x1FFFFF)
                                     updateTuning(note, (sysex_value >> 14) & 127, (sysex_value & 16383) / 16383.0);
                                 sysex_value = 0;
                                 sysex_ctr++;
@@ -778,7 +780,9 @@ struct MTSClient
                             sysex_ctr++;
                             if (!(sysex_ctr & 3))
                             {
-                                if (!(note == 0x7F && sysex_value == 16383))
+                                // The same sentinel, in the 21 frequency bits below the
+                                // target note in the top 7 bits.
+                                if ((sysex_value & 0x1FFFFF) != 0x1FFFFF)
                                     updateTuning((sysex_value >> 21) & 127, (sysex_value >> 14) & 127, (sysex_value & 16383) / 16383.0);
                                 sysex_value = 0;
                                 if (++note >= numTunings)

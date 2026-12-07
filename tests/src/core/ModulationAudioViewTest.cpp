@@ -230,6 +230,18 @@ private slots:
 			"the audio thread's seqlock copy holds a non-trivial type (a QPointer)");
 	}
 
+	//! Every mutation must go through edit(), which republishes the audio view and
+	//! hasLayer(); a mutable layer()/runtime() on a publisher would bypass it.
+	void publisherAccessorsAreReadOnlyOutsideEdit()
+	{
+		using MutableLayer = decltype(std::declval<ModulationLayerPublisher&>().layer());
+		using MutableRuntime = decltype(std::declval<ModulationLayerPublisher&>().runtime());
+		QVERIFY2(std::is_const_v<std::remove_reference_t<MutableLayer>>,
+			"layer() on a non-const publisher hands out a mutable layer that bypasses edit()");
+		QVERIFY2(std::is_const_v<std::remove_reference_t<MutableRuntime>>,
+			"runtime() on a non-const publisher hands out a mutable runtime that bypasses edit()");
+	}
+
 	void targetDestructionWaitsForAnInFlightAudioWrite()
 	{
 		ModulationLayerPublisher publisher;

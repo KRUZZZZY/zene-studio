@@ -98,8 +98,11 @@ private:
 	};
 
 	QString chooseSample();
-	ControlResult run(const QString& command, const QJsonObject& args);
-	void setPad(int pad, const QString& field, const QJsonValue& value);
+	//! Runs @a command and puts its outcome in the status line under @a label, the control's own
+	//! words: a musician reads "Add Pad: done", never the command's key.
+	ControlResult run(const QString& label, const QString& command, const QJsonObject& args);
+	//! Runs track.drum_rack_pad_set for @a field, its outcome in the status line under @a label.
+	void setPad(int pad, const QString& label, const QString& field, const QJsonValue& value);
 	void rebuild(const QJsonArray& pads, const QStringList& signature);
 	void addRow(int pad, const QString& track);
 	void showPads(const QJsonArray& pads);

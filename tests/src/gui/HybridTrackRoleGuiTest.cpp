@@ -25,8 +25,9 @@
  *  the way the product builds it, on aboutToShow - offers "Assign instrument" on a neutral row and
  *  "Make neutral (keep instrument)" on an instrument track. Triggering the items (not calling the
  *  handler) runs track.set_role, the command an agent runs: the row is redrawn as an instrument row at
- *  the same place with the same id, one undo step; made neutral it is drawn as a neutral row whose
- *  menu offers "Restore", which gives the instrument and its clip back - also after save and load. */
+ *  the same place with the same id and the instrument's name, one undo step; made neutral it is drawn as
+ *  a neutral row under that name whose menu offers "Restore", which gives the instrument and its clip
+ *  back - also after save and load. */
 
 #include <QtTest>
 
@@ -185,7 +186,7 @@ private slots:
 		QCOMPARE(rowIndexOf(row), 1);
 		QCOMPARE(rows().size(), 3);
 		QCOMPARE(pluginOf(row), QStringLiteral("tripleoscillator"));
-		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("Idea"));
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
 		QCOMPARE(run(QStringLiteral("track.get_state"), {{QStringLiteral("track"), row}}).result
 			.value(QStringLiteral("role")).toString(), QStringLiteral("instrument"));
 
@@ -228,7 +229,57 @@ private slots:
 		QCOMPARE(rowIndexOf(row), 0);
 		QCOMPARE(pluginOf(row), QStringLiteral("tripleoscillator"));
 		QCOMPARE(rowOf(row)->getTrack()->numOfClips(), 1);
-		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("Idea"));
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
+	}
+
+	/*! The sweep's control through the real menu: Assign instrument names the row after the instrument it
+	 *  loads, Make neutral keeps that name with the kept role, Restore gives the instrument back under it,
+	 *  and undo walks the three states back to the row's own name. */
+	void assignInstrumentNamesTheRowAfterTheInstrument()
+	{
+		QVERIFY(run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}}).ok);
+		const QString row = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("neutral")},
+			{QStringLiteral("name"), QStringLiteral("QA Row")}}).result.value(QStringLiteral("track")).toString();
+		QVERIFY(run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}}).ok);
+		QCoreApplication::processEvents();
+		const int index = rowIndexOf(row);
+		QCOMPARE(index, 1);
+
+		QVERIFY2(pick(row, QStringLiteral("assignInstrument_tripleoscillator")),
+			"the neutral row's Actions menu offers no Assign instrument > TripleOscillator");
+		QVERIFY2(dynamic_cast<InstrumentTrackView*>(rowOf(row)) != nullptr, "the row is not drawn as an instrument row");
+		QCOMPARE(pluginOf(row), QStringLiteral("tripleoscillator"));
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
+		QCOMPARE(rowIndexOf(row), index);
+
+		QVERIFY2(pick(row, QStringLiteral("makeNeutralAction")), "the instrument row's menu offers no Make neutral");
+		QVERIFY2(dynamic_cast<NeutralTrackView*>(rowOf(row)) != nullptr, "the row is not drawn as a neutral row");
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
+		QCOMPARE(rowIndexOf(row), index);
+
+		QVERIFY2(pick(row, QStringLiteral("restoreInstrumentRoleAction")), "the neutral row's menu offers no Restore");
+		QVERIFY2(dynamic_cast<InstrumentTrackView*>(rowOf(row)) != nullptr, "Restore did not give the instrument back");
+		QCOMPARE(pluginOf(row), QStringLiteral("tripleoscillator"));
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCoreApplication::processEvents();
+		QVERIFY2(dynamic_cast<NeutralTrackView*>(rowOf(row)) != nullptr, "undo of Restore gave no neutral row");
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCoreApplication::processEvents();
+		QVERIFY2(dynamic_cast<InstrumentTrackView*>(rowOf(row)) != nullptr, "undo of Make neutral gave no instrument row");
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCoreApplication::processEvents();
+		QVERIFY2(dynamic_cast<NeutralTrackView*>(rowOf(row)) != nullptr, "undo of Assign instrument gave no neutral row");
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("QA Row"));
+		QCOMPARE(rowIndexOf(row), index);
+
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCoreApplication::processEvents();
+		QVERIFY2(dynamic_cast<InstrumentTrackView*>(rowOf(row)) != nullptr, "redo gave no instrument row");
+		QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("TripleOscillator"));
 	}
 
 private:

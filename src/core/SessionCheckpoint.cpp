@@ -64,16 +64,20 @@ bool restoreCheckpointSession(Song* song, const QByteArray& snapshot, const QStr
 }
 
 //! The undo step restores the pre-action session; redo restores the captured post-action session.
+//! \a fileStep, when given, is the file change the same step undoes and redoes with it.
 void pushRestoreStep(SessionCheckpoint& checkpoint, bool discardLoadedSteps,
 	const std::shared_ptr<const QByteArray>& after, const QString& fileAfter,
-	const QStringList& skippedAfter, bool containerAfter)
+	const QStringList& skippedAfter, bool containerAfter, const SessionFileStep* fileStep = nullptr)
 {
+	const std::function<void()> fileUndo = fileStep != nullptr ? fileStep->undo : std::function<void()>();
+	const std::function<void()> fileRedo = fileStep != nullptr ? fileStep->redo : std::function<void()>();
 	const std::shared_ptr<const QByteArray> before = checkpoint.before;
 	const QString fileBefore = checkpoint.fileBefore;
 	const QStringList skippedBefore = checkpoint.skippedBefore;
 	const bool containerBefore = checkpoint.containerV2Before;
 
-	std::function<void()> undo = [before, fileBefore, skippedBefore, containerBefore, discardLoadedSteps]() {
+	std::function<void()> undo = [before, fileBefore, skippedBefore, containerBefore, discardLoadedSteps, fileUndo]() {
+		if (fileUndo) { fileUndo(); }
 		Song* song = Engine::getSong();
 		restoreCheckpointSession(song, *before, fileBefore, skippedBefore, containerBefore);
 		// An opened project's history is that project's, not the displaced session's.
@@ -82,8 +86,9 @@ void pushRestoreStep(SessionCheckpoint& checkpoint, bool discardLoadedSteps,
 			if (ProjectJournal* journal = Engine::projectJournal()) { journal->discardLoadedSteps(); }
 		}
 	};
-	std::function<void()> redo = [after, fileAfter, skippedAfter, containerAfter]() {
+	std::function<void()> redo = [after, fileAfter, skippedAfter, containerAfter, fileRedo]() {
 		restoreCheckpointSession(Engine::getSong(), *after, fileAfter, skippedAfter, containerAfter);
+		if (fileRedo) { fileRedo(); }
 	};
 	addStructuralUndoStep(std::move(undo), std::move(redo), checkpoint.retainedBytes);
 }
@@ -165,7 +170,8 @@ bool retainedPairFits(SessionCheckpoint* checkpoint, const QString& action,
 	return false;
 }
 
-bool pushLoadedSessionForRedo(SessionCheckpoint* checkpoint, Song* song, QString* refusal)
+bool pushLoadedSessionForRedo(SessionCheckpoint* checkpoint, Song* song, QString* refusal,
+	const SessionFileStep* fileStep = nullptr)
 {
 	QStringList skippedAfter;
 	const auto after = song->captureUndoSnapshot(&skippedAfter);
@@ -183,7 +189,8 @@ bool pushLoadedSessionForRedo(SessionCheckpoint* checkpoint, Song* song, QString
 		rollBack(*checkpoint, song);
 		return false;
 	}
-	pushRestoreStep(*checkpoint, true, after, song->projectFileName(), skippedAfter, checkpoint->containerV2After);
+	pushRestoreStep(*checkpoint, true, after, song->projectFileName(), skippedAfter, checkpoint->containerV2After,
+		fileStep);
 	checkpoint->pushed = true;
 	return true;
 }
@@ -264,6 +271,31 @@ bool loadProjectWithCheckpoint(const QString& path, const QStringList& skipSecti
 		|| pushLoadedSessionForRedo(&taken, song, refusal);
 	if (checkpoint != nullptr) { *checkpoint = taken; }
 	return checkpointReady;
+}
+
+bool reloadProjectWithFileStep(const QString& path, const SessionFileStep& step,
+	SessionCheckpoint* checkpoint, QString* note)
+{
+	note->clear();
+	SessionCheckpoint taken = takeSessionCheckpoint(QStringLiteral("revisions.restore"), false);
+	if (checkpoint != nullptr) { *checkpoint = taken; }
+	if (taken.refused())
+	{
+		*note = taken.note;
+		return false;
+	}
+	if (!step.prepare(note)) { return false; }
+	if (!taken.taken())
+	{
+		*note = taken.note;  // no step could be kept, so the session is not replaced
+		return true;
+	}
+	Song* song = Engine::getSong();
+	song->loadProject(path, QStringList());
+	if (!song->loadRefusal().isEmpty()) { *note = song->loadRefusal(); }
+	else { pushLoadedSessionForRedo(&taken, song, note, &step); }
+	if (checkpoint != nullptr) { *checkpoint = taken; }
+	return true;
 }
 
 void finishScriptCheckpoint(SessionCheckpoint* checkpoint, quint64 serialBefore, bool* changed,

@@ -31,7 +31,12 @@
  *     are then started. A span is either admitted with START and STOP both delivered, or refused before START.
  *   - NO SEND TO A CLIENT BEING DESTROYED (review round 3). MidiClock::detachClient() - what AudioEngine calls before it
  *     deletes the MIDI client - waits for a send in flight, forgets the client and retires what was undelivered; and a
- *     real Engine::destroy() with capture output pending leaves nothing for the sender to deliver. */
+ *     real Engine::destroy() with capture output pending leaves nothing for the sender to deliver.
+ *   - THE MASTER'S DESTINATION IS ONE THE CLIENT OFFERS (cluster new-p8-151). `clock.master_set` used to store any
+ *     nonempty name, enable the master and answer ok while nothing was subscribed to that name. A name the client the
+ *     clock sends through does not offer is now refused, typed, before anything is applied; a name it does offer is
+ *     subscribed; and a RAW client - one device, no destinations to name - keeps accepting any name, which is what a
+ *     recorded undo step replays. */
 
 #include <QtTest>
 
@@ -43,6 +48,7 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "ControlRegistry.h"
 #include "Engine.h"
 #include "MidiClient.h"
 #include "MidiClock.h"
@@ -118,6 +124,21 @@ private:
 	std::atomic<bool> m_gate{false};
 };
 
+//! A client that is NOT raw and publishes ONE output destination: the only shape in which "this client does not
+//! offer that name" is a question at all. The engine's dummy is a raw client with one device and no destination
+//! ports to name (MidiClock::masterPortReady() exempts it for that reason), so a destination can only be checked
+//! against a client like this one. Static lifetime: the clock keeps the client it resolved.
+class SequencerClient : public MidiClient
+{
+public:
+	static QString destination() { return QStringLiteral("128:0 Sequencer:Ableton Push"); }
+
+	void processOutEvent(const MidiEvent&, const TimePos&, const MidiPort*) override {}
+	QStringList writablePorts() const override { return QStringList{destination()}; }
+};
+
+SequencerClient s_sequencerClient;
+
 //! True once the sender has delivered everything queued.
 bool delivered()
 {
@@ -138,10 +159,13 @@ private slots:
 		QVERIFY(Engine::getSong() != nullptr);
 		// This test is the audio thread: the Dummy device's own periods must not run beside it.
 		Engine::audioEngine()->audioDev()->stopProcessing();
+		// The destination cases drive clock.master_set over the registry, not the engine directly.
+		ControlRegistry::setReady(true);
 	}
 
 	void cleanupTestCase()
 	{
+		ControlRegistry::setReady(false);
 		if (!m_engineGone) { Engine::destroy(); }
 	}
 
@@ -289,6 +313,71 @@ private slots:
 		QCOMPARE(clock->captureOutputRetired() - retired, 5u);
 		QCOMPARE(client.calls.load(), 1);
 		QCOMPARE(client.callsAfterDetach.load(), 0);
+	}
+
+	//! THE MASTER'S DESTINATION IS CHECKED BEFORE ANYTHING IS APPLIED (cluster new-p8-151). `clock.master_set`
+	//! used to store any nonempty name, enable the master and answer ok while nothing was subscribed to that
+	//! name: no device received a byte, and the reply's own port_ready was false. The name is checked against
+	//! the client the clock sends through - m_client, the client this clock's output port was created on and
+	//! the one masterPortReady() already reads - so a client that publishes destinations decides, and one that
+	//! cannot (a raw client: one device) is exempt. The engine's dummy IS raw, so the sequencer-shaped client
+	//! below is installed through the clock's own seam; a real ALSA-sequencer session is this case anyway.
+	void anUnknownMasterDestinationIsRefusedRatherThanEnabled()
+	{
+		MidiClock* clock = MidiClock::instance();
+		const QString offered = SequencerClient::destination();
+		const QString typo = QStringLiteral("128:0 Sequencer:Ableton Psh");
+
+		MidiClient* previous = clock->swapClientForTesting(&s_sequencerClient);
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("clock.master_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("port"), typo}});
+		const bool enabledAfterRefusal = clock->masterEnabled();
+		const QString portAfterRefusal = clock->masterPort();
+		clock->swapClientForTesting(previous);
+
+		QVERIFY2(!refused.ok, "clock.master_set answered ok for a destination the client does not offer");
+		QCOMPARE(refused.errorKind, ControlErrorKind::NotFound);
+		QVERIFY2(refused.errorMessage.contains(typo), qPrintable(refused.errorMessage));
+		// Refused BEFORE anything was applied: the mode and the stored port are the ones init() left.
+		QVERIFY2(enabledAfterRefusal, "the refused call changed the master's mode");
+		QCOMPARE(portAfterRefusal, QString());
+		QVERIFY2(!clock->masterSubscribedTo(typo), "the refused destination is subscribed");
+
+		// The SAME call with a name the client offers is accepted AND subscribed, so the refusal above is a
+		// filter on the destination rather than a refusal to enable the master at all.
+		MidiClient* beforeAccept = clock->swapClientForTesting(&s_sequencerClient);
+		const ControlResult accepted = ControlRegistry::instance()->invoke(
+			QStringLiteral("clock.master_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("port"), offered}});
+		clock->swapClientForTesting(beforeAccept);
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		QCOMPARE(clock->masterPort(), offered);
+		QVERIFY2(clock->masterSubscribedTo(offered), "the offered destination was not subscribed");
+		QVERIFY2(accepted.result.value(QStringLiteral("port_ready")).toBool(),
+			"the reply says the master sends nowhere after subscribing an offered destination");
+	}
+
+	//! A RAW CLIENT HAS NO DESTINATIONS TO CHECK (cluster new-p8-151, the other half). ALSA Raw-MIDI, JACK, OSS,
+	//! sndio and the dummy write to ONE device: writablePorts() is empty there, and MidiClock::masterPortReady()
+	//! calls an enabled port ready. A check against that empty list would refuse every name on those clients -
+	//! including the name a recorded undo step replays through restoreMaster - so the refusal is for a client
+	//! that publishes destinations only, and the engine still stores a name it cannot currently subscribe to.
+	void aRawClientKeepsANameItHasNoDestinationsFor()
+	{
+		MidiClock* clock = MidiClock::instance();
+		QString error;
+		const QString stale = QStringLiteral("129:0 Sequencer:Unplugged");
+		QVERIFY2(clock->setMasterEnabled(true, stale, &error), qPrintable(error));
+		QCOMPARE(clock->masterPort(), stale);
+		clock->restoreMaster(true, stale);  // what one recorded undo step replays
+		QCOMPARE(clock->masterPort(), stale);
+
+		const ControlResult throughTheCommand = ControlRegistry::instance()->invoke(
+			QStringLiteral("clock.master_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("port"), stale}});
+		QVERIFY2(throughTheCommand.ok, qPrintable(throughTheCommand.errorMessage));
+		QCOMPARE(clock->masterPort(), stale);
 	}
 
 	//! LAST (it destroys the engine): capture output for the engine's own MIDI client is pending (sender held) when the

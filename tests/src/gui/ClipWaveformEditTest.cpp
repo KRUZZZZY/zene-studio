@@ -143,6 +143,45 @@ int lineY(const ClipOverlayFrame& frame, float db)
 	return frame.top + static_cast<int>((1.f - (db + 60.f) / 84.f) * frame.height);
 }
 
+//! The rows of the band the samples paint in column @a x, measured from the clip's centre outwards:
+//! a waveform is drawn as one filled band there, so the rows around the centre share its colour. The
+//! clip-gain line crosses the band, so ONE row of another colour is stepped over. 0 when the column
+//! shows nothing but the clip's flat fill, -1 when nothing was painted at the centre at all.
+int drawnBandHalfHeight(const QImage& image, int x)
+{
+	const int centre = image.height() / 2;
+	const QColor band = image.pixelColor(x, centre);
+	if (band == Qt::transparent) { return -1; }
+	int half = 0;
+	int misses = 0;
+	for (int y = centre - 1; y >= 0; --y)
+	{
+		if (image.pixelColor(x, y) == band) { half = centre - y; misses = 0; continue; }
+		if (++misses > 1) { break; }
+	}
+	return half;
+}
+
+//! A fresh sample track holding ONE clip made by `sample.generate` - the tone the track's
+//! **More > Insert Test Signal...** menu inserts (position 0, length Bar, kind tone). Null when the
+//! setup did not happen, so the slot reports it rather than reading a missing clip.
+SampleClip* generatedToneClip()
+{
+	Engine::getSong()->clearProject();
+	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+	if (track == nullptr) { return nullptr; }
+	run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 160},
+		{QStringLiteral("anchor"), QStringLiteral("start")}});
+	run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}});
+	const ControlResult generated = run(QStringLiteral("sample.generate"),
+		QJsonObject{{QStringLiteral("track"), control::trackIdOf(track)}, {QStringLiteral("position"), 0},
+			{QStringLiteral("length"), Bar}, {QStringLiteral("kind"), QStringLiteral("tone")},
+			{QStringLiteral("frequency"), 440.0}, {QStringLiteral("amplitude"), 0.8}});
+	if (!generated.ok || track->numOfClips() != 1) { return nullptr; }
+	QCoreApplication::processEvents();  // TrackView builds the clip's view on the next event-loop turn
+	return dynamic_cast<SampleClip*>(track->getClips().front());
+}
+
 void dragTo(SampleClipView* view, const QPoint& from, const QPoint& to)
 {
 	QMouseEvent press(QEvent::MouseButtonPress, QPointF(from), view->mapToGlobal(from), Qt::LeftButton,
@@ -592,6 +631,39 @@ private slots:
 			Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(m_view, &press);
 		QCOMPARE(m_clip->clipEdits().envelopeCount, 0);
+	}
+
+	//! gui-1129 (flip c-sample-track-insert-test-signal, check D-WAV): the clip a sample track's
+	//! **More > Insert Test Signal...** makes IS drawn with its waveform. The sweep read the tone's
+	//! solid band as "no waveform"; measured here, the band the centre column shows is the samples'
+	//! own envelope - it fills the clip at unity and collapses 24 dB down - so the flat look is a
+	//! constant tone at a 31-pixel clip, not a blank clip. The measurement is colour-independent: a
+	//! clip that drew nothing leaves the same flat fill in both renders, and the two agree.
+	void aGeneratedToneClipIsDrawnWithItsWaveform()
+	{
+		SampleClip* clip = generatedToneClip();
+		QVERIFY2(clip != nullptr, "sample.generate made no clip to draw");
+		QVERIFY2(clip->sample().sampleSize() > 0, "the generated clip holds no audio");
+		SampleClipView* view = viewOf(clip);
+		QVERIFY2(view != nullptr, "the generated clip has no clip view");
+		QImage tone;
+		view->setNeedsUpdate(true);
+		renderView(view, &tone);
+		const int column = tone.width() / 2;
+		const int loud = drawnBandHalfHeight(tone, column);
+
+		// 24 dB down through the clip's own gain: the drawn band must follow the audio it draws.
+		QVERIFY2(run(QStringLiteral("clip.set_gain"), {{QStringLiteral("clip"), control::clipIdOf(clip)},
+			{QStringLiteral("gain_db"), -24.0}}).ok, "clip.set_gain refused");
+		QImage quiet;
+		view->setNeedsUpdate(true);
+		renderView(view, &quiet);
+		const int faint = drawnBandHalfHeight(quiet, column);
+		qInfo("gui-1129: the centre column measures %d px at unity and %d px at -24 dB in a %dx%d view",
+			loud, faint, tone.width(), tone.height());
+		QVERIFY2(faint * 2 < loud, qPrintable(QStringLiteral(
+			"the centre column measures %1 px at unity and %2 px at -24 dB in a %3x%4 view: the drawn"
+			" band is not the clip's samples").arg(loud).arg(faint).arg(tone.width()).arg(tone.height())));
 	}
 
 private:

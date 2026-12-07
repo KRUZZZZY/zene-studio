@@ -502,12 +502,24 @@ void SlicerT::findSlices()
 	int sampleRate = m_originalSample.sampleRate();
 	int minDist = sampleRate * minBeatLength;
 
-	float maxMag = -1;
+	// The peak magnitude is what normalizes the sample. A raw maximum is not an amplitude: it is 0 for
+	// an all-silent sample and for a negative-only one that contains a silent frame, and negative for
+	// one that never reaches zero - dividing by it gives non-finite frames (or flips the signal), and
+	// the spectral flux below then compares NaNs instead of finding onsets.
+	float maxMag = 0;
 	std::vector<float> singleChannel(m_originalSample.sampleSize(), 0);
 	for (auto i = std::size_t{0}; i < m_originalSample.sampleSize(); i++)
 	{
 		singleChannel[i] = (m_originalSample.data()[i][0] + m_originalSample.data()[i][1]) / 2;
-		maxMag = std::max(maxMag, singleChannel[i]);
+		maxMag = std::max(maxMag, std::abs(singleChannel[i]));
+	}
+
+	// Silence has nothing to normalize by and no onsets to find: it is one slice covering the sample.
+	if (maxMag <= 0.f)
+	{
+		m_slicePoints = {0.f, 1.f};
+		emit dataChanged();
+		return;
 	}
 
 	// normalize and find 0 crossings

@@ -438,7 +438,10 @@ QString meterModeOf(const MixerChannel* channel)
 
 bool feedMeter(Fader* fader, MixerChannel* channel)
 {
-	if (fader->underMouse()) { fader->setToolTip(meterReadout(channel)); }  // only while someone is looking (MX-133)
+	// MX-133: only while someone is looking. The numbers go under the fader's own readout, never in place of it: a
+	// value control whose hover names no value is D-VAL1 (gui-1129 session-a-mixer-fader-and-meter), and the level
+	// with its unit is what the pointer rests there for.
+	if (fader->underMouse()) { fader->setToolTip(fader->accessibleValueText() + QLatin1Char('\n') + meterReadout(channel)); }
 	const QString mode = meterModeOf(channel);  // Q050-108: the strip's own mode, else the view's
 	if (mode == QLatin1String("peak")) { return false; }
 	float left = 0.f;

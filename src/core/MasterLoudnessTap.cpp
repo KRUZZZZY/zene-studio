@@ -109,6 +109,7 @@ bool MasterLoudnessTap::reset() noexcept
 void MasterLoudnessTap::clearMeasurement() noexcept
 {
 	m_meter.reset();
+	m_publishedSubBlocks = 0;
 	m_shortTermMax = LufsMeter::MinusInfinity;
 	m_blocksFed.store(0, std::memory_order_relaxed);
 	m_framesFed.store(0, std::memory_order_relaxed);
@@ -162,20 +163,41 @@ void MasterLoudnessTap::feed(const SampleFrame* frames, f_cnt_t frameCount) noex
 
 void MasterLoudnessTap::publish() noexcept
 {
-	// One read per period. `read()` computes the gated integrated value from
-	// the meter's 1501-bin histogram and the two window sums; at the smallest
-	// supported period (DEFAULT_BUFFER_SIZE frames) that is a few hundred
-	// thousand bin looks per second - the same work the render path already
-	// does per block, and no allocation either way.
+	// The true peak moves with every sample, and reading it is a loop over the
+	// channels: it is published every period.
+	const float truePeak = m_meter.truePeakDbtp();
+	m_truePeakDbtp.store(truePeak, std::memory_order_relaxed);
+
+	// Everything else comes off the meter's gating histograms (1501 + 3200 bins,
+	// scanned several times) and only changes when a 100 ms sub-block closes, so a
+	// period that closed none has nothing new to publish. The closed count is
+	// derived from the frames fed, which clearMeasurement() zeroes together with
+	// the meter, so the two never disagree. Scanning on every period put that work
+	// on the render deadline for no new information.
+	const std::uint64_t closed = m_framesFed.load(std::memory_order_relaxed) /
+		static_cast<std::uint64_t>(m_meter.subBlockFrames());
+	if (closed != m_publishedSubBlocks)
+	{
+		m_publishedSubBlocks = closed;
+		publishWindowedReadings();
+	}
+
+	// Peak-to-loudness: this period's peak against the integrated loudness
+	// published at the last close (the same pair LufsMeter::peakToLoudnessRatioDb()
+	// subtracts).
+	const float integrated = m_integratedLufs.load(std::memory_order_relaxed);
+	const bool hasBoth = integrated != LufsMeter::MinusInfinity && truePeak != LufsMeter::MinusInfinity;
+	m_peakToLoudnessRatioDb.store(hasBoth ? truePeak - integrated : LufsMeter::MinusInfinity,
+		std::memory_order_relaxed);
+}
+
+void MasterLoudnessTap::publishWindowedReadings() noexcept
+{
 	const LufsMeter::Reading reading = m_meter.read();
 	m_integratedLufs.store(reading.integratedLufs, std::memory_order_relaxed);
 	m_momentaryLufs.store(reading.momentaryLufs, std::memory_order_relaxed);
 	m_shortTermLufs.store(reading.shortTermLufs, std::memory_order_relaxed);
-	m_truePeakDbtp.store(reading.truePeakDbtp, std::memory_order_relaxed);
-	// The two distribution measures are derived, not incremental: they are read
-	// off the meter's histograms, so they cost nothing to publish here.
 	m_loudnessRangeLu.store(m_meter.loudnessRangeLu(), std::memory_order_relaxed);
-	m_peakToLoudnessRatioDb.store(m_meter.peakToLoudnessRatioDb(), std::memory_order_relaxed);
 
 	if (reading.shortTermLufs > m_shortTermMax) { m_shortTermMax = reading.shortTermLufs; }
 	m_shortTermMaxLufs.store(m_shortTermMax, std::memory_order_relaxed);

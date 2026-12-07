@@ -14,6 +14,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <functional>
 #include <type_traits>
 
 #include "AudioEngine.h"
@@ -37,6 +38,19 @@ struct AutomationClipRampSettingsTestAccess
 			&& std::atomic<ProgressionType>::is_always_lock_free
 			&& std::atomic<RampSetting>::is_always_lock_free;
 	}
+};
+
+//! Runs one job on a thread whose stack size the test chose.
+class ThinWorker : public QThread
+{
+public:
+	explicit ThinWorker(std::function<void()> job) : m_job(std::move(job)) {}
+
+protected:
+	void run() override { m_job(); }
+
+private:
+	std::function<void()> m_job;
 };
 
 class AutomationThinTest : public QObject
@@ -72,6 +86,41 @@ private slots:
 		QCOMPARE(removed, 1);
 		QVERIFY(clip->getTimeMap().contains(50));
 		QVERIFY(!clip->getTimeMap().contains(75));
+	}
+
+	//! A zigzag of growing amplitude, value (-1)^i * i at tick i: against the chord of any range [0, m] the
+	//! farthest point is always m - 1 (the opposite sign, 2(m-1) away), so every split peels one point off
+	//! the END of the range and the left half - the part the old code recursed into without a tail call, so
+	//! even an optimised build kept a frame per point - is nearly the whole range again. thin() runs on a
+	//! thread with a small stack: the recursive split overflows it (the test process dies), a work stack on
+	//! the heap does not. Every point is a vertex of the zigzag, so nothing may be removed.
+	void thinningAZigzagDoesNotNestOnTheCallStack()
+	{
+		constexpr int points = 30000;
+		auto* track = new AutomationTrack(Engine::getSong());
+		auto* clip = static_cast<AutomationClip*>(track->createClip(TimePos(0)));
+		for (int tick = 0; tick < points; ++tick)
+		{
+			clip->getTimeMap()[tick] = AutomationNode(clip, tick % 2 == 0 ? static_cast<float>(tick) : -static_cast<float>(tick), tick);
+		}
+
+		int removed = -1;
+		ThinWorker worker([&] { removed = clip->thin(0.f); });
+		worker.setStackSize(1024 * 1024);
+		worker.start();
+		QVERIFY(worker.wait());
+
+		QCOMPARE(removed, 0);
+		QCOMPARE(clip->getTimeMap().size(), points);
+	}
+
+	void thinningStillRemovesRedundantPointsOfAFlatRun()
+	{
+		auto* track = new AutomationTrack(Engine::getSong());
+		auto* clip = static_cast<AutomationClip*>(track->createClip(TimePos(0)));
+		for (int tick = 0; tick < 50; ++tick) { clip->getTimeMap()[tick] = AutomationNode(clip, 0.f, tick); }
+		QCOMPARE(clip->thin(0.f), 48);
+		QCOMPARE(clip->getTimeMap().size(), 2);
 	}
 
 	void rampSettingsUseLockFreeAtomicStorage()

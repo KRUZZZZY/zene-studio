@@ -43,12 +43,18 @@
 #include "AutomatableButton.h"
 #include "AutomationTrack.h"
 #include "ConfigManager.h"
+#include "ControlReversibility.h"
+#include "ControlStructuralSupport.h"
+#include "ControlTrackCreation.h"
 #include "DesignTokens.h"
 #include "DataFile.h"
 #include "DeprecationHelper.h"
 #include "DpiHelper.h"
 #include "Engine.h"
 #include "FadeButton.h"
+#include "GuiApplication.h"
+#include "Song.h"
+#include "SongEditor.h"
 #include "StringPairDrag.h"
 #include "Track.h"
 #include "TrackGrip.h"
@@ -528,8 +534,11 @@ void TrackView::mouseMoveEvent( QMouseEvent * me )
 		// debug code
 		//	qDebug( "y position %d", yPos );
 
+		// gui-1129: over a folder row the drag aims at the folder (releasing there moves the track in)
+		// instead of swapping past it; the row's far quarter still swaps, so a track can pass a folder.
+		m_dropFolderId = -1;
 		// a track-widget not equal to ourself?
-		if( trackAtY != nullptr && trackAtY != this )
+		if (trackAtY != nullptr && trackAtY != this && !aimAtFolder(trackAtY, globalPosition(me), pos.y() < 0))
 		{
 			// then move us up/down there!
 			if (pos.y() < 0)
@@ -638,11 +647,98 @@ void TrackView::muteChanged()
 void TrackView::onTrackGripGrabbed()
 {
 	m_action = Action::Move;
+	m_dropFolderId = -1;
 }
 
 void TrackView::onTrackGripReleased()
 {
 	m_action = Action::None;
+	const int folderId = m_dropFolderId;
+	m_dropFolderId = -1;
+	if (folderId >= 0) { dropIntoFolder(folderId); }
+}
+
+/*! The folder under the pointer takes the drag when it is a folder this track is not in and may join (not
+ *  itself, not one of its own descendants), and the pointer is not in the row's far quarter - the quarter
+ *  the drag reaches last, which still swaps the track past the folder. */
+bool TrackView::aimAtFolder(const TrackView* under, const QPoint& global, bool movingUp)
+{
+	const auto* folder = dynamic_cast<const TrackFolder*>(under->getTrack());
+	if (folder == nullptr || m_track->parentFolder() == folder || !folder->canHold(m_track, nullptr)) { return false; }
+	const int y = under->mapFromGlobal(global).y();
+	const bool farSide = movingUp ? y < under->height() / 4 : y >= under->height() * 3 / 4;
+	if (farSide) { return false; }
+	m_dropFolderId = folder->id();
+	return true;
+}
+
+namespace
+{
+
+//! True when @a track sits somewhere under @a folder: in it, or in a folder that is.
+bool isInside(const Track* track, const TrackFolder* folder)
+{
+	for (const TrackFolder* up = track->parentFolder(); up != nullptr; up = up->parentFolder())
+	{
+		if (up == folder) { return true; }
+	}
+	return false;
+}
+
+//! The index @a track takes to sit just under @a folder's last descendant (or under the folder when it has
+//! none), counted in @a list with @a track left out - the index moveTrackToIndex wants.
+int indexUnderFolder(const TrackContainer::TrackList& list, const Track* track, const TrackFolder* folder)
+{
+	int target = 0;
+	int index = 0;
+	for (const Track* each : list)
+	{
+		if (each == track) { continue; }
+		++index;
+		if (each == folder || isInside(each, folder)) { target = index; }
+	}
+	return target;
+}
+
+/*! One direction of a drop into a folder, by id (an undo step never holds a Track* - AGENTS.md): the track
+ *  @a id joins the folder @a folderId (-1 = the root) and its row moves to @a index. The model moves first,
+ *  unjournalled (moveTrackToIndex); the song editor's row then follows through moveTrackView, whose
+ *  TrackContainer::moveTrack finds the model already there and records nothing (placeRowView's pattern). */
+void applyFolderDrop(int id, int folderId, int index)
+{
+	Track* track = control::trackWithId(id);
+	if (track == nullptr) { return; }
+	track->setParentFolder(dynamic_cast<TrackFolder*>(control::trackWithId(folderId)));
+	control::moveTrackToIndex(track, index);
+	SongEditorWindow* window = getGUI() != nullptr ? getGUI()->songEditor() : nullptr;
+	SongEditor* editor = window != nullptr ? window->m_editor : nullptr;
+	if (editor == nullptr) { return; }
+	for (TrackView* view : editor->trackViews())
+	{
+		if (view->getTrack() == track) { editor->moveTrackView(view, index); break; }
+	}
+}
+
+} // namespace
+
+/*! The drag ended on a folder: the track joins it and its row moves to just under the folder's last
+ *  descendant, so the child sits under the folder row. Both are one undo step; undo puts the row back where
+ *  the drag left it and the track back in the folder it was in. Rows the drag swapped on the way were
+ *  journalled as their own steps already. */
+void TrackView::dropIntoFolder(int folderId)
+{
+	Song* song = Engine::getSong();
+	auto* folder = dynamic_cast<TrackFolder*>(control::trackWithId(folderId));
+	if (song == nullptr || folder == nullptr || m_track->trackContainer() != song
+		|| !folder->canHold(m_track, nullptr)) { return; }
+	const int id = m_track->id();
+	const int previous = m_track->parentFolder() != nullptr ? m_track->parentFolder()->id() : -1;
+	const int from = control::trackIndexIn(song, m_track);
+	const int to = indexUnderFolder(song->tracks(), m_track, folder);
+	control::addUndoStep([id, previous, from] { applyFolderDrop(id, previous, from); },
+		[id, folderId, to] { applyFolderDrop(id, folderId, to); });
+	applyFolderDrop(id, folderId, to);
+	song->setModified();
 }
 
 

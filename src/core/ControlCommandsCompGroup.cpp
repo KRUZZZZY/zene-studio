@@ -187,10 +187,19 @@ ControlResult moveEdge(const QJsonObject& args)
 	return ControlResult::success(result);
 }
 
-//! The tracks the arguments name: 'tracks' ids, or the edit set of VCA group 'group'.
+//! The tracks the arguments name: 'tracks' ids, or the edit set of VCA group 'group' - ONE source, never both.
 bool groupTracks(const QJsonObject& args, std::vector<Track*>* out, ControlResult* error)
 {
 	QJsonArray ids = args.value(QStringLiteral("tracks")).toArray();
+	// The two fields are ALTERNATIVES, not a union: appending the group's edit set to the explicit
+	// list made a call that named one track comp every track of the group as well - an edit wider
+	// than either source names, with nothing in the reply saying so. An EMPTY 'tracks' names nothing,
+	// so a client that fills every property still has 'group' as its one source.
+	if (!ids.isEmpty() && args.contains(QStringLiteral("group")))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("name one source: 'tracks' or 'group', not both"));
+		return false;
+	}
 	if (args.contains(QStringLiteral("group")))
 	{
 		const VcaGroup* group = Engine::mixer()->vcaGroup(args.value(QStringLiteral("group")).toInt(-1));
@@ -436,8 +445,8 @@ void registerCompGroupCommands(ControlRegistry& registry)
 		"the last pass is comped in (refused past 32 passes). Reversible through the ProjectJournal (Track checkpoint)."),
 		{{QStringLiteral("clip"), stringProperty()}}, {QStringLiteral("clip")}, splitPasses);
 	add(registry, "comp.select_group", QStringLiteral("comp.select on several tracks at once - 'tracks', or the edit set of VCA "
-		"group 'group' (a kit recorded across tracks): lane 'lane' supplies [begin, end) on every one, slipped 'srcpos'. "
-		"Refused, with nothing changed, when any track cannot take it. One undo step for all of them."),
+		"group 'group', never both (a kit recorded across tracks): lane 'lane' supplies [begin, end) on every one, slipped "
+		"'srcpos'. Refused, with nothing changed, when any track cannot take it. One undo step for all of them."),
 		{{QStringLiteral("tracks"), arrayProperty()}, {QStringLiteral("group"), integerProperty()}, {QStringLiteral("begin"), tickProperty()},
 			{QStringLiteral("end"), tickProperty()}, {QStringLiteral("lane"), integerProperty(0, MaxSongLength)}, {QStringLiteral("srcpos"), tickProperty()}},
 		{QStringLiteral("begin"), QStringLiteral("end"), QStringLiteral("lane")}, selectGroup);

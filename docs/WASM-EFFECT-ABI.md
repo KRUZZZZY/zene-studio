@@ -89,11 +89,13 @@ block**, once for the left plane and once for the right; a module declaring 1 ch
 The loop **stops at the first call whose status is not Ok** (`WasmWorker.cpp:208-211`), and that one
 failure quarantines the module for the rest of the block and afterwards (§9).
 
-The signature itself is not declared anywhere in the host: it is enforced implicitly, by wasmtime
-rejecting a call whose function type does not match. A module exporting `process` with a different
-signature therefore fails at *call* time (`CallResult::Status::Error`, `message` from wasmtime —
-`WasmSandbox.cpp:281-287`), not at load time. Exporting a correctly named but wrong-typed `process` is
-not detected by `hasProcess()`.
+The signature itself is declared in the host and checked at **load**: `readExports` asks wasmtime for the
+exported function's type (`WasmSandboxInternals.h`, `hasAbiProcessType`) and refuses the module when the
+four parameters are not `(i32, i32, i32, f32)` or the result is not one `i32`, with the message
+`module exports process() with a type other than (i32, i32, i32, f32) -> i32`. A module that exports the
+right name with a different type therefore fails to load, instead of loading as ready and failing its
+first block — which would quarantine it mid-playback (§8). `hasProcess()` is only ever true for a
+correctly typed `process`.
 
 ## 4. Optional exports
 
@@ -252,8 +254,8 @@ linker defines exactly the three functions in §1 (`WasmSandbox.cpp:146-170`) an
   - `Ok` — returned normally;
   - `Trap` — the module trapped (`unreachable`, out-of-bounds memory, out of fuel, …); `trapCode`
     holds the wasmtime `wasmtime_trap_code_t` value (`WasmSandbox.cpp:288-292`, `takeTrap` `:57-76`);
-  - `Error` — the embedder rejected the call: no `process` export, a signature mismatch, or a
-    fuel-metering failure (`WasmSandbox.cpp:274-287`).
+  - `Error` — the embedder rejected the call: no `process` export, a probe call (`callI32`/`callVoid`)
+    on an export whose type is not the probe's, or a fuel-metering failure (`WasmSandbox.cpp:274-287`).
 - `CallResult` also carries `fuelConsumed` for the call (`WasmSandbox.cpp:297-308`) and a `message`
   string from wasmtime.
 - A failed call is **quarantined**, never retried, never propagated as an exception:

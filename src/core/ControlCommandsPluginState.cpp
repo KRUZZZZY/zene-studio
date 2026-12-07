@@ -28,6 +28,7 @@
 #include <QJsonObject>
 
 #include "ControlDeviceSupport.h"
+#include "ControlPathRules.h"
 #include "Engine.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
@@ -94,7 +95,9 @@ void registerStateSave(ControlRegistry& registry)
 			return error;
 		}
 		const QString path = args.value(QStringLiteral("path")).toString();
-		if (!path.startsWith(QLatin1Char('/')))
+		// The host's own rule for "absolute" (cluster 2896): a leading '/' everywhere, plus
+		// `C:\x` / `\\server\share\x` on Windows. A bare '/' test refused every Windows path.
+		if (!controlIsAbsoluteFilePath(path))
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("'path' must be an absolute path"));

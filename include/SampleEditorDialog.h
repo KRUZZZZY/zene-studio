@@ -150,6 +150,11 @@ public:
 	 *  true with the command's outcome in @a result otherwise. Shared by the Sample Editor
 	 *  and the clip's Process menu, so both surfaces reach the same registered command. */
 	static bool splitStereoToFiles(SampleClip* clip, QWidget* parent, ControlResult* result);
+	/*! gui-1201 / ED-156: the clip menu's "Sample Editor..." entry, opening the editor on
+	 *  @a clip. One entry for both clip menus - the arrangement clip's own
+	 *  (SampleClipView::constructContextMenu) and the Inspector's
+	 *  (ShellCommandMenus::populateClip) - so the two cannot offer different things. */
+	static QAction* addOpenAction(QMenu* menu, SampleClip* clip);
 	//! Q050-106: the clip Process menu's "Split Stereo to Two Mono Files..." entry, running
 	//! splitStereoToFiles on @a clip (tagged with sample.split_stereo; disabled unless @a enabled).
 	static QAction* addSplitStereoAction(QMenu* menu, SampleClip* clip, bool enabled);

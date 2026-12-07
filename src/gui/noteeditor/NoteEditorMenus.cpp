@@ -44,6 +44,7 @@
 #include "Note.h"
 #include "NoteEditor.h"
 #include "ShellChrome.h"
+#include "ShellOverflow.h"
 
 namespace lmms::gui
 {
@@ -204,7 +205,7 @@ QString NoteEditor::noteScope() const
 	return QStringLiteral("clip");
 }
 
-void NoteEditor::addNotesMenu(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addNotesMenu(QWidget* bar, ShellOverflowRow* row)
 {
 	// Every clip-wide note command (L07), each a registered command run through its form.
 	auto* button = new ShellButton(bar);
@@ -218,7 +219,7 @@ void NoteEditor::addNotesMenu(QWidget* bar, QHBoxLayout* row)
 	connect(menu, &QMenu::aboutToShow, this, [this, menu]() { fillNotesMenu(menu); });
 	// A key-names preset changes the keyboard's labels and the drum view's rows, not the clip.
 	connect(menu, &QMenu::triggered, this, &NoteEditor::refresh);
-	row->addWidget(button);
+	row->addFixed(button);  // a word, not an icon: it stays on the bar
 	row->addSpacing(tokens::space::md);
 }
 

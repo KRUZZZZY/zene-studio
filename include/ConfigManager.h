@@ -253,6 +253,8 @@ public:
 	void deleteValue(const QString & cls, const QString & attribute);
 
 	void loadConfigFile(const QString & configFile = "");
+	//! The config file this instance reads and writes (--config, or the default one).
+	const QString & configFile() const { return m_configFile; }
 	void saveConfigFile();
 
 

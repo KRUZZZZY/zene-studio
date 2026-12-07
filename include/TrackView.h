@@ -179,6 +179,13 @@ private:
 	TrackContentWidget m_trackContentWidget;
 
 	Action m_action;
+	//! gui-1129: the id of the folder a track drag is aimed at (released there, the track joins it), or -1.
+	int m_dropFolderId = -1;
+
+	//! Whether the pointer at @a global, over the row @a under, aims this drag at a folder - see mouseMoveEvent().
+	bool aimAtFolder(const TrackView* under, const QPoint& global, bool movingUp);
+	//! The drag ended on a folder: the track joins it and its row moves under the folder's last descendant (one undo step).
+	void dropIntoFolder(int folderId);
 
 	virtual FadeButton * getActivityIndicator()
 	{

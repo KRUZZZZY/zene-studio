@@ -127,6 +127,9 @@ CpuDiagnosticsDialog::CpuDiagnosticsDialog(QWidget* parent) :
 	device->setWordWrap(true);
 	layout->addWidget(device);
 	layout->addWidget(m_device);
+	// The Reading column is as wide as its labels, so none is elided ("Engine samp...") while the Value column
+	// holds the rest of the window's width.
+	m_device->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
 	m_timer->setInterval(RefreshMilliseconds);
 	connect(m_timer, &QTimer::timeout, this, &CpuDiagnosticsDialog::refresh);
 	resize(560, 680);

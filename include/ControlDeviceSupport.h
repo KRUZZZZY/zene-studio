@@ -144,6 +144,9 @@ LMMS_EXPORT bool resolveControlTarget(const QString& id, ControlTarget* target, 
 /*! Q050-155.2: how many channels the bus a device in @a targetId ("ch-<n>", "trk-<n>", ...) addresses through its
  *  pins: N for a mixer channel set to discrete-N (its devices see every channel by index), 2 for any other host. */
 LMMS_EXPORT int controlHostBusChannels(const QString& targetId);
+/*! The speaker names (L, R, C, LFE, Ls, Rs, ...) of the bus a device in @a targetId addresses, in channel order -
+ *  one per controlHostBusChannels() channel. Empty when the host has no named layout (stereo, mono, discrete-N). */
+LMMS_EXPORT QStringList controlHostBusSpeakers(const QString& targetId);
 //! Q050-155.2: grows @a model's track channels to its host bus (controlHostBusChannels) - never shrinks them.
 LMMS_EXPORT void fitPinsToHostBus(const QString& targetId, AudioPortsModel* model);
 
@@ -303,6 +306,9 @@ LMMS_EXPORT bool controlWriteFileBytes(const QString& path, const QByteArray& by
 LMMS_EXPORT QString controlSha256OfBytes(const QByteArray& bytes);
 //! What the command replaced: existence, size, hash and the bounded content.
 LMMS_EXPORT QJsonObject controlFileSnapshot(const QString& path);
+//! Adds the bounded replaced bytes to \a snapshot as `previous_content` (text view) and
+//! `previous_content_base64` (byte-exact, for content that is not UTF-8).
+LMMS_EXPORT void controlInsertPreviousContent(QJsonObject* snapshot, const QByteArray& bytes);
 //! Refuses a preset name that would escape its preset directory.
 LMMS_EXPORT bool controlSafePresetName(const QString& name, ControlResult* error);
 //! The preset file name for \a name (".xpf" appended when missing).

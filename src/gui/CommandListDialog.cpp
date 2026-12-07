@@ -54,11 +54,18 @@ QString clipped(const QString& text)
 	return text.size() > MaxCellChars ? text.left(MaxCellChars - 1) + QStringLiteral("…") : text;
 }
 
-//! A cell as the table shows it: valueText's reading (a whole number in full - a size in bytes, a tick, never
-//! "1.23457e+06"; a list of plain values as "a, b"), cut at MaxCellChars.
-QString cellText(const QJsonValue& value)
+//! @a value as @a column reads it: a percentage in a column whose unit is "%" (the Track Manager's CPU (%)) at
+//! the precision a person reads it - never the round-trip digits of a measured float - and anything else as
+//! valueText reads it (a size in bytes in full, a list as "a, b").
+QString columnReading(const QString& column, const QJsonValue& value)
 {
-	return clipped(valueText(value));
+	return value.isDouble() && fieldUnit(column) == QStringLiteral("%") ? percentText(value.toDouble()) : valueText(value);
+}
+
+//! A cell as the table shows it: columnReading, cut at MaxCellChars.
+QString cellText(const QString& column, const QJsonValue& value)
+{
+	return clipped(columnReading(column, value));
 }
 
 //! What the "are you sure" question calls @a item: its name (or label, or path), else its first column.
@@ -69,7 +76,7 @@ QString rowName(const QJsonObject& item, const QStringList& columns)
 		const QString text = item.value(QLatin1String(field)).toString();
 		if (!text.isEmpty()) { return text; }
 	}
-	return columns.isEmpty() ? QString() : cellText(item.value(columns.first()));
+	return columns.isEmpty() ? QString() : cellText(columns.first(), item.value(columns.first()));
 }
 
 /*! Whether to ask before running @a id: when the list declares it, or (theme 4) when the command cannot be
@@ -145,17 +152,28 @@ CommandListDialog::CommandListDialog(const ListSpec& spec, QWidget* parent) :
 	buttons->addStretch();
 	for (int i = 0; i < spec.extras.size(); ++i)
 	{
-		auto* button = new QPushButton(spec.extras.at(i).label, this);
-		button->setProperty("controlCommand", spec.extras.at(i).call.id);
+		const ListExtra& extra = spec.extras.at(i);
+		auto* button = new QPushButton(extra.label, this);
+		button->setProperty("controlCommand", extra.call.id);
 		// As syncButtons() does for the row actions: a command this build lacks is a button that cannot be pressed.
-		button->setEnabled(ControlRegistry::instance()->hasCommand(spec.extras.at(i).call.id));
-		connect(button, &QPushButton::clicked, this, [this, i] { runExtra(i); });
+		button->setEnabled(ControlRegistry::instance()->hasCommand(extra.call.id));
+		if (extra.menu.isEmpty()) { connect(button, &QPushButton::clicked, this, [this, i] { runExtra(i); }); }
+		else { button->setMenu(entryMenu(extra, i)); }  // one control for a family of calls (the shipped maps)
 		buttons->addWidget(button);
 	}
 	auto* refreshButton = new QPushButton(tr("Refresh"), this);
 	refreshButton->setProperty("controlCommand", spec.listId);  // it re-runs the list command
 	connect(refreshButton, &QPushButton::clicked, this, &CommandListDialog::refresh);
 	buttons->addWidget(refreshButton);
+	// The list is a window of its own, shown non-modally (showCommandList), and a session's windows need not
+	// be decorated (a tiling or kiosk desktop, and this product's own automation screen), where Escape only
+	// reaches a window that already holds the keyboard: the list carries its own way out, on every spec.
+	auto* closeButton = new QPushButton(tr("Close"), this);
+	closeButton->setObjectName(QStringLiteral("closeCommandList"));
+	closeButton->setAccessibleName(tr("Close %1").arg(spec.title));
+	closeButton->setToolTip(tr("Close %1; Escape does the same").arg(spec.title));
+	connect(closeButton, &QPushButton::clicked, this, &QDialog::close);
+	buttons->addWidget(closeButton);
 	layout->addLayout(buttons);
 	m_status = new QLabel(this);
 	m_status->setObjectName(QStringLiteral("commandListStatus"));
@@ -200,7 +218,7 @@ void CommandListDialog::showSummary()
 		: tr("%1 of %n item(s) shown", "", static_cast<int>(m_rows.size())).arg(shown)};
 	for (const QString& key : m_spec.summaryKeys)
 	{
-		if (m_listed.contains(key)) { summary.append(QStringLiteral("%1: %2").arg(fieldLabel(key), cellText(m_listed.value(key)))); }
+		if (m_listed.contains(key)) { summary.append(QStringLiteral("%1: %2").arg(fieldLabel(key), cellText(key, m_listed.value(key)))); }
 	}
 	m_summary->setText(summary.join(QStringLiteral("   ")));
 }
@@ -226,7 +244,7 @@ void CommandListDialog::fill(const QJsonValue& kept)
 		ListRow row;
 		for (const QString& column : columns)
 		{
-			const QString text = valueText(item.value(column));
+			const QString text = columnReading(column, item.value(column));
 			row.cells.append(clipped(text));
 			row.tips.append(text.size() > MaxCellChars ? text : QString());  // a cut path or error stays readable
 		}
@@ -257,7 +275,7 @@ ControlResult CommandListDialog::runAction(int index, int action)
 	const RowAction& spec = m_spec.actions.at(action);
 	const QJsonObject item = row(index);
 	// A form asking for a track or a clip starts from the selected one.
-	CommandCall call{spec.id, spec.fixed, selectionContext(spec.id), spec.label, spec.ask, spec.showResult};
+	CommandCall call{spec.id, spec.fixed, selectionContext(spec.id), spec.label, spec.ask, spec.showResult, spec.showCommandId};
 	for (auto it = spec.fromRow.begin(); it != spec.fromRow.end(); ++it) { call.fixed.insert(it.key(), item.value(it.value())); }
 	QString caution = spec.caution;
 	if (needsConfirm(spec.confirm, spec.id, &caution) && !confirmAction(this, spec.label, rowName(item, m_spec.columns), caution))
@@ -315,6 +333,32 @@ ControlResult CommandListDialog::runExtra(int index)
 		return cancelled(extra.label);
 	}
 	return dispatch(extra.label, extra.call);
+}
+
+QMenu* CommandListDialog::entryMenu(const ListExtra& extra, int index)
+{
+	auto* menu = new QMenu(this);
+	menu->setAccessibleName(extra.label);
+	for (int entry = 0; entry < extra.menu.size(); ++entry)
+	{
+		const ListMenuEntry& choice = extra.menu.at(entry);
+		QAction* action = menu->addAction(choice.label);
+		action->setObjectName(choice.name);
+		action->setToolTip(choice.tip);
+		action->setProperty("controlCommand", choice.call.id);
+		connect(action, &QAction::triggered, this, [this, index, entry] { runMenuEntry(index, entry); });
+	}
+	return menu;
+}
+
+ControlResult CommandListDialog::runMenuEntry(int index, int entry)
+{
+	if (index < 0 || index >= m_spec.extras.size() || entry < 0 || entry >= m_spec.extras.at(index).menu.size())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, tr("no such menu entry"));
+	}
+	const ListMenuEntry& chosen = m_spec.extras.at(index).menu.at(entry);
+	return dispatch(chosen.label, chosen.call);
 }
 
 ControlResult CommandListDialog::cancelled(const QString& label)

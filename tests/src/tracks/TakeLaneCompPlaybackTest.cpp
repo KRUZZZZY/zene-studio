@@ -37,6 +37,7 @@
  */
 
 #include <QtTest>
+#include <QDomDocument>
 
 #include <algorithm>
 #include <array>
@@ -73,11 +74,11 @@ using namespace lmms;
 namespace
 {
 
-SampleClip* makeTake(SampleTrack& track, int rate, float level, int lane)
+SampleClip* makeTake(SampleTrack& track, int rate, float level, int lane, int seconds = 2)
 {
 	auto* clip = dynamic_cast<SampleClip*>(track.createClip(TimePos(0)));
 	Q_ASSERT(clip != nullptr);
-	std::vector<SampleFrame> data(static_cast<std::size_t>(2 * rate), SampleFrame(level, level));
+	std::vector<SampleFrame> data(static_cast<std::size_t>(seconds * rate), SampleFrame(level, level));
 	clip->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
 	clip->setLaneIndex(lane);
 	return clip;
@@ -582,6 +583,58 @@ private slots:
 		QCOMPARE(removeComp.segments().size(), std::size_t{257});
 	}
 
+	//! Cluster new-p14-332: the project loader keeps a composite with more than MaxCompositeSpansPerLane spans
+	//! on one lane (legacy projects must load unchanged), but the play handle snapshots at most that many
+	//! per lane, so the 257th selected span of a loaded project was silent. 513 alternating parts loaded
+	//! through loadSettings: the first, the 256th and the 257th lane-0 span must all sound.
+	void everySpanOfALoadedOverBudgetCompositeSounds()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 0, 20);
+		makeTake(track, m_rate, 0.25f, 1, 20);
+		TakeLaneModel& comp = track.takeLanes();
+		const int part = 2;  // ticks: about 900 frames, well clear of 2 * guard + 16
+		QVERIFY(take->length().getTicks() >= 513 * part);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		doc.appendChild(element);
+		for (int index = 0; index < 2; ++index)
+		{
+			QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+			lane.setAttribute(QStringLiteral("index"), index);
+			element.appendChild(lane);
+		}
+		for (int i = 0; i < 513; ++i)
+		{
+			QDomElement segment = doc.createElement(QStringLiteral("z:segment"));
+			segment.setAttribute(QStringLiteral("begin"), i * part);
+			segment.setAttribute(QStringLiteral("end"), (i + 1) * part);
+			segment.setAttribute(QStringLiteral("lane"), i % 2);
+			element.appendChild(segment);
+		}
+		comp.loadSettings(element);
+		// The loader keeps every span on purpose: that is the contract.
+		QCOMPARE(comp.segments().size(), std::size_t{513});
+
+		const std::vector<SampleFrame> out = render(take);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 96;  // clear of the 64-frame comp ramp at both span edges
+		QVERIFY(at(part) > 2 * guard + 16);
+		QVERIFY(at(513 * part) <= out.size());
+		//! The level in the middle of the part numbered k, past both of its ramps.
+		const auto levelIn = [&](int k)
+		{ return meanLevel(out, at(k * part) + guard, at((k + 1) * part) - guard); };
+		std::printf("LOADED_SPAN_EVIDENCE span0=%.4f span510(256th)=%.4f span512(257th)=%.4f lane1(511)=%.4f\n",
+			levelIn(0), levelIn(510), levelIn(512), levelIn(511));
+		QVERIFY2(std::fabs(levelIn(0) - 0.5) < 1e-4, "the first lane-0 span of a loaded composite must sound");
+		QVERIFY2(std::fabs(levelIn(510) - 0.5) < 1e-4, "the 256th lane-0 span of a loaded composite must sound");
+		QVERIFY2(std::fabs(levelIn(512) - 0.5) < 1e-4,
+			"the 257th lane-0 span of a loaded composite was dropped by the play handle");
+		// The lane-1 part beside it stays silent for the lane-0 take.
+		QCOMPARE(levelIn(511), 0.0);
+	}
+
 	//! Cluster new-p8-211: rebuild() fills the span it is given with the base lane. A filled
 	//! gap that touches an existing base-lane segment is the SAME lane at the same slip, so
 	//! the two must be one span and one read; left as two, the play handle ramps out and back
@@ -721,6 +774,40 @@ private slots:
 		track->play(TimePos(1), frames, 0, -1);
 		QCOMPARE(port->outputEventsWritten(), written + 1);
 		comp.setAuditionLane(-1);
+		delete track;
+	}
+
+	//! Cluster new-p10-181: the composite switching A -> B -> A must put A's held value back on the
+	//! instrument: A's own "already sent" cache must not hide it after B moved the controller.
+	void controllerValueIsRestoredWhenTheCompReturnsToALane()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr);
+		auto* clipA = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		auto* clipB = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clipA != nullptr && clipB != nullptr);
+		for (MidiClip* clip : {clipA, clipB}) { clip->setAutoResize(false); clip->changeLength(TimePos(384)); }
+		clipA->setLaneIndex(0);
+		clipB->setLaneIndex(1);
+		clipA->setControllerPoints(ControllerKind::ControlChange, 7, {{0, 64}});
+		clipB->setControllerPoints(ControllerKind::ControlChange, 7, {{0, 100}});
+		TakeLaneModel& comp = track->takeLanes();
+		comp.addLane(); comp.addLane();
+		QVERIFY(comp.selectSegment(0, 96, 0));
+		QVERIFY(comp.selectSegment(96, 192, 1));
+		QVERIFY(comp.selectSegment(192, 384, 0));
+		MidiPort* port = track->midiPort();
+		port->setOutputChannel(6);
+		port->setMode(MidiPort::Mode::Output);
+		const quint64 written = port->outputEventsWritten();
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		track->play(TimePos(0), frames, 0, -1);    // A selected: A's 64 goes out
+		QCOMPARE(port->outputEventsWritten(), written + 1);
+		track->play(TimePos(96), frames, 0, -1);   // B selected: B's 100 goes out
+		QCOMPARE(port->outputEventsWritten(), written + 2);
+		track->play(TimePos(192), frames, 0, -1);  // A selected again: 64 must go out again
+		QCOMPARE(port->outputEventsWritten(), written + 3);
 		delete track;
 	}
 

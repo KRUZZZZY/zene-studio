@@ -514,6 +514,45 @@ private slots:
 		removeAll(name);
 	}
 
+	//! The same refusal for the link Track::loadSettings finishes ITSELF when the
+	//! named folder already exists (a checkpoint restore re-loads one track and no
+	//! post-load pass runs): a track element naming its own folder, or a folder
+	//! that is already its own descendant, must not build a parent cycle, or every
+	//! walk that follows parent pointers (insideFolder) never returns.
+	void aFolderCycleIsNotBuiltByLoadingOneTrack()
+	{
+		const QString name = QStringLiteral("e-cycle-load");
+		TrackFolder* outer = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		TrackFolder* inner = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		inner->setParentFolder(outer);
+
+		QDomDocument doc;
+		const auto elementNaming = [&doc, &name](const TrackFolder* parent)
+		{
+			QDomElement element = doc.createElement(QStringLiteral("track"));
+			element.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Folder));
+			element.setAttribute(QStringLiteral("name"), name);
+			element.setAttribute(QStringLiteral("folder"), parent->id());
+			element.appendChild(doc.createElement(QStringLiteral("trackfolder")));
+			return element;
+		};
+
+		// the outer folder re-read as a child of its own child
+		outer->loadSettings(elementNaming(inner));
+		// and a folder re-read as its own parent
+		inner->loadSettings(elementNaming(inner));
+
+		for (const Track* start : {static_cast<const Track*>(outer), static_cast<const Track*>(inner)})
+		{
+			int depth = 0;
+			for (const Track* walker = start; walker != nullptr; walker = walker->parentFolder())
+			{
+				QVERIFY2(++depth <= 2, "the parent chain does not terminate: loading a track built a folder cycle");
+			}
+		}
+		removeAll(name);
+	}
+
 	//! A malformed `prevch` pair must not become a channel-zero binding: the ids
 	//! are read with an unchecked toInt(), so "bad:4" and "1:bad" each yield 0 -
 	//! and 0 is the MASTER channel, a value the model treats as real. A child

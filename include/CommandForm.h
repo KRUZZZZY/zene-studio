@@ -59,6 +59,11 @@ struct CommandCall
 	//! Show the reply on success - for a command whose answer is the point (a detection, an
 	//! analysis), not just its effect: a form keeps it on screen, a direct run floats it.
 	bool showResult = false;
+	/*! Show the command's id at the foot of the form (theme 4: what a script, the socket or MCP
+	 *  would call). Off for a dialog a person opened from a menu entry that already names the
+	 *  command in words - its title says it, and an id is not a name the interface speaks
+	 *  (gui-1129: the launcher's Grid Size...). Every other form keeps its id. */
+	bool showCommandId = true;
 };
 
 /*! The shell selection's ids under the keys commands take them by: `track`, `clip`, `channel`
@@ -165,13 +170,17 @@ LMMS_EXPORT QAction* addCommandAction(QMenu* menu, const QString& label, const Q
 
 /*! A submenu @a label on @a menu with one action per value the enum property @a key of command
  *  @a id allows (On and Off for a boolean property); each runs @a id at once with @a make's call plus {key: value}. Empty (and
- *  disabled) when the command or the enum is missing. */
+ *  disabled) when the command or the enum is missing. With @a current, the entries are checkable and the
+ *  one holding the value @a current reads carries the tick - read again each time the submenu opens,
+ *  and after an entry runs, so a menu built once still says what is in force (a refused choice leaves
+ *  the tick where the value in force is). */
 LMMS_EXPORT QMenu* addCommandChoices(QMenu* menu, const QString& label, const QString& id, const QString& key,
-	std::function<CommandCall()> make);
+	std::function<CommandCall()> make, std::function<QJsonValue()> current = {});
 
 //! The floating message a call's outcome warrants: a failure (one the form shows itself is not
 //! announced again), and a success when the call asks for its result - as "Label: value" lines
-//! (resultSummary), not raw JSON. Nothing when headless or without an interface.
+//! (resultSummary), not raw JSON. Nothing when no display can show it, or without an interface; a
+//! notice is read, not answered, so an agent instance on a display floats it too (gui-1201).
 LMMS_EXPORT void announce(QWidget* parent, const CommandCall& call, const ControlResult& result);
 
 //! The JSON type a property spec names (its first non-null type for a nullable one).

@@ -318,9 +318,11 @@ const ReversibilityRow kSnapshotRows[] = {
 		"taking the offer rewrites the journal's state to 'restored' - the same "
 		"side file again, not project state. The captured audio is NOT touched: "
 		"the command resolves an offer, it does not move material",
-		"the recorded inverse is record.journal_begin with the journal that was "
-		"restored (`applies: command`), which puts the offer back so control.undo "
-		"reverses a mistake rather than leaving the take unreachable",
+		"the recorded inverse is an action checkpoint holding the journal exactly as "
+		"it was (state, frame count, project, track, start position), which one "
+		"control.undo writes back so the offer returns with the frames it recovered "
+		"(record.journal_begin cannot carry the count), and one control.redo marks "
+		"restored again",
 		""),
 	// MIDI clock, the SLAVE half (0.3.0). The class is `snapshot` and not
 	// `true_inverse` on purpose, and the reason is the whole point of the row:

@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QCoreApplication>
 #include <QLineEdit>
@@ -59,6 +60,20 @@ double secondsOfFrame(qint64 frame, const Context& context)
 qint64 frameOfSeconds(double seconds, const Context& context)
 {
 	return std::llround(seconds * std::max(1, context.sampleRate));
+}
+
+//! Frames for @a seconds, or false when they are not a finite frame count that fits qint64.
+bool checkedFrameOfSeconds(double seconds, const Context& context, qint64* frame)
+{
+	const double rate = std::max(1, context.sampleRate);
+	const double frames = seconds * rate;
+	// double(LLONG_MAX) rounds up to 2^63, so the strict bound keeps llround's result in range.
+	if (!(std::isfinite(frames) && frames >= 0.0 && frames < static_cast<double>(std::numeric_limits<qint64>::max())))
+	{
+		return false;
+	}
+	*frame = std::llround(frames);
+	return true;
 }
 
 //! The seconds the song takes from the clip's start to @a tick ticks after it.
@@ -112,19 +127,61 @@ bool framesFrom(const QString& text, qint64* frame)
 	return true;
 }
 
+//! @a text as a number of seconds; false when it is not one.
+bool parseSeconds(const QString& text, double* seconds)
+{
+	bool ok = false;
+	const double value = text.toDouble(&ok);
+	if (!ok) { return false; }
+	*seconds = value;
+	return true;
+}
+
+//! Group @a group of @a match into @a seconds; true for an absent group (@a seconds kept).
+bool groupSeconds(const QRegularExpressionMatch& match, int group, double* seconds)
+{
+	if (match.capturedStart(group) < 0) { return true; }
+	return parseSeconds(match.captured(group), seconds);
+}
+
+//! "h:mm:ss": the hours lead, so the minutes and the seconds after them stay under 60.
+bool hoursMinutesSeconds(const QRegularExpressionMatch& match, double* seconds)
+{
+	double h = 0.0;
+	double m = 0.0;
+	double s = 0.0;
+	if (!groupSeconds(match, 1, &h) || !groupSeconds(match, 2, &m) || !groupSeconds(match, 3, &s)) { return false; }
+	if (m >= 60.0 || s >= 60.0) { return false; }
+	*seconds = h * 3600.0 + m * 60.0 + s;
+	return true;
+}
+
+//! "m:ss" into seconds, or a bare "s": a leading minutes group bounds the seconds, a bare number does not.
+bool minutesSeconds(const QRegularExpressionMatch& match, double* seconds)
+{
+	double m = 0.0;
+	double s = 0.0;
+	if (!groupSeconds(match, 1, &m) || !groupSeconds(match, 3, &s)) { return false; }
+	if (match.capturedStart(1) >= 0 && s >= 60.0) { return false; }
+	*seconds = m * 60.0 + s;
+	return true;
+}
+
+//! The seconds a matched clock spells: "h:mm:ss" when a second colon leads, "m:ss" or bare seconds otherwise.
+bool clockSeconds(const QRegularExpressionMatch& match, double* seconds)
+{
+	return match.capturedStart(2) >= 0 ? hoursMinutesSeconds(match, seconds) : minutesSeconds(match, seconds);
+}
+
 //! "[[h:]m:]s[.fff]" into frames; minutes and seconds under 60 once a larger part leads them.
 bool timeFrom(const QString& text, const Context& context, qint64* frame)
 {
 	static const QRegularExpression clock(QStringLiteral("^(?:(\\d+):)?(?:(\\d+):)?(\\d+(?:\\.\\d*)?)$"));
 	const QRegularExpressionMatch match = clock.match(text);
 	if (!match.hasMatch()) { return false; }
-	const bool hours = (match.capturedStart(2) >= 0);
-	const double h = hours ? match.captured(1).toDouble() : 0.0;
-	const double m = hours ? match.captured(2).toDouble() : match.captured(1).toDouble();
-	const double s = match.captured(3).toDouble();
-	if (((match.capturedStart(1) >= 0) && s >= 60.0) || (hours && m >= 60.0)) { return false; }
-	*frame = frameOfSeconds(h * 3600.0 + m * 60.0 + s, context);
-	return true;
+	double seconds = 0.0;
+	if (!clockSeconds(match, &seconds)) { return false; }
+	return checkedFrameOfSeconds(seconds, context, frame);
 }
 
 //! Bars|beats (MusicalTime's reading) at the song's tempo from the clip's start into frames.

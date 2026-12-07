@@ -84,6 +84,11 @@ public:
 	//! number of decoder states that were released.
 	static void resetOggCloseCountForTesting();
 	static auto oggCloseCountForTesting() -> int;
+	//! Test seam: the largest frame count the Ogg Vorbis decoder has asked ov_read_float for since
+	//! the last reset. ov_read_float takes an int, so one request must stay small (never the whole
+	//! file's length, which does not fit an int for a very long file).
+	static void resetOggLargestReadRequestForTesting();
+	static auto oggLargestReadRequestForTesting() -> std::int64_t;
 #endif
 
 	static auto supportedAudioTypes() -> const std::vector<AudioType>&;

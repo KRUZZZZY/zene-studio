@@ -70,6 +70,10 @@ struct AudioInputPath::State
 	Live live;                                   //!< the non-atomic part
 	std::atomic<std::uint64_t> framesCaptured{0};  //!< capture thread
 	std::atomic<std::uint64_t> overruns{0};        //!< capture thread
+	//! The capture thread's unrecoverable error (cluster 5489); 0 while none.
+	//! An atomic for the same reason as the counters: the capture thread may
+	//! not take the mutex. live() overlays it on the open state.
+	std::atomic<int> captureFailure{0};
 };
 
 
@@ -173,6 +177,16 @@ AudioInputPath::Live AudioInputPath::live()
 	// while the strings were being copied is neither lost nor torn.
 	copy.framesCaptured = shared.framesCaptured.load(std::memory_order_relaxed);
 	copy.overruns = shared.overruns.load(std::memory_order_relaxed);
+	// A capture thread that stopped on an unrecoverable error delivers nothing
+	// more, so the device is not open any longer, whatever the last publish said
+	// (cluster 5489). The backend publishes its own text when it closes.
+	if (const int failure = shared.captureFailure.load(std::memory_order_acquire); failure != 0 && copy.open)
+	{
+		copy.open = false;
+		copy.channels = 0;
+		copy.reason = QStringLiteral("the capture device failed (error %1); no frames are arriving")
+			.arg(failure);
+	}
 	return copy;
 }
 
@@ -199,6 +213,7 @@ void AudioInputPath::publishOpen(const Plan& plan, int grantedChannels, int rate
 	shared.live.left = std::clamp(plan.left, 0, shared.live.channels - 1);
 	shared.live.right = std::clamp(plan.right, 0, shared.live.channels - 1);
 	shared.live.sampleFormat = sampleFormat;
+	shared.captureFailure.store(0, std::memory_order_release);
 }
 
 
@@ -212,6 +227,7 @@ void AudioInputPath::publishUnavailable(const QString& device, const QString& re
 	shared.live.reason = reason;
 	shared.live.channels = 0;
 	shared.live.rate = 0;
+	shared.captureFailure.store(0, std::memory_order_release);
 }
 
 
@@ -222,6 +238,7 @@ void AudioInputPath::publishClosed(const QString& reason)
 	shared.live.open = false;
 	shared.live.reason = reason;
 	shared.live.channels = 0;
+	shared.captureFailure.store(0, std::memory_order_release);
 }
 
 
@@ -236,6 +253,14 @@ void AudioInputPath::addCapturedFrames(std::uint64_t frames) noexcept
 void AudioInputPath::addOverrun() noexcept
 {
 	state().overruns.fetch_add(1, std::memory_order_relaxed);
+}
+
+
+void AudioInputPath::markCaptureFailed(int errorCode) noexcept
+{
+	// Capture thread. One store, outside the mutex: it never blocks and never
+	// allocates. A zero code would read as "no failure", so it is made negative.
+	state().captureFailure.store(errorCode != 0 ? errorCode : -1, std::memory_order_release);
 }
 
 

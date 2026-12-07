@@ -23,7 +23,28 @@
  *
  */
 
-/*! THE BUG (cluster new-p10-505): createSampleBuffer() sized its destination from an unchecked
+/*! THE BUG (cluster new-p14-406): framesRecorded() - the progress query a caller polls while
+ *  capture runs - summed m_buffers, the list writeBuffer() appends to on the capture thread. A
+ *  poll from any other thread therefore iterated a QList that was being appended to and
+ *  reallocated: a wrong count, or a walk through freed storage. It also cost one traversal per
+ *  poll. The fix publishes the running total in std::atomic<f_cnt_t> m_framesRecorded and makes
+ *  framesRecorded() one load of it.
+ *
+ *  The slots below pin that contract WITHOUT a thread, a sleep or a wall clock:
+ *   - the total after real blocks are appended is the number of frames appended (unchanged
+ *     behaviour, on both products);
+ *   - a total driven past what f_cnt_t can name reports the maximum instead of wrapping, driven
+ *     through the real publish path writeBuffer() runs, not by seeding the block list;
+ *   - the published total does not depend on the block list at all: dropping every captured block
+ *     leaves the count a caller already read intact, which is the no-thread form of "the query
+ *     never touches the container the writer mutates". Pre-fix this slot reads the emptied list
+ *     and reports zero.
+ *
+ *  The source builds against the pre-fix product as well as the fixed one: the pre-fix recorder
+ *  has no published count, which the PublishesFrameCount concept below detects, so the saturation
+ *  slot FAILS with its own message instead of the suite failing to compile.
+ *
+ *  THE OTHER BUG (cluster new-p10-505): createSampleBuffer() sized its destination from an unchecked
  *  sum of the captured blocks and then walked it with `auto framesCopied = 0;` - a signed `int`
  *  offset - so a take past INT_MAX frames (about 12.4 hours at 48 kHz) indexed the destination
  *  with an overflowed offset. framesRecorded() added those same counts unchecked.
@@ -51,10 +72,12 @@
 #include <QList>
 #include <QPair>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "AudioDevice.h"
@@ -95,6 +118,18 @@ public:
 		m_buffers.push_back( qMakePair( new SampleFrame[1], frames ) );
 	}
 
+	//! Free the captured blocks and empty the list, so the published total can be read with no
+	//! block standing behind it - the no-thread form of a writer mutating the container under a
+	//! reader. Frees every block, so nothing leaks.
+	void dropCapturedBlocks()
+	{
+		for( const auto& block : m_buffers )
+		{
+			delete[] block.first;
+		}
+		m_buffers.clear();
+	}
+
 private:
 	void startProcessingImpl() override {}
 	void stopProcessingImpl() override {}
@@ -103,6 +138,36 @@ private:
 };
 
 bool TestRecorder::s_opened = false;
+
+/*! The fix publishes the running total in `m_framesRecorded`; the pre-fix recorder has no such
+ *  member. A requires-expression asks for it without a hard error, so ONE source builds against
+ *  both products and the saturation slot FAILS on the unfixed one instead of the suite not
+ *  running at all. The static_assert is the race fix itself stated as a type: the published count
+ *  has to be atomic, because the capture thread writes it while other threads read it. */
+template <typename Recorder>
+concept PublishesFrameCount = requires( Recorder& recorder ) { recorder.m_framesRecorded; };
+
+template <PublishesFrameCount Recorder>
+constexpr bool publishesAnAtomicCount()
+{
+	return std::is_same_v<std::remove_cvref_t<decltype( std::declval<Recorder&>().m_framesRecorded )>,
+		std::atomic<f_cnt_t>>;
+}
+
+//! Start the published total at \a frames. False when the recorder publishes no count at all.
+template <typename Recorder>
+bool preSetPublishedCount( Recorder& recorder, const f_cnt_t frames )
+{
+	if constexpr( PublishesFrameCount<Recorder> )
+	{
+		static_assert( publishesAnAtomicCount<Recorder>(),
+			"the published frame count must be a std::atomic: the capture thread stores it while "
+			"framesRecorded() reads it from any thread" );
+		recorder.m_framesRecorded.store( frames );
+		return true;
+	}
+	return false;
+}
 
 } // namespace
 
@@ -124,9 +189,75 @@ private slots:
 	}
 
 	void aTotalTheDestinationCannotHoldIsRefusedWithoutThrowing();
+	void theTotalFollowsTheBlocksThatAreAppended();
 	void framesRecordedSaturatesInsteadOfWrapping();
+	void thePublishedTotalDoesNotWalkTheBlockList();
 	void aTakeThatFitsIsCopiedAtTheRightOffsets();
 };
+
+
+//! The normal path: an empty take reports nothing, and every appended block moves the total by
+//! exactly its own frame count. Passes on the pre-fix product too - it is the behaviour the fix
+//! must not change - and pins the count the other two progress slots start from.
+void AudioSampleRecorderTest::theTotalFollowsTheBlocksThatAreAppended()
+{
+	TestRecorder recorder( Engine::audioEngine() );
+	QCOMPARE( recorder.framesRecorded(), f_cnt_t( 0 ) );
+
+	SampleFrame first[2] = { SampleFrame( 1.0f, -1.0f ), SampleFrame( 1.5f, -1.5f ) };
+	SampleFrame second[3] = { SampleFrame( 2.0f, -2.0f ), SampleFrame( 2.5f, -2.5f ),
+		SampleFrame( 3.0f, -3.0f ) };
+	recorder.writeBuffer( first, 2 );
+	QCOMPARE( recorder.framesRecorded(), f_cnt_t( 2 ) );
+	recorder.writeBuffer( second, 3 );
+	QCOMPARE( recorder.framesRecorded(), f_cnt_t( 5 ) );
+	// A second read is the same read: the query is a published value, not a fresh walk.
+	QCOMPARE( recorder.framesRecorded(), f_cnt_t( 5 ) );
+}
+
+
+//! The exhaustion path: a total driven past what f_cnt_t can name is reported as the largest
+//! nameable count, never wrapped to a small one - driven through the publish path writeBuffer()
+//! runs, with real blocks. Pre-fix: there is no published count to drive, so the slot fails with
+//! its own message; with a non-saturating publish the last frame wraps the total to zero.
+void AudioSampleRecorderTest::framesRecordedSaturatesInsteadOfWrapping()
+{
+	const f_cnt_t largest = std::numeric_limits<f_cnt_t>::max();
+	TestRecorder recorder( Engine::audioEngine() );
+
+	QVERIFY2( preSetPublishedCount( recorder, largest - 2 ),
+		"the recorder publishes no frame count: framesRecorded() would have to walk the block list" );
+	QCOMPARE( recorder.framesRecorded(), largest - 2 );
+
+	// Two real frames reach the largest nameable count exactly...
+	SampleFrame two[2] = { SampleFrame( 0.25f, -0.25f ), SampleFrame( 0.5f, -0.5f ) };
+	recorder.writeBuffer( two, 2 );
+	QCOMPARE( recorder.framesRecorded(), largest );
+
+	// ...and one more frame must saturate there instead of wrapping the total to zero.
+	SampleFrame one[1] = { SampleFrame( 0.75f, -0.75f ) };
+	recorder.writeBuffer( one, 1 );
+	QCOMPARE( recorder.framesRecorded(), largest );
+}
+
+
+//! The no-thread form of the race the finding reports: the query must not be derived from the
+//! container the capture thread mutates. Dropping every captured block leaves the total a caller
+//! already read unchanged. Pre-fix: framesRecorded() sums the now-empty list and reports zero.
+void AudioSampleRecorderTest::thePublishedTotalDoesNotWalkTheBlockList()
+{
+	TestRecorder recorder( Engine::audioEngine() );
+
+	SampleFrame first[3] = { SampleFrame( 1.0f, -1.0f ), SampleFrame( 1.5f, -1.5f ),
+		SampleFrame( 2.0f, -2.0f ) };
+	SampleFrame second[2] = { SampleFrame( 2.5f, -2.5f ), SampleFrame( 3.0f, -3.0f ) };
+	recorder.writeBuffer( first, 3 );
+	recorder.writeBuffer( second, 2 );
+	QCOMPARE( recorder.framesRecorded(), f_cnt_t( 5 ) );
+
+	recorder.dropCapturedBlocks();
+	QCOMPARE( recorder.framesRecorded(), f_cnt_t( 5 ) );
+}
 
 
 //! A take whose total no destination vector can hold: no throw, no allocation, nullptr.
@@ -148,19 +279,6 @@ void AudioSampleRecorderTest::aTotalTheDestinationCannotHoldIsRefusedWithoutThro
 	}
 
 	QVERIFY2( take == nullptr, "a total the destination cannot hold must be refused, not attempted" );
-}
-
-
-//! The sum past what f_cnt_t can name: reported as the largest nameable count, not wrapped.
-//! Pre-fix: the second UINT64_MAX block wraps the running total down to UINT64_MAX - 1.
-void AudioSampleRecorderTest::framesRecordedSaturatesInsteadOfWrapping()
-{
-	TestRecorder recorder( Engine::audioEngine() );
-	const f_cnt_t largest = std::numeric_limits<f_cnt_t>::max();
-	recorder.captureClaiming( largest );
-	recorder.captureClaiming( largest );
-
-	QCOMPARE( recorder.framesRecorded(), largest );
 }
 
 

@@ -27,6 +27,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+
+#include "TimePos.h"
 
 namespace lmms::link
 {
@@ -37,6 +40,9 @@ namespace
 //! A count-in ends when the target is within this of the held position: well
 //! below one sample at any tempo, so it only absorbs floating-point noise.
 constexpr double HoldEpsilonBeats = 1e-9;
+
+//! Zene's beat is a quarter note, DefaultTicksPerBar / 4 ticks - a Link beat.
+constexpr double TicksPerBeat = DefaultTicksPerBar / 4.0;
 
 } // namespace
 
@@ -117,6 +123,19 @@ PhaseLockOutput PhaseLock::nudge(const PhaseLockInput& in, double target) const
 	const double error = target - in.zeneBeat;
 	const double bound = MaxNudgeFraction * std::max(in.periodBeats, 0.0);
 	return PhaseLockOutput{PhaseAction::Nudge, target, error, std::clamp(error, -bound, bound)};
+}
+
+PlayHead playHeadForBeat(double beats, double framesPerTick)
+{
+	// A session beat is a double from the peer and its magnitude is local to that
+	// peer (ableton::Link::SessionState beatAtTime), so a re-lock target can sit
+	// past what a tick holds - `transport.seek` reaches the last tick itself. Hold
+	// the play head to the last tick rather than letting the cast below wrap it to
+	// a negative one; inside the range nothing changes.
+	constexpr double LastTick = static_cast<double>(std::numeric_limits<tick_t>::max());
+	const double ticks = std::clamp(std::max(0.0, beats) * TicksPerBeat, 0.0, LastTick);
+	const double whole = std::floor(ticks);
+	return PlayHead{static_cast<tick_t>(whole), static_cast<float>((ticks - whole) * framesPerTick)};
 }
 
 } // namespace lmms::link

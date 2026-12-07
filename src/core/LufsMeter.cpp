@@ -25,6 +25,7 @@
 #include "LufsMeter.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 
@@ -36,6 +37,14 @@ namespace
 
 //! pi, so this file does not depend on a platform's M_PI macro.
 constexpr double Pi = 3.14159265358979323846;
+
+#ifdef LMMS_TESTING
+//! Histogram scans performed since the process started (test seam only).
+std::atomic<std::uint64_t> histogramScansForTesting{0};
+#define LMMS_COUNT_HISTOGRAM_SCAN() histogramScansForTesting.fetch_add(1, std::memory_order_relaxed)
+#else
+#define LMMS_COUNT_HISTOGRAM_SCAN() ((void)0)
+#endif
 
 //! Recommendation ITU-R BS.1770-4, Annex 2 ("Guidelines for accurate
 //! measurement of true-peak level"): the published order-48, 4-phase FIR
@@ -318,6 +327,7 @@ float LufsMeter::gatedLoudness() const
 {
 	// Absolute gate: every bin above bin 0 (binIndex() already applied the
 	// gate exactly when the block was added).
+	LMMS_COUNT_HISTOGRAM_SCAN();
 	double energy = 0.0;
 	std::uint64_t count = 0;
 	for (int index = 1; index <= LastBinIndex; ++index)
@@ -382,6 +392,7 @@ bool LufsMeter::shortTermRelativeGate(float* threshold) const
 	// so every binned short-term window is a survivor of it.
 	constexpr float ShortTermRelativeGateLu = -20.0f;
 
+	LMMS_COUNT_HISTOGRAM_SCAN();
 	double energy = 0.0;
 	std::uint64_t count = 0;
 	for (int index = 1; index <= LastBinIndex; ++index)
@@ -481,5 +492,12 @@ void LufsMeter::updateTruePeak(ch_cnt_t channel, sample_t value)
 	state.peak = std::max(state.peak, peak);
 	state.writeIndex = (state.writeIndex + 1) % TruePeakTaps;
 }
+
+#ifdef LMMS_TESTING
+std::uint64_t lufsMeterHistogramScansForTesting() noexcept
+{
+	return histogramScansForTesting.load(std::memory_order_relaxed);
+}
+#endif
 
 } // namespace lmms

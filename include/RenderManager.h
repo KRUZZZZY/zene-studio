@@ -133,6 +133,7 @@ private:
 	void restoreMutedState();
 	Track* popNextLiveTrack();
 	void collectTracksToRender();
+	void freezeProjectLength();
 	void endStemExport();
 
 	void render( QString outputPath );
@@ -163,6 +164,8 @@ private:
 	StemExportOptions m_stemOptions;
 	bool m_exportingStems = false;
 	int m_stemLengthBars = 0;
+	//! The Song's export-length override is set by this manager and must be put back.
+	bool m_lengthFrozen = false;
 	int m_stemTotal = 0;
 	int m_stemsRendered = 0;
 } ;

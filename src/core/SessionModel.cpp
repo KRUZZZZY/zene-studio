@@ -26,11 +26,13 @@
 #include "SessionModelPrivate.h"
 
 #include <algorithm>
+#include <array>
 
 #include <QDomDocument>
 #include <QDomElement>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 
 #include "DocumentIndex.h"
 
@@ -181,19 +183,55 @@ void SubScene::saveState( QDomElement& element ) const
 }
 
 
+//! new-p10-389: the `tracks` attribute as the columns it names, each once, in the order they appear - walked in
+//! place, so the answer is at most MaxTracks entries whatever the attribute's length. It used to be split() into a
+//! QString per name and pushed as a vector entry per name before normalised() dropped the repeats, so an attribute
+//! naming one column a thousand times cost a thousand strings for a sub-scene that resolves to one column. A column
+//! is range-checked against MaxTracks, so one flag per column and this vector are all the parse needs. False (and
+//! @a columns untouched) when a name is not a column inside the clamp, or when there is no name at all.
+namespace
+{
+
+bool readTrackColumns( const QString& tracksText, std::vector<int>* columns )
+{
+	const QStringView input{ tracksText };
+	std::array<bool, MaxTracks> named{};  // the columns already taken, one flag each - no allocation per name
+	std::vector<int> read;
+	qsizetype start = 0;
+	while( start < input.size() )
+	{
+		const qsizetype separator = input.indexOf( QLatin1Char( ',' ), start );
+		const qsizetype end = separator < 0 ? input.size() : separator;
+		if( end > start )  // an empty part is skipped, as Qt::SkipEmptyParts skipped it
+		{
+			bool ok = false;
+			const int column = input.mid( start, end - start ).toInt( &ok );
+			if( !ok || static_cast<unsigned>( column ) >= static_cast<unsigned>( MaxTracks ) ) { return false; }
+			const auto index = static_cast<std::size_t>( column );
+			if( !named[index] )
+			{
+				named[index] = true;
+				read.push_back( column );
+			}
+		}
+		if( separator < 0 ) { break; }
+		start = separator + 1;
+	}
+	if( read.empty() ) { return false; }
+	*columns = std::move( read );
+	return true;
+}
+
+} // namespace
+
+
 bool SubScene::restoreState( const QDomElement& element )
 {
 	bool ok = false;
 	const int row = element.attribute( QStringLiteral( "scene" ) ).toInt( &ok );
 	if( !ok || static_cast<unsigned>( row ) >= static_cast<unsigned>( MaxScenes ) ) { return false; }
 	std::vector<int> columns;
-	for( const QString& text : element.attribute( QStringLiteral( "tracks" ) ).split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) )
-	{
-		const int column = text.toInt( &ok );
-		if( !ok || static_cast<unsigned>( column ) >= static_cast<unsigned>( MaxTracks ) ) { return false; }
-		columns.push_back( column );
-	}
-	if( columns.empty() ) { return false; }
+	if( !readTrackColumns( element.attribute( QStringLiteral( "tracks" ) ), &columns ) ) { return false; }
 	name = element.attribute( QStringLiteral( "name" ) );
 	scene = row;
 	tracks = normalised( std::move( columns ) );
@@ -418,17 +456,21 @@ bool SessionModel::restoreState( const QDomElement& element )
 	}
 
 	// A <session> block without a version attribute can only come from this
-	// feature's first version, so it is read as version 1.
-	const int version = element.attribute( QStringLiteral( "version" ), QStringLiteral( "1" ) ).toInt();
-	if( version > CurrentVersion )
+	// feature's first version, so it is read as version 1. A version that does
+	// not read as one this build knows is NOT version 1
+	// (sessionVersionIsReadable, SessionModelPrivate.h).
+	if( !sessionVersionIsReadable( element ) )
 	{
 		// Version policy: a block from a newer build is IGNORED, never
 		// interpreted with guessed semantics - but it is kept verbatim so
 		// that saving through this build does not silently drop data the
-		// newer build wrote. This matches DataFile's policy of never refusing
-		// a project whose version is above the known upgrade chain
-		// (DataFile::upgrade() clamps instead of rejecting), and is stricter
-		// about content preservation.
+		// newer build wrote. A block whose version does not read as a version
+		// at all takes the same path: the unchecked read turned it into
+		// version 1, which accepted the block and rewrote it in the current
+		// format, dropping the fields this build does not understand. This
+		// matches DataFile's policy of never refusing a project whose version
+		// is above the known upgrade chain (DataFile::upgrade() clamps
+		// instead of rejecting), and is stricter about content preservation.
 		m_hadSessionBlock = true;
 		m_preservedUnknownXml = elementToString( element );
 		return false;

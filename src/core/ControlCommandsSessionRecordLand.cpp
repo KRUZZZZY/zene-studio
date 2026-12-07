@@ -126,9 +126,12 @@ ControlResult validateOpenStarts(const OpenStart* open, int openCount)
 		stillPlaying << QStringLiteral("(track %1, scene %2) from tick %3")
 			.arg(open[i].track).arg(open[i].scene).arg(open[i].tick);
 	}
+	// The launcher shows this refusal verbatim (SessionTransportBar::say), so it names the
+	// controls a person presses - Stop all in the session grid, Back to arrangement in this
+	// row - and never the command ids a script calls (T04).
 	return ControlResult::failure(ControlErrorKind::InvalidArgs,
 		QStringLiteral("%1 recorded launch(es) have not stopped yet: %2. End the "
-			"session (session.stop_all, or session.back_to_arrangement) and land "
+			"session (Stop all, or Back to arrangement) and land "
 			"again - nothing was consumed.").arg(openCount)
 			.arg(stillPlaying.join(QStringLiteral(", "))));
 }
@@ -529,7 +532,7 @@ void registerRecordLand(ControlRegistry& registry)
 		if (count == 0)
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
-				QStringLiteral("nothing has been recorded: arm session.arrangement_record_arm, "
+				QStringLiteral("nothing has been recorded: arm Record to arrangement, "
 					"perform, and stop the session before landing"));
 		}
 		LandPair pairs[MaxLandEvents];
@@ -616,16 +619,16 @@ void registerRecordLand(ControlRegistry& registry)
 						{QStringLiteral("track_index"),
 							firstClip.value(QStringLiteral("track_index"))},
 						{QStringLiteral("lands_created"), clips}},
-					QStringLiteral("clip.delete"),
-					QJsonObject{{QStringLiteral("clip"),
-						firstClip.value(QStringLiteral("clip"))}},
+					QStringLiteral("control.undo"),
+					QJsonObject{},
 					true,
 					QStringLiteral("ProjectJournal (one composite checkpoint covering all touched "
 						"tracks, taken before the pass created its clips: Track::restoreState re-loads "
 						"the track's serialized clips, which is how the GUI's own clip "
-						"add/delete paths reverse themselves). The recorded inverse names the "
-						"FIRST clip of the pass, which clip.delete removes exactly; "
-						"control.undo restores every touched track, which removes them all.")));
+						"add/delete paths reverse themselves). The recorded inverse is "
+						"control.undo, because the pass may create several clips on several "
+						"tracks and clip.delete removes only one; control.undo restores every "
+						"touched track, which removes them all.")));
 		}
 		return ControlResult::success(result);
 	};

@@ -53,9 +53,13 @@
 #include <QVector>
 
 #include "ChordTestSupport.h"
+#include "ControlChordSupport.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "MidiClip.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -440,6 +444,69 @@ private slots:
 		QCOMPARE(events.size(), 2);
 		QCOMPARE(events[0].pos, 384);
 		QCOMPARE(events[1].pos, 576);
+	}
+
+	/*! A clip near the END of the tick range (Luna cluster new-p14-12): the
+	 *  clip's effective origin and a slice's own position are each a legal
+	 *  tick_t, so their sum is where the signed 32-bit range can be left. The
+	 *  write must refuse, typed, BEFORE the track is touched - never store a
+	 *  chord on a wrapped tick and never half-write - and a clip whose slices
+	 *  all fit must still be written at the ticks the sum says.
+	 *
+	 *  The clip is placed through the same seam the loaders use: MidiClip's
+	 *  `pos` is read from the project file with no song-length bound
+	 *  (src/tracks/MidiClip.cpp:518-520) and Clip::movePosition only clamps at
+	 *  zero (src/core/Clip.cpp:284-288), so a long-position project holds a clip
+	 *  here. The last tick a chord-track event can hold is chord.set's own
+	 *  bound, control::MaxSchemaInteger (src/core/ControlChordSupport.cpp:261). */
+	void aDetectionPastTheTickRangeIsRefusedAndWritesNothing()
+	{
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 0, 100));
+		QVERIFY(addNote(clip, 64, 0, 100));
+		QVERIFY(addNote(clip, 67, 0, 100));
+		QVERIFY(addNote(clip, 65, 192, 100));
+		QVERIFY(addNote(clip, 69, 192, 100));
+		QVERIFY(addNote(clip, 72, 192, 100));
+
+		control::ClipRef ref;
+		ControlResult error;
+		MidiClip* midi = control::resolveMidiClip(clip, &ref, &error);
+		QVERIFY2(midi != nullptr, qPrintable(error.errorMessage));
+
+		// BOTH slices still fit: 2147483147 and 2147483339, both below the
+		// 2147483647 a chord-track position takes. Written, at those ticks.
+		midi->movePosition(TimePos(control::MaxSchemaInteger - 500));
+		const ControlResult fits = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY2(fits.ok, qPrintable(fits.errorMessage));
+		QCOMPARE(fits.result.value(QStringLiteral("written")).toInt(), 2);
+		QCOMPARE(fits.result.value(QStringLiteral("skipped")).toInt(), 0);
+		const QVector<EventAt> near = trackOf();
+		QCOMPARE(near.size(), 2);
+		QCOMPARE(near[0].pos, control::MaxSchemaInteger - 500);
+		QCOMPARE(near[1].pos, control::MaxSchemaInteger - 308);
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "the write recorded no undo step");
+
+		// Now the origin is 96 ticks from the top: the first slice lands on
+		// 2147483551 (still fits) and the second one at +192 leaves tick_t.
+		QVERIFY(run(QStringLiteral("chord.set"), {{QStringLiteral("pos"), 0},
+			{QStringLiteral("chord"), QStringLiteral("Maj7")}}).ok);
+		midi->movePosition(TimePos(control::MaxSchemaInteger - 96));
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult past = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY2(!past.ok, "a detection whose slice leaves the tick range was written");
+		QCOMPARE(past.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(past.errorMessage.contains(QStringLiteral("nothing was written")),
+			qPrintable(past.errorMessage));
+		// A refusal records nothing, and the chord that was there is untouched.
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+		const QVector<EventAt> after = trackOf();
+		QCOMPARE(after.size(), 1);
+		QCOMPARE(after[0].pos, 0);
+		QCOMPARE(after[0].chord, QStringLiteral("Maj7"));
 	}
 
 	/*! THE GENERATOR'S REPEATABILITY PAIR, through the surface: two clips, one

@@ -25,9 +25,13 @@
 #include "TrackFolder.h"
 
 #include <QDomElement>
+#include <QJsonObject>
 #include <QStringList>
+#include <QToolButton>
 
 #include "AudioEngine.h"
+#include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "FolderSummaryLane.h"
 #include "Mixer.h"
@@ -183,11 +187,49 @@ bool TrackFolder::play( const TimePos &, const f_cnt_t, const f_cnt_t, int )
 	return false;
 }
 
+namespace
+{
+
+//! The arrow follows the folder's collapsed flag: down while its children show, right while they are folded away.
+void showCollapsedState( QToolButton * arrow, const TrackFolder * folder )
+{
+	const bool collapsed = folder->isCollapsed();
+	arrow->setArrowType( collapsed ? Qt::RightArrow : Qt::DownArrow );
+	arrow->setAccessibleName( collapsed ? TrackFolder::tr( "Expand folder" ) : TrackFolder::tr( "Collapse folder" ) );
+	arrow->setToolTip( arrow->accessibleName() );
+}
+
+/*! gui-1129: the folder row's collapse arrow, just right of the header label. A click runs the same
+ *  `track.folder_set_collapsed` command the Folder menu runs (one undo step, the song marked modified), and the
+ *  arrow follows TrackFolder::stateChanged, so a collapse from the menu, the socket or an undo turns it too. */
+void addCollapseArrow( TrackFolder * folder, QWidget * header, const QWidget * label )
+{
+	auto* arrow = new QToolButton( header );
+	arrow->setObjectName( QStringLiteral( "folderCollapseArrow" ) );
+	arrow->setAutoRaise( true );
+	arrow->setFocusPolicy( Qt::StrongFocus );
+	arrow->setCursor( Qt::PointingHandCursor );
+	arrow->setFixedSize( 16, label->height() );
+	arrow->move( label->x() + label->width() + 2, label->y() );
+	showCollapsedState( arrow, folder );
+	QObject::connect( arrow, &QToolButton::clicked, folder, [folder] {
+		ControlRegistry::instance()->invoke( QStringLiteral( "track.folder_set_collapsed" ),
+			{ { QStringLiteral( "track" ), control::trackIdOf( folder ) },
+			  { QStringLiteral( "collapsed" ), !folder->isCollapsed() } } );
+	} );
+	QObject::connect( folder, &TrackFolder::stateChanged, arrow, [arrow, folder] { showCollapsedState( arrow, folder ); },
+		Qt::QueuedConnection );
+	arrow->show();
+}
+
+} // namespace
+
 /*! The folder's row: an ordinary `gui::TrackView`, with (0.5.0 ED-035) a
  *  FolderSummaryLane over its content: the children's clips as summary clips.
  *  The row carries the ordinary track header label, so the folder's own name is
  *  shown like every other row's.
  *
+ *  (gui-1129 since added the collapse arrow, addCollapseArrow() above.)
  *  0.3.0 drew NO folder affordance on it - no chevron, no pin, no child
  *  indent, no colour header - and collapses nothing in the list. That absence is
  *  stated in one line in docs/RELEASE-NOTES-v0.3.0-alpha.md and in
@@ -202,6 +244,7 @@ gui::TrackView * TrackFolder::createView( gui::TrackContainerView * view )
 	auto* label = new gui::TrackLabelButton( trackView, trackView->getTrackSettingsWidget() );
 	label->move( 3, 1 );
 	label->show();
+	addCollapseArrow( this, trackView->getTrackSettingsWidget(), label );
 	// 0.5.0 ED-035: the row draws the children's clips as summary clips, each edited as one.
 	new gui::FolderSummaryLane( this, trackView );
 	return trackView;

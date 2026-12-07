@@ -25,11 +25,14 @@
  *  trigger-key box and its Sample... button each run a track.drum_rack_* command, so what the panel did is
  *  what track.drum_rack_get_state reads, each edit is one undo step, and an agent's edit shows in the panel.
  *  Stage 2: a pad's Effects menu adds, bypasses and removes an effect on that pad's chain alone, through
- *  plugin.load / plugin.bypass / plugin.unload on the pad's channel. */
+ *  plugin.load / plugin.bypass / plugin.unload on the pad's channel.
+ *  gui-1202: the status line under those controls names the control's own action ("Add Pad: done"), never the
+ *  command key behind it ("track.drum_rack_pad_add: done"). */
 
 #include <QtTest>
 
 #include <QApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
@@ -102,6 +105,41 @@ QString effectDisplayName(const QString& name)
 		}
 	}
 	return QString();
+}
+
+//! The panel's status line after @a action ran: the control's own words and "done", as a musician reads them.
+//! A command key ("track.drum_rack_pad_add", "plugin.load") has a dot, so none may appear in the line.
+void saysDone(DrumRackPanel* panel, const QString& action)
+{
+	const QString text = panel->statusText();
+	QVERIFY2(text == QObject::tr("%1: done").arg(action), qPrintable(text));
+	QVERIFY2(!text.contains(QLatin1Char('.')), qPrintable(text));
+}
+
+//! Writes the panel as a person sees it now to the absolute path in ZENE_DRUMRACK_SHOT, when that names one:
+//! through the product's own window.screenshot (window=active, served by src/gui/ControlCommandsShell.cpp) and,
+//! on a platform that keeps no active window, through the panel's own grab(). Nothing is written otherwise.
+void saveShotIfAsked(DrumRackPanel* panel)
+{
+	const QString path = qEnvironmentVariable("ZENE_DRUMRACK_SHOT");
+	if (path.isEmpty()) { return; }
+	panel->raise();
+	panel->activateWindow();
+	panel->setFocus();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == panel)
+	{
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		const QSize shot(taken.result.value(QStringLiteral("width")).toInt(), taken.result.value(QStringLiteral("height")).toInt());
+		if (taken.ok && shot == panel->size())
+		{
+			qInfo() << "captured the pad panel with window.screenshot window=active:" << path;
+			return;
+		}
+	}
+	qInfo() << "captured the pad panel with its own grab() (no active window on this platform):" << path;
+	QVERIFY(panel->grab().save(path, "PNG"));
 }
 
 } // namespace
@@ -291,6 +329,56 @@ private slots:
 		QAction* addMenu = actionIn(panel->effectsButton(1)->menu(), QObject::tr("Add Effect"));
 		QVERIFY(addMenu != nullptr);
 		QVERIFY2(!addMenu->isEnabled(), "Add Effect is offered on a pad playing straight into the master");
+		panel->close();
+	}
+
+	//! gui-1202: every success line of this panel reads the control's own action - the sweep saw
+	//! "track.drum_rack_pad_add: done" and "plugin.load: done" after adding a pad and an effect.
+	void theStatusLineNamesTheActionNotTheCommand()
+	{
+		const ControlResult made = run(QStringLiteral("track.drum_rack"), {{QStringLiteral("name"), QStringLiteral("Status")},
+			{QStringLiteral("pads"), QJsonArray{QJsonObject{{QStringLiteral("sample"), sample("bassdrum01.ogg")}},
+				QJsonObject{{QStringLiteral("sample"), sample("snare01.ogg")}}}}});
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		const QString folder = made.result.value(QStringLiteral("folder")).toString();
+		const QString amplifier = effectDisplayName(QStringLiteral("amplifier"));
+		QVERIFY2(!amplifier.isEmpty(), "the build lists no amplifier module");
+
+		QMenu menu;
+		addTrackFolderMenu(&menu, Engine::getSong()->findTrackById(folder.section(QLatin1Char('-'), 1).toInt()));
+		actionIn(&menu, QObject::tr("Drum Rack Pads..."))->trigger();
+		DrumRackPanel* panel = openPanel();
+		QVERIFY(panel != nullptr);
+
+		// Add Pad..., the sweep's control.
+		DrumRackPanel::setSampleChooser([](QWidget*) { return sample("snare02.ogg"); });
+		QTest::mouseClick(panel->addButton(), Qt::LeftButton);
+		saysDone(panel, QObject::tr("Add Pad"));
+		saveShotIfAsked(panel);
+		QCOMPARE(panel->rowCount(), 3);
+
+		// The name field, the trigger-key box and Sample... each name their own edit.
+		typeInto(panel->nameEdit(2), QStringLiteral("Crash"));
+		saysDone(panel, QObject::tr("Rename pad"));
+		typeInto(panel->keyBox(2), QStringLiteral("40"));
+		saysDone(panel, QObject::tr("Set the trigger key"));
+		DrumRackPanel::setSampleChooser([](QWidget*) { return sample("snare01.ogg"); });
+		QTest::mouseClick(panel->sampleButton(2), Qt::LeftButton);
+		saysDone(panel, QObject::tr("Replace the sample"));
+
+		// The Effects menu: Add, Bypass and Remove read as the menu items a person clicked.
+		actionIn(panel->effectsButton(2)->menu(), amplifier)->trigger();
+		saysDone(panel, QObject::tr("Add %1").arg(amplifier));
+		actionIn(panel->effectsButton(2)->menu(), QObject::tr("Bypass %1").arg(amplifier))->trigger();
+		saysDone(panel, QObject::tr("Bypass %1").arg(amplifier));
+		actionIn(panel->effectsButton(2)->menu(), QObject::tr("Remove %1").arg(amplifier))->trigger();
+		saysDone(panel, QObject::tr("Remove %1").arg(amplifier));
+
+		// A refusal keeps the engine's own words: the panel neither invents a label nor claims "done".
+		DrumRackPanel::setSampleChooser([](QWidget*) { return QDir::temp().filePath(QStringLiteral("zene-pad-not-here.wav")); });
+		QTest::mouseClick(panel->sampleButton(2), Qt::LeftButton);
+		QVERIFY2(panel->statusText().contains(QStringLiteral("no sample file")), qPrintable(panel->statusText()));
+		QVERIFY2(!panel->statusText().contains(QStringLiteral(": done")), qPrintable(panel->statusText()));
 		panel->close();
 	}
 };

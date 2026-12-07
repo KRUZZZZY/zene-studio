@@ -43,6 +43,8 @@ class LMMS_EXPORT BufferManager
 public:
 	static void init( f_cnt_t fpp );
 	static std::vector<SampleFrame> acquire();
+	//! The period length the manager was last initialised with (what acquire() sizes its buffers to). Does not allocate.
+	static f_cnt_t framesPerPeriod() { return s_framesPerPeriod; }
 
 private:
 	static f_cnt_t s_framesPerPeriod;

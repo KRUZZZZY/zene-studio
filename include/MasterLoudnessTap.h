@@ -205,6 +205,9 @@ private:
 	//! Publishes the meter's four values (read on the audio thread) into the
 	//! atomics a reader sees. AUDIO THREAD.
 	void publish() noexcept;
+	//! The part of publish() that reads the meter's gating histograms; run only
+	//! when a 100 ms sub-block has closed since the last call. AUDIO THREAD.
+	void publishWindowedReadings() noexcept;
 	//! Waits, bounded by QuietWaitMs, for the audio thread to leave the tap.
 	//! CONTROL THREAD (never the audio thread). Returns false on timeout.
 	bool waitForQuiet() noexcept;
@@ -239,6 +242,10 @@ private:
 	//! (the same rule LoudnessReport::m_shortTermMax follows on the render
 	//! path), published through m_shortTermMaxLufs.
 	float m_shortTermMax = LufsMeter::MinusInfinity;
+	//! Sub-blocks the meter had closed when the windowed readings were last
+	//! published. Audio thread writes it; the control thread zeroes it only with
+	//! the tap quiet (clearMeasurement()).
+	std::uint64_t m_publishedSubBlocks = 0;
 };
 
 #ifdef LMMS_TESTING

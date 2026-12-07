@@ -207,7 +207,7 @@ void registerCreate(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		if (layer.modulatorCount() >= ModulationLayer::MaxModulators)
 		{
 			return ControlResult::failure(ControlErrorKind::Refused,
@@ -276,7 +276,7 @@ void registerRemove(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
@@ -347,7 +347,7 @@ void registerRateSet(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);

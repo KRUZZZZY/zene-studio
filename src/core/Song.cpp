@@ -23,6 +23,7 @@
  */
 
 #include "Song.h"
+#include "ArmedTrackRecordClips.h"
 #include <QTextStream>
 #include <QCoreApplication>
 #include <QDebug>
@@ -1096,6 +1097,8 @@ void Song::startSongPlayback( bool recording )
 	// and playAndRecord's flag was set after this returned, so a period in THAT gap marked
 	// a record clip as playing without starting its handle and the take stayed empty. The
 	// model lock is recursive, so the slots' own requestChangeInModel() nests.
+	// A record pass gives every armed sample track a clip to record into, before the transport runs.
+	if( recording || latched ) { armedtrack::prepareRecordClips( this, TimePos( getPlayPos( PlayMode::Song ).getTicks() ) ); }
 	Engine::audioEngine()->requestChangeInModel();
 	if( recording || latched ) { m_recording = true; }
 
@@ -1789,6 +1792,20 @@ void Song::clearProject()
 	m_recordLatched = false;
 	m_recording = false;
 
+	// The punch region is project state too, and capture is gated by it: a
+	// region armed in one project must not cut the next one's takes to a range
+	// nobody asked for (BUGS new-p17-183 BUG 15). Nothing else resets it on this
+	// path - the <timeline> reader is the only other writer and it runs only for
+	// a file that carries the section, which `project.new` never writes and a
+	// project that never punched does not either. clearPunch() publishes through
+	// the punchChanged connection, and the store below publishes the cleared
+	// state even when there was nothing to clear (the state a "record from here"
+	// gate leaves on the render thread, RecordOptions::beginPass).
+	Timeline& punchTimeline = getTimeline( PlayMode::Song );
+	punchTimeline.clearPunch();
+	Engine::audioEngine()->setPunchWindow( punchTimeline.punchArmed(),
+		punchTimeline.punchBegin(), punchTimeline.punchEnd() );
+
 	for (auto i = std::size_t{0}; i < PlayModeCount; i++)
 	{
 		setPlayPos( 0, ( PlayMode )i );
@@ -2002,6 +2019,16 @@ void Song::createNewProjectFromTemplate( const QString & templ )
 	setProjectFileName("");
 	// update window title
 	m_loadOnLaunch = false;
+
+	// gui-1129 (B17): loadProject() left the document clean, but work it
+	// deferred (queued slots from the load and from the file-name change above)
+	// would still run later and mark the NEW, untouched project modified, so
+	// Ctrl+N then Ctrl+O prompted to save it. Drain it now and reset the flag,
+	// as the fallback path in createNewProject() does. A refused load leaves the
+	// PREVIOUS project loaded, whose unsaved edits must keep their marker.
+	if( !m_loadRefusal.isEmpty() ) { return; }
+	QCoreApplication::sendPostedEvents();
+	setModified(false);
 }
 
 

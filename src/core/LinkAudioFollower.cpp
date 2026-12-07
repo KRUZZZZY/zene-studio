@@ -81,12 +81,13 @@ void nudgeFrameOffset(Timeline& timeline, double frames, double framesPerTick)
 	timeline.setFrameOffset(static_cast<float>(moved));
 }
 
+//! The re-lock: put the play head on a beat of the session grid, through the
+//! conversion the phase lock owns (link::playHeadForBeat).
 void jumpTo(Timeline& timeline, double beats, double framesPerTick)
 {
-	const double ticks = std::max(0.0, beats) * TicksPerBeat;
-	const double whole = std::floor(ticks);
-	timeline.setTicks(static_cast<tick_t>(whole));
-	timeline.setFrameOffset(static_cast<float>((ticks - whole) * framesPerTick));
+	const link::PlayHead head = link::playHeadForBeat(beats, framesPerTick);
+	timeline.setTicks(head.ticks);
+	timeline.setFrameOffset(head.frameOffset);
 }
 
 } // namespace

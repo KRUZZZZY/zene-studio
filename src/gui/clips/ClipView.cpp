@@ -123,6 +123,17 @@ void announceSkippedOverlap(const QString& skipped)
 		embed::getIconPixmap("hint"), 4000);
 }
 
+/*! The muted tone of \a color: its hue kept, its saturation quartered and its value darkened by
+ *  \a darker - the treatment a clip's own colour already gets, so that a muted clip reads muted
+ *  whichever background it would otherwise be painted in. An achromatic colour has no hue to keep
+ *  (hsvHue() is -1) and is only darkened, which is also what keeps setHsv() in range. */
+QColor mutedTone(const QColor& color, int darker)
+{
+	QColor muted = color;
+	if (muted.hsvHue() >= 0) { muted.setHsv(muted.hsvHue(), muted.hsvSaturation() / 4, muted.value()); }
+	return muted.darker(darker);
+}
+
 } // namespace
 
 
@@ -1571,7 +1582,11 @@ QColor ClipView::getColorForDisplay( QColor defaultColor )
 			? ( muted
 				? mutedCustomColor.darker( 350 )
 				: clipColor.darker( 150 ) )
-			: selectedColor();
+			// gui-1129: a selected clip with no colour of its own was painted selectedColor() whether
+			// or not it was muted, so muting the clip a right-click selects changed nothing on screen.
+			: ( muted
+				? mutedTone( selectedColor(), 350 )
+				: selectedColor() );
 	}
 	else
 	{

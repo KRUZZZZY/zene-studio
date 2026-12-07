@@ -158,7 +158,8 @@ std::array<float, 2> sendLevel(MixerRoute& route)
 {
 	const MixerChannel* from = route.sender();
 	if (!route.enabled() || from->m_muted.load(std::memory_order_relaxed)) { return {0.f, 0.f}; }
-	if (!route.preFader() && !route.feedback() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
+	// A feedback send carries the baked signal too (postinserts::writeFeedback).
+	if (!route.preFader() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
 	{
 		const float amount = route.amount()->value();
 		return {from->m_liveBakedPeakLeft.get() * amount, from->m_liveBakedPeakRight.get() * amount};
@@ -438,6 +439,7 @@ void reset(MixerChannel& c)
 	c.m_soloSafeModel.setValue(false);
 	stripmeters::setMode(c, 0);  // Q050-108
 	c.setOffsetFrames(0);  // Q050-339
+	c.m_eqState.fill(0.f);  // the EQ biquad memories go with the settings, so a reused channel starts clean
 }
 
 bool additiveSolo()
@@ -475,6 +477,7 @@ void Mixer::applyAdditiveSolo()
 	}
 	activateSolo();
 	for (MixerChannel* channel : soloed) { channel->unmuteForSolo(); }
+	keepSidechainSourcesForSolo();
 	m_lastSoloed = soloed.front()->index();
 }
 

@@ -5,9 +5,9 @@ Drives the REAL binary over the control socket through the shared harness and
 prints the raw request/response transcript, in order:
 
   A. `track.set_role` role=instrument instrument=tripleoscillator on a neutral row
-     between two other rows: the reply and `track.list` keep the row's trk-<n> id,
-     position and name; the type and `role` read "instrument"; the other rows are
-     unchanged.
+     between two other rows: the reply and `track.list` keep the row's trk-<n> id and
+     position and give it the instrument's name (TripleOscillator); the type and `role` read
+     "instrument"; the other rows are unchanged.
   B. One `control.undo` gives the neutral row back at the same place, one
      `control.redo` the instrument row.
   C. A clip on the instrument row; `track.set_role` role=neutral keeps the row and
@@ -76,14 +76,14 @@ def claims(test, tmp):
     test.require(switched.get("track") == row, "the reply names %r, not %r" % (switched.get("track"), row))
     test.require(switched.get("index") == index, "index is %r, expected %d" % (switched.get("index"), index))
     test.require(switched.get("role") == "instrument", "role is %r" % switched.get("role"))
-    test.require(test.rows()[index] == (row, "instrument", "Idea", index), "track.list disagrees: %r" % test.rows())
+    test.require(test.rows()[index] == (row, "instrument", "TripleOscillator", index), "track.list disagrees: %r" % test.rows())
     test.require([r for r in test.rows() if r[0] != row] == others, "the other rows changed: %r" % test.rows())
 
     print("\n---- B. control.undo / control.redo ----")
     test.call("control.undo")
     test.require(test.rows()[index] == (row, "neutral", "Idea", index), "undo gave %r" % test.rows())
     test.call("control.redo")
-    test.require(test.rows()[index] == (row, "instrument", "Idea", index), "redo gave %r" % test.rows())
+    test.require(test.rows()[index] == (row, "instrument", "TripleOscillator", index), "redo gave %r" % test.rows())
 
     print("\n---- C. role=neutral keeps the instrument role ----")
     test.call("clip.add", {"track": row, "position": 0, "length": 192})
@@ -104,7 +104,7 @@ def claims(test, tmp):
     back = test.call("track.set_role", {"track": row, "role": "instrument"})
     test.require(back.get("track") == row and back.get("index") == index and back.get("clip_count") == 1,
         "the restored row is %r" % back)
-    test.require(test.rows()[index] == (row, "instrument", "Idea", index), "track.list after restore: %r" % test.rows())
+    test.require(test.rows()[index] == (row, "instrument", "TripleOscillator", index), "track.list after restore: %r" % test.rows())
 
     print("\n---- E. typed refusals ----")
     fresh = test.call("track.add", {"type": "neutral"}).get("track")

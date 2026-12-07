@@ -171,7 +171,8 @@ library to work.
 - **The GUI location for per-file scan status and quarantine controls is Project tools ▸ Plug-in
   Modules...** It lists every record the scan holds — its path, its per-file status, its name and the
   error it failed with — and each row offers **Quarantine...** (with a reason), **Release** and
-  **Rescan**; **Edit ▸ Plugin Quarantine** adds and releases entries too. These are the *same*
+  **Rescan**; **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, which says when no
+  plug-in is quarantined and offers the same add and release. These are the *same*
   registrations an agent drives: `plugin.scan_cache_list`, `plugin.scan_cache_quarantine_add`,
   `plugin.scan_cache_quarantine_remove` and `plugin.rescan`.
 - **Third-party compatibility is unverified except for what `docs/PLUGIN-COMPATIBILITY.md` measures.**
@@ -441,7 +442,13 @@ library to work.
   channel's own chain; `addTargetChain`, `:171-179`). Both run `plugin.load` with a `chain` field - the call the
   socket takes, one undo step (`RackMenuTest::anEmptyParallelChainHasItsOwnAddDeviceButton`,
   `::addDeviceLoadsIntoTheSelectedChain`, `::anEmptyParallelChainTakesItsFirstDeviceFromTheInsertForm`, which
-  keeps the Inspector's Add Insert... form route proven too). A track's Add device (a track has no rack) still loads
+  drives the `plugin.load` form's `chain` field directly). *Corrected 2026-11-29 (gui-1129): the Inspector's
+  **Add Insert...** no longer opens that form - the command-oriented help ('fx-<n>', plugin.param_get /
+  plugin.param_set, "Command ID: plugin.load") is not what an effect picker should show. Each chain heading there
+  now has a button that opens the searchable device picker the Device panel and the rack use (DevicePicker.h) and
+  runs `plugin.load` with the chosen device on the chain it stands under - the channel's own, or its post-fader one
+  (`src/gui/shell/InspectorChannelRouting.cpp:102-121`, used at `:168`; `InspectorChannelRoutingTest`).* A track's
+  Add device (a track has no rack) still loads
   into the track's own chain. Still socket-only: a binding
   narrower than the full range, a visual key map for the zones, and a Lua binding. The two bullets below are the
   pre-menu record.
@@ -630,7 +637,8 @@ library to work.
   interface, and this bullet's "no interface" claim is corrected.** **Project tools ▸ Plug-in
   Modules...** lists every file the scan found with its per-file status (path, status, name, error) and
   offers **Quarantine...** (with a reason), **Release** and **Rescan** (`CommandLists::pluginModules`,
-  over `plugin.scan_cache_list`); **Edit ▸ Plugin Quarantine** adds and releases entries as well. The
+  over `plugin.scan_cache_list`); **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog,
+  which adds and releases entries as well. The
   documented way to quarantine a plugin is no longer hand-editing the JSON file. The pre-menu record
   that this replaced is kept in the "plugin scan cache" bullet further down this page.
 - **One feature is compiled out of these builds: the WASM DSP sandbox** (it needs the wasmtime C API, which no
@@ -1466,15 +1474,20 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   not be measured** because this build has no device with an audio-ports model — a test that cannot make its
   measurement must not report that it did. The pin write's engine half is proven in process by the registered
   `tests/src/core/AudioPortsModelTest.cpp`.
-- *(Updated 2026-09-30.)* **Edit ▸ Plugin Quarantine** is rebuilt from `plugin.scan_cache_get_state` each
-  time it opens: a line with the cache's file and quarantine counts, one **Release** item per quarantined
-  file (its tooltip is the path and the reason; a file that is gone says so), **Quarantine a Plugin
-  File...** (a picker, then `plugin.scan_cache_quarantine_add`) and **Rescan Plugins** (`plugin.rescan`),
-  which applies an edit (`PluginQuarantineMenuTest`). *Corrected 2026-10-15 (Q050-014):* the cache's
-  per-file records are no longer socket-only — **Project tools ▸ Plug-in Modules...** shows each record's
-  path, status, name and error and offers **Quarantine...** / **Release** / **Rescan**
-  (`CommandLists::pluginModules`, over `plugin.scan_cache_list`), while `plugin.scan_cache_list` /
-  `_lookup` remain the agent route. The bullet below is the pre-menu record.
+- *(Updated 2026-11-29.)* **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, rebuilt from
+  `plugin.scan_cache_get_state` every time it opens or an operation returns: a line with the cache's file
+  and quarantine counts, one row per quarantined file (its tooltip is the reason; a file that is gone says
+  so), the sentence **No plugins are quarantined.** when the list is empty, and **Quarantine a Plugin
+  File...** (a picker, then `plugin.scan_cache_quarantine_add`), **Release** (the selected row,
+  `plugin.scan_cache_quarantine_remove`) and **Rescan Plugins** (`plugin.scan_start`), which applies an
+  edit (`PluginQuarantineMenuTest`). *Corrected 2026-11-29 (gui-1129):* the entry used to be a submenu
+  whose only report was a status line, so a GUI sweep that opened it saw "80 files in the scan cache, 0
+  quarantined" and no list panel or dialog; it is now the dialog above, and it states that nothing is
+  quarantined in words. *Corrected 2026-10-15 (Q050-014):* the cache's per-file records are no longer
+  socket-only — **Project tools ▸ Plug-in Modules...** shows each record's path, status, name and error and
+  offers **Quarantine...** / **Release** / **Rescan** (`CommandLists::pluginModules`, over
+  `plugin.scan_cache_list`), while `plugin.scan_cache_list` / `_lookup` remain the agent route. The bullet
+  below is the pre-menu record.
 - **The plugin scan cache and its quarantine list are drivable, and there is no interface for either —
   added 2026-09-14.** The cache the plugin scan fills (one record per candidate file: its path, the size and
   mtime it had, its status and, for a plugin, the descriptor metadata the scan resolved) and the quarantine
@@ -1495,11 +1508,13 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
 - *(Updated 2026-09-30.)* **Help ▸ Crash Reports** arms and disarms the reporter (**Report Crashes**,
   `crash.enable` / `crash.disable` - disarming deletes nothing), names its state on a line re-read from
   `crash.list_reports` each time the submenu opens (armed or not; no report, one not yet offered, or one
-  already offered), opens the report directory (**Show Report Folder**), acknowledges a pending report
-  (**Stop Offering the Report**, the file stays) and deletes it after a confirmation (**Delete the
-  Report...**, `crash.discard_report`) (`CrashReportMenuTest`, POSIX; the module is a no-op on Windows).
-  There is still no way to SEND a report, by design: this build has no upload. The bullet below is the
-  pre-menu record.
+  already offered), opens the list itself (**Show Reports...**: every report the reporter holds with its
+  size and last-written time, or a line saying there is none, because a status line is not a list - added
+  2026-11-29, `CrashReportMenuTest`), opens the report directory (**Show Report Folder**), acknowledges a
+  pending report (**Stop Offering the Report**, the file stays) and deletes it after a confirmation
+  (**Delete the Report...**, `crash.discard_report`) (`CrashReportMenuTest`, POSIX; the module is a no-op
+  on Windows). There is still no way to SEND a report, by design: this build has no upload. The bullet
+  below is the pre-menu record.
 - **The crash reporter is drivable, and there is no way to see or send a report from the interface — added
   2026-09-14.** The reporter's state (whether it is installed, its report directory, every report it holds with
   its size and last-written time, whether one is still pending an offer, the `offered` sentinel, whether a
@@ -1533,9 +1548,10 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   third-party classification treats as this build's own, and the offer), the offer is accepted with
   `safestart.acknowledge` (the NEXT launch loads the plugins; the acknowledgement is consumed by that launch),
   the marker is dropped now with `safestart.clear`, and the session-scoped half of the predicate is
-  `safestart.set_skip` — but **nothing in `src/gui/` shows the mode, offers the normal start, accepts it or
-  clears it**: the offer is printed on stderr by `main()` and held on the control surface, and there is no
-  dialog, banner, menu item or toolbar button for any of it. All three writers are `irreversible` and each
+  `safestart.set_skip` — but **as of 2026-09-15 nothing in `src/gui/` showed the mode, offered the normal
+  start, accepted it or cleared it**: the offer was printed on stderr by `main()` and held on the control
+  surface, and there was no dialog, banner, menu item or toolbar button for any of it (the dated update
+  below changes exactly one of those: the OFFER is a prompt now; the rest is still absent). All three writers are `irreversible` and each
   names its fallback (the acknowledgement's file, the report the crash reporter still holds, or loading the
   project again with `safestart.set_skip` off); `safestart.set_skip` is session-scoped process state and no
   `JournallingObject` checkpoint describes it. "Third-party" is a definition rather than a guess — a module
@@ -1543,6 +1559,22 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
  `tests/src/core/SafeStartTest.cpp`, which raises a real signal in a forked child before asserting the next
  launch, and `tests/src/core/SafeStartLoadPathTest.cpp`, which drives the real `Plugin::instantiate()`
  against a third-party module copy — and the surface half is the `safestart.*` group in the first of them.
+- *(Updated 2026-11-29, cluster gui-1129.)* **The normal start is offered as ONE non-modal startup notice.**
+  After an unclean exit the next launch shows a notice on the main window once it is up and before any project
+  is loaded (`gui::showSafeStartNotice`, `include/SafeStartPrompt.h`, the `MissingDevicesNotice` pattern:
+  `Qt::NonModal` and `show()`, never `exec()`): **Start in Safe Mode** (the default - the project loads with
+  the third-party plug-in instances skipped, which is the state the session is already in) or **Load Plug-ins
+  Anyway** (the button calls `safestart::setSkipEnabled(false)`, this session's `safestart.set_skip` off, the
+  crash marker kept, so the next launch is offered again). Being non-modal it never holds the startup path
+  still, so EVERY launch whose marker is present gets it, an agent instance (`--control-socket`, or no
+  display) included; `safestart.get_state`'s `offer.shown` says whether it was really displayed, and the
+  stderr line `main()` prints stays the offer for a launch with no window at all. Still absent from the
+  interface: nothing shows the mode elsewhere, accepts the normal start for the NEXT launch
+  (`safestart.acknowledge`) or clears the marker (`safestart.clear`) - those remain socket-only. Proven by
+  `tests/src/gui/SafeStartPromptTest.cpp` (the notice's text, its default answer, both buttons against the
+  real session switch, and nothing for an ordinary session or an acknowledged crash) and by
+  `tests/control-safe-start-prompt.py`, which starts the real binary with a crash marker and checks
+  `offer.shown`, the project load and the active-window capture.
 - *(Updated 2026-10-12, Q050-049.)* **The crash marker now names the plug-in that was active, and the next start
   offers to quarantine exactly that file.** Before this, the marker recorded only the pid, time and project, so
   nothing could say which third-party plug-in killed the run. While `PluginFactory` dlopens a module (phase
@@ -2250,8 +2282,12 @@ mixer channel and the socket-addressable chain from Lua and reads the engine bac
   comparison of the two artefacts**, so a `.mmpz` revision and the equivalent `.mmp` document are
   not "identical" while their element counts are the same (a `.mmpz` container is decompressed
   before it is counted, and reported unreadable only when it cannot be read at all); **`revisions.restore` does not reload the
-  session** — it restores the FILE, and `project.open` is how a caller works on the restored bytes
-  (the same sentence `project.restore_revision` carries); the restore is reversible only through the
+  session by default** — it restores the FILE, and `project.open` is how a caller works on the restored
+  bytes (the same sentence `project.restore_revision` carries); with `reload: true`, when the file is the
+  project open in the session, it reloads the session from the restored file and ONE `control.undo`
+  puts back the file and the displaced session together, unsaved changes included (what the Revisions
+  list's Restore asks for; a session whose undo journal is not recording, or a file this build refuses to
+  load, is left as it was and the reply says so in `reload_note`); the restore is reversible only through the
   keep-3 set, so a live file over the policy's 8 MiB per-revision cap is **refused, typed, before
   anything is written** rather than restored without an inverse; and **`mmpz` documents are compared
   after `qUncompress`**, so a document over 64 MiB decompressed is reported unreadable rather than
@@ -2261,13 +2297,16 @@ mixer channel and the socket-addressable chain from Lua and reads the engine bac
   `revisions.list` (`CommandLists::revisions`, `src/gui/CommandLists.cpp`) whose rows carry the id,
   source, UTC timestamp and size; **Restore** (asking first) runs `revisions.restore` on the row's id,
   and **Compare With Now** runs `revisions.compare` with the row as `a` and the live file as `b` and
-  shows the reply. The menu runs the same registered commands the socket and MCP expose, so the person
+  shows a plain-lines comparison. The list also carries the project as it is now, as the `live` row
+  (source `project`, `include_current`), so two saves leave two entries: the older saved state and the
+  current one. The menu runs the same registered commands the socket and MCP expose, so the person
   and an agent read one list and take one action. It keeps these limits: the list reports only the
-  artefacts above (at most 24 entries, 10 of them git commits) - a numbered **File ▸ Save as New
+  artefacts above and the `live` row (at most 24 entries, 10 of them git commits) - a numbered **File ▸ Save as New
   Version** file and a named **alternative** are separate files the session switches to, not sources;
   the git half is optional and bounded as stated; **Compare With Now** is the structural summary, not
-  a musical diff; and **Restore** changes the file on disk only - the session already open keeps the
-  state it had, and `project.open` is how the restored bytes are read back.
+  a musical diff (a change inside an element, such as a mute, shows as a difference inside elements, not
+  as a tag); and **Restore** reloads the open session from the restored file in one undo step - it
+  refuses the `live` row, and the first save of a project leaves no older revision to list.
 
 **Import detection (`detect.*`) suggests a tempo and a key, and it is drivable only through the socket.**
 `detect.analyze` reads one audio file and reports a tempo (BPM), the first transient it carries and a key;
@@ -2412,10 +2451,12 @@ What it is bounded by, stated rather than measured-away (every number below was 
   samples move less than the floor is indistinguishable by construction, and a difference the
   programme does report is not attributed to a commit — that attribution is the reader's work.
 
-- *(Updated 2026-09-30.)* **Edit ▸ MIDI Controller Reconnect** arms and disarms it (`midi.reconnect_arm`) and
-  names what it holds - "(N bound, M live, K lost)" from `midi.reconnect_status` - each time the menu opens
-  (`MidiReconnectActionTest`). Binding a port (`midi.reconnect_set`) is still socket-only. The bullet below is
-  the pre-menu record.
+- *(Updated 2026-09-30; the dialog 2026-11-29.)* **Edit ▸ MIDI Controller Reconnect** opens a status dialog:
+  its counts line reads what `midi.reconnect_status` reports — "(N bound, M live, K lost)", zeros included, so a
+  session with nothing bound reads "0 bound, 0 live, 0 lost" — and its switch arms and disarms re-connection
+  (`midi.reconnect_arm`) (`MidiReconnectActionTest`). The menu item carries the same counts in its own text, re-read
+  each time the menu opens. Binding a port (`midi.reconnect_set`) is still socket-only. The bullet below is the
+  pre-menu record.
 - **MIDI controller auto-reconnection has no interface, and its reach is the client poll — added
   2026-09-14.** A controller assignment is remembered by IDENTITY (the MIDI client's NAME and the port's
   NAME, "<client name>:<port name>") and re-established without user action when the device comes back
@@ -2865,7 +2906,10 @@ Fleshed out, because both halves of that sentence hide something real:
   track's volume) and no Remove or Open there (its own window and device card do that). A layer's mute
   and solo are a gain of 0 on its bus: a muted layer still runs its notes (CPU), it is just not heard.
   A plug-in layer opens the host's view of it, not the plug-in's own editor (plugin.editor_open does
-  not address a layer).
+  not address a layer). Layer Zones lists the rack's zones and edits one from its row: Edit... (the row's
+  own action, so Enter or a double-click on a row does it) asks for the key and velocity range and writes the
+  zone back where it is (rack.layer_zone_set), so it keeps its place in the list and in the first-match order;
+  a field left blank keeps its value. Wanting the zone on another layer is remove + add, not an edit.
 - Per-voice modulation has an interface: Instrument Setup > Per-Voice Modulation lists the modulators
   (make one per-voice on the track's notes or not, bind it to a parameter of the track's instrument,
   remove it, create one) and the modulation assignments (change a depth, remove one). The modulation

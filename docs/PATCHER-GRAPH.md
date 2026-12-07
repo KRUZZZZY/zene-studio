@@ -80,10 +80,12 @@ A `PatchWiring` is the edge list plus the output node, with its JSON form.
 
 Refusals, all typed and all writing nothing (validated **before** the chain is touched):
 `invalid_args` for an unknown reference, a port outside the node's arity, a repeated or self edge,
-a cycle, or an output node the input cannot reach; `refused` when the chain does not render
-through a graph at all (its graph is empty). `control.undo` is one step and restores the previous
-wiring **as the state it was**: a chain that was on its derived wiring comes back as the
-derivation (an empty edge list), not as a linear-looking authored patch.
+a cycle, an output node the input cannot reach, or an `edges` array longer than
+`PatchWiring::MaxEdges` (4096, stated on the type and refused before its entries are copied -
+a chain's graph holds one node per effect, so a real wiring is far inside it); `refused` when the
+chain does not render through a graph at all (its graph is empty). `control.undo` is one step and
+restores the previous wiring **as the state it was**: a chain that was on its derived wiring comes
+back as the derivation (an empty edge list), not as a linear-looking authored patch.
 
 A16 rows: the end of `src/core/ControlReversibilityTableRouting.cpp` (the group drives the routing
 graph those rows already cover); histogram moved with them

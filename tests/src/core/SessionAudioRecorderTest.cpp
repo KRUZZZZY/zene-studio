@@ -22,13 +22,15 @@
  */
 
 /*! include/SessionAudioRecorder.h without an engine: the round trip skipped from the head, the take running on
- *  past the stop to exactly its span, a fixed length and an earlier stop, events for another cell ignored, a
- *  period before the capture started counted against the head - and the audio thread's three entry points
+ *  past the stop to exactly its span, a fixed length and an earlier stop, a cell that starts and stops on the
+ *  same tick (a zero-length take holds nothing), events for another cell ignored, a period before the capture
+ *  started counted against the head - and the audio thread's three entry points
  *  allocating NOTHING in any state (AllocationProbe.h, the SessionSchedulerTest pattern). SessionAudioRecordTest
  *  proves the same take on the real engine, through the agent surface. */
 
 #include <QtTest>
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -131,6 +133,42 @@ private slots:
 		QVERIFY(recorder.state() == State::Done);
 	}
 
+	//! BUG 4 (new-p15-192): a cell that starts and stops on the same tick records a zero-length span. The stop
+	//! settles the take's length, and zero is a length: the take holds nothing and is done - it does not keep the
+	//! input a period already handed it, and the recorder is free again, so the next take arms.
+	void aTakeThatStartsAndStopsOnTheSameTickIsEmptyAndDone()
+	{
+		SessionAudioRecorder recorder;
+		QVERIFY(recorder.arm(1, 0, 0, 48000, 0));
+		QCOMPARE(recorder.slotStarted(1, 0, 96, FramesPerTick), tick_t{0});
+		QVERIFY(recorder.state() == State::Recording);
+		Feeder feeder;
+		feeder.push(recorder);  // the cell is up for a period before the stop lands
+		QCOMPARE(recorder.framesRecorded(), std::uint64_t{Period});
+		recorder.slotStopped(1, 0, 96);  // the stop lands on the line the take started on
+		QCOMPARE(recorder.targetFrames(), std::uint64_t{0});
+		QVERIFY(recorder.state() == State::Done);      // settled: no frame it waits for can arrive
+		QVERIFY(recorder.finishedTake() == nullptr);   // a zero-tick span holds no audio
+		QVERIFY(recorder.finishedTake() == nullptr);   // and peeking again does not hand the input over
+		QVERIFY(recorder.takeFinished() == nullptr);
+		QVERIFY(recorder.state() == State::Idle);
+		QVERIFY(recorder.arm(1, 0, 0, 48000, 0));  // the next take can be armed
+		recorder.cancel();                          // and dropped again
+		QVERIFY(recorder.state() == State::Idle);
+
+		// The same tick for a cell armed for a bar: the stop settles the fixed length at nothing too.
+		QVERIFY(recorder.arm(1, 0, 192, 48000, 0));
+		QCOMPARE(recorder.slotStarted(1, 0, 96, FramesPerTick), tick_t{192});
+		QCOMPARE(recorder.targetFrames(), std::uint64_t{1920});
+		feeder.push(recorder);
+		recorder.slotStopped(1, 0, 96);
+		QCOMPARE(recorder.targetFrames(), std::uint64_t{0});
+		QVERIFY(recorder.state() == State::Done);
+		QVERIFY(recorder.finishedTake() == nullptr);
+		QVERIFY(recorder.takeFinished() == nullptr);
+		QVERIFY(recorder.state() == State::Idle);
+	}
+
 	void eventsForAnotherCellAreIgnoredAndCancelDropsTheTake()
 	{
 		SessionAudioRecorder recorder;
@@ -196,6 +234,24 @@ private slots:
 			QVERIFY(open.state() == State::Done);
 			QCOMPARE(open.targetFrames(), std::uint64_t{0});
 			QCOMPARE(open.takeFinished()->size(), static_cast<std::size_t>(Period));
+		}
+	}
+
+	//! A zero-tick stop is known even at an unusable rate; a positive, representable
+	//! span that rounds to zero frames is known as well. Neither retains captured audio.
+	void zeroFramesAreKnownApartFromAnUnusablePositiveSpan()
+	{
+		for (const float rate : {std::numeric_limits<float>::quiet_NaN(), 0.001f})
+		{
+			SessionAudioRecorder recorder;
+			QVERIFY(recorder.arm(0, 0, 0, 48000, 0));
+			QCOMPARE(recorder.slotStarted(0, 0, 96, rate), tick_t{0});
+			Feeder feeder;
+			feeder.push(recorder);
+			recorder.slotStopped(0, 0, std::isfinite(rate) ? 97 : 96);
+			QVERIFY(recorder.state() == State::Done);
+			QCOMPARE(recorder.targetFrames(), std::uint64_t{0});
+			QVERIFY(recorder.takeFinished() == nullptr);
 		}
 	}
 

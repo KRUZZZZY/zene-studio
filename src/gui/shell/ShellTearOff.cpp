@@ -44,6 +44,7 @@
 #include "DesignTokens.h"
 #include "Shell.h"
 #include "ShellPanel.h"
+#include "ToolWindowMemory.h"
 
 namespace lmms::gui
 {
@@ -336,7 +337,13 @@ void ShellTearOff::release(const QPoint& global)
 	finish();
 	if (was == Drag::Tearing && !nearHeader(global))
 	{
-		m_shell->setNextFloatGeometry(m_id, QRect(global - m_pressLocal, m_size));
+		QRect wanted(global - m_pressLocal, m_size);
+		// Choose the screen under the drop before fitting: the window's centre can lie on a different screen.
+		if (const QScreen* screen = QGuiApplication::screenAt(global))
+		{
+			wanted = toolwindows::fitted(wanted, screen->availableGeometry());
+		}
+		m_shell->setNextFloatGeometry(m_id, wanted);
 		m_shell->dispatchFloat(m_id, true);
 	}
 	else if (dock) { m_shell->dispatchFloat(m_id, false); }

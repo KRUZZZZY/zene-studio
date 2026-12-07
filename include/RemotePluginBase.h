@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <charconv>
+#include <system_error>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -605,13 +606,29 @@ public:
 		}
 #endif
 
+		//! Argument \a _p as an int, strictly: the whole wire value must be a complete integer in int's
+		//! range. Unlike atoi(), which this replaced (cluster new-p14-252), a value outside that range is
+		//! not undefined behaviour and a non-numeric or partly numeric value is not coerced.
+		//! @return false for anything else (empty, trailing characters, out of range), leaving \a _value
+		//! as it was, so a handler that sizes or indexes from a wire value can refuse the message
+		//! instead of acting on a number the client never sent.
+		inline bool intArgument( int _p, int & _value ) const
+		{
+			const auto arg = argumentView( _p );
+			if( arg.empty() ) { return false; }
+			int parsed = 0;
+			const auto result = std::from_chars( arg.data(), arg.data() + arg.size(), parsed );
+			if( result.ec != std::errc{} || result.ptr != arg.data() + arg.size() ) { return false; }
+			_value = parsed;
+			return true;
+		}
+
+		//! Argument \a _p as an int. A value that is not a complete, in-range integer reads as 0: use
+		//! intArgument() where a malformed number must be refused rather than defaulted.
 		inline int getInt( int _p = 0 ) const
 		{
-			if( !m_bounded ) { return atoi( data[_p].c_str() ); }
-			const auto arg = argumentView( _p );
-			if( arg.empty() ) { return 0; }
 			int value = 0;
-			std::from_chars( arg.data(), arg.data() + arg.size(), value );
+			intArgument( _p, value );
 			return value;
 		}
 

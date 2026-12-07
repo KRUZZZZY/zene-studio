@@ -91,13 +91,21 @@ QString pairLabel(int start, int width)
 	return width == 1 ? QString::number(start + 1) : QStringLiteral("%1/%2").arg(start + 1).arg(start + 2);
 }
 
+/*! Whether @a bus lies inside @a channels, checked: a stored start near INT_MAX, a negative start or a
+ *  width below 1 would make `start + width > channels` wrap and keep a bus no output can carry (cluster
+ *  new-p10-488). Written as a difference so no sum can overflow, whatever @a channels is. */
+constexpr bool insideChannels(const Bus& bus, int channels)
+{
+	return bus.width >= 1 && bus.width <= channels && bus.start >= 0 && bus.start <= channels - bus.width;
+}
+
 //! Names up to @a channels (missing ones "<prefix> N"), and the default buses when none are kept:
 //! consecutive stereo pairs, a last odd channel mono. Buses outside the channels are dropped.
 void fill(Side& side, int channels, const QString& prefix)
 {
 	side.channels = std::clamp(channels, 1, MaxChannels);
 	while (side.names.size() < side.channels) { side.names.append(QStringLiteral("%1 %2").arg(prefix).arg(side.names.size() + 1)); }
-	std::erase_if(side.buses, [&side](const Bus& bus) { return bus.start + bus.width > side.channels; });
+	std::erase_if(side.buses, [&side](const Bus& bus) { return !insideChannels(bus, side.channels); });
 	if (!side.buses.empty()) { return; }
 	for (int start = 0; start < side.channels; start += 2)
 	{
@@ -141,7 +149,7 @@ bool validBus(const Bus& bus, const Side& side, std::vector<bool>& taken, QStrin
 {
 	if (bus.name.trimmed().isEmpty()) { return fail(error, QStringLiteral("a bus needs a name")); }
 	if (bus.width != 1 && bus.width != 2) { return fail(error, QStringLiteral("bus '%1': a bus is mono (1) or stereo (2)").arg(bus.name)); }
-	if (bus.start < 0 || bus.start + bus.width > side.channels)
+	if (!insideChannels(bus, side.channels))
 	{
 		return fail(error, QStringLiteral("bus '%1' leaves the %2 channels").arg(bus.name).arg(side.channels));
 	}
@@ -291,7 +299,7 @@ bool parseSide(const QJsonObject& json, Side* side, QString* error)
 	{
 		// A new count keeps the buses that still fit; with none left, the default pairs come back on reading.
 		side->channels = json.value(QStringLiteral("channels")).toInt();
-		std::erase_if(side->buses, [side](const Bus& bus) { return bus.start + bus.width > side->channels; });
+		std::erase_if(side->buses, [side](const Bus& bus) { return !insideChannels(bus, side->channels); });
 	}
 	if (json.contains(QStringLiteral("names")))
 	{

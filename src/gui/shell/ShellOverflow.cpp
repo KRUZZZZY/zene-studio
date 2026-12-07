@@ -189,6 +189,19 @@ void ShellOverflowRow::addButton(QToolButton* button, int keep)
 void ShellOverflowRow::addSpacing(int pixels)
 {
 	m_row->insertSpacing(m_row->indexOf(m_more), pixels);
+	m_gaps += pixels;
+}
+
+void ShellOverflowRow::addFixed(QWidget* widget)
+{
+	widget->setParent(this);
+	m_row->insertWidget(m_row->indexOf(m_more), widget);
+	m_fixed.append(widget);
+}
+
+void ShellOverflowRow::setSpacing(int pixels)
+{
+	m_row->setSpacing(pixels);
 }
 
 void ShellOverflowRow::setLabels(bool on)
@@ -220,7 +233,16 @@ void ShellOverflowRow::refit()
 
 QSize ShellOverflowRow::minimumSizeHint() const
 {
-	return {m_more->sizeHint().width(), m_more->sizeHint().height()};
+	QSize size = m_more->sizeHint();
+	size.rwidth() += m_gaps;
+	for (const QPointer<QWidget>& widget : m_fixed)
+	{
+		if (widget.isNull() || widget->isHidden()) { continue; }
+		const QSize hint = widget->sizeHint();
+		size.rwidth() += hint.width() + m_row->spacing();
+		size.setHeight(std::max(size.height(), hint.height()));
+	}
+	return size;
 }
 
 void ShellOverflowRow::resizeEvent(QResizeEvent* event)

@@ -54,6 +54,13 @@ AutomatableModelView::AutomatableModelView( Model* model, QWidget* _this ) :
 	widget()->setCursor(Qt::PointingHandCursor);
 }
 
+//! The number the right-click menu writes before the unit: exactly the text QString::arg() wrote for the
+//! value itself, so a control that does not override this keeps the labels it had.
+QString AutomatableModelView::menuValueNumber( float value ) const
+{
+	return QStringLiteral( "%1" ).arg( value );
+}
+
 void AutomatableModelView::addDefaultActions( QMenu* menu )
 {
 	AutomatableModel* model = modelUntyped();
@@ -62,14 +69,14 @@ void AutomatableModelView::addDefaultActions( QMenu* menu )
 
 	menu->addAction( embed::getIconPixmap( "reload" ),
 						AutomatableModel::tr( "&Reset (%1%2)" ).
-							arg( model->initValue<float>() * m_conversionFactor ).
+							arg( menuValueNumber( model->initValue<float>() * m_conversionFactor ) ).
 							arg( m_unit ),
 						model, SLOT(reset()));
 
 	menu->addSeparator();
 	menu->addAction( embed::getIconPixmap( "edit_copy" ),
 						AutomatableModel::tr( "&Copy value (%1%2)" ).
-							arg( model->value<float>() * m_conversionFactor ).
+							arg( menuValueNumber( model->value<float>() * m_conversionFactor ) ).
 							arg( m_unit ),
 						amvSlots, SLOT(copyToClipboard()));
 
@@ -77,7 +84,7 @@ void AutomatableModelView::addDefaultActions( QMenu* menu )
 	const float valueToPaste = floatFromClipboard(&canPaste);
 	const QString pasteDesc = canPaste ?
 					AutomatableModel::tr( "&Paste value (%1%2)").
-						arg( valueToPaste ).
+						arg( menuValueNumber( valueToPaste ) ).
 						arg( m_unit )
 					: AutomatableModel::tr( "&Paste value");
 	QAction* pasteAction = menu->addAction( embed::getIconPixmap( "edit_paste" ),

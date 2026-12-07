@@ -175,6 +175,27 @@ void DrumSynthTest::emptyEnvelopeFieldIgnoresAnEarlierParse() {
 	QVERIFY2(render(emptyPath) == expected,
 		"an empty envelope level must be stored as zero, not kept from an earlier parse");
 }
+void DrumSynthTest::unpairedEnvelopeValueUsesZeroTime() {
+	// An envelope value without a comma never writes a time point. The envelope rows are
+	// thread local and outlive one file, so the earlier file's 1000 sample duration must not
+	// become this file's duration: the missing time is zero, as in the "0,100" twin.
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+	const QString earlierPath = directory.filePath(QStringLiteral("earlier-envelope.ds"));
+	const QString unpairedPath = directory.filePath(QStringLiteral("unpaired-envelope.ds"));
+	const QString literalPath = directory.filePath(QStringLiteral("zero-time-envelope.ds"));
+	QVERIFY(writeToneFixture(earlierPath, QStringLiteral("1000,100")));
+	QVERIFY(writeToneFixture(unpairedPath, QStringLiteral("100")));
+	QVERIFY(writeToneFixture(literalPath, QStringLiteral("0,100")));
+
+	QVERIFY(!render(earlierPath).empty());
+	const auto unpaired = render(unpairedPath);
+	QVERIFY(!unpaired.empty());
+	const auto expected = render(literalPath);
+	QVERIFY(!expected.empty());
+	QVERIFY2(unpaired == expected,
+		"an envelope without a point pair must use a zero time, not the duration of an earlier file");
+}
 void DrumSynthTest::noiseBandStepCountStaysDefinedForOutOfRangeQuotients() {
 	// The step quotient is converted to an int only when it is finite and in range; NaN and
 	// out-of-range values take the defined results below instead of an undefined conversion.
@@ -317,6 +338,47 @@ void DrumSynthTest::boundedProfileValuesKeepTheirSettings() {
 	QVERIFY2(render(paddedPath) == expected,
 		"a Version value longer than its buffer must be cut to the buffer and still be read");
 	QVERIFY2(render(missingPath).empty(), "a file without a Version key must not render");
+}
+void DrumSynthTest::profileIntegerOutsideTheIntRangeUsesItsDeclaredDefault_data() {
+	QTest::addColumn<QString>("levelLine");
+	QTest::addColumn<bool>("usesDeclaredDefault");
+	// 2^31 is the first value that no longer fits in an int, 2^32 truncates to
+	// zero and INT_MIN - 1 truncates to INT_MAX. The conversion is undefined
+	// for all three, so whatever an implementation leaves behind must not be
+	// what the getter returns: it returns the declared default instead.
+	QTest::newRow("int-max-plus-one") << QStringLiteral("Level=2147483648\n") << true;
+	QTest::newRow("two-to-the-32") << QStringLiteral("Level=4294967296\n") << true;
+	QTest::newRow("below-int-min") << QStringLiteral("Level=-2147483649\n") << true;
+	// The largest value an int can hold is in range: it must still be read.
+	QTest::newRow("int-max") << QStringLiteral("Level=2147483647\n") << false;
+}
+void DrumSynthTest::profileIntegerOutsideTheIntRangeUsesItsDeclaredDefault() {
+	QFETCH(QString, levelLine);
+	QFETCH(bool, usesDeclaredDefault);
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+	const QString defaultPath = directory.filePath(QStringLiteral("default-level.ds"));
+	const QString probePath = directory.filePath(QStringLiteral("probe-level.ds"));
+	QVERIFY(writeToneLevelFixture(defaultPath, QString()));
+	QVERIFY(writeToneLevelFixture(probePath, levelLine));
+
+	// The file without a Level key renders at the declared default of 128 and is audible,
+	// so a probe that renders the same samples was read as the default.
+	const auto declaredDefault = render(defaultPath);
+	QVERIFY(!declaredDefault.empty());
+	QVERIFY2(std::any_of(declaredDefault.begin(), declaredDefault.end(),
+			[](int16_t sample) { return sample != 0; }),
+		"the declared default level must render an audible tone");
+
+	const auto probe = render(probePath);
+	QCOMPARE(probe.size(), declaredDefault.size());
+	if (usesDeclaredDefault) {
+		QVERIFY2(probe == declaredDefault,
+			"an integer setting outside the int range must use its declared default");
+	} else {
+		QVERIFY2(probe != declaredDefault,
+			"an integer setting inside the int range must be read, not replaced by the default");
+	}
 }
 void DrumSynthTest::longLinesDoNotStopProfileParsing() {
 	QTemporaryDir directory;

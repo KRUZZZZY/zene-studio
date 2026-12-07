@@ -70,6 +70,10 @@ namespace lmms::crashreporter
 //     pointers, or a thread that never registered a stack, yields fewer
 //     callers (the faulting PC is always frame 0) - fewer frames, never a
 //     different contract. Windows installs no handler, so it captures none.
+//   * the module rows (Q050-224.3): integer compares of the frames against a
+//     table recorded OUTSIDE the signal (include/CrashReporterModules.h), and the
+//     matching rows copied into the report. No loader call, allocation or lock;
+//     the names are worked out by the next process, never here.
 //
 // There is no malloc, no C++ object construction, no stdio, no mutex, no Qt
 // call and no unbounded loop in the handler path.  The report is assembled in

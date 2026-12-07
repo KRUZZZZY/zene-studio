@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <new>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -39,6 +40,7 @@
 #include "AudioStretcher.h"
 #include "RubberBandStretch.h"
 #include "ClipEdits.h"
+#include "CompSlip.h"
 #include "SampleWindow.h"
 #include "WarpMarkers.h"
 #include "PlayHandle.h"
@@ -70,14 +72,61 @@ public:
 	SamplePlayHandle( SampleClip* clip, const SampleWindow& window );
 	~SamplePlayHandle() override;
 
+	/*! cluster gui-1201-session-draw-notes-in-the-piano-roll-dro-e7d694fc07a6: storage from a growable slab, so a clip
+	 *  starting on the render thread does not allocate and a finished handle deleted there does not free.
+	 *
+	 *  SampleTrack::play creates one handle per clip start on the render thread, and AudioEngine::disposePlayHandle
+	 *  deletes a finished one there. The slab is a list of up to MaxStorageChunks chunks of StorageChunkSlots slots:
+	 *  chunk 0 is static, the others are allocated by the CONTROL thread ahead of demand (reserveClipStorage(),
+	 *  topUpStorageOnControlThread()) and live for the process. A slot is handed out and taken back through a
+	 *  lock-free stack of slot indices (ABA-safe, a tag in the head) and a bump counter for the slots never used.
+	 *  The slot functions never lock, allocate, log or wait; any thread may call them.
+	 *
+	 *  `operator new(size)` is ONLY for non-realtime callers (previews, TapTempo, tests): when the slab is full, or
+	 *  the object is bigger than a slot (a derived class with more members), it falls back to the global heap and
+	 *  counts that in heapBackedAllocations(). Realtime code must use the nothrow form, which NEVER touches the
+	 *  heap: it returns nullptr when no slot is free (counted by storageExhaustions()) and asks the control thread
+	 *  to grow the slab. `operator delete` decides by the pointer's address, not by the size it is given, so a
+	 *  derived class is freed correctly whichever way it was placed. */
+	static constexpr std::size_t StorageChunkSlots = 128;
+	static constexpr std::size_t MaxStorageChunks = 32;
+	//! Slots kept free beyond the clips that exist: previews, TapTempo, handles waiting in the retire list.
+	static constexpr std::size_t StorageHeadroomSlots = 64;
+	//! Free slots at or below which the render path asks the control thread for another chunk.
+	static constexpr std::size_t StorageLowWaterSlots = 32;
+	static void* operator new(std::size_t size);
+	static void* operator new(std::size_t size, const std::nothrow_t&) noexcept;
+	static void operator delete(void* pointer) noexcept;
+	static void operator delete(void* pointer, const std::nothrow_t&) noexcept;
+	//! How many handles this process has had to place on the global heap: the slab was full, or the object (a derived class) was bigger than a slot.
+	static std::uint64_t heapBackedAllocations() noexcept;
+	//! How many realtime (nothrow) requests found no slot and got nullptr.
+	static std::uint64_t storageExhaustions() noexcept;
+	//! A SampleClip exists: one more handle may play at once. Grows the slab ahead of the demand; call off the render path.
+	static void reserveClipStorage();
+	//! A SampleClip is gone. Realtime-safe.
+	static void releaseClipStorage() noexcept;
+	/*! Adds chunks until the slab covers the demand plus StorageHeadroomSlots (and, when the render path found it low,
+	 *  some more). CONTROL THREAD ONLY: does nothing and returns false under a RealtimeScope. Returns whether it
+	 *  added a chunk. */
+	static bool topUpStorageOnControlThread();
+	static std::size_t storageCapacity() noexcept;
+	static std::size_t storageDemand() noexcept;
+	static std::size_t storageInUse() noexcept;
+	//! Whether this handle sits in a slab slot (not on the heap, the stack or inside another object).
+	bool isSlabBacked() const noexcept;
+
 	/*! Cluster new-p15-181: the engine frees a handle where it disposes it, and it disposes finished handles on
 	 *  the audio thread (AudioEngine::renderStageEffects). Destroying this handle is not free: it hands the clip's
-	 *  comp-slip readers (a heap object) and its pre-fade / loop Sample snapshots back to the allocator. A handle
-	 *  that owns such state therefore asks the engine NOT to delete it: it is pushed on a lock-free retire list
-	 *  (one compare-and-swap, no allocation, no lock, no wait) and deleted by reclaimRetired() on the control
-	 *  thread - the contract SampleVoicePool and MpeStreamSnapshot already use. A handle without that state -
-	 *  every handle of a clip with no comp slip, no pre-fades and no audio loop - returns false and is deleted
-	 *  exactly where it always was. See also PlayHandle::handOverToOwner(). */
+	 *  comp-slip readers (a heap object) and its pre-fade / loop Sample snapshots back to the allocator, and a handle
+	 *  that was placed on the global heap (a preview, a derived class, a slab overflow) gives its storage back to it.
+	 *  Such a handle therefore asks the engine NOT to delete it when called under a RealtimeScope: it is pushed on a
+	 *  lock-free retire list (one compare-and-swap, no allocation, no lock, no wait) and deleted by reclaimRetired()
+	 *  on the control thread - the contract SampleVoicePool and MpeStreamSnapshot already use. A slab-backed handle
+	 *  without that state - every handle of a clip with no comp slip, no pre-fades and no audio loop - returns false
+	 *  and is deleted where it always was: giving a slab slot back only pushes an index. Outside a RealtimeScope it
+	 *  returns false. Only a handle created with `new` may be disposed through the engine (a handle that is neither
+	 *  slab-backed nor on the heap would be retired and deleted). See also PlayHandle::handOverToOwner(). */
 	bool handOverToOwner() noexcept override;
 
 	//! Whether destroying this handle frees heap memory: the comp-slip readers, or a Sample snapshot.
@@ -319,14 +368,13 @@ private:
 	//! Silences the frames outside the selected spans, with a short ramp at the
 	//! edges of each contiguous run of this lane (a lane switch or the comp's end),
 	//! not at an internal same-lane seam. Only run when m_comped.
-	void applyComp(SampleFrame* buffer, f_cnt_t frames) const;
+	void applyComp(SampleFrame* buffer, f_cnt_t frames);
 	//! Lock-free active-take gate; comp playback bypasses this selection entirely.
 	void applyActiveTakeGate(SampleFrame* buffer, f_cnt_t frames) const;
-	//! How many selected spans of this clip's own lane one handle can hold. This is the
-	//! composite's per-lane budget (TakeLaneModel::MaxCompositeSpansPerLane), which the
-	//! comp's authoring paths enforce, so a rendered comp is never silently cut. A fixed
-	//! array keeps applyComp() allocation-free and bounded on the render path.
-	static constexpr int MaxCompSpans = TakeLaneModel::MaxCompositeSpansPerLane;
+	//! How many runs of this clip's own lane the handle's window holds at once (TakeLaneModel::MaxCompositeSpansPerLane).
+	//! The handle holds a window of at most this many runs and refills it as playback passes the last one, so a loaded
+	//! over-budget composite still plays every span. A fixed window keeps applyComp() allocation-free and bounded.
+	static constexpr int MaxCompSpans = CompSpanWindow::Capacity;
 	static constexpr f_cnt_t CompRampFrames = 64;
 	bool m_comped = false;
 	int m_takeGroupId = -1;
@@ -335,8 +383,9 @@ private:
 	const std::atomic<bool>* m_playAllTakes = nullptr;
 	//! 0.5.0 L05 (ED-177): an automatic fade applies to this neutral clip.
 	bool m_autoFaded = false;
-	int m_compSpanCount = 0;
-	std::array<std::pair<f_cnt_t, f_cnt_t>, MaxCompSpans> m_compSpans{};
+	CompSpanWindow m_compWindow;
+	//! The composite the window refills from (null for an auditioned lane); owned by the clip's track.
+	const TakeLaneModel* m_compModel = nullptr;
 	//! 0.5.0 E2: the reads of this take's SLIPPED spans (include/CompSlip.h); null - and nothing extra runs - when
 	//! the clip's lane has no slipped span, or the clip does not render linearly at its own pitch.
 	std::unique_ptr<CompSlipReaders> m_compSlip;
