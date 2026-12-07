@@ -282,6 +282,10 @@ struct HostedPlugin::Impl
 	//! on the calling thread - the plug-in's GUI and the window are touched by serviceMainThread alone.
 	static constexpr std::uint64_t kNoResize = ~std::uint64_t{0};
 	std::atomic<std::uint64_t> pendingResize{kNoResize};
+	//! The size the host window shows the editor at, in CLAP units (0 x 0: none known): set when the editor opens, when
+	//! the host resizes it and when a request is granted; what a refused request puts the window and plug-in back to.
+	std::uint32_t shownWidth = 0;
+	std::uint32_t shownHeight = 0;
 	//! 0.5.0 L10 (MX-094): the zoom the editor is created at (clap.gui set_scale), the device's option.
 	double editorScale = 1.0;
 	//! Q050-490: the window system a test asked for (HostedPlugin::setEditorWindowSystem); unset, the running one.
@@ -326,31 +330,71 @@ struct HostedPlugin::Impl
 	// --- clap.gui, the host half (R4.3) ---------------------------------------
 	static void CLAP_ABI guiResizeHintsChanged(const clap_host_t*) {}
 
-	//! Main thread: the plug-in's size and the window that embeds the editor follow a request. Granted when the
-	//! plug-in takes the size (set_size) and the window takes it too (editorResize); a window that refuses puts the
-	//! plug-in back at its old size, so the plug-in is never told a size was granted that the host window does not show.
-	auto applyResize(std::uint32_t width, std::uint32_t height) -> bool
+	//! Main thread: the window that embeds the editor and the plug-in's size follow a request. The window goes first
+	//! (editorResize), so a size it cannot show is refused before the plug-in is told anything; then the plug-in takes
+	//! it (set_size). @a async: the plug-in was already told "taken" (a request made off the main thread, CLAP gui.h),
+	//! so a refusal must put it back with set_size - to the size the window shows, never get_size(), which a plug-in
+	//! that adopts a size on acknowledgement already reports as the new one.
+	auto applyResize(std::uint32_t width, std::uint32_t height, bool async) -> bool
 	{
 		guiRequestedWidth = width;
 		guiRequestedHeight = height;
 		const auto* gui = guiExt();
 		if (gui == nullptr || !guiCreated) { return false; }
-		std::uint32_t oldWidth = 0;
-		std::uint32_t oldHeight = 0;
-		const bool hadOldSize = gui->get_size(plugin, &oldWidth, &oldHeight);
-		if (!gui->set_size(plugin, width, height)) { return false; }
+		if (!editorResize) { return rememberShownIf(gui->set_size(plugin, width, height), width, height); }
+		if (!windowTakes(width, height)) { return refuseResize(gui, async, false); }
+		if (!gui->set_size(plugin, width, height)) { return refuseResize(gui, async, true); }
+		return rememberShownIf(true, width, height);
+	}
+
+	//! The window that embeds the editor takes a @a width x @a height view (CLAP units).
+	auto windowTakes(std::uint32_t width, std::uint32_t height) -> bool
+	{
 		constexpr auto maxInt = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
-		if (!editorResize || (width <= maxInt && height <= maxInt && editorResize(static_cast<int>(width), static_cast<int>(height))))
-		{
-			return true;
-		}
-		if (hadOldSize) { gui->set_size(plugin, oldWidth, oldHeight); }
+		return width <= maxInt && height <= maxInt && editorResize(static_cast<int>(width), static_cast<int>(height));
+	}
+
+	//! A refused request: the window goes back to the size it showed when it had already moved, and the plug-in is
+	//! put back there too when it was told the request was taken (@a async). Always false.
+	auto refuseResize(const clap_plugin_gui_t* gui, bool async, bool windowMoved) -> bool
+	{
+		const bool shownKnown = shownWidth != 0 && shownHeight != 0;
+		if (windowMoved && shownKnown) { windowTakes(shownWidth, shownHeight); }
+		if (async && shownKnown) { gui->set_size(plugin, shownWidth, shownHeight); }
 		return false;
+	}
+
+	//! @a granted: the window now shows @a width x @a height. Returns @a granted.
+	auto rememberShownIf(bool granted, std::uint32_t width, std::uint32_t height) -> bool
+	{
+		if (granted)
+		{
+			shownWidth = width;
+			shownHeight = height;
+		}
+		return granted;
+	}
+
+	//! The size the plug-in's editor reports is the size the host window is opened at (PluginNativeEditor sizes it
+	//! from editorSize, i.e. get_size).
+	void rememberEditorSize(const clap_plugin_gui_t* gui)
+	{
+		std::uint32_t width = 0;
+		std::uint32_t height = 0;
+		if (gui->get_size(plugin, &width, &height)) { rememberShownIf(true, width, height); }
+	}
+
+	//! The editor is gone (closed, destroyed by the plug-in, unloaded): no size is shown and no request is waiting.
+	void forgetShownSize()
+	{
+		shownWidth = 0;
+		shownHeight = 0;
+		pendingResize.store(kNoResize, std::memory_order_relaxed);
 	}
 
 	//! Any thread, the audio thread included: record the request and acknowledge it (CLAP: off the main thread the
 	//! return only says the request was taken). No GUI call, allocation or lock here; serviceMainThread applies it
-	//! and, when the window cannot take it, calls set_size to put the plug-in back.
+	//! and, when it cannot be granted, calls set_size to put the plug-in back.
 	auto queueResize(std::uint32_t width, std::uint32_t height) -> bool
 	{
 		constexpr auto maxInt = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
@@ -363,13 +407,18 @@ struct HostedPlugin::Impl
 	void servicePendingResize()
 	{
 		const std::uint64_t packed = pendingResize.exchange(kNoResize, std::memory_order_acquire);
-		if (packed != kNoResize) { applyResize(static_cast<std::uint32_t>(packed >> 32), static_cast<std::uint32_t>(packed)); }
+		if (packed != kNoResize) { applyResize(static_cast<std::uint32_t>(packed >> 32), static_cast<std::uint32_t>(packed), true); }
 	}
 
+	//! Off the main thread only the queue is touched. On it, a request still queued from another thread is older
+	//! than this one and is dropped first, so it can never be applied over it; that request was acknowledged, so a
+	//! refusal of this one also puts the plug-in back at the shown size.
 	static auto CLAP_ABI guiRequestResize(const clap_host_t* host, std::uint32_t width, std::uint32_t height) -> bool
 	{
 		auto* self = static_cast<Impl*>(host->host_data);
-		return t_isMainThread ? self->applyResize(width, height) : self->queueResize(width, height);
+		if (!t_isMainThread) { return self->queueResize(width, height); }
+		const bool droppedQueued = self->pendingResize.exchange(kNoResize, std::memory_order_acquire) != kNoResize;
+		return self->applyResize(width, height, droppedQueued);
 	}
 
 	static auto CLAP_ABI guiRequestShow(const clap_host_t*) -> bool { return true; }
@@ -385,7 +434,11 @@ struct HostedPlugin::Impl
 	{
 		auto* self = static_cast<Impl*>(host->host_data);
 		self->guiClosedByPlugin = true;
-		if (wasDestroyed) { self->guiCreated = false; }
+		if (wasDestroyed)
+		{
+			self->guiCreated = false;
+			self->forgetShownSize();  // cluster 5540: no editor, no size shown
+		}
 	}
 
 	// --- clap.posix-fd-support / clap.timer-support (R4.1) -----------------

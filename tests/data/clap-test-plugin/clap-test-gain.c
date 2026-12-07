@@ -574,13 +574,31 @@ static bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32
 	return true;
 }
 
+/* CLAP_TEST_GAIN_RESIZE_LOG=<file>: one line per resize event ("set_size WxH ok|refused" for the host's
+   set_size, "request WxH 1|0" for the plug-in's own request_resize and what the host answered). The file is
+   opened and closed for each line, so a test can read it whenever it likes. */
+static void resize_log(const char* event, uint32_t width, uint32_t height, const char* result)
+{
+	const char* path = getenv("CLAP_TEST_GAIN_RESIZE_LOG");
+	if (path == NULL) { return; }
+	FILE* file = fopen(path, "a");
+	if (file == NULL) { return; }
+	fprintf(file, "%s %ux%u %s\n", event, (unsigned)width, (unsigned)height, result);
+	fclose(file);
+}
+
 static bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
-	if (!self->gui_created || width < 100 || height < 80) { return false; }
-	self->gui_width = width;
-	self->gui_height = height;
-	return true;
+	if (!self->gui_created) { return false; }
+	const bool accepted = width >= 100 && height >= 80;
+	resize_log("set_size", width, height, accepted ? "ok" : "refused");
+	if (accepted)
+	{
+		self->gui_width = width;
+		self->gui_height = height;
+	}
+	return accepted;
 }
 
 static bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window)
@@ -608,8 +626,9 @@ static bool gui_show(const clap_plugin_t* plugin)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
 	self->gui_visible = self->gui_created && self->gui_parent != 0;
-	/* CLAP_TEST_GAIN_REQUEST_RESIZE: once shown, the editor asks for a new size from the main thread. */
-	if (self->gui_visible && getenv("CLAP_TEST_GAIN_REQUEST_RESIZE") != NULL) { self->host->request_callback(self->host); }
+	/* CLAP_TEST_GAIN_REQUEST_RESIZE (or _SEQUENCE): once shown, the editor asks for a new size from the main thread. */
+	const bool resizes = getenv("CLAP_TEST_GAIN_REQUEST_RESIZE") != NULL || getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE") != NULL;
+	if (self->gui_visible && resizes) { self->host->request_callback(self->host); }
 	return self->gui_visible;
 }
 
@@ -844,66 +863,120 @@ typedef struct resize_call
 	const clap_host_gui_t* gui;
 	uint32_t width;
 	uint32_t height;
+	bool granted;
 } resize_call_t;
 
 #ifdef _WIN32
 static DWORD WINAPI resize_thread_main(LPVOID arg)
 {
 	resize_call_t* call = (resize_call_t*)arg;
-	call->gui->request_resize(call->host, call->width, call->height);
+	call->granted = call->gui->request_resize(call->host, call->width, call->height);
 	return 0;
 }
 
-static void request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
+static bool request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
 {
-	resize_call_t call = {host, gui, width, height};
+	resize_call_t call = {host, gui, width, height, false};
 	HANDLE thread = CreateThread(NULL, 0, resize_thread_main, &call, 0, NULL);
-	if (thread == NULL) { return; }
+	if (thread == NULL) { return false; }
 	WaitForSingleObject(thread, INFINITE);
 	CloseHandle(thread);
+	return call.granted;
 }
 #else
 static void* resize_thread_main(void* arg)
 {
 	resize_call_t* call = (resize_call_t*)arg;
-	call->gui->request_resize(call->host, call->width, call->height);
+	call->granted = call->gui->request_resize(call->host, call->width, call->height);
 	return NULL;
 }
 
-static void request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
+static bool request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
 {
-	resize_call_t call = {host, gui, width, height};
+	resize_call_t call = {host, gui, width, height, false};
 	pthread_t thread;
-	if (pthread_create(&thread, NULL, resize_thread_main, &call) != 0) { return; }
+	if (pthread_create(&thread, NULL, resize_thread_main, &call) != 0) { return false; }
 	pthread_join(thread, NULL);
+	return call.granted;
 }
 #endif
+
+/* The plug-in's side of a request_resize, from the thread that made it (after the call returned; a request
+   thread is joined first, so nothing races): log what the host answered and, with CLAP_TEST_GAIN_ADOPT_ON_ACK,
+   take the requested size as the plug-in's own when the host said yes - as a real plug-in does. */
+static void gain_resize_answered(gain_plugin_t* self, uint32_t width, uint32_t height, bool granted)
+{
+	resize_log("request", width, height, granted ? "1" : "0");
+	if (granted && getenv("CLAP_TEST_GAIN_ADOPT_ON_ACK") != NULL)
+	{
+		self->gui_width = width;
+		self->gui_height = height;
+	}
+}
+
+static void gain_request_resize(gain_plugin_t* self, const clap_host_gui_t* gui, uint32_t width, uint32_t height,
+	bool from_thread)
+{
+	const bool granted = from_thread ? request_resize_from_thread(self->host, gui, width, height)
+									 : gui->request_resize(self->host, width, height);
+	gain_resize_answered(self, width, height, granted);
+}
+
+/* CLAP_TEST_GAIN_REQUEST_RESIZE="<w>x<h>": one request; CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD makes it from a
+   thread of its own (request_resize is [thread-safe]; the thread is joined before this returns). */
+static void gain_single_resize(gain_plugin_t* self, const char* resize)
+{
+	char* end = NULL;
+	const uint32_t width = (uint32_t)strtoul(resize, &end, 10);
+	const uint32_t height = *end == 'x' ? (uint32_t)strtoul(end + 1, NULL, 10) : 0u;
+	const clap_host_gui_t* gui = (const clap_host_gui_t*)self->host->get_extension(self->host, CLAP_EXT_GUI);
+	if (gui == NULL) { return; }
+	gain_request_resize(self, gui, width, height, getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD") != NULL);
+}
+
+/* One step of CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE ("T:<w>x<h>" from another thread, "M:<w>x<h>" on the
+   calling one); returns where the next step starts, NULL for a step that is not one. */
+static const char* gain_parse_resize_step(const char* step, bool* from_thread, uint32_t* width, uint32_t* height)
+{
+	if ((step[0] != 'T' && step[0] != 'M') || step[1] != ':') { return NULL; }
+	*from_thread = step[0] == 'T';
+	char* end = NULL;
+	*width = (uint32_t)strtoul(step + 2, &end, 10);
+	*height = *end == 'x' ? (uint32_t)strtoul(end + 1, &end, 10) : 0u;
+	return *end == ',' ? end + 1 : end;
+}
+
+static void gain_resize_sequence(gain_plugin_t* self, const char* sequence)
+{
+	const clap_host_gui_t* gui = (const clap_host_gui_t*)self->host->get_extension(self->host, CLAP_EXT_GUI);
+	const char* cursor = sequence;
+	while (gui != NULL && cursor != NULL && *cursor != '\0')
+	{
+		bool from_thread = false;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		cursor = gain_parse_resize_step(cursor, &from_thread, &width, &height);
+		if (cursor != NULL) { gain_request_resize(self, gui, width, height, from_thread); }
+	}
+}
+
+/* Q050-490: the plug-in resizes its OWN editor (a resize handle in the editor) through clap.gui's
+   request_resize; the host grants it with set_size. The sequence, when set, replaces the single request.
+   True when one of the two is set (and the editor exists): nothing else is done on that call. */
+static bool gain_resize_from_env(gain_plugin_t* self)
+{
+	const char* sequence = getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE");
+	const char* resize = getenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+	if ((sequence == NULL && resize == NULL) || !self->gui_created) { return false; }
+	if (sequence != NULL) { gain_resize_sequence(self, sequence); }
+	else { gain_single_resize(self, resize); }
+	return true;
+}
 
 static void gain_on_main_thread(const clap_plugin_t* plugin)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
-	/* Q050-490, CLAP_TEST_GAIN_REQUEST_RESIZE="<w>x<h>": the plug-in resizes its OWN editor (a resize
-	   handle in the editor) through clap.gui's request_resize; the host grants it with set_size. */
-	const char* resize = getenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
-	if (resize != NULL && self->gui_created)
-	{
-		char* end = NULL;
-		const uint32_t resize_width = (uint32_t)strtoul(resize, &end, 10);
-		const uint32_t resize_height = *end == 'x' ? (uint32_t)strtoul(end + 1, NULL, 10) : 0u;
-		const clap_host_gui_t* resizeGui =
-			(const clap_host_gui_t*)self->host->get_extension(self->host, CLAP_EXT_GUI);
-		if (resizeGui != NULL)
-		{
-			/* CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD: the request comes from another thread, as CLAP allows
-			   (request_resize is [thread-safe]); the thread is joined before this returns. */
-			if (getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD") != NULL)
-			{
-				request_resize_from_thread(self->host, resizeGui, resize_width, resize_height);
-			}
-			else { resizeGui->request_resize(self->host, resize_width, resize_height); }
-		}
-		return;
-	}
+	if (gain_resize_from_env(self)) { return; }
 	/* CLAP_TEST_GAIN_CLOSE_GUI: the plug-in closes its OWN editor from the editor's side, the way a
 	   plug-in with a close button does - "hide" leaves the GUI alive, "destroy" takes it down and says
 	   so with was_destroyed. The host must reopen it correctly afterwards. */

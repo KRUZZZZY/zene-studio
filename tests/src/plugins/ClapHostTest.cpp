@@ -26,7 +26,10 @@
 
 #include <QElapsedTimer>
 
+#include <QFile>
 #include <QFileInfo>
+#include <QStringList>
+#include <QTemporaryDir>
 
 #include <cmath>
 #include <cstdint>
@@ -175,6 +178,147 @@ auto readPluginState(const HostedPlugin& plugin, PluginState* state) -> bool
 	std::memcpy(state, bytes.constData(), sizeof(PluginState));
 	return state->magic == PluginStateMagic && state->version == PluginStateVersion;
 }
+//! Sets environment variables for its lifetime and unsets every one it set when it goes out of scope, so a test
+//! that fails half-way cannot leak a fixture switch into the tests after it.
+class EnvGuard
+{
+public:
+	EnvGuard() = default;
+	EnvGuard(const EnvGuard&) = delete;
+	auto operator=(const EnvGuard&) -> EnvGuard& = delete;
+	~EnvGuard()
+	{
+		for (const char* name : m_names) { qunsetenv(name); }
+	}
+	void set(const char* name, const QByteArray& value)
+	{
+		qputenv(name, value);
+		m_names.push_back(name);
+	}
+
+private:
+	std::vector<const char*> m_names;
+};
+
+using SizeCalls = std::vector<std::pair<int, int>>;
+
+//! One run of the editor-resize scenarios (cluster 5540): what the fixture is told to request, how the window
+//! answers, and what the host must then have done - the window handler's calls, the fixture's own log of
+//! set_size and request_resize, and the size the plug-in ends at.
+struct ResizeScenario
+{
+	const char* name;
+	const char* sequence; //!< CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE, or null
+	const char* single;   //!< CLAP_TEST_GAIN_REQUEST_RESIZE, or null
+	bool thread;          //!< CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD
+	bool adopt;           //!< CLAP_TEST_GAIN_ADOPT_ON_ACK
+	bool accept;          //!< the window handler's answer
+	bool hostResizeFirst; //!< plugin.resizeEditor(640, 480) before the plug-in asks
+	SizeCalls calls;      //!< what the handler is asked, in order
+	QStringList log;      //!< the fixture's resize log, line by line
+	int width;
+	int height;
+};
+
+struct ResizeOutcome
+{
+	SizeCalls calls;
+	QStringList log;
+	int width = 0;
+	int height = 0;
+};
+
+auto resizeScenarios() -> std::vector<ResizeScenario>
+{
+	return {
+		{"a: off-thread request, window refuses", nullptr, "520x390", true, true, false, false,
+			{{520, 390}}, {"request 520x390 1", "set_size 400x300 ok"}, 400, 300},
+		{"b: main-thread request, window refuses", nullptr, "520x390", false, false, false, false,
+			{{520, 390}}, {"request 520x390 0"}, 400, 300},
+		{"c: main-thread request, window accepts", nullptr, "520x390", false, false, true, false,
+			{{520, 390}}, {"set_size 520x390 ok", "request 520x390 1"}, 520, 390},
+		{"d: a later main-thread request drops a queued one", "T:600x450,M:520x390", nullptr, false, true, true, false,
+			{{520, 390}}, {"request 600x450 1", "set_size 520x390 ok", "request 520x390 1"}, 520, 390},
+		{"e: the latest queued request wins", "M:520x390,T:600x450", nullptr, false, false, true, false,
+			{{520, 390}, {600, 450}},
+			{"set_size 520x390 ok", "request 520x390 1", "request 600x450 1", "set_size 600x450 ok"}, 600, 450},
+		{"f: main-thread request the plug-in refuses", nullptr, "90x70", false, false, true, false,
+			{{90, 70}, {400, 300}}, {"set_size 90x70 refused", "request 90x70 0"}, 400, 300},
+		{"g: off-thread request the plug-in refuses", nullptr, "90x70", true, true, true, false,
+			{{90, 70}, {400, 300}}, {"request 90x70 1", "set_size 90x70 refused", "set_size 400x300 ok"}, 400, 300},
+		{"h: reverts to the size the host window shows", nullptr, "520x390", true, true, false, true,
+			{{520, 390}}, {"set_size 640x480 ok", "request 520x390 1", "set_size 640x480 ok"}, 640, 480},
+	};
+}
+
+void setResizeEnv(EnvGuard& env, const ResizeScenario& each, const QString& logPath)
+{
+	env.set("CLAP_TEST_GAIN_RESIZE_LOG", logPath.toUtf8());
+	if (each.sequence != nullptr) { env.set("CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE", each.sequence); }
+	if (each.single != nullptr) { env.set("CLAP_TEST_GAIN_REQUEST_RESIZE", each.single); }
+	if (each.thread) { env.set("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD", "1"); }
+	if (each.adopt) { env.set("CLAP_TEST_GAIN_ADOPT_ON_ACK", "1"); }
+}
+
+auto readResizeLog(const QString& path) -> QStringList
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) { return {}; }
+	return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+
+//! Opens the editor, lets the plug-in make its request(s) and records what the host did. Empty on success, else
+//! the reason the scenario could not be run.
+auto runResizeScenario(const ResizeScenario& each, const QString& logPath, ResizeOutcome* outcome) -> QString
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	EnvGuard env;
+	setResizeEnv(env, each, logPath);
+	HostedPlugin plugin;
+	QString error;
+	if (!plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error)
+		|| !plugin.prepare(TestSampleRate, TestBlockSize, &error))
+	{
+		return error;
+	}
+	plugin.setEditorResizeHandler([&](int width, int height) {
+		outcome->calls.emplace_back(width, height);
+		return each.accept;
+	});
+	if (!plugin.openEditor(standInWindow, &error)) { return error; }
+	if (each.hostResizeFirst && !plugin.resizeEditor(640, 480)) { return QStringLiteral("resizeEditor(640, 480) failed"); }
+	plugin.serviceMainThread();  // the plug-in's main-thread callback makes its request(s)
+	plugin.editorSize(&outcome->width, &outcome->height);
+	plugin.closeEditor();
+	outcome->log = readResizeLog(logPath);
+	return {};
+}
+
+auto describeCalls(const SizeCalls& calls) -> QString
+{
+	QStringList parts;
+	for (const auto& call : calls) { parts << QStringLiteral("%1x%2").arg(call.first).arg(call.second); }
+	return QLatin1Char('[') + parts.join(QLatin1Char(' ')) + QLatin1Char(']');
+}
+
+//! Empty when the host did what the scenario expects, else every difference.
+auto resizeMismatch(const ResizeScenario& each, const ResizeOutcome& got) -> QString
+{
+	QStringList problems;
+	if (got.calls != each.calls)
+	{
+		problems << QStringLiteral("window asked %1, expected %2").arg(describeCalls(got.calls), describeCalls(each.calls));
+	}
+	if (got.log != each.log)
+	{
+		problems << QStringLiteral("plug-in log {%1}, expected {%2}").arg(got.log.join(QLatin1Char(';')), each.log.join(QLatin1Char(';')));
+	}
+	if (got.width != each.width || got.height != each.height)
+	{
+		problems << QStringLiteral("plug-in ends at %1x%2, expected %3x%4").arg(got.width).arg(got.height).arg(each.width).arg(each.height);
+	}
+	return problems.isEmpty() ? QString() : QStringLiteral("%1: %2").arg(QLatin1String(each.name), problems.join(QLatin1String(" | ")));
+}
 } // namespace
 
 class ClapHostTest : public QObject
@@ -224,6 +368,7 @@ private slots:
 	void testThePluginResizesItsOwnEditorOnEveryWindowSystem();
 	void testAResizeTheEmbeddingWindowRefusesIsRefused();
 	void testAResizeRequestedFromAnotherThreadIsAppliedOnTheMainThread();
+	void testAResizeRequestIsAnsweredAndRevertedToTheSizeTheWindowShows();
 	void testAnEditorThatCannotEmbedIsRefusedByName();
 	void testCocoaIsNeverAskedToScale();
 
@@ -1752,6 +1897,27 @@ void lmms::clap::ClapHostTest::testAResizeRequestedFromAnotherThreadIsAppliedOnT
 	}
 	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD");
 	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+}
+
+/*! Cluster 5540: the host answers a plug-in's request_resize by what the window and the plug-in took. A request on the
+ *  main thread is answered at once and a refusal makes no plug-in call; one from another thread is only queued, the
+ *  latest wins, a main-thread request drops a stale queued one, and a request that fails is put back to the size the
+ *  host window SHOWS (not the size the plug-in adopted on its own, and not the open-time size after a host resize).
+ *  The scenarios are in resizeScenarios(). */
+void lmms::clap::ClapHostTest::testAResizeRequestIsAnsweredAndRevertedToTheSizeTheWindowShows()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	int index = 0;
+	QStringList mismatches;  // every scenario runs, so a failure names all the cases that went wrong
+	for (const ResizeScenario& each : resizeScenarios())
+	{
+		ResizeOutcome got;
+		const QString failure = runResizeScenario(each, dir.filePath(QStringLiteral("resize-%1.log").arg(index++)), &got);
+		QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(each.name), failure)));
+		if (const QString mismatch = resizeMismatch(each, got); !mismatch.isEmpty()) { mismatches << mismatch; }
+	}
+	QVERIFY2(mismatches.isEmpty(), qPrintable(mismatches.join(QLatin1Char('\n'))));
 }
 
 /*! Q050-490: a plug-in whose editor cannot embed in this platform's window is refused with the

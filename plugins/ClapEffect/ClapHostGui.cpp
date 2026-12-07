@@ -132,6 +132,7 @@ auto HostedPlugin::openEditor(void* parentWindow, QString* error) -> bool
 	impl.guiCreated = true;
 	impl.guiClosedByPlugin = false;
 	askForScale(gui, impl.plugin, system, impl.editorScale);
+	impl.rememberEditorSize(gui);  // cluster 5540: a request made from inside show() reverts to this
 	const clap_window_t window = parentWindowOf(system, api, parentWindow);
 	if (!gui->set_parent(impl.plugin, &window) || !gui->show(impl.plugin))
 	{
@@ -139,6 +140,7 @@ auto HostedPlugin::openEditor(void* parentWindow, QString* error) -> bool
 		*error = QStringLiteral("the plug-in's editor refused to attach");
 		return false;
 	}
+	impl.rememberEditorSize(gui);  // the size the window is opened at (PluginNativeEditor reads editorSize)
 	return true;
 }
 
@@ -167,6 +169,7 @@ void HostedPlugin::closeEditor()
 		gui->destroy(impl.plugin);
 	}
 	impl.guiCreated = false;
+	impl.forgetShownSize();  // cluster 5540
 }
 
 auto HostedPlugin::editorOpen() const -> bool
@@ -185,7 +188,7 @@ auto HostedPlugin::resizeEditor(int width, int height) -> bool
 	auto w = static_cast<std::uint32_t>(width);
 	auto h = static_cast<std::uint32_t>(height);
 	gui->adjust_size(impl.plugin, &w, &h);
-	return gui->set_size(impl.plugin, w, h);
+	return impl.rememberShownIf(gui->set_size(impl.plugin, w, h), w, h);  // cluster 5540: the host's own resize
 }
 
 void HostedPlugin::editorSize(int* width, int* height) const
