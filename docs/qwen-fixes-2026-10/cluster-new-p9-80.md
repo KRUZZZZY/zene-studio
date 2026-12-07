@@ -143,6 +143,14 @@ python3 .../feature_check.py <worktree> > gates-1.log                           
   `ControlCommandsIdContract.cpp:124` (only counts entries).
 * **No collateral damage.** Saved data unaffected; a fresh process's ids unchanged; command ids and schemas
   unchanged. The 25-test family passes twice.
+* **Sibling commands in the command file I changed** (`src/gui/ControlCommandsPluginActions.cpp`:
+  `shortcuts.bind_plugin`, `shortcuts.export`, `shortcuts.import`, `shortcuts.list`, `shortcuts.preset_apply`,
+  `shortcuts.preset_list`, `shortcuts.reset`, `shortcuts.set`). Only two entry points there touch a `dev-<n>`:
+  `catalogueId()` (behind `plugin.selected_load`) now answers the entry's stable number, and
+  `shortcuts.bind_plugin` resolves the id through `controlDeviceById` (so a stale id is `refused`) and then stores
+  the device's stable *key* (`pluginorganiser::keyOf`), never an id - `PluginShortcutsTest` asserts "a binding must
+  not name the catalogue position" (`PluginShortcutsTest.cpp:361`) and passed in both family runs. The other six
+  commands take shortcut ids / key strings and never read the catalogue, so they are not affected.
 * **Round-2 point "the false-positive claim was wrong"** — accepted; verdict stays FIXED.
 
 ## Other findings
