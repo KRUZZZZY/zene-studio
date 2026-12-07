@@ -225,18 +225,43 @@ ControlResult cutNotes(const QJsonObject& args)
 		{QStringLiteral("removed"), ids}}));
 }
 
+//! The indices of @a added in @a clip's note list, in list order (for control::selectNotes).
+QVector<int> indicesOfAdded(MidiClip* clip, const std::vector<Note*>& added)
+{
+	QVector<int> indices;
+	for (int index = 0; index < static_cast<int>(clip->notes().size()); ++index)
+	{
+		if (std::find(added.begin(), added.end(), clip->notes()[static_cast<std::size_t>(index)]) != added.end())
+		{
+			indices.append(index);
+		}
+	}
+	return indices;
+}
+
 //! Add @a copies to @a clip moved by @a offset ticks, selected, the clip's other notes deselected; the new ids.
 QJsonArray addSelected(MidiClip* clip, const std::vector<Note>& copies, std::int64_t offset)
 {
 	for (Note* note : clip->notes()) { note->setSelected(false); }
 	QJsonArray ids;
+	std::vector<Note*> added;
 	for (Note copy : copies)
 	{
 		const std::int64_t position = static_cast<std::int64_t>(copy.pos().getTicks()) + offset;
 		copy.setPos(TimePos(static_cast<tick_t>(position)));
 		copy.setSelected(true);
-		ids.append(noteIdOf(clip->addNote(copy, false)));
+		Note* note = clip->addNote(copy, false);
+		added.push_back(note);
+		ids.append(noteIdOf(note));
 	}
+	// The flags above are only half of the selection: note.select and note.step_input
+	// write the notes' flags AND the selection store (control::selectNotes), because
+	// roll.get_state and the store-based selection scopes (control::scopeNotes) read
+	// the store. Without this call a paste or duplicate left the store naming the OLD
+	// selection while the flags named the new notes (Luna cluster new-p14-34). The
+	// store keeps note ids, so the re-sort finish() runs next cannot move it onto
+	// another note.
+	selectNotes(clipIdOf(clip), *clip, indicesOfAdded(clip, added));
 	return ids;
 }
 

@@ -121,6 +121,80 @@ private slots:
 				.arg(selectedNotes.first().toString(), ids.at(1))));
 	}
 
+	/*! Luna cluster new-p14-34: note.paste and note.duplicate promise the notes they add
+	 *  "become the selection" (ControlCommandsNoteClipboard.cpp addSelected()), and they do
+	 *  set the notes' own selected flags - but they never wrote the selection store
+	 *  (control::selectNotes) that roll.get_state reports and that the store-based
+	 *  selection scopes read (control::scopeNotes). After a paste the flags said the
+	 *  pasted note was selected while roll.get_state still named the note selected
+	 *  before the paste, so a store-scoped command edited the old selection.
+	 */
+	void pasteAndDuplicateBecomeTheSelectionStoreSelection()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const ControlResult addedTrack = registry->invoke(QStringLiteral("track.add"),
+			QJsonObject{{QStringLiteral("type"), QStringLiteral("instrument")}});
+		QVERIFY2(addedTrack.ok, qPrintable(addedTrack.errorMessage));
+		const ControlResult addedClip = registry->invoke(QStringLiteral("clip.add"),
+			{{QStringLiteral("track"), addedTrack.result.value(QStringLiteral("track")).toString()},
+				{QStringLiteral("position"), 0}, {QStringLiteral("length"), 192}});
+		QVERIFY2(addedClip.ok, qPrintable(addedClip.errorMessage));
+		const QString clip = addedClip.result.value(QStringLiteral("clip")).toString();
+
+		QStringList ids;
+		for (int i = 0; i < 3; ++i)
+		{
+			const ControlResult added = registry->invoke(QStringLiteral("note.add"),
+				QJsonObject{{QStringLiteral("clip"), clip}, {QStringLiteral("key"), 60 + i},
+					{QStringLiteral("position"), i * 24}, {QStringLiteral("length"), 12}});
+			QVERIFY2(added.ok, qPrintable(added.errorMessage));
+			ids.append(added.result.value(QStringLiteral("note")).toString());
+		}
+
+		// Copy the middle note, then select the first one: the store holds the first note.
+		QVERIFY2(registry->invoke(QStringLiteral("note.select"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("notes"), QJsonArray{ids.at(1)}}}).ok,
+			"could not select the middle note");
+		QVERIFY2(registry->invoke(QStringLiteral("note.copy"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("scope"), QStringLiteral("selection")}}).ok,
+			"could not copy the middle note");
+		QVERIFY2(registry->invoke(QStringLiteral("note.select"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("notes"), QJsonArray{ids.at(0)}}}).ok,
+			"could not select the first note");
+
+		// Paste: the pasted note becomes the selection - in the store roll.get_state
+		// reports, not only in the note flags.
+		const ControlResult pasted = registry->invoke(QStringLiteral("note.paste"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("position"), 96}});
+		QVERIFY2(pasted.ok, qPrintable(pasted.errorMessage));
+		const QString pastedId = pasted.result.value(QStringLiteral("notes")).toArray().first().toString();
+		const ControlResult rolled = registry->invoke(QStringLiteral("roll.get_state"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY2(rolled.ok, qPrintable(rolled.errorMessage));
+		const QJsonArray selectedAfterPaste = rolled.result.value(QStringLiteral("selected_notes")).toArray();
+		QCOMPARE(selectedAfterPaste.size(), 1);
+		QVERIFY2(selectedAfterPaste.first().toString() == pastedId,
+			qPrintable(QStringLiteral("after note.paste roll.get_state reported selected note \"%1\", "
+				"but the pasted note \"%2\" was promised as the selection")
+				.arg(selectedAfterPaste.first().toString(), pastedId)));
+
+		// Duplicate the (pasted) selection: the copies become the selection the same way.
+		const ControlResult duplicated = registry->invoke(QStringLiteral("note.duplicate"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("scope"), QStringLiteral("selection")}});
+		QVERIFY2(duplicated.ok, qPrintable(duplicated.errorMessage));
+		const QString duplicatedId = duplicated.result.value(QStringLiteral("notes")).toArray().first().toString();
+		const ControlResult rolledAgain = registry->invoke(QStringLiteral("roll.get_state"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY2(rolledAgain.ok, qPrintable(rolledAgain.errorMessage));
+		const QJsonArray selectedAfterDuplicate =
+			rolledAgain.result.value(QStringLiteral("selected_notes")).toArray();
+		QCOMPARE(selectedAfterDuplicate.size(), 1);
+		QVERIFY2(selectedAfterDuplicate.first().toString() == duplicatedId,
+			qPrintable(QStringLiteral("after note.duplicate roll.get_state reported selected note \"%1\", "
+				"but the duplicated note \"%2\" was promised as the selection")
+				.arg(selectedAfterDuplicate.first().toString(), duplicatedId)));
+	}
+
 	//! Luna cluster new-p15-14: the deterministic position roll reverses the two
 	//! notes' list order, but roll.get_state must keep reporting the selected note id.
 	void randomizeReorderingNotesKeepsTheSelectionOnItsIdentity()
