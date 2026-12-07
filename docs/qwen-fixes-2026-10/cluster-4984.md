@@ -4,72 +4,92 @@ FIXED
 
 ## Verdict
 
-REAL. `resolveControlDevice` took a hosted effect's preset folder from the key's `plugin` attribute, which only the LADSPA host sets, and fell back to the host module's name otherwise.
+REAL. `resolveControlDevice` took a hosted effect's preset folder from the key's `plugin` attribute, which only the LADSPA host sets. Without it, the folder fell back to the host module's name, so every VST3 effect shared `vst3effect/` and every CLAP effect shared `clapeffect/`.
 
 ## Evidence (before the fix)
 
-- `src/core/ControlDeviceState.cpp:128-134` (HEAD before the fix): `handle->folder = key.isValid() ? key.attributes.value("plugin") : handle->pluginName; if (handle->folder.isEmpty()) { handle->folder = handle->pluginName; }`.
-- The VST3 key carries `file` + `class` (`src/core/ControlDeviceVst3.cpp:101-102,173-174`); the CLAP key carries `file` + `id` + `name` (`src/core/ControlDeviceClap.cpp:108,181-183`). Neither has `plugin`, so every VST3 effect got `vst3effect` and every CLAP effect `clapeffect`.
-- Siblings with the same defect: LV2 (`uri`, `src/core/ControlDeviceHosted.cpp:133`), AU (`component`/`name`, `ControlDeviceAu.cpp:129-130`), VST2 (`name`/`uniqueid`, `ControlDeviceVst2.cpp:132-136`).
-- `handle.folder` feeds only `controlUserPresetDir` / `controlFactoryPresetDir` (`ControlDeviceState.cpp`, the two functions after `controlRestoreDeviceState`), used by `plugin.preset_*`.
+- `src/core/ControlDeviceState.cpp` before fe099a0083: `handle->folder = key.isValid() ? key.attributes.value("plugin") : handle->pluginName; if (handle->folder.isEmpty()) { handle->folder = handle->pluginName; }`.
+- The VST3 key carries `file` + `class` (`src/core/ControlDeviceVst3.cpp:101-102,173-174`), and the CLAP key carries `file` + `id` + `name` (`src/core/ControlDeviceClap.cpp:108,181-183`). Neither key has `plugin`.
+- The other hosts have the same problem: LV2 uses `uri` (`src/core/ControlDeviceHosted.cpp:133`), AU uses `component`/`name` (`ControlDeviceAu.cpp:129-130`), and VST2 uses `name`/`uniqueid` (`ControlDeviceVst2.cpp:132-136`).
 
 ## Fix
 
-`src/core/ControlDeviceState.cpp`: new anonymous helpers `hostedPresetFolder` and `encodedPresetFolderName`.
-- A key with a `plugin` attribute (LADSPA) keeps that name unchanged.
-- Otherwise the first of `class`, `id`, `uri`, `component`, `name` gives the identity; the folder is `<host module name>-<percent-encoded identity>`. Percent-encoding is injective (distinct identities never share a folder) and removes `/`, so `..` or `a/b` cannot leave the presets directory (the host prefix also means a lone `..` is not a directory name).
-- An encoded identity over 160 characters is cut and suffixed with a SHA-1 of the whole identity, so it stays within file-name limits and distinct.
-- A key with none of those attributes (built-ins) keeps the module name, as before.
+Round 1 (fe099a0083, already on the branch), in `src/core/ControlDeviceState.cpp`:
+- A LADSPA key keeps its `plugin` label as the folder name.
+- Any other key uses the first of `class`, `id`, `uri`, `component` or `name`. The folder is `<host module>-<percent-encoded identity>`; over 160 characters the name is cut and a SHA-1 suffix keeps it unique.
+- A key with none of these (a built-in effect) keeps the module name.
 
-Behaviour change to note: presets a user already saved for a VST3/CLAP/LV2/AU/VST2 effect sit in the old shared folder (`vst3effect`, `clapeffect`, ...) and are not listed under the new per-plugin folder. Built-in and LADSPA effects and instruments are unchanged. No migration was added (outside the finding).
+Round 3 (this commit) adds a read-only fallback to the old shared folder, filtered by plugin identity, so presets saved before round 1 stay reachable:
+- `include/ControlDeviceSupport.h:263-267`: `ControlDeviceHandle` gains `legacyFolder` (the key's `plugin`, else the module name; empty when it equals `folder`), `identityAttribute` and `identityValue`. Lines 298-309 declare `ControlPresetLocation`, `controlListDevicePresets` and `controlFindDevicePreset`.
+- `src/core/ControlDeviceState.cpp:124-164`: `hostedIdentity` is split out of `hostedPresetFolder`. `noteLegacyFolder`, called at `:198`, fills the three new fields only when the folder actually changed. LADSPA effects, built-in effects and instruments therefore have no legacy folder, and their behaviour is unchanged.
+- `src/core/ControlDeviceState.cpp:279-387`: `legacyPresetBelongs` accepts an old-folder file only when all of these hold:
+  - its root is `zenepluginstate`;
+  - its `plugin` attribute equals the descriptor name;
+  - the `<key>` in its body carries the same identity attribute and value that the device's folder came from.
 
-No audio-thread code, no control command and no schema was touched.
+  Files without a key, with another plugin's key, or with unreadable XML are skipped. `controlListDevicePresets` reads the new user folder, then the new factory folder, then the old user and old factory folders. A same-named file in a new folder hides the old one, and old entries carry `"legacy": true`. `controlFindDevicePreset` searches in the same order.
+- `src/core/ControlCommandsPluginPreset.cpp`:
+  - `plugin.preset_list` and `findPreset` (used by `preset_load`) use the two helpers.
+  - `userPreset` accepts a legacy user file for `preset_remove`, which deletes it; one undo writes it back.
+  - `preset_rename` always renames into the device's own user folder, so renaming a legacy file moves it there; one undo moves it back.
+  - `preset_save` is unchanged and always writes the new folder.
+  - User files are never migrated in bulk.
+- The `plugin.preset_list` description is updated in the registration and in `tools/mcp-zene-control/zene_control/commands_snapshot.json`. Command ids and schemas are unchanged, and no command was added.
+
+Collateral: no project or document format changed. Presets saved under the old shared folder (`vst3effect`, `clapeffect`, `lv2effect`, ...) are still listed and loadable for the plug-in that wrote them, tagged `legacy`. They are no longer offered to other plug-ins of the same host, which is the bug. Folders for LADSPA effects, built-in effects and instruments are identical to before.
+
+Realtime: all of this runs in control-command handlers on the main thread. Nothing touches the audio thread.
 
 ## Regression tests
 
-`tests/src/core/ControlDeviceVendorTest.cpp` (an existing built target; the lane's build tree cannot be reconfigured, so a new test target could not be built here: `bunny-guard: configuring is the parent's job`, `logs/reconfigure.log`). Added slots: `vst3ClassesDoNotShareAFolder`, `clapIdsDoNotShareAFolder`, `hostileIdentityStaysOneDirectory`, `longIdentityIsBoundedAndDistinct`, `ladspaAndBuiltinFoldersAreUnchanged`. They host the built-in amplifier under a key carrying the attributes and go through the existing `resolveControlDevice` + `controlUserPresetDir`.
+`tests/src/core/ControlDeviceVendorTest.cpp`. The fixture points `ConfigManager` at a `QTemporaryDir` working directory, so the test writes no real user presets.
+- Round 1 slots: `vst3ClassesDoNotShareAFolder`, `clapIdsDoNotShareAFolder`, `hostileIdentityStaysOneDirectory`, `longIdentityIsBoundedAndDistinct`, `ladspaAndBuiltinFoldersAreUnchanged`.
+- Round 3 slots: `legacyPresetOfTheSamePluginIsListed`, `legacyPresetOfTheSamePluginIsLoaded`, `aSameNamedNewPresetHidesTheLegacyOne`, `renamingALegacyPresetMovesItIntoTheNewFolder`, `removingALegacyPresetDeletesIt`, `aBuiltinIsListedOnce`.
+  - Each slot drives the real `plugin.preset_*` commands on the built-in amplifier, hosted under a `class` key on a track's effect chain.
+  - The old `amplifier/` folder holds three files: the device's own state (`mine`), the state of another class (`other`) and a state with no key (`nokey`).
+  - The test uses only API that exists on the base, so the red build compiles.
 
-## Commands and exit codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/4984.r1/logs)
+## Commands and exit codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/4984.r3/logs)
 
-Run by the Haiku assistant; exit codes copied from its report and checked against the logs.
+- `git diff -- include/ControlDeviceSupport.h src/core/ControlCommandsPluginPreset.cpp src/core/ControlDeviceState.cpp > logs/fix.patch` EXIT=0; `git apply -R logs/fix.patch` EXIT=0
+- RED build `cmake --build build --target zene ControlDeviceVendorTest -- -j4 > logs/build-red.log 2>&1` EXIT=0
+- RED run `cd build/tests && ctest -R ControlDeviceVendorTest --output-on-failure > logs/test-red.log 2>&1` **EXIT=8**: `Totals: 11 passed, 4 failed`. The failures:
+  - `legacyPresetOfTheSamePluginIsListed` at line 343: `mine.size()` is 0, expected 1.
+  - `legacyPresetOfTheSamePluginIsLoaded` at line 356: "no preset 'mine' for plugin 'amplifier' (looked in .../presets/amplifier-Reverb%20A/, ...)".
+  - `renamingALegacyPresetMovesItIntoTheNewFolder` at line 389 and `removingALegacyPresetDeletesIt` at line 404: "no user preset 'mine' for 'amplifier'".
+  - `aSameNamedNewPresetHidesTheLegacyOne` and `aBuiltinIsListedOnce` are guards and pass both before and after the fix.
+- `git apply logs/fix.patch` EXIT=0
+- GREEN build `cmake --build build --target zene ControlDeviceVendorTest LibraryBrowserTest ControlRegistryTest ControlChainPresetTest ControlDeviceCatalogueTest ControlHostedBusLayoutTest -- -j4 > logs/build-green.log 2>&1` EXIT=0
+- GREEN run `cd build/tests && ctest -R ControlDeviceVendorTest --output-on-failure > logs/test-green.log 2>&1` **EXIT=0**: 100% tests passed out of 1.
+- Family run `ctest -R "ControlDeviceVendorTest|LibraryBrowserTest|ControlRegistryTest|ControlChainPresetTest|ControlDeviceCatalogueTest|ControlHostedBusLayoutTest" --output-on-failure > logs/test-family.log 2>&1` **EXIT=0**: 100% tests passed out of 6.
+- Gates `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates.log 2>&1` EXIT=0, `RESULT: PASS`. All 8 rows pass: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity ("no new item in your files") and file-length ("no new item in your files").
 
-- `git diff -- src/core/ControlDeviceState.cpp > logs/fix2.patch` EXIT=0; `git apply -R logs/fix2.patch` EXIT=0
-- RED build `cmake --build build --target ControlDeviceVendorTest -- -j4 > logs/build-red2.log 2>&1` EXIT=0
-- RED run `cd build/tests && ctest -R ControlDeviceVendorTest --output-on-failure > logs/test-red2.log 2>&1` **EXIT=8**: 5 passed, 4 failed (`vst3ClassesDoNotShareAFolder` line 162, `clapIdsDoNotShareAFolder` 176, `hostileIdentityStaysOneDirectory` 195, `longIdentityIsBoundedAndDistinct` 207; first message path `.../presets/amplifier/` shows the shared folder). `ladspaAndBuiltinFoldersAreUnchanged` passes in both runs, as intended.
-- `git apply logs/fix2.patch` EXIT=0
-- GREEN build `cmake --build build --target zene ControlDeviceVendorTest -- -j4 > logs/build-green2.log 2>&1` EXIT=0
-- GREEN run `ctest -R ControlDeviceVendorTest --output-on-failure > logs/test-green2.log 2>&1` **EXIT=0** (100% passed)
-- Family: build `ControlDeviceCatalogueTest ControlChainPresetTest ControlHostedBusLayoutTest` EXIT=0; `ctest -R "ControlDeviceCatalogueTest|ControlChainPresetTest|ControlHostedBusLayoutTest|ControlDeviceVendorTest" > logs/test-family2.log 2>&1` EXIT=0, 4/4 passed.
-- Gates: `python3 .../feature_check.py <worktree> > logs/gates-1.log 2>&1` EXIT=0, RESULT: PASS (all 8 rows PASS).
+Earlier rounds' proof of the per-plugin folder is in runs/4984.r1 and runs/4984.r2: the red run exited 8 with 4 slots failing, and the green run exited 0.
 
-Not verified: a real VST3/CLAP plug-in end to end (the tests use the built-in amplifier under a hosted-style key); the full ctest suite; TSan (not available; nothing runs on the audio thread).
+Not verified: a real VST3/CLAP/LV2 plug-in end to end (the tests host the built-in amplifier under a hosted-style key); the factory-folder legacy branch (the factory directory is read-only data and is not redirected in the test); the full ctest suite; TSan (not available on this box, and nothing here runs off the main thread).
 
-## Delegation
-
-Delegation: Haiku ran the red/green builds and ctest runs and the family run (a first attempt failed because a new test target cannot be configured in this lane; the test was then moved into the existing target). I wrote the fix and tests and reviewed the logs.
+Delegation: Sonnet wrote the regression slots first (red, `sonnet-test-1.log`) and then implemented the design I specified across the header, `ControlDeviceState.cpp`, `ControlCommandsPluginPreset.cpp` and the snapshot description. Haiku ran the reverse/red/apply/green sequence, the family run and the gates. I diagnosed the bug, designed the fallback, reviewed both diffs line by line and wrote this report and the commit.
 
 ## Other findings
 
-None.
+- `controlRestoreEffectState` (`src/core/ControlDeviceSupport.cpp:513-560`) checks a hosted document's identity only through `hosted_id` (LADSPA `plugin`) and `hosted_uri` (LV2). A state file written for one VST3 class or CLAP id is therefore accepted by any other effect of the same host, for example through `plugin.state_load` with an explicit path. The legacy preset fallback filters by the embedded key, so it does not depend on this check. Follow-up proposal: compare the embedded `<key>`'s identity attribute (from the same `hostedIdentity` order) in `controlRestoreEffectState`.
 
 ## Self-check
 
-- Red/green: with `src/core/ControlDeviceState.cpp` reverted (`git apply -R logs/fix2.patch`) the test run exits 8 with 4 failing new slots (`logs/test-red2.log`); with the fix reapplied it exits 0 (`logs/test-green2.log`). The red build exited 0, so the red failure is a behaviour assertion, not a missing helper: the test only uses `resolveControlDevice`, `controlUserPresetDir` and `Effect::instantiate`, which exist on the base.
-- Deterministic: no timing, sleeps or threads. The seam is the effect's own key: the built-in amplifier is instantiated under a key with fixed attributes (`class`, `id`, `plugin`), and the assertions compare strings returned by pure functions of that key.
-- Cause and siblings: the cause is the single folder derivation in `resolveControlDevice`; both users of `handle.folder` (`controlUserPresetDir`, `controlFactoryPresetDir`) share it. The LV2, AU and VST2 hosts had the same defect (their keys carry `uri`, `component`, `name`) and are covered by the same helper; LADSPA (`plugin`) and built-ins/instruments take the unchanged path. `resolveControlDevice` callers (`ControlCommandsChain.cpp:110`, `ControlCommandsPluginPreset.cpp:97,126`, `ControlCommandsPluginState.cpp:91,169,272`, `ControlCommandsPorts.cpp:94`, `ControlDeviceState.cpp:201`) only read `pluginName`/`effect`/`folder` and need no change.
-- Collateral: no project or saved-document format changes; the folder only addresses preset files. Presets already saved under the old shared folder (`vst3effect`, `clapeffect`, `lv2effect`, ...) are no longer listed for individual plug-ins (stated above, no migration added); LADSPA, built-in effect and instrument folders are identical to before (`ladspaAndBuiltinFoldersAreUnchanged`). The 160-character cut applies only to the new folder names, and a new name is never rejected.
-- Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED, see Evidence.
-
-## Round 2 re-verification (logs in /home/kruzzzzy/.config/kads/zene/state/runs/4984.r2/logs)
-
-Round 1 left the work committed (fe099a0083); round 2 re-ran the proof from scratch, run by me (the Haiku assistant was unavailable).
-
-- `git diff fe099a0083~1 fe099a0083 -- src/core/ControlDeviceState.cpp > logs/fix.patch` EXIT=0; `git apply -R logs/fix.patch` EXIT=0
-- RED build `cmake --build build --target ControlDeviceVendorTest -- -j4 > logs/build-red.log 2>&1` EXIT=0
-- RED run `cd build/tests && ctest -R ControlDeviceVendorTest --output-on-failure > logs/test-red.log 2>&1` **EXIT=8** (5 passed, 4 failed)
-- `git apply logs/fix.patch` EXIT=0 (git status clean again afterwards)
-- GREEN build `cmake --build build --target zene ControlDeviceVendorTest ControlDeviceCatalogueTest ControlChainPresetTest ControlHostedBusLayoutTest -- -j4 > logs/build-green.log 2>&1` EXIT=0
-- GREEN run `ctest -R "ControlDeviceVendorTest|ControlDeviceCatalogueTest|ControlChainPresetTest|ControlHostedBusLayoutTest" --output-on-failure > logs/test-green.log 2>&1` **EXIT=0**, 4/4 passed
-- Gates `python3 .../feature_check.py <worktree> > logs/gates.log 2>&1` EXIT=0, RESULT: PASS (8 rows)
-
-Delegation: none this round, because Haiku was unavailable (account blocked); I ran the builds and tests myself.
+- Red/green: with the three product files reverted (`git apply -R logs/fix.patch`), the red build exits 0 and the run exits 8. Four new slots fail on assertions about the reported behaviour: the legacy preset is not listed, loaded, renamed or removed. They are not compile errors, because the test uses only commands and functions that exist on the base. With the patch reapplied, the run exits 0.
+- Deterministic: no timing, sleeps or threads. Files are written into a private `QTemporaryDir` preset tree that is cleared after every slot, and the assertions compare command results and file existence.
+- No skips: the test contains no `QSKIP` or `QEXPECT_FAIL`.
+- Cause and siblings:
+  - The fallback lives in the one place that knows the old folder rule (`resolveControlDevice` → `noteLegacyFolder`).
+  - Every consumer of the preset folder now goes through it: `preset_list`, `preset_load` (`findPreset`), `preset_remove` and `preset_rename` (`userPreset`).
+  - `preset_save` intentionally writes only to the new folder.
+  - All five identity attributes (VST3 `class`, CLAP `id`, LV2 `uri`, AU `component`, VST2 `name`) go through the same `hostedIdentity` helper.
+- Collateral:
+  - No saved-data format changed.
+  - Folders for LADSPA effects, built-in effects and instruments are unchanged; `aBuiltinIsListedOnce` checks that a built-in's file is listed once, with no `legacy` tag.
+  - Old files stay where they are until the user renames or removes them.
+  - `ControlRegistryTest` and `LibraryBrowserTest`, which use the preset commands, pass.
+- Complexity / length: the gates' complexity and file-length rows report no new item. `ControlDeviceState.cpp` is 490 lines and the test file is 440.
+- Commands: no control command was added, and ids and schemas are unchanged; only the `plugin.preset_list` description text changed, matched in the offline snapshot.
+- Realtime: nothing new runs on the audio thread.
+- Registration: no new files. The fork-sources and no-upstream-regression gates pass.

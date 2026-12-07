@@ -260,6 +260,11 @@ struct ControlDeviceHandle
 	InstrumentTrack* track = nullptr;
 	QString pluginName; //!< "amplifier", "ladspaeffect", "tripleoscillator"
 	QString folder;     //!< the preset sub-directory the product uses for this device
+	//! Cluster 4984: the folder this device's presets used before `folder` became per plugin (the key's `plugin`
+	//! attribute, else pluginName); empty when equal to `folder`. Read only.
+	QString legacyFolder;
+	QString identityAttribute; //!< the key attribute `folder` was derived from (e.g. "class")
+	QString identityValue;     //!< ... and its value (e.g. "Reverb A")
 };
 
 //! Resolves \a pluginId ("fx-<n>" or "inst") on \a target.
@@ -289,6 +294,19 @@ LMMS_EXPORT ControlResult controlRestoreCapturedState(const QString& targetId,
 //! The product's preset directories for this device (trailing slash included).
 LMMS_EXPORT QString controlUserPresetDir(const ControlDeviceHandle& handle);
 LMMS_EXPORT QString controlFactoryPresetDir(const ControlDeviceHandle& handle);
+
+//! Where one preset file of a device lives.
+struct ControlPresetLocation
+{
+	QString path;
+	bool factory = false;
+	bool legacy = false;
+};
+
+//! Cluster 4984: the device's presets: its user then factory folder, then (read only) the old shared folder's
+//! user then factory files that belong to this device.
+LMMS_EXPORT QJsonArray controlListDevicePresets(const ControlDeviceHandle& handle);
+LMMS_EXPORT ControlPresetLocation controlFindDevicePreset(const ControlDeviceHandle& handle, const QString& fileName);
 
 //! Selects the bounded reader's input class. Project documents have a separate
 //! allowance from device state and preset files.

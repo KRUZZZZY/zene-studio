@@ -21794,7 +21794,7 @@
         ],
         "type": "object"
       },
-      "description": "The preset files (*.xpf) available to a device: the user preset directory and the factory preset directory, the same two the product's browser reads. An effect's directory is the device's own name (its LADSPA label when hosted); an instrument's is its product preset folder.",
+      "description": "The preset files (*.xpf) available to a device: the user preset directory and the factory preset directory, the same two the product's browser reads. A LADSPA effect's directory is its label; another hosted effect's is the host module's name plus its class, id, URI or component; a built-in effect's is its own name, an instrument's its product preset folder. A hosted effect's presets saved before it had its own directory are still listed from the host's shared directory, tagged \"legacy\":true, when the file's embedded key names this plugin and its own directory holds no file of that name.",
       "group": "plugin",
       "id": "plugin.preset_list",
       "mutating": false,

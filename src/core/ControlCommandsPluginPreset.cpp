@@ -45,24 +45,6 @@ using namespace control;  // the shared vocabulary lives in ControlVocabulary.h
 namespace
 {
 
-//! The preset files of one directory.
-QJsonArray presetsIn(const QString& dir, bool factory)
-{
-	QJsonArray presets;
-	const QString path = dir;
-	for (const QFileInfo& entry : QDir(path).entryInfoList({QStringLiteral("*.xpf")},
-			QDir::Files, QDir::Name))
-	{
-		QJsonObject preset;
-		preset.insert(QStringLiteral("name"), entry.completeBaseName());
-		preset.insert(QStringLiteral("path"), entry.absoluteFilePath());
-		preset.insert(QStringLiteral("factory"), factory);
-		preset.insert(QStringLiteral("bytes"), static_cast<qint64>(entry.size()));
-		presets.append(preset);
-	}
-	return presets;
-}
-
 //! The bounded pre-change record both preset commands write into the
 //! transaction (SPEC A16: snapshot fallback, documented per command).
 QJsonObject presetSnapshot(const QString& path, const ControlDeviceHandle& handle)
@@ -129,18 +111,11 @@ void notePresetName(const QString& targetId, const QString& pluginId, const QStr
 	}
 }
 
-//! The preset's absolute path: the user directory first, then the factory one.
+//! The preset's absolute path: the user directory first, then the factory one, then (read only) the old
+//! shared folder's files that belong to this device. Empty when there is none.
 QString findPreset(const ControlDeviceHandle& handle, const QString& fileName)
 {
-	const QStringList candidates = {
-		controlUserPresetDir(handle) + fileName,
-		controlFactoryPresetDir(handle) + fileName,
-	};
-	for (const QString& candidate : candidates)
-	{
-		if (QFileInfo::exists(candidate)) { return candidate; }
-	}
-	return QString();
+	return controlFindDevicePreset(handle, fileName).path;
 }
 
 void registerPresetList(ControlRegistry& registry)
@@ -151,8 +126,12 @@ void registerPresetList(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("preset_list");
 	cmd.description = QStringLiteral("The preset files (*.xpf) available to a device: the user "
 		"preset directory and the factory preset directory, the same two the product's browser "
-		"reads. An effect's directory is the device's own name (its LADSPA label when hosted); "
-		"an instrument's is its product preset folder.");
+		"reads. A LADSPA effect's directory is its label; another hosted effect's is the host "
+		"module's name plus its class, id, URI or component; a built-in effect's is its own name, "
+		"an instrument's its product preset folder. A hosted effect's presets saved before it had "
+		"its own directory are still listed from the host's shared directory, tagged "
+		"\"legacy\":true, when the file's embedded key names this plugin and its own directory "
+		"holds no file of that name.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("target"), stringProperty()},
 		{QStringLiteral("plugin"), stringProperty()},
@@ -170,11 +149,7 @@ void registerPresetList(ControlRegistry& registry)
 		ControlResult error;
 		if (!resolveDeviceArg(args, &target, &handle, &error)) { return error; }
 
-		QJsonArray presets = presetsIn(controlUserPresetDir(handle), false);
-		for (const QJsonValue& factory : presetsIn(controlFactoryPresetDir(handle), true))
-		{
-			presets.append(factory);
-		}
+		const QJsonArray presets = controlListDevicePresets(handle);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("presets"), presets);
@@ -345,17 +320,24 @@ void registerPresetLoad(ControlRegistry& registry)
 }
 
 //! 0.5.0 L11 (WF-025): the user preset @a args names, for removing or renaming it - factory presets are
-//! read-only. False with @a error set when the device or the preset cannot be found.
-bool userPreset(const QJsonObject& args, QString* path, ControlResult* error)
+//! read-only. @a path receives the file (the device's own folder, or the old shared folder for a preset saved
+//! there), @a userDir the device's own user preset directory. False with @a error set when the device or the
+//! preset cannot be found.
+bool userPreset(const QJsonObject& args, QString* path, QString* userDir, ControlResult* error)
 {
 	ControlTarget target;
 	ControlDeviceHandle handle;
 	if (!resolveDeviceArg(args, &target, &handle, error)) { return false; }
 	const QString name = args.value(QStringLiteral("name")).toString();
 	if (!controlSafePresetName(name, error)) { return false; }
-	*path = controlUserPresetDir(handle) + controlPresetFileName(name);
-	if (QFileInfo::exists(*path)) { return true; }
-	*error = ControlResult::failure(findPreset(handle, controlPresetFileName(name)).isEmpty() ? ControlErrorKind::NotFound
+	*userDir = controlUserPresetDir(handle);
+	const ControlPresetLocation found = controlFindDevicePreset(handle, controlPresetFileName(name));
+	if (!found.path.isEmpty() && !found.factory)
+	{
+		*path = found.path;
+		return true;
+	}
+	*error = ControlResult::failure(found.path.isEmpty() ? ControlErrorKind::NotFound
 		: ControlErrorKind::Refused, QStringLiteral("no user preset '%1' for '%2' (factory presets are read-only)").arg(name, handle.pluginName));
 	return false;
 }
@@ -363,8 +345,9 @@ bool userPreset(const QJsonObject& args, QString* path, ControlResult* error)
 ControlResult removePreset(const QJsonObject& args)
 {
 	QString path;
+	QString userDir;
 	ControlResult error;
-	if (!userPreset(args, &path, &error)) { return error; }
+	if (!userPreset(args, &path, &userDir, &error)) { return error; }
 	QByteArray bytes;
 	if (!controlReadFileBytes(path, &bytes, &error)) { return error; }
 	if (!QFile::remove(path)) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("cannot remove %1").arg(path)); }
@@ -377,11 +360,17 @@ ControlResult removePreset(const QJsonObject& args)
 ControlResult renamePreset(const QJsonObject& args)
 {
 	QString path;
+	QString userDir;
 	ControlResult error;
-	if (!userPreset(args, &path, &error)) { return error; }
+	if (!userPreset(args, &path, &userDir, &error)) { return error; }
 	const QString newName = args.value(QStringLiteral("new_name")).toString();
 	if (!controlSafePresetName(newName, &error)) { return error; }
-	const QString renamed = QFileInfo(path).absolutePath() + QLatin1Char('/') + controlPresetFileName(newName);
+	if (!QDir().mkpath(userDir))
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("cannot create the preset directory %1").arg(userDir));
+	}
+	// Always into the device's own folder: renaming a preset saved in the old shared folder moves it there.
+	const QString renamed = userDir + controlPresetFileName(newName);
 	if (QFileInfo::exists(renamed))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a preset named '%1' exists already").arg(newName));

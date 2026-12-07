@@ -31,10 +31,14 @@
 #include <QtTest>
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
+#include <QTemporaryDir>
 
+#include "AudioBusHandle.h"
 #include "ConfigManager.h"
 #include "ControlDeviceSupport.h"
 #include "ControlVocabulary.h"
@@ -45,6 +49,9 @@
 #include "ControlRegistry.h"
 #include "DevicePicker.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
+#include "Song.h"
+#include "Track.h"
 
 using namespace lmms;
 
@@ -70,14 +77,14 @@ QJsonObject listedDevice(const QString& format, const QString& name)
 
 
 // Cluster 4984: a hosted effect's preset folder comes from its own class / id.
-using Key = Plugin::Descriptor::SubPluginFeatures::Key;
+using HostKey = Plugin::Descriptor::SubPluginFeatures::Key;
 
 //! The built-in amplifier hosted under a key carrying @a attributes: the key is
 //! what the effect reports, exactly as a VST3 / CLAP / LADSPA host's key is.
-ControlDeviceHandle hostedHandle(EffectChain& chain, const Key::AttributeMap& attributes)
+ControlDeviceHandle hostedHandle(EffectChain& chain, const HostKey::AttributeMap& attributes)
 {
 	const Plugin::Descriptor* descriptor = getPluginFactory()->pluginInfo("amplifier").descriptor;
-	Key key(descriptor, QStringLiteral("hosted"), attributes);
+	HostKey key(descriptor, QStringLiteral("hosted"), attributes);
 	Effect* effect = Effect::instantiate(QStringLiteral("amplifier"), &chain, &key);
 	chain.appendEffect(effect);
 	ControlTarget target;
@@ -88,9 +95,105 @@ ControlDeviceHandle hostedHandle(EffectChain& chain, const Key::AttributeMap& at
 	return handle;
 }
 
-Key::AttributeMap one(const char* name, const QString& value)
+HostKey::AttributeMap one(const char* name, const QString& value)
 {
-	return Key::AttributeMap{{QString::fromLatin1(name), value}};
+	return HostKey::AttributeMap{{QString::fromLatin1(name), value}};
+}
+
+// Cluster 4984: presets saved in the old shared folder are still found, by plugin identity.
+
+ControlResult runCommand(const QString& id, const QJsonObject& args = QJsonObject())
+{
+	return ControlRegistry::instance()->invoke(id, args);
+}
+
+//! The folder every effect of one host module shared before each got its own: for
+//! the built-in amplifier hosted under a key with no `plugin` attribute, its module name.
+QString legacyDir()
+{
+	return ConfigManager::inst()->userPresetsDir() + QStringLiteral("amplifier/");
+}
+
+bool writeBytes(const QString& dir, const QString& fileName, const QByteArray& bytes)
+{
+	if (!QDir().mkpath(dir)) { return false; }
+	QFile file(dir + fileName);
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	const bool written = file.write(bytes) == bytes.size();
+	file.close();
+	return written;
+}
+
+QByteArray readBytes(const QString& path)
+{
+	QFile file(path);
+	return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+//! True when @a present exists and @a absent does not.
+bool onlyAt(const QString& present, const QString& absent)
+{
+	return QFileInfo::exists(present) && !QFileInfo::exists(absent);
+}
+
+//! An amplifier hosted under a key, on a track's effect chain, addressable by the commands.
+struct HostedDevice
+{
+	QString target;
+	QString plugin;
+	QByteArray state; //!< what plugin.preset_save would write for it
+
+	QJsonObject args(const QString& name = QString()) const
+	{
+		QJsonObject args{{QStringLiteral("target"), target}, {QStringLiteral("plugin"), plugin}};
+		if (!name.isEmpty()) { args.insert(QStringLiteral("name"), name); }
+		return args;
+	}
+};
+
+HostedDevice deviceOnTrack(const HostKey::AttributeMap& attributes)
+{
+	HostedDevice device;
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	if (track == nullptr) { return device; }
+	const ControlDeviceHandle handle = hostedHandle(*track->audioBusHandle()->effects(), attributes);
+	if (handle.effect == nullptr) { return device; }
+	device.target = control::trackIdOf(track);
+	device.plugin = control::effectIdOf(handle.effect);
+	device.state = controlDeviceStateBytes(handle);
+	return device;
+}
+
+//! The state document of an amplifier hosted under @a attributes (written for some other device).
+QByteArray stateOf(const HostKey::AttributeMap& attributes)
+{
+	EffectChain chain{nullptr};
+	const ControlDeviceHandle handle = hostedHandle(chain, attributes);
+	return handle.effect != nullptr ? controlDeviceStateBytes(handle) : QByteArray();
+}
+
+//! Into the old shared folder: the device's own preset, another class's, and a plain amplifier's (no key).
+bool writeLegacyPresets(const HostedDevice& device)
+{
+	return writeBytes(legacyDir(), QStringLiteral("mine.xpf"), device.state)
+		&& writeBytes(legacyDir(), QStringLiteral("other.xpf"), stateOf(one("class", QStringLiteral("Reverb B"))))
+		&& writeBytes(legacyDir(), QStringLiteral("nokey.xpf"), stateOf(HostKey::AttributeMap()));
+}
+
+QJsonObject listing(const HostedDevice& device)
+{
+	return runCommand(QStringLiteral("plugin.preset_list"), device.args()).result;
+}
+
+//! The entries of plugin.preset_list's `presets` named @a name.
+QJsonArray presetsNamed(const QJsonObject& listed, const QString& name)
+{
+	QJsonArray found;
+	for (const QJsonValue& value : listed.value(QStringLiteral("presets")).toArray())
+	{
+		if (value.toObject().value(QStringLiteral("name")).toString() == name) { found.append(value); }
+	}
+	return found;
 }
 
 } // namespace
@@ -108,6 +211,9 @@ private slots:
 		// first instantiated (it reads LMMS_PLUGIN_DIR in its constructor).
 		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);
 		Engine::init(true);
+		// A private working directory: the presets these slots write and remove are never the developer's own.
+		QVERIFY(m_dir.isValid());
+		ConfigManager::inst()->setWorkingDir(QDir(m_dir.path()).filePath(QStringLiteral("work")));
 		ControlRegistry::setReady(true);
 	}
 
@@ -116,6 +222,13 @@ private slots:
 		ControlRegistry::setReady(false);
 		// The last slot tears the engine down itself; it must not be torn down twice.
 		if (Engine::getSong() != nullptr) { Engine::destroy(); }
+	}
+
+	//! Every slot starts with an empty preset tree (only ever the private one).
+	void cleanup()
+	{
+		const QString root = ConfigManager::inst()->userPresetsDir();
+		if (root.startsWith(m_dir.path())) { QDir(root).removeRecursively(); }
 	}
 
 	void listedVendorIsThePickerVendor()
@@ -214,8 +327,95 @@ private slots:
 		EffectChain chain{nullptr};
 		const ControlDeviceHandle ladspa = hostedHandle(chain, one("plugin", QStringLiteral("amp_1181")));
 		QCOMPARE(ladspa.folder, QStringLiteral("amp_1181"));
-		const ControlDeviceHandle builtin = hostedHandle(chain, Key::AttributeMap());
+		const ControlDeviceHandle builtin = hostedHandle(chain, HostKey::AttributeMap());
 		QCOMPARE(builtin.folder, QStringLiteral("amplifier"));
+	}
+
+	//! A preset saved in the old shared folder is listed for the device whose key it embeds,
+	//! tagged legacy; another class's preset and a key-less one are not.
+	void legacyPresetOfTheSamePluginIsListed()
+	{
+		const HostedDevice a = deviceOnTrack(one("class", QStringLiteral("Reverb A")));
+		QVERIFY(!a.plugin.isEmpty());
+		QVERIFY(writeLegacyPresets(a));
+		const QJsonObject listed = listing(a);
+		const QJsonArray mine = presetsNamed(listed, QStringLiteral("mine"));
+		QCOMPARE(mine.size(), 1);
+		QVERIFY(mine.first().toObject().value(QStringLiteral("legacy")).toBool());
+		QCOMPARE(presetsNamed(listed, QStringLiteral("other")).size(), 0);
+		QCOMPARE(presetsNamed(listed, QStringLiteral("nokey")).size(), 0);
+	}
+
+	//! ... and it loads from the old folder; another class's preset is not found.
+	void legacyPresetOfTheSamePluginIsLoaded()
+	{
+		const HostedDevice a = deviceOnTrack(one("class", QStringLiteral("Reverb A")));
+		QVERIFY(!a.plugin.isEmpty());
+		QVERIFY(writeLegacyPresets(a));
+		const ControlResult loaded = runCommand(QStringLiteral("plugin.preset_load"), a.args(QStringLiteral("mine")));
+		QVERIFY2(loaded.ok, qPrintable(loaded.errorMessage));
+		QCOMPARE(loaded.result.value(QStringLiteral("path")).toString(), legacyDir() + QStringLiteral("mine.xpf"));
+		const ControlResult foreign = runCommand(QStringLiteral("plugin.preset_load"), a.args(QStringLiteral("other")));
+		QVERIFY(!foreign.ok);
+		QCOMPARE(foreign.errorKind, ControlErrorKind::NotFound);
+	}
+
+	//! A same-named file in the device's own folder hides the legacy one.
+	void aSameNamedNewPresetHidesTheLegacyOne()
+	{
+		const HostedDevice a = deviceOnTrack(one("class", QStringLiteral("Reverb A")));
+		QVERIFY(!a.plugin.isEmpty());
+		QVERIFY(writeLegacyPresets(a));
+		const QString newDir = listing(a).value(QStringLiteral("dir")).toString();
+		QVERIFY(writeBytes(newDir, QStringLiteral("mine.xpf"), a.state));
+		const QJsonArray mine = presetsNamed(listing(a), QStringLiteral("mine"));
+		QCOMPARE(mine.size(), 1);
+		const QJsonObject entry = mine.first().toObject();
+		QVERIFY(!entry.contains(QStringLiteral("legacy")));
+		QCOMPARE(entry.value(QStringLiteral("path")).toString(), newDir + QStringLiteral("mine.xpf"));
+	}
+
+	//! Renaming a legacy preset moves it into the device's own folder; one undo puts it back.
+	void renamingALegacyPresetMovesItIntoTheNewFolder()
+	{
+		const HostedDevice a = deviceOnTrack(one("class", QStringLiteral("Reverb A")));
+		QVERIFY(!a.plugin.isEmpty());
+		QVERIFY(writeLegacyPresets(a));
+		const QString newDir = listing(a).value(QStringLiteral("dir")).toString();
+		const QString oldPath = legacyDir() + QStringLiteral("mine.xpf");
+		QJsonObject args = a.args(QStringLiteral("mine"));
+		args.insert(QStringLiteral("new_name"), QStringLiteral("moved"));
+		const ControlResult renamed = runCommand(QStringLiteral("plugin.preset_rename"), args);
+		QVERIFY2(renamed.ok, qPrintable(renamed.errorMessage));
+		QCOMPARE(renamed.result.value(QStringLiteral("path")).toString(), newDir + QStringLiteral("moved.xpf"));
+		QVERIFY(onlyAt(newDir + QStringLiteral("moved.xpf"), oldPath));
+		QVERIFY(runCommand(QStringLiteral("control.undo")).ok);
+		QVERIFY(onlyAt(oldPath, newDir + QStringLiteral("moved.xpf")));
+	}
+
+	//! Removing a legacy preset deletes the old file; one undo writes it back.
+	void removingALegacyPresetDeletesIt()
+	{
+		const HostedDevice a = deviceOnTrack(one("class", QStringLiteral("Reverb A")));
+		QVERIFY(!a.plugin.isEmpty());
+		QVERIFY(writeLegacyPresets(a));
+		const QString oldPath = legacyDir() + QStringLiteral("mine.xpf");
+		const ControlResult removed = runCommand(QStringLiteral("plugin.preset_remove"), a.args(QStringLiteral("mine")));
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QVERIFY(!QFileInfo::exists(oldPath));
+		QVERIFY(runCommand(QStringLiteral("control.undo")).ok);
+		QCOMPARE(readBytes(oldPath), a.state);
+	}
+
+	//! A plain amplifier's own folder IS that folder: its file is listed once, not tagged legacy.
+	void aBuiltinIsListedOnce()
+	{
+		const HostedDevice plain = deviceOnTrack(HostKey::AttributeMap());
+		QVERIFY(!plain.plugin.isEmpty());
+		QVERIFY(writeBytes(legacyDir(), QStringLiteral("mine.xpf"), plain.state));
+		const QJsonArray mine = presetsNamed(listing(plain), QStringLiteral("mine"));
+		QCOMPARE(mine.size(), 1);
+		QVERIFY(!mine.first().toObject().contains(QStringLiteral("legacy")));
 	}
 
 	//! A trk-<n> asked of a session with no song is a typed not_found, not a
@@ -231,6 +431,9 @@ private slots:
 		QVERIFY(!resolveControlTarget(QStringLiteral("trk-1"), &target, &error));
 		QVERIFY2(error.errorKind == ControlErrorKind::NotFound, qPrintable(error.errorMessage));
 	}
+
+private:
+	QTemporaryDir m_dir;
 };
 
 QTEST_GUILESS_MAIN(ControlDeviceVendorTest)

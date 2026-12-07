@@ -27,9 +27,12 @@
 #include <utility>
 
 #include <QCryptographicHash>
+#include <QDir>
+#include <QDomDocument>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSet>
 #include <QTextStream>
 #include <QUrl>
 
@@ -118,6 +121,18 @@ QString encodedPresetFolderName(const QString& identity)
 	return encoded;
 }
 
+//! The first of a key's identity attributes (VST3 `class`, CLAP `id`, LV2 `uri`, AU `component`, VST2
+//! `name`) that is not empty, as its name and value; both empty when the key carries none.
+std::pair<QString, QString> hostedIdentity(const Plugin::Descriptor::SubPluginFeatures::Key& key)
+{
+	for (const char* attribute : {"class", "id", "uri", "component", "name"})
+	{
+		const QString identity = key.attributes.value(QLatin1String(attribute));
+		if (!identity.isEmpty()) { return {QString::fromLatin1(attribute), identity}; }
+	}
+	return {};
+}
+
 //! The preset folder of a hosted effect. A LADSPA key names its plugin by
 //! `plugin` and keeps that name as before. The other hosts carry their stable
 //! identity under another attribute (VST3 `class`, CLAP `id`, LV2 `uri`, AU
@@ -128,15 +143,24 @@ QString hostedPresetFolder(const Plugin::Descriptor::SubPluginFeatures::Key& key
 {
 	const QString ladspa = key.attributes.value(QStringLiteral("plugin"));
 	if (!ladspa.isEmpty()) { return ladspa; }
-	for (const char* attribute : {"class", "id", "uri", "component", "name"})
-	{
-		const QString identity = key.attributes.value(QLatin1String(attribute));
-		if (!identity.isEmpty())
-		{
-			return hostName + QLatin1Char('-') + encodedPresetFolderName(identity);
-		}
-	}
-	return QString();
+	const std::pair<QString, QString> identity = hostedIdentity(key);
+	if (identity.second.isEmpty()) { return QString(); }
+	return hostName + QLatin1Char('-') + encodedPresetFolderName(identity.second);
+}
+
+//! Cluster 4984: remembers on @a handle the folder a hosted effect's presets lived in before the folder
+//! became per plugin (the key's `plugin` attribute, else the host module's name) and the identity the
+//! new folder comes from, so presets saved in the old shared folder can be found again. Nothing is
+//! remembered when the folder did not change (LADSPA, a key with no identity).
+void noteLegacyFolder(ControlDeviceHandle* handle, const Plugin::Descriptor::SubPluginFeatures::Key& key)
+{
+	const QString ladspa = key.attributes.value(QStringLiteral("plugin"));
+	const QString old = ladspa.isEmpty() ? handle->pluginName : ladspa;
+	const std::pair<QString, QString> identity = hostedIdentity(key);
+	if (old == handle->folder || identity.second.isEmpty()) { return; }
+	handle->legacyFolder = old;
+	handle->identityAttribute = identity.first;
+	handle->identityValue = identity.second;
 }
 
 } // namespace
@@ -171,6 +195,7 @@ bool resolveControlDevice(const ControlTarget& target, const QString& pluginId,
 	handle->folder = key.isValid() ? hostedPresetFolder(key, handle->pluginName)
 								   : handle->pluginName;
 	if (handle->folder.isEmpty()) { handle->folder = handle->pluginName; }
+	if (key.isValid()) { noteLegacyFolder(handle, key); }
 	return true;
 }
 
@@ -249,6 +274,116 @@ QString controlUserPresetDir(const ControlDeviceHandle& handle)
 QString controlFactoryPresetDir(const ControlDeviceHandle& handle)
 {
 	return ConfigManager::inst()->factoryPresetsDir() + handle.folder + QLatin1Char('/');
+}
+
+namespace
+{
+
+//! The old shared folder's user or factory directory (trailing slash included).
+QString legacyPresetDir(const ControlDeviceHandle& handle, bool factory)
+{
+	const QString root = factory ? ConfigManager::inst()->factoryPresetsDir()
+								 : ConfigManager::inst()->userPresetsDir();
+	return root + handle.legacyFolder + QLatin1Char('/');
+}
+
+//! Cluster 4984: whether the preset file at @a path in the old shared folder was written for @a handle's
+//! plugin: a device state document of its plugin whose embedded key carries the identity its folder is
+//! built from. A file with no key, another plugin's key or unreadable XML does not belong.
+bool legacyPresetBelongs(const ControlDeviceHandle& handle, const QString& path)
+{
+	if (handle.effect == nullptr) { return false; }
+	QByteArray bytes;
+	ControlResult ignored;
+	if (!controlReadFileBytes(path, &bytes, &ignored)) { return false; }
+	QDomDocument doc;
+	if (!doc.setContent(bytes)) { return false; }
+	const QDomElement root = doc.documentElement();
+	if (root.tagName() != QLatin1String("zenepluginstate")
+		|| root.attribute(QStringLiteral("plugin")) != handle.pluginName)
+	{
+		return false;
+	}
+	const QDomElement keyElement = root.firstChildElement(handle.effect->nodeName())
+		.firstChildElement(QStringLiteral("key"));
+	if (keyElement.isNull()) { return false; }
+	const Plugin::Descriptor::SubPluginFeatures::Key key(keyElement);
+	return key.attributes.value(handle.identityAttribute) == handle.identityValue;
+}
+
+QFileInfoList presetFiles(const QString& dir)
+{
+	return QDir(dir).entryInfoList({QStringLiteral("*.xpf")}, QDir::Files, QDir::Name);
+}
+
+QJsonObject presetEntry(const QFileInfo& entry, bool factory, bool legacy)
+{
+	QJsonObject preset;
+	preset.insert(QStringLiteral("name"), entry.completeBaseName());
+	preset.insert(QStringLiteral("path"), entry.absoluteFilePath());
+	preset.insert(QStringLiteral("factory"), factory);
+	preset.insert(QStringLiteral("bytes"), static_cast<qint64>(entry.size()));
+	if (legacy) { preset.insert(QStringLiteral("legacy"), true); }
+	return preset;
+}
+
+//! Appends the preset files of one of the device's own folders and notes their file names in @a taken.
+void appendOwnPresets(QJsonArray* presets, QSet<QString>* taken, const QString& dir, bool factory)
+{
+	for (const QFileInfo& entry : presetFiles(dir))
+	{
+		taken->insert(entry.fileName());
+		presets->append(presetEntry(entry, factory, false));
+	}
+}
+
+//! Appends the files of an old shared folder that belong to the device and are not hidden by a same-named
+//! file of its own folders.
+void appendLegacyPresets(QJsonArray* presets, const ControlDeviceHandle& handle, bool factory,
+	const QSet<QString>& taken)
+{
+	for (const QFileInfo& entry : presetFiles(legacyPresetDir(handle, factory)))
+	{
+		if (taken.contains(entry.fileName()) || !legacyPresetBelongs(handle, entry.absoluteFilePath())) { continue; }
+		presets->append(presetEntry(entry, factory, true));
+	}
+}
+
+ControlPresetLocation legacyPresetLocation(const ControlDeviceHandle& handle, const QString& fileName)
+{
+	if (handle.legacyFolder.isEmpty()) { return ControlPresetLocation(); }
+	for (const bool factory : {false, true})
+	{
+		const QString path = legacyPresetDir(handle, factory) + fileName;
+		if (QFileInfo::exists(path) && legacyPresetBelongs(handle, path))
+		{
+			return ControlPresetLocation{path, factory, true};
+		}
+	}
+	return ControlPresetLocation();
+}
+
+} // namespace
+
+QJsonArray controlListDevicePresets(const ControlDeviceHandle& handle)
+{
+	QJsonArray presets;
+	QSet<QString> taken;
+	appendOwnPresets(&presets, &taken, controlUserPresetDir(handle), false);
+	appendOwnPresets(&presets, &taken, controlFactoryPresetDir(handle), true);
+	if (handle.legacyFolder.isEmpty()) { return presets; }
+	appendLegacyPresets(&presets, handle, false, taken);
+	appendLegacyPresets(&presets, handle, true, taken);
+	return presets;
+}
+
+ControlPresetLocation controlFindDevicePreset(const ControlDeviceHandle& handle, const QString& fileName)
+{
+	const QString user = controlUserPresetDir(handle) + fileName;
+	if (QFileInfo::exists(user)) { return ControlPresetLocation{user, false, false}; }
+	const QString factory = controlFactoryPresetDir(handle) + fileName;
+	if (QFileInfo::exists(factory)) { return ControlPresetLocation{factory, true, false}; }
+	return legacyPresetLocation(handle, fileName);
 }
 
 bool controlReadFileBytes(const QString& path, QByteArray* bytes, ControlResult* error,
