@@ -490,6 +490,11 @@ void markThinningAnchors(const AutomationClip::timeMap& nodes, std::vector<bool>
 	{
 		const bool definesOwnSegment = startsOwnSegment(it, previous);
 		if (INVAL(it) != OUTVAL(it) || definesOwnSegment) { keep[i] = true; }
+		// The end of a linear run also starts the next segment; keep its curve boundary.
+		if (previous == AutomationNode::Curve::Linear && it.value().curve() != AutomationNode::Curve::Linear)
+		{
+			keep[i] = true;
+		}
 		// The point a custom segment reaches is an anchor too - unless it only continues a linear
 		// run, where the line through the kept neighbours is still that run's own line.
 		if (definesOwnSegment && !continuesLinearRun(nodes, it) && i + 1 < keep.size()) { keep[i + 1] = true; }

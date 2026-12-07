@@ -188,6 +188,19 @@ private slots:
 		QVERIFY(clip->getTimeMap().contains(96));  // the peak stays
 		QVERIFY2(std::abs(levelAt(clip, 48) - 50.f) < 1e-4f, "the thinned triangle holds instead of ramping");
 	}
+
+	void thinningPreservesTheSegmentAfterADrawnShape()
+	{
+		FloatModel model{50.f, 0.f, 100.f, 1.f};
+		AutomationTrack track(Engine::getSong());
+		AutomationClip* clip = freshClip(track, &model);
+		clip->putValue(TimePos(240), 100.f, false, true);
+		clip->drawShape(0, 192, AutomationClip::Shape::Sine, 1, 0.f, 100.f, 48);
+		QVERIFY(std::abs(levelAt(clip, 216) - 50.f) < 1e-4f);
+		clip->thin(0.01f);
+		QVERIFY(clip->getTimeMap().contains(192));
+		QVERIFY(std::abs(levelAt(clip, 216) - 50.f) < 1e-4f);
+	}
 };
 
 QTEST_MAIN(AutomationShapeCurveTest)
