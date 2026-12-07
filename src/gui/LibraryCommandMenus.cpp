@@ -206,7 +206,10 @@ void syncMenu(QMenu* menu)
 	QMenu* sync = menu->addMenu(tr("Sync"));
 	addCommandChoices(sync, tr("Sync with Other Apps"), QStringLiteral("link.set_enabled"), QStringLiteral("enabled"),
 		[] { return CommandCall{QStringLiteral("link.set_enabled"), {}, {}, QString(), false}; });
-	addCommandChoices(sync, tr("Share Start and Stop"), QStringLiteral("link.set_start_stop_sync"), QStringLiteral("enabled"),
+	// The argument is the command's OWN (link.set_start_stop_sync's schema names start_stop_sync,
+	// ControlCommandsLink.cpp:399-401): addCommandChoices reads exactly this key, so a name the
+	// schema does not have leaves the submenu empty and disabled (CommandRun.cpp:163-167, 5089).
+	addCommandChoices(sync, tr("Share Start and Stop"), QStringLiteral("link.set_start_stop_sync"), QStringLiteral("start_stop_sync"),
 		[] { return CommandCall{QStringLiteral("link.set_start_stop_sync"), {}, {}, QString(), false}; });
 	entry(sync, "Session Tempo...", "link.set_session_tempo", {}, true);
 	entry(sync, "Quantum...", "link.set_quantum", {}, true);

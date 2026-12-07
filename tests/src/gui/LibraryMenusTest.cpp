@@ -42,10 +42,12 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QInputDialog>
 #include <QFile>
 #include <QApplication>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -53,6 +55,7 @@
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 
 #include "BrowserCatalog.h"
@@ -68,8 +71,10 @@
 #include "Engine.h"
 #include "GuiTestApplication.h"
 #include "LibraryCommandMenus.h"
+#include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "ProjectInfo.h"
+#include "ProjectJournal.h"
 #include "SampleTrack.h"
 #include "SideBarWidget.h"
 #include "Song.h"
@@ -176,6 +181,80 @@ bool labelShows(const QWidget* view, const QString& text)
 		if (label->text().contains(text)) { return true; }
 	}
 	return false;
+}
+
+//! Where a GUI capture goes: the review's $QWEN_CAPTURE_DIR, else this test's throwaway home.
+QString captureDir(const QTemporaryDir& home)
+{
+	const QByteArray asked = qgetenv("QWEN_CAPTURE_DIR");
+	return asked.isEmpty() ? home.path() : QString::fromLocal8Bit(asked);
+}
+
+/*! Render @a widget with the product's own window.screenshot command - the one the control socket
+ *  serves - or with the widget's own grab when the platform does not call it the active window
+ *  (a popup menu is a top-level window of its own and never is). Empty on success. */
+QString renderWidget(QWidget& widget, const QString& path, bool active)
+{
+	QJsonObject args{{QStringLiteral("path"), path}};
+	if (active) { args.insert(QStringLiteral("window"), QStringLiteral("active")); }
+	const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"), args);
+	if (taken.ok && (!active || QApplication::activeWindow() == &widget)) { return QString(); }
+	if (widget.grab().save(path, "PNG") && QFileInfo(path).size() > 0) { return QString(); }
+	return QStringLiteral("no image was written to %1").arg(path);
+}
+
+//! The popups the Project tools button opens for a test: its own menu, its Sync submenu and the
+//! choice submenu under Sync that @a label names. `choices == nullptr` means @a problem says why.
+struct ShellChoices
+{
+	QMenu* project = nullptr;
+	QMenu* sync = nullptr;
+	QMenu* choices = nullptr;
+};
+
+/*! The shell's own Project tools menu, opened the way the header button opens it (its aboutToShow
+ *  builds ShellCommandMenus' project menu), then its Sync submenu and @a label's choice submenu. */
+ShellChoices openShellChoices(MainWindow& window, const QString& label, QString* problem)
+{
+	ShellChoices opened;
+	auto* tools = window.findChild<QToolButton*>(QStringLiteral("header_project_tools"));
+	opened.project = tools != nullptr ? tools->menu() : nullptr;
+	if (opened.project == nullptr)
+	{
+		*problem = QStringLiteral("the shell header has no Project tools button with a menu");
+		return opened;
+	}
+	const QPoint at = tools->mapToGlobal(QPoint(0, tools->height()));
+	opened.project->popup(at);   // its aboutToShow fills it, as the button's own popup does
+	QCoreApplication::processEvents();
+	QAction* sync = lmms::test::menuAction(opened.project, {QStringLiteral("Sync")});
+	if (sync == nullptr || sync->menu() == nullptr)
+	{
+		*problem = QStringLiteral("Project tools has no Sync submenu");
+		return opened;
+	}
+	opened.sync = sync->menu();
+	opened.sync->popup(at + QPoint(4, 4));
+	QCoreApplication::processEvents();
+	QAction* entry = lmms::test::menuAction(opened.project, {QStringLiteral("Sync"), label});
+	if (entry == nullptr || entry->menu() == nullptr)
+	{
+		*problem = QStringLiteral("Sync has no %1 submenu").arg(label);
+		return opened;
+	}
+	opened.choices = entry->menu();
+	opened.choices->popup(at + QPoint(64, 24));
+	QCoreApplication::processEvents();
+	return opened;
+}
+
+//! Take every popped-up menu off the screen again, so the next slot starts with none.
+void closeMenus()
+{
+	for (QWidget* top : QApplication::topLevelWidgets())
+	{
+		if (auto* menu = qobject_cast<QMenu*>(top); menu != nullptr && menu->isVisible()) { menu->hide(); }
+	}
 }
 
 } // namespace
@@ -414,6 +493,76 @@ private slots:
 		QCOMPARE(after.value(QStringLiteral("source_port")).toString(), QString());
 		QCOMPARE(after.value(QStringLiteral("drift_bound_ms")).toDouble(), 10.0);  // MidiClock's DefaultDriftBoundMs
 		QVERIFY(run(QStringLiteral("clock.slave_set"), {{QStringLiteral("enabled"), false}}).ok);
+	}
+
+	/*! Cluster 5089. Project tools > Sync > Share Start and Stop is built from
+	 *  link.set_start_stop_sync's OWN schema: addCommandChoices reads the one argument it is
+	 *  given (src/gui/CommandRun.cpp:163-167), so an argument name the schema does not have
+	 *  yields no choices and a DISABLED submenu. The entry asked for `enabled`; the command
+	 *  names `start_stop_sync` (src/core/ControlCommandsLink.cpp:399-401), so the setting could
+	 *  not be turned on from the interface at all. */
+	void shareStartStopOffersItsChoices()
+	{
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		QAction* entry = lmms::test::menuAction(&menu,
+			{QStringLiteral("Sync"), QStringLiteral("Share Start and Stop")});
+		QVERIFY2(entry != nullptr, "the Sync submenu has no Share Start and Stop entry");
+		QMenu* choices = entry->menu();
+		QVERIFY2(choices != nullptr, "Share Start and Stop is not a choice submenu");
+		QVERIFY2(choices->isEnabled(),
+			"Share Start and Stop is disabled: the argument it is built from is not in the command's schema");
+		QCOMPARE(choices->actions().size(), 2);   // a boolean's two values: On and Off
+	}
+
+	//! Each choice RUNS the command the entry names: the setting follows, one undo step per run.
+	void shareStartStopChoicesSetTheSetting()
+	{
+		QVERIFY(run(QStringLiteral("link.set_start_stop_sync"),
+			{{QStringLiteral("start_stop_sync"), false}}).ok);
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		QAction* on = lmms::test::menuAction(&menu,
+			{QStringLiteral("Sync"), QStringLiteral("Share Start and Stop"), QStringLiteral("On")});
+		QVERIFY2(on != nullptr, "the Share Start and Stop submenu offers no On entry");
+		const int depth = Engine::projectJournal()->undoDepth();
+		on->trigger();   // the menu entry itself, as a click on it would
+		QVERIFY2(run(QStringLiteral("link.get_state")).result.value(QStringLiteral("start_stop_sync")).toBool(),
+			"the On entry did not turn start/stop sharing on");
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth + 1);   // one honest undo step
+		QAction* off = lmms::test::menuAction(&menu,
+			{QStringLiteral("Sync"), QStringLiteral("Share Start and Stop"), QStringLiteral("Off")});
+		QVERIFY2(off != nullptr, "the Share Start and Stop submenu offers no Off entry");
+		off->trigger();
+		QVERIFY2(!run(QStringLiteral("link.get_state")).result.value(QStringLiteral("start_stop_sync")).toBool(),
+			"the Off entry did not turn start/stop sharing off");
+	}
+
+	/*! The report's GUI artifact for cluster 5089: the shell's OWN Project tools menu, opened the
+	 *  way the header button opens it, with Sync > Share Start and Stop offering On and Off - the
+	 *  state the fix restores. Each popup and the main window are rendered with the product's
+	 *  window.screenshot command; the PNGs go to $QWEN_CAPTURE_DIR. */
+	void shareStartStopMenuIsRendered()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY2(window != nullptr, "the test application has no main window");
+		window->show();
+		QCoreApplication::processEvents();
+		const QString out = captureDir(m_dir);
+		QVERIFY2(QDir().mkpath(out), qPrintable(out));
+		QString problem;
+		const ShellChoices opened = openShellChoices(*window, QStringLiteral("Share Start and Stop"), &problem);
+		QVERIFY2(opened.choices != nullptr, qPrintable(problem));
+		QVERIFY2(opened.choices->isEnabled() && opened.choices->actions().size() == 2,
+			"the Share Start and Stop submenu is empty or disabled");
+		const auto png = [&out](const char* name) { return out + QLatin1Char('/') + QLatin1String(name); };
+		QVERIFY2(renderWidget(*opened.sync, png("sync-submenu.png"), true).isEmpty(), "the Sync submenu was not rendered");
+		QVERIFY2(renderWidget(*opened.choices, png("share-start-stop-choices.png"), true).isEmpty(),
+			"the Share Start and Stop submenu was not rendered");
+		QVERIFY2(renderWidget(*window, png("project-tools-sync.png"), false).isEmpty(), "the main window was not rendered");
+		qInfo().noquote() << "captured" << png("sync-submenu.png") << png("share-start-stop-choices.png")
+			<< png("project-tools-sync.png");
+		closeMenus();
 	}
 
 	void theSearchViewShowsAGallery()
