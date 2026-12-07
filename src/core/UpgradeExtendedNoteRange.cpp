@@ -29,6 +29,7 @@
 #include <cassert>
 #include <limits>
 #include <set>
+#include <vector>
 
 
 namespace lmms
@@ -229,6 +230,18 @@ static bool affected(QDomElement & instrument)
 		name  == "carlapatchbay" || name == "carlarack";
 }
 
+static bool parentAlreadyFixed(std::vector<QDomElement> const & fixedParents, QDomElement const & parent)
+{
+	for (QDomElement const & fixedParent : fixedParents)
+	{
+		if (fixedParent == parent)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 static void fixTrack(QDomElement & track, std::set<unsigned int> & automatedBaseNoteIds)
 {
 	if (!track.hasAttribute("type"))
@@ -254,21 +267,41 @@ static void fixTrack(QDomElement & track, std::set<unsigned int> & automatedBase
 	{
 		QDomNodeList instruments = track.elementsByTagName("instrument");
 
+		// A track normally holds a single instrument, but a payload with
+		// several <instrument> elements must not shift the shared base note
+		// or the shared patterns once per element. Fix each distinct
+		// instrument parent's base note once, and the track's patterns
+		// once if any of its instruments is unaffected (see below).
+		bool hasUnaffectedInstrument = false;
+		std::vector<QDomElement> fixedInstrumentParents;
+		fixedInstrumentParents.reserve(instruments.size());
+
 		for (int i = 0; i < instruments.size(); ++i)
 		{
 			QDomElement instrument = instruments.item(i).toElement();
+			QDomElement instrumentParent = instrument.parentNode().toElement();
 
-			fixInstrumentBaseNoteAndCollectIds(instrument, automatedBaseNoteIds);
+			if (!parentAlreadyFixed(fixedInstrumentParents, instrumentParent))
+			{
+				fixedInstrumentParents.push_back(instrumentParent);
+				fixInstrumentBaseNoteAndCollectIds(instrument, automatedBaseNoteIds);
+			}
 
-				   // Raise the pitch of all notes in patterns assigned to instruments not affected
-				   // by #1857 by an octave. This negates the base note change for normal instruments,
-				   // but leaves the MIDI-based instruments sounding an octave lower, preserving their
-				   // pitch in existing projects.
 			if (!affected(instrument))
 			{
-				QDomNodeList patterns = track.elementsByTagName("pattern");
-				fixNotePatterns(patterns);
+				hasUnaffectedInstrument = true;
 			}
+		}
+
+			   // Raise the pitch of all notes in patterns assigned to instruments not affected
+			   // by #1857 by an octave. This negates the base note change for normal instruments,
+			   // but leaves the MIDI-based instruments sounding an octave lower, preserving their
+			   // pitch in existing projects. Patterns belong to the track, not to an individual
+			   // instrument element, so they are shifted exactly once here.
+		if (hasUnaffectedInstrument)
+		{
+			QDomNodeList patterns = track.elementsByTagName("pattern");
+			fixNotePatterns(patterns);
 		}
 	}
 }

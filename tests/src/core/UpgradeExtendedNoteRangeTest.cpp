@@ -23,6 +23,7 @@
 #include <QtTest>
 
 #include <QDomDocument>
+#include <QStringList>
 
 #include "Track.h"
 #include "../../../src/core/UpgradeExtendedNoteRange.h"
@@ -59,6 +60,69 @@ QString upgradeKey(QString const& key)
 	UpgradeExtendedNoteRange upgrade(root);
 	upgrade.upgrade();
 	return note.attribute("key");
+}
+
+struct UpgradedInstrumentTrack
+{
+	QString key;
+	QStringList baseNotes;
+};
+
+// Builds a song with one pattern note and one instrument element per name in
+// @p instrumentNames. With @p separateInstrumentTracks each instrument gets
+// its own instrumenttrack parent (basenote 57); otherwise all instruments
+// share one parent. Returns the note key and every parent's basenote after
+// the upgrade (a shared parent is listed once).
+UpgradedInstrumentTrack upgradeTrackWithInstruments(QStringList const & instrumentNames, QString const & key, bool separateInstrumentTracks)
+{
+	QDomDocument document;
+	QDomElement root = document.createElement("lmms");
+	document.appendChild(root);
+	QDomElement song = document.createElement("song");
+	root.appendChild(song);
+	QDomElement container = document.createElement("trackcontainer");
+	song.appendChild(container);
+	QDomElement track = document.createElement("track");
+	track.setAttribute("type", static_cast<int>(Track::Type::Instrument));
+	container.appendChild(track);
+	QDomElement sharedInstrumentTrack = document.createElement("instrumenttrack");
+	sharedInstrumentTrack.setAttribute("basenote", 57);
+	track.appendChild(sharedInstrumentTrack);
+	QVector<QDomElement> instrumentTracks;
+	if (!separateInstrumentTracks)
+	{
+		instrumentTracks.append(sharedInstrumentTrack);
+	}
+	for (QString const & name : instrumentNames)
+	{
+		QDomElement instrumentTrack = sharedInstrumentTrack;
+		if (separateInstrumentTracks)
+		{
+			instrumentTrack = document.createElement("instrumenttrack");
+			instrumentTrack.setAttribute("basenote", 57);
+			track.appendChild(instrumentTrack);
+			instrumentTracks.append(instrumentTrack);
+		}
+		QDomElement instrument = document.createElement("instrument");
+		instrument.setAttribute("name", name);
+		instrumentTrack.appendChild(instrument);
+	}
+	QDomElement pattern = document.createElement("pattern");
+	track.appendChild(pattern);
+	QDomElement note = document.createElement("note");
+	note.setAttribute("key", key);
+	pattern.appendChild(note);
+
+	UpgradeExtendedNoteRange upgrade(root);
+	upgrade.upgrade();
+
+	UpgradedInstrumentTrack upgraded;
+	upgraded.key = note.attribute("key");
+	for (QDomElement const & instrumentTrack : instrumentTracks)
+	{
+		upgraded.baseNotes.append(instrumentTrack.attribute("basenote"));
+	}
+	return upgraded;
 }
 
 // Builds a song with an instrument track that has an automated (element-based)
@@ -259,6 +323,45 @@ private slots:
 	void validKeyStillShifts()
 	{
 		QCOMPARE(upgradeKey(QStringLiteral("60")), QStringLiteral("72"));
+	}
+
+	void multipleUnaffectedInstrumentsShiftNotesOnce()
+	{
+		UpgradedInstrumentTrack const upgraded = upgradeTrackWithInstruments(
+			{QStringLiteral("test-instrument"), QStringLiteral("other-instrument")}, QStringLiteral("60"), false);
+		QCOMPARE(upgraded.key, QStringLiteral("72"));
+	}
+
+	void multipleUnaffectedInstrumentsShiftSharedBaseNoteOnce()
+	{
+		UpgradedInstrumentTrack const upgraded = upgradeTrackWithInstruments(
+			{QStringLiteral("test-instrument"), QStringLiteral("other-instrument")}, QStringLiteral("60"), false);
+		QCOMPARE(upgraded.baseNotes.size(), 1);
+		QCOMPARE(upgraded.baseNotes.first(), QStringLiteral("69"));
+	}
+
+	void separateInstrumentTracksEachShiftBaseNoteOnce()
+	{
+		UpgradedInstrumentTrack const upgraded = upgradeTrackWithInstruments(
+			{QStringLiteral("test-instrument"), QStringLiteral("other-instrument")}, QStringLiteral("60"), true);
+		QCOMPARE(upgraded.key, QStringLiteral("72"));
+		QCOMPARE(upgraded.baseNotes.size(), 2);
+		QCOMPARE(upgraded.baseNotes.at(0), QStringLiteral("69"));
+		QCOMPARE(upgraded.baseNotes.at(1), QStringLiteral("69"));
+	}
+
+	void mixedAffectedAndUnaffectedInstrumentsShiftNotesOnce()
+	{
+		UpgradedInstrumentTrack const upgraded = upgradeTrackWithInstruments(
+			{QStringLiteral("zynaddsubfx"), QStringLiteral("test-instrument")}, QStringLiteral("60"), false);
+		QCOMPARE(upgraded.key, QStringLiteral("72"));
+	}
+
+	void allAffectedInstrumentsDoNotShiftNotes()
+	{
+		UpgradedInstrumentTrack const upgraded = upgradeTrackWithInstruments(
+			{QStringLiteral("zynaddsubfx"), QStringLiteral("vestige")}, QStringLiteral("60"), false);
+		QCOMPARE(upgraded.key, QStringLiteral("60"));
 	}
 
 	void malformedKeyIsPreserved()
