@@ -37,6 +37,7 @@
 #include "SampleTrack.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "EditLocks.h"
 #include "Engine.h"
 #include "Song.h"
 #include "TakeLane.h"
@@ -192,6 +193,24 @@ private slots:
 		QCOMPARE(pasted->takeGroupId(), 0);
 		QCOMPARE(pasted->laneIndex(), 0);
 		QCOMPARE(pasted->activeTakeLane(), -1);
+	}
+
+	//! Luna cluster 2910: a duplicate refused for a locked track must not replace the clipboard
+	//! copied earlier - duplicate copies into the clipboard before the lock check, so without
+	//! preserving it the refused call silently swaps in the refused range's clips.
+	void refusedDuplicateKeepsTheClipboard()
+	{
+		QVERIFY(run(QStringLiteral("range.split")).ok);
+		QCOMPARE(run(QStringLiteral("range.copy")).result.value(QStringLiteral("copied")).toInt(), 1);
+		QVERIFY(run(QStringLiteral("range.set"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 3 * Bar},
+			{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(m_track)}}}).ok);
+		EditLocks::instance().setTrackLocked(m_track->id(), true);
+		const ControlResult refused = run(QStringLiteral("range.duplicate"));
+		EditLocks::instance().setTrackLocked(m_track->id(), false);
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(run(QStringLiteral("range.get")).result.value(QStringLiteral("clipboard")).toInt(), 1);
+		QVERIFY(run(QStringLiteral("range.paste"), {{QStringLiteral("position"), 5 * Bar}}).ok);
+		QCOMPARE(spans(m_track), (QList<QPair<int, int>>{{0, Bar}, {Bar, 2 * Bar}, {2 * Bar, 3 * Bar}, {5 * Bar, 6 * Bar}}));
 	}
 
 	void withoutARangeTheEditsAreRefused()
