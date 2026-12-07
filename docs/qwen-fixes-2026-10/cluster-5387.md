@@ -152,9 +152,12 @@ controllers, which is the reported bug.
   Clip-end and stop hand-back are untouched and still run for every
   cached model, including Off models (they remain in
   `m_oldAutomatedValues` exactly as before).
-- Completion check: run after this report and the fix were committed;
-  its output is in `submit-check.log` in the run's log folder, and every
-  FAIL it named was fixed before finishing (see the commit below).
+- Completion check (`submit-check-1.log`): EXIT=0, `RESULT: PASS -
+  submit`, no FAIL lines. Its ASK items are the five bullets above, plus:
+  the ALREADY-FIXED/FALSE-POSITIVE item does not apply - the verdict is
+  FIXED, the bug reproduced RED above, and the pre-fix evidence is
+  `Song.cpp:880` (detach before the gates) with the effect at
+  `AutomatableModel.cpp:1201-1206`.
 
 ## Other findings
 
