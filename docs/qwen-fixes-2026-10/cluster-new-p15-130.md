@@ -138,6 +138,9 @@ gates pass without one.
   commands, undo unchanged (same model writes, same handlers).
 - Gates: `feature_check.py` RESULT: PASS, EXIT=0 (`gates-2.log`), including
   complexity (no new item over target) and file-length on the new code.
+- The ALREADY-FIXED/FALSE-POSITIVE evidence item does not apply: the
+  verdict is FIXED and the bug is demonstrated by the reversed-patch
+  failures above.
 
 ## Other findings
 
