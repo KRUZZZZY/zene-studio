@@ -168,13 +168,11 @@ bool resolveDeviceReference(const QString& reference, ControlDeviceEntry* entry,
 	{
 		return controlDeviceById(reference, entry, index, error);
 	}
-	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
 	int matches = 0;
-	for (int i = 0; i < catalogue.size(); ++i)
+	for (const ControlDeviceEntry& candidate : controlDeviceCatalogue())
 	{
-		const ControlDeviceEntry& candidate = catalogue.at(i);
 		if (candidate.name != reference && candidate.displayName != reference) { continue; }
-		if (matches == 0) { *entry = candidate; *index = i; }
+		if (matches == 0) { *entry = candidate; *index = candidate.number; }
 		++matches;
 	}
 	if (matches == 1) { return true; }

@@ -142,10 +142,11 @@ LMMS_EXPORT bool controlChainPresetIdentity(ControlChainPresetDevice* device, Co
 
 /*! Resolves a stored device to a catalogue entry BY ITS OWN IDENTITY.
  *
- *  Not by dev-<n>: that id is a catalogue INDEX ("deterministic for one build",
- *  plugin.list's own words), so a preset captured on one build would name a
- *  different device on the next. The identity in the document (LV2 URI, LADSPA
- *  file+label, or the built-in descriptor name) is what survives.
+ *  Not by dev-<n>: that id is a catalogue selector, stable for one process
+ *  only (plugin.list's own words), so a preset captured in one session would
+ *  name a different device in the next. The identity in the document (LV2 URI,
+ *  LADSPA file+label, or the built-in descriptor name) is what survives.
+ *  \\a index receives the entry's stable dev-<n> number.
  */
 LMMS_EXPORT bool controlChainPresetEntry(const ControlChainPresetDevice& device,
 	ControlDeviceEntry* entry, int* index, ControlResult* error);

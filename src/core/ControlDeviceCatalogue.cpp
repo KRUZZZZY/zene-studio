@@ -53,20 +53,25 @@ using namespace control;  // the shared vocabulary lives in ControlVocabulary.h
 namespace
 {
 
-//! The catalogue the surface last published (plugin.list), and the catalogue
-//! source the regression injects - the two pieces of state that keep a dev-<n>
-//! from silently naming another device (cluster new-p9-80).
+//! The process's device numbering and the catalogue source the regression
+//! injects - the state that keeps a dev-<n> naming one device for the life of
+//! the process (cluster new-p9-80).
+//!
+//! `issued` is append-only: issued[n] is the first entry seen under identity
+//! number n, and `numbers` maps an identity to its n. Nothing is ever removed or
+//! renumbered, so a catalogue refresh can neither move an id onto another device
+//! nor reuse the n of a device that went away.
 //!
 //! Guarded by a mutex because the catalogue is resolved off the main thread as
 //! well: the Lua script worker (ScriptEngine moves its worker to a QThread)
 //! resolves a dev-<n> through ScriptDawEdit, and an injected source is read by
-//! the test thread. Neither member is ever touched on the audio thread, so the
+//! the test thread. Nothing here is ever touched on the audio thread, so the
 //! lock never sits in a render path. std::mutex rather than QMutex: this file
 //! needs no Qt signal and no recursion.
 struct CatalogueState
 {
-	bool published = false;                  //!< plugin.list has handed out dev-<n> ids
-	QList<ControlDeviceEntry> publishedEntries;  //!< the devices those ids named
+	QList<ControlDeviceEntry> issued;               //!< n -> the device first numbered n
+	QHash<QString, int> numbers;                    //!< identity key -> n
 	ControlDeviceCatalogueSource source = nullptr;  //!< test seam; nullptr = discover
 };
 
@@ -82,67 +87,50 @@ CatalogueState& catalogueState()
 	return state;
 }
 
-//! What the last published catalogue holds at \a index.
-enum class PublishedId
+//! The identity of \a entry: what makes it THIS device and no other. The display
+//! name, the kind and `loadable` are things a listing reports ABOUT a device and
+//! may be reported differently without the device changing, so they are not
+//! identity. \a occurrence tells apart entries of one catalogue that share every
+//! identity field (the first is 0), so two such entries keep two numbers.
+QString identityKey(const ControlDeviceEntry& entry, int occurrence)
 {
-	Unpublished,  //!< nothing was published yet: an id carries no listing claim
-	Missing,      //!< the catalogue was published, but it did not reach \a index
-	Device,       //!< *entry is the device the listing named there
-};
+	const QChar sep(0x1f);
+	return entry.format + sep + entry.name + sep + entry.file + sep + entry.label + sep + entry.uri
+		+ sep + entry.className + sep + entry.component + sep + entry.vst2Id + sep
+		+ QString::number(occurrence);
+}
 
-//! Reads the published catalogue at \a index; \a count receives the published
-//! size, so a refusal can say how many devices the listing named.
-PublishedId publishedIdAt(int index, ControlDeviceEntry* entry, int* count)
+//! The stable number of every entry of \a catalogue, in order: a known identity
+//! keeps its n, an unseen one is appended to the table and takes the next n.
+void numberCatalogue(QList<ControlDeviceEntry>* catalogue)
+{
+	QHash<QString, int> occurrences;
+	std::lock_guard<std::mutex> lock(catalogueStateMutex());
+	CatalogueState& state = catalogueState();
+	for (ControlDeviceEntry& entry : *catalogue)
+	{
+		const QString base = identityKey(entry, 0);
+		const QString key = identityKey(entry, occurrences[base]++);
+		auto known = state.numbers.constFind(key);
+		if (known == state.numbers.constEnd())
+		{
+			known = state.numbers.insert(key, static_cast<int>(state.issued.size()));
+			state.issued.append(entry);
+		}
+		entry.number = known.value();
+	}
+}
+
+//! The device first numbered \a number, or false when the process never issued
+//! it; \a issuedCount receives how many numbers it has issued.
+bool issuedDevice(int number, ControlDeviceEntry* device, int* issuedCount)
 {
 	std::lock_guard<std::mutex> lock(catalogueStateMutex());
 	const CatalogueState& state = catalogueState();
-	*count = state.publishedEntries.size();
-	if (!state.published) { return PublishedId::Unpublished; }
-	if (index < 0 || index >= state.publishedEntries.size()) { return PublishedId::Missing; }
-	*entry = state.publishedEntries.at(index);
-	return PublishedId::Device;
-}
-
-//! True when \a a and \a b name the same device. The display name, the kind and
-//! `loadable` are things a listing reports ABOUT a device and may be reported
-//! differently without the device changing, so they are not identity: an index
-//! that still holds its device keeps resolving.
-bool sameDevice(const ControlDeviceEntry& a, const ControlDeviceEntry& b)
-{
-	return a.format == b.format && a.name == b.name && a.file == b.file && a.label == b.label
-		&& a.uri == b.uri && a.className == b.className && a.component == b.component
-		&& a.vst2Id == b.vst2Id;
-}
-
-//! False (and *error set) when \a id no longer names, in \a current, the device
-//! the surface published at \a index - the stale-id refusal of cluster
-//! new-p9-80. True when a dev-<n> still holds its device, or when nothing has
-//! been published (an id a script or an interface action names on its own).
-bool idMatchesPublishedCatalogue(const QString& id, int index, const ControlDeviceEntry& current,
-	ControlResult* error)
-{
-	ControlDeviceEntry listed;
-	int listedCount = 0;
-	switch (publishedIdAt(index, &listed, &listedCount))
-	{
-	case PublishedId::Unpublished:
-		return true;
-	case PublishedId::Missing:
-		*error = ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("'%1' is not in the device catalogue plugin.list last published "
-				"(it named %2 devices): the catalogue changed - call plugin.list again and load "
-				"the id it returns").arg(id).arg(listedCount));
-		return false;
-	case PublishedId::Device:
-		break;
-	}
-	if (sameDevice(listed, current)) { return true; }
-	*error = ControlResult::failure(ControlErrorKind::Refused,
-		QStringLiteral("'%1' names '%2' (%3) in the device catalogue plugin.list last published "
-			"and names '%4' (%5) now: the catalogue changed since that listing - call plugin.list "
-			"again and load the id it returns")
-			.arg(id, listed.name, listed.format, current.name, current.format));
-	return false;
+	*issuedCount = static_cast<int>(state.issued.size());
+	if (number < 0 || number >= state.issued.size()) { return false; }
+	*device = state.issued.at(number);
+	return true;
 }
 
 QString ladspaKeyName(const ladspa_key_t& key)
@@ -190,8 +178,8 @@ void appendBuiltinDevices(Plugin::Type type, const QString& kind, QList<ControlD
 			descriptors.append(descriptor);
 		}
 	}
-	// Sorted by plugin name so the catalogue order (and therefore every
-	// dev-<n> id) is deterministic for one build.
+	// Sorted by plugin name so the catalogue order (and therefore the numbers a
+	// fresh process issues) is deterministic for one build.
 	std::sort(descriptors.begin(), descriptors.end(),
 		[](const Plugin::Descriptor* a, const Plugin::Descriptor* b) {
 			return qstrcmp(a->name, b->name) < 0;
@@ -281,9 +269,7 @@ namespace
 {
 
 //! The catalogue this build discovers right now: the plug-in directory as it is
-//! at this instant. controlDeviceCatalogue() hands it out (and publishes it);
-//! controlDeviceById() calls it directly and must not publish, because a load
-//! that published its own view would erase the mismatch it is there to catch.
+//! at this instant, not yet numbered.
 QList<ControlDeviceEntry> discoverCatalogue()
 {
 	ControlDeviceCatalogueSource source = nullptr;
@@ -315,19 +301,16 @@ QList<ControlDeviceEntry> discoverCatalogue()
 QList<ControlDeviceEntry> controlDeviceCatalogue()
 {
 	QList<ControlDeviceEntry> catalogue = discoverCatalogue();
-	// Handing a catalogue out IS publishing it: whoever asks for it here (a
-	// listing, the device picker, the command form, a preset lookup) may hold a
-	// dev-<n> from it, so it becomes the reference controlDeviceById() compares
-	// against (cluster new-p9-80). The resolver itself uses discoverCatalogue(),
-	// never this function, so a load cannot publish away the mismatch it is
-	// checking for.
-	controlDeviceCataloguePublish(catalogue);
+	// Every hand-out is numbered through the process's table, so every consumer
+	// that reports a dev-<n> (the listing, a load's reply, a preset's reply) reads
+	// the entry's own number rather than counting positions in a list that the
+	// plug-in directory can reorder (cluster new-p9-80).
+	numberCatalogue(&catalogue);
 	return catalogue;
 }
 
 bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index, ControlResult* error)
 {
-	const QList<ControlDeviceEntry> catalogue = discoverCatalogue();
 	const int wanted = control::idToIndex(id, QStringLiteral("dev-"));
 	if (wanted < 0)
 	{
@@ -335,29 +318,34 @@ bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index,
 			QStringLiteral("'%1' is not a device id of the form dev-<n>").arg(id));
 		return false;
 	}
-	if (wanted >= catalogue.size())
+	// Numbering a fresh discovery first is what makes the first call of a process
+	// (a script naming dev-3 before anything listed) resolve as it always did.
+	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
+	ControlDeviceEntry issued;
+	int issuedCount = 0;
+	if (!issuedDevice(wanted, &issued, &issuedCount))
 	{
 		*error = ControlResult::failure(ControlErrorKind::NotFound,
-			QStringLiteral("no device %1 (the build lists %2 devices)")
-				.arg(id).arg(catalogue.size()));
+			QStringLiteral("no device %1 (this process has numbered %2 devices)")
+				.arg(id).arg(issuedCount));
 		return false;
 	}
-	// The catalogue is rebuilt per query, so index n can point at another device
-	// after the plug-in directory changes. Every dev-<n> consumer resolves here
-	// (plugin.load, plugin.organise, the rack, track presets, Lua, the effect
-	// rack), so the refusal belongs here: an id that moved is refused, never
-	// loaded as the device that took its place.
-	if (!idMatchesPublishedCatalogue(id, wanted, catalogue.at(wanted), error)) { return false; }
-	*entry = catalogue.at(wanted);
-	*index = wanted;
-	return true;
-}
-
-void controlDeviceCataloguePublish(const QList<ControlDeviceEntry>& catalogue)
-{
-	std::lock_guard<std::mutex> lock(catalogueStateMutex());
-	catalogueState().published = true;
-	catalogueState().publishedEntries = catalogue;
+	// The id names the identity it was issued to, so it loads that device or
+	// nothing: a device the plug-in directory no longer holds is refused, never
+	// replaced by whichever device now sits at the same position. Every dev-<n>
+	// consumer (plugin.load, plugin.organise, plugin.replace, Lua) resolves here.
+	for (const ControlDeviceEntry& candidate : catalogue)
+	{
+		if (candidate.number != wanted) { continue; }
+		*entry = candidate;
+		*index = candidate.number;
+		return true;
+	}
+	*error = ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("'%1' was issued to '%2' (%3), which the device catalogue no longer lists: the "
+			"catalogue changed - call plugin.list again and load the id it returns")
+			.arg(id, issued.name, issued.format));
+	return false;
 }
 
 void controlDeviceCatalogueSetSourceForTest(ControlDeviceCatalogueSource source)
@@ -366,10 +354,11 @@ void controlDeviceCatalogueSetSourceForTest(ControlDeviceCatalogueSource source)
 	catalogueState().source = source;
 }
 
-QJsonObject controlDeviceJson(const ControlDeviceEntry& entry, int index)
+QJsonObject controlDeviceJson(const ControlDeviceEntry& entry)
 {
 	QJsonObject out;
-	out.insert(QStringLiteral("id"), control::deviceId(index));
+	// An entry nobody numbered (a hand-built one) names no dev-<n> to report.
+	if (entry.number >= 0) { out.insert(QStringLiteral("id"), control::deviceId(entry.number)); }
 	out.insert(QStringLiteral("name"), entry.name);
 	out.insert(QStringLiteral("display_name"), entry.displayName);
 	out.insert(QStringLiteral("format"), entry.format);

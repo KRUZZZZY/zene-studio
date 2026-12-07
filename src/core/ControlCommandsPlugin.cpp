@@ -54,6 +54,7 @@ constexpr int MaxSnapshotChars = 65536;
 //! Which catalogue entries plugin.list returns for the given filters. The id
 //! reported is the entry's index in the *whole* catalogue, never in the
 //! filtered subset, so a dev-<n> means one device whatever the filter was.
+//! (The id is the entry's stable number - see ControlDeviceEntry::number.)
 bool matchesDeviceFilter(const ControlDeviceEntry& entry, const QString& format,
 	const QString& kind, bool loadableOnly)
 {
@@ -93,8 +94,10 @@ void registerPluginList(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("list");
 	cmd.description = QStringLiteral("Every device this build can load: built-in effect and "
 		"instrument modules plus the devices of the shipped hosting formats (LADSPA, LV2, "
-		"VST3 and CLAP), each with a dev-<n> id that is deterministic for the binary. dev-<n> "
-		"is a catalogue index, not a persisted project id, and 'loadable' says whether "
+		"VST3 and CLAP), each with a dev-<n> id that is stable for the process: a device keeps its "
+		"dev-<n> however the plug-in directory changes while Zene runs (a device added later gets a new "
+		"number, a removed device's id is refused rather than re-pointed at another device). dev-<n> "
+		"is a catalogue selector, not a persisted project id - a restart numbers the devices afresh - and 'loadable' says whether "
 		"plugin.load accepts the entry. Each entry carries 'vendor' - who made it, as its own "
 		"format reports it (\"Zene Studio\" for a built-in, the LADSPA maker, the LV2 author, "
 		"the VST3 or CLAP factory's vendor; empty when the format reports none, which the "
@@ -133,11 +136,10 @@ void registerPluginList(ControlRegistry& registry)
 		QJsonObject byFormat;
 		QJsonObject byKind;
 		int loadable = 0;
-		for (int i = 0; i < catalogue.size(); ++i)
+		for (const ControlDeviceEntry& entry : catalogue)
 		{
-			const ControlDeviceEntry& entry = catalogue.at(i);
 			if (!matchesDeviceFilter(entry, format, kind, loadableOnly)) { continue; }
-			list.append(controlDeviceJson(entry, i));
+			list.append(controlDeviceJson(entry));
 			byFormat.insert(entry.format, byFormat.value(entry.format).toInt() + 1);
 			byKind.insert(entry.kind, byKind.value(entry.kind).toInt() + 1);
 			if (entry.loadable) { ++loadable; }

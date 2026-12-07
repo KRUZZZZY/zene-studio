@@ -77,6 +77,21 @@ QPushButton* addButton(QWidget* rack)
 	return nullptr;
 }
 
+//! The catalogue after a device was uninstalled: the source the picker regression injects.
+QList<ControlDeviceEntry> gChangedCatalogue;
+
+QList<ControlDeviceEntry> changedCatalogueSource()
+{
+	return gChangedCatalogue;
+}
+
+//! When ZENE_GUI_SHOT_DIR names a directory, @a widget is saved there as picker-after-catalogue-change.png.
+void saveShotOf(QWidget* widget)
+{
+	const QString dir = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
+	if (!dir.isEmpty()) { widget->grab().save(dir + QStringLiteral("/picker-after-catalogue-change.png")); }
+}
+
 //! Runs @a handle on the modal dialog the next click opens, once it is up (it is shown inside exec()).
 void onceModal(const std::function<void(QWidget*)>& handle, int triesLeft = 50)
 {
@@ -305,6 +320,45 @@ private slots:
 		});
 		QTest::mouseClick(add, Qt::LeftButton);
 		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
+	}
+
+	//! Cluster new-p9-80: the picker hands out the dev-<n> the catalogue numbered each device, so a row
+	//! still names its own device after the plug-in directory changed - removing a device moves every
+	//! entry behind it up one place, and an id taken from the row's POSITION would then load its neighbour.
+	void pickerIdsNameTheirOwnRowAfterTheCatalogueChanged()
+	{
+		QList<ControlDeviceEntry> changed = controlDeviceCatalogue();  // numbers every device while it is listed
+		int first = -1;
+		for (int i = 0; i < changed.size() && first < 0; ++i)
+		{
+			if (changed.at(i).kind == QLatin1String("effect") && changed.at(i).loadable) { first = i; }
+		}
+		QVERIFY2(first >= 0 && first + 1 < changed.size(), "this build lists no loadable effect to move");
+		changed.removeAt(first);
+		gChangedCatalogue = changed;
+		controlDeviceCatalogueSetSourceForTest(&changedCatalogueSource);
+
+		DevicePicker picker(DevicePicker::Kind::Effect, QStringLiteral("Add"));
+		picker.show();
+		int checked = 0;
+		for (int i = first; i < changed.size() && checked < 6; ++i)
+		{
+			if (changed.at(i).kind != QLatin1String("effect") || !changed.at(i).loadable) { continue; }
+			picker.setQuery(changed.at(i).displayName);
+			const QString rowName = picker.shownRowText(0).section(QStringLiteral(" | "), 0, 0);
+			ControlDeviceEntry entry;
+			int index = -1;
+			ControlResult error;
+			const bool resolved = controlDeviceById(picker.selectedDevice(), &entry, &index, &error);
+			QVERIFY2(resolved, qPrintable(QStringLiteral("the picker's id for row '%1' does not resolve: %2")
+				.arg(rowName, error.errorMessage)));
+			QVERIFY2(entry.displayName == rowName, qPrintable(QStringLiteral("the row '%1' hands out the id of '%2'")
+				.arg(rowName, entry.displayName)));
+			++checked;
+		}
+		saveShotOf(&picker);
+		controlDeviceCatalogueSetSourceForTest(nullptr);
+		QVERIFY2(checked >= 1, "no row was checked");
 	}
 
 	//! gui-1106: one click on the EFFECTS CHAIN LED toggles the chain and the LED shows it, and so does

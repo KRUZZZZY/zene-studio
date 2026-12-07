@@ -63,6 +63,10 @@ struct ControlDeviceEntry
 	QString vst2Id;      //!< VST2 unique id, decimal (Q050-481.1), empty for other formats
 	QString vst2Binary;  //!< VST2 binary kind: "native" | "win64" | "win32" (Q050-481.1), empty for other formats
 	bool loadable;       //!< plugin.load accepts this entry
+	//! The n of this device's dev-<n> id, as controlDeviceCatalogue() numbered it (cluster
+	//! new-p9-80): the number the process issued to this device's identity, NOT the entry's
+	//! position in the list. -1 on an entry nobody numbered (a hand-built one).
+	int number = -1;
 };
 
 //! Appends this build's VST3 classes to \a out, through the VST3 hosts' own
@@ -104,22 +108,17 @@ LMMS_EXPORT void controlAuDeviceEntries(QList<ControlDeviceEntry>* out);
 //! Carla runtime is installed. Called after every other format, so no existing dev-<n> moves.
 LMMS_EXPORT void controlVst2DeviceEntries(QList<ControlDeviceEntry>* out);
 
-//! The build's device catalogue in the stable order the dev-<n> ids use:
-//! built-in effects, built-in instruments, LADSPA (sorted by name), then LV2
-//! (sorted by URI). The order is deterministic for a binary, which is what
-//! makes dev-<n> stable; the hosted formats are appended after the built-ins so
-//! a build that gains a host does not renumber the existing dev-<n> ids.
+//! The build's device catalogue as discovered right now: built-in effects,
+//! built-in instruments, LADSPA (sorted by name), then LV2, VST3, CLAP, AU and
+//! VST2. Every entry carries its stable number (ControlDeviceEntry::number): the
+//! process keeps an append-only table from a device's identity (format, name,
+//! file, label, uri, className, component, vst2Id) to its n, so a device keeps
+//! its dev-<n> for the life of the process however the plug-in directory changes
+//! - a device that appears later gets a NEW n, a device that goes away leaves its
+//! n unused, and nothing is ever renumbered (cluster new-p9-80). The first
+//! catalogue of a process is numbered in list order, so a fresh process numbers
+//! the devices it finds exactly as every earlier build did.
 LMMS_EXPORT QList<ControlDeviceEntry> controlDeviceCatalogue();
-
-//! Records \a catalogue as the catalogue whose dev-<n> ids a caller may hold.
-//! controlDeviceCatalogue() calls this on every hand-out - a listing, the device
-//! picker, the command form, a preset lookup - and controlDeviceById() compares
-//! the entry it resolves with the entry recorded here, refusing an id the
-//! catalogue has since re-pointed at another device instead of loading that
-//! other device (cluster new-p9-80). Nothing recorded means no check: a dev-<n>
-//! named without ever taking a catalogue (a script's own reference) keeps
-//! resolving exactly as before.
-LMMS_EXPORT void controlDeviceCataloguePublish(const QList<ControlDeviceEntry>& catalogue);
 
 //! Test seam (cluster new-p9-80): the catalogue controlDeviceCatalogue() reports
 //! instead of discovering this build's plug-ins, so a regression can change the
@@ -129,12 +128,18 @@ LMMS_EXPORT void controlDeviceCataloguePublish(const QList<ControlDeviceEntry>& 
 using ControlDeviceCatalogueSource = QList<ControlDeviceEntry> (*)();
 LMMS_EXPORT void controlDeviceCatalogueSetSourceForTest(ControlDeviceCatalogueSource source);
 
-//! The catalogue entry whose dev-<n> id is \a id; \a index receives n.
+//! The device whose dev-<n> id is \a id, found by its identity in a fresh
+//! discovery; \a index receives n (the entry's own stable number, never its
+//! position). InvalidArgs for a malformed id, NotFound for an n this process
+//! never issued, Refused for an n it issued to a device the build no longer
+//! lists - an id never loads a different device than the one it was handed out
+//! for.
 LMMS_EXPORT bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index,
 	ControlResult* error);
 
-//! JSON for one catalogue entry (the plugin.list element shape).
-LMMS_EXPORT QJsonObject controlDeviceJson(const ControlDeviceEntry& entry, int index);
+//! JSON for one catalogue entry (the plugin.list element shape); its id is the
+//! entry's stable number.
+LMMS_EXPORT QJsonObject controlDeviceJson(const ControlDeviceEntry& entry);
 
 //! Who made @a entry, as its own format reports it: "Zene Studio" for a
 //! built-in, the LADSPA maker's string, the LV2 author's name, or the VST3 /

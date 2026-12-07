@@ -38,6 +38,7 @@
 #include <QTemporaryDir>
 
 #include "ConfigManager.h"
+#include "ControlChainPresetSupport.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -245,21 +246,27 @@ private slots:
 	//! PFactoryInfo when the class names none, and the CLAP descriptor's vendor - not "Not reported".
 	void hostedVendorsAreTheFactoriesOwn();
 
-	//! The catalogue is a function of the plug-in directory, so a refresh between
-	//! the listing and the load can re-point a dev-<n> at another device. The id a
-	//! client holds must then be refused - never resolved as the device that took
-	//! its place (cluster new-p9-80).
-	void staleIdIsRefusedAfterTheCatalogueChanges();
+	//! The catalogue is a function of the plug-in directory, so a refresh between the listing and the load
+	//! used to re-point a dev-<n> at another device. A device keeps its id for the life of the process:
+	//! the same devices listed in another order keep their ids (cluster new-p9-80).
+	void idStaysOnItsDeviceWhenTheCatalogueIsReordered();
 
-	//! The same refresh through plugin.load: the command refuses the stale id
-	//! before it instantiates anything, so no device appears on the target - the
-	//! silent wrong load the finding describes cannot happen.
-	void staleIdCannotBeLoadedOntoATrack();
+	//! An id the process handed out for a device the plug-in directory no longer holds is refused (typed
+	//! `refused`), never resolved as the device that moved into its place; the ids of the other devices
+	//! keep resolving.
+	void idOfAnUninstalledDeviceIsRefusedNotRepointed();
 
-	//! A refresh that moves devices AFTER the one a client holds leaves that id
-	//! alone: only the ids that moved are refused, and the load they exist for
-	//! still runs.
-	void unchangedIdsStillResolveAfterTheCatalogueChanges();
+	//! The same through plugin.load: the stale id refuses before it instantiates anything, so no device
+	//! appears on the target, and the other device's id still loads and is reported back.
+	void idOfAnUninstalledDeviceCannotBeLoadedOntoATrack();
+
+	//! A device installed after the listing gets a NEW id - never one a device already had - the earlier
+	//! ids keep their devices, and an id no device ever had is not_found.
+	void deviceInstalledLaterGetsAnIdNoDeviceHad();
+
+	//! A stored chain preset resolves its device by identity, and the dev-<n> that lookup reports is the
+	//! stable id plugin.list gave the device, not its position in the refreshed catalogue.
+	void presetDeviceReportsTheIdPluginListGave();
 };
 
 #include "ControlDeviceCatalogueTestParts1.h"

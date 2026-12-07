@@ -121,10 +121,9 @@ ControlResult selectedEditorOpen(const QJsonObject& args)
 QString catalogueId(const QString& named, ControlResult* error)
 {
 	if (named.startsWith(QLatin1String("dev-"))) { return named; }
-	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
-	for (int i = 0; i < catalogue.size(); ++i)
+	for (const ControlDeviceEntry& entry : controlDeviceCatalogue())
 	{
-		if (pluginorganiser::keyOf(catalogue[i]) == named) { return deviceId(i); }
+		if (pluginorganiser::keyOf(entry) == named) { return deviceId(entry.number); }
 	}
 	*error = ControlResult::failure(ControlErrorKind::NotFound,
 		QStringLiteral("no device '%1' in this build's catalogue (plugin.list names them)").arg(named));
