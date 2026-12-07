@@ -416,7 +416,7 @@ private:
 	inline static std::atomic<void*> s_pushTestHookContext{nullptr};
 	inline static std::atomic<SnapshotTestHook> s_snapshotTestHook{nullptr};
 	inline static std::atomic<void*> s_snapshotTestHookContext{nullptr};
-#endif
+#endif // LMMS_TESTING
 
 	const std::size_t m_capacity;
 	const std::size_t m_mask;
