@@ -8,12 +8,12 @@ delete to `TrackContainerView::deleteTrackView()`, and that function deletes the
 
 ## Evidence (code)
 
-- `src/core/ControlEditSupport.cpp:461-473` is the whole function. `:466` is the no-editor branch
-  (`delete track;`), `:470` is the view branch (`editor->deleteTrackView(view); return;`) and `:473`
+- `src/core/ControlEditSupport.cpp:462-472` is the whole function. `:466` is the no-editor branch
+  (`delete track;`), `:469` is the view branch (`editor->deleteTrackView(view); return;`) and `:471`
   is the no-view fallthrough (`delete track;`). Every branch deletes the track exactly once.
 - `src/gui/editors/TrackContainerView.cpp:475-486` is `TrackContainerView::deleteTrackView`:
   `:479` takes `Track* t = _tv->getTrack();`, `:480` `removeTrackView( _tv );`, `:481` `delete _tv;`,
-  then `:484` `delete t;`. So the call at `ControlEditSupport.cpp:470` deletes the track.
+  then `:484` `delete t;`. So the call at `ControlEditSupport.cpp:469` deletes the track.
 - That call really is `TrackContainerView::deleteTrackView`: `m_editor` is a `SongEditor*`
   (`include/SongEditor.h:194`), `class SongEditor : public TrackContainerView` (`include/SongEditor.h:56`),
   the function is declared once (`include/TrackContainerView.h:161`) and nothing in `include/` or
@@ -41,7 +41,7 @@ delete to `TrackContainerView::deleteTrackView()`, and that function deletes the
    (`logs/test-3-probe-single-method.log`). A temporary probe method (written for this
    investigation, reverted before the commit - `git status` is clean and no test file changed) added a
    sample track, asserted its `TrackView` was in `getGUI()->songEditor()->m_editor->trackViews()`
-   (the exact list and expression `ControlEditSupport.cpp:464-470` uses), ran `track.remove` through
+   (the exact list and expression `ControlEditSupport.cpp:464-469` uses), ran `track.remove` through
    `ControlRegistry`, and checked the reply's `track_count`, `Engine::getSong()->tracks().size()`,
    the absence of the track and of any view pointing at it, and that one `control.undo` restored it.
    Result: `PASS   : TrackAddRoutingTest::probeTrackRemoveWithAView()`,
@@ -57,7 +57,7 @@ delete to `TrackContainerView::deleteTrackView()`, and that function deletes the
 | Path | How it is covered |
 | --- | --- |
 | Normal path: a track whose view exists | run for real (evidence 2, which asserts the view exists) and over the socket (evidence 1) |
-| No view yet (the view is created a turn later) | `ControlEditSupport.cpp:473` `delete track` - the same delete, no separate state |
+| No view yet (the view is created a turn later) | `ControlEditSupport.cpp:471` `delete track` - the same delete, no separate state |
 | Headless (`getGUI() == nullptr`) | `ControlEditSupport.cpp:466` `delete track`; existing core tests call `control::removeTrack` headlessly (`tests/src/core/ImportTrackIoTest.cpp:146`, `MidiReconnectTest.cpp:403`, `TrackFolderTest.cpp:947`, `AutomationLaneChildrenTest.cpp:226`) |
 | Failure: unknown track | refused before this function (`src/core/ControlCommandsArrangement.cpp:301-308`), so `removeTrack` is not reached |
 | Exhaustion / reconfiguration | none: the function has no limit, no allocation and no configuration |
@@ -83,13 +83,15 @@ The worktree is `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-pr
 | Real app, socket probe | `TMPDIR=<run>/tmp QT_QPA_PLATFORM=offscreen python3 logs/probe_track_remove.py build/zene` | 0 | `probe-1-gui-track-remove.log` |
 | Existing transcript (unrelated red) | `cd build/tests && ctest -R ControlUndoStructuralTranscript --output-on-failure` | 8 | `test-5-existing-transcript-exit.log` |
 | Headless sibling test (not built here) | `cd build/tests && ctest -R '^AutomationLaneChildrenTest$' --output-on-failure` | 8 (Not Run: no such executable) | `test-4-headless-track-remove.log` |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1-feature-check-precommit.log` |
+| Gates, before the commit | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1-feature-check-precommit.log` |
+| Gates, on the committed tree (commit `e2383743b6`) | the same command | 0 | `gates-2-feature-check-final.log` |
 | Probe reverted | `git checkout -- tests/src/gui/TrackAddRoutingTest.cpp` | 0 | - |
 
-The gates table, copied from `gates-1-feature-check-precommit.log`:
+The gates table, copied from `gates-2-feature-check-final.log` (the final run; the pre-commit run
+printed the same eight PASS rows with `0 changed files`):
 
 ```
-feature-check kads-new-p17-41 (base 8e48d6bd3, 0 changed files; logs in .../logs/gates-precommit)
+feature-check kads-new-p17-41 (base 8e48d6bd3, 1 changed files; logs in .../logs/gates-final)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -129,7 +131,7 @@ reported defect; the finding read the `return` as skipping the delete without re
   sibling GUI delete path were walked (see the matrix); all end in one `delete t`.
 - **ASK 4 - no collateral damage:** no product, saved-data or registration file changed; old
   projects load exactly as before. The only repository file added is this report.
-- **ASK 5 - FALSE-POSITIVE evidence:** `src/core/ControlEditSupport.cpp:470` calls
+- **ASK 5 - FALSE-POSITIVE evidence:** `src/core/ControlEditSupport.cpp:469` calls
   `TrackContainerView::deleteTrackView`, and `src/gui/editors/TrackContainerView.cpp:484` is
   `delete t;`; `src/core/Track.cpp:444` then removes the track from the container
   (`src/core/TrackContainer.cpp:350`). The intended contract is `include/ControlEdit.h:150-153`.
