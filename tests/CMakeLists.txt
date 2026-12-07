@@ -183,6 +183,8 @@ set(LMMS_TESTS
 	src/core/ControlSessionRecordLandTest.cpp
 	src/core/ControlMidiReconnectSharedTest.cpp
 	src/core/ControlPluginBusesTest.cpp
+	# Cluster new-p8-90: a route's undo puts the bus activation back, command path, sparse layout.
+	src/core/ControlPluginBusActivationTest.cpp
 	src/core/ControlHostedDeviceCatalogueTest.cpp
 	src/core/RackZoneFeedRunTest.cpp
 	src/core/ScriptDawEffectsTest.cpp
@@ -4255,6 +4257,10 @@ target_compile_definitions(ControlPluginBusesTest PRIVATE
 	LMMS_BUSES_TEST_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
 add_dependencies(ControlPluginBusesTest buses_test_instrument)
 set_target_properties(ControlPluginBusesTest PROPERTIES ENABLE_EXPORTS ON)
+target_compile_definitions(ControlPluginBusActivationTest PRIVATE
+	LMMS_BUSES_TEST_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
+add_dependencies(ControlPluginBusActivationTest buses_test_instrument)
+set_target_properties(ControlPluginBusActivationTest PROPERTIES ENABLE_EXPORTS ON)
 
 # ---------------------------------------------------------------------------
 # tests/src/plugins/FakeHostModule.cpp: stand-ins for the CLAP and VST3 host modules (clapeffect, vst3effect,

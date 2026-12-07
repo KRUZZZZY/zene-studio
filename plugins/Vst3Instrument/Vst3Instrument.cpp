@@ -118,7 +118,7 @@ Vst3Instrument::Vst3Instrument(InstrumentTrack* parent,
 		// MX-114/MX-120: the output buses a route can send to a channel, and the note expressions.
 		m_outputBuses.setLayout(vst3::outputBusesOf(m_plugin.outputBusDescriptors()));
 		m_outputBuses.setEnableHook([this](int bus) { return enableOutputBus(bus); });
-	m_outputBuses.setDisableHook([this](int bus) { return disableOutputBus(bus); });
+		m_outputBuses.setDisableHook([this](int bus) { return disableOutputBus(bus); });
 		m_plugin.refreshNoteExpressions();
 		m_noteIds.store(m_plugin.hasNoteExpressions(), std::memory_order_relaxed);
 

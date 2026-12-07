@@ -183,21 +183,9 @@ auto InstrumentOutputBuses::activeInLayout(int bus) const -> bool
 	return bus >= 0 && bus < busCount() && m_layout[static_cast<std::size_t>(bus)].firstChannel >= 0;
 }
 
-auto InstrumentOutputBuses::activate(int bus, std::vector<int>* activated) -> bool
+auto InstrumentOutputBuses::activate(int bus) -> bool
 {
-	// The host switches on the routed bus and every bus before it that is still off.
-	std::vector<int> off;
-	for (int i = 1; i <= bus && i < busCount(); ++i)
-	{
-		if (m_layout[static_cast<std::size_t>(i)].firstChannel < 0) { off.push_back(i); }
-	}
-	const bool enabled = m_enable && m_enable(bus);
-	// What the host actually switched on, highest last - also after a refusal, so the caller can undo it.
-	if (activated != nullptr)
-	{
-		for (const int i : off) { if (activeInLayout(i)) { activated->push_back(i); } }
-	}
-	return enabled && activeInLayout(bus);
+	return m_enable && m_enable(bus) && activeInLayout(bus);
 }
 
 auto InstrumentOutputBuses::deactivate(int bus) -> bool
@@ -206,24 +194,29 @@ auto InstrumentOutputBuses::deactivate(int bus) -> bool
 	return !activeInLayout(bus);
 }
 
-auto InstrumentOutputBuses::route(int bus, int channelId, std::vector<int>* activated) -> bool
+auto InstrumentOutputBuses::route(int bus, int channelId) -> bool
 {
 	if (bus < 1 || bus >= busCount()) { return false; }
-	if (channelId >= 0 && !activeInLayout(bus) && !activate(bus, activated)) { return false; }
+	if (channelId >= 0 && !activeInLayout(bus) && !activate(bus)) { return false; }
 	storeRoute(bus, channelId);
 	return true;
 }
 
-auto InstrumentOutputBuses::restoreActivation(const std::vector<int>& switchedOn) -> bool
+auto InstrumentOutputBuses::activation() const -> Activation
+{
+	Activation state(m_layout.size(), false);
+	for (int bus = 0; bus < busCount(); ++bus) { state[static_cast<std::size_t>(bus)] = activeInLayout(bus); }
+	return state;
+}
+
+auto InstrumentOutputBuses::restoreActivation(const Activation& before) -> bool
 {
 	bool restored = true;
-	// Highest first: a VST3 host provides fewer buffers only for the LAST buses, so the tail goes first.
-	for (auto it = switchedOn.rbegin(); it != switchedOn.rend(); ++it)
+	// Highest first, so a host that keeps its tail buses together switches the tail off first.
+	for (int bus = busCount() - 1; bus >= 1; --bus)
 	{
-		const int bus = *it;
-		if (bus < 1 || bus >= busCount()) { continue; }
-		if (routeOf(bus) >= 0) { continue; }     // it plays into a channel now: not ours to switch off
-		if (!activeInLayout(bus)) { continue; }  // already off (a re-prepare reported it)
+		const bool wasActive = static_cast<std::size_t>(bus) < before.size() && before[static_cast<std::size_t>(bus)];
+		if (wasActive || !activeInLayout(bus)) { continue; }
 		if (!deactivate(bus)) { restored = false; }
 	}
 	return restored;
