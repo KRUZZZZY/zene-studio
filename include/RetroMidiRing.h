@@ -151,6 +151,9 @@ public:
 			m_pausedDrops.fetch_add(1, std::memory_order_relaxed);
 			m_writerAck.store(m_snapshotEpoch.load(std::memory_order_acquire),
 					std::memory_order_release);
+			// Completion evidence for a request that sampled this counter, last step
+			// before the in-flight clear (cluster new-p16-188 round 3).
+			m_pushesFinished.fetch_add(1, std::memory_order_release);
 			m_pushInFlight.store(false, std::memory_order_release);
 			return false;
 		}
@@ -171,6 +174,7 @@ public:
 #ifdef LMMS_TESTING
 		runPushTailTestHook();
 #endif
+		m_pushesFinished.fetch_add(1, std::memory_order_release);
 		m_pushInFlight.store(false, std::memory_order_release);
 
 		if (head >= m_capacity)
@@ -191,11 +195,14 @@ public:
 		// Sampled before the request is published, and that order is the whole
 		// point: a push that is already under way reads the request as clear,
 		// cannot acknowledge it, and may finish even before anything after the
-		// publish looks at the producer. What such a push cannot do is leave
-		// m_sequence where it was - every push that writes moves it - so this
-		// sample is the evidence that it is over (cluster new-p16-188 round 2:
-		// sampling the in-flight flag AFTER publishing lost exactly that push).
-		m_sequenceAtRequest.store(m_sequence.load(std::memory_order_acquire),
+		// publish looks at the producer. Every push - written or dropped -
+		// increments m_pushesFinished as its LAST step, so a push still running
+		// at this sample has not counted itself yet and must move the counter
+		// when it ends, even one whose write is already published and that is
+		// a store short of clearing the in-flight flag (cluster new-p16-188
+		// round 3: m_sequence was the evidence before, and that push leaves it
+		// unmoved).
+		m_finishedAtRequest.store(m_pushesFinished.load(std::memory_order_acquire),
 				std::memory_order_relaxed);
 		// Sequentially consistent, paired with the producer's in-flight store
 		// followed by its pending-flag load in push(): a writerIdle() that finds
@@ -217,13 +224,13 @@ public:
 		const auto epoch = m_snapshotEpoch.load(std::memory_order_relaxed);
 		if (m_writerAck.load(std::memory_order_acquire) == epoch) { return true; }
 		if (m_pushInFlight.load(std::memory_order_seq_cst)) { return false; }
-		// No push is writing. A producer that has written since the sample above
-		// was taken is one whose racing push is over: it cannot be asked for an
-		// acknowledgement it never saw, and the next push will observe the
-		// pending flag instead of writing. A ring with no write since the sample
+		// No push is in flight. A producer that has finished a push since the
+		// sample was taken is one whose racing push is over: it cannot be asked
+		// for an acknowledgement it never saw, and the next push will observe the
+		// pending flag instead of writing. A ring with no push since the sample
 		// still waits for the acknowledgement, as before.
-		return m_sequence.load(std::memory_order_acquire)
-				!= m_sequenceAtRequest.load(std::memory_order_relaxed);
+		return m_pushesFinished.load(std::memory_order_acquire)
+				!= m_finishedAtRequest.load(std::memory_order_relaxed);
 	}
 
 	//! Consumer: copy the retained window, oldest first in arrival order, into
@@ -406,11 +413,14 @@ private:
 	alignas(64) std::atomic<std::uint32_t> m_snapshotEpoch{0};
 	std::atomic<std::uint32_t> m_writerAck{0};
 	std::atomic<bool> m_snapshotPending{false};
-	std::atomic<std::uint64_t> m_sequenceAtRequest{0};
+	std::atomic<std::uint64_t> m_finishedAtRequest{0};
 	//! Producer-owned and on its own line: every push writes it, and the
 	//! handshake line above must not be invalidated per event (cluster
 	//! new-p16-188).
 	alignas(64) std::atomic<bool> m_pushInFlight{false};
+	//! Pushes that have run to their end, written or dropped; incremented
+	//! (release) as the last step of every push, before the in-flight clear.
+	std::atomic<std::uint64_t> m_pushesFinished{0};
 };
 
 
