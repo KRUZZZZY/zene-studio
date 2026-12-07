@@ -57,6 +57,10 @@ private:
 	void addPlugins();
 	//! addPlugins() again after an organiser change, keeping the search, the roots' expansion and the scroll position.
 	void rebuildKeepingView();
+	//! Rebuild on the next event-loop turn, or after the active row context menu closes (see m_contextMenusActive).
+	void scheduleRebuild();
+	void contextMenuOpened();
+	void contextMenuClosed();
 	void updateRootVisibility( int index );
 	void updateRootVisibilities();
 
@@ -64,6 +68,11 @@ private:
 	QTreeWidget * m_descTree;
 	bool m_pluginsAdded = false;
 	QString m_filter;  //!< the search text, applied again when the tree is rebuilt
+	//! Row context menus currently inside QMenu::exec() (a nested event loop): a rebuild would clear the
+	//! tree and delete the row - and the stack menu it owns - under its own contextMenuEvent(), so it waits.
+	int m_contextMenusActive = 0;
+	bool m_rebuildPending = false;  //!< an organiser change arrived while a menu was active
+	bool m_rebuildScheduled = false;  //!< a zero-delay rebuild timer is already posted
 };
 
 
@@ -85,6 +94,10 @@ public:
 signals:
 	//! 0.5.0 L10 (MX-166): the plug-in was marked a favourite, hidden or filed (the browser redraws).
 	void organised();
+	//! The row's context menu is about to run in its nested exec() loop...
+	//! ...and has returned. The browser defers its rebuild between the two (see PluginBrowser).
+	void contextMenuOpened();
+	void contextMenuClosed();
 
 protected:
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))

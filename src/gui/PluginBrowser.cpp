@@ -93,7 +93,7 @@ PluginBrowser::PluginBrowser( QWidget * _parent ) :
 	setWindowTitle( tr( "Instrument browser" ) );
 	// 0.5.0: the list follows organiser changes made elsewhere (the effect picker, a command, a script).
 	connect(pluginorganiser::notifier(), &pluginorganiser::Notifier::changed, this,
-		[this] { QTimer::singleShot(0, this, [this] { rebuildKeepingView(); }); });
+		[this] { scheduleRebuild(); });
 	m_view = new QWidget( contentParent() );
 	//m_view->setFrameShape( QFrame::NoFrame );
 
@@ -208,8 +208,55 @@ void PluginBrowser::onFilterChanged( const QString & filter )
 }
 
 
+void PluginBrowser::scheduleRebuild()
+{
+	if (m_contextMenusActive > 0)
+	{
+		m_rebuildPending = true;
+		return;
+	}
+	if (m_rebuildScheduled) { return; }
+	m_rebuildScheduled = true;
+	QTimer::singleShot(0, this, [this] {
+		m_rebuildScheduled = false;
+		// A menu may have opened between posting this timer and it firing (in that menu's own
+		// nested loop): the rebuild would delete the row under its handler, so defer it again.
+		if (m_contextMenusActive > 0)
+		{
+			m_rebuildPending = true;
+			return;
+		}
+		rebuildKeepingView();
+	});
+}
+
+
+void PluginBrowser::contextMenuOpened()
+{
+	++m_contextMenusActive;
+}
+
+
+void PluginBrowser::contextMenuClosed()
+{
+	if (m_contextMenusActive > 0) { --m_contextMenusActive; }
+	if (m_contextMenusActive == 0 && m_rebuildPending)
+	{
+		m_rebuildPending = false;
+		scheduleRebuild();
+	}
+}
+
+
 void PluginBrowser::rebuildKeepingView()
 {
+	// The same deferral for any direct caller: clearing the tree while a row's menu is up
+	// deletes that row (and the stack menu it owns) under its contextMenuEvent().
+	if (m_contextMenusActive > 0)
+	{
+		m_rebuildPending = true;
+		return;
+	}
 	QHash<QString, bool> expanded;
 	for (int rootIndex = 0; rootIndex < m_descTree->topLevelItemCount(); ++rootIndex)
 	{
@@ -250,9 +297,9 @@ void PluginBrowser::addPlugins()
 		item->setData(0, Qt::AccessibleTextRole, widget->name());
 		m_descTree->setItemWidget(item, 0, widget);
 		// The tree is rebuilt once the menu that changed it has closed (it belongs to this row), the view kept.
-		connect(widget, &PluginDescWidget::organised, this, [this] {
-			QTimer::singleShot(0, this, [this] { rebuildKeepingView(); });
-		});
+		connect(widget, &PluginDescWidget::organised, this, [this] { scheduleRebuild(); });
+		connect(widget, &PluginDescWidget::contextMenuOpened, this, [this] { contextMenuOpened(); });
+		connect(widget, &PluginDescWidget::contextMenuClosed, this, [this] { contextMenuClosed(); });
 	};
 
 	// 0.5.0 L10 (MX-166): hidden plug-ins are left out; a favourite is listed under Favourites too,
@@ -435,6 +482,9 @@ void PluginDescWidget::mousePressEvent( QMouseEvent * _me )
 
 void PluginDescWidget::contextMenuEvent(QContextMenuEvent* e)
 {
+	// exec() below spins a nested event loop: the browser must not rebuild (and so delete
+	// this row, and the stack menu) until it has returned.
+	emit contextMenuOpened();
 	QMenu contextMenu(this);
 	contextMenu.addAction(
 		tr("Send to new instrument track"),
@@ -443,6 +493,7 @@ void PluginDescWidget::contextMenuEvent(QContextMenuEvent* e)
 	contextMenu.addSeparator();
 	pickerorganiser::fillKeyMenu(&contextMenu, pickerorganiser::keyOf(m_pluginKey), this, [this] { emit organised(); });
 	contextMenu.exec(e->globalPos());
+	emit contextMenuClosed();
 }
 
 

@@ -2428,6 +2428,13 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
+# cluster new-p15-146: an organiser change delivered by a zero-delay timer inside a browser
+# row's QMenu::exec() loop must not rebuild (and so delete) the row while its context menu
+# handler is still active; the rebuild is deferred until the menu closes. Registered LAST
+# for the same reason as the tests above: the mechanical negative control reads the test
+# NAMES out of `ctest -N`, and only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/PluginBrowserMenuLifetimeTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)
@@ -3164,6 +3171,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# The device menu acts on real amplifier, recorder and convolution reverb effects.
 		OR LMMS_TEST_NAME STREQUAL "EffectDeviceMenuTest"
 		OR LMMS_TEST_NAME STREQUAL "EffectPickerOrganiserTest"
+		# cluster new-p15-146: the instrument browser's rows come from the build's instrument modules.
+		OR LMMS_TEST_NAME STREQUAL "PluginBrowserMenuLifetimeTest"
 		OR LMMS_TEST_NAME STREQUAL "PluginNativeEditorTest"
 		OR LMMS_TEST_NAME STREQUAL "PluginGestureUndoTest"
 		# Q050-491: plugin.list and plugin.load reach the build's aueffect / auinstrument modules (macOS).
@@ -3321,6 +3330,11 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if((LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest" OR LMMS_TEST_NAME STREQUAL "InspectorAddInsertCaptureTest")
 		AND TARGET amplifier)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
+	endif()
+	# cluster new-p15-146: PluginBrowserMenuLifetimeTest builds the real instrument browser,
+	# whose rows are the build's instrument descriptors (tripleoscillator).
+	if(LMMS_TEST_NAME STREQUAL "PluginBrowserMenuLifetimeTest" AND TARGET tripleoscillator)
+		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 
 	# SfzPlayerTest exercises sfizz's state saver directly, including its Abseil dependencies.
@@ -4530,6 +4544,7 @@ set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLAT
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserSearchRowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PluginBrowserMenuLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackHeaderOwnedDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
