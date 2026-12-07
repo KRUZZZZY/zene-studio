@@ -84,6 +84,7 @@ Related family and gates:
 | 13 | `ctest -R '^(RangeEditsTest\|ArrangementModesTest)$' --output-on-failure` | `test-5.log` | 0 |
 | 14 | `python3 .../feature_check.py <worktree>` — all rows PASS, `RESULT: PASS` | `gates-1.log` | 0 |
 | 15 | `python3 .../submit_check.py <worktree> 2910` before committing (expected FAILs: no commit/report yet); re-run after the commit | `submit-1.log` | 1 |
+| 16 | `python3 .../submit_check.py <worktree> 2910` after committing — `RESULT: PASS - submit` | `submit-2.log` | 0 |
 
 ## Self-check
 
@@ -116,6 +117,18 @@ Related family and gates:
    thread. `beginEdit` is untouched, so a refused duplicate still checkpoints nothing and a
    successful one is still one undo step. No control command was added (the
    ControlCommandsSnapshot canary is unmoved; gates PASS).
+7. *Sibling commands named by submit_check* (`arrangement.fit_tracks`, `arrangement.get_state`,
+   `arrangement.modes`, `arrangement.modifier_tools`, `arrangement.navigator`,
+   `arrangement.next_transient`, `arrangement.nudge`, `arrangement.ruler_lanes`,
+   `arrangement.scroll`, `arrangement.select_clip`, `arrangement.set_tool`,
+   `arrangement.zoom`, `arrangement.zoom_back`, `arrangement.zoom_forward`,
+   `arrangement.zoom_toggle`): none is affected. The clipboard is an anonymous-namespace
+   static of `ControlCommandsRange.cpp` (lines 68-69) that only `copyRange` writes (lines
+   300, 310, 313), so no handler in another file can touch it; `arrangement.modes`, the one
+   listed command registered in this file (line 494, handler `setModes` lines 469-481), only
+   reads/writes the arranger `Modes` and never touches tracks, clips or the clipboard. The
+   remaining listed commands are view/selection/tool state defined outside this file and do
+   not call `copyRange`, `duplicateRange` or `pasteAt`.
 
 ## Other findings
 
