@@ -291,6 +291,11 @@ private slots:
 
 	void aZeroLengthMidiClipWithNotesPreviewsWithoutDividingByItsLength();
 
+	//! new-p10-312: in a pattern millions of bars long, the note position plus
+	//! the wrapped pattern offset passed INT_MAX; the old int sum wrapped
+	//! negative and the note was drawn off-screen instead of at its place.
+	void aHugePatternNotePositionStillPreviewsItsNote();
+
 	void theDragPreviewShowsWhatTheDropWillDo();
 
 	void theDragPreviewDoesNotWrapAnEndNearTheTickLimit();

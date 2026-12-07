@@ -126,6 +126,87 @@ void ArrangerTimelineTest::aZeroLengthMidiClipWithNotesPreviewsWithoutDividingBy
 	}
 	QVERIFY2(notePixelX >= 0, "the note of a zero-length MIDI clip was not painted");
 }
+void ArrangerTimelineTest::aHugePatternNotePositionStillPreviewsItsNote() {
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 64},
+		{QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	auto* instrumentTrack = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::patternStore()));
+	QVERIFY(instrumentTrack != nullptr);
+	QCoreApplication::processEvents();
+
+	PatternTrack* patternTrack = nullptr;
+	for (Track* track : Engine::getSong()->tracks())
+	{
+		patternTrack = dynamic_cast<PatternTrack*>(track);
+		if (patternTrack != nullptr) { break; }
+	}
+	QVERIFY(patternTrack != nullptr);
+
+	auto* midiClip = dynamic_cast<MidiClip*>(instrumentTrack->getClip(patternTrack->patternIndex()));
+	QVERIFY(midiClip != nullptr);
+	midiClip->setAutoResize(false);
+	midiClip->addNote(Note(TimePos(36), TimePos(384), 60, 100), false); // length, pos
+	midiClip->rearrangeAllNotes();
+	QVERIFY(!midiClip->notes().empty());
+	auto* patternClip = dynamic_cast<PatternClip*>(patternTrack->createClip(TimePos(0)));
+	QVERIFY(patternClip != nullptr);
+	QCoreApplication::processEvents();
+
+	PatternClipView* view = nullptr;
+	for (PatternClipView* candidate : m_editor->findChildren<PatternClipView*>())
+	{
+		if (candidate->getClip() == patternClip) { view = candidate; break; }
+	}
+	QVERIFY(view != nullptr);
+	view->setGradient(false);
+	view->setProperty("noteColor", QColor(255, 0, 255));
+	view->setFixedWidth(256);
+	view->setFixedHeight(40);
+
+	// 11184809 bars: the pattern length in ticks (2147483328) plus the note's
+	// 384 ticks takes the old int32 note-plus-offset sum past INT_MAX, and
+	// wrapping it put the repeated note off-screen. The length still leaves
+	// room for lengthOfPattern's round-up to a bar. Both length changes widen
+	// their views as a side effect; shrink this one again before any paint
+	// of that natural width is delivered.
+	const tick_t longLength = 2147483328;
+	midiClip->changeLength(TimePos(longLength));
+	QCOMPARE(midiClip->length().getTicks(), longLength);
+	patternClip->changeLength(TimePos(longLength));
+	QCOMPARE(patternClip->length().getTicks(), longLength);
+	view->setFixedWidth(256);
+	view->setFixedHeight(40);
+	view->setNeedsUpdate(true);
+
+	QImage image(view->size(), QImage::Format_ARGB32_Premultiplied);
+	image.fill(Qt::transparent);
+	QPainter painter(&image);
+	view->render(&painter);
+	painter.end();
+
+	int notePixelX = -1;
+	for (int y = 3; y < image.height() - 3 && notePixelX < 0; ++y)
+	{
+		for (int x = 0; x < image.width(); ++x)
+		{
+			if (image.pixelColor(x, y) == QColor(255, 0, 255)) { notePixelX = x; break; }
+		}
+	}
+	// Tick 384 lands at tick * pixelsPerBar / ticksPerBar (the horizontal
+	// note spacing is 0 at this zoom); the previous-bar repetition of the
+	// wrapped offset lands it there.
+	const int expectedX = static_cast<int>(384.0 * m_editor->pixelsPerBar() / TimePos::ticksPerBar());
+	QCOMPARE(notePixelX, expectedX);
+
+	// The proof pictures: the clip preview itself, and the main window around
+	// it through the product's own screenshot command (off by default).
+	if (qEnvironmentVariableIsSet("NEW_P10_312_PROOF_PNG"))
+	{
+		const QString base = qEnvironmentVariable("NEW_P10_312_PROOF_PNG");
+		QVERIFY2(view->grab().save(base + QStringLiteral("-clip.png"), "PNG"), qPrintable(base));
+		QVERIFY2(run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), base + QStringLiteral("-window.png")}}).ok,
+			qPrintable(base));
+	}
+}
 void ArrangerTimelineTest::theDragPreviewShowsWhatTheDropWillDo() {
 	QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("overlap"), QStringLiteral("trim")}}).ok);
 	Clip* under = clipAt(m_track, 0, 2 * Bar);
