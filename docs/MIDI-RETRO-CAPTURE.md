@@ -306,12 +306,14 @@ overwrites slots in place, so a live read could tear an element. The handshake k
 the consumer:
 
 1. Consumer (GUI/control thread) samples the writer's completion counter (`m_pushesFinished`, which
-   every push increments, release, as its last step on both exits) **before** publishing `m_snapshotPending = true` (sequentially consistent), then a
+   every push increments, release, as its last step on both exits, after it has cleared its in-flight flag) **before** publishing `m_snapshotPending = true` (sequentially consistent), then a
    deadline. The order matters: a push that is already under way reads the request as clear and
    cannot acknowledge it, and it may finish before anything after the publish looks at the writer.
    What it cannot do is leave `m_pushesFinished` where the sample found it: a push still running at the
-   sample has not incremented it yet, including one whose write is already published and that is a
-   store short of clearing its in-flight flag (cluster new-p16-188).
+   sample has not incremented it yet, wherever it is - including one whose write is already published,
+   one that is a store short of clearing its in-flight flag, and one that has cleared it and is a
+   single increment from done (cluster new-p16-188). Counting before the clear would leave a window
+   where the request samples the final value and nothing moves it again.
 2. Writer (MIDI thread), at the top of `capture(...)`, publishes `m_pushInFlight = true` and then
    loads `m_snapshotPending`; while it is set it **drops** new events (counted in the same
    `m_overwritten` and in a separate `m_pausedDropped`) and writes nothing, then publishes the

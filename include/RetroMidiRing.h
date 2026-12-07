@@ -151,10 +151,9 @@ public:
 			m_pausedDrops.fetch_add(1, std::memory_order_relaxed);
 			m_writerAck.store(m_snapshotEpoch.load(std::memory_order_acquire),
 					std::memory_order_release);
-			// Completion evidence for a request that sampled this counter, last step
-			// before the in-flight clear (cluster new-p16-188 round 3).
-			m_pushesFinished.fetch_add(1, std::memory_order_release);
 			m_pushInFlight.store(false, std::memory_order_release);
+			// Completion evidence, counted AFTER the in-flight clear (see below).
+			m_pushesFinished.fetch_add(1, std::memory_order_release);
 			return false;
 		}
 
@@ -174,11 +173,20 @@ public:
 #ifdef LMMS_TESTING
 		runPushTailTestHook();
 #endif
-		m_pushesFinished.fetch_add(1, std::memory_order_release);
 		m_pushInFlight.store(false, std::memory_order_release);
 #ifdef LMMS_TESTING
 		runPushEndTestHook();
 #endif
+		// The completion count comes AFTER the in-flight clear, so the clear can
+		// never be the later of the two (cluster new-p16-188 round 4): a request
+		// that samples the counter while this push is anywhere before this line
+		// - tail, clear, or the window between - samples a value this increment
+		// is still going to move. Counted before the clear, a request sampled
+		// between the two saw the final value, the flag then cleared, and nothing
+		// moved again. A writerIdle() that reads the counter before this line
+		// answers false only until the producer executes this one instruction;
+		// it is a bounded wait for a running push, not a wait for a later event.
+		m_pushesFinished.fetch_add(1, std::memory_order_release);
 
 		if (head >= m_capacity)
 		{
@@ -199,12 +207,11 @@ public:
 		// point: a push that is already under way reads the request as clear,
 		// cannot acknowledge it, and may finish even before anything after the
 		// publish looks at the producer. Every push - written or dropped -
-		// increments m_pushesFinished as its LAST step, so a push still running
-		// at this sample has not counted itself yet and must move the counter
-		// when it ends, even one whose write is already published and that is
-		// a store short of clearing the in-flight flag (cluster new-p16-188
-		// round 3: m_sequence was the evidence before, and that push leaves it
-		// unmoved).
+		// increments m_pushesFinished as its LAST step - after it has cleared the
+		// in-flight flag - so a push still running at this sample, wherever it is,
+		// has not counted itself yet and must move the counter when it ends
+		// (cluster new-p16-188 rounds 3-4: m_sequence, then a count taken before
+		// the clear, each lost a push in the window just after the evidence).
 		m_finishedAtRequest.store(m_pushesFinished.load(std::memory_order_acquire),
 				std::memory_order_relaxed);
 		// Sequentially consistent, paired with the producer's in-flight store
@@ -319,9 +326,9 @@ public:
 	}
 
 	//! Test seam: a function called by push() right after the in-flight flag is
-	//! cleared on the write path. A test uses it to publish a snapshot request
-	//! in the last window of a push that read the old pending flag (cluster
-	//! new-p16-188 round 4). Compiled out when LMMS_TESTING is not defined.
+	//! cleared on the write path and before the completion count. A test uses
+	//! it to publish a request in the last window of a push that read the old
+	//! pending flag (cluster new-p16-188 round 4). Compiled out when LMMS_TESTING is not defined.
 	using PushEndTestHook = void (*)(void*);
 	static void setPushEndTestHook(PushEndTestHook hook, void* context) noexcept
 	{
