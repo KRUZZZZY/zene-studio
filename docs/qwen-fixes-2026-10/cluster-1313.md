@@ -100,6 +100,12 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/1313.r1/logs/`.
   any render/process path, and no new undo step exists — the row now describes the step the handlers
   already recorded. Undo stays one honest step per `plugin.ab` call, as `aStoredSlotIsUndone` and
   `DeviceAbUndoTest` already proved.
+- Sibling rows named by the submit check (`app.about`, `app.ask`, `app.help`, `app.online_help`,
+  `app.task_cancel`, `app.tasks`, `app.tour`, `app.tours`, `app.update_check_get`,
+  `app.update_check_run`, `app.update_check_set`, `app.version`, `app.whats_new`,
+  `arrangement.fit_tracks`, `arrangement.get_state`, and the rest of the table): only the `plugin.ab`
+  row's mechanism string changed in `ControlReversibilityTableDevices.cpp`; every other row is
+  byte-identical (`git diff` shows one hunk), so none of those commands is affected.
 - ALREADY-FIXED half, with the code that shows it: the behavioural fix cited above
   (`ControlCommandsDeviceCopy.cpp:421-433`, commit `223cd64ed9` plus `0dcbe31b0f` refinement) — see
   Evidence. The remaining defect was the row text, fixed here.
