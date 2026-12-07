@@ -231,7 +231,9 @@ RESULT: PASS
 
 ## Self-check
 
-**The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Yes,
+**The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Yes. Round 3 (the Bend, tension-0 and mixed slots): `git apply -R` EXIT=0, build EXIT=0, ctest EXIT=8
+(`test-12-red.log`, 3 slots failing), `git apply` EXIT=0, build EXIT=0, ctest EXIT=0 (`test-12-green.log`). Round 2 (the
+delayed-first-point, Hold and cubic slots):
 step 4b above, with the final test layout: `git apply -R` EXIT=0, build EXIT=0 (`build-6-red.log`), ctest
 EXIT=8 with the three new slots failing for exactly the reviewer's reasons (`test-5-red.log`), `git apply`
 EXIT=0, build EXIT=0 (`build-7-green.log`), ctest EXIT=0 (`test-6-green.log`). The two round-1 slots keep
