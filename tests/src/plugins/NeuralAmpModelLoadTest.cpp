@@ -370,6 +370,29 @@ private slots:
 		QVERIFY(!zeroError.empty());
 	}
 
+	// new-p14-205: a model stored under a non-ASCII path (U+00E9, U+97F3,
+	// U+1F3B5 in the directory, U+00F3 in the file name) must load through the
+	// effect. The path reaches the loader as a QString; a narrow (UTF-8)
+	// conversion opened as a native Windows path misses the file.
+	void aModelUnderANonAsciiPathLoads()
+	{
+		const QString directoryName = QStringLiteral("caf\u00E9-\u97F3-\U0001F3B5");
+		QVERIFY(QDir(m_dir.path()).mkdir(directoryName));
+		const QString directory = m_dir.filePath(directoryName);
+		const QString unicodeModel = directory + QStringLiteral("/m\u00F3del.nam");
+		writeModel(unicodeModel, "unicode");
+		QVERIFY(QFileInfo::exists(unicodeModel));
+
+		NeuralAmpEffect effect(nullptr, nullptr);
+		effect.setModelPath(unicodeModel);
+		QVERIFY2(waitFor([&] { return loaded(effect, "unicode"); }),
+			qPrintable(effect.modelStatus()));
+
+		effect.setModelPath(directory + QStringLiteral("/missing-\u00E9.nam"));
+		QVERIFY2(waitFor([&] { return effect.modelStatus().startsWith("load failed"); }),
+			qPrintable(effect.modelStatus()));
+	}
+
 	// new-p8-175: the effect must never run a model at a rate other than the one it was trained at.
 	// A model whose declared rate differs from the engine's is refused at load; a model that was
 	// loaded before the engine changes rate is bypassed. Both cases keep the audio dry instead of

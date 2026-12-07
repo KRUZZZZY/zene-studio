@@ -383,13 +383,135 @@ bool loadsFileAtLimit(const std::string& path)
 }
 
 
+bool loadsModelFromNonAsciiPaths(const std::string& fixturePath);
+
+
 bool validatesSampleRatesAndFileLimits(const std::string& path)
 {
 	return rejectsInvalidSampleRates(path) &&
 		loadsModelWithSampleRate(path, "48000", 48000.0) &&
 		loadsModelWithSampleRate(path, "null", -1.0) &&
 		rejectsOverflowingWeights(path) &&
-		refusesOversizedFile(path) && loadsFileAtLimit(path);
+		refusesOversizedFile(path) && loadsFileAtLimit(path) &&
+		loadsModelFromNonAsciiPaths(path);
+}
+
+
+std::wstring widenAscii(const std::string& text)
+{
+	std::wstring wide;
+	wide.reserve(text.size());
+	for (const unsigned char ch : text)
+	{
+		wide.push_back(static_cast<wchar_t>(ch));
+	}
+	return wide;
+}
+
+
+bool createDirectoryAt(const std::string& narrowPath, const std::wstring& widePath)
+{
+#ifdef _WIN32
+	(void)narrowPath;
+	return _wmkdir(widePath.c_str()) == 0;
+#else
+	(void)widePath;
+	return mkdir(narrowPath.c_str(), 0700) == 0;
+#endif
+}
+
+
+bool writeFileAt(const std::string& narrowPath, const std::wstring& widePath,
+	const std::string& content)
+{
+#ifdef _WIN32
+	(void)narrowPath;
+	std::FILE* file = nullptr;
+	if (_wfopen_s(&file, widePath.c_str(), L"wb") != 0 || file == nullptr)
+	{
+		return false;
+	}
+	const bool written = std::fwrite(content.data(), 1, content.size(), file) == content.size();
+	return std::fclose(file) == 0 && written;
+#else
+	(void)widePath;
+	std::ofstream output(narrowPath, std::ios::binary | std::ios::trunc);
+	output << content;
+	return static_cast<bool>(output);
+#endif
+}
+
+
+void removeFileAndDirectory(const std::string& narrowFile, const std::wstring& wideFile,
+	const std::string& narrowDirectory, const std::wstring& wideDirectory)
+{
+#ifdef _WIN32
+	(void)narrowFile;
+	(void)narrowDirectory;
+	_wunlink(wideFile.c_str());
+	_wrmdir(wideDirectory.c_str());
+#else
+	unlink(narrowFile.c_str());
+	rmdir(narrowDirectory.c_str());
+	(void)wideFile;
+	(void)wideDirectory;
+#endif
+}
+
+
+bool loadsModelAtWidePath(const std::wstring& widePath)
+{
+	std::string error;
+	const auto model = lmms::nam::NamModel::loadFromFile(widePath, &error);
+	if (!model || !error.empty())
+	{
+		std::cerr << "loader refused a model at a non-ASCII wide path: " << error << '\n';
+		return false;
+	}
+	return true;
+}
+
+
+bool rejectsMissingWidePath(const std::wstring& widePath)
+{
+	std::string error;
+	const auto model = lmms::nam::NamModel::loadFromFile(widePath, &error);
+	if (model || error.find("cannot open file:") != 0 ||
+	    error.find("\xC3\xA9") == std::string::npos)
+	{
+		std::cerr << "loader misreported a missing non-ASCII wide path: " << error << '\n';
+		return false;
+	}
+	return true;
+}
+
+
+/// new-p14-205: a model under a directory/file whose names hold non-ASCII
+/// characters (U+00E9, U+97F3, U+1F3B5, U+00F3) must load through the
+/// Unicode-capable wide path. On Windows the narrow UTF-8 bytes of such a
+/// name are read as the ANSI code page by a narrow open, so the file is
+/// missed even though it exists; the wide path names it exactly.
+bool loadsModelFromNonAsciiPaths(const std::string& fixturePath)
+{
+	const std::string baseDirectory =
+		fixturePath.substr(0, fixturePath.find_last_of('/'));
+	const std::string narrowDirectory =
+		baseDirectory + "/caf\xC3\xA9-\xE9\x9F\xB3-\xF0\x9F\x8E\xB5";
+	const std::string narrowFile = narrowDirectory + "/m\xC3\xB3" "del.nam";
+	const std::wstring wideDirectory =
+		widenAscii(baseDirectory) + L"/caf\u00E9-\u97F3-\U0001F3B5";
+	const std::wstring wideFile = wideDirectory + L"/m\u00F3del.nam";
+	if (!createDirectoryAt(narrowDirectory, wideDirectory))
+	{
+		std::cerr << "could not create the non-ASCII fixture directory\n";
+		return false;
+	}
+	const bool written = writeFileAt(narrowFile, wideFile, modelJson(ModelShape{}));
+	const bool loaded = written && loadsModelAtWidePath(wideFile);
+	const bool rejected =
+		written && rejectsMissingWidePath(wideDirectory + L"/missing-\u00E9.nam");
+	removeFileAndDirectory(narrowFile, wideFile, narrowDirectory, wideDirectory);
+	return loaded && rejected;
 }
 
 

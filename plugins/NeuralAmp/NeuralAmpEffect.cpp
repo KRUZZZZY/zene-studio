@@ -157,10 +157,10 @@ void NeuralAmpEffect::workerLoop()
 
 
 //! The status line for a model that parsed: its name, architecture and size.
-static std::string describeLoadedModel(const nam::ModelSpec& spec, const std::string& nativePath)
+static std::string describeLoadedModel(const nam::ModelSpec& spec, const std::string& displayPath)
 {
 	std::ostringstream status;
-	status << "loaded " << (spec.name.empty() ? nativePath : spec.name)
+	status << "loaded " << (spec.name.empty() ? displayPath : spec.name)
 	       << " [" << spec.architecture;
 	if (!spec.version.empty())
 	{
@@ -199,13 +199,18 @@ void NeuralAmpEffect::loadOne(const QString& path)
 		clearModel();
 		return;
 	}
-	setStatus("loading " + path.toStdString());
+	// The UTF-8 rendering is only for the status text. The loader gets the
+	// wide path: a narrow string opened as a native Windows path is read
+	// through the ANSI code page, so a model under a non-ASCII path would
+	// not be found even though it exists.
+	const std::string displayPath = path.toStdString();
+	setStatus("loading " + displayPath);
 #ifdef ZENE_NAM_TEST_SEAM
 	if (s_testBeforeLoad != nullptr) { s_testBeforeLoad(path); }
 #endif
-	const std::string nativePath = path.toStdString();
 	std::string error;
-	std::unique_ptr<nam::NamModel> model = nam::NamModel::loadFromFile(nativePath, &error);
+	std::unique_ptr<nam::NamModel> model =
+		nam::NamModel::loadFromFile(path.toStdWString(), &error);
 
 	{
 		// A newer request, or the destructor, made this result stale: never publish it.
@@ -220,7 +225,7 @@ void NeuralAmpEffect::loadOne(const QString& path)
 	}
 
 	const nam::ModelSpec& spec = model->spec();
-	const std::string loadedStatus = describeLoadedModel(spec, nativePath);
+	const std::string loadedStatus = describeLoadedModel(spec, displayPath);
 	{
 		std::lock_guard<std::mutex> lock(m_rateMutex);
 		if (auto* engine = Engine::audioEngine())

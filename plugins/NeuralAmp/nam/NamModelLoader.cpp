@@ -48,6 +48,16 @@
 #include "NamModelValidation.h"
 #include "NamTanh.h"
 
+// Windows-only path decoding below. <filesystem> is included only here, never
+// from NamModel.h: the macOS build targets below 10.15, where libc++ marks
+// std::filesystem unavailable, and that target never compiles this branch.
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <filesystem>
+#include <windows.h>
+#endif
+
 namespace lmms::nam
 {
 
@@ -106,19 +116,113 @@ struct WeightCursor
 	}
 };
 
+#ifdef _WIN32
+/// Decode a UTF-8 path (what QString::toStdString() produces) to a wide
+/// path. Returns false when the bytes are not valid UTF-8, so the caller
+/// can keep the narrow open for e.g. ANSI-encoded argv instead of guessing.
+bool decodeUtf8Path(const std::string& utf8, std::wstring& wide)
+{
+	if (utf8.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+	{
+		return false;
+	}
+	const int byteCount = static_cast<int>(utf8.size());
+	const int wideCount = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+		utf8.data(), byteCount, nullptr, 0);
+	if (wideCount <= 0)
+	{
+		return false;
+	}
+	wide.assign(static_cast<std::size_t>(wideCount), L'\0');
+	const int converted = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+		utf8.data(), byteCount, wide.data(), wideCount);
+	if (converted != wideCount)
+	{
+		wide.clear();
+		return false;
+	}
+	return true;
+}
+
+
+/// A UTF-8 rendering of a wide path for error messages. Lossy by design:
+/// it is only ever shown in a refusal, never used to open the file.
+std::string displayPathForWide(const std::wstring& wide)
+{
+	if (wide.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+	{
+		return "<path is not valid Unicode>";
+	}
+	const int wideCount = static_cast<int>(wide.size());
+	const int byteCount = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideCount,
+		nullptr, 0, nullptr, nullptr);
+	if (byteCount <= 0)
+	{
+		return "<path is not valid Unicode>";
+	}
+	std::string display(static_cast<std::size_t>(byteCount), '\0');
+	const int converted = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideCount,
+		display.data(), byteCount, nullptr, nullptr);
+	if (converted != byteCount)
+	{
+		return "<path is not valid Unicode>";
+	}
+	return display;
+}
+#else
+/// Encode a native wide path (UTF-32 where wchar_t is 4 bytes) as UTF-8,
+/// the byte encoding POSIX filenames use. Returns false for a code point
+/// no filename can hold.
+bool encodeWidePath(const std::wstring& wide, std::string& utf8)
+{
+	utf8.clear();
+	utf8.reserve(wide.size());
+	for (const wchar_t wc : wide)
+	{
+		const auto codePoint = static_cast<std::uint32_t>(wc);
+		if (codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+		{
+			return false;
+		}
+		if (codePoint < 0x80)
+		{
+			utf8.push_back(static_cast<char>(codePoint));
+		}
+		else if (codePoint < 0x800)
+		{
+			utf8.push_back(static_cast<char>(0xC0 | (codePoint >> 6)));
+			utf8.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+		}
+		else if (codePoint < 0x10000)
+		{
+			utf8.push_back(static_cast<char>(0xE0 | (codePoint >> 12)));
+			utf8.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+			utf8.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+		}
+		else
+		{
+			utf8.push_back(static_cast<char>(0xF0 | (codePoint >> 18)));
+			utf8.push_back(static_cast<char>(0x80 | ((codePoint >> 12) & 0x3F)));
+			utf8.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+			utf8.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+		}
+	}
+	return true;
+}
+#endif
+
+
 }  // namespace
 
 
-std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::string* error)
+/// Parse an already-open model file. The two loadFromFile() overloads own
+/// opening it (narrow or wide, per platform); everything after the open -
+/// the size refusal and the parse - is shared, so both report identically.
+std::unique_ptr<NamModel> NamModel::loadFromOpenedFile(std::istream& in,
+	const std::string& displayPath, std::string* error)
 {
 	try
 	{
-		std::ifstream in(path, std::ios::binary);
-		if (!in)
-		{
-			throw ParseError("cannot open file: " + path);
-		}
-
 		// Refuse an oversized file before the parser reads it: json::parse
 		// allocates in proportion to the file, and the model-size checks
 		// below only run once it has finished.
@@ -127,7 +231,7 @@ std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::s
 		in.seekg(0, std::ios::beg);
 		if (fileBytes < 0)
 		{
-			throw ParseError("cannot determine the size of file: " + path);
+			throw ParseError("cannot determine the size of file: " + displayPath);
 		}
 		if (static_cast<std::uintmax_t>(fileBytes) > detail::kMaxModelFileBytes)
 		{
@@ -500,6 +604,64 @@ std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::s
 		}
 		return nullptr;
 	}
+}
+
+
+std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::string* error)
+{
+#ifdef _WIN32
+	// A narrow std::ifstream would read these UTF-8 bytes through the ANSI
+	// code page and miss every name that page cannot represent. Decode to
+	// a wide path first; only a string that is not valid UTF-8 at all
+	// (ANSI-encoded argv) keeps the narrow open it had before.
+	std::wstring widePath;
+	if (decodeUtf8Path(path, widePath))
+	{
+		std::ifstream in(std::filesystem::path(widePath), std::ios::binary);
+		if (!in)
+		{
+			if (error != nullptr) { *error = "cannot open file: " + path; }
+			return nullptr;
+		}
+		return loadFromOpenedFile(in, path, error);
+	}
+#endif
+	std::ifstream in(path, std::ios::binary);
+	if (!in)
+	{
+		if (error != nullptr) { *error = "cannot open file: " + path; }
+		return nullptr;
+	}
+	return loadFromOpenedFile(in, path, error);
+}
+
+
+std::unique_ptr<NamModel> NamModel::loadFromFile(const std::wstring& path, std::string* error)
+{
+#ifdef _WIN32
+	const std::string displayPath = displayPathForWide(path);
+	std::ifstream in(std::filesystem::path(path), std::ios::binary);
+	if (!in)
+	{
+		if (error != nullptr) { *error = "cannot open file: " + displayPath; }
+		return nullptr;
+	}
+	return loadFromOpenedFile(in, displayPath, error);
+#else
+	std::string utf8Path;
+	if (!encodeWidePath(path, utf8Path))
+	{
+		if (error != nullptr) { *error = "cannot open file: <path is not valid Unicode>"; }
+		return nullptr;
+	}
+	std::ifstream in(utf8Path, std::ios::binary);
+	if (!in)
+	{
+		if (error != nullptr) { *error = "cannot open file: " + utf8Path; }
+		return nullptr;
+	}
+	return loadFromOpenedFile(in, utf8Path, error);
+#endif
 }
 
 }  // namespace lmms::nam
