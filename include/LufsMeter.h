@@ -249,8 +249,8 @@ private:
 	bool shortTermRelativeGate(float* threshold) const;
 	float shortTermSpreadAbove(float threshold) const;
 	//! The first bin above @a threshold, at or before @a lastIndex, where the running
-	//! short-term window count exceeds (@a strictly) or reaches @a target; -1 if none.
-	int shortTermBinAtCount(float threshold, std::uint64_t target, bool strictly, int lastIndex) const;
+	//! short-term window count reaches @a target; -1 if none.
+	int shortTermBinAtCount(float threshold, std::uint64_t target, int lastIndex) const;
 	float gatedLoudness() const;
 
 	//! +6 dB is 1.41^2; the weight is applied squared on the energy domain.

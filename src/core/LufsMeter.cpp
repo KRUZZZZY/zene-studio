@@ -420,32 +420,36 @@ float LufsMeter::shortTermSpreadAbove(float threshold) const
 
 	// Percentiles by COUNT, not by energy: LRA is a spread of LEVELS, so every
 	// surviving window weighs the same regardless of how loud it is.
-	const std::uint64_t lowTarget =
-		static_cast<std::uint64_t>(0.10 * static_cast<double>(surviving));
-	const std::uint64_t highTarget =
-		static_cast<std::uint64_t>(0.95 * static_cast<double>(surviving));
+	// Nearest-rank targets, ceil(p * surviving), in integer arithmetic so a
+	// mathematically exact multiple (95 of 100) cannot drift up to the next
+	// window through floating-point rounding: ceil(10%) is (n + 9) / 10 and
+	// ceil(95%) is (19n + 19) / 20. Both ranks are at least 1, so with a
+	// single surviving window both percentiles are that window. Flooring
+	// instead picks the 9th of 10 windows for the 95th percentile - and,
+	// with the old strictly-greater low scan, the 2nd for the 10th.
+	const std::uint64_t lowTarget = (surviving + 9) / 10;
+	const std::uint64_t highTarget = (19 * surviving + 19) / 20;
 
 	// The high percentile first: the low one must be found at or before it (one
 	// scan used to stop at the high bin, so a low bin past it never counted).
-	const int high = shortTermBinAtCount(threshold, highTarget, false, LastBinIndex);
+	const int high = shortTermBinAtCount(threshold, highTarget, LastBinIndex);
 	if (high < 0) { return MinusInfinity; }
-	const int low = shortTermBinAtCount(threshold, lowTarget, true, high);
+	const int low = shortTermBinAtCount(threshold, lowTarget, high);
 	if (low < 0) { return MinusInfinity; }
 	return binLoudness(high) - binLoudness(low);
 }
 
-int LufsMeter::shortTermBinAtCount(float threshold, std::uint64_t target, bool strictly,
-	int lastIndex) const
+int LufsMeter::shortTermBinAtCount(float threshold, std::uint64_t target, int lastIndex) const
 {
 	std::uint64_t seen = 0;
 	for (int index = 1; index <= lastIndex; ++index)
 	{
-		// An empty bin is never a percentile: with one surviving window the high
-		// target is 0, and the first bin past the gate would otherwise answer.
+		// An empty bin is never a percentile: it holds no window, so the
+		// running count cannot reach the (at least 1) target inside it.
 		const GatingBin& bin = m_shortTerm[index];
 		if (bin.count == 0 || binLoudness(index) <= threshold) { continue; }
 		seen += bin.count;
-		if (strictly ? seen > target : seen >= target) { return index; }
+		if (seen >= target) { return index; }
 	}
 	return -1;
 }
