@@ -575,7 +575,9 @@ void MidiAlsaSeq::applyPortMode( MidiPort * _port )
 	// determine port-capabilities
 	auto caps = std::array<unsigned int, 2>{};
 
-	switch( _port->mode() )
+	// capabilityMode(): mode() widened by a controller's LED-feedback output request
+	// (cluster 5137), so feedback never has to rewrite the port's mode to get an output side.
+	switch( _port->capabilityMode() )
 	{
 		case MidiPort::Mode::Duplex:
 			caps[1] |= SND_SEQ_PORT_CAP_READ |

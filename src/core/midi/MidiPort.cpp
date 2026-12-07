@@ -168,6 +168,37 @@ void MidiPort::setMode( Mode mode )
 
 
 
+void MidiPort::setFeedbackWriteEnabled( bool enabled )
+{
+	if( enabled && !m_feedbackOutputRequested.exchange( true, std::memory_order_acq_rel ) )
+	{
+		// ONCE per port, not per toggle: the client sizes the port's capabilities
+		// from capabilityMode(), which the flag above has just widened. The mode,
+		// the channels and the subscriptions are not touched.
+		m_midiClient->applyPortMode( this );
+	}
+	m_feedbackWrite.store( enabled, std::memory_order_release );
+}
+
+
+
+
+bool MidiPort::writeFeedback( const MidiEvent& event, const TimePos& time )
+{
+	// Same measurement as processOutEvent(): offered at the boundary this port
+	// is, written only when the client was handed the event. Relaxed counters,
+	// one acquire load: nothing here allocates, locks or logs.
+	m_outputEventsOffered.fetch_add( 1, std::memory_order_relaxed );
+	if( !m_feedbackWrite.load( std::memory_order_acquire ) ) { return false; }
+
+	m_midiClient->processOutEventAt( event, time, this, 0 );
+	m_outputEventsWritten.fetch_add( 1, std::memory_order_relaxed );
+	return true;
+}
+
+
+
+
 void MidiPort::processInEvent( const MidiEvent& event, const TimePos& time )
 {
 	// mask event

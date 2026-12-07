@@ -134,7 +134,7 @@ public:
 	{
 		Off,
 		AfterSettingsRead, //!< processInEvent(), right after it read the shared settings
-		FeedbackEnable,    //!< setFeedbackEnabled(true), before the port is touched
+		FeedbackEnable,    //!< setFeedbackEnabled(true), before the port's feedback gate opens
 	};
 	static void armTestSeam( SeamPoint point );
 	static void releaseTestSeam();
@@ -239,6 +239,9 @@ private:
 	 *  MIDI input thread makes. Returns the captured flag that resulted. */
 	bool softTakeoverCapturedBy(std::uint8_t raw);
 
+	/*! Loads (and consumes) the 'feedbackoutputchannelbefore' attribute a project
+	 *  saved before feedback stopped borrowing the port carries; see the .cpp. */
+	void releaseLegacyFeedbackBorrow(const QDomElement& element);
 
 	MidiPort m_midiPort;
 
@@ -270,20 +273,6 @@ private:
 	 *  are one store, so the two threads can never judge the gate against a
 	 *  point it was not armed for. */
 	std::atomic<std::uint64_t> m_settings;
-
-	/*! What feedback BORROWED from the port, so disabling it can give the port
-	 *  back. Enabling feedback on an input-only control moves the port to
-	 *  Duplex and points its output channel at this control's channel, because
-	 *  a port that cannot output cannot carry the write (MidiController.cpp).
-	 *  Both are settings MidiPort::saveSettings persists, so leaving them
-	 *  behind would hand the user a port exposed as an output, on a channel
-	 *  they never chose - and save that. Only what feedback actually changed
-	 *  is recorded, and restored: a control that was already Duplex on a
-	 *  channel of its own is left alone. */
-	MidiPort::Mode m_modeBeforeFeedback = MidiPort::Mode::Disabled;
-	int m_outputChannelBeforeFeedback = 0;
-	bool m_tookOverPortMode = false;
-	bool m_tookOverPortChannel = false;
 
 	friend class gui::ControllerConnectionDialog;
 	friend class AutoDetectMidiController;

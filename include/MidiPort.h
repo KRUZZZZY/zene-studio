@@ -113,14 +113,58 @@ public:
 
 	void setMode( Mode mode );
 
+	// ONE load each: two calls to mode() could straddle a setMode() on the control
+	// thread and judge a mode that never existed (cluster 5137).
 	bool isInputEnabled() const
 	{
-		return mode() == Mode::Input || mode() == Mode::Duplex;
+		const Mode current = mode();
+		return current == Mode::Input || current == Mode::Duplex;
 	}
 
 	bool isOutputEnabled() const
 	{
-		return mode() == Mode::Output || mode() == Mode::Duplex;
+		const Mode current = mode();
+		return current == Mode::Output || current == Mode::Duplex;
+	}
+
+	/*! LED feedback's own write path (cluster 5137). A controller's feedback used
+	 *  to move the port to Duplex and point its output channel at the control's
+	 *  channel, then give both back: the control thread rewrote mode() under the
+	 *  MIDI input thread's gates, and the client's subscriptions with it. Now the
+	 *  feedback write does not depend on mode() or the output channel at all: it
+	 *  is gated on this port's own atomic flag, and the mode, channels and
+	 *  subscriptions are never touched by a feedback toggle.
+	 *
+	 *  setFeedbackWriteEnabled() is the flag; the first enable also asks the
+	 *  client ONCE for an output capability (requestFeedbackOutput()), because a
+	 *  client such as ALSA needs an output port to exist for the write to leave -
+	 *  and a toggle after that costs one atomic store. */
+	void setFeedbackWriteEnabled( bool enabled );
+	bool feedbackWriteEnabled() const
+	{
+		return m_feedbackWrite.load( std::memory_order_acquire );
+	}
+
+	/*! Hands \a event to the client when the feedback flag is on. Counted as
+	 *  offered either way (see outputEventsOffered()) and as written only when it
+	 *  reached the client. Returns whether it was written. No lock, allocation or
+	 *  log: callable from the MIDI input thread. */
+	bool writeFeedback( const MidiEvent& event, const TimePos& time = TimePos() );
+
+	/*! Whether the CLIENT should give this port an output side: the mode says
+	 *  so, or feedback asked for one. The mode itself is untouched by the
+	 *  request. Backends size a port's capabilities from this, not from mode(). */
+	bool isOutputCapable() const
+	{
+		return isOutputEnabled() || m_feedbackOutputRequested.load( std::memory_order_acquire );
+	}
+
+	//! mode() widened by a feedback output request: Input becomes Duplex, Disabled becomes Output.
+	Mode capabilityMode() const
+	{
+		const Mode current = mode();
+		if( !m_feedbackOutputRequested.load( std::memory_order_acquire ) ) { return current; }
+		return ( current == Mode::Input || current == Mode::Duplex ) ? Mode::Duplex : Mode::Output;
 	}
 
 	/*! Output accounting, written on whatever thread calls processOutEvent()
@@ -222,11 +266,16 @@ private:
 	MidiEventProcessor* m_midiEventProcessor;
 
 	/*! The port's mode, as ONE lock-free atomic word: the control thread changes
-	 *  it (setMode(), and a controller's feedback toggle moving the port to
-	 *  Duplex and back) while the thread that delivers a MIDI event reads it -
+	 *  it (setMode()) while the thread that delivers a MIDI event reads it -
 	 *  MidiPort::processInEvent's input gate and processOutEvent's output gate.
-	 *  A plain Mode here was a C++ data race (cluster 5137). */
+	 *  A plain Mode here was a C++ data race (cluster 5137). A controller's
+	 *  feedback toggle no longer writes it at all (see setFeedbackWriteEnabled). */
 	std::atomic<int> m_mode;
+
+	//! The feedback write gate and the once-only output-capability request (see
+	//! setFeedbackWriteEnabled()). Independent of m_mode.
+	std::atomic<bool> m_feedbackWrite{false};
+	std::atomic<bool> m_feedbackOutputRequested{false};
 
 	IntModel m_inputChannelModel;
 	IntModel m_outputChannelModel;

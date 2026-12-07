@@ -130,7 +130,7 @@ void MidiApple::applyPortMode( MidiPort* port )
 		}
 	}
 	
-	if( !port->isOutputEnabled() )
+	if( !port->isOutputCapable() )
 	{
 		for( SubMap::Iterator it = m_outputSubs.begin(); it != m_outputSubs.end(); ++it )
 		{

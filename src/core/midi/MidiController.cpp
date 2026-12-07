@@ -282,55 +282,27 @@ void MidiController::setFeedbackEnabled(bool enabled)
 {
 	if (!enabled)
 	{
-		// Publish "off" FIRST: from here on no event hands a write to a port that
-		// is about to stop being an output.
+		// Publish "off" in the settings word, then close the port's own feedback
+		// gate. The port's mode, channels and subscriptions are NOT touched either
+		// way: a toggle used to move the port to Duplex and back while the MIDI
+		// input thread read its mode (cluster 5137), so the toggle now owns two
+		// atomic words and nothing else. An event already past its settings read
+		// can still reach sendFeedback(); the closed gate makes that write a no-op.
 		rewriteSettings([](const Settings& current)
 		{
 			Settings next = current;
 			next.feedbackEnabled = false;
 			return next;
 		});
-		// Give back exactly what enabling feedback borrowed, so an input-only
-		// control does not stay exposed as an output on a channel the user
-		// never chose - and does not save those settings.
-		if (m_tookOverPortMode)
-		{
-			m_midiPort.setMode(m_modeBeforeFeedback);
-			m_tookOverPortMode = false;
-		}
-		if (m_tookOverPortChannel)
-		{
-			m_midiPort.setOutputChannel(m_outputChannelBeforeFeedback);
-			m_tookOverPortChannel = false;
-		}
+		m_midiPort.setFeedbackWriteEnabled(false);
 		return;
 	}
 
-	// A port that is not output-enabled cannot carry the write, and
-	// MidiPort::processOutEvent gates on the port's output CHANNEL: a feedback
-	// event written on the channel this control transmits on would be filtered
-	// out as "not the channel the user selected" against any other setting. So
-	// point the output channel at the channel this control receives on, which is
-	// the channel the hardware listens to for its own control's lamp.
 	reachTestSeam(SeamPoint::FeedbackEnable);
-	if (!m_midiPort.isOutputEnabled())
-	{
-		// Remember it only if feedback is the one doing it: a port the user
-		// already made Duplex is not theirs to have undone.
-		m_modeBeforeFeedback = m_midiPort.mode();
-		m_tookOverPortMode = true;
-		m_midiPort.setMode(MidiPort::Mode::Duplex);
-	}
-	if (m_midiPort.inputChannel() > 0 && m_midiPort.outputChannel() != m_midiPort.inputChannel())
-	{
-		m_outputChannelBeforeFeedback = m_midiPort.outputChannel();
-		m_tookOverPortChannel = true;
-		m_midiPort.setOutputChannel(m_midiPort.inputChannel());
-	}
-
-	// Publish "on" LAST, once the port can carry the write: an event that sees
-	// feedback on can always be honoured, so no lamp update is lost between the
-	// flag and the port it needs (cluster 5137).
+	// Open the port's feedback gate (and, the first time, ask the client for an
+	// output side) BEFORE publishing "on": an event that sees feedback on can then
+	// always be honoured, so no lamp update is lost between the flag and the gate.
+	m_midiPort.setFeedbackWriteEnabled(true);
 	rewriteSettings([](const Settings& current)
 	{
 		Settings next = current;
@@ -351,10 +323,14 @@ bool MidiController::sendFeedback()
 	if (controller < 0) { return false; }  // nothing is bound to a controller number
 
 	// "MIDI chX ctrlY" is a 1-based channel; a MidiEvent carries the wire
-	// channel, so it is one lower. realOutputChannel() is the same byte for a
-	// port whose output channel was pointed at this control's channel above.
-	const int channel = m_midiPort.realOutputChannel();
-	processOutEvent(MidiEvent(MidiControlChange, channel, controller, feedbackByte()),
+	// channel, so it is one lower. The hardware listens on the channel this
+	// control receives on for its own lamp; an omni control (input channel 0)
+	// has no such channel, so it falls back to the port's output channel. The
+	// channel is chosen here and carried by the event, so the port's output
+	// channel is never rewritten for it.
+	const int inputChannel = m_midiPort.inputChannel();
+	const int channel = inputChannel > 0 ? inputChannel - 1 : m_midiPort.realOutputChannel();
+	m_midiPort.writeFeedback(MidiEvent(MidiControlChange, channel, controller, feedbackByte()),
 		TimePos());
 
 	// The event was handed to the port. Whether it then reached the client is
@@ -389,21 +365,26 @@ void MidiController::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	// control-change - the one thing soft takeover exists to prevent.
 	_this.setAttribute("softtakeovertarget", QString::number(settings.softTakeoverTarget, 'f', 6));
 	_this.setAttribute("feedback", settings.feedbackEnabled ? "1" : "0");
-	if (m_tookOverPortMode)
+}
+
+
+
+void MidiController::releaseLegacyFeedbackBorrow(const QDomElement& element)
+{
+	// Projects saved before feedback stopped borrowing the port carry what it had
+	// borrowed. The borrowed output channel was saved as the port's own, so it is
+	// given back HERE, once, if the port still holds exactly the borrowed value (a
+	// channel the user changed since is theirs and stays). The borrowed MODE was
+	// never persisted - MidiPort saves its readable/writable models, which the
+	// borrow did not touch - so there is nothing to give back for it, and the
+	// attribute is simply not carried forward: saveSettings no longer writes either.
+	if (!element.hasAttribute("feedbackoutputchannelbefore")) { return; }
+	bool valid = false;
+	const int channel = element.attribute("feedbackoutputchannelbefore").toInt(&valid);
+	if (valid && channel >= 0 && channel <= MidiChannelCount
+		&& m_midiPort.inputChannel() > 0 && m_midiPort.outputChannel() == m_midiPort.inputChannel())
 	{
-		_this.setAttribute("feedbackmodebefore", QString::number(static_cast<int>(m_modeBeforeFeedback)));
-	}
-	else
-	{
-		_this.removeAttribute("feedbackmodebefore");
-	}
-	if (m_tookOverPortChannel)
-	{
-		_this.setAttribute("feedbackoutputchannelbefore", QString::number(m_outputChannelBeforeFeedback));
-	}
-	else
-	{
-		_this.removeAttribute("feedbackoutputchannelbefore");
+		m_midiPort.setOutputChannel(channel);
 	}
 }
 
@@ -430,29 +411,8 @@ void MidiController::loadSettings( const QDomElement & _this )
 		next.feedbackEnabled = feedback;
 		return next;
 	});
-	m_tookOverPortMode = false;
-	if (_this.hasAttribute("feedbackmodebefore"))
-	{
-		bool validMode = false;
-		const int mode = _this.attribute("feedbackmodebefore").toInt(&validMode);
-		if (validMode && mode >= static_cast<int>(MidiPort::Mode::Disabled)
-			&& mode <= static_cast<int>(MidiPort::Mode::Duplex))
-		{
-			m_modeBeforeFeedback = static_cast<MidiPort::Mode>(mode);
-			m_tookOverPortMode = true;
-		}
-	}
-	m_tookOverPortChannel = false;
-	if (_this.hasAttribute("feedbackoutputchannelbefore"))
-	{
-		bool validChannel = false;
-		const int channel = _this.attribute("feedbackoutputchannelbefore").toInt(&validChannel);
-		if (validChannel && channel >= 0 && channel <= MidiChannelCount)
-		{
-			m_outputChannelBeforeFeedback = channel;
-			m_tookOverPortChannel = true;
-		}
-	}
+	m_midiPort.setFeedbackWriteEnabled(feedback);
+	releaseLegacyFeedbackBorrow(_this);
 	updateName();
 }
 

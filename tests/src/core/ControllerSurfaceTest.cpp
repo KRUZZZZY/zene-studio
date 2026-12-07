@@ -332,13 +332,14 @@ private slots:
 		QVERIFY(controller->softTakeoverCaptured());
 	}
 
-	/*! LED feedback borrows the port: an input-only control is moved to Duplex
- *  with its output channel pointed at this control's channel, because a
- *  port that cannot output cannot carry the write. Turning feedback off
- *  must GIVE THE PORT BACK - a control the user only ever listens to must
- *  not stay exposed as an output, on a channel the user never chose, and
- *  those are exactly the settings MidiPort::saveSettings writes out. */
-	void DisablingFeedbackGivesThePortBack()
+	/*! LED feedback does not touch the port. It used to borrow it - an input-only
+	 *  control was moved to Duplex with its output channel pointed at this
+	 *  control's channel, and both were given back on disable - which rewrote the
+	 *  port's mode on the control thread while the MIDI input thread read it
+	 *  (cluster 5137). The feedback write now has its own gate on the port, so
+	 *  neither the mode nor the channel is ever changed, in either direction, and
+	 *  a control the user only listens to is never exposed as an output. */
+	void FeedbackNeverChangesThePortModeOrChannel()
 	{
 		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
 			QStringLiteral("Surface Feedback Port Restore Knob"));
@@ -347,22 +348,23 @@ private slots:
 		QVERIFY(controller != nullptr);
 		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
 
-		// What the port looked like before feedback touched it.
 		const MidiPort::Mode modeBefore = controller->midiPort().mode();
 		const int channelBefore = controller->midiPort().outputChannel();
+		QVERIFY(channelBefore != controller->midiPort().inputChannel());
 
 		controller->setFeedbackEnabled(true);
 		QVERIFY(controller->feedbackEnabled());
-		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
-		QCOMPARE(controller->midiPort().outputChannel(), controller->midiPort().inputChannel());
+		QVERIFY(controller->midiPort().mode() == modeBefore);
+		QCOMPARE(controller->midiPort().outputChannel(), channelBefore);
+		// ... and the lamp write still left the port, on the control's own channel.
+		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(1));
 
 		controller->setFeedbackEnabled(false);
 		QVERIFY(!controller->feedbackEnabled());
-		QCOMPARE(controller->midiPort().mode(), modeBefore);
+		QVERIFY(controller->midiPort().mode() == modeBefore);
 		QCOMPARE(controller->midiPort().outputChannel(), channelBefore);
 
-		// And a control that was already Duplex on a channel of its own is
-		// left alone by feedback: only what feedback itself changed is undone.
+		// A port the user made Duplex on a channel of its own is left alone too.
 		controller->midiPort().setMode(MidiPort::Mode::Duplex);
 		controller->midiPort().setOutputChannel(3);
 		controller->setFeedbackEnabled(true);
@@ -422,18 +424,12 @@ private slots:
 		QCOMPARE(moved.count(), 1);
 	}
 
-	/*! The feedback flag and the port it borrows are one decision: enabling
-	 *  feedback moves the port to Duplex and points its output channel at this
-	 *  control's channel, and only then may an event see "feedback on". This is
-	 *  the interleaving the two-step publication allowed: the flag was stored
-	 *  first, so an event landing inside the toggle read "on" while the port was
-	 *  still an INPUT and handed its write to a port that dropped it - the lamp
-	 *  went stale, and that event read the port's mode across threads with
-	 *  nothing synchronising it.
-	 *
-	 *  The interleaving is exact: the toggle parks on the seam before it touches
-	 *  the port, and the event runs while it is parked. */
-	void FeedbackIsNotVisibleToAnEventUntilThePortCanCarryIt()
+	/*! The feedback flag and the port's feedback gate are one decision: the
+	 *  toggle opens the gate and only then publishes "on", so an event can never
+	 *  see feedback on while the port would drop the write. The interleaving is
+	 *  exact: the toggle parks on the seam before it does anything, and the event
+	 *  runs while it is parked. The port keeps its mode throughout. */
+	void FeedbackIsNotVisibleToAnEventUntilItIsPublished()
 	{
 		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
 			QStringLiteral("Surface Interleave Feedback Knob"));
@@ -441,6 +437,7 @@ private slots:
 		MidiController* controller = bindThroughMidiLearn(&knob, 4, 41);
 		QVERIFY(controller != nullptr);
 		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		const int channelBefore = controller->midiPort().outputChannel();
 		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
 		const quint64 writtenBefore = controller->midiPort().outputEventsWritten();
 
@@ -449,8 +446,7 @@ private slots:
 		const bool parked = waitForTestSeam();
 
 		// The event that lands inside the toggle. Feedback has not been published
-		// yet, so this event writes nothing rather than handing a write to a port
-		// that cannot carry it.
+		// yet, so this event offers nothing.
 		controller->midiPort().processInEvent(makeCc(4, 41, 90), TimePos());
 		const quint64 offeredDuring = controller->midiPort().outputEventsOffered();
 
@@ -460,8 +456,8 @@ private slots:
 		QVERIFY(parked);
 		QCOMPARE(offeredDuring, offeredBefore);
 		QVERIFY(controller->feedbackEnabled());
-		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
-		QCOMPARE(controller->midiPort().outputChannel(), controller->midiPort().inputChannel());
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QCOMPARE(controller->midiPort().outputChannel(), channelBefore);
 
 		// Negative control: once the toggle has published, a control-change DOES
 		// write back, and the count is the two writes that exist - the toggle's
@@ -470,6 +466,149 @@ private slots:
 		controller->midiPort().processInEvent(makeCc(4, 41, 30), TimePos());
 		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 2);
 		QCOMPARE(controller->midiPort().outputEventsWritten(), writtenBefore + 2);
+	}
+
+	/*! The reverse interleaving, and the one the shared port mode raced on: an
+	 *  event is in flight having read feedback ON, and the control thread turns
+	 *  feedback OFF. The toggle must not change the port's mode, subscriptions
+	 *  or input side - the event's own input path reads them - and the event's
+	 *  late write meets a closed gate: offered, not written. */
+	void FeedbackToggledOffDuringAnEventLeavesThePortAlone()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Interleave Feedback Off Knob"));
+
+		MidiController* controller = bindThroughMidiLearn(&knob, 5, 42);
+		QVERIFY(controller != nullptr);
+		controller->midiPort().subscribeReadablePort(QStringLiteral("surface-5137-in"));
+		const MidiPort::Map portsBefore = controller->midiPort().readablePorts();
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
+		const quint64 writtenBefore = controller->midiPort().outputEventsWritten();
+		QSignalSpy moved(controller, SIGNAL(valueChanged()));
+
+		MidiController::armTestSeam(MidiController::SeamPoint::AfterSettingsRead);
+		std::thread inputThread([controller]() {
+			controller->midiPort().processInEvent(makeCc(5, 42, 100), TimePos());
+		});
+		const bool parked = waitForTestSeam();
+
+		controller->setFeedbackEnabled(false);
+		const bool modeDuring = controller->midiPort().mode() == MidiPort::Mode::Input;
+		const bool inputDuring = controller->midiPort().isInputEnabled();
+		MidiController::releaseTestSeam();
+		inputThread.join();
+
+		QVERIFY(parked);
+		QVERIFY2(modeDuring, "turning feedback off moved the port's mode under an event in flight");
+		QVERIFY(inputDuring);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QVERIFY(controller->midiPort().readablePorts() == portsBefore);
+		QVERIFY(!controller->feedbackEnabled());
+		// The in-flight event was delivered, and its late write met the closed gate.
+		QCOMPARE(moved.count(), 1);
+		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 1);
+		QCOMPARE(controller->midiPort().outputEventsWritten(), writtenBefore);
+		// Input still flows afterwards.
+		controller->midiPort().processInEvent(makeCc(5, 42, 20), TimePos());
+		QCOMPARE(moved.count(), 2);
+	}
+
+	/*! The feedback setting is shared with the MIDI input thread: processInEvent
+	 *  runs on whatever thread the event arrived on (MidiAlsaSeq::run,
+	 *  MidiClientRaw::processParsedEvent, the WinMM and Apple input threads),
+	 *  while the setters run on the control thread - the GUI toggle, the
+	 *  controller.feedback / controller.soft_takeover commands, a mapping
+	 *  template. An event must therefore act on ONE read of the settings: the
+	 *  configuration it started with. Acting on a later read is not only a torn
+	 *  read of a field the other thread is writing, it makes the effect of a
+	 *  user's toggle depend on where in the event it landed.
+	 *
+	 *  The seam that makes that interleaving deterministic - no second thread,
+	 *  no sleep, no timing - is Controller::valueChanged(): it is emitted from
+	 *  inside processInEvent, and a DIRECT connection runs the slot right there,
+	 *  so the slot below is the control thread toggling feedback while this very
+	 *  event is in flight. */
+	void AnEventUsesTheFeedbackSettingItStartedWith()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Settings Snapshot Knob"));
+
+		MidiController* controller = bindThroughMidiLearn(&knob, 6, 22);
+		QVERIFY(controller != nullptr);
+
+		// Feedback on, so this event has a write to make.
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->feedbackEnabled());
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
+
+		bool flipped = false;
+		const QMetaObject::Connection connection = QObject::connect(controller,
+			&Controller::valueChanged, controller,
+			[controller, &flipped]()
+			{
+				if (flipped) { return; }
+				flipped = true;
+				controller->setFeedbackEnabled(false);
+			}, Qt::DirectConnection);
+
+		controller->midiPort().processInEvent(makeCc(6, 22, 100), TimePos());
+		QObject::disconnect(connection);
+
+		// The toggle really landed inside the event, and it really turned the
+		// setting off - so the assertion below is about which read the event
+		// used, not about a toggle that never happened.
+		QVERIFY(flipped);
+		QVERIFY(!controller->feedbackEnabled());
+
+		// The event offered its feedback write because feedback was ON when it
+		// started. The port's feedback gate is closed by the time the write gets
+		// there, so the event is OFFERED, not written: the counter that is
+		// asserted is the one taken before the port's own gate. A program that
+		// re-read the setting would have offered nothing.
+		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 1);
+	}
+
+	/*! The other direction, and the reason the test above is not "feedback is
+	 *  always on": an event that STARTED with feedback off must not pick the
+	 *  flag up half way through. The slot switches feedback on while the event
+	 *  is in flight; that switch writes the stored value itself - one offered
+	 *  event, the documented behaviour of enabling feedback - and the event
+	 *  under test must add nothing to it. */
+	void AnEventDoesNotPickUpFeedbackSwitchedOnMidEvent()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Settings Late Feedback Knob"));
+
+		MidiController* controller = bindThroughMidiLearn(&knob, 7, 23);
+		QVERIFY(controller != nullptr);
+		QVERIFY(!controller->feedbackEnabled());
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		const quint64 offeredBefore = controller->midiPort().outputEventsOffered();
+
+		bool flipped = false;
+		const QMetaObject::Connection connection = QObject::connect(controller,
+			&Controller::valueChanged, controller,
+			[controller, &flipped]()
+			{
+				if (flipped) { return; }
+				flipped = true;
+				controller->setFeedbackEnabled(true);
+			}, Qt::DirectConnection);
+
+		controller->midiPort().processInEvent(makeCc(7, 23, 64), TimePos());
+		QObject::disconnect(connection);
+
+		QVERIFY(flipped);
+		QVERIFY(controller->feedbackEnabled());
+
+		// Exactly the one write enabling feedback makes; the event itself wrote
+		// nothing, because feedback was off when it started.
+		QCOMPARE(controller->midiPort().outputEventsOffered(), offeredBefore + 1);
 	}
 
 	/*! The soft-takeover target is project state: a project saved with takeover
@@ -555,14 +694,14 @@ private slots:
 		QCOMPARE(controller->midiPort().outputEventsOffered(), quint64(0));
 		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(0));
 
-		// Enabling it writes the stored value straight back - and it moves the
-		// port to Duplex with its output channel pointed at the channel this
-		// control transmits on, or MidiPort::processOutEvent would filter the
-		// write out against a different output channel.
+		// Enabling it writes the stored value straight back - through the port's
+		// own feedback gate, so the port stays the INPUT port and keeps its
+		// output channel (cluster 5137: it used to be moved to Duplex).
+		const int outputChannelBefore = controller->midiPort().outputChannel();
 		controller->setFeedbackEnabled(true);
 		QVERIFY(controller->feedbackEnabled());
-		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
-		QCOMPARE(controller->midiPort().outputChannel(), controller->midiPort().inputChannel());
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QCOMPARE(controller->midiPort().outputChannel(), outputChannelBefore);
 		QCOMPARE(controller->midiPort().outputEventsOffered(), quint64(1));
 		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(1));
 
@@ -641,7 +780,8 @@ private slots:
 		QCOMPARE(rebound->midiPort().inputController(), 30);
 		QVERIFY(rebound->softTakeoverEnabled());
 		QVERIFY(rebound->feedbackEnabled());
-		QVERIFY(rebound->midiPort().mode() == MidiPort::Mode::Duplex);
+		// Feedback is carried by the port's own gate, not by a mode change.
+		QVERIFY(rebound->midiPort().mode() == MidiPort::Mode::Input);
 		// The re-bound control drives the model on the synthetic CC. Soft takeover
 		// is armed at the model's 0.25, so the FIRST CC alone must not move it:
 		// there is no observed crossing yet. See

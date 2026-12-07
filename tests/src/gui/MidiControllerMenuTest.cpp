@@ -166,23 +166,57 @@ private slots:
 		original.midiPort().setOutputChannel(3);
 		QCOMPARE(original.midiPort().mode(), MidiPort::Mode::Input);
 
+		// Cluster 5137: feedback no longer borrows the port, so the user's own
+		// settings are what is saved and what comes back.
 		original.setFeedbackEnabled(true);
-		QCOMPARE(original.midiPort().mode(), MidiPort::Mode::Duplex);
-		QCOMPARE(original.midiPort().outputChannel(), 7);
+		QCOMPARE(original.midiPort().mode(), MidiPort::Mode::Input);
+		QCOMPARE(original.midiPort().outputChannel(), 3);
 
 		QDomDocument document;
 		QDomElement settings = document.createElement(QStringLiteral("controller"));
 		document.appendChild(settings);
 		original.saveSettings(document, settings);
+		QVERIFY(!settings.hasAttribute(QStringLiteral("feedbackoutputchannelbefore")));
 
 		MidiController reloaded(Engine::getSong());
 		reloaded.loadSettings(settings);
 		QVERIFY(reloaded.feedbackEnabled());
-		QCOMPARE(reloaded.midiPort().outputChannel(), 7);
+		QCOMPARE(reloaded.midiPort().mode(), MidiPort::Mode::Input);
+		QCOMPARE(reloaded.midiPort().outputChannel(), 3);
 
 		reloaded.setFeedbackEnabled(false);
 		QCOMPARE(reloaded.midiPort().mode(), MidiPort::Mode::Input);
 		QCOMPARE(reloaded.midiPort().outputChannel(), 3);
+	}
+
+	//! A project saved by the borrowing design carries the output channel feedback
+	//! had pointed at the input channel, and what it replaced: it loads back as the
+	//! channel the user chose, and a channel edited since is left alone.
+	void legacyFeedbackBorrowIsGivenBackOnLoad()
+	{
+		MidiController original(Engine::getSong());
+		original.midiPort().setInputChannel(7);
+		original.midiPort().setOutputChannel(3);
+		QDomDocument document;
+		QDomElement settings = document.createElement(QStringLiteral("controller"));
+		document.appendChild(settings);
+		original.saveSettings(document, settings);
+		// What the borrowing design saved: the borrowed channel as the port's own.
+		settings.setAttribute(QStringLiteral("feedback"), QStringLiteral("1"));
+		settings.setAttribute(QStringLiteral("outputchannel"), QStringLiteral("7"));
+		settings.setAttribute(QStringLiteral("feedbackmodebefore"), QStringLiteral("1"));
+		settings.setAttribute(QStringLiteral("feedbackoutputchannelbefore"), QStringLiteral("3"));
+
+		MidiController reloaded(Engine::getSong());
+		reloaded.loadSettings(settings);
+		QVERIFY(reloaded.feedbackEnabled());
+		QCOMPARE(reloaded.midiPort().outputChannel(), 3);
+		QCOMPARE(reloaded.midiPort().mode(), MidiPort::Mode::Input);
+
+		settings.setAttribute(QStringLiteral("outputchannel"), QStringLiteral("5"));
+		MidiController edited(Engine::getSong());
+		edited.loadSettings(settings);
+		QCOMPARE(edited.midiPort().outputChannel(), 5);
 	}
 
 	void destroyingNonMidiControllerDoesNotCallBackIntoIt()
