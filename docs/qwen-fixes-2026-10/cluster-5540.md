@@ -82,6 +82,8 @@ The round-1 and round-2 regressions are kept unchanged: `PluginNativeEditorTest`
   - With no resize handler the behaviour is the same as before (`set_size` only).
   - No control command was added.
   - The fixture's existing `CLAP_TEST_GAIN_REQUEST_RESIZE` and `_THREAD` behaviour is unchanged; the two earlier resize tests still pass.
+- Limits: this round adds no new limit. The only size check is round 2's `queueResize` (0 or more than INT_MAX is refused), and it is unchanged; whatever the window can hold is still decided by the window's own maximum (`windowCanHold`).
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable; the verdict is FIXED (REAL, see the evidence above).
 - Realtime: the off-main-thread path is still one `std::atomic<uint64_t>` store; it does not allocate, lock, wait or log. All new work runs on the main thread.
 - Round-2 review points:
   1. Thread contract: GUI and plug-in GUI calls run only on the main thread, and an asynchronous refusal reverts with `set_size(shown)`.
