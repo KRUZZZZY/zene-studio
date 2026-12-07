@@ -46,6 +46,7 @@
 #include "EffectChain.h"
 #include "Engine.h"
 #include "SampleBuffer.h"
+#include "SampleDecoder.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -349,6 +350,26 @@ private slots:
 		QVERIFY2(error.isEmpty(), qPrintable(QStringLiteral("loadImpulse threw at another rate: %1").arg(error)));
 		QVERIFY2(loaded, "a normal impulse at another valid rate did not load");
 		QCOMPARE(effect->impulsePath(), atOther);
+	}
+
+	void longImpulseOnlyDecodesAWindow()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const auto rate = Engine::audioEngine()->outputSampleRate();
+		const auto kept = static_cast<int>(ConvolutionReverbEffect::MaxSeconds * rate);
+		const QString path = dir.filePath(QStringLiteral("long-impulse.wav"));
+		QVERIFY(writeWav(path, static_cast<int>(rate), kept + static_cast<int>(rate)));
+
+		EffectChain chain{nullptr};
+		ConvolutionReverbEffect effect(&chain, nullptr);
+		SampleDecoder::resetDecodeCallCountsForTesting();
+		QVERIFY(effect.loadImpulse(path));
+		QCOMPARE(effect.impulsePath(), path);
+		QCOMPARE(effect.tailFrames(), kept + ConvolutionKernel::Partition);
+		const auto decodes = SampleDecoder::decodeCallCountsForTesting();
+		QCOMPARE(decodes.full, std::uint64_t{0});
+		QCOMPARE(decodes.limited, std::uint64_t{1});
 	}
 
 	//! Normalising a response so quiet that its gain exceeds the largest float must not make the kernel infinite:

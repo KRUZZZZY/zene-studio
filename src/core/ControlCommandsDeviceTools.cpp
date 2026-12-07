@@ -370,7 +370,8 @@ ControlResult impulseLoad(const QJsonObject& args)
 	if (effect == nullptr) { return error; }
 	const QString path = QFileInfo(args.value(QStringLiteral("path")).toString()).absoluteFilePath();
 	if (!QFileInfo::exists(path)) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no such file: %1").arg(path)); }
-	if (!SampleDecoder::decode(path))
+	// Validate the impulse's usable window. The plugin adds its resampler's lookahead on restore.
+	if (!SampleDecoder::decodePrefix(path, 5.0))
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("%1 is not an audio file this build reads").arg(path));
 	}

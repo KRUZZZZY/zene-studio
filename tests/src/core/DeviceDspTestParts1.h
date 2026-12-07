@@ -24,6 +24,8 @@
 
 // Complete fixture method definitions; included once after the fixture declaration.
 
+#include "SampleDecoder.h"
+
 void DeviceDspTest::initTestCase() {
 #ifdef LMMS_TEST_PLUGIN_DIR
 	qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);
@@ -436,14 +438,16 @@ void DeviceDspTest::theConvolutionReverbPlaysALoadedImpulse() {
 	QVERIFY(chainOf(1).latencyFrames() > 0);  // reported to delay compensation
 	QTemporaryDir dir;
 	const QString click = dir.filePath(QStringLiteral("click.wav"));
-	std::vector<qint16> samples(64, 0);
+	std::vector<qint16> samples(static_cast<std::size_t>(6 * rate()), 0);
 	samples[0] = 16384;
 	QVERIFY(writeWav(click, samples));
 	const QJsonObject device{{QStringLiteral("target"), ch(1)}, {QStringLiteral("plugin"), reverb}};
 	QJsonObject load = device;
 	load.insert(QStringLiteral("path"), click);
+	const auto fullDecodesBefore = SampleDecoder::decodeCallCountsForTesting().full;
 	const ControlResult loaded = run(QStringLiteral("plugin.impulse_load"), load);
 	QVERIFY2(loaded.ok, qPrintable(loaded.errorMessage));
+	QCOMPARE(SampleDecoder::decodeCallCountsForTesting().full, fullDecodesBefore);
 	long at = 0;
 	const SampleFrame peak = runBlocks(chainOf(1), sine(1000.0, 0.5f), 80, &at);
 	QVERIFY2(std::abs(peak[0] - 0.5f) < 0.03f, qPrintable(QString::number(peak[0])));

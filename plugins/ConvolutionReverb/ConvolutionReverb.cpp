@@ -35,6 +35,7 @@
 #include "Engine.h"
 #include "SampleBuffer.h"
 #include "SampleBufferResample.h"
+#include "SampleDecoder.h"
 #include "Song.h"
 #include "embed.h"
 #include "lmms_math.h"
@@ -67,7 +68,7 @@ namespace
 constexpr float kMaxRate = 192000.f;
 constexpr float kHallSeconds = 2.f;
 //! Source frames past the kept length that are resampled too, so the last kept frames see the filter's whole reach.
-constexpr std::size_t kFilterReach = 4096;
+constexpr std::uint32_t kFilterReach = 4096;
 
 //! A generated hall: decaying, slightly darkening, uncorrelated noise per side (-60 dB at its end).
 std::vector<float> generatedHall(float rate, std::uint32_t seed)
@@ -116,20 +117,13 @@ void normalise(std::vector<float>* left, std::vector<float>* right)
 //! Only the frames that can be kept are converted - a few more for the filter's reach - and a response so short
 //! that it would resample to nothing stays as it is: one frame, not silence. Returns nullptr when the resampler
 //! fails: it throws (std::bad_alloc included), returns nothing, or returns empty although frames were expected.
-std::shared_ptr<const SampleBuffer> atRate(const std::shared_ptr<const SampleBuffer>& decoded, float rate, std::size_t limit)
+std::shared_ptr<const SampleBuffer> atRate(const std::shared_ptr<const SampleBuffer>& decoded, float rate)
 {
-	const double ratio = static_cast<double>(decoded->sampleRate()) / static_cast<double>(rate);
-	const auto wanted = static_cast<std::size_t>(std::ceil(static_cast<double>(limit) * ratio)) + kFilterReach;
-	std::shared_ptr<const SampleBuffer> source = decoded;
-	if (decoded->size() > wanted)
-	{
-		source = std::make_shared<const SampleBuffer>(decoded->data(), wanted, decoded->sampleRate());
-	}
-	const auto expected = static_cast<std::size_t>(std::llround(static_cast<double>(source->size()) * rate / source->sampleRate()));
+	const auto expected = static_cast<std::size_t>(std::llround(static_cast<double>(decoded->size()) * rate / decoded->sampleRate()));
 	std::shared_ptr<const SampleBuffer> resampled;
 	try
 	{
-		resampled = resampleBuffer(source, static_cast<sample_rate_t>(rate));
+		resampled = resampleBuffer(decoded, static_cast<sample_rate_t>(rate));
 	}
 	catch (const std::exception&)
 	{
@@ -141,7 +135,7 @@ std::shared_ptr<const SampleBuffer> atRate(const std::shared_ptr<const SampleBuf
 	{
 		return resampled->sampleRate() == static_cast<sample_rate_t>(rate) ? resampled : nullptr;
 	}
-	if (expected == 0) { return source; }
+	if (expected == 0) { return decoded; }
 	return nullptr;
 }
 
@@ -260,9 +254,9 @@ bool ConvolutionReverbEffect::buildKernel(const QString& path, bool rateChanged)
 	}
 	else
 	{
-		const std::shared_ptr<const SampleBuffer> decoded = SampleBuffer::fromFile(path);
+		const std::shared_ptr<const SampleBuffer> decoded = loadSampleBufferPrefix(path, MaxSeconds, kFilterReach);
 		if (decoded == nullptr || decoded->size() == 0 || decoded->sampleRate() == 0) { return false; }
-		const std::shared_ptr<const SampleBuffer> impulse = atRate(decoded, rate, limit);
+		const std::shared_ptr<const SampleBuffer> impulse = atRate(decoded, rate);
 		if (impulse == nullptr) { return false; }
 		left = channelOf(*impulse, 0, limit);
 		right = channelOf(*impulse, 1, limit);

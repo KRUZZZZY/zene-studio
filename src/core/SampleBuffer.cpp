@@ -108,14 +108,17 @@ auto SampleBuffer::emptyBuffer() -> std::shared_ptr<const SampleBuffer>
 	return s_buffer;
 }
 
-std::shared_ptr<const SampleBuffer> SampleBuffer::fromFile(const QString& filePath)
+namespace {
+
+template<typename Decode>
+std::shared_ptr<const SampleBuffer> loadSampleBuffer(const QString& filePath, Decode decode)
 {
 	if (filePath.isEmpty()) { return SampleBuffer::emptyBuffer(); }
 
 	const auto absolutePath = PathUtil::toAbsolute(filePath);
 	const auto storedPath = PathUtil::toShortestRelative(filePath);
 
-	auto result = SampleDecoder::decode(absolutePath);
+	auto result = decode(absolutePath);
 
 	if (!result)
 	{
@@ -140,6 +143,21 @@ std::shared_ptr<const SampleBuffer> SampleBuffer::fromFile(const QString& filePa
 
 	auto& [data, sampleRate] = *result;
 	return std::make_shared<SampleBuffer>(std::move(data), sampleRate, storedPath);
+}
+
+} // namespace
+
+std::shared_ptr<const SampleBuffer> SampleBuffer::fromFile(const QString& filePath)
+{
+	return loadSampleBuffer(filePath, SampleDecoder::decode);
+}
+
+auto loadSampleBufferPrefix(const QString& path, double seconds, std::uint32_t lookaheadFrames)
+	-> std::shared_ptr<const SampleBuffer>
+{
+	return loadSampleBuffer(path, [seconds, lookaheadFrames](const QString& absolutePath) {
+		return SampleDecoder::decodePrefix(absolutePath, seconds, lookaheadFrames);
+	});
 }
 
 std::shared_ptr<const SampleBuffer> SampleBuffer::fromBase64(const QString& str, int sampleRate,

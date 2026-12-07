@@ -27,13 +27,17 @@
 
 #include <QString>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "SampleFrame.h"
+#include "lmms_export.h"
 
 namespace lmms {
+class SampleBuffer;
+
 class SampleDecoder
 {
 public:
@@ -52,7 +56,7 @@ public:
 	//! A leading window of a file plus the file's full length (Q050-048).
 	struct BoundedResult
 	{
-		//! At most maxSeconds * sampleRate leading frames; data.capacity() is bounded by the same figure.
+		//! At most ceil(maxSeconds * sampleRate) leading frames for decodeLimited().
 		Result window;
 		//! The whole file's length in frames: from the header where it carries one, else counted while
 		//! discarding the rest in small chunks (memory stays bounded either way).
@@ -60,9 +64,11 @@ public:
 	};
 
 	static auto decode(const QString& audioFile) -> std::optional<Result>;
-	//! Decodes only the first @a maxSeconds seconds (at the file's own rate) (same channel handling and decoder order as decode()) and
-	//! reports the full length. A synthesised DrumSynth file is produced whole, then cut.
+	//! Decodes the leading @a maxSeconds seconds and reports the full length.
 	static auto decodeLimited(const QString& audioFile, double maxSeconds) -> std::optional<BoundedResult>;
+	//! Decodes a leading window at the source rate, plus @a lookaheadFrames for filtering.
+	static auto decodePrefix(const QString& audioFile, double maxSeconds, std::uint32_t lookaheadFrames = 0)
+		-> std::optional<Result>;
 
 #ifdef LMMS_TESTING
 	struct DecodeCallCountsForTesting
@@ -93,6 +99,10 @@ public:
 
 	static auto supportedAudioTypes() -> const std::vector<AudioType>&;
 };
+
+//! A leading window with the same path and failure handling as SampleBuffer::fromFile().
+LMMS_EXPORT auto loadSampleBufferPrefix(const QString& path, double seconds, std::uint32_t lookaheadFrames)
+	-> std::shared_ptr<const SampleBuffer>;
 } // namespace lmms
 
 #endif // LMMS_SAMPLE_DECODER_H
