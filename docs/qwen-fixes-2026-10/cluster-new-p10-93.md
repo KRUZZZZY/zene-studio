@@ -169,6 +169,24 @@ for `src/core/CrashReporter.cpp`, `include/CrashReporter.h`,
   No control commands added; only the `crash.disable` description text
   changed, with its snapshot copy updated to match (JSON validated,
   EXIT=0).
+- Sibling commands in the files changed (`src/core/ControlCommandsCrashControl.cpp`,
+  `src/core/ControlReversibilityTableScanAndCrash.cpp`), each checked:
+  `crash.enable` - arms via `install()`, which now also saves the
+  pre-install dispositions; its already-armed refusal and
+  cannot-move-directory guard are unchanged, and its recorded inverse
+  (`crash.disable`) now restores those saved dispositions (text updated).
+  `crash.disable` - the changed command: uninstalls via `uninstall()`,
+  restoring the saved pre-install disposition per signal (default where
+  that was the prior one); its not-armed refusal, deletes-nothing rule
+  and recorded inverse (`crash.enable` with the pre-write directory)
+  are unchanged. `crash.list_reports` - read-only; it reports
+  `armed`/`installed` from the kernel dispositions and `isInstalled()`,
+  so a restored prior handler (or SIG_DFL) reads `armed=false` exactly
+  as the old SIG_DFL restore did - unaffected. `crash.acknowledge_report`,
+  `crash.discard_report`, `crash.upload_report` - operate only on the
+  report files/sentinel (acknowledge writes the offered marker, discard
+  deletes report+marker, upload refuses always with no network code);
+  none touches signal dispositions and none is affected by this fix.
 - ALREADY-FIXED / FALSE-POSITIVE item: not applicable - the verdict is
   FIXED on evidence from this branch (`src/core/CrashReporter.cpp`
   pre-fix install/uninstall quoted at the top; the RED run failing
