@@ -51,8 +51,8 @@ namespace
 
 constexpr int Channels = 2;
 
-// Look up an output by name, falling back to its fixed contract position.
-int outputIndexFor(const std::vector<std::string>& names, const char* wanted, int fallback)
+// The index of the output named \a wanted, or -1 when no output carries that name.
+int namedOutputIndex(const std::vector<std::string>& names, const char* wanted)
 {
 	for (size_t i = 0; i < names.size(); ++i)
 	{
@@ -61,11 +61,35 @@ int outputIndexFor(const std::vector<std::string>& names, const char* wanted, in
 			return static_cast<int>(i);
 		}
 	}
-	return fallback;
+	return -1;
+}
+
+// True, with the two stem indexes in \a firstStem and \a duplicateStem, when two
+// stems would read the same output.
+bool findDuplicateStemOutput(const std::array<int, NumStems>& stemOutput, int* firstStem,
+	int* duplicateStem)
+{
+	for (int s = 0; s < NumStems; ++s)
+	{
+		for (int t = 0; t < s; ++t)
+		{
+			if (stemOutput[static_cast<size_t>(t)] == stemOutput[static_cast<size_t>(s)])
+			{
+				*firstStem = t;
+				*duplicateStem = s;
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 /*! Where each stem is read from. Four named outputs: an output per stem, names
- *  winning over the fixed contract order. Owner decision 14: the public HTDemucs
+ *  winning over the fixed contract order. The names are resolved together: a named
+ *  output claims its stem first and an unnamed stem takes its contract position, and
+ *  when that would map two stems to one output (only `drums` named, at index 2, also
+ *  `other`'s contract position) the model is refused instead of writing one output
+ *  into two stems. Owner decision 14: the public HTDemucs
  *  exports ship ONE output, the stems stacked on axis 1 as [1, S, 2, T] in
  *  contract order (S >= 4; -1 is a dynamic dimension) - every stem is then read
  *  from output 0 at \a stemStride floats apart. tools/stem_split_cli.py accepts
@@ -88,12 +112,32 @@ bool resolveStemOutputs(Ort::Session& session, const std::vector<std::string>& o
 			"[1, %2, 2, T] output)").arg(outputNames.size()).arg(NumStems);
 		return false;
 	}
+	if (stacked)
+	{
+		for (int s = 0; s < NumStems; ++s)
+		{
+			(*stemOutput)[static_cast<size_t>(s)] = 0;
+		}
+		*stemStride = static_cast<std::ptrdiff_t>(Channels) * segment;
+		return true;
+	}
 	for (int s = 0; s < NumStems; ++s)
 	{
-		(*stemOutput)[static_cast<size_t>(s)] = stacked ? 0 : outputIndexFor(
-			outputNames, stemName(static_cast<Stem>(s)), s);
+		const int named = namedOutputIndex(outputNames, stemName(static_cast<Stem>(s)));
+		(*stemOutput)[static_cast<size_t>(s)] = named >= 0 ? named : s;
 	}
-	*stemStride = stacked ? static_cast<std::ptrdiff_t>(Channels) * segment : 0;
+	int firstStem = -1;
+	int duplicateStem = -1;
+	if (findDuplicateStemOutput(*stemOutput, &firstStem, &duplicateStem))
+	{
+		*error = QStringLiteral("Model outputs map two stems (%1 and %2) to the same output %3; "
+			"name the stem outputs so each stem maps to a different output")
+			.arg(QString::fromLatin1(stemName(static_cast<Stem>(firstStem))))
+			.arg(QString::fromLatin1(stemName(static_cast<Stem>(duplicateStem))))
+			.arg((*stemOutput)[static_cast<size_t>(duplicateStem)]);
+		return false;
+	}
+	*stemStride = 0;
 	return true;
 }
 

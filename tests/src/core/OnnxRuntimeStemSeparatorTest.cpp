@@ -77,6 +77,21 @@ void expectOutputLayoutRefused(const QString& fixture)
 	QVERIFY2(error.contains(QStringLiteral("float32 stereo block")), qPrintable(error));
 }
 
+// Runs a stub whose only named output is `drums`, at index 2: drums is selected by name
+// and the unnamed `other` stem falls back to its contract index 2, so resolving each
+// stem independently maps two stems to output 2. The loader must refuse the model
+// instead of writing that one output into both stems.
+void expectAmbiguousOutputNamesRefused(const QString& fixture)
+{
+	OnnxRuntimeStemSeparator separator(QStringLiteral(LMMS_TEST_DATA_DIR) + QStringLiteral("/") + fixture);
+	StemSet stems;
+	QString error;
+	const auto status = separator.separate(*makeSineMix(1), StemModelSampleRate, 16384, StemQuality::Standard,
+		[](float) { return true; }, stems, error);
+	QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Failed));
+	QVERIFY2(error.contains(QStringLiteral("same output")), qPrintable(error));
+}
+
 } // namespace
 
 class OnnxRuntimeStemSeparatorTest : public QObject
@@ -268,6 +283,40 @@ private slots:
 	{
 		// [1, 2, T] per stem as int64: the shape is right, the element type is not.
 		expectOutputLayoutRefused(QStringLiteral("stub-4stem-int64.onnx"));
+	}
+
+	void testPartialOutputNamesMappingTwoStemsToOneOutputAreRefused()
+	{
+		// Outputs are [out0, out1, drums, out3]: only `drums` is named, at index 2,
+		// which is also `other`'s contract-position fallback index.
+		expectAmbiguousOutputNamesRefused(QStringLiteral("stub-4stem-partial-names.onnx"));
+	}
+
+	void testPartialOutputNamesWithoutCollisionSeparate()
+	{
+		// Outputs are [drums, out1, out2, out3]: the one named output sits at its
+		// contract position, so the unnamed stems' fallbacks collide with nothing
+		// and the four gains still sum to the mix.
+		OnnxRuntimeStemSeparator separator(QStringLiteral(LMMS_TEST_DATA_DIR)
+			+ QStringLiteral("/stub-4stem-partial-names-ok.onnx"));
+		const auto mix = makeSineMix(1);
+		StemSet stems;
+		QString error;
+		const auto status = separator.separate(*mix, StemModelSampleRate, 16384, StemQuality::Standard,
+			[](float) { return true; }, stems, error);
+		QVERIFY2(status == StemSeparator::Status::Success, qPrintable(error));
+		for (int s = 0; s < NumStems; ++s)
+		{
+			QVERIFY(stems[static_cast<std::size_t>(s)] != nullptr);
+		}
+		float maxError = 0.0f;
+		for (std::size_t i = 0; i < mix->size(); i += 97)
+		{
+			float sum = 0.0f;
+			for (int s = 0; s < NumStems; ++s) { sum += stems[static_cast<std::size_t>(s)]->data()[i].left(); }
+			maxError = std::max(maxError, std::abs(sum - mix->data()[i].left()));
+		}
+		QVERIFY(maxError < 1.0e-4f);
 	}
 
 	void testCancelIsObserved()

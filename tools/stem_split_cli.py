@@ -196,6 +196,13 @@ def stem_block(outputs, out_index, stacked, stem):
 
 
 def resolve_output_indices(session):
+    """One output index per stem, in contract order.
+
+    A named output claims its stem; an unnamed stem takes its contract position.
+    Resolved independently those two rules can map two stems to one output (only
+    `drums` named, at index 2, which is also `other`'s contract position), so a
+    duplicate mapping is refused instead of writing one output into two stems.
+    This mirrors resolveStemOutputs() in the in-process C++ backend."""
     if is_stacked(session.get_outputs()):
         return list(range(len(STEM_NAMES)))
     names = [o.name for o in session.get_outputs()]
@@ -205,6 +212,13 @@ def resolve_output_indices(session):
             indices.append(names.index(stem))
         else:
             indices.append(position)
+    for stem_position, out_index in enumerate(indices):
+        if out_index in indices[:stem_position]:
+            first = indices.index(out_index)
+            raise ValueError(
+                f"model outputs map two stems ({STEM_NAMES[first]} and "
+                f"{STEM_NAMES[stem_position]}) to the same output {out_index}; "
+                "name the stem outputs so each stem maps to a different output")
     return indices
 
 

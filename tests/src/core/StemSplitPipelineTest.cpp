@@ -348,6 +348,23 @@ subprocess.Popen(
 		}
 	}
 
+	/*! The CLI resolves output names the same way as the in-process backend: this
+	 *  stub names only `drums`, at index 2, which is also `other`'s contract-position
+	 *  fallback index. Two stems would read output 2, so the CLI must refuse the
+	 *  model instead of writing that one output into both stems. */
+	void testPartialOutputNamesThroughCliAreRefused()
+	{
+		const QString model = QStringLiteral(LMMS_TEST_DATA_DIR)
+			+ QStringLiteral("/stub-4stem-partial-names.onnx");
+		ExternalProcessStemSeparator separator(QString(), QString(), model);
+		StemSet stems;
+		QString error;
+		const auto status = separator.separate(*makeSineMix(1), StemModelSampleRate, 16384,
+			StemQuality::Standard, [](float) { return true; }, stems, error);
+		QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Failed));
+		QVERIFY2(error.contains(QStringLiteral("same output")), qPrintable(error));
+	}
+
 	void testSeparatorCanBeCancelledMidRun()
 	{
 		ExternalProcessStemSeparator separator;

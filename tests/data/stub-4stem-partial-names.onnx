@@ -1,0 +1,40 @@
+lmms-stem-split-stub:£
+%
+mix
+	gain_out0out0mul_out0"Mul
+%
+mix
+	gain_out1out1mul_out1"Mul
+(
+mix
+
+gain_drumsdrums	mul_drums"Mul
+%
+mix
+	gain_out3out3mul_out3"Mulstub-4stem-partial-names*%ÍÌÌ>B	gain_out0*%š™™>B	gain_out1*%ÍÌL>B
+gain_drums*%ÍÌÌ=B	gain_out3Z
+mix
+
+
+
+Tb
+out0
+
+
+
+Tb
+out1
+
+
+
+Tb
+drums
+
+
+
+Tb
+out3
+
+
+
+TB

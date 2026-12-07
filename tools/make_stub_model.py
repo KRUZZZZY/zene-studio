@@ -25,6 +25,13 @@
 # and two broken layouts the loader must refuse (same gains, same element count):
 #      python3 tools/make_stub_model.py --transposed tests/data/stub-4stem-transposed.onnx
 #      python3 tools/make_stub_model.py --int64 tests/data/stub-4stem-int64.onnx
+# and four-output models where only one output is named `drums` (the rest are
+# out0..out3): --partial-names puts `drums` at index 2, where the unnamed
+# `other` stem's fixed-position fallback also lands, so the loader must refuse
+# it; --partial-names-ok puts `drums` at index 0 (its contract position), which
+# separates like the linear stub:
+#      python3 tools/make_stub_model.py --partial-names tests/data/stub-4stem-partial-names.onnx
+#      python3 tools/make_stub_model.py --partial-names-ok tests/data/stub-4stem-partial-names-ok.onnx
 
 import struct
 import sys
@@ -188,17 +195,49 @@ def build_layout_variant_model(kind, dim_param="T"):
             + field_bytes(8, field_varint(2, 17)))
 
 
+def build_partial_names_model(drums_at=2, dim_param="T"):
+    """Four outputs named out0..out3 except the one at index `drums_at`, which is
+    named `drums`; the linear stub's gains in output order. Names choose only
+    the named stem, so `drums_at=2` maps both drums (by name) and other (by its
+    contract-position fallback) to output 2 - the loader must refuse that
+    instead of writing the same block into two stems. `drums_at=0` (the name
+    at its contract position) collides with nothing and separates normally."""
+    outputs = [f"out{index}" for index in range(len(STEM_GAINS))]
+    outputs[drums_at] = "drums"
+    gains = [gain for _, gain in STEM_GAINS]
+    graph = b""
+    for output in outputs:
+        graph += field_bytes(1, node("Mul", ["mix", f"gain_{output}"], output, f"mul_{output}"))
+    graph += field_string(2, "stub-4stem-partial-names")
+    for output, gain in zip(outputs, gains):
+        graph += field_bytes(5, initializer(f"gain_{output}", [gain]))
+    graph += field_bytes(11, value_info("mix", dim_param=dim_param))
+    for output in outputs:
+        graph += field_bytes(12, value_info(output, dim_param=dim_param))
+    return (field_varint(1, 8)
+            + field_string(2, "lmms-stem-split-stub")
+            + field_bytes(7, graph)
+            + field_bytes(8, field_varint(2, 17)))
+
+
 def main():
     args = sys.argv[1:]
     stacked = "--stacked" in args
     variant = next((a[2:] for a in args if a in ("--transposed", "--int64")), None)
-    args = [a for a in args if a != "--stacked" and a not in ("--transposed", "--int64")]
+    partial = "--partial-names" in args
+    partial_ok = "--partial-names-ok" in args
+    drop = ("--stacked", "--transposed", "--int64", "--partial-names", "--partial-names-ok")
+    args = [a for a in args if a not in drop]
     if len(args) != 1:
         print(__doc__)
         sys.exit(2)
     path = args[0]
     if stacked:
         model = build_stacked_model()
+    elif partial_ok:
+        model = build_partial_names_model(drums_at=0)
+    elif partial:
+        model = build_partial_names_model()
     elif variant:
         model = build_layout_variant_model(variant)
     else:
