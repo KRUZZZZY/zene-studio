@@ -570,8 +570,11 @@ effect you can load in another DAW's plug-in list (<code>cmake --install</code> 
 names them <em>1 Amplifier Gain</em>, <em>2 BassBooster Gain</em> and <em>3 WaveShaper Drive</em>, and the read-only
 <em>Chain</em> parameter and the plug-in's program list both report the string
 <code>Amplifier &gt; BassBooster &gt; WaveShaper</code>. The saved plug-in state records the same chain and the stage
-values. The Rack is a separate bundle: it does not load Zene's own device modules and does not need Zene Studio to be
-running. It is a stereo-in, stereo-out effect. This first version has one fixed chain, not a rack editor; building a
+values, and when the host loads that state into a fresh instance - reopening the project in another DAW does
+exactly this - the Rack comes back with the saved chain, order and stage settings and renders as it did when
+the state was saved. A saved state that names any other chain or order is refused and leaves the settings
+unchanged; a value outside a stage's range is held at that range's end. The Rack is a separate bundle: it does not load Zene's own device modules and does not need Zene Studio to be
+running. It is a stereo-in, stereo-out effect. This version has one fixed chain, not a rack editor; building a
 chain in Zene Studio and transferring it to the plug-in is the next stage of the same feature.</p>
 
 <p>A VST3 or CLAP plug-in's own editor (Show plugin editor, or Open Editor in a device card's Actions menu; the agent command

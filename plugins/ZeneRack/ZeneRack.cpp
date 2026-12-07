@@ -38,8 +38,14 @@
  * read-only Chain parameter's string value, and the IUnitInfo program list
  * (and again in the saved component state).
  *
- * Stage 2 (host-state recall) and stage 3 (standalone project bridge) build on
- * this file; nothing here has to be undone for them.
+ * Stage 2 (Q050-267.2) adds host-state recall: setState() (and the editor
+ * controller's component/editor state entries, which hosts drive with the
+ * same stream) reads the saved text back into a fresh instance. The chain
+ * line must name the documented descriptor exactly - any other order or
+ * device set is refused without touching the current settings - and the
+ * stage values land in both the parameter objects a host reads back and the
+ * atomic shadows the audio thread uses. Stage 3 (standalone project bridge)
+ * builds on this file; nothing here has to be undone for it.
  */
 
 #include "pluginterfaces/base/ibstream.h"
@@ -48,6 +54,8 @@
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
+
+#include "ZeneRackState.h"
 
 #include <atomic>
 #include <cstdio>
@@ -97,12 +105,10 @@ static constexpr float kDriveMax = 8.0f;
 static constexpr double kBassFrequency = 100.0;
 static constexpr double kBassRatio = 2.0;
 
-static constexpr int32 kStateVersion = 1;
 static constexpr int32 kStateBufferSize = 256;
+static constexpr int32 kStateReadBufferSize = 512;
 
-//! One state line per parameter. Fixed text, no locale-sensitive formatting
-//! beyond %f, written off the audio thread only. Reading it back is stage 2.
-static const char kStateMagic[] = "ZENERACK-STATE";
+//! The format itself (magic, version, line grammar) is ZeneRackState.h.
 
 static_assert (std::atomic<float>::is_always_lock_free,
                "the Rack's parameter shadows must stay lock-free on every host platform");
@@ -159,6 +165,7 @@ public:
 
 	//--- IComponent -----------------------------------------------------
 	tresult PLUGIN_API setActive (TBool state) SMTG_OVERRIDE;
+	tresult PLUGIN_API setState (IBStream* state) SMTG_OVERRIDE;
 	tresult PLUGIN_API getState (IBStream* state) SMTG_OVERRIDE;
 
 	//--- IAudioProcessor ------------------------------------------------
@@ -173,6 +180,8 @@ public:
 	tresult PLUGIN_API setParamNormalized (ParamID tag, ParamValue value) SMTG_OVERRIDE;
 	tresult PLUGIN_API getParamStringByValue (ParamID tag, ParamValue valueNormalized,
 	                                          String128 string) SMTG_OVERRIDE;
+	tresult PLUGIN_API setComponentState (IBStream* state) SMTG_OVERRIDE;
+	tresult PLUGIN_API setEditorState (IBStream* state) SMTG_OVERRIDE;
 	tresult PLUGIN_API getEditorState (IBStream* state) SMTG_OVERRIDE { return getState (state); }
 
 private:
@@ -197,6 +206,10 @@ private:
 	float plainValue (RangeParameter* parameter, const std::atomic<float>& normalized) const;
 	//! Write the documented text state.
 	tresult writeState (IBStream* stream) const;
+	//! Read the documented text state back and apply it.
+	tresult readState (IBStream* stream);
+	//! Set one restored plain value on its parameter object and atomic shadow.
+	void applyRestoredPlain (RangeParameter* parameter, std::atomic<float>& shadow, double plain);
 
 	RangeParameter* mGain = nullptr;
 	RangeParameter* mBass = nullptr;
@@ -512,9 +525,12 @@ tresult ZeneRack::writeState (IBStream* stream) const
 
 	char text[kStateBufferSize];
 	const int written = std::snprintf (text, sizeof (text),
-	                                   "%s %d\nchain=%s\ngain=%f\nbass=%f\ndrive=%f\n",
+	                                   "%s %d\nchain=%s\ngain=%.9g\nbass=%.9g\ndrive=%.9g\n",
 	                                   kStateMagic, kStateVersion,
-	                                   kChainDescriptor, gain, bass, drive);
+	                                   kChainDescriptor,
+	                                   static_cast<double> (gain),
+	                                   static_cast<double> (bass),
+	                                   static_cast<double> (drive));
 	if (written <= 0 || written >= static_cast<int> (sizeof (text)))
 	{
 		return kResultFalse;
@@ -528,6 +544,72 @@ tresult ZeneRack::writeState (IBStream* stream) const
 tresult PLUGIN_API ZeneRack::getState (IBStream* stream)
 {
 	return writeState (stream);
+}
+
+//------------------------------------------------------------------------
+void ZeneRack::applyRestoredPlain (RangeParameter* parameter,
+                                   std::atomic<float>& shadow, double plain)
+{
+	const double normalized = clampPlainValue (parameter->toNormalized (plain), 0.0, 1.0);
+	parameter->setNormalized (normalized);
+	shadow.store (static_cast<float> (normalized), std::memory_order_relaxed);
+}
+
+//------------------------------------------------------------------------
+tresult ZeneRack::readState (IBStream* stream)
+{
+	if (stream == nullptr)
+	{
+		return kInvalidArgument;
+	}
+	if (!parametersReady ())
+	{
+		return kResultFalse;
+	}
+	char text[kStateReadBufferSize];
+	int32 length = 0;
+	if (!copyStateText (stream, text, static_cast<int32> (sizeof (text)), length))
+	{
+		return kResultFalse;
+	}
+	double gain = 0.0;
+	double bass = 0.0;
+	double drive = 0.0;
+	if (!parseStateText (text, kChainDescriptor, gain, bass, drive))
+	{
+		return kResultFalse;
+	}
+	// Only a fully parsed state reaches here, so a refused recall leaves the
+	// current settings untouched. Values outside a stage's range clamp to it.
+	applyRestoredPlain (mGain, mGainNormalized,
+	                    clampPlainValue (gain, kGainMin, kGainMax));
+	applyRestoredPlain (mBass, mBassNormalized,
+	                    clampPlainValue (bass, kBassMin, kBassMax));
+	applyRestoredPlain (mDrive, mDriveNormalized,
+	                    clampPlainValue (drive, kDriveMin, kDriveMax));
+	// A recalled instance starts from the same clean filter state a fresh
+	// activation does, so its render is the saved instance's render.
+	mBassCap[0] = 0.0;
+	mBassCap[1] = 0.0;
+	return kResultOk;
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API ZeneRack::setState (IBStream* stream)
+{
+	return readState (stream);
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API ZeneRack::setComponentState (IBStream* stream)
+{
+	return readState (stream);
+}
+
+//------------------------------------------------------------------------
+tresult PLUGIN_API ZeneRack::setEditorState (IBStream* stream)
+{
+	return readState (stream);
 }
 
 //------------------------------------------------------------------------

@@ -1686,6 +1686,7 @@ plugins/WasmEffect/WasmEffectControls.cpp
 plugins/WasmEffect/WasmEffectControls.h
 plugins/Watsyn/WatsynParamHandoff.h
 plugins/ZeneRack/ZeneRack.cpp
+plugins/ZeneRack/ZeneRackState.h
 scripts/capabilities-dump.py
 src/core/AafImportBuild.cpp
 src/core/AafImportModel.cpp
@@ -4168,6 +4169,9 @@ docs/qwen-fixes-2026-10/cluster-Q050-183.1.md
 # Q050-267.1: the external-host regression for the Zene Rack VST3 bundle - it opens the
 # built bundle through the VST3 SDK's hosting loader (fork-NEW test, measured by the fork ratchets).
 tests/src/plugins/ZeneRackTest.cpp
+# Q050-267.2: the host-state recall cases, included at the foot of ZeneRackTest.cpp
+# (the RackMacrosTestParts pattern) so the test stays under the file-length ratchet.
+tests/src/plugins/ZeneRackRecallTestParts.h
 # Q050-224.1: the LV2 worker's alternate-stack proof (a live worker's first work() and a forked overflow).
 tests/src/core/WorkerAltStackTest.cpp
 # Q050-224.2: the crash report's raw frame sequence proven against a real fault (present,

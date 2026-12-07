@@ -33,6 +33,15 @@
  *      an independent implementation of the documented stages applied in the
  *      documented order, and differs from the same stages applied in reverse.
  *      A pass-through or a reordered chain cannot satisfy both assertions.
+ *   4. (Q050-267.2) A fresh instance restores the saved chain - device
+ *      identities, order and stage settings - from host-saved VST3 state
+ *      (IComponent::setState, then IEditController::setComponentState and
+ *      setState on the rewound stream, the sequence hosts use), and renders
+ *      exactly what the saved instance rendered from the same input.
+ *   5. (Q050-267.2) State naming any other chain, or malformed state, is
+ *      refused without changing the instance's settings; out-of-range values
+ *      are clamped to the documented ranges, and stage-1 state text
+ *      (six-decimal values) still parses.
  *
  * The DSP is deliberately simple and fully specified so the expected samples
  * are computed here rather than compared to a recorded file.
@@ -127,8 +136,8 @@ struct Instance
 	IPtr<IUnitInfo> unitInfo;
 	bool prepared = false;
 
-	bool open (const VST3::Hosting::PluginFactory& factory, const VST3::UID& id,
-	           QString* error)
+	bool createInitialized (const VST3::Hosting::PluginFactory& factory, const VST3::UID& id,
+	                        QString* error)
 	{
 		component = factory.createInstance<IComponent> (id);
 		if (!component)
@@ -149,6 +158,11 @@ struct Instance
 			*error = QStringLiteral ("initialize failed");
 			return false;
 		}
+		return true;
+	}
+
+	bool prepare (QString* error)
+	{
 		SpeakerArrangement stereo = SpeakerArr::kStereo;
 		if (processor->setBusArrangements (&stereo, 1, &stereo, 1) != kResultOk)
 		{
@@ -174,10 +188,65 @@ struct Instance
 		return true;
 	}
 
+	bool open (const VST3::Hosting::PluginFactory& factory, const VST3::UID& id,
+	           QString* error)
+	{
+		return createInitialized (factory, id, error) && prepare (error);
+	}
+
+	//! A fresh instance recalled the way a host recalls it: the saved stream
+	//! goes to the component, then (rewound) to the controller's component
+	//! state and editor state, all before buses/processing are set up.
+	bool openWithState (const VST3::Hosting::PluginFactory& factory, const VST3::UID& id,
+	                    IBStream* state, QString* error)
+	{
+		if (!createInitialized (factory, id, error))
+		{
+			return false;
+		}
+		if (component->setState (state) != kResultOk)
+		{
+			*error = QStringLiteral ("IComponent::setState refused the saved state");
+			return false;
+		}
+		state->seek (0, IBStream::kIBSeekSet, nullptr);
+		if (controller->setComponentState (state) != kResultOk)
+		{
+			*error = QStringLiteral ("IEditController::setComponentState refused the saved state");
+			return false;
+		}
+		state->seek (0, IBStream::kIBSeekSet, nullptr);
+		if (controller->setState (state) != kResultOk)
+		{
+			*error = QStringLiteral ("IEditController::setState refused the saved state");
+			return false;
+		}
+		return prepare (error);
+	}
+
 	void setPlain (ParamID id, double plain)
 	{
 		const ParamValue normalized = controller->plainParamToNormalized (id, plain);
 		QVERIFY (controller->setParamNormalized (id, normalized) == kResultOk);
+	}
+
+	double plain (ParamID id) const
+	{
+		return controller->normalizedParamToPlain (id, controller->getParamNormalized (id));
+	}
+
+	tresult setStateFromBytes (const QByteArray& bytes)
+	{
+		MemoryStream stream;
+		int32 written = 0;
+		void* buffer = const_cast<void*> (static_cast<const void*> (bytes.constData ()));
+		if (stream.write (buffer, bytes.size (), &written) != kResultOk
+		    || written != bytes.size ())
+		{
+			return kResultFalse;
+		}
+		stream.seek (0, IBStream::kIBSeekSet, nullptr);
+		return component->setState (&stream);
 	}
 
 	void process (const std::vector<float>& left, const std::vector<float>& right,
@@ -239,6 +308,62 @@ QString utf16ToQString (const TChar* text, int capacity)
 	}
 	return value;
 }
+
+QByteArray stateBytes (IComponent* component)
+{
+	MemoryStream stream;
+	if (component->getState (&stream) != kResultOk)
+	{
+		return QByteArray ();
+	}
+	return QByteArray (static_cast<const char*> (stream.getData ()),
+	                   static_cast<int> (stream.getSize ()));
+}
+
+void fillStream (MemoryStream& stream, const QByteArray& bytes)
+{
+	int32 written = 0;
+	void* buffer = const_cast<void*> (static_cast<const void*> (bytes.constData ()));
+	QVERIFY (stream.write (buffer, bytes.size (), &written) == kResultOk);
+	QVERIFY (written == bytes.size ());
+	stream.seek (0, IBStream::kIBSeekSet, nullptr);
+}
+
+void fillDeterministicInput (std::vector<float>& left, std::vector<float>& right)
+{
+	left.assign (kBlockSize / 2, 0.0f);
+	right.assign (kBlockSize / 2, 0.0f);
+	for (std::size_t i = 0; i < left.size (); ++i)
+	{
+		const float frame = static_cast<float> (i);
+		left[i] = 0.9f * frame / static_cast<float> (left.size ());
+		right[i] = 0.6f * std::sin (0.05f * frame);
+	}
+}
+
+double maxAbsDifference (const std::vector<float>& a, const std::vector<float>& b)
+{
+	double largest = 0.0;
+	for (std::size_t i = 0; i < a.size (); ++i)
+	{
+		largest = std::max (largest,
+		                    std::abs (static_cast<double> (a[i]) - static_cast<double> (b[i])));
+	}
+	return largest;
+}
+
+void renderModel (const std::vector<float>& left, const std::vector<float>& right,
+                  DocumentedChain& chain, std::vector<float>& outLeft,
+                  std::vector<float>& outRight)
+{
+	outLeft.assign (left.size (), 0.0f);
+	outRight.assign (right.size (), 0.0f);
+	for (std::size_t i = 0; i < left.size (); ++i)
+	{
+		outLeft[i] = chain.process (left[i], 0);
+		outRight[i] = chain.process (right[i], 1);
+	}
+}
 } // namespace
 
 class ZeneRackTest : public QObject
@@ -250,6 +375,8 @@ private slots:
 	void testExternalHostDiscoversTheRack ();
 	void testModuleReportsTheSupportedChainInOrder ();
 	void testProcessesTheDocumentedChainInThatOrder ();
+	void testRestoresSavedChainFromHostState ();
+	void testRejectsUnsupportedHostStateWithoutChangingSettings ();
 
 private:
 	VST3::Hosting::Module::Ptr m_module;
@@ -407,6 +534,8 @@ void ZeneRackTest::testProcessesTheDocumentedChainInThatOrder ()
 	QVERIFY2 (largestReverseError > 0.1,
 	          qPrintable (QStringLiteral ("the chain order is not observable: %1").arg (largestReverseError)));
 }
+
+#include "ZeneRackRecallTestParts.h"
 
 QTEST_MAIN (ZeneRackTest)
 #include "ZeneRackTest.moc"
