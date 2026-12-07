@@ -176,6 +176,9 @@ public:
 #endif
 		m_pushesFinished.fetch_add(1, std::memory_order_release);
 		m_pushInFlight.store(false, std::memory_order_release);
+#ifdef LMMS_TESTING
+		runPushEndTestHook();
+#endif
 
 		if (head >= m_capacity)
 		{
@@ -314,6 +317,17 @@ public:
 		s_pushTailTestHookContext.store(context, std::memory_order_relaxed);
 		s_pushTailTestHook.store(hook, std::memory_order_release);
 	}
+
+	//! Test seam: a function called by push() right after the in-flight flag is
+	//! cleared on the write path. A test uses it to publish a snapshot request
+	//! in the last window of a push that read the old pending flag (cluster
+	//! new-p16-188 round 4). Compiled out when LMMS_TESTING is not defined.
+	using PushEndTestHook = void (*)(void*);
+	static void setPushEndTestHook(PushEndTestHook hook, void* context) noexcept
+	{
+		s_pushEndTestHookContext.store(context, std::memory_order_relaxed);
+		s_pushEndTestHook.store(hook, std::memory_order_release);
+	}
 #endif // LMMS_TESTING
 
 	//! Events retained right now, clamped to capacity().
@@ -381,6 +395,14 @@ private:
 		if (hook != nullptr) { hook(s_pushTailTestHookContext.load(std::memory_order_relaxed)); }
 	}
 
+	static void runPushEndTestHook() noexcept
+	{
+		const auto hook = s_pushEndTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_pushEndTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
+	inline static std::atomic<PushEndTestHook> s_pushEndTestHook{nullptr};
+	inline static std::atomic<void*> s_pushEndTestHookContext{nullptr};
 	inline static std::atomic<PushTailTestHook> s_pushTailTestHook{nullptr};
 	inline static std::atomic<void*> s_pushTailTestHookContext{nullptr};
 	inline static std::atomic<PushTestHook> s_pushTestHook{nullptr};
