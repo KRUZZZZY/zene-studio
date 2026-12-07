@@ -56,7 +56,10 @@
 
 #include "AutomatableModel.h"
 #include "AutomationClip.h"
+#include "AutomationSwitches.h"
 #include "AutomationTrack.h"
+#include "Controller.h"
+#include "ControllerConnection.h"
 #include "Engine.h"
 #include "ProjectJournal.h"
 #include "RealtimeScope.h"
@@ -136,6 +139,16 @@ struct Rig
 		clip.changeLength(192);
 		clip.addObject(&volume);
 	}
+
+	//! A single discrete node at 0: the curve applies a constant 0.5 wherever
+	//! the playhead is, so expectations are exact.
+	void writeConstantCurve()
+	{
+		clip.setProgressionType(AutomationClip::ProgressionType::Discrete);
+		clip.putValue(0, 0.5f, false);
+		clip.changeLength(192);
+		clip.addObject(&volume);
+	}
 };
 
 //! Renders @p periods periods from the start of the song. This is what makes
@@ -155,6 +168,41 @@ bool drainAutomationWrites(Song* song)
 {
 	auto* timer = song->findChild<QTimer*>(QStringLiteral("automationWriteDrainTimer"));
 	return timer != nullptr && QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+}
+
+//! Attaches a dummy controller to @p model and puts the model on the
+//! controller, returning the controller. `setUseControllerValue(false)` is a
+//! no-op without a connection, so the controller-detach bug (cluster 5387) is
+//! only observable with one attached.
+Controller* attachDummyController(FloatModel& model)
+{
+	auto* controller = new Controller(Controller::ControllerType::Dummy, nullptr,
+		QStringLiteral("automation controller-value test"));
+	model.setControllerConnection(new ControllerConnection(controller));
+	model.setUseControllerValue(true);
+	return controller;
+}
+
+void detachDummyController(FloatModel& model, Controller* controller)
+{
+	model.setControllerConnection(nullptr);
+	delete controller;
+}
+
+struct ControllerProbe
+{
+	bool usesController;
+	float manualValue;
+};
+
+//! Captures controller-use state, then detaches the controller so the model's
+//! own value can be read through `value<float>()` (with a connection and
+//! controller use on, `value()` reads the controller instead).
+ControllerProbe probeAndDetachController(FloatModel& model, Controller* controller)
+{
+	const bool usesController = model.useControllerValue();
+	detachDummyController(model, controller);
+	return {usesController, model.value()};
 }
 
 //! A scenario in the mode decision table: a touch made in run @p touchRun
@@ -606,6 +654,115 @@ private slots:
 		QVERIFY2(!rig.volume.automationWantsWrite(
 				AutomatableModel::automationTransportRun(), AutomatableModel::automationClockNs()),
 			"Off declared a write");
+	}
+
+	//! Cluster 5387: an Off control with a connected controller must keep
+	//! following that controller while its clip plays. Automation that will
+	//! not be applied (Off mode) must not change controller-use state: the
+	//! Read leg is the sensitivity control (it does detach and apply), and
+	//! the recording leg guards the other branch that legitimately sets
+	//! controller use. Results are captured before cleanup, because
+	//! `Song::stop()` itself hands models back to their controllers.
+	void testOffModeKeepsControllerValue()
+	{
+		auto* song = Engine::getSong();
+		Rig rig(song);
+		rig.writeConstantCurve();
+		Controller* controller = attachDummyController(rig.volume);
+
+		// --- Read: automation owns the control (detaches, applies) ----------
+		rig.volume.setAutomationMode(AutomationMode::Read);
+		rig.volume.setValue(0.25f);
+		playFromZero(song, 4);
+		const ControllerProbe read = probeAndDetachController(rig.volume, controller);
+		controller = attachDummyController(rig.volume);
+
+		// --- Off: the controller must stay attached --------------------------
+		song->stop();
+		rig.volume.setAutomationMode(AutomationMode::Off);
+		rig.volume.setValue(0.25f);
+		playFromZero(song, 4);
+		const ControllerProbe off = probeAndDetachController(rig.volume, controller);
+		controller = attachDummyController(rig.volume);
+
+		// --- Off but recording this clip: still on the controller ------------
+		song->stop();
+		rig.clip.setRecording(true);
+		rig.volume.setValue(0.3f);
+		playFromZero(song, 4);
+		const ControllerProbe recording = probeAndDetachController(rig.volume, controller);
+
+		song->stop();
+
+		QVERIFY2(!read.usesController, "Read leg never detached the controller - the Off leg proves nothing");
+		QCOMPARE(read.manualValue, 0.5f);
+		QVERIFY2(off.usesController,
+			"Off mode detached a controller-linked control although no automation was applied");
+		QCOMPARE(off.manualValue, 0.25f);
+		QVERIFY2(recording.usesController, "a recording clip detached the controller it records from");
+		QCOMPARE(recording.manualValue, 0.3f);
+	}
+
+	//! Cluster 5387, global half: with the song-wide automation reads off, a
+	//! Read control is not reading its clip either, so it must keep following
+	//! its controller. The reads-on leg is the sensitivity control.
+	void testGlobalReadOffKeepsControllerValue()
+	{
+		auto* song = Engine::getSong();
+		Rig rig(song);
+		rig.writeConstantCurve();
+		Controller* controller = attachDummyController(rig.volume);
+
+		// --- Reads on: automation owns the control (detaches, applies) -------
+		rig.volume.setAutomationMode(AutomationMode::Read);
+		rig.volume.setValue(0.25f);
+		playFromZero(song, 4);
+		const ControllerProbe readsOn = probeAndDetachController(rig.volume, controller);
+		controller = attachDummyController(rig.volume);
+
+		// --- Reads off: the controller must stay attached ---------------------
+		song->stop();
+		rig.volume.setValue(0.25f);
+		AutomationSwitches::instance().set(false, true, false);
+		playFromZero(song, 4);
+		AutomationSwitches::instance().set(true, true, false);
+		const ControllerProbe readsOff = probeAndDetachController(rig.volume, controller);
+
+		song->stop();
+
+		QVERIFY2(!readsOn.usesController, "reads-on leg never detached the controller - the reads-off leg proves nothing");
+		QCOMPARE(readsOn.manualValue, 0.5f);
+		QVERIFY2(readsOff.usesController,
+			"global reads-off detached a controller-linked control although no automation was applied");
+		QCOMPARE(readsOff.manualValue, 0.25f);
+	}
+
+	//! Cluster 5387, transition half: switching a control that automation
+	//! currently owns (Read, detached) to Off hands it back to its controller
+	//! immediately, not only when the clip ends. The frozen published value
+	//! is the automation value from the last Read tick.
+	void testSwitchingToOffHandsControlBackToController()
+	{
+		auto* song = Engine::getSong();
+		Rig rig(song);
+		rig.writeConstantCurve();
+		Controller* controller = attachDummyController(rig.volume);
+
+		rig.volume.setAutomationMode(AutomationMode::Read);
+		rig.volume.setValue(0.25f);
+		playFromZero(song, 2); // leaves the transport playing, automation owning
+		const bool wasDetached = !rig.volume.useControllerValue();
+
+		rig.volume.setAutomationMode(AutomationMode::Off);
+		for (int i = 0; i < 3; ++i) { song->processNextBuffer(); }
+		const ControllerProbe off = probeAndDetachController(rig.volume, controller);
+
+		song->stop();
+
+		QVERIFY2(wasDetached, "the Read leg never detached the controller - the Off leg proves nothing");
+		QVERIFY2(off.usesController,
+			"switching to Off left a controller-linked control detached from its controller");
+		QCOMPARE(off.manualValue, 0.5f);
 	}
 
 	//! The decision table, and the proof that no two modes are the same mode:

@@ -877,15 +877,31 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 		AutomatableModel* model = entry.model;
 		bool isRecording = std::binary_search(m_recordedModels.begin(), m_recordedModels.end(),
 			static_cast<const AutomatableModel*>(model), std::less<const AutomatableModel*>{});
-		model->setUseControllerValue(isRecording);
 
 		// Automation modes: a control in Off IGNORES its written automation -
 		// the manual value stands - so this frame's apply is skipped for it.
 		// The clip itself is untouched, and the mode is the only gate here:
 		// an Off control that a gesture or the clip's own record flag is
 		// writing to is still recording (that is what those two are for).
-		if (!isRecording && model->automationMode() != AutomatableModel::AutomationMode::Off && AutomationSwitches::instance().reads())
+		// Cluster 5387: controller-use state follows the same decision - it
+		// is only changed to automation's when this tick actually reads the
+		// clip into the model (or set back to the controller's when this tick
+		// records from it). Otherwise (Off, or the song-wide reads off) the
+		// model is not automation's this tick: a model already following its
+		// controller stays attached, and a model a previous Read tick
+		// detached is handed back now, as the restore above hands back a
+		// model whose clip ended. The guard keeps that hand-back a one-tick
+		// change instead of a signal per tick.
+		const bool readsAutomation = !isRecording
+			&& model->automationMode() != AutomatableModel::AutomationMode::Off
+			&& AutomationSwitches::instance().reads();
+		if (isRecording)
 		{
+			model->setUseControllerValue(true);
+		}
+		else if (readsAutomation)
+		{
+			model->setUseControllerValue(false);
 			/* TODO
 			 * Remove scaleValue() from here when automation editor's
 			 * Y axis can be set to logarithmic, and automation clips store
@@ -896,6 +912,10 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 			// control, and is never written back into the clip - which is what
 			// makes it non-destructive.
 			model->setValue(model->effectiveAutomationValue(model->scaledValue(entry.value)), true);
+		}
+		else if (!model->useControllerValue())
+		{
+			model->setUseControllerValue(true);
 		}
 	}
 
