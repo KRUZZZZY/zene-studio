@@ -44,7 +44,8 @@ const ReversibilityRow kDeviceRows[] = {
 		"action checkpoint: the recorded undo step takes the copies out and recreates any replaced device at its slot", ""),
 	R("plugin.ab", RC::TrueInverse, true,
 		"a recall or toggle puts stored settings on a device; storing writes only the session's A/B slots",
-		"action checkpoint: the recorded undo step puts the device's previous settings document back", ""),
+		"action checkpoint: the recorded undo step puts the device's previous settings document back for a "
+		"recall or toggle, and the previous A/B slots back for a store", ""),
 	R("plugin.organise", RC::TrueInverse, true,
 		"it writes one plug-in's favourite / hidden / folder entry in the config file (plugins/organiser) - the user's "
 		"interface, not the project; the previous entry is one bounded object",

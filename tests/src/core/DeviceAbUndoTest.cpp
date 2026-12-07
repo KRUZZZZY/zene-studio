@@ -31,6 +31,7 @@
 
 #include "../../../src/core/ControlDeviceTools.h"
 #include "ControlRegistry.h"
+#include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "Effect.h"
 #include "EffectChain.h"
@@ -277,6 +278,19 @@ private slots:
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY(effect.isNull());
 		QCOMPARE(control::abSlotEntryCountForTesting(), before);
+	}
+
+	//! Cluster 1313: plugin.ab's contract row must describe the store inverse too. A store changes only
+	//! the session's A/B slots, so a row whose mechanism mentions only the device's previous settings
+	//! document does not describe the undo step a store actually records (aStoredSlotSurvivesTheDeviceBeingRecreated above).
+	void theAbRowDescribesTheStoreInverse()
+	{
+		const control::ReversibilityEntry* row =
+			control::ReversibilityTable::instance().lookup(QStringLiteral("plugin.ab"));
+		QVERIFY(row != nullptr);
+		QVERIFY(row->reversible);
+		QVERIFY2(row->mechanism.contains(QStringLiteral("settings document")), qPrintable(row->mechanism));
+		QVERIFY2(row->mechanism.contains(QStringLiteral("slot")), qPrintable(row->mechanism));
 	}
 
 };
