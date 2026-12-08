@@ -174,7 +174,7 @@ void priorHandlerForwarding(int)
 	}
 }
 
-struct sigaction makePlainAction(sighandler_t handler)
+struct sigaction makePlainAction(void (*handler)(int))
 {
 	struct sigaction action;
 	std::memset(&action, 0, sizeof(action));
