@@ -385,6 +385,9 @@ private slots:
 		QVERIFY(!info.fields().contains(QStringLiteral("unknown")));
 		QVERIFY(!info.fields().contains(QStringLiteral("artist")));
 		QVERIFY(info.shouldPersist());
+		info.setFields(info.fields());
+		QCOMPARE(info.field(QStringLiteral("album")), QStringLiteral("Keep"));
+		QCOMPARE(info.field(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
 
 		QDomDocument doc;
 		QDomElement root = doc.createElement(QStringLiteral("song"));
