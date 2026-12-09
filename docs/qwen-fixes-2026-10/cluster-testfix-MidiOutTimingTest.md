@@ -1,166 +1,150 @@
 FIXED
 
-# cluster testfix-MidiOutTimingTest — the case measured host scheduling, not the product's due points
+# cluster testfix-MidiOutTimingTest — full-path deterministic timing, and late-batch spacing preserved in the worker
 
-## Verdict: REAL (a defect in the test), fixed at the cause
+## Verdict: REAL (test fixture races, plus a scheduling collapse in the worker), fixed at the cause
 
-`MidiOutTimingTest::thirtySecondNotesKeepTheirSpacingThroughAnAlsaLoopback` (the old name) asserted an
-end-to-end wall-clock bound: kernel delivery stamps from a real ALSA sequencer loopback had to keep
-1/32-note intervals (62.5 ms at 120 BPM) within 1 ms of the requested intervals. That bound depends on
-host scheduling in two places the product does not control, and on this host it did not even run: with
-`/dev/snd/seq` absent the old case QSKIPped (`test-2-direct.log`: "ALSA sequencer is unavailable"),
-while on the train it failed 4 of the last 40 runs under load and passed alone. No product file's
-shipped behaviour changes; the product-owned quantity Q050-246 fixes — the due point handed to the ALSA
-queue — is now asserted directly and deterministically, with the same bounds.
+Round 1 stopped at the output queue and was sent back for weakening the coverage: it bypassed MidiPort
+and the ALSA scheduling/delivery path, and its red run failed in setup. This round restores the whole
+path deterministically — MidiPort → MidiAlsaSeq worker → ALSA `snd_seq_event_output` — fixes the
+worker-side defect the train's load exposed, and proves it with a red run that reaches the timing case.
 
-## Cause, with the code (file:line)
+## The defects (file:line)
 
-1. **A second renderer wrote the period clock the test drives.** The old case called `Engine::init(true)`,
-   which starts processing (`src/core/Engine.cpp:91`, `s_audioEngine->startProcessing()`). With the dummy
-   device that starts `AudioDummy::run()` (`include/AudioDummy.h:115`), which renders a period per
-   real-time period on its own thread; every such period marks the shared clock
-   (`src/core/AudioEngine.cpp:1230`, `RenderPeriodClock::markPeriodStart()`). The old test also marked
-   periods from the test thread and read `RenderPeriodClock::periodStart()` twice per note — once for its
-   own expected due point, once inside the product (`MidiPort::processOutEvent`
-   `src/core/midi/MidiPort.cpp:222` → `MidiAlsaSeq::processOutEventAt`
-   `src/core/midi/MidiAlsaSeq.cpp:348-361`, which reads `inPeriod() ? periodStart() : now()`). A dummy
-   period landing between those two reads (or its `markPeriodEnd()` clearing `inPeriod`) replaced the
-   period start the product used with an arbitrary phase, so the requested-vs-delivered interval error
-   exceeded 1 ms. Under load the test thread is descheduled in exactly that window far more often; alone
-   it essentially never lands there. This is the same seam `TrackSynthesisLoadTest` fixed by stopping the
-   dummy device (`docs/qwen-fixes-2026-10/cluster-testfix-TrackSynthesisLoadTest.md`).
-2. **The sequencer worker's wake latency is inside the measured bound.** The worker runs at
-   `QThread::IdlePriority` (`src/core/midi/MidiAlsaSeq.cpp:223`) and must wake from its poll, pop the
-   queue and schedule the event before its due point; a due point already passed is scheduled at delay 0
-   (`src/core/midi/MidiAlsaSeq.cpp:453-457`), i.e. late by the wake-up — the documented known limit
-   (`docs/050-features/Q050-246.md:45`). The old driver's busy-spin pacing
-   (`sleep_until(deadline - 300us)` then spin) also competed for the cores. Under train load the wake
-   latency varies by more than 1 ms, which leaks straight into the asserted interval error. That latency
-   is a property of the host scheduler, not of the due-point computation under test.
+1. **Test fixture: a second renderer wrote the period clock.** `Engine::init(true)` starts the dummy
+   device (`src/core/Engine.cpp:91`), whose thread renders periods and marks the shared
+   `RenderPeriodClock` (`src/core/AudioEngine.cpp:1230`, `include/AudioDummy.h:115`). The original test
+   drove its own periods and read the clock for its expected dues while the dummy thread could overwrite
+   the period start between the test's read and the product's (`MidiPort::processOutEvent` →
+   `MidiAlsaSeq::processOutEventAt`, `src/core/midi/MidiPort.cpp:222`,
+   `src/core/midi/MidiAlsaSeq.cpp:348`). Fixed in the test by stopping the dummy device
+   (`tests/src/core/MidiOutTimingTest.cpp:466-467`), the seam the sibling engine-driven tests use.
+2. **Product: a late-waking worker collapsed a queued batch onto the wake instant.**
+   `processQueuedOutEvent` scheduled every due point already passed at delay 0
+   (`snd_seq_ev_schedule_real(...,1,&delay)` with `delay = max(0, due-now)`), so when the sequencer
+   worker (IdlePriority, `src/core/midi/MidiAlsaSeq.cpp:223`) woke late under load with several notes
+   queued, those notes bunched at the wake instant and their inter-onset intervals collapsed — exactly
+   the train's ">1 ms interval error under load, fine alone" signature for any batch the worker drained
+   late. Fixed at the cause: the drain now anchors the batch (`anchoredDeliverNs`,
+   `src/core/midi/MidiAlsaSeq.cpp:422`, declared `include/MidiAlsaSeq.h:223`):
+   `deliver = max(due, now, prevDeliver + (due - prevDue))` per drain batch, consumed at
+   `src/core/midi/MidiAlsaSeq.cpp:492` and scheduled at `:496`. Timely events are byte-for-byte
+   unaffected (their due point wins); a single late event still goes out at once; the anchor is per
+   drain batch so a shift never propagates into later on-time batches. All three drain callers pass one:
+   the audio queue and the off-audio queue in `run()` (`:937`, `:943`) and `drainOutQueue()` (`:317`).
+   Clock-family (direct) and tick-scheduled events do not participate, as before.
 
-I could not split the train's 4/40 between the two mechanisms from this host: there is no
-`/dev/snd/seq` here, so the old loopback case never ran (it skipped). Both mechanisms are removed by the
-rewrite, and the first is pinned by a deterministic assertion (below).
+   Honest limit: a single note whose due point passed while the worker slept is still late by the wake
+   (nothing can deliver before the worker runs; documented in `docs/050-features/Q050-246.md:45`). The
+   fix removes the *collapse of the rest of the batch*, which is what turned one late wake into many
+   destroyed intervals.
 
-## The fix
+## The deterministic full-path fixture
 
-- `tests/src/core/MidiOutTimingTest.cpp` (rewritten measurement, same case bounds):
-  - `initTestCase()` stops the dummy device and asserts it is stopped
-    (`Engine::audioEngine()->audioDev()->stopProcessing()`, `tests/src/core/MidiOutTimingTest.cpp:267-268`),
-    so the test thread is the sole writer of the period clock it drives.
-  - The pattern is driven through a `PipeOnlyForTesting` `MidiAlsaSeq` (the existing test seam whose
-    thread does not run; no ALSA device needed) and the queued commands are read back with
-    `drainOutputForTesting` (`:212`), collecting each `MidiOutQueue::Command::dueNs` — the exact value
-    `processQueuedOutEvent` turns into the ALSA real-time delay (`MidiAlsaSeq.cpp:453-457`).
-  - Successive 256-frame periods start at synthetic instants (`T0 + p * periodDuration`) on an injected
-    clock (`RenderPeriodClock::markPeriodStartForTesting`, `:183`); the requested due points are
-    `periodStart + frameOffset/rate` per note, computed by the test from the same decomposition the
-    engine produces. No sleep, spin, thread, device or kernel stamp is involved.
-  - The assertions are the old ones, unchanged in bound: whole-tick legacy path
-    `outputMaxAbsMs > 1.0` (`:297`), product path `outputMaxAbsMs <= 1.0` (`:300`),
-    `|meanMs - 62.5| < 0.1` (`:301`), plus note counts (33 on / 33 off), note-off dues equal to their
-    note-on dues, and zero queue overflow.
-- `include/RenderPeriodClock.h`: a test-only seam `markPeriodStartForTesting`
-  (`:52-61`, under `LMMS_TESTING`) that marks a period beginning at an injected instant. `markPeriodStart()`
-  and the seam share one private `markStart()` (`:91-97`) with identical stores; no shipped code path
-  changes and the seam does not exist in a production build. The header was already a registered fork
-  source (`tests/fork-sources.txt:3415`), and the test file was already registered
-  (`tests/fork-sources.txt:3887`, `tests/upstream-modifications.txt:32`), so no list changed — the gates
-  pass as recorded below.
+`tests/src/core/MidiOutTimingTest.cpp` now drives the product path end to end and replaces only the host
+surroundings:
 
-Measured on this host (`test-5-direct-green.log`, EXIT 0): legacy path output error 62.517 ms, product
-path 0.0000 ms, product mean interval 62.5000 ms, 0 skipped. The old case skipped here; the new one runs
-with no ALSA device whenever ALSA support is compiled in.
+- **MidiPort caller path:** framed notes go through `MidiPort::processOutEvent(on, time, offset)`
+  (`:289`) into a real `MidiAlsaSeq` client running its real sequencer worker thread; legacy notes go
+  straight to the client with whole ticks only, as the pre-Q050-246 default did.
+- **ALSA scheduling seam:** the `snd_seq_*` functions are faked in this translation unit (the same
+  interposition `MidiOutQueueTest` uses for `snd_rawmidi_*`), recording every event at
+  `snd_seq_event_output` (`:374`) under a mutex + condition variable. The cases assert every framed
+  event was scheduled real-time *relative* on the ALSA queue (`allRealRelative`), and delivery instants
+  are computed from the recorded delays on the injected timeline — what the kernel queue delivers, at
+  the product's 4 kHz timer grid (`QueueTimerHz`). The kernel-promptness half that a fake cannot show
+  remains covered by `MidiOutQueueTest::queuedEventReachesAnAlsaSequencerClientPromptly` (family PASS).
+  This host has no `/dev/snd/seq`, so a real-kernel loopback run was not possible this session (the
+  original case skipped here); that is stated, not papered over.
+- **Injected clocks:** render periods start at synthetic instants
+  (`RenderPeriodClock::markPeriodStartForTesting`, `:313`) and the worker's "now" is injected
+  (`MidiAlsaSeq::setNowNsForTesting`, `include/MidiAlsaSeq.h:84`, used at
+  `src/core/midi/MidiAlsaSeq.cpp:410`, set by the test at `:433`). Runs: on-time (now = T0), late-wake
+  (now = T0 + 200 ms), whole-tick legacy.
+- **Latch, not timing:** the worker is held at its port lookup by `seqMutexForTesting()` (`:430`) until
+  the pattern is queued and the injected now is set, so each run is one drain batch by construction;
+  completion is awaited on the recorder's condition variable with a fail-instead-of-hang deadline
+  (`waitForFakeEvents`). No sleeps, spins, devices or host wake times enter any assertion.
+- **Original bounds, unchanged:** legacy output error > 1 ms; framed (on-time and late-wake) <= 1 ms
+  (`:489`, `:509`); mean interval 62.5 ms ± 0.1; 33 note-ons, note-off instants equal to their
+  note-ons, zero queue overflow.
 
-Kernel delivery of a queued event (the part no longer measured end-to-end here) remains covered by
-`MidiOutQueueTest::queuedEventReachesAnAlsaSequencerClientPromptly`, which passed in the family run
-below.
+Measured (`test-3-direct-green-b.log`): on-time output error 0.0000 ms, late-wake 0.0000 ms (constant
+200 ms shift, which drops out of intervals as the original test intended), legacy 62.517 ms.
 
-## Test matrix (procedure step 3)
+## Test matrix
 
 | Path | Covered by | State |
 | --- | --- | --- |
-| normal: 33 repeated 1/32 notes over synthetic 256-frame periods, frame-offset path | `thirtySecondNotesAreScheduledAtTheirFrameOffset` | PASS, output error 0.0000 ms, mean 62.5000 ms (`test-5-direct-green.log`) |
-| failure (the report): pre-fix whole-tick path and a product regression dropping the offset | legacy run asserts > 1 ms (`:297`); drop-offset experiment | legacy 62.517 ms PASS; experiment FAILs at 4.467 ms, EXIT 8 (`test-8-experiment-drop-offset.log`), reverted |
-| exhaustion: queue capacity / overflow | 66 commands, `overflow == 0` asserted for both paths | PASS |
-| reconfiguration: notes across many period boundaries (onset mod 256 varies), note-offs | per-period synthetic marks; off dues == on dues asserted | PASS |
-| audio thread: nothing added runs on it | seam is three atomic stores called from the test thread; `processOutEventAt` itself unchanged | PASS (family build of `zene` EXIT 0) |
-| supported platforms: Qt 5/6, MSVC, no-ALSA builds | `<chrono>` only in the seam; case keeps the pre-existing non-ALSA `QSKIP` (`:280`, unchanged) | build EXIT 0 here |
+| normal: framed through MidiPort, worker on time | `thirtySecondNotesKeepSpacingWhenTheWorkerIsOnTime` | PASS, 0.0000 ms |
+| failure (the report): worker wakes 200 ms late with the pattern queued | `thirtySecondNotesKeepSpacingWhenTheWorkerWakesLate` | RED on the pre-fix worker: 62.517 ms, EXIT 8 (`test-7-4b-red.log`); PASS with the anchor |
+| failure (fixture): pre-Q050-246 whole-tick path | `wholeTickNotesCollapseOntoTheDrain` | PASS, 62.517 ms > 1 ms asserted |
+| exhaustion: queue overflow, counts | 66 commands/run, `overflow == 0`, 33 ons asserted | PASS |
+| reconfiguration: many period boundaries; off-audio queue sibling drain | onset mod 256 varies across 33 notes; non-audio drain passes its own anchor (`MidiAlsaSeq.cpp:943`) | PASS (family) |
+| audio thread | anchor math is integer ops on the sequencer thread only; audio path `processOutEventAt`/enqueue unchanged | PASS (`zene` rebuild EXIT 0) |
+| platforms | fakes are plain C++ against ALSA headers; seam under `LMMS_TESTING`; pre-existing non-ALSA `QSKIP` unchanged | build EXIT 0 |
 
-## Commands and EXIT codes (logs in `.../testfix-MidiOutTimingTest.r1/logs/`)
+## Commands and EXIT codes (cwd `build/tests` for ctest; logs in `testfix-MidiOutTimingTest.r2/logs/`)
 
 | Step | Command | EXIT | Log |
 | --- | --- | --- | --- |
-| build, baseline (old test) | `cmake --build build --target MidiOutTimingTest -j4` | 0 | build-1.log |
-| run, baseline on this host | `ctest -R '^MidiOutTimingTest$' --output-on-failure` (cwd `build/tests`) | 0 (skipped: no `/dev/snd/seq`) | test-1-baseline.log, test-2-direct.log |
-| RED: new test, dummy device not stopped | build / `ctest -R '^MidiOutTimingTest$'` | 0 / **8** | build-3-red.log, test-3-red.log |
-| GREEN | build / `ctest -R '^MidiOutTimingTest$'` | 0 / 0 | build-4-green.log, test-4-green.log, test-5-direct-green.log |
-| family (header rebuilt into `zene` and every includer) | build `zene MidiOutQueueTest CarlaVst2EffectExportTest`; `ctest -R '^(MidiOutTimingTest\|MidiOutQueueTest\|CarlaVst2EffectExportTest)$'` | 0 / 0 (3/3) | build-5-family.log, test-6-family.log |
-| determinism | `ctest -R '^MidiOutTimingTest$' --repeat until-fail:20` (cwd `build/tests`) | 0 (20/20) | test-7-repeat20.log |
-| product-regression experiment (offset dropped in `processOutEventAt`, then reverted) | build / `ctest` | 0 / **8** (4.467 ms > 1 ms) | build-7-experiment.log, test-8-experiment-drop-offset.log, experiment-drop-offset.patch |
-| experiment reverted, restored green | `git apply -R .../experiment-drop-offset.patch`; build / `ctest` | 0 / 0 / 0 | build-8-restored.log, test-9-restored-green.log |
-| 4b reverse | `git apply -R .../logs/fix.patch`; build; `ctest -R '^MidiOutTimingTest$'` | 0 / 0 / **8** | apply-reverse-final.log, build-9-4b-red.log, test-10-4b-red.log |
-| 4b forward | `git apply .../logs/fix.patch`; build; `ctest -R '^MidiOutTimingTest$'` | 0 / 0 / 0 | apply-forward-final.log, build-10-4b-green.log, test-11-4b-green.log |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (`RESULT: PASS`) | gate-1-feature-check.log |
+| RED-A: full-path fixture + injected-now seam committed, anchor fix not yet present | build / `ctest -R '^MidiOutTimingTest$'` | 0 / **8** (late-wake case 62.517 ms; on-time and legacy cases PASS) | build-1.log, test-1-red-a.log |
+| GREEN-B: anchor fix applied | build `MidiOutTimingTest zene` / `ctest` | 0 / 0 | build-2-green-b.log, test-2-green-b.log, test-3-direct-green-b.log |
+| family (fresh binaries) | build `MidiOutQueueTest CarlaVst2EffectExportTest MidiAlsaSeqShutdownTest`; `ctest -R '^(MidiOutTimingTest\|MidiOutQueueTest\|MidiAlsaSeqShutdownTest\|CarlaVst2EffectExportTest)$'` | 0 / 0 (4/4) | build-4-family.log, test-5-family.log |
+| determinism | `ctest -R '^MidiOutTimingTest$' --repeat until-fail:20` | 0 (20/20) | test-6-repeat20.log |
+| 4b reverse | `git diff -- include/MidiAlsaSeq.h src/core/midi/MidiAlsaSeq.cpp > logs/fix.patch` (EXIT 0); `git apply -R logs/fix.patch`; build; `ctest -R '^MidiOutTimingTest$'` | 0 / 0 / **8** (build EXIT 0; init PASS; on-time PASS; late-wake FAIL 62.517 ms at `:509`) | apply-reverse.log, build-5-4b-red.log, test-7-4b-red.log |
+| 4b forward | `git apply logs/fix.patch`; build; `ctest -R '^MidiOutTimingTest$'`; family | 0 / 0 / 0; family 0 (4/4) | apply-forward.log, build-6-4b-green.log, test-8-4b-green.log, test-9-family-final.log |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | gate-1-feature-check.log |
 
-`fix.patch` is the red→green diff of the one behavioural line of this fix — the `stopProcessing()` call
-at `tests/src/core/MidiOutTimingTest.cpp:267` — with the sole-writer regression assertion (`:268`) present
-in both states, the same construction as the earlier testfix clusters. The only product-file change is
-the `LMMS_TESTING`-only seam in `include/RenderPeriodClock.h`, test infrastructure present in both
-states (like the existing `PipeOnlyForTesting` seam it complements); reverting that header alone would
-break compilation of the test rather than run it, so it is not the 4b patch. The scheduling assertion's
-power against a product regression is proved separately by the drop-offset experiment above: with
-`processOutEventAt` ignoring the frame offset the case fails deterministically at 4.467 ms (the original
-Q050-246 whole-tick signature, 4.5–4.7 ms in `docs/050-features/Q050-246.md:26-28`), and passes again
-once the experiment is reverted.
+Note on the earlier family attempt in this session: `build-3-family.log` / `test-4-family.log` ran a build
+from the wrong directory (exit 1) and therefore stale binaries; they were discarded and replaced by
+`build-4-family.log` / `test-5-family.log` from the worktree root. The 4b red run above reaches the
+timing case and fails there — reversing the product fix compiles (the test never references
+`ScheduleAnchor`) and fails `thirtySecondNotesKeepSpacingWhenTheWorkerWakesLate`, not any setup
+assertion; `initTestCase` passes in both states.
 
 ## Self-check
 
-1. **The regression test FAILS with the change reverted and PASSES with it.** `git apply -R logs/fix.patch`
-   (EXIT 0, `apply-reverse-final.log`) removes the `stopProcessing()` line; build EXIT 0
-   (`build-9-4b-red.log`), `ctest -R '^MidiOutTimingTest$'` EXIT **8** (`test-10-4b-red.log`:
-   `initTestCase() '!...audioDev()->isRunning()' returned FALSE`); `git apply logs/fix.patch` (EXIT 0),
-   build EXIT 0, ctest EXIT **0** (`test-11-4b-green.log`). The scheduling half additionally fails
-   deterministically when the product drops the frame offset (EXIT 8, `test-8-experiment-drop-offset.log`).
-2. **Deterministic: no wall-clock timing, sleeps or races.** Period starts are injected instants
-   (`markPeriodStartForTesting`, `include/RenderPeriodClock.h:56`); the only writer is the test thread
-   after the dummy device is stopped and asserted stopped (`:267-268`); no thread, device, sleep or
-   kernel stamp participates. `--repeat until-fail:20` passes 20/20 (`test-7-repeat20.log`).
-3. **At the cause and complete: every caller and sibling checked.** The cause is the measurement fixture,
-   not a product caller: `MidiPort::processOutEvent` (`src/core/midi/MidiPort.cpp:222`) forwards to
-   `MidiAlsaSeq::processOutEventAt`, whose due-point computation is unchanged and now asserted at the
-   queue boundary it feeds (`src/core/midi/MidiAlsaSeq.cpp:453-457` consumes `dueNs`).
-   `RenderPeriodClock`'s includers (`AudioEngine.cpp`, `RemotePlugin.cpp`, `MidiAlsaSeq.cpp`,
-   `CarlaVst2EffectExportTest`) were all rebuilt and the family passes 3/3 (`test-6-family.log`); the
-   refactor of `markPeriodStart()` into the shared `markStart()` keeps its three stores identical.
-4. **No collateral damage.** Shipped behaviour is unchanged: the seam exists only under `LMMS_TESTING`
-   and no product `.cpp` changed in the final tree. No project/save format, limit or command surface is
-   touched, so the `ControlCommandsSnapshot` canary cannot move. The one pre-existing `QSKIP` (builds
-   without ALSA, `:280`) is unchanged, not added; on ALSA builds the case no longer skips when
-   `/dev/snd/seq` is missing, which strengthens rather than weakens it.
-5. **ALREADY-FIXED / FALSE-POSITIVE not claimed.** The verdict is FIXED: the train failure is a real
-   defect in the test fixture (second renderer on the shared clock plus a wall-clock bound that includes
-   host wake latency), evidenced at `src/core/Engine.cpp:91`, `include/AudioDummy.h:115`,
-   `src/core/AudioEngine.cpp:1230` and `src/core/midi/MidiAlsaSeq.cpp:223`.
-6. **Every acceptance criterion proven by a test I ran.** Q050-246's two criteria (a repeated 1/32-note
-   measurement reporting jitter, and the product path holding 1 ms where the whole-tick path does not)
-   are asserted by the rewritten case on the due points: legacy 62.517 ms > 1 ms, product 0.0000 ms
-   <= 1 ms, mean 62.5000 ms (`test-5-direct-green.log`).
-7. **One undo step / no new command.** No command, undo step or reversibility class is added or changed.
-8. **Nothing added runs on the audio thread.** The seam is test-thread-only stores; `processOutEventAt`
-   on the audio path is byte-identical to before. No allocation, lock, wait or log was added to any
-   render-path function.
-9. **Registration and gates.** Both changed files were already registered (`tests/fork-sources.txt:3415`
-   and `:3887`); `feature_check.py` prints `RESULT: PASS`, EXIT 0, complexity and file-length included
-   (`gate-1-feature-check.log`).
+1. **Regression fails with the product change reverted, passes with it (exit codes).** `logs/fix.patch`
+   is the literal `git diff` of the two product files (`include/MidiAlsaSeq.h`,
+   `src/core/midi/MidiAlsaSeq.cpp`). Reversed: build EXIT 0 (`build-5-4b-red.log`), ctest EXIT 8
+   (`test-7-4b-red.log`, late-wake timing assert 62.517 ms > 1 ms). Applied: build EXIT 0, ctest EXIT 0
+   (`test-8-4b-green.log`). Same pair held in the RED-A/GREEN-B commits (`test-1-red-a.log` EXIT 8 →
+   `test-2-green-b.log` EXIT 0).
+2. **Deterministic: no wall-clock timing, sleeps or races.** Seams: injected period starts
+   (`markPeriodStartForTesting`), injected worker now (`setNowNsForTesting`,
+   `include/MidiAlsaSeq.h:84`), fake ALSA queue recording schedule_real delays, mutex-latch batch
+   (`seqMutexForTesting`) plus a condition-variable latch. The only deadline is fail-instead-of-hang.
+   20/20 repeats PASS (`test-6-repeat20.log`).
+3. **At the cause and complete: every caller and sibling checked.** The anchor is applied in all three
+   drain sites (`run()` audio `:937`, `run()` off-audio `:943`, `drainOutQueue()` `:317`); clock-direct
+   and tick events bypass it unchanged; `MidiPort` forwarding (`MidiPort.cpp:222`) and the audio-thread
+   enqueue are untouched. Header declaration and definition changed together; every includer
+   (`AudioEngine.cpp`, `RemotePlugin.cpp`, `MidiAlsaSeq.cpp`, tests) rebuilt — family 4/4 PASS.
+4. **No collateral damage.** Timely scheduling is mathematically unchanged (`deliver = due` whenever
+   `now <= due` and the batch is on time); only already-overdue batches change, from collapse to
+   spacing-preserved. No format, limit, command or undo surface changes; old projects load as before.
+   No new skip: the non-ALSA `QSKIP` is pre-existing and unchanged, and the ALSA cases no longer skip
+   for a missing device.
+5. **Verdict evidence (not ALREADY-FIXED/FALSE-POSITIVE).** The defects are shown at
+   `src/core/Engine.cpp:91` + `src/core/AudioEngine.cpp:1230` (second renderer) and at the pre-fix
+   delay-0 clamp in `processQueuedOutEvent` (now `src/core/midi/MidiAlsaSeq.cpp:492` via
+   `anchoredDeliverNs`); the red run fails for the second at the timing assertion
+   (`tests/src/core/MidiOutTimingTest.cpp:509`).
+6. **Realtime/undo/commands.** Nothing new on the audio thread; anchor arithmetic runs on the
+   sequencer worker thread (stack int64s, no alloc/lock/wait/log). No control command added.
+7. **Registration and gates.** All changed files were already registered
+   (`include/MidiAlsaSeq.h`/`src/core/midi/MidiAlsaSeq.cpp` in `tests/upstream-modifications.txt`,
+   `tests/src/core/MidiOutTimingTest.cpp` in both lists, `include/RenderPeriodClock.h` in
+   `tests/fork-sources.txt:3415`); `feature_check.py` RESULT: PASS, EXIT 0 (`gate-1-feature-check.log`).
 
 ## Other findings (not fixed here)
 
-- `docs/050-features/Q050-246.md:23-24` still describes the acceptance test as an ALSA loopback under its
-  old name; it is the historical record of the original measurement and was left as written.
-- The sequencer worker's `IdlePriority` (`src/core/midi/MidiAlsaSeq.cpp:223`) plus the
-  due-point-already-passed behaviour (`:453`) remain a real, documented limit for notes due immediately
-  at a period start; it is not what this job's bound can assert deterministically, and changing worker
-  priority is a product decision outside this test fix.
-- On hosts without `/dev/snd/seq` the old case silently skipped, so a whole class of machines never
-  exercised Q050-246 at all; the rewritten case runs there.
+- `docs/050-features/Q050-246.md:23-24` still names the old loopback test; it is the historical record
+  of the original measurement.
+- A single note due while the worker sleeps can still be late by the wake latency (inherent, documented
+  at `docs/050-features/Q050-246.md:45`); the anchor fixes batch collapse, not single-note wake jitter.
+  Raising the worker above `IdlePriority` (`src/core/midi/MidiAlsaSeq.cpp:223`) would shrink that
+  latency but is a product priority decision outside this fix.
+- No real-kernel loopback run was possible on this host (no `/dev/snd/seq`); kernel timer delivery at
+  the 4 kHz grid is covered by the queue-timer setting and `MidiOutQueueTest`'s prompt-delivery case.

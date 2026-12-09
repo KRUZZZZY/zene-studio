@@ -311,9 +311,10 @@ void MidiAlsaSeq::stopWorker()
 void MidiAlsaSeq::drainOutQueue()
 {
 	MidiOutQueue::Command command;
+	ScheduleAnchor anchor;
 	while( m_outQueue.pop( command ) )
 	{
-		processQueuedOutEvent( command );
+		processQueuedOutEvent( command, &anchor );
 	}
 }
 
@@ -418,7 +419,33 @@ std::int64_t MidiAlsaSeq::workerNowNs() const
 
 
 
-void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
+std::int64_t MidiAlsaSeq::anchoredDeliverNs(const MidiOutQueue::Command& command, std::int64_t nowNs,
+						ScheduleAnchor* anchor)
+{
+	// A due point in the future delivers there, as before. A due point already passed - the worker woke
+	// late - delivers now, and the rest of the batch keeps its spacing from that instant instead of
+	// collapsing onto it: deliver = max(due, now, prevDeliver + (due - prevDue)). Timely events are
+	// unaffected (their due point wins), a single late event still goes out at once, and the anchor is
+	// per drain batch, so a shift never propagates into later, on-time batches.
+	std::int64_t deliverNs = command.dueNs > nowNs ? command.dueNs : nowNs;
+	if( anchor != nullptr && anchor->active )
+	{
+		const std::int64_t spacingNs = command.dueNs > anchor->prevDueNs ? command.dueNs - anchor->prevDueNs : 0;
+		const std::int64_t anchoredNs = anchor->prevDeliverNs + spacingNs;
+		if( anchoredNs > deliverNs ) { deliverNs = anchoredNs; }
+	}
+	if( anchor != nullptr )
+	{
+		anchor->active = true;
+		anchor->prevDueNs = command.dueNs;
+		anchor->prevDeliverNs = deliverNs;
+	}
+	return deliverNs;
+}
+
+
+
+void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command, ScheduleAnchor* anchor)
 {
 	const MidiEvent& event = command.event;
 	const TimePos& time = command.time;
@@ -458,10 +485,11 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 	{
 		// Q050-246: scheduled at its own frame inside the period, in real time relative to now. The
 		// integer tick below loses everything under one tick - at 120 BPM a whole 10 ms - so every event of
-		// a period left at the period's drain instead of at its frame. A due point already passed is
-		// scheduled at 0 on the same queue, which keeps the events' order.
+		// a period left at the period's drain instead of at its frame. A due point already passed (the
+		// worker woke late) is anchored by anchoredDeliverNs: the batch keeps its spacing from the wake
+		// instant instead of collapsing onto it, on the same queue, which keeps the events' order.
 		const std::int64_t nowNs = workerNowNs();
-		const std::int64_t delayNs = command.dueNs > nowNs ? command.dueNs - nowNs : 0;
+		const std::int64_t delayNs = anchoredDeliverNs(command, nowNs, anchor) - nowNs;
 		snd_seq_real_time_t delay;
 		delay.tv_sec = static_cast<unsigned int>( delayNs / 1000000000LL );
 		delay.tv_nsec = static_cast<unsigned int>( delayNs % 1000000000LL );
@@ -903,14 +931,16 @@ void MidiAlsaSeq::run()
 		// Cluster 5129: acknowledge before draining, so a push that lands after this point asks for a wake.
 		m_outQueue.acknowledgeWake();
 		MidiOutQueue::Command command;
+		ScheduleAnchor anchor;
 		while (m_outQueue.pop(command))
 		{
-			processQueuedOutEvent(command);
+			processQueuedOutEvent(command, &anchor);
 		}
 		// Q050-277: the off-audio queue (the clock's capture sender), drained by this same thread - one consumer.
+		ScheduleAnchor nonAudioAnchor;
 		while (m_nonAudioQueue.pop(command))
 		{
-			processQueuedOutEvent(command);
+			processQueuedOutEvent(command, &nonAudioAnchor);
 		}
 
 #ifdef LMMS_TESTING

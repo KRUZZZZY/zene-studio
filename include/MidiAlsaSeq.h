@@ -210,7 +210,17 @@ private:
 	//! The steady-clock instant (ns) the worker schedules against: the injected seam value when a test
 	//! set one (LMMS_TESTING), otherwise the real steady clock.
 	std::int64_t workerNowNs() const;
-	void processQueuedOutEvent(const MidiOutQueue::Command& command);
+	//! One drain batch's spacing anchor: the previous real-time-scheduled event's due point and the
+	//! delivery instant it was given (see anchoredDeliverNs).
+	struct ScheduleAnchor
+	{
+		bool active = false;
+		std::int64_t prevDueNs = 0;
+		std::int64_t prevDeliverNs = 0;
+	};
+	void processQueuedOutEvent(const MidiOutQueue::Command& command, ScheduleAnchor* anchor);
+	//! The delivery instant for one due-point command in a drain batch, and the batch's anchor update.
+	std::int64_t anchoredDeliverNs(const MidiOutQueue::Command& command, std::int64_t nowNs, ScheduleAnchor* anchor);
 	//! Asks the worker to stop, wakes it out of its poll and joins it. Idempotent.
 	void stopWorker();
 	//! Sends what the output queue holds. Only with no worker left to consume it.
