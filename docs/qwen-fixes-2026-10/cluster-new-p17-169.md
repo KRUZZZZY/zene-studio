@@ -88,6 +88,25 @@ the run log folder (`test-1-red.log`, `test-6-without-fix.log`, `test-7-with-fix
 - Red/green proof: `test-6-without-fix.log` EXIT=8 vs `test-7-with-fix.log` EXIT=0,
   both from `ctest -R SessionTuningTest` in `build/tests`; the only failing slot
   without the fix is the new `masterSetRefusesTableWithUnmappedKeys`.
+- Determinism: the test uses no sleeps, wall-clock reads or threads. It injects the
+  holed table directly as values (440 Hz everywhere, key 60 = 0 via
+  `holedFrequencies()`) through synchronous control commands and asserts on their
+  immediate results and `mts.get_state` read-back.
+- Verdict is FIXED (not ALREADY-FIXED / FALSE-POSITIVE), so no not-real evidence
+  citation is owed; the pre-fix evidence is quoted at the top of this report.
+- Sibling commands in `src/core/ControlCommandsMts.cpp`, each checked against the fix:
+  `mts.get_state` — gains `mts_unmapped_keys` with its result schema updated, the
+  reporting surface for the refusal/disarm; `mts.master_set` — the refused arm
+  (typed `Refused`, no undo step, flag untouched, so a previously armed master
+  keeps the registration and the table it actually published);
+  `mts.load_scale`, `mts.load_keymap`, `mts.set_tuning`, `mts.set_note` — all end
+  in `commit()` -> `publishToMtsEsp()` (`src/core/SessionTuning.cpp:295`), so a
+  holed result now brings an armed master down through the one shared publish
+  path, and a whole result republishes as before; `mts.set_note` cannot itself
+  create a hole (it refuses frequency 0). `mts.reset` — installs the whole 12-TET
+  table, so an armed master republishes it and stays armed, unchanged. Undo
+  closures for table mutations replay through `setState()` -> `commit()`, so they
+  inherit the same publish-or-disarm behaviour with no closure changes.
 - No skip/xfail added anywhere; the installed-library assertions branch on
   `SessionTuning::mtsEspLibraryPresent()` exactly like the pre-existing
   `masterSetReportsItsOwnMtsEspState` slot, because this box has no libMTS.so
