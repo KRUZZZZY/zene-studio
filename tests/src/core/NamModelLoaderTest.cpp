@@ -60,6 +60,17 @@ namespace lmms::nam
 bool eigenDeprecatedEnumArithmeticProbe() noexcept;
 }
 
+namespace lmms::nam::test_seam
+{
+// new-p14-205: defined here, declared extern in NamModelLoader.cpp under
+// ZENE_NAM_TEST_SEAM (this target defines it). The loader calls it with the
+// path representation each open used. Defined by the test - not merely
+// declared - so this binary still builds and runs with the loader reverted:
+// there the hook is never called, no wide selection is recorded, and
+// loadsModelFromNonAsciiPaths fails instead of passing on POSIX bytes.
+void (*onPathSelected)(bool widePath, const std::string& displayPath) = nullptr;
+}
+
 namespace
 {
 
@@ -459,29 +470,49 @@ void removeFileAndDirectory(const std::string& narrowFile, const std::wstring& w
 }
 
 
-bool loadsModelAtWidePath(const std::wstring& widePath)
+int g_widePathSelections = 0;
+int g_narrowPathSelections = 0;
+
+
+void recordPathSelection(bool widePath, const std::string&)
 {
+	if (widePath) { ++g_widePathSelections; } else { ++g_narrowPathSelections; }
+}
+
+
+/// Installs the loader's path-selection recorder for one scope (new-p14-205).
+struct PathSelectionRecorder
+{
+	PathSelectionRecorder() { g_widePathSelections = 0; g_narrowPathSelections = 0; lmms::nam::test_seam::onPathSelected = &recordPathSelection; }
+	~PathSelectionRecorder() { lmms::nam::test_seam::onPathSelected = nullptr; }
+};
+
+
+bool selectedWidePathSince(int wideBefore)
+{
+	return g_widePathSelections > wideBefore && g_narrowPathSelections == 0;
+}
+
+
+bool loadsModelAtUnicodePath(const std::string& utf8Path)
+{
+	const int wideBefore = g_widePathSelections;
 	std::string error;
-	const auto model = lmms::nam::NamModel::loadFromFile(widePath, &error);
-	if (!model || !error.empty())
-	{
-		std::cerr << "loader refused a model at a non-ASCII wide path: " << error << '\n';
-		return false;
-	}
+	const auto model = lmms::nam::NamModel::loadFromFile(utf8Path, &error);
+	if (!model || !error.empty()) { std::cerr << "loader refused a model at a non-ASCII path: " << error << '\n'; return false; }
+	if (!selectedWidePathSince(wideBefore)) { std::cerr << "loader did not open the model through a Unicode wide path\n"; return false; }
 	return true;
 }
 
 
-bool rejectsMissingWidePath(const std::wstring& widePath)
+bool rejectsMissingUnicodePath(const std::string& utf8Path)
 {
+	const int wideBefore = g_widePathSelections;
 	std::string error;
-	const auto model = lmms::nam::NamModel::loadFromFile(widePath, &error);
+	const auto model = lmms::nam::NamModel::loadFromFile(utf8Path, &error);
 	if (model || error.find("cannot open file:") != 0 ||
-	    error.find("\xC3\xA9") == std::string::npos)
-	{
-		std::cerr << "loader misreported a missing non-ASCII wide path: " << error << '\n';
-		return false;
-	}
+	    error.find("\xC3\xA9") == std::string::npos) { std::cerr << "loader misreported a missing non-ASCII path: " << error << '\n'; return false; }
+	if (!selectedWidePathSince(wideBefore)) { std::cerr << "loader did not attempt the missing model through a wide path\n"; return false; }
 	return true;
 }
 
@@ -490,9 +521,15 @@ bool rejectsMissingWidePath(const std::wstring& widePath)
 /// characters (U+00E9, U+97F3, U+1F3B5, U+00F3) must load through the
 /// Unicode-capable wide path. On Windows the narrow UTF-8 bytes of such a
 /// name are read as the ANSI code page by a narrow open, so the file is
-/// missed even though it exists; the wide path names it exactly.
+/// missed even though it exists; the wide path names it exactly. The call
+/// goes through the pre-existing narrow overload (UTF-8 bytes, as
+/// QString::toStdString() produces) so this test builds against the old
+/// loader too, and the path-selection recorder makes the Windows-only
+/// selection observable - and required - on POSIX, where a narrow open
+/// would otherwise find the same file and hide the bug.
 bool loadsModelFromNonAsciiPaths(const std::string& fixturePath)
 {
+	const PathSelectionRecorder recorder;
 	const std::string baseDirectory =
 		fixturePath.substr(0, fixturePath.find_last_of('/'));
 	const std::string narrowDirectory =
@@ -507,9 +544,9 @@ bool loadsModelFromNonAsciiPaths(const std::string& fixturePath)
 		return false;
 	}
 	const bool written = writeFileAt(narrowFile, wideFile, modelJson(ModelShape{}));
-	const bool loaded = written && loadsModelAtWidePath(wideFile);
+	const bool loaded = written && loadsModelAtUnicodePath(narrowFile);
 	const bool rejected =
-		written && rejectsMissingWidePath(wideDirectory + L"/missing-\u00E9.nam");
+		written && rejectsMissingUnicodePath(narrowDirectory + "/missing-\xC3\xA9" ".nam");
 	removeFileAndDirectory(narrowFile, wideFile, narrowDirectory, wideDirectory);
 	return loaded && rejected;
 }

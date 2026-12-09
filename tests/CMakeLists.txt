@@ -7119,6 +7119,10 @@ if(NOT MSVC)
 endif()
 target_compile_features(NamModelLoaderTest PRIVATE cxx_std_20)
 target_compile_options(NamModelLoaderTest PRIVATE ${ZENE_NAM_EIGEN_OPTIONS})
+# new-p14-205: the loader's path-selection reporting (NamModelLoader.cpp) is
+# compiled only under this define, as in NeuralAmpModelLoadTest; the hook
+# variable it references is defined by NamModelLoaderTest.cpp itself.
+target_compile_definitions(NamModelLoaderTest PRIVATE ZENE_NAM_TEST_SEAM)
 
 # The hosted macos-x86_64 job builds for a deployment target below macOS 10.15, where libc++
 # marks std::filesystem unavailable ("'path' is unavailable: introduced in macOS 10.15").

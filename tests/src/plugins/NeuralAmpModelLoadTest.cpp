@@ -54,6 +54,19 @@
 using namespace lmms;
 using Clock = std::chrono::steady_clock;
 
+namespace lmms::nam::test_seam
+{
+// new-p14-205: defined here, declared extern in NamModelLoader.cpp under
+// ZENE_NAM_TEST_SEAM (this target defines it). The loader calls it with the
+// path representation each model open used. Defined by the test - not merely
+// declared - so this binary still builds and runs with the product loader
+// reverted: there the hook is never called, no wide selection is recorded,
+// and aModelUnderANonAsciiPathLoads fails even though a POSIX narrow open
+// finds the file. On Windows that narrow open reads the UTF-8 bytes as the
+// ANSI code page and misses the file; the wide selection is the fix.
+void (*onPathSelected)(bool widePath, const std::string& displayPath) = nullptr;
+}
+
 namespace
 {
 
@@ -100,6 +113,38 @@ struct Gate
 Gate g_gate;
 
 void beforeLoad(const QString& path) { g_gate.onLoad(path); }
+
+std::atomic<int> g_widePathSelections{0};
+std::atomic<int> g_narrowPathSelections{0};
+
+void recordPathSelection(bool widePath, const std::string&)
+{
+	if (widePath)
+	{
+		g_widePathSelections.fetch_add(1);
+	}
+	else
+	{
+		g_narrowPathSelections.fetch_add(1);
+	}
+}
+
+/// Installs the loader's path-selection recorder for one scope (new-p14-205);
+/// the load worker reports on its thread, hence the atomic counters.
+struct PathSelectionRecorder
+{
+	PathSelectionRecorder()
+	{
+		g_widePathSelections = 0;
+		g_narrowPathSelections = 0;
+		nam::test_seam::onPathSelected = &recordPathSelection;
+	}
+
+	~PathSelectionRecorder()
+	{
+		nam::test_seam::onPathSelected = nullptr;
+	}
+};
 
 //! A one-layer WaveNet with 8 weights, named \a name so the status text identifies it. A
 //! non-positive \a sampleRate writes no sample_rate key, the fixture older tests load.
@@ -373,9 +418,14 @@ private slots:
 	// new-p14-205: a model stored under a non-ASCII path (U+00E9, U+97F3,
 	// U+1F3B5 in the directory, U+00F3 in the file name) must load through the
 	// effect. The path reaches the loader as a QString; a narrow (UTF-8)
-	// conversion opened as a native Windows path misses the file.
+	// conversion opened as a native Windows path misses the file. The
+	// path-selection recorder (see the test_seam definition above) makes the
+	// loader's wide-vs-narrow choice observable on POSIX, where both choices
+	// open the same UTF-8 bytes: the loaded status alone passed pre-fix here,
+	// the wide-selection assertions did not.
 	void aModelUnderANonAsciiPathLoads()
 	{
+		const PathSelectionRecorder recorder;
 		const QString directoryName = QStringLiteral("caf\u00E9-\u97F3-\U0001F3B5");
 		QVERIFY(QDir(m_dir.path()).mkdir(directoryName));
 		const QString directory = m_dir.filePath(directoryName);
@@ -387,10 +437,14 @@ private slots:
 		effect.setModelPath(unicodeModel);
 		QVERIFY2(waitFor([&] { return loaded(effect, "unicode"); }),
 			qPrintable(effect.modelStatus()));
+		QVERIFY2(g_widePathSelections.load() >= 1 && g_narrowPathSelections.load() == 0,
+			"effect did not load the model through a Unicode wide path");
 
 		effect.setModelPath(directory + QStringLiteral("/missing-\u00E9.nam"));
 		QVERIFY2(waitFor([&] { return effect.modelStatus().startsWith("load failed"); }),
 			qPrintable(effect.modelStatus()));
+		QVERIFY2(g_widePathSelections.load() >= 2 && g_narrowPathSelections.load() == 0,
+			"effect did not attempt the missing model through a wide path");
 	}
 
 	// new-p8-175: the effect must never run a model at a rate other than the one it was trained at.
