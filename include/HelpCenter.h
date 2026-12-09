@@ -80,6 +80,9 @@ private:
 	QWidget* makeManualTab();
 	//! A "topic:<anchor>" link opens the manual there; any other opens outside.
 	void follow(const QUrl& url);
+	//! A manual link: "tour:<name>" starts that tour over the main window, "topic:<anchor>" opens the manual
+	//! there, a link inside the manual stays in it, and any other opens where it belongs.
+	void followManualLink(const QUrl& url);
 	QTabWidget* m_tabs;
 	QTextBrowser* m_manual;
 	QTextBrowser* m_reference;
