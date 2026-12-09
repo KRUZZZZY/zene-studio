@@ -1740,13 +1740,20 @@ void MainWindow::updateMidiRetroCaptureActions()
 	if( !status.ok )
 	{
 		m_armRetroCaptureAction->setChecked(false);
-		m_captureMidiAction->setEnabled(false);
+		// Keep enabled (see below): the command reports the missing capture.
+		m_captureMidiAction->setEnabled(true);
+		m_captureMidiAction->setText(tr("Capture MIDI"));
 		return;
 	}
 	m_armRetroCaptureAction->setChecked(
 		status.result.value(QStringLiteral("armed")).toBool());
 	const int buffered = status.result.value(QStringLiteral("events_buffered")).toInt();
-	m_captureMidiAction->setEnabled(buffered > 0);
+	// Keep enabled regardless of the count at menu-open time: events can arrive
+	// while the menu is closed, and a disabled QAction never fires its
+	// Ctrl+Shift+C shortcut, so the capture would stay unreachable until the
+	// menu happened to reopen. An empty/unreadable window is reported by
+	// midi.retro_capture_to_clip through captureMidiToClip's refusal path.
+	m_captureMidiAction->setEnabled(true);
 	// What the window holds, on the item itself: how many events and how many seconds back.
 	m_captureMidiAction->setText(buffered > 0
 		? tr("Capture MIDI (%n event(s), %1 s)", nullptr, buffered)

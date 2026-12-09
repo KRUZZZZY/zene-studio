@@ -23,12 +23,17 @@
  */
 
 /*! In the real application: with retrospective capture armed and two notes captured, opening the
- *  Edit menu gives the Capture MIDI item "(4 event(s), ...)" and enables it; with nothing captured
- *  it reads plain "Capture MIDI" and is disabled. */
+ *  Edit menu gives the Capture MIDI item "(4 event(s), ...)"; with nothing captured it reads plain
+ *  "Capture MIDI" but stays enabled, so its Ctrl+Shift+C shortcut can run (and the command reports
+ *  the empty window) even when events arrive while the Edit menu is closed (new-p14-158). */
 
 #include <QtTest>
 
+#include <QDir>
+#include <QMenu>
 #include <QMenuBar>
+#include <QSignalSpy>
+#include <QStatusBar>
 
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
@@ -57,6 +62,17 @@ QAction* captureItem(QMenu** owner)
 		}
 	}
 	return nullptr;
+}
+
+//! Proof capture for the review record: only when ZENE_GUI_PROOF_DIR names a folder; otherwise a no-op.
+void captureWindowShot(const QString& stage)
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+	if (dir.isEmpty()) { return; }
+	QDir().mkpath(dir);
+	const ControlResult shot = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), QDir(dir).filePath(stage + QStringLiteral(".png"))}});
+	QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
 }
 
 } // namespace
@@ -93,11 +109,31 @@ private slots:
 		if (before == 0)
 		{
 			QCOMPARE(capture->text(), QStringLiteral("Capture MIDI"));
-			QVERIFY(!capture->isEnabled());
+			// new-p14-158: enabled even with an empty window, or a disabled QAction
+			// never fires its Ctrl+Shift+C shortcut after events arrive (below).
+			QVERIFY(capture->isEnabled());
 		}
 		RetroMidiCapture& ring = Engine::audioEngine()->midiClient()->retroCapture();
+		// Play with the Edit menu closed: events land in the ring with no aboutToShow.
 		ring.capture(MidiEvent(MidiNoteOn, 0, 60, 100), 0);
 		ring.capture(MidiEvent(MidiNoteOff, 0, 60, 0), 48);
+		QVERIFY(capture->isEnabled());
+		// A track for the capture to land on: the bare GUI song has none.
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.add"),
+			{{QStringLiteral("type"), QStringLiteral("instrument")}}).ok,
+			"track.add failed");
+		// The shortcut itself, not a reopened menu: drives captureMidiToClip.
+		QSignalSpy triggered(capture, &QAction::triggered);
+		MainWindow* window = getGUI()->mainWindow();
+		window->show();
+		window->activateWindow();
+		window->setFocus(Qt::OtherFocusReason);
+		QCoreApplication::processEvents();
+		QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+		QCOMPARE(triggered.count(), 1);
+		QVERIFY2(window->statusBar()->currentMessage().startsWith(QStringLiteral("Captured 1 note(s)")),
+			qPrintable(window->statusBar()->currentMessage()));
+		captureWindowShot(QStringLiteral("capture-midi-shortcut-captured"));
 		ring.capture(MidiEvent(MidiNoteOn, 0, 64, 100), 96);
 		ring.capture(MidiEvent(MidiNoteOff, 0, 64, 0), 144);
 		emit edit->aboutToShow();
