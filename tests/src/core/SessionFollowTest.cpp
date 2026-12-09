@@ -435,6 +435,76 @@ private slots:
 			QStringLiteral("none"));
 	}
 
+	//! A deadline past the last representable tick cannot be reached by a
+	//! tick_t clock, so it must not fire - and must not wrap negative, which
+	//! every position reads as "already due". The last deadline that fits
+	//! (exactly the maximum tick) still fires.
+	void followDeadlinePastTheLastTickDoesNotFire()
+	{
+		constexpr tick_t kMaxTick = std::numeric_limits<tick_t>::max();
+		const FollowPlan next = single(action(FollowAction::Type::Next, 1.0, false, 1.0, 0),
+			kSceneCount);
+
+		const FollowFire pastEnd = decideFollowFire(next, evalAt(kMaxTick - 100, kMaxTick));
+		QCOMPARE(static_cast<int>(pastEnd.outcome), static_cast<int>(FollowOutcome::None));
+		QCOMPARE(pastEnd.chosenIndex, -1);
+
+		const FollowFire atMax = decideFollowFire(next, evalAt(kMaxTick - kTicksPerBar, kMaxTick));
+		QCOMPARE(static_cast<int>(atMax.outcome), static_cast<int>(FollowOutcome::SwitchScene));
+		QCOMPARE(atMax.targetScene, 1);
+
+		const FollowFire early = decideFollowFire(next, evalAt(kMaxTick - kTicksPerBar, kMaxTick - 1));
+		QCOMPARE(static_cast<int>(early.outcome), static_cast<int>(FollowOutcome::None));
+		QCOMPARE(early.chosenIndex, -1);
+	}
+
+	//! The same at the engine: a cell launched 100 ticks before the end of
+	//! the tick range, on a one-bar chain, never fires - the wrapped
+	//! deadline used to read as due at once.
+	void aCellDeadlinePastTheLastTickDoesNotFire()
+	{
+		constexpr tick_t kMaxTick = std::numeric_limits<tick_t>::max();
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestFollowPlan(0, 0,
+			single(action(FollowAction::Type::Next, 1.0, false, 1.0, 0), kSceneCount)));
+		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+
+		const tick_t start = kMaxTick - 100;
+		scheduler.processAudio(clock(start), kFramesPerPeriod);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		scheduler.processAudio(clock(start), kFramesPerPeriod);
+		scheduler.processAudio(clock(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.followFires(), std::uint64_t{0});
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		scheduler.processAudio(clock(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.followFires(), std::uint64_t{0});
+	}
+
+	//! The next deadline after a fire: a refused chain keeps its schedule,
+	//! so the advance past the last representable deadline (exactly the
+	//! maximum tick) must stop the chain instead of wrapping due again on
+	//! every following period.
+	void aCellChainStopsAfterTheLastRepresentableDeadline()
+	{
+		constexpr tick_t kMaxTick = std::numeric_limits<tick_t>::max();
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestFollowPlan(0, 0,
+			single(action(FollowAction::Type::Jump, 1.0, false, 1.0, kSceneCount + 3), kSceneCount)));
+		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+
+		const tick_t start = kMaxTick - 2 * kTicksPerBar;
+		scheduler.processAudio(clock(start), kFramesPerPeriod);
+		scheduler.processAudio(clock(start), kFramesPerPeriod);
+		scheduler.processAudio(clock(kMaxTick - kTicksPerBar), kFramesPerPeriod);
+		QCOMPARE(scheduler.followFires(), std::uint64_t{1});
+		scheduler.processAudio(clock(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.followFires(), std::uint64_t{2});
+		scheduler.processAudio(clock(kMaxTick), kFramesPerPeriod);
+		scheduler.processAudio(clock(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.followFires(), std::uint64_t{2});
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+	}
+
 	//! The audio thread's random source: deterministic from its seed, never 0,
 	//! and its unit draw stays inside [0, 1).
 	void followRandomIsDeterministicAndBounded()

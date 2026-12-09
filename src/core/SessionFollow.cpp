@@ -41,6 +41,7 @@
  */
 
 #include <cstddef>
+#include <cstdint>
 
 #include "SessionArrangementRecorder.h"
 #include "SessionFollow.h"
@@ -59,9 +60,11 @@ namespace
  *  EARLY - 0 instead of 192 for the first fire on a one-bar chain - which
  *  SessionArrangementRecordTest::followStopEndsTheClip caught by measuring the
  *  tick the stop was recorded at.) */
-tick_t actionTime( tick_t nextActionTick ) noexcept
+tick_t actionTime( std::int64_t nextActionTick ) noexcept
 {
-	return nextActionTick;
+	//! Only a due deadline is reported, and due means the tick_t clock has
+	//! reached it, so it lies inside tick_t's range and the cast is exact.
+	return static_cast<tick_t>( nextActionTick );
 }
 
 } // namespace
@@ -258,10 +261,10 @@ bool SessionScheduler::followActionDue( ActiveSlot& slot, tick_t step, tick_t po
 		// The first evaluation only SCHEDULES: the action time is one step after
 		// the start, never the period that first noticed the slot.
 		slot.followScheduled = true;
-		slot.followNextTick = slot.state.startedTick + step;
+		slot.followNextTick = followDeadlineTick( slot.state.startedTick, step );
 		return false;
 	}
-	return positionTicks >= slot.followNextTick;
+	return static_cast<std::int64_t>( positionTicks ) >= slot.followNextTick;
 }
 
 void SessionScheduler::evaluateFollow( ActiveSlot& slot, const SessionClockContext& ctx ) noexcept

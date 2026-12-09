@@ -474,7 +474,9 @@ private:
 		//! Follow Actions: the action time this slot waits for, and whether it
 		//! has been initialised for the playback running now. Audio thread.
 		bool followScheduled = false;
-		tick_t followNextTick = 0;
+		//! Wide on purpose: a deadline past tick_t's range stays unreachable
+		//! instead of wrapping negative (followDeadlineTick, SessionFollow.h).
+		std::int64_t followNextTick = 0;
 		//! E1: the tick this playback's phase counts from, valid for the start at
 		//! phaseOriginFor - a legato launch inherits the outgoing clip's origin; any
 		//! other start (or a start this was not set for) counts from startedTick.
@@ -577,7 +579,8 @@ private:
 	int m_activeScene = -1;
 	tick_t m_sceneStartTick = 0;
 	bool m_sceneFollowScheduled = false;
-	tick_t m_sceneFollowNext = 0;
+	//! Wide for the cell deadline's reason: past-range stays unreachable.
+	std::int64_t m_sceneFollowNext = 0;
 	std::atomic<int> m_activeSceneReading{ -1 };
 	std::atomic<int> m_armedScenes{ 0 };
 	std::atomic<std::uint64_t> m_sceneFollowFires{ 0 };

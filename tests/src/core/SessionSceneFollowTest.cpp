@@ -36,6 +36,8 @@
 
 #include <QtTest>
 
+#include <limits>
+
 #include <QDomDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -178,6 +180,55 @@ private slots:
 		QCOMPARE(abandoned.sceneFollowFires(), std::uint64_t{0});
 		QCOMPARE(abandoned.activeScene(), -1);
 		QCOMPARE(abandoned.slotPhase(0, 1), SlotPhase::Idle);
+	}
+
+	//! The first deadline computed from a row that starts 100 ticks before
+	//! the end of the tick range lies past the last representable tick: a
+	//! tick_t clock can never reach it, so the row keeps playing instead of
+	//! the wrapped (negative) deadline firing at once.
+	void aSceneDeadlinePastTheLastTickDoesNotFire()
+	{
+		constexpr tick_t kMaxTick = std::numeric_limits<tick_t>::max();
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
+		launchRow(scheduler, 0, 2);
+
+		const tick_t start = kMaxTick - 100;
+		scheduler.processAudio(clockAt(start), kFramesPerPeriod);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		scheduler.processAudio(clockAt(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{0});
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Idle);
+		QCOMPARE(scheduler.activeScene(), 0);
+		scheduler.processAudio(clockAt(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{0});
+	}
+
+	//! The advance after a fire: a refused chain keeps its schedule, so
+	//! after the deadline that lands exactly on the last tick the next one
+	//! is past the range and the chain stops - it must not wrap negative
+	//! and fire on every following period.
+	void aSceneChainStopsAfterTheLastRepresentableDeadline()
+	{
+		constexpr tick_t kMaxTick = std::numeric_limits<tick_t>::max();
+		SessionScheduler scheduler;
+		FollowPlan plan = chainOf(FollowAction::Type::Jump, 1.0);
+		plan.entries[0].jumpTo = 99;
+		QVERIFY(scheduler.requestSceneFollowPlan(0, plan));
+		launchRow(scheduler, 0, 1);
+
+		const tick_t start = kMaxTick - 2 * kTicksPerBar;
+		scheduler.processAudio(clockAt(start), kFramesPerPeriod);
+		scheduler.processAudio(clockAt(kMaxTick - kTicksPerBar), kFramesPerPeriod);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{1});
+		scheduler.processAudio(clockAt(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{2});
+		scheduler.processAudio(clockAt(kMaxTick), kFramesPerPeriod);
+		scheduler.processAudio(clockAt(kMaxTick), kFramesPerPeriod);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{2});
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		QCOMPARE(scheduler.activeScene(), 0);
 	}
 
 	void theAudioPathDoesNotAllocateWithASceneChainFiring()
