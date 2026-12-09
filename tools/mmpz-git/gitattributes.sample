@@ -5,8 +5,10 @@
 #
 # .mmpz/.xptz are qCompress containers (4-byte big-endian length + zlib).
 # The clean filter stores the decompressed XML in git; the smudge filter
-# recompresses it on checkout. The result is byte-identical for unedited
-# files (see GIT-FRIENDLY-MMPZ.md, section 5).
+# recompresses it on checkout. The XML payload of an unedited file survives
+# exactly; the compressed BYTES match only when the local zlib reproduces the
+# zlib that wrote the file (`mmpz_git.py verify` reports which, and names the
+# zlib build when they differ). See GIT-FRIENDLY-MMPZ.md, section 5.
 #
 # .mmp/.xpt are already plain XML: only diff/merge need the drivers. Do NOT
 # give them the filter, or a checkout would turn a plain .mmp into a .mmpz.
