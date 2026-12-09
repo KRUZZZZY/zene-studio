@@ -175,7 +175,9 @@ private slots:
 
 	//! (j) Q050-039: an MPE note-off carries release velocity. The real input
 	//! path stores it on the released note, the note keeps it through
-	//! save -> load, and a zero-velocity or non-MPE note-off captures nothing.
+	//! save -> load, and a zero-velocity note-off captures nothing. Since
+	//! new-p16-87 a standard (non-MPE) note-off captures its velocity too
+	//! (standardMidiNoteOffVelocityIsCapturedWithoutMpe below).
 	void noteOffVelocityIsCapturedOnTheReleasedNote()
 	{
 		using namespace lmms;
@@ -236,14 +238,80 @@ private slots:
 		track->processInEvent( MidiEvent( MidiNoteOn, kMemberChannel, 65, 0 ) );
 		QCOMPARE( zeroOn->releaseVelocity(), -1 );
 
-		// (criterion 3) With MPE disabled the same stream captures nothing.
+		// With MPE disabled the same stream captures the note-off velocity
+		// too (new-p16-87: standard MIDI note-off velocity is not MPE-only).
 		MpeExpression::setEnabled( false );
 		track->processInEvent( MidiEvent( MidiNoteOn, kMemberChannel, 67, 100 ) );
 		NotePlayHandle* nonMpe = track->playingNote( 67 );
 		QVERIFY( nonMpe != nullptr );
 		track->processInEvent( MidiEvent( MidiNoteOff, kMemberChannel, 67, kVelocity ) );
-		QCOMPARE( nonMpe->releaseVelocity(), -1 );
-		QCOMPARE( nonMpe->midiReleaseVelocity( track->midiPort()->baseVelocity() ), 0 );
+		QCOMPARE( nonMpe->releaseVelocity(), kVelocity );
+		QCOMPARE( nonMpe->midiReleaseVelocity( track->midiPort()->baseVelocity() ), kVelocity );
+
+		song->clearProject();
+	}
+
+	//! new-p16-87: an ordinary (standard MIDI) note-off's positive velocity
+	//! is the note's release velocity, with MPE off and on the master
+	//! channel alike. The channel-identity check and the zero-velocity
+	//! "no release velocity" contract are retained, and the captured value
+	//! survives save -> load like the MPE capture.
+	void standardMidiNoteOffVelocityIsCapturedWithoutMpe()
+	{
+		using namespace lmms;
+
+		Song* song = Engine::getSong();
+		song->clearProject();
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create( Track::Type::Instrument, song ) );
+		QVERIFY( track != nullptr );
+		track->midiPort()->setBaseVelocity( DefaultVolume );
+		QVERIFY( !MpeExpression::isEnabled() );
+
+		// MPE off, master channel 0, the finding's velocity 72.
+		track->processInEvent( MidiEvent( MidiNoteOn, 0, 60, 100 ) );
+		NotePlayHandle* note = track->playingNote( 60 );
+		QVERIFY( note != nullptr );
+		QCOMPARE( note->releaseVelocity(), -1 );
+		track->processInEvent( MidiEvent( MidiNoteOff, 0, 60, 72 ) );
+		QCOMPARE( note->releaseVelocity(), 72 );
+		QCOMPARE( note->midiReleaseVelocity( track->midiPort()->baseVelocity() ), 72 );
+		QVERIFY( track->playingNote( 60 ) == nullptr );
+
+		// ... and the saved note reads the same velocity back.
+		QDomDocument doc;
+		QDomElement parent = doc.createElement( "notes" );
+		QDomElement element = note->saveState( doc, parent );
+		QVERIFY( element.hasAttribute( "relvel" ) );
+		QCOMPARE( element.attribute( "relvel" ).toInt(), 72 );
+		Note saved;
+		saved.restoreState( element );
+		QCOMPARE( saved.midiReleaseVelocity( track->midiPort()->baseVelocity() ), 72 );
+
+		// MPE on, but the master channel is not a member channel: captured.
+		MpeExpression::setEnabled( true );
+		track->processInEvent( MidiEvent( MidiNoteOn, 0, 61, 100 ) );
+		NotePlayHandle* master = track->playingNote( 61 );
+		QVERIFY( master != nullptr );
+		track->processInEvent( MidiEvent( MidiNoteOff, 0, 61, 80 ) );
+		QCOMPARE( master->releaseVelocity(), 80 );
+		MpeExpression::setEnabled( false );
+
+		// Velocity 0 still means "no release velocity to report".
+		track->processInEvent( MidiEvent( MidiNoteOn, 0, 62, 100 ) );
+		NotePlayHandle* zero = track->playingNote( 62 );
+		QVERIFY( zero != nullptr );
+		track->processInEvent( MidiEvent( MidiNoteOff, 0, 62, 0 ) );
+		QCOMPARE( zero->releaseVelocity(), -1 );
+		QCOMPARE( zero->midiReleaseVelocity( track->midiPort()->baseVelocity() ), 0 );
+
+		// A note-off on another channel releases the key but stamps nothing:
+		// the velocity belongs to the note on its own channel only.
+		track->processInEvent( MidiEvent( MidiNoteOn, 0, 63, 100 ) );
+		NotePlayHandle* wrongChannel = track->playingNote( 63 );
+		QVERIFY( wrongChannel != nullptr );
+		track->processInEvent( MidiEvent( MidiNoteOff, 1, 63, 90 ) );
+		QCOMPARE( wrongChannel->releaseVelocity(), -1 );
 
 		song->clearProject();
 	}

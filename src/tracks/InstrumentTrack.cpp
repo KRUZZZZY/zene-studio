@@ -386,7 +386,7 @@ bool InstrumentTrack::trackMpeInputEvent( const MidiEvent& event )
 		case MidiNoteOff:
 			// 0.5.0 Q050-039: the note-off's velocity is release velocity; processInEvent's
 			// MidiNoteOff branch stores it on the note it resolves under the engine guard
-			// (captureMpeReleaseVelocity), so this path touches no note handle.
+			// (captureReleaseVelocity), so this path touches no note handle.
 			m_mpeExpression.noteOff( event.channel(), event.key() );
 			return false;
 
@@ -407,16 +407,18 @@ bool InstrumentTrack::trackMpeInputEvent( const MidiEvent& event )
 
 
 
-int InstrumentTrack::captureMpeReleaseVelocity( const MidiEvent& event )
+int InstrumentTrack::captureReleaseVelocity( const MidiEvent& event )
 {
-	if( !MpeExpression::isEnabled() || event.type() != MidiNoteOff
-		|| !m_mpeExpression.isMemberChannel( event.channel() ) )
+	if( event.type() != MidiNoteOff )
 	{
 		return -1;
 	}
-	// Velocity 0 is what an MPE controller sends when it has no release
-	// velocity to report, so the note keeps its "unset" release and playback
-	// sends velocity 0 exactly as it did before this capture existed.
+	// Velocity 0 is what a controller (MPE or standard MIDI alike) sends when
+	// it has no release velocity to report, so the note keeps its "unset"
+	// release and playback sends velocity 0 exactly as it did before this
+	// capture existed. A positive velocity is captured whatever the MPE
+	// mode or channel: the caller still checks the note it lands on is the
+	// note started on this event's channel (releaseLiveNote).
 	const int velocity = event.velocity();
 	if( velocity <= 0 )
 	{
@@ -525,7 +527,7 @@ void InstrumentTrack::releaseLiveNote( const MidiEvent& event, f_cnt_t offset )
 	// after it, the slot is either a live note or null. Note-on, and note-off for a held key,
 	// already reach the engine through this guard, so no new wait is added for the callers that
 	// deliver MIDI from an audio callback.
-	const int releaseVelocity = captureMpeReleaseVelocity( event );
+	const int releaseVelocity = captureReleaseVelocity( event );
 	Engine::audioEngine()->requestChangeInModel();
 	NotePlayHandle* const note = m_notes[event.key()];
 	if( note != nullptr )
