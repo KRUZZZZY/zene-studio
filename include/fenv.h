@@ -54,7 +54,7 @@
 
 inline int feenableexcept(unsigned int excepts)
 {
-    static fenv_t fenv;
+    fenv_t fenv;
     unsigned int new_excepts = excepts & FE_ALL_EXCEPT;
     // previous masks
     unsigned int old_excepts;
@@ -73,7 +73,7 @@ inline int feenableexcept(unsigned int excepts)
 
 inline int fedisableexcept(unsigned int excepts)
 {
-    static fenv_t fenv;
+    fenv_t fenv;
     unsigned int new_excepts = excepts & FE_ALL_EXCEPT;
     // all previous masks
     unsigned int old_excepts;
@@ -100,7 +100,7 @@ inline int fedisableexcept(unsigned int excepts)
 
 inline int feenableexcept(unsigned int excepts)
 {
-    static fenv_t fenv;
+    fenv_t fenv;
     unsigned int new_excepts = excepts & FE_ALL_EXCEPT;
     // previously masked (non-trapping) exceptions
     unsigned int old_excepts;
@@ -118,7 +118,7 @@ inline int feenableexcept(unsigned int excepts)
 
 inline int fedisableexcept(unsigned int excepts)
 {
-    static fenv_t fenv;
+    fenv_t fenv;
     unsigned int new_excepts = excepts & FE_ALL_EXCEPT;
     // previously masked (non-trapping) exceptions
     unsigned int old_excepts;

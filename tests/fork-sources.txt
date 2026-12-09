@@ -2698,6 +2698,10 @@ tests/exprtk.hpp
 # cluster ci-v041-6: checks include/fenv.h takes no #include_next under cl.exe's
 # predefines (MSVC C1021), by preprocessing it with the host GCC/Clang (ctest FenvShimMsvcInclude).
 tests/fenv-shim-msvc-check.py
+# cluster new-p12-85: checks the Darwin feenableexcept/fedisableexcept polyfills
+# in include/fenv.h keep the scratch fenv_t per call (concurrent threads), by
+# compiling the real shim against a fake Darwin <fenv.h> (ctest FenvShimThreadSafe).
+tests/fenv-shim-threadsafe-check.py
 tests/freeze_bounce_evidence.py
 tests/golden_audio_lib.py
 tests/golden_audio_record.py

@@ -7763,6 +7763,21 @@ if(PYTHON3_EXECUTABLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC
 	set_tests_properties(FenvShimMsvcInclude PROPERTIES TIMEOUT 60)
 endif()
 
+# include/fenv.h's Darwin feenableexcept/fedisableexcept polyfills must not use
+# a function-local static fenv_t as scratch: two threads calling the same
+# helper raced on it and applied each other's environment (cluster
+# new-p12-85). The helpers are inline in the header and Darwin-only, so the
+# check compiles the real shim against a fake Darwin <fenv.h> whose fegetenv
+# rendezvouses two threads and verifies each kept its own environment.
+if(PYTHON3_EXECUTABLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+	add_test(NAME FenvShimThreadSafe
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/fenv-shim-threadsafe-check.py
+			${CMAKE_CXX_COMPILER}
+			${CMAKE_SOURCE_DIR}/include)
+	set_tests_properties(FenvShimThreadSafe PROPERTIES TIMEOUT 120)
+endif()
+
 # A static thread_local data member of a class with a DLL interface is an MSVC
 # error (C2492) and a warning-free build on GCC/Clang, so the hosted msvc-x64
 # job is the only one that sees it. The check reads include/ and src/ headers
