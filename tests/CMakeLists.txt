@@ -10028,6 +10028,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 	set_tests_properties(MmpzGitDepthTest PROPERTIES
 		TIMEOUT 1800
 	)
+	# The stock-zlib deflate the container round trip depends on (tools/mmpz-git/
+	# zdeflate.py, 2026-12-06): a zlib-ng Python (CachyOS, Fedora, openSUSE) deflates
+	# the same XML to different bytes, which failed MmpzGitDepthTest's byte-identical
+	# round trip on every shipped demo.  Port vs the 38 fixtures, vs stock zlib 1.3.2
+	# known answers (stored / fixed / overflow-repair / window-slide paths), and a real
+	# `git` commit -> delete -> checkout through the installed clean/smudge filter.
+	# Measured ~14 s on a zlib-ng host (pure-Python path), ~7 s on stock zlib.
+	add_test(NAME MmpzGitDeflateTest
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_SOURCE_DIR}/tools/mmpz-git/tests/test_zdeflate.py -v)
+	set_tests_properties(MmpzGitDeflateTest PROPERTIES TIMEOUT 300)
 else()
 	message(STATUS "python3 not found: ControlCommandsSnapshot is not registered")
 endif()
