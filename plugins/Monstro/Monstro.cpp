@@ -1368,8 +1368,11 @@ QString MonstroInstrument::nodeName() const
 
 float MonstroInstrument::desiredReleaseTimeMs() const
 {
-	const auto maxEnvelope = std::max(m_env1_rel, m_env2_rel);
-	return std::max(1.5f, maxEnvelope);
+	// m_env1_rel / m_env2_rel are per-sample envelope increments
+	// (1 / (ms / 1000) / rate), not durations: report the configured
+	// release time the envelopes were derived from.
+	const auto maxReleaseMs = std::max(m_env1Rel.value(), m_env2Rel.value());
+	return std::max(1.5f, maxReleaseMs);
 }
 
 gui::PluginView* MonstroInstrument::instantiateView( QWidget * _parent )

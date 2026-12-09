@@ -464,6 +464,9 @@ private slots:
 
 	void monstroRandomLfoAtLowSampleRateRenders();
 
+	//! Cluster new-p9-296: the release knob is a duration in ms; the instrument reports it as one.
+	void monstroReportsConfiguredReleaseTime();
+
 	void repeatsSoundAsMoreHits();
 
 	//! Q050-294.1: the step view's ratchet and chance are PLAYED, not display values. note.step_set writes the same
