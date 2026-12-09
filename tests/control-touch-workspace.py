@@ -5,20 +5,25 @@ Starts the REAL `zene` binary headless twice over ONE user config, and proves:
 
   1. a fresh instance reads the default workspace ("standard") through window.appearance;
   2. `window.appearance {"workspace": "touch"}` selects the touch workspace, reports it and says
-     the change takes effect at the next start;
+     the workspace applies now (`workspace_applies` "now", no restart pending);
   3. one `control.undo` puts the prior choice back, and redoing chooses touch again;
   4. the process is stopped and started again with the SAME --config, and the fresh process
      reports "touch" - the choice is in user configuration, not project data;
-  5. the record of the choice is in the config file itself (ui/workspace), not only in memory.
+  5. the record of the choice is in the config file itself (ui/workspace), not only in memory;
+  6. with the clip launcher open, choosing touch and then standard changes what the SAME running process draws
+     (window.screenshot before and after each choice differ), with no restart in between.
 
 Every wait is bounded; a hang is a failure, never a wait.
 
-Usage: QT_QPA_PLATFORM=offscreen python3 control-touch-workspace.py <zene>
+Usage: QT_QPA_PLATFORM=offscreen python3 control-touch-workspace.py <zene> [<screenshot-dir>]
 Exit 0 only when every check held.
 """
 
+import hashlib
 import os
 import sys
+import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -94,15 +99,113 @@ def restart(instance):
     return fresh
 
 
+def sha256_of(path):
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
+def png_chunks(data):
+    """The (type, body) chunks of a PNG file's bytes."""
+    pos, chunks = 8, []
+    while pos < len(data):
+        length = int.from_bytes(data[pos:pos + 4], "big")
+        chunks.append((data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]))
+        pos += 12 + length
+    return chunks
+
+
+def unfilter(kind, line, previous, step):
+    """One PNG scanline with filter @a kind undone, given the line above it and the bytes per pixel @a step."""
+    for i in range(len(line)):
+        left = line[i - step] if i >= step else 0
+        up = previous[i]
+        upleft = previous[i - step] if i >= step else 0
+        guess = left + up - upleft
+        paeth = min((abs(guess - left), left), (abs(guess - up), up), (abs(guess - upleft), upleft))[1]
+        add = (0, left, up, (left + up) // 2, paeth)[kind]
+        line[i] = (line[i] + add) & 255
+    return line
+
+
+def decode_png(path):
+    """The unfiltered rows of an 8-bit, non-interlaced RGB/RGBA PNG - stdlib only."""
+    with open(path, "rb") as handle:
+        chunks = png_chunks(handle.read())
+    header = next(body for kind, body in chunks if kind == b"IHDR")
+    width, height = int.from_bytes(header[0:4], "big"), int.from_bytes(header[4:8], "big")
+    step = {2: 3, 6: 4}[header[9]]
+    raw = zlib.decompress(b"".join(body for kind, body in chunks if kind == b"IDAT"))
+    stride, rows, previous = width * step, [], bytearray(width * step)
+    for y in range(height):
+        start = y * (stride + 1)
+        previous = unfilter(raw[start], bytearray(raw[start + 1:start + 1 + stride]), previous, step)
+        rows.append(bytes(previous))
+    return rows
+
+
+# The window's body: below the transport bar and above the status bar, which hold the clock and CPU meter and so
+# change from one shot to the next. The clip launcher, arranger and editors between them are still while idle.
+BODY_TOP, BODY_BOTTOM = 90, 940
+
+
+def body_of(path):
+    return b"".join(decode_png(path)[BODY_TOP:BODY_BOTTOM])
+
+
+def settled_body(session, outdir, name):
+    """A screenshot of the window's body once it stops changing between two shots (bounded: a live clock fails it)."""
+    path = os.path.join(outdir, "touch-workspace-%s.png" % name)
+    previous = None
+    for _ in range(40):
+        shot = session.result("window.screenshot", {"path": path}) or {}
+        body = body_of(path) if shot.get("path") else None
+        if body is not None and body == previous:
+            return path, body
+        previous = body
+        time.sleep(0.25)
+    return path, None
+
+
+def open_the_launcher(session, recorder):
+    """Two tracks and a 2 x 2 grid, with the clip launcher on screen."""
+    for _ in range(2):
+        session.result("track.add", {"type": "sample"})
+    recorder.check("the launcher grid is sized", bool(session.result("session.set_grid", {"tracks": 2, "scenes": 2})),
+                   "session.set_grid answered nothing")
+    for _ in range(2):
+        panels = {p.get("id"): p for p in (session.result("window.get_state") or {}).get("panels") or []}
+        if (panels.get("launcher") or {}).get("visible"):
+            break
+        session.result("window.toggle", {"editor": "launcher"})
+    recorder.check("the clip launcher is open", (panels.get("launcher") or {}).get("visible") is True,
+                   "launcher=%r" % panels.get("launcher"))
+
+
+def check_the_open_launcher(session, recorder, outdir):
+    """The finding: the launcher already on screen follows the choice, in both directions, in one process."""
+    open_the_launcher(session, recorder)
+    standard, before = settled_body(session, outdir, "1-standard")
+    choose(session, "touch")
+    touch, drawn = settled_body(session, outdir, "2-touch")
+    choose(session, "standard")
+    again, back = settled_body(session, outdir, "3-standard-again")
+    print("launcher screenshots sha256: standard=%s touch=%s standard-again=%s"
+          % (sha256_of(standard), sha256_of(touch), sha256_of(again)))
+    recorder.check("each screenshot settled", None not in (before, drawn, back), "a screenshot kept changing")
+    recorder.check("choosing touch re-draws the open launcher, in the same running process", before != drawn,
+                   "the window body is the same before and after the choice")
+    recorder.check("choosing standard again restores the standard layout exactly", back == before,
+                   "the window body differs from the standard shot taken before touch")
+
+
 def check_the_choice(session, recorder):
     """The live instance: default, select, read back, one undo, redo."""
     recorder.check("a fresh config reads the standard workspace", workspace_of(session) == "standard",
                    "workspace=%r" % workspace_of(session))
     chosen = choose(session, "touch")
-    recorder.check("selecting the touch workspace answers it and says it applies at the next start",
-                   chosen.get("workspace") == "touch" and chosen.get("applies") == "next_start"
-                   and chosen.get("restart_required") is True and bool(chosen.get("applies_note")),
-                   "reply=%r" % chosen)
+    recorder.check("selecting the touch workspace answers it and says it applies now, with no restart pending",
+                   chosen.get("workspace") == "touch" and chosen.get("workspace_applies") == "now"
+                   and chosen.get("restart_pending") is False, "reply=%r" % chosen)
     recorder.check("an agent reads the saved choice back at once", workspace_of(session) == "touch",
                    "workspace=%r" % workspace_of(session))
     undone = session.result("control.undo")
@@ -150,6 +253,9 @@ def main(argv):
         client = H.connect(instance)
         H.wait_ready(instance, client, transcript)
         session = Session(client, transcript)
+        outdir = os.path.abspath(argv[2]) if len(argv) > 2 else instance.tmp
+        os.makedirs(outdir, exist_ok=True)
+        check_the_open_launcher(session, recorder, outdir)
         check_the_choice(session, recorder)
         second, restarted = check_restart_keeps_it(instance, transcript, recorder)
 
