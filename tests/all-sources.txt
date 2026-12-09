@@ -3415,6 +3415,7 @@ tests/src/core/TrackSynthesisLoadTest.cpp
 tests/src/core/TunerTapTest.cpp
 tests/src/core/TwoTrackAlsaCaptureProbe.cpp
 tests/src/core/TwoTrackRecordingHarness.cpp
+tests/src/core/UnattendedRunTest.cpp
 tests/src/core/UnclaimedElementsTest.cpp
 tests/src/core/UnclaimedTrackTypeTest.cpp
 tests/src/core/UndoBoundsTest.cpp

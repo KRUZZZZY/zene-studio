@@ -496,6 +496,55 @@ void offerPendingCrashReport()
 // is not grown by a second copy. Behaviour is unchanged.
 
 
+// Cluster 502: the project a headless control-socket instance starts with.
+// The caller has already run Engine::init( true ), so this is the same load
+// the --run-script branch does, plus the GUI branch's unattended recovery
+// default: an explicit file wins, then an import, then the recovery file
+// THIS session owns (nobody can answer the recovery prompt here, so take
+// its default answer and say so), else a new project from the template.
+// The GUI's "open last project" preference is deliberately not read: a
+// socket instance starts the project it was asked for, deterministically.
+static void loadHeadlessControlProject( const QString & fileToLoad,
+	const QString & fileToImport, bool exitAfterImport )
+{
+	if( !fileToLoad.isEmpty() )
+	{
+		lmms::Engine::getSong()->loadProject( fileToLoad );
+		lmms::crashreporter::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		lmms::safestart::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		return;
+	}
+	if( !fileToImport.isEmpty() )
+	{
+		lmms::ImportFilter::import( fileToImport, lmms::Engine::getSong() );
+		if( exitAfterImport )
+		{
+			QTimer::singleShot( 0, qApp, &QCoreApplication::quit );
+		}
+		return;
+	}
+	const QString recoveryFile = lmms::ConfigManager::inst()->recoveryFile();
+	const lmms::ProjectRecovery::RecoveryDecision recoveryDecision =
+			lmms::ProjectRecovery::decideRecovery(
+				lmms::ProjectRecovery::readRecoveryInfo( recoveryFile ), fileToLoad );
+	if( recoveryDecision.offered() )
+	{
+		lmms::Engine::getSong()->loadProject( recoveryFile );
+		lmms::crashreporter::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		lmms::safestart::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		fprintf( stderr, "main: unattended run: recovering %s without the "
+			"\"Project recovery\" prompt (the prompt's default answer)\n",
+			qPrintable( recoveryFile ) );
+		return;
+	}
+	lmms::Engine::getSong()->createNewProject();
+}
+
+
 int main( int argc, char * * argv )
 {
 	using namespace lmms;
@@ -548,6 +597,11 @@ int main( int argc, char * * argv )
 	// named it differently (outputSpecified / outputGiven); merge train 3C keeps
 	// this single name so there is one place that sets it.
 	bool outputGiven = false;
+	// Cluster 502: whether a headless --control-socket start (no display to
+	// build a GUI on) forces the core-only application below. Decided after
+	// the first scan, before any application exists.
+	bool controlSocketGiven = false;
+	bool headlessControlSocket = false;
 	// Carries the exit code of whichever headless action ran - the Lua script or
 	// the mastering job. The process returns it in place of the event loop's.
 	int headlessExitCode = EXIT_SUCCESS;
@@ -602,6 +656,19 @@ int main( int argc, char * * argv )
 			// Scripts always run headless; the script's LuaLog output goes to
 			// stdout and the process exit code reports success.
 			coreOnly = true;
+		}
+		else if (arg == "--control-socket")
+		{
+			// Cluster 502: noted in THIS stage because it chooses the
+			// application type below, before the socket option is parsed
+			// in stage two. The value is consumed so a path that reads
+			// like an action keyword is not taken for that action.
+			// Whether it also starts WITHOUT the GUI (no display to
+			// build one on) is decided just before the application is
+			// constructed, from the environment - see
+			// decideControlSocketHeadless in UnattendedRun.
+			controlSocketGiven = true;
+			if (i + 1 < argc) { ++i; }
 		}
 		else if (arg == "--report")
 		{
@@ -748,6 +815,23 @@ int main( int argc, char * * argv )
 		fprintf( stderr, "\n%s is only valid with master.\n\nTry \"%s --help\" for more "
 			"information.\n\n", masteringChoiceFlag, argv[0] );
 		return EXIT_FAILURE;
+	}
+
+	// Cluster 502: `--control-socket` on a machine with no display must not
+	// construct the GUI. MainApplication is a QApplication, and on the
+	// xcb/wayland platform with neither DISPLAY nor WAYLAND_DISPLAY set Qt
+	// aborts ("could not connect to display") at its construction - before
+	// stage two parses the socket option, so the socket never becomes
+	// usable. A named displayless platform (offscreen/minimal/vnc) and a
+	// present display both keep the GUI start exactly as before; only the
+	// no-display socket start goes core-only, like render/--run-script.
+	if( controlSocketGiven && lmms::controlSocketStartsHeadless( argc, argv ) )
+	{
+		headlessControlSocket = true;
+		coreOnly = true;
+		lmms::setAgentInstance( true );
+		fprintf( stderr, "control socket: no display detected; starting "
+			"without a GUI (core only) so the socket can be served headlessly\n" );
 	}
 
 	// 0.5.0 L14 (WF-131): the interface scale the user chose; Qt reads it only before the application exists.
@@ -1678,6 +1762,20 @@ int main( int argc, char * * argv )
 		}
 
 		QTimer::singleShot( 0, qApp, &QCoreApplication::quit );
+	}
+	else if( headlessControlSocket )
+	{
+		// Cluster 502: a --control-socket start with no display to build
+		// a GUI on. coreOnly already made the application a
+		// QCoreApplication above; here the engine starts core-only
+		// (the Dummy devices, as render/--run-script) instead of
+		// GuiApplication, and serves project commands over the socket
+		// that is already listening. Interface commands refuse typed
+		// ("requires an interface") through their own guards.
+		Engine::init( true );
+		destroyEngine = true;
+
+		loadHeadlessControlProject( fileToLoad, fileToImport, exitAfterImport );
 	}
 	else // otherwise, start the GUI
 	{

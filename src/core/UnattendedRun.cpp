@@ -22,6 +22,7 @@
  */
 
 #include "UnattendedRun.h"
+#include "lmmsconfig.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -40,6 +41,14 @@ bool isHeadlessPlatformName(const QString& name)
 		name == QLatin1String("vnc");
 }
 
+//! True when a platform string (an environment value or a `-platform`
+//! value, possibly a `;`-separated fallback list) names a displayless
+//! platform Qt can start a GUI on without any display at all.
+bool namesDisplaylessPlatform(const QByteArray& name)
+{
+	return name.contains("offscreen") || name.contains("minimal") || name.contains("vnc");
+}
+
 //! True when Qt is on a platform with no display a human could click on.
 //! Both sources are consulted: QT_QPA_PLATFORM is set before an application
 //! object exists (main() asks that early) and platformName() is authoritative
@@ -47,8 +56,7 @@ bool isHeadlessPlatformName(const QString& name)
 bool platformHasNoDisplay()
 {
 	const QByteArray requested = qgetenv("QT_QPA_PLATFORM");
-	if (requested.contains("offscreen") || requested.contains("minimal") ||
-		requested.contains("vnc"))
+	if (namesDisplaylessPlatform(requested))
 	{
 		return true;
 	}
@@ -86,6 +94,60 @@ bool isUnattendedRun()
 bool hasDisplay()
 {
 	return !platformHasNoDisplay();
+}
+
+ControlSocketStartup currentControlSocketStartup(int argc, const char* const* argv)
+{
+	ControlSocketStartup startup;
+	startup.qpaPlatform = qgetenv("QT_QPA_PLATFORM");
+	startup.display = qgetenv("DISPLAY");
+	startup.waylandDisplay = qgetenv("WAYLAND_DISPLAY");
+	for (int i = 1; i < argc; ++i)
+	{
+		const QByteArray arg(argv[i]);
+		if (arg == "--control-socket")
+		{
+			startup.controlSocketGiven = true;
+			if (i + 1 < argc) { ++i; } // the socket path is its value, never an option
+		}
+		else if (arg == "-platform" || arg == "--platform")
+		{
+			if (i + 1 < argc) { startup.platformArgument = argv[++i]; }
+		}
+		else if (arg.startsWith("-platform="))
+		{
+			startup.platformArgument = arg.mid(qstrlen("-platform="));
+		}
+		else if (arg.startsWith("--platform="))
+		{
+			startup.platformArgument = arg.mid(qstrlen("--platform="));
+		}
+	}
+	return startup;
+}
+
+bool decideControlSocketHeadless(const ControlSocketStartup& startup)
+{
+	if (!startup.controlSocketGiven) { return false; }
+	// The `-platform` argument is Qt's own override of the environment.
+	const QByteArray& platform = !startup.platformArgument.isEmpty()
+		? startup.platformArgument : startup.qpaPlatform;
+	// A named displayless platform (offscreen/minimal/vnc, alone or as a
+	// fallback in a list) starts a GUI fine - that is how every headless
+	// harness drives the window - so it is never forced core-only.
+	if (namesDisplaylessPlatform(platform)) { return false; }
+	return startup.display.isEmpty() && startup.waylandDisplay.isEmpty();
+}
+
+bool controlSocketStartsHeadless(int argc, const char* const* argv)
+{
+#if defined(LMMS_BUILD_WIN32) || defined(LMMS_BUILD_APPLE)
+	Q_UNUSED(argc);
+	Q_UNUSED(argv);
+	return false;
+#else
+	return decideControlSocketHeadless(currentControlSocketStartup(argc, argv));
+#endif
 }
 
 } // namespace lmms

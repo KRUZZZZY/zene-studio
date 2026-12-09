@@ -1174,6 +1174,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/AppearanceStartupTest.cpp
 	# Q050-502: the Qt platform a Wayland desktop runs on (XWayland unless the user chose), and the editor refusal it leaves.
 	src/core/PluginWindowPlatformTest.cpp
+	# Cluster 502: a --control-socket start with no display goes core-only instead of constructing the GUI.
+	src/core/UnattendedRunTest.cpp
 	src/core/CustomAccessTest.cpp
 	# 0.5.0 L12 (W3): mixer snapshots, project settings and metadata, the document type, edit locks.
 	src/core/ProjectStateTest.cpp
@@ -9933,6 +9935,29 @@ if(PYTHON3_EXECUTABLE AND TARGET zene)
 	set_tests_properties(MmpzV2CliRefusal PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
+	)
+endif()
+
+# ---------------------------------------------------------------------------
+# ControlHeadlessSocket (cluster 502): `--control-socket` with no display
+# available (DISPLAY/WAYLAND_DISPLAY unset, no displayless Qt platform
+# named) starts a core-only instance and serves the socket, instead of
+# constructing the GUI -- QApplication on xcb/wayland aborts before the
+# socket option is parsed, so the socket never becomes usable. The script
+# strips the display hints from the child's environment itself, so it
+# carries no ENVIRONMENT property; the two guard scenarios (offscreen by
+# environment, offscreen by -platform) prove an explicit displayless
+# platform still starts the GUI. Linux only: the decision reads
+# X11/Wayland environment, which Windows/macOS GUI platforms do not have.
+# ---------------------------------------------------------------------------
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PYTHON3_EXECUTABLE AND TARGET zene)
+	add_test(NAME ControlHeadlessSocket
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-headless-socket.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlHeadlessSocket PROPERTIES
+		TIMEOUT 600
 	)
 endif()
 
