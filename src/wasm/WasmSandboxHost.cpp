@@ -128,7 +128,7 @@ HostLoadOutcome WasmSandboxHost::load(const std::string& path,
 	// Compile and instantiate into a FRESH sandbox FIRST: a module that fails to
 	// load must leave the running one alone. `wasm.load` is therefore atomic,
 	// and the inverse a failed call never consumed stays the truth.
-	auto candidate = std::make_unique<WasmSandbox>();
+	auto candidate = std::make_shared<WasmSandbox>();
 	// The requested budget must be in force BEFORE the module is instantiated:
 	// instantiation runs the module's start function, and the sandbox primes
 	// the store with the CONFIGURED budget for exactly that reason
@@ -141,75 +141,149 @@ HostLoadOutcome WasmSandboxHost::load(const std::string& path,
 		return outcome;
 	}
 
-	m_sandbox = std::move(candidate);
-	m_path = path;
-	m_format = outcome.format;
-	m_fuel = budget;
-
+	// Read the new module's quantities from the candidate while it is still
+	// purely local: nothing here may read the hosted members, which a
+	// concurrent operation could be replacing.
 	outcome.ok = true;
 	outcome.bytes = bytes.size();
-	outcome.channels = m_sandbox->declaredChannels();
-	outcome.latency = m_sandbox->declaredLatency();
-	outcome.hasProcess = m_sandbox->hasProcess();
-	outcome.memoryBytes = m_sandbox->memorySize();
+	outcome.channels = candidate->declaredChannels();
+	outcome.latency = candidate->declaredLatency();
+	outcome.hasProcess = candidate->hasProcess();
+	outcome.memoryBytes = candidate->memorySize();
 	outcome.fuelBudget = budget;
+
+	// Commit under m_mutex, but destroy the replaced sandbox outside it: a
+	// process() in flight may still hold a snapshot of it (keeping it alive),
+	// and destroying a store under the lock would stall every other caller.
+	std::shared_ptr<WasmSandbox> replaced;
+	{
+		const std::lock_guard<std::mutex> lock(m_mutex);
+		replaced = m_sandbox;
+		m_sandbox = candidate;
+		m_path = path;
+		m_format = outcome.format;
+		m_fuel = budget;
+	}
+	replaced.reset();
 	return outcome;
 }
 
 bool WasmSandboxHost::unload()
 {
-	const bool had = m_sandbox != nullptr;
-	m_sandbox.reset();
-	m_path.clear();
-	m_format.clear();
-	m_fuel = abi::defaultFuelBudget;
+	// As in load(): swap the hosted members under m_mutex, then drop the
+	// last host reference outside it. A process() block in flight holds its
+	// own snapshot, so the sandbox outlives this call until the block ends.
+	std::shared_ptr<WasmSandbox> dropped;
+	bool had = false;
+	{
+		const std::lock_guard<std::mutex> lock(m_mutex);
+		dropped = m_sandbox;
+		had = dropped != nullptr;
+		m_sandbox.reset();
+		m_path.clear();
+		m_format.clear();
+		m_fuel = abi::defaultFuelBudget;
+	}
+	dropped.reset();
 	return had;
+}
+
+std::shared_ptr<WasmSandbox> WasmSandboxHost::snapshot() const
+{
+	const std::lock_guard<std::mutex> lock(m_mutex);
+	return m_sandbox;
+}
+
+bool WasmSandboxHost::isLoaded() const
+{
+	return snapshot() != nullptr;
+}
+
+std::string WasmSandboxHost::modulePath() const
+{
+	const std::lock_guard<std::mutex> lock(m_mutex);
+	return m_path;
+}
+
+std::string WasmSandboxHost::moduleFormat() const
+{
+	const std::lock_guard<std::mutex> lock(m_mutex);
+	return m_format;
+}
+
+std::uint64_t WasmSandboxHost::fuelBudget() const
+{
+	const std::lock_guard<std::mutex> lock(m_mutex);
+	return m_fuel;
 }
 
 int WasmSandboxHost::declaredChannels() const
 {
-	return m_sandbox == nullptr ? 1 : m_sandbox->declaredChannels();
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr) { return 1; }
+	const std::lock_guard<std::mutex> lock(m_operationMutex);
+	return sandbox->declaredChannels();
 }
 
 int WasmSandboxHost::declaredLatency() const
 {
-	return m_sandbox == nullptr ? 0 : m_sandbox->declaredLatency();
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr) { return 0; }
+	const std::lock_guard<std::mutex> lock(m_operationMutex);
+	return sandbox->declaredLatency();
 }
 
 bool WasmSandboxHost::hasProcess() const
 {
-	return m_sandbox != nullptr && m_sandbox->hasProcess();
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr) { return false; }
+	const std::lock_guard<std::mutex> lock(m_operationMutex);
+	return sandbox->hasProcess();
 }
 
 std::size_t WasmSandboxHost::memoryBytes() const
 {
-	return m_sandbox == nullptr ? 0 : m_sandbox->memorySize();
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr) { return 0; }
+	const std::lock_guard<std::mutex> lock(m_operationMutex);
+	return sandbox->memorySize();
 }
 
 bool WasmSandboxHost::setParam(std::uint32_t index, float value)
 {
-	if (m_sandbox == nullptr || index >= abi::maxParams) { return false; }
-	m_sandbox->setParam(index, value);
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr || index >= abi::maxParams) { return false; }
+	const std::lock_guard<std::mutex> lock(m_operationMutex);
+	sandbox->setParam(index, value);
 	return true;
 }
 
 float WasmSandboxHost::param(std::uint32_t index) const
 {
-	if (m_sandbox == nullptr || index >= abi::maxParams) { return 0.0f; }
-	return m_sandbox->param(index);
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr || index >= abi::maxParams) { return 0.0f; }
+	const std::lock_guard<std::mutex> lock(m_operationMutex);
+	return sandbox->param(index);
 }
 
 HostProcessOutcome WasmSandboxHost::process(std::uint32_t frames, float sampleRate,
 	const std::vector<float>& input)
 {
 	HostProcessOutcome outcome;
-	if (m_sandbox == nullptr)
+	// The whole block runs on the sandbox this call started with. snapshot()
+	// keeps it alive against a concurrent load()/unload(), the local is used
+	// for every access below (never the hosted member, which may already
+	// name a different module), and m_operationMutex keeps two operations
+	// off the one single-threaded sandbox at once.
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr)
 	{
 		outcome.message = "no module is loaded";
 		return outcome;
 	}
-	outcome.channels = m_sandbox->declaredChannels();
-	if (!m_sandbox->hasProcess())
+	const std::lock_guard<std::mutex> operationLock(m_operationMutex);
+	outcome.channels = sandbox->declaredChannels();
+	if (!sandbox->hasProcess())
 	{
 		outcome.message = "the loaded module exports no process()";
 		return outcome;
@@ -220,11 +294,11 @@ HostProcessOutcome WasmSandboxHost::process(std::uint32_t frames, float sampleRa
 	// past the module's memory, and says which quantity was short.
 	const std::size_t planeBytes = static_cast<std::size_t>(frames) * sizeof(float);
 	const std::size_t needed = 2u * static_cast<std::size_t>(outcome.channels) * planeBytes;
-	if (m_sandbox->memorySize() < needed)
+	if (sandbox->memorySize() < needed)
 	{
 		outcome.message = "the module's linear memory is too small for the block: '"
 			+ std::to_string(needed) + "' bytes are needed and it exports '"
-			+ std::to_string(m_sandbox->memorySize()) + "'";
+			+ std::to_string(sandbox->memorySize()) + "'";
 		return outcome;
 	}
 
@@ -234,14 +308,14 @@ HostProcessOutcome WasmSandboxHost::process(std::uint32_t frames, float sampleRa
 		const std::uint32_t in = planeOffset(static_cast<std::size_t>(channel), planeBytes);
 		const std::uint32_t out = planeOffset(
 			static_cast<std::size_t>(outcome.channels + channel), planeBytes);
-		if (!m_sandbox->writeMemory(in, plane.data(), planeBytes))
+		if (!sandbox->writeMemory(in, plane.data(), planeBytes))
 		{
 			outcome.message = "the module's linear memory refused a "
 				+ std::to_string(frames) + "-frame input plane";
 			return outcome;
 		}
 
-		const CallResult call = m_sandbox->callProcess(in, out, frames, sampleRate);
+		const CallResult call = sandbox->callProcess(in, out, frames, sampleRate);
 		outcome.status = call.status;
 		outcome.returnValue = call.returnValue;
 		outcome.trapCode = call.trapCode;
@@ -252,7 +326,7 @@ HostProcessOutcome WasmSandboxHost::process(std::uint32_t frames, float sampleRa
 		{
 			// A trap or an embedder rejection stops the block: the loop in
 			// WasmWorker does the same and quarantines the module for it.
-			outcome.log = m_sandbox->takeLog();
+			outcome.log = sandbox->takeLog();
 			return outcome;
 		}
 	}
@@ -260,17 +334,20 @@ HostProcessOutcome WasmSandboxHost::process(std::uint32_t frames, float sampleRa
 	outcome.output.resize(frames);
 	const std::uint32_t outBase = planeOffset(
 		static_cast<std::size_t>(outcome.channels), planeBytes);
-	if (!m_sandbox->readMemory(outBase, outcome.output.data(), planeBytes))
+	if (!sandbox->readMemory(outBase, outcome.output.data(), planeBytes))
 	{
 		outcome.output.clear();
 	}
-	outcome.log = m_sandbox->takeLog();
+	outcome.log = sandbox->takeLog();
 	return outcome;
 }
 
 std::string WasmSandboxHost::takeLog()
 {
-	return m_sandbox == nullptr ? std::string() : m_sandbox->takeLog();
+	const std::shared_ptr<WasmSandbox> sandbox = snapshot();
+	if (sandbox == nullptr) { return {}; }
+	const std::lock_guard<std::mutex> lock(m_operationMutex);
+	return sandbox->takeLog();
 }
 
 } // namespace lmms::wasm
