@@ -112,8 +112,9 @@ adds the hook seam commit `2ed15730c` and this round's fix+tests+report commit.
 
 ## Self-check
 
-`submit_check.py` result is recorded in the log table on re-run (see `logs/submit-*.log`); its ASK
-items are answered here with evidence:
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-179`
+(`logs/submit-01.log`) gave EXIT=0: PASS commits, PASS working tree clean, PASS report, PASS tests
+added/changed, PASS gates, `RESULT: PASS - submit`. Its ASK items are answered here with evidence:
 
 - Fails without product change, passes with it: yes - 4b above (EXIT=8 without, 0 with), plus the
   surgical unsafe-`noteOn` control (EXIT=8, test 1 fails at the stale-write compare) proving the
