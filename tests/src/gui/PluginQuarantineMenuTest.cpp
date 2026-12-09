@@ -33,7 +33,9 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QApplication>
 #include <QDialog>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -107,6 +109,46 @@ void writeFile(const QString& path)
 	QFile file(path);
 	if (!file.open(QIODevice::WriteOnly)) { return; }
 	file.write("not really a plugin");
+}
+
+//! Stage one crashed previous session naming @a plugin, the way main() does:
+//! install + beginSession, then the same pair again after GuiApplication
+//! (which must keep the first read's suspect). @a pid/@a timeUnix identify
+//! that crashed session, so scenarios can model distinct launches.
+bool stageCrashSuspectSession(const QString& dirPath, const QString& plugin,
+	unsigned long long pid, unsigned long long timeUnix)
+{
+	QFile marker(QDir(dirPath).filePath(QString::fromLatin1(safestart::kMarkerName)));
+	if (!marker.open(QIODevice::WriteOnly)) { return false; }
+	const QString text = QStringLiteral("Zene Studio safe-start marker v1\npid=%1\ntime_unix=%2\n"
+		"safe_start_runs=0\nactive_phase=scan\nactive_format=lmms-module\nactive_plugin=\nactive_file=%3\n")
+		.arg(pid).arg(timeUnix).arg(plugin);
+	if (marker.write(text.toUtf8()) <= 0) { return false; }
+	marker.close();
+	if (!safestart::install(dirPath.toStdString())) { return false; }
+	safestart::beginSession(); // initial safe-start setup before GuiApplication
+	if (!safestart::install(dirPath.toStdString())) { return false; }
+	safestart::beginSession(); // GUI setup repeats it after GuiApplication
+	const safestart::ActivePlugin suspect = safestart::crashSuspect();
+	return suspect.present && QString::fromStdString(suspect.file) == plugin;
+}
+
+//! The product's own window.screenshot of @a dialog (window=active); the offscreen
+//! platform keeps no active-window bookkeeping, so when it names another window the
+//! dialog's own grab() renders it (tests/src/gui/ChannelPickDialogTest.cpp precedent).
+bool captureDialog(QWidget* dialog, const QString& path)
+{
+	dialog->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == dialog)
+	{
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		const QSize shot(taken.result.value(QStringLiteral("width")).toInt(),
+			taken.result.value(QStringLiteral("height")).toInt());
+		if (taken.ok && shot == dialog->size()) { return true; }
+	}
+	return dialog->grab().save(path, "PNG");
 }
 
 } // namespace
@@ -263,24 +305,19 @@ private slots:
 
 	// Q050-049: a marker that names the plug-in the last run died inside produces ONE offer; yes
 	// quarantines exactly that file through plugin.scan_cache_quarantine_add, and the dialog's
-	// Release still frees it.
+	// Release still frees it. Whatever the answer (no, yes, or a refused add), a second call for
+	// the SAME crashed-session suspect must not ask again; a new crashed session is a new offer.
 	void aCrashQuarantinedPluginIsOfferedOnceAndReleasable()
 	{
-		QTemporaryDir work;
-		QVERIFY(work.isValid());
-		const QString plugin = work.filePath(QStringLiteral("libcrashed.so"));
-		{
-			QFile marker(work.filePath(QString::fromLatin1(safestart::kMarkerName)));
-			QVERIFY(marker.open(QIODevice::WriteOnly));
-			marker.write(("Zene Studio safe-start marker v1\npid=4242\ntime_unix=1\nsafe_start_runs=0\n"
-				"active_phase=scan\nactive_format=lmms-module\nactive_plugin=\nactive_file="
-				+ plugin + "\n").toUtf8());
-		}
-		QVERIFY(safestart::install(work.path().toStdString()));
-		safestart::beginSession(); // initial safe-start setup before GuiApplication
-		QVERIFY(safestart::install(work.path().toStdString()));
-		safestart::beginSession(); // GUI setup repeats it after GuiApplication
-		QVERIFY(safestart::crashSuspect().present);
+		QTemporaryDir declinedWork;
+		QTemporaryDir acceptedWork;
+		QTemporaryDir refusedWork;
+		QVERIFY(declinedWork.isValid() && acceptedWork.isValid() && refusedWork.isValid());
+		const QString declined = declinedWork.filePath(QStringLiteral("libdeclined.so"));
+		const QString accepted = acceptedWork.filePath(QStringLiteral("libaccepted.so"));
+		const QString refused = refusedWork.filePath(QStringLiteral("librefused.so"));
+
+		QVERIFY(stageCrashSuspectSession(declinedWork.path(), declined, 4242, 1));
 		QVERIFY(!ControlRegistry::startupComplete());
 
 		int asked = 0;
@@ -288,20 +325,35 @@ private slots:
 		setCrashQuarantineAsker([&](const QString& text) { ++asked; prompt = text; return false; });
 		QVERIFY2(!offerCrashQuarantine(), "answering no must quarantine nothing");
 		QCOMPARE(asked, 1);
-		QVERIFY(prompt.contains(plugin));
-		QVERIFY(!quarantined().contains(plugin));
-
-		setCrashQuarantineAsker([&](const QString&) { ++asked; return true; });
-		QVERIFY(offerCrashQuarantine());
-		QVERIFY(quarantined().contains(plugin));
+		QVERIFY(prompt.contains(declined));
+		QVERIFY(!quarantined().contains(declined));
+		QVERIFY2(!offerCrashQuarantine(), "the same suspect must not be offered again after declining");
+		QCOMPARE(asked, 1);
 
 		int failures = 0;
 		QString failure;
 		setCrashQuarantineFailureReporter([&](const QString& text) { ++failures; failure = text; });
+		QVERIFY(stageCrashSuspectSession(acceptedWork.path(), accepted, 4343, 2));
+		setCrashQuarantineAsker([&](const QString&) { ++asked; return true; });
+		QVERIFY(offerCrashQuarantine());
+		QCOMPARE(asked, 2);
+		QVERIFY(quarantined().contains(accepted));
+		QVERIFY2(!offerCrashQuarantine(), "the same suspect must not be offered again after accepting");
+		QCOMPARE(asked, 2);
+		QCOMPARE(failures, 0);
+
+		const ControlResult preAdded = ControlRegistry::instance()->invoke(
+			QStringLiteral("plugin.scan_cache_quarantine_add"),
+			{{QStringLiteral("path"), refused}, {QStringLiteral("reason"), QStringLiteral("pre-quarantined")}});
+		QVERIFY2(preAdded.ok, qPrintable(preAdded.errorMessage));
+		QVERIFY(stageCrashSuspectSession(refusedWork.path(), refused, 4444, 3));
 		QVERIFY(!offerCrashQuarantine());
 		QCOMPARE(asked, 3);
 		QCOMPARE(failures, 1);
 		QVERIFY(failure.contains(QStringLiteral("already quarantined")));
+		QVERIFY2(!offerCrashQuarantine(), "the same suspect must not be offered again after a refused add");
+		QCOMPARE(asked, 3);
+		QCOMPARE(failures, 1);
 
 		QMenu parent;
 		addPluginQuarantineMenu(&parent);
@@ -309,14 +361,25 @@ private slots:
 		QVERIFY(dialog != nullptr);
 		QListWidget* list = rowsOf(dialog);
 		QVERIFY(list != nullptr);
-		QCOMPARE(list->count(), 1);
-		QCOMPARE(list->item(0)->text(), plugin + QStringLiteral(" (file gone)"));
-		QVERIFY(list->item(0)->toolTip().contains(QStringLiteral("scanned")));
-		list->setCurrentRow(0);
+		QListWidgetItem* acceptedRow = nullptr;
+		for (int i = 0; i < list->count(); ++i)
+		{
+			if (list->item(i)->data(Qt::UserRole).toString() == accepted) { acceptedRow = list->item(i); }
+		}
+		QVERIFY(acceptedRow != nullptr);
+		QCOMPARE(acceptedRow->text(), accepted + QStringLiteral(" (file gone)"));
+		QVERIFY(acceptedRow->toolTip().contains(QStringLiteral("scanned")));
+		list->setCurrentRow(list->row(acceptedRow));
+		const QString shotPath = QString::fromLocal8Bit(qgetenv("ZENE_PQ_SCREENSHOT"));
+		if (!shotPath.isEmpty())
+		{
+			QVERIFY2(captureDialog(dialog, shotPath), "the quarantine dialog must render for the screenshot");
+		}
 		QPushButton* release = buttonOf(dialog, "quarantineRelease");
 		QVERIFY(release != nullptr);
 		release->click();
-		QVERIFY2(!quarantined().contains(plugin), "the crash-quarantined entry must be releasable");
+		QVERIFY2(!quarantined().contains(accepted), "the crash-quarantined entry must be releasable");
+		QVERIFY(quarantined().contains(refused));
 		dialog->close();
 
 		setCrashQuarantineAsker({});

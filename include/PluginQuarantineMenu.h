@@ -59,7 +59,9 @@ LMMS_EXPORT void setPluginQuarantinePicker(std::function<QString()> picker);
  *  (the safe-start marker names it, safestart::crashSuspect()), ask ONCE whether to quarantine
  *  exactly that file. Yes goes through plugin.scan_cache_quarantine_add, the command Edit >
  *  Plugin Quarantine uses. Returns true when the file was quarantined; false when there was no
- *  suspect, the answer was no, or the command refused. Tests replace the question with
+ *  suspect, the answer was no, or the command refused. The once is per crashed session: a second
+ *  call for the same suspect returns false without asking, whatever the first answer was; a
+ *  different crashed session is offered normally. Tests replace the question with
  *  setCrashQuarantineAsker(); the default is a message box. */
 LMMS_EXPORT bool offerCrashQuarantine();
 
