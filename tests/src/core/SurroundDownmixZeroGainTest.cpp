@@ -53,6 +53,39 @@ bool ok(const QString& id, const QJsonObject& args)
 	return result.ok;
 }
 
+//! Load exactly the stored state a saved project carries, via loadMixer.
+surround::DownmixOptions loadStored(const QString& centre, const QString& surround, const QString& lfe, const QString& lfeOn)
+{
+	QDomDocument doc;
+	QDomElement mixerElement = doc.createElement(QStringLiteral("mixer"));
+	doc.appendChild(mixerElement);
+	QDomElement downmix = doc.createElement(QStringLiteral("surrounddownmix"));
+	downmix.setAttribute(QStringLiteral("centre"), centre);
+	downmix.setAttribute(QStringLiteral("surround"), surround);
+	downmix.setAttribute(QStringLiteral("lfe"), lfe);
+	downmix.setAttribute(QStringLiteral("lfeon"), lfeOn);
+	mixerElement.appendChild(downmix);
+	surround::loadMixer(mixerElement);
+	return surround::downmixOptions();
+}
+
+//! Move away from @a stored, replay the recorded transaction inverse, and
+//! require it to be accepted and to restore @a stored exactly.
+QJsonObject replayInverse(const surround::DownmixOptions& stored)
+{
+	const ControlResult moved = run(QStringLiteral("mixer.downmix_options"),
+		{{QStringLiteral("center_db"), 0.0}, {QStringLiteral("surround_db"), 0.0}, {QStringLiteral("lfe"), !stored.lfeOn},
+			{QStringLiteral("lfe_db"), 0.0}});
+	if (!moved.ok) { QTest::qFail(qPrintable(moved.errorMessage), __FILE__, __LINE__); return {}; }
+	const ControlRegistry::Transaction* tx = ControlRegistry::instance()->lastTransaction();
+	if (tx == nullptr) { QTest::qFail("no transaction recorded", __FILE__, __LINE__); return {}; }
+	const QJsonObject inverseArgs = tx->inverse.value(QStringLiteral("args")).toObject();
+	const ControlResult replay = run(QStringLiteral("mixer.downmix_options"), inverseArgs);
+	if (!replay.ok) { QTest::qFail(qPrintable(replay.errorMessage), __FILE__, __LINE__); return {}; }
+	if (!(surround::downmixOptions() == stored)) { QTest::qFail("replayed inverse did not restore the stored gains", __FILE__, __LINE__); return {}; }
+	return inverseArgs;
+}
+
 } // namespace
 
 class SurroundDownmixZeroGainTest : public QObject
@@ -111,6 +144,36 @@ private slots:
 		QVERIFY(surround::downmixOptions() == zero);
 		QCOMPARE(run(QStringLiteral("mixer.downmix_options"), {{QStringLiteral("center_db"), -200.0}}).errorKind,
 			ControlErrorKind::InvalidArgs);
+		surround::resetMixer();
+	}
+
+	void theLoaderUpperBoundsReplayThroughTheirInverse()
+	{
+		// A zero gain alongside the loader's allowed maximums (centre and
+		// surround 2, lfe 4): their dB values (~6.0206 / ~12.0412 dB) must not
+		// be rejected by the command schema, and replay must be exact.
+		const surround::DownmixOptions stored = loadStored(QStringLiteral("0"), QStringLiteral("2"), QStringLiteral("4"),
+			QStringLiteral("1"));
+		QVERIFY(stored.centre == 0.f && stored.surround == 2.f && stored.lfe == 4.f && stored.lfeOn);
+		const QJsonObject inverseArgs = replayInverse(stored);
+		QCOMPARE(inverseArgs.value(QStringLiteral("center_gain")).toDouble(), 0.0);
+		QCOMPARE(inverseArgs.value(QStringLiteral("surround_gain")).toDouble(), 2.0);
+		QCOMPARE(inverseArgs.value(QStringLiteral("lfe_gain")).toDouble(), 4.0);
+		surround::resetMixer();
+	}
+
+	void verySmallPositiveGainsReplayExactly()
+	{
+		// Stored gains far below the -144 dB silence floor (1e-8 is -160 dB,
+		// 1e-12 is -240 dB): replay must restore them exactly, not silence.
+		const surround::DownmixOptions stored = loadStored(QStringLiteral("1e-8"), QStringLiteral("1e-12"),
+			QStringLiteral("1e-8"), QStringLiteral("1"));
+		QVERIFY(stored.centre == 1e-8f && stored.surround == 1e-12f && stored.lfe == 1e-8f && stored.lfeOn);
+		QVERIFY(stored.centre > 0.f && stored.surround > 0.f && stored.lfe > 0.f);
+		const QJsonObject inverseArgs = replayInverse(stored);
+		QCOMPARE(inverseArgs.value(QStringLiteral("center_gain")).toDouble(), static_cast<double>(1e-8f));
+		QCOMPARE(inverseArgs.value(QStringLiteral("surround_gain")).toDouble(), static_cast<double>(1e-12f));
+		QCOMPARE(inverseArgs.value(QStringLiteral("lfe_gain")).toDouble(), static_cast<double>(1e-8f));
 		surround::resetMixer();
 	}
 };

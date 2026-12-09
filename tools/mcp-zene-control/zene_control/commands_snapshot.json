@@ -14843,31 +14843,46 @@
         "additionalProperties": false,
         "properties": {
           "center_db": {
-            "maximum": 6,
-            "minimum": -144,
+            "maximum": 6.020599913279624,
+            "minimum": -192,
+            "type": "number"
+          },
+          "center_gain": {
+            "maximum": 2,
+            "minimum": 0,
             "type": "number"
           },
           "lfe": {
             "type": "boolean"
           },
           "lfe_db": {
-            "maximum": 12,
-            "minimum": -144,
+            "maximum": 12.041199826559248,
+            "minimum": -192,
+            "type": "number"
+          },
+          "lfe_gain": {
+            "maximum": 4,
+            "minimum": 0,
             "type": "number"
           },
           "reset": {
             "type": "boolean"
           },
           "surround_db": {
-            "maximum": 6,
-            "minimum": -144,
+            "maximum": 6.020599913279624,
+            "minimum": -192,
+            "type": "number"
+          },
+          "surround_gain": {
+            "maximum": 2,
+            "minimum": 0,
             "type": "number"
           }
         },
         "required": [],
         "type": "object"
       },
-      "description": "How surround folds into fewer speakers (into stereo, a surround master on a stereo device, and every export): 'center_db' and 'surround_db' (-3 dB each by default, ITU-R BS.775), 'lfe' true to keep the LFE (dropped by default) at 'lfe_db' (0 by default); 'reset' true for the defaults first. -144 dB is silence: zero gain, so a stored zero gain replays through the ranges below. The project's; saved with it; one undo step.",
+      "description": "How surround folds into fewer speakers (into stereo, a surround master on a stereo device, and every export): 'center_db' and 'surround_db' (-3 dB each by default, ITU-R BS.775), 'lfe' true to keep the LFE (dropped by default) at 'lfe_db' (0 by default); 'reset' true for the defaults first. The linear 'center_gain'/'surround_gain' (0..2) and 'lfe_gain' (0..4) set the same gains exactly and take precedence over the dB forms. -144 dB is silence: zero gain, so a stored zero gain replays through the ranges below. The project's; saved with it; one undo step.",
       "group": "mixer",
       "id": "mixer.downmix_options",
       "mutating": true,

@@ -100,6 +100,73 @@ Commands run (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-31.r2/
 - ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED, REAL bug,
   evidence above).
 
+## Round 3 (reviewer send-back addressed)
+
+The round-2 fix left two holes for mixed stored gains, both in
+`src/core/ControlCommandsMixerSurround.cpp`:
+
+1. A stored gain at the loader's maximum (2 centre/surround, 4 LFE;
+   `src/core/MixerSurround.cpp:456` region) serializes as approx. 6.0206 /
+   12.0412 dB, above the round-2 schema/read maxima of 6 / 12 dB, so a
+   generated inverse mixing a zero gain with a maximum gain was rejected.
+2. `toDb` clamped at -144 dB and `fromDb` mapped everything <= -144 dB to
+   zero, so replaying the inverse of a valid tiny positive stored gain
+   (e.g. 1e-8 = -160 dB) silently converted it to silence.
+
+Fix (this round, same file plus snapshot and test only;
+`tests/src/core/SurroundTest.cpp` and `src/core/MixerSurround.cpp` are
+untouched - empty diff vs HEAD):
+
+- `toDb` (line ~77) no longer clamps: positive gains report their true dB;
+  `SilenceDb = -144` is returned only for gain <= 0. `fromDb` maps only the
+  exact `-144` to zero.
+- dB bounds in both `readDownmix` (lines 286-288) and the args schema are
+  now the loader's exact linear image: centre/surround high
+  6.020599913279624 (20*log10(2), line 72), LFE high 12.041199826559248
+  (20*log10(4)), low -192 (accepts -160 dB for float 1e-8, still refuses
+  -200, so the round-2 slot's verbatim assertion stands).
+- New linear args `center_gain`/`surround_gain` (0..2) and `lfe_gain`
+  (0..4) in the schema; `readGain` (line 267) mirrors `readDb` and a given
+  gain takes precedence over its dB form in `readDownmix`.
+- `downmixArgs` (line ~300) always emits the three exact `*_gain` values
+  and emits each `*_db` only when within [-192, maxDb] (via `addDbArg`,
+  line 294; zero still emits -144), so a generated inverse is always
+  schema-valid and replays every float in the loader domain exactly
+  through the gain path. `downmixJson` also emits `lfe_gain` (line 97)
+  alongside the existing `center_gain`/`surround_gain`.
+- `tools/mcp-zene-control/zene_control/commands_snapshot.json`:
+  `mixer.downmix_options` entry synced (new minimums/maximums, the three
+  gain properties, updated description); `ControlCommandsSnapshot` passes
+  against the rebuilt binary (test-snap3.log, EXIT=0).
+
+Test additions in `tests/src/core/SurroundDownmixZeroGainTest.cpp` (the
+round-2 slot `aZeroDownmixGainReplaysThroughItsInverse` is verbatim):
+helpers `loadStored`/`replayInverse`, plus
+`theLoaderUpperBoundsReplayThroughTheirInverse` (centre 0, surround 2,
+lfe 4, lfeOn via `loadMixer`; move away, replay, exact equality; inverse
+gains 0/2/4) and `verySmallPositiveGainsReplayExactly` (centre 1e-8,
+surround 1e-12, lfe 1e-8; replay restores the exact non-zero floats).
+
+Commands run (logs in .../runs/new-p11-31.r3/logs/):
+- RED build: `cmake --build build --target SurroundDownmixZeroGainTest -j4`
+  > build-red3.log — EXIT=0 (after an initial EXIT=2 compile fix to the
+  helper's `QTest::qFail` calls, same log overwritten).
+- RED test: `ctest -R SurroundDownmixZeroGainTest --output-on-failure`
+  (from build/tests) > test-red3.log — EXIT=8
+  (`lfe_db: 12.0412 is above the maximum 12`;
+  `replayed inverse did not restore the stored gains`).
+- GREEN build: `cmake --build build --target SurroundDownmixZeroGainTest zene -j4`
+  > build-green3.log — EXIT=0; GREEN test > test-green3.log — EXIT=0.
+- 4b proof: `git diff -- src/core/ControlCommandsMixerSurround.cpp >
+  .../logs/fix3.patch` + `git apply -R` — EXIT=0; rebuild > build-4b-red.log
+  — EXIT=0; `ctest -R SurroundDownmixZeroGainTest` > test-4b-red.log —
+  EXIT=8 (both new slots fail); `git apply .../fix3.patch` — EXIT=0;
+  rebuild > build-4b-green.log — EXIT=0; test > test-4b-green.log — EXIT=0.
+- Family + snapshot: `ctest -R
+  'ControlCommandsSnapshot|SurroundTest|SurroundDownmixZeroGainTest'` >
+  test-snap3.log — EXIT=0 (3 passed).
+- Gates: `feature_check.py` > feature3.log — EXIT=0, RESULT: PASS.
+
 ## Other findings
 
 None.

@@ -30,6 +30,7 @@
  *    options. Read only.
  *  Saved with the project; each change is made under the engine's change lock. */
 
+#include <algorithm>
 #include <cmath>
 
 #include <QJsonArray>
@@ -55,19 +56,30 @@ namespace
 {
 
 //! The silence floor: a stored zero gain (a project may save one, MixerSurround's
-//! loadMixer clamps linear gains to 0..) reports as this dB, and this dB reads back
-//! as exact zero - so the generated downmixArgs inverse replays for a zero gain
-//! instead of being refused below the accepted range.
+//! loadMixer clamps linear gains to 0..) reports as this dB, and this exact dB
+//! reads back as exact zero - so the generated downmixArgs inverse replays for a
+//! zero gain instead of being refused below the accepted range. Any other
+//! positive gain reports its true dB, however small, so a tiny stored gain is
+//! never silently turned into silence.
+//!
+//! The accepted dB image is the loader's linear image: gains 0..2 (centre,
+//! surround) and 0..4 (lfe) are 20*log10(2) / 20*log10(4) at the top, and the
+//! -192 dB floor still accepts the -160 dB of a float 1e-8 with margin while
+//! refusing -200. The generated inverse additionally carries the exact linear
+//! *_gain values, which take precedence over *_db on replay.
 constexpr double SilenceDb = -144.0;
+constexpr double MinDb = -192.0;
+constexpr double CentreMaxDb = 6.020599913279624; //!< 20*log10(2)
+constexpr double LfeMaxDb = 12.041199826559248; //!< 20*log10(4)
 
 double toDb(float gain)
 {
-	return gain > 0.f ? std::max(SilenceDb, 20.0 * std::log10(static_cast<double>(gain))) : SilenceDb;
+	return gain > 0.f ? 20.0 * std::log10(static_cast<double>(gain)) : SilenceDb;
 }
 
 float fromDb(double db)
 {
-	return db <= SilenceDb ? 0.f : static_cast<float>(std::pow(10.0, db / 20.0));
+	return db == SilenceDb ? 0.f : static_cast<float>(std::pow(10.0, db / 20.0));
 }
 
 QJsonObject panJson(const surround::PanPosition& pan)
@@ -81,7 +93,8 @@ QJsonObject downmixJson(const surround::DownmixOptions& options)
 {
 	return {{QStringLiteral("center_db"), toDb(options.centre)}, {QStringLiteral("surround_db"), toDb(options.surround)},
 		{QStringLiteral("lfe"), options.lfeOn}, {QStringLiteral("lfe_db"), toDb(options.lfe)},
-		{QStringLiteral("center_gain"), static_cast<double>(options.centre)}, {QStringLiteral("surround_gain"), static_cast<double>(options.surround)}};
+		{QStringLiteral("center_gain"), static_cast<double>(options.centre)}, {QStringLiteral("surround_gain"), static_cast<double>(options.surround)},
+		{QStringLiteral("lfe_gain"), static_cast<double>(options.lfe)}};
 }
 
 //! Where a surround channel plays on the hardware: its first output and how many it takes, or the downmix.
@@ -251,19 +264,50 @@ bool readDb(const QJsonObject& args, const QString& key, double low, double high
 	return true;
 }
 
+bool readGain(const QJsonObject& args, const QString& key, double high, float* gain, ControlResult* error)
+{
+	if (!args.contains(key)) { return true; }
+	const double value = args.value(key).toDouble(1000.0);
+	if (!inRange(value, 0.0, high))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'%1' is 0..%2").arg(key).arg(high));
+		return false;
+	}
+	*gain = static_cast<float>(value);
+	return true;
+}
+
 bool readDownmix(const QJsonObject& args, surround::DownmixOptions* options, ControlResult* error)
 {
 	if (args.value(QStringLiteral("reset")).toBool(false)) { *options = surround::DownmixOptions{}; }
 	options->lfeOn = args.value(QStringLiteral("lfe")).toBool(options->lfeOn);
-	return readDb(args, QStringLiteral("center_db"), SilenceDb, 6.0, &options->centre, error)
-		&& readDb(args, QStringLiteral("surround_db"), SilenceDb, 6.0, &options->surround, error)
-		&& readDb(args, QStringLiteral("lfe_db"), SilenceDb, 12.0, &options->lfe, error);
+	// A linear *_gain takes precedence over its *_db when both are given: the
+	// generated inverse carries the exact stored gain, which dB cannot hold.
+	return readDb(args, QStringLiteral("center_db"), MinDb, CentreMaxDb, &options->centre, error)
+		&& readDb(args, QStringLiteral("surround_db"), MinDb, CentreMaxDb, &options->surround, error)
+		&& readDb(args, QStringLiteral("lfe_db"), MinDb, LfeMaxDb, &options->lfe, error)
+		&& readGain(args, QStringLiteral("center_gain"), 2.0, &options->centre, error)
+		&& readGain(args, QStringLiteral("surround_gain"), 2.0, &options->surround, error)
+		&& readGain(args, QStringLiteral("lfe_gain"), 4.0, &options->lfe, error);
+}
+
+void addDbArg(QJsonObject* args, const QString& key, float gain, double maxDb)
+{
+	const double db = toDb(gain);
+	if (db < MinDb) { return; } // below the accepted range: the *_gain arg carries it exactly
+	args->insert(key, std::min(db, maxDb));
 }
 
 QJsonObject downmixArgs(const surround::DownmixOptions& options)
 {
-	return {{QStringLiteral("center_db"), toDb(options.centre)}, {QStringLiteral("surround_db"), toDb(options.surround)},
-		{QStringLiteral("lfe"), options.lfeOn}, {QStringLiteral("lfe_db"), toDb(options.lfe)}};
+	QJsonObject args{{QStringLiteral("lfe"), options.lfeOn},
+		{QStringLiteral("center_gain"), static_cast<double>(options.centre)},
+		{QStringLiteral("surround_gain"), static_cast<double>(options.surround)},
+		{QStringLiteral("lfe_gain"), static_cast<double>(options.lfe)}};
+	addDbArg(&args, QStringLiteral("center_db"), options.centre, CentreMaxDb);
+	addDbArg(&args, QStringLiteral("surround_db"), options.surround, CentreMaxDb);
+	addDbArg(&args, QStringLiteral("lfe_db"), options.lfe, LfeMaxDb);
+	return args;
 }
 
 ControlResult downmixOptions(const QJsonObject& args)
@@ -336,10 +380,13 @@ void registerSurroundCommands(ControlRegistry& registry)
 	defineCommand(registry, QStringLiteral("mixer.downmix_options"), QStringLiteral("How surround folds into fewer speakers (into "
 		"stereo, a surround master on a stereo device, and every export): 'center_db' and 'surround_db' (-3 dB each by default, "
 		"ITU-R BS.775), 'lfe' true to keep the LFE (dropped by default) at 'lfe_db' (0 by default); 'reset' true for the defaults "
-		"first. -144 dB is silence: zero gain, so a stored zero gain replays through the ranges below. The project's; saved "
-		"with it; one undo step."),
-		{{QStringLiteral("center_db"), rangeProperty(SilenceDb, 6.0)}, {QStringLiteral("surround_db"), rangeProperty(SilenceDb, 6.0)},
-			{QStringLiteral("lfe"), booleanProperty()}, {QStringLiteral("lfe_db"), rangeProperty(SilenceDb, 12.0)}, {QStringLiteral("reset"), booleanProperty()}},
+		"first. The linear 'center_gain'/'surround_gain' (0..2) and 'lfe_gain' (0..4) set the same gains exactly and take "
+		"precedence over the dB forms. -144 dB is silence: zero gain, so a stored zero gain replays through the ranges below. "
+		"The project's; saved with it; one undo step."),
+		{{QStringLiteral("center_db"), rangeProperty(MinDb, CentreMaxDb)}, {QStringLiteral("surround_db"), rangeProperty(MinDb, CentreMaxDb)},
+			{QStringLiteral("center_gain"), rangeProperty(0.0, 2.0)}, {QStringLiteral("surround_gain"), rangeProperty(0.0, 2.0)},
+			{QStringLiteral("lfe"), booleanProperty()}, {QStringLiteral("lfe_db"), rangeProperty(MinDb, LfeMaxDb)},
+			{QStringLiteral("lfe_gain"), rangeProperty(0.0, 4.0)}, {QStringLiteral("reset"), booleanProperty()}},
 		{}, true, downmixOptions);
 	defineCommand(registry, QStringLiteral("mixer.surround_get"), QStringLiteral("Every channel's speaker format, its channel count "
 		"and roles (one 'M' for mono; empty speakers and indices 1..N for a discrete layout), surround panner, the surround "
