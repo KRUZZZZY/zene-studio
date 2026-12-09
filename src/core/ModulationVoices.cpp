@@ -49,10 +49,33 @@ void ModulationVoices::noteOn(int track, int channel, int key, double seconds) n
 	const int existing = find(track, channel, key);
 	if (existing >= 0)
 	{
-		m_slots[static_cast<std::size_t>(existing)].startedAt.store(seconds, std::memory_order_relaxed);
+		const LiveVoice live = takeLive(existing, track, channel, key);
+		restartLive(live, seconds);
 		return;
 	}
 	publish(claim(), track, channel, key, seconds);
+}
+
+auto ModulationVoices::matches(const Slot& slot, int track, int channel, int key) noexcept -> bool
+{
+	return slot.track.load(std::memory_order_relaxed) == track
+		&& slot.channel.load(std::memory_order_relaxed) == channel
+		&& slot.key.load(std::memory_order_relaxed) == key;
+}
+
+auto ModulationVoices::takeLive(int slotindex, int, int, int) noexcept -> LiveVoice
+{
+	if (slotindex < 0 || slotindex >= VoiceCount) { return {}; }
+	const Slot& slot = m_slots[static_cast<std::size_t>(slotindex)];
+	return {slotindex, generationOf(slot.state.load(std::memory_order_acquire))};
+}
+
+void ModulationVoices::restoreLive(const LiveVoice&) noexcept {}
+
+void ModulationVoices::restartLive(const LiveVoice& live, double seconds) noexcept
+{
+	if (live.slot < 0 || live.slot >= VoiceCount) { return; }
+	m_slots[static_cast<std::size_t>(live.slot)].startedAt.store(seconds, std::memory_order_relaxed);
 }
 
 auto ModulationVoices::claimable(std::uint32_t state, std::uint32_t generation) noexcept -> bool

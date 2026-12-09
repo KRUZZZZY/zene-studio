@@ -133,8 +133,23 @@ private:
 		return m_generation.load(std::memory_order_acquire);
 	}
 
+	/*! A live slot taken under Writing ownership for validation: the halves below let a caller (and a test
+	 *  driving the interleaving) act on the voice find() returned only while it still holds that note. */
+	struct LiveVoice
+	{
+		int slot = -1;                    //!< -1: the slot no longer holds the note that was found
+		std::uint32_t generation = 0;     //!< the pool generation the slot was taken in
+	};
+
 	//! The live slot of the current generation holding (track, channel, key), or -1.
 	auto find(int track, int channel, int key) const noexcept -> int;
+	static auto matches(const Slot& slot, int track, int channel, int key) noexcept -> bool;
+	//! Slot @a slotindex marked Writing if it still holds (track, channel, key) in the current pool.
+	auto takeLive(int slotindex, int track, int channel, int key) noexcept -> LiveVoice;
+	//! Puts a taken slot back as the live voice it was, in its own generation.
+	void restoreLive(const LiveVoice& live) noexcept;
+	//! Restarts a taken voice at @a seconds and puts it back live.
+	void restartLive(const LiveVoice& live, double seconds) noexcept;
 	//! Whether the slot word @a state - as a claimer observed it - may be taken by a claim that has read
 	//! pool @a generation. The single decision claim() makes per attempt.
 	static auto claimable(std::uint32_t state, std::uint32_t generation) noexcept -> bool;
