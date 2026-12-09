@@ -32,6 +32,7 @@
 #include <QtGlobal>
 
 #ifndef Q_OS_WIN
+#include <sys/socket.h>
 #include <unistd.h>
 #endif
 
@@ -78,6 +79,63 @@ private slots:
 		QVERIFY(!host.unregisterFd(fds[0]));
 		::close(fds[0]);
 		::close(fds[1]);
+#endif
+	}
+
+	//! new-p20-97: a hangup (all writers gone) reports Error to an Error-only
+	//! watcher, and an error must not be delivered for unread normal data.
+	void aHangupReportsErrorToAnErrorOnlyWatcher()
+	{
+#ifdef Q_OS_WIN
+		QSKIP("file descriptors are the POSIX half of the host (the Linux run loops of VST3 and CLAP); "
+			"Windows editors bring their own message loop");
+#else
+		int fds[2] = {-1, -1};
+		QVERIFY(::pipe(fds) == 0);
+		PluginEditorHost host;
+		unsigned seen = 0;
+		QVERIFY(host.registerFd(fds[0], PluginEditorHost::Error, [&](int, unsigned flags) { seen |= flags; }));
+		// Unread normal data is not an error: a level-triggered watcher gets its
+		// chance in the wait below and must not report Error for it.
+		QCOMPARE(::write(fds[1], "x", 1), ssize_t{1});
+		QTest::qWait(50);
+		QVERIFY2((seen & PluginEditorHost::Error) == 0, "unread data was reported as an error");
+		// The peer going away is the error condition: hangup must reach the watcher.
+		::close(fds[1]);
+		fds[1] = -1;
+		QTRY_VERIFY_WITH_TIMEOUT((seen & PluginEditorHost::Error) != 0, 3000);
+		QVERIFY(host.unregisterFd(fds[0]));
+		::close(fds[0]);
+#endif
+	}
+
+	//! new-p20-97: out-of-band data is data, not an error - an Error-only
+	//! watcher must not be told an error arrived when the peer merely sent
+	//! an urgent byte. (Pre-fix the Error flag watched QSocketNotifier's
+	//! Exception condition, which is POLLPRI: urgent data fires it.)
+	void outOfBandDataIsNotReportedAsError()
+	{
+#ifdef Q_OS_WIN
+		QSKIP("file descriptors are the POSIX half of the host (the Linux run loops of VST3 and CLAP); "
+			"Windows editors bring their own message loop");
+#else
+		int sv[2] = {-1, -1};
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+		PluginEditorHost host;
+		unsigned errorSeen = 0;
+		QVERIFY(host.registerFd(sv[0], PluginEditorHost::Error, [&](int, unsigned flags) { errorSeen |= flags; }));
+		const char urgent = '!';
+		QCOMPARE(::send(sv[1], &urgent, 1, MSG_OOB), ssize_t{1});
+		QTest::qWait(100);
+		QVERIFY2((errorSeen & PluginEditorHost::Error) == 0,
+			"out-of-band data was reported as an error (the Exception notifier watches POLLPRI)");
+		// The urgent byte is still there to be read as urgent data.
+		char byte = 0;
+		QCOMPARE(::recv(sv[0], &byte, 1, MSG_OOB | MSG_DONTWAIT), ssize_t{1});
+		QCOMPARE(byte, '!');
+		QVERIFY(host.unregisterFd(sv[0]));
+		::close(sv[0]);
+		::close(sv[1]);
 #endif
 	}
 

@@ -30,6 +30,10 @@
 #include <QSocketNotifier>
 #include <QTimer>
 
+#if defined(Q_OS_UNIX)
+#include <poll.h>
+#endif
+
 namespace lmms
 {
 
@@ -37,7 +41,11 @@ struct PluginEditorHost::FdEntry
 {
 	unsigned flags = 0;
 	FdCallback callback;
-	std::unique_ptr<QSocketNotifier> notifiers[3];
+	std::unique_ptr<QSocketNotifier> notifiers[2];  //! Read, Write
+	//! new-p20-97: an Error watcher rides the same Read notifier (see applyFlags):
+	//! while the callback has not asked for Read, readable-but-not-error data would
+	//! spin the loop, so the shared notifier sleeps here and is re-checked by timer.
+	std::unique_ptr<QTimer> errorCheck;
 };
 
 struct PluginEditorHost::TimerEntry
@@ -82,39 +90,93 @@ bool PluginEditorHost::unregisterFd(int fd)
 {
 	const auto it = m_fds.find(fd);
 	if (it == m_fds.end()) { return false; }
-	// A notifier may be the sender of the signal this call is running under (a callback
-	// that unregisters its own descriptor): it is disabled now and deleted by the loop.
+	// A notifier (or the re-check timer) may be the sender of the signal this call is
+	// running under (a callback that unregisters its own descriptor): it is disabled
+	// now and deleted by the loop.
 	for (auto& notifier : it->second->notifiers)
 	{
 		if (notifier == nullptr) { continue; }
 		notifier->setEnabled(false);
 		notifier.release()->deleteLater();
 	}
+	if (it->second->errorCheck != nullptr)
+	{
+		it->second->errorCheck->stop();
+		it->second->errorCheck.release()->deleteLater();
+	}
 	m_fds.erase(it);
 	return true;
 }
 
 
+namespace
+{
+//! new-p20-97: the notifier a flag rides. Error shares the Read notifier (see
+//! applyFlags) - every Unix dispatcher reports POLLERR/POLLHUP to Read, and
+//! never to the Exception notifier on the Qt 5 / pre-6.9 glib dispatchers.
+QSocketNotifier::Type notifierType(unsigned bit)
+{
+	return bit == PluginEditorHost::Write ? QSocketNotifier::Write : QSocketNotifier::Read;
+}
+} // namespace
+
+
 void PluginEditorHost::applyFlags(int fd, FdEntry& entry)
 {
-	static constexpr QSocketNotifier::Type types[3] = {QSocketNotifier::Read, QSocketNotifier::Write,
-		QSocketNotifier::Exception};
-	static constexpr unsigned bits[3] = {Read, Write, Error};
-	for (int i = 0; i < 3; ++i)
+	// new-p20-97: error/hangup detection must not ride QSocketNotifier::Exception.
+	// That notifier means "an exception has occurred" (Qt docs) and its Unix
+	// dispatchers watch POLLPRI first: urgent out-of-band data fires it while
+	// Qt5 / pre-6.9 Glib dispatchers never put POLLHUP into its mask, so a peer
+	// hangup could go unreported on supported builds. Instead an Error watcher
+	// shares the Read notifier and the activation is classified with poll()
+	// in onActivated, which says plainly which condition fired. On non-Unix
+	// there is no poll() to classify with: activations are delivered as their
+	// own bit and Error is never synthetically reported.
+	syncNotifier(fd, entry, Read, (entry.flags & (Read | Error)) != 0);
+	syncNotifier(fd, entry, Write, (entry.flags & Write) != 0);
+	syncErrorWake(fd, entry);
+}
+
+
+void PluginEditorHost::syncNotifier(int fd, FdEntry& entry, unsigned bit, bool wanted)
+{
+	auto& slot = entry.notifiers[bit == Write ? 1 : 0];
+	if (wanted && slot == nullptr)
 	{
-		const bool wanted = (entry.flags & bits[i]) != 0;
-		if (wanted && entry.notifiers[i] == nullptr)
-		{
-			entry.notifiers[i] = std::make_unique<QSocketNotifier>(fd, types[i]);
-			const unsigned bit = bits[i];
-			connect(entry.notifiers[i].get(), &QSocketNotifier::activated, this, [this, fd, bit] { fire(fd, bit); });
-		}
-		else if (!wanted && entry.notifiers[i] != nullptr)
-		{
-			entry.notifiers[i]->setEnabled(false);
-			entry.notifiers[i].release()->deleteLater();
-		}
+		slot = std::make_unique<QSocketNotifier>(fd, notifierType(bit));
+		connect(slot.get(), &QSocketNotifier::activated, this, [this, fd, bit] { onActivated(fd, bit); });
 	}
+	else if (!wanted && slot != nullptr)
+	{
+		slot->setEnabled(false);
+		slot.release()->deleteLater();
+	}
+}
+
+
+void PluginEditorHost::syncErrorWake(int fd, FdEntry& entry)
+{
+#if defined(Q_OS_UNIX)
+	// An Error-only watch must not spin on unread normal data delivered to the
+	// shared Read notifier: it sleeps after each such activation and the timer
+	// re-checks for a real error/hangup arriving later.
+	const bool wantsWake = (entry.flags & Error) != 0 && (entry.flags & Read) == 0;
+	if (wantsWake && entry.errorCheck == nullptr)
+	{
+		entry.errorCheck = std::make_unique<QTimer>();
+		entry.errorCheck->setInterval(1);
+		entry.errorCheck->setTimerType(Qt::PreciseTimer);
+		connect(entry.errorCheck.get(), &QTimer::timeout, this, [this, fd] { onErrorRecheck(fd); });
+	}
+	else if (!wantsWake && entry.errorCheck != nullptr)
+	{
+		entry.errorCheck->stop();
+		entry.errorCheck.release()->deleteLater();
+	}
+#else
+	(void)fd;
+	(void)entry;
+#endif
 }
 
 
@@ -125,6 +187,89 @@ void PluginEditorHost::fire(int fd, unsigned flag)
 	// A copy: the callback may unregister (and so destroy) its own entry.
 	const FdCallback callback = it->second->callback;
 	callback(fd, flag);
+}
+
+
+namespace
+{
+//! Classify a descriptor's current conditions with poll() (zero timeout - this
+//! only asks, it never waits): Error for POLLERR/POLLHUP/POLLNVAL, plain Read
+//! data otherwise. Returns the FdFlag bits that apply right now (0 = quiet).
+unsigned classifyFd(int fd)
+{
+#if defined(Q_OS_UNIX)
+	struct pollfd pfd {};
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	if (::poll(&pfd, 1, 0) <= 0) { return 0; }
+	unsigned ready = 0;
+	if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) { ready |= PluginEditorHost::Error; }
+	if ((pfd.revents & (POLLIN | POLLPRI)) != 0) { ready |= PluginEditorHost::Read; }
+	return ready;
+#else
+	(void)fd;
+	return 0;
+#endif
+}
+} // namespace
+
+
+void PluginEditorHost::onActivated(int fd, unsigned notifierBit)
+{
+	const auto it = m_fds.find(fd);
+	if (it == m_fds.end()) { return; }
+	const unsigned wanted = it->second->flags;
+#if defined(Q_OS_UNIX)
+	if (notifierBit == Read)
+	{
+		const unsigned ready = classifyFd(fd);
+		unsigned deliver = 0;
+		// Read gets its report for readable data AND for a hangup/error with no
+		// data left (POLLHUP/POLLERR without POLLIN reads as EOF to a reader).
+		if ((ready & Read) != 0 || (ready & Error) != 0) { deliver |= wanted & Read; }
+		if ((ready & Error) != 0) { deliver |= wanted & Error; }
+		if (deliver != 0) { fire(fd, deliver); }
+		if ((wanted & Error) != 0 && (deliver & Error) == 0)
+		{
+			// Not an error condition and the callback did not ask for Read:
+			// unread data would re-fire this notifier in a spin, so it sleeps
+			// until the re-check timer wakes it to look for a real hangup.
+			suspendErrorWatch(fd);
+		}
+		return;
+	}
+#endif
+	fire(fd, wanted & notifierBit);
+}
+
+
+void PluginEditorHost::onErrorRecheck(int fd)
+{
+	const auto it = m_fds.find(fd);
+	if (it == m_fds.end()) { return; }
+	if ((it->second->flags & Error) == 0) { return; }
+#if defined(Q_OS_UNIX)
+	if ((classifyFd(fd) & Error) != 0)
+	{
+		if (it->second->errorCheck != nullptr) { it->second->errorCheck->stop(); }
+		fire(fd, Error);
+		return;
+	}
+#endif
+	// Still quiet or only data pending: wake the shared notifier so a later
+	// hangup/error is seen at once instead of waiting for the next tick.
+	if (it->second->notifiers[0] != nullptr) { it->second->notifiers[0]->setEnabled(true); }
+}
+
+
+void PluginEditorHost::suspendErrorWatch(int fd)
+{
+	const auto it = m_fds.find(fd);
+	if (it == m_fds.end()) { return; }
+	auto& entry = *it->second;
+	if (entry.errorCheck == nullptr || entry.notifiers[0] == nullptr) { return; }
+	entry.notifiers[0]->setEnabled(false);
+	entry.errorCheck->start();
 }
 
 

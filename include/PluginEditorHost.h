@@ -69,7 +69,10 @@ public:
 	~PluginEditorHost() override;
 
 	//! Watch @a fd for @a flags (FdFlag bits). False for a descriptor already registered,
-	//! a negative one, or no flags.
+	//! a negative one, or no flags. On Unix, Error is reported for a descriptor error
+	//! or hangup (poll's POLLERR/POLLHUP), including when only Error was registered -
+	//! never for urgent out-of-band data, which is delivered as Read where a Read
+	//! watch exists.
 	bool registerFd(int fd, unsigned flags, FdCallback callback);
 	//! Change the flags a registered descriptor is watched for. False when it is not.
 	bool modifyFd(int fd, unsigned flags);
@@ -88,6 +91,14 @@ private:
 	struct TimerEntry;
 	void applyFlags(int fd, FdEntry& entry);
 	void fire(int fd, unsigned flag);
+	//! new-p20-97: a notifier activation, classified before delivery so Error
+	//! means a real error/hangup and never urgent (out-of-band) data, on every
+	//! supported Qt/platform combination (see PluginEditorHost.cpp).
+	void onActivated(int fd, unsigned notifierBit);
+	void onErrorRecheck(int fd);
+	void suspendErrorWatch(int fd);
+	void syncNotifier(int fd, FdEntry& entry, unsigned bit, bool wanted);
+	void syncErrorWake(int fd, FdEntry& entry);
 
 	std::map<int, std::unique_ptr<FdEntry>> m_fds;
 	std::map<std::uint32_t, std::unique_ptr<TimerEntry>> m_timers;
