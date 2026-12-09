@@ -167,6 +167,27 @@ RESULT: PASS
 EXIT=0
 ```
 
+## Completion check
+
+`python3 .../qwen/feature_check.py <worktree>` with this report in the change set
+(`13-feature-check-with-report.log`, EXIT=0, 2 changed files, same 8-row PASS table), then
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-140`
+(`14-submit-check.log`, EXIT=0):
+
+```
+PRE-SUBMIT CHECK for new-p23-140
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-140.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+No FAIL remained. The five ASK items are answered, with exit codes, in the Self-check section
+below.
+
 ## Registration
 
 - No product file changed, so no `tests/upstream-modifications.txt` entry is added for this
