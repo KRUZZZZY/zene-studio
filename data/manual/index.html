@@ -573,7 +573,10 @@ names them <em>1 Amplifier Gain</em>, <em>2 BassBooster Gain</em> and <em>3 Wave
 values, and when the host loads that state into a fresh instance - reopening the project in another DAW does
 exactly this - the Rack comes back with the saved chain, order and stage settings and renders as it did when
 the state was saved. A saved state that names any other chain or order is refused and leaves the settings
-unchanged; a value outside a stage's range is held at that range's end. The Rack is a separate bundle: it does not load Zene's own device modules and does not need Zene Studio to be
+unchanged; a value outside a stage's range is held at that range's end. Saved numbers always use a
+decimal point, whatever numeric format your system language uses, and a state saved earlier with a
+comma decimal separator loads too. Loading state while audio is playing is safe: the restored settings
+and a clean BassBooster filter take effect from the next audio block. The Rack is a separate bundle: it does not load Zene's own device modules and does not need Zene Studio to be
 running. It is a stereo-in, stereo-out effect. This version has one fixed chain, not a rack editor; building a
 chain in Zene Studio and transferring it to the plug-in is the next stage of the same feature.</p>
 

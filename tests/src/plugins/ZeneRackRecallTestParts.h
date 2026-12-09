@@ -128,3 +128,224 @@ void ZeneRackTest::testRejectsUnsupportedHostStateWithoutChangingSettings ()
 	QVERIFY (std::abs (fresh.plain (kBassParam) - 1.5) <= 1.0e-6);
 	QVERIFY (std::abs (fresh.plain (kDriveParam) - 3.0) <= 1.0e-6);
 }
+
+namespace
+{
+//! True when \a instance reports the three given plain stage values.
+bool settingsAre (const Instance& instance, double gain, double bass, double drive)
+{
+	return std::abs (instance.plain (kGainParam) - gain) <= 1.0e-6
+	       && std::abs (instance.plain (kBassParam) - bass) <= 1.0e-6
+	       && std::abs (instance.plain (kDriveParam) - drive) <= 1.0e-6;
+}
+
+//! Restores the numeric locale that was current when it was created, on every
+//! exit path (including a QVERIFY failure return).
+struct NumericLocaleGuard
+{
+	explicit NumericLocaleGuard (const char* previousLocale)
+	: previous (previousLocale != nullptr ? previousLocale : "")
+	{
+	}
+
+	~NumericLocaleGuard ()
+	{
+		if (!previous.empty ())
+		{
+			std::setlocale (LC_NUMERIC, previous.c_str ());
+		}
+	}
+
+	std::string previous;
+};
+
+//! Switch LC_NUMERIC to a comma-decimal locale when the host provides one.
+//! Returns false (locale unchanged) when none is installed; the comma-spelt
+//! state cases below still run unconditionally under the current locale.
+bool switchToCommaDecimalLocale ()
+{
+	const char* const names[] = {
+		"de_DE.UTF-8", "de_DE.utf8", "de_DE", "German_Germany.1252", "German_Germany",
+		"fr_FR.UTF-8", "fr_FR.utf8", "fr_FR", "French_France", "es_ES.UTF-8", "it_IT.UTF-8",
+		"pt_BR.UTF-8",
+	};
+	for (const char* name : names)
+	{
+		if (std::setlocale (LC_NUMERIC, name) != nullptr)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
+
+void ZeneRackTest::testRestoresStateAcrossNumericLocales ()
+{
+	NumericLocaleGuard localeGuard (std::setlocale (LC_NUMERIC, nullptr));
+
+	const auto& factory = m_module->getFactory ();
+	const VST3::UID id = rackClass (factory).ID ();
+	QString error;
+
+	Instance fresh;
+	QVERIFY2 (fresh.open (factory, id, &error), qPrintable (error));
+	fresh.setPlain (kGainParam, 0.5);
+	fresh.setPlain (kBassParam, 2.0);
+	fresh.setPlain (kDriveParam, 2.0);
+
+	// The canonical writer spelling (decimal point, %.9g) and the spellings a
+	// writer running under a comma-decimal locale produced before the format
+	// was made locale-independent (%.9g comma, and stage-1 %f comma). All
+	// three saved states carry the same settings and must all recall.
+	const QByteArray decimalPoint ("ZENERACK-STATE 1\n"
+	                               "chain=Amplifier > BassBooster > WaveShaper\n"
+	                               "gain=2.5\nbass=1.5\ndrive=3\n");
+	const QByteArray commaDecimal ("ZENERACK-STATE 1\n"
+	                               "chain=Amplifier > BassBooster > WaveShaper\n"
+	                               "gain=2,5\nbass=1,5\ndrive=3\n");
+	const QByteArray commaStageOne ("ZENERACK-STATE 1\n"
+	                                "chain=Amplifier > BassBooster > WaveShaper\n"
+	                                "gain=2,500000\nbass=1,500000\ndrive=3,000000\n");
+
+	QVERIFY (fresh.setStateFromBytes (decimalPoint) == kResultOk);
+	QVERIFY (settingsAre (fresh, 2.5, 1.5, 3.0));
+	QVERIFY (fresh.setStateFromBytes (commaDecimal) == kResultOk);
+	QVERIFY (settingsAre (fresh, 2.5, 1.5, 3.0));
+	QVERIFY (fresh.setStateFromBytes (commaStageOne) == kResultOk);
+	QVERIFY (settingsAre (fresh, 2.5, 1.5, 3.0));
+
+	// The writer's canonical spelling uses a decimal point in any locale.
+	const QByteArray written = stateBytes (fresh.component);
+	QVERIFY2 (written.contains ("gain=2.5\n"), written.constData ());
+
+	if (switchToCommaDecimalLocale ())
+	{
+		// Cross-locale recall: a decimal-point state saved under a C locale
+		// is recalled under a comma-decimal locale, and vice versa. The old
+		// strtod-based reader refused the first of these.
+		QVERIFY (fresh.setStateFromBytes (decimalPoint) == kResultOk);
+		QVERIFY (settingsAre (fresh, 2.5, 1.5, 3.0));
+		const QByteArray writtenHere = stateBytes (fresh.component);
+		QVERIFY2 (writtenHere.contains ("gain=2.5\n"), writtenHere.constData ());
+		QVERIFY (!writtenHere.contains ("gain=2,5"));
+		QVERIFY (fresh.setStateFromBytes (commaDecimal) == kResultOk);
+		QVERIFY (settingsAre (fresh, 2.5, 1.5, 3.0));
+	}
+}
+
+void ZeneRackTest::testSetStateDuringProcessingResetsFilterSafely ()
+{
+	const auto& factory = m_module->getFactory ();
+	const VST3::UID id = rackClass (factory).ID ();
+	QString error;
+
+	// One very large block, declared up front so the host may deliver it: it
+	// gives the host thread a wide window in which to call setState while a
+	// process() call is in flight on the audio thread (the sequence the VST3
+	// processing contract permits). The block runs at the defaults; its
+	// constant input drives both BassBooster filter states to the input.
+	constexpr int32 kLargeFrames = 2000000;
+	Instance instance;
+	QVERIFY2 (instance.createInitialized (factory, id, &error), qPrintable (error));
+	SpeakerArrangement stereo = SpeakerArr::kStereo;
+	QVERIFY (instance.processor->setBusArrangements (&stereo, 1, &stereo, 1) == kResultOk);
+	ProcessSetup setup {};
+	setup.processMode = kRealtime;
+	setup.symbolicSampleSize = kSample32;
+	setup.maxSamplesPerBlock = kLargeFrames;
+	setup.sampleRate = kSampleRate;
+	QVERIFY (instance.processor->setupProcessing (setup) == kResultOk);
+	QVERIFY (instance.component->setActive (true) == kResultOk);
+	QVERIFY (instance.processor->setProcessing (true) == kResultOk);
+	instance.prepared = true;
+
+	std::vector<float> bigLeft (static_cast<std::size_t> (kLargeFrames), 0.45f);
+	std::vector<float> bigRight (static_cast<std::size_t> (kLargeFrames), -0.35f);
+	std::vector<float> bigOutLeft (static_cast<std::size_t> (kLargeFrames), 0.0f);
+	std::vector<float> bigOutRight (static_cast<std::size_t> (kLargeFrames), 0.0f);
+	float* bigInputs[2] = {bigLeft.data (), bigRight.data ()};
+	float* bigOutputs[2] = {bigOutLeft.data (), bigOutRight.data ()};
+	AudioBusBuffers bigInputBus;
+	bigInputBus.numChannels = 2;
+	bigInputBus.channelBuffers32 = bigInputs;
+	AudioBusBuffers bigOutputBus;
+	bigOutputBus.numChannels = 2;
+	bigOutputBus.channelBuffers32 = bigOutputs;
+	ProcessData bigData;
+	bigData.symbolicSampleSize = kSample32;
+	bigData.numSamples = kLargeFrames;
+	bigData.numInputs = 1;
+	bigData.inputs = &bigInputBus;
+	bigData.numOutputs = 1;
+	bigData.outputs = &bigOutputBus;
+
+	std::atomic<bool> processStarted {false};
+	std::atomic<bool> processFinished {false};
+	std::atomic<int> processResult {0};
+	std::thread audioThread ([&] {
+		processStarted.store (true, std::memory_order_release);
+		const tresult result = instance.processor->process (bigData);
+		processResult.store (static_cast<int> (result), std::memory_order_release);
+		processFinished.store (true, std::memory_order_release);
+	});
+	while (!processStarted.load (std::memory_order_acquire))
+	{
+		std::this_thread::yield ();
+	}
+
+	// The host recall, issued while that process() call is in flight. Results
+	// are checked only after the join, so a failure here cannot strand the
+	// thread.
+	const QByteArray saved ("ZENERACK-STATE 1\n"
+	                        "chain=Amplifier > BassBooster > WaveShaper\n"
+	                        "gain=2.5\nbass=1.5\ndrive=3\n");
+	const tresult stateResult = instance.setStateFromBytes (saved);
+	while (!processFinished.load (std::memory_order_acquire))
+	{
+		std::this_thread::yield ();
+	}
+	audioThread.join ();
+
+	QVERIFY (stateResult == kResultOk);
+	QVERIFY (processResult.load (std::memory_order_acquire) == static_cast<int> (kResultOk));
+	QVERIFY (settingsAre (instance, 2.5, 1.5, 3.0));
+
+	// The next block is the first after the mid-processing recall: it must
+	// render from a clean BassBooster state at the restored settings, exactly
+	// as a fresh instance at those settings renders it. A reset written into
+	// the filter state from the host thread mid-block is overwritten by the
+	// in-flight block's remaining samples, leaving the primed state below.
+	std::vector<float> left;
+	std::vector<float> right;
+	fillDeterministicInput (left, right);
+	std::vector<float> outLeft;
+	std::vector<float> outRight;
+	instance.process (left, right, outLeft, outRight);
+
+	DocumentedChain clean;
+	clean.gain = 2.5f;
+	clean.bassGain = 1.5f;
+	clean.drive = 3.0f;
+	std::vector<float> cleanLeft;
+	std::vector<float> cleanRight;
+	renderModel (left, right, clean, cleanLeft, cleanRight);
+	QVERIFY2 (maxAbsDifference (outLeft, cleanLeft) <= 1.0e-6,
+	          "post-recall block is not rendered from a clean filter state");
+	QVERIFY2 (maxAbsDifference (outRight, cleanRight) <= 1.0e-6,
+	          "post-recall block is not rendered from a clean filter state");
+
+	// Non-vacuity: a render continuing from the big block's converged filter
+	// state (cap == gained input at the defaults, 0.45 / -0.35) differs from
+	// the actual post-recall block by a wide margin, so the checks above can
+	// tell a leftover filter state from a reset one.
+	DocumentedChain primed = clean;
+	primed.cap[0] = 0.45;
+	primed.cap[1] = -0.35;
+	std::vector<float> primedLeft;
+	std::vector<float> primedRight;
+	renderModel (left, right, primed, primedLeft, primedRight);
+	QVERIFY2 (maxAbsDifference (outLeft, primedLeft) > 0.01
+	                  && maxAbsDifference (outRight, primedRight) > 0.01,
+	          "a leftover filter state is indistinguishable in this block");
+}

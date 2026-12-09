@@ -44,8 +44,13 @@
  * line must name the documented descriptor exactly - any other order or
  * device set is refused without touching the current settings - and the
  * stage values land in both the parameter objects a host reads back and the
- * atomic shadows the audio thread uses. Stage 3 (standalone project bridge)
- * builds on this file; nothing here has to be undone for it.
+ * atomic shadows the audio thread uses. The BassBooster filter reset a
+ * recall (or an activation) asks for is deferred: the host thread only sets
+ * an atomic pending flag, and the audio thread zeroes its own filter state
+ * when it next runs - hosts may call setState while processing is in flight,
+ * and that must never race the audio thread's per-sample filter state.
+ * Stage 3 (standalone project bridge) builds on this file; nothing here has
+ * to be undone for it.
  */
 
 #include "pluginterfaces/base/ibstream.h"
@@ -112,6 +117,8 @@ static constexpr int32 kStateReadBufferSize = 512;
 
 static_assert (std::atomic<float>::is_always_lock_free,
                "the Rack's parameter shadows must stay lock-free on every host platform");
+static_assert (std::atomic<bool>::is_always_lock_free,
+               "the Rack's filter-reset request must stay lock-free on every host platform");
 
 //------------------------------------------------------------------------
 //! The three ordered stages. Each helper is called once per sample per channel,
@@ -210,6 +217,12 @@ private:
 	tresult readState (IBStream* stream);
 	//! Set one restored plain value on its parameter object and atomic shadow.
 	void applyRestoredPlain (RangeParameter* parameter, std::atomic<float>& shadow, double plain);
+	//! Ask the audio thread to reset the BassBooster filter state at its next
+	//! block. Called from host threads only; touches no filter state itself.
+	void requestBassFilterReset ();
+	//! Audio-thread half of the reset request: zero the filter state if one
+	//! is pending. Called from process() only.
+	void applyPendingBassFilterReset ();
 
 	RangeParameter* mGain = nullptr;
 	RangeParameter* mBass = nullptr;
@@ -219,7 +232,13 @@ private:
 	std::atomic<float> mBassNormalized;
 	std::atomic<float> mDriveNormalized;
 
+	//! Set by host threads (recall, activation) and consumed by the audio
+	//! thread in process(); the filter state below is written only there.
+	std::atomic<bool> mBassResetPending;
+
 	double mSampleRate = 44100.0;
+	//! Owned by the audio thread: written only in processChannel() and in
+	//! applyPendingBassFilterReset(), which process() calls.
 	double mBassCap[2] = {0.0, 0.0};
 };
 
@@ -228,7 +247,27 @@ ZeneRack::ZeneRack ()
 : mGainNormalized (0.25f) // kGainDefault in the 0..4 range
 , mBassNormalized (0.25f) // kBassDefault in the 0..4 range
 , mDriveNormalized (0.125f) // kDriveDefault in the 0..8 range
+, mBassResetPending (false)
 {
+}
+
+//------------------------------------------------------------------------
+void ZeneRack::requestBassFilterReset ()
+{
+	// The whole cross-thread contract of a reset: one atomic store. No
+	// allocation, lock, wait, I/O or signal, and the filter state itself is
+	// never touched from a host thread.
+	mBassResetPending.store (true, std::memory_order_release);
+}
+
+//------------------------------------------------------------------------
+void ZeneRack::applyPendingBassFilterReset ()
+{
+	if (mBassResetPending.exchange (false, std::memory_order_acq_rel))
+	{
+		mBassCap[0] = 0.0;
+		mBassCap[1] = 0.0;
+	}
 }
 
 //------------------------------------------------------------------------
@@ -286,8 +325,9 @@ tresult PLUGIN_API ZeneRack::setActive (TBool state)
 	{
 		// A new activation starts from a clean filter state, so a render is
 		// repeatable regardless of what the previous activation left behind.
-		mBassCap[0] = 0.0;
-		mBassCap[1] = 0.0;
+		// Deferred to the audio thread's next block like a recall reset, so
+		// this host-thread call never writes the filter state itself.
+		requestBassFilterReset ();
 	}
 	return SingleComponentEffect::setActive (state);
 }
@@ -482,8 +522,10 @@ tresult PLUGIN_API ZeneRack::process (ProcessData& data)
 {
 	// Real-time contract: this function reads three atomics per block, walks the
 	// caller's buffers and writes them. It does not allocate, free, lock, wait,
-	// do I/O or emit a signal; the bass filter state is two doubles owned by
-	// the plug-in and reset in setActive().
+	// do I/O or emit a signal. The bass filter state is two doubles owned by
+	// this (audio) thread; a host-thread reset request (setState during
+	// processing, setActive) is only the pending atomic, consumed here at
+	// the block boundary - never a write to the filter state from elsewhere.
 	if (data.numSamples <= 0 || data.symbolicSampleSize != kSample32)
 	{
 		return kResultOk;
@@ -496,6 +538,7 @@ tresult PLUGIN_API ZeneRack::process (ProcessData& data)
 	{
 		return kResultOk;
 	}
+	applyPendingBassFilterReset ();
 
 	processAllBuses (data,
 	                 plainValue (mGain, mGainNormalized),
@@ -534,6 +577,18 @@ tresult ZeneRack::writeState (IBStream* stream) const
 	if (written <= 0 || written >= static_cast<int> (sizeof (text)))
 	{
 		return kResultFalse;
+	}
+	// %.9g spells the decimal separator with the host's numeric locale
+	// (',' under e.g. de_DE). The state format's canonical separator is '.'
+	// and it contains no other commas, so canonicalise here: saved state is
+	// byte-identical under every locale, and the reader additionally accepts
+	// the comma spelling of state an older bundle saved under one.
+	for (int i = 0; i < written; ++i)
+	{
+		if (text[i] == ',')
+		{
+			text[i] = '.';
+		}
 	}
 	int32 bytes = 0;
 	const tresult result = stream->write (text, written, &bytes);
@@ -588,9 +643,12 @@ tresult ZeneRack::readState (IBStream* stream)
 	applyRestoredPlain (mDrive, mDriveNormalized,
 	                    clampPlainValue (drive, kDriveMin, kDriveMax));
 	// A recalled instance starts from the same clean filter state a fresh
-	// activation does, so its render is the saved instance's render.
-	mBassCap[0] = 0.0;
-	mBassCap[1] = 0.0;
+	// activation does, so its render is the saved instance's render. The
+	// reset is requested, not written: hosts may call setState while a
+	// process() block is in flight on the audio thread, and the filter state
+	// belongs to that thread. It zeroes the state at the next block boundary
+	// (here, for a recall before processing starts, the first block).
+	requestBassFilterReset ();
 	return kResultOk;
 }
 

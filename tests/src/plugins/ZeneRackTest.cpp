@@ -53,8 +53,12 @@
 #include <QString>
 
 #include <algorithm>
+#include <atomic>
+#include <clocale>
 #include <cmath>
 #include <cstddef>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "pluginterfaces/base/funknownimpl.h"
@@ -377,6 +381,8 @@ private slots:
 	void testProcessesTheDocumentedChainInThatOrder ();
 	void testRestoresSavedChainFromHostState ();
 	void testRejectsUnsupportedHostStateWithoutChangingSettings ();
+	void testRestoresStateAcrossNumericLocales ();
+	void testSetStateDuringProcessingResetsFilterSafely ();
 
 private:
 	VST3::Hosting::Module::Ptr m_module;

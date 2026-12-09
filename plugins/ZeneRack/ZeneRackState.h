@@ -28,12 +28,18 @@
  *   bass=<plain>
  *   drive=<plain>
  *
- * Values are written with %.9g (so a saved plain value round-trips exactly)
- * and read with strtod, which also accepts the six-decimal %f spelling a
- * stage-1 bundle wrote. Parsing is all-or-nothing: parseStateText applies
- * nothing, and the caller applies the values only when the header, the exact
- * chain descriptor and every stage line are present and well-formed. All of
- * this runs off the audio thread, where the host drives setState.
+ * Values are written with %.9g (so a saved plain value round-trips exactly),
+ * with the decimal separator canonicalised to '.' - the format has no other
+ * commas - so a state saved under a comma-decimal numeric locale is byte
+ * identical to one saved under a decimal-point locale. Values are read by a
+ * locale-independent parser (never strtod, whose decimal point follows the
+ * host's LC_NUMERIC) that accepts '.' or ',' as the decimal separator, so
+ * state saved by a stage-1 bundle - %.9g or six-decimal %f spelling, under
+ * either locale - recalls identically everywhere. Parsing is
+ * all-or-nothing: parseStateText applies nothing, and the caller applies
+ * the values only when the header, the exact chain descriptor and every
+ * stage line are present and well-formed. All of this runs off the audio
+ * thread, where the host drives setState.
  */
 
 #pragma once
@@ -43,7 +49,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 namespace lmms::vst3 {
@@ -80,24 +85,120 @@ inline const char* stateLineValue (const char* text, const char* key)
 	return nullptr;
 }
 
+inline bool isStateDigit (char character)
+{
+	return character >= '0' && character <= '9';
+}
+
+//! Consume the mantissa at \a cursor: integer digits, then an optional '.'
+//! or ',' decimal separator and fraction digits. Either separator is
+//! accepted in any locale, which is what makes state saved under a
+//! comma-decimal locale readable under a decimal-point locale and back.
+inline bool parseStateMantissa (const char*& cursor, double& mantissa,
+                                int& fractionDigits, int& digitCount)
+{
+	mantissa = 0.0;
+	fractionDigits = 0;
+	digitCount = 0;
+	while (isStateDigit (*cursor))
+	{
+		mantissa = mantissa * 10.0 + static_cast<double> (*cursor - '0');
+		++digitCount;
+		++cursor;
+	}
+	if (*cursor == '.' || *cursor == ',')
+	{
+		++cursor;
+		while (isStateDigit (*cursor))
+		{
+			mantissa = mantissa * 10.0 + static_cast<double> (*cursor - '0');
+			++fractionDigits;
+			++digitCount;
+			++cursor;
+		}
+	}
+	return digitCount > 0;
+}
+
+//! Consume an optional exponent at \a cursor. A missing exponent is 0; a
+//! present one needs at least one digit. The magnitude saturates far past
+//! anything a finite double can hold, where the caller's finiteness check
+//! refuses the value.
+inline bool parseStateExponent (const char*& cursor, int& exponent)
+{
+	exponent = 0;
+	if (*cursor != 'e' && *cursor != 'E')
+	{
+		return true;
+	}
+	++cursor;
+	bool negative = false;
+	if (*cursor == '+' || *cursor == '-')
+	{
+		negative = *cursor == '-';
+		++cursor;
+	}
+	if (!isStateDigit (*cursor))
+	{
+		return false;
+	}
+	while (isStateDigit (*cursor))
+	{
+		if (exponent < 100000)
+		{
+			exponent = exponent * 10 + (*cursor - '0');
+		}
+		++cursor;
+	}
+	exponent = negative ? -exponent : exponent;
+	return true;
+}
+
+inline bool atStateLineEnd (const char* cursor)
+{
+	while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r')
+	{
+		++cursor;
+	}
+	return *cursor == '\n' || *cursor == '\0';
+}
+
+inline double scaleStateMantissa (double mantissa, int exponent, int fractionDigits,
+                                  bool negative)
+{
+	const double scaled = mantissa == 0.0
+	                          ? 0.0
+	                          : mantissa * std::pow (10.0, static_cast<double> (exponent - fractionDigits));
+	return negative ? -scaled : scaled;
+}
+
 inline bool parseStateNumber (const char* text, const char* key, double& value)
 {
-	const char* start = stateLineValue (text, key);
-	if (start == nullptr)
+	const char* cursor = stateLineValue (text, key);
+	if (cursor == nullptr)
 	{
 		return false;
 	}
-	char* end = nullptr;
-	const double parsed = std::strtod (start, &end);
-	if (end == start || !std::isfinite (parsed))
+	bool negative = false;
+	if (*cursor == '-' || *cursor == '+')
+	{
+		negative = *cursor == '-';
+		++cursor;
+	}
+	double mantissa = 0.0;
+	int fractionDigits = 0;
+	int digitCount = 0;
+	if (!parseStateMantissa (cursor, mantissa, fractionDigits, digitCount))
 	{
 		return false;
 	}
-	while (*end == ' ' || *end == '\t' || *end == '\r')
+	int exponent = 0;
+	if (!parseStateExponent (cursor, exponent) || !atStateLineEnd (cursor))
 	{
-		++end;
+		return false;
 	}
-	if (*end != '\n' && *end != '\0')
+	const double parsed = scaleStateMantissa (mantissa, exponent, fractionDigits, negative);
+	if (!std::isfinite (parsed))
 	{
 		return false;
 	}
