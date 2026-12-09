@@ -425,6 +425,7 @@ private slots:
 
 		for (int scene = 0; scene < kSceneCount; ++scene)
 		{
+			QVERIFY(scheduler.publishSlotContent(0, scene, 7, 0));
 			QVERIFY(scheduler.requestFollowPlan(0, scene,
 				single(action(FollowAction::Type::Next, 1.0, false, 1.0, 0), kSceneCount)));
 		}
@@ -492,6 +493,8 @@ private slots:
 	void aCellWithNoPlanDoesNotFollow()
 	{
 		SessionScheduler scheduler;
+		QVERIFY(scheduler.publishSlotContent(0, 0, 7, 0));
+		QVERIFY(scheduler.publishSlotContent(0, 1, 7, 0));
 		QVERIFY(scheduler.requestFollowPlan(0, 0,
 			single(action(FollowAction::Type::Next, 1.0, false, 1.0, 0), kSceneCount)));
 		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));

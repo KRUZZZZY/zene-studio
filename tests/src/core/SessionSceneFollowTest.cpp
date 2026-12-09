@@ -95,6 +95,20 @@ void launchRow(SessionScheduler& scheduler, int scene, int columns)
 	QVERIFY(scheduler.requestSceneLaunch(scene, LaunchQuantisation::None));
 }
 
+//! Publishes a clip (pattern 7) for every cell in @a tracks x @a scenes, as a launch
+//! command does for the whole grid before any press reaches the engine.
+bool publishGridCells(SessionScheduler& scheduler, int tracks, int scenes)
+{
+	for (int track = 0; track < tracks; ++track)
+	{
+		for (int scene = 0; scene < scenes; ++scene)
+		{
+			if (!scheduler.publishSlotContent(track, scene, 7, 0)) { return false; }
+		}
+	}
+	return true;
+}
+
 } // namespace
 
 class SessionSceneFollowTest : public QObject
@@ -117,6 +131,7 @@ private slots:
 	void aSceneChainMovesTheWholeRowOnOneLine()
 	{
 		SessionScheduler scheduler;
+		QVERIFY(publishGridCells(scheduler, 3, 2));
 		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
 		launchRow(scheduler, 0, 3);
 		runTo(scheduler, 0, kTicksPerBar + 8);
@@ -133,6 +148,65 @@ private slots:
 		QCOMPARE(scheduler.activeScene(), 1);
 	}
 
+	//! A scene chain moving a column into an EMPTY target cell stops that column
+	//! instead of reporting the empty cell as playing (silent while "playing").
+	//! The other column, whose target holds a clip, still moves with the row.
+	void aSceneChainStopsAColumnIntoAnEmptyTargetCell()
+	{
+		SessionScheduler scheduler;
+		// Row 0 holds a clip on both columns; row 1 holds one only on track 0.
+		QVERIFY(scheduler.publishSlotContent(0, 0, 7, 0));
+		QVERIFY(scheduler.publishSlotContent(1, 0, 7, 0));
+		QVERIFY(scheduler.publishSlotContent(0, 1, 7, 0));
+		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
+		launchRow(scheduler, 0, 2);
+		runTo(scheduler, 0, kTicksPerBar + 8);
+
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(1, 1), SlotPhase::Idle);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::Idle);
+		QCOMPARE(scheduler.columnState(1).phase, SlotPhase::Idle);
+		QVERIFY(!scheduler.trackIsSessionActive(1));
+		// Two row launches plus the one column that actually moved.
+		QCOMPARE(scheduler.completedLaunches(), std::uint64_t{3});
+		QCOMPARE(scheduler.activeScene(), 1);
+	}
+
+	//! When every column's target cell is empty, the row ends: nothing is left
+	//! playing the target row, so no scene stays marked as the launched row.
+	void aSceneChainIntoAnAllEmptyRowEndsTheRow()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(publishGridCells(scheduler, 2, 1));
+		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
+		launchRow(scheduler, 0, 2);
+		runTo(scheduler, 0, kTicksPerBar + 8);
+
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Idle);
+		QCOMPARE(scheduler.slotPhase(1, 1), SlotPhase::Idle);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Idle);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::Idle);
+		QCOMPARE(scheduler.activeScene(), -1);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{1});
+	}
+
+	//! The cell chain's SwitchScene is the same move on one column: following
+	//! into an empty target cell stops the column rather than marking it playing.
+	void aCellChainStopsItsColumnIntoAnEmptyTargetCell()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.publishSlotContent(0, 0, 7, 0));
+		QVERIFY(scheduler.requestFollowPlan(0, 0, chainOf(FollowAction::Type::Next, 1.0)));
+		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		runTo(scheduler, 0, kTicksPerBar + 8);
+
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Idle);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Idle);
+		QVERIFY(!scheduler.trackIsSessionActive(0));
+		QCOMPARE(scheduler.followFires(), std::uint64_t{1});
+		QCOMPARE(scheduler.completedLaunches(), std::uint64_t{1});
+	}
+
 	void theSceneOverridesTheClip()
 	{
 		// Control first: launched on its own, the cell's chain stops it at half a bar.
@@ -146,6 +220,7 @@ private slots:
 		}
 		// Launched as a row: the row's chain governs and the cell's Stop never fires.
 		SessionScheduler scheduler;
+		QVERIFY(publishGridCells(scheduler, 1, 2));
 		QVERIFY(scheduler.requestFollowPlan(0, 0, chainOf(FollowAction::Type::Stop, 0.5)));
 		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
 		launchRow(scheduler, 0, 1);
@@ -183,6 +258,7 @@ private slots:
 	void theAudioPathDoesNotAllocateWithASceneChainFiring()
 	{
 		SessionScheduler scheduler;
+		QVERIFY(publishGridCells(scheduler, 4, kScenes));
 		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
 		QVERIFY(scheduler.requestSceneFollowPlan(1, chainOf(FollowAction::Type::Next, 1.0)));
 		QVERIFY(scheduler.requestSceneFollowPlan(2, chainOf(FollowAction::Type::First, 1.0)));

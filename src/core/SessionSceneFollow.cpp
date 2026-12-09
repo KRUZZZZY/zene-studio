@@ -265,6 +265,56 @@ bool SessionScheduler::rowPlaying( int scene ) const noexcept
 }
 
 
+bool SessionScheduler::switchTargetHasContent( const ActiveSlot& slot, int targetScene ) const noexcept
+{
+	// An empty target cell has no published content (the launch commands refuse/skip
+	// empty cells, and a follow fire bypasses them). A switch to the scene the slot
+	// already plays is a restart of that cell, so it needs no target content.
+	return targetScene == slot.scene || m_slotContent.find( slot.track, targetScene ) != nullptr;
+}
+
+
+bool SessionScheduler::applySceneFireToSlot( ActiveSlot& slot, const FollowFire& fire, tick_t firedAt ) noexcept
+{
+	if( fire.outcome == FollowOutcome::Stop )
+	{
+		m_recorder.recordStop( slot.track, slot.scene, firedAt );
+		slot.state.phase = SlotPhase::Idle;
+		slot.state.held = false;
+		return false;
+	}
+	if( fire.outcome == FollowOutcome::SwitchScene )
+	{
+		// Moving into an empty target would report a silent cell as playing, so
+		// the column stops instead - the same end as a cell that lost its clip.
+		if( !switchTargetHasContent( slot, fire.targetScene ) )
+		{
+			m_recorder.recordStop( slot.track, slot.scene, firedAt );
+			slot.state.phase = SlotPhase::Idle;
+			slot.state.held = false;
+			slot.phaseOriginFor = -1;
+			return false;
+		}
+		m_recorder.recordStop( slot.track, slot.scene, firedAt );
+		slot.scene = fire.targetScene;
+		slot.state = SlotLaunchState{};
+		slot.state.phase = SlotPhase::Playing;
+		slot.state.startCount = 1;
+		recordArrangementStart( slot.track, fire.targetScene, firedAt );
+	}
+	else
+	{
+		// PlayAgain: the same playback continues, so Arrangement Record records
+		// nothing (the cells' Restart rule, SessionFollow.cpp).
+		++slot.state.startCount;
+	}
+	slot.state.startedTick = firedAt;
+	slot.followScheduled = false;
+	slot.followNextTick = 0;
+	return true;
+}
+
+
 void SessionScheduler::applySceneFire( const FollowFire& fire, tick_t firedAt,
 	const SessionClockContext& ctx ) noexcept
 {
@@ -273,36 +323,17 @@ void SessionScheduler::applySceneFire( const FollowFire& fire, tick_t firedAt,
 	for( auto& slot : m_active )
 	{
 		if( slot.track < 0 || slot.scene != row || slot.state.phase != SlotPhase::Playing ) { continue; }
-		if( fire.outcome == FollowOutcome::Stop )
-		{
-			m_recorder.recordStop( slot.track, slot.scene, firedAt );
-			slot.state.phase = SlotPhase::Idle;
-			slot.state.held = false;
-			continue;
-		}
-		if( fire.outcome == FollowOutcome::SwitchScene )
-		{
-			m_recorder.recordStop( slot.track, slot.scene, firedAt );
-			slot.scene = fire.targetScene;
-			slot.state = SlotLaunchState{};
-			slot.state.phase = SlotPhase::Playing;
-			slot.state.startCount = 1;
-			recordArrangementStart( slot.track, fire.targetScene, firedAt );
-		}
-		else
-		{
-			// PlayAgain: the same playback continues, so Arrangement Record records
-			// nothing (the cells' Restart rule, SessionFollow.cpp).
-			++slot.state.startCount;
-		}
-		slot.state.startedTick = firedAt;
-		slot.followScheduled = false;
-		slot.followNextTick = 0;
+		if( !applySceneFireToSlot( slot, fire, firedAt ) ) { continue; }
 		m_launches.fetch_add( 1, std::memory_order_relaxed );
 		publishStart( firedAt, ctx.positionTicks );
 	}
-	if( fire.outcome == FollowOutcome::Stop ) { startScene( -1, 0 ); }
-	else { startScene( fire.outcome == FollowOutcome::SwitchScene ? fire.targetScene : row, firedAt ); }
+	// The launched row is wherever a slot is still playing after the fire: the
+	// switch target, or the same row for PlayAgain. None left playing there -
+	// a Stop, or a switch whose every column stopped on an empty target - ends
+	// the launched row (and its chain) rather than naming an empty row.
+	const int nextScene = fire.outcome == FollowOutcome::SwitchScene ? fire.targetScene : row;
+	if( rowPlaying( nextScene ) ) { startScene( nextScene, firedAt ); }
+	else { startScene( -1, 0 ); }
 }
 
 // ---------------------------------------------------------------------------

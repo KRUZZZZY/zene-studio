@@ -346,6 +346,16 @@ void SessionScheduler::evaluateFollow( ActiveSlot& slot, const SessionClockConte
 		}
 		case FollowOutcome::SwitchScene:
 		{
+			// Moving into an empty target would report a silent cell as playing,
+			// so the column stops instead (switchTargetHasContent, SessionSceneFollow.cpp).
+			if( !switchTargetHasContent( slot, fire.targetScene ) )
+			{
+				m_recorder.recordStop( slot.track, slot.scene, firedAt );
+				slot.state.phase = SlotPhase::Idle;
+				slot.state.held = false;
+				slot.phaseOriginFor = -1;
+				return;
+			}
 			// Previous / Next / First / Last / Any / Other / Jump: the track
 			// COLUMN moves to another cell, which is what a Follow Action means
 			// in a grid (SPEC A1: session and arrangement content are mutually

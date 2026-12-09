@@ -568,6 +568,11 @@ private:
 	void evaluateSceneFollow( const SessionClockContext& ctx ) noexcept;
 	//! Applies a fired scene action to every column playing the launched row.
 	void applySceneFire( const FollowFire& fire, tick_t firedAt, const SessionClockContext& ctx ) noexcept;
+	//! Whether a follow switch may move @a slot to @a targetScene: the cell holds published
+	//! content, or the switch only restarts the cell the slot already plays. Audio thread.
+	bool switchTargetHasContent( const ActiveSlot& slot, int targetScene ) const noexcept;
+	//! Applies one fired scene action to one slot; true when a start is published for it.
+	bool applySceneFireToSlot( ActiveSlot& slot, const FollowFire& fire, tick_t firedAt ) noexcept;
 	void resetSceneFollow() noexcept;
 	//! Audio thread, once per period: each column's phase and scene, packed per column.
 	void publishColumns() noexcept;
