@@ -84,6 +84,7 @@ private slots:
 	void testMultiChannelBusPassesThroughExtraChannels();
 	void testStateRoundTripThroughMmp();
 	void testAValueTheStateDoesNotCarryIsRestoredFromTheHost();
+	void testFailedStateRestoreIsReportedToTheProjectLoad();
 	void testRendersBeforeAfterWav();
 	void testLegacyAudioBufferPathRoutesPlanarPorts();
 	void testTheEffectsOwnEditorOpensInItsOwnWindow();
@@ -135,6 +136,30 @@ public:
 private:
 	QtMessageHandler m_previous = nullptr;
 };
+
+//! True when the project load's error list (Song::errors(), shown in the load-error
+//! report) holds an entry naming @a needle.
+bool projectErrorsContain(const QString& needle)
+{
+	for (const QString& error : Engine::getSong()->errors().keys())
+	{
+		if (error.contains(needle)) { return true; }
+	}
+	return false;
+}
+
+//! Removes every child of @a element (a <state> element's text node).
+void clearDomChildren(QDomElement& element)
+{
+	while (!element.firstChild().isNull()) { element.removeChild(element.firstChild()); }
+}
+
+//! The <state> element anywhere under @a root (Effect::saveSettings nests the controls'
+//! settings under a <clap> element, so it is not a direct child of the effect element).
+auto domStateElement(const QDomElement& root) -> QDomElement
+{
+	return root.elementsByTagName(QStringLiteral("state")).at(0).toElement();
+}
 
 auto rms(const std::vector<float>& samples) -> double
 {
@@ -401,6 +426,116 @@ void ClapEffectIntegrationTest::testAValueTheStateDoesNotCarryIsRestoredFromTheH
 	AudioBus bus{busData, 1, fpp};
 	QVERIFY(chain.processAudioBuffer(bus));
 	QVERIFY2(std::abs(storage[0][0] - 0.15f) < 1e-6f, qPrintable(QStringLiteral("processed %1").arg(storage[0][0])));
+	chain.clear();
+}
+
+/*! cluster new-p8-281: a <state> the plug-in REJECTS must not load as though restoration had
+ *  succeeded. ClapEffectControls::loadSettings dropped HostedPlugin::loadState()'s bool, pulled
+ *  the models and said nothing: the plug-in stayed at its default (state-borne settings lost)
+ *  with no word to the user. The failure now goes through the project load's error path
+ *  (Song::collectError, the LV2 lane's channel since cluster new-p17-83) naming the plug-in,
+ *  while the host's saved <parameters> still apply as the fallback. A valid state, an absent
+ *  <state> (a document written before state was saved) and an empty <state> (no bytes, nothing
+ *  to lose) are not reported. */
+void ClapEffectIntegrationTest::testFailedStateRestoreIsReportedToTheProjectLoad()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+	QVERIFY(Engine::getSong() != nullptr);
+
+	EffectChain chain{nullptr};
+	const auto key = makeKey();
+	auto* effect = new ClapEffect{&chain, &key};
+	chain.appendEffect(effect);
+	auto* controls = dynamic_cast<ClapEffectControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+	auto* gain = controls->modelForParam(1);
+	QVERIFY(gain != nullptr);
+	gain->setValue(0.3f);
+
+	// Deliver the change to the plug-in before saving, so the saved state carries 0.3 itself.
+	SampleFrame storage[fpp];
+	for (f_cnt_t frame = 0; frame < fpp; ++frame)
+	{
+		storage[frame][0] = 0.5f;
+		storage[frame][1] = 0.5f;
+	}
+	SampleFrame* busData[1] = {storage};
+	AudioBus bus{busData, 1, fpp};
+	QVERIFY(chain.processAudioBuffer(bus));
+
+	QDomDocument doc;
+	QDomElement saved = doc.createElement(QStringLiteral("effect"));
+	doc.appendChild(saved);
+	effect->saveSettings(doc, saved);
+	QVERIFY2(!domStateElement(saved).isNull(),
+		"the effect wrote no plug-in state: this case needs a state to reject");
+	QVERIFY2(!saved.elementsByTagName(QStringLiteral("parameters")).isEmpty(),
+		"the effect wrote no host parameters: the fallback has nothing to apply");
+
+	// Normal path: the plug-in's own state restores, and nothing is reported.
+	{
+		const QDomElement valid = saved.cloneNode(true).toElement();
+		Engine::getSong()->clearErrors();
+		gain->setValue(0.9f);
+		effect->loadSettings(valid);
+		QVERIFY2(Engine::getSong()->errors().isEmpty(),
+			qPrintable(Engine::getSong()->errors().keys().join(QStringLiteral(" | "))));
+		QVERIFY2(std::abs(gain->value() - 0.3f) < 1e-6f,
+			qPrintable(QStringLiteral("restored %1").arg(gain->value())));
+	}
+
+	// Failure path: the precondition is that the fixture refuses these bytes (bad magic).
+	const QByteArray rejectedState(128, 'x');
+	QVERIFY2(!effect->plugin()->loadState(rejectedState),
+		"precondition: the fixture accepts the corrupted state, so this case proves nothing");
+	{
+		QDomElement corrupt = saved.cloneNode(true).toElement();
+		QDomElement stateElement = domStateElement(corrupt);
+		QVERIFY(!stateElement.isNull());
+		clearDomChildren(stateElement);
+		stateElement.appendChild(
+			doc.createTextNode(QString::fromLatin1(rejectedState.toBase64())));
+		Engine::getSong()->clearErrors();
+		gain->setValue(0.9f);
+		effect->loadSettings(corrupt);
+		QVERIFY2(!Engine::getSong()->errors().isEmpty(),
+			"a state the plug-in rejected is reported to the project load");
+		QVERIFY2(projectErrorsContain(QStringLiteral("org.lmms.test.clap-gain")),
+			qPrintable(Engine::getSong()->errors().keys().join(QStringLiteral(" | "))));
+		// The host's saved parameters still come back (the fallback), without the
+		// rejected state being presented as restored.
+		QVERIFY2(std::abs(gain->value() - 0.3f) < 1e-6f,
+			qPrintable(QStringLiteral("fallback restored %1").arg(gain->value())));
+	}
+
+	// No <state> at all (a document from before state was saved): loads as before, unreported.
+	{
+		QDomElement noState = saved.cloneNode(true).toElement();
+		const QDomElement stateElement = domStateElement(noState);
+		QVERIFY(!stateElement.isNull());
+		stateElement.parentNode().removeChild(stateElement);
+		Engine::getSong()->clearErrors();
+		gain->setValue(0.9f);
+		effect->loadSettings(noState);
+		QVERIFY2(Engine::getSong()->errors().isEmpty(),
+			"an absent state is not a failed restore");
+		QVERIFY2(std::abs(gain->value() - 0.3f) < 1e-6f,
+			qPrintable(QStringLiteral("fallback restored %1").arg(gain->value())));
+	}
+
+	// An empty <state> carries no bytes, so nothing can be lost: not reported.
+	{
+		QDomElement emptyState = saved.cloneNode(true).toElement();
+		QDomElement stateElement = domStateElement(emptyState);
+		QVERIFY(!stateElement.isNull());
+		clearDomChildren(stateElement);
+		Engine::getSong()->clearErrors();
+		gain->setValue(0.9f);
+		effect->loadSettings(emptyState);
+		QVERIFY2(Engine::getSong()->errors().isEmpty(),
+			"an empty state element is not a failed restore");
+	}
 	chain.clear();
 }
 

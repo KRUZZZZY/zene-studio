@@ -394,7 +394,27 @@ void ClapInstrument::saveSettings(QDomDocument& doc, QDomElement& element)
 void ClapInstrument::loadSettings(const QDomElement& element)
 {
 	const auto node = element.firstChildElement(QStringLiteral("state"));
-	if (!node.isNull()) { m_plugin.loadState(QByteArray::fromBase64(node.text().toLatin1())); }
+	if (!node.isNull())
+	{
+		const bool restoredState =
+			m_plugin.loadState(QByteArray::fromBase64(node.text().toLatin1()));
+		// cluster new-p8-281 (the effect host's sibling, ClapEffectControls::loadSettings): a
+		// state the plug-in rejects is reported through the project load's error path instead
+		// of pulling the models as though the restore had succeeded. An empty element carries
+		// no bytes, so nothing can be lost and nothing is reported for it; the host's saved
+		// values below still apply either way.
+		if (!restoredState && !node.text().isEmpty())
+		{
+			if (auto* song = Engine::getSong())
+			{
+				const QString pluginName = m_plugin.classInfo().id.isEmpty()
+					? m_plugin.className() : m_plugin.classInfo().id;
+				song->collectError(tr("CLAP plug-in %1: its saved state could not be restored, so "
+					"any settings it carried are lost; the host's saved parameter values were "
+					"applied where possible.").arg(pluginName));
+			}
+		}
+	}
 	// stress-4: the host's saved values of what the plug-in's state did not bring back (none in a document
 	// written before they were saved).
 	const bool restored = m_params.restoreValues(element);

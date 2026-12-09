@@ -138,6 +138,22 @@ void verifyEverySample(const std::array<std::vector<float>, 2>& planes, float ex
 	}
 }
 
+//! True when the project load's error list (Song::errors()) holds an entry naming @a needle.
+bool projectErrorsContain(const QString& needle)
+{
+	for (const QString& error : Engine::getSong()->errors().keys())
+	{
+		if (error.contains(needle)) { return true; }
+	}
+	return false;
+}
+
+//! Removes every child of @a element (a <state> element's text node).
+void clearDomChildren(QDomElement& element)
+{
+	while (!element.firstChild().isNull()) { element.removeChild(element.firstChild()); }
+}
+
 //! The view's audio-output channel-count label, or nullptr.
 QLabel* outputLabel(QWidget* view)
 {
@@ -246,6 +262,103 @@ private slots:
 		QVERIFY2(std::abs(gain->value() - 0.4f) < 1e-6f, qPrintable(QStringLiteral("restored %1").arg(gain->value())));
 		QVERIFY2(std::abs(instrument->clapPlugin()->paramPlain(1) - 0.4) < 1e-6,
 			qPrintable(QStringLiteral("sent %1").arg(instrument->clapPlugin()->paramPlain(1))));
+	}
+
+	/*! cluster new-p8-281, the effect host's sibling: a <state> the plug-in REJECTS must not load
+	 *  silently. ClapInstrument::loadSettings dropped m_plugin.loadState()'s bool exactly as
+	 *  ClapEffectControls did; the failure now goes through Song::collectError naming the plug-in,
+	 *  the host's saved <parameters> still apply, and a valid, absent or empty <state> is not
+	 *  reported. */
+	void aFailedStateRestoreIsReportedToTheProjectLoad()
+	{
+		const QString module = QStringLiteral(CLAP_TEST_INSTRUMENT_PATH);
+		QVERIFY2(!module.isEmpty() && QFileInfo::exists(module),
+			"the CLAP instrument fixture built by tests/CMakeLists.txt is missing");
+		qunsetenv("CLAP_TEST_INSTRUMENT_LAYOUT");
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		Plugin::Descriptor::SubPluginFeatures::Key key;
+		key.desc = &clapinstrument_plugin_descriptor;
+		key.name = QStringLiteral("LMMS CLAP Test Instrument");
+		key.attributes[QStringLiteral("file")] = module;
+		key.attributes[QStringLiteral("id")] = QStringLiteral("org.lmms.test.clap-instrument");
+		const std::unique_ptr<ClapInstrument> instrument{new ClapInstrument(track, &key)};
+		QVERIFY2(instrument->clapPlugin()->isLoaded(), "the CLAP test instrument did not load");
+		QVERIFY(Engine::getSong() != nullptr);
+
+		ClapParamModel* gain = nullptr;
+		for (ClapParamModel* model : instrument->paramModels()) { if (model->paramId() == 1) { gain = model; } }
+		QVERIFY2(gain != nullptr, "the fixture has no Gain parameter");
+		gain->setValue(0.4f);
+
+		QDomDocument doc;
+		QDomElement saved = doc.createElement(QStringLiteral("clapinstrument"));
+		doc.appendChild(saved);
+		instrument->saveSettings(doc, saved);
+		QVERIFY2(!saved.firstChildElement(QStringLiteral("state")).isNull(),
+			"the instrument wrote no plug-in state: this case needs a state to reject");
+		QVERIFY2(!saved.firstChildElement(QStringLiteral("parameters")).isNull(),
+			"the instrument wrote no host parameters: the fallback has nothing to apply");
+
+		// Normal path: a successful load is not reported.
+		{
+			const QDomElement valid = saved.cloneNode(true).toElement();
+			Engine::getSong()->clearErrors();
+			gain->setValue(0.8f);
+			instrument->loadSettings(valid);
+			QVERIFY2(Engine::getSong()->errors().isEmpty(),
+				qPrintable(Engine::getSong()->errors().keys().join(QStringLiteral(" | "))));
+			QVERIFY2(std::abs(gain->value() - 0.4f) < 1e-6f,
+				qPrintable(QStringLiteral("restored %1").arg(gain->value())));
+		}
+
+		// Failure path: the precondition is that the fixture refuses these bytes.
+		const QByteArray rejectedState("not a clap instrument state", 27);
+		QVERIFY2(!instrument->clapPlugin()->loadState(rejectedState),
+			"precondition: the fixture accepts the corrupted state, so this case proves nothing");
+		{
+			QDomElement corrupt = saved.cloneNode(true).toElement();
+			QDomElement stateElement = corrupt.firstChildElement(QStringLiteral("state"));
+			QVERIFY(!stateElement.isNull());
+			clearDomChildren(stateElement);
+			stateElement.appendChild(
+				doc.createTextNode(QString::fromLatin1(rejectedState.toBase64())));
+			Engine::getSong()->clearErrors();
+			gain->setValue(0.8f);
+			instrument->loadSettings(corrupt);
+			QVERIFY2(!Engine::getSong()->errors().isEmpty(),
+				"a state the plug-in rejected is reported to the project load");
+			QVERIFY2(projectErrorsContain(QStringLiteral("org.lmms.test.clap-instrument")),
+				qPrintable(Engine::getSong()->errors().keys().join(QStringLiteral(" | "))));
+			QVERIFY2(std::abs(gain->value() - 0.4f) < 1e-6f,
+				qPrintable(QStringLiteral("fallback restored %1").arg(gain->value())));
+		}
+
+		// No <state> at all: loads as before, unreported.
+		{
+			QDomElement noState = saved.cloneNode(true).toElement();
+			const QDomElement stateElement = noState.firstChildElement(QStringLiteral("state"));
+			QVERIFY(!stateElement.isNull());
+			noState.removeChild(stateElement);
+			Engine::getSong()->clearErrors();
+			gain->setValue(0.8f);
+			instrument->loadSettings(noState);
+			QVERIFY2(Engine::getSong()->errors().isEmpty(),
+				"an absent state is not a failed restore");
+		}
+
+		// An empty <state> carries no bytes, so nothing can be lost: not reported.
+		{
+			QDomElement emptyState = saved.cloneNode(true).toElement();
+			QDomElement stateElement = emptyState.firstChildElement(QStringLiteral("state"));
+			QVERIFY(!stateElement.isNull());
+			clearDomChildren(stateElement);
+			Engine::getSong()->clearErrors();
+			gain->setValue(0.8f);
+			instrument->loadSettings(emptyState);
+			QVERIFY2(Engine::getSong()->errors().isEmpty(),
+				"an empty state element is not a failed restore");
+		}
 	}
 
 	void errorOnFirstChunkSilencesTheWholeBlock()

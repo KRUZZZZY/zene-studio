@@ -96,7 +96,25 @@ void ClapEffectControls::loadSettings(const QDomElement& element)
 	const auto stateElement = element.firstChildElement(QStringLiteral("state"));
 	if (!stateElement.isNull())
 	{
-		m_effect->plugin()->loadState(QByteArray::fromBase64(stateElement.text().toLatin1()));
+		const bool restoredState =
+			m_effect->plugin()->loadState(QByteArray::fromBase64(stateElement.text().toLatin1()));
+		// cluster new-p8-281: a state the plug-in rejects leaves it at its default state, so the
+		// failure is reported through the project load's error path (Song::collectError, the
+		// LV2 lane's channel since cluster new-p17-83) instead of pulling the models as though
+		// the restore had succeeded. An empty element carries no bytes, so nothing can be lost
+		// and nothing is reported for it; the host's saved values below still apply either way.
+		if (!restoredState && !stateElement.text().isEmpty())
+		{
+			if (auto* song = Engine::getSong())
+			{
+				auto* plugin = m_effect->plugin();
+				const QString pluginName = plugin->classInfo().id.isEmpty()
+					? plugin->className() : plugin->classInfo().id;
+				song->collectError(tr("CLAP plug-in %1: its saved state could not be restored, so "
+					"any settings it carried are lost; the host's saved parameter values were "
+					"applied where possible.").arg(pluginName));
+			}
+		}
 	}
 	// stress-4: the host's saved values of what the plug-in's state did not bring back (none in a document
 	// written before they were saved).
