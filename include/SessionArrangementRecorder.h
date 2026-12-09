@@ -98,6 +98,14 @@ public:
 		int patternId = -1;
 		const SampleBuffer* audioClip = nullptr;
 		ContentKind contentKind = ContentKind::Unspecified;
+		//! The transport loop pass this event fired in, and that pass's length
+		//! in ticks (0 when no loop was published): a song position inside a
+		//! repeating loop goes backwards at the wrap, so the pair alone cannot
+		//! say whether a stop below its start crossed the boundary or the
+		//! performer simply sought back. Stamped by push() from the loop clock
+		//! below; a caller-supplied value is overwritten.
+		std::uint32_t wraps = 0;
+		tick_t loopLength = 0;
 	};
 
 	//! Transitions between two command calls. Sized for ONE WHOLE worst-case
@@ -126,6 +134,18 @@ public:
 	//! no interleaving that leaves a late start behind the consumer's back.
 	void setArmed( bool armed ) noexcept { m_armed.store( armed, std::memory_order_seq_cst ); }
 	bool armed() const noexcept { return m_armed.load( std::memory_order_seq_cst ); }
+
+	/*! Publishes the transport's current loop pass and loop length, for
+	 *  stamping onto the events push() records next. Producer thread only:
+	 *  Song::processNextBuffer calls this on the audio thread immediately
+	 *  before the scheduler period that may push, so the stamp and the push
+	 *  are on the same thread and neither needs a lock. A length of 0 (no
+	 *  loop) stamps 0, and the land pass then unfolds nothing. */
+	void setLoopClock( std::uint64_t wraps, tick_t loopLength ) noexcept
+	{
+		m_loopWraps = static_cast<std::uint32_t>( wraps );
+		m_loopLength = loopLength > 0 ? loopLength : 0;
+	}
 
 #ifdef LMMS_TESTING
 	/*! Test seams (clusters 2495 / 4926). The push hook runs after the producer
@@ -187,7 +207,13 @@ public:
 			m_producerInFlight.fetch_sub( 1, std::memory_order_seq_cst );
 			return false;
 		}
-		m_data[write] = event;
+		// The pass this transition fired in is the loop clock's current
+		// reading, whatever tick the caller scheduled it at: the land pass
+		// unfolds a stop that sits in a later pass than its start.
+		Event stamped = event;
+		stamped.wraps = m_loopWraps;
+		stamped.loopLength = m_loopLength;
+		m_data[write] = stamped;
 		m_write.store( next, std::memory_order_release );
 		m_recorded.fetch_add( 1, std::memory_order_relaxed );
 		m_producerInFlight.fetch_sub( 1, std::memory_order_seq_cst );
@@ -332,6 +358,10 @@ private:
 	std::atomic<std::uint64_t> m_recorded{ 0 };
 	std::atomic<std::uint64_t> m_dropped{ 0 };
 	std::atomic<bool> m_armed{ false };
+	//! The last loop clock published by setLoopClock(): producer-thread state
+	//! (see there), read only by push() on that same thread.
+	std::uint32_t m_loopWraps = 0;
+	tick_t m_loopLength = 0;
 	//! Producers between their armed read and their publish. Audio thread
 	//! increments/decrements; the model thread reads it to fence a disarm.
 	std::atomic<std::size_t> m_producerInFlight{ 0 };

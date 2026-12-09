@@ -2428,6 +2428,12 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
+# cluster new-p17-34: a recorded launch spanning a transport loop wrap lands as one clip (the
+# stop's raw tick sits below its start's after the wrap). Its own binary, like the LandUndo and
+# LandPlayback companions, because ControlSessionRecordLandTest.cpp is over the file-length
+# ratchet and this registration keeps the ctest number three digits for the negative control.
+list(APPEND LMMS_TESTS src/core/ControlSessionRecordLandLoopTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)

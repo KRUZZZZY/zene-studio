@@ -478,6 +478,15 @@ void Song::processNextBuffer()
 		sessionClock.ticksPerBar = ticksPerBar();
 		sessionClock.framesPerTick = Engine::framesPerTick();
 		sessionClock.transportRunning = m_playing && m_playMode == PlayMode::Song;
+		// Arrangement Record (cluster new-p17-34): publish the loop pass and
+		// length the recorder stamps on this period's launch/stop events, so a
+		// launch spanning the wrap lands instead of reading stop <= start.
+		// Producer thread, immediately before the period that may push.
+		const Timeline& timeline = getTimeline(PlayMode::Song);
+		m_sessionScheduler.arrangementRecorder().setLoopClock(loopWraps(),
+			timeline.loopEnabled()
+				? timeline.loopEnd().getTicks() - timeline.loopBegin().getTicks()
+				: tick_t{0});
 		m_sessionScheduler.processAudio(sessionClock,
 			Engine::audioEngine()->framesPerPeriod());
 		// 0.5.0 L02 (WF-055): a launcher cell recording audio takes this period's input, after the
