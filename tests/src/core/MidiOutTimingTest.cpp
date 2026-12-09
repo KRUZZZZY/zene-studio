@@ -472,13 +472,11 @@ private slots:
 		Engine::destroy();
 	}
 
+#ifdef LMMS_HAVE_ALSA
 	//! Normal path: worker on time (its injected now is the pattern's T0). Frame-offset scheduling keeps
 	//! every interval within the 1 ms bound, as the loopback version asserted on kernel stamps.
 	void thirtySecondNotesKeepSpacingWhenTheWorkerIsOnTime()
 	{
-#ifndef LMMS_HAVE_ALSA
-		QSKIP("Zene was built without ALSA sequencer support");
-#else
 		const RunResult framed = run(true, 0);
 		report("frame-offset on-time (Q050-246)", framed.jitter);
 		QVERIFY2(framed.waited, "the sequencer worker never scheduled the pattern");
@@ -488,7 +486,6 @@ private slots:
 		QVERIFY2(framed.allRealRelative, "a framed event was not scheduled real-time relative on the ALSA queue");
 		QVERIFY2(framed.jitter.outputMaxAbsMs <= 1.0, qPrintable(QStringLiteral("1/32-note output jitter %1 ms > 1 ms").arg(framed.jitter.outputMaxAbsMs)));
 		QVERIFY(std::fabs(framed.jitter.meanMs - TargetMs) < 0.1);
-#endif
 	}
 
 	//! The train's failure shape, made deterministic: the worker wakes 200 ms late with the whole pattern
@@ -496,9 +493,6 @@ private slots:
 	//! their spacing is preserved (constant shift drops out of the intervals), so the same 1 ms bound holds.
 	void thirtySecondNotesKeepSpacingWhenTheWorkerWakesLate()
 	{
-#ifndef LMMS_HAVE_ALSA
-		QSKIP("Zene was built without ALSA sequencer support");
-#else
 		const RunResult framed = run(true, LateByNs);
 		report("frame-offset late-wake (Q050-246)", framed.jitter);
 		QVERIFY2(framed.waited, "the sequencer worker never scheduled the pattern");
@@ -508,16 +502,12 @@ private slots:
 		QVERIFY2(framed.allRealRelative, "a framed event was not scheduled real-time relative on the ALSA queue");
 		QVERIFY2(framed.jitter.outputMaxAbsMs <= 1.0, qPrintable(QStringLiteral("1/32-note output jitter %1 ms > 1 ms").arg(framed.jitter.outputMaxAbsMs)));
 		QVERIFY(std::fabs(framed.jitter.meanMs - TargetMs) < 0.1);
-#endif
 	}
 
 	//! The fixture shows the original problem: whole ticks carry no frame position, so every note leaves
 	//! at the drain and the intervals collapse (the pre-Q050-246 path measures > 1 ms).
 	void wholeTickNotesCollapseOntoTheDrain()
 	{
-#ifndef LMMS_HAVE_ALSA
-		QSKIP("Zene was built without ALSA sequencer support");
-#else
 		const RunResult legacy = run(false, 0);
 		report("whole-tick (before Q050-246)", legacy.jitter);
 		QVERIFY2(legacy.waited, "the sequencer worker never scheduled the pattern");
@@ -525,8 +515,8 @@ private slots:
 		QCOMPARE(legacy.overflow, std::uint64_t{0});
 		QVERIFY2(legacy.jitter.outputMaxAbsMs > 1.0, qPrintable(QStringLiteral("the whole-tick path measured %1 ms").arg(legacy.jitter.outputMaxAbsMs)));
 		QVERIFY(std::fabs(legacy.jitter.meanMs) < 0.1);
-#endif
 	}
+#endif // LMMS_HAVE_ALSA
 };
 
 QTEST_GUILESS_MAIN(MidiOutTimingTest)

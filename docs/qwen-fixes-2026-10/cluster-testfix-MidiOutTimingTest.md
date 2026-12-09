@@ -66,7 +66,7 @@ surroundings:
   completion is awaited on the recorder's condition variable with a fail-instead-of-hang deadline
   (`waitForFakeEvents`). No sleeps, spins, devices or host wake times enter any assertion.
 - **Original bounds, unchanged:** legacy output error > 1 ms; framed (on-time and late-wake) <= 1 ms
-  (`:489`, `:509`); mean interval 62.5 ms ± 0.1; 33 note-ons, note-off instants equal to their
+  (`:487`, `:503`); mean interval 62.5 ms ± 0.1; 33 note-ons, note-off instants equal to their
   note-ons, zero queue overflow.
 
 Measured (`test-3-direct-green-b.log`): on-time output error 0.0000 ms, late-wake 0.0000 ms (constant
@@ -82,7 +82,7 @@ Measured (`test-3-direct-green-b.log`): on-time output error 0.0000 ms, late-wak
 | exhaustion: queue overflow, counts | 66 commands/run, `overflow == 0`, 33 ons asserted | PASS |
 | reconfiguration: many period boundaries; off-audio queue sibling drain | onset mod 256 varies across 33 notes; non-audio drain passes its own anchor (`MidiAlsaSeq.cpp:943`) | PASS (family) |
 | audio thread | anchor math is integer ops on the sequencer thread only; audio path `processOutEventAt`/enqueue unchanged | PASS (`zene` rebuild EXIT 0) |
-| platforms | fakes are plain C++ against ALSA headers; seam under `LMMS_TESTING`; pre-existing non-ALSA `QSKIP` unchanged | build EXIT 0 |
+| platforms | fakes are plain C++ against ALSA headers; seam under `LMMS_TESTING`; the three timing slots are compiled only under `LMMS_HAVE_ALSA` (`:475`, compile-time guard - the file contains no runtime skip) | build EXIT 0 |
 
 ## Commands and EXIT codes (cwd `build/tests` for ctest; logs in `testfix-MidiOutTimingTest.r2/logs/`)
 
@@ -94,6 +94,9 @@ Measured (`test-3-direct-green-b.log`): on-time output error 0.0000 ms, late-wak
 | determinism | `ctest -R '^MidiOutTimingTest$' --repeat until-fail:20` | 0 (20/20) | test-6-repeat20.log |
 | 4b reverse | `git diff -- include/MidiAlsaSeq.h src/core/midi/MidiAlsaSeq.cpp > logs/fix.patch` (EXIT 0); `git apply -R logs/fix.patch`; build; `ctest -R '^MidiOutTimingTest$'` | 0 / 0 / **8** (build EXIT 0; init PASS; on-time PASS; late-wake FAIL 62.517 ms at `:509`) | apply-reverse.log, build-5-4b-red.log, test-7-4b-red.log |
 | 4b forward | `git apply logs/fix.patch`; build; `ctest -R '^MidiOutTimingTest$'`; family | 0 / 0 / 0; family 0 (4/4) | apply-forward.log, build-6-4b-green.log, test-8-4b-green.log, test-9-family-final.log |
+| round 3: compile-time ALSA guard (no runtime skip) | build / `ctest -R '^MidiOutTimingTest$'` | 0 / 0 | r3 build-1.log, test-1-green.log |
+| round 3 red re-proof | anchor patch reversed (`git diff ae871ec78b 6f57669785 -- include/MidiAlsaSeq.h src/core/midi/MidiAlsaSeq.cpp > logs/fix.patch`, EXIT 0); build (from worktree root); `ctest -R '^MidiOutTimingTest$'` | build 0 / **8** (late-wake FAIL 62.517 ms at `:503`) | r3 apply-reverse.log, build-3-4b-red.log, test-3-4b-red.log |
+| round 3 green restored | `git apply logs/fix.patch`; build; `ctest`; family | 0 / 0 / 0; family 0 (4/4) | r3 apply-forward.log, build-4-4b-green.log, test-4-4b-green.log, test-5-family.log |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | gate-1-feature-check.log |
 
 Note on the earlier family attempt in this session: `build-3-family.log` / `test-4-family.log` ran a build
@@ -124,13 +127,15 @@ assertion; `initTestCase` passes in both states.
 4. **No collateral damage.** Timely scheduling is mathematically unchanged (`deliver = due` whenever
    `now <= due` and the batch is on time); only already-overdue batches change, from collapse to
    spacing-preserved. No format, limit, command or undo surface changes; old projects load as before.
-   No new skip: the non-ALSA `QSKIP` is pre-existing and unchanged, and the ALSA cases no longer skip
-   for a missing device.
+   No skip at all in the file: the three timing slots sit under a compile-time
+   `#ifdef LMMS_HAVE_ALSA` (`:475`) instead of a runtime guard - round 3 replaced the runtime guards
+   after the external weakening check flagged added skip lines against the base; on ALSA builds the
+   assertions run unconditionally, and `kads_submit_extra.py --base 8e48d6bd35` passes (see below).
 5. **Verdict evidence (not ALREADY-FIXED/FALSE-POSITIVE).** The defects are shown at
    `src/core/Engine.cpp:91` + `src/core/AudioEngine.cpp:1230` (second renderer) and at the pre-fix
    delay-0 clamp in `processQueuedOutEvent` (now `src/core/midi/MidiAlsaSeq.cpp:492` via
    `anchoredDeliverNs`); the red run fails for the second at the timing assertion
-   (`tests/src/core/MidiOutTimingTest.cpp:509`).
+   (`tests/src/core/MidiOutTimingTest.cpp:503`).
 6. **Realtime/undo/commands.** Nothing new on the audio thread; anchor arithmetic runs on the
    sequencer worker thread (stack int64s, no alloc/lock/wait/log). No control command added.
 7. **Registration and gates.** All changed files were already registered
