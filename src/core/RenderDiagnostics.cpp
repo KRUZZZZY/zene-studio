@@ -49,8 +49,8 @@ void SynthesisLoad::fold(std::uint64_t period, double periodSeconds) noexcept
 	const std::uint64_t nanos = m_nanos.exchange(0, std::memory_order_relaxed);
 	float previous = m_percent.load(std::memory_order_relaxed);
 	if (last != 0 && period > last + 1) { previous *= decayOver(period - last - 1); }  // the periods it was silent
-	const auto sample = static_cast<float>(100.0 * static_cast<double>(nanos) * 1e-9 / periodSeconds);
-	m_percent.store(previous + (sample - previous) * DspLoadProbe::Smoothing, std::memory_order_relaxed);
+	const double percent = 100.0 * static_cast<double>(nanos) * 1e-9 / periodSeconds;
+	m_percent.store(DspLoadProbe::smoothedLoad(previous, percent), std::memory_order_relaxed);
 	m_foldedPeriod.store(period, std::memory_order_release);
 }
 

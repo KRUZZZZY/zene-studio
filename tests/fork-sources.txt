@@ -820,6 +820,7 @@ tests/src/core/DeviceDspTestParts2.h
 tests/src/core/DeviceDspTestParts3.h
 tests/src/core/DeviceToolsTestParts1.h
 tests/src/core/DrumSynthTestParts1.h
+tests/src/core/DspLoadProbeTest.cpp
 tests/src/core/HardwareIoTestParts1.h
 tests/src/core/HardwareIoTestParts2.h
 tests/src/core/InstrumentRoutingTestParts1.h

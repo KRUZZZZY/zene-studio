@@ -25,8 +25,11 @@
 #ifndef LMMS_DSP_LOAD_PROBE_H
 #define LMMS_DSP_LOAD_PROBE_H
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <limits>
 
 #include "LmmsTypes.h"
 
@@ -53,9 +56,8 @@ public:
 	{
 		if (m_periodSeconds <= 0.0) { return; }
 		const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_start).count();
-		const auto sample = static_cast<float>(100.0 * took / m_periodSeconds);
 		const float previous = m_load.load(std::memory_order_relaxed);
-		m_load.store(previous + (sample - previous) * Smoothing, std::memory_order_relaxed);
+		m_load.store(smoothedLoad(previous, 100.0 * took / m_periodSeconds), std::memory_order_relaxed);
 	}
 
 	DspLoadProbe(const DspLoadProbe&) = delete;
@@ -63,6 +65,22 @@ public:
 
 	//! The weight of the newest period: about the last 20 periods count.
 	static constexpr float Smoothing = 0.1f;
+
+	/*! The next smoothed load. `percent` is a share of one period in percent,
+	 *  computed in double before this narrowing: a stalled period can make it
+	 *  past float range (an extreme ``periodSeconds`` in SynthesisLoad::fold,
+	 *  or a ``took`` that never ends), and the cast would store infinity,
+	 *  which the next fold turns into NaN forever. Saturate in double to the
+	 *  finite float range first; a percent inside it folds exactly as before.
+	 *  A negative or NaN percent (no real duration produces one) folds as 0. */
+	static float smoothedLoad(float previous, double percent) noexcept
+	{
+		const double bounded = std::isfinite(percent)
+			? std::clamp(percent, 0.0, static_cast<double>(std::numeric_limits<float>::max()))
+			: (percent > 0.0 ? static_cast<double>(std::numeric_limits<float>::max()) : 0.0);
+		const float sample = static_cast<float>(bounded);
+		return previous + (sample - previous) * Smoothing;
+	}
 
 private:
 	std::atomic<float>& m_load;
