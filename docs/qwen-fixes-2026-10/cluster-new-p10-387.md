@@ -134,7 +134,8 @@ pre-fix base commit `8e48d6bd35`.
 | 12 | `cmake --build build --target SessionFollowTest SessionSceneFollowTest zene -j4 > …/logs/build-5-green-mutation.log 2>&1` | 0 |
 | 13 | `cd build/tests && ctest -R '^(…5 suites…)$' --output-on-failure > …/logs/test-5-green-mutation.log 2>&1` | 0 (5/5) |
 | 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/logs/feature-check-1.log 2>&1` | 0 — `RESULT: PASS`, all 8 gates PASS |
-| 15 | `python3 …/submit_check.py <worktree> new-p10-387 > …/logs/submit-check-1.log 2>&1` (pre-commit) | 1 — expected: nothing committed yet and this report missing; gates row already PASS. Re-run after commit below. |
+| 15 | `python3 …/submit_check.py <worktree> new-p10-387 > …/logs/submit-check-1.log 2>&1` (pre-commit) | 1 — expected: nothing committed yet and this report missing; gates row already PASS |
+| 16 | `python3 …/submit_check.py <worktree> new-p10-387 > …/logs/submit-check-2.log 2>&1` (after commit) | 0 — `RESULT: PASS - submit`, every mechanical row PASS; the five ASK items are answered in Self-check above |
 
 ## Self-check
 
