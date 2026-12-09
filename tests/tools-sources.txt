@@ -165,6 +165,12 @@ tools/mmpz-git/s3-rev-demo.sh
 tools/mmpz-git/scratch/exp-renormalize.sh
 tools/mmpz-git/scratch/proto.py
 tools/mmpz-git/tests/test_mmpz_git.py
+# 2026-12-06 (MmpzGitDepthTest on zlib-ng hosts): zdeflate.py is the stock-zlib level-6
+# deflate mmpz_git.compress uses whatever libz Python links; test_zdeflate.py is its
+# regression suite (fixtures, stock-zlib known answers, real-git clean/smudge round trip),
+# a companion file because test_mmpz_git.py sits at its file-length baseline.
+tools/mmpz-git/tests/test_zdeflate.py
+tools/mmpz-git/zdeflate.py
 tools/rack-render-fixture.py
 tools/rack-render-proof.py
 tools/render-determinism-compare.py
