@@ -264,6 +264,43 @@ bool SessionScheduler::followActionDue( ActiveSlot& slot, tick_t step, tick_t po
 	return positionTicks >= slot.followNextTick;
 }
 
+void SessionScheduler::applyCellFollowSwitch( ActiveSlot& slot, const FollowFire& fire, tick_t firedAt,
+	const FollowPlan& plan, const SessionClockContext& ctx ) noexcept
+{
+	// Moving into an empty target would report a silent cell as playing,
+	// so the column stops instead (switchTargetHasContent, SessionSceneFollow.cpp).
+	if( !switchTargetHasContent( slot, fire.targetScene ) )
+	{
+		m_recorder.recordStop( slot.track, slot.scene, firedAt );
+		slot.state.phase = SlotPhase::Idle;
+		slot.state.held = false;
+		slot.phaseOriginFor = -1;
+		return;
+	}
+	// Previous / Next / First / Last / Any / Other / Jump: the track
+	// COLUMN moves to another cell, which is what a Follow Action means
+	// in a grid (SPEC A1: session and arrangement content are mutually
+	// exclusive per track, so a column plays one cell at a time).
+	m_recorder.recordStop( slot.track, slot.scene, firedAt );
+	slot.scene = fire.targetScene;
+	slot.state = SlotLaunchState{};
+	slot.state.phase = SlotPhase::Playing;
+	slot.state.startedTick = firedAt;
+	slot.state.startCount = 1;
+	slot.followScheduled = false;
+	slot.followNextTick = 0;
+	// The mode and quantisation the target cell is played with are the
+	// plan's own (filled from the cell the plan was armed on), so a
+	// column that follows from one clip to the next keeps the behaviour
+	// the client set up rather than a default it never chose.
+	slot.mode = plan.launchMode;
+	slot.quantisation = plan.quantisation;
+	m_launches.fetch_add( 1, std::memory_order_relaxed );
+	publishStart( firedAt, ctx.positionTicks );
+	recordArrangementStart( slot.track, fire.targetScene, firedAt );
+}
+
+
 void SessionScheduler::evaluateFollow( ActiveSlot& slot, const SessionClockContext& ctx ) noexcept
 {
 	// The global toggle: off makes a chain INERT, not cleared - plans stay installed
@@ -346,37 +383,7 @@ void SessionScheduler::evaluateFollow( ActiveSlot& slot, const SessionClockConte
 		}
 		case FollowOutcome::SwitchScene:
 		{
-			// Moving into an empty target would report a silent cell as playing,
-			// so the column stops instead (switchTargetHasContent, SessionSceneFollow.cpp).
-			if( !switchTargetHasContent( slot, fire.targetScene ) )
-			{
-				m_recorder.recordStop( slot.track, slot.scene, firedAt );
-				slot.state.phase = SlotPhase::Idle;
-				slot.state.held = false;
-				slot.phaseOriginFor = -1;
-				return;
-			}
-			// Previous / Next / First / Last / Any / Other / Jump: the track
-			// COLUMN moves to another cell, which is what a Follow Action means
-			// in a grid (SPEC A1: session and arrangement content are mutually
-			// exclusive per track, so a column plays one cell at a time).
-			m_recorder.recordStop( slot.track, slot.scene, firedAt );
-			slot.scene = fire.targetScene;
-			slot.state = SlotLaunchState{};
-			slot.state.phase = SlotPhase::Playing;
-			slot.state.startedTick = firedAt;
-			slot.state.startCount = 1;
-			slot.followScheduled = false;
-			slot.followNextTick = 0;
-			// The mode and quantisation the target cell is played with are the
-			// plan's own (filled from the cell the plan was armed on), so a
-			// column that follows from one clip to the next keeps the behaviour
-			// the client set up rather than a default it never chose.
-			slot.mode = plan->launchMode;
-			slot.quantisation = plan->quantisation;
-			m_launches.fetch_add( 1, std::memory_order_relaxed );
-			publishStart( firedAt, ctx.positionTicks );
-			recordArrangementStart( slot.track, fire.targetScene, firedAt );
+			applyCellFollowSwitch( slot, fire, firedAt, *plan, ctx );
 			return;
 		}
 		case FollowOutcome::Refused:

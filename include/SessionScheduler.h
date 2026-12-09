@@ -524,6 +524,10 @@ private:
 	/*! Evaluates one playing slot's chain against the clock, firing at most one
 	 *  action per action time. Audio thread; the rules are in SessionFollow.h. */
 	void evaluateFollow( ActiveSlot& slot, const SessionClockContext& ctx ) noexcept;
+	//! evaluateFollow's SwitchScene arm: moves the column to the fire's target cell, or
+	//! stops it there when that cell is empty. Audio thread; body in SessionFollow.cpp.
+	void applyCellFollowSwitch( ActiveSlot& slot, const FollowFire& fire, tick_t firedAt,
+		const FollowPlan& plan, const SessionClockContext& ctx ) noexcept;
 	//! evaluateFollow's clock: schedules the first action time one @a step after the start,
 	//! then reports whether @a positionTicks has reached the scheduled one.
 	static bool followActionDue( ActiveSlot& slot, tick_t step, tick_t positionTicks ) noexcept;
