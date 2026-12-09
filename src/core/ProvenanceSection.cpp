@@ -302,6 +302,29 @@ namespace
 //! Every child of a section, in order. Refused (false) on a foreign child, a bad entry, or an entry that does
 //! not ascend in seq: those are not shapes this writer produces. A `nested` entry is refused unless the
 //! section is v="2" (versionTwo), since a v="1" section never carries it.
+//! The attributes writeTo puts on the section itself: the namespace binding it
+//! always declares, then the two it always sets. Anything else on the element
+//! is an attribute this writer never emits - an unknown one would be DROPPED
+//! on the next save, and a wrong `xmlns:z` would be REWRITTEN, so a section
+//! carrying either is refused instead (the entry schema's header twin).
+bool hasOnlySupportedHeaderAttributes(const QDomElement& section)
+{
+	for (const char* required : {"seq"})
+	{
+		if (!section.hasAttribute(QLatin1String(required))) { return false; }
+	}
+	const QDomNamedNodeMap attributes = section.attributes();
+	for (int i = 0; i < attributes.count(); ++i)
+	{
+		const QString name = attributes.item(i).nodeName();
+		const bool supported = name == documentIndexNamespaceAttribute()
+			|| name == QLatin1String("v") || name == QLatin1String("seq");
+		if (!supported) { return false; }
+	}
+	const QString boundNamespace = section.attribute(QStringLiteral("xmlns:z"));
+	return boundNamespace.isEmpty() || boundNamespace == documentIndexNamespaceUri();
+}
+
 bool parseEntries(const QDomElement& section, bool versionTwo, QList<Change>* parsed, quint64* highest)
 {
 	for (QDomNode node = section.firstChild(); !node.isNull(); node = node.nextSibling())
@@ -337,6 +360,16 @@ bool Section::load(const QDomElement& section)
 	// section is empty or any child is foreign: a write-back of a partial or
 	// future-shaped section would be the rewrite the append-only rule forbids.
 	if (parsed.isEmpty()) { return false; }
+	// The header is part of the shape: only the attributes writeTo emits (v,
+	// seq, the z binding), with seq present, in writeTo's spelling and equal
+	// to the highest child seq it sets it from. An unknown, missing,
+	// noncanonical or mismatching seq - or a differently bound z prefix -
+	// would be dropped or changed by the next save.
+	if (!hasOnlySupportedHeaderAttributes(section)) { return false; }
+	bool headerSeqOk = false;
+	const quint64 headerSeq = section.attribute(QStringLiteral("seq")).toULongLong(&headerSeqOk);
+	if (!headerSeqOk || headerSeq == 0 || headerSeq != highest
+		|| section.attribute(QStringLiteral("seq")) != QString::number(highest)) { return false; }
 	// An exhausted sequence is refused, not wrapped: `highest + 1` at
 	// UINT64_MAX is 0, and the next append would then write seq="0" - which
 	// this same loader rejects as malformed (a seq of zero is refused above).
