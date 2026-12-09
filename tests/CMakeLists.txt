@@ -2017,6 +2017,20 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		LIST(APPEND LMMS_TESTS
 			src/core/AbletonLinkWindowsInterfaceScanTest.cpp)
 	ENDIF()
+	# The vendored asio's buffer_registration under ASIO_HAS_IO_URING
+	# (new-p15-282): an empty registration must not unregister another
+	# registration's buffers. That code path exists only on Linux with
+	# liburing, so the test is registered only where both are present;
+	# the test itself fakes the liburing boundary, so no kernel io_uring
+	# is needed at run time.
+	IF(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		find_path(ZENE_LIBURING_INCLUDE_DIR liburing.h)
+		find_library(ZENE_LIBURING_LIBRARY NAMES uring)
+		IF(ZENE_LIBURING_INCLUDE_DIR AND ZENE_LIBURING_LIBRARY)
+			LIST(APPEND LMMS_TESTS
+				src/core/AbletonLinkBufferRegistrationTest.cpp)
+		ENDIF()
+	ENDIF()
 ENDIF()
 
 # Q050-501: Help > Check for Updates, the question and the notice over the real main window.
@@ -9538,6 +9552,15 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		target_link_libraries(AbletonLinkWindowsInterfaceScanTest PRIVATE ableton_link)
 		target_include_directories(AbletonLinkWindowsInterfaceScanTest PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src/core/win32-iphlpapi-host")
+	ENDIF()
+	# buffer_registration under ASIO_HAS_IO_URING (new-p15-282): this one
+	# target compiles the io_uring path (the product build never defines
+	# it), links the real liburing for the symbols the test does not fake,
+	# and fakes the register/unregister boundary in its own TU.
+	IF(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ZENE_LIBURING_INCLUDE_DIR AND ZENE_LIBURING_LIBRARY)
+		target_compile_definitions(AbletonLinkBufferRegistrationTest PRIVATE ASIO_HAS_IO_URING=1)
+		target_link_libraries(AbletonLinkBufferRegistrationTest PRIVATE ableton_link "${ZENE_LIBURING_LIBRARY}")
+		target_include_directories(AbletonLinkBufferRegistrationTest PRIVATE "${ZENE_LIBURING_INCLUDE_DIR}")
 	ENDIF()
 ENDIF()
 # The browser.* group: BrowserCatalogTest drives libsndfile and the config
