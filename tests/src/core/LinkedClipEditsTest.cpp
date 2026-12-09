@@ -264,6 +264,66 @@ private slots:
 		QCOMPARE(objectOf(b)->length().getTicks(), 384);
 	}
 
+	//! A pitch split clones the source track, so the kept twin inherits the source's link
+	//! id. Filtering its notes then mirrored the shrinking list back onto the source and
+	//! every peer (MidiClip::notesChanged -> ClipLinks::mirrorContent), and the generated
+	//! tracks stayed members. Each track is a DERIVED single-key copy, not a member.
+	void aPitchSplitDetachesItsCopiesAndLeavesTheGroupIntact()
+	{
+		const QString a = clipAt(0, 384);
+		const QString b = clipAt(768, 384);
+		QVERIFY(linkTogether({a, b}));
+		const int group = clipLinkId(a);
+		MidiClip* source = objectOf(a);
+		MidiClip* peer = objectOf(b);
+		QVERIFY(source != nullptr);
+		QVERIFY(peer != nullptr);
+		source->addNote(Note(TimePos(24), TimePos(0), 36), false);
+		source->addNote(Note(TimePos(24), TimePos(24), 38), false);
+		source->addNote(Note(TimePos(24), TimePos(48), 36), false);
+		QCOMPARE(peer->notes().size(), std::size_t{3});  // the group shares one note list
+		const int tracksBefore = static_cast<int>(Engine::getSong()->tracks().size());
+
+		const ControlResult split = run(QStringLiteral("note.split_by_pitch"),
+			QJsonObject{{QStringLiteral("clip"), a}});
+		QVERIFY2(split.ok, qPrintable(split.errorMessage));
+
+		// The split must not write back into the group it copied from.
+		QCOMPARE(source->notes().size(), std::size_t{3});
+		QCOMPARE(peer->notes().size(), std::size_t{3});
+		QCOMPARE(membersOf(group).size(), 2);
+
+		// One track per key, each detached and holding only its key's notes.
+		const QJsonArray made = split.result.value(QStringLiteral("tracks")).toArray();
+		QCOMPARE(made.size(), 2);
+		int splitNotes = 0;
+		for (const QJsonValue& value : made)
+		{
+			Track* madeTrack = nullptr;
+			for (Track* candidate : Engine::getSong()->tracks())
+			{
+				if (control::trackIdOf(candidate) == value.toString()) { madeTrack = candidate; }
+			}
+			QVERIFY2(madeTrack != nullptr, "the split must report a track that exists");
+			QCOMPARE(madeTrack->getClips().size(), std::size_t{1});
+			auto* midi = dynamic_cast<MidiClip*>(madeTrack->getClips().front());
+			QVERIFY(midi != nullptr);
+			QCOMPARE(midi->linkId(), 0);  // it does not follow, and is not followed
+			QVERIFY(!midi->notes().empty());
+			const int key = midi->notes().front()->key();
+			for (const Note* note : midi->notes()) { QCOMPARE(note->key(), key); }
+			splitNotes += static_cast<int>(midi->notes().size());
+		}
+		QCOMPARE(splitNotes, 3);  // every source note landed on exactly one track
+
+		// One undo takes the whole split back and the group is as it was.
+		QVERIFY(run(QStringLiteral("control.undo"), {}).ok);
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore);
+		QCOMPARE(membersOf(group).size(), 2);
+		QCOMPARE(objectOf(a)->notes().size(), std::size_t{3});
+		QCOMPARE(objectOf(b)->notes().size(), std::size_t{3});
+	}
+
 	//! The trimmed member is never its own peer: adoptTrimmedContent() keeps its notes and gives each other member a copy.
 	void aTrimmedMemberKeepsItsOwnNotesWhileThePeersTakeACopy()
 	{
