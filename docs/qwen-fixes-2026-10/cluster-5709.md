@@ -225,6 +225,22 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/5709.r1/logs`
   failing family members (`ReversibilityUndoDeviceTest`,
   `ControlReversibilityTranscript`) fail identically with the fix reverted
   on the missing LADSPA host plugin - pre-existing, unrelated.
+- **Sibling commands in the changed files (`bus.create`, `bus.list`,
+  `bus.remove`).** `bus.create` had the identical count-based undo step and
+  is fixed the same way (`src/core/ControlCommandsBus.cpp:99-142`), covered
+  by `busCreateUndoRemovesCreatedBusAfterEarlierRemoval` and by the passing
+  `ControlBusCommands` transcript. `bus.list`
+  (`src/core/ControlCommandsBus.cpp:80-97`, unchanged) is read-only: it
+  records no undo step and mutates nothing, so the fix cannot affect it.
+  `bus.remove`
+  (`src/core/ControlCommandsBus.cpp:165` onward, unchanged handler) resolves
+  the named channel by persistent id, deletes it
+  by that channel's own index, and records NO journal step
+  (`reversible: false`, snapshot only) - there is no created-channel undo
+  step to misidentify, so it is unaffected; the regression test relies on
+  exactly that semantics (the removal leaves the add's journal step on top).
+  In the mixer file, `mixer.remove_channel` is likewise unchanged and is the
+  path the fixed undo step mirrors.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is
   REAL/FIXED. Pre-fix evidence: `ControlCommandsMixer.cpp` lines 295-302
   (count comparison + delete last) versus the id-based transaction inverse
