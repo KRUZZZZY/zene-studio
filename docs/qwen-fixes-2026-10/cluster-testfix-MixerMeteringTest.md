@@ -79,8 +79,45 @@ contract. Saved/project behaviour untouched (test-only diff).
 
 ## Self-check
 
-To be completed after `submit_check.py` runs; see below for answers to its
-items once reported there.
+Answers to the five ASK items from `submit_check.py` (run 1: RESULT: PASS -
+submit; the only items were these questions):
+
+1. Regression test fails without the fix, passes with it: the fix is
+   test-only, so "without the fix" is the original test. Reverting it
+   (`git apply -R testfix.patch`, EXIT=0), rebuilding (EXIT=0) and running
+   40 parallel copies gave exit 1 at the
+   `std::isfinite(expectedLufs)` assertion (line 651) in 1/40 runs
+   (`red-stress-40.log`); including the pre-edit reproduction, 8 of 80 runs
+   failed. With the fix applied: 0 of 80 parallel runs failed (two batches
+   of 40, all exit 0), and `ctest -R MixerMeteringTest` EXIT=0.
+2. Deterministic, no wall-clock timing/sleeps/races: the seam is
+   `AudioDevice::stopProcessing()`, which waits out open audio callbacks
+   (`src/core/audio/AudioDevice.cpp:137-156`), making the test thread the
+   tap's sole writer per its contract (`include/MasterLoudnessTap.h:68-81`);
+   the armed state is then checked synchronously via
+   `QVERIFY(tap->setEnabled(true))` instead of being assumed after a bounded
+   wait. No sleeps, timeouts or tolerances were added or widened; the guard
+   restarts the device deterministically on every exit path.
+3. At the cause and complete: root cause is concurrent writers to the
+   single-writer `MasterLoudnessTap`/`LufsMeter` plus an unchecked bounded
+   arm. Production callers were checked and already honour the contract
+   (`src/core/AudioEngine.cpp:1206-1209`, `src/core/ControlCommandsMeter.cpp:196-201`),
+   so no product change was needed. Every `masterLoudness`/`tap->feed` use
+   in the test file was audited: the two failing sites now stop the device
+   first, the already-correct sibling `theRealMasterTapReArmsTheWatch` keeps
+   its stop-first order and now checks its arm/reset results, and
+   `inputmeter::measure` (atomic CAS raise, concurrency-safe by design) was
+   deliberately left unchanged.
+4. No collateral damage: the diff is test-only (one test file, no product,
+   saved-data, project-format, command or undo surface touched), so old
+   projects load exactly as before. The new `QVERIFY`s only assert the
+   tap's documented return contract at sites where the device is stopped
+   and the tap is already quiet, so they cannot reject legitimate callers.
+   `feature_check.py` PASS on all eight gates (`feature-check-1.log`).
+5. Not ALREADY-FIXED / FALSE-POSITIVE: this was a real, reproduced defect
+   (8/80 pre-fix failures at the cited assertions) in the test's use of the
+   tap. The intended contract is cited in evidence above
+   (`include/MasterLoudnessTap.h:68-81`, `:202`).
 
 ## Other findings
 
