@@ -3097,7 +3097,13 @@ QStringList Song::unclaimedElements() const
 		paths.append( QStringLiteral( "/song/" ) + element.key );
 	}
 
-	// Account for preserved container children inserted among the claimed tracks.
+	// A claimed track's index in tracks() is not its index in the saved
+	// <trackcontainer> once preserved container children are re-emitted at
+	// their captured positions among the claimed tracks: each preserved
+	// child captured at or before a track's saved index pushes it one place
+	// later. E.g. known A, preserved B at 1, known C: C is tracks()[1] but
+	// track[2] in the saved document, so C's own preserved children must be
+	// reported under track[2], not under B's track[1] (cluster 4548 round 2).
 	const TrackList& all = tracks();
 	const QVector<UnclaimedElement>& refused = unclaimedChildren();
 	for( int i = 0; i < static_cast<int>( all.size() ); ++i )
@@ -3122,8 +3128,9 @@ QStringList Song::unclaimedElements() const
 	// is not a track at all. They are re-emitted at the sibling position they
 	// were captured at (cluster 4548), so the index in the path is that
 	// recorded position - the child number the element occupies in the saved
-	// document - falling back to tracks().size()+j for an entry that recorded
-	// none. The name is the element's OWN, so a refused track reports as
+	// document, clamped to its append position when the claimed tracks alone
+	// no longer reach it - falling back to tracks().size()+j for an entry that
+	// recorded none. The name is the element's OWN, so a refused track reports as
 	// `track[n]` and anything else reports under the name the newer writer
 	// gave it.
 	for( int j = 0; j < static_cast<int>( refused.size() ); ++j )

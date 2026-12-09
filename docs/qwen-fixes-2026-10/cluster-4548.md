@@ -45,10 +45,35 @@ the next load by a build that can construct B showed B at the end of the arrange
   child order inside a `<track>` carries none either (children claimed by name, clips by their
   position attributes). honouring absolute positions there would move preserved `<song>`
   sections from the tail into the middle of the writer's fixed sequence for no semantic gain.
-- `src/core/Song.cpp:3111-3130` — `Song::unclaimedElements()` now reports a refused
-  `<trackcontainer>` child at its recorded sibling index (falling back to the old
-  `tracks().size() + j` for an entry that recorded none), so the report names the position the
-  element actually occupies in the saved document.
+- `src/core/Song.cpp:3126-3144` — `Song::unclaimedElements()` now reports a refused
+  `<trackcontainer>` child at its recorded sibling index (clamped to its append position,
+  falling back to the old `tracks().size() + j` for an entry that recorded none), so the report
+  names the position the element actually occupies in the saved document.
+
+### Round 2 (reviewer regression: known-track child indices)
+
+Review sent the round-1 submission back for one sibling the first pass missed: a preserved
+child of a *known* track that follows an unknown track was reported under the unknown track's
+index. In the interleaved fixture (known A at 0, preserved B at 1, known C), C is
+`tracks()[1]`, but C's saved position is 2, so C's preserved `<futureChild>` must report as
+`/song/trackcontainer/track[2]/futureChild` — round 1 reported `track[1]/futureChild`, which
+points at B. The QA hunk already on this branch (`5dd6d8d22a`, "qa-fix(4548): report preserved
+children at saved track indices") fixes exactly this, and this round verifies and keeps it:
+
+- `src/core/Song.cpp:3100-3124` — for each claimed track, `savedIndex` starts at its
+  `tracks()` index and is incremented once per preserved container child whose recorded
+  `siblingIndex` is at or before the running saved index (capture order is document order, so
+  positions ascend and one pass reaches the fixed point). The track's preserved children are
+  then reported under `savedIndex`. I verified the accounting by brute force over every
+  claimed/preserved interleaving up to 6 claimed + 4 preserved slots: reported index == saved
+  slot in all cases.
+- The fixture in `anUnknownTrackBetweenKnownTracksKeepsItsArrangementPosition` now carries
+  `<futureChild/>` inside the second known track (`tests/src/core/UnclaimedTrackTypeTest.cpp:306`)
+  and asserts `/song/trackcontainer/track[2]/futureChild` is reported (`:317`), alongside B at
+  `track[1]` (`:314`) and the saved child order `known,future,second`.
+- Round 2 also restores the explanatory comment QA's hunk had dropped and documents the
+  `qMin` clamp on the refused-child index (`src/core/Song.cpp:3138-3139`). No other behaviour
+  changed in round 2.
 
 ### Callers, siblings and the wider type (checked, consistent)
 
@@ -116,15 +141,37 @@ unpiped): fork-sources 0, all-sources-reproduce 0, no-upstream-regression 0, che
 no-tautology 0, doc-figures 0, complexity "no new item in your files", file-length "no new item
 in your files", `RESULT: PASS`, script exit **0**. Log: `feature-check-1.log`.
 
+Round 2 (logs in the `4548.r2` run folder; the QA hunk was already committed on this branch,
+so `fix.patch` there is `git diff e7b71b8ba8 5dd6d8d22a -- src/core/Song.cpp`, the round-2
+product change isolated from round 1):
+
+| Command | Exit | Log |
+|---|---:|---|
+| `cmake --build build -j4 --target UnclaimedTrackTypeTest UnclaimedElementsTest zene` (HEAD with QA hunk) | 0 | `build-1.log` |
+| `ctest -R '^UnclaimedTrackTypeTest$' --output-on-failure` (from `build/tests`) | **0** — the cited reviewer command now passes | `test-1.log` |
+| `git apply -R .../4548.r2/logs/fix.patch` (QA hunk only) | 0 | |
+| `cmake --build build -j4 --target UnclaimedTrackTypeTest` | 0 | `build-2-red.log` |
+| `ctest -R '^UnclaimedTrackTypeTest$' --output-on-failure` (from `build/tests`) | **8** — `[/song/trackcontainer/track[1]/futureChild, /song/trackcontainer/track[1]]` at `UnclaimedTrackTypeTest.cpp:317`, exactly the reviewer's regression | `test-2-red.log` |
+| `git apply .../4548.r2/logs/fix.patch` (+ round-2 comment patch) | 0 | |
+| `cmake --build build -j4 --target UnclaimedTrackTypeTest UnclaimedElementsTest zene` | 0 | `build-3-green.log` |
+| `ctest -R Unclaimed --output-on-failure` (from `build/tests`) | **0** — 2/2 passed | `test-3-green.log` |
+| `ctest -R '^UnclaimedTrackTypeTest$' --output-on-failure` (from `build/tests`) | **0** | `test-4-cited.log` |
+| `python3 .../feature_check.py <worktree>` (unpiped) | **0** — `RESULT: PASS` | `feature-check-1.log` |
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it.** With
   `git apply -R logs/fix.patch` (exit 0) and a rebuild (exit 0), `ctest -R Unclaimed` from
   `build/tests` gave **exit 8**: the mechanism slot got `known,known,unknown,tail` and the
-  interleaved-track slot got `/song/trackcontainer/track[2]` (`test-4b-red.log`). After
-  `git apply logs/fix.patch` and a rebuild (both exit 0), the same ctest gave **exit 0**,
-  2/2 passed (`test-4b-green.log`). The same failures were seen before the fix existed
-  (`test-red-1.log`, exit 8).
+  interleaved-track slot got `/song/trackcontainer/track[2]` (`test-4b-red.log`, round-1 run
+  folder). After `git apply logs/fix.patch` and a rebuild (both exit 0), the same ctest gave
+  **exit 0**, 2/2 passed (`test-4b-green.log`). The same failures were seen before the fix
+  existed (`test-red-1.log`, exit 8). Round 2 isolates the QA hunk the same way: reverting
+  only it (exit 0) and rebuilding (exit 0) makes the cited
+  `ctest -R '^UnclaimedTrackTypeTest$'` fail with **exit 8**, reporting
+  `/song/trackcontainer/track[1]/futureChild` at `UnclaimedTrackTypeTest.cpp:317`
+  (`4548.r2/logs/test-2-red.log`); re-applying it (exit 0) and rebuilding (exit 0) makes the
+  same command pass with **exit 0** (`4548.r2/logs/test-4-cited.log`).
 - **The test is deterministic: no wall-clock timing, sleeps or races.** Both new slots write a
   fixed project string / DOM, drive the synchronous load and save, and assert on the parsed
   saved document and the load report. No timer, thread or tolerance is involved.
@@ -134,8 +181,10 @@ in your files", `RESULT: PASS`, script exit **0**. Log: `feature-check-1.log`.
   was checked: `TrackContainer` (the arrangement-order case) honours positions; `Song` and
   `Track` pass `false` for the documented reasons in their own comments (fixed writer sequence
   and name-claimed sections; name-claimed children and attribute-positioned clips). The load
-  report in `Song::unclaimedElements()` was updated to agree (`Song.cpp:3111-3130`), which is
-  also a sibling of the save path.
+  report in `Song::unclaimedElements()` was updated to agree (`Song.cpp:3100-3144`),
+  including — round 2 — the saved indices of known tracks' own preserved children
+  (`Song.cpp:3111-3122`), checked against the interleaved fixture and by brute force over all
+  claimed/preserved interleavings up to 6+4 slots.
 - **No collateral damage.** No file format, serialisation or command schema changed;
   `UnclaimedElement` is never written to disk. A project whose tracks are all claimed re-saves
   byte-identically (empty refused list). A refused row captured after every claimed track
@@ -170,6 +219,10 @@ in your files", `RESULT: PASS`, script exit **0**. Log: `feature-check-1.log`.
 
 ## Other findings
 
-- None. The `<song>`-section and `<track>`-child append behaviour is deliberate (documented
+- The `<song>`-section and `<track>`-child append behaviour is deliberate (documented
   fixed writer sequence / name-based claiming), not a second instance of this bug, and is
   pinned as such by `DocumentIndexTest` passing unchanged.
+- Round-2 review noted an untracked `Testing/` directory in the worktree. At the start of
+  this round `git status --short --untracked-files=all` was clean and there is no
+  `<worktree>/Testing`; the only such directory is ctest's own `build/tests/Testing` inside
+  the ignored build tree, removed as scratch before submission. Nothing untracked remains.
