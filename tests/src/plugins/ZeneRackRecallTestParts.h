@@ -234,30 +234,50 @@ void ZeneRackTest::testRestoresStateAcrossNumericLocales ()
 	}
 }
 
-void ZeneRackTest::testSetStateDuringProcessingResetsFilterSafely ()
+namespace
 {
-	const auto& factory = m_module->getFactory ();
-	const VST3::UID id = rackClass (factory).ID ();
-	QString error;
-
+//! One attempt at the host sequence the VST3 contract permits: setState on
+//! the host thread while a very large process() block is in flight on the
+//! audio thread. Returns true only when the recall completed while that
+//! block was still running (checked via the finished flag right after
+//! setState returns), so a pass cannot be an accident of scheduling - a
+//! recall that lands after the block ends would leave a clean filter state
+//! even in a build that writes the filter state from the host thread.
+bool recallLandsWhileProcessing (Instance& instance,
+                                 const VST3::Hosting::PluginFactory& factory,
+                                 const VST3::UID& id, QString& error)
+{
+	// Release any previous attempt's component before recreating it.
+	instance.component = nullptr;
+	instance.processor = nullptr;
+	instance.controller = nullptr;
+	instance.unitInfo = nullptr;
+	instance.prepared = false;
+	if (!instance.createInitialized (factory, id, &error))
+	{
+		return false;
+	}
+	SpeakerArrangement stereo = SpeakerArr::kStereo;
+	if (instance.processor->setBusArrangements (&stereo, 1, &stereo, 1) != kResultOk)
+	{
+		return false;
+	}
 	// One very large block, declared up front so the host may deliver it: it
 	// gives the host thread a wide window in which to call setState while a
-	// process() call is in flight on the audio thread (the sequence the VST3
-	// processing contract permits). The block runs at the defaults; its
+	// process() call is in flight. The block runs at the defaults; its
 	// constant input drives both BassBooster filter states to the input.
 	constexpr int32 kLargeFrames = 2000000;
-	Instance instance;
-	QVERIFY2 (instance.createInitialized (factory, id, &error), qPrintable (error));
-	SpeakerArrangement stereo = SpeakerArr::kStereo;
-	QVERIFY (instance.processor->setBusArrangements (&stereo, 1, &stereo, 1) == kResultOk);
 	ProcessSetup setup {};
 	setup.processMode = kRealtime;
 	setup.symbolicSampleSize = kSample32;
 	setup.maxSamplesPerBlock = kLargeFrames;
 	setup.sampleRate = kSampleRate;
-	QVERIFY (instance.processor->setupProcessing (setup) == kResultOk);
-	QVERIFY (instance.component->setActive (true) == kResultOk);
-	QVERIFY (instance.processor->setProcessing (true) == kResultOk);
+	if (instance.processor->setupProcessing (setup) != kResultOk
+	    || instance.component->setActive (true) != kResultOk
+	    || instance.processor->setProcessing (true) != kResultOk)
+	{
+		return false;
+	}
 	instance.prepared = true;
 
 	std::vector<float> bigLeft (static_cast<std::size_t> (kLargeFrames), 0.45f);
@@ -294,21 +314,40 @@ void ZeneRackTest::testSetStateDuringProcessingResetsFilterSafely ()
 		std::this_thread::yield ();
 	}
 
-	// The host recall, issued while that process() call is in flight. Results
-	// are checked only after the join, so a failure here cannot strand the
-	// thread.
+	// The host recall, issued while that process() call is in flight.
 	const QByteArray saved ("ZENERACK-STATE 1\n"
 	                        "chain=Amplifier > BassBooster > WaveShaper\n"
 	                        "gain=2.5\nbass=1.5\ndrive=3\n");
 	const tresult stateResult = instance.setStateFromBytes (saved);
+	const bool stillProcessing = !processFinished.load (std::memory_order_acquire);
 	while (!processFinished.load (std::memory_order_acquire))
 	{
 		std::this_thread::yield ();
 	}
 	audioThread.join ();
+	return stillProcessing && stateResult == kResultOk
+	       && processResult.load (std::memory_order_acquire) == static_cast<int> (kResultOk);
+}
+} // namespace
 
-	QVERIFY (stateResult == kResultOk);
-	QVERIFY (processResult.load (std::memory_order_acquire) == static_cast<int> (kResultOk));
+void ZeneRackTest::testSetStateDuringProcessingResetsFilterSafely ()
+{
+	const auto& factory = m_module->getFactory ();
+	const VST3::UID id = rackClass (factory).ID ();
+	QString error;
+
+	// Retry until a recall demonstrably lands while process() is in flight:
+	// each attempt verifies that itself, so the assertions below are about
+	// the mid-processing sequence, not about whichever side of the block
+	// boundary the host thread happened to be scheduled on.
+	Instance instance;
+	bool landedWhileProcessing = false;
+	for (int attempt = 0; attempt < 25 && !landedWhileProcessing; ++attempt)
+	{
+		landedWhileProcessing = recallLandsWhileProcessing (instance, factory, id, error);
+	}
+	QVERIFY2 (landedWhileProcessing,
+	          "setState never landed while a process() block was in flight");
 	QVERIFY (settingsAre (instance, 2.5, 1.5, 3.0));
 
 	// The next block is the first after the mid-processing recall: it must
