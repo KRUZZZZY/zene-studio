@@ -121,6 +121,20 @@ RESULT: PASS
   `addUndoStep` over the made track ids), and nothing new runs on the audio thread.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is
   FIXED, and the red runs above show the defect was present before the change.
+- **Sibling commands in the changed command file.** I changed only `keyTrack()`
+  (`ControlCommandsNoteMoves.cpp:96-115`), which `note.split_by_pitch` alone
+  calls. `scale.detect` (`detectScale`, same file) is read-only over a clip's
+  notes, and `transport.panic` (`panic`, same file) touches no clips at all;
+  neither clones a track or filters a clone. The other listed commands -
+  `scale.custom`, `scale.define`, `scale.from_detected_key`, `scale.get_state`,
+  `scale.list`, `scale.root_set`, `scale.set`, `scale.snap_notes`,
+  `transport.audition_start`, `transport.audition_stop`, `transport.get_state`,
+  `transport.groove`, `transport.low_latency`, `transport.metronome_options` -
+  are registered elsewhere and operate on the global scale, a live clip's notes,
+  or transport state. Where they edit a live member's notes, mirroring is the
+  intended write-through (`docs/LINKED-CLIPS.md` section 2); none has the
+  derived-clone pattern this fix addresses, and none changed.
+
 
 
 ## Other findings
