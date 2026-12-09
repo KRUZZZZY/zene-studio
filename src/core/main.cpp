@@ -1969,6 +1969,20 @@ int main( int argc, char * * argv )
 	// ... and the safe-start marker with it: a clean exit is exactly what clears
 	// it, so the next launch is a normal one (feature row 77, board task #666).
 	safestart::endSession();
+
+	// Join the audio device thread before anything is torn down. The GUI path never
+	// reaches Engine::destroy() below (destroyEngine stays false for it, so the
+	// engine is deliberately leaked to the process exit), and that left
+	// AudioDummy::run() rendering while `delete app` and then main's return ran the
+	// teardown: exit()'s static destructors freed
+	// AudioEngineWorkerThread::workerThreads while the render thread was iterating
+	// it in drainDeferredPlayHandleEdits() -> SIGSEGV in
+	// QArrayDataPointer::reallocateAndGrow, fault_addr=0, exit status -11 and a
+	// crash report after a clean "Shutting down..." (measured: 2 of 8
+	// ControlAbsentSocket runs, 5 of 5 with MALLOC_PERTURB_=165; gdb showed the
+	// main thread already inside libc exit()).
+	Engine::stopAudioEngine();
+
 	delete app;
 
 	if( destroyEngine )
