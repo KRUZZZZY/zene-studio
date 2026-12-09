@@ -4362,3 +4362,10 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster 5709: mixer.add_channel and bus.create undo delete the channel they created, by persistent id,
+# not by channel-count comparison - an earlier/later channel changed with no undo step of its own no
+# longer leaves the created channel behind or deletes the wrong one. Fork-NEW regression:
+# MixerAddChannelUndoTest (the reported reconfiguration, the wrong-channel case, the undo/redo cycle, and
+# the bus.create sibling), driven through the registry and unwound through ProjectJournal.
+tests/src/core/MixerAddChannelUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-5709.md

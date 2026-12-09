@@ -820,6 +820,11 @@ src/core/ControlPathRulesTest.cpp
 	# device-state restore), split out of ReversibilityUndoTest to keep both files
 	# under the file-length ratchet.
 	src/core/ReversibilityUndoDeviceTest.cpp
+	# Cluster 5709: undoing mixer.add_channel / bus.create deletes the channel
+	# that command created, by its persistent id, even after an earlier channel
+	# was removed (or a later one added) with no undo step of its own. Its own
+	# file so ReversibilityUndoTest stays under the file-length ratchet.
+	src/core/MixerAddChannelUndoTest.cpp
 	# The in-app revision timeline (feature-list row 76, OWNER-31 item 30): the
 	# list/compare/restore surface over the revision artefacts the engine already
 	# writes - real project documents, a real `.bak`/`.rev0`/autosave fixture, and
