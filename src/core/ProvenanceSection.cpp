@@ -307,22 +307,23 @@ namespace
 //! is an attribute this writer never emits - an unknown one would be DROPPED
 //! on the next save, and a wrong `xmlns:z` would be REWRITTEN, so a section
 //! carrying either is refused instead (the entry schema's header twin).
-bool hasOnlySupportedHeaderAttributes(const QDomElement& section)
+bool headerMatchesWriter(const QDomElement& section, quint64 highest)
 {
-	for (const char* required : {"seq"})
-	{
-		if (!section.hasAttribute(QLatin1String(required))) { return false; }
-	}
+	const QString boundNamespace = section.attribute(documentIndexNamespaceAttribute());
+	const bool prefixBound = boundNamespace.isEmpty() || boundNamespace == documentIndexNamespaceUri();
+	const QString headerSeq = section.attribute(QStringLiteral("seq"));
+	bool seqOk = false;
+	headerSeq.toULongLong(&seqOk);
+	const bool seqShape = seqOk && headerSeq == QString::number(highest);
 	const QDomNamedNodeMap attributes = section.attributes();
-	for (int i = 0; i < attributes.count(); ++i)
+	bool onlySupported = true;
+	for (int i = 0; i < attributes.count() && onlySupported; ++i)
 	{
 		const QString name = attributes.item(i).nodeName();
-		const bool supported = name == documentIndexNamespaceAttribute()
+		onlySupported = name == documentIndexNamespaceAttribute()
 			|| name == QLatin1String("v") || name == QLatin1String("seq");
-		if (!supported) { return false; }
 	}
-	const QString boundNamespace = section.attribute(QStringLiteral("xmlns:z"));
-	return boundNamespace.isEmpty() || boundNamespace == documentIndexNamespaceUri();
+	return prefixBound && seqShape && onlySupported;
 }
 
 bool parseEntries(const QDomElement& section, bool versionTwo, QList<Change>* parsed, quint64* highest)
@@ -365,11 +366,7 @@ bool Section::load(const QDomElement& section)
 	// to the highest child seq it sets it from. An unknown, missing,
 	// noncanonical or mismatching seq - or a differently bound z prefix -
 	// would be dropped or changed by the next save.
-	if (!hasOnlySupportedHeaderAttributes(section)) { return false; }
-	bool headerSeqOk = false;
-	const quint64 headerSeq = section.attribute(QStringLiteral("seq")).toULongLong(&headerSeqOk);
-	if (!headerSeqOk || headerSeq == 0 || headerSeq != highest
-		|| section.attribute(QStringLiteral("seq")) != QString::number(highest)) { return false; }
+	if (!headerMatchesWriter(section, highest)) { return false; }
 	// An exhausted sequence is refused, not wrapped: `highest + 1` at
 	// UINT64_MAX is 0, and the next append would then write seq="0" - which
 	// this same loader rejects as malformed (a seq of zero is refused above).
