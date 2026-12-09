@@ -1773,6 +1773,58 @@ def cmd_textconv(args) -> int:
     return 0
 
 
+def _frame_failure(xml: bytes):
+    """Why the frame `compress` writes for `xml` is not a faithful container, or None.
+
+    These are the portable properties of the clean -> smudge round trip: the payload
+    survives, the frame opens with the zlib header Qt writes (0x78 0x9c) and the
+    length prefix equals the payload size.  They hold on every zlib.  Whether the
+    DEFLATE bytes equal the original's is not one of them: that depends on which
+    zlib wrote the original, so it is reported by `_verify_container` but never fails.
+    """
+    again = compress(xml)
+    if zlib.decompress(again[4:]) != xml:
+        return "payload did not survive recompression"
+    if again[4:6] != b"\x78\x9c":
+        return "recompressed frame lacks the 0x78 0x9c zlib header"
+    if struct.unpack(">I", again[:4])[0] != len(xml):
+        return "recompressed length prefix != payload size"
+    return None
+
+
+def _verify_container(path: str, raw: bytes) -> int:
+    """Verify one v1 container; 0 when the payload and header are faithful.
+
+    A lying length header (declared != decompressed) or an unreadable payload is a
+    FAIL with a non-zero exit.  A byte difference alone is not: it is printed on its
+    own line, named for the zlib build, because it is a property of the writer.
+    """
+    try:
+        xml = decompress(raw)
+    except (ValueError, zlib.error) as exc:
+        print("FAIL   %s\n       %s" % (path, exc))
+        return 1
+    problem = _frame_failure(xml)
+    if problem:
+        print("FAIL   %s\n       %s" % (path, problem))
+        return 1
+    again = compress(xml)
+    state = "identical" if again == raw else "differ (zlib %s)" % zlib.ZLIB_RUNTIME_VERSION
+    print("OK     %s\n       payload round trip ok, length header ok\n"
+          "       bytes %s\n       sha256(original) = %s\n       sha256(roundtrip)= %s"
+          % (path, state, sha256(raw), sha256(again)))
+    return 0
+
+
+def _looks_like_xml(raw: bytes) -> bool:
+    """True for plain project XML (.mmp/.xpt), the only non-container verify may SKIP.
+
+    Anything else that is not a readable qCompress frame is a damaged container, whatever
+    its file name: reporting SKIP and exiting 0 for it would claim a check that never ran.
+    """
+    return raw.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<"
+
+
 def cmd_verify(args) -> int:
     rc = 0
     for path in args.files:
@@ -1788,14 +1840,13 @@ def cmd_verify(args) -> int:
             rc = 1
             continue
         if not is_container(raw):
+            if path.lower().endswith((".mmpz", ".xptz")) or not _looks_like_xml(raw):
+                print("FAIL   %s\n       unreadable qCompress container" % path)
+                rc = 1
+                continue
             print("SKIP %s (not a .mmpz container)" % path)
             continue
-        xml = decompress(raw)
-        again = compress(xml)
-        same = again == raw
-        print("%-6s %s\n       sha256(original) = %s\n       sha256(roundtrip)= %s"
-              % ("OK" if same else "FAIL", path, sha256(raw), sha256(again)))
-        rc |= 0 if same else 1
+        rc |= _verify_container(path, raw)
     return rc
 
 
