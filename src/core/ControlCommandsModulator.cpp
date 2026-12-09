@@ -293,13 +293,13 @@ void registerRemove(ControlRegistry& registry)
 		result.insert(QStringLiteral("removed"), modulatorJson(captured, index));
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(modulatorJson(captured, index),
-				QStringLiteral("modulator.create"),
-				QJsonObject{{QStringLiteral("modulator"), modulatorId(index)}}, true,
+				QStringLiteral("control.undo"),
+				QJsonObject{}, true,
 				QStringLiteral("action checkpoint: the recorded undo step re-inserts the captured "
 					"modulator - name, source and every route - at its own index, so the layer "
-					"and the modulator-<n> ids come back exactly; a hand replay is "
-					"modulator.create followed by one modulator.target_set per entry of "
-					"removed.targets")));
+					"and the modulator-<n> ids come back exactly; replaying control.undo (no "
+					"arguments) runs that step in one undo, which modulator.create with only "
+					"an id could not do - it needs a name and source and carries no routes")));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

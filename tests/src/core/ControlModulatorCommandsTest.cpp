@@ -580,6 +580,57 @@ private slots:
 		QCOMPARE(following.depth, -0.2f);
 	}
 
+	//! Cluster 4801: removing a modulator must report a replayable inverse.
+	//! The old record named modulator.create with only a modulator id, which
+	//! create refuses (no name/source) and which could not restore routes.
+	//! Replaying the reported inverse must restore the captured modulator
+	//! at its own index, source and routes included, in one undo step.
+	void removeInverseIsReplayableUndoRestoringModulatorAndRoutes()
+	{
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("First")},
+				{QStringLiteral("rate"), 2.0}, {QStringLiteral("shape"), QStringLiteral("triangle")}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Second")}}).ok);
+		QJsonObject bind = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.35);
+		bind.insert(QStringLiteral("per_sample"), true);
+		QVERIFY(run(QStringLiteral("modulator.target_set"), bind).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Panning", -0.2)).ok);
+		QVERIFY(run(QStringLiteral("modulator.remove"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")}}).ok);
+		QCOMPARE(layer().modulatorCount(), 1);
+		QCOMPARE(layer().modulator(0)->name, QStringLiteral("Second"));
+
+		const ControlRegistry::Transaction* transaction = ControlRegistry::instance()->lastTransaction();
+		QVERIFY(transaction != nullptr);
+		QCOMPARE(transaction->command, QStringLiteral("modulator.remove"));
+		QVERIFY(transaction->reversible);
+		const QString inverseOp = transaction->inverse.value(QStringLiteral("op")).toString();
+		const QJsonObject inverseArgs = transaction->inverse.value(QStringLiteral("args")).toObject();
+		QCOMPARE(inverseOp, QStringLiteral("control.undo"));
+		QCOMPARE(inverseArgs, QJsonObject());
+
+		const ControlResult replayed = run(inverseOp, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(replayed.result.value(QStringLiteral("undone_command")).toString(),
+			QStringLiteral("modulator.remove"));
+		QCOMPARE(layer().modulatorCount(), 2);
+		QCOMPARE(layer().modulator(0)->name, QStringLiteral("First"));
+		QCOMPARE(layer().modulator(1)->name, QStringLiteral("Second"));
+		QCOMPARE(layer().modulator(0)->source.rateHz, 2.0f);
+		QCOMPARE(layer().modulator(0)->source.shape, ModulationShape::Triangle);
+		QCOMPARE(layer().modulator(0)->routeCount(), 2);
+		QCOMPARE(runtime().entryCount, 2);
+		const ModulationRoute& restored = layer().modulator(0)->routes[0];
+		QCOMPARE(restored.parameter, QStringLiteral("Gain"));
+		QCOMPARE(restored.depth, 0.35f);
+		QCOMPARE(restored.perSample, true);
+		const ModulationRoute& following = layer().modulator(0)->routes[1];
+		QCOMPARE(following.parameter, QStringLiteral("Panning"));
+		QCOMPARE(following.depth, -0.2f);
+	}
+
 	//! Every refusal is typed, changes nothing, and records no transaction -
 	//! so it cannot shadow the undo of a real edit underneath it.
 	void refusalsAreTypedAndChangeNothing()
