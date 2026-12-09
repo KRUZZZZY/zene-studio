@@ -116,9 +116,17 @@ line, recorded here as such; there is no product diff to reverse-patch.
   sites `:178-191`) and the mutation red/green runs. Not FALSE-POSITIVE: the
   pre-p14-296 code did leave the loaded journal in place (see the cited
   new-p14-296 report); on this branch it does not.
-- **Test fails without the operative line, passes with it:** mutation runs
-  `test-4.log`/`test-5.log` EXIT 1 vs `test-3.log`/`test-6.log` EXIT 0, commands
-  and codes in the table above.
+- **Test fails without the operative line, passes with it:** there is no product
+  change of mine to revert (verdict ALREADY-FIXED, product diff empty); the
+  equivalent proof removes the already-present p14-296 restore line
+  (`restoreJournal(checkpoint);` in `rollBack`, `src/core/SessionCheckpoint.cpp:148`):
+  mutation runs `test-4.log`/`test-5.log` EXIT 1 vs restored-code runs
+  `test-3.log`/`test-6.log` EXIT 0, commands and codes in the table above.
+- **Deterministic:** no wall-clock timing, sleeps, threads or races. The seam is
+  the injected undo byte budget (`setMaxUndoBytes(snapshot->size() + 512)`, the
+  `buildUndoAndRedoHistory` helper) and the fixed LCG payload
+  (`longTrackName`, 512-char names, 24 tracks); every step drives the synchronous
+  control registry and `ProjectJournal::undo()/redo()` on the test thread.
 - **Cause-complete / siblings checked:** both `pushLoadedSessionForRedo` refusal
   paths, both callers (`loadProjectWithCheckpoint`, `reloadProjectWithFileStep`),
   the script sibling (`finishScriptCheckpoint` → `dropScriptSteps` reattaches the
