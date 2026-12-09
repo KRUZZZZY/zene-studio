@@ -453,6 +453,20 @@ private slots:
 		MpeExpression::setEnabled( false );
 	}
 
+	//! The engine plays a period's note handles on the worker pool, so two voices of one chord reach this
+	//! instrument at the same time (cluster testfix-ArticulationPlaybackTest). Each delivery must get its own
+	//! slot in the fixture's log: with a plain read-then-write of its index, the second took the first's slot
+	//! and one event vanished. The seam runs inside that window, on this thread, so the case is deterministic.
+	void twoDeliveriesThatOverlapAreBothLogged()
+	{
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+		probe->clearLog();
+		probe->setLogSeam( []( Instrument& instrument ) { instrument.handleMidiEvent( MidiEvent( MidiNoteOn, 1, 64, 100 ) ); } );
+		m_track->instrument()->handleMidiEvent( MidiEvent( MidiNoteOn, 1, 60, 100 ) );
+		QCOMPARE( probe->logEvents(), QStringLiteral( "k60 k64" ) );
+	}
+
 	//! Q050-016 (the acceptance's MIDI-output half): a note carrying an
 	//! expression STREAM reaches the instrument with each axis's change at the
 	//! frame offset the point's tick schedules. The consumer probe records the
