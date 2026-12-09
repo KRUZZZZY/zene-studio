@@ -166,15 +166,16 @@ from the helper only, caller dereferences null `m_a`) — documented in
 
 ## Gates
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
-(pre-commit, new test file still untracked): EXIT 1
-(`feature-check-1.log`) — PASS: no-upstream-regression, check-namespace,
-no-tautology, doc-figures, complexity (no new item in changed files),
-file-length (no new item); FAIL: fork-sources and
-all-sources-reproduce, solely because both recipes derive their lists
-from HEAD and the new test file was not yet committed (the gate logs
-name exactly that one path). Post-commit rerun: see Self-check below
-(the loop runs the same check; the committed tree is what matters).
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`:
+pre-commit (new test file still untracked) EXIT 1 (`feature-check-1.log`)
+— fork-sources and all-sources-reproduce failed solely because both
+recipes derive their lists from HEAD and named exactly the untracked
+new test path; the other six items PASS, including complexity and
+file-length with no new item in changed files. Post-commit rerun on the
+committed tree: EXIT 0 (`feature-check-2.log`), all eight items PASS
+(fork-sources, all-sources-reproduce, no-upstream-regression,
+check-namespace, no-tautology, doc-figures, complexity, file-length),
+RESULT: PASS.
 
 ## Realtime, undo, commands, data
 
@@ -219,18 +220,15 @@ name exactly that one path). Post-commit rerun: see Self-check below
   SessionTest segfault, A/B-proven in `test-5.log` (EXIT 8 with the fix
   reverted).
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** N/A — verdict FIXED.
-- **Gates (`feature_check.py` / `submit_check.py`).** Pre-commit
-  `feature-check-1.log` EXIT 1 with only fork-sources/all-sources
-  failing on the untracked new test file (recipe derives from HEAD;
-  complexity and file-length PASS with no new items). After committing
-  this fix, test and report, the gates and `submit_check.py` were
-  rerun on the committed tree; their output is in
-  `submit-check-1.log` in the same log folder, and any FAIL there is
-  answered here: none of the changed files are audio-path, GUI,
-  command-registry or Song/transport files, so those ASKs are answered
-  by the realtime/undo/data section above. (If the post-commit gate
-  table differs from the pre-commit one, the post-commit table in
-  `submit-check-1.log` is the one to trust.)
+- **Gates (`feature_check.py` / `submit_check.py`).** Post-commit
+  `feature-check-2.log` EXIT 0, RESULT: PASS (all eight items PASS,
+  complexity and file-length with no new item in changed files).
+  `submit_check.py ... new-p15-282` on the committed tree:
+  `submit-check-1.log` EXIT 0, RESULT: PASS - submit — PASS on commits,
+  clean tree, report, tests added/changed, new test registered, and
+  gates; its five ASK items are the first five bullets above, each
+  answered with the log/exit evidence cited there. No changed file is
+  an audio-path, GUI, command-registry or Song/transport file.
 - **Working tree:** clean after the commit named in `proof.json`
   (see log folder); scratch probe directory under the run tmp folder
   was deleted (`rm -rf .../tmp/opencode/probe1`, EXIT 0).
