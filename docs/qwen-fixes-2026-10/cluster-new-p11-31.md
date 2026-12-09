@@ -100,6 +100,37 @@ Commands run (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-31.r2/
 - ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED, REAL bug,
   evidence above).
 
+Round-3 self-check (reviewer send-back):
+
+- Regression fails without / passes with the fix: with only
+  `src/core/ControlCommandsMixerSurround.cpp` reverted (`git apply -R
+  logs/fix3.patch`, EXIT=0; rebuild EXIT=0) the test failed, EXIT=8
+  (test-4b-red.log: both new slots fail - `lfe_db: 12.0412 is above the
+  maximum 12` for the upper-bound slot in the pre-fix RED run,
+  test-red3.log EXIT=8, and `replayed inverse did not restore the stored
+  gains` for the tiny-gain slot); re-applied (EXIT=0; rebuild EXIT=0)
+  EXIT=0 (test-4b-green.log; family test-snap3.log EXIT=0).
+- Deterministic: same seam as above (`surround::loadMixer` with explicit
+  stored gains "0"/"2"/"4" and "1e-8"/"1e-12", in-process
+  `ControlRegistry::invoke`, recorded inverse from `lastTransaction()`);
+  no timing, sleeps or races; all expected values are fixed constants.
+- Fix at the cause, complete: causes were the -144 clamp/`<=` in
+  `toDb`/`fromDb` and the 6/12 dB maxima below the loader image; all are
+  fixed in the one file (lines 63-83, 267-315, schema ~line 380) and every
+  sibling checked: `readDownmix` and the args schema share the new bounds,
+  `downmixJson`/`downmixArgs` both emit via `toDb`, gain precedence is
+  applied to all three gains, and the commands snapshot was synced
+  (`ControlCommandsSnapshot` EXIT=0). `tests/src/core/SurroundTest.cpp`
+  and `src/core/MixerSurround.cpp` load/save are byte-untouched this round.
+- No collateral damage: project save/load format unchanged (loader clamps
+  0..2 / 0..4 untouched, so old projects load as before and every stored
+  float is now replayable); widened dB bounds only accept values the old
+  schema wrongly refused (maxima) or old values' true dB below -144 down
+  to -192, still refusing -200; gain args are additional optional args
+  (0..2 / 0..4), breaking no existing caller; no new command added, no
+  audio/render-path change, one undo step unchanged.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED).
+
 ## Round 3 (reviewer send-back addressed)
 
 The round-2 fix left two holes for mixed stored gains, both in
