@@ -32,6 +32,7 @@
 
 #include <QtTest>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
@@ -42,6 +43,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QTemporaryDir>
 
@@ -361,6 +363,7 @@ private slots:
 		QVERIFY(dialog != nullptr);
 		QListWidget* list = rowsOf(dialog);
 		QVERIFY(list != nullptr);
+		QCOMPARE(list->count(), 2); // the accepted crash entry and the pre-quarantined refused one, nothing else
 		QListWidgetItem* acceptedRow = nullptr;
 		for (int i = 0; i < list->count(); ++i)
 		{
@@ -370,11 +373,6 @@ private slots:
 		QCOMPARE(acceptedRow->text(), accepted + QStringLiteral(" (file gone)"));
 		QVERIFY(acceptedRow->toolTip().contains(QStringLiteral("scanned")));
 		list->setCurrentRow(list->row(acceptedRow));
-		const QString shotPath = QString::fromLocal8Bit(qgetenv("ZENE_PQ_SCREENSHOT"));
-		if (!shotPath.isEmpty())
-		{
-			QVERIFY2(captureDialog(dialog, shotPath), "the quarantine dialog must render for the screenshot");
-		}
 		QPushButton* release = buttonOf(dialog, "quarantineRelease");
 		QVERIFY(release != nullptr);
 		release->click();
@@ -384,6 +382,69 @@ private slots:
 
 		setCrashQuarantineAsker({});
 		setCrashQuarantineFailureReporter({});
+		safestart::endSession();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	}
+
+	// The same once-only rule through the REAL prompt: no asker seam is installed, so
+	// offerCrashQuarantine() shows its own QMessageBox. A queued answerer (run by the
+	// modal's nested event loop - a synchronisation hook, no wall-clock) records the
+	// prompt, captures frame 1 when ZENE_PQ_SCREENSHOT_PREFIX is set, and clicks No.
+	// The second call for the same suspect must show no prompt: the answerer queued
+	// for it finds no modal widget, and frame 2 shows the quarantine dialog with no
+	// question over it. Without the fix the second call prompts again (prompts == 2).
+	void theRealCrashPromptIsShownOnceAndNotAgain()
+	{
+		QTemporaryDir work;
+		QVERIFY(work.isValid());
+		const QString plugin = work.filePath(QStringLiteral("librealprompt.so"));
+		QVERIFY(stageCrashSuspectSession(work.path(), plugin, 4545, 4));
+		setCrashQuarantineAsker({}); // the product's own QMessageBox prompt
+		setCrashQuarantineFailureReporter({});
+
+		const QString shotPrefix = QString::fromLocal8Bit(qgetenv("ZENE_PQ_SCREENSHOT_PREFIX"));
+		int prompts = 0;
+		QString promptText;
+		bool frameCaptured = false;
+		auto answerNextPrompt = [&] {
+			QMetaObject::invokeMethod(qApp, [&] {
+				auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+				if (box == nullptr) { return; }
+				++prompts;
+				promptText = box->text();
+				if (!shotPrefix.isEmpty())
+				{
+					frameCaptured = box->grab().save(shotPrefix + QStringLiteral("-prompt.png"), "PNG");
+				}
+				QAbstractButton* no = box->button(QMessageBox::No);
+				if (no != nullptr) { no->click(); }
+			}, Qt::QueuedConnection);
+		};
+
+		answerNextPrompt();
+		QVERIFY2(!offerCrashQuarantine(), "answering No to the real prompt quarantines nothing");
+		QCOMPARE(prompts, 1);
+		QVERIFY(promptText.contains(plugin));
+		QVERIFY(!quarantined().contains(plugin));
+
+		answerNextPrompt();
+		QVERIFY2(!offerCrashQuarantine(), "the same suspect must not prompt again");
+		QCoreApplication::processEvents(); // flush the queued answerer: no modal to answer
+		QCOMPARE(prompts, 1);
+		QVERIFY(QApplication::activeModalWidget() == nullptr);
+
+		if (!shotPrefix.isEmpty())
+		{
+			QVERIFY(frameCaptured);
+			QMenu parent;
+			addPluginQuarantineMenu(&parent);
+			QDialog* dialog = openQuarantineDialog(parent);
+			QVERIFY(dialog != nullptr);
+			QVERIFY2(captureDialog(dialog, shotPrefix + QStringLiteral("-after.png")),
+				"the after state must render with no prompt over it");
+			dialog->close();
+		}
+
 		safestart::endSession();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 	}

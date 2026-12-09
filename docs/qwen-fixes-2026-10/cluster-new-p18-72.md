@@ -55,7 +55,17 @@ cover every outcome, each called twice:
 - refused add (pid 4444, file pre-quarantined): failure reporter fires once with
   "already quarantined", second call neither asks nor reports (lines 354-356);
 - the accepted entry is then listed in the Edit > Plugin Quarantine dialog
-  (tooltip contains "scanned", lines 364-371) and released from it (lines 378-382).
+  with the exact total restored as an assertion — `QCOMPARE(list->count(), 2)`
+  (accepted crash entry + pre-quarantined refused one, nothing else) — tooltip
+  contains "scanned" (lines 364-372), and is released from it (lines 378-382).
+  Every assertion of the original slot is retained (asked/failure counts, prompt
+  text, releases); the two-entry fixture's total is asserted exactly.
+
+A second slot, `theRealCrashPromptIsShownOnceAndNotAgain`, drives the product's
+own QMessageBox (no asker seam): a queued answerer runs inside the modal's nested
+event loop, records/captures the prompt and clicks No; the repeat call must show
+no prompt (`prompts == 1`, `activeModalWidget() == nullptr`). See the round-2
+section below.
 
 No sleeps or wall-clock timing: crashed sessions are staged by marker pid/time.
 
@@ -89,21 +99,50 @@ The changed entry point is the modal startup prompt in `offerCrashQuarantine()`.
 By design it cannot appear in an unattended/agent instance: `src/core/main.cpp:409`
 routes `--control-socket`/no-display runs to a stderr line
 (`isUnattendedRun()`, `src/core/UnattendedRun.cpp:81-84`), and the control socket
-has no widget-click verb (tests/control-safe-start-prompt.py:29-31). The interaction
-was therefore driven in-process through the product's own prompt seam
-(`setCrashQuarantineAsker`, the replacement point for the QMessageBox question),
-exactly as the previous test drove it, and the resulting state — the Plugin
-Quarantine dialog listing the crash-quarantined plugin — was captured with the
-product's `window.screenshot` (window=active, grab() fallback on offscreen, per
-tests/src/gui/ChannelPickDialogTest.cpp:93-110). Capture is env-gated
-(`ZENE_PQ_SCREENSHOT`) in the test (lines 373-377) so normal runs are unaffected.
+has no widget-click verb (tests/control-safe-start-prompt.py:29-31).
 
-- Harness command: `ZENE_PQ_SCREENSHOT=/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-72.r1/logs/quarantine-dialog.png ctest -R PluginQuarantineMenuTest --output-on-failure` from build/tests → EXIT=0 (test-5-screenshot.log).
-- Screenshot: `quarantine-dialog.png` in the logs folder, sha256
-  `a59d66abd126b9f6f8be10c0ce9ff96b54021eee8893220579361edb5887288b` — shows
-  "0 files in the scan cache, 2 quarantined" with the accepted crash suspect's row
-  selected, taken after the accept + no-re-ask assertions and before Release is
-  clicked. I opened the PNG and verified this content this session.
+Round 1's quarantine-list screenshot was rightly rejected: the list looks the
+same with or without the fix. It is withdrawn. Round 2 drives the **real**
+prompt in-process: the new slot installs no asker seam, so `offerCrashQuarantine()`
+shows its own `QMessageBox::question`; a queued answerer (synchronisation hook in
+the modal's nested event loop, no wall-clock) captures frame 1, clicks No, and is
+queued again for the repeat call, where it finds no modal widget. Frame 2 is the
+Plugin Quarantine dialog afterwards with no question over it. Captures are
+env-gated (`ZENE_PQ_SCREENSHOT_PREFIX`) so normal runs are unaffected; the two
+frames were composed (PIL) into a labeled filmstrip PNG and a 2-frame animated
+GIF recording. I opened both frames and the filmstrip this session and verified:
+frame 1 is the real prompt naming `librealprompt.so` with Yes/No buttons;
+frame 2 is the dialog with no prompt. With the product fix reversed, the same
+slot counts `prompts == 2` (see 4b below) — the prompt really does reappear
+without the fix, which is exactly what the recording shows absent with it.
+
+- Harness command: `ZENE_PQ_SCREENSHOT_PREFIX=<r2 logs>/quarantine-prompt ctest -R PluginQuarantineMenuTest --output-on-failure` from build/tests → EXIT=0 (test-2-frames.log); plain run EXIT=0 (test-1-green.log).
+- Filmstrip screenshot: `quarantine-prompt-sequence.png`, sha256
+  `c1759595143edb62fc5fa5e71b30a2ec0f956059accb602e8708c9aa242b7955` (frame 1 prompt,
+  frame 2 no prompt, labeled).
+- Recording: `quarantine-prompt-recording.gif`, sha256
+  `ea24882914ae8c51ca18b8ed1ffe196f99d33d78ddab68a73fe765eb356860c8` (same two
+  frames as an animated sequence). Raw frames: `quarantine-prompt-prompt.png`
+  sha256 `012817f17bb9129c71b819fe5ac4dcc85f98927bf23019430f69d0762dce334b`,
+  `quarantine-prompt-after.png` sha256
+  `70bbd97a67cf62cceb6ca820ceb2da2c9e46eb68eb4b3be9276d12642370caf4`.
+
+## Round 2 (reviewer send-back addressed)
+
+- [test-proves-nothing] fixed as above: real-prompt sequence recording/filmstrip
+  in place of the quarantine-list-only screenshot.
+- [weakened-check] fixed: `QCOMPARE(list->count(), 2)` restored for the revised
+  two-entry fixture (the former single-entry count was 1); all original
+  assertions retained.
+- Re-ran 4b with the new test (product patch = base 8e48d6bd35→HEAD):
+  `git diff 8e48d6bd35 HEAD -- src/gui/PluginQuarantineMenu.cpp include/PluginQuarantineMenu.h > fix.patch && git apply -R fix.patch` EXIT=0;
+  rebuild EXIT=0 (build-2-red.log); ctest → EXIT=8 (test-3-red-nofix.log):
+  `aCrashQuarantinedPluginIsOfferedOnceAndReleasable` FAIL `asked=2 expected 1`
+  and `theRealCrashPromptIsShownOnceAndNotAgain` FAIL `prompts=2 expected 1`
+  (clean failures, no hang). `git apply fix.patch` EXIT=0; rebuild EXIT=0
+  (build-3-green.log); family ctest → EXIT=0, 4/4 (test-4-green-family.log).
+  Round-2 logs are in the new-p18-72.r2 logs folder (build-1..3, test-1..4,
+  feature-check-1: EXIT=0, all PASS).
 
 ## Self-check
 
@@ -113,13 +152,19 @@ Answers to the submit_check.py ASK items (submit-check-1.log, EXIT=0, RESULT: PA
   ctest EXIT=8, `Actual (asked): 2 Expected (1)` after declining (test-1-red.log).
   4b with the product patch reverse-applied: ctest EXIT=8 (test-3-red-nofix.log);
   patch re-applied: family ctest EXIT=0, 4/4 passed (test-4-green-family.log).
+  Round 2 re-ran the same reversal with the additional real-prompt slot:
+  EXIT=8 with both `asked=2` and real-prompt `prompts=2`, restored EXIT=0
+  (r2 test-3-red-nofix.log / test-4-green-family.log).
 - **Deterministic, no timing/sleeps/races:** crashed sessions are staged by writing
   marker files with injected pid/time_unix values (4242/1, 4343/2, 4444/3) via
   `stageCrashSuspectSession` (tests/src/gui/PluginQuarantineMenuTest.cpp:118); the
   prompt is replaced synchronously through the product seam
   `setCrashQuarantineAsker`/`setCrashQuarantineFailureReporter`, which count asks.
-  Assertions compare those counts immediately after each call. No sleep or
-  wall-clock read is involved in the new assertions.
+  Assertions compare those counts immediately after each call. The round-2
+  real-prompt slot instead uses a `Qt::QueuedConnection` answerer run by the
+  modal's nested event loop (a synchronisation hook, not a timer/sleep) that
+  counts real `QMessageBox` appearances. No sleep or wall-clock read is involved
+  in the new assertions.
 - **Fix at the cause, every caller/sibling checked:** the latch lives in
   `offerCrashQuarantine()` itself (src/gui/PluginQuarantineMenu.cpp:251-262), the
   only place the prompt is made. Callers: `offerCrashQuarantineIfNamed`
