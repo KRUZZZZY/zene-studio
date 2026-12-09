@@ -806,8 +806,11 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 	// SPEC-ARCH-4 1.6.1: the track's own unclaimed children, put back after
 	// everything this build writes, exactly as the clips above. Nothing is
 	// appended for a track whose load claimed every child, so a project this
-	// build understands completely still round-trips unchanged.
-	reemitUnclaimed( m_unclaimedChildren, doc, element );
+	// build understands completely still round-trips unchanged. Child order
+	// inside a <track> carries no meaning (children are claimed by name and
+	// clips by their position attributes), so the recorded sibling positions
+	// are deliberately not honoured here: false.
+	reemitUnclaimed( m_unclaimedChildren, doc, element, false );
 
 	// ARCH-4 S3 (SPEC-ARCH-4 1.5 R4): the revision pair, stamped LAST - after
 	// the clips and the unclaimed children above - so the fingerprint

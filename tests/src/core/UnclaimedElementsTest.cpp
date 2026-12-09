@@ -244,6 +244,40 @@ private slots:
 			QStringLiteral( "2" ) );
 	}
 
+	//! Cluster 4548: a captured element is re-emitted at the sibling position it
+	//! was captured from, not appended after the target's existing children.
+	//! The target stands in for the claimed siblings a writer emits (the two
+	//! known tracks around the first unknown, and the tail unknown's neighbour).
+	void aCapturedElementIsReemittedAtItsCapturedSiblingPosition()
+	{
+		QDomDocument source;
+		QVERIFY( source.setContent( QStringLiteral(
+			"<parent><known n=\"a\"/><unknown n=\"1\"/><known n=\"b\"/>"
+			"<tail n=\"2\"/></parent>" ) ) );
+
+		QVector<UnclaimedElement> captured;
+		const QDomNodeList children = source.documentElement().childNodes();
+		captureUnclaimed( children.at( 1 ).toElement(), QStringLiteral( "unknown" ), captured );
+		captureUnclaimed( children.at( 3 ).toElement(), QStringLiteral( "tail" ), captured );
+		QCOMPARE( captured.size(), 2 );
+
+		QDomDocument target;
+		QDomElement root = target.createElement( QStringLiteral( "parent" ) );
+		target.appendChild( root );
+		root.appendChild( target.createElement( QStringLiteral( "known" ) ) );
+		root.appendChild( target.createElement( QStringLiteral( "known" ) ) );
+
+		QVERIFY( reemitUnclaimed( captured, target, root ) );
+
+		QStringList order;
+		for( QDomElement e = root.firstChildElement(); !e.isNull(); e = e.nextSiblingElement() )
+		{
+			order.append( e.nodeName() );
+		}
+		QCOMPARE( order.join( QStringLiteral( "," ) ),
+			QStringLiteral( "known,unknown,known,tail" ) );
+	}
+
 	//! The two no-ops: a null element captures nothing, and an empty list
 	//! re-emits nothing (which is what lets a caller treat "false" as "there is
 	//! no preserved block to write").

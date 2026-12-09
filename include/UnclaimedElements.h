@@ -69,11 +69,20 @@ struct UnclaimedElement
 	QString key;
 	//! The element, serialised as read.
 	QString xml;
+	//! The element's index among its parent's element children at capture
+	//! time, counting only siblings that survive a save (`metadata="1"`
+	//! nodes are removed by DataFile::cleanMetaNodes() on write, so they
+	//! never occupy a position in the saved document). -1 when the position
+	//! is unknown (a detached element, or an entry built by hand): such an
+	//! entry is appended on re-emission.
+	int siblingIndex = -1;
 };
 
 /*! Capture \a element into \a into under \a key. Appends, so the capture order
  *  is the document order and two elements sharing a name are BOTH kept. A null
- *  element captures nothing.
+ *  element captures nothing. The entry also records the element's sibling
+ *  position (see UnclaimedElement::siblingIndex), which is what lets a
+ *  re-emission put it back between the neighbours it was read between.
  */
 LMMS_EXPORT void captureUnclaimed( const QDomElement & element, const QString & key,
 	QVector<UnclaimedElement> & into );
@@ -83,6 +92,16 @@ LMMS_EXPORT void captureUnclaimed( const QDomElement & element, const QString & 
  *  Returns true when at least one element was re-emitted, false when \a elements
  *  was empty or nothing in it could be re-emitted.
  *
+ *  With \a preserveSiblingPosition (the default), an entry recorded with a
+ *  sibling position is inserted before the child currently at that index -
+ *  clamped to the end when the parent holds fewer children than the document
+ *  the entry was captured from did - instead of being appended. Capture order
+ *  is document order, so positions ascend and each insertion lands at the
+ *  index it was captured at, counting the preserved siblings already put back.
+ *  Callers whose writer emits a fixed sequence regardless of the source
+ *  document (the <song> sections, a <track>'s children) pass false and keep
+ *  the appended tail they have always written.
+ *
  *  An entry whose XML does not parse is skipped rather than fatal: an entry can
  *  only be malformed if something corrupted it after capture, and refusing to
  *  save an entire project over one bad preserved block would be a worse failure
@@ -90,7 +109,8 @@ LMMS_EXPORT void captureUnclaimed( const QDomElement & element, const QString & 
  *  which is what the test pins.
  */
 LMMS_EXPORT bool reemitUnclaimed( const QVector<UnclaimedElement> & elements,
-	QDomDocument & document, QDomElement & parent );
+	QDomDocument & document, QDomElement & parent,
+	bool preserveSiblingPosition = true );
 
 } // namespace lmms
 

@@ -122,6 +122,18 @@ QDomElement childWith( const QDomElement& parent, const QString& attribute, cons
 }
 
 
+//! The `name` attributes of \a parent's child elements, in document order.
+QStringList childNames( const QDomElement& parent )
+{
+	QStringList names;
+	for( QDomElement e = parent.firstChildElement(); !e.isNull(); e = e.nextSiblingElement() )
+	{
+		names.append( e.attribute( QStringLiteral( "name" ) ) );
+	}
+	return names;
+}
+
+
 //! A failure message that shows what the report actually named, so a failed slot
 //! says what it got instead of only what it wanted.
 QString listed( const QStringList& names )
@@ -275,6 +287,49 @@ private slots:
 		QCOMPARE( serialise( again ), serialise( refused ) );
 	}
 
+	//! Cluster 4548: an unknown track BETWEEN two known tracks must keep that
+	//! arrangement position across a load -> save round trip. Track order in
+	//! <trackcontainer> is the arrangement order, so appending the refused row
+	//! after every claimed track would silently move it to the end.
+	void anUnknownTrackBetweenKnownTracksKeepsItsArrangementPosition()
+	{
+		QTemporaryDir dir;
+		QVERIFY( dir.isValid() );
+
+		const QString project = dir.filePath( QStringLiteral( "interleaved.mmp" ) );
+		QVERIFY( writeText( project, projectWithContainerChildren(
+			"      <track type=\"9\" name=\"future\">\n"
+			"        <futuretrack gain=\"2\"/>\n"
+			"      </track>\n"
+			"      <track type=\"0\" name=\"second\" muted=\"0\">\n"
+			"        <instrumenttrack/>\n"
+			"      </track>\n" ) ) );
+
+		Song* song = loadFresh( project );
+		QCOMPARE( trackCount( song ), 2 );
+		QCOMPARE( static_cast<int>( song->unclaimedChildren().size() ), 1 );
+
+		const QStringList reported = song->unclaimedElements();
+		QVERIFY2( reported.contains( QStringLiteral( "/song/trackcontainer/track[1]" ) ),
+			qPrintable( QStringLiteral( "the interleaved unknown track was not reported "
+				"at its original position: " ) + listed( reported ) ) );
+
+		const QString firstSave = dir.filePath( QStringLiteral( "round1.mmp" ) );
+		QVERIFY( song->saveProjectFile( firstSave ) );
+		const QDomElement firstContainer = containerOf( parse( readText( firstSave ) ) );
+		QVERIFY2( !firstContainer.isNull(), "the saved project has no <trackcontainer>" );
+		QCOMPARE( childNames( firstContainer ).join( QStringLiteral( "," ) ),
+			QStringLiteral( "known,future,second" ) );
+
+		// Stable: reopening the result must not drift the row further.
+		song->loadProject( firstSave );
+		const QString secondSave = dir.filePath( QStringLiteral( "round2.mmp" ) );
+		QVERIFY( song->saveProjectFile( secondSave ) );
+		const QDomElement secondContainer = containerOf( parse( readText( secondSave ) ) );
+		QCOMPARE( childNames( secondContainer ).join( QStringLiteral( "," ) ),
+			QStringLiteral( "known,future,second" ) );
+	}
+
 	//! A missing or nonnumeric `type` is not the persisted value 0 (Instrument).
 	void malformedTrackTypesArePreservedNotCoerced()
 	{
@@ -359,11 +414,11 @@ private slots:
 		// is what the next save re-emits.
 		QCOMPARE( static_cast<int>( song->unclaimedChildren().size() ), 2 );
 
-		// And the load REPORT names both of them - the index counts the
-		// re-emitted position, which is after the two claimed tracks.
+		// And the load REPORT names both of them at their original positions:
+		// between the fixture's row (0) and the readable row that follows (3).
 		const QStringList reported = song->unclaimedElements();
+		QVERIFY( reported.contains( QStringLiteral( "/song/trackcontainer/track[1]" ) ) );
 		QVERIFY( reported.contains( QStringLiteral( "/song/trackcontainer/track[2]" ) ) );
-		QVERIFY( reported.contains( QStringLiteral( "/song/trackcontainer/track[3]" ) ) );
 
 		const QString save = dir.filePath( QStringLiteral( "round1.mmp" ) );
 		QVERIFY( song->saveProjectFile( save ) );

@@ -2659,7 +2659,9 @@ void Song::buildProjectDocument( DataFile & dataFile )
 	// trackcontainer comes first whatever the file said). An empty list appends
 	// nothing, which is why a project this build understands completely still
 	// round-trips byte-identically.
-	reemitUnclaimed( m_unclaimedElements, dataFile, dataFile.content() );
+	// Section order carries no meaning (sections are claimed by name), so the
+	// recorded sibling positions are deliberately not honoured here: false.
+	reemitUnclaimed( m_unclaimedElements, dataFile, dataFile.content(), false );
 
 	m_savingProject = false;
 
@@ -3110,17 +3112,22 @@ QStringList Song::unclaimedElements() const
 
 	// And the children of <trackcontainer> this build could not construct
 	// (ARCH-4 S1c): a <track> whose `type` has no class here, or an element that
-	// is not a track at all. They are re-emitted AFTER the tracks above, so the
-	// j-th of them is child number tracks().size()+j of the element - which is
-	// what the index in the path means, exactly as it does one line up. The name
-	// is the element's OWN, so a refused track reports as `track[n]` and
-	// anything else reports under the name the newer writer gave it.
+	// is not a track at all. They are re-emitted at the sibling position they
+	// were captured at (cluster 4548), so the index in the path is that
+	// recorded position - the child number the element occupies in the saved
+	// document - falling back to tracks().size()+j for an entry that recorded
+	// none. The name is the element's OWN, so a refused track reports as
+	// `track[n]` and anything else reports under the name the newer writer
+	// gave it.
 	const QVector<UnclaimedElement>& refused = unclaimedChildren();
 	for( int j = 0; j < static_cast<int>( refused.size() ); ++j )
 	{
+		const int index = refused.at( j ).siblingIndex >= 0
+			? refused.at( j ).siblingIndex
+			: static_cast<int>( all.size() ) + j;
 		paths.append( QStringLiteral( "/song/trackcontainer/%1[%2]" )
 			.arg( refused.at( j ).key )
-			.arg( static_cast<int>( all.size() ) + j ) );
+			.arg( index ) );
 	}
 
 	return paths;

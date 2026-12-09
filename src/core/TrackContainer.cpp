@@ -128,13 +128,14 @@ void TrackContainer::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	}
 	m_tracksMutex.unlock();
 
-	// SPEC-ARCH-4 1.6.1: the tracks this build refused, put back AFTER the
-	// tracks it wrote - the position Song::saveProjectFile already gives the
-	// <song> sections nothing claimed, and the only one available to a build
-	// that cannot know where a newer writer put them. An empty list appends
-	// nothing, which is why a project whose every track was claimed still
-	// re-saves byte for byte.
-	reemitUnclaimed( m_unclaimedChildren, _doc, _this );
+	// SPEC-ARCH-4 1.6.1: the tracks this build refused, each put back at the
+	// sibling position it was captured at (cluster 4548) - the order of the
+	// <trackcontainer>'s children IS the arrangement order, so appending a
+	// refused row after every claimed track would move it to the end of the
+	// arrangement on the next load by a build that can construct it. An empty
+	// list appends nothing, which is why a project whose every track was
+	// claimed still re-saves byte for byte.
+	reemitUnclaimed( m_unclaimedChildren, _doc, _this, true );
 
 	// The named visibility sets are written by Song::saveProjectFile into the
 	// project's own content element, not here: see visibilitySetsNodeName().
