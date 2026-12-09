@@ -33,6 +33,8 @@
 #include <QMessageBox>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include "ControllerView.h"
 #include "DeprecationHelper.h"
 #include "embed.h"
@@ -120,9 +122,16 @@ void ControllerRackView::loadSettings( const QDomElement & _this )
 
 void ControllerRackView::deleteController( ControllerView * _view )
 {
-	Controller * c = _view->getController();
+	if( _view == nullptr )
+	{
+		return;
+	}
+	// Guarded across the modal dialog below: exec() runs a nested event loop, and a queued action
+	// can remove (and delete) this controller while the box is up. After the loop the raw pointer
+	// would dangle, and could even name a new controller allocated at the same address.
+	QPointer<Controller> controller( _view->getController() );
 
-	if( c->connectionCount() > 0 )
+	if( controller && controller->connectionCount() > 0 )
 	{
 		QMessageBox msgBox;
 		msgBox.setIcon( QMessageBox::Question );
@@ -136,8 +145,19 @@ void ControllerRackView::deleteController( ControllerView * _view )
 		}
 	}
 
+	if( !controller )
+	{
+		return;
+	}
+
 	Song * song = Engine::getSong();
-	song->removeController( c );
+	const ControllerVector & controllers = song->controllers();
+	if( std::find( controllers.begin(), controllers.end(),
+			controller.data() ) == controllers.end() )
+	{
+		return;
+	}
+	song->removeController( controller.data() );
 }
 
 void ControllerRackView::moveUp(ControllerView* view)

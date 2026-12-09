@@ -31,7 +31,15 @@
 
 #include <QtTest>
 
+#include <QAbstractButton>
+#include <QApplication>
+#include <QMessageBox>
+#include <QPointer>
+#include <QTimer>
+
 #include <algorithm>
+#include <cstddef>
+#include <new>
 
 #include "ControllerRackView.h"
 #include "ControllerView.h"
@@ -82,6 +90,61 @@ EffectView* effectViewOf(const EffectRackView* rack, const Effect* effect)
 		if (view->effect() == effect) { return view; }
 	}
 	return nullptr;
+}
+
+QMessageBox* activeMessageBox()
+{
+	return qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+}
+
+//! An LFO controller allocated from one fixed static slot instead of the heap, so a replacement can be
+//! placement-constructed at exactly the freed controller's address (the ABA case) with no allocator luck.
+class AddressProbeController final : public LfoController
+{
+public:
+	explicit AddressProbeController(Model* parent) : LfoController(parent) {}
+
+	static void* slotAddress()
+	{
+		alignas(AddressProbeController) static unsigned char storage[sizeof(AddressProbeController)];
+		return storage;
+	}
+	static bool& slotInUse() { static bool inUse = false; return inUse; }
+	static void occupySlot() { slotInUse() = true; }
+
+	static void* operator new(std::size_t, void* ptr) noexcept { return ptr; }
+	static void operator delete(void*, void*) noexcept {}
+
+	static void* operator new(std::size_t size)
+	{
+		if (!slotInUse() && size == sizeof(AddressProbeController))
+		{
+			slotInUse() = true;
+			return slotAddress();
+		}
+		return ::operator new(size);
+	}
+	static void operator delete(void* ptr) noexcept
+	{
+		if (ptr == slotAddress()) { slotInUse() = false; }
+		else { ::operator delete(ptr); }
+	}
+	static void operator delete(void* ptr, std::size_t) noexcept { operator delete(ptr); }
+};
+
+//! Clicks @a button on @a box like a user would: QDialog::accept() returns Accepted, but the product
+//! code compares exec()'s result against QMessageBox::Ok.
+void clickMessageBoxButton(QMessageBox* box, QMessageBox::StandardButton button)
+{
+	if (auto* pushButton = box->button(button)) { pushButton->click(); }
+	else { box->done(button); }
+}
+
+//! Saves a grab of @a widget when the environment variable @a envName names a path (screenshot evidence).
+void saveGrabIfRequested(QWidget* widget, const char* envName)
+{
+	const QString path = qEnvironmentVariable(envName);
+	if (!path.isEmpty() && widget != nullptr) { widget->grab().save(path); }
 }
 
 } // namespace
@@ -139,6 +202,117 @@ private slots:
 		runEvents();
 		QCOMPARE(controllerViewCount(), viewsBefore);
 		QCOMPARE(song->controllers().size(), controllersBefore);
+	}
+
+	//! new-p15-38: a controller with connections asks to confirm its deletion; while the modal box runs its
+	//! nested loop another action removes that very controller, and a replacement is placement-constructed
+	//! at exactly the dead controller's address (the ABA case). Confirming the box must not remove the
+	//! replacement through the dangling pointer.
+	void aControllerRemovedDuringItsConfirmDialogLeavesItsReplacementAlone()
+	{
+		Song* song = Engine::getSong();
+		const int viewsBefore = controllerViewCount();
+		auto* controller = new AddressProbeController(song);
+		song->addController(controller);
+		ControllerView* view = controllerViewOf(controller);
+		QVERIFY(view != nullptr);
+		QPointer<Controller> originalGuard(controller);
+		controller->addConnection(nullptr);   // connectionCount() > 0: deleteController() shows the box
+		QCOMPARE(controller->connectionCount(), 1);
+		const auto controllersWithOriginal = song->controllers().size();
+
+		bool dialogSeen = false;
+		bool reusedAddress = false;
+		QPointer<Controller> replacementGuard;
+		QTimer::singleShot(0, [&]
+		{
+			QMessageBox* box = activeMessageBox();
+			if (box == nullptr) { return; }
+			dialogSeen = true;
+			saveGrabIfRequested(box, "ZENE_CONTROLLER_DELETE_DIALOG_PNG");
+			const auto* originalAddress = static_cast<const void*>(controller);
+			song->removeController(controller);   // frees the controller and its view during the modal loop
+			auto* replacement = new (AddressProbeController::slotAddress()) AddressProbeController(song);
+			AddressProbeController::occupySlot();
+			reusedAddress = static_cast<const void*>(replacement) == originalAddress;
+			song->addController(replacement);
+			replacementGuard = replacement;
+			clickMessageBoxButton(box, QMessageBox::Ok);
+		});
+
+		getGUI()->getControllerRackView()->deleteController(view);
+
+		saveGrabIfRequested(getGUI()->getControllerRackView(), "ZENE_CONTROLLER_RACK_PNG");
+		QVERIFY2(dialogSeen, "the confirm dialog never became the active modal widget");
+		QVERIFY2(reusedAddress, "the replacement was not constructed at the dead controller's address");
+		QVERIFY2(replacementGuard != nullptr,
+			"confirming the dialog removed the replacement controller at the dead controller's address");
+		QCOMPARE(song->controllers().size(), controllersWithOriginal);
+		QCOMPARE(controllerViewCount(), viewsBefore + 1);
+		if (originalGuard) { song->removeController(originalGuard.data()); }
+		if (replacementGuard) { song->removeController(replacementGuard.data()); }
+	}
+
+	//! Normal dialog path: confirming the deletion of a still-present connected controller removes it.
+	void aConnectedControllerConfirmedInItsDialogIsRemoved()
+	{
+		Song* song = Engine::getSong();
+		const int viewsBefore = controllerViewCount();
+		const auto controllersBefore = song->controllers().size();
+		auto* controller = new LfoController(song);
+		song->addController(controller);
+		ControllerView* view = controllerViewOf(controller);
+		QVERIFY(view != nullptr);
+		QPointer<Controller> guard(controller);
+		controller->addConnection(nullptr);
+
+		bool dialogSeen = false;
+		QTimer::singleShot(0, [&]
+		{
+			QMessageBox* box = activeMessageBox();
+			if (box == nullptr) { return; }
+			dialogSeen = true;
+			clickMessageBoxButton(box, QMessageBox::Ok);
+		});
+
+		getGUI()->getControllerRackView()->deleteController(view);
+
+		QVERIFY(dialogSeen);
+		QVERIFY(guard.isNull());
+		QCOMPARE(song->controllers().size(), controllersBefore);
+		QCOMPARE(controllerViewCount(), viewsBefore);
+		if (guard) { song->removeController(guard.data()); }
+	}
+
+	//! Cancel path: rejecting the dialog leaves the connected controller in the song.
+	void aConnectedControllerRejectedInItsDialogStays()
+	{
+		Song* song = Engine::getSong();
+		const int viewsBefore = controllerViewCount();
+		auto* controller = new LfoController(song);
+		song->addController(controller);
+		ControllerView* view = controllerViewOf(controller);
+		QVERIFY(view != nullptr);
+		QPointer<Controller> guard(controller);
+		controller->addConnection(nullptr);
+		const auto controllersWithController = song->controllers().size();
+
+		bool dialogSeen = false;
+		QTimer::singleShot(0, [&]
+		{
+			QMessageBox* box = activeMessageBox();
+			if (box == nullptr) { return; }
+			dialogSeen = true;
+			clickMessageBoxButton(box, QMessageBox::Cancel);
+		});
+
+		getGUI()->getControllerRackView()->deleteController(view);
+
+		QVERIFY(dialogSeen);
+		QVERIFY(!guard.isNull());
+		QCOMPARE(song->controllers().size(), controllersWithController);
+		QCOMPARE(controllerViewCount(), viewsBefore + 1);
+		song->removeController(guard.data());
 	}
 
 	//! The chain is cleared in the turn its plugin's view asked to remove it: the queued removal does nothing.
