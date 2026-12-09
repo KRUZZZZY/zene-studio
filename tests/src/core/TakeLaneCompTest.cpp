@@ -734,6 +734,38 @@ private slots:
 		QCOMPARE(static_cast<int>(track->takeLanes().segments().size()), before);
 	}
 
+	//! R3.1 + A16: the audition is monitoring state, never carried by a file or a
+	//! checkpoint (TakeLane.h), so undoing a comp edit leaves it exactly as it
+	//! was; an undo that takes the auditioned lane away ends it with the lane.
+	void undoingACompEditKeepsTheAuditionedLane()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 2, &clips);
+		QVERIFY(track != nullptr);
+		const QString id = control::trackIdOf(track);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		const ControlResult audition = revtest::run(QStringLiteral("comp.audition"),
+			{{QStringLiteral("track"), id}, {QStringLiteral("lane"), 1}});
+		QVERIFY2(audition.ok, qPrintable(audition.errorMessage));
+		QCOMPARE(track->takeLanes().auditionLane(), 1);
+
+		const int length = clips[0]->length().getTicks();
+		QVERIFY(revtest::run(QStringLiteral("comp.select"),
+			{{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+				{QStringLiteral("end"), length}, {QStringLiteral("lane"), 0}}).ok);
+		QVERIFY(!track->takeLanes().segments().empty());
+		REV_UNDO_OR_FAIL();
+		QVERIFY(track->takeLanes().segments().empty());
+		QCOMPARE(track->takeLanes().auditionLane(), 1);
+
+		// The lane's own creation is the next step down: undoing it removes the
+		// lane, so the audition that named it cannot outlive it.
+		REV_UNDO_OR_FAIL();
+		QVERIFY(!track->takeLanes().hasLane(1));
+		QCOMPARE(track->takeLanes().auditionLane(), -1);
+	}
+
 	//! Active take choices and the play-all switch are track checkpoints with undo and redo.
 	void takeChoiceAndPlayAllAreUndoable()
 	{

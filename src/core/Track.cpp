@@ -957,6 +957,14 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	auto guard = Engine::audioEngine()->requestChangesGuard();
 	deleteClips();
 
+	// The audition is monitoring state, never carried by a file or a checkpoint
+	// (include/TakeLane.h): a journal restore must leave it exactly as it was,
+	// or undoing a comp edit silently exits the audition. A project load needs
+	// no care - clearProject() has already replaced the tracks - so only the
+	// <journaldata> parent (the rule TrackContainer::loadSettings uses) opts in.
+	const bool journalRestore = element.parentNode().nodeName() == QLatin1String("journaldata");
+	const int auditionLane = journalRestore ? m_takeLanes.auditionLane() : -1;
+
 	// Reset-on-absence for the take lanes: a track element with no <takelanes>
 	// child empties the model rather than inheriting whatever it held before
 	// this call - an ELEMENT-valued rule from TRACK_RESTORE_SCHEMA above
@@ -1074,6 +1082,15 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// Clip attributes name their take groups; the model carries each group's
 	// active lane. Publish after both halves have been read on this track.
 	m_takeLanes.synchronizeTakePlayback( m_clips );
+
+	// The checkpoint restored the lanes it carried, and the audition it never
+	// carried survives only while the lane it named still exists: an undo that
+	// takes the lane away ends the audition with it, rather than leaving a
+	// monitoring lane no take can match.
+	if (journalRestore && m_takeLanes.hasLane(auditionLane))
+	{
+		m_takeLanes.setAuditionLane(auditionLane);
+	}
 }
 
 void Track::savePreset(QDomDocument & doc, QDomElement & element)
