@@ -217,9 +217,11 @@ public:
 	bool takePlays(const MidiClip* clip) const;
 	//! What play() applies to a fresh note play handle beyond the note itself: velocity jitter,
 	//! the slide source, the song-global offset (@a songOffset: the song position of the clip's own
-	//! time 0 for the pass playing) and the clip's transpose (InstrumentTrackNotes.cpp).
+	//! time 0 for the pass playing), the clip's transpose and chord follow at @a chordTick - the
+	//! song tick the note actually starts sounding at on this pass (the playhead for a chased or
+	//! clip-start note, its own onset otherwise; InstrumentTrackNotes.cpp).
 	void decorateNoteHandle(NotePlayHandle* handle, const MidiClip* clip, NoteVector::const_iterator note,
-		NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, uint32_t midiSeed) const;
+		NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, tick_t chordTick, uint32_t midiSeed) const;
 	//! 0.5.0 L07 (ED-130): the clip's controller lanes at @a tick (clip time), each sent to the
 	//! instrument when its value changed or the playback jumped (InstrumentTrackNotes.cpp).
 	void playClipControllers(const MidiClip* clip, tick_t tick, f_cnt_t offset);

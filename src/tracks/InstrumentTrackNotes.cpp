@@ -69,7 +69,7 @@ InstrumentTrack::NoteActivitySnapshot InstrumentTrack::noteActivitySnapshot() co
 }
 
 void InstrumentTrack::decorateNoteHandle(NotePlayHandle* handle, const MidiClip* clip, NoteVector::const_iterator note,
-	NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, uint32_t midiSeed) const
+	NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, tick_t chordTick, uint32_t midiSeed) const
 {
 	const Note* currentNote = *note;
 	// MIDI depth: velocity jitter. Applied to the play handle's own
@@ -92,7 +92,10 @@ void InstrumentTrack::decorateNoteHandle(NotePlayHandle* handle, const MidiClip*
 		handle->setFrequencyUpdate();
 	}
 	// 0.5.0 E23: a track that follows the chord track plays the note on the chord's nearest tone (ChordFollow.h).
-	if( songGlobal ) { chordfollow::apply( *handle, *this, songOffset.getTicks() + currentNote->pos().getTicks() ); }
+	// The chord is the one sounding where the note starts sounding (@a chordTick, computed by the
+	// caller from the playhead): a chased note's stored onset is already past, so reading the chord
+	// there would follow a chord the listener no longer hears (new-p17-68).
+	if( songGlobal ) { chordfollow::apply( *handle, *this, chordTick ); }
 	// Slide notes glide from the nearest preceding note in this clip
 	// (SPEC-slide-notes D-2; no preceding note -> no glide)
 	if( currentNote->slide() && note != first )
@@ -279,6 +282,11 @@ void InstrumentTrack::triggerNote(const NoteTrigger& trigger, f_cnt_t offset, f_
 	const ArticulationEvents articulationEvents = articulation != nullptr ? articulation->events() : ArticulationEvents{};
 	// Where the clip's own time 0 lies in the song for the pass playing: the clip's start on its first pass.
 	const TimePos songOffset(trigger.songTick - curStart.getTicks());
+	// The song tick the note starts sounding at on this pass, for chord follow: its own onset
+	// normally, but the playhead (@a curStart - i.e. the current song tick) when it is chased into
+	// or sounds from under the clip's trimmed start (noteStartsNow). Never before the sounding
+	// start, so a normal note reads exactly the chord at its onset as before (new-p17-68).
+	const tick_t chordTick = songOffset.getTicks() + std::max(note.pos().getTicks(), curStart.getTicks());
 	// 0.5.0 ED-133: the note's repeats - that many more hits, evenly spaced inside it (not a step note's).
 	const int hits = frames > 0 ? static_cast<int>(std::min<f_cnt_t>(note.conditions().repeats + 1, frames)) : 1;
 	const f_cnt_t each = frames / hits;
@@ -291,7 +299,7 @@ void InstrumentTrack::triggerNote(const NoteTrigger& trigger, f_cnt_t offset, f_
 		handle->setSourceNoteId(note.id());  // Q050-040 r4: ...and one note of the clip from its same-key, same-position twin
 		handle->setPatternTrack(trigger.patternTrack);
 		// Velocity jitter, the slide source, the song-global offset and the clip's transpose.
-		decorateNoteHandle(handle, trigger.clip, trigger.note, trigger.first, trigger.songGlobal, songOffset, trigger.midiSeed);
+		decorateNoteHandle(handle, trigger.clip, trigger.note, trigger.first, trigger.songGlobal, songOffset, chordTick, trigger.midiSeed);
 		// 0.5.0 MX-112: the same note on each layer its zones name - before the hand-off, which owns the handle.
 		if (hit == 0) { handle->setArticulation(articulationEvents); }
 		m_layers.playNote(*handle, offset + hit * each, length, trigger.patternTrack);

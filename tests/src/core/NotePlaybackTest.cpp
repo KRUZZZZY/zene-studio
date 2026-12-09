@@ -61,6 +61,7 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "ChordTrack.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
@@ -523,6 +524,10 @@ private slots:
 	void aRecurrencePairRoundTripsThroughTheProjectFile();
 
 	void chaseSoundsANotePlaybackStartsInside();
+
+	//! new-p17-68: a chased note sounds from the playhead, so chord follow reads the chord at the
+	//! playhead (the tick playback seeks to), not the chord at the note's original onset.
+	void chasedNoteFollowsTheChordAtThePlayhead();
 
 	void swingDelaysTheOffBeatsOnly();
 
