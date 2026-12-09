@@ -98,10 +98,37 @@ this worktree session and are listed under Other findings, not hidden.
 - No collateral damage: no handler, schema, persistence or saved-data change;
   old projects load exactly as before. The only observable change is the
   transaction record's inverse descriptor for `modulator.remove`, which is
-  stripped from the wire result by the registry. No new command was added.
+  stripped from the wire result by the registry. No new command, limit or
+  check was added, so no legitimate caller can be newly refused.
 - Realtime/undo: nothing on the audio thread changed; undo stays one honest
   step - the recorded `recordRemoval` step is unchanged and now correctly
   named by the report.
+- Sibling commands (submit-check list, each checked against its own schema):
+  `modulator.create` reports `modulator.remove` {modulator} - valid
+  (Modulator.cpp:254-255); `modulator.remove` is the fixed command
+  (Modulator.cpp:295-297, now `control.undo` {}); `modulator.rate_set` reports
+  `rateSetInverse` with every field it writes (Modulator.cpp:310-323, :383);
+  `modulator.get_state` is read-only and records no transaction
+  (Modulator.cpp:190-192); `modulator.target_set` reports `target_remove`
+  {modulator,target} (Routes.cpp:270-272); `modulator.depth_set` reports itself
+  with the previous depth (Routes.cpp:336-340); `modulator.per_sample_set`
+  reports itself with the previous switch (Routes.cpp:395-399);
+  `modulator.target_remove` reports `target_set`/`instrument_target_set` with
+  the captured address, depth and per_sample (Routes.cpp:454-477);
+  `modulator.instrument_target_set` reports `target_remove` {modulator,target}
+  (Voices.cpp:241-244); `modulator.voice_set` reports itself with the previous
+  per_voice/trigger (Voices.cpp:132-138, schema at :154-158);
+  `modulator.formula_set` and `modulator.trigger_set` insert no
+  `__transaction` at all - `editModulator` records one undo step and returns
+  plain state (Tools.cpp:111-128, handlers :130-162, registration :168-179), so
+  the registry's empty-transaction path applies and neither claims a false
+  create-style inverse; unchanged by this fix. All are consistent with the fix:
+  none names an inverse its own schema refuses, and only `modulator.remove`
+  needed the `control.undo` form because a whole modulator plus its routes at
+  a fixed index is more than any single create/bind call can replay.
+- ALREADY-FIXED / FALSE-POSITIVE check: not applicable - the verdict is FIXED
+  (REAL). The pre-fix code at Modulator.cpp:294-302 is cited above; there was
+  no prior fix on this branch.
 - Registration: `src/core/ControlCommandsModulator.cpp` is already in
   `tests/fork-sources.txt`; the changed test file's existing
   `tests/upstream-modifications.txt` entry gains the cluster-4801 reason; this
