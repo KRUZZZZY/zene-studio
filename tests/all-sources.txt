@@ -3609,6 +3609,7 @@ tests/src/gui/MpeInputActionTest.cpp
 tests/src/gui/NStateButtonActivationTest.cpp
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/NoteBackgroundAudioTest.cpp
+tests/src/gui/NoteEditorAccessibleSchemaTest.cpp
 tests/src/gui/NoteEditorFlTest.cpp
 tests/src/gui/NoteEditorStepInputTest.cpp
 tests/src/gui/NoteEditorTest.cpp
