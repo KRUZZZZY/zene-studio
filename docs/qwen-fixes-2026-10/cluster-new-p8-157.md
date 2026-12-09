@@ -41,7 +41,25 @@ No timing/sleeps/threads.
 
 ## Self-check
 
-(to be completed after submit_check run)
+- Completion check (`logs/submit-check-1.log`, EXIT=0): PASS commits on the branch; PASS working tree
+  clean; PASS this report; PASS tests added or changed; PASS gates (feature_check.py). RESULT: PASS.
+- Regression fails without the fix and passes with it: yes. Reverted (`git apply -R fix.patch`,
+  REVERT_EXIT=0, rebuild EXIT=0): EXIT=8, `FAIL! NotePlaybackTest::nonDefaultSwingGridPersistsAtZeroSwing()
+  'playback.shouldPersist()' returned FALSE`. Restored (`git apply`, APPLY_EXIT=0, rebuild EXIT=0):
+  EXIT=0 (`logs/test-red2.log`, `logs/test-green2.log`). First RED before the fix also EXIT=8
+  (`logs/test-red-1.log`).
+- Deterministic: yes. The test calls `setSwing()`/`shouldPersist()`/`save()`/`load()` directly with
+  injected values (0.f/0.25f, grid 12/24); no clock, sleep, thread or audio device.
+- Fix at the cause, callers and siblings: `shouldPersist()` consumers are the ProjectSection save path;
+  `save()` (`MidiPlayback.cpp:123`) already writes `grid` when non-default, `load()` (`:127-131`) reads it,
+  `clear()` (`MidiPlayback.h:83`) resets both fields, and `setSwing()` (`MidiPlayback.cpp:54-64`) is the
+  single writer used by the `transport.groove` command (`ControlCommandsNotePlayback.cpp:266-268`).
+  Only the gate was wrong; no other path needed changing.
+- No collateral damage: default state (swing 0, grid 12) still does not persist, so default projects
+  re-save byte-identically; projects without `<midi-playback>` or without a `grid` attribute load the
+  defaults exactly as before (`MidiPlayback.cpp:129-130`). No new limit or check added. No audio-thread,
+  undo or command change.
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable; verdict is FIXED (RED above).
 
 ## Other findings
 
