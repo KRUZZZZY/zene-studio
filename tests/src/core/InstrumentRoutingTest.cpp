@@ -278,6 +278,11 @@ private slots:
 	//! the copy would mix the fields of two notes. A fresh read then returns the new note whole.
 	void aVoiceReadAcrossAReuseOfItsSlotIsRefused();
 
+	//! A retrigger whose find() result was freed and re-claimed by another note in between must not
+	//! rewrite that note's start time, whether the reuse lands before the restart is taken or while
+	//! the restart holds the slot.
+	void aRetriggerAcrossAReuseOfItsSlotDoesNotRewriteTheNewVoice();
+
 	//! MX-120: a modulator's per-voice flag and a route's track address survive the project file; a
 	//! modulator without them writes neither attribute (existing projects keep their bytes).
 	void perVoiceFieldsRoundTrip();
@@ -380,6 +385,62 @@ void InstrumentRoutingTest::aVoiceReadAcrossAReuseOfItsSlotIsRefused() {
 	QCOMPARE(fresh.channel, 1);
 	QCOMPARE(fresh.key, 62);
 	QCOMPARE(fresh.startedAt, 2.0);
+}
+
+//! A retrigger between find() and its startedAt store: the slot is freed and reused by another note in
+//! between (or a note-on tries to reuse it while the restart holds it), so the stale store must not land.
+void InstrumentRoutingTest::aRetriggerAcrossAReuseOfItsSlotDoesNotRewriteTheNewVoice() {
+	ModulationVoice v;
+	ModulationVoices voices;
+	voices.noteOn(7, 0, 60, 1.0);
+	const int found = voices.find(7, 0, 60);
+	QVERIFY2(found >= 0, "the first note is not a live voice");
+	voices.noteOff(7, 0, 60);
+	voices.noteOn(9, 1, 62, 2.0);
+	QVERIFY2(voices.voice(found, &v), "the reusing note is not live in the found slot");
+	QCOMPARE(v.track, 9);
+	QCOMPARE(v.key, 62);
+	QCOMPARE(v.startedAt, 2.0);
+
+	// The delayed retrigger resumes: it must not take the reused slot or rewrite its start.
+	const ModulationVoices::LiveVoice stale = voices.takeLive(found, 7, 0, 60);
+	voices.restartLive(stale, 99.0);
+	QVERIFY2(stale.slot < 0, "a retrigger took a slot that now holds another note");
+	QVERIFY(voices.voice(found, &v));
+	QCOMPARE(v.track, 9);
+	QCOMPARE(v.startedAt, 2.0);
+
+	// The full noteOn path then voices the old note again, in another slot, without touching the new note.
+	voices.noteOn(7, 0, 60, 99.0);
+	const int restarted = voices.find(7, 0, 60);
+	QVERIFY2(restarted >= 0, "the retriggered note is not a live voice");
+	QVERIFY2(restarted != found, "the retriggered note took the reused slot");
+	QVERIFY(voices.voice(found, &v));
+	QCOMPARE(v.startedAt, 2.0);
+	QVERIFY(voices.voice(restarted, &v));
+	QCOMPARE(v.startedAt, 99.0);
+	QCOMPARE(voices.activeCount(), 2);
+
+	// While a restart holds its slot, a note-off and a new note-on must not free or reuse that slot.
+	ModulationVoices heldPool;
+	heldPool.noteOn(7, 0, 60, 1.0);
+	const int heldFound = heldPool.find(7, 0, 60);
+	QVERIFY2(heldFound >= 0, "the held note is not a live voice");
+	const ModulationVoices::LiveVoice held = heldPool.takeLive(heldFound, 7, 0, 60);
+	QVERIFY2(held.slot >= 0, "a restart did not take its live slot");
+	heldPool.noteOff(7, 0, 60);
+	heldPool.noteOn(9, 1, 62, 2.0);
+	const int other = heldPool.find(9, 1, 62);
+	QVERIFY2(other >= 0, "the new note is not a live voice");
+	QVERIFY2(other != heldFound, "a note-on took the slot a restart was holding");
+	heldPool.restartLive(held, 3.0);
+	QVERIFY(heldPool.voice(heldFound, &v));
+	QCOMPARE(v.track, 7);
+	QCOMPARE(v.startedAt, 3.0);
+	QVERIFY(heldPool.voice(other, &v));
+	QCOMPARE(v.track, 9);
+	QCOMPARE(v.startedAt, 2.0);
+	QCOMPARE(heldPool.activeCount(), 2);
 }
 
 QTEST_GUILESS_MAIN(InstrumentRoutingTest)
