@@ -142,6 +142,9 @@ Gates:
   TSan does not run on this box (per brief); the helper reads only
   audio-thread-owned `m_slotContent`, the same access pattern as its existing
   readers, so no new cross-thread access is introduced.
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable - the verdict is
+  FIXED on a reproduced defect (RED test-1.log/test-13-revert.log EXIT=8 with
+  the empty target reported `Playing`, GREEN test-14.log EXIT=0 with the fix).
 - Registration and gates: no new product file, so no `fork-sources.txt` /
   `upstream-modifications.txt` entry is needed (the touched files are already
   registered fork-new / test sources); `feature_check.py` gates-3.log EXIT=0
