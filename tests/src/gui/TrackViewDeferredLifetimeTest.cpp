@@ -31,9 +31,14 @@
 
 #include <QtTest>
 
+#include <QDir>
+
 #include <algorithm>
 
 #include "Clipboard.h"
+#include "ControlRegistry.h"
+#include "InstrumentTrack.h"
+#include "MidiPortMenu.h"
 #include "Clip.h"
 #include "ClipView.h"
 #include "ConfigManager.h"
@@ -95,6 +100,32 @@ int clipViewCount(TrackView* view)
 	return view->getTrackContentWidget()->findChildren<ClipView*>().size();
 }
 
+//! cluster new-p15-80: an instrument track carrying the two MIDI port menus its view owns. The menus are
+//! installed before the view is built (the queued build then adopts the track's own pointers), so the case
+//! runs the same on a machine whose MIDI client is the raw dummy, where the view constructor creates none.
+InstrumentTrack* instrumentTrackWithPortMenus(QPointer<MidiPortMenu>& readable, QPointer<MidiPortMenu>& writable)
+{
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	if (track == nullptr) { return nullptr; }
+	track->midiPort()->m_readablePortsMenu = new MidiPortMenu(MidiPort::Mode::Input);
+	track->midiPort()->m_writablePortsMenu = new MidiPortMenu(MidiPort::Mode::Output);
+	readable = track->midiPort()->m_readablePortsMenu;
+	writable = track->midiPort()->m_writablePortsMenu;
+	return track;
+}
+
+//! The product's own window.screenshot of the main window, when ZENE_GUI_PROOF_DIR names a folder; a no-op otherwise.
+void captureProof()
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+	if (dir.isEmpty()) { return; }
+	QDir().mkpath(dir);
+	const QString path = QDir(dir).filePath(QStringLiteral("trackview-menus-after-track-death.png"));
+	const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+	qInfo() << "window.screenshot after track-first deletion:" << taken.ok << path;
+}
+
 } // namespace
 
 class TrackViewDeferredLifetimeTest : public QObject
@@ -107,12 +138,14 @@ private slots:
 		QVERIFY(m_home.isValid());
 		guitest::startGui(m_home);
 		QVERIFY(getGUI() != nullptr);
+		ControlRegistry::setReady(true);
 		getGUI()->mainWindow()->show();
 		getGUI()->songEditor()->parentWidget()->show();
 	}
 
 	void cleanupTestCase()
 	{
+		ControlRegistry::setReady(false);
 		Engine::destroy();
 	}
 
@@ -219,6 +252,68 @@ private slots:
 		QVERIFY(viewOf(track) != nullptr);
 		delete track;  // the view closes and waits for its deferred deletion
 		emit getGUI()->mainWindow()->periodicUpdate();  // red: the view's corruptStateUpdate() reads the dead track
+		runEvents();
+		QVERIFY(everyViewIsForALiveTrack());
+	}
+
+	//! cluster new-p15-80: the track dies first (a document replacement), the closed view is deleted
+	//! afterwards, and its destructor must still delete the MIDI port menus it owns - the menus and
+	//! their parentless ownership are the view's, not the dead model's - without dereferencing the model.
+	void midiPortMenusAreDeletedWhenTheViewOutlivesItsTrack()
+	{
+		QPointer<MidiPortMenu> readable;
+		QPointer<MidiPortMenu> writable;
+		InstrumentTrack* track = instrumentTrackWithPortMenus(readable, writable);
+		QVERIFY(track != nullptr);
+		runEvents();
+		QVERIFY(viewOf(track) != nullptr);
+		QVERIFY(!readable.isNull());
+		QVERIFY(!writable.isNull());
+		delete track;  // the view closes and waits for its deferred deletion
+		runEvents();   // the deferred ~InstrumentTrackView runs with the model already gone
+		QVERIFY2(readable.isNull(), "the readable MIDI port menu was leaked when its view outlived its track");
+		QVERIFY2(writable.isNull(), "the writable MIDI port menu was leaked when its view outlived its track");
+		QVERIFY(everyViewIsForALiveTrack());
+		// The resulting state, as drawn: the session is alive and a fresh instrument row builds normally.
+		Track* fresh = Track::create(Track::Type::Instrument, Engine::getSong());
+		runEvents();
+		QVERIFY(viewOf(fresh) != nullptr);
+		captureProof();
+		delete fresh;
+		runEvents();
+	}
+
+	//! cluster new-p15-80, normal path: the view dies while its track is still alive (the order
+	//! TrackContainerView::deleteTrackView keeps). The menus are deleted and the track's own pointers
+	//! are cleared, so the surviving track never holds a dangling menu pointer.
+	void midiPortMenusAreDeletedWhenTheViewDiesFirst()
+	{
+		QPointer<MidiPortMenu> readable;
+		QPointer<MidiPortMenu> writable;
+		InstrumentTrack* track = instrumentTrackWithPortMenus(readable, writable);
+		QVERIFY(track != nullptr);
+		runEvents();
+		TrackView* view = viewOf(track);
+		QVERIFY(view != nullptr);
+		songView()->removeTrackView(view);
+		delete view;  // the track is still alive here
+		QVERIFY(readable.isNull());
+		QVERIFY(writable.isNull());
+		QVERIFY(track->midiPort()->m_readablePortsMenu == nullptr);
+		QVERIFY(track->midiPort()->m_writablePortsMenu == nullptr);
+		delete track;
+		runEvents();
+		QVERIFY(everyViewIsForALiveTrack());
+	}
+
+	//! cluster new-p15-80, exhaustion path: no menus were ever created (the raw MIDI client), so the
+	//! destructor's menu deletion is a no-op and the track-first order is still safe.
+	void anInstrumentTrackWithoutPortMenusCanDieBeforeItsView()
+	{
+		Track* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		runEvents();
+		QVERIFY(viewOf(track) != nullptr);
+		delete track;
 		runEvents();
 		QVERIFY(everyViewIsForALiveTrack());
 	}

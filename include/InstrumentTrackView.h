@@ -26,6 +26,10 @@
 #define LMMS_GUI_INSTRUMENT_TRACK_VIEW_H
 
 #include <memory>
+
+#include <QPointer>
+
+#include "MidiPortMenu.h"
 #include "TrackView.h"
 
 #include "InstrumentTrack.h"
@@ -111,6 +115,14 @@ private:
 	FadeButton * m_activityIndicator;
 
 	QMenu * m_midiMenu;
+
+	// cluster new-p15-80: the two MIDI port menus this view creates and owns. QMenu::addMenu(QMenu*)
+	// does not take ownership (the menus stay parentless), and ~MidiPort() does not delete them either, so
+	// this view is their only deleter. Holding them here - independently of the model, which a closed view
+	// outlives - lets the destructor delete them in both orders; the track's own pointers are cleared when
+	// the model is still alive, so a surviving track never holds a dangling menu pointer.
+	QPointer<MidiPortMenu> m_readablePortsMenu;
+	QPointer<MidiPortMenu> m_writablePortsMenu;
 
 	QAction * m_midiInputAction;
 	QAction * m_midiOutputAction;
