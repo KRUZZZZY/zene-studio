@@ -99,7 +99,7 @@ void probe() {
 def midi_probe(root, compiler, temporary):
     source = (root / "tests/src/core/MidiOutTimingTest.cpp").read_text(encoding="utf-8")
     start = source.index("#ifdef LMMS_HAVE_ALSA\nconstexpr int Notes")
-    finish = source.index("struct Receiver", start)
+    finish = source.index("std::int64_t framesToNs(", start)
     helpers = source[start:finish]
     guarded = "namespace {\n" + helpers + "#endif\n}\n"
     if "measureAgainstRequested" not in guarded or "#ifdef LMMS_HAVE_ALSA" not in guarded:
