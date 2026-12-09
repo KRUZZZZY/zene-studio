@@ -68,7 +68,12 @@ namespace lmms
  *  of component where hand-waving is normal. The audio thread is the ONLY
  *  writer of the meter's state. It touches the meter only between the
  *  `m_inFlight` increment and decrement of one `feed()` call, and only while
- *  `enabled()` is true. The control thread (arm/disarm/enable) never touches the
+ *  `enabled()` is true. A feed() that arrives while another feed is inside the meter is
+ *  dropped before it touches the meter - one atomic exchange claims the meter, so the audio
+ *  thread never waits on it - because two writers interleaving on the meter's plain state
+ *  loses sub-blocks and can strand the short-term window at the sentinel. In production
+ *  there is only the one writer, so this never refuses a legitimate period; it only ever
+ *  refuses a second, contract-breaking writer. The control thread (arm/disarm/enable) never touches the
  *  meter while the tap is enabled: `setEnabled()` transitions through disabled
  *  and waits, bounded, for `m_inFlight` to fall to zero before it resets
  *  anything, so a period currently being measured completes against the meter
@@ -224,6 +229,9 @@ private:
 	//! Number of feed() calls inside the meter right now. The control thread's
 	//! quiesce condition; incremented and decremented by the audio thread only.
 	std::atomic<int> m_inFlight{0};
+	//! The writer claim: true while one feed() is inside the meter (processBlock + publish).
+	//! A second feed exchanges it, sees it held, and drops out before touching the meter.
+	std::atomic<bool> m_writing{false};
 
 	std::atomic<std::uint64_t> m_blocksFed{0};
 	std::atomic<std::uint64_t> m_framesFed{0};
@@ -251,6 +259,12 @@ private:
 #ifdef LMMS_TESTING
 //! TEST SEAM: overrides the next control-side quiet wait without sleeping.
 LMMS_EXPORT void setMasterLoudnessTapNextQuietWaitResultForTesting(bool quiet) noexcept;
+
+//! TEST SEAM: called inside feed() after the meter has been entered and before the block is
+//! measured, so a test can hold one feed in flight (a latch) while a second feed arrives,
+//! exactly as a second writer would interleave. Production never installs a hook.
+using MasterLoudnessFeedHook = void (*)();
+LMMS_EXPORT void setMasterLoudnessTapFeedHookForTesting(MasterLoudnessFeedHook hook) noexcept;
 #endif
 
 } // namespace lmms
