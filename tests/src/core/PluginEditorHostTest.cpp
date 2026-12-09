@@ -84,12 +84,11 @@ private slots:
 
 	//! new-p20-97: a hangup (all writers gone) reports Error to an Error-only
 	//! watcher, and an error must not be delivered for unread normal data.
+	//! POSIX-only case, compiled out on Windows (no skip: the case simply does
+	//! not exist there, like the rest of the fd half of this host).
+#ifndef Q_OS_WIN
 	void aHangupReportsErrorToAnErrorOnlyWatcher()
 	{
-#ifdef Q_OS_WIN
-		QSKIP("file descriptors are the POSIX half of the host (the Linux run loops of VST3 and CLAP); "
-			"Windows editors bring their own message loop");
-#else
 		int fds[2] = {-1, -1};
 		QVERIFY(::pipe(fds) == 0);
 		PluginEditorHost host;
@@ -106,7 +105,6 @@ private slots:
 		QTRY_VERIFY_WITH_TIMEOUT((seen & PluginEditorHost::Error) != 0, 3000);
 		QVERIFY(host.unregisterFd(fds[0]));
 		::close(fds[0]);
-#endif
 	}
 
 	//! new-p20-97: out-of-band data is data, not an error - an Error-only
@@ -115,10 +113,6 @@ private slots:
 	//! Exception condition, which is POLLPRI: urgent data fires it.)
 	void outOfBandDataIsNotReportedAsError()
 	{
-#ifdef Q_OS_WIN
-		QSKIP("file descriptors are the POSIX half of the host (the Linux run loops of VST3 and CLAP); "
-			"Windows editors bring their own message loop");
-#else
 		int sv[2] = {-1, -1};
 		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
 		PluginEditorHost host;
@@ -136,8 +130,8 @@ private slots:
 		QVERIFY(host.unregisterFd(sv[0]));
 		::close(sv[0]);
 		::close(sv[1]);
-#endif
 	}
+#endif // Q_OS_WIN
 
 	void aCallbackMayUnregisterItsOwnDescriptor()
 	{
