@@ -26,6 +26,7 @@
 
 #include <QActionGroup>
 #include <QComboBox>
+#include <QDir>
 #include <QHash>
 #include <QImage>
 #include <QJsonArray>
@@ -448,6 +449,41 @@ private slots:
 		QVERIFY(static_cast<int>(m_clip->notes()[0]->getVolume()) > 190);
 		QVERIFY(static_cast<int>(m_clip->notes()[2]->getVolume()) > 190);
 		QVERIFY(static_cast<int>(middle->getVolume()) > 190);  // the stem the drag skipped over
+	}
+
+	//! Cluster 5190: a fast stroke ends in the release. When the final move is coalesced away, the
+	//! release's own segment is still a segment the pointer travelled, so every stem it crosses -
+	//! and the stem it lands on - takes the value, as the paint tool's release closes its last
+	//! segment (NoteCanvas::mouseReleaseEvent). One move to the tick-96 stem, then the release
+	//! alone at the tick-192 stem: only that last walk can reach ticks 144 and 192.
+	void aFastVelocityLaneStrokeEndingInAReleaseTakesTheNotesItCrosses()
+	{
+		m_editor->setLane(NoteLane::Velocity);
+		NoteLaneView* lane = m_editor->laneView();
+		QVERIFY(lane != nullptr && lane->isVisible());
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 60}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24}}).ok);
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 144}, {QStringLiteral("length"), 24}}).ok);
+		const Note* middle = noteAt(m_clip, 96, 60);
+		const Note* skipped = noteAt(m_clip, 144, 62);
+		const Note* last = noteAt(m_clip, 192, 64);
+		QVERIFY(middle != nullptr && skipped != nullptr && last != nullptr);
+		QCOMPARE(static_cast<int>(skipped->getVolume()), 100);
+		QCOMPARE(static_cast<int>(last->getVolume()), 100);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPoint from(static_cast<int>(g.xOfTick(0)) + 1, 2);   // the first stem
+		const QPoint mid(static_cast<int>(g.xOfTick(96)) + 1, 2);   // the middle stem, by a move
+		const QPoint to(static_cast<int>(g.xOfTick(192)) + 1, 2);   // the last stem, by the release alone
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(lane, mid);
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, to);
+		QVERIFY(static_cast<int>(m_clip->notes()[0]->getVolume()) > 190);
+		QVERIFY(static_cast<int>(middle->getVolume()) > 190);
+		QVERIFY(static_cast<int>(skipped->getVolume()) > 190);  // between the last move and the release
+		QVERIFY(static_cast<int>(last->getVolume()) > 190);     // the stem the release lands on
+		QTest::mouseMove(lane, QPoint(lane->width() - 20, lane->height() - 20));  // park clear of the stems
+		captureWindowIfAsked(QStringLiteral("velocity-lane-fast-stroke-release"));
 	}
 
 	void anAltWheelMovesTheVelocityAsFarAsTheNotchesWent()
@@ -1295,6 +1331,18 @@ private:
 			if (button->defaultAction() != nullptr && button->defaultAction()->text() == text) { return button; }
 		}
 		return nullptr;
+	}
+
+	//! The report's GUI artifact for cluster 5190: the editor as the drag left it, grabbed into
+	//! $QWEN_CAPTURE_DIR when the harness asks for it. Nothing is written otherwise.
+	void captureWindowIfAsked(const QString& name)
+	{
+		const QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (dir.isEmpty()) { return; }
+		QCoreApplication::processEvents();
+		QVERIFY2(QDir().mkpath(dir), qPrintable(dir));
+		QVERIFY2(m_editor->grab().save(QDir(dir).filePath(name + QStringLiteral(".png"))),
+			qPrintable(QStringLiteral("the editor window could not be saved to ") + dir));
 	}
 
 	//! A real left click on the @a text button picks @a tool: the editor's tool, the button's checked state and

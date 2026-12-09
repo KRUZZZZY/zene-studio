@@ -350,10 +350,14 @@ void NoteLaneView::mouseMoveEvent(QMouseEvent* event)
 	else { update(); }  // the readout follows the pointer
 }
 
-void NoteLaneView::mouseReleaseEvent(QMouseEvent*)
+void NoteLaneView::mouseReleaseEvent(QMouseEvent* event)
 {
 	if (!m_drawing) { return; }
 	m_drawing = false;
+	// The release closes the last segment: a final move coalesced away leaves the stems between
+	// the last drawn point and the release point - and the one released on - still to take.
+	drawAlong(m_drawAt, event->pos());
+	m_drawAt = event->pos();
 	commit();
 }
 
