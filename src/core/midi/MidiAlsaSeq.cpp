@@ -406,6 +406,18 @@ bool MidiAlsaSeq::processNonAudioOutEvent( const MidiEvent& event, const MidiPor
 }
 
 
+std::int64_t MidiAlsaSeq::workerNowNs() const
+{
+#ifdef LMMS_TESTING
+	const std::int64_t injected = m_nowNsForTesting.load(std::memory_order_relaxed);
+	if( injected != 0 ) { return injected; }
+#endif
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+
+
 void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 {
 	const MidiEvent& event = command.event;
@@ -448,8 +460,7 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 		// integer tick below loses everything under one tick - at 120 BPM a whole 10 ms - so every event of
 		// a period left at the period's drain instead of at its frame. A due point already passed is
 		// scheduled at 0 on the same queue, which keeps the events' order.
-		const std::int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-			std::chrono::steady_clock::now().time_since_epoch() ).count();
+		const std::int64_t nowNs = workerNowNs();
 		const std::int64_t delayNs = command.dueNs > nowNs ? command.dueNs - nowNs : 0;
 		snd_seq_real_time_t delay;
 		delay.tv_sec = static_cast<unsigned int>( delayNs / 1000000000LL );

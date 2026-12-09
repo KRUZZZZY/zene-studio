@@ -77,6 +77,14 @@ public:
 	//! audio thread can stall an audio period, which is how the MIDI clock used to
 	//! reach the device from the audio path.
 	QMutex& seqMutexForTesting() noexcept { return m_seqMutex; }
+	//! Test seam (MidiOutTimingTest): the instant the sequencer worker treats as "now" when it turns a
+	//! queued command's due point into an ALSA real-time delay, instead of the steady clock. 0 (the
+	//! default) keeps the real clock. One relaxed atomic: a test sets it before letting the worker
+	//! schedule, so the scheduling arithmetic is exercised at a chosen lateness, not at host wake times.
+	void setNowNsForTesting(std::int64_t nowNs) noexcept
+	{
+		m_nowNsForTesting.store(nowNs, std::memory_order_relaxed);
+	}
 #endif
 	/*! Q050-277: the sequencer thread's drain, for a PipeOnlyForTesting client (whose thread does not run): pops what
 	 *  both output queues hold, the audio thread's first, and hands each command to @a sink with whether it came
@@ -199,6 +207,9 @@ private:
 	//! The shared, audio-path half of processOutEvent() / processOutEventAt(): @a dueNs 0 = no frame position.
 	void enqueueOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port, std::int64_t dueNs );
 	void run() override;
+	//! The steady-clock instant (ns) the worker schedules against: the injected seam value when a test
+	//! set one (LMMS_TESTING), otherwise the real steady clock.
+	std::int64_t workerNowNs() const;
 	void processQueuedOutEvent(const MidiOutQueue::Command& command);
 	//! Asks the worker to stop, wakes it out of its poll and joins it. Idempotent.
 	void stopWorker();
@@ -234,6 +245,7 @@ private:
 	int m_pipe[2] = {-1, -1};
 #ifdef LMMS_TESTING
 	std::atomic<bool> m_pollWaitActiveForTesting{false};
+	std::atomic<std::int64_t> m_nowNsForTesting{0};
 #endif
 
 
