@@ -396,6 +396,69 @@ private slots:
 	}
 
 
+	//! cluster 5392: the punch toolbar action follows the timeline's punch state however it
+	//! changes - an agent edit, an undo, a clear and a project load - and moving the loop
+	//! markers does not move the (independent, Q050-147) punch region.
+	void punchButtonFollowsLoadUndoAndLoopMovesLeavePunchAlone()
+	{
+		Song* song = Engine::getSong();
+		Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+		auto* arm = getGUI()->songEditor()->findChild<QAction*>(QStringLiteral("punchAction"));
+		auto* clear = getGUI()->songEditor()->findChild<QAction*>(QStringLiteral("punchClearAction"));
+		QVERIFY(arm != nullptr && clear != nullptr);
+		timeline.clearPunch();
+		QCOMPARE(arm->isChecked(), false);
+		QVERIFY(!clear->isEnabled());
+
+		// An agent arming the region checks the button; undoing that edit unchecks it.
+		QVERIFY(run(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), 1 * Bar},
+			{QStringLiteral("end"), 2 * Bar}, {QStringLiteral("enabled"), true}}).ok);
+		QCOMPARE(arm->isChecked(), true);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(arm->isChecked(), false);
+		QVERIFY(!timeline.punchEnabled());
+
+		// Arm again with the button itself: seeded at the play position, not at the loop.
+		timeline.setLoopPoints(TimePos(6 * Bar), TimePos(8 * Bar));
+		song->setPlayPos(TimePos(1 * Bar), Song::PlayMode::Song);
+		arm->trigger();
+		QCOMPARE(timeline.punchBegin(), tick_t{1 * Bar});
+		QCOMPARE(timeline.punchEnd(), tick_t{2 * Bar});
+		QCOMPARE(arm->isChecked(), true);
+
+		// Moving the loop markers while punch is armed leaves the punch region alone.
+		timeline.setLoopPoints(TimePos(10 * Bar), TimePos(12 * Bar));
+		QCOMPARE(timeline.punchBegin(), tick_t{1 * Bar});
+		QCOMPARE(timeline.punchEnd(), tick_t{2 * Bar});
+		QCOMPARE(arm->isChecked(), true);
+
+		// Save it armed, disarm in memory, then load the file back: the button must
+		// come back checked, so a project opened with punch armed shows it armed.
+		const QString armedPath = m_home.filePath(QStringLiteral("punch-armed-5392.mmp"));
+		QVERIFY(song->saveProjectFile(armedPath));
+		timeline.clearPunch();
+		QCOMPARE(arm->isChecked(), false);
+		song->loadProject(armedPath);
+		QCoreApplication::processEvents();
+		QVERIFY(timeline.punchArmed());
+		QCOMPARE(timeline.punchBegin(), tick_t{1 * Bar});
+		QCOMPARE(timeline.punchEnd(), tick_t{2 * Bar});
+		QCOMPARE(arm->isChecked(), true);
+		QVERIFY(clear->isEnabled());
+
+		// And loading a project with no punch region unchecks it again.
+		timeline.clearPunch();
+		const QString plainPath = m_home.filePath(QStringLiteral("punch-plain-5392.mmp"));
+		QVERIFY(song->saveProjectFile(plainPath));
+		QVERIFY(run(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), 3 * Bar},
+			{QStringLiteral("end"), 4 * Bar}, {QStringLiteral("enabled"), true}}).ok);
+		QCOMPARE(arm->isChecked(), true);
+		song->loadProject(plainPath);
+		QCoreApplication::processEvents();
+		QVERIFY(!timeline.punchEnabled());
+		QCOMPARE(arm->isChecked(), false);
+	}
+
 	//! 0.5.0 L03 (Q050-123): a sample track with take lanes shows one row per lane, every take at
 	//! its own place on the same mapping as the bar ruler - at two zoom levels - and its waveform
 	//! is painted inside that rectangle. The existing take-lanes panel stays available beside it.
