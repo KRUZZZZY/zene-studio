@@ -180,14 +180,18 @@ WavInfo readWavInfo(const QString& path)
 	return info;
 }
 
-//! Frames in a WAV file, from the real file size rather than the RIFF data size
-//! (the writer may still be finalising the header when the file is read).
+//! Frames in a WAV file: the audio the `data` chunk declares, bounded by what the
+//! file actually holds (a writer may still be finalising the header, and a header
+//! must never promise more frames than were written).
 qint64 wavFrameCount(const QString& path)
 {
 	const WavInfo info = readWavInfo(path);
 	if (info.dataOffset < 0) { return -1; }
 	QFileInfo fileInfo(path);
-	const qint64 audioBytes = fileInfo.size() - info.dataOffset;
+	const qint64 available = qMax<qint64>(0, fileInfo.size() - info.dataOffset);
+	// Everything after the data chunk - a LIST/INFO tag, the RIFF pad byte - is not
+	// audio, so the declared size is the count; the file bounds a stale header.
+	const qint64 audioBytes = info.declaredDataSize >= 0 ? qMin(info.declaredDataSize, available) : available;
 	const qint64 stride = info.bytesPerFrame > 0 ? info.bytesPerFrame : 4;
 	return audioBytes > 0 ? audioBytes / stride : 0;
 }

@@ -170,6 +170,10 @@ set(LMMS_TESTS
 	src/core/ControlViewMemoryNoSongTest.cpp
 	# Coverage lane (M0): bounce.land, track.flatten, range.bounce and the subproject verbs through a stand-in render child.
 	src/core/ControlBounceRenderTest.cpp
+	# Cluster 4835: render.render's `frames` is the WAV data chunk's audio, never a
+	# trailing LIST/INFO chunk or the RIFF pad byte. The stand-in render child writes
+	# the WAV shapes the bug needs; the command, staging and reply are the product's.
+	src/core/ControlRenderFrameCountTest.cpp
 	# Cluster 917: cancellable bounce jobs apply edits on the main thread after stale-target checks.
 	src/core/ControlRenderJobTest.cpp
 	# Cluster new-p14-51: a queued region freeze whose take cannot be opened refuses before any cut or journal step.
