@@ -61,6 +61,26 @@ std::vector<SampleFrame> clicks(bool bursts)
 	return test::burstAudio(200, bursts ? std::initializer_list<int>{10, 58, 106, 154} : std::initializer_list<int>{});
 }
 
+//! @a bursts noise bursts, each 10 ticks after a successive 48-tick step - the
+//! same shape clicks() uses, repeated past the marker capacity.
+std::vector<SampleFrame> manyClicks(int bursts)
+{
+	const double framesPerTick = Engine::framesPerTick();
+	std::vector<SampleFrame> data(static_cast<std::size_t>((bursts * 48 + 96) * framesPerTick), SampleFrame(0.f, 0.f));
+	unsigned seed = 7;
+	for (int burst = 0; burst < bursts; ++burst)
+	{
+		const auto start = static_cast<std::size_t>((10 + 48 * burst) * framesPerTick);
+		for (std::size_t i = 0; i < 1024 && start + i < data.size(); ++i)
+		{
+			seed = seed * 1103515245u + 12345u;
+			const float noise = (static_cast<float>((seed >> 8) & 0xFFFF) / 32768.f - 1.f) * std::exp(-static_cast<float>(i) / 200.f);
+			data[start + i] = SampleFrame(noise, noise);
+		}
+	}
+	return data;
+}
+
 } // namespace
 
 class WarpQuantizeTest : public QObject
@@ -257,6 +277,34 @@ private slots:
 			QCOMPARE(static_cast<int>(warp[i].offsetTicks % 48), 0);
 			if (i > 0) { QVERIFY(warp[i - 1].offsetTicks < warp[i].offsetTicks); }
 		}
+	}
+
+	/*! Past the 128-marker capacity the tail must not silently drop: the
+	 *  markers are chosen across the whole clip (first and last transient
+	 *  included, all on the grid) and the result reports how many detected
+	 *  transients became no marker. Before the fix the loop stopped at the
+	 *  128th transient, so the last marker sat at tick 48*127 and no count
+	 *  of the omitted tail was reported. */
+	void transientsPastTheMarkerLimitAreSpreadAcrossTheClipAndReported()
+	{
+		constexpr int bursts = 140;
+		SampleClip* clip = test::sampleClipOf(manyClicks(bursts));
+		const QString id = control::clipIdOf(clip);
+		const ControlResult done = run(QStringLiteral("warp.quantize"), {{QStringLiteral("clip"), id}, {QStringLiteral("grid"), 48}});
+		QVERIFY2(done.ok, qPrintable(done.errorMessage));
+		QCOMPARE(done.result.value(QStringLiteral("transients")).toInt(), bursts);
+		QCOMPARE(clip->warpMarkers().size(), WarpMarkers::MaxMarkers);
+		QVERIFY(done.result.contains(QStringLiteral("omitted_transients")));
+		QCOMPARE(done.result.value(QStringLiteral("omitted_transients")).toInt(), bursts - WarpMarkers::MaxMarkers);
+		QCOMPARE(static_cast<int>(clip->warpMarkers()[0].offsetTicks), 0);
+		QCOMPARE(static_cast<int>(clip->warpMarkers()[WarpMarkers::MaxMarkers - 1].offsetTicks), 48 * (bursts - 1));
+		for (int i = 0; i < clip->warpMarkers().size(); ++i)
+		{
+			QCOMPARE(static_cast<int>(clip->warpMarkers()[i].offsetTicks % 48), 0);
+			if (i > 0) { QVERIFY(clip->warpMarkers()[i - 1].offsetTicks < clip->warpMarkers()[i].offsetTicks); }
+		}
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(clip->warpMarkers().empty());
 	}
 
 	void silenceIsRefused()
