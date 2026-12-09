@@ -68,8 +68,9 @@ existing `runEvents()` helper:
 - `midiPortMenusAreDeletedWhenTheViewOutlivesItsTrack` (line 262): installs the two menus on an
   instrument track before its queued view is built (via the public `InstrumentTrack::midiPort()`
   accessor, `include/InstrumentTrack.h:286`), deletes the track, runs the deferred view deletion,
-  and asserts both `QPointer` observers are null. Then creates a fresh instrument track and takes
-  the GUI proof screenshot of the resulting live state.
+  and asserts both `QPointer` observers are null. Round 2 replaces the round-1 single resulting
+  screenshot (a fresh substituted track, which the reviewer rightly rejected) with the staged
+  sequence below; the machine-checked assertions are unchanged.
 - `midiPortMenusAreDeletedWhenTheViewDiesFirst` (line 289): removes and deletes the view while the
   track lives; asserts the menus are gone and the track's own pointers are null.
 - `anInstrumentTrackWithoutPortMenusCanDieBeforeItsView`: the null-menu (raw client) path.
@@ -79,12 +80,25 @@ no-menus case; reconfiguration (document replacement) = track-first order, the s
 `project.new_document` and checkpoint restore produce; audio thread = untouched (no process/render
 code changed); platforms = `QPointer<MidiPortMenu>` with the complete type included, no Qt-6-only API.
 
-GUI proof: with `ZENE_GUI_PROOF_DIR` set, the track-first case captures the main window through the
-product's own `window.screenshot` command after the deferred deletion, showing the arranger alive
-with a freshly built instrument track row ("Default preset", VOL/PAN). Screenshot:
-`logs/proof-shots-green/trackview-menus-after-track-death.png`,
-sha256 `49fac56e101e10d78ba4703edc18d58c443e775e35ea15df46334014c3258661` (opened and inspected
-this session). Driver command is recorded in proof.json's screenshot `note`.
+GUI proof (round 2 sequence, logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-80.r2/logs/proof-final/`): with
+`ZENE_GUI_PROOF_DIR` set, the track-first case names its track `MenuLifetimeTrack` and captures the
+main window through the product's own `window.screenshot` command at each stage of the actual
+sequence it drives - stage 1 `trackview-menus-1-before-deletion.png` (sha256
+`dd3ca0f87fdee1eb921a217bdd3026dbd9a76770a0a7f52d6adeb72006184c95`): the
+`MenuLifetimeTrack` row present in the arranger with both menus alive; stage 2
+`trackview-menus-2-track-deleted-view-pending.png` (sha256
+`a889e159455e14f4580c066fce2b618c678157860b5516668c1950dfd7a966c5`): the track deleted, its row
+closed, deferred view deletion not yet run; stage 3
+`trackview-menus-3-after-deferred-deletion.png` (sha256
+`ab24f0ae8232449ac5070bfa02615012b7d2d19c6d492c766b49f1384a2c85e4`): after the deferred
+`~InstrumentTrackView` ran (menus destroyed - asserted by the `QPointer` observers between stages
+2 and 3; menu destruction itself has no pixels), the row is gone and the arranger is responsive,
+with no fresh track substituted. All three images were opened and inspected this session. A popup-
+menu stage was tried in round 2 and dropped: the offscreen window grab does not composite the
+popup top-level, so it showed nothing. Driver commands are recorded in proof.json's screenshot
+`note` fields. Round-1 single-screenshot evidence (`logs/proof-shots-green/...` in the r1 log
+folder) is superseded by this sequence.
 
 ## Commands and exit codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p15-80.r1/logs)
 
@@ -105,6 +119,29 @@ this session). Driver command is recorded in proof.json's screenshot `note`.
 | related header users test | `ctest -R "HybridTrackRoleGuiTest\|MixerMeteringTest" --output-on-failure > logs/test-5-related.log 2>&1` | 0 (2 passed) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1` | 0 (all 8 gates PASS) |
 
+Round-2 commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-80.r2/logs`;
+product code unchanged from round 1, test proof restaged - the fix.patch below is regenerated
+against base `8e48d6bd35` because the product change is already committed):
+
+| step | command | EXIT |
+|---|---|---|
+| staged-sequence build | `cmake --build build --target TrackViewDeferredLifetimeTest -j4 > logs/build-1.log 2>&1` | 0 |
+| staged-sequence GREEN run (ZENE_GUI_PROOF_DIR=logs/proof-sequence, popup stage tried) | `ctest -R TrackViewDeferredLifetimeTest --output-on-failure > logs/test-1.log 2>&1` | 0 |
+| final-sequence build (popup stage removed) | `cmake --build build --target TrackViewDeferredLifetimeTest -j4 > logs/build-2.log 2>&1` | 0 |
+| final-sequence GREEN run (ZENE_GUI_PROOF_DIR=logs/proof-final) | `ctest -R TrackViewDeferredLifetimeTest --output-on-failure > logs/test-2.log 2>&1` | 0 |
+| 4b revert | `git diff 8e48d6bd35 -- include/InstrumentTrackView.h src/gui/tracks/InstrumentTrackView.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
+| 4b red build | `cmake --build build --target TrackViewDeferredLifetimeTest -j4 > logs/build-3-reverted.log 2>&1` | 0 |
+| 4b red test | `ctest -R TrackViewDeferredLifetimeTest --output-on-failure > logs/test-3-reverted.log 2>&1` (from build/tests) | 8 (same 2 FAIL lines; 9 passed, 2 failed) |
+| 4b restore | `git apply logs/fix.patch` | 0 |
+| 4b green build | `cmake --build build --target TrackViewDeferredLifetimeTest zene -j4 > logs/build-4-restored.log 2>&1` | 0 |
+| 4b green test (screenshots regenerated into logs/proof-final) | `ZENE_GUI_PROOF_DIR=.../proof-final ctest -R TrackViewDeferredLifetimeTest --output-on-failure > logs/test-4-restored.log 2>&1` | 0 |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1` | 0 (all 8 gates PASS) |
+
+Round-2 reviewer point 2 (untracked `Testing/`): no `Testing/` exists at the worktree root and
+`git status` is clean (verified this session); the stray `build/Testing/` from a root-level ctest
+invocation was removed (`rm -rf build/Testing`, exit 0) and ctest is run only from `build/tests`
+thereafter, as the log commands above show.
+
 Registration: appended cluster lines for `src/gui/tracks/InstrumentTrackView.cpp` and
 `include/InstrumentTrackView.h` to `tests/upstream-modifications.txt` (ends with a newline,
 verified). No new product file, so no `tests/fork-sources.txt` change.
@@ -119,7 +156,9 @@ Answers to submit_check's ASK items, with evidence:
    (logs/test-3-reverted.log; FAIL lines: readable menu leaked, track menu pointer not null).
    Restored (`git apply logs/fix.patch`): build exit 0 (logs/build-5-restored.log), same ctest
    exit **0** (logs/test-4-restored.log, "Passed"). The initial RED on the unmodified tree was
-   also exit 8 (logs/test-1.log).
+   also exit 8 (logs/test-1.log). Round 2 repeated the identical proof with the restaged test:
+   reverted exit **8** (r2 logs/test-3-reverted.log), restored exit **0**
+   (r2 logs/test-4-restored.log); the `QPointer` menu-lifetime assertions are unchanged.
 2. **The test is deterministic: no wall-clock timing, sleeps or races (name the seam).**
    Yes. No sleeps, timers or waits are added. The seam is the file's existing `runEvents()`
    helper (`QCoreApplication::sendPostedEvents` + deferred-delete posted events +

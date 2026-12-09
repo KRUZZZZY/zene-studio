@@ -114,16 +114,21 @@ InstrumentTrack* instrumentTrackWithPortMenus(QPointer<MidiPortMenu>& readable, 
 	return track;
 }
 
-//! The product's own window.screenshot of the main window, when ZENE_GUI_PROOF_DIR names a folder; a no-op otherwise.
-void captureProof()
+//! The product's own window.screenshot of the active window at one stage of the deletion sequence,
+//! when ZENE_GUI_PROOF_DIR names a folder; a no-op otherwise. Round 2 (cluster new-p15-80 review):
+//! the proof is the sequence itself - the named row present, the track deleted (row closed, deferred
+//! view deletion pending), then the deferred deletion done - not a single resulting window. (A popup
+//! menu stage was tried and dropped in round 2: the offscreen window grab does not composite the
+//! popup top-level, so it showed nothing; menu lifetime is asserted by the QPointer observers.)
+void captureProof(const QString& stage)
 {
 	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
 	if (dir.isEmpty()) { return; }
 	QDir().mkpath(dir);
-	const QString path = QDir(dir).filePath(QStringLiteral("trackview-menus-after-track-death.png"));
+	const QString path = QDir(dir).filePath(QStringLiteral("trackview-menus-%1.png").arg(stage));
 	const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
 		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
-	qInfo() << "window.screenshot after track-first deletion:" << taken.ok << path;
+	qInfo() << "window.screenshot" << stage << taken.ok << path;
 }
 
 } // namespace
@@ -139,6 +144,8 @@ private slots:
 		guitest::startGui(m_home);
 		QVERIFY(getGUI() != nullptr);
 		ControlRegistry::setReady(true);
+		getGUI()->mainWindow()->move(0, 0);
+		getGUI()->mainWindow()->resize(1600, 1000);
 		getGUI()->mainWindow()->show();
 		getGUI()->songEditor()->parentWidget()->show();
 	}
@@ -265,22 +272,24 @@ private slots:
 		QPointer<MidiPortMenu> writable;
 		InstrumentTrack* track = instrumentTrackWithPortMenus(readable, writable);
 		QVERIFY(track != nullptr);
+		track->setName(QStringLiteral("MenuLifetimeTrack"));
 		runEvents();
-		QVERIFY(viewOf(track) != nullptr);
+		TrackView* view = viewOf(track);
+		QVERIFY(view != nullptr);
 		QVERIFY(!readable.isNull());
 		QVERIFY(!writable.isNull());
+		// Stage 1: the named instrument row is present in the arranger, menus alive.
+		captureProof(QStringLiteral("1-before-deletion"));
 		delete track;  // the view closes and waits for its deferred deletion
+		// Stage 2: the track is gone and its row has closed, but the deferred view deletion has not run yet.
+		captureProof(QStringLiteral("2-track-deleted-view-pending"));
 		runEvents();   // the deferred ~InstrumentTrackView runs with the model already gone
 		QVERIFY2(readable.isNull(), "the readable MIDI port menu was leaked when its view outlived its track");
 		QVERIFY2(writable.isNull(), "the writable MIDI port menu was leaked when its view outlived its track");
 		QVERIFY(everyViewIsForALiveTrack());
-		// The resulting state, as drawn: the session is alive and a fresh instrument row builds normally.
-		Track* fresh = Track::create(Track::Type::Instrument, Engine::getSong());
-		runEvents();
-		QVERIFY(viewOf(fresh) != nullptr);
-		captureProof();
-		delete fresh;
-		runEvents();
+		// Stage 3: after the deferred deletion the menus are destroyed (asserted above) and the
+		// arranger is responsive with the deleted row gone - no fresh track is substituted.
+		captureProof(QStringLiteral("3-after-deferred-deletion"));
 	}
 
 	//! cluster new-p15-80, normal path: the view dies while its track is still alive (the order
