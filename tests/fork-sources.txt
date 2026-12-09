@@ -2975,6 +2975,8 @@ tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiExportTest.cpp
 # MIDI export write-failure test: scoped POSIX file-size limit helper.
 tests/src/core/FileSizeLimitTestSupport.h
+# MIDI export test: the test's own SMF reader (extracted so MidiExportTest stays under the file-length cap).
+tests/src/core/MidiExportTestSupport.h
 docs/qwen-fixes-2026-10/sol-train-58-midi-export-length.md
 tests/src/core/MidiInputTransformTest.cpp
 tests/src/core/MidiJackOutScheduleTest.cpp

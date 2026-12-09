@@ -227,19 +227,29 @@ class MIDITrack
 
 	inline void addNote(uint8_t pitch, uint8_t volume, double time, double duration)
 	{
+		const uint32_t startTick = (uint32_t) (time * TICKSPERBEAT);
+		const uint32_t endTick = (uint32_t) ((time + duration) * TICKSPERBEAT);
+		// A note that ends where it starts (or before) has no sounding length. Equal-time
+		// events sort note-offs before note-ons (for adjacent notes), so serializing it
+		// would put its note-off before its note-on and leave it sounding: omit it.
+		if (endTick <= startTick) { return; }
+
 		Event event; event.channel = channel;
 		event.volume = volume;
 
-		event.type = Event::NOTE_ON; event.pitch = pitch; event.time= (uint32_t) (time * TICKSPERBEAT);
+		event.type = Event::NOTE_ON; event.pitch = pitch; event.time = startTick;
 		addEvent(event);
 
-		event.type = Event::NOTE_OFF; event.pitch = pitch; event.time=(uint32_t) ((time+duration) * TICKSPERBEAT);
+		event.type = Event::NOTE_OFF; event.pitch = pitch; event.time = endTick;
 		addEvent(event);
 	}
 
 	//! A note at exact file ticks (480 per quarter note); no floating-point rounding.
 	inline void addNoteTicks(uint8_t pitch, uint8_t volume, uint32_t startTick, uint32_t endTick)
 	{
+		// As in addNote(): an empty or reversed range is omitted, never note-off first.
+		if (endTick <= startTick) { return; }
+
 		Event event; event.channel = channel;
 		event.volume = volume;
 		event.type = Event::NOTE_ON; event.pitch = pitch; event.time = startTick;

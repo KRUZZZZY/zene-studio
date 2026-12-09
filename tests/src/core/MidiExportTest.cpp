@@ -44,6 +44,7 @@
 
 
 #include "FileSizeLimitTestSupport.h"
+#include "MidiExportTestSupport.h"
 
 #include "ControlProjectAssets.h"
 #include "ControlRegistry.h"
@@ -64,92 +65,6 @@ using namespace lmms;
 
 namespace
 {
-
-struct SmfEvent
-{
-	quint32 tick = 0;
-	int status = 0;      //!< 0xFF for meta, else the status byte with channel
-	int type = 0;        //!< meta type, or the first data byte
-	int data2 = 0;
-	QByteArray payload;  //!< meta payload
-};
-
-struct SmfTrack { std::vector<SmfEvent> events; };
-
-struct SmfFile
-{
-	int format = -1;
-	int division = 0;
-	std::vector<SmfTrack> tracks;
-};
-
-quint32 be32(const QByteArray& b, int o)
-{
-	return (quint32(uchar(b[o])) << 24) | (quint32(uchar(b[o + 1])) << 16)
-		| (quint32(uchar(b[o + 2])) << 8) | quint32(uchar(b[o + 3]));
-}
-int be16(const QByteArray& b, int o) { return (uchar(b[o]) << 8) | uchar(b[o + 1]); }
-
-quint32 readVlq(const QByteArray& b, int& o)
-{
-	quint32 v = 0;
-	uchar c;
-	do { c = uchar(b[o++]); v = (v << 7) | (c & 0x7F); } while (c & 0x80);
-	return v;
-}
-
-//! Reads one event at o (after its delta time); running status is carried in `running`.
-SmfEvent readEvent(const QByteArray& b, int& o, quint32 tick, int& running)
-{
-	SmfEvent e;
-	e.tick = tick;
-	int status = uchar(b[o]);
-	if (status < 0x80) { status = running; } else { ++o; }
-	e.status = status;
-	if (status == 0xFF)
-	{
-		e.type = uchar(b[o++]);
-		const quint32 len = readVlq(b, o);
-		e.payload = b.mid(o, int(len));
-		o += int(len);
-		return e;
-	}
-	running = status;
-	e.type = uchar(b[o++]);
-	if ((status & 0xF0) != 0xC0 && (status & 0xF0) != 0xD0) { e.data2 = uchar(b[o++]); }
-	return e;
-}
-
-bool parseSmf(const QByteArray& b, SmfFile* out)
-{
-	if (b.size() < 14 || b.left(4) != "MThd") { return false; }
-	out->format = be16(b, 8);
-	const int count = be16(b, 10);
-	out->division = be16(b, 12);
-	int o = 14;
-	for (int t = 0; t < count; ++t)
-	{
-		if (b.mid(o, 4) != "MTrk") { return false; }
-		const int end = o + 8 + int(be32(b, o + 4));
-		o += 8;
-		SmfTrack track;
-		quint32 tick = 0;
-		int running = 0;
-		while (o < end)
-		{
-			tick += readVlq(b, o);
-			track.events.push_back(readEvent(b, o, tick, running));
-		}
-		o = end;
-		out->tracks.push_back(track);
-	}
-	return true;
-}
-
-int tempoMicros(const SmfEvent& e)
-{
-	return (uchar(e.payload[0]) << 16) | (uchar(e.payload[1]) << 8) | uchar(e.payload[2]);
-}
 
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
@@ -666,6 +581,33 @@ private slots:
 		track.writeEventsToBuffer(bytes);
 		const std::vector<uint8_t> expected{0x83, 0x60, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20};
 		QVERIFY2(bytes == expected, "a zero tempo was encoded beside the valid change");
+	}
+
+	//! A zero-duration note must not be serialized at all: equal-time events sort
+	//! note-offs before note-ons (for adjacent notes), so a note whose start and
+	//! end ticks are equal would end at its note-on and remain sounding. Both
+	//! entry points are covered, including a duration that truncates to zero
+	//! file ticks and a reversed tick range. The ordinary notes beside them,
+	//! including a same-pitch note starting exactly where the previous one
+	//! ends, keep their exact bytes and note-off-before-note-on order.
+	void aZeroDurationNoteIsOmittedNotSerializedNoteOffFirst()
+	{
+		MidiFile::MIDITrack track;
+		track.addNoteTicks(60, 100, 240, 240);
+		track.addNote(61, 100, 0.5, 0.0);
+		track.addNoteTicks(62, 100, 480, 240);
+		track.addNote(63, 100, 1.0, 0.001);
+		track.addNoteTicks(60, 100, 240, 480);
+		track.addNoteTicks(60, 100, 480, 720);
+
+		std::vector<uint8_t> bytes;
+		track.writeEventsToBuffer(bytes);
+		const std::vector<uint8_t> expected{
+			0x81, 0x70, 0x90, 60, 100,
+			0x81, 0x70, 0x80, 60, 100,
+			0x00, 0x90, 60, 100,
+			0x81, 0x70, 0x80, 60, 100};
+		QVERIFY2(bytes == expected, "a zero-duration or reversed note was serialized beside the valid notes");
 	}
 
 private:
