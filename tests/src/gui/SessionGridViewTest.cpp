@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QCoreApplication>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -39,6 +40,8 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -123,6 +126,30 @@ bool setClip(int track, int scene, const QString& name)
 	return run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene},
 		{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), name + QStringLiteral(".wav")},
 		{QStringLiteral("name"), name}}).ok;
+}
+
+//! The form the cell menu's entry at @a path opens for @a slot, opened the way the menu opens it: the
+//! entry is triggered on a menu parented to @a host, so the dialog outlives the menu this function leaves.
+CommandForm* cellForm(QWidget* host, const QJsonObject& slot, const QStringList& path, int track = 0, int scene = 0)
+{
+	auto* menu = new QMenu(host);
+	SessionGridMenus::populateCell(menu, track, scene, slot);
+	QAction* entry = lmms::test::menuAction(menu, path);
+	if (entry == nullptr) { return nullptr; }
+	entry->trigger();
+	return host->findChild<CommandForm*>();
+}
+
+//! The form's own Run button, pressed as a mouse presses it - the second step of the finding's repro.
+bool clickRun(CommandForm* form)
+{
+	for (QPushButton* button : form->findChildren<QPushButton*>())
+	{
+		if (button->text().remove(QLatin1Char('&')) != QStringLiteral("Run")) { continue; }
+		QTest::mouseClick(button, Qt::LeftButton);
+		return true;
+	}
+	return false;
 }
 
 /*! gui-1129: what an empty grid's status line has to say. It names the empty grid, it names where
@@ -704,6 +731,72 @@ private slots:
 			form->resize(560, 420);  // the whole form in one picture, as the launcher opens it wide enough to read
 			QVERIFY2(form->grab().save(shot), qPrintable(shot));
 		}
+	}
+
+	/*! gui-1203: Edit Cell... on a cell that holds audio opens at the cell's own settings and saves
+	 *  the one field a person changes. A cell's state always reports `pattern`, and an audio (or
+	 *  empty) cell's is -1 - "no pattern" - which session.set_slot's schema does not take (it wants
+	 *  an id of 0 or more). Carrying that -1 into the form refused an unrelated gain edit before it
+	 *  was dispatched: the finding's "-6 dB, Run" answered "Pattern: -1 is outside the range 0 to
+	 *  2147483647" and saved nothing. A MIDI cell still opens with the pattern it plays, so the
+	 *  entry keeps editing what it did. */
+	void editCellSavesAnAudioCellsGainWithoutItsMissingPattern()
+	{
+		const QJsonObject audio = slotState(0, 0);
+		QVERIFY2(audio.value(QStringLiteral("type")).toString() == QStringLiteral("audio"),
+			qPrintable(audio.value(QStringLiteral("type")).toString()));
+		QVERIFY2(audio.value(QStringLiteral("pattern")).toInt() < 0, "the fixture's audio cell reports a pattern id");
+		QWidget host;
+		QPointer<CommandForm> form = cellForm(&host, audio, {QStringLiteral("Edit Cell...")});
+		QVERIFY2(form != nullptr, "Edit Cell... opened no form");
+		QVERIFY2(form->setField(QStringLiteral("gain_db"), -6.0), "the cell's form has no gain field");
+		// The form as the finding's repro leaves it before Run, for the evidence run that asks for it:
+		// not an assertion, a picture - Gain (dB) reads -6 and no refusal line.
+		const QString shot = qEnvironmentVariable("ZENE_EDIT_CELL_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(600, 640);  // the whole form in one picture
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QVERIFY2(!args.contains(QStringLiteral("pattern")), "the form still carries the cell's missing pattern");
+		QVERIFY2(clickRun(form), "the form has no Run button");
+		QTRY_COMPARE_WITH_TIMEOUT(slotState(0, 0).value(QStringLiteral("gain_db")).toDouble(), -6.0, 3000);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+		// The sibling: a cell that plays a MIDI pattern still opens with that pattern id in its form.
+		QJsonObject midi = audio;
+		midi.insert(QStringLiteral("type"), QStringLiteral("midi"));
+		midi.insert(QStringLiteral("pattern"), 0);
+		midi.insert(QStringLiteral("source"), QString());
+		QWidget midiHost;
+		QPointer<CommandForm> midiForm = cellForm(&midiHost, midi, {QStringLiteral("Edit Cell...")});
+		QVERIFY2(midiForm != nullptr, "Edit Cell... opened no form for a MIDI cell");
+		QJsonObject midiArgs;
+		QString midiError;
+		QVERIFY2(midiForm->collect(&midiArgs, &midiError), qPrintable(midiError));
+		QCOMPARE(midiArgs.value(QStringLiteral("pattern")).toInt(), 0);
+		midiForm->close();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+		// The state the Run left, for the evidence run that asks for it: the cell's playback form starts
+		// at the cell's own values, so its Gain (dB) reading -6 is the level the finding's edit saved.
+		const QString savedShot = qEnvironmentVariable("ZENE_EDIT_CELL_SAVED_SHOT");
+		if (!savedShot.isEmpty())
+		{
+			QWidget shotHost;
+			CommandForm* playback = cellForm(&shotHost, slotState(0, 0),
+				{QStringLiteral("Playback and Warp"), QStringLiteral("Gain, Pitch, Loop and Warp...")});
+			QVERIFY2(playback != nullptr, "the cell's playback entry opened no form after the gain was saved");
+			playback->resize(600, 640);  // the whole form in one picture
+			QVERIFY2(playback->grab().save(savedShot), qPrintable(savedShot));
+		}
+		// ONE honest undo step: a single undo puts the gain back, and the cell is still the audio clip it was.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("gain_db")).toDouble(), 0.0);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("type")).toString(), QStringLiteral("audio"));
 	}
 
 };
