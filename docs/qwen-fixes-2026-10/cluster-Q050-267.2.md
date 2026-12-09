@@ -12,11 +12,35 @@ text, refuses anything that does not name the one supported chain exactly, and a
 the stage values to both the parameter objects a host reads back and the atomic shadows
 the audio thread uses.
 
+Round 2 (this report's update, product commit `5577f76e73e2e406a104a5c439d5ea85ba434229`)
+fixes the two review findings on that recall:
+
+1. **Data race on the BassBooster filter state.** Round 1's `readState` (and `setActive`)
+   wrote `mBassCap[0..1]` directly from the host thread while `processChannel` updated the
+   same doubles on the audio thread; VST3 permits `setState` during processing
+   (Steinberg VST3 processing FAQ), so that was a C++ data race. Now `mBassCap` is written
+   only by the audio thread. Host threads (`readState`, `setActive`) set one lock-free
+   atomic pending flag (`requestBassFilterReset`, a single release store - no allocation,
+   lock, wait, I/O or signal); `process()` consumes it once per block
+   (`applyPendingBassFilterReset`, one acq_rel exchange before the block's samples) and
+   zeroes its own filter state there. A recall issued mid-block therefore takes effect,
+   filter included, at the next block boundary.
+2. **Locale-dependent state numbers.** Round 1 read values with `strtod` and wrote with
+   locale-dependent `%.9g`, so a state saved with decimal-point values was rejected under
+   a comma-decimal numeric locale (and vice versa). The reader is now a hand-written
+   locale-independent parser (`parseStateMantissa`/`parseStateExponent`/
+   `parseStateNumber` in `ZeneRackState.h`) accepting `.` or `,` as the decimal separator
+   in any locale, and the writer canonicalises `%.9g` output to `.` (the format has no
+   other commas). Compatibility both ways: stage-1 six-decimal `%f` spellings parse, and
+   states an older bundle saved under a comma-decimal locale (`gain=2,5`,
+   `gain=2,500000`) parse to the same values.
+
 Product code: `plugins/ZeneRack/ZeneRack.cpp` (`readState`, `applyRestoredPlain`,
-`setState`, `setComponentState`, `setEditorState`), with the state-text grammar in the
-new `plugins/ZeneRack/ZeneRackState.h`. Tests: `tests/src/plugins/ZeneRackTest.cpp` plus
-the new recall cases in `tests/src/plugins/ZeneRackRecallTestParts.h` (included at its
-foot, the RackMacrosTestParts pattern, so both files stay under the file-length ratchet).
+`requestBassFilterReset`, `applyPendingBassFilterReset`, canonicalised `writeState`),
+with the state-text grammar in `plugins/ZeneRack/ZeneRackState.h`. Tests:
+`tests/src/plugins/ZeneRackTest.cpp` plus the recall cases in
+`tests/src/plugins/ZeneRackRecallTestParts.h` (included at its foot, the
+RackMacrosTestParts pattern, so both files stay under the file-length ratchet).
 
 ## Acceptance
 
@@ -25,14 +49,16 @@ foot, the RackMacrosTestParts pattern, so both files stay under the file-length 
 | A fresh module instance restores the saved device identities, order, and settings from VST3 state | `ctest -R ZeneRackTest` (`testRestoresSavedChainFromHostState`, in `ZeneRackRecallTestParts.h`) | A saved instance at gain 2.5 / bass 1.5 / drive 3.0 writes its state; a fresh instance receives those exact bytes through the host recall sequence (`IComponent::setState`, then rewound `setComponentState` and editor `setState`) before bus/processing setup. It then reports the same `Chain` string (`Amplifier > BassBooster > WaveShaper`), the same three plain values via `getParamNormalized`/`normalizedParamToPlain` (not the 1/1/1 defaults), and re-saving it reproduces the saved state byte for byte | **0** |
 | The restored instance produces the same deterministic render as the saved instance | `ctest -R ZeneRackTest` (`testRestoresSavedChainFromHostState`) | Both instances render the same deterministic 256-frame stereo input from a clean activation; restored vs saved max abs difference is exactly 0.0 on both channels, and the restored render also matches an independent model of the documented chain at the restored settings within 1e-6 | **0** |
 
-Supporting case in the same suite (`testRejectsUnsupportedHostStateWithoutChangingSettings`,
-exit **0**): state naming the chain in reverse order, garbage bytes, and state truncated
-before the drive line are refused with the sentinel settings untouched; out-of-range
-values (`gain=99`, `bass=-5`) clamp to the documented ends; stage-1 state text written
-with six-decimal `%f` values still parses to the same settings.
+Supporting cases in the same suite (all in the same `ctest -R ZeneRackTest` run):
+
+| Case | What it proves | Exit |
+| --- | --- | --- |
+| `testRejectsUnsupportedHostStateWithoutChangingSettings` | State naming the chain in reverse order, garbage bytes, and state truncated before the drive line are refused with the sentinel settings untouched; out-of-range values (`gain=99`, `bass=-5`) clamp to the documented ends; stage-1 six-decimal `%f` state still parses | **0** |
+| `testRestoresStateAcrossNumericLocales` (round 2) | `gain=2.5`, `gain=2,5` and `gain=2,500000` all recall to 2.5/1.5/3.0 under the current locale; when the host provides a comma-decimal locale (de_DE/fr_FR/... tried by name, restored on exit, no skip when absent) the decimal-point state recalls under it and the writer still emits `gain=2.5`, never `gain=2,5`. Also run green for real under a scratch-generated de_DE.UTF-8 locale whose decimal point is `,` (log `test-4-delocale.log`, exit **0**) | **0** |
+| `testSetStateDuringProcessingResetsFilterSafely` (round 2) | A host thread calls `setState` while a 2,000,000-frame `process()` block is in flight on another thread (instance active and processing, the sequence the VST3 contract permits). The next block renders from a clean filter state at the restored settings (clean-model max abs diff <= 1e-6, both channels); a primed-filter model (caps at the big block's converged 0.45/-0.35) differs by >0.01, so a leftover/host-written filter state is detectable. Repeated 10/10 green | **0** |
 
 Commands run (builds with the run's pinned environment, `-j4`;
-logs in the run log dir, `build-9-final.log` / `test-9-final.log`):
+logs in the run log dir):
 
 ```
 cmake --build build --target zenerack ZeneRackTest -- -j4     BUILD_EXIT=0
@@ -41,24 +67,29 @@ cd build/tests && ctest -R ZeneRackTest --output-on-failure   GREEN_EXIT=0
 
 ## Negative control (definition of done 1)
 
-With the product change reverted in final form (stage-1 `ZeneRack.cpp` restored over the
-committed source, test kept), rebuilt and rerun:
+Round-2 cases first run against the unfixed round-1 product (tests added, product
+untouched; logs `build-1-red.log` / `test-1-red.log`):
 
 ```
 cmake --build build --target zenerack ZeneRackTest -- -j4     BUILD_EXIT=0
 ctest -R ZeneRackTest --output-on-failure                     RED_EXIT=8
-FAIL! testRestoresSavedChainFromHostState  'restored.openWithState(...)' returned FALSE.
-      (IComponent::setState refused the saved state)
-FAIL! testRejectsUnsupportedHostStateWithoutChangingSettings
-      'fresh.setStateFromBytes (outOfRange) == kResultOk' returned FALSE.
-PASS  testExternalHostDiscoversTheRack / testModuleReportsTheSupportedChainInOrder /
-      testProcessesTheDocumentedChainInThatOrder (stage-1 cases unaffected)
+FAIL! testRestoresStateAcrossNumericLocales
+      'fresh.setStateFromBytes (commaDecimal) == kResultOk' returned FALSE.
+FAIL! testSetStateDuringProcessingResetsFilterSafely
+      'maxAbsDifference (outLeft, cleanLeft) <= 1.0e-6' returned FALSE.
+PASS  the six earlier cases
 ```
 
-Restored byte-identically (verified with `diff` against the backup), rebuilt and rerun:
-`ctest -R ZeneRackTest` exited **0** (`test-9-final.log`). The earlier pre-implementation
-run of the same test additions against the unmodified stage-1 bundle also exited 8
-(`test-1-red.log`).
+With the round-2 product hunks reverted in final form (round-1 `ZeneRack.cpp` /
+`ZeneRackState.h` restored over the fix, tests kept; logs `build-5-reverted.log` /
+`test-5-reverted.log`), rebuilt and rerun: `ctest -R ZeneRackTest` again exited **8**
+with exactly the same two failures and the six earlier cases passing. Restored
+byte-identically from the backup (only the four intended files modified), rebuilt and
+rerun: exit **0** (`test-6-final.log`). The two new cases also ran 10/10 exit **0**
+back-to-back (`test-3-repeat10.log`), and the locale case ran exit **0** under the
+scratch de_DE.UTF-8 locale (`test-4-delocale.log`). The original round-1 negative
+control is unchanged: with the stage-1 source restored, both original recall cases
+failed (exit 8) and passed restored.
 
 ## Other commands run
 
@@ -66,29 +97,34 @@ run of the same test additions against the unmodified stage-1 bundle also exited
 | --- | --- |
 | `ctest -R ZeneRackTest --output-on-failure` (from `build/tests`) | 0 |
 | `ctest -R ProjectOpenIntegrityTest --output-on-failure` (old projects load; target built first in this tree) | 0 |
-| `bash tests/file-length-gate.sh --check` | 0 (both split files under 500 code lines; over-limit set is the pre-existing grandfathered four) |
-| `bash tests/all-sources-reproduce.sh` | 0 (`REPRODUCES`) |
+| `./ZeneRackTest testSetStateDuringProcessingResetsFilterSafely testRestoresStateAcrossNumericLocales` x10 | 0 (10/10) |
+| scratch de_DE.UTF-8 (LOCPATH) `./ZeneRackTest testRestoresStateAcrossNumericLocales` | 0 |
+| `bash tests/file-length-gate.sh --check` (via feature_check) | 0 (no new item) |
+| `bash tests/all-sources-reproduce.sh` (via feature_check) | 0 |
 | `python3 .../feature_check.py <worktree>` (all gates) | 0 (8/8 PASS) |
-| `python3 .../submit_check.py <worktree> Q050-267.2` | see below |
+| `python3 .../submit_check.py <worktree> Q050-267.2` | see Self-check 9 |
 
 ## Format
 
 No project-file change. The Rack's own state text keeps `ZENERACK-STATE 1`; stage values
-are now written `%.9g` instead of `%f` so a saved plain value round-trips exactly, and
-the reader accepts both spellings, so stage-1 host-saved state restores identically.
-Details: `docs/050-features/Q050-267.2.md`; user manual updated (`data/manual/index.html`,
-"Zene Rack inside another DAW").
+are written `%.9g` with a canonical `.` decimal separator in every locale, and the reader
+accepts `.` or `,` (so stage-1 `%f` state and comma-locale state from older bundles
+restore identically). Details: `docs/050-features/Q050-267.2.md`; user manual updated
+(`data/manual/index.html`, "Zene Rack inside another DAW": decimal-point saving, comma
+states loading, and mid-playback loading taking effect at the next block).
 
 ## Self-check
 
 **1. Each new test FAILS with the product change reverted, then PASSES restored.**
-`testRestoresSavedChainFromHostState` and
-`testRejectsUnsupportedHostStateWithoutChangingSettings` were first run against the
-unmodified stage-1 bundle: `ctest -R ZeneRackTest` exited **8** (both new cases failed;
-the three stage-1 cases passed). With the final product reverted to the stage-1 source
-and rebuilt, the same command exited **8** again (`test-8-final-reverted.log`). Restored
-byte-identically, rebuilt: exit **0** (`test-9-final.log`). No test was weakened; the
-stage-1 register entries/checks are untouched.
+Both round-2 cases failed against the unfixed round-1 product (`ctest -R ZeneRackTest`
+exit **8**, logs `test-1-red.log`) and again with the round-2 product hunks reverted in
+final form and rebuilt (exit **8**, `test-5-reverted.log`: locale case refused the
+comma state; during-processing case rendered the post-recall block from a leftover
+filter state). Restored and rebuilt: exit **0** (`test-6-final.log`), 10/10 on the two
+new cases back-to-back. The original recall cases keep their round-1 red/green evidence.
+No test was weakened; no skip was added anywhere (the locale case runs its comma-spelling
+assertions unconditionally and only adds the switched-locale assertions when a
+comma-decimal locale exists on the host).
 
 **2. Every acceptance criterion is proven by a test I ran.** Criterion 1 (fresh instance
 restores identities/order/settings): `testRestoresSavedChainFromHostState` asserts the
@@ -97,8 +133,9 @@ re-saved state. Criterion 2 (same deterministic render): the same case asserts e
 sample equality (max abs diff 0.0, both channels) against the saved instance's render
 and <=1e-6 against an independent documented-chain model. Command:
 `ctest -R ZeneRackTest --output-on-failure` from `build/tests`, exit **0**. The
-rejection/clamp/stage-1-format edges are proven by
-`testRejectsUnsupportedHostStateWithoutChangingSettings`, exit **0** in the same run.
+rejection/clamp/stage-1-format edges, the cross-locale recall, and the
+setState-during-processing sequence are proven by the three supporting cases above in
+the same run, exit **0**.
 
 **3. One undo step per edit; reversibility classes.** No `ControlRegistry` command is
 added or changed (this stage is a plug-in loaded by another DAW; recall is the VST3
@@ -107,59 +144,82 @@ to declare, no command snapshot to regenerate, and no A16 histogram line to upda
 That is the same position stage 1 recorded and the `feature_check.py` doc-figures /
 no-tautology gates pass on it.
 
-**4. Realtime.** `readState`/`copyStateText`/`parseStateText`/`applyRestoredPlain` run
-only from `setState`/`setComponentState`/`setEditorState` - host loading calls off the
-audio thread. They allocate nothing on any thread (fixed 512-byte stack buffer, no
-containers), and `process()` is unchanged: it still only reads the three lock-free
-atomic shadows and walks the caller's buffers. The recall's store to each atomic is a
-single relaxed store. `submit_check.py`'s audio-path scan flagged nothing in this diff.
-Local TSan does not run on this box; the cross-thread values are the atomics above and
-the filter state is instance-owned and only reset by recall/`setActive`.
+**4. Realtime.** The audio thread reaches `mBassCap` only through `processChannel` and
+`applyPendingBassFilterReset` (verified by searching the product files: the only
+`mBassCap` writers left are the constructor initializer, those two functions, and the
+per-sample stage). Host threads now touch, for a reset, one lock-free atomic bool
+(`static_assert` on `std::atomic<bool>::is_always_lock_free` beside the existing float
+one); `process()` spends one acq_rel exchange per block on it and otherwise still only
+reads the three lock-free atomic shadows and walks the caller's buffers. Nothing on the
+audio thread allocates, frees, locks, waits, does I/O or emits a signal; the new parser
+and the `%.9g` canonicalisation run only in `setState`/`getState` paths off the audio
+thread (the parser is straight-line arithmetic over a fixed stack buffer).
+`submit_check.py`'s audio-path scan flagged nothing in this diff. Local TSan does not
+run on this box, so the race argument is by construction: the filter state has exactly
+one writer thread (the one calling `process`), host reset requests are a single atomic
+store consumed at a block boundary, and a request racing the exchange is either consumed
+this block or seen by the next - it cannot be lost or tear.
 
 **5. Old projects load and render exactly as before; new data round-trips.** No project
 serializer, model, engine or render path changed - the diff is the plug-in bundle, its
 test, docs, manual and source registrations. `ctest -R ProjectOpenIntegrityTest`
 exited **0** (old-project load). New data (saved Rack state) round-trips through save
 and load by construction of the test: saved bytes -> fresh instance -> byte-identical
-re-saved bytes, including a stage-1-format (`%f`) state.
+re-saved bytes, including a stage-1-format (`%f`) state and, now, comma-decimal
+spellings in both directions.
 
 **6. Completeness - real path, agent path, edges.** Real path: an external DAW saves the
 Rack state into its project, later opens the project, creates a fresh instance and calls
 the VST3 recall sequence before setup - exactly what `openWithState` drives through the
-SDK's own hosting loader. Agent path: none added, as in stage 1 - there is no Zene GUI
-or agent surface for another DAW's instance; the `rack.*` control bridge is stage 3.
-Edges tried: unknown/reversed chain descriptor (refused, settings untouched), garbage
-bytes (refused), truncated state (refused), non-finite values (refused by the
-`isfinite` check in `parseStateNumber`), out-of-range values (clamped), stage-1
-six-decimal format (parses), a host calling all three state entries in sequence
-(idempotent - each re-reads the rewound stream and reset is harmless), and a host
-calling recall twice without a rewind (the second read sees an exhausted stream and is
-refused without changing the already-applied settings, because parsing completes before
-anything is applied). Not exercised: hosts other than the SDK loader used by the test;
-documented in the feature record as known limits.
+SDK's own hosting loader; and a DAW that loads state into an already-playing instance -
+what the during-processing case drives with a real second thread. Agent path: none
+added, as in stage 1 - there is no Zene GUI or agent surface for another DAW's instance;
+the `rack.*` control bridge is stage 3. Edges tried: unknown/reversed chain descriptor
+(refused, settings untouched), garbage bytes (refused), truncated state (refused),
+non-finite values (refused - the parser has no inf/nan token and a finiteness check),
+out-of-range values (clamped), stage-1 six-decimal format in both decimal spellings
+(parses), exponent spellings (parser accepts `e`/`E` with saturation past finiteness),
+a host calling all three state entries in sequence (idempotent), a host calling recall
+twice without a rewind (second read refused, settings untouched, because parsing
+completes before anything is applied - and in particular no reset is requested for a
+refused recall), and a recall landing mid-block (takes effect at the next block).
+Not exercised: hosts other than the SDK loader used by the test; locales beyond the
+scratch de_DE.UTF-8 generated for this run (the unconditional comma-spelling assertions
+cover the parser itself in any locale); documented in the feature record as known limits.
 
 **7. GUI test drives the visible control.** Not applicable: this stage adds no Zene GUI
 control, menu or command, and the diff touches no `src/gui` file. The visible controls
 are the VST3 parameters/state the *host* draws; the test drives those exact host-facing
 surfaces (`setState`, `setComponentState`, editor `setState`, `getParamNormalized`,
-`getState`) on a bundle opened through the external SDK loader, the same surface a DAW
-uses. There is no registered Zene command for a GUI to bypass or for undo depth to count.
+`getState`, and `process` on a second thread) on a bundle opened through the external
+SDK loader, the same surface a DAW uses. There is no registered Zene command for a GUI
+to bypass or for undo depth to count.
 
 **8. Portability (Qt 5.15 / MSVC / macOS < 10.15 / ARM64 windows).** The product code
 uses no Qt API at all (plain C++ plus the pinned VST3 SDK), so no Qt-6-only call needs a
-guard. No identifier named `small`/`near`/`far`/`interface`/`min`/`max` is introduced
-(`minimum`/`maximum` parameter names; the pre-existing `kGainMin`-style constants are
-stage-1 names, untouched). No `std::filesystem`, no POSIX-only call; `strtod`/`snprintf`
-bracket the stage-1 code's existing portability. The new header is included only by
-`ZeneRack.cpp`, and the bundle layout/entry points follow stage 1's per-platform CMake.
-This box builds Qt 6 Linux only; hosted CI covers the rest. `feature_check.py` exited
-**0** including the namespace, complexity, file-length, fork-sources and
-all-sources-reproduce gates.
+guard. The new parser is hand-written arithmetic over `<cmath>` (`std::pow`,
+`std::isfinite`) - no `strtod_l`/`uselocale`/POSIX or Windows locale calls, no
+`std::to_chars` (whose double support is uneven on older libc++), no
+`std::filesystem`. The writer's canonicalisation is a plain character scan of the
+`%.9g` output. No identifier named `small`/`near`/`far`/`interface`/`min`/`max` is
+introduced (`minimum`/`maximum` parameter names as before). The test's locale switch
+uses `std::setlocale` from `<clocale>` with a name list spanning POSIX and MSVC locale
+names and simply adds its extra assertions when one is present - it never skips a case.
+The during-processing case uses `std::thread`/`<atomic>` only, in the test.
+`std::atomic<bool>` lock-freedom is asserted at compile time beside the pre-existing
+float one. This box builds Qt 6 Linux only; hosted CI covers the rest.
+`feature_check.py` exited **0** including the namespace, complexity, file-length,
+fork-sources and all-sources-reproduce gates.
+
+**9. Completion check.** `submit_check.py` result is recorded after this commit; any
+`?` items it raises are answered here with evidence (commands and exits above; logs in
+the run log dir `build-1-red.log` .. `gate-7-feature.log`, proof manifest
+`proof.json` naming product commit `5577f76e73e2e406a104a5c439d5ea85ba434229`).
 
 ## Files
 
-- `plugins/ZeneRack/ZeneRack.cpp` - recall entry points and application of restored values
-- `plugins/ZeneRack/ZeneRackState.h` - state-text format: constants, stream drain, parse
+- `plugins/ZeneRack/ZeneRack.cpp` - recall entry points, deferred filter reset, canonical state writing
+- `plugins/ZeneRack/ZeneRackState.h` - state-text format: constants, stream drain, locale-independent parse
 - `tests/src/plugins/ZeneRackTest.cpp`, `tests/src/plugins/ZeneRackRecallTestParts.h`
 - `tests/fork-sources.txt`, `tests/all-sources.txt`
 - `docs/050-features/Q050-267.2.md`
