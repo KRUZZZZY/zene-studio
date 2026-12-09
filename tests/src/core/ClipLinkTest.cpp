@@ -60,8 +60,10 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ClipEdits.h"
+#include "ClipLinks.h"
 #include "Engine.h"
 #include "MidiClip.h"
+#include "ProjectIds.h"
 #include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
@@ -908,6 +910,25 @@ private slots:
 			QVERIFY(doc.contains(QStringLiteral("chain marker")) || doc.contains(QStringLiteral("chain-marker")));
 			QVERIFY(doc.contains(QStringLiteral("independent")));
 		}
+	}
+
+	//! new-p17-101: 0 is the unlinked sentinel (Clip.h linkId contract), so
+	//! allocateGroupId() must skip it by CONSUMING the remapped value. The old
+	//! `id > 0 ? id : 1` returned 1 for a counter at 0 without consuming 1, so
+	//! the next group allocation handed out 1 again and two distinct groups
+	//! merged under one id - every `linkId() > 0` consumer then treated both
+	//! groups as one group instead of independent clips.
+	void allocateGroupIdSkipsZeroWithoutRepeatingIt()
+	{
+		const int restoredNext = ProjectIds::next();
+		ProjectIds::reset();
+		const int first = ClipLinks::allocateGroupId();
+		const int second = ClipLinks::allocateGroupId();
+		const int nextOrdinary = ProjectIds::allocate();
+		ProjectIds::observeNext(restoredNext);
+		QVERIFY(first > 0 && second > 0);
+		QVERIFY(first != second);
+		QVERIFY(nextOrdinary != first && nextOrdinary != second);
 	}
 
 };
