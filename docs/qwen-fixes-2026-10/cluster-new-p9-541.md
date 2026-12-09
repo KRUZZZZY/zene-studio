@@ -51,6 +51,16 @@ EXIT=0
 
 The table (RESULT: PASS, every gate PASS) is in
 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-541.r1/logs/feature-check-1.log`.
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-541 new-p9-541 \
+  > /home/kruzzzzy/.config/kads/zene/state/runs/new-p9-541.r1/logs/submit-check-1.log 2>&1
+EXIT=0
+```
+
+Its table (RESULT: PASS - submit) is in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-541.r1/logs/submit-check-1.log`.
 No build or test was needed: no product file is changed.
 
 ## Self-check
