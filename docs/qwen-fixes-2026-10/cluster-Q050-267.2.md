@@ -55,7 +55,7 @@ Supporting cases in the same suite (all in the same `ctest -R ZeneRackTest` run)
 | --- | --- | --- |
 | `testRejectsUnsupportedHostStateWithoutChangingSettings` | State naming the chain in reverse order, garbage bytes, and state truncated before the drive line are refused with the sentinel settings untouched; out-of-range values (`gain=99`, `bass=-5`) clamp to the documented ends; stage-1 six-decimal `%f` state still parses | **0** |
 | `testRestoresStateAcrossNumericLocales` (round 2) | `gain=2.5`, `gain=2,5` and `gain=2,500000` all recall to 2.5/1.5/3.0 under the current locale; when the host provides a comma-decimal locale (de_DE/fr_FR/... tried by name, restored on exit, no skip when absent) the decimal-point state recalls under it and the writer still emits `gain=2.5`, never `gain=2,5`. Also run green for real under a scratch-generated de_DE.UTF-8 locale whose decimal point is `,` (log `test-4-delocale.log`, exit **0**) | **0** |
-| `testSetStateDuringProcessingResetsFilterSafely` (round 2) | A host thread calls `setState` while a 2,000,000-frame `process()` block is in flight on another thread (instance active and processing, the sequence the VST3 contract permits). The next block renders from a clean filter state at the restored settings (clean-model max abs diff <= 1e-6, both channels); a primed-filter model (caps at the big block's converged 0.45/-0.35) differs by >0.01, so a leftover/host-written filter state is detectable. Repeated 10/10 green | **0** |
+| `testSetStateDuringProcessingResetsFilterSafely` (round 2) | A host thread calls `setState` while a 2,000,000-frame `process()` block is in flight on another thread (instance active and processing, the sequence the VST3 contract permits); each attempt verifies the recall completed while the block was still running (retrying up to 25), so the pass cannot be thread-scheduling luck. The next block renders from a clean filter state at the restored settings (clean-model max abs diff <= 1e-6, both channels); a primed-filter model (caps at the big block's converged 0.45/-0.35) differs by >0.01, so a leftover/host-written filter state is detectable. Repeated green | **0** |
 
 Commands run (builds with the run's pinned environment, `-j4`;
 logs in the run log dir):
@@ -91,6 +91,19 @@ scratch de_DE.UTF-8 locale (`test-4-delocale.log`). The original round-1 negativ
 control is unchanged: with the stage-1 source restored, both original recall cases
 failed (exit 8) and passed restored.
 
+After the during-processing case was hardened to verify the recall lands while the
+block is in flight (retrying attempts; test commit `2d30e3a3a0a38c8fe79db948e5bc96134991a3f9`),
+the red control was rerun end to end: round-1 product files restored over the fix
+(tests kept), rebuilt (`build-14-red.log`, exit **0**), `ctest -R ZeneRackTest` exited
+**8** (`test-14-red.log`) with exactly the same two failures
+(`testRestoresStateAcrossNumericLocales` at `ZeneRackRecallTestParts.h:213`,
+`testSetStateDuringProcessingResetsFilterSafely` at `:372`) and the earlier cases
+passing. Restored byte-identically (only the test file modified in `git status`),
+rebuilt (`build-15-final.log`, exit **0**): `ctest -R ZeneRackTest` exit **0**
+(`test-15-final.log`), the two new cases 3/3 exit **0** back-to-back
+(`test-12-repeat3.log`), and the locale case exit **0** under the scratch
+de_DE.UTF-8 locale (`test-16-delocale-final.log`).
+
 ## Other commands run
 
 | Command | Exit |
@@ -99,6 +112,8 @@ failed (exit 8) and passed restored.
 | `ctest -R ProjectOpenIntegrityTest --output-on-failure` (old projects load; target built first in this tree) | 0 |
 | `./ZeneRackTest testSetStateDuringProcessingResetsFilterSafely testRestoresStateAcrossNumericLocales` x10 | 0 (10/10) |
 | scratch de_DE.UTF-8 (LOCPATH) `./ZeneRackTest testRestoresStateAcrossNumericLocales` | 0 |
+| reverted-product red rerun after test hardening: `ctest -R ZeneRackTest` | 8 (locale + during-processing cases fail, `test-14-red.log`) |
+| restored final: `ctest -R ZeneRackTest`; de_DE locale case | 0 (`test-15-final.log`); 0 (`test-16-delocale-final.log`) |
 | `bash tests/file-length-gate.sh --check` (via feature_check) | 0 (no new item) |
 | `bash tests/all-sources-reproduce.sh` (via feature_check) | 0 |
 | `python3 .../feature_check.py <worktree>` (all gates) | 0 (8/8 PASS) |
@@ -122,6 +137,11 @@ final form and rebuilt (exit **8**, `test-5-reverted.log`: locale case refused t
 comma state; during-processing case rendered the post-recall block from a leftover
 filter state). Restored and rebuilt: exit **0** (`test-6-final.log`), 10/10 on the two
 new cases back-to-back. The original recall cases keep their round-1 red/green evidence.
+The during-processing case was then hardened so each attempt must prove the recall
+landed while `process()` was still in flight (`recallLandsWhileProcessing`, up to 25
+attempts); the full red/green cycle was rerun against that hardened test: reverted
+product exit **8** (`test-14-red.log`, same two failures), restored exit **0**
+(`test-15-final.log`), 3/3 back-to-back on the two new cases (`test-12-repeat3.log`).
 No test was weakened; no skip was added anywhere (the locale case runs its comma-spelling
 assertions unconditionally and only adds the switched-locale assertions when a
 comma-decimal locale exists on the host).
@@ -213,8 +233,13 @@ fork-sources and all-sources-reproduce gates.
 
 **9. Completion check.** `submit_check.py` result is recorded after this commit; any
 `?` items it raises are answered here with evidence (commands and exits above; logs in
-the run log dir `build-1-red.log` .. `gate-7-feature.log`, proof manifest
-`proof.json` naming product commit `5577f76e73e2e406a104a5c439d5ea85ba434229`).
+the run log dir `build-1-red.log` .. `gate-13-feature-hardened.log` / `test-16-delocale-final.log`,
+proof manifest `proof.json` naming commit `2d30e3a3a0a38c8fe79db948e5bc96134991a3f9`,
+which contains the round-2 product fix `5577f76e73e2e406a104a5c439d5ea85ba434229`
+unchanged plus the hardened during-processing test). Fresh verification in this
+session: build exit **0** (`build-15-final.log`), `ctest -R ZeneRackTest` exit **0**
+(`test-15-final.log`), de_DE locale case exit **0** (`test-16-delocale-final.log`),
+`feature_check.py` exit **0** 8/8 (`gate-13-feature-hardened.log`).
 
 ## Files
 
