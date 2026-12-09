@@ -116,12 +116,20 @@ class Controller:
         problems.add("the external client never reported a port address")
         return False
 
-    def burst(self, count, problems, seconds=10.0):
-        """Ask the client to PLAY: it sends `count` note-ons TO SUBSCRIBERS."""
-        write_text(self.burst_file, "go:%d" % count)
+    def burst(self, count, problems, seconds=10.0, velocity=100):
+        """Ask the client to PLAY: it sends `count` note-ons TO SUBSCRIBERS.
+
+        `velocity` is the burst's stamp: the flows give every burst its
+        own velocity (101..106) so the captured window's contents say
+        which burst an event came from - a mere count cannot tell a
+        forbidden burst from the fence burst sent after it. The probe's
+        "done" answer still only means the kernel accepted the notes;
+        delivery is proved by the stamp's presence in the window.
+        """
+        write_text(self.burst_file, "go:%d:%d" % (count, velocity))
         deadline = time.time() + seconds
         while time.time() < deadline:
-            if read_text(self.burst_file) == "done:%d" % count:
+            if read_text(self.burst_file) == "done:%d:%d" % (count, velocity):
                 return True
             time.sleep(0.05)
         problems.add("the external client never answered a burst of %d" % count)

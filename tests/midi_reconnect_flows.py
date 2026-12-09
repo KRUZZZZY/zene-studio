@@ -25,6 +25,8 @@ CLIENTS = "midi.clients_list"
 ARM = "midi.reconnect_arm"
 SET = "midi.reconnect_set"
 CAPTURE_STATUS = "midi.retro_capture_status"
+CAPTURE_TO_CLIP = "midi.retro_capture_to_clip"
+ROLL_STATE = "roll.get_state"
 
 CONTROLLER = "Zene Reconnect Probe"
 CONTROLLER_PORT = "controller"
@@ -35,6 +37,18 @@ BYSTANDER_IDENTITY = "%s:%s" % (BYSTANDER, CONTROLLER_PORT)
 # A burst is small and counted by DELTA, so nothing else on this box (a sibling
 # instance's client, a stray announce event) can make the arithmetic pass.
 BURST = 4
+# Each burst below plays at its OWN velocity stamp, so the captured window's
+# contents say which burst an event came from - a count cannot (a forbidden
+# burst of BURST events reaches a fence's count target without any fence
+# event having been captured). Stamps are velocities 101..106, none of them
+# the probe's default 100 and none of them 0 (a note-on at velocity 0 is a
+# note-off). See await_stamp.
+STAMP_BOUND = 101
+STAMP_BYSTANDER = 102
+STAMP_FENCE = 103
+STAMP_REATTACHED = 104
+STAMP_DISARMED = 105
+STAMP_REARMED = 106
 # The ALSA-sequencer client re-reads its port list once a second; every wait
 # here is a multiple of that and BOUNDED, so a hang is a failure, never a pass.
 POLL = 8.0
@@ -94,26 +108,64 @@ def wait_for_binding(session, identity, live, seconds):
     return binding_of(session, identity)
 
 
-def wait_for_captured(session, target, seconds):
-    """Wait (boundedly) for the capture count to reach `target`.
+def stamped_notes(session, track):
+    """The captured window's notes as (key, velocity), or None if unreadable now.
 
-    A burst's probe-side "done" only means the kernel accepted the notes
+    Read through the retro-capture proof's own path
+    (tests/control-retro-capture.py): midi.retro_capture_to_clip writes the
+    window to a scratch clip (unmatched note-ons are closed and written,
+    RetroMidiClipWriter.h:48-51), roll.get_state reads it back, and the
+    scratch clip is deleted. A busy/not-yet-readable window answers None
+    and the caller polls again - the snapshot itself is the product's
+    publication-guarded copy of the ring (RetroMidiRing::copyOut).
+    """
+    reply = session.call(CAPTURE_TO_CLIP, {"track": track} if track else {})
+    if reply.get("ok") is not True:
+        return None
+    clip = reply["result"]["clip"]
+    notes = reading(session, ROLL_STATE, {"clip": clip})["notes"]
+    session.call("clip.delete", {"clip": clip})
+    return [(int(note["key"]), int(note["velocity"])) for note in notes]
+
+
+def count_stamped(notes, velocity):
+    """How many captured notes carry `velocity` - one burst's stamp."""
+    return sum(1 for _key, stamp in notes if stamp == velocity)
+
+
+def await_stamp(session, track, velocity, count, before):
+    """Latch until `count` events stamped `velocity` are in the window.
+
+    The synchronisation seam the delivery readings lacked. A burst's
+    probe-side "done" only means the kernel accepted the notes
     (tests/midi_reconnect_probe.py drains its own output); the engine
     captures them on MidiAlsaSeq's receive thread, an IdlePriority
-    QThread (src/core/midi/MidiAlsaSeq.cpp run(), started at
-    QThread::IdlePriority). Reading the count the instant the probe
-    answers therefore races that thread - under load it had not been
-    scheduled yet, and a healthy delivery read as zero. Polling for the
-    expected count, bounded by the same POLL the binding waits use, is
-    the reading the retro-capture proof already makes
-    (tests/control-retro-capture.py wait_buffered).
+    QThread (src/core/midi/MidiAlsaSeq.cpp:223 start, :1010-1014 capture),
+    in sequencer queue order. So this waits for the CONTENTS: only a
+    window snapshot holding the fence stamp's full burst proves the
+    receive thread processed everything queued ahead of that burst -
+    including any forbidden burst sent before it, whose own stamp is
+    then countable in the same snapshot.
+
+    There is deliberately NO deadline: the count poll is only a cheap
+    wake-up hint, and reaching it proves nothing (a forbidden burst of
+    `count` events reaches it alone, so the target rises by one and the
+    content is re-read). Termination is the condition itself; a burst
+    that never arrives hangs until the ctest TIMEOUT, which is the
+    harness's hang guard, not a wall-clock assertion that a healthy-but
+    -slow delivery can fail.
     """
-    deadline = time.time() + seconds
-    count = captured(session)
-    while count < target and time.time() < deadline:
-        time.sleep(0.1)
-        count = captured(session)
-    return count
+    target = before + count
+    while True:
+        while captured(session) < target:
+            time.sleep(0.1)
+        notes = stamped_notes(session, track)
+        if notes is not None and count_stamped(notes, velocity) >= count:
+            return notes
+        if notes is not None:
+            target += 1
+        else:
+            time.sleep(0.1)
 
 
 def engine_client_block(aconnect, pid):
@@ -260,39 +312,42 @@ def check_delivery(context, problems):
     exists".
     """
     session = context["session"]
+    track = context.get("track")
     before = captured(session)
-    context["controller"].burst(BURST, problems)
-    after = wait_for_captured(session, before + BURST, POLL)
-    problems.require(after - before == BURST,
+    context["controller"].burst(BURST, problems, velocity=STAMP_BOUND)
+    notes = await_stamp(session, track, STAMP_BOUND, BURST, before)
+    received = count_stamped(notes, STAMP_BOUND)
+    problems.require(received == BURST,
                      "the engine received %d of the %d events the BOUND client "
-                     "played through the subscription" % (after - before, BURST))
+                     "played through the subscription" % (received, BURST))
 
     bystander = context["bystander"]
     if bystander is not None:
-        # The negative control, fenced: the unbound burst is followed by a
-        # bound burst, and the count is waited on until that fence burst
-        # has been captured. The receive thread captures in queue order,
-        # so once the fence's events are in, any event the unbound client
-        # wrongly delivered - queued ahead of them - is already counted.
-        # (Reading the count right after the unbound burst, as this used
-        # to, could miss it entirely - or blame it for the bound burst's
-        # late arrivals.)
-        start = after
-        bystander.burst(BURST, problems)
-        context["controller"].burst(BURST, problems)
-        control = wait_for_captured(session, start + BURST, POLL)
-        problems.require(control - start == BURST,
-                         "the count moved by %d across the burst of a client "
-                         "NOTHING is bound to and the bound fence burst of %d: "
-                         "a client nothing is bound to delivered to the engine, "
-                         "so the count above is not gated on the binding"
-                         % (control - start, BURST))
+        # The negative control, fenced BY CONTENT: the unbound client's
+        # burst carries STAMP_BYSTANDER, the bound fence burst after it
+        # STAMP_FENCE. await_stamp returns only when the fence stamp is
+        # fully in the window - which, in queue order, is after anything
+        # the unbound client wrongly delivered - so the forbidden stamp
+        # is countable in that same snapshot. (A count target cannot
+        # distinguish the two bursts: the forbidden burst alone reaches
+        # it while the fence is still in flight.)
+        before_fence = captured(session)
+        bystander.burst(BURST, problems, velocity=STAMP_BYSTANDER)
+        context["controller"].burst(BURST, problems, velocity=STAMP_FENCE)
+        notes = await_stamp(session, track, STAMP_FENCE, BURST, before_fence)
+        forbidden = count_stamped(notes, STAMP_BYSTANDER)
+        problems.require(forbidden == 0,
+                         "a client NOTHING is bound to delivered %d of its "
+                         "%d event(s) to the engine (stamp %d, counted only "
+                         "after the fence stamp %d was fully captured): the "
+                         "delivery above is not gated on the binding"
+                         % (forbidden, BURST, STAMP_BYSTANDER, STAMP_FENCE))
         require_kernel_subscription(
             context, problems, getattr(bystander, "address", None), False,
             "the kernel's subscription table shows the engine subscribed to "
             "the UNBOUND client %r" % (getattr(bystander, "address", None),))
     print("  +%d event(s) through the binding, 0 from the unbound client"
-          % (after - before))
+          % received)
 
 
 def check_loss(context, problems):
@@ -404,13 +459,15 @@ def check_delivery_again(context, problems):
     """The RESTORED subscription carries MIDI: the reconnected client plays."""
     session = context["session"]
     before = captured(session)
-    context["controller"].burst(BURST, problems)
-    after = wait_for_captured(session, before + BURST, POLL)
-    problems.require(after - before == BURST,
+    context["controller"].burst(BURST, problems, velocity=STAMP_REATTACHED)
+    notes = await_stamp(session, context.get("track"), STAMP_REATTACHED,
+                        BURST, before)
+    received = count_stamped(notes, STAMP_REATTACHED)
+    problems.require(received == BURST,
                      "the engine received %d of the %d events played by the "
                      "RECONNECTED client: the restored binding is not live"
-                     % (after - before, BURST))
-    print("  +%d event(s) through the restored subscription" % (after - before))
+                     % (received, BURST))
+    print("  +%d event(s) through the restored subscription" % received)
 
 
 def check_mode_switch(context, problems):
@@ -462,16 +519,18 @@ def check_mode_switch(context, problems):
     # re-created client's burst must arrive NOWHERE. The kernel tore the dead
     # client's subscription down with the client, so events arriving here would
     # mean the binding had been re-attached. The verdict is deferred to the
-    # re-armed fence burst below: that burst is queued after this one, the
-    # receive thread captures in queue order, and waiting for the fence's
-    # events means this burst's events - delivered or not - are already
-    # counted. The kernel table is also read directly while disarmed.
+    # re-armed fence burst below, and fenced BY CONTENT: the disarmed burst
+    # carries STAMP_DISARMED, the re-armed burst STAMP_REARMED, and
+    # await_stamp returns only when the re-armed stamp is fully in the
+    # window - after anything the disarmed burst wrongly delivered, whose
+    # stamp is then countable in the same snapshot. The kernel table is
+    # also read directly while disarmed.
     require_kernel_subscription(
         context, problems, third.address, False,
         "the kernel's subscription table shows the engine subscribed to "
         "the re-created client %s while DISARMED" % third.address)
     before_dead = captured(session)
-    context["controller"].burst(BURST, problems)
+    context["controller"].burst(BURST, problems, velocity=STAMP_DISARMED)
 
     rearmed = reading(session, ARM)
     problems.require(rearmed["enabled"] is True and rearmed["changed"] is True,
@@ -485,23 +544,30 @@ def check_mode_switch(context, problems):
                          "the re-attachment after arming was not counted (%r)"
                          % entry["reconnects"])
     # The armed direction, measured at the kernel too: the restored subscription
-    # carries the re-created client's burst. This burst is also the fence
-    # for the disarmed one above, so the verdict is the combined count:
-    # exactly one burst's worth may have arrived since before_dead.
+    # carries the re-created client's burst, and that burst (STAMP_REARMED)
+    # is also the fence for the disarmed one (STAMP_DISARMED) above.
     require_kernel_subscription(
         context, problems, third.address, True,
         "the kernel's subscription table does not show the re-created "
         "client %s after re-arming" % third.address)
-    context["controller"].burst(BURST, problems)
-    alive = wait_for_captured(session, before_dead + BURST, POLL)
-    problems.require(alive - before_dead == BURST,
-                     "the count moved by %d across the disarmed burst and "
-                     "the re-armed burst of %d: expected %d, the re-armed "
-                     "burst only - a delivery while DISARMED would add more"
-                     % (alive - before_dead, BURST, BURST))
+    context["controller"].burst(BURST, problems, velocity=STAMP_REARMED)
+    notes = await_stamp(session, context.get("track"), STAMP_REARMED,
+                        BURST, before_dead)
+    disarmed = count_stamped(notes, STAMP_DISARMED)
+    problems.require(disarmed == 0,
+                     "the engine received %d of the %d event(s) the re-created "
+                     "client played while DISARMED (stamp %d, counted only "
+                     "after the re-armed stamp %d was fully captured): the "
+                     "binding was re-attached while off"
+                     % (disarmed, BURST, STAMP_DISARMED, STAMP_REARMED))
+    alive = count_stamped(notes, STAMP_REARMED)
+    problems.require(alive == BURST,
+                     "the re-armed engine received %d of the %d event(s) the "
+                     "re-connected client played: the restored binding is not live"
+                     % (alive, BURST))
     print("  mode: disarmed left it dead (0 events), armed brought it back "
           "(reconnects=%s, +%d events)"
-          % (None if entry is None else entry["reconnects"], alive - before_dead))
+          % (None if entry is None else entry["reconnects"], alive))
 
 
 def check_inverse(context, problems):
