@@ -303,6 +303,7 @@ private slots:
 			"      </track>\n"
 			"      <track type=\"0\" name=\"second\" muted=\"0\">\n"
 			"        <instrumenttrack/>\n"
+			"        <futureChild/>\n"
 			"      </track>\n" ) ) );
 
 		Song* song = loadFresh( project );
@@ -313,6 +314,8 @@ private slots:
 		QVERIFY2( reported.contains( QStringLiteral( "/song/trackcontainer/track[1]" ) ),
 			qPrintable( QStringLiteral( "the interleaved unknown track was not reported "
 				"at its original position: " ) + listed( reported ) ) );
+		QVERIFY2( reported.contains( QStringLiteral( "/song/trackcontainer/track[2]/futureChild" ) ),
+			qPrintable( listed( reported ) ) );
 
 		const QString firstSave = dir.filePath( QStringLiteral( "round1.mmp" ) );
 		QVERIFY( song->saveProjectFile( firstSave ) );

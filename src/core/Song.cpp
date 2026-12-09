@@ -3097,16 +3097,23 @@ QStringList Song::unclaimedElements() const
 		paths.append( QStringLiteral( "/song/" ) + element.key );
 	}
 
-	// The tracks are written FLAT under <trackcontainer> - TrackContainer::
-	// saveSettings writes one child element per track, a folder's children
-	// included - so a track's index in tracks() is its index in the document.
+	// Account for preserved container children inserted among the claimed tracks.
 	const TrackList& all = tracks();
+	const QVector<UnclaimedElement>& refused = unclaimedChildren();
 	for( int i = 0; i < static_cast<int>( all.size() ); ++i )
 	{
+		int savedIndex = i;
+		for( const UnclaimedElement& element : refused )
+		{
+			if( element.siblingIndex >= 0 && element.siblingIndex <= savedIndex )
+			{
+				++savedIndex;
+			}
+		}
 		for( const UnclaimedElement & child : all.at( i )->unclaimedChildren() )
 		{
 			paths.append( QStringLiteral( "/song/trackcontainer/track[%1]/%2" )
-				.arg( i ).arg( child.key ) );
+				.arg( savedIndex ).arg( child.key ) );
 		}
 	}
 
@@ -3119,11 +3126,10 @@ QStringList Song::unclaimedElements() const
 	// none. The name is the element's OWN, so a refused track reports as
 	// `track[n]` and anything else reports under the name the newer writer
 	// gave it.
-	const QVector<UnclaimedElement>& refused = unclaimedChildren();
 	for( int j = 0; j < static_cast<int>( refused.size() ); ++j )
 	{
 		const int index = refused.at( j ).siblingIndex >= 0
-			? refused.at( j ).siblingIndex
+			? qMin( refused.at( j ).siblingIndex, static_cast<int>( all.size() ) + j )
 			: static_cast<int>( all.size() ) + j;
 		paths.append( QStringLiteral( "/song/trackcontainer/%1[%2]" )
 			.arg( refused.at( j ).key )
