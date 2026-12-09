@@ -133,9 +133,9 @@ this worktree session and are listed under Other findings, not hidden.
   `tests/fork-sources.txt`; the changed test file's existing
   `tests/upstream-modifications.txt` entry gains the cluster-4801 reason; this
   report is registered in `tests/fork-sources.txt` in the same commit.
-- Gates: `feature_check.py` EXIT 0, RESULT PASS, run twice - before the report
-  (`gate-1-feature-check.log`, 3 changed files) and with it
-  (`gate-2-feature-check.log`, 5 changed files).
+- Gates: `feature_check.py` EXIT 0, RESULT PASS (`gate-1-feature-check.log`
+  before this report, `gate-2-feature-check.log` with it, and re-run again
+  after the Self-check sibling additions as `gate-3-feature-check.log`).
 
 ## Other findings
 
