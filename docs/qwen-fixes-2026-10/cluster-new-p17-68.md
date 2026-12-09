@@ -61,7 +61,7 @@ Registration: `include/InstrumentTrack.h` is an inherited file already listed in
 
 ## Self-check
 
-Filled in after running `submit_check.py`; see the final run recorded in the commit history for this report. Items answered here with evidence:
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-68` (`submit-check-1.log`): EXIT=0, RESULT: PASS - submit (commits on the branch, working tree clean, report present, tests added or changed, gates PASS), with the five ASK items below answered here. The ALREADY-FIXED/FALSE-POSITIVE item does not apply: the verdict is FIXED on a reproduced real defect (RED above), so no such proof is needed.
 
 - Regression fails reverted and passes with the change: yes - rows 8 (EXIT=8, chased 60 vs expected 62) and 11 (EXIT=0) above, plus the initial RED row 2 (EXIT=8).
 - Deterministic: yes - fixed ticks, keys and render periods via the existing `playFrom` harness; no sleeps, threads, or wall-clock timing; chase on/off goes through the existing control command and is undone.
