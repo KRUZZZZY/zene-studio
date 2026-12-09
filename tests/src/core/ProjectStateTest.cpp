@@ -366,6 +366,42 @@ private slots:
 		ProjectInfo::instance().clear();
 	}
 
+	//! setFields must apply the same validation as setField: unknown names dropped, empty values
+	//! clear, oversized values truncated, and an unknown-only bulk set persists nothing.
+	void setFieldsFiltersUnknownAndTruncates()
+	{
+		ProjectInfo& info = ProjectInfo::instance();
+		info.clear();
+		info.setFields({{QStringLiteral("unknown"), QStringLiteral("x")}});
+		QVERIFY(info.fields().isEmpty());
+		QVERIFY(!info.shouldPersist());
+
+		const QString oversized(ProjectInfo::MaxFieldLength + 10, QLatin1Char('a'));
+		info.setFields({{QStringLiteral("title"), oversized}, {QStringLiteral("unknown"), QStringLiteral("x")},
+			{QStringLiteral("artist"), QStringLiteral("")}, {QStringLiteral("album"), QStringLiteral("Keep")}});
+		QCOMPARE(info.field(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+		QCOMPARE(info.field(QStringLiteral("title")), QString(ProjectInfo::MaxFieldLength, QLatin1Char('a')));
+		QCOMPARE(info.field(QStringLiteral("album")), QStringLiteral("Keep"));
+		QVERIFY(!info.fields().contains(QStringLiteral("unknown")));
+		QVERIFY(!info.fields().contains(QStringLiteral("artist")));
+		QVERIFY(info.shouldPersist());
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("song"));
+		info.save(doc, root);
+		const QDomElement element = root.firstChildElement(QStringLiteral("project-info"));
+		QCOMPARE(element.attribute(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+		QVERIFY(!element.hasAttribute(QStringLiteral("unknown")));
+
+		// A bulk replace touches only the fields, never the document type.
+		QVERIFY(info.setDocumentType(QStringLiteral("mastering")));
+		info.setFields({});
+		QVERIFY(info.fields().isEmpty());
+		QCOMPARE(info.documentType(), QStringLiteral("mastering"));
+		info.clear();
+		QCOMPARE(info.documentType(), QStringLiteral("production"));
+	}
+
 	void aLockedTrackRefusesEdits()
 	{
 		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
