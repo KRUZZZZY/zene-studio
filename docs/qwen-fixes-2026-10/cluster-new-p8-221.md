@@ -45,10 +45,10 @@ stayed "playing" while rendering silence. The column now stops instead.
   row becomes the switch target only if a slot is still playing there;
   a Stop, or a switch whose every column stopped on an empty target, ends the
   row (`startScene(-1, 0)`) instead of naming an empty row.
-- Sibling kept consistent: the cell chain's `SwitchScene` in
-  `src/core/SessionFollow.cpp:347-360` now applies the same check
-  (`switchTargetHasContent`, `SessionFollow.cpp:351`) and stops the column
-  instead of marking the empty target playing.
+- Sibling kept consistent: the cell chain's `SwitchScene` arm, extracted in
+  round 2 to `applyCellFollowSwitch` (`src/core/SessionFollow.cpp:267`, called
+  at `:386`), applies the same check (`switchTargetHasContent`) and stops the
+  column instead of marking the empty target playing.
 - Deliberately unchanged: a manual launch of an empty cell. That is intended
   behaviour (an empty cell takes its column over silently, e.g. a recording
   cell): `SessionPlaybackTest::anEmptyCellStillTakesItsColumnOverAndHoldsNothing`
@@ -111,17 +111,36 @@ Gates:
 - gates-2.log -> EXIT=1 (CCN 11) - fixed by the `rowPlaying(nextScene)` end-of-fire form
 - `python3 .../qwen/feature_check.py <worktree> > logs/gates-3.log 2>&1; echo EXIT=$?` -> EXIT=0 (all 8 gates PASS, RESULT: PASS)
 
+## Round 2 (sent back: complexity ratchet regression on evaluateFollow)
+
+The external check reported `evaluateFollow` CCN rose 11 -> 12 vs base
+`8e48d6bd35` (the added empty-target `if` inside its SwitchScene arm). Fixed by
+extracting that arm verbatim into `applyCellFollowSwitch`
+(`src/core/SessionFollow.cpp:267`, called from the SwitchScene case at
+`:386`; declared `include/SessionScheduler.h:529`). No baseline was touched.
+
+Round-2 commands (logs in ~/.config/kads/zene/state/runs/new-p8-221.r2/logs):
+
+- `cmake --build build --target zene SessionSceneFollowTest SessionFollowTest SessionArrangementRecordTest SessionPlaybackTest SessionSchedulerTest -j4 > logs/build-1.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `cd build/tests && ctest -R '^(SessionSceneFollowTest|SessionFollowTest|SessionArrangementRecordTest|SessionPlaybackTest|SessionSchedulerTest)$' --output-on-failure > logs/test-1.log 2>&1; echo EXIT=$?` -> EXIT=0 (5/5)
+- 4b against base-to-HEAD product diff: `git diff 8e48d6bd35 -- src/core/SessionSceneFollow.cpp src/core/SessionFollow.cpp include/SessionScheduler.h > logs/fix.patch` DIFF_EXIT=0; `git apply -R logs/fix.patch` APPLY_R_EXIT=0; build SessionSceneFollowTest (logs/build-2-revert.log) BUILD_EXIT=0; ctest (logs/test-2-revert.log) EXIT=8 - same 3 regression tests FAIL (Actual `Playing` 2 vs Expected `Idle` 0), 10 passed; `git apply logs/fix.patch` APPLY_EXIT=0; rebuild zene + 3 follow tests (logs/build-3.log) BUILD_EXIT=0; ctest (logs/test-3.log) EXIT=0 (3/3); `git status --short` clean afterwards (STATUS_EXIT=0)
+- `bash tests/complexity-gate.sh --check > logs/complexity-1.log 2>&1` -> EXIT=0: `evaluateFollow` CCN 11 current = 11 base; `applyCellFollowSwitch` 2, `applySceneFireToSlot` 4, `switchTargetHasContent` 2, `applySceneFire` 9 (base 10); no RATCHET REGRESSION lines for the touched files
+- `python3 .../qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` -> EXIT=0 (all 8 gates PASS, RESULT: PASS)
+
 ## Self-check
 
 - Regression test fails without the fix and passes with it: yes, proven twice
   (test-1.log EXIT=8 before the fix; test-13-revert.log EXIT=8 with the final
   product diff reverted; test-14.log / test-12.log EXIT=0 with it restored).
+  Round 2 re-proved it against the base-to-HEAD diff after the CCN refactor:
+  r2 logs/test-2-revert.log EXIT=8, r2 logs/test-3.log EXIT=0.
 - Deterministic, no wall-clock/sleeps/races: yes. The tests inject the session
   clock (`clockAt`/`runTo` at a fixed 4-tick step) and drive `processAudio`
   directly; the fire time is fixed at one bar.
 - Fix at the cause and complete: the check sits in both `SwitchScene`
   applications (scene `SessionSceneFollow.cpp:290`, cell
-  `SessionFollow.cpp:351`) sharing `switchTargetHasContent`. Siblings checked:
+  `SessionFollow.cpp:267` via `applyCellFollowSwitch`) sharing
+  `switchTargetHasContent`. Siblings checked:
   manual `Press` launch (intended empty takeover, left unchanged, its control
   test passes), `Restart`/`PlayAgain` (same cell, unchanged), scene
   `Stop` (unchanged; still passes in `stopEndsTheRowAndAnAbandonedRowEndsItsChainUnfired`),
