@@ -4399,3 +4399,5 @@ include/BrowserFilterScroll.h
 src/gui/BrowserFilterScroll.cpp
 tests/control_socket_path_logging.py
 docs/qwen-fixes-2026-10/cluster-testfix-ControlSocketPathSafety.md
+# Train 63: evidence for the socket shutdown notice repair and its regression.
+docs/qwen-fixes-2026-10/train-63-socket-shutdown-notice.md
