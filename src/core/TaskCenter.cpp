@@ -147,7 +147,9 @@ void TaskCenter::doBegin(const void* owner, int localId, quint64 generation, Tas
 	if (Entry* stale = findActive(owner, localId))
 	{
 		const quint64 staleGeneration = stale->generation;
+		const std::function<void()> stop = stale->cancel;  // a copy: doFinish drops the stored one
 		doFinish(owner, localId, staleGeneration, TaskState::Cancelled, QString());  // a stale one
+		if (stop) { stop(); }  // ask the replaced job to stop; its late reports already miss its generation
 	}
 	if (generation != currentGeneration(owner, localId)) { return; }
 	Entry entry;
