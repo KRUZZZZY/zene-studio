@@ -73,7 +73,7 @@ ListRow shortcutRow(const PaletteEntry& entry, const QString& task)
 QList<PaletteEntry> shortcutEntries(QMenuBar* bar)
 {
 	QList<PaletteEntry> entries;
-	for (const PaletteEntry& entry : paletteMenuEntries(bar))
+	for (const PaletteEntry& entry : paletteMenuEntries(bar, true))
 	{
 		if (!entry.shortcut.isEmpty()) { entries << entry; }
 	}
