@@ -548,6 +548,9 @@ private slots:
 	//! -1 frame per tick used to come back as -9 frames, which is 2^64 - 9 frames.
 	void delayFramesStaysAFrameCount();
 
+	//! A non-default swing grid persists even at zero swing; the default state does not persist.
+	void nonDefaultSwingGridPersistsAtZeroSwing();
+
 	void swingRejectsValuesJustAboveMaximum();
 
 	void swingRejectsTinyNegativeValues();

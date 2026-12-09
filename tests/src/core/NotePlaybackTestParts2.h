@@ -321,6 +321,31 @@ void NotePlaybackTest::nonFiniteSwingLoadsBounded() {
 	playback.setSwing(0.f, MidiPlayback::DefaultSwingGrid);
 	QCOMPARE(playback.swing(), 0.f);
 }
+void NotePlaybackTest::nonDefaultSwingGridPersistsAtZeroSwing() {
+	MidiPlayback& playback = MidiPlayback::instance();
+	playback.setSwing(0.f, MidiPlayback::DefaultSwingGrid);
+	QVERIFY(!playback.shouldPersist());
+	playback.setSwing(0.f, 2 * MidiPlayback::DefaultSwingGrid);
+	QVERIFY2(playback.shouldPersist(), "8th-note grid at zero swing must persist");
+	QCOMPARE(playback.swingGrid(), 2 * MidiPlayback::DefaultSwingGrid);
+	// Round-trip through save()/load() keeps the grid.
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("song"));
+	doc.appendChild(root);
+	playback.save(doc, root);
+	QCOMPARE(root.firstChildElement(QStringLiteral("midi-playback")).attribute(QStringLiteral("grid")),
+		QString::number(2 * MidiPlayback::DefaultSwingGrid));
+	playback.setSwing(0.f, MidiPlayback::DefaultSwingGrid);
+	playback.load(root.firstChildElement(QStringLiteral("midi-playback")));
+	QCOMPARE(playback.swingGrid(), 2 * MidiPlayback::DefaultSwingGrid);
+	QCOMPARE(playback.swing(), 0.f);
+	// Positive swing on the default grid still persists; clearing does not.
+	playback.setSwing(0.25f, MidiPlayback::DefaultSwingGrid);
+	QVERIFY(playback.shouldPersist());
+	playback.clear();
+	QVERIFY(!playback.shouldPersist());
+	QCOMPARE(playback.swingGrid(), MidiPlayback::DefaultSwingGrid);
+}
 void NotePlaybackTest::delayFramesStaysAFrameCount() {
 	MidiPlayback& playback = MidiPlayback::instance();
 	playback.setSwing(0.75f, MidiPlayback::DefaultSwingGrid);

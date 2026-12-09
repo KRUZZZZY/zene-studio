@@ -77,7 +77,7 @@ public:
 	f_cnt_t delayFrames(tick_t songTick, float framesPerTick, sample_rate_t sampleRate) const;
 
 	QString elementName() const override;
-	bool shouldPersist() const override { return swing() > 0.f; }
+	bool shouldPersist() const override { return swing() > 0.f || swingGrid() != DefaultSwingGrid; }
 	void save(QDomDocument& doc, QDomElement& parent) const override;
 	void load(const QDomElement& element) override;
 	void clear() override { setSwing(0.f, DefaultSwingGrid); }
