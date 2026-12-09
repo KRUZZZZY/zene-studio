@@ -4,122 +4,129 @@ Cluster: testfix-MixerMeteringTest — MixerMeteringTest flaky under load (3/40 
 
 ## Verdict evidence
 
-The test was wrong, the product was not. Two tests fed the engine's
-`MasterLoudnessTap` directly from the GUI/test thread while the audio device
-was still running, violating the tap's stated contract, and ignored the
-result of `setEnabled(true)`:
+Two tests fed the engine's `MasterLoudnessTap` directly from the GUI/test
+thread while the audio device was still running, and ignored the result of
+`setEnabled(true)`:
 
-- `include/MasterLoudnessTap.h:68-81` — "The audio thread is the ONLY writer
-  of the meter's state"; `setEnabled()` "waits, bounded, for `m_inFlight` to
-  fall to zero". Returns false on expiry (`include/MasterLoudnessTap.h:202`,
-  `QuietWaitMs = 250`).
-- `src/core/MasterLoudnessTap.cpp:155` — an enabled feed calls
+- `include/MasterLoudnessTap.h` (contract) — "The audio thread is the ONLY
+  writer of the meter's state"; `setEnabled()` waits, bounded (250 ms,
+  `QuietWaitMs`), for `m_inFlight` to fall to zero and returns false on
+  expiry. The test-side use also violated the first half: the audio thread
+  and the test thread both called `feed()`.
+- `src/core/MasterLoudnessTap.cpp` — an enabled feed calls
   `LufsMeter::processBlock`; `src/core/LufsMeter.cpp:155-234` mutates plain
   (non-atomic) state: filter state, `m_pendingSum`, `m_framesInSubBlock`,
   the ring and `m_subBlocksClosed`. Two concurrent writers corrupt sub-block
   accounting, so the 3 s short-term window may never close and
   `shortTermLufs` stays at `LufsMeter::MinusInfinity` (-inf, not finite).
-- The production caller honours the contract: `src/core/AudioEngine.cpp:1206-1209`
+- Production callers honour the contract: `src/core/AudioEngine.cpp:1206-1209`
   is the only production `feed()` call (audio thread), and
   `src/core/ControlCommandsMeter.cpp:196-201` turns a failed `setEnabled`
-  into a typed Busy refusal. So no product change was needed.
+  into a typed Busy refusal.
 
-Reproduction (before any edit, 8-way parallel runs of the built test,
-`./MixerMeteringTest` in `build/tests`): 7 of 40 runs exited 1, all at
-`'std::isfinite(expectedLufs)' returned FALSE` —
-`speakMeterReportsTheFocusedChannelAndMasterLufs` at
-`tests/src/gui/MixerMeteringTest.cpp(651)` (6 runs) and
-`theMeterSentenceIsShownBesideTheMixer` at line 902 (1 run).
-Logs: `stress-1.log` … `stress-40.log` in the run log folder. A single run
-passed (3.9 s), matching "fails in the bar under load, passes alone".
+Reproduction (round 1, before any edit, 8-way parallel runs): 7 of 40 runs
+exited 1, all at `'std::isfinite(expectedLufs)' returned FALSE` —
+`speakMeterReportsTheFocusedChannelAndMasterLufs` (6 runs) and
+`theMeterSentenceIsShownBesideTheMixer` (1 run). A single run passed,
+matching "fails in the bar under load, passes alone".
 
-## The fix (test only, same assertions)
+Round 1 stopped the device before feeding in the test, which removed the
+race from those tests but (reviewer, round 2) proved nothing
+deterministically: reversing a test-only change fails only intermittently.
+Round 2 therefore also fixes the product side at the cause, with a
+deterministic negative control (below).
 
-In `tests/src/gui/MixerMeteringTest.cpp`:
+## The fix
 
-- `speakMeterReportsTheFocusedChannelAndMasterLufs` (now :639-651): stop the
-  audio device before arming/feeding the tap. `AudioDevice::stopProcessing()`
-  waits out open callbacks (`src/core/audio/AudioDevice.cpp:137-156`), so the
-  test thread becomes the tap's only writer and the quiet wait cannot time
-  out. `QVERIFY(tap->setEnabled(true))` now checks the arm. A `qScopeGuard`
-  restarts the device on every exit path (previously a QVERIFY return left
-  it stopped). The old mid-test `stopProcessing()` (after feeding) is gone;
-  the manual mixer-processing part already ran with the device stopped and
-  is unchanged.
-- `theMeterSentenceIsShownBesideTheMixer` (now :909-916): same stop-first +
-  guard + checked arm around `feedTheShortTermWindow(tap)`.
-- Sibling `theRealMasterTapReArmsTheWatch` already stopped the device first;
-  its `setEnabled(false)`/`reset()` results are now checked too, for the same
-  pattern. No sibling fed the tap with the device running after this change
-  (checked all `tap->feed` / `masterLoudness` uses in the file;
-  `inputmeter::measure` in `anInfiniteInputFallsBackToSilence` is safe to
-  call concurrently by design — CAS raise on atomics,
-  `src/core/InputMeter.cpp:69-83` — and was left alone).
+Product — `src/core/MasterLoudnessTap.cpp`, `include/MasterLoudnessTap.h`:
 
-No timeouts/tolerances widened, nothing skipped or loosened, no wall-clock
-waits added; the tests now prove the same property (finite short-term LUFS
-after 3 s of tone, reported by `meter.speak` / shown beside the mixer)
-deterministically with a single writer.
+- Single-writer guard in `feed()`: after the enabled check, one atomic
+  exchange claims the meter (`m_writing`, `MasterLoudnessTap.cpp:162`,
+  released at `:179`). A feed that arrives while another feed is inside
+  the meter is dropped before touching the meter — the same idiom
+  `PhaseScopeTap::push` already uses (`src/core/PhaseScopeTap.cpp:57`).
+  One exchange on the enabled path only; no lock, wait, allocation or log,
+  so the audio thread stays realtime-safe, and the sole production writer
+  always wins it uncontended.
+- Test seam (permanent test infrastructure, the `InputMeter` peak-hook
+  precedent at `include/InputMeter.h:61-74`): `setMasterLoudnessTapFeedHookForTesting`
+  (`MasterLoudnessTap.h:267`, `MasterLoudnessTap.cpp:59`) — a hook called
+  inside `feed()` after the claim and before measuring, so a test can hold
+  one feed in flight on a latch while a second feed arrives. Null in
+  production; the guard is the fix, the seam only makes the interleaving
+  exact.
 
-## Commands and EXIT codes (logs in the run log folder)
+Test — `tests/src/gui/MixerMeteringTest.cpp`:
 
-- `cmake --build build --target MixerMeteringTest -j4` → EXIT=0 (`build-1.log`); baseline `ctest -R MixerMeteringTest --output-on-failure` from `build/tests` → EXIT=0 (`test-1-baseline.log`).
-- RED stress: 40 parallel runs ×8 → 7 exits 1 (`stress-*.log`).
-- After the fix: build → EXIT=0 (`build-2.log`); `ctest -R MixerMeteringTest` → EXIT=0 (`test-2-green1.log`); 40 parallel runs → all exit 0 (`green-stress-*.log`).
-- 4b reversal (the fix is test-only, so the reversed diff is the test file):
-  `git diff -- tests/src/gui/MixerMeteringTest.cpp > …/logs/testfix.patch && git apply -R …/logs/testfix.patch` → EXIT=0; rebuild → EXIT=0 (`build-3-red.log`); 40 parallel runs → 1 exit 1 at the same line 651 assertion (`red-stress-40.log`), 39 exit 0. Combined pre-fix: 8 failures / 80 runs. Then `git apply …/logs/testfix.patch` → EXIT=0; rebuild → EXIT=0 (`build-4-green.log`); another 40 parallel runs → all exit 0 (`green2-stress-*.log`). Post-fix total: 0 failures / 80 runs.
-- Final `ctest -R MixerMeteringTest --output-on-failure` → EXIT=0 (`test-3-final.log`).
-- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` → EXIT=0, table PASS (`feature-check-1.log`): fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length all PASS.
+- Round 1 unchanged: `speakMeterReportsTheFocusedChannelAndMasterLufs` and
+  `theMeterSentenceIsShownBesideTheMixer` stop the device first (which waits
+  out open callbacks, `src/core/audio/AudioDevice.cpp:137-156`), check the
+  arm with `QVERIFY(tap->setEnabled(true))`, and restart via `qScopeGuard`.
+- New slot `aSecondConcurrentFeedIsDroppedBeforeItTouchesTheMeter` (:854):
+  with the device stopped and the tap armed, a feeder thread's `feed()` is
+  held inside the tap by the seam latch (`holdTheFirstFeedInsideTheTap`);
+  the test thread then feeds a second block, releases the latch and joins.
+  It asserts `framesFed == 512` (only the first block measured) and that a
+  full 3 s tone window still reads finite LUFS afterwards — the same meter
+  assertion as the original tests, now deterministic: no sleeps, no
+  wall-clock, no timeouts. With the guard removed the second block is
+  measured instead (`framesFed == 1024`) and the assertion fails, every run.
 
-Realtime/undo: no product code changed; no audio-thread, command or undo
-surface touched. Local TSan does not run on this box (per brief); the race is
-removed by construction — after `stopProcessing()` returns, no callback is
-open, so the test thread is the tap's sole writer, exactly the documented
-contract. Saved/project behaviour untouched (test-only diff).
+## Commands and EXIT codes (r2 logs in the run log folder)
+
+- RED (seam + test, guard not yet added): `cmake --build build --target MixerMeteringTest -j4` → EXIT=0 (`build-1-red.log`); `./MixerMeteringTest aSecondConcurrentFeedIsDroppedBeforeItTouchesTheMeter` from `build/tests` → EXIT=1 (`test-1-red.log`: `Actual (tap->snapshot().framesFed): 1024, Expected: 512`).
+- GREEN (guard added): `cmake --build build --target MixerMeteringTest zene -j4` → EXIT=0 (`build-2-green.log`); `ctest -R '^MixerMeteringTest$' --output-on-failure` → EXIT=0 (`test-2-green.log`).
+- Negative control (4b): `git diff -- include/MasterLoudnessTap.h src/core/MasterLoudnessTap.cpp > logs/fix.patch` → EXIT=0. Removing only the guard claim/release (seam retained — the seam is test infrastructure, not the fix) and rebuilding → EXIT=0 (`build-3-negcontrol.log`); the same slot then failed on 6/6 runs (EXIT=1 each: `test-3-negcontrol-red.log`, `test-3-negcontrol-red-1..5.log`). Restoring the guard: `git diff` product patch is byte-identical to `fix.patch` (`diff` EXIT=0); rebuild `MixerMeteringTest zene` → EXIT=0 (`build-4-restored.log`); the slot passed 5/5 runs EXIT=0 (`test-4-restored-1..5.log`).
+- Full suite: `ctest -R '^MixerMeteringTest$' --output-on-failure` → EXIT=0 (`test-5-final.log`); sibling `ctest -R '^MeterTapTest$'` → EXIT=0 (`test-6-metertap.log`, target built EXIT=0 `build-5-metertap.log`).
+- Under load: 40 parallel `./MixerMeteringTest` runs ×8 → all exit 0 (`stress-1..40.log`), vs 8/80 failures pre-fix (round 1).
+- Gates: `python3 …/feature_check.py <worktree>` → EXIT=0, all eight gates PASS (`feature-check-1.log`).
+
+Realtime/undo: the only new audio-thread work is one `acq_rel` exchange and
+one release store per enabled period (the disabled path is untouched, and
+the existing seq_cst in-flight count was already paid per period); no
+allocation, lock, wait or log. No control commands added; undo untouched.
+`clearMeasurement()` needs no change: it runs only when quiet
+(`m_inFlight == 0`), which implies `m_writing == false` (the claim is
+released before the in-flight count drops). Local TSan does not run on this
+box (per brief); the interleaving is instead made exact by the latch seam,
+and both writer threads are joined before any assertion.
 
 ## Self-check
 
-Answers to the five ASK items from `submit_check.py` (run 1: RESULT: PASS -
-submit; the only items were these questions):
+Answers to the five ASK items from `submit_check.py`:
 
-1. Regression test fails without the fix, passes with it: the fix is
-   test-only, so "without the fix" is the original test. Reverting it
-   (`git apply -R testfix.patch`, EXIT=0), rebuilding (EXIT=0) and running
-   40 parallel copies gave exit 1 at the
-   `std::isfinite(expectedLufs)` assertion (line 651) in 1/40 runs
-   (`red-stress-40.log`); including the pre-edit reproduction, 8 of 80 runs
-   failed. With the fix applied: 0 of 80 parallel runs failed (two batches
-   of 40, all exit 0), and `ctest -R MixerMeteringTest` EXIT=0.
-2. Deterministic, no wall-clock timing/sleeps/races: the seam is
-   `AudioDevice::stopProcessing()`, which waits out open audio callbacks
-   (`src/core/audio/AudioDevice.cpp:137-156`), making the test thread the
-   tap's sole writer per its contract (`include/MasterLoudnessTap.h:68-81`);
-   the armed state is then checked synchronously via
-   `QVERIFY(tap->setEnabled(true))` instead of being assumed after a bounded
-   wait. No sleeps, timeouts or tolerances were added or widened; the guard
-   restarts the device deterministically on every exit path.
-3. At the cause and complete: root cause is concurrent writers to the
-   single-writer `MasterLoudnessTap`/`LufsMeter` plus an unchecked bounded
-   arm. Production callers were checked and already honour the contract
-   (`src/core/AudioEngine.cpp:1206-1209`, `src/core/ControlCommandsMeter.cpp:196-201`),
-   so no product change was needed. Every `masterLoudness`/`tap->feed` use
-   in the test file was audited: the two failing sites now stop the device
-   first, the already-correct sibling `theRealMasterTapReArmsTheWatch` keeps
-   its stop-first order and now checks its arm/reset results, and
-   `inputmeter::measure` (atomic CAS raise, concurrency-safe by design) was
-   deliberately left unchanged.
-4. No collateral damage: the diff is test-only (one test file, no product,
-   saved-data, project-format, command or undo surface touched), so old
-   projects load exactly as before. The new `QVERIFY`s only assert the
-   tap's documented return contract at sites where the device is stopped
-   and the tap is already quiet, so they cannot reject legitimate callers.
-   `feature_check.py` PASS on all eight gates (`feature-check-1.log`).
-5. Not ALREADY-FIXED / FALSE-POSITIVE: this was a real, reproduced defect
-   (8/80 pre-fix failures at the cited assertions) in the test's use of the
-   tap. The intended contract is cited in evidence above
-   (`include/MasterLoudnessTap.h:68-81`, `:202`).
+1. Regression test fails without the fix, passes with it: deterministic
+   negative control above — same test binary/source, guard removed → FAIL
+   exit 1, 6/6 runs (`framesFed` 1024 vs 512); guard present → PASS exit 0,
+   5/5 slot runs plus full `ctest -R '^MixerMeteringTest$'` EXIT=0. The
+   original intermittent assertion failure (8/80 pre-fix) is preserved in
+   the two stop-first tests and still passes.
+2. Deterministic: synchronization is the feed-seam latch
+   (`s_feedEntered`/`s_feedReleased` atomics, yield-spin until the feeder
+   thread reaches the seam — a rendezvous, not a timing assumption) plus
+   `AudioDevice::stopProcessing()` waiting out open callbacks. No sleeps,
+   wall-clock reads, widened timeouts or tolerances anywhere in the new or
+   changed test code.
+3. At the cause and complete: the cause was two writers entering a
+   single-writer meter; the guard now enforces one writer in the product
+   for every caller, and the tests no longer rely on scheduling. All
+   production callers checked (`AudioEngine` feed site,
+   `ControlCommandsMeter` arm site, render path uses its own meter);
+   siblings in the test file audited in round 1 (stop-first everywhere the
+   tap is fed by hand; `inputmeter::measure` is concurrency-safe by design
+   and untouched). The idiom matches the existing `PhaseScopeTap` guard.
+4. No collateral damage: single-writer production behaviour is unchanged
+   (the claim is uncontended there); saved data/projects untouched; the
+   dropped-feed path only triggers for a second concurrent writer, which
+   the documented contract already forbids, and it still contributes to the
+   sample-peak scan before the claim. Gates PASS (above); `MeterTapTest`
+   (the tap's own suite) passes unchanged.
+5. Not ALREADY-FIXED / FALSE-POSITIVE: reproduced defect (8/80 intermittent
+   failures round 1; deterministic 1024-vs-512 framesFed failure with the
+   guard removed, round 2). Contract cited above
+   (`include/MasterLoudnessTap.h` threading contract).
 
 ## Other findings
 
-None. (All 8 pre-fix stress failures were the same LUFS assertion; no other
-test in the file failed in 160 stress runs.)
+None. All pre-fix stress failures were the same LUFS assertion; no other
+test in the file failed in 160+ stress runs across rounds 1-2.

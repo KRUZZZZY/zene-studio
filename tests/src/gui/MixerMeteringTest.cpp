@@ -33,8 +33,11 @@
 #include <QtTest>
 
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #include <QAction>
@@ -218,6 +221,18 @@ void feedTheShortTermWindow(MasterLoudnessTap* tap)
 	{
 		tap->feed(signal.data() + at, static_cast<f_cnt_t>(std::min<std::size_t>(512, signal.size() - at)));
 	}
+}
+
+//! Latch for the loudness tap's feed seam (below): the first feed to reach it holds still
+//! until the test lets it go; later arrivals pass straight through. Synchronization only -
+//! no sleeps and no wall-clock values anywhere in the test that uses it.
+std::atomic<bool> s_feedEntered{false};
+std::atomic<bool> s_feedReleased{false};
+
+void holdTheFirstFeedInsideTheTap()
+{
+	if (s_feedEntered.exchange(true, std::memory_order_acq_rel)) { return; }
+	while (!s_feedReleased.load(std::memory_order_acquire)) { std::this_thread::yield(); }
 }
 
 } // namespace
@@ -829,6 +844,38 @@ private slots:
 		QVERIFY(run(QStringLiteral("meter.set_peak_watch"), {{QStringLiteral("enabled"), false},
 			{QStringLiteral("threshold_dbfs"), -6}}).ok);
 		device->startProcessing();
+	}
+
+	//! The loudness meter is single-writer: a feed that arrives while another feed is inside
+	//! the tap must be refused before it touches the meter, or the two writers interleave on
+	//! the meter's plain state and the short-term window can stay at -inf (the original
+	//! flake). The feed seam holds the first writer inside the tap on a latch while this
+	//! thread feeds a second block, so the interleaving is exact, not timed.
+	void aSecondConcurrentFeedIsDroppedBeforeItTouchesTheMeter()
+	{
+		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
+		QVERIFY(tap != nullptr);
+		AudioDevice* device = Engine::audioEngine()->audioDev();
+		QVERIFY(device != nullptr);
+		device->stopProcessing();
+		const auto restartDevice = qScopeGuard([device] { device->startProcessing(); });
+		QVERIFY(tap->setEnabled(true));
+
+		const std::vector<SampleFrame> block(512, SampleFrame(0.1f, 0.1f));
+		s_feedEntered.store(false, std::memory_order_relaxed);
+		s_feedReleased.store(false, std::memory_order_relaxed);
+		setMasterLoudnessTapFeedHookForTesting(&holdTheFirstFeedInsideTheTap);
+		std::thread feeder([tap, &block] { tap->feed(block.data(), static_cast<f_cnt_t>(block.size())); });
+		while (!s_feedEntered.load(std::memory_order_acquire)) { std::this_thread::yield(); }
+		tap->feed(block.data(), static_cast<f_cnt_t>(block.size()));  // the second writer, refused
+		s_feedReleased.store(true, std::memory_order_release);
+		feeder.join();
+		setMasterLoudnessTapFeedHookForTesting(nullptr);
+
+		QCOMPARE(tap->snapshot().framesFed, std::uint64_t{512});  // only the first block was measured
+		feedTheShortTermWindow(tap);
+		QVERIFY2(std::isfinite(tap->snapshot().shortTermLufs), "the meter was harmed by the refused feed");
+		QVERIFY(tap->setEnabled(false));
 	}
 
 	//! Q050-100: the policy's repeat window drops a re-sent status but not an explicit event.
