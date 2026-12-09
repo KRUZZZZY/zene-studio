@@ -84,6 +84,15 @@ public:
 	auto activeCount() const noexcept -> int;
 	auto dropped() const noexcept -> unsigned { return m_dropped.load(std::memory_order_relaxed); }
 
+	//! Test seam: called from find() just before it returns a hit, so a test can drive the exact
+	//! interleaving between find() and the caller's next action through the public noteOn/noteOff
+	//! paths. Null in production (one atomic load per find hit).
+	using FindHitHook = void (*)() noexcept;
+	static void setFindHitHookForTesting(FindHitHook hook) noexcept
+	{
+		s_findHitHook.store(hook, std::memory_order_release);
+	}
+
 private:
 	friend class ::InstrumentRoutingTest;
 	enum State : std::uint32_t
@@ -172,6 +181,9 @@ private:
 	//! The half of voice() that runs after the fields are copied: whether they all belong to the voice
 	//! beginRead() saw in @a mark.
 	static auto endRead(const Slot& from, const ReadMark& mark) noexcept -> bool;
+
+	static void announceFindHit() noexcept;
+	static std::atomic<FindHitHook> s_findHitHook;
 
 	std::array<Slot, VoiceCount> m_slots{};
 	std::atomic<unsigned> m_dropped{0};

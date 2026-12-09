@@ -27,6 +27,13 @@
 namespace lmms
 {
 
+std::atomic<ModulationVoices::FindHitHook> ModulationVoices::s_findHitHook{nullptr};
+
+void ModulationVoices::announceFindHit() noexcept
+{
+	if (const FindHitHook hook = s_findHitHook.load(std::memory_order_acquire)) { hook(); }
+}
+
 auto ModulationVoices::find(int track, int channel, int key) const noexcept -> int
 {
 	const std::uint32_t generation = currentGeneration();
@@ -35,7 +42,7 @@ auto ModulationVoices::find(int track, int channel, int key) const noexcept -> i
 		const Slot& slot = m_slots[static_cast<std::size_t>(i)];
 		const std::uint32_t state = slot.state.load(std::memory_order_acquire);
 		if (kindOf(state) != Live || generationOf(state) != generation) { continue; }
-		if (matches(slot, track, channel, key)) { return i; }
+		if (matches(slot, track, channel, key)) { announceFindHit(); return i; }
 	}
 	return -1;
 }
