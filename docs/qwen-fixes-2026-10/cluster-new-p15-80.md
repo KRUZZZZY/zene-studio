@@ -111,16 +111,56 @@ verified). No new product file, so no `tests/fork-sources.txt` change.
 
 ## Self-check
 
-- RED/GREEN proof: steps above; the reverted-product run exits 8 and the restored run exits 0,
-  both recorded this session in logs/test-3-reverted.log and logs/test-4-restored.log.
-- No FAIL left in feature_check (all PASS, exit 0); submit_check answers are below after it runs.
+Answers to submit_check's ASK items, with evidence:
+
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+   Yes. Reverted (`git apply -R logs/fix.patch`, product files only): build exit 0
+   (logs/build-4-reverted.log), `ctest -R TrackViewDeferredLifetimeTest` exit **8**
+   (logs/test-3-reverted.log; FAIL lines: readable menu leaked, track menu pointer not null).
+   Restored (`git apply logs/fix.patch`): build exit 0 (logs/build-5-restored.log), same ctest
+   exit **0** (logs/test-4-restored.log, "Passed"). The initial RED on the unmodified tree was
+   also exit 8 (logs/test-1.log).
+2. **The test is deterministic: no wall-clock timing, sleeps or races (name the seam).**
+   Yes. No sleeps, timers or waits are added. The seam is the file's existing `runEvents()`
+   helper (`QCoreApplication::sendPostedEvents` + deferred-delete posted events +
+   `processEvents()`), which drives the queued view build and the deferred
+   `WA_DeleteOnClose` deletion synchronously in the test thread. Menu lifetime is observed
+   through `QPointer<MidiPortMenu>` guards, not timing. Menus are installed before the queued
+   view build through the public `InstrumentTrack::midiPort()` accessor
+   (`include/InstrumentTrack.h:286`), so the case does not depend on the host MIDI client.
+3. **The fix is at the cause and complete: every caller and sibling checked.**
+   Yes. The cause is ownership: the menus are parentless (`QMenu::addMenu(QMenu*)` takes no
+   ownership - verified empirically and in the Qt 6.12 qmenu.html docs) and `~MidiPort()` does
+   not delete them (`src/core/midi/MidiPort.cpp:132-144`), yet the only deleter reached them
+   through a maybe-dead model. Fix keeps the pointers in the view
+   (`include/InstrumentTrackView.h:124-125`, captured at
+   `src/gui/tracks/InstrumentTrackView.cpp:142-143`, deleted at `:191-220`). Siblings checked:
+   `~SampleTrackView` reads no model (`src/gui/tracks/SampleTrackView.cpp:145-153`);
+   `~PatternTrackView` already uses its own member + `value()` lookup
+   (`src/gui/tracks/PatternTrackView.cpp:58-65`); `~TrackView` is defaulted
+   (`include/TrackView.h:72`); the other consumer of the menus,
+   `InstrumentMidiIOView` (`src/gui/instrument/InstrumentMidiIOView.cpp:183-187`), only reads
+   the track pointers at model-set time, and the destructor still deletes `m_window` first, so
+   its buttons are destroyed before the menus. Related header-user tests
+   (HybridTrackRoleGuiTest, MixerMeteringTest) pass, exit 0 (logs/test-5-related.log).
+4. **No collateral damage: old projects/saved data, limits.**
+   Yes. No serialized format, save/load path or project schema is touched; the menus are
+   runtime-only `QMenu` objects created at view construction exactly as before (only adoption
+   of an already-present menu was added). No limit or check was added, so no legitimate caller
+   can be newly refused. No command was added (`ControlCommandsSnapshot` canary untouched), no
+   undo behaviour changes, and nothing on the audio thread changed (constructor/destructor are
+   GUI-thread only; no allocation/lock/log added to any process/render path). The full
+   existing TrackViewDeferredLifetimeTest family passes with the fix (exit 0), and
+   feature_check reports all 8 gates PASS (exit 0, logs/feature-check-1.log).
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable - verdict is FIXED (residual
+   REAL defect after the earlier null guard; see Verdict section for the file:line evidence:
+   `include/ModelView.h:82`, `src/core/midi/MidiPort.cpp:132-144`, Qt qmenu.html `addMenu`).
+
 - No skipped/weakened tests added: no QSKIP/QEXPECT_FAIL anywhere in the new cases.
 - CCN: feature_check complexity gate passes ("no new item in your files"); each new test slot and
   helper is a short straight-line sequence.
-- Realtime: destructor and constructor run on the GUI thread; nothing on the audio thread changed.
-- Undo/commands: no command added or changed; `ControlCommandsSnapshot` untouched (menus are
-  runtime widgets).
-- Old projects: no serialized format touched; menus are created at view construction as before.
+- submit_check run 1 (before these explicit answers): RESULT PASS - submit, with the five ASK
+  items above (logs/submit-check-1.log, exit 0).
 
 ## Other findings
 
