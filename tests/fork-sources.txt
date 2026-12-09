@@ -4364,3 +4364,8 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster gui-1202-session-split-a-stereo-sample-to-stems (2026-12): FALSE-POSITIVE record - the GUI's
+# "Split to stems" consent question is asked whenever stem.get_state reports fetch_on_first_use; the sweep's
+# launcher sets LMMS_STEM_OFFLINE=1 over an empty model store, so the not-ready warning it saw is the
+# documented offline refusal, not a defect (fork-NEW doc, no product change).
+docs/qwen-fixes-2026-10/cluster-gui-1202-session-split-a-stereo-sample-to-stems-a-4a2f1a27cf19.md
