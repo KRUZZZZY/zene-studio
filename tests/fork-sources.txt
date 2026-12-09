@@ -3192,6 +3192,10 @@ tests/src/tracks/HeadlessGuiGuardTest.cpp
 # reserved on the control thread, and the MPE expression a live note plays with is one atomic
 # snapshot. One file, three slots.
 tests/src/tracks/InstrumentTrackRenderPathTest.cpp
+# cluster new-p12-95: the instrument play handle processes its track's queued notes before the
+# instrument's own stream without collecting them into a heap list on the audio thread; its own
+# target because InstrumentTrackRenderPathTest.cpp is at Gate 7's 500-code-line limit.
+tests/src/tracks/InstrumentPlayHandleTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
 tests/src/gui/MidiCommandBindingsGuiTest.cpp
 tests/src/gui/ModulatorPanelTest.cpp

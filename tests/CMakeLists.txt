@@ -1863,6 +1863,11 @@ src/core/ControlPathRulesTest.cpp
 	# The instrument track's render path: it reads no GUI state, it allocates no
 	# clip container, and the MPE expression it plays is one atomic snapshot.
 	src/tracks/InstrumentTrackRenderPathTest.cpp
+	# cluster new-p12-95: the instrument play handle processes its track's notes
+	# (released and child notes included) before the instrument's own stream,
+	# without collecting them into a heap list on the audio thread. Its own
+	# target because InstrumentTrackRenderPathTest.cpp is at Gate 7's limit.
+	src/tracks/InstrumentPlayHandleTest.cpp
 	src/tracks/SampleClipStretchTest.cpp
 	# R3.1: the composite plays, and a lane can be auditioned.
 	src/tracks/TakeLaneCompPlaybackTest.cpp

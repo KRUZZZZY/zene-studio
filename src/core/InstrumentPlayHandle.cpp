@@ -28,6 +28,7 @@
 #include "InstrumentTrack.h"
 #include "Engine.h"
 #include "AudioEngine.h"
+#include "NotePlayHandle.h"
 
 namespace lmms
 {
@@ -46,18 +47,34 @@ void InstrumentPlayHandle::play(std::span<SampleFrame> buffer)
 	InstrumentTrack * instrumentTrack = m_instrument->instrumentTrack();
 
 	// ensure that all our nph's have been processed first
-	auto nphv = NotePlayHandle::nphsOfInstrumentTrack(instrumentTrack, true);
+	// cluster new-p12-95: walk the engine's play handles in place instead of
+	// collecting this track's into a QList. Collecting allocated (and freed)
+	// on this per-period audio path whenever a note was sounding. The count
+	// is taken once, as the collection was: a handle that joins the list
+	// while the notes are processed is next period's work (new handles queue
+	// in the engine's staging list and join at the next period), and the
+	// size re-check keeps a shrink from walking off the end. Const access,
+	// so the walk never detaches the list. Membership is the collection's
+	// with allPlayHandles=true: every note handle of this track, released
+	// and child notes included, in play order.
+	const PlayHandleList& playHandles = Engine::audioEngine()->playHandles();
+	const int handleCount = static_cast<int>(playHandles.size());
 
 	bool nphsLeft;
 	do
 	{
 		nphsLeft = false;
-		for (const auto& handle : nphv)
+		for (int i = 0; i < handleCount && i < static_cast<int>(playHandles.size()); ++i)
 		{
+			const auto handle = dynamic_cast<NotePlayHandle*>(playHandles[i]);
+			if (handle == nullptr || handle->instrumentTrack() != instrumentTrack)
+			{
+				continue;
+			}
 			if (handle->state() != ThreadableJob::ProcessingState::Done && !handle->isFinished())
 			{
 				nphsLeft = true;
-				const_cast<NotePlayHandle*>(handle)->process();
+				handle->process();
 			}
 		}
 	}

@@ -3829,6 +3829,7 @@ tests/src/plugins/ZynNoteOffTest.cpp
 tests/src/plugins/ZynSeparateProcessTest.cpp
 tests/src/tracks/AutomationTrackTest.cpp
 tests/src/tracks/HeadlessGuiGuardTest.cpp
+tests/src/tracks/InstrumentPlayHandleTest.cpp
 tests/src/tracks/InstrumentTrackRenderPathTest.cpp
 tests/src/tracks/SampleClipMuteCursorTest.cpp
 tests/src/tracks/SampleClipRubberBandTest.cpp

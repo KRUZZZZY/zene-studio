@@ -214,6 +214,24 @@ private:
 	std::vector<NotePlayHandle*> m_handles;
 };
 
+//! How many unreleased, parentless note handles of @a track the engine holds -
+//! the count NotePlayHandle::nphsOfInstrumentTrack(track) used to collect
+//! (cluster new-p12-95 removed that collector with its last caller).
+int countSoundingNotesOfTrack(const InstrumentTrack* track)
+{
+	int count = 0;
+	for (PlayHandle* playHandle : Engine::audioEngine()->playHandles())
+	{
+		const auto handle = dynamic_cast<const NotePlayHandle*>(playHandle);
+		if (handle != nullptr && handle->instrumentTrack() == track
+			&& !handle->isReleased() && !handle->hasParent())
+		{
+			++count;
+		}
+	}
+	return count;
+}
+
 //! The allocations and the frees @a work made on the calling thread.
 struct ProbeCounts
 {
@@ -517,7 +535,7 @@ private slots:
 				sounding = std::make_unique<SoundingNotes>(track, std::initializer_list<int>{60, 64, 67}, 64);
 				QCOMPARE(sounding->count(), 3);
 				// The layout the finding describes: three notes to collect.
-				QCOMPARE(static_cast<int>(NotePlayHandle::nphsOfInstrumentTrack(&track).size()), 3);
+				QCOMPARE(countSoundingNotesOfTrack(&track), 3);
 				note = sounding->first();  // sort mode lets the first note in play order through
 			}
 			else
