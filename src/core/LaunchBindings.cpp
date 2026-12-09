@@ -326,6 +326,10 @@ void LaunchBindings::applyTrigger(const LaunchTrigger& trigger)
 	}
 	if (trigger.on)
 	{
+		// A fresh press supersedes any stale release marker left by a press whose note-off was
+		// lost; otherwise that marker would swallow THIS press's release (new-p16-96: a Gate cell
+		// stuck playing because its note-off was consumed as the lost command/learning release).
+		m_commandNotesHeld.remove(latch);
 		// An armed learn takes the next note whatever it was bound to (the launcher's own rule).
 		if (dispatchNoteCommand(trigger, latch)) { return; }
 	}
@@ -348,6 +352,15 @@ bool LaunchBindings::dispatchNoteCommand(const LaunchTrigger& trigger, int latch
 void LaunchBindings::applyNote(const LaunchNote& note)
 {
 	const int held = note.channel * 128 + note.key;
+	if (note.on)
+	{
+		// A fresh press supersedes a stale learned-release marker whose note-off was lost
+		// (new-p16-96): the key is down again, so the marker that would swallow this press's
+		// release as the consumed learning release is gone. A learning press re-inserts it
+		// below, so the normal learn-then-release path is unchanged.
+		m_learnedNotesAwaitingRelease.remove(held);
+		m_commandNotesHeld.remove(held);
+	}
 	if (!m_learning.isEmpty() && note.on)
 	{
 		learnNote(m_learning, note);

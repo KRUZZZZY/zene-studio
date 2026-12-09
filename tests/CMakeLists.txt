@@ -954,6 +954,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/DeviceAbUndoTest.cpp
 	# 0.5.0 L03 / L02: count-in, pre-roll, the record mode, cycling takes, the launcher's bindings.
 	src/core/RecordingPassTest.cpp
+	# cluster new-p16-96: a lost learned note-off must not stick the next Gate press (BUG 10);
+	# the companion split of RecordingPassTest.cpp at the file-length gate.
+	src/core/RecordingPassGateReleaseTest.cpp
 	# Q050-217.1: a MIDI note or control-change bound to an argument-free built-in command - one
 	# dispatch per activation through the registry, read back, replaced, and undone as one step.
 	src/core/MidiCommandBindingsTest.cpp
