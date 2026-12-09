@@ -516,9 +516,10 @@ void ControlServer::close()
 			// The path was replaced while we were listening: that socket is somebody
 			// else's, and unlinking it would leave them listening where nothing can
 			// reach them (docs/CONTROL-SURFACE-FUZZ.md F1). Say so instead.
-			qWarning("control socket: not unlinking %s: the path now holds a different file "
-				"(it was replaced while this instance was listening)",
-				qPrintable(m_path));
+			const QByteArray notice = QStringLiteral("control socket: not unlinking %1: the path now holds a different file "
+				"(it was replaced while this instance was listening)\n").arg(m_path).toLocal8Bit();
+			std::fwrite(notice.constData(), 1, static_cast<std::size_t>(notice.size()), stderr);
+			std::fflush(stderr);
 		}
 		m_path.clear();
 	}
