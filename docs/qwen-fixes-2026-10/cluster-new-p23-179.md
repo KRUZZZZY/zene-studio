@@ -144,8 +144,11 @@ Modulation binaries existed in this build tree (`Unable to find executable` x5);
 
 ## Self-check
 
-To be completed from the `submit_check.py` output (see below); the items it checks are answered
-here from the evidence above:
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-179`
+(`logs/submit-01.log`) gave EXIT=0: PASS commits on the branch, PASS working tree clean, PASS
+report, PASS tests added or changed, PASS gates; its five ASK items are answered here from the
+evidence above. The ALREADY-FIXED/FALSE-POSITIVE item is not applicable: the verdict is REAL /
+FIXED, shown by the red runs below.
 
 - Red without the fix, green with it: yes, twice - the initial RED run (`logs/test-02-red.log`,
   EXIT=8) and the 4b reversal (`logs/test-06-revert.log`, EXIT=8, same FAIL line) against
