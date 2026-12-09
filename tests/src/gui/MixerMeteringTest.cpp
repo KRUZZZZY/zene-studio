@@ -1196,7 +1196,54 @@ private slots:
 		syncMixer();
 	}
 
+	/*! Cluster gui-1203: the gain readout in the reported path - the Mixer docked in the main window, its Master
+	 *  fader dragged. On the press the readout beside the fader reads the channel's volume in dB, a move reads a
+	 *  new value, and the release takes it away. The number under the meter is the channel's held peak
+	 *  (PeakIndicator), not its gain, and a drag does not touch it. With ZENE_TEXTFLOAT_SHOT_DIR set, the screen
+	 *  is written after the press and after the move (a real display grab: on a real platform, not offscreen). */
+	void draggingTheDockedMixerFaderShowsItsGain()
+	{
+		Fader* masterFader = getGUI()->mixerView()->channelView(0)->fader();
+		QVERIFY(masterFader != nullptr);
+		QVERIFY2(masterFader->window() == getGUI()->mainWindow(), "the Mixer must be docked for this path");
+		// A shallow window clips the strip and leaves the fader a few pixels of travel; the drag needs room to move.
+		masterFader->resize(masterFader->width(), qMax(120, masterFader->height()));
+
+		QTest::mousePress(masterFader, Qt::LeftButton, Qt::NoModifier, faderPoint(masterFader, 1, 4));
+		SimpleTextFloat* readout = readoutShowingFor(masterFader);
+		QVERIFY(readout != nullptr);
+		const QString atPress = readout->findChild<QLabel*>()->text();
+		QVERIFY2(atPress.contains(QStringLiteral("dB")), qPrintable(atPress));
+		writeScreen(QStringLiteral("mixer-docked-fader-drag-1.png"), getGUI()->mainWindow(), readout);
+
+		QTest::mouseMove(masterFader, faderPoint(masterFader, 3, 4));
+		QVERIFY(readoutShowingFor(masterFader) == readout);  // still up, still this fader's
+		const QString afterMove = readout->findChild<QLabel*>()->text();
+		QVERIFY2(afterMove != atPress, qPrintable(atPress + QStringLiteral(" -> ") + afterMove));
+		writeScreen(QStringLiteral("mixer-docked-fader-drag-2.png"), getGUI()->mainWindow(), readout);
+
+		QTest::mouseRelease(masterFader, Qt::LeftButton, Qt::NoModifier, faderPoint(masterFader, 3, 4));
+		QVERIFY(!readout->isVisible());
+	}
+
 private:
+	//! A point on @a fader at @a numerator / @a denominator of its height, the width's centre.
+	static QPoint faderPoint(const QWidget* fader, int numerator, int denominator)
+	{
+		return QPoint(fader->width() / 2, fader->height() * numerator / denominator);
+	}
+
+	//! The shared gain readout, when it is showing for @a source.
+	static SimpleTextFloat* readoutShowingFor(const QObject* source)
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<SimpleTextFloat*>(widget);
+			if (candidate != nullptr && candidate->source() == source && candidate->isVisible()) { return candidate; }
+		}
+		return nullptr;
+	}
+
 	static SimpleTextFloat* visibleReadout()
 	{
 		for (QWidget* widget : QApplication::topLevelWidgets())
