@@ -84,7 +84,8 @@ Unverified: no live AddressSanitizer binary was run in this build (the
 forwarding leg is proven with a test prior handler in a forked child, the
 same shape existing tests use); no Darwin/Windows build was run locally
 (the `CrashReporterAppleSignalCheck` ctest, a host-compiler signal probe,
-passed). Local TSan does not run on this box (per brief); race reasoning:
+passed). Round 2 note: macOS compilation of the test helper was assessed
+from the API, not run on this Linux host - see the round-2 section below. Local TSan does not run on this box (per brief); race reasoning:
 the full saved structs are written/read only on the main thread in
 install/uninstall, and the handler reads only the atomic mirrors
 published before the `sigaction` that arms it.
@@ -120,6 +121,57 @@ for `src/core/CrashReporter.cpp`, `include/CrashReporter.h`,
 `src/core/ControlCommandsCrashControl.cpp`,
 `src/core/ControlReversibilityTableScanAndCrash.cpp` and
 `tests/src/core/CrashReporterArmTest.cpp`. No new files.
+
+## Round 2 (r2 logs): macOS portability fix and re-verification
+
+Reviewer/ci-compile finding: the new POSIX test helper used the
+GNU-specific `sighandler_t`, unavailable in macOS signal headers
+(`tests/src/core/CrashReporterArmTest.cpp:177`).
+
+Fix (already on this branch as commit `6113d24caf`
+`qa-fix(new-p10-93): use portable signal handler type`, verified this
+session with `git show 6113d24caf` - EXIT=0):
+`makePlainAction(sighandler_t handler)` became
+`makePlainAction(void (*handler)(int))` at
+`tests/src/core/CrashReporterArmTest.cpp:177`. That is the portable
+`sa_handler` function-pointer type: it is Darwin's `sa_handler` type in
+`<signal.h>` and the same signature glibc names `sighandler_t`, so the
+assignment at line 181 (`action.sa_handler = handler`) is correct on
+both. A repo-wide fff grep for `sighandler_t` this session returned only
+the pre-existing upstream Carla header
+(`plugins/CarlaBase/carla/source/utils/CarlaProcessUtils.hpp:32`,
+not a changed file) - no `sighandler_t` remains in the changed test or
+product files. Unverified on this host: no macOS compile was run here
+(this is a Linux host); the macOS judgement is from the signal API
+above, and the hosted macOS CI compile is the check that originally
+caught the GNU type. The `CrashReporterAppleSignalCheck` ctest (a
+host-compiler signal probe) passed in the sibling run below.
+
+The pre-existing untracked `Testing/` directory named in round 1 is not
+present in this worktree any more: `ls -ld Testing` printed
+"No such file or directory" (EXIT=2) and `git status --porcelain` was
+empty (EXIT=0) this session.
+
+Re-verification in this session (all logs are new numbered files in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-93.r2/logs/`):
+
+- `cmake --build build --target CrashReporterArmTest zene -j4 > .../logs/build-1-green.log 2>&1` - EXIT=0
+- `ctest -R '^CrashReporterArmTest$' --output-on-failure > .../logs/test-1-green.log 2>&1` (from `build/tests`) - EXIT=0
+- Procedure 4b (the fix is committed, so the patch is taken against the
+  pre-fix base `8e48d6bd35`, not the empty working-tree diff):
+  `git diff 8e48d6bd35..HEAD -- src/core/CrashReporter.cpp include/CrashReporter.h src/core/ControlCommandsCrashControl.cpp src/core/ControlReversibilityTableScanAndCrash.cpp > .../logs/fix.patch` - EXIT=0 (284 lines); `git apply -R .../logs/fix.patch` - EXIT=0
+- `cmake --build build --target CrashReporterArmTest -j4 > .../logs/build-2-red4b.log 2>&1` - EXIT=0
+- `ctest -R '^CrashReporterArmTest$' --output-on-failure > .../logs/test-2-red4b.log 2>&1` - EXIT=8: exactly the 3 new tests fail
+  (`uninstall_restores_prior_handlers` at line 341,
+  `uninstall_does_not_clobber_replacement_handler` at line 393,
+  `crash_forwards_to_prior_handler` at line 438), 8 passed
+- `git apply .../logs/fix.patch` - EXIT=0 (`git status --porcelain` empty again, EXIT=0)
+- `cmake --build build --target CrashReporterArmTest zene -j4 > .../logs/build-3-green4b.log 2>&1` - EXIT=0
+- `ctest -R '^CrashReporterArmTest$' --output-on-failure > .../logs/test-3-green4b.log 2>&1` - EXIT=0
+- `cmake --build build --target CrashReporterTest CrashReporterFramesTest CrashReporterModulesTest CrashReportMenuTest WorkerAltStackTest -j4 > .../logs/build-4-siblings.log 2>&1` - EXIT=0
+- `ctest -R 'CrashReporter|CrashReportMenu|WorkerAltStack' --output-on-failure > .../logs/test-4-siblings.log 2>&1` - EXIT=0 (9/9 passed, incl. `ControlCrashReporter` and `CrashReporterAppleSignalCheck`)
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p10-93 > .../logs/feature-check-1.log 2>&1` - EXIT=0, RESULT: PASS
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p10-93 new-p10-93` - EXIT=0, RESULT: PASS - submit (all mechanical items PASS; ASK items answered in the Self-check below)
 
 ## Self-check
 
@@ -191,6 +243,20 @@ for `src/core/CrashReporter.cpp`, `include/CrashReporter.h`,
   FIXED on evidence from this branch (`src/core/CrashReporter.cpp`
   pre-fix install/uninstall quoted at the top; the RED run failing
   exactly the three new disposition assertions).
+- macOS portability (round-2 ci-compile ASK): the GNU-only
+  `sighandler_t` in the test helper is replaced by the portable
+  `void (*)(int)` at `tests/src/core/CrashReporterArmTest.cpp:177`
+  (commit `6113d24caf`, `git show` EXIT=0 this session; repo-wide fff
+  grep for `sighandler_t` found only the pre-existing upstream Carla
+  header, no changed file). No macOS compile was run on this Linux
+  host - that part is assessed from the Darwin/glibc `sa_handler`
+  API as stated in the round-2 section, and is explicitly unverified
+  locally. The pre-existing untracked `Testing/` directory is absent
+  (`ls -ld Testing` EXIT=2, `git status --porcelain` empty EXIT=0).
+  RED/GREEN re-run this session: RED EXIT=8 (`test-2-red4b.log`),
+  GREEN EXIT=0 (`test-3-green4b.log`), siblings EXIT=0 (9/9,
+  `test-4-siblings.log`), feature-check EXIT=0 RESULT: PASS
+  (`feature-check-1.log`), submit-check EXIT=0 RESULT: PASS - submit.
 
 ## Other findings
 
