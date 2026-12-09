@@ -291,14 +291,20 @@ def main():
         # re-created controller comes back on the SAME address and the run cannot
         # show what the feature is for (a re-attachment to a NEW one). The holder
         # takes the freed number first - which is exactly what other clients on a
-        # real machine do - and it is started only once a controller has died.
+        # real machine do - and it is started only once the loss has been
+        # recorded (check_loss calls hold() at that point, so the holder's
+        # appearance in the engine's port list also witnesses a later poll).
+        # It returns the started holder, or None when it did not start: the
+        # flows read its full_name, which only a successful start sets.
         holder = Controller(instance.tmp, "Zene Address Holder", "holder", "holder")
         controllers.append(holder)
 
         def hold():
             if holder.process is None:
                 holder.start()
-                holder.wait_ready(Problems())
+                if not holder.wait_ready(Problems()):
+                    return None
+            return holder
 
         running = prepare(session, instance, controller)
         print("")
