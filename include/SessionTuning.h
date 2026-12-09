@@ -203,13 +203,18 @@ public:
 	static bool mtsEspLibraryPresent();
 
 	bool mtsMasterEnabled() const { return m_masterEnabled; }
-	//! Arm / disarm publication of the table through MTS-ESP. Arming with no
-	//! library present fails with \a error (the typed refusal lives in the
-	//! command); disarming is always idempotent.
+	//! Arm / disarm publication of the table through MTS-ESP. Arming fails
+	//! with \a error (nothing written) when the table carries unmapped keys
+	//! (frequency 0 - MTS-ESP needs a live frequency for all 128 keys, so a
+	//! holed table cannot be published whole) or when no library is present
+	//! (the typed refusal lives in the command); disarming is always
+	//! idempotent. A successful arm has published the current table.
 	bool setMtsMaster(bool enabled, QString* error);
 
-	//! get_state's MTS-ESP fields: "library-absent" / "library-present" and
-	//! the registered flag with the connected client count.
+	//! get_state's MTS-ESP fields: "library-absent" / "library-present", the
+	//! registered flag, the connected client count and how many keys of the
+	//! current table are unmapped (the reason an arm can refuse, or a table
+	//! change can bring an armed master down - see publishToMtsEsp()).
 	QJsonObject mtsEspJson() const;
 
 	//! Test seam (cluster 5313): pause after publishing the front slot while the regression reader runs.
@@ -272,8 +277,20 @@ private:
 	//! next audio period recomputes them from this table.
 	void retuneSoundingNotes();
 	//! MTS_SetNoteTunings + MTS_SetScaleName when armed and the library is
-	//! there; a no-op otherwise (and when the table carries unmapped keys).
-	void publishToMtsEsp();
+	//! there; true iff the current table was published. A no-op (false)
+	//! when disarmed or the library is absent. When the table carries
+	//! unmapped keys the publish fails whole and the master is brought
+	//! down (deregistered, flag cleared), so the state never claims
+	//! publication of a table MTS-ESP clients never received - clients
+	//! keep their own tuning until a whole table arms the master again.
+	bool publishToMtsEsp();
+	//! First key whose frequency is not positive (0 = unmapped; NaN counts
+	//! too), or -1 when every key has a live frequency.
+	int firstUnmappedKey() const;
+	//! How many keys of the current table are unmapped (see above).
+	int unmappedKeyCount() const;
+	//! The arm refusal for a holed table, naming the count and first key.
+	QString unmappedTableError() const;
 
 	//! Serialises writers (cluster 5313): commit() holds it across claim, publish and release.
 	std::mutex m_writeMutex;

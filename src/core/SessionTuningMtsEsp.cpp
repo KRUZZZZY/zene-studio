@@ -86,9 +86,54 @@ bool SessionTuning::mtsEspLibraryPresent()
 	return present;
 }
 
+int SessionTuning::firstUnmappedKey() const
+{
+	const Table& table = m_tables[m_front.load(std::memory_order_acquire)];
+	for (int key = 0; key < TableSize; ++key)
+	{
+		if (!(table.frequencies[key] > 0.0)) { return key; }
+	}
+	return -1;
+}
+
+int SessionTuning::unmappedKeyCount() const
+{
+	const Table& table = m_tables[m_front.load(std::memory_order_acquire)];
+	int count = 0;
+	for (int key = 0; key < TableSize; ++key)
+	{
+		if (!(table.frequencies[key] > 0.0)) { ++count; }
+	}
+	return count;
+}
+
+QString SessionTuning::unmappedTableError() const
+{
+	return QStringLiteral("the session tuning table has %1 unmapped key(s) "
+		"(first at key %2, frequency 0) - MTS-ESP needs a live frequency for "
+		"all 128 keys, so this table cannot be published and the master is "
+		"not armed; map every key (a keymap without unmapped entries) or "
+		"reset to 12-TET, then arm again")
+		.arg(unmappedKeyCount()).arg(firstUnmappedKey());
+}
+
 bool SessionTuning::setMtsMaster(bool enabled, QString* error)
 {
-	if (enabled && !mtsEspLibraryPresent())
+	if (!enabled)
+	{
+		MTS_DeregisterMaster();
+		m_masterEnabled = false;
+		return true;
+	}
+	// Checked before the library: a holed table is unpublishable even with
+	// libMTS.so installed, and the refusal writes nothing either way (a
+	// master armed earlier stays armed with the table it published).
+	if (firstUnmappedKey() >= 0)
+	{
+		if (error != nullptr) { *error = unmappedTableError(); }
+		return false;
+	}
+	if (!mtsEspLibraryPresent())
 	{
 		if (error != nullptr)
 		{
@@ -99,16 +144,14 @@ bool SessionTuning::setMtsMaster(bool enabled, QString* error)
 		}
 		return false;
 	}
-	if (enabled)
-	{
-		MTS_RegisterMaster();
-		m_masterEnabled = true;
-		publishToMtsEsp();
-		return true;
-	}
-	MTS_DeregisterMaster();
-	m_masterEnabled = false;
-	return true;
+	MTS_RegisterMaster();
+	m_masterEnabled = true;
+	if (publishToMtsEsp()) { return true; }
+	// A commit holed the table between the check above and the publish; the
+	// failed publish has already brought the master down, so success is
+	// never claimed for a table clients did not receive.
+	if (error != nullptr) { *error = unmappedTableError(); }
+	return false;
 }
 
 QJsonObject SessionTuning::mtsEspJson() const
@@ -118,25 +161,34 @@ QJsonObject SessionTuning::mtsEspJson() const
 	mts.insert(QStringLiteral("library"), present
 		? QStringLiteral("present") : QStringLiteral("absent"));
 	mts.insert(QStringLiteral("master_enabled"), present && m_masterEnabled);
+	mts.insert(QStringLiteral("unmapped_keys"), unmappedKeyCount());
 	mts.insert(QStringLiteral("clients"), present ? MTS_GetNumClients() : 0);
 	return mts;
 }
 
-void SessionTuning::publishToMtsEsp()
+bool SessionTuning::publishToMtsEsp()
 {
-	if (!m_masterEnabled || !mtsEspLibraryPresent()) { return; }
+	if (!m_masterEnabled || !mtsEspLibraryPresent()) { return false; }
 	const Table& table = m_tables[m_front.load(std::memory_order_acquire)];
 	for (int key = 0; key < TableSize; ++key)
 	{
 		// An unmapped key has no frequency to publish; MTS-ESP's master table
-		// wants 128 live values, so a table with holes is NOT published (the
-		// previously published one stands). mts.get_state shows the table as
-		// it is either way.
-		if (!(table.frequencies[key] > 0.0)) { return; }
+		// wants 128 live values, so a table with holes is NOT published. The
+		// master comes down with the failed publish: staying registered
+		// would leave clients on the previously published table while the
+		// state claims this one is published. mts.get_state shows the table
+		// and the unmapped count as they are either way.
+		if (!(table.frequencies[key] > 0.0))
+		{
+			MTS_DeregisterMaster();
+			m_masterEnabled = false;
+			return false;
+		}
 	}
 	MTS_SetNoteTunings(table.frequencies.data());
 	const QByteArray name = m_source.toUtf8();
 	MTS_SetScaleName(name.left(127).constData());
+	return true;
 }
 
 } // namespace lmms

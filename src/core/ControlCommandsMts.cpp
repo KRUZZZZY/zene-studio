@@ -101,6 +101,7 @@ QJsonObject fullState()
 	const QJsonObject mts = tuning->mtsEspJson();
 	state.insert(QStringLiteral("mts_library"), mts.value(QStringLiteral("library")));
 	state.insert(QStringLiteral("mts_master"), mts.value(QStringLiteral("master_enabled")));
+	state.insert(QStringLiteral("mts_unmapped_keys"), mts.value(QStringLiteral("unmapped_keys")));
 	state.insert(QStringLiteral("mts_clients"), mts.value(QStringLiteral("clients")));
 	return state;
 }
@@ -380,6 +381,7 @@ void registerMtsCommands(ControlRegistry& registry)
 			{QStringLiteral("frequencies"), arrayProperty()},
 			{QStringLiteral("mts_library"), stringProperty()},
 			{QStringLiteral("mts_master"), booleanProperty()},
+			{QStringLiteral("mts_unmapped_keys"), integerProperty(0, SessionTuning::TableSize)},
 			{QStringLiteral("mts_clients"), integerProperty(0, 4096)},
 		});
 		cmd.handler = [](const QJsonObject& args) { return getState(args); };
@@ -525,6 +527,7 @@ void registerMtsCommands(ControlRegistry& registry)
 			{QStringLiteral("active"), booleanProperty()},
 			{QStringLiteral("mts_library"), stringProperty()},
 			{QStringLiteral("mts_master"), booleanProperty()},
+			{QStringLiteral("mts_unmapped_keys"), integerProperty(0, SessionTuning::TableSize)},
 			{QStringLiteral("mts_clients"), integerProperty(0, 4096)},
 			{QStringLiteral("frequencies"), arrayProperty()},
 			{QStringLiteral("keymap"), stringProperty()},
