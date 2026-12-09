@@ -1,177 +1,136 @@
 FIXED
 
-# cluster new-p23-179: ModulationVoices::noteOn can write a reused slot
+# cluster new-p23-179: ModulationVoices::noteOn can write a reused slot (round 2)
 
-## Decision: REAL
+Round 1 was sent back: taking the slot as Writing made `find()` skip it, so a note-off arriving
+during a restart was discarded (and the restart resurrected the voice), a same-note note-on
+claimed a second slot (duplicate voice), the retry loop was unbounded, and the regression drove
+the helper seam instead of the public `noteOn` (restoring the unsafe `noteOn` still passed). This
+round redesigns slot ownership and rewrites the tests. All four points are addressed below and
+each is covered by a named deterministic test.
 
-- Before the fix, `src/core/ModulationVoices.cpp:46-56` (pre-fix lines): `noteOn()` called
-  `find(track, channel, key)`, and on a hit stored `startedAt` unconditionally:
-  `m_slots[existing].startedAt.store(seconds, relaxed)`. Nothing rechecked that the slot still
-  held that note at the store.
-- The slot word is `(poolGeneration << 2) | State` (`include/ModulationVoices.h`, `stateWord()`),
-  and within one pool generation a slot goes Live(G), `noteOff()` CAS to Free(G), `claim()` CAS to
-  Writing(G), `publish()` stores Live(G) - the same word again. So between `find()` and the store,
-  another worker can end the found note, and a second note can claim the same slot (claim scans from
-  slot 0) and publish its own `startedAt`; the delayed retrigger then overwrites that other note's
-  start time with its own stale `seconds`. The per-voice cycle of the second note then runs from
-  the wrong time. This is the same ABA shape the reader side already guards with the `claims`
-  seqlock counter (`beginRead`/`endRead`); the retrigger writer had no equivalent guard.
-- The regression test below reproduces exactly the bad interleaving deterministically through a
-  seam (see "Fix"): with the old logic the stale store lands on the reusing note, with the fix it
-  does not.
+## Decision: REAL (unchanged from round 1)
 
-## Fix (at the cause)
+- Pre-fix `noteOn()` (`src/core/ModulationVoices.cpp` pre-round-1 lines 46-56): `find()` then an
+  unconditional `startedAt` store. Within one pool generation a slot goes Live(G) -> Free(G) ->
+  Writing(G) -> Live(G): the same word again. A retrigger delayed between `find()` and its store
+  could overwrite a reusing note's start time.
+- Round 1's Writing-hold fixed that one write but broke two lifecycle interleavings (lost
+  note-off during the hold; duplicate voice from a same-note note-on during the hold), which the
+  round-1 RED runs below reproduce on the round-1 code.
 
-`noteOn()`'s retrigger is now taken under Writing ownership and revalidated there, and the sibling
-writer `noteOff()` uses the same validation before freeing:
+## Fix (round 2): Held state + end bit in the slot word, held-aware find, bounded attempts
 
-- `takeLive(slot, track, channel, key)` (`src/core/ModulationVoices.cpp:74-99`): loops on the slot
-  word while it is Live in the current pool generation and CASes the whole word Live(G) ->
-  Writing(G). While Writing, the fields cannot change under the holder: `claimable()`
-  (`ModulationVoices.cpp:119-129`) never takes a Writing slot, and `noteOff()` frees only a taken
-  Live slot. Under that ownership it rechecks the fields (`matches()`, `:67-72`): on a match the
-  caller holds the voice; on a mismatch (a same-generation reuse published the same Live word for
-  a different note) it restores Live(G) and returns no hold. Generation is re-read every iteration,
-  so a `clear()` between `find()` and the take retires the voice instead of restarting it.
-- `restartLive(hold, seconds)` (`:110-117`): stores `startedAt`, then `restoreLive()` (`:101-108`)
-  puts the slot back Live in the generation it was taken in (a clear that ran while held retires
-  it, exactly as in `publish()`). No reuse can intervene between validation and the store, because
-  the slot is Writing throughout.
-- `noteOn()` (`:43-65`): `find()` is now only a hint. On a failed take it decides again from
-  scratch (re-find, or claim a new slot and publish) instead of writing the found index. Each
-  retry follows another worker's completed free/claim/publish/state change.
-- `noteOff()` (`:176-188`): same sibling fix. It takes the found slot with `takeLive()` and frees
-  only on a validated hold; before, it CASed Live -> Free by slot index, which a completed reuse
-  (same Live word) would have satisfied for the wrong note.
-- `find()` now uses the shared `matches()` helper (`:38`); its behaviour is unchanged, and both of
-  its writers revalidate under `takeLive()`, so a relaxed field read that matches a reused slot is
-  refused there rather than acted on.
+State word layout (`include/ModulationVoices.h:119-165`): generation (29 bits) | end flag (bit 2,
+`endBit`) | kind (2 bits). Kinds: Free=0, Writing=1 (claim being filled by `publish()`), Live=2,
+**Held=3** (a live voice taken by `takeLive()` while revalidated/restarted/ended; fields stable
+because `claim()` never takes Held and only the holder's settle or a recorded end transitions it).
 
-Why not just recheck state before the store: a recheck narrows but does not close the window
-(free + re-claim + publish can still land between the recheck and the store, restoring the exact
-Live word). A `startedAt` CAS loop has the same hole when the reusing note's start happens to
-equal the old value. Writing ownership is the mechanism the pool already uses to make a slot's
-fields stable (`claim()`/`publish()`), so the restart joins that protocol instead of adding a new
-one.
+- `takeLive()` (`ModulationVoices.cpp:86-110`): CASes Live(G) -> Held(G, end=0) on the whole word,
+  then rechecks track/channel/key under Held (fields stable; the word alone repeats across a
+  same-generation reuse). Mismatch settles back to Live (or Free if ended meanwhile).
+- `settleHeld()` (`:114-135`): the holder's exit, CASing the exact Held word to Live or Free.
+  The end bit is read from the very word exchanged, so a note-off recorded during the hold cannot
+  slip between check and restore: the slot settles Free instead of resurrecting Live.
+- `requestHeldEnd()` (`:138-156`): a note-off that finds its voice Held records its end by CASing
+  Held(G,0) -> Held(G,1) on that same word (after checking the stable Held fields). Exactly one of
+  {holder settle, end record} wins the word; the loser reloads and re-decides. No lost note-off.
+- `find()` (`:30-41`) now also matches Held slots (stable fields, current generation) - never
+  Writing slots (fields being filled, unstable). So a concurrent same-note note-on sees the one
+  held voice instead of `find()==-1` + a duplicate claim.
+- `noteOn()` (`:51-79`) and `noteOff()` (`:229-248`): bounded loops, `UpdateAttempts = 4`
+  (`include/ModulationVoices.h:102`). Every retry follows a rival's completed transition. On
+  exhaustion `noteOn` drops its restart update **without claiming** (no duplicate; the rival's
+  settled voice stands) and `noteOff` returns. `takeLive()`/`settleHeld()` CAS loops are on a
+  single word, the established `claim()` pattern, each iteration reloading after a lost exchange.
+- `restartLive()` (`:162-172`): stores `startedAt` only under Held ownership, then settles; an
+  end recorded meanwhile frees the slot (the store is then residue a later `publish()` overwrites).
+- Siblings checked, unchanged because already safe under their protocols: `claim()`/`publish()`
+  (Writing owner only; `claimable()` at `:119-129` takes neither Writing nor Held),
+  `clear()` (generation bump only; settle uses the take's generation, retiring as `publish()`
+  did), `voice()`/`beginRead()` (refuses non-Live, so a Held voice is reported next block),
+  `activeCount()/dropped()` (Live-only count; drop counter only on claim failure in `publish()`).
+  The `find()` test hook (`ModulationVoices::setFindHitHookForTesting`, null in production) is
+  invoked from `find()` just before a hit returns, so a test can drive the reuse interleaving
+  inside the public `noteOn`'s own `find()`.
 
-Siblings checked, unchanged because already safe under their existing protocol:
+Audio-thread constraints: no allocation, lock, wait or log added; work per call is bounded
+(4 attempts × 64-slot scans worst case, a few single-word CAS loops); no control command added;
+the pool is runtime-only state (no saved-data change); generation width 30->29 bits is internal
+state only.
 
-- `publish()` (`:159-174`): only the `claim()` owner writes fields, into a Writing slot nobody
-  else can take; its unconditional stores are the owner half of that protocol.
-- `claim()` (`:131-157`): CASes the whole word and re-reads the generation after every failed
-  exchange; `claimable()` excludes Writing, which is what protects a held restart slot.
-- `clear()`: bumps only the pool generation; held/taken slots restore their own generation and
-  stay retired, as `publish()` already did. No writer waits for a clear.
-- `voice()`/`beginRead()`/`endRead()`: a reader refuses a Writing slot, so a held restart is
-  invisible for the few stores it lasts and reported whole next block; a reader spanning a
-  restart sees the same note's old or new `startedAt`, both belonging to that note (the retrigger
-  semantics the pool already had).
-- `activeCount()/dropped()`: read-only / claim-failure counter; during a restart hold the voice
-  briefly counts as being written, as it already did during `publish()`.
+## Regression tests (`tests/src/core/InstrumentRoutingTest.cpp`)
 
-Audio-thread constraints: the fix adds one CAS loop on an existing atomic word and one extra
-state store per retrigger/note-off. Nothing allocates, frees, locks, waits (retries only follow
-another worker's completed change) or logs; no control command is added; the pool is runtime-only
-state, so saved projects are unaffected and no limit changed for any caller.
+1. `aRetriggerAcrossAReuseOfItsSlotDoesNotRewriteTheNewVoice` (~line 415): drives the **public**
+   `noteOn(7,0,60,99.0)`; the find-hit hook (`reuseSlotOnFindHit`, one-shot, clears itself first)
+   frees the found note and re-claims its slot for note 9 (1,62,2.0) inside that call's own
+   `find()`. Asserts the hook ran, note 9 keeps startedAt 2.0 in the found slot, note 7 is voiced
+   in another slot at 99.0, `activeCount()==2`. Restoring the original unsafe `noteOn` body
+   (helpers and hook retained) fails this test at the startedAt compare (control run below).
+2. `aNoteOffWhileARestartHoldsItsVoiceEndsIt` (~line 449): holds the voice through the same
+   `takeLive` public `noteOn` uses, calls public `noteOff`, then `restartLive` must settle Free:
+   `voice()==false`, `activeCount()==0`, slot reusable.
+3. `aSameNoteNoteOnWhileARestartHoldsItsVoiceDoesNotDuplicateIt` (~line 466): holds the voice,
+   calls public same-note `noteOn(...,99.0)` in the window; it must still find the one held slot
+   (no second claim), the holder settles at 3.0, `activeCount()==1`, one `noteOff` reaches 0.
 
-Commits:
-
-1. `bb970f1f6e` `test(new-p23-179): a take/restore/restart seam for ModulationVoices retrigger (no behaviour change)`:
-   `noteOn()`'s retrigger was split into `takeLive()`/`restoreLive()`/`restartLive()` with the old
-   unconditional-store logic, so the fix patch can be reversed without removing the seam.
-2. The fix, the regression test, and this report (this commit).
-
-## Regression test
-
-`tests/src/core/InstrumentRoutingTest.cpp`,
-`InstrumentRoutingTest::aRetriggerAcrossAReuseOfItsSlotDoesNotRewriteTheNewVoice`.
-Deterministic, single thread, no sleeps or timing; it drives the interleaving through the seam
-(`InstrumentRoutingTest` is a friend, as for the existing `beginRead`/`endRead` test):
-
-1. `noteOn(7,0,60,1.0)` is live; `find()` returns its slot (the delayed retrigger's first half).
-2. `noteOff(7,0,60)`, then `noteOn(9,1,62,2.0)`; assert note 9 is live in the same slot at 2.0.
-3. The delayed retrigger resumes: `takeLive(found,7,0,60)` must not take the slot,
-   `restartLive(...,99.0)` must not rewrite note 9 (still track 9, key 62, startedAt 2.0).
-4. The public `noteOn(7,0,60,99.0)` then voices the old note in a different slot at 99.0, note 9
-   untouched, `activeCount()==2`.
-5. Fresh pool: `takeLive()` succeeds, then while the restart holds the slot `noteOff(7,0,60)` must
-   not free it and `noteOn(9,1,62,2.0)` must take a different slot; `restartLive(held,3.0)` leaves
-   note 7 at 3.0 and note 9 at 2.0, `activeCount()==2`.
-
-The normal retrigger path (same voice restarted, pool exhaustion at 64 dropping 3, `clear()`)
-remains covered by the existing `voicePoolIsFixed` test, which passes unchanged; the new test
-adds the reuse paths above.
-
-## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p23-179.r1/logs)
+## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p23-179.r2/logs)
 
 | Step | Command | EXIT |
 |---|---|---|
-| Seam build | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-01-seam.log 2>&1` | 0 |
-| Seam test (no behaviour change) | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-01-seam.log 2>&1` (from `build/tests`) | 0 |
-| RED build (test added, seam still unconditional) | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-02-red.log 2>&1` | 0 |
-| RED test | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-02-red.log 2>&1` | 8 (`FAIL! aRetriggerAcrossAReuseOfItsSlotDoesNotRewriteTheNewVoice() 'stale.slot < 0' returned FALSE`; Totals 26 passed, 1 failed) |
-| GREEN build | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-03-green.log 2>&1` | 0 |
-| GREEN test | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-03-green.log 2>&1` | 0 |
-| Family build | `cmake --build build --target zene InstrumentRoutingTest ModulationLayerValueTest ModulationLayerTest ModulationAudioViewTest ModulationLayerProjectRoundTripTest ModulationRateTest -j4 > logs/build-04-family.log 2>&1` | 0 |
-| Family tests | `ctest -R 'Modulation\|InstrumentRouting' --output-on-failure > logs/test-05-family.log 2>&1` | 0 (100% tests passed out of 6; an earlier run `test-04-family.log` EXIT=8 was only the not-yet-built family binaries, `InstrumentRoutingTest` itself passed there) |
-| 4b make patch + reverse | `git diff -- src/core/ModulationVoices.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
-| 4b build without fix | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-06-revert.log 2>&1` | 0 |
-| 4b test without fix | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-06-revert.log 2>&1` | 8 (same `FAIL! ... 'stale.slot < 0' returned FALSE`, Loc `InstrumentRoutingTest.cpp(408)`; Totals 26 passed, 1 failed) |
+| Hook seam build/test (no behaviour change) | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-01-seam.log` ; `ctest -R InstrumentRoutingTest > logs/test-01-seam.log` | 0 / 0 |
+| RED build (tests on round-1 code) | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-02-red.log` | 0 |
+| RED test | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-02-red.log` | 8 (test 2 FAIL `!voices.voice(found, &v)` at `InstrumentRoutingTest.cpp:459`; test 3 FAIL compare at `:475`; test 1 passed on round-1 logic; Totals 27 passed, 2 failed) |
+| Surgical control build (original unsafe `noteOn` body restored, helpers/hook kept; temporary, reverted with `git checkout`) | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-03-control.log` | 0 |
+| Surgical control test | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-03-control.log` | 8 (test 1 FAIL startedAt compare at `:438` - stale 99.0 overwrote the reusing note; Totals 26 passed, 3 failed) |
+| GREEN build | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-04-green.log` | 0 |
+| GREEN test | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-04-green.log` | 0 |
+| Family build/test | `build-05-family.log` / `test-05-family.log` (`Modulation\|InstrumentRouting`, 6 tests) | 0 / 0 |
+| Gates (first) | `feature_check.py > logs/gates-01.log` | 1 (FAIL complexity: `settleHeld` CCN 11) |
+| CCN refactor + rebuild/test | extracted `validIndex`/`settleTarget` helpers; `build-09-green2.log` / `test-09-green2.log` | 0 / 0 |
+| Gates (final) | `feature_check.py > logs/gates-02.log` | 0 (all PASS, `RESULT: PASS`) |
+| 4b reverse | `git diff -- include/ModulationVoices.h src/core/ModulationVoices.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
+| 4b build/test without fix | `build-10-revert.log` / `test-10-revert.log` | 0 / 8 (tests 2 and 3 FAIL as in RED; Totals 27 passed, 2 failed) |
 | 4b re-apply | `git apply logs/fix.patch` | 0 |
-| 4b build with fix | `cmake --build build --target zene InstrumentRoutingTest -j4 > logs/build-07-reapply.log 2>&1` | 0 |
-| 4b test with fix | `ctest -R InstrumentRoutingTest --output-on-failure > logs/test-07-reapply.log 2>&1` | 0 |
-| Final family build | `cmake --build build --target zene InstrumentRoutingTest ModulationLayerValueTest ModulationLayerTest ModulationAudioViewTest ModulationLayerProjectRoundTripTest ModulationRateTest -j4 > logs/build-08-family.log 2>&1` | 0 |
-| Final family tests | `ctest -R 'Modulation\|InstrumentRouting' --output-on-failure > logs/test-08-family.log 2>&1` | 0 |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-179 > logs/gates-01.log 2>&1` | 0 (all PASS, `RESULT: PASS`) |
+| 4b build + family test with fix | `build-11-family.log` / `test-11-family.log` | 0 / 0 |
 
-Note: the first family ctest run (`logs/test-04-family.log`, EXIT=8) ran before those five
-Modulation binaries existed in this build tree (`Unable to find executable` x5); they were built
-(`build-04-family.log`) and the family then passed (`test-05-family.log`).
+Round-1 commits remain on the branch history (seam `bb970f1f6e`, round-1 fix `3e827b1e20`); round 2
+adds the hook seam commit `2ed15730c` and this round's fix+tests+report commit.
 
 ## Other findings (not fixed here)
 
-- Concurrent note-ons for the *same* `(track, channel, key)` from two threads could still race in
-  `find()`/`claim()` (both miss, both claim different slots). That predates this fix - the old
-  find-then-claim path had the same window for a brand-new note - and the pool's callers serialize
-  one track's event stream (`ModulationLayerPublisher::voiceChanged` from
-  `InstrumentTrack::processOutEvent`), while workers of different tracks are exactly the
-  cross-note reuse this fix closes. Local TSan does not run on this box (per the run brief), so
-  the memory-order argument is reasoned from the CAS/Writing-ownership protocol, not observed
-  under a race detector.
-- For the same serialized-per-track reason, a `noteOff` that arrives while a restart of the same
-  note holds its slot sees Writing and does not free it, just as a `noteOff` arriving during
-  `publish()` already did not find the voice. Not changed here.
+- A note-on for a note whose first publish is still Writing (being filled by a rival) can still
+  duplicate, as it could before round 1: `find()` cannot match unstable Writing fields, and
+  waiting is not allowed on the audio thread. Pre-existing; same-track event streams are the
+  serialization the pool relies on for same-note ordering. Noted, not changed.
+- Under extreme contention (rivals completing transitions on every attempt) a restart update or
+  note-off can be dropped after `UpdateAttempts` - the bounded alternative to rescanning forever
+  on an audio worker. Each dropped attempt implies a rival completed work, so this needs
+  sustained same-slot churn to trigger.
+- Local TSan does not run on this box (per the run brief); the ordering argument is reasoned from
+  the single-word CAS protocol (holder settle vs end record), not observed under a race detector.
 
 ## Self-check
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-179`
-(`logs/submit-01.log`) gave EXIT=0: PASS commits on the branch, PASS working tree clean, PASS
-report, PASS tests added or changed, PASS gates; its five ASK items are answered here from the
-evidence above. The ALREADY-FIXED/FALSE-POSITIVE item is not applicable: the verdict is REAL /
-FIXED, shown by the red runs below.
+`submit_check.py` result is recorded in the log table on re-run (see `logs/submit-*.log`); its ASK
+items are answered here with evidence:
 
-- Red without the fix, green with it: yes, twice - the initial RED run (`logs/test-02-red.log`,
-  EXIT=8) and the 4b reversal (`logs/test-06-revert.log`, EXIT=8, same FAIL line) against
-  `logs/test-07-reapply.log` EXIT=0. The reversal used `git diff -- src/core/ModulationVoices.cpp`
-  only, because the seam commit `bb970f1f6e` landed first with no behaviour change.
-- Deterministic: yes. Single thread, injected timestamps (1.0/2.0/99.0/3.0), no sleeps, no real
-  racing; the interleavings are driven through the `takeLive`/`restartLive` seam between the
-  `find()` hint and the `startedAt` store.
-- At the cause and complete: the cause was the unconditional store after `find()`. The fix
-  validates under Writing ownership in `takeLive()` and makes `noteOn()` re-decide on failure;
-  the sibling writer `noteOff()` was given the same validation (it had the same ABA window,
-  freeing by slot index). `publish()`/`claim()` were checked and are safe by the same Writing
-  protocol; `clear()` and the reader seqlock interact as described above. Header
-  (`include/ModulationVoices.h`) and implementation changed together (seam commit), and every
-  named target including the header was rebuilt (`zene` plus the six family tests).
-- No collateral damage: runtime-only voice pool; no saved data, project format, limit or
-  caller-visible behaviour changes outside the stale-write and stale-free windows. The pool-full
-  drop count, retrigger-in-place, generation retirement on `clear()`, and reader refusal of
-  Writing slots are unchanged, and `voicePoolIsFixed` plus the five Modulation family tests pass
-  (`logs/test-08-family.log`, EXIT=0).
-- Realtime/undo/commands: no allocation, lock, wait or log added on the audio path; no control
-  command added; nothing undoable is touched.
-- Registration/gates: no new product file; `include/ModulationVoices.h` and
-  `src/core/ModulationVoices.cpp` are already fork sources, so no `upstream-modifications.txt`
-  entry is needed; the gates pass (`logs/gates-01.log`, EXIT=0, complexity and file-length PASS
-  with no new items).
+- Fails without product change, passes with it: yes - 4b above (EXIT=8 without, 0 with), plus the
+  surgical unsafe-`noteOn` control (EXIT=8, test 1 fails at the stale-write compare) proving the
+  rewritten test drives the public `noteOn` and catches its original unsafe body.
+- Deterministic: yes - single thread, no sleeps/timing/races; interleavings driven by the
+  find-hit hook inside public `noteOn` (test 1) and by holding through `takeLive` while calling
+  public `noteOff`/`noteOn` (tests 2-3); timestamps injected (1.0/2.0/99.0/3.0).
+- At the cause and complete: cause was the unvalidated store after `find()`; validation now
+  happens under Held ownership with the end bit making note-off-during-hold atomic with the
+  holder's settle; `find()` matching Held removes the duplicate-claim path; `noteOff` sibling
+  fixed with the same take/settle/record protocol; `publish`/`claim`/`clear`/readers checked
+  above. Header+cpp changed together; named includer targets rebuilt.
+- No collateral damage: runtime-only pool, no saved-data/format change, no new caller-visible
+  limits (the attempt bound only drops an update under sustained rival transitions, documented
+  above); normal retrigger, pool exhaustion/dropped count and clear semantics unchanged and
+  covered by the passing family tests.
+- ALREADY-FIXED/FALSE-POSITIVE item: not applicable - verdict is REAL/FIXED.
+- Realtime/undo/commands: bounded, nonblocking, no alloc/lock/log added; no control command; no
+  registration change needed (both product files already fork sources); gates PASS
+  (`logs/gates-02.log`, EXIT=0).
