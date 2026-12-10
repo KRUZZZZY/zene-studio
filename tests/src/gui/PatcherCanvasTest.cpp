@@ -78,6 +78,18 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! Whether an explanation someone reads stays in words: no C++ scope qualifier and none of the engine's implementation
+//! names. A persistent note that reads like a debugger line ("EffectChain::rebuildRoutingGraph") is the defect.
+bool explainsWithoutCodeNames(const QString& text)
+{
+	const QStringList leaked{QStringLiteral("::"), QStringLiteral("EffectChain"), QStringLiteral("rebuildRoutingGraph")};
+	for (const QString& token : leaked)
+	{
+		if (text.contains(token)) { return false; }
+	}
+	return true;
+}
+
 } // namespace
 
 class PatcherCanvasTest : public QObject
@@ -352,6 +364,28 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);  // one undo step takes the device back
 		canvas()->refresh();
 		QCOMPARE(canvas()->graph().nodes.size(), 3);
+	}
+
+	//! The read-only explanation under the canvas is a sentence for the person reading it: it says why the cables cannot
+	//! be changed without naming an implementation detail of the engine (the note used to read "so there is no wiring to
+	//! replace: ... such a chain keeps its plain effect loop (EffectChain::rebuildRoutingGraph)").
+	void theExplanationNamesNoImplementationDetail()
+	{
+		freshChain(0);  // no devices: nothing to route, so the note has a reason to give
+		const PatcherGraph& graph = canvas()->graph();
+		QVERIFY(!graph.editable);
+		QVERIFY2(!graph.reason.isEmpty(), "a chain whose cables cannot be changed says why");
+		auto* note = m_window->findChild<QLabel*>(QStringLiteral("patcherNote"));
+		QVERIFY(note != nullptr);
+		qInfo("canvas note: %s", qPrintable(note->text()));  // the sentence the person sees, on the record
+		QVERIFY2(note->text().contains(graph.reason), qPrintable(note->text()));
+		QVERIFY2(explainsWithoutCodeNames(note->text()), qPrintable(note->text()));
+
+		// The same explanation reaches the agent surface, so it stays free of implementation names there too.
+		const QString reason = state().value(QStringLiteral("editable")).toObject().value(QStringLiteral("reason")).toString();
+		QVERIFY2(explainsWithoutCodeNames(reason), qPrintable(reason));
+		const QString agentNote = state().value(QStringLiteral("note")).toString();
+		QVERIFY2(explainsWithoutCodeNames(agentNote), qPrintable(agentNote));
 	}
 
 	//! Remove takes the selected device out of the chain (plugin.unload), one undo step.
