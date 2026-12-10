@@ -226,8 +226,12 @@ void printMasteringReport( const MasteringJob& job )
 		QStringList issues;
 		if( !report.lufsPass )
 		{
-			issues << QStringLiteral( "loudness %1 off target" )
-				.arg( report.lufsResidual, 0, 'f', 2 );
+			// A residual that is not a reading (a signal shorter than one gating
+			// block has no integrated loudness) is said so, never printed as a
+			// fabricated offset.
+			issues << ( std::isfinite( report.lufsResidual )
+				? QStringLiteral( "loudness %1 off target" ).arg( report.lufsResidual, 0, 'f', 2 )
+				: QStringLiteral( "loudness not measurable" ) );
 		}
 		if( !report.truePeakPass )
 		{

@@ -444,9 +444,11 @@ MasteringCandidateReport MasteringJob::measureCandidate(const MasteringCandidate
 	report.ceilingDbtp = candidate.target.ceilingDbtp;
 	report.metrics = MasteringChain::measure(frames, m_sampleRate);
 
+	// The residual is only a reading when the loudness is: an unavailable
+	// loudness leaves it non-finite, which the report writes as null.
+	report.lufsResidual = report.metrics.integratedLufs - candidate.target.integratedLufs;
 	if (std::isfinite(report.metrics.integratedLufs))
 	{
-		report.lufsResidual = report.metrics.integratedLufs - candidate.target.integratedLufs;
 		report.lufsPass = std::fabs(report.lufsResidual) <= candidate.target.toleranceLu;
 		report.shortTermWarn = std::isfinite(report.metrics.shortTermMaxLufs)
 			&& report.metrics.shortTermMaxLufs > candidate.target.integratedLufs + ShortTermFlagLu;
@@ -524,8 +526,11 @@ bool MasteringJob::masterCandidate(int index, QString* error)
 		return false;
 	}
 	MasteringCandidateReport report = measureCandidate(candidate, delivered);
-	if (!std::isfinite(report.metrics.integratedLufs)
-		|| !std::isfinite(report.metrics.truePeakDbtp))
+	// A valid signal shorter than one 400 ms gating block has a measurable
+	// peak but no integrated loudness. That reading is unavailable, not a
+	// failure: the report carries it as null and the candidate is delivered.
+	// Only a signal with no measurable peak at all (silence) is refused.
+	if (!std::isfinite(report.metrics.truePeakDbtp))
 	{
 		QFile::remove(outputFile);
 		*error = QStringLiteral("candidate %1 produced no measurable signal")

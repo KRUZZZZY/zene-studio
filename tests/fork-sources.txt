@@ -2965,6 +2965,10 @@ tests/src/core/Lv2StateTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
+# cluster new-p14-160: a valid render shorter than the 400 ms gating block is a
+# delivered candidate with an unavailable (null) loudness, not a failed run.
+tests/src/core/MasteringShortSourceTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-160.md
 # cluster 4056 (BUG 8): the mastering undo reports a removal or write-back it could not
 # complete, instead of answering "undone" over the files it left on disk.
 tests/src/core/MasteringUndoFailureTest.cpp

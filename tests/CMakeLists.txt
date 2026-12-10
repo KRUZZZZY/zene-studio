@@ -548,6 +548,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/LufsMeterTest.cpp
 	src/core/MasteringTest.cpp
 	src/core/MasteringTestSourceMix.cpp
+	# A render shorter than the meter's 400 ms gating block: a valid candidate
+	# with an unavailable loudness must be delivered, not dropped.
+	src/core/MasteringShortSourceTest.cpp
 	# cluster 4056 (BUG 8): a mastering undo that could not remove or write back a
 	# file reports it instead of answering "undone" over files that are still
 	# there. The refusal is a permission bit, so it is deterministic.
@@ -4759,7 +4762,7 @@ target_compile_definitions(DrumRackPanelTest PRIVATE
 # MasteringTest drives a real Engine and the project render path, so it needs a
 # Qt platform plugin even though the test itself is guiless (same reason as
 # PluginScanCacheTest above).
-set_tests_properties(MasteringTest PROPERTIES
+set_tests_properties(MasteringTest MasteringShortSourceTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # RevisionTimelineTest drives a real Engine and the `revisions.*` group through
 # the registry, writes real project documents and - where the machine has git -
