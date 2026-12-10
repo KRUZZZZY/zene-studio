@@ -385,6 +385,11 @@ src/core/ControlPathRulesTest.cpp
 	# record.arm_track writes a take outside the project journal: feed a real
 	# interleaved block, then prove control.undo refuses and names the retained file.
 	src/core/ControlRecordingRoutesTest.cpp
+	# cluster new-p23-19: record.route_source without 'source' must change the
+	# current tap (or refuse a field that tap cannot take), not report success
+	# while dropping 'channel'/'tap'/'side'. Its own file because
+	# ControlRecordingRoutesTest.cpp is at the file-length ratchet's ceiling.
+	src/core/RecordRouteSourceTest.cpp
 	# cluster new-p12-63-port: record.retro_capture_to_take's default path names
 	# its own take - two default takes, an explicit file, a refused write and
 	# exhaustion, all through the registry on a real engine. Its own file because
@@ -9461,6 +9466,11 @@ set_tests_properties(ControlVerbInverseTest PROPERTIES
 # The recording route command test starts the recorder and checks its typed
 # undo refusal; it needs a Qt platform even though it opens no window.
 set_tests_properties(ControlRecordingRoutesTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p23-19: the route_source partial-update test drives the registry
+# on a real Engine and its undo stack; it needs a Qt platform even though it
+# opens no window.
+set_tests_properties(RecordRouteSourceTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The sample.* first slice (#706) bakes real SampleClip buffers on a real
 # Engine and undoes them through control.undo, which wants a real Qt platform
