@@ -49,6 +49,7 @@
 #include "Engine.h"
 #include "LaunchBindings.h"
 #include "MidiEvent.h"
+#include "SessionScheduler.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -146,6 +147,43 @@ QJsonObject storedControl(int controller, int channel)
 		}
 	}
 	return {};
+}
+
+//! The phase the audio thread last published for @a track (the atomic column state, cluster new-p8-141).
+SlotPhase publishedPhase(int track)
+{
+	return Engine::getSong()->sessionScheduler().columnState(track).phase;
+}
+
+//! Scheduler commands the audio thread has consumed (an atomic, any-thread counter).
+std::uint64_t schedulerProcessed()
+{
+	return Engine::getSong()->sessionScheduler().processedCommands();
+}
+
+//! The session clock tick after the last audio period (read back as the next period's start marker).
+tick_t schedulerPosition()
+{
+	return Engine::getSong()->sessionScheduler().positionTicks();
+}
+
+/*! A one-track grid whose only cell is a MIDI clip launched in @a mode (quantisation none), with
+ *  note 60 on channel 0 bound to that cell, and the controller connected. False on any failed step. */
+bool prepareHeldSlot(const QString& mode)
+{
+	Song* song = Engine::getSong();
+	if (song == nullptr) { return false; }
+	song->clearProject();
+	if (Track::create(Track::Type::Instrument, song) == nullptr) { return false; }
+	if (Track::create(Track::Type::Pattern, song) == nullptr) { return false; }
+	if (!run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 1}, {QStringLiteral("scenes"), 1}}).ok) { return false; }
+	if (!run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+		{QStringLiteral("type"), QStringLiteral("midi")}, {QStringLiteral("pattern"), 0},
+		{QStringLiteral("mode"), mode}, {QStringLiteral("quantisation"), QStringLiteral("none")}}).ok) { return false; }
+	LaunchBindings::setCommandBindings({});
+	LaunchBindings::setBindings(QJsonArray{QJsonObject{{QStringLiteral("key"), 60}, {QStringLiteral("channel"), 0},
+		{QStringLiteral("action"), QStringLiteral("slot")}, {QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}});
+	return LaunchBindings::connect(QString(), QString()) != nullptr;
 }
 
 } // namespace
@@ -521,6 +559,51 @@ private slots:
 		}
 		bindings->processInEvent(noteOff(0, 60));
 		bindings->drainPending();
+	}
+
+	//! Cluster new-p8-141: a Gate cell pressed, then reconfigured to Trigger/Bar while its note is
+	//! held, still stops on the release - the press's mode governs (SessionScheduler stores the
+	//! press's mode/quantisation and a later Release uses what was stored). Synchronisation is on
+	//! the scheduler's published counters/column state (QTRY), never on a fixed sleep.
+	void aGateReleaseStopsEvenAfterTheSlotBecomesTrigger()
+	{
+		QVERIFY(prepareHeldSlot(QStringLiteral("gate")));
+		LaunchBindings* bindings = LaunchBindings::instance();
+		QVERIFY(bindings != nullptr);
+		bindings->applyNote(LaunchNote{0, 60, true});
+		QTRY_VERIFY(publishedPhase(0) == SlotPhase::Playing);
+
+		// The reconfiguration the finding describes: mode and quantisation change under the held note.
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("trigger")}, {QStringLiteral("quantisation"), QStringLiteral("bar")}}).ok);
+		const auto before = schedulerProcessed();
+		bindings->applyNote(LaunchNote{0, 60, false});
+		QTRY_VERIFY(schedulerProcessed() > before);  // the release command was drained
+		QTRY_VERIFY(publishedPhase(0) == SlotPhase::Idle);  // Gate/none at press: the release stops it at once
+	}
+
+	//! Cluster new-p8-141, the other direction: a Trigger cell pressed, then reconfigured to
+	//! Gate while its note is held, keeps playing on the release - Trigger ignores its release,
+	//! and the changed-to Gate must not stop it. The negative is synchronised on the drained
+	//! release plus the next period's clock advance (publishColumns runs at a period's end).
+	void aTriggerReleaseIsIgnoredEvenAfterTheSlotBecomesGate()
+	{
+		QVERIFY(prepareHeldSlot(QStringLiteral("trigger")));
+		LaunchBindings* bindings = LaunchBindings::instance();
+		QVERIFY(bindings != nullptr);
+		bindings->applyNote(LaunchNote{0, 60, true});
+		QTRY_VERIFY(publishedPhase(0) == SlotPhase::Playing);
+
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")}, {QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		const auto before = schedulerProcessed();
+		bindings->applyNote(LaunchNote{0, 60, false});
+		QTRY_VERIFY(schedulerProcessed() > before);  // the release command was drained
+		const tick_t drainedAt = schedulerPosition();
+		QTRY_VERIFY(schedulerPosition() > drainedAt);  // a later period began, so that period published its columns
+		QCOMPARE(publishedPhase(0), SlotPhase::Playing);
+		QVERIFY(run(QStringLiteral("session.stop_all")).ok);
+		QTRY_VERIFY(publishedPhase(0) == SlotPhase::Idle);
 	}
 
 	//! Criterion 1 + A16: the trigger is not a project edit, and the commands are classified in the
