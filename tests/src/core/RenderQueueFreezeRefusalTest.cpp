@@ -161,6 +161,77 @@ private slots:
 		QCOMPARE(region->getClips().size(), 1);
 	}
 
+	//! new-p23-20: a mute changed after the queue-time fingerprint check but before the landing
+	//! is applied must be the state undo restores. The applying hook runs after
+	//! RenderQueue::applyFinishedBounce has validated the target and published
+	//! "applying", so the queued snapshot is stale at exactly this point.
+	void bounceLandUndoRestoresTheApplyTimeMute()
+	{
+		Engine::getSong()->clearProject();
+		Engine::projectJournal()->clearJournal();
+		Track* source = Track::create(Track::Type::Instrument, Engine::getSong());
+		source->createClip(TimePos(0));
+		const QString id = control::trackIdOf(source);
+		const ControlResult accepted = run(QStringLiteral("render.queue_bounce"), {
+			{QStringLiteral("operation"), QStringLiteral("bounce_land")}, {QStringLiteral("track"), id},
+			{QStringLiteral("out"), QDir(m_dir.path()).filePath(QStringLiteral("land.wav"))}});
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		const int jobId = accepted.result.value(QStringLiteral("job")).toInt();
+		bool toggled = false;
+		const QMetaObject::Connection hook = connect(&TaskCenter::instance(), &TaskCenter::changed, this,
+			[jobId, source, &toggled] {
+				const RenderJob* job = RenderQueue::instance().job(jobId);
+				if (toggled || job == nullptr || job->phase != QLatin1String("applying")) { return; }
+				source->setMuted(true);
+				toggled = true;
+			});
+		const QJsonObject done = waitForJob(jobId);
+		disconnect(hook);
+		QVERIFY(toggled);
+		QCOMPARE(done.value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+		QVERIFY(source->isMuted());
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY2(source->isMuted(), "undo must restore the apply-time mute, not the queued snapshot");
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QVERIFY(source->isMuted());
+	}
+
+	//! new-p23-20 sibling: range_bounce captures every source mute at queue time in
+	//! makeRangeLanding. A mute changed in the applying window must be what its undo
+	//! restores for that source.
+	void rangeBounceUndoRestoresTheApplyTimeMute()
+	{
+		Engine::getSong()->clearProject();
+		Engine::projectJournal()->clearJournal();
+		Track* a = Track::create(Track::Type::Instrument, Engine::getSong());
+		a->createClip(TimePos(0));
+		Track* b = Track::create(Track::Type::Instrument, Engine::getSong());
+		b->createClip(TimePos(0));
+		QVERIFY(run(QStringLiteral("range.set"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 192},
+			{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(a), control::trackIdOf(b)}}}).ok);
+		const ControlResult accepted = run(QStringLiteral("render.queue_bounce"), {
+			{QStringLiteral("operation"), QStringLiteral("range_bounce")},
+			{QStringLiteral("out"), QDir(m_dir.path()).filePath(QStringLiteral("range.wav"))}});
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		const int jobId = accepted.result.value(QStringLiteral("job")).toInt();
+		bool toggled = false;
+		const QMetaObject::Connection hook = connect(&TaskCenter::instance(), &TaskCenter::changed, this,
+			[jobId, b, &toggled] {
+				const RenderJob* job = RenderQueue::instance().job(jobId);
+				if (toggled || job == nullptr || job->phase != QLatin1String("applying")) { return; }
+				b->setMuted(true);
+				toggled = true;
+			});
+		const QJsonObject done = waitForJob(jobId);
+		disconnect(hook);
+		QVERIFY(toggled);
+		QCOMPARE(done.value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+		QVERIFY(a->isMuted() && b->isMuted());
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(!a->isMuted());
+		QVERIFY2(b->isMuted(), "undo must restore b's apply-time mute, not the queued snapshot");
+	}
+
 	//! new-p14-51 sibling: freeze.tracks installs every take of a batch in one journal edit. When the LAST take
 	//! cannot be opened, the batch fails before the first track is frozen, so no rolled-back freeze waits on the
 	//! redo stack (the next control.redo would freeze the tracks of a batch that reported failure).

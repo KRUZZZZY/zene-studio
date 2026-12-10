@@ -58,7 +58,6 @@ struct Target
 {
 	int id = -1;
 	QByteArray fingerprint;
-	bool wasMuted = false;
 };
 
 struct BounceContext
@@ -203,7 +202,12 @@ QJsonObject applyBounceLand(const std::shared_ptr<BounceContext>& context,
 	const QString sourceId = context->sourceId;
 	const QString name = context->sourceName + QObject::tr(" (bounce)");
 	const tick_t at = context->range.start;
-	const bool wasMuted = context->targets.front().wasMuted;
+	// new-p23-20: the mute undo restores is the one live at apply time, not the queued
+	// snapshot. targetStillMatches runs before this, so any change during the render
+	// itself already refused the job; a change in the applying window after that check
+	// must still be honoured, exactly as the synchronous bounce.land reads it after
+	// its render (ControlCommandsBounceLand.cpp).
+	const bool wasMuted = source->isMuted();
 	auto landed = std::make_shared<int>(-1);
 	Track* made = control::landAudioTrack(name, path, at, -1);
 	if (made == nullptr)
@@ -274,7 +278,10 @@ std::shared_ptr<RangeLanding> makeRangeLanding(const BounceContext& context, con
 	for (const Target& target : context.targets)
 	{
 		landing->sourceIds.push_back(target.id);
-		landing->muted.push_back(target.wasMuted);
+		// new-p23-20: the per-source mute undo restores is the live one at apply
+		// time, not the queued snapshot (see applyBounceLand).
+		Track* live = currentTrack(target.id);
+		landing->muted.push_back(live != nullptr ? live->isMuted() : false);
 	}
 	return landing;
 }
@@ -430,7 +437,7 @@ ControlResult captureOperationState(const std::shared_ptr<BounceContext>& contex
 	context->sourceId = control::trackIdOf(first);
 	context->sourceName = first->name();
 	context->sourceIndex = trackIndexIn(Engine::getSong(), first);
-	for (Track* track : tracks) { context->targets.push_back({track->id(), {}, track->isMuted()}); }
+	for (Track* track : tracks) { context->targets.push_back({track->id(), {}}); }
 	return ControlResult::success();
 }
 
