@@ -4070,6 +4070,9 @@ tests/threads-target-windows-configure.py
 tests/cmake-threads-scope.sh
 # Train 29: also holds NoteCanvas::mousePressEvent at CCN <= 10 (red before lookup extraction).
 tests/complexity-regression-check.py
+# cluster testfix-NoteCanvasComplexityGate (2026-12-01): holds the gate's missing-tool branch, which
+# must report 77 (a skip) instead of a failure; red before the gate exited 77.
+tests/complexity-gate-missing-tool-check.py
 # cluster ci-3eb9bda8aa6785a3 (2026-11): the MinGW64 PPA signing key is committed and pinned with signed-by=
 # instead of fetched from a network keyserver at run time; the regression checks the script, verifies the real
 # Launchpad-signed InRelease fixture with gpgv, and carries two keyring fixtures plus its report (fork-NEW).
