@@ -132,6 +132,14 @@ The first line is machine-readable and is *the same object a client would have r
 line `src/core/main.cpp` prints, unchanged: **main.cpp is not modified by this fix** (so no ledger entry
 and no divergence in inherited code).
 
+Both lines `ControlServer` owns — this one and the stale-socket notice of §2 — are written to stderr with
+`fprintf`/`fwrite` and flushed, **not** through `qWarning`. Qt's logging is configurable: `QT_LOGGING_RULES`,
+a `qtlogging.ini`, an installed message handler or journald redirection each drop or divert a warning, and
+a dropped refusal is indistinguishable from a refusal that never happened — a launcher then sees "nothing was
+refused" while the instance exits 1, and the stale socket it replaced goes unannounced. The lines are
+byte-identical to the `qWarning` shape they replaced, including the `control socket: ` prefix, so every
+existing reader keeps working.
+
 ## 4. The two sibling defects from the same report
 
 **(a) A reply larger than the socket buffer was TRUNCATED and the client dropped.** `writeAll()` returned a
