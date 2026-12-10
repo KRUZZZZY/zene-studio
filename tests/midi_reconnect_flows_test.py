@@ -29,6 +29,7 @@ Usage: python3 midi_reconnect_flows_test.py   (exit 0 only when all pass)
 import os
 import sys
 import tempfile
+import importlib.util
 from types import SimpleNamespace
 
 import midi_reconnect_flows as flows
@@ -280,9 +281,13 @@ def mode_switch_forbidden_before_fence_is_caught():
 class RecordingProbe:
     def __init__(self):
         self.sent = []
+        self.names = []
 
     def send_notes(self, count, velocity=100):
         self.sent.append((count, velocity))
+
+    def rename(self, name):
+        self.names.append(name)
 
 
 def probe_stamp_case(request, expected_sent, expected_file):
@@ -310,13 +315,57 @@ def probe_parses_velocity_stamps():
                  "%s; %s" % (stamped_evidence, legacy_evidence))
 
 
+def holder_allocation_handles_intervening_clients():
+    spec = importlib.util.spec_from_file_location(
+        "control_midi_reconnect", os.path.join(os.path.dirname(__file__),
+                                               "control-midi-reconnect.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    allocated = []
+    addresses = iter(("130:0", "132:0"))
+    promoted = []
+
+    def start(_index):
+        holder = SimpleNamespace(address=next(addresses))
+        holder.rename = lambda name: promoted.append((holder.address, name)) or True
+        allocated.append(holder)
+        return holder
+
+    holder = module.start_distinct_replug("130:0", start)
+    exhausted = module.start_distinct_replug("130:0", lambda _index: None)
+    immediate = SimpleNamespace(address="133:0", rename=lambda name: name == flows.CONTROLLER)
+    first = module.start_distinct_replug("130:0", lambda _index: immediate)
+    failed = SimpleNamespace(address="134:0", rename=lambda _name: False)
+    rename_failed = module.start_distinct_replug("130:0", lambda _index: failed)
+    return check("replug retains an old-address candidate and promotes a different one",
+                 len(allocated) == 2 and holder is allocated[1] and exhausted is None
+                 and first is immediate and rename_failed is None
+                 and promoted == [("132:0", flows.CONTROLLER)],
+                 "allocated=%r holder=%r exhausted=%r" % (allocated, holder, exhausted))
+
+
+def probe_renames_candidate():
+    with tempfile.TemporaryDirectory(prefix="midi-reconnect-rename-") as tmp:
+        rename_file = os.path.join(tmp, "rename")
+        with open(rename_file, "w") as handle:
+            handle.write(flows.CONTROLLER)
+        probe = RecordingProbe()
+        probe_module.serve(probe, None, 0.2, rename_file)
+        with open(rename_file) as handle:
+            answer = handle.read()
+    return check("probe promotes the candidate exactly once",
+                 probe.names == [flows.CONTROLLER] and answer == "done",
+                 "names=%r answer=%r" % (probe.names, answer))
+
+
 def main():
     results = [delayed_delivery_passes(), immediate_delivery_passes(),
                long_delay_still_arrives(),
                forbidden_before_delayed_fence_is_caught(),
                mode_switch_clean_passes(),
                mode_switch_forbidden_before_fence_is_caught(),
-               probe_parses_velocity_stamps()]
+               probe_parses_velocity_stamps(),
+               holder_allocation_handles_intervening_clients(), probe_renames_candidate()]
     print("=== %s ===" % ("PASS" if all(results) else "FAIL"))
     return 0 if all(results) else 1
 

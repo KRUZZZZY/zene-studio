@@ -2713,6 +2713,8 @@ tests/mcp_stdio_session.py
 # source_port and drift_bound_ms - and fails on an unmarked socket-only claim about either field.
 tests/midi-clock-docs-gate.py
 tests/midi-input-support-doc-check.py
+# MIDI reconnect train repair: reserve a distinct replacement address under
+# concurrent ALSA allocation, with deterministic candidate and protocol checks.
 tests/midi_reconnect_flows.py
 tests/midi_reconnect_flows_test.py
 tests/midi_reconnect_probe.py
