@@ -2713,6 +2713,7 @@ tests/midi-clock-docs-gate.py
 tests/midi-input-support-doc-check.py
 tests/midi_reconnect_flows.py
 tests/midi_reconnect_probe.py
+tests/mmpz-containers-preserved.py
 tests/mmpz-v2-container-refusal.py
 tests/neuralamp-wav-run-sample-rate-warning.py
 # Q050-014 (R-instruments-11 / -26 / R-ui-19): the docs-truth gate that keeps format loading apart
