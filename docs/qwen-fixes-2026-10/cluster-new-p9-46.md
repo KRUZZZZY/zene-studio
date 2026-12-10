@@ -163,6 +163,29 @@ builds from the worktree root, tests from `build/tests`.
   complexity (no new item), file-length (no new item). The changed files
   are already-over-500-line files on the base, and the gate reports no
   new item for them.
+- **Sibling midi commands, one by one** (the completion check's ASK;
+  registrations verified by search this session, and none of their files
+  is in this change — `git diff --name-only 8e48d6bd35 HEAD` lists only
+  the product file, the test file and this report):
+  - `midi.retro_capture_status` — the fixed command
+    (`src/core/ControlCommandsMidi.cpp:215,252-262,287-289`).
+  - `midi.retro_capture_to_clip` — same file (`:402`); its length comes
+    from `clipLengthFor`, already 64-bit and capped (`:346-361`, sole
+    caller `:468`), and its pre-existing extreme-window slot passes.
+    Its writer `window_start`/`window_end` fields are the separate
+    Other finding below.
+  - `midi.retro_capture_arm` — same file (`:164`); sets the arm flag and
+    config key only, no tick arithmetic and no ring read (`:186-208`).
+  - `midi.clients_list` (`src/core/ControlCommandsMidiReconnect.cpp:196`),
+    `midi.reconnect_status` (same file `:130`),
+    `midi.device_list` (`src/core/ControlCommandsSettings.cpp:407`),
+    `midi.learn_toggle` (same file `:452`),
+    `midi.reconnect_arm` (`src/core/ControlCommandsMidiReconnectEdit.cpp:63`)
+    and `midi.reconnect_set` (same file `:209`) are registered in files
+    this change does not touch; none takes a tick window or a clip
+    length, none calls `clipLengthFor`, and none reads the retro ring,
+    so the status-span overflow cannot reach them and none needed a
+    matching change.
 - **Verdict type**: FIXED, not ALREADY-FIXED or FALSE-POSITIVE, so the
   check's fifth ASK does not apply. The one already-fixed half
   (`clipLengthFor`, `src/core/ControlCommandsMidi.cpp:346-361`) is cited
@@ -171,8 +194,11 @@ builds from the worktree root, tests from `build/tests`.
 - **Completion check** (`submit_check.py`): first run before committing
   (`submit-check-1.log`, EXIT 1) failed only the commit/clean-tree items
   and listed five ASK items; the first four are answered by the bullets
-  above and the fifth by the bullet above it. The post-commit rerun is
-  recorded in the run's log folder (`submit-check-2.log`).
+  above and the fifth by the bullet above it. The post-commit rerun
+  (`submit-check-2.log`, EXIT 0) PASSes every row — commits, clean tree,
+  report, tests added/changed, gates — and added the sibling-commands
+  ASK answered by the bullet above; the rerun after that answer is in
+  the run's log folder (`submit-check-3.log`).
 
 ## Other findings
 
