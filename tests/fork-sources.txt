@@ -4394,3 +4394,5 @@ docs/qwen-fixes-2026-10/cluster-gui-1201-session-c-browser-category-filter-v03-0
 tests/control-browser-search-rows.py
 include/BrowserFilterScroll.h
 src/gui/BrowserFilterScroll.cpp
+tests/control_socket_path_logging.py
+docs/qwen-fixes-2026-10/cluster-testfix-ControlSocketPathSafety.md
