@@ -50,6 +50,16 @@ VideoReference& VideoReference::instance()
 namespace
 {
 
+//! The highest frame rate a video can have: far above any real one, and low enough that the int frame
+//! arithmetic of timecode() stays in range.
+constexpr double MaxFrameRate = 10000.0;
+
+//! @a fps when it is a rate a video can have; 0 (unknown) for a negative, non-finite or absurd one.
+double knownFrameRate(double fps)
+{
+	return std::isfinite(fps) && fps > 0.0 && fps <= MaxFrameRate ? fps : 0.0;
+}
+
 //! The highest n among ids "video<n>" in @a clips (0 when none).
 int highestClipNumber(const QVector<VideoAttachment>& clips)
 {
@@ -139,7 +149,8 @@ tick_t VideoReference::tickAt(double seconds) const
 
 QString VideoReference::timecode(double seconds, double fps)
 {
-	const double rate = fps > 0.0 ? fps : 25.0;
+	const double known = knownFrameRate(fps);
+	const double rate = known > 0.0 ? known : 25.0;  // unknown rate: 25
 	const double magnitude = std::abs(seconds);
 	const auto whole = static_cast<long long>(std::floor(magnitude + 1e-9));
 	const int frame = std::clamp(static_cast<int>(std::floor((magnitude - static_cast<double>(whole)) * rate + 1e-6)), 0,
@@ -176,7 +187,7 @@ VideoAttachment readAttachmentAttributes(const QDomElement& element)
 	VideoAttachment video;
 	video.path = element.attribute(QStringLiteral("path"));
 	video.offset = std::max(0, element.attribute(QStringLiteral("offset")).toInt());
-	video.fps = element.attribute(QStringLiteral("fps")).toDouble();
+	video.fps = knownFrameRate(element.attribute(QStringLiteral("fps")).toDouble());
 	bool durationOk = false;
 	const double duration = element.attribute(QStringLiteral("duration")).toDouble(&durationOk);
 	if (durationOk && std::isfinite(duration) && duration >= 0.0)
