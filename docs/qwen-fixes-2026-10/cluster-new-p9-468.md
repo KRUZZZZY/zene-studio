@@ -74,6 +74,8 @@ original file stays under the 500-code-line ratchet: 488 code lines after the sp
   a fourth run EXIT=0, all PASS again (`logs/feature-check4.log`).
 
 ## Self-check
+- ALREADY-FIXED/FALSE-POSITIVE evidence item: not applicable - the verdict is FIXED (first line above),
+  backed by the red/green proof below, not by a no-change claim.
 - Verdict backed by evidence: base code at `src/core/TaskCenter.cpp:54-66` only moved on first use; the
   four new tests fail on that code (EXIT=4) and pass with the fix (EXIT=0), by the 4b reverse/apply proof above.
 - Regression test deterministic: semaphore/FIFO synchronisation and a bounded event-processing loop; no
