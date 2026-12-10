@@ -1561,6 +1561,90 @@ private slots:
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
+	/*! BUG new-p21-130: the card's Actions button menu is a heap child of the button, unlike the card's
+	 *  right-click menu which is let go of before it runs - one of its own entries (Remove) retires the
+	 *  card, taking the button and the menu with it while the menu's own event loop still runs. */
+	void theActionsMenuIsNotTheButtonsChild()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		QVERIFY(!loadAnEffect(channel).isEmpty());
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		DeviceCard* card = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(card != nullptr);
+		auto* actions = card->findChild<QToolButton*>(QStringLiteral("deviceActions"));
+		QVERIFY(actions != nullptr && actions->menu() != nullptr);
+
+		bool opened = false;
+		QWidget* host = nullptr;
+		QTimer::singleShot(0, card, [&opened, &host] {
+			if (QMenu* menu = visibleMenu())
+			{
+				opened = true;
+				host = menu->parentWidget();
+				menu->close();
+			}
+		});
+		actions->showMenu();
+		QVERIFY2(opened, "the Actions button did not open its menu");
+		QVERIFY2(host != actions && host != card,
+			"the Actions menu is a child of its button/card: a card retired by the menu's own Remove entry takes the menu with it");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*! BUG new-p21-130: choosing Remove in the card's own Actions menu retires the card while that
+	 *  menu's event loop still runs - the menu must survive the card (detached, as the right-click
+	 *  menu is), or the executing popup and its button are destroyed underneath it. */
+	void removingADeviceFromTheActionsMenuDoesNotDestroyTheMenu()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		QVERIFY(!loadAnEffect(channel).isEmpty());
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		DeviceCard* card = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(card != nullptr);
+		auto* actions = card->findChild<QToolButton*>(QStringLiteral("deviceActions"));
+		QVERIFY(actions != nullptr && actions->menu() != nullptr);
+		const QPointer<DeviceCard> retired = card;
+
+		bool chosen = false;
+		QWidget* host = nullptr;
+		// Evidence shot (inert unless ZENE_UI_SHOT_DIR is set, as in InstrumentSetupUiTest): the open
+		// Actions menu itself, grabbed while it executes, before Remove is chosen from it.
+		const QString shotDir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
+		QTimer::singleShot(0, card, [&chosen, &host, &shotDir] {
+			QMenu* menu = visibleMenu();
+			if (menu == nullptr) { return; }
+			host = menu->parentWidget();
+			if (!shotDir.isEmpty()) { menu->grab().save(shotDir + QStringLiteral("/device-actions-menu.png")); }
+			if (QAction* remove = menuAction(menu, {QStringLiteral("Remove")}))
+			{
+				chosen = true;
+				remove->trigger();
+			}
+			menu->close();
+		});
+		actions->showMenu();
+		QCoreApplication::processEvents();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		if (!shotDir.isEmpty()) { panel.grab().save(shotDir + QStringLiteral("/device-panel-after-remove.png")); }
+		QVERIFY2(chosen, "the Actions menu offered no Remove entry");
+		QVERIFY2(host != actions && host != card,
+			"the Actions menu is a child of its button/card: the card the menu removes takes the executing menu with it");
+		QVERIFY2(retired.isNull(), "the card of the removed device is still there");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
 	/*! BUG new-p17-49: an "Open Editor" that opens nothing must say why - the failed plugin.editor_open
 	 *  was discarded, and the built-in dialog is a fallback that can fail too, so the user was left with
 	 *  no window and no word. The card reports the command's own reason. */
