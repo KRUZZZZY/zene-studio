@@ -114,8 +114,8 @@ QString tableMechanism(const QString& what)
 		"active flag and the source string (the stated cap: 128 reals + <= 256 chars), "
 		"nothing else - is recorded into __transaction BEFORE any buffer flips; "
 		"control.undo runs the recorded engine step that replays exactly that state "
-		"(the same stack Ctrl+Z unwinds), the transaction names mts.set_tuning with the "
-		"same args as the inverse command for callers that replay records, and "
+		"(the same stack Ctrl+Z unwinds), the transaction names control.undo as the "
+		"inverse command so replay also restores the master and build metadata, and "
 		"mts.get_state reads the table back").arg(what);
 }
 
@@ -167,7 +167,7 @@ ControlResult tableMutation(const QJsonObject& before, const QString& mechanism,
 			SessionTuning::instance()->setMtsMaster(masterAfter, &ignored);
 		});
 	const QJsonObject transaction = transactionPayload(before,
-		QStringLiteral("mts.set_tuning"), before, true, mechanism);
+		QStringLiteral("control.undo"), QJsonObject(), true, mechanism);
 	return ControlResult::success(withTransaction(
 		SessionTuning::instance()->stateJson(), transaction));
 }

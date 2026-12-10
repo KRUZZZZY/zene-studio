@@ -1759,6 +1759,14 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 			"mts_master still claims publication after a holed table replaced "
 			"the published one");
 
+		const ControlResult records = run(QStringLiteral("control.transactions"));
+		QVERIFY(records.ok);
+		const QJsonArray transactions = records.result.value(QStringLiteral("transactions")).toArray();
+		QVERIFY(!transactions.isEmpty());
+		const QJsonObject inverse = transactions.last().toObject().value(QStringLiteral("inverse")).toObject();
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+		QVERIFY(inverse.value(QStringLiteral("args")).toObject().isEmpty());
+
 		REV_UNDO_OR_FAIL();
 		QCOMPARE(unmappedKeyCount(), 0);
 		QVERIFY2(masterArmed(),
