@@ -107,22 +107,49 @@ comparison against a literal already used at Support.cpp:248 - no new API).
 
 ## Self-check
 
-- Red/green: without the product fix the new case FAILS (4b revert: direct EXIT=1
-  test-4.log, ctest EXIT=8 test-4b.log, `Actual "in-process"` at line 299); with it,
-  PASSES (test-5.log EXIT=0; direct Totals: 5 passed, test-3b.log).
-- Deterministic: the only synchronisation is condition-based `QTRY_*_WITH_TIMEOUT` waits
-  on surface answers (live pid, then `plugin_reports == separate-process-exited`), the
-  same pattern `killAndCount` already uses in this file; no sleeps, no wall-clock
-  assertions, no new skip.
-- Cause and completeness: exit-state recognition added at the single mapping site
-  (`modeOf`); grep shows it is the only raw-string-to-mode mapping. `hostedDeviceState`
-  already handled the state and is unchanged.
-- Collateral: no schema, command, state name, persisted value or project format touched;
-  `changed` semantics unchanged (verified in both steps of the test); crash-loop refusal
-  order in `handleSetMode` untouched (an exited device at the bound is still refused for
-  separate-process before `modeOf` is consulted).
-- Registration: no new files. `ControlCommandsOutOfProcessEdit.cpp` is already listed in
-  `tests/fork-sources.txt:1894`; the test file is pre-existing. Gates PASS (gates-1.log).
+Answers to the submit check's ASK items, in its order:
+
+1. *Fails without the fix, passes with it (exit codes).* With only the product change
+   reverted (`git apply -R fix.patch`, 4b): direct run EXIT=1 (test-4.log) and
+   `ctest -R OutOfProcessHostClientLoopTest` EXIT=8 (test-4b.log), both
+   `Actual "in-process" / Expected "separate-process"` at
+   OutOfProcessHostClientLoopTest.cpp:299. With the fix reapplied: `ctest -R
+   OutOfProcessHost` EXIT=0 (test-5.log, 2/2 tests) and direct Totals: 5 passed,
+   0 failed, 0 skipped (test-3b.log).
+2. *Deterministic (seam/injected values).* The seam is the real client process plus
+   condition-based synchronisation, the pattern this file's `killAndCount` already
+   uses: SIGKILL the client, then `QTRY_*_WITH_TIMEOUT` waits on surface answers -
+   live pid appears, pid gone, `plugin_reports == separate-process-exited`, crash
+   count >= 1. No sleeps, no fixed delays, no wall-clock assertions;
+   `HostTracker::resetAll()` brackets the case so no earlier case's counts can refuse
+   a step.
+3. *At the cause, complete, siblings checked.* The single raw-string-to-mode mapping
+   is `modeOf` (Edit.cpp:78-85); every caller is in `handleSetMode` (`mode_before`
+   Edit.cpp:184,199; `mode_after` Edit.cpp:200; transaction `before.mode` Edit.cpp:210
+   and fallback Edit.cpp:215-218) and all are fixed by the one change. Siblings
+   `hostedDeviceState`/`hostedDeviceJson` (Support.cpp:247-248, 256ff) already map
+   the exited state and are unchanged; `oop.restart`/`reset_crashes`/`list_families`
+   do not use `modeOf` (grep evidence in the Verdict section). The fix reads the
+   plugin's own per-device report, not family crash history - consistent with
+   cluster 4860's rule.
+4. *No collateral damage.* No command, schema, state name, persisted value or project
+   format changed (diff: one string comparison in `modeOf` + comment, Edit.cpp:73-85);
+   old projects load identically because nothing stored is read differently - the
+   `separateprocess` attribute is untouched. `changed` semantics verified unchanged
+   in both test steps (still-separate -> false, separate->in-process -> true);
+   crash-loop refusal order in `handleSetMode` (Edit.cpp:160-171, read before
+   `modeOf` at Edit.cpp:184) is untouched, so a device at the
+   bound is refused exactly as before. No new limit or check was added, so no
+   legitimate caller can exceed one. Realtime: control-thread only, nothing new on
+   the audio thread; undo stays the one existing irreversible record.
+5. *ALREADY-FIXED / FALSE-POSITIVE evidence.* Not applicable - the verdict is FIXED.
+   The defect was present in the pre-fix code cited above (Edit.cpp pre-fix 73-78
+   falling through to `in-process` for `separate-process-exited`, produced at
+   ZynAddSubFx.cpp:498-500), and the RED evidence in item 1 shows it on this branch.
+
+Registration: no new files. `ControlCommandsOutOfProcessEdit.cpp` is already listed in
+`tests/fork-sources.txt:1894`; the test file is pre-existing. Gates PASS (gates-1.log,
+EXIT=0, all eight PASS).
 
 ## Other findings
 
