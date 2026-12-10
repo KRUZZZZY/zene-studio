@@ -4373,3 +4373,4 @@ docs/qwen-fixes-2026-10/cluster-2252.md
 # launcher sets LMMS_STEM_OFFLINE=1 over an empty model store, so the not-ready warning it saw is the
 # documented offline refusal, not a defect (fork-NEW doc, no product change).
 docs/qwen-fixes-2026-10/cluster-gui-1202-session-split-a-stereo-sample-to-stems-a-4a2f1a27cf19.md
+tests/src/gui/ArrangerKeysNavigatorTestParts1.h
