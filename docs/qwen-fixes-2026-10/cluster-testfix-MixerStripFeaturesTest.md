@@ -46,7 +46,7 @@ QDEBUG : MixerStripFeaturesTest::theStripMenuSetsThatStripsMeterMode() EXPERIMEN
 FAIL!  : MixerStripFeaturesTest::theStripMenuSetsThatStripsMeterMode() 'std::abs(20.f * std::log10(strip(1)->fader()->getPeak_L()) + 18.f) < 0.2f' returned FALSE. ()
 ```
 
-Three silence periods (1,536 frames at the default period) move the settled needle by half a dB, more than
+Three silence periods move the settled needle by half a dB, more than
 the 0.2 dB the case allows; in the bar the loop itself stretches, so the periods land inside the feeding as
 well as after it.
 
