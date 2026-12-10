@@ -25,7 +25,9 @@
 
 #include <QtTest>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "AudioEngine.h"
@@ -793,6 +795,47 @@ private slots:
 		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
 		registry->invoke(QStringLiteral("midi.retro_capture_arm"),
 			QJsonObject{{QStringLiteral("armed"), false}});
+	}
+
+	//! The status span across opposite tick_t extremes does not wrap negative.
+	//! `newest - oldest` in tick_t (int32) overflows signed when the window
+	//! holds INT32_MIN and INT32_MAX - a retained window can, after a
+	//! transport jump, since the ring keeps the most recent events at
+	//! whatever tick the producer stamped them. The span is computed in
+	//! 64 bits: ticks_span saturates at MaxSongLength (its declared
+	//! resultSchema maximum, the same cap clipLengthFor applies), and
+	//! seconds_span is derived from the full 64-bit span, so it stays
+	//! positive and correct instead of going negative with the wrap.
+	void statusSpanAcrossExtremeTicksDoesNotWrapNegative()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
+		QVERIFY(registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), true}}).ok);
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i)
+		{
+			capture.capture(MidiEvent(MidiControlChange, 0, 7, 100),
+				std::numeric_limits<tick_t>::min());
+		}
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100),
+			std::numeric_limits<tick_t>::max());
+
+		const ControlResult status = registry->invoke(QStringLiteral("midi.retro_capture_status"));
+		registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), false}});
+
+		QVERIFY2(status.ok, qPrintable(status.errorMessage));
+		QCOMPARE(status.result.value(QStringLiteral("ticks_span")).toInt(),
+			static_cast<int>(MaxSongLength));
+		const double spanTicks = static_cast<double>(
+			static_cast<std::int64_t>(std::numeric_limits<tick_t>::max())
+			- static_cast<std::int64_t>(std::numeric_limits<tick_t>::min()));
+		const double expectedSeconds = TimePos::ticksToMilliseconds(
+			spanTicks, Engine::getSong()->getTempo()) / 1000.0;
+		const double actualSeconds = status.result.value(QStringLiteral("seconds_span")).toDouble();
+		QVERIFY2(actualSeconds > 0.0, "seconds_span went negative with the wrapped span");
+		QVERIFY2(std::abs(actualSeconds - expectedSeconds) < 0.01,
+			"seconds_span does not match the full 64-bit tick span");
 	}
 
 	//! An unmatched note remains held through the capture edge, even when no

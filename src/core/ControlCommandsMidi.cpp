@@ -249,7 +249,17 @@ void registerMidiRetroCaptureStatus(ControlRegistry& registry)
 		{
 			windowBounds(snapshot.events, &oldest, &newest);
 		}
-		const tick_t span = snapshot.events.empty() ? 0 : newest - oldest;
+		// The span in 64 bits: newest-oldest in tick_t (int32) overflows
+		// signed for a window holding ticks near opposite extremes (the
+		// ALSA sequencer stamps its own queue tick, not a song position).
+		// ticks_span then saturates at MaxSongLength, this schema's
+		// maximum (the same cap clipLengthFor applies); seconds_span
+		// below is derived from the full 64-bit span.
+		const std::int64_t span64 = snapshot.events.empty() ? 0 :
+			std::max<std::int64_t>(0,
+				static_cast<std::int64_t>(newest) - oldest);
+		const tick_t span = static_cast<tick_t>(
+			std::min<std::int64_t>(span64, MaxSongLength));
 		// A span read against the CURRENT tempo: the honest approximation, because
 		// the window can straddle a tempo change and the ring stores ticks, not
 		// seconds (docs/MIDI-RETRO-CAPTURE.md 3.5).
@@ -276,7 +286,7 @@ void registerMidiRetroCaptureStatus(ControlRegistry& registry)
 			static_cast<double>(client != nullptr ? client->outputQueueOverflowCount() : 0));
 		result.insert(QStringLiteral("ticks_span"), span);
 		result.insert(QStringLiteral("seconds_span"),
-			TimePos::ticksToMilliseconds(span, tempo) / 1000.0);
+			TimePos::ticksToMilliseconds(static_cast<double>(span64), tempo) / 1000.0);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
