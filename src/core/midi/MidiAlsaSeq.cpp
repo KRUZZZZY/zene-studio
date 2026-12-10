@@ -215,6 +215,22 @@ MidiAlsaSeq::MidiAlsaSeq() :
 	if( pipe( m_pipe ) == -1 )
 	{
 		qCritical( "MidiAlsaSeq: pipe failed: %s", strerror( errno ) );
+		// No worker will ever run, so release everything acquired above, like
+		// the other partial-startup failures: stop the port-list timer and the
+		// tempo connection before they can touch the closed handle, then
+		// stop/free the started queue and close the sequencer. The factory
+		// already drops a client that is not running.
+		m_pipe[0] = m_pipe[1] = -1;
+		m_portListUpdateTimer.stop();
+		disconnect( Engine::getSong(), SIGNAL(tempoChanged(lmms::bpm_t)),
+				this, SLOT(changeQueueTempo(lmms::bpm_t)) );
+		snd_seq_stop_queue( m_seqHandle, m_queueID, nullptr );
+		snd_seq_free_queue( m_seqHandle, m_queueID );
+		snd_seq_close( m_seqHandle );
+		m_queueID = -1;
+		m_seqHandle = nullptr;
+		m_readablePorts.clear();
+		m_writablePorts.clear();
 		return;
 	}
 	// Cluster 5129: the write end is written from the audio path (processOutEvent), so it must never block.
@@ -232,7 +248,7 @@ MidiAlsaSeq::MidiAlsaSeq(PipeOnlyForTesting) :
 	m_quit(false),
 	m_portListUpdateTimer(this)
 {
-	if (pipe(m_pipe) == -1) { return; }
+	if (pipe(m_pipe) == -1) { m_pipe[0] = m_pipe[1] = -1; return; }
 	for (const int fd : m_pipe)
 	{
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);

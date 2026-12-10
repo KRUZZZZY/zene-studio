@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <mutex>
 #include <poll.h>
+#include <sys/resource.h>
 #include <thread>
 #include <unistd.h>
 
@@ -49,6 +50,8 @@ std::atomic<int> g_queueResult{1};
 std::atomic<int> g_nextPort{10};
 std::atomic<int> g_lastPort{-1};
 std::atomic<int> g_closeCalls{0};
+std::atomic<int> g_freeQueueCalls{0};
+std::atomic<int> g_queueStopCalls{0};
 std::atomic<int> g_notesOut{0};
 std::atomic<int> g_notesOffOut{0};
 std::atomic<bool> g_workerRunningAtClose{false};
@@ -58,6 +61,16 @@ auto fakeHandle()
 {
 	static int storage = 0;
 	return reinterpret_cast<snd_seq_t*>(&storage);
+}
+
+int lowestFreeFd()
+{
+	for (int fd = 0; fd < 4096; ++fd)
+	{
+		errno = 0;
+		if (::fcntl(fd, F_GETFD) == -1 && errno == EBADF) { return fd; }
+	}
+	return -1;
 }
 
 void resetSequencer()
@@ -70,6 +83,8 @@ void resetSequencer()
 	g_nextPort = 10;
 	g_lastPort = -1;
 	g_closeCalls = 0;
+	g_freeQueueCalls = 0;
+	g_queueStopCalls = 0;
 	g_notesOut = 0;
 	g_notesOffOut = 0;
 	g_workerRunningAtClose = false;
@@ -113,9 +128,13 @@ int snd_seq_close(snd_seq_t*)
 
 int snd_seq_set_client_name(snd_seq_t*, const char*) { return 0; }
 int snd_seq_alloc_queue(snd_seq_t*) { return g_queueResult.load(); }
-int snd_seq_free_queue(snd_seq_t*, int) { return 0; }
+int snd_seq_free_queue(snd_seq_t*, int) { ++g_freeQueueCalls; return 0; }
 int snd_seq_set_queue_tempo(snd_seq_t*, int, snd_seq_queue_tempo_t*) { return 0; }
-int snd_seq_control_queue(snd_seq_t*, int, int, int, snd_seq_event_t*) { return 0; }
+int snd_seq_control_queue(snd_seq_t*, int, int type, int, snd_seq_event_t*)
+{
+	if (type == SND_SEQ_EVENT_STOP) { ++g_queueStopCalls; }
+	return 0;
+}
 int snd_seq_get_queue_timer(snd_seq_t*, int, snd_seq_queue_timer_t*) { return -ENOENT; }
 int snd_seq_set_queue_timer(snd_seq_t*, int, snd_seq_queue_timer_t*) { return 0; }
 int snd_seq_drain_output(snd_seq_t*) { return 0; }
@@ -300,6 +319,44 @@ private slots:
 			client.stopInput();
 		}
 		QCOMPARE(g_closeCalls.load(), closes);
+	}
+
+	//! Cluster new-p14-177: pipe() failing after the sequencer opened (fd exhaustion)
+	//! must release what was acquired during construction, like every other partial
+	//! startup above, instead of leaving a live handle and started queue behind a
+	//! worker that was never started. Deterministic exhaustion: the soft
+	//! RLIMIT_NOFILE is set to the lowest free descriptor after Engine::init, so the
+	//! constructor's next descriptor allocation - the wake pipe, the fake sequencer
+	//! allocating none - must fail with EMFILE. No thread is started and nothing
+	//! sleeps; the counters are read inside the client's scope, so a release
+	//! deferred to the destructor (the old behaviour) fails these checks.
+	void pipeCreationFailureReleasesSequencer()
+	{
+		lmms::Engine::init(true);
+		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+		const int lowestFree = lowestFreeFd();
+		QVERIFY(lowestFree > 2);
+		rlimit saved{};
+		QVERIFY(::getrlimit(RLIMIT_NOFILE, &saved) == 0);
+		rlimit limited = saved;
+		limited.rlim_cur = static_cast<rlim_t>(lowestFree);
+		QVERIFY(::setrlimit(RLIMIT_NOFILE, &limited) == 0);
+		auto limitGuard = qScopeGuard([saved] { ::setrlimit(RLIMIT_NOFILE, &saved); });
+		{
+			lmms::MidiAlsaSeq client;
+			QVERIFY(!client.isRunning());
+			QCOMPARE(g_queueStopCalls.load(), 1);
+			QCOMPARE(g_freeQueueCalls.load(), 1);
+			QCOMPARE(g_closeCalls.load(), 1);
+			client.stopInput();
+			client.stopInput();
+			QCOMPARE(g_queueStopCalls.load(), 1);
+			QCOMPARE(g_freeQueueCalls.load(), 1);
+			QCOMPARE(g_closeCalls.load(), 1);
+		}
+		QCOMPARE(g_queueStopCalls.load(), 1);
+		QCOMPARE(g_freeQueueCalls.load(), 1);
+		QCOMPARE(g_closeCalls.load(), 1);
 	}
 
 	//! Input after the stop reaches nobody, and the dispatch in flight is waited for.
