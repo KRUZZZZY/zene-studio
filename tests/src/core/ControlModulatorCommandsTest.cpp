@@ -80,6 +80,84 @@ const control::ReversibilityEntry* contractRow(const QString& id)
 	return control::ReversibilityTable::instance().lookup(id);
 }
 
+//! Release the layer's vector buffer, so a later refill to the cap cannot fit
+//! in it: the move in moveLayerStorage() then does not depend on the growth
+//! factor or on the capacity an earlier test left behind.
+void releaseLayerStorage()
+{
+	Engine::getSong()->modulationLayer().edit([](ModulationLayer& target, ModulationRuntime&) {
+		target = ModulationLayer{};
+		return true;
+	});
+}
+
+//! One nested edit that forces the layer's vector to reallocate: modulator 0
+//! (with its routes) is kept, the layer is cleared and refilled to the cap.
+//! The re-add of MaxModulators cannot fit in the small capacity left by
+//! releaseLayerStorage() + two modulators, whatever the growth factor.
+void moveLayerStorage()
+{
+	Engine::getSong()->modulationLayer().edit([](ModulationLayer& target, ModulationRuntime&) {
+		Modulator kept;
+		if (const Modulator* const first = target.modulator(0)) { kept = *first; }
+		target.clear();
+		target.insertModulator(0, kept);
+		for (int i = 1; i < ModulationLayer::MaxModulators; ++i)
+		{
+			Modulator filler;
+			filler.name = QStringLiteral("Filler %1").arg(i);
+			target.insertModulator(i, filler);
+		}
+		return true;
+	});
+}
+
+//! Two routes on modulator 0, driven for one block, so the layer captured
+//! bases that differ from the models' values: the next edit's restore writes
+//! the models back and emits dataChanged().
+bool prepareTwoBoundRoutes()
+{
+	releaseLayerStorage();
+	FloatModel* const gain = gainModel();
+	FloatModel* const pan = panModel();
+	if (gain == nullptr || pan == nullptr) { return false; }
+	gain->setValue(30.0f, false);
+	pan->setValue(0.0f, false);
+	if (!run(QStringLiteral("modulator.create"),
+		{{QStringLiteral("name"), QStringLiteral("Depth")}}).ok)
+	{
+		return false;
+	}
+	if (!run(QStringLiteral("modulator.target_set"),
+		targetArgs(QStringLiteral("modulator-0"), "Gain", 0.1)).ok)
+	{
+		return false;
+	}
+	if (!run(QStringLiteral("modulator.target_set"),
+		targetArgs(QStringLiteral("modulator-0"), "Panning", 0.1)).ok)
+	{
+		return false;
+	}
+	applyModulationBlock(runtime(), 0.25);
+	return valueOf(gain) != 30.0f;
+}
+
+//! Run @a command with a one-shot dataChanged() hook that edits the layer:
+//! the real reentrant path, no timer, thread or sleep.
+ControlResult runWithLayerMove(const QString& command, const QJsonObject& args)
+{
+	bool reentered = false;
+	const QMetaObject::Connection hook = QObject::connect(gainModel(), &Model::dataChanged,
+		gainModel(), [&reentered]() {
+			if (reentered) { return; }
+			reentered = true;
+			moveLayerStorage();
+		});
+	const ControlResult result = run(command, args);
+	QObject::disconnect(hook);
+	return result;
+}
+
 } // namespace
 
 
@@ -429,80 +507,45 @@ private slots:
 		QCOMPARE(layer().modulator(0)->source.triggerTrack, -1);
 	}
 
-	//! Cluster new-p21-33: the parameter write inside the restore emits
+	//! Cluster new-p9-49: the parameter write inside the edit's restore emits
 	//! dataChanged(); a slot connected to it may edit the layer itself, and the
-	//! layer's storage MOVES. The commands must report target_count from the
-	//! layer as it is after the edit, not from a pointer they captured before it.
-	//! One test for the depth_set and target_remove siblings. The two reentrant
-	//! inserts are placed so each one grows the layer vector exactly when it
-	//! runs (the suite leaves the layer's capacity at one, and the vector
-	//! doubles): the indices keep, the storage moves.
+	//! nested edit here CLEARS the layer and re-adds MaxModulators (keeping
+	//! modulator 0 and its routes), so the layer's vector is GUARANTEED to
+	//! reallocate. No Modulator* captured before the edit may be read after it:
+	//! every route command re-resolves the layer and treats a missing modulator
+	//! as zero routes. Covers the depth_set, per_sample_set and target_remove
+	//! siblings.
 	void routeCountIsReadFromAfterTheEditMovesTheLayer()
 	{
-		FloatModel* const gain = gainModel();
-		FloatModel* const pan = panModel();
-		QVERIFY(gain != nullptr && pan != nullptr);
-		gain->setValue(30.0f, false);
-		pan->setValue(0.0f, false);
-		QVERIFY(run(QStringLiteral("modulator.create"),
-			{{QStringLiteral("name"), QStringLiteral("Depth")}}).ok);
-		QVERIFY(run(QStringLiteral("modulator.create"),
-			{{QStringLiteral("name"), QStringLiteral("Filler")}}).ok);
-		QVERIFY(run(QStringLiteral("modulator.target_set"),
-			targetArgs(QStringLiteral("modulator-0"), "Gain", 0.1)).ok);
-		QVERIFY(run(QStringLiteral("modulator.target_set"),
-			targetArgs(QStringLiteral("modulator-0"), "Panning", 0.1)).ok);
-		// The parameters now differ from the bases the layer captured, so the
-		// restore inside the edit writes them back and emits dataChanged().
-		applyModulationBlock(runtime(), 0.25);
-		QVERIFY(valueOf(gain) != 30.0f);
-
-		// The first reentrant edit: one more modulator at the end.
-		bool reentered = false;
-		const QMetaObject::Connection first = QObject::connect(gain, &Model::dataChanged,
-			gain, [&reentered]() {
-				if (reentered) { return; }
-				reentered = true;
-				Engine::getSong()->modulationLayer().edit(
-					[](ModulationLayer& target, ModulationRuntime&) {
-						Modulator extra;
-						extra.name = QStringLiteral("Reentrant");
-						return target.insertModulator(target.modulatorCount(), extra);
-					});
-			});
-		const ControlResult depthSet = run(QStringLiteral("modulator.depth_set"),
-			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
-				{QStringLiteral("target"), 0}, {QStringLiteral("depth"), 0.4}});
-		QObject::disconnect(first);
-		QVERIFY2(depthSet.ok, qPrintable(depthSet.errorMessage));
-		// 0 if it read through the moved-from modulator, 2 for the two bound routes.
-		QCOMPARE(depthSet.result.value(QStringLiteral("target_count")).toInt(), 2);
-
-		// One more modulator, so the second reentrant insert grows the vector again.
-		QVERIFY(run(QStringLiteral("modulator.create"),
-			{{QStringLiteral("name"), QStringLiteral("Extra")}}).ok);
-		applyModulationBlock(runtime(), 0.25);
-		QVERIFY(valueOf(gain) != 30.0f);
-
-		bool reenteredAgain = false;
-		const QMetaObject::Connection second = QObject::connect(gain, &Model::dataChanged,
-			gain, [&reenteredAgain]() {
-				if (reenteredAgain) { return; }
-				reenteredAgain = true;
-				Engine::getSong()->modulationLayer().edit(
-					[](ModulationLayer& target, ModulationRuntime&) {
-						Modulator extra;
-						extra.name = QStringLiteral("ReentrantAgain");
-						return target.insertModulator(target.modulatorCount(), extra);
-					});
-			});
-		const ControlResult removed = run(QStringLiteral("modulator.target_remove"),
-			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
-				{QStringLiteral("target"), 0}});
-		QObject::disconnect(second);
-		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
-		// One of the two bound routes remains: 1, or 0 through the stale pointer.
-		QCOMPARE(removed.result.value(QStringLiteral("target_count")).toInt(), 1);
+		struct Case
+		{
+			QString command;
+			QJsonObject args;
+			int expectedCount;
+		};
+		const Case cases[] = {
+			{QStringLiteral("modulator.depth_set"),
+				{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+					{QStringLiteral("target"), 0}, {QStringLiteral("depth"), 0.4}}, 2},
+			{QStringLiteral("modulator.per_sample_set"),
+				{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+					{QStringLiteral("target"), 0}, {QStringLiteral("per_sample"), true}}, 2},
+			{QStringLiteral("modulator.target_remove"),
+				{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+					{QStringLiteral("target"), 0}}, 1},
+		};
+		for (const Case& one : cases)
+		{
+			resetLayer();
+			QVERIFY2(prepareTwoBoundRoutes(), qPrintable(one.command));
+			const ControlResult result = runWithLayerMove(one.command, one.args);
+			QVERIFY2(result.ok, qPrintable(one.command + QStringLiteral(": ") + result.errorMessage));
+			// The count after the edit - never one read through the freed pointer.
+			const int count = result.result.value(QStringLiteral("target_count")).toInt();
+			QVERIFY2(count == one.expectedCount,
+				qPrintable(QStringLiteral("%1 reported target_count %2, expected %3")
+					.arg(one.command).arg(count).arg(one.expectedCount)));
+		}
 	}
 
 	//! Cluster 201: the route creation contract rejects invalid depth values but
