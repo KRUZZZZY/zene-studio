@@ -1264,11 +1264,14 @@ AutomatableModel::AutomationMode AutomatableModel::automationMode() const
 
 void AutomatableModel::setAutomationMode( AutomationMode mode )
 {
-	// Leaving Latch ends the engagement. A latch is bound to the transport run
+	// Any mode change ends the engagement. A latch is bound to the transport run
 	// it was made in, so it survives the control being released - but a mode
-	// change is not the run ending, and coming back to Latch must need a fresh
-	// touch rather than resume the engagement a mode change interrupted.
-	if( mode != AutomationMode::Latch )
+	// change is not the run ending: leaving Latch must not let the old
+	// engagement resume on return, and entering Latch must not convert a
+	// touch made in Read/Touch into an engagement. Either way a fresh touch
+	// in Latch is required. Re-setting the mode already in force is not a
+	// change and keeps a live engagement.
+	if( mode != automationMode() )
 	{
 		m_latchRun.store( 0, std::memory_order_relaxed );
 	}

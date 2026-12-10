@@ -526,6 +526,29 @@ private slots:
 		QVERIFY(volume.automationWantsWrite(run, t0));
 	}
 
+	//! Entering Latch must require a fresh touch too: a touch made in Read or
+	//! Touch arms the generic touch state, but converting it into a Latch
+	//! engagement by switching mode in the same run would write automation
+	//! with no touch made in Latch at all.
+	void testEnteringLatchRequiresAFreshTouch()
+	{
+		const qint64 t0 = 1000000;
+		const quint64 run = 7;
+		for (const auto initialMode : {AutomationMode::Read, AutomationMode::Touch})
+		{
+			FloatModel volume(1.0f, 0.0f, 2.0f, 0.001f);
+			volume.setAutomationMode(initialMode);
+			volume.noteAutomationTouchStart(t0, run);
+			volume.noteAutomationTouchEnd();
+			volume.setAutomationMode(AutomationMode::Latch);
+			QVERIFY2(!volume.automationWantsWrite(run, t0),
+				"entering Latch resumed a touch made in another mode");
+			volume.noteAutomationTouchStart(t0, run);
+			volume.noteAutomationTouchEnd();
+			QVERIFY(volume.automationWantsWrite(run, t0));
+		}
+	}
+
 	//! Write overwrites the pass without needing a touch at all.
 	void testWriteWritesWithoutATouch()
 	{
