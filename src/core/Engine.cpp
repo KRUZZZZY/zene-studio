@@ -94,10 +94,21 @@ void Engine::init( bool renderOnly )
 
 
 
+void Engine::stopAudioEngine()
+{
+	if( s_audioEngine != nullptr )
+	{
+		s_audioEngine->stopProcessing();
+	}
+}
+
+
+
+
 void Engine::destroy()
 {
 	s_projectJournal->stopAllJournalling();
-	s_audioEngine->stopProcessing();
+	stopAudioEngine();
 	// Q050-488: a MIDI client's input thread dispatches to the ports the tracks own,
 	// and clearProject() below destroys those tracks. Stop the input first, so no event
 	// is dispatched to a port being destroyed or reads the port list while it shrinks.
