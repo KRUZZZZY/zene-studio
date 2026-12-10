@@ -45,6 +45,7 @@
 #include "ControlVocabulary.h"
 #include "DataFile.h"
 #include "AutomatableModel.h"
+#include "AutomationTrack.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "Song.h"
@@ -1136,6 +1137,85 @@ private slots:
 		for (int i = static_cast<int>(mixer->numChannels()) - 1; i > 0; --i)
 		{
 			if (mixer->mixerChannel(i)->m_name == QStringLiteral("k-other-strip")) { mixer->deleteChannel(i); }
+		}
+	}
+
+	//! The grouped sibling of undoingAFolderDeleteDoesNotAdoptTheStripThatSlidIntoItsIndex:
+	//! a routing folder deleted TOGETHER WITH its child automation lane is restored by
+	//! restoreGroup(), not by journalTrackRemoval()'s undo, and that path carried no routing
+	//! repair - it restored the folder's saved `mixch` verbatim, so the folder adopted the
+	//! strip that had slid into its index. The lane matters only because it is what takes the
+	//! delete down the grouped path.
+	void undoingAGroupedFolderDeleteDoesNotAdoptTheStripThatSlidIntoItsIndex()
+	{
+		const QString name = QStringLiteral("k-undo-grouped-folder");
+		Mixer* mixer = Engine::mixer();
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		QString error;
+		QVERIFY2(folder->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int folderChannel = folder->mixerChannel();
+		QVERIFY(folderChannel > 0);
+		const int other = mixer->createChannel();
+		mixer->mixerChannel(other)->m_name = QStringLiteral("k-grouped-other-strip");
+		QCOMPARE(other, folderChannel + 1);
+
+		// A child automation lane following the folder: this is what makes
+		// track.remove take journalTrackRemovalWithLanes() instead.
+		Track* laneTrack = addTrack(Track::Type::Automation, name);
+		auto* lane = static_cast<AutomationTrack*>(laneTrack);
+		QVERIFY(lane != nullptr);
+		lane->setFollowsTrack(folder->id());
+		const int laneId = lane->id();
+		const int folderId = folder->id();
+		QVERIFY(folder->automationLaneChildren().size() == std::size_t{1});
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		const ControlResult removed = registry->invoke(QStringLiteral("track.remove"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)}});
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QCOMPARE(removed.result.value(QStringLiteral("lanes_removed")).toInt(), 1);
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+
+		TrackFolder* restored = nullptr;
+		for (Track* t : Engine::getSong()->tracks())
+		{
+			if (t->type() == Track::Type::Folder && t->name() == name) { restored = static_cast<TrackFolder*>(t); }
+		}
+		QVERIFY(restored != nullptr);
+		QVERIFY(restored->isRouting());
+		QVERIFY2(restored->mixerChannel() != folderChannel, qPrintable(QStringLiteral(
+			"the grouped restore adopted the strip that slid into the folder's old index "
+			"(restored channel %1, former folder channel %2)")
+			.arg(restored->mixerChannel()).arg(folderChannel)));
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+		QVERIFY(restored->mixerChannel() >= 0
+			&& restored->mixerChannel() < static_cast<int>(mixer->numChannels()));
+		QCOMPARE(mixer->mixerChannel(restored->mixerChannel())->m_name, name);
+
+		// The group came back whole: the lane is there and still follows the folder.
+		QCOMPARE(restored->id(), folderId);
+		Track* restoredLane = Engine::getSong()->findTrackById(laneId);
+		QVERIFY(restoredLane != nullptr);
+		QCOMPARE(static_cast<AutomationTrack*>(restoredLane)->followsTrack(), restored->id());
+
+		// Redo takes the group back out (the folder's fresh channel with it), and a
+		// second undo restores it again with another fresh channel, not the stale index.
+		QVERIFY(registry->invoke(QStringLiteral("control.redo")).ok);
+		QVERIFY(Engine::getSong()->findTrackById(folderId) == nullptr);
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+		Track* restoredAgain = Engine::getSong()->findTrackById(folderId);
+		QVERIFY(restoredAgain != nullptr);
+		QVERIFY(static_cast<TrackFolder*>(restoredAgain)->mixerChannel() != folderChannel);
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+
+		removeAll(name);
+		for (int i = static_cast<int>(mixer->numChannels()) - 1; i > 0; --i)
+		{
+			if (mixer->mixerChannel(i)->m_name == QStringLiteral("k-grouped-other-strip")) { mixer->deleteChannel(i); }
 		}
 	}
 
