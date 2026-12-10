@@ -34,9 +34,11 @@
 #include <QDomElement>
 #include <QFileInfo>
 #include <QLabel>
+#include <QLayout>
 #include <QMdiArea>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
@@ -196,6 +198,10 @@ MainWindow::MainWindow() :
 	// dialogs, the controller rack, project notes), which float as top-level windows.
 	m_shell = new Shell( this );
 	setCentralWidget( m_shell );
+	// The window's own minimum is minimumSizeHint() below, which never asks for more room than the screen has. A
+	// layout left at its default constraint also pins an explicit minimum on the window that the hint cannot
+	// lower, and that minimum is what grew the window past a 1600x1000 display in accessible mode.
+	layout()->setSizeConstraint( QLayout::SetNoConstraint );
 	connect( this, &MainWindow::periodicUpdate, m_shell->header()->readouts(), &TransportReadouts::tick );
 	m_toolBar = m_shell->toolStrip();
 	m_workspace = new MovableQMdiArea( this );
@@ -308,6 +314,20 @@ MainWindow::~MainWindow()
 	if( ProjectJournal* journal = Engine::projectJournal() ) { journal->setStackObserver( {} ); }
 	// destroy engine which will do further cleanups etc.
 	Engine::destroy();
+}
+
+/*! No window is ever smaller than its layout's minimum, and Qt grows a window that asked for less - at the
+ *  start, or when the window manager places it - up to that minimum. In accessible mode the shell's minimum
+ *  (its 44 px targets, the region tabs and the docked note editor) can come out taller than the screen: on a
+ *  1600x1000 display the window opened 1600x1055 and its bottom controls were cut by the lower edge (GUI sweep
+ *  050/m0-train-61). The room the screen itself has is the ceiling then: the window is exactly the screen it
+ *  opens on, and a layout that still needs more squeezes its own panels rather than hanging off the display. */
+QSize MainWindow::minimumSizeHint() const
+{
+	const QSize needed = QMainWindow::minimumSizeHint();
+	const QScreen* target = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
+	if (target == nullptr) { return needed; }
+	return needed.boundedTo(target->availableGeometry().size());
 }
 
 void MainWindow::finalize()
