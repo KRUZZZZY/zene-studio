@@ -501,6 +501,7 @@ void VestigeInstrument::closePlugin( void )
 
 	if( p_subWindow != nullptr )
 	{
+		delete p_subWindow;
 		p_subWindow = nullptr;
 	}
 

@@ -21,6 +21,7 @@
 
 #include <QtTest>
 
+#include <QPointer>
 #include <QPushButton>
 
 #include <algorithm>
@@ -227,6 +228,33 @@ private slots:
 				QCOMPARE(queue.consumed(), std::uint64_t{4}); // the budget went to the cut, not to the note
 			}, [] {});
 		QCOMPARE(cuts, std::vector<int>{3});
+	}
+
+	//! Cluster new-p9-504: closePlugin() must delete the manage window it owns
+	//! (p_subWindow), not only clear the pointer. The real
+	//! ManageVestigeInstrumentView cannot be built here - its constructor needs the
+	//! main window (getGUI()->mainWindow()->addWindowedWidget, Vestige.cpp) - so a
+	//! QPointer-watched QObject sentinel stands in for it: closePlugin() must
+	//! destroy whatever p_subWindow points at, exactly as ~VestigeInstrument and
+	//! VestigeInstrumentView::openPlugin() already do. Without the fix the
+	//! sentinel survives with a dangling instrument pointer.
+	void closePluginDeletesTheManageWindow()
+	{
+		auto sentinel = new QObject;
+		QPointer<QObject> watched(sentinel);
+		QPointer<QWidget> parentSentinel(new QWidget);
+		sentinel->setParent(parentSentinel.data());
+
+		m_instrument->p_subWindow = sentinel;
+		m_instrument->closePlugin();
+
+		QVERIFY2(m_instrument->p_subWindow == nullptr,
+			"closePlugin() left the manage-window pointer set");
+		QVERIFY2(watched.isNull(),
+			"closePlugin() dropped the manage-window pointer without deleting "
+			"the manage window: it outlives the instrument with a dangling "
+			"instrument pointer (cluster new-p9-504)");
+		delete parentSentinel.data();
 	}
 
 	//! A producer that raises its stamp and publishes its slot after the consumer read the slot occupancy (0) but before
