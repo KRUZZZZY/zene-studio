@@ -24,6 +24,10 @@
 #ifndef LMMS_CONTROL_SERVER_H
 #define LMMS_CONTROL_SERVER_H
 
+#if defined(LMMS_TESTING) && !defined(Q_OS_WIN)
+#include <atomic>
+#endif
+
 #include <QByteArray>
 #include <QHash>
 #include <QObject>
@@ -120,6 +124,19 @@ public:
 
 	//! Stop listening, drop every client and unlink the socket file. Idempotent.
 	void close();
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster 5012): invoked by listen() after the socket path has
+	//! been classified stale and before that stale socket is removed, so a
+	//! test can deterministically replace the path in exactly the window a
+	//! concurrent starter's bind lands in. Shipping builds have no seam.
+	using StaleSocketRemovalTestHook = void (*)(void*);
+	static void setStaleSocketRemovalTestHook(StaleSocketRemovalTestHook hook, void* context)
+	{
+		s_staleSocketRemovalTestContext.store(context, std::memory_order_relaxed);
+		s_staleSocketRemovalTestHook.store(hook, std::memory_order_release);
+	}
+#endif
 
 #if defined(Q_OS_WIN)
 	bool isListening() const { return m_win32Listening.load(); }
@@ -292,6 +309,18 @@ private:
 	//! destructor can un-register it: the hook closes THIS object's socket and
 	//! must never outlive it (CODE-8).
 	ControlRegistry::ShutdownHookId m_shutdownHookId = 0;
+#ifdef LMMS_TESTING
+	static std::atomic<StaleSocketRemovalTestHook> s_staleSocketRemovalTestHook;
+	static std::atomic<void*> s_staleSocketRemovalTestContext;
+	static void notifyStaleSocketRemovalTestHook(bool unlinkStale)
+	{
+		if (!unlinkStale) { return; }
+		if (const auto hook = s_staleSocketRemovalTestHook.load(std::memory_order_acquire))
+		{
+			hook(s_staleSocketRemovalTestContext.load(std::memory_order_relaxed));
+		}
+	}
+#endif
 	QHash<int, Client> m_clients;
 	QTimer* m_clientSweep = nullptr;
 };

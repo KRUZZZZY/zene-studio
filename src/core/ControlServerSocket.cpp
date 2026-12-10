@@ -56,13 +56,47 @@ namespace lmms
 namespace
 {
 
+//! What removing the classified stale socket did. Defined with the removal
+//! below; declared here so openBoundSocket() can use it.
+enum class StaleRemoval
+{
+	Removed,  //!< the classified stale socket was unlinked: bind now
+	Absent,   //!< nothing is at the path any more: bind now, unlink nothing
+	Changed,  //!< what is there is not the classified stale socket: touch nothing
+};
+
+StaleRemoval removeStaleSocketIfUnchanged(const char* nativePath, quint64 device, quint64 inode, QString* problem);
+
+//! Remove the classified stale socket, but only while the path still holds
+//! that very (device, inode) - see removeStaleSocketIfUnchanged(). Returns
+//! false, with \p error set, when the path changed under us and must be left
+//! alone. Absent is not a failure: the bind that follows is the arbiter.
+bool removeClassifiedStaleSocket(const char* nativePath, bool unlinkStale,
+	quint64 device, quint64 inode, QString* error)
+{
+	if (!unlinkStale) { return true; }
+	QString problem;
+	if (removeStaleSocketIfUnchanged(nativePath, device, inode, &problem) != StaleRemoval::Changed)
+	{
+		return true;
+	}
+	if (error) { *error = problem.isEmpty()
+		? QStringLiteral("the control socket path changed while this instance was starting")
+		: problem; }
+	return false;
+}
+
 //! socket() + bind() for an absolute path, or -1 with \p error set. It unlinks
 //! the path ONLY when \p unlinkStale — the caller has established with lstat()
-//! that what is there is a socket left by a crashed instance. Nothing else is
-//! ever removed: the previous version unlinked whatever it found, which is how
+//! that what is there is a socket left by a crashed instance — and then only
+//! when that classified (device, inode) is still what the path holds: two
+//! instances classifying the same stale socket must not let the second one
+//! unlink the first one's live socket (cluster 5012). Nothing else is ever
+//! removed: the previous version unlinked whatever it found, which is how
 //! `--control-socket ~/my-song.mmp` destroyed that project (see
 //! docs/CONTROL-SOCKET-PATH-SAFETY.md).
-int openBoundSocket(const QByteArray& nativePath, bool unlinkStale, QString* error)
+int openBoundSocket(const QByteArray& nativePath, bool unlinkStale,
+	quint64 staleDevice, quint64 staleInode, QString* error)
 {
 	sockaddr_un address;
 	std::memset(&address, 0, sizeof(address));
@@ -82,9 +116,10 @@ int openBoundSocket(const QByteArray& nativePath, bool unlinkStale, QString* err
 	}
 	::fcntl(fd, F_SETFD, FD_CLOEXEC);
 
-	if (unlinkStale)
+	if (!removeClassifiedStaleSocket(address.sun_path, unlinkStale, staleDevice, staleInode, error))
 	{
-		::unlink(address.sun_path);
+		::close(fd);
+		return -1;
 	}
 	if (::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
 	{
@@ -170,7 +205,8 @@ bool statSocketPath(const char* nativePath, struct stat* info, bool* missing, QS
 //! \p problem. lstat is deliberate: unlink() on a symlink deletes the LINK, not
 //! its target, so a symlink is never treated as a stale socket even when it
 //! points at one.
-PathState classifySocketPath(const char* nativePath, QString* found, QString* problem)
+PathState classifySocketPath(const char* nativePath, QString* found, QString* problem,
+	quint64* staleDevice, quint64* staleInode)
 {
 	struct stat info;
 	bool missing = false;
@@ -181,7 +217,13 @@ PathState classifySocketPath(const char* nativePath, QString* found, QString* pr
 	if (S_ISSOCK(info.st_mode))
 	{
 		if (found) { *found = QStringLiteral("a socket"); }
-		return socketHasLiveListener(nativePath) ? PathState::LiveSocket : PathState::StaleSocket;
+		if (socketHasLiveListener(nativePath)) { return PathState::LiveSocket; }
+		// Remember WHICH stale socket this verdict was about: removal is
+		// conditional on this (device, inode) still being at the path when
+		// openBoundSocket() gets there (cluster 5012).
+		*staleDevice = static_cast<quint64>(info.st_dev);
+		*staleInode = static_cast<quint64>(info.st_ino);
+		return PathState::StaleSocket;
 	}
 	if (S_ISDIR(info.st_mode))
 	{
@@ -190,6 +232,53 @@ PathState classifySocketPath(const char* nativePath, QString* found, QString* pr
 	}
 	if (found) { *found = describeNotASocket(info); }
 	return PathState::Conflict;
+}
+
+//! True when \p info is a socket file and is the very (device, inode) that
+//! was classified stale.
+bool isClassifiedSocket(const struct stat& info, quint64 device, quint64 inode)
+{
+	return S_ISSOCK(info.st_mode)
+		&& static_cast<quint64>(info.st_dev) == device
+		&& static_cast<quint64>(info.st_ino) == inode;
+}
+
+//! Unlink the stale socket at \p nativePath ONLY while it is still the
+//! (device, inode) classified stale AND still has no live listener (the same
+//! liveness probe classification used, repeated here so a socket that
+//! started listening since is not removed either). Anything else at the
+//! path - a live socket bound by the instance that won the start-up race, a
+//! regular file put there since - is Changed: the caller refuses and touches
+//! nothing. Absent (the stale file already gone) needs no unlink, and the
+//! bind() that follows arbitrates between concurrent binders atomically.
+StaleRemoval removeStaleSocketIfUnchanged(const char* nativePath, quint64 device, quint64 inode, QString* problem)
+{
+	struct stat info;
+	if (::lstat(nativePath, &info) != 0)
+	{
+		if (errno == ENOENT) { return StaleRemoval::Absent; }
+		if (problem) { *problem = QString::fromLocal8Bit(std::strerror(errno)); }
+		return StaleRemoval::Changed;
+	}
+	const bool unchangedStale = isClassifiedSocket(info, device, inode)
+		&& !socketHasLiveListener(nativePath);
+	if (!unchangedStale)
+	{
+		if (problem)
+		{
+			*problem = QStringLiteral("the control socket path changed while this instance was "
+				"starting: the stale socket it classified was replaced, so what is there "
+				"now will not be unlinked or bound over");
+		}
+		return StaleRemoval::Changed;
+	}
+	if (::unlink(nativePath) != 0)
+	{
+		if (errno == ENOENT) { return StaleRemoval::Absent; }
+		if (problem) { *problem = QString::fromLocal8Bit(std::strerror(errno)); }
+		return StaleRemoval::Changed;
+	}
+	return StaleRemoval::Removed;
 }
 
 //! Pin the socket file to mode 0600 (verified) and listen, non-blocking.
@@ -232,13 +321,15 @@ bool pinAndListen(int fd, const char* nativePath, QString* error)
 //! still believes it is listening — docs/CONTROL-SURFACE-FUZZ.md F1/F2), a
 //! directory is an argument error (invalid_args: nothing was ever at risk of
 //! being deleted), and anything else is refused (refused: unlinking would
-//! destroy it).
+//! destroy it). On the stale path, \p staleDevice/\p staleInode carry the
+//! identity classified here so the later removal can refuse a path that no
+//! longer holds it (cluster 5012).
 bool mayBindPath(const QString& path, const char* nativePath, bool* unlinkStale,
-	ControlErrorKind* kind, QString* message)
+	quint64* staleDevice, quint64* staleInode, ControlErrorKind* kind, QString* message)
 {
 	QString found;
 	QString examineError;
-	const PathState state = classifySocketPath(nativePath, &found, &examineError);
+	const PathState state = classifySocketPath(nativePath, &found, &examineError, staleDevice, staleInode);
 	if (state == PathState::LiveSocket)
 	{
 		*kind = ControlErrorKind::Refused;
@@ -296,6 +387,45 @@ BoundInode boundInodeState(const char* nativePath, quint64 device, quint64 inode
 	return BoundInode::Replaced;
 }
 
+//! Unlink the socket this instance just bound, but only while the path still
+//! holds that (device, inode): the failed-pin cleanup in listen(), where a
+//! by-name unlink could otherwise delete a replacement the same way the
+//! stale removal once could (cluster 5012, sibling of the stale fix).
+void unlinkBoundSocketIfStillOurs(const char* nativePath, quint64 device, quint64 inode)
+{
+	if (boundInodeState(nativePath, device, inode) == BoundInode::Ours)
+	{
+		::unlink(nativePath);
+	}
+}
+
+//! (device, inode) of whatever \p nativePath holds now, or false.
+bool capturePathIdentity(const char* nativePath, quint64* device, quint64* inode)
+{
+	struct stat info;
+	if (::lstat(nativePath, &info) != 0) { return false; }
+	*device = static_cast<quint64>(info.st_dev);
+	*inode = static_cast<quint64>(info.st_ino);
+	return true;
+}
+
+//! openBoundSocket() + pinAndListen(), with the failed-pin cleanup: close the
+//! fd and unlink only while the path still holds the socket this instance
+//! just bound. -1 with \p error set on either failure.
+int openAndPinBoundSocket(const QByteArray& nativePath, bool unlinkStale,
+	quint64 staleDevice, quint64 staleInode, QString* error)
+{
+	const int fd = openBoundSocket(nativePath, unlinkStale, staleDevice, staleInode, error);
+	if (fd < 0) { return -1; }
+	quint64 boundDevice = 0;
+	quint64 boundInode = 0;
+	const bool haveBoundIdentity = capturePathIdentity(nativePath.constData(), &boundDevice, &boundInode);
+	if (pinAndListen(fd, nativePath.constData(), error)) { return fd; }
+	::close(fd);
+	if (haveBoundIdentity) { unlinkBoundSocketIfStillOurs(nativePath.constData(), boundDevice, boundInode); }
+	return -1;
+}
+
 } // namespace
 #endif
 
@@ -351,6 +481,11 @@ QString pathValidationError(const QString& path, bool listening, const QString& 
 
 } // namespace
 
+#ifdef LMMS_TESTING
+std::atomic<ControlServer::StaleSocketRemovalTestHook> ControlServer::s_staleSocketRemovalTestHook{nullptr};
+std::atomic<void*> ControlServer::s_staleSocketRemovalTestContext{nullptr};
+#endif
+
 bool ControlServer::listen(const QString& path, QString* error)
 {
 	m_lastErrorKind = ControlErrorKind::None;
@@ -405,20 +540,22 @@ bool ControlServer::listen(const QString& path, QString* error)
 	ControlErrorKind refusalKind = ControlErrorKind::None;
 	QString refusal;
 	bool unlinkStale = false;
-	if (!mayBindPath(path, nativePath.constData(), &unlinkStale, &refusalKind, &refusal))
+	quint64 staleDevice = 0;
+	quint64 staleInode = 0;
+	if (!mayBindPath(path, nativePath.constData(), &unlinkStale, &staleDevice, &staleInode, &refusalKind, &refusal))
 	{
 		return fail(refusalKind, refusal);
 	}
+#ifdef LMMS_TESTING
+	// Cluster 5012 seam: between the stale classification above and the
+	// conditional removal in openBoundSocket(), a test may put a replacement
+	// at the path - the exact interleaving of two concurrent starters.
+	notifyStaleSocketRemovalTestHook(unlinkStale);
+#endif
 
 	QString detail;
-	const int fd = openBoundSocket(nativePath, unlinkStale, &detail);
+	const int fd = openAndPinBoundSocket(nativePath, unlinkStale, staleDevice, staleInode, &detail);
 	if (fd < 0) { return fail(ControlErrorKind::Refused, detail); }
-	if (!pinAndListen(fd, nativePath.constData(), &detail))
-	{
-		::close(fd);
-		::unlink(nativePath.constData());
-		return fail(ControlErrorKind::Refused, detail);
-	}
 	return adoptListener(fd, path, nativePath);
 #endif // !defined(Q_OS_UNIX)
 #endif // defined(Q_OS_WIN)

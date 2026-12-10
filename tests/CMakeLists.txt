@@ -375,6 +375,11 @@ src/core/ControlPathRulesTest.cpp
 	# ControlServer's per-activation drain bound: one readable activation of a
 	# client's socket consumes at most ControlServer::DrainBytesPerActivation (+ slack).
 	src/core/ControlServerDrainTest.cpp
+	# cluster 5012: stale-socket removal must stay conditional on the inode
+	# classified stale; a live socket (or a regular file) swapped in between
+	# classification and removal through the LMMS_TESTING seam is refused and
+	# left byte-identical, while an unchanged stale socket is still bound over.
+	src/core/ControlServerStaleSocketRaceTest.cpp
 	src/core/ControlTempoMapCommandsTest.cpp
 	# The 0.3.0 verb wave's four ids (clip.trim, clip.slip, note.probability_set,
 	# render.stems): the three EDIT verbs' inverses are exercised for real -
