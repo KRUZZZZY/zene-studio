@@ -39,8 +39,10 @@ temp dir, pollutes the user default template (one extra mixer channel + an ampli
 master), saves it as `default.mpt`, then asserts:
 - `project.new_document {type: "production"}` keeps the polluted mixer (2 channels, master
   FX present) — the template itself is not changed by the fix;
-- `{type: "mastering"}` yields 1 channel and, when this build loads its devices, exactly the
-  4 recipe devices;
+- `{type: "mastering"}` yields 1 channel and exactly its own devices — unconditionally
+  `4 - missing_devices.size()` (round-2 repair: the round-1 slot skipped this check when the
+  devices did not load, letting it pass vacuously; the amplifier fixture is now a required
+  `QVERIFY2`, never a success-return);
 - `{type: "live"}` yields 1 channel and an empty master chain.
 The slot removes its user template afterwards so later slots see the factory default.
 Supporting build change in `tests/CMakeLists.txt`: `ArrangingCatchUpTest` now depends on
@@ -51,9 +53,9 @@ Environment note (measured, not a product defect): in this sandbox `~/.cache` is
 read-only filesystem, so `recipeTemplateWritable` refuses and every recipe-based document
 creation fails (this also reddened the pre-existing `MasteringSequenceTest` and
 `newDocumentsCarryTheirTypesTemplate` before any fix — see `test-mastering-baseline2.log`).
-All runs below therefore set
-`XDG_CACHE_HOME=/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-16.r1/logs/cache`,
-a writable cache under the log folder; the test itself does not depend on it.
+Round-1 runs set `XDG_CACHE_HOME` to a writable cache under the r1 log folder; round-2 runs
+use `build/qa-cache` inside the worktree instead (the supplied proof cache is read-only in
+this session). The test itself does not depend on either.
 
 ## Commands and EXIT codes
 
@@ -88,6 +90,20 @@ Red/green proof (procedure 4b), patch = `git diff -- src/core/ControlCommandsDoc
 - `git apply .../logs/fix.patch` EXIT:0; rebuild EXIT:0 (build-green-proof.log); test →
   test-green-proof.log EXIT:0 (100% passed).
 
+Round-2 repair (test-proves-nothing): the round-1 slot returned success when the amplifier
+probe failed (`if (!withPlugins) { QVERIFY(true); return; }`) and only checked the mastering
+chain when it loaded. Both are gone: the amplifier is now a required `QVERIFY2` and the
+mastering chain count is checked unconditionally against `4 - missing_devices.size()`.
+Re-proof in r2 (logs under `new-p8-16.r2/logs/`): patch regenerated as
+`git diff 8e48d6bd35 HEAD -- src/core/ControlCommandsDocuments.cpp` (the round-1 fix is
+already committed, so a working-tree diff is empty); `git apply -R` + rebuild EXIT:0
+(build-red-proof.log), test EXIT:8 (`numChannels(): 2 vs 1`, test-red-proof.log); `git apply`
++ rebuild EXIT:0 (build-green-proof.log), test EXIT:0 (test-green-proof.log). Siblings
+`MasteringSequenceTest|ArrangingSpacerReferenceTest` → test-siblings.log EXIT:0. The
+`analyzer` device was unavailable in these runs ("Plugin not found"), so the mastering chain
+was checked at 3 devices (4 − 1 missing) — the residual risk is only that a fully-equipped
+build takes the 4-device path, which the same arithmetic covers.
+
 Gates:
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py
   /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p8-16`
@@ -99,9 +115,10 @@ Gates:
 
 - Tester seam / determinism: the test drives the real registered commands
   (`project.new_document`), writes a real user default template in a temp working dir, and
-  asserts on live mixer state. No sleeps, no wall-clock, no races; the only probe is
-  `Effect::instantiate` existence (the same pattern the file's existing
-  `copyDevicesNamesExactlyOneSource` uses). Evidence: test-red-proof.log / test-green-proof.log.
+  asserts on live mixer state. No sleeps, no wall-clock, no races. The amplifier fixture is
+  required (`QVERIFY2`), and the mastering chain is checked unconditionally against the
+  result's own `missing_devices` count — there is no success-return path left (round-2
+  repair). Evidence: r2 test-red-proof.log / test-green-proof.log.
 - Audio thread: the fix runs inside `buildRecipe` on the control thread during document
   creation; `Mixer::deleteChannel` and `EffectChain::clear` are the same model-change-
   guarded operations `Song::clearProject`/`Mixer::clear` use. Nothing per-period changed.
