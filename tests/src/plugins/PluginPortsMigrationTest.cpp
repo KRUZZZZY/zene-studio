@@ -92,8 +92,10 @@
 #include <QLibrary>
 #include <memory>
 #include <QPushButton>
+#include <QGroupBox>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QScrollArea>
 #include <QString>
 #include <QStringList>
 #include <QTableView>
@@ -388,6 +390,7 @@ extern "C" void free(void* pointer)
 #include "../../../plugins/LadspaEffect/LadspaEffect.h"
 #undef private
 #include "../../../plugins/LadspaEffect/LadspaControlDialog.h"
+#include "../../../plugins/LadspaEffect/LadspaMatrixControlDialog.h"
 #include "../../../plugins/LadspaEffect/LadspaControls.h"
 #include "LmmsTypes.h"
 // Check ring bounds directly before the stale-bound path can reach undefined behavior.
@@ -708,11 +711,67 @@ lmms::WaveSample* constructWaveSampleInPlace(unsigned char* storage, const lmms:
 	return ::new (storage) lmms::WaveSample{graph};
 }
 
+} // namespace
+
+namespace partc
+{
+
+// Cluster new-p14-129: counts the widget subtrees a dialog rebuild creates
+// directly under @a watched. A rebuild raises one ChildAdded event per subtree
+// root on the dialog itself; everything below the root raises its events on
+// the root instead. The child's meta-object still reads QWidget while the
+// child is being constructed, so the count is by QWidget inheritance, not by
+// the concrete widget class.
+class ChildAddedCounter : public QObject
+{
+public:
+	explicit ChildAddedCounter(QObject* watched)
+		: m_watched{watched}
+	{
+		// An application-level filter sees every ChildAdded event, including
+		// the ones sent to the watched object while a rebuild replaces its
+		// installed subtree.
+		QCoreApplication::instance()->installEventFilter(this);
+	}
+
+	~ChildAddedCounter() override
+	{
+		QCoreApplication::instance()->removeEventFilter(this);
+	}
+
+	void reset() { m_count = 0; }
+	int count() const { return m_count; }
+
+protected:
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (watched == m_watched && event->type() == QEvent::ChildAdded)
+		{
+			const auto* added = static_cast<const QChildEvent*>(event)->child();
+			if (added->metaObject()->inherits(&QWidget::staticMetaObject))
+			{
+				++m_count;
+			}
+		}
+		return QObject::eventFilter(nullptr, event);
+	}
+
+private:
+	QObject* m_watched;
+	int m_count = 0;
+};
+
+} // namespace partc
+
+namespace
+{
+
 #if defined(_MSC_VER)
 __declspec(noinline)
 #elif defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
+
 bool sameObjectRepresentation(const unsigned char* actual, const unsigned char* expected,
 	std::size_t size)
 {
@@ -1117,6 +1176,8 @@ private slots:
 	void waveshaperLookupHandlesSamplesPastTheTableEnd();
 	void ladspaEffectSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaControlDialogSurvivesFailedInstantiationsDuringSampleRateChange();
+	void ladspaControlDialogRebuildsOncePerEffectModelChange();
+	void ladspaMatrixControlDialogRebuildsOncePerEffectModelChange();
 	void ladspaEffectProcessLockTakesNoExclusiveMutex();
 #ifndef Q_OS_WIN // needs the plugin module loaded in the test host (see testHostCanLoadPluginModules)
 	void ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames();
@@ -2236,6 +2297,126 @@ void PluginPortsMigrationTest::ladspaControlDialogSurvivesFailedInstantiationsDu
 		QVERIFY(effect->controls() == nullptr);
 	}
 	QVERIFY(!effect->isOkay());
+}
+
+// Cluster new-p14-129: LadspaControlDialog::updateEffectView() connects the
+// controls model's effectModelChanged signal every time it runs. One emission
+// therefore rebuilds the dialog once, but if the emitted model is the same one
+// the dialog is already wired to, the slot adds another connection, so the
+// next emission from that model rebuilds the dialog twice, then four times,
+// then eight. Count rebuilds by the QGroupBox subtrees created under the
+// dialog: one rebuild creates one group per processor (amp is mono, so the
+// effect instantiates it on two linked processors: two groups), and the count
+// must stay the same for every emission.
+void PluginPortsMigrationTest::ladspaControlDialogRebuildsOncePerEffectModelChange()
+{
+	if (!testHostCanLoadPluginModules())
+	{
+		QSKIP(PluginModuleHostSkipMessage);
+	}
+
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto* descriptor = reinterpret_cast<const lmms::Plugin::Descriptor*>(
+		lib->resolve("ladspaeffect_plugin_descriptor"));
+	QVERIFY(descriptor != nullptr);
+
+	const auto& spec = partc::ladspaSpecs().front();
+	auto key = partc::ladspaKeyFor(descriptor, spec);
+	auto effect = std::unique_ptr<lmms::LadspaEffect>{
+		static_cast<lmms::LadspaEffect*>(entry(nullptr, &key))};
+	QVERIFY(effect != nullptr);
+	QVERIFY(effect->isOkay());
+	auto* controls = static_cast<lmms::LadspaControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+
+	lmms::gui::LadspaControlDialog dialog{controls};
+	QCOMPARE(dialog.findChildren<QGroupBox*>().size(), 2);
+
+	partc::ChildAddedCounter counter{&dialog};
+
+	constexpr int emissions = 3;
+	for (int emission = 0; emission < emissions; ++emission)
+	{
+		counter.reset();
+
+		emit controls->effectModelChanged(controls);
+
+		QCOMPARE(counter.count(), 2);
+		QCOMPARE(dialog.findChildren<QGroupBox*>().size(), 2);
+	}
+}
+
+// The same rule in the matrix dialog the effect actually opens
+// (LadspaControls::createView()): its updateEffectView() also connects the
+// model signal on every run. One rebuild creates one matrix widget as a child
+// of the dialog; count those per emission.
+void PluginPortsMigrationTest::ladspaMatrixControlDialogRebuildsOncePerEffectModelChange()
+{
+	if (!testHostCanLoadPluginModules())
+	{
+		QSKIP(PluginModuleHostSkipMessage);
+	}
+
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto* descriptor = reinterpret_cast<const lmms::Plugin::Descriptor*>(
+		lib->resolve("ladspaeffect_plugin_descriptor"));
+	QVERIFY(descriptor != nullptr);
+
+	const auto& spec = partc::ladspaSpecs().front();
+	auto key = partc::ladspaKeyFor(descriptor, spec);
+	auto effect = std::unique_ptr<lmms::LadspaEffect>{
+		static_cast<lmms::LadspaEffect*>(entry(nullptr, &key))};
+	QVERIFY(effect != nullptr);
+	QVERIFY(effect->isOkay());
+	auto* controls = static_cast<lmms::LadspaControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+
+	lmms::gui::LadspaMatrixControlDialog dialog{controls};
+	auto* scrollArea = dialog.findChild<QScrollArea*>();
+	QVERIFY(scrollArea != nullptr);
+	QVERIFY(scrollArea->widget() != nullptr);
+
+	partc::ChildAddedCounter counter{&dialog};
+
+	// One rebuild creates one matrix widget under the dialog; widget
+	// construction inside the matrix adds further widgets under the dialog,
+	// so the per-emission total above one is a widget-internals constant.
+	// What the bug changes is the *growth*: with a duplicated connection the
+	// count doubles every emission, so assert it stays at the first
+	// emission's value.
+	int rebuildsPerEmission = -1;
+	constexpr int emissions = 3;
+	for (int emission = 0; emission < emissions; ++emission)
+	{
+		counter.reset();
+		const auto* previousMatrixWidget = scrollArea->widget();
+
+		emit controls->effectModelChanged(controls);
+
+		if (rebuildsPerEmission < 0)
+		{
+			rebuildsPerEmission = counter.count();
+			QVERIFY(rebuildsPerEmission >= 1);
+		}
+		else
+		{
+			QCOMPARE(counter.count(), rebuildsPerEmission);
+		}
+		QVERIFY(scrollArea->widget() != nullptr);
+		QVERIFY(scrollArea->widget() != previousMatrixWidget);
+	}
 }
 
 void PluginPortsMigrationTest::ladspaEffectProcessLockTakesNoExclusiveMutex()

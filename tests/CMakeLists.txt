@@ -5270,6 +5270,15 @@ add_executable(PluginPortsMigrationTest
 	# dialog (createView returns the matrix dialog), so compile it in.
 	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControlDialog.cpp
 	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControlDialog.h
+	# Cluster new-p14-129: the regression also constructs the matrix control
+	# dialog (the view createView() hands out) and emits the controls model's
+	# effectModelChanged signal on the live model, so compile those in too.
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaMatrixControlDialog.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaMatrixControlDialog.h
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControls.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControls.h
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaWidgetFactory.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaWidgetFactory.h
 )
 add_test(NAME PluginPortsMigrationTest COMMAND PluginPortsMigrationTest)
 # FreeBoy's focused voice-pool regressions share the migration harness because
