@@ -26,8 +26,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QSet>
 
 #include "ControlRegistry.h"
+#include "ControlRenderStaging.h"
 #include "Engine.h"
 #include "Song.h"
 
@@ -92,6 +94,34 @@ private slots:
 		QVERIFY(!result.ok);
 		QVERIFY2(result.errorMessage.contains(QStringLiteral("session is empty")),
 			qPrintable(result.errorMessage));
+	}
+
+	// BUG 10 (cluster new-p22-56): two renders started in the same millisecond
+	// carry the same pid and the same millisecond timestamp, so a temp project
+	// name built from those two alone collides and one render overwrites the
+	// other's serialised session. The pid and timestamp are INJECTED here, so
+	// the collision is reproduced deterministically with no wall clock, sleep
+	// or race: successive paths for identical inputs must still differ.
+	void tempProjectPathsDifferAtSamePidAndMillisecond()
+	{
+		const qint64 pid = 4242;
+		const qint64 msecSinceEpoch = 1700000000000LL;
+		const QString first = renderTempProjectPath(pid, msecSinceEpoch);
+		const QString second = renderTempProjectPath(pid, msecSinceEpoch);
+		QVERIFY2(first != second, qPrintable(
+			QStringLiteral("same pid and millisecond gave one temp project path twice: %1").arg(first)));
+		QVERIFY(QFileInfo(first).fileName().startsWith(
+			QStringLiteral("zene-render-%1-%2-").arg(pid).arg(msecSinceEpoch)));
+		QVERIFY(QFileInfo(second).fileName().startsWith(
+			QStringLiteral("zene-render-%1-%2-").arg(pid).arg(msecSinceEpoch)));
+		QVERIFY(first.endsWith(QStringLiteral(".mmp")));
+		QVERIFY(second.endsWith(QStringLiteral(".mmp")));
+		QCOMPARE(QDir(QFileInfo(first).absolutePath()).canonicalPath(),
+			QDir(QDir::tempPath()).canonicalPath());
+
+		QSet<QString> seen;
+		for (int i = 0; i < 100; ++i) { seen.insert(renderTempProjectPath(pid, msecSinceEpoch)); }
+		QCOMPARE(seen.size(), 100);
 	}
 
 	void validationUsesHostNativeAbsolutePathRules()

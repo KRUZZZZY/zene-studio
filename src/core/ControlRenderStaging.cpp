@@ -170,6 +170,13 @@ QString stagedRenderPath(const QString& target, const QString& formatName)
 }
 
 //! See ControlRenderStaging.h.
+QString renderTempProjectPath(qint64 pid, qint64 msecSinceEpoch)
+{
+	return QDir::tempPath() + QStringLiteral("/zene-render-%1-%2-%3.mmp").arg(pid).arg(msecSinceEpoch)
+		.arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+}
+
+//! See ControlRenderStaging.h.
 bool resolveRenderTarget(const QString& out, QString* target)
 {
 	QString path = out;
