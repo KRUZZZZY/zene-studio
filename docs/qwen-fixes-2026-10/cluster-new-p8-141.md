@@ -34,16 +34,21 @@ the press never claimed a slot, the release is the documented no-op (`SessionSch
 
 `tests/src/core/MidiCommandBindingsTest.cpp`:
 
-- `aGateReleaseStopsEvenAfterTheSlotBecomesTrigger` (`:568`): Gate/none cell bound to note 60,
+- `aGateReleaseStopsEvenAfterTheSlotBecomesTrigger` (`:562`): Gate/none cell bound to note 60,
   press → playing; `session.set_slot` changes it to Trigger/bar mid-hold; release → slot goes
   Idle. If the release honoured the changed Trigger, it would be ignored and the cell would
   keep playing.
 - `aTriggerReleaseIsIgnoredEvenAfterTheSlotBecomesGate` (`:589`): the mirror — Trigger/none
-  press, reconfigure to Gate/none mid-hold, release → still Playing (sync: release drained via
-  `processedCommands()`, then the next period's clock advance as the publish marker, then
-  compare); `session.stop_all` → Idle.
-- Helpers: `publishedPhase` (`:153`, atomic `columnState`), `schedulerProcessed` (`:159`),
-  `schedulerPosition` (`:165`), `prepareHeldSlot` (`:172`).
+  press, reconfigure to Gate/none mid-hold, release → still Playing. Round 2 replaced the
+  round-1 synchronisation (which read the audio-thread-only non-atomic `positionTicks()` from
+  the test thread — a data race) with a race-free marker: after the release, a Trigger cell on
+  track 1 is launched, queued *behind* the release. Its published Playing can only appear from
+  a `publishColumns` pass that ran after the release was drained, and that pass stores column 0
+  before column 1 (`src/core/SessionSceneFollow.cpp:340-343`), so column 0's published state
+  already reflects the drained release when the marker reads Playing; then compare.
+  `session.stop_all` → both Idle. No non-atomic scheduler state is read from the test thread.
+- Helpers: `publishedPhase` (`:153`, atomic any-thread `columnState`), `schedulerProcessed`
+  (`:159`, atomic any-thread counter), `prepareHeldSlot` (`:166`).
 
 Mutation sensitivity (not committed): with a temporary edit making `applyCommand` honour the
 Release command's own mode/quantisation instead of the stored press pair, exactly these two
@@ -59,13 +64,14 @@ suite passes again (`test-3.log`). So the test is load-bearing for the contract,
 | Normal | Gate press → release with no reconfiguration stops; covered by the new Gate test's first half and the pre-existing launcher tests in the same binary | PASS (`test-3.log`, EXIT=0) |
 | Failure / reconfiguration (the finding) | Mode+quantisation changed mid-hold in both directions (Gate→Trigger/bar, Trigger→Gate/none) via the real `session.set_slot` path | PASS (`test-3.log`); FAIL under the temporary mutation (`test-2.log`, EXIT=8) |
 | Exhaustion (queue full / no active slot) | Code-checked: release with no claimed slot is a no-op (`SessionScheduler.cpp:400-405`); a full queue drops the release (`droppedCommands`), never half-applies changed settings. No new limit added | Code path checked |
-| Audio thread | No product change. Test reads only atomic published state (`columnState`, `processedCommands`); `positionTicks()` read is the test's next-period marker | N/A to product |
-| Supported platforms | Linux/Qt build in this worktree only; no platform-specific code involved | Linux PASS (`build-6.log`, `zene` EXIT=0) |
+| Audio thread | No product change. Test reads only atomic any-thread publication (`columnState` at `include/SessionScheduler.h:384`, `processedCommands` at `:305-308`); the audio-thread-only clock (`:334-336`, `:624`) is never read cross-thread (round-2 fix) | N/A to product |
+| Supported platforms | Linux/Qt build in this worktree only; no platform-specific code involved | Linux PASS (`build-5.log`, `zene` EXIT=0) |
 
 ## Commands and exit codes
 
-Logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-141.r1/logs`. Builds from the
-worktree root; ctest from `build/tests`. No command whose exit code is reported was piped.
+Logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-141.r2/logs` (round 2; the round-1
+runs were in the `.r1` folder and are superseded by these). Builds from the worktree root;
+ctest from `build/tests`. No command whose exit code is reported was piped.
 
 | Command | Exit | Log |
 | --- | ---: | --- |
@@ -73,12 +79,11 @@ worktree root; ctest from `build/tests`. No command whose exit code is reported 
 | `ctest -R MidiCommandBindingsTest --output-on-failure` (unmodified product) | 0 | `test-1.log` (1/1 passed) |
 | temporary mutation build (scheduler honours release params) + same ctest | 0 / 8 | `build-2.log` / `test-2.log` (2 named FAILs, 12 passed) |
 | `git checkout -- src/core/SessionScheduler.cpp`, rebuild, same ctest | 0 / 0 | `build-3.log` / `test-3.log` |
-| `cmake --build build --target SessionSchedulerTest SessionPerformTest -- -j4`, `ctest -R 'SessionScheduler\|SessionPerform'` | 0 / 8 | `build-4.log` / `test-4.log` (one test `Not Run`: its binary was not built yet) |
-| `cmake --build build --target SessionSchedulerRenderTest -- -j4`, same ctest | 0 / 0 | `build-5.log` / `test-5.log` (3/3 passed) |
-| `cmake --build build --target zene -- -j4` | 0 | `build-6.log` |
+| `cmake --build build --target SessionSchedulerTest SessionPerformTest SessionSchedulerRenderTest -- -j4`, `ctest -R 'SessionScheduler\|SessionPerform'` | 0 / 0 | `build-4.log` / `test-4.log` (3/3 passed) |
+| `cmake --build build --target zene -- -j4` | 0 | `build-5.log` |
 | git history evidence block (exact commands in the log) | 0 | `evidence-1.log` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-1.log` — all eight gates PASS |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-141` | 0 | `submit-1.log` (on commit `f8c07824e`: all rows PASS, `RESULT: PASS - submit`); `submit-2.log` is the rerun on the final tree after this report-only commit |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-141` | see Self-check | `submit-1.log`; `submit-2.log` is the rerun on the final tree after the report-only commit recording it |
 
 There is no `git apply -R fix.patch` round trip: the verdict is FALSE-POSITIVE, there is no
 product hunk to reverse, and no RED/GREEN result for a product change is claimed. The mutation
@@ -92,11 +97,16 @@ run above is the sensitivity proof for the pin test.
   press-capture behaviour is temporarily mutated away (`test-2.log`, EXIT=8, both named tests),
   then pass again after the mutation is reverted (`test-3.log`, EXIT=0). No RED/GREEN product
   claim is made.
-- **Deterministic, no wall-clock/sleeps/races:** the new tests synchronise on scheduler state —
-  `QTRY_VERIFY` on the atomic published column phase and on `processedCommands()`, plus
-  `positionTicks()` advancing (next audio period began, so the previous period published its
-  columns) for the negative Trigger assertion. No fixed `qWait` sleep in the new tests; the
-  QTRY timeout is only a failure bound.
+- **Deterministic, no wall-clock/sleeps/races:** the new tests synchronise only on the
+  scheduler's atomic any-thread publication — `QTRY_VERIFY` on `columnState` phase and on
+  `processedCommands()`. For the negative Trigger assertion, a marker cell on track 1 is
+  launched queued behind the release: its published Playing proves a `publishColumns` pass ran
+  after the release drain, and that pass stores column 0 before column 1
+  (`SessionSceneFollow.cpp:340-343`). The round-1 cross-thread `positionTicks()` read (the
+  race the reviewer flagged; `include/SessionScheduler.h:334-336` audio-thread-only, `:624`
+  non-atomic) is gone — no remaining helper reads it. No fixed `qWait` sleep in the new tests;
+  the QTRY timeout is only a failure bound. Local TSan does not run on this box; the argument
+  above is by construction (queue order + single publish pass + atomic publication).
 - **Cause complete, every caller/sibling checked:** the only `requestRelease` callers are
   `LaunchBindings::release` (`LaunchBindings.cpp:180`) and `session.release_slot`
   (`ControlCommandsSessionPerform.cpp:83`, GUI caller `SessionGridView.cpp:208`); both enqueue
