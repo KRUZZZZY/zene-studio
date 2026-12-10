@@ -11,10 +11,13 @@
  * version 2 of the License, or (at your option) any later version.
  */
 
+#include <QApplication>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
+#include <QMessageBox>
 #include <QRegularExpression>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
@@ -33,6 +36,7 @@
 #include "SampleFrame.h"
 #include "Song.h"
 #include "Track.h"
+#include "UnattendedRun.h"
 
 #include "Mallets.h"
 
@@ -103,6 +107,26 @@ QString malletsHeaderText()
 	QFile header(QString::fromUtf8(MALLETS_TEST_PLUGIN_DIR) + QStringLiteral("/Mallets.h"));
 	if (!header.open(QIODevice::ReadOnly)) { return {}; }
 	return QString::fromUtf8(header.readAll());
+}
+
+//! The instrument source as the test target sees it (MALLETS_TEST_PLUGIN_DIR).
+QString malletsSourceText()
+{
+	QFile source(QString::fromUtf8(MALLETS_TEST_PLUGIN_DIR) + QStringLiteral("/Mallets.cpp"));
+	if (!source.open(QIODevice::ReadOnly)) { return {}; }
+	return QString::fromUtf8(source.readAll());
+}
+
+//! Messages captured through qInstallMessageHandler by the unattended-dialog test.
+QStringList& capturedLogMessages()
+{
+	static QStringList messages;
+	return messages;
+}
+
+void captureLogMessage(QtMsgType, const QMessageLogContext&, const QString& message)
+{
+	capturedLogMessages().append(message);
 }
 
 //! The publication of the prepared-voice pool is read on the render thread, so
@@ -418,6 +442,91 @@ private slots:
 		QVERIFY2(summary.contains(QStringLiteral("Mallets")), qPrintable(summary));
 		QVERIFY2(summary.contains(QStringLiteral("no-such-rawwaves")), qPrintable(summary));
 		Engine::getSong()->clearErrors();
+	}
+
+	//! BUG new-p15-107: with the STK rawwaves missing, the instrument view opened a
+	//! modal QMessageBox whenever a GUI existed, without checking whether the run
+	//! is unattended. An unattended GUI/control-socket session that opens the view
+	//! then parks in the dialog's nested event loop until someone clicks it. In an
+	//! unattended run the view must report the missing files (a warning naming the
+	//! directory) and open no dialog; with the rawwaves present it must not warn.
+	//! The attended dialog branch itself is pinned by the source test below: this
+	//! binary runs offscreen with no GuiApplication object (getGUI() == nullptr),
+	//! so the modal branch cannot be entered here without a second Engine init.
+	void missingRawwavesDoNotOpenAModalDialogInAnUnattendedRun()
+	{
+		QVERIFY2(isUnattendedRun(), "the offscreen test platform must read as unattended");
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		const QString goodDir = ConfigManager::inst()->stkDir();
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		const QString absent = scratch.path() + QStringLiteral("/no-such-rawwaves");
+
+		// Failure path: rawwaves missing, agent instance. The view must be built,
+		// warn about the directory, and leave no modal dialog behind.
+		capturedLogMessages().clear();
+		auto* const oldHandler = qInstallMessageHandler(&captureLogMessage);
+		setAgentInstance(true);
+		ConfigManager::inst()->setSTKDir(absent);
+		const std::unique_ptr<MalletsInstrument> missing{new MalletsInstrument(track)};
+		QWidget missingParent;
+		const std::unique_ptr<gui::PluginView> missingView{missing->createView(&missingParent)};
+		ConfigManager::inst()->setSTKDir(goodDir);
+		setAgentInstance(false);
+		qInstallMessageHandler(oldHandler);
+		QVERIFY2(missingView != nullptr, "the view was not built for an instrument with missing rawwaves");
+		QVERIFY2(QApplication::activeModalWidget() == nullptr,
+			"a modal dialog is open after building the view in an unattended run");
+		QVERIFY2(missingView->findChildren<QMessageBox*>().isEmpty(),
+			"the view opened a QMessageBox in an unattended run");
+		const QString missingReport = capturedLogMessages().join(QStringLiteral("\n"));
+		QVERIFY2(missingReport.contains(absent),
+			qPrintable(QStringLiteral("the unattended run reported no missing-rawwaves warning naming %1; captured: %2")
+				.arg(absent, missingReport)));
+
+		// Normal path: rawwaves present. No missing-files warning may be reported.
+		capturedLogMessages().clear();
+		auto* const oldHandler2 = qInstallMessageHandler(&captureLogMessage);
+		setAgentInstance(true);
+		const std::unique_ptr<MalletsInstrument> present{new MalletsInstrument(track)};
+		QWidget presentParent;
+		const std::unique_ptr<gui::PluginView> presentView{present->createView(&presentParent)};
+		setAgentInstance(false);
+		qInstallMessageHandler(oldHandler2);
+		QVERIFY2(presentView != nullptr, "the view was not built for an instrument with its rawwaves");
+		const QString presentReport = capturedLogMessages().join(QStringLiteral("\n"));
+		QVERIFY2(!presentReport.contains(QStringLiteral("rawwave files were not found")),
+			qPrintable(QStringLiteral("an instrument with its rawwaves reported missing files: %1").arg(presentReport)));
+	}
+
+	//! BUG new-p15-107, attended path: the modal "Missing files" box must remain for
+	//! a person at a GUI, and must be unreachable in an unattended run. The guard
+	//! combines m_filesMissing, a present GUI and !isUnattendedRun() around the
+	//! QMessageBox, with a qWarning report on the unattended side. This binary
+	//! cannot enter the attended branch (offscreen, no GuiApplication), so the
+	//! declaration the finding asks for is pinned in the source, as with the
+	//! voice-budget declaration above.
+	void theMissingFilesDialogIsGuardedForUnattendedRuns()
+	{
+		QVERIFY2(QString::fromUtf8(MALLETS_TEST_PLUGIN_DIR).size() > 0,
+			"MALLETS_TEST_PLUGIN_DIR is not defined for this target");
+		const QString text = malletsSourceText();
+		QVERIFY2(!text.isEmpty(), "Mallets.cpp could not be read");
+		QVERIFY2(text.contains(QStringLiteral("#include \"UnattendedRun.h\"")),
+			"Mallets.cpp does not include UnattendedRun.h, so it cannot ask whether the run is unattended");
+		const int dialog = text.indexOf(QStringLiteral("QMessageBox::information"));
+		QVERIFY2(dialog > 0, "Mallets.cpp no longer shows the missing-files dialog");
+		const QString guard = text.mid(qMax(0, dialog - 800), qMin(800, dialog));
+		QVERIFY2(guard.contains(QStringLiteral("m_filesMissing")),
+			"the missing-files dialog is no longer keyed on m_filesMissing");
+		QVERIFY2(guard.contains(QStringLiteral("getGUI")),
+			"the missing-files dialog is no longer keyed on a GUI being present");
+		QVERIFY2(guard.contains(QStringLiteral("!isUnattendedRun()")) ||
+				guard.contains(QStringLiteral("!lmms::isUnattendedRun()")),
+			"the missing-files dialog is not guarded against unattended runs");
+		QVERIFY2(text.mid(dialog, 1200).contains(QStringLiteral("qWarning")),
+			"an unattended run gets no warning in place of the missing-files dialog");
 	}
 };
 
