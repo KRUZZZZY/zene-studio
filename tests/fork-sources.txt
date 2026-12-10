@@ -2712,6 +2712,7 @@ tests/mcp_stdio_session.py
 tests/midi-clock-docs-gate.py
 tests/midi-input-support-doc-check.py
 tests/midi_reconnect_flows.py
+tests/midi_reconnect_flows_test.py
 tests/midi_reconnect_probe.py
 tests/mmpz-containers-preserved.py
 tests/mmpz-v2-container-refusal.py
