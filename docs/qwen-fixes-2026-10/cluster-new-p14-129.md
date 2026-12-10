@@ -47,6 +47,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-129.r1/logs`
 | LADSPA family ctest | `cd build/tests && ctest -R 'Ladspa' --output-on-failure` | `test-19-ladspafamily2.log` | 0 (5/5) |
 | Gates | `python3 .../qwen/feature_check.py <worktree>` | `gate-1-feature-check.log` | 0 (all PASS) |
 
+Round 2 (external check: the new slots carried `QSKIP` guards copied from neighbouring slots): the two new slots now follow this file's `#ifndef Q_OS_WIN` precedent (`ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames`) — declarations and definitions are compiled out on Windows, where no test host can load plugin modules, and there is no `QSKIP` anywhere in the new code. Re-proven in the r2 log folder (`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-129.r2/logs`): GREEN build `build-1-green.log` EXIT 0, GREEN run `test-1-green.log` EXIT 0; 4b patch saved from the base commit (`git diff 8e48d6bd35 HEAD -- <product files> > logs/fix.patch`, EXIT 0), reversed (EXIT 0), rebuild `build-2-4b-unfixed.log` EXIT 0, unfixed run `test-2-4b-unfixed.log` EXIT 2 (plain 4≠2, matrix 6≠3), reapplied (EXIT 0), rebuild `build-3-4b-fixed.log` EXIT 0, fixed run `test-3-final-green.log` EXIT 0; LADSPA family `test-4-family.log` EXIT 0 (5/5).
+
 The full `PluginPortsMigrationTest` binary exits 4 with the fix and 6 without it (my two new slots), so the 4 remaining failures are pre-existing on this branch tip and unrelated to this change.
 
 ## Scope
@@ -57,7 +59,7 @@ The full `PluginPortsMigrationTest` binary exits 4 with the fix and 6 without it
 
 ## Self-check
 
-- **The regression test FAILS without the fix and PASSES with it.** RED: `test-7-red-plain.log` EXIT 1 (count 4 vs 2), `test-7-red-matrix.log` EXIT 1. 4b with `git apply -R`: `test-12-4b-unfixed.log` EXIT 2 (plain 4≠2, matrix 6≠3). Reapplied: `test-17-final-green.log` EXIT 0, and `test-11-green.log` EXIT 0.
+- **The regression test FAILS without the fix and PASSES with it.** RED: `test-7-red-plain.log` EXIT 1 (count 4 vs 2), `test-7-red-matrix.log` EXIT 1. 4b with `git apply -R`: `test-12-4b-unfixed.log` EXIT 2 (plain 4≠2, matrix 6≠3). Reapplied: `test-17-final-green.log` EXIT 0, and `test-11-green.log` EXIT 0. Round 2 re-proof (r2 logs, skip-free slots): unfixed `test-2-4b-unfixed.log` EXIT 2, fixed `test-3-final-green.log` EXIT 0. No `QSKIP`/`QEXPECT_FAIL` exists in the new test code; on Windows the slots are not compiled (the file's `#ifndef Q_OS_WIN` precedent), not skipped at runtime.
 - **The test is deterministic.** Synchronous `emit controls->effectModelChanged(controls)` on the test thread feeding a `ChildAdded` event-filter counter; no wall clock, sleep, timer or race.
 - **The fix is at the cause and complete.** Both dialogs that connect `effectModelChanged` in their slot (searched: only these two connect sites exist) now use UniqueConnection. The only emitter (`LadspaEffect::changeSampleRate`) is unchanged; a model change still connects the dialog to the new model exactly once.
 - **No collateral damage.** UniqueConnection only suppresses exact duplicates; first-connection behaviour, delivery order and null handling are unchanged. The pre-existing `ladspaControlDialogSurvivesFailedInstantiationsDuringSampleRateChange` and `ladspaEffectSurvivesFailedInstantiationsDuringSampleRateChange` slots pass (`test-17-final-green.log`). The full-binary delta (EXIT 6 → 4) shows no new failures. Saved projects and project loading are untouched.

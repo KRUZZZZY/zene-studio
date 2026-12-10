@@ -1176,8 +1176,10 @@ private slots:
 	void waveshaperLookupHandlesSamplesPastTheTableEnd();
 	void ladspaEffectSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaControlDialogSurvivesFailedInstantiationsDuringSampleRateChange();
+#ifndef Q_OS_WIN // needs the plugin module loaded in the test host (see testHostCanLoadPluginModules)
 	void ladspaControlDialogRebuildsOncePerEffectModelChange();
 	void ladspaMatrixControlDialogRebuildsOncePerEffectModelChange();
+#endif
 	void ladspaEffectProcessLockTakesNoExclusiveMutex();
 #ifndef Q_OS_WIN // needs the plugin module loaded in the test host (see testHostCanLoadPluginModules)
 	void ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames();
@@ -2299,6 +2301,7 @@ void PluginPortsMigrationTest::ladspaControlDialogSurvivesFailedInstantiationsDu
 	QVERIFY(!effect->isOkay());
 }
 
+#ifndef Q_OS_WIN // needs the plugin module loaded in the test host (see testHostCanLoadPluginModules)
 // Cluster new-p14-129: LadspaControlDialog::updateEffectView() connects the
 // controls model's effectModelChanged signal every time it runs. One emission
 // therefore rebuilds the dialog once, but if the emitted model is the same one
@@ -2310,11 +2313,6 @@ void PluginPortsMigrationTest::ladspaControlDialogSurvivesFailedInstantiationsDu
 // must stay the same for every emission.
 void PluginPortsMigrationTest::ladspaControlDialogRebuildsOncePerEffectModelChange()
 {
-	if (!testHostCanLoadPluginModules())
-	{
-		QSKIP(PluginModuleHostSkipMessage);
-	}
-
 	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
 	lib->setLoadHints(QLibrary::PreventUnloadHint);
 	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
@@ -2358,11 +2356,6 @@ void PluginPortsMigrationTest::ladspaControlDialogRebuildsOncePerEffectModelChan
 // of the dialog; count those per emission.
 void PluginPortsMigrationTest::ladspaMatrixControlDialogRebuildsOncePerEffectModelChange()
 {
-	if (!testHostCanLoadPluginModules())
-	{
-		QSKIP(PluginModuleHostSkipMessage);
-	}
-
 	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
 	lib->setLoadHints(QLibrary::PreventUnloadHint);
 	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
@@ -2418,6 +2411,7 @@ void PluginPortsMigrationTest::ladspaMatrixControlDialogRebuildsOncePerEffectMod
 		QVERIFY(scrollArea->widget() != previousMatrixWidget);
 	}
 }
+#endif // Q_OS_WIN
 
 void PluginPortsMigrationTest::ladspaEffectProcessLockTakesNoExclusiveMutex()
 {
