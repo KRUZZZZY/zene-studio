@@ -57,6 +57,15 @@ public:
 	static void init( bool renderOnly );
 	static void destroy();
 
+	/*! Stop the audio device thread and join it, leaving the engine and the song
+	 *  otherwise untouched. The GUI exit path deliberately does not call destroy()
+	 *  (the engine is leaked to the process exit), so it calls this instead: without
+	 *  it the render thread is still running while `delete app` and the statics
+	 *  behind main() are destroyed (ControlAbsentSocket: SIGSEGV in
+	 *  AudioEngineWorkerThread::drainDeferredPlayHandleEdits at teardown).
+	 *  Idempotent - a second call returns at once. */
+	static void stopAudioEngine();
+
 	// core
 	static AudioEngine *audioEngine()
 	{
