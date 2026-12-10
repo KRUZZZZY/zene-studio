@@ -8849,6 +8849,18 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		# ControlCommandsSnapshot precedent.
 		SKIP_RETURN_CODE 77
 	)
+	# The flows' delivery readings driven by a fake session whose captured
+	# count arrives only after a fixed number of status reads - the delayed
+	# MidiAlsaSeq receive thread modelled without a sequencer, a binary or
+	# a wall clock. This is the deterministic half of ControlMidiReconnect's
+	# flake (the probe's "done" precedes the receive thread's capture);
+	# the registered proof above remains the end-to-end measurement.
+	add_test(NAME MidiReconnectFlowsTest
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/midi_reconnect_flows_test.py)
+	set_tests_properties(MidiReconnectFlowsTest PROPERTIES
+		TIMEOUT 120
+	)
 	# wasm.* (item #614): host the ABI example effect in the WASM DSP sandbox
 	# END TO END through --control-socket, and read back what the ABI does with it.
 	# Registered only when the sandbox is compiled in (WANT_WASM, which needs the
