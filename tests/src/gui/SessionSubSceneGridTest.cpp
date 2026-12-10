@@ -32,6 +32,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
+#include <QMenuBar>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -42,6 +45,8 @@
 #include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "SessionGridView.h"
+#include "Shell.h"
+#include "ShellPanel.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -73,6 +78,43 @@ int playingScene(int track)
 QJsonArray subScenes()
 {
 	return run(QStringLiteral("session.get_state")).result.value(QStringLiteral("subscenes")).toArray();
+}
+
+void clickViewAction(MainWindow& window, const QString& text)
+{
+	QAction* view = nullptr;
+	for (QAction* action : window.menuBar()->actions())
+	{
+		if (action->text().remove(QLatin1Char('&')) == QStringLiteral("View")) { view = action; break; }
+	}
+	QVERIFY(view != nullptr && view->menu() != nullptr);
+	QMenu* menu = view->menu();
+	QTest::mouseClick(window.menuBar(), Qt::LeftButton, Qt::NoModifier,
+		window.menuBar()->actionGeometry(view).center());
+	QVERIFY(menu->isVisible());
+	QAction* action = menuAction(menu, {text});
+	QVERIFY(action != nullptr);
+	QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(action).center());
+	QCoreApplication::processEvents();
+}
+
+QRect rectIn(const QWidget& ancestor, const QWidget& widget)
+{
+	return {widget.mapTo(&ancestor, QPoint()), widget.size()};
+}
+
+void verifyBrowserAndProjectTools(MainWindow& window, const QSize& desktop)
+{
+	const int minimum = window.minimumSizeHint().width();
+	QVERIFY2(minimum <= desktop.width(),
+		qPrintable(QStringLiteral("main window needs %1 px on a %2 px desktop").arg(minimum).arg(desktop.width())));
+	QCOMPARE(window.size(), desktop);
+	const auto* browser = window.shell()->panel(QStringLiteral("browser"));
+	QVERIFY(browser != nullptr && browser->isVisible() && browser->width() > 0);
+	QVERIFY(window.rect().contains(rectIn(window, *browser)));
+	const auto* tools = window.findChild<QToolButton*>(QStringLiteral("header_project_tools"));
+	QVERIFY(tools != nullptr && tools->isVisible() && tools->width() > 0);
+	QVERIFY(window.rect().contains(rectIn(window, *tools)));
 }
 
 } // namespace
@@ -185,6 +227,52 @@ private slots:
 		QVERIFY(subScenes().isEmpty());
 		run(QStringLiteral("session.stop_all"));
 		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+	}
+
+	void aWideLauncherKeepsTheBrowserAndProjectToolsOnScreen()
+	{
+		auto& window = *getGUI()->mainWindow();
+		auto* grid = window.clipLauncher();
+		const QSize desktop(1600, 1000);
+		window.resize(desktop);
+		grid->refresh();
+		clickViewAction(window, QStringLiteral("Clip Launcher"));
+		QVERIFY(grid->isVisible());
+		verifyBrowserAndProjectTools(window, desktop);
+
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 24}, {QStringLiteral("scenes"), 2}}).ok);
+		grid->refresh();
+		QVERIFY(grid->cellButton(23, 0) != nullptr);
+		clickViewAction(window, QStringLiteral("Browser"));
+		QVERIFY(!window.shell()->panel(QStringLiteral("browser"))->isVisible());
+		clickViewAction(window, QStringLiteral("Browser"));
+		QVERIFY(grid->isVisible());
+		verifyBrowserAndProjectTools(window, desktop);
+		if (QTest::currentTestFailed()) { return; }
+
+		auto* scroll = grid->findChild<QScrollArea*>();
+		QVERIFY(scroll != nullptr);
+		QScrollBar* horizontal = scroll->horizontalScrollBar();
+		QVERIFY(horizontal->isVisible() && horizontal->maximum() > 0);
+		horizontal->setValue(horizontal->maximum());
+		auto* scene = grid->sceneButton(0);
+		QVERIFY(scene != nullptr);
+		QVERIFY(scroll->viewport()->rect().contains(rectIn(*scroll->viewport(), *scene)));
+		auto* lastCell = grid->cellButton(23, 0);
+		window.activateWindow();
+		QCoreApplication::processEvents();
+		lastCell->setFocus();
+		QCOMPARE(QApplication::focusWidget(), static_cast<QWidget*>(lastCell));
+		horizontal->setValue(0);
+		QTest::keyClick(lastCell, Qt::Key_Right);
+		QCOMPARE(QApplication::focusWidget(), static_cast<QWidget*>(scene));
+		QVERIFY(scroll->viewport()->rect().contains(rectIn(*scroll->viewport(), *scene)));
+
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 3}, {QStringLiteral("scenes"), 2}}).ok);
+		grid->refresh();
+		QCoreApplication::processEvents();
+		QCOMPARE(horizontal->maximum(), 0);
+		verifyBrowserAndProjectTools(window, desktop);
 	}
 
 private:
