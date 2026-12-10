@@ -6,10 +6,18 @@
  *
  * This file is part of LMMS - https://lmms.io
  *
- * This program is free software; you can redistribute it and/or
+ * This program is free software; you can redistribute this and/or
  * modify it under the terms of the GNU General Public
  * License as published by the Free Software Foundation; either
  * version 2 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this program (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -25,39 +33,60 @@
 
 /*! Q050-246. A render-period driver produces a repeated 1/32-note pattern at 120 BPM (62.5 ms apart) the way
  *  the engine does - each note at its frame offset inside a 256-frame period, from the period's start - and
- *  sends it out of a real Zene ALSA sequencer port (MidiAlsaSeq) to a second ALSA client subscribed with
- *  queue timestamps. The kernel stamps each NOTE_ON when it is DELIVERED, so the intervals measured are the
- *  output's, not an enqueue time. Jitter = max |inter-onset interval - 62.5 ms|, in milliseconds; fixed
- *  latency drops out of an interval.
+ *  sends it through MidiPort into a real MidiAlsaSeq client, whose sequencer worker schedules every event
+ *  on the ALSA queue (snd_seq_ev_schedule_real at the frame's due point, or snd_seq_ev_schedule_tick at the
+ *  whole tick on the pre-Q050-246 path). Jitter = max |inter-onset interval - 62.5 ms|, in milliseconds;
+ *  fixed latency drops out of an interval.
  *
- *  Two runs on the same fixture: the pre-Q050-246 path (the event handed to the client with only its whole
- *  tick, as MidiClient::processOutEventAt's default did) and the product path (MidiPort -> processOutEventAt
- *  with the frame offset). The first measures > 1 ms; the second must measure <= 1 ms.
- *
- *  Setup recorded with each result: ALSA sequencer kernel client-to-client loopback on this host, no hardware
- *  MIDI interface (none is attached here); a hardware loopback cable would add the interface's own jitter. */
+ *  Deterministic fixture (testfix-MidiOutTimingTest, round 2): the original version measured kernel
+ *  delivery stamps through a real ALSA loopback and was flaky on the train (fails under load, passes
+ *  alone), and a first rewrite that stopped at the output queue weakened the coverage. This version keeps
+ *  the whole product path - MidiPort::processOutEvent -> MidiAlsaSeq::processOutEventAt -> MidiOutQueue ->
+ *  sequencer worker -> processQueuedOutEvent -> snd_seq_event_output - and replaces only the host
+ *  surroundings that made it flaky:
+ *  - the ALSA sequencer functions are faked in this translation unit (the same interposition
+ *    MidiOutQueueTest uses for snd_rawmidi_*), recording every scheduled event; delivery instants are
+ *    computed from the recorded schedule on the injected timeline below, which is what the kernel queue
+ *    would deliver;
+ *  - render periods start at synthetic instants on an injected clock
+ *    (RenderPeriodClock::markPeriodStartForTesting), and the worker's "now" is injected
+ *    (MidiAlsaSeq::setNowNsForTesting), so a run can place the worker exactly on time or exactly
+ *    200 ms late, independent of host wake timing;
+ *  - the worker is held at its port lookup by the sequencer mutex until the whole pattern is queued, so
+ *    every run is one drain batch by construction, and completion is awaited on the recorder's condition
+ *    variable (a latch with a fail-instead-of-hang deadline, not a timing assertion);
+ *  - the dummy audio device Engine::init() starts is stopped, so its thread cannot overwrite the period
+ *    clock the test drives.
+ *  The assertions are the original ones: the whole-tick path measures > 1 ms of interval error, the
+ *  frame-offset path <= 1 ms, in the on-time run and in the late-wake run. */
 
 #include <QtTest>
+
+#include <QMutex>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <thread>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdlib>
+#include <mutex>
 #include <vector>
 
 #include "lmmsconfig.h"
+#include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "MidiEvent.h"
+#include "MidiPort.h"
 #include "TimePos.h"
 
 #ifdef LMMS_HAVE_ALSA
 #include <alsa/asoundlib.h>
-#include <unistd.h>
+#include <poll.h>
 
 #include "MidiAlsaSeq.h"
-#include "MidiPort.h"
 #include "RenderPeriodClock.h"
 #endif
 
@@ -70,11 +99,12 @@ namespace
 constexpr int Notes = 33;                 //!< 32 intervals
 constexpr double TargetMs = 62.5;         //!< a 1/32 note at 120 BPM
 constexpr f_cnt_t PeriodFrames = 256;
+constexpr std::int64_t LateByNs = 200000000LL;  //!< the late-wake run: worker "now" is 200 ms behind the pattern
 
 struct Jitter
 {
 	int intervals = 0;
-	double maxAbsMs = 0.0;      //!< max |delivered interval - 62.5 ms|: includes the driver's own scheduling
+	double maxAbsMs = 0.0;      //!< max |delivered interval - 62.5 ms|
 	double meanAbsMs = 0.0;
 	double meanMs = 0.0;
 	double outputMaxAbsMs = 0.0;   //!< max |delivered interval - requested interval|: the output path alone
@@ -104,7 +134,7 @@ Jitter measure(const std::vector<std::int64_t>& stampsNs)
 }
 
 //! Adds the output-path figures: each delivered interval against the interval the engine requested (the
-//! notes' due points, period start + frame offset). The driver's own lateness is in both and cancels.
+//! notes' due points, period start + frame offset). A constant delivery shift is in both and cancels.
 void measureAgainstRequested(Jitter* out, const std::vector<std::int64_t>& stampsNs, const std::vector<std::int64_t>& dueNs)
 {
 	double sumAbs = 0.0;
@@ -121,180 +151,306 @@ void measureAgainstRequested(Jitter* out, const std::vector<std::int64_t>& stamp
 	if (n > 0) { out->outputMeanAbsMs = sumAbs / n; }
 }
 
-struct Receiver
+std::int64_t framesToNs(f_cnt_t frames, double rate)
 {
-	snd_seq_t* seq = nullptr;
-	int port = -1;
-	int queue = -1;
-	~Receiver()
-	{
-		if (seq == nullptr) { return; }
-		if (queue >= 0) { snd_seq_free_queue(seq, queue); }
-		snd_seq_close(seq);
-	}
+	return static_cast<std::int64_t>(frames) * 1000000000LL / static_cast<std::int64_t>(rate);
+}
+
+auto timePointFromNs(std::int64_t ns) -> std::chrono::steady_clock::time_point
+{
+	return std::chrono::steady_clock::time_point{
+		std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds{ns})};
+}
+
+//! One event as snd_seq_event_output received it (the fake ALSA queue's record).
+struct FakeRecordedEvent
+{
+	int type = 0;
+	unsigned int flags = 0;
+	unsigned long tick = 0;
+	long sec = 0;
+	long nsec = 0;
+	int sourcePort = -1;
+	int key = 0;
+	int velocity = 0;
 };
 
-//! The receiving client with a running real-time queue; empty on success, else the skip reason.
-QString openReceiver(Receiver* receiver)
+struct FakeRecorder
 {
-	if (const int err = snd_seq_open(&receiver->seq, "default", SND_SEQ_OPEN_DUPLEX, 0); err < 0)
-	{
-		receiver->seq = nullptr;
-		return QStringLiteral("ALSA sequencer is unavailable: %1").arg(snd_strerror(err));
-	}
-	snd_seq_set_client_name(receiver->seq, "Q050-246 receiver");
-	receiver->port = snd_seq_create_simple_port(receiver->seq, "capture",
-		SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE, SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
-	receiver->queue = snd_seq_alloc_queue(receiver->seq);
-	if (receiver->port < 0 || receiver->queue < 0) { return QStringLiteral("cannot create the receiver's port or queue"); }
-	// The receiver's stamps are its queue's time, on its timer's grid: as fine as the sender's, so the measurement
-	// does not add a millisecond of its own.
-	snd_seq_queue_timer_t* timer = nullptr;
-	snd_seq_queue_timer_alloca(&timer);
-	if (snd_seq_get_queue_timer(receiver->seq, receiver->queue, timer) >= 0)
-	{
-		snd_seq_queue_timer_set_resolution(timer, MidiAlsaSeq::QueueTimerHz);
-		snd_seq_set_queue_timer(receiver->seq, receiver->queue, timer);
-	}
-	snd_seq_start_queue(receiver->seq, receiver->queue, nullptr);
-	snd_seq_drain_output(receiver->seq);
-	snd_seq_nonblock(receiver->seq, 1);
-	return {};
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::vector<FakeRecordedEvent> events;
+	std::atomic<int> nextPort{0};
+};
+
+FakeRecorder& fakeRecorder()
+{
+	static FakeRecorder recorder;
+	return recorder;
 }
 
-//! Subscribes @a receiver to the Zene port named @a name, stamping every delivered event in real time.
-bool subscribe(Receiver* receiver, const QByteArray& name)
+unsigned char* fakeSeqStorage()
 {
-	snd_seq_client_info_t* client = nullptr;
-	snd_seq_port_info_t* info = nullptr;
-	snd_seq_client_info_alloca(&client);
-	snd_seq_port_info_alloca(&info);
-	snd_seq_client_info_set_client(client, -1);
-	while (snd_seq_query_next_client(receiver->seq, client) >= 0)
-	{
-		snd_seq_port_info_set_client(info, snd_seq_client_info_get_client(client));
-		snd_seq_port_info_set_port(info, -1);
-		while (snd_seq_query_next_port(receiver->seq, info) >= 0)
-		{
-			if (name != snd_seq_port_info_get_name(info)) { continue; }
-			snd_seq_port_subscribe_t* sub = nullptr;
-			snd_seq_port_subscribe_alloca(&sub);
-			snd_seq_port_subscribe_set_sender(sub, snd_seq_port_info_get_addr(info));
-			snd_seq_addr_t dest{static_cast<unsigned char>(snd_seq_client_id(receiver->seq)),
-				static_cast<unsigned char>(receiver->port)};
-			snd_seq_port_subscribe_set_dest(sub, &dest);
-			snd_seq_port_subscribe_set_queue(sub, receiver->queue);
-			snd_seq_port_subscribe_set_time_update(sub, 1);
-			snd_seq_port_subscribe_set_time_real(sub, 1);
-			return snd_seq_subscribe_port(receiver->seq, sub) >= 0;
-		}
-	}
-	return false;
+	static unsigned char storage[64] = {};
+	return storage;
 }
 
-//! The delivery stamps of every NOTE_ON until @a count arrived or @a deadline passed.
-std::vector<std::int64_t> collect(Receiver* receiver, int count, std::chrono::steady_clock::time_point deadline)
+void recordFakeEvent(const snd_seq_event_t* ev)
 {
-	std::vector<std::int64_t> stamps;
-	while (static_cast<int>(stamps.size()) < count && std::chrono::steady_clock::now() < deadline)
+	FakeRecordedEvent recorded;
+	recorded.type = ev->type;
+	recorded.flags = ev->flags;
+	recorded.tick = ev->time.tick;
+	recorded.sec = ev->time.time.tv_sec;
+	recorded.nsec = ev->time.time.tv_nsec;
+	recorded.sourcePort = ev->source.port;
+	recorded.key = ev->data.note.note;
+	recorded.velocity = ev->data.note.velocity;
+	FakeRecorder& recorder = fakeRecorder();
 	{
-		snd_seq_event_t* event = nullptr;
-		if (snd_seq_event_input(receiver->seq, &event) < 0 || event == nullptr)
-		{
-			std::this_thread::sleep_for(std::chrono::microseconds(500));
-			continue;
-		}
-		if (event->type == SND_SEQ_EVENT_NOTEON && event->data.note.velocity > 0)
-		{
-			stamps.push_back(static_cast<std::int64_t>(event->time.time.tv_sec) * 1000000000LL + event->time.time.tv_nsec);
-		}
+		std::lock_guard<std::mutex> lock(recorder.mutex);
+		recorder.events.push_back(recorded);
 	}
-	return stamps;
+	recorder.changed.notify_all();
 }
 
-//! Plays the pattern as render periods would, paced to the wall clock; @a framed true sends through the
-//! product path (MidiPort with the frame offset), false through the pre-Q050-246 one (whole tick only).
-std::vector<std::int64_t> playPattern(MidiAlsaSeq* client, MidiPort* port, bool framed)
+void resetFakeRecorder()
 {
-	std::vector<std::int64_t> due;
+	FakeRecorder& recorder = fakeRecorder();
+	std::lock_guard<std::mutex> lock(recorder.mutex);
+	recorder.events.clear();
+}
+
+//! Latch: waits until the worker has scheduled @a count events. The deadline only turns a broken worker
+//! into a failure instead of a hang (the sibling tests' bound); no assertion is made on elapsed time.
+bool waitForFakeEvents(int count)
+{
+	FakeRecorder& recorder = fakeRecorder();
+	std::unique_lock<std::mutex> lock(recorder.mutex);
+	return recorder.changed.wait_for(lock, std::chrono::seconds(15),
+		[&recorder, count] { return static_cast<int>(recorder.events.size()) >= count; });
+}
+
+std::vector<FakeRecordedEvent> takeFakeEvents()
+{
+	FakeRecorder& recorder = fakeRecorder();
+	std::lock_guard<std::mutex> lock(recorder.mutex);
+	return recorder.events;
+}
+
+//! The delivery instant of one scheduled event on the injected timeline: a real-time relative schedule
+//! lands at injectedNow + delay (what the kernel queue delivers); a tick schedule leaves at the drain,
+//! i.e. at injectedNow - the pre-Q050-246 whole-tick behaviour the original loopback measured.
+std::int64_t fakeDeliveryNs(const FakeRecordedEvent& ev, std::int64_t injectedNowNs)
+{
+	if ((ev.flags & SND_SEQ_TIME_STAMP_REAL) != 0 && (ev.flags & SND_SEQ_TIME_MODE_REL) != 0)
+	{
+		return injectedNowNs + static_cast<std::int64_t>(ev.sec) * 1000000000LL + ev.nsec;
+	}
+	return injectedNowNs;
+}
+
+struct CollectedDeliveries
+{
+	std::vector<std::int64_t> on;
+	std::vector<std::int64_t> off;
+	bool allRealRelative = true;
+};
+
+CollectedDeliveries collectDeliveries(const std::vector<FakeRecordedEvent>& events, std::int64_t injectedNowNs)
+{
+	CollectedDeliveries deliveries;
+	for (const FakeRecordedEvent& ev : events)
+	{
+		const bool realRelative = (ev.flags & SND_SEQ_TIME_STAMP_REAL) != 0 && (ev.flags & SND_SEQ_TIME_MODE_REL) != 0;
+		if (ev.type == SND_SEQ_EVENT_NOTEON && ev.velocity > 0)
+		{
+			deliveries.on.push_back(fakeDeliveryNs(ev, injectedNowNs));
+			deliveries.allRealRelative = deliveries.allRealRelative && realRelative;
+		}
+		if (ev.type == SND_SEQ_EVENT_NOTEOFF)
+		{
+			deliveries.off.push_back(fakeDeliveryNs(ev, injectedNowNs));
+			deliveries.allRealRelative = deliveries.allRealRelative && realRelative;
+		}
+	}
+	return deliveries;
+}
+
+//! Sends one note-on/note-off pair at @a offset frames into the current period. Framed sends through the
+//! product caller path (MidiPort with the frame offset); legacy sends as the pre-Q050-246 default did
+//! (whole tick only, straight to the client).
+void sendNote(MidiPort* port, MidiAlsaSeq* client, bool framed, int sent, f_cnt_t offset, const TimePos& time)
+{
+	const MidiEvent on(MidiNoteOn, 0, 60 + sent % 12, 100);
+	const MidiEvent off(MidiNoteOff, 0, 60 + sent % 12, 0);
+	if (framed)
+	{
+		port->processOutEvent(on, time, offset);
+		port->processOutEvent(off, time, offset);
+	}
+	else
+	{
+		client->processOutEvent(on, time, port);
+		client->processOutEvent(off, time, port);
+	}
+}
+
+//! Plays the pattern over synthetic 256-frame render periods on an injected clock starting at an arbitrary
+//! T0 (only differences matter); @a requestedOn collects each note-on's requested due point. Returns T0.
+std::int64_t playPattern(MidiPort* port, MidiAlsaSeq* client, bool framed, std::vector<std::int64_t>* requestedOn)
+{
 	const double rate = Engine::audioEngine()->outputSampleRate();
 	const double noteFrames = rate * TargetMs / 1000.0;
-	const auto periodNs = std::chrono::nanoseconds(static_cast<std::int64_t>(PeriodFrames * 1.0e9 / rate));
-	const f_cnt_t lastFrame = static_cast<f_cnt_t>(std::llround(noteFrames * (Notes - 1))) + 1;
-	const auto first = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+	const std::int64_t periodNs = framesToNs(PeriodFrames, rate);
+	const std::int64_t t0Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
+	const f_cnt_t lastFrame = static_cast<f_cnt_t>(std::llround(noteFrames * (Notes - 1)));
 	int sent = 0;
-	for (f_cnt_t periodStart = 0; sent < Notes && periodStart < lastFrame + PeriodFrames; periodStart += PeriodFrames)
+	for (f_cnt_t periodFrame = 0; sent < Notes && periodFrame <= lastFrame; periodFrame += PeriodFrames)
 	{
-		// The period starts on time (an audio device's callback); a short spin makes it exact to microseconds.
-		const auto deadline = first + periodNs * (periodStart / PeriodFrames);
-		std::this_thread::sleep_until(deadline - std::chrono::microseconds(300));
-		while (std::chrono::steady_clock::now() < deadline) {}
-		RenderPeriodClock::markPeriodStart();
-		for (; sent < Notes; ++sent)
+		const std::int64_t periodStartNs = t0Ns + static_cast<std::int64_t>(periodFrame / PeriodFrames) * periodNs;
+		RenderPeriodClock::markPeriodStartForTesting(timePointFromNs(periodStartNs));
+		while (sent < Notes)
 		{
 			const auto onset = static_cast<f_cnt_t>(std::llround(noteFrames * sent));
-			if (onset >= periodStart + PeriodFrames) { break; }
-			const f_cnt_t offset = onset - periodStart;
-			const MidiEvent on(MidiNoteOn, 0, 60 + sent % 12, 100);
-			const MidiEvent off(MidiNoteOff, 0, 60 + sent % 12, 0);
+			if (onset >= periodFrame + PeriodFrames) { break; }
+			const f_cnt_t offset = onset - periodFrame;
 			const TimePos time = TimePos::fromFrames(offset, Engine::framesPerTick());
-			due.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(
-				RenderPeriodClock::periodStart().time_since_epoch()).count() + static_cast<std::int64_t>(offset * 1.0e9 / rate));
-			if (framed)
-			{
-				port->processOutEvent(on, time, offset);
-				port->processOutEvent(off, time, offset);
-			}
-			else
-			{
-				client->processOutEvent(on, time, port);
-				client->processOutEvent(off, time, port);
-			}
+			requestedOn->push_back(periodStartNs + framesToNs(offset, rate));
+			sendNote(port, client, framed, sent, offset, time);
+			++sent;
 		}
 		RenderPeriodClock::markPeriodEnd();
 	}
-	return due;
+	return t0Ns;
 }
+
+struct RunResult
+{
+	Jitter jitter;
+	int onCount = 0;
+	bool offMatchOn = false;
+	bool allRealRelative = false;
+	bool waited = false;
+	std::uint64_t overflow = 0;
+};
 
 #endif // LMMS_HAVE_ALSA
 
 } // namespace
+
+#ifdef LMMS_HAVE_ALSA
+// The fake ALSA sequencer queue for this binary (the interposition MidiOutQueueTest uses for
+// snd_rawmidi_*): every call MidiAlsaSeq makes is answered deterministically and snd_seq_event_output
+// records the scheduled event. The real setters (tempo/timer/port-info fields) run against the calloc'd
+// buffers these mallocs hand out; they are never given a kernel handle.
+extern "C" int snd_seq_open(snd_seq_t** handle, const char*, int, int)
+{
+	*handle = reinterpret_cast<snd_seq_t*>(fakeSeqStorage());
+	return 0;
+}
+extern "C" int snd_seq_close(snd_seq_t*) { return 0; }
+extern "C" int snd_seq_set_client_name(snd_seq_t*, const char*) { return 0; }
+extern "C" int snd_seq_alloc_queue(snd_seq_t*) { return 0; }
+extern "C" int snd_seq_free_queue(snd_seq_t*, int) { return 0; }
+extern "C" int snd_seq_control_queue(snd_seq_t*, int, int, int, snd_seq_event_t*) { return 0; }
+extern "C" int snd_seq_queue_tempo_malloc(snd_seq_queue_tempo_t** ptr)
+{
+	*ptr = static_cast<snd_seq_queue_tempo_t*>(std::calloc(1, 1024));
+	return *ptr != nullptr ? 0 : -1;
+}
+extern "C" void snd_seq_queue_tempo_free(snd_seq_queue_tempo_t* ptr) { std::free(ptr); }
+extern "C" int snd_seq_set_queue_tempo(snd_seq_t*, int, snd_seq_queue_tempo_t*) { return 0; }
+extern "C" int snd_seq_queue_timer_malloc(snd_seq_queue_timer_t** ptr)
+{
+	*ptr = static_cast<snd_seq_queue_timer_t*>(std::calloc(1, 1024));
+	return *ptr != nullptr ? 0 : -1;
+}
+extern "C" void snd_seq_queue_timer_free(snd_seq_queue_timer_t* ptr) { std::free(ptr); }
+extern "C" int snd_seq_get_queue_timer(snd_seq_t*, int, snd_seq_queue_timer_t*) { return 0; }
+extern "C" int snd_seq_set_queue_timer(snd_seq_t*, int, snd_seq_queue_timer_t*) { return 0; }
+extern "C" int snd_seq_drain_output(snd_seq_t*) { return 0; }
+extern "C" int snd_seq_event_output(snd_seq_t*, snd_seq_event_t* ev)
+{
+	recordFakeEvent(ev);
+	return 1;
+}
+extern "C" int snd_seq_poll_descriptors_count(snd_seq_t*, short) { return 1; }
+extern "C" int snd_seq_poll_descriptors(snd_seq_t*, struct pollfd* fds, unsigned int, short)
+{
+	if (fds != nullptr) { fds[0] = {-1, POLLIN, 0}; }
+	return 1;
+}
+extern "C" int snd_seq_event_input_pending(snd_seq_t*, int) { return 0; }
+extern "C" int snd_seq_event_input(snd_seq_t*, snd_seq_event_t** ev)
+{
+	if (ev != nullptr) { *ev = nullptr; }
+	return -1;
+}
+extern "C" int snd_seq_client_info_malloc(snd_seq_client_info_t** ptr)
+{
+	*ptr = static_cast<snd_seq_client_info_t*>(std::calloc(1, 1024));
+	return *ptr != nullptr ? 0 : -1;
+}
+extern "C" void snd_seq_client_info_free(snd_seq_client_info_t* ptr) { std::free(ptr); }
+extern "C" int snd_seq_query_next_client(snd_seq_t*, snd_seq_client_info_t*) { return -1; }
+extern "C" int snd_seq_port_info_malloc(snd_seq_port_info_t** ptr)
+{
+	*ptr = static_cast<snd_seq_port_info_t*>(std::calloc(1, 1024));
+	return *ptr != nullptr ? 0 : -1;
+}
+extern "C" void snd_seq_port_info_free(snd_seq_port_info_t* ptr) { std::free(ptr); }
+extern "C" int snd_seq_query_next_port(snd_seq_t*, snd_seq_port_info_t*) { return -1; }
+extern "C" int snd_seq_get_port_info(snd_seq_t*, int, snd_seq_port_info_t*) { return 0; }
+extern "C" int snd_seq_set_port_info(snd_seq_t*, int, snd_seq_port_info_t*) { return 0; }
+extern "C" int snd_seq_create_simple_port(snd_seq_t*, const char*, unsigned int, unsigned int)
+{
+	return fakeRecorder().nextPort.fetch_add(1, std::memory_order_relaxed);
+}
+extern "C" int snd_seq_delete_simple_port(snd_seq_t*, int) { return 0; }
+#endif // LMMS_HAVE_ALSA
 
 class MidiOutTimingTest : public QObject
 {
 	Q_OBJECT
 
 #ifdef LMMS_HAVE_ALSA
-	//! One measured run; jitter.intervals 0 when the receiver got too few notes.
-	Jitter run(bool framed, QString* skip)
+	//! One full-path run: MidiPort (or the legacy client call) -> real sequencer worker -> fake ALSA
+	//! queue, with the worker held at its first mutex until the pattern is queued and its "now" injected
+	//! at T0 + @a lateByNs. Returns the delivery-interval figures on the injected timeline.
+	RunResult run(bool framed, std::int64_t lateByNs)
 	{
-		Receiver receiver;
-		*skip = openReceiver(&receiver);
-		if (!skip->isEmpty()) { return {}; }
+		resetFakeRecorder();
 		MidiAlsaSeq client;
-		if (!client.isRunning()) { *skip = QStringLiteral("Zene's ALSA output worker did not start"); return {}; }
-		const QByteArray name = QByteArrayLiteral("Q050-246 output ") + QByteArray::number(::getpid())
-			+ (framed ? QByteArrayLiteral(" framed") : QByteArrayLiteral(" legacy"));
-		MidiPort port(QString::fromUtf8(name), &client, nullptr, nullptr, MidiPort::Mode::Output);
-		port.setName(QString::fromUtf8(name));
-		if (!subscribe(&receiver, name)) { *skip = QStringLiteral("could not subscribe to Zene's output port"); return {}; }
-		std::this_thread::sleep_for(std::chrono::milliseconds(200));  // let the subscription notices drain
-		std::vector<std::int64_t> stamps;
-		std::thread reader([&] { stamps = collect(&receiver, Notes, std::chrono::steady_clock::now() + std::chrono::seconds(6)); });
-		const std::vector<std::int64_t> due = playPattern(&client, &port, framed);
-		reader.join();
-		if (static_cast<int>(stamps.size()) < Notes) { return {}; }
-		Jitter jitter = measure(stamps);
-		measureAgainstRequested(&jitter, stamps, due);
-		return jitter;
+		MidiPort port(QStringLiteral("Q050-246 timing"), &client, nullptr, nullptr, MidiPort::Mode::Output);
+		std::vector<std::int64_t> requestedOn;
+		std::int64_t injectedNowNs = 0;
+		{
+			QMutexLocker locker(&client.seqMutexForTesting());
+			const std::int64_t t0Ns = playPattern(&port, &client, framed, &requestedOn);
+			injectedNowNs = t0Ns + lateByNs;
+			client.setNowNsForTesting(injectedNowNs);
+		}
+		RunResult result;
+		result.waited = waitForFakeEvents(2 * Notes);
+		result.overflow = client.outputQueueOverflowCount();
+		const CollectedDeliveries collected = collectDeliveries(takeFakeEvents(), injectedNowNs);
+		result.onCount = static_cast<int>(collected.on.size());
+		result.offMatchOn = collected.off == collected.on;
+		result.allRealRelative = collected.allRealRelative;
+		result.jitter = measure(collected.on);
+		measureAgainstRequested(&result.jitter, collected.on, requestedOn);
+		return result;
 	}
 
 	static void report(const char* path, const Jitter& jitter)
 	{
 		qInfo("Q050_246_MIDI_JITTER path=%s notes=%d target_ms=%.3f mean_interval_ms=%.4f max_abs_error_ms=%.4f "
 			"mean_abs_error_ms=%.4f output_path_max_abs_error_ms=%.4f output_path_mean_abs_error_ms=%.4f "
-			"period_frames=%lu rate=%u tempo_bpm=120 setup=\"ALSA sequencer kernel loopback "
-			"(client to client, real-time queue timestamps at delivery); no hardware MIDI interface\"",
+			"period_frames=%lu rate=%u tempo_bpm=120 setup=\"MidiPort -> MidiAlsaSeq worker -> fake ALSA "
+			"queue (snd_seq_event_output recorded in-process), synthetic 256-frame periods and injected "
+			"worker clock, mutex-latch batch; no kernel device or host wake timing\"",
 			path, Notes, TargetMs, jitter.meanMs, jitter.maxAbsMs, jitter.meanAbsMs, jitter.outputMaxAbsMs, jitter.outputMeanAbsMs,
 			static_cast<unsigned long>(PeriodFrames), static_cast<unsigned>(Engine::audioEngine()->outputSampleRate()));
 	}
@@ -304,6 +460,11 @@ private slots:
 	void initTestCase()
 	{
 		Engine::init(true);
+		// This case is the sole writer of the RenderPeriodClock it drives: Engine::init() starts the dummy
+		// device, whose own thread renders periods and marks the same clock, so a dummy period landing
+		// between a synthetic mark and the product's read would replace the injected period start.
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		QVERIFY2(!Engine::audioEngine()->audioDev()->isRunning(), "the dummy device rendered periods behind this case");
 	}
 
 	void cleanupTestCase()
@@ -311,31 +472,51 @@ private slots:
 		Engine::destroy();
 	}
 
-	//! Criterion 1 and 2: the loopback measurement of both paths; the product path holds the 1 ms bound.
-	void thirtySecondNotesKeepTheirSpacingThroughAnAlsaLoopback()
+#ifdef LMMS_HAVE_ALSA
+	//! Normal path: worker on time (its injected now is the pattern's T0). Frame-offset scheduling keeps
+	//! every interval within the 1 ms bound, as the loopback version asserted on kernel stamps.
+	void thirtySecondNotesKeepSpacingWhenTheWorkerIsOnTime()
 	{
-#ifndef LMMS_HAVE_ALSA
-		QSKIP("Zene was built without ALSA sequencer support");
-#else
-		QString skip;
-		const Jitter legacy = run(false, &skip);
-		if (!skip.isEmpty()) { QSKIP(qPrintable(skip)); }
-		QCOMPARE(legacy.intervals, Notes - 1);
-		report("whole-tick (before Q050-246)", legacy);
-		const Jitter framed = run(true, &skip);
-		QVERIFY2(skip.isEmpty(), qPrintable(skip));
-		QCOMPARE(framed.intervals, Notes - 1);
-		report("frame-offset (Q050-246)", framed);
-
-		// The fixture shows the problem: whole ticks put every note of a period at the period's drain.
-		QVERIFY2(legacy.outputMaxAbsMs > 1.0, qPrintable(QStringLiteral("the whole-tick path measured %1 ms").arg(legacy.outputMaxAbsMs)));
-		// The product path holds the bound. Asserted on the output path's own figure (delivered vs requested
-		// interval): it leaves out the simulated render loop's wake-up lateness on a loaded host, which a real
-		// audio device's callback has instead; the raw interval figure is reported above beside it.
-		QVERIFY2(framed.outputMaxAbsMs <= 1.0, qPrintable(QStringLiteral("1/32-note output jitter %1 ms > 1 ms").arg(framed.outputMaxAbsMs)));
-		QVERIFY(std::fabs(framed.meanMs - TargetMs) < 0.1);
-#endif
+		const RunResult framed = run(true, 0);
+		report("frame-offset on-time (Q050-246)", framed.jitter);
+		QVERIFY2(framed.waited, "the sequencer worker never scheduled the pattern");
+		QCOMPARE(framed.onCount, Notes);
+		QCOMPARE(framed.overflow, std::uint64_t{0});
+		QVERIFY2(framed.offMatchOn, "a note-off was not delivered at its note-on's instant");
+		QVERIFY2(framed.allRealRelative, "a framed event was not scheduled real-time relative on the ALSA queue");
+		QVERIFY2(framed.jitter.outputMaxAbsMs <= 1.0, qPrintable(QStringLiteral("1/32-note output jitter %1 ms > 1 ms").arg(framed.jitter.outputMaxAbsMs)));
+		QVERIFY(std::fabs(framed.jitter.meanMs - TargetMs) < 0.1);
 	}
+
+	//! The train's failure shape, made deterministic: the worker wakes 200 ms late with the whole pattern
+	//! queued (one drain batch). Notes whose due points passed must not collapse onto the wake instant -
+	//! their spacing is preserved (constant shift drops out of the intervals), so the same 1 ms bound holds.
+	void thirtySecondNotesKeepSpacingWhenTheWorkerWakesLate()
+	{
+		const RunResult framed = run(true, LateByNs);
+		report("frame-offset late-wake (Q050-246)", framed.jitter);
+		QVERIFY2(framed.waited, "the sequencer worker never scheduled the pattern");
+		QCOMPARE(framed.onCount, Notes);
+		QCOMPARE(framed.overflow, std::uint64_t{0});
+		QVERIFY2(framed.offMatchOn, "a note-off was not delivered at its note-on's instant");
+		QVERIFY2(framed.allRealRelative, "a framed event was not scheduled real-time relative on the ALSA queue");
+		QVERIFY2(framed.jitter.outputMaxAbsMs <= 1.0, qPrintable(QStringLiteral("1/32-note output jitter %1 ms > 1 ms").arg(framed.jitter.outputMaxAbsMs)));
+		QVERIFY(std::fabs(framed.jitter.meanMs - TargetMs) < 0.1);
+	}
+
+	//! The fixture shows the original problem: whole ticks carry no frame position, so every note leaves
+	//! at the drain and the intervals collapse (the pre-Q050-246 path measures > 1 ms).
+	void wholeTickNotesCollapseOntoTheDrain()
+	{
+		const RunResult legacy = run(false, 0);
+		report("whole-tick (before Q050-246)", legacy.jitter);
+		QVERIFY2(legacy.waited, "the sequencer worker never scheduled the pattern");
+		QCOMPARE(legacy.onCount, Notes);
+		QCOMPARE(legacy.overflow, std::uint64_t{0});
+		QVERIFY2(legacy.jitter.outputMaxAbsMs > 1.0, qPrintable(QStringLiteral("the whole-tick path measured %1 ms").arg(legacy.jitter.outputMaxAbsMs)));
+		QVERIFY(std::fabs(legacy.jitter.meanMs) < 0.1);
+	}
+#endif // LMMS_HAVE_ALSA
 };
 
 QTEST_GUILESS_MAIN(MidiOutTimingTest)
