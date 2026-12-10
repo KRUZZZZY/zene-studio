@@ -33,8 +33,11 @@
 #include <QtTest>
 
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #include <QAction>
@@ -51,6 +54,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QToolTip>
 #include <QWindow>
@@ -249,6 +253,18 @@ void feedTheShortTermWindow(MasterLoudnessTap* tap)
 	{
 		tap->feed(signal.data() + at, static_cast<f_cnt_t>(std::min<std::size_t>(512, signal.size() - at)));
 	}
+}
+
+//! Latch for the loudness tap's feed seam (below): the first feed to reach it holds still
+//! until the test lets it go; later arrivals pass straight through. Synchronization only -
+//! no sleeps and no wall-clock values anywhere in the test that uses it.
+std::atomic<bool> s_feedEntered{false};
+std::atomic<bool> s_feedReleased{false};
+
+void holdTheFirstFeedInsideTheTap()
+{
+	if (s_feedEntered.exchange(true, std::memory_order_acq_rel)) { return; }
+	while (!s_feedReleased.load(std::memory_order_acquire)) { std::this_thread::yield(); }
 }
 
 } // namespace
@@ -667,7 +683,19 @@ private slots:
 	{
 		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
 		QVERIFY(tap != nullptr);
-		tap->setEnabled(true);
+		AudioDevice* device = Engine::audioEngine()->audioDev();
+		QVERIFY(device != nullptr);
+		// The tap's contract (MasterLoudnessTap.h): the audio thread is its only writer, and
+		// setEnabled waits a bounded 250 ms for it to go quiet. Feeding the tap from this
+		// thread while the device runs races the audio thread's own feeds on the meter's
+		// plain state (and the arming could time out unnoticed), which is how the
+		// short-term reading intermittently stayed at -inf under load. Stop the device
+		// first - stopProcessing waits out open callbacks - so this thread is the tap's
+		// only writer, and check that the arming took. The guard restarts the device on
+		// every exit path, including a QVERIFY return.
+		device->stopProcessing();
+		const auto restartDevice = qScopeGuard([device] { device->startProcessing(); });
+		QVERIFY(tap->setEnabled(true));
 		const sample_rate_t rate = tap->sampleRate();
 		std::vector<SampleFrame> signal(static_cast<std::size_t>(rate * 3) + 4096);
 		for (std::size_t i = 0; i < signal.size(); ++i)
@@ -683,9 +711,6 @@ private slots:
 		QVERIFY(std::isfinite(expectedLufs));
 		MixerChannel* channel = Engine::mixer()->mixerChannel(m_channel);
 		QVERIFY(channel != nullptr);
-		AudioDevice* device = Engine::audioEngine()->audioDev();
-		QVERIFY(device != nullptr);
-		device->stopProcessing();
 		// A real controlled signal through mixer processing, so the published post-fader peak is the mixer's own.
 		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
 		std::vector<SampleFrame> input(fpp, SampleFrame(0.5f, 0.25f));
@@ -734,8 +759,7 @@ private slots:
 		QTRY_COMPARE(triggered.count(), 1);
 		action->trigger();
 		QTRY_COMPARE(triggered.count(), 2);
-		device->startProcessing();
-		tap->setEnabled(false);
+		tap->setEnabled(false);  // the guard above restarts the device
 	}
 
 	//! Q050-100: one announcement per rising crossing for input and master; staying
@@ -822,8 +846,8 @@ private slots:
 		QVERIFY(run(QStringLiteral("view.announcements"), {{QStringLiteral("level"), QStringLiteral("all")}}).ok);
 		QVERIFY(run(QStringLiteral("meter.set_peak_watch"), {{QStringLiteral("enabled"), true},
 			{QStringLiteral("threshold_dbfs"), -6}}).ok);
-		tap->setEnabled(false);
-		tap->reset();
+		QVERIFY(tap->setEnabled(false));  // device stopped above: the tap is already quiet
+		QVERIFY(tap->reset());
 		float left = 0.f;
 		float right = 0.f;
 		inputmeter::watch(&left, &right);  // drain any input peak from the engine
@@ -852,6 +876,38 @@ private slots:
 		QVERIFY(run(QStringLiteral("meter.set_peak_watch"), {{QStringLiteral("enabled"), false},
 			{QStringLiteral("threshold_dbfs"), -6}}).ok);
 		device->startProcessing();
+	}
+
+	//! The loudness meter is single-writer: a feed that arrives while another feed is inside
+	//! the tap must be refused before it touches the meter, or the two writers interleave on
+	//! the meter's plain state and the short-term window can stay at -inf (the original
+	//! flake). The feed seam holds the first writer inside the tap on a latch while this
+	//! thread feeds a second block, so the interleaving is exact, not timed.
+	void aSecondConcurrentFeedIsDroppedBeforeItTouchesTheMeter()
+	{
+		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
+		QVERIFY(tap != nullptr);
+		AudioDevice* device = Engine::audioEngine()->audioDev();
+		QVERIFY(device != nullptr);
+		device->stopProcessing();
+		const auto restartDevice = qScopeGuard([device] { device->startProcessing(); });
+		QVERIFY(tap->setEnabled(true));
+
+		const std::vector<SampleFrame> block(512, SampleFrame(0.1f, 0.1f));
+		s_feedEntered.store(false, std::memory_order_relaxed);
+		s_feedReleased.store(false, std::memory_order_relaxed);
+		setMasterLoudnessTapFeedHookForTesting(&holdTheFirstFeedInsideTheTap);
+		std::thread feeder([tap, &block] { tap->feed(block.data(), static_cast<f_cnt_t>(block.size())); });
+		while (!s_feedEntered.load(std::memory_order_acquire)) { std::this_thread::yield(); }
+		tap->feed(block.data(), static_cast<f_cnt_t>(block.size()));  // the second writer, refused
+		s_feedReleased.store(true, std::memory_order_release);
+		feeder.join();
+		setMasterLoudnessTapFeedHookForTesting(nullptr);
+
+		QCOMPARE(tap->snapshot().framesFed, std::uint64_t{512});  // only the first block was measured
+		feedTheShortTermWindow(tap);
+		QVERIFY2(std::isfinite(tap->snapshot().shortTermLufs), "the meter was harmed by the refused feed");
+		QVERIFY(tap->setEnabled(false));
 	}
 
 	//! Q050-100: the policy's repeat window drops a re-sent status but not an explicit event.
@@ -929,7 +985,14 @@ private slots:
 		QVERIFY(channel != nullptr);
 		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
 		QVERIFY(tap != nullptr);
-		tap->setEnabled(true);
+		AudioDevice* device = Engine::audioEngine()->audioDev();
+		QVERIFY(device != nullptr);
+		// As in speakMeterReportsTheFocusedChannelAndMasterLufs: feed the tap only with
+		// the device stopped, so this thread is its only writer and the arming cannot
+		// time out unnoticed; the guard restarts the device on every exit path.
+		device->stopProcessing();
+		const auto restartDevice = qScopeGuard([device] { device->startProcessing(); });
+		QVERIFY(tap->setEnabled(true));
 		feedTheShortTermWindow(tap);
 		QVERIFY(std::isfinite(tap->snapshot().shortTermLufs));
 
