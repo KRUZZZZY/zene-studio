@@ -49,19 +49,87 @@ double progressFraction(double value)
 	return value < 0.0 ? -1.0 : std::min(value, 1.0);
 }
 
+std::mutex& affinityMutex()
+{
+	static std::mutex mutex;
+	return mutex;
+}
+
+bool& affinityCorrectionQueued()
+{
+	static bool queued = false;  //!< guarded by affinityMutex()
+	return queued;
+}
+
+//! Queue the move onto a thread that may perform it: the application thread pulls an affinity-less centre, and a
+//! centre on a worker is pushed by that worker. Qt allows moveToThread only from the object's own thread, except
+//! that an object with no affinity may be pulled to the current (application) thread.
+void queueMoveToApplicationThread(TaskCenter* center, QCoreApplication* app, QThread* appThread)
+{
+	affinityCorrectionQueued() = true;
+	const auto clearQueued = [] {
+		std::lock_guard lock(affinityMutex());
+		affinityCorrectionQueued() = false;
+	};
+	if (center->thread() == nullptr)
+	{
+		const bool posted = QMetaObject::invokeMethod(app,
+			[center, appThread, clearQueued] {
+				if (center->thread() == nullptr) { center->moveToThread(appThread); }
+				clearQueued();
+			},
+			Qt::QueuedConnection);
+		if (!posted) { clearQueued(); }
+		return;
+	}
+	const bool posted = QMetaObject::invokeMethod(center,
+		[center, appThread, clearQueued] {
+			if (center->thread() == QThread::currentThread()) { center->moveToThread(appThread); }
+			clearQueued();
+		},
+		Qt::QueuedConnection);
+	if (!posted) { clearQueued(); }
+}
+
+//! Hand @a center to the application thread when it already exists, correcting a centre first made before it did.
+void moveToApplicationThread(TaskCenter* center)
+{
+	QCoreApplication* const app = QCoreApplication::instance();
+	if (app == nullptr) { return; }
+	QThread* const appThread = app->thread();
+	if (center->thread() == appThread) { return; }
+	std::lock_guard lock(affinityMutex());
+	if (center->thread() == appThread || affinityCorrectionQueued()) { return; }
+	const QThread* const affinity = center->thread();
+	const QThread* const current = QThread::currentThread();
+	if (affinity == current || (affinity == nullptr && current == appThread))
+	{
+		center->moveToThread(appThread);  // a push from its own thread, or a pull of an affinity-less object
+		return;
+	}
+	queueMoveToApplicationThread(center, app, appThread);
+}
+
 } // namespace
 
 TaskCenter& TaskCenter::instance()
 {
-	// Made on first use and handed to the main thread, wherever that use was: its slots run there.
+	// Made on first use and handed to the application thread, wherever that use was: its slots run there. Made
+	// before any application existed it is left with no affinity at all, so the application thread can pull it
+	// later instead of its maker - whose event loop may never run - keeping it. Every call reconsiders the move.
 	static TaskCenter* center = [] {
 		auto* made = new TaskCenter;
-		if (QCoreApplication::instance() != nullptr && made->thread() != QCoreApplication::instance()->thread())
+		if (QCoreApplication* const app = QCoreApplication::instance())
 		{
-			made->moveToThread(QCoreApplication::instance()->thread());
+			if (made->thread() != app->thread()) { made->moveToThread(app->thread()); }
+		}
+		else
+		{
+			made->moveToThread(nullptr);
 		}
 		return made;
 	}();
+	moveToApplicationThread(center);
 	return *center;
 }
 
@@ -83,9 +151,18 @@ QJsonObject TaskCenter::toJson(const TaskInfo& task)
 
 void TaskCenter::onMainThread(std::function<void()> work)
 {
-	if (QThread::currentThread() == thread())
+	QCoreApplication* const app = QCoreApplication::instance();
+	QThread* const target = app != nullptr ? app->thread() : thread();
+	if (QThread::currentThread() == target)
 	{
 		work();
+		return;
+	}
+	if (app != nullptr && thread() != target)
+	{
+		// The centre's affinity is not the application thread's (yet): queueing to the centre would target a
+		// worker whose event loop may not run, so queue to the application itself.
+		QMetaObject::invokeMethod(app, std::move(work), Qt::QueuedConnection);
 		return;
 	}
 	QMetaObject::invokeMethod(this, std::move(work), Qt::QueuedConnection);

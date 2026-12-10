@@ -40,6 +40,7 @@
 #include <QJsonArray>
 #include <QSemaphore>
 #include <QSignalSpy>
+#include <QThread>
 #include <QTemporaryDir>
 #include <QThreadPool>
 
@@ -546,7 +547,15 @@ private slots:
 		QCOMPARE(taskWithId(id).state, TaskState::Cancelled);
 		RenderQueue::instance().clearFinished();
 	}
+
+	void instanceWithoutAffinityIsPulledToTheApplicationThread();
+	void instanceCalledOnItsWorkerThreadMovesItToTheApplicationThread();
+	void instanceCalledFromTheApplicationThreadMovesAWorkerAffinityBack();
+	void aReportReachesTheApplicationThreadWhenTheAffinityThreadNeverRuns();
+
 };
+
+#include "TaskCenterAffinityTest.h"
 
 int main(int argc, char** argv)
 {

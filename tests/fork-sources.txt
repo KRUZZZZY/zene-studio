@@ -3149,6 +3149,7 @@ tests/src/core/StripMeterModeTest.cpp
 tests/src/core/SurroundTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TapTempoTest.cpp
+tests/src/core/TaskCenterAffinityTest.h
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp
 tests/src/core/ThreadPoolTest.cpp
@@ -3450,6 +3451,8 @@ tests/src/gui/LfoGraphTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-344.md
 # new-p9-462: fix and verification report for the sub-millisecond Tap Tempo interval defect.
 docs/qwen-fixes-2026-10/cluster-new-p9-462.md
+# cluster new-p9-468: TaskCenter first made before an application kept the wrong thread affinity.
+docs/qwen-fixes-2026-10/cluster-new-p9-468.md
 docs/qwen-fixes-2026-10/cluster-new-p9-241.md
 # cluster new-p9-303-port: sparse paint strokes must paint every grid cell the path crosses.
 docs/qwen-fixes-2026-10/cluster-new-p9-303-port.md
