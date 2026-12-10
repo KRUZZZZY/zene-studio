@@ -184,7 +184,7 @@ UndoHistoryPanel::UndoHistoryPanel(QWidget* parent) :
 	auto* note = new QLabel(tr("The list shows edits made through commands - agents, scripts, the "
 		"command palette and the menu items that run one. An edit made directly in an editor is "
 		"undone by Undo too, but it is not listed here. Double-click a command, or select it and press "
-		"Undo to Here, to undo it and every step after it (control.history_jump); Redo brings them back."), this);
+		"Undo to Here, to undo it and every step after it; Redo brings them back."), this);
 	note->setWordWrap(true);
 
 	m_undo = commandButton(tr("Undo"), QStringLiteral("control.undo"), this);
