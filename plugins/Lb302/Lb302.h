@@ -284,11 +284,19 @@ private:
 	//! This is used to implement monophony, since multiple LMMS threads can
 	//! independently send note events to an instance of Lb302.
 	//!
+	//! The slots are atomic so deleteNotePluginData() can cancel a pending
+	//! entry (store nullptr) when its handle is destroyed before playImpl()
+	//! drains it; the consumer skips null slots but still advances its read
+	//! sequence past them. A queued handle is marked on enqueue (see
+	//! playNoteImpl()) so its destructor actually calls
+	//! deleteNotePluginData(): NotePlayHandle::~NotePlayHandle only does so
+	//! when m_pluginData is non-null.
+	//!
 	//! @see s_maxPendingNotes
 	//! @see m_notesReadSeq
 	//! @see m_notesReadySeq
 	//! @see m_notesWriteClaimed
-	std::array<NotePlayHandle*, s_maxPendingNotes> m_notes {};
+	std::array<std::atomic<NotePlayHandle*>, s_maxPendingNotes> m_notes {};
 
 	//! @brief Published sequence number for each slot, stored after its note pointer.
 	//!
