@@ -10047,6 +10047,25 @@ if(PYTHON3_EXECUTABLE AND TARGET zene)
 endif()
 
 # ---------------------------------------------------------------------------
+# MmpzContainersPreserved (cluster testfix-MmpzGitDepthTest): `mmpz-git verify`
+# judges the portable half of the clean -> smudge round trip - the payload, the
+# 0x78 0x9c header and the length prefix - and only REPORTS whether the deflate
+# bytes match. The bytes are the writing zlib's, not the payload's: zlib-ng (the
+# compressor on CachyOS, Fedora, Nobara and openSUSE) emits a different, equally
+# valid stream from the stock zlib that wrote the shipped demos, so verify used to
+# FAIL 38 of 38 valid demos there. A lying length header must still fail. The test
+# needs no binary and no engine - it drives the tool's own CLI.
+# ---------------------------------------------------------------------------
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME MmpzContainersPreserved
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/mmpz-containers-preserved.py
+			${CMAKE_SOURCE_DIR}/tools/mmpz-git/mmpz_git.py
+	)
+	set_tests_properties(MmpzContainersPreserved PROPERTIES TIMEOUT 180)
+endif()
+
+# ---------------------------------------------------------------------------
 # The zene::api boundary's proof (ARCH-2, board card #672). The boundary target
 # (src/CMakeLists.txt: zene_api) makes a widget include in the registry a compile
 # error; this test re-measures the same property on the artifacts the build just
