@@ -132,9 +132,16 @@ QStringList addMasterDevices(const Recipe& recipe)
 }
 
 //! The session rebuilt as @a recipe's document - outside the journal: it becomes a template next.
+//! new-p8-16 BUG 20: the recipe is built on a fresh project.new (the default template), so the
+//! mixer's baseline is reset with its tracks - extra channels deleted, the master's chain cleared -
+//! before the recipe's own devices land, or a polluted user default template's mixer would ride
+//! into every built-in document (and the appended devices would stack on its master FX).
 QStringList buildRecipe(const Recipe& recipe)
 {
 	Engine::projectJournal()->setJournalling(false);
+	Mixer& mixer = *Engine::mixer();
+	for (int i = mixer.numChannels() - 1; i > 0; --i) { mixer.deleteChannel(i); }
+	Engine::mixer()->mixerChannel(0)->m_fxChain.clear();
 	const std::vector<Track*> defaults = Engine::getSong()->tracks();
 	for (Track* track : defaults) { removeTrack(track); }
 	for (const RecipeTrack& spec : recipe.tracks) { addTrack(spec); }

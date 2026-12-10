@@ -2519,6 +2519,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			add_dependencies(${LMMS_TEST_NAME} eq lomm compressor analyzer)
 		endif()
 	endif()
+	# new-p8-16 BUG 20: ArrangingCatchUpTest opens real mastering/live documents, so
+	# the build's own template devices must exist beside the test binary.
+	if(LMMS_TEST_NAME STREQUAL "ArrangingCatchUpTest")
+		if(TARGET eq)
+			add_dependencies(${LMMS_TEST_NAME} eq lomm compressor analyzer amplifier)
+		endif()
+	endif()
 	if(LMMS_TEST_NAME STREQUAL "MasteringTest")
 		# The --report regression drives the real CLI, so it runs the application
 		# binary of THIS build: its path is compiled in (the build tree's layout
