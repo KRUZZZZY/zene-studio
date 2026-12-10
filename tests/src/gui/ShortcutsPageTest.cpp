@@ -32,6 +32,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include "CommandListDialog.h"
@@ -236,6 +237,9 @@ private slots:
 		QCOMPARE(listedKeys(dialog, QStringLiteral("transport.record")), QStringLiteral("Ctrl+R"));
 		// Each map replaced the one before it and wrote a timestamped backup of it first; the reply names the file.
 		QVERIFY2(dialog->resultsText().contains(QStringLiteral("shortcuts-backup-")), qPrintable(dialog->resultsText()));
+		// gui-1203: Undo and Redo (greyed out in a fresh project) are found by both maps: the "Unknown:" line is empty.
+		QVERIFY2(!dialog->resultsText().contains(QRegularExpression(QStringLiteral("Unknown:[ \\t]*\\S"))),
+			qPrintable(dialog->resultsText()));
 		QVERIFY2(capture(dialog), "the list with its Presets... control could not be captured");
 		dialog->close();
 	}
