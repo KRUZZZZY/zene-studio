@@ -373,8 +373,11 @@ void Rack::saveSettings(QDomDocument& doc, QDomElement& parent) const
 	// byte-for-byte the project this build would have written without racks.
 	// "No rack" now includes no macros and no zones: either one alone is a
 	// rack, and dropping it here would silently lose it on the next save.
+	// A non-default selection is such state too: the selector offers chain 0
+	// even when it is the only chain, and after a reload a lost selection would
+	// route a chain added later that the user had switched away from.
 	const bool empty = m_parallelChains.empty() && m_macros.macroCount() == 0
-		&& m_zones.zoneCount() == 0;
+		&& m_zones.zoneCount() == 0 && m_selectedChain == Parallel;
 	if (empty) { return; }
 
 	QDomElement rack = doc.createElement(QString::fromLatin1(RACK_ELEMENT));

@@ -625,6 +625,42 @@ private slots:
 		printEvidence("old-project-no-rack", QStringLiteral("chains=1 routed=0 rack_element=0"));
 	}
 
+	//! The selector offers chain 0 even when it is the only chain (RackMenu.cpp
+	//! lists -1..chains-1), and that choice is rack state on its own: with no
+	//! parallel chain, macro or zone it still has to be saved, or a reload
+	//! restores Parallel and a chain added later is routed too.
+	void aOneChainSelectionSurvivesSaveAndReload()
+	{
+		Rack& rack = rackUnderTest();
+		rack.clear();
+		QCOMPARE(rack.chainCount(), 1);
+		rack.setSelectedChain(0);
+		QCOMPARE(rack.selectedChain(), 0);
+
+		const QDomDocument saved = saveMixer();
+		const QDomElement savedRack =
+			mixerChannelElement(saved.documentElement()).firstChildElement(QStringLiteral("rack"));
+		QVERIFY2(!savedRack.isNull(), "the selection of chain 0 on a one-chain rack was not saved");
+		QCOMPARE(savedRack.attribute(QStringLiteral("selected")), QStringLiteral("0"));
+		QCOMPARE(savedRack.elementsByTagName(QStringLiteral("chain")).size(), 0);
+		printEvidence("one-chain-selection-saved",
+			QStringLiteral("selected=%1 chains=%2")
+				.arg(savedRack.attribute(QStringLiteral("selected")))
+				.arg(savedRack.elementsByTagName(QStringLiteral("chain")).size()));
+
+		Engine::mixer()->loadSettings(saved.documentElement());
+		QCOMPARE(rackUnderTest().chainCount(), 1);
+		QCOMPARE(rackUnderTest().selectedChain(), 0);
+
+		// The consequence the saved value has: the chain added later is not
+		// routed, because the selector still names chain 0 alone.
+		QCOMPARE(rackUnderTest().addChain(), 1);
+		QVERIFY2(rackUnderTest().routedChains() == std::vector<int>({0}),
+			"a chain added after the reload was routed despite the saved selection");
+
+		rackUnderTest().clear();
+	}
+
 	//! Luna cluster 5255: clearing a rack - which is what loadSettings() does
 	//! first, and returns from when the project has no <rack> element - drops
 	//! the macros too. A macro left behind is a saved, persisted one: the next
