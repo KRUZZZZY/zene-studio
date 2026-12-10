@@ -36,6 +36,11 @@
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QJsonArray>
+#include <QGuiApplication>
+#include <QMdiArea>
+#include <QPointer>
+#include <QPushButton>
+#include <QScreen>
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QStringList>
@@ -57,6 +62,7 @@
 #include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
+#include "SubWindow.h"
 #include "TakeLanesPanel.h"
 
 using namespace lmms;
@@ -172,6 +178,15 @@ void recordLoopPasses(SampleClip* clip)
 			pass < 2, clip->armGeneration());
 	}
 }
+
+//! The single-window shell floats every sub-window, and a floated window closes by its own rule
+//! (SubWindow::eventFilter reads the flag at close time), so the flag stays set for the whole test.
+struct FloatOutsideWorkspace
+{
+	FloatOutsideWorkspace() : before(SubWindow::floatsOutsideWorkspace()) { SubWindow::setFloatOutsideWorkspace(true); }
+	~FloatOutsideWorkspace() { SubWindow::setFloatOutsideWorkspace(before); }
+	bool before;
+};
 
 } // namespace
 
@@ -622,6 +637,83 @@ private slots:
 			QVERIFY(panel.takeChoiceBox()->itemText(i).endsWith(expected));
 		}
 		recordoptions::setOptions({});
+	}
+
+	//! gui-1204 B08: the panel opened from a track's "Take lanes..." menu floats as its own window (the
+	//! single-window shell hides the SubWindow frame), and that window had no close button and ignored
+	//! Escape. Opened the menu's way (a SubWindow around the panel, shown), it must show its own Close
+	//! button, and that button closes the window.
+	void aFloatedPanelShowsACloseButtonThatClosesIt()
+	{
+		const FloatOutsideWorkspace floating;
+		QMdiArea area;
+		const QPointer<TakeLanesPanel> panel = openFloatedPanel(area);
+		QVERIFY(panel->isWindow());
+		auto* close = panel->findChild<QPushButton*>(QStringLiteral("takeLanesClose"));
+		QVERIFY(close != nullptr);
+		QVERIFY(close->isVisible());
+		QCoreApplication::processEvents();  // the layout makes room for the button the show revealed
+		keepScreenShot(QStringLiteral("take-lanes-close-1-open"));
+		QTest::mouseClick(close, Qt::LeftButton);
+		QVERIFY(!panel->isVisible());
+		keepScreenShot(QStringLiteral("take-lanes-close-2-closed"));
+	}
+
+	//! Escape closes the floated panel, whichever of its controls holds the keyboard.
+	void escapeClosesAFloatedPanel()
+	{
+		const FloatOutsideWorkspace floating;
+		QMdiArea area;
+		const QPointer<TakeLanesPanel> panel = openFloatedPanel(area);
+		QVERIFY(panel->isWindow());
+		QCoreApplication::processEvents();
+		keepScreenShot(QStringLiteral("take-lanes-escape-1-open"));
+		QTest::keyClick(panel->addLaneButton(), Qt::Key_Escape);
+		QVERIFY(!panel->isVisible());
+		keepScreenShot(QStringLiteral("take-lanes-escape-2-closed"));
+	}
+
+	//! Docked in the Inspector (not a window) the panel shows no Close button and Escape leaves it open.
+	void aDockedPanelHasNoCloseButtonAndIgnoresEscape()
+	{
+		QWidget host;
+		auto* panel = new TakeLanesPanel(addSampleTrackId(), &host);
+		host.show();
+		QVERIFY(!panel->isWindow());
+		auto* close = panel->findChild<QPushButton*>(QStringLiteral("takeLanesClose"));
+		QVERIFY(close != nullptr);
+		QVERIFY(!close->isVisible());
+		QTest::keyClick(panel->addLaneButton(), Qt::Key_Escape);
+		QVERIFY(panel->isVisible());
+	}
+
+private:
+	static QString addSampleTrackId()
+	{
+		return run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+			.result.value(QStringLiteral("track")).toString();
+	}
+
+	//! Evidence, not an assertion: with ZENE_GUI_SHOT_DIR set, keep a picture of the whole screen, so the
+	//! floated window shows while it is open and is gone once it is closed.
+	static void keepScreenShot(const QString& name)
+	{
+		const QString dir = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
+		if (dir.isEmpty()) { return; }
+		QGuiApplication::primaryScreen()->grabWindow(0).save(QDir(dir).filePath(name + QStringLiteral(".png")));
+	}
+
+	//! The panel as the track menu opens it: a SubWindow around it, shown while the shell floats windows.
+	static TakeLanesPanel* openFloatedPanel(QMdiArea& area)
+	{
+		area.resize(800, 600);
+		area.show();
+		auto* panel = new TakeLanesPanel(addSampleTrackId());
+		auto* window = new SubWindow(area.viewport());
+		window->setWidget(panel);
+		area.addSubWindow(window);
+		window->show();
+		return panel;
 	}
 };
 
