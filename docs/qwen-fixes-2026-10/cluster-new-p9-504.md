@@ -78,13 +78,23 @@ with the fix — no collateral damage observed. `plugins/Vestige/Vestige.cpp` al
   `p_subWindow` without deleting, unlike the destructor (`:175-177`) and `openPlugin()` (`:730-733`).
 - **Regression test fails without / passes with**: RED exit 8 (`test-1-red.log:18`), GREEN exit 0
   (`test-2-green.log`), and proven again in step 4b (exit 8 `test-3-redproof.log` with the fix
-  reversed, exit 0 `test-4-green2.log` with it applied).
+  reversed, exit 0 `test-4-green2.log` with it applied). Commands: `ctest -R
+  '^VestigeMidiHandoffTest$' --output-on-failure` from `build/tests`; build via `cmake --build
+  build --target VestigeMidiHandoffTest -j4`.
+- **Deterministic**: the test stands a `QPointer`-watched `QObject` sentinel in for
+  `p_subWindow`, calls `closePlugin()` synchronously, and asserts the pointer is null and the
+  watched object was destroyed. No clock, sleep, race or injected timestamp involved; the seam
+  is the `private`-relaxed member assignment the existing test file already uses
+  (`VestigeMidiHandoffTest.cpp:53-55`).
 - **Fix at the cause, siblings checked**: `closePlugin()` is the single chokepoint for
   reload/load-failure/destruction paths (`Vestige.cpp:267-271, 348-351, 364-372, 188`); the two
   other `p_subWindow` deleters already delete. Deleting the view here reuses its destructor,
   which owns `m_subWindow`/`m_scrollArea`/`knobFModel` cleanup (`Vestige.cpp:1130-1162`).
 - **No collateral damage**: one `delete` added inside an existing null-guard; `zene` rebuilt
-  (exit 0); all 7 test slots in the family pass; no save/load format touched.
+  (exit 0); all 7 test slots in the family pass; no save/load format touched; no new limit or
+  check added, so no other caller can be rejected by it.
+- **ALREADY-FIXED / FALSE-POSITIVE contract**: not applicable — verdict is FIXED (the bug was
+  present at `Vestige.cpp:502-505` pre-fix, as shown above).
 - **Realtime/undo/commands**: `closePlugin()` is GUI-thread only; nothing added to any
   audio-thread path; no control commands added.
 - **Registration/gates**: `feature_check.py` exit 0, RESULT PASS (`feature-check-1.log`). No new
