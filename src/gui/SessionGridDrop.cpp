@@ -40,6 +40,8 @@
 #include "AccessibleWidgets.h"
 #include "ControlRegistry.h"
 #include "DesignTokens.h"
+#include "Engine.h"
+#include "ProjectJournal.h"
 #include "SampleDecoder.h"
 #include "SessionGridCells.h"
 #include "SessionGridView.h"
@@ -177,6 +179,7 @@ void SessionGridView::finishDrop(int cell, const QString& file)
 	m_notice = tr("Replaced %1 in %2 with %3. Undo Replace or Edit > Undo puts it back.")
 		.arg(replaced, cellPlace(track, scene), QFileInfo(file).fileName());
 	m_undoAt = undoMark();
+	m_undoSerial = topUndoSerial();
 	m_undoReplace->show();
 	m_status->setText(m_notice);
 	a11y::announceStatus(m_status, m_notice);
@@ -190,11 +193,22 @@ QJsonObject SessionGridView::undoMark() const
 }
 
 
+quint64 SessionGridView::topUndoSerial() const
+{
+	const ProjectJournal* journal = Engine::projectJournal();
+	return journal != nullptr ? journal->topStepSerial() : 0;
+}
+
+
 void SessionGridView::undoReplace()
 {
 	// The newest undo step is the drop's only while nothing else has been done since: else Undo would take back
-	// something the button does not name.
-	if (undoMark() != m_undoAt)
+	// something the button does not name. Depth and evictions alone cannot say so - undoing the drop and then
+	// making another edit brings both back to the marked values - so the drop's own step serial is compared
+	// too, and it never repeats (ProjectJournal never rewinds its serial). The check and the undo run back to
+	// back on the UI thread, where every command dispatch is serialised (ControlRegistry::runOnUiThread), so
+	// no edit can slip between them.
+	if (undoMark() != m_undoAt || topUndoSerial() != m_undoSerial)
 	{
 		m_undoReplace->hide();
 		m_notice = tr("Something else changed after the drop: Edit > Undo steps back through it.");

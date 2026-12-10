@@ -522,6 +522,55 @@ private slots:
 		QVERIFY(view.undoReplaceButton()->isHidden());
 	}
 
+	/*! new-p8-218: Undo Replace must refuse when the drop was undone and a different edit brings the undo
+	 *  depth back to the marked value. Depth and evictions alone repeat in that shape, so the button has to
+	 *  name the drop's own step: after Edit > Undo took the drop back and a new edit pushed a fresh step in
+	 *  its place, clicking Undo Replace must refuse ("Something else changed") and leave the new edit
+	 *  standing, instead of unwinding it. */
+	void undoReplaceRefusesWhenADepthRepeatHidesANewerEdit()
+	{
+		GridRestorer restore{{{1, 1}}};
+		QTemporaryDir dir;
+		const QString file = dir.filePath(QStringLiteral("snare.wav"));
+		QFile audio(file);
+		QVERIFY(audio.open(QIODevice::WriteOnly));
+		audio.close();
+		SessionGridView view;
+		view.refresh();
+		QToolButton* cell = view.cellButton(0, 0);  // holds kick
+		QMimeData mime;
+		mime.setUrls({QUrl::fromLocalFile(file)});
+		QDragEnterEvent enter(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(cell, &enter);
+		QDropEvent drop(QPointF(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(cell, &drop);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("name")).toString(), QStringLiteral("snare"));
+		QVERIFY(!view.undoReplaceButton()->isHidden());
+		const QJsonObject marked = run(QStringLiteral("control.undo_depth")).result;
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // Edit > Undo: the drop is already undone
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("name")).toString(), QStringLiteral("kick"));
+		QVERIFY(setClip(1, 1, QStringLiteral("hat")));  // a later edit: depth returns to the marked value
+		const QJsonObject repeated = run(QStringLiteral("control.undo_depth")).result;
+		QCOMPARE(repeated.value(QStringLiteral("depth")), marked.value(QStringLiteral("depth")));
+		QCOMPARE(repeated.value(QStringLiteral("evicted")), marked.value(QStringLiteral("evicted")));
+
+		QTest::mouseClick(view.undoReplaceButton(), Qt::LeftButton);
+		QCOMPARE(slotState(1, 1).value(QStringLiteral("name")).toString(), QStringLiteral("hat"));  // not unwound
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("name")).toString(), QStringLiteral("kick"));
+		QVERIFY(view.undoReplaceButton()->isHidden());
+		QVERIFY2(view.statusLine().contains(QStringLiteral("Something else changed after the drop")),
+			qPrintable(view.statusLine()));
+		// The refusal as the grid shows it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_UNDO_REPLACE_REFUSAL_SHOT");
+		if (!shot.isEmpty())
+		{
+			view.show();
+			view.resize(1400, 800);
+			QVERIFY(QTest::qWaitForWindowExposed(&view));
+			QVERIFY2(view.grab().save(shot), qPrintable(shot));
+		}
+	}
+
 	//! Q050-489: Clear Cell on a PLAYING cell stops it - the launcher follows the grid - and the undo puts the clip
 	//! back without launching it.
 	void clearingAPlayingCellFromItsMenuStopsIt()

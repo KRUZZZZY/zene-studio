@@ -129,6 +129,9 @@ private:
 	void undoReplace();
 	//! control.undo_depth's depth and evictions: what the Undo Replace button checks nothing has moved since.
 	QJsonObject undoMark() const;
+	//! The journal's newest step serial (0 without a journal): the drop step's stable identity, which a
+	//! depth can repeat after an undo and a fresh edit but a serial never does (SessionGridDrop.cpp).
+	quint64 topUndoSerial() const;
 	void stopColumn(int track);
 	QToolButton* makeButton(const QString& command);
 	void readColumns(const QJsonArray& columns);
@@ -159,6 +162,7 @@ private:
 	QToolButton* m_gridButton = nullptr;
 	QToolButton* m_undoReplace = nullptr;  //!< shown after a drop replaced a clip, until the next action
 	QJsonObject m_undoAt;                  //!< undoMark() just after that drop
+	quint64 m_undoSerial = 0;              //!< topUndoSerial() just after that drop: the step Undo Replace may undo
 	QString m_notice;          //!< the last button command's refusal, until one succeeds
 	QJsonArray m_slots;        //!< session.get_state's slots, from the last refresh
 	QJsonArray m_sceneStates;  //!< and its scenes
