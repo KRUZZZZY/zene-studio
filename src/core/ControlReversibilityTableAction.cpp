@@ -105,9 +105,15 @@ const ReversibilityRow kActionRows[] = {
 
 	R("transport.seek", RC::TrueInverse, true,
 		"the play head is engine state, not project state, and is not a "
-		"JournallingObject - so no object checkpoint exists for it",
+		"JournallingObject - so no object checkpoint exists for it. A stopped "
+		"seek moves the stopped timeline AND the Song timeline, which may hold "
+		"different ticks before the seek",
 		"action checkpoint: the recorded undo step calls Song::setPlayPos with "
-		"the tick the transaction's before-state holds",
+		"each previous tick the transaction's before-state holds (the stopped "
+		"and Song positions together for a stopped seek, the play mode's own "
+		"position otherwise). The reported inverse is control.undo - a single "
+		"transport.seek replay would set both timelines to one tick and lose "
+		"the other prior position (cluster new-p14-60)",
 		""),
 	// Rows restored from ControlReversibilityTableTrueInverse.cpp, which this
 	// structure retires: 030/w15-tempo-map branched before that split and wrote

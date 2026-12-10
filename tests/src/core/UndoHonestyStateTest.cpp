@@ -572,6 +572,46 @@ private slots:
 
 		QCOMPARE(depth(), before);
 	}
+
+	//! Newest A16 record (this split file has no lastRecord helper of its own).
+	QJsonObject newestRecord()
+	{
+		const QJsonArray all = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray();
+		return all.isEmpty() ? QJsonObject() : all.last().toObject();
+	}
+
+	//! cluster new-p14-60: a stopped seek moves the stopped timeline AND the Song
+	//! timeline; its reported inverse must restore BOTH prior positions. Replaying
+	//! the inverse (transport.seek with one tick value) sets both to that value
+	//! and loses the Song position when the two differed. The journal step was
+	//! always correct (it restores both); the descriptor lied. The reported
+	//! inverse must be control.undo, which runs that step.
+	void stoppedSeekInverseRestoresBothPriorPositions()
+	{
+		Song* song = Engine::getSong();
+		QVERIFY(song->playMode() == Song::PlayMode::None);
+		constexpr tick_t stoppedBefore = 192;
+		constexpr tick_t songBefore = 384;
+		constexpr tick_t target = 777;
+		song->setPlayPos(stoppedBefore, Song::PlayMode::None);
+		song->setPlayPos(songBefore, Song::PlayMode::Song);
+		QVERIFY(run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), target}}).ok);
+		QCOMPARE(song->getPlayPos(Song::PlayMode::None).getTicks(), target);
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), target);
+		const QJsonObject record = newestRecord();
+		QVERIFY(record.value(QStringLiteral("reversible")).toBool());
+		const QJsonObject inverse = record.value(QStringLiteral("inverse")).toObject();
+		const ControlResult replayed = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replayed.ok, qPrintable(QStringLiteral("replaying the reported inverse failed: ") + replayed.errorMessage));
+		QCOMPARE(song->getPlayPos(Song::PlayMode::None).getTicks(), stoppedBefore);
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), songBefore);
+		// Restore for the next slot: seek back to the drained state and drop the
+		// step this seek plus the replay pushed, leaving older history alone.
+		QVERIFY(run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), 0}}).ok);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+	}
 };
 
 QTEST_MAIN(UndoHonestyStateTest)
