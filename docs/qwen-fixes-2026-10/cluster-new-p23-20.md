@@ -64,5 +64,39 @@ Commands and EXIT codes (all logs in the run log folder):
 
 ## Self-check
 
-- [ ] submit_check.py FAIL items: to be filled from its output.
-- [ ] ASK items answered with evidence: to be filled.
+`submit_check.py` (`submit-check-1.log`): RESULT PASS — commits on the branch PASS,
+working tree clean PASS, report PASS, tests added/changed PASS, gates PASS. No
+FAIL left. The five ASK items, answered with evidence:
+
+1. Test fails with the product change reverted and passes with it: RED (product
+   unchanged) `ctest -R RenderQueueFreezeRefusal` EXIT=8, both new cases FAIL
+   (`test-1-red.log`). GREEN EXIT=0 (`test-2-green.log`). Step 4b: `git apply -R
+   fix.patch` EXIT=0, rebuild EXIT=0, `ctest` EXIT=8 (`test-5-reverted.log`);
+   `git apply fix.patch` EXIT=0, rebuild EXIT=0, `ctest` EXIT=0
+   (`test-6-restored.log`).
+2. Deterministic, no wall-clock/sleeps/races: both cases drive the existing
+   synchronisation seam — `connect(&TaskCenter::instance(), &TaskCenter::changed,
+   ...)` gated on `job->phase == "applying"` (the seam
+   `RenderQueueBounce.cpp:259-260` publishes after validation). The test event
+   loop quits on the job-ended change (`waitForJob`); no sleeps or timing.
+3. Fix at the cause, complete across siblings: the two consumers of the queued
+   snapshot were `applyBounceLand` (line 206) and `makeRangeLanding` (line 277);
+   both now read the live mute. `Target::wasMuted` (its producer in
+   `captureOperationState`) was removed, so no stale consumer remains (`grep
+   wasMuted src/core/ControlCommandsRenderBounce.cpp` shows only the new
+   apply-time read). The synchronous sibling `bounce.land`
+   (`ControlCommandsBounceLand.cpp:79`) already read post-render and is unchanged.
+4. No collateral damage: no project/saved-data format change (the removed field
+   was in-memory only; nothing persisted). No new limit or check added;
+   `targetStillMatches` still refuses a mute change during the render. Family
+   `ctest -R "ControlBounceRender|RenderQueueFreezeRefusal|ControlRenderJob|
+   BounceInPlace|BatchFreeze"` EXIT=0, 5/5 passed (`test-4-family.log`).
+5. Verdict is REAL/FIXED, not ALREADY-FIXED/FALSE-POSITIVE, so this item does not
+   apply; the evidence for REAL is in the verdict section above.
+
+Note on the fingerprint: a mute flipped *during* the render already failed the
+job via `targetStillMatches` before this fix. The defect was the applying window
+after that validation (`RenderQueueBounce.cpp:258` validates, `:259` publishes
+"applying", then applies), which the new tests model deterministically. TSan
+does not run on this box (per the brief); the read is a plain UI-thread model
+read in the apply path, introducing no new cross-thread access.
