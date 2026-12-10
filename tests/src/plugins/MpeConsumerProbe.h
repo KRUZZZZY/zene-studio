@@ -41,6 +41,8 @@
 #ifndef LMMS_TESTS_MPE_CONSUMER_PROBE_H
 #define LMMS_TESTS_MPE_CONSUMER_PROBE_H
 
+#include <QString>
+
 #include <cstdint>
 
 #if defined(_WIN32)
@@ -51,6 +53,9 @@
 
 namespace lmms
 {
+
+class Instrument;
+
 namespace testmpe
 {
 
@@ -66,6 +71,19 @@ enum class Axis
 class MPE_CONSUMER_PROBE_EXPORT ConsumerProbe
 {
 public:
+	//! Runs inside the fixture's event log, between one delivery taking its log
+	//! slot and storing the event in it - the window in which a second delivery
+	//! of the same instrument is in flight (the engine plays a chord's voices on
+	//! two worker threads at once). A test installs one to put that second
+	//! delivery in the window on purpose. One-shot: the fixture clears the seam
+	//! before it calls it, so the delivery made from inside cannot recurse.
+	//! nullptr - the default - costs the audio path one atomic swap per event.
+	using LogSeam = void (*)( Instrument& instrument );
+	virtual void setLogSeam( LogSeam seam ) = 0;
+	//! The log as the 'events' attribute reads it ("k60 p3 c32=127"), and a reset of it.
+	virtual QString logEvents() const = 0;
+	virtual void clearLog() = 0;
+
 	virtual ~ConsumerProbe() = default;
 
 	//! The last value of \a axis that reached channel \a channel.
