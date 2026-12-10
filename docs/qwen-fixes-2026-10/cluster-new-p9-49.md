@@ -145,6 +145,19 @@ command handling only. Undo is unchanged: the same `recordDepth` / `recordPerSam
   family tests pass (test-7.log).
 - Not ALREADY-FIXED: at HEAD, per_sample_set:406 was an actual heap-use-after-free (asan-red-1).
   Not FALSE-POSITIVE: the reentrant edit is a legal use of the public publisher API.
+- Sibling commands in the changed files, each checked (every one re-resolves after its edit;
+  none carries a Modulator* across it): modulator.create (ControlCommandsModulator.cpp:250-252),
+  modulator.depth_set (fixed here), modulator.formula_set (ControlCommandsModulatorTools.cpp:
+  editModulator keeps `before` by value at 117 and re-resolves at 122/127), modulator.get_state
+  (read-only, fresh JSON at ControlCommandsModulator.cpp:191), modulator.instrument_target_set
+  (ControlCommandsModulatorVoices.cpp:237-239 re-resolves; nullptr not checked - Other
+  findings), modulator.per_sample_set (fixed here), modulator.rate_set
+  (ControlCommandsModulator.cpp: previous source by value at 356, re-resolve at 381),
+  modulator.remove (ControlCommandsModulator.cpp:292 re-resolves), modulator.target_remove
+  (fixed here), modulator.target_set (ControlCommandsModulatorRoutes.cpp:265-268 re-resolves;
+  nullptr not checked - Other findings), modulator.trigger_set (formula_set's shared
+  editModulator path), modulator.voice_set (ControlCommandsModulatorVoices.cpp layerResultFor
+  at 74/135).
 
 ## Other findings
 
