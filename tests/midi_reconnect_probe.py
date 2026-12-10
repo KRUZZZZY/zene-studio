@@ -25,8 +25,9 @@ Usage (driven by the ctest; the file protocol exists so the test can order
                            [--burst-file F] [--hold-ms MS]
 
   * <ready-file> receives "<client id> <port id>" once the port exists;
-  * <burst-file>, when the caller writes "go:<n>" into it, is answered by
-    sending n note-on events to SUBSCRIBERS and then writing "done:<n>";
+  * <burst-file>, when the caller writes "go:<n>[:<velocity>]" into it, is
+    answered by sending n note-on events at that velocity (the caller's
+    per-burst stamp) to SUBSCRIBERS and then writing "done:<n>:<velocity>";
   * the process runs until it is KILLED (the test kills it by explicit PID -
     that is the device being unplugged), or until --hold-ms elapses.
 
@@ -120,8 +121,14 @@ class Probe:
             raise RuntimeError("cannot create the probe port (rc %d)" % self.port)
         self.client = self.lib.snd_seq_client_id(self.handle)
 
-    def send_notes(self, count):
-        """Send `count` note-ons TO SUBSCRIBERS - no destination address."""
+    def send_notes(self, count, velocity=100):
+        """Send `count` note-ons TO SUBSCRIBERS - no destination address.
+
+        `velocity` is the caller's burst stamp (see
+        tests/midi_reconnect_flows.py): distinct per burst so the engine's
+        captured window can attribute each event to the burst that sent
+        it. Never 0 - a note-on at velocity 0 is a note-off.
+        """
         for index in range(count):
             event = self.event
             ctypes.memset(ctypes.byref(event), 0, ctypes.sizeof(event))
@@ -133,7 +140,7 @@ class Probe:
             event.dest.port = 0
             event.data.note.channel = 0
             event.data.note.note = 60 + (index % 12)
-            event.data.note.velocity = 100
+            event.data.note.velocity = velocity
             written = self.lib.snd_seq_event_output(self.handle, ctypes.byref(event))
             if written < 0:
                 raise RuntimeError("snd_seq_event_output failed (rc %d)" % written)
@@ -162,9 +169,13 @@ def serve(probe, burst_file, hold_seconds):
     while deadline is None or time.time() < deadline:
         request = read_text(burst_file) if burst_file else None
         if request and request.startswith("go:") and request != answered:
-            count = int(request[3:])
-            probe.send_notes(count)
-            answered = "done:%d" % count
+            # "go:<count>[:<velocity>]" - the velocity stamp is optional
+            # for older callers and defaults to 100.
+            parts = request[3:].split(":")
+            count = int(parts[0])
+            velocity = int(parts[1]) if len(parts) > 1 else 100
+            probe.send_notes(count, velocity)
+            answered = "done:%d:%d" % (count, velocity)
             write_text(burst_file, answered)
         time.sleep(POLL_SECONDS)
 
