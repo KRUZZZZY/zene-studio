@@ -25,6 +25,7 @@
 #ifndef LMMS_TASK_CENTER_H
 #define LMMS_TASK_CENTER_H
 
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <unordered_map>
@@ -137,6 +138,10 @@ signals:
 	//! A task began, moved or ended (always emitted on the main thread).
 	void changed();
 
+private slots:
+	//! Run every queued operation, oldest first, on the main (application) thread.
+	void flushPending();
+
 private:
 	struct Entry
 	{
@@ -160,6 +165,13 @@ private:
 	void trimFinished();
 
 	std::vector<Entry> m_entries;
+	//! Operations posted from other threads, in call order, until the application thread runs them. One queue
+	//! for every poster, so a begin made before the application existed still precedes the progress reported
+	//! after it started; queueing each operation separately could let the later one overtake the earlier.
+	std::deque<std::function<void()>> m_pending;
+	std::mutex m_pendingMutex;
+	bool m_flushQueued = false;  //!< guarded by m_pendingMutex: a flush is already posted to the application thread
+	bool m_flushing = false;     //!< guarded by m_pendingMutex: a flush is running (nested flushes leave work to it)
 	int m_nextId = 1;
 	mutable std::mutex m_generationMutex;
 	std::unordered_map<const void*, std::unordered_map<int, quint64>> m_generations;

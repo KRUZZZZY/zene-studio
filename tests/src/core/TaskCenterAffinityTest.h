@@ -148,3 +148,99 @@ void TaskCenterTest::aReportReachesTheApplicationThreadWhenTheAffinityThreadNeve
 	QVERIFY(delivered);
 	QCOMPARE(observed, 0.5);
 }
+
+//! Drives the application thread's event loop a bounded number of times until @a done holds or the bound runs out.
+inline bool pumpTaskCenterEvents(const std::function<bool()>& done)
+{
+	for (int attempt = 0; attempt < 100 && !done(); ++attempt) { QCoreApplication::processEvents(); }
+	return done();
+}
+
+//! The one task of the probe process (its singleton is fresh), copied into @a out.
+inline bool findPreApplicationTask(TaskInfo& out)
+{
+	for (const TaskInfo& task : TaskCenter::instance().tasks())
+	{
+		if (task.kind == QStringLiteral("index")) { out = task; return true; }
+	}
+	return false;
+}
+
+//! Run @a work on a fresh worker thread and wait (join) for it: the probe's per-step synchronisation.
+inline void runOnWorkerThread(std::function<void()> work)
+{
+	std::thread worker(std::move(work));
+	worker.join();
+}
+
+//! Whether the probe task has been delivered with progress 0.5, pumping the application loop until it has.
+inline bool preApplicationProgressDelivered()
+{
+	return pumpTaskCenterEvents([] {
+		TaskInfo task;
+		return findPreApplicationTask(task) && task.progress == 0.5;
+	});
+}
+
+//! Whether the probe task has been delivered in the Done state, pumping the application loop until it has.
+inline bool preApplicationFinished()
+{
+	return pumpTaskCenterEvents([] {
+		TaskInfo task;
+		return findPreApplicationTask(task) && task.state == TaskState::Done;
+	});
+}
+
+//! Print the probe's one PREAPP line and return the process exit code: 0 only when every part held.
+inline int reportPreApplicationProbe(std::size_t entries, bool found, double progress, bool affinityOk,
+	bool progressDelivered, bool finished)
+{
+	std::fprintf(stderr, "PREAPP entries=%zu progress=%f affinity_ok=%d progress_delivered=%d finished=%d\n",
+		entries, progress, static_cast<int>(affinityOk), static_cast<int>(progressDelivered && found),
+		static_cast<int>(finished));
+	const bool held = found && progressDelivered && affinityOk && finished && entries == 1;
+	return held ? 0 : 1;
+}
+
+/*! Child-process probe, run by aTaskBegunBeforeStartupKeepsItsProgressAfterStartup with the
+ *  "preapp-taskcenter" argument, before this binary creates any QCoreApplication: a worker makes the
+ *  singleton and begins a task, the application then starts, a second worker reports progress and a third
+ *  finishes it. The begin must stay ahead of the progress in the delivered order, and the centre must end
+ *  up on the application thread. Prints one PREAPP line; returns 0 only when every part held. */
+inline int preApplicationTaskCenterProbe(int argc, char** argv)
+{
+	static int owner = 0;
+	const void* const ownerPtr = &owner;
+	TaskToken token;
+	runOnWorkerThread([ownerPtr, &token] {
+		token = TaskCenter::instance().begin(ownerPtr, 5, {QStringLiteral("index"), QStringLiteral("Index"), {}, {}, false});
+	});  // the singleton was first made here, on a worker, before any application existed
+	QCoreApplication app(argc, argv);
+	runOnWorkerThread([&token] { TaskCenter::instance().progress(token, 0.5, QStringLiteral("half")); });
+	TaskCenter::instance();  // application thread: pull the centre here; delivery happens in the pumps below
+	const bool progressDelivered = preApplicationProgressDelivered();
+	TaskInfo afterProgress;
+	const bool found = findPreApplicationTask(afterProgress);
+	const std::size_t entries = TaskCenter::instance().tasks().size();
+	const bool affinityOk = TaskCenter::instance().thread() == app.thread();
+	runOnWorkerThread([&token] { TaskCenter::instance().finish(token, TaskState::Done); });
+	const bool finished = preApplicationFinished();
+	return reportPreApplicationProbe(entries, found, found ? afterProgress.progress : -1.0, affinityOk,
+		progressDelivered, finished);
+}
+
+void TaskCenterTest::aTaskBegunBeforeStartupKeepsItsProgressAfterStartup()
+{
+	QProcess probe;
+	probe.setProgram(QCoreApplication::applicationFilePath());
+	probe.setArguments({QStringLiteral("preapp-taskcenter")});
+	probe.start();
+	QVERIFY(probe.waitForFinished(30000));  // synchronisation on the child's exit, not a sleep
+	const QString output = QString::fromLocal8Bit(probe.readAllStandardOutput() + probe.readAllStandardError());
+	QVERIFY2(output.contains(QStringLiteral("PREAPP")), qPrintable(output));
+	QCOMPARE(probe.exitStatus(), QProcess::NormalExit);
+	QVERIFY2(output.contains(QStringLiteral("progress_delivered=1")), qPrintable(output));
+	QVERIFY2(output.contains(QStringLiteral("affinity_ok=1")), qPrintable(output));
+	QVERIFY2(output.contains(QStringLiteral("finished=1")), qPrintable(output));
+	QCOMPARE(probe.exitCode(), 0);
+}

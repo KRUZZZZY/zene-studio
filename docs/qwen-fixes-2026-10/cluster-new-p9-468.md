@@ -16,33 +16,52 @@ session confirmed both halves on this Qt: pulling a worker-affinity object from 
 false and left the affinity unchanged, while a null-affinity object pulled on the application thread took
 that thread, and a meta-call queued while affinity was null was delivered after the pull (`logs/nullaff2.out`).
 
-## Fix (`src/core/TaskCenter.cpp`)
-- `src/core/TaskCenter.cpp:120-132`: first use before any application now detaches the centre
+## Fix (`src/core/TaskCenter.cpp`, `include/TaskCenter.h`)
+- `src/core/TaskCenter.cpp:124-135`: first use before any application detaches the centre
   (`moveToThread(nullptr)`), so it can be pulled later instead of being kept by a maker whose event loop
   may never run. First use with an application still moves to the application thread as before.
-- `src/core/TaskCenter.cpp:94-111` (`moveToApplicationThread`, called from every `instance()` at line 132):
+- `src/core/TaskCenter.cpp:96-114` (`moveToApplicationThread`, called from every `instance()`):
   corrects a wrong affinity on every call - synchronous push when called on the object's own thread,
   synchronous pull when called on the application thread for an affinity-less centre, otherwise a queued
-  move onto a thread allowed to perform it (`queueMoveToApplicationThread`, lines 67-92: queued to the
-  application object for a pull, queued to the centre itself for a push). One queued correction at a time
-  (mutex + flag, lines 52-62); the correct-affinity fast path returns before the mutex. A failed queue post
-  clears the flag so a later call retries.
-- `src/core/TaskCenter.cpp:152-169` (`onMainThread`): when an application exists and the centre's affinity
-  is not (yet) the application thread, work is queued to the application object instead of to the centre,
-  so a report reaches the main-thread list even while the affinity thread has no running event loop.
-  The no-application path is unchanged.
+  move onto a thread allowed to perform it (`queueMoveToApplicationThread`, lines 67-94: queued to the
+  application object for a pull - which then posts `flushPending` - queued to the centre itself for a push).
+  A synchronous move is never blocked by an already-queued correction (round 2: the queued flag used to
+  stop an application-thread caller from pulling at once). One queued correction at a time (mutex + flag);
+  the correct-affinity fast path returns before the mutex. A failed queue post clears the flag.
+- Ordering (round 2, the reviewer's startup probe): posting each operation separately let a post-startup
+  progress, queued straight to the application, overtake a pre-startup begin still waiting for its thread,
+  and the progress was then lost (`entries=1 progress=-1.0`). `onMainThread` (`src/core/TaskCenter.cpp:156-182`)
+  now puts every off-thread operation into one mutex-guarded FIFO (`m_pending`, `include/TaskCenter.h:168-175`)
+  in call order and posts one `flushPending` to the application thread; `flushPending`
+  (`src/core/TaskCenter.cpp:184-208`, a private slot) runs the queue oldest-first on the application thread.
+  A call already on that thread flushes the queue before running its own work, so nothing overtakes older
+  posted work, while work posted from a worker still is not applied until the application thread processes
+  events (the existing `aWorkersReportReachesTheMainThread` contract). With no application yet, operations
+  simply accumulate in the FIFO in order and are flushed once the application thread runs.
 
-No header change, no new control command, no saved-data or project behaviour change. Every caller already
-reaches the centre through `instance()` (`begin`/`progress`/`finish`/`forget` all funnel through
-`onMainThread`); `tasks()`/`cancel()`/`clearFinished()` keep their documented main-thread contract.
-TaskCenter is never called from the audio thread (include/TaskCenter.h:102-105); the new mutex is only
-taken on the already-wrong-affinity slow path of `instance()`, and nothing allocates or locks per audio period.
+No new control command, no saved-data or project behaviour change. Every caller already reaches the centre
+through `instance()` (`begin`/`progress`/`finish`/`forget` all funnel through `onMainThread`);
+`tasks()`/`cancel()`/`clearFinished()` keep their documented main-thread contract. TaskCenter is never
+called from the audio thread (include/TaskCenter.h:102-105); locks are taken only when posting/collecting
+task operations off the main thread or on the wrong-affinity slow path, never per audio period. Local TSan
+does not run on this box (per the brief); the race argument is by inspection: `m_pending`/`m_flushQueued`/
+`m_flushing` are only touched under `m_pendingMutex`, flush batches execute outside that lock and only run
+internal list operations, and `instance()` takes the affinity mutex only in `moveToApplicationThread`,
+never nested inside the pending lock.
 
 ## Regression tests
-Four tests in `tests/src/core/TaskCenterAffinityTest.h` (split companion, included by
+Five tests in `tests/src/core/TaskCenterAffinityTest.h` (split companion, included by
 `tests/src/core/TaskCenterTest.cpp`, following the `ExportWavDitherInterleavedTest.h` precedent so the
-original file stays under the 500-code-line ratchet: 488 code lines after the split), registered in
-`tests/fork-sources.txt` and `tests/all-sources.txt`:
+original file stays under the 500-code-line ratchet), registered in `tests/fork-sources.txt` and
+`tests/all-sources.txt`. The load-bearing one is real pre-application construction, not a simulation:
+- `aTaskBegunBeforeStartupKeepsItsProgressAfterStartup` spawns this same binary with a
+  `preapp-taskcenter` argument handled in `main()` before any `QCoreApplication` is created
+  (`tests/src/core/TaskCenterTest.cpp:569-572`). The child makes the singleton and begins a task on a
+  worker thread (joined), then creates the application, reports progress 0.5 from a second worker and
+  finishes from a third; it must print `entries=1 progress=0.500000 affinity_ok=1 progress_delivered=1
+  finished=1` and exit 0. Synchronisation is thread joins, the parent's `QProcess::waitForFinished`
+  (child-exit synchronisation, not a sleep), and the child's bounded `processEvents()` loop. On the
+  round-1 code this exact probe printed `progress=-1.000000 ... progress_delivered=0`.
 - `instanceWithoutAffinityIsPulledToTheApplicationThread` - affinity-less centre pulled by an `instance()`
   call on the application thread.
 - `instanceCalledOnItsWorkerThreadMovesItToTheApplicationThread` - `instance()` on the object's own
@@ -67,33 +86,51 @@ original file stays under the 500-code-line ratchet: 488 code lines after the sp
   rebuild EXIT=0 (`logs/build-5.log`); `./TaskCenterTest <4 new tests> > logs/test-4b-final-red.log 2>&1` EXIT=4
   (4 failed); `git apply logs/fix.patch` EXIT=0; rebuild `zene` EXIT=0 (`logs/build-6.log`);
   `./TaskCenterTest <4 new tests> > logs/test-4b-final-green.log 2>&1` EXIT=0 (6 passed)
+- Round 2 (logs are the `new-p9-468.r2` folder): RED build EXIT=0 (`build-2.log`, after fixing a
+  capture-of-static compile error in the probe, `build-1.log` EXIT=2); RED run of the new probe test on
+  the round-1 code `./TaskCenterTest aTaskBegunBeforeStartupKeepsItsProgressAfterStartup` EXIT=1 with
+  `PREAPP entries=1 progress=-1.000000 affinity_ok=1 progress_delivered=0 finished=1` (`test-red-1.log`).
+  GREEN filtered run of all five affinity tests EXIT=0 (`test-green-3.log`); family
+  `ctest -R 'TaskCenterTest|TaskIndicatorTest|RenderTaskLifecycleTest'` EXIT=0 (`test-2.log`, `test-3.log`).
+  Reviewer's mutant: with the pre-application detachment (`moveToThread(nullptr)`) removed,
+  `ctest -R '^TaskCenterTest$'` EXIT=8, probe `affinity_ok=0` (`test-mutant.log`); detachment restored.
+  4b: `git diff -- src/core/TaskCenter.cpp include/TaskCenter.h > logs/fix.patch && git apply -R
+  logs/fix.patch` EXIT=0, rebuild EXIT=0 (`build-4b-red.log`), probe test EXIT=1
+  (`progress=-1.000000 progress_delivered=0`, `test-4b-red.log`); `git apply logs/fix.patch` EXIT=0,
+  rebuild EXIT=0 (`build-4b-green.log`), probe test EXIT=0 (`test-4b-green.log`).
 - Gates: first `feature_check.py` EXIT=1 (file-length FAIL on the inline tests, 600 code lines) - fixed by
   the companion split; second run EXIT=1 (registration, because the new header was not yet staged for the
   `git ls-files` recipe); after `git add` of the five changed files, third run EXIT=0, all PASS
   (`logs/feature-check3.log`); after registering this report in `tests/fork-sources.txt` and staging it,
-  a fourth run EXIT=0, all PASS again (`logs/feature-check4.log`).
+  a fourth run EXIT=0, all PASS again (`logs/feature-check4.log`). Round 2: first
+  `feature_check.py` EXIT=1 (complexity: probe CCN 13 - split into helpers, retested green in
+  `test-5.log` EXIT=0); second run EXIT=0, all PASS (`logs/feature-check2.log` in the r2 log folder).
 
 ## Self-check
 - ALREADY-FIXED/FALSE-POSITIVE evidence item: not applicable - the verdict is FIXED (first line above),
   backed by the red/green proof below, not by a no-change claim.
 - Verdict backed by evidence: base code at `src/core/TaskCenter.cpp:54-66` only moved on first use; the
   four new tests fail on that code (EXIT=4) and pass with the fix (EXIT=0), by the 4b reverse/apply proof above.
-- Regression test deterministic: semaphore/FIFO synchronisation and a bounded event-processing loop; no
-  sleeps, no QSKIP/xfail, no wall-clock assertion. Test functions are small (direct corrections each).
-- Cause and siblings: `begin`/`progress`/`finish`/`forget` all go through `onMainThread`, fixed at
-  `src/core/TaskCenter.cpp:152-169`; the affinity correction itself is in `instance()` (line 132 call),
-  covering every caller that obtains the singleton freshly.
-- Collateral: normal correct-affinity path unchanged (same direct/queued behaviour, fast path returns
-  before any lock); no file format, undo, transport or control-surface change; no control command added.
-- Realtime: TaskCenter is documented never to be called from the audio thread; no new allocation/lock on
-  the audio path.
+- Regression test deterministic: the probe test's synchronisation is thread joins, child-exit waiting
+  (`QProcess::waitForFinished`) and a bounded `processEvents()` loop in the child; the other tests use
+  semaphore/FIFO sentinels. No sleeps, no QSKIP/xfail, no wall-clock assertion (the 30 s wait bound is a
+  child-exit timeout, reached only on a hung child). It fails with the detachment removed (EXIT=8) and
+  with the round-2 product change reversed (EXIT=1), and passes restored (EXIT=0) - see Commands.
+- Cause and siblings: `begin`/`progress`/`finish`/`forget` all go through `onMainThread`, now the single
+  FIFO at `src/core/TaskCenter.cpp:156-208`, so a pre-startup begin, a post-startup progress and a finish
+  keep their order; the affinity correction is in `instance()`, covering every fresh caller.
+- Collateral: normal correct-affinity worker reports are still not applied until the application thread
+  processes events (existing `aWorkersReportReachesTheMainThread` passes unchanged); main-thread calls
+  still take effect immediately; no file format, undo, transport or control-surface change; no control
+  command added. Old projects load exactly as before (no serialised state in TaskCenter).
+- Realtime: TaskCenter is documented never to be called from the audio thread; the pending mutex is only
+  taken when posting or flushing task operations, never per audio period.
 - Registration/gates: companion header added to `tests/fork-sources.txt` and `tests/all-sources.txt`;
-  `feature_check.py` final run EXIT=0 with every gate PASS (`logs/feature-check3.log`).
-- Known limitation, stated honestly: a centre first made before an application exists and then used from
-  several threads before any application appears keeps the pre-existing behaviour (work queued to the
-  centre is retained by Qt while it has no affinity and delivered once the application thread pulls it,
-  measured this session); the contract in `include/TaskCenter.h:102-105` already assumes an application
-  thread ("posted to it"), and production `main()` creates the application before any worker exists.
+  this report registered in `tests/fork-sources.txt`; `feature_check.py` round-1 final run EXIT=0 all PASS.
+- Ordering note (round 2, replaces the round-1 limitation paragraph, whose "retained by Qt" claim the
+  reviewer disproved): operations are no longer queued to the centre object at all, so there is no
+  cross-queue overtaking left to reason about - pre-application operations sit in `m_pending` in call
+  order and are flushed, in that order, once the application thread runs `flushPending`.
 
 ## Other findings
 None.
