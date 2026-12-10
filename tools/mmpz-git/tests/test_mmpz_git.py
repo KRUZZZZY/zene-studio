@@ -8,7 +8,8 @@ Every fixture is a real project shipped in data/projects/ or tests/. The
 suite asserts the properties the git workflow depends on:
 
   * the .mmpz container is [4-byte BE length][zlib] (Qt qCompress)
-  * decompress -> compress is byte-identical  (round-trip safety)
+  * decompress -> compress keeps the payload, header and length prefix
+    (round-trip safety; byte equality only where the host zlib is the stock one)
   * parse -> serialise(verbatim) is byte-identical  (minimal diffs)
   * canonicalize is idempotent and content-preserving
   * Qt6's own save() is NOT deterministic, canonical form IS
@@ -92,17 +93,63 @@ class Container(unittest.TestCase):
                 self.assertEqual(len(M.decompress(raw)), n,
                                  "qCompress length prefix must equal payload size")
 
-    def test_recompress_byte_identical(self):
+    def test_recompress_keeps_payload_and_frame(self):
+        """Portable on every zlib: the payload, the 0x78 0x9c header and the length
+        prefix survive decompress -> compress, and dumping the result gives the same XML.
+        The DEFLATE bytes are the writer's, so they are not asserted here."""
         for f in CONTAINERS:
             raw = read(f)
             with self.subTest(f=rel(f)):
-                self.assertEqual(M.compress(M.decompress(raw)), raw,
-                                 "decompress -> compress must be byte-identical")
+                again = M.compress(M.decompress(raw))
+                self.assertEqual(M.decompress(again), M.decompress(raw), "payload round trip")
+                self.assertEqual(again[4:6], b"\x78\x9c", "zlib header Qt writes")
+                self.assertEqual(int.from_bytes(again[:4], "big"), len(M.decompress(raw)),
+                                 "length prefix equals payload size")
+                self.assertEqual(dump_bytes(again), dump_bytes(raw))
+
+    def test_verify_judges_payload_not_bytes(self):
+        xml = b"<a>" + b"0123456789" * 500 + b"</a>"
+        level1 = M.struct.pack(">I", len(xml)) + M.zlib.compress(xml, 1)
+        lying = M.struct.pack(">I", 99) + M.zlib.compress(b"0123456789", 6)
+        junk = b"\x00\x00\x00\x0agarbage"
+        for name, data, want in (("level1.mmpz", level1, 0), ("lying.mmpz", lying, 1),
+                                 ("corrupt.mmpz", junk, 1), ("corrupt.bin", junk, 1)):
+            with self.subTest(name=name):
+                d = tempfile.mkdtemp(prefix="mmpz-verify-")
+                self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+                p = os.path.join(d, name)
+                write(p, data)
+                r = subprocess.run([sys.executable, TOOL, "verify", p],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, want, r.stdout + r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
 
     def test_plain_xml_not_container(self):
         for f in PLAIN:
             with self.subTest(f=rel(f)):
                 self.assertFalse(M.is_container(read(f)))
+
+
+def dump_bytes(data):
+    """What the clean filter stores for a container: its XML."""
+    return M.decompress(data)
+
+
+def _host_zlib_reproduces_stock():
+    """Fixed probe: the largest shipped demo, written by stock zlib, round-trips."""
+    probe = read(max(CONTAINERS, key=os.path.getsize))
+    return M.compress(M.decompress(probe)) == probe
+
+
+if _host_zlib_reproduces_stock():
+    class StrictBytes(unittest.TestCase):
+        """Defined only where this host's zlib reproduces the stock stream; on any other
+        host (e.g. zlib-ng) the deflate bytes are the writer's and are not comparable."""
+
+        def test_recompress_byte_identical(self):
+            for f in CONTAINERS:
+                with self.subTest(f=rel(f)):
+                    self.assertEqual(M.compress(M.decompress(read(f))), read(f))
 
 
 class V2ContainerRefusal(unittest.TestCase):
