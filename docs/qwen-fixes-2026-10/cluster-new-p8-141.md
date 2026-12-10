@@ -78,7 +78,7 @@ worktree root; ctest from `build/tests`. No command whose exit code is reported 
 | `cmake --build build --target zene -- -j4` | 0 | `build-6.log` |
 | git history evidence block (exact commands in the log) | 0 | `evidence-1.log` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-1.log` — all eight gates PASS |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-141` | see Self-check | `submit-1.log`, `submit-2.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-141` | 0 | `submit-1.log` (on commit `f8c07824e`: all rows PASS, `RESULT: PASS - submit`); `submit-2.log` is the rerun on the final tree after this report-only commit |
 
 There is no `git apply -R fix.patch` round trip: the verdict is FALSE-POSITIVE, there is no
 product hunk to reverse, and no RED/GREEN result for a product change is claimed. The mutation
@@ -117,9 +117,10 @@ run above is the sensitivity proof for the pin test.
   the session release/stop siblings above were checked and are consistent.
 - **Realtime/undo/commands:** no audio-thread, undo or command-surface change; nothing new
   runs on any thread except the test's state polls. No control command added.
-- **Completion check:** `submit_check.py ... new-p8-141` — `submit-1.log` (post-first-commit
-  run) and `submit-2.log` (rerun on the final tree); both recorded with their exit codes in the
-  table above. Any `?` items it prints are answered by the bullets above.
+- **Completion check:** `submit_check.py ... new-p8-141` exited 0 with `RESULT: PASS - submit`
+  (`submit-1.log`, on commit `f8c07824e`; `submit-2.log` is the same command rerun on the final
+  tree after this report-only sentence was committed — product and test files are identical in
+  both). Its five `?` items are answered by the five bullets above, in order.
 
 ## Other findings
 
