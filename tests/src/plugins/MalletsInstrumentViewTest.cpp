@@ -13,6 +13,7 @@
 
 #include <QApplication>
 #include <QDomDocument>
+#include <QEvent>
 #include <QDomElement>
 #include <QFile>
 #include <QMessageBox>
@@ -38,6 +39,7 @@
 #include "Track.h"
 #include "UnattendedRun.h"
 
+#include "../gui/GuiTestApplication.h"
 #include "Mallets.h"
 
 #ifndef MALLETS_TEST_STK_DIR
@@ -129,6 +131,30 @@ void captureLogMessage(QtMsgType, const QMessageLogContext&, const QString& mess
 	capturedLogMessages().append(message);
 }
 
+//! Records every QMessageBox shown while armed and dismisses it through a queued
+//! accept, so a modal dialog attempted by the code under test is detected (and
+//! cannot park the test in its nested event loop) instead of hanging it. The
+//! queued call is the synchronisation hook: it runs inside the dialog's own
+//! exec() loop, with no timing involved.
+class MissingFilesDialogProbe : public QObject
+{
+public:
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		auto* box = qobject_cast<QMessageBox*>(watched);
+		if (box != nullptr && event->type() == QEvent::Show)
+		{
+			++m_attempts;
+			m_seen << box->windowTitle() << box->text();
+			QMetaObject::invokeMethod(box, "accept", Qt::QueuedConnection);
+		}
+		return QObject::eventFilter(watched, event);
+	}
+
+	int m_attempts = 0;
+	QStringList m_seen;
+};
+
 //! The publication of the prepared-voice pool is read on the render thread, so
 //! a pointer to a pool must be lock-free there (cluster new-p21-233).
 static_assert(std::atomic<MalletsVoicePool*>::is_always_lock_free,
@@ -139,6 +165,11 @@ static_assert(std::atomic<MalletsVoicePool*>::is_always_lock_free,
 class MalletsInstrumentViewTest : public QObject
 {
 	Q_OBJECT
+
+	//! Throwaway home for the GUI-present transition test (last, below); it must
+	//! outlive the GuiApplication that test starts, so it is a member.
+	QTemporaryDir m_home;
+
 private slots:
 	void initTestCase()
 	{
@@ -450,9 +481,9 @@ private slots:
 	//! then parks in the dialog's nested event loop until someone clicks it. In an
 	//! unattended run the view must report the missing files (a warning naming the
 	//! directory) and open no dialog; with the rawwaves present it must not warn.
-	//! The attended dialog branch itself is pinned by the source test below: this
-	//! binary runs offscreen with no GuiApplication object (getGUI() == nullptr),
-	//! so the modal branch cannot be entered here without a second Engine init.
+	//! This case runs before the GUI-present transition at the end of the file, so
+	//! getGUI() == nullptr here: it proves the warning side, while the
+	//! GUI-present dialog attempt is proved behaviourally by that last case.
 	void missingRawwavesDoNotOpenAModalDialogInAnUnattendedRun()
 	{
 		QVERIFY2(isUnattendedRun(), "the offscreen test platform must read as unattended");
@@ -503,10 +534,11 @@ private slots:
 	//! BUG new-p15-107, attended path: the modal "Missing files" box must remain for
 	//! a person at a GUI, and must be unreachable in an unattended run. The guard
 	//! combines m_filesMissing, a present GUI and !isUnattendedRun() around the
-	//! QMessageBox, with a qWarning report on the unattended side. This binary
-	//! cannot enter the attended branch (offscreen, no GuiApplication), so the
-	//! declaration the finding asks for is pinned in the source, as with the
-	//! voice-budget declaration above.
+	//! QMessageBox, with a qWarning report on the unattended side. The attended
+	//! branch cannot be entered on the offscreen platform (isUnattendedRun() is
+	//! always true there), so that guard is pinned in the source, as with the
+	//! voice-budget declaration above; the unattended side is exercised
+	//! behaviourally by both dialog tests in this file.
 	void theMissingFilesDialogIsGuardedForUnattendedRuns()
 	{
 		QVERIFY2(QString::fromUtf8(MALLETS_TEST_PLUGIN_DIR).size() > 0,
@@ -527,6 +559,86 @@ private slots:
 			"the missing-files dialog is not guarded against unattended runs");
 		QVERIFY2(text.mid(dialog, 1200).contains(QStringLiteral("qWarning")),
 			"an unattended run gets no warning in place of the missing-files dialog");
+	}
+
+	//! BUG new-p15-107, GUI-present path (round 2): the round-1 cases above run
+	//! with getGUI() == nullptr, so they cannot enter the dialog branch at all.
+	//! This case replaces the render-only engine with the real GuiApplication
+	//! (guitest::startGui, as the GUI tests do), so getGUI() != nullptr while
+	//! setAgentInstance(true) makes the run unattended - the exact session the
+	//! finding describes. A MissingFilesDialogProbe armed around the view
+	//! construction records (and queued-accepts) any QMessageBox the view tries
+	//! to show: with the guard bypassed or reverted the attempt is counted and
+	//! the assertions below fail, instead of the test hanging in a modal loop.
+	//! MUST remain the last test in this class: it swaps in the GUI engine that
+	//! cleanupTestCase() then destroys, and every earlier case runs engine-only.
+	void aGuiPresentUnattendedRunOpensNoModalDialogForMissingRawwaves()
+	{
+		QVERIFY(m_home.isValid());
+		Engine::destroy();
+		guitest::startGui(m_home);
+		Engine::audioEngine()->audioDev()->stopProcessing();
+
+		const QString goodDir = QString::fromUtf8(MALLETS_TEST_STK_DIR);
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		const QString absent = scratch.path() + QStringLiteral("/no-such-rawwaves");
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+
+		// Failure path: GUI present, agent instance, rawwaves missing. No modal
+		// dialog may be attempted; the missing directory must be warned about.
+		MissingFilesDialogProbe probe;
+		capturedLogMessages().clear();
+		auto* const oldHandler = qInstallMessageHandler(&captureLogMessage);
+		qApp->installEventFilter(&probe);
+		setAgentInstance(true);
+		ConfigManager::inst()->setSTKDir(absent);
+		const std::unique_ptr<MalletsInstrument> missing{new MalletsInstrument(track)};
+		QWidget missingParent;
+		const std::unique_ptr<gui::PluginView> missingView{missing->createView(&missingParent)};
+		ConfigManager::inst()->setSTKDir(goodDir);
+		setAgentInstance(false);
+		qApp->removeEventFilter(&probe);
+		qInstallMessageHandler(oldHandler);
+
+		QVERIFY2(gui::getGUI() != nullptr && gui::getGUI()->mainWindow() != nullptr,
+			"precondition failed: this case must run with a GUI present (getGUI() != nullptr)");
+		QVERIFY2(isUnattendedRun(), "precondition failed: the offscreen platform must read as unattended");
+		QVERIFY2(missingView != nullptr, "the view was not built for an instrument with missing rawwaves");
+		QVERIFY2(probe.m_attempts == 0,
+			qPrintable(QStringLiteral("the view attempted %1 modal QMessageBox(es) in an unattended GUI run: %2")
+				.arg(probe.m_attempts).arg(probe.m_seen.join(QStringLiteral(" | ")))));
+		QVERIFY2(QApplication::activeModalWidget() == nullptr,
+			"a modal dialog is open after building the view in an unattended GUI run");
+		const QString missingReport = capturedLogMessages().join(QStringLiteral("\n"));
+		QVERIFY2(missingReport.contains(absent),
+			qPrintable(QStringLiteral("the unattended GUI run reported no missing-rawwaves warning naming %1; captured: %2")
+				.arg(absent, missingReport)));
+
+		// Normal path: same GUI-present unattended run, rawwaves present (the
+		// reconfiguration back to the good directory above). Still no dialog
+		// attempt and no missing-files warning.
+		capturedLogMessages().clear();
+		probe.m_attempts = 0;
+		probe.m_seen.clear();
+		auto* const oldHandler2 = qInstallMessageHandler(&captureLogMessage);
+		qApp->installEventFilter(&probe);
+		setAgentInstance(true);
+		const std::unique_ptr<MalletsInstrument> present{new MalletsInstrument(track)};
+		QWidget presentParent;
+		const std::unique_ptr<gui::PluginView> presentView{present->createView(&presentParent)};
+		setAgentInstance(false);
+		qApp->removeEventFilter(&probe);
+		qInstallMessageHandler(oldHandler2);
+
+		QVERIFY2(presentView != nullptr, "the view was not built for an instrument with its rawwaves");
+		QVERIFY2(probe.m_attempts == 0,
+			qPrintable(QStringLiteral("the view attempted %1 modal QMessageBox(es) with its rawwaves present: %2")
+				.arg(probe.m_attempts).arg(probe.m_seen.join(QStringLiteral(" | ")))));
+		const QString presentReport = capturedLogMessages().join(QStringLiteral("\n"));
+		QVERIFY2(!presentReport.contains(QStringLiteral("rawwave files were not found")),
+			qPrintable(QStringLiteral("an instrument with its rawwaves reported missing files: %1").arg(presentReport)));
 	}
 };
 
