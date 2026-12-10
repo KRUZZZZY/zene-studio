@@ -473,8 +473,29 @@ void registerSaveVersion(ControlRegistry& registry)
 				QStringLiteral("the new version could not be written to '%1': %2")
 					.arg(next, song->saveRefusal()));
 		}
-		return ControlResult::success(QJsonObject{{QStringLiteral("file"), song->projectFileName()},
-			{QStringLiteral("previous_file"), previous}});
+		const QString file = song->projectFileName();
+		// An honest irreversible transaction (SPEC A16, cluster new-p8-60): this call
+		// writes a NEW file and changes the project's file name, and neither the file
+		// write nor the filename change can be undone. Without this payload the registry
+		// would synthesize a bare record whose before-state names neither file and whose
+		// mechanism explains neither. The contract row (ControlReversibilityTableShell)
+		// already classes the command irreversible; this records the per-call facts.
+		QJsonObject transaction;
+		transaction.insert(QStringLiteral("before"),
+			QJsonObject{{QStringLiteral("previous_file"), previous},
+				{QStringLiteral("file"), file}});
+		transaction.insert(QStringLiteral("reversible"), false);
+		transaction.insert(QStringLiteral("mechanism"),
+			QStringLiteral("irreversible: it writes a NEW file - the next free version - "
+				"and makes it the project's file, changing the project file name; no "
+				"existing file is overwritten, so there is nothing an inverse would "
+				"restore and the filename change is not undone; the previous version is "
+				"untouched on disk (the reply names it); delete the new file by hand to "
+				"undo the save"));
+		return ControlResult::success(QJsonObject{
+			{QStringLiteral("file"), file},
+			{QStringLiteral("previous_file"), previous},
+			{QStringLiteral("__transaction"), transaction}});
 	};
 	registry.registerCommand(cmd);
 }
