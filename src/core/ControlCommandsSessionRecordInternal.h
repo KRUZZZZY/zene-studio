@@ -97,29 +97,26 @@ struct OpenStart
 	const SampleBuffer* audioClip = nullptr;
 	SessionArrangementRecorder::Event::ContentKind contentKind =
 		SessionArrangementRecorder::Event::ContentKind::Unspecified;
-	//! The loop pass and length the start fired in (its Event's stamp): the
-	//! stop's tick is unfolded by the passes between them (landStopTick()).
-	std::uint32_t wraps = 0;
-	tick_t loopLength = 0;
+	//! The loop distance travelled up to the start (its Event's stamp): the
+	//! stop's tick is unfolded by the distance between them (landStopTick()).
+	std::int64_t loopOffset = 0;
 };
 
 /*! The stop tick a pair lands at. Transport ticks inside a repeating loop go
- *  backwards at the wrap (Song's loopWraps pass count is the only record of
- *  it), so a launch stopped in a later pass than it started in reads
- *  stop <= start as raw ticks and used to be consumed as an empty span. The
- *  passes between the two events, at the length the START fired under, put
- *  the stop back after the start: the pair keeps its wrapped start tick and
- *  gains the wrapped passes as length. No pass between them (or a backwards
- *  counter, which a reset or a 2^32-pass wrap would read as) unfolds nothing,
- *  so a seek back during a launch still collapses exactly as before. */
+ *  backwards at the wrap, so a launch stopped in a later pass than it started
+ *  in reads stop <= start as raw ticks and used to be consumed as an empty
+ *  span. Each event also carries the loop distance travelled up to it
+ *  (SessionArrangementRecorder::Event::loopOffset, accumulated per wrap at
+ *  that wrap's length), and the difference between the pair's two stamps is
+ *  exactly the extra distance: the pair keeps its wrapped start tick and
+ *  gains the travelled loop distance as length, so a loop lengthened or
+ *  enabled mid-launch counts the length its wraps actually travelled at.
+ *  Equal stamps (no wrap between them - a seek back, or a hand-written ring)
+ *  unfold nothing, so those pairs collapse exactly as before. */
 inline tick_t landStopTick( const OpenStart& start, const SessionArrangementRecorder::Event& stop )
 {
-	const std::int64_t wraps = static_cast<std::int32_t>( stop.wraps - start.wraps );
-	std::int64_t tick = stop.tick;
-	if( wraps > 0 && start.loopLength > 0 )
-	{
-		tick += wraps * static_cast<std::int64_t>( start.loopLength );
-	}
+	const std::int64_t tick = static_cast<std::int64_t>( stop.tick )
+		+ ( stop.loopOffset - start.loopOffset );
 	return static_cast<tick_t>( std::clamp<std::int64_t>( tick,
 		std::numeric_limits<tick_t>::min(), std::numeric_limits<tick_t>::max() ) );
 }
@@ -146,7 +143,7 @@ inline int landPairEvents( const SessionArrangementRecorder::Event* events, std:
 		{
 			if( *openCount >= maxOpen ) { continue; }
 			open[*openCount] = OpenStart{ event.track, event.scene, event.tick, false,
-				event.patternId, event.audioClip, event.contentKind, event.wraps, event.loopLength };
+				event.patternId, event.audioClip, event.contentKind, event.loopOffset };
 			++( *openCount );
 			continue;
 		}

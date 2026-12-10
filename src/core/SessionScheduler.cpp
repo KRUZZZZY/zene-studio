@@ -422,6 +422,12 @@ void SessionScheduler::advanceClock( const SessionClockContext& snapshot,
 	// runs the session clock follows it, so launches land on the arrangement's
 	// grid lines; while it is stopped the session clock free-runs, so a launch
 	// can still be scheduled with no transport at all.
+	// Arrangement Record's loop distance is folded in here, AFTER
+	// consumeResetRequest (processAudio's first step): a reset stop recorded
+	// at the previous period's tick then keeps the previous period's stamp,
+	// so tick and stamp describe the same point of the timeline even when
+	// the reset is processed in the first period after a wrap.
+	m_recorder.syncLoopClock();
 	if( snapshot.transportRunning )
 	{
 		m_positionTicks = snapshot.positionTicks;

@@ -113,6 +113,19 @@ static quint64 nextDocumentIdentity()
 	return s_nextDocumentIdentity.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
+// Arrangement Record's loop-length source (cluster new-p17-34): the song
+// timeline's loop length, read by the session scheduler's recorder sync on
+// the audio thread - the same timeline reads this file's render path makes
+// every period. Installed by Song's constructor, before audio processing.
+static tick_t sessionArrangementLoopLength(void* ctx) noexcept
+{
+	auto* song = static_cast<Song*>(ctx);
+	const Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+	return timeline.loopEnabled()
+		? timeline.loopEnd().getTicks() - timeline.loopBegin().getTicks()
+		: tick_t{0};
+}
+
 tick_t TimePos::s_ticksPerBar = DefaultTicksPerBar;
 
 
@@ -151,6 +164,11 @@ Song::Song() :
 	m_loopRenderRemaining(1),
 	m_oldAutomatedValues()
 {
+	// Arrangement Record (cluster new-p17-34): tell this song's session
+	// scheduler where the loop length lives, on the constructing thread and
+	// before any audio period runs (see sessionArrangementLoopLength).
+	m_sessionScheduler.arrangementRecorder().setLoopLengthSource(
+		&sessionArrangementLoopLength, this);
 	auto* automationWriteTimer = new QTimer(this);
 	automationWriteTimer->setObjectName(QStringLiteral("automationWriteDrainTimer"));
 	automationWriteTimer->setInterval(10);
@@ -478,15 +496,6 @@ void Song::processNextBuffer()
 		sessionClock.ticksPerBar = ticksPerBar();
 		sessionClock.framesPerTick = Engine::framesPerTick();
 		sessionClock.transportRunning = m_playing && m_playMode == PlayMode::Song;
-		// Arrangement Record (cluster new-p17-34): publish the loop pass and
-		// length the recorder stamps on this period's launch/stop events, so a
-		// launch spanning the wrap lands instead of reading stop <= start.
-		// Producer thread, immediately before the period that may push.
-		const Timeline& timeline = getTimeline(PlayMode::Song);
-		m_sessionScheduler.arrangementRecorder().setLoopClock(loopWraps(),
-			timeline.loopEnabled()
-				? timeline.loopEnd().getTicks() - timeline.loopBegin().getTicks()
-				: tick_t{0});
 		m_sessionScheduler.processAudio(sessionClock,
 			Engine::audioEngine()->framesPerPeriod());
 		// 0.5.0 L02 (WF-055): a launcher cell recording audio takes this period's input, after the

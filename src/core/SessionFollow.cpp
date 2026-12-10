@@ -41,7 +41,9 @@
  */
 
 #include <cstddef>
+#include <limits>
 
+#include "MidiTakeCapture.h"
 #include "SessionArrangementRecorder.h"
 #include "SessionFollow.h"
 #include "SessionScheduler.h"
@@ -420,6 +422,47 @@ SessionArrangementRecorder& SessionScheduler::arrangementRecorder() noexcept
 const SessionArrangementRecorder& SessionScheduler::arrangementRecorder() const noexcept
 {
 	return m_recorder;
+}
+
+
+/*! DEFINED HERE (not in SessionArrangementRecorder.h) because it reads
+ *  MidiTakeCapture's published wrap count, and that header is included by
+ *  instrument tracks all over the tree - the recorder's own header stays
+ *  out of it. Called once per scheduler period from advanceClock(), on the
+ *  audio thread; the provider set by Song's constructor is read here and
+ *  nowhere else. Bounded work: one relaxed atomic load, one provider call,
+ *  scalar arithmetic - no allocation, lock or logging. */
+void SessionArrangementRecorder::syncLoopClock() noexcept
+{
+	const std::uint32_t wraps = MidiTakeCapture::publishedWraps();
+	if( !m_loopSeen )
+	{
+		m_loopSeen = true;
+		m_lastWraps = wraps;
+		return;
+	}
+	const std::int32_t delta = static_cast<std::int32_t>( wraps - m_lastWraps );
+	m_lastWraps = wraps;
+	if( delta <= 0 )
+	{
+		// No wrap since the last period (or the published counter went
+		// backwards - a reset): nothing travelled, and the rebaseline above
+		// keeps the next forward delta honest.
+		return;
+	}
+	const tick_t length = m_loopLengthFn != nullptr ? m_loopLengthFn( m_loopLengthCtx ) : tick_t{ 0 };
+	if( length <= 0 )
+	{
+		return;
+	}
+	// The length in effect now is the length the elapsed wraps travelled at:
+	// Song publishes wraps and reads the timeline in the same period, and a
+	// loop edit lands before the wrap it lengthens. Saturate rather than
+	// overflow: the offset is only ever differenced, and landStopTick
+	// clamps the landed tick again.
+	const std::int64_t add = static_cast<std::int64_t>( delta ) * static_cast<std::int64_t>( length );
+	constexpr std::int64_t kMaxOffset = std::numeric_limits<std::int64_t>::max() / 4;
+	m_loopOffset = add > kMaxOffset - m_loopOffset ? kMaxOffset : m_loopOffset + add;
 }
 
 

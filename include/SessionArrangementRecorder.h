@@ -98,14 +98,16 @@ public:
 		int patternId = -1;
 		const SampleBuffer* audioClip = nullptr;
 		ContentKind contentKind = ContentKind::Unspecified;
-		//! The transport loop pass this event fired in, and that pass's length
-		//! in ticks (0 when no loop was published): a song position inside a
-		//! repeating loop goes backwards at the wrap, so the pair alone cannot
-		//! say whether a stop below its start crossed the boundary or the
-		//! performer simply sought back. Stamped by push() from the loop clock
-		//! below; a caller-supplied value is overwritten.
-		std::uint32_t wraps = 0;
-		tick_t loopLength = 0;
+		//! The loop distance travelled up to this event: the sum of the lengths
+		//! of every transport loop wrap elapsed when it fired (see
+		//! syncLoopClock()). A song position inside a repeating loop goes
+		//! backwards at the wrap, so the raw ticks alone cannot say whether a
+		//! stop below its start crossed the boundary or the performer sought
+		//! back; the difference of two events' offsets is the distance the
+		//! transport actually travelled across the wraps between them, at each
+		//! wrap's own length. Stamped by push(); a caller-supplied value is
+		//! overwritten.
+		std::int64_t loopOffset = 0;
 	};
 
 	//! Transitions between two command calls. Sized for ONE WHOLE worst-case
@@ -135,17 +137,30 @@ public:
 	void setArmed( bool armed ) noexcept { m_armed.store( armed, std::memory_order_seq_cst ); }
 	bool armed() const noexcept { return m_armed.load( std::memory_order_seq_cst ); }
 
-	/*! Publishes the transport's current loop pass and loop length, for
-	 *  stamping onto the events push() records next. Producer thread only:
-	 *  Song::processNextBuffer calls this on the audio thread immediately
-	 *  before the scheduler period that may push, so the stamp and the push
-	 *  are on the same thread and neither needs a lock. A length of 0 (no
-	 *  loop) stamps 0, and the land pass then unfolds nothing. */
-	void setLoopClock( std::uint64_t wraps, tick_t loopLength ) noexcept
+	//! Reads the transport loop's current length in ticks (0 when no loop is
+	//! enabled). Supplied once by Song's constructor (see syncLoopClock()).
+	using LoopLengthFn = tick_t ( * )( void* ) noexcept;
+
+	/*! Installs the loop-length source syncLoopClock() reads. Written once,
+	 *  by Song's constructor on the thread that builds the song - before any
+	 *  audio period runs - and read only by syncLoopClock() afterwards. */
+	void setLoopLengthSource( LoopLengthFn fn, void* ctx ) noexcept
 	{
-		m_loopWraps = static_cast<std::uint32_t>( wraps );
-		m_loopLength = loopLength > 0 ? loopLength : 0;
+		m_loopLengthFn = fn;
+		m_loopLengthCtx = ctx;
 	}
+
+	/*! Folds every transport loop wrap published since the last call into
+	 *  m_loopOffset, at the length in effect now: Song publishes the wrap
+	 *  count every period (MidiTakeCapture::publishPosition) and may have
+	 *  edited the loop points since, so the current length is the length the
+	 *  elapsed wraps travelled at - including a loop enabled only after a
+	 *  launch started. Audio thread, once per scheduler period from
+	 *  SessionScheduler::advanceClock - which runs AFTER consumeResetRequest,
+	 *  so a reset stop recorded at the previous period's tick keeps the
+	 *  previous period's offset and its tick and stamp stay consistent.
+	 *  A backwards wrap count (a counter reset) rebaselines without adding. */
+	void syncLoopClock() noexcept;
 
 #ifdef LMMS_TESTING
 	/*! Test seams (clusters 2495 / 4926). The push hook runs after the producer
@@ -207,12 +222,11 @@ public:
 			m_producerInFlight.fetch_sub( 1, std::memory_order_seq_cst );
 			return false;
 		}
-		// The pass this transition fired in is the loop clock's current
-		// reading, whatever tick the caller scheduled it at: the land pass
-		// unfolds a stop that sits in a later pass than its start.
+		// The loop distance travelled up to this transition, whatever tick
+		// the caller scheduled it at: the land pass unfolds a stop by the
+		// distance between its stamp and its start's.
 		Event stamped = event;
-		stamped.wraps = m_loopWraps;
-		stamped.loopLength = m_loopLength;
+		stamped.loopOffset = m_loopOffset;
 		m_data[write] = stamped;
 		m_write.store( next, std::memory_order_release );
 		m_recorded.fetch_add( 1, std::memory_order_relaxed );
@@ -358,10 +372,14 @@ private:
 	std::atomic<std::uint64_t> m_recorded{ 0 };
 	std::atomic<std::uint64_t> m_dropped{ 0 };
 	std::atomic<bool> m_armed{ false };
-	//! The last loop clock published by setLoopClock(): producer-thread state
-	//! (see there), read only by push() on that same thread.
-	std::uint32_t m_loopWraps = 0;
-	tick_t m_loopLength = 0;
+	//! Loop-distance state (see syncLoopClock()): producer-thread only,
+	//! written by syncLoopClock() and read by push() on that same thread;
+	//! the consumer reads only the stamped ring slots.
+	std::int64_t m_loopOffset = 0;
+	std::uint32_t m_lastWraps = 0;
+	bool m_loopSeen = false;
+	LoopLengthFn m_loopLengthFn = nullptr;
+	void* m_loopLengthCtx = nullptr;
 	//! Producers between their armed read and their publish. Audio thread
 	//! increments/decrements; the model thread reads it to fence a disarm.
 	std::atomic<std::size_t> m_producerInFlight{ 0 };
