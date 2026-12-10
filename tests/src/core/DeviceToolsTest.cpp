@@ -275,6 +275,52 @@ const Plugin::Descriptor NonFiniteParameterEffect::s_descriptor
 	nullptr
 };
 
+/*! A device with ONE plain 0..200 number parameter owned by its controls (like a real
+ *  device's), plus the generic effect models every Effect carries (enabled, wet/dry mix,
+ *  decay). Built by the test and put on a channel's own chain, so the blend test below
+ *  needs no plug-in module of the build and cannot turn into a skip.
+ */
+class BlendTestControls : public ParameterControls
+{
+public:
+	explicit BlendTestControls(Effect* effect) : ParameterControls(effect, QStringLiteral("BlendTestControls")) {}
+	using ParameterControls::addParameter;
+	gui::EffectControlDialog* createView() override { return nullptr; }
+
+	FloatModel m_volume{100.f, 0.f, 200.f, 1.f, this, QStringLiteral("Volume")};
+};
+
+class BlendTestEffect : public Effect
+{
+public:
+	explicit BlendTestEffect(Model* parent) : Effect{&s_descriptor, parent, nullptr}, m_controls{this}
+	{
+		m_controls.addParameter(&m_controls.m_volume, QStringLiteral("volume"));
+	}
+
+	EffectControls* controls() override { return &m_controls; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Continue; }
+
+private:
+	BlendTestControls m_controls;
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor BlendTestEffect::s_descriptor
+{
+	"blendtesteffectnewp1218",
+	"Blend test effect",
+	"One 0..200 number parameter, owned by its controls",
+	"LMMS",
+	0x0100,
+	Plugin::Type::Effect,
+	nullptr,
+	nullptr,
+	nullptr
+};
+
 } // namespace
 
 class DeviceToolsTest : public QObject
@@ -343,6 +389,11 @@ private slots:
 	//! MX-093: randomise moves every setting inside its range; blend sets the A/B midpoint; both undo.
 	void settingsAreRandomisedAndBlended();
 
+	//! new-p12-18: plugin.blend blends every stored parameter, including the effect-owned
+	//! mix, decay and on/off switch that plugin.randomise deliberately leaves alone; if only
+	//! those differ between the slots, blend still moves them (and undoes in one step).
+	void blendMovesTheEffectOwnedMixDecayAndSwitch();
+
 	//! MX-093: a seed is an unsigned 32-bit integer: one above int's range repeats its own roll rather than
 	//! reading as zero, and one above 32 bits is refused rather than truncated.
 	void randomiseKeepsLargeSeeds();
@@ -365,6 +416,73 @@ private slots:
 	//! models under one key the saved value must be the first model's: the second is refused at registration.
 	void aRepeatedSaveKeyKeepsTheFirstModelsValueThroughTheDeviceSave();
 };
+
+//! Defined here rather than in DeviceToolsTestParts1.h (included below), which is at the
+//! file-length ratchet; the synthetic device it drives is defined above.
+void DeviceToolsTest::blendMovesTheEffectOwnedMixDecayAndSwitch() {
+	// A device built by the test (BlendTestEffect), so no plug-in module of the build is
+	// needed and this case cannot turn into a skip. Its Volume is owned by its controls,
+	// like a real device's; enabled, Wet/Dry mix and Decay are the generic effect models.
+	auto* effect = new BlendTestEffect(&channel(3)->m_fxChain);
+	channel(3)->m_fxChain.appendEffect(effect);
+	const QString fx = control::effectIdOf(effect);
+	const QJsonObject device{{QStringLiteral("target"), ch(3)}, {QStringLiteral("plugin"), fx}};
+	const auto param = [fx](const QString& name, double value) { return setParameter(ch(3), fx, name, value); };
+	const auto valueOf = [fx](const QString& name) { return parameterValue(ch(3), fx, name); };
+	QJsonObject store = device;
+	store.insert(QStringLiteral("action"), QStringLiteral("store"));
+	// Slot A: Volume 100, mix 0, decay 1000, on. Slot B: Volume 200, mix 1, decay 3000, on.
+	QVERIFY(param(QStringLiteral("Volume"), 100.0));
+	QVERIFY(param(QStringLiteral("Wet/Dry mix"), 0.0));
+	QVERIFY(param(QStringLiteral("Decay"), 1000.0));
+	QVERIFY(param(QStringLiteral("Effect enabled"), 1.0));
+	store.insert(QStringLiteral("slot"), QStringLiteral("a"));
+	QVERIFY(run(QStringLiteral("plugin.ab"), store).ok);
+	QVERIFY(param(QStringLiteral("Volume"), 200.0));
+	QVERIFY(param(QStringLiteral("Wet/Dry mix"), 1.0));
+	QVERIFY(param(QStringLiteral("Decay"), 3000.0));
+	store.insert(QStringLiteral("slot"), QStringLiteral("b"));
+	QVERIFY(run(QStringLiteral("plugin.ab"), store).ok);
+	// Heard now: Volume 40, mix -0.5, decay 500. The midpoint is 150 / 0.5 / 2000 - and the
+	// mix and decay are effect-owned, the controls blend used to skip while answering success.
+	QVERIFY(param(QStringLiteral("Volume"), 40.0));
+	QVERIFY(param(QStringLiteral("Wet/Dry mix"), -0.5));
+	QVERIFY(param(QStringLiteral("Decay"), 500.0));
+	QJsonObject half = device;
+	half.insert(QStringLiteral("amount"), 0.5);
+	const ControlResult blended = run(QStringLiteral("plugin.blend"), half);
+	QVERIFY2(blended.ok, qPrintable(blended.errorMessage));
+	QVERIFY(std::abs(valueOf(QStringLiteral("Volume")) - 150.0) < 1e-3);
+	QVERIFY(std::abs(valueOf(QStringLiteral("Wet/Dry mix")) - 0.5) < 1e-3);
+	QVERIFY(std::abs(valueOf(QStringLiteral("Decay")) - 2000.0) < 1e-3);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the blend is one undo step
+	QVERIFY(std::abs(valueOf(QStringLiteral("Volume")) - 40.0) < 1e-3);
+	QVERIFY(std::abs(valueOf(QStringLiteral("Wet/Dry mix")) + 0.5) < 1e-3);
+	QVERIFY(std::abs(valueOf(QStringLiteral("Decay")) - 500.0) < 1e-3);
+	// The on/off switch: stored on in A, off in B, heard on now; a full blend lands on B (off).
+	QVERIFY(param(QStringLiteral("Effect enabled"), 1.0));
+	store.insert(QStringLiteral("slot"), QStringLiteral("a"));
+	QVERIFY(run(QStringLiteral("plugin.ab"), store).ok);
+	QVERIFY(param(QStringLiteral("Effect enabled"), 0.0));
+	store.insert(QStringLiteral("slot"), QStringLiteral("b"));
+	QVERIFY(run(QStringLiteral("plugin.ab"), store).ok);
+	QVERIFY(param(QStringLiteral("Effect enabled"), 1.0));
+	QJsonObject full = device;
+	full.insert(QStringLiteral("amount"), 1.0);
+	QVERIFY2(run(QStringLiteral("plugin.blend"), full).ok, "a blend where only the switch differs still succeeds");
+	QVERIFY(!effect->isEnabled());
+	QVERIFY(param(QStringLiteral("Effect enabled"), 1.0));
+	// Sibling guard: plugin.randomise still leaves the device's own switch, mix and decay alone.
+	QVERIFY(param(QStringLiteral("Wet/Dry mix"), 0.25));
+	QJsonObject random = device;
+	random.insert(QStringLiteral("amount"), 1.0);
+	random.insert(QStringLiteral("seed"), 7);
+	QVERIFY(run(QStringLiteral("plugin.randomise"), random).ok);
+	QVERIFY(std::abs(valueOf(QStringLiteral("Wet/Dry mix")) - 0.25) < 1e-3);
+	QVERIFY(std::abs(valueOf(QStringLiteral("Decay")) - 500.0) < 1e-3);
+	QVERIFY(effect->isEnabled());
+	channel(3)->m_fxChain.clear();
+}
 
 #include "DeviceToolsTestParts1.h"
 

@@ -283,6 +283,17 @@ bool isSetting(const AutomatableModel* model)
 		&& !isParameterReadOnly(model);
 }
 
+//! A parameter plugin.blend may change. Unlike a randomised setting, a blend is not inventing
+//! values: plugin.ab stores - and recall restores - every parameter the device reports, the
+//! effect's own switch, mix and decay included (ControlCommandsDeviceCopy.cpp's parameterValues
+//! and its stored settings document), so blend interpolates those too, as its description
+//! ("every parameter") promises. Only a tempo-synced knob's meter (not a setting: its value
+//! follows the knob above it) and a read-only parameter stay out, exactly as in isSetting.
+bool isBlendable(const AutomatableModel* model)
+{
+	return qobject_cast<const MeterModel*>(model->parent()) == nullptr && !isParameterReadOnly(model);
+}
+
 //! Write @a values (one per model) as one undo step, and answer @a reply with the count.
 ControlResult writeValues(const QList<AutomatableModel*>& models, const std::vector<float>& values, const QJsonObject& reply)
 {
@@ -382,7 +393,7 @@ ControlResult blend(const QJsonObject& args)
 	std::vector<float> values;
 	for (int i = 0; i < all.size(); ++i)
 	{
-		if (!isSetting(all.at(i))) { continue; }
+		if (!isBlendable(all.at(i))) { continue; }
 		const auto k = static_cast<std::size_t>(i);
 		models << all.at(i);
 		values.push_back(static_cast<float>(a[k] + amount * (b[k] - a[k])));
