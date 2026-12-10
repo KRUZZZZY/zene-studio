@@ -27,10 +27,13 @@
 
 #include <QAction>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonObject>
 #include <QList>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QScreen>
+#include <QToolTip>
 
 #include <limits>
 
@@ -91,6 +94,27 @@ void writeStartingProject(Song* song, const QString& path)
 	QVERIFY2(song->guiSaveProjectAs(path), "the test could not write the project it needs");
 	QCOMPARE(song->projectFileName(), path);
 	QVERIFY(!readBytes(path).isEmpty());
+}
+
+//! Show \a item's own tooltip over the panel - explicitly, at the row, not by hovering
+//! (no wall-clock wait) - and capture the whole screen to \a path, so the PNG carries
+//! the tooltip text itself, not only the row it belongs to. False when no tooltip is
+//! showing or the screen cannot be grabbed.
+bool capturePanelWithTooltip(QWidget* panel, QListWidget* list, const QListWidgetItem* item,
+	const QString& path)
+{
+	list->setCurrentItem(const_cast<QListWidgetItem*>(item));
+	list->scrollToItem(item);
+	QCoreApplication::processEvents();
+	const QRect rect = list->visualItemRect(item);
+	const QPoint at = list->viewport()->mapToGlobal(rect.bottomLeft()) + QPoint(4, 2);
+	QToolTip::showText(at, item->toolTip(), panel);
+	QCoreApplication::processEvents();
+	if (!QToolTip::isVisible()) { return false; }
+	QScreen* screen = QGuiApplication::primaryScreen();
+	if (screen == nullptr) { return false; }
+	const QPixmap shot = screen->grabWindow(0);
+	return !shot.isNull() && shot.save(path, "PNG");
 }
 
 } // namespace
@@ -195,7 +219,9 @@ private slots:
 	//! Version is triggered as the menu action it is, and the Undo History panel then
 	//! lists the save as a step that cannot be undone, its tooltip carrying the mechanism.
 	//! With ZENE_SAVE_VERSION_SCREENSHOT set to an absolute PNG path the panel is also
-	//! grabbed there, for the fix report's screenshot evidence; the assertions run either way.
+	//! captured there with the row's tooltip actually shown over it (see
+	//! capturePanelWithTooltip), for the fix report's screenshot evidence; the
+	//! assertions run either way.
 	void saveVersionMenuActionRecordsAnIrreversibleTransaction()
 	{
 		Song* song = Engine::getSong();
@@ -221,24 +247,25 @@ private slots:
 		QCoreApplication::processEvents();
 		QListWidget* list = panel.findChild<QListWidget*>();
 		QVERIFY(list != nullptr);
-		bool cannotBeUndone = false;
-		bool tooltipExplains = false;
+		const QListWidgetItem* explaining = nullptr;
 		for (int i = 0; i < list->count(); ++i)
 		{
 			const QListWidgetItem* item = list->item(i);
-			cannotBeUndone = cannotBeUndone
-				|| item->text().contains(QStringLiteral("cannot be undone"));
-			tooltipExplains = tooltipExplains
-				|| item->toolTip().contains(QStringLiteral("previous version is untouched"));
+			if (item->toolTip().contains(QStringLiteral("previous version is untouched")))
+			{
+				explaining = item;
+			}
 		}
-		QVERIFY2(cannotBeUndone, "the Undo History panel does not mark the save cannot-be-undone");
-		QVERIFY2(tooltipExplains, "no panel row tooltip explains the irreversible save");
+		QVERIFY2(explaining != nullptr, "no panel row tooltip explains the irreversible save");
+		QVERIFY2(explaining->text().contains(QStringLiteral("cannot be undone")),
+			"the explaining row is not marked cannot-be-undone");
 
 		const QByteArray shotPath = qgetenv("ZENE_SAVE_VERSION_SCREENSHOT");
 		if (!shotPath.isEmpty())
 		{
-			QVERIFY2(panel.grab().save(QString::fromUtf8(shotPath), "PNG"),
-				"the Undo History panel screenshot could not be written");
+			QVERIFY2(capturePanelWithTooltip(&panel, list, explaining,
+					QString::fromUtf8(shotPath)),
+				"the Undo History panel with its tooltip could not be captured");
 		}
 	}
 

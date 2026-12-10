@@ -60,24 +60,36 @@ other handlers and is listed under Other findings rather than expanded into this
   and the new file name, both files' bytes are unchanged.
 - `saveVersionMenuActionRecordsAnIrreversibleTransaction` - triggers the real File > Save as New
   Version menu action (`fileMenuAction`, found by walking the menu bar), asserts the same
-  transaction, opens the Undo History panel and asserts a row marked "cannot be undone" whose
-  tooltip explains the save. With `ZENE_SAVE_VERSION_SCREENSHOT` set it also grabs the panel to
-  that PNG path (the assertions run either way).
+  transaction, opens the Undo History panel and asserts the explaining row is marked "cannot be
+  undone" and its tooltip explains the save. With `ZENE_SAVE_VERSION_SCREENSHOT` set it also
+  captures the screen with that row's tooltip actually shown over the panel
+  (`capturePanelWithTooltip`: `QToolTip::showText` at the row, verified via
+  `QToolTip::isVisible()`, then `QScreen::grabWindow(0)`); the assertions run either way.
 
 Both slots are deterministic: fixed file names in a `QTemporaryDir`, no sleeps, timers or wall
-clock; the only seam is the screenshot path environment variable. Without the fix both slots fail
+clock - the tooltip is shown explicitly with `QToolTip::showText`, never by hovering; the only
+seam is the screenshot path environment variable. Without the fix both slots fail
 (`before.previous_file` is `""` and no tooltip explains the save); with it both pass (proof below).
 
-GUI evidence: `save-version-undo-panel.png` (sha256
-`882c215c09cbf62b653bc1d8625237fb26760f92d996e94637168f9d11d91906`), captured by running the test
-binary with `ZENE_SAVE_VERSION_SCREENSHOT` set after triggering the menu action; it shows the
-Undo History panel row "Save Version - cannot be undone". The distinguishing per-call facts
-(both file names, mechanism text) are asserted in the test and shown in the ctest logs.
+GUI evidence (round 2, replacing the round-1 panel grab that showed only the pre-existing row):
+`save-version-tooltip.png` (sha256
+`3848aa74a82426f8c1497eae83440019e41e2bdb7fe42925487e46def334dbdc`), captured by running the test
+binary with `ZENE_SAVE_VERSION_SCREENSHOT` set after triggering the menu action. I opened the PNG
+and verified it shows the Undo History panel, the highlighted "Save Version - cannot be undone"
+row, and the row's actual tooltip displayed over the panel reading "project.save_version /
+irreversible: it writes a NEW file - the next free version - and makes it the project's file,
+changing the project file name; no existing file is overwritten, so there is nothing an inverse
+would restore and the filename change is not undone; the previous version is untouched on disk
+(the reply names it); delete the new file by hand to undo the save" - the changed explanation
+itself, which the round-1 capture did not show. The same tooltip assertion fails with the product
+fix reverted (see Commands), while the row text alone passes either way.
 
 ## Commands and EXIT codes
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-60.r1/logs`. Builds were run
-from the worktree root, ctest from `build/tests`, never piped.
+Round-1 logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-60.r1/logs`; round-2 logs
+in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-60.r2/logs`. Builds were run
+from the worktree root, ctest from `build/tests`, never piped. Round 2 changed only the test's
+screenshot capture (tooltip shown + screen grab); no product file changed in round 2.
 
 | Stage | Command | EXIT | Log |
 |---|---|---:|---|
@@ -96,6 +108,16 @@ from the worktree root, ctest from `build/tests`, never piped.
 | Gates | `python3 .../feature_check.py <worktree>` | 0 | `gate-1-feature-check.log` - RESULT: PASS (fork-sources, all-sources, no-upstream-regression, namespace, no-tautology, doc-figures, complexity, file-length) |
 | Completion check (pre-commit) | `python3 .../submit_check.py <worktree> new-p8-60` | 1 | `submit-check-1.log` - only the expected nothing-committed/report-missing FAILs |
 | Completion check (post-commit) | `python3 .../submit_check.py <worktree> new-p8-60` | 0 | `submit-check-2.log` - PASS, RESULT: PASS - submit; final rerun after adding the app.* sibling answer: `submit-check-3.log` |
+| Round 2: build with tooltip capture | `cmake --build build --target ControlCommandsSaveVersionTest` | 0 | r2 `build-2.log` (r2 `build-1.log` EXIT 2 was a `QStringLiteral` format argument, fixed to a literal) |
+| Round 2: screenshot run | `ZENE_SAVE_VERSION_SCREENSHOT=<r2 logs>/save-version-tooltip.png ./ControlCommandsSaveVersionTest` (from `build/tests`) | 0 | r2 `test-1-screenshot-screen.log`; PNG opened and verified: tooltip with the full mechanism text is displayed over the panel |
+| Round 2: green ctest | `ctest -R ControlCommandsSaveVersionTest --output-on-failure` | 0 | r2 `test-2-green.log` |
+| Round 2 proof: diff + reverse-apply | `git diff 8e48d6bd35 HEAD -- src/gui/ControlCommandsShell.cpp > <r2 logs>/fix.patch` then `git apply -R <r2 logs>/fix.patch` | 0 / 0 | (round-1 fix is already committed, so the patch is taken against the base) |
+| Round 2 proof: reverted build+test | build as above; ctest as above | 0 / 8 | r2 `build-3-reverted.log`, `test-3-reverted.log` - FAIL: `before.previous_file` `""` and `'explaining != nullptr' returned FALSE (no panel row tooltip explains the irreversible save)` |
+| Round 2 proof: restore + build + test | `git apply <r2 logs>/fix.patch`; build as above; ctest as above | 0 / 0 / 0 | r2 `build-4-restored.log`, `test-4-restored.log` - PASS |
+| Round 2: final screenshot | screenshot run as above | 0 | r2 `test-5-screenshot-final.log`; sha256 `3848aa74...334dbdc`, opened and verified (tooltip visible) |
+| Round 2: related + zene | `ctest -R 'ReversibilityContractTest\|VersionedSaveDialogTest\|UndoHistoryPanelTest' --output-on-failure`; `cmake --build build --target zene` | 0 / 0 | r2 `test-6-related.log`, `build-5-zene.log` |
+| Round 2: gates | `python3 .../feature_check.py <worktree>` | 0 | r2 `gate-1-feature-check.log` - RESULT: PASS |
+| Round 2: completion check | `python3 .../submit_check.py <worktree> new-p8-60` | 0 | r2 `submit-check-1.log` - RESULT: PASS - submit |
 
 Registration: `src/gui/ControlCommandsShell.cpp` is already listed in `tests/fork-sources.txt:2402`
 and the test file was already registered; no list file changed (fork-sources gate PASS).
@@ -107,13 +129,17 @@ and the test file was already registered; no list file changed (fork-sources gat
   `ctest -R ControlCommandsSaveVersionTest` EXIT 8 (`test-7-reverted.log`); re-applied
   (`git apply`, EXIT 0), rebuilt (EXIT 0), same ctest EXIT 0 (`test-8-restored.log`). The first
   RED/GREEN pair before the menu slot existed: EXIT 8 / EXIT 0 (`test-1-red.log` /
-  `test-2-green.log`).
+  `test-2-green.log`). Round 2 re-proved the final test shape the same way against the base
+  (`git diff 8e48d6bd35 HEAD -- src/gui/ControlCommandsShell.cpp`): reverted EXIT 8 with the
+  tooltip assertion failing (r2 `test-3-reverted.log`), restored EXIT 0 (r2 `test-4-restored.log`).
 - ? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
   values). Yes: fixed file names (`versioned-01.mmp`, `menu-01.mmp`) inside a `QTemporaryDir`,
   synchronous `invoke`/`trigger()` calls with `processEvents()` only to settle widget state, no
-  timers or sleeps (the pre-existing refusal slot's version-number hook is untouched). The one
-  environment seam is `ZENE_SAVE_VERSION_SCREENSHOT`, which only decides whether the panel grab
-  is also written to a PNG; every assertion runs regardless.
+  timers or sleeps (the pre-existing refusal slot's version-number hook is untouched). The
+  screenshot shows the tooltip by showing it explicitly (`QToolTip::showText` at the row,
+  confirmed with `QToolTip::isVisible()`), never by hovering and waiting. The one
+  environment seam is `ZENE_SAVE_VERSION_SCREENSHOT`, which only decides whether the screen
+  capture is also written to a PNG; every assertion runs regardless.
 - ? The fix is at the cause and complete: every caller and sibling checked and consistent.
   The cause was the handler returning no transaction payload, so the registry's synthesized
   record had an empty before-state and a generic mechanism. The payload is now recorded in the
