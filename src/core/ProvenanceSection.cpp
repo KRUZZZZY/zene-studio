@@ -307,23 +307,56 @@ namespace
 //! is an attribute this writer never emits - an unknown one would be DROPPED
 //! on the next save, and a wrong `xmlns:z` would be REWRITTEN, so a section
 //! carrying either is refused instead (the entry schema's header twin).
-bool headerMatchesWriter(const QDomElement& section, quint64 highest)
+//! \a highest is the highest child seq; \a anyNested mirrors writeTo's v choice.
+bool headerVersionMatches(const QDomElement& section, bool anyNested)
 {
-	const QString boundNamespace = section.attribute(documentIndexNamespaceAttribute());
-	const bool prefixBound = boundNamespace.isEmpty() || boundNamespace == documentIndexNamespaceUri();
+	if (!section.hasAttribute(QStringLiteral("v"))) { return true; }
+	return section.attribute(QStringLiteral("v")) == (anyNested ? QLatin1String("2") : QLatin1String("1"));
+}
+
+bool headerNamespaceMatches(const QDomElement& section)
+{
+	return !section.hasAttribute(documentIndexNamespaceAttribute())
+		|| section.attribute(documentIndexNamespaceAttribute()) == documentIndexNamespaceUri();
+}
+
+bool headerSeqMatches(const QDomElement& section, quint64 highest)
+{
 	const QString headerSeq = section.attribute(QStringLiteral("seq"));
 	bool seqOk = false;
 	headerSeq.toULongLong(&seqOk);
-	const bool seqShape = seqOk && headerSeq == QString::number(highest);
+	return seqOk && headerSeq == QString::number(highest);
+}
+
+bool headerAttributesSupported(const QDomElement& section)
+{
 	const QDomNamedNodeMap attributes = section.attributes();
-	bool onlySupported = true;
-	for (int i = 0; i < attributes.count() && onlySupported; ++i)
+	for (int i = 0; i < attributes.count(); ++i)
 	{
 		const QString name = attributes.item(i).nodeName();
-		onlySupported = name == documentIndexNamespaceAttribute()
+		const bool supported = name == documentIndexNamespaceAttribute()
 			|| name == QLatin1String("v") || name == QLatin1String("seq");
+		if (!supported) { return false; }
 	}
-	return prefixBound && seqShape && onlySupported;
+	return true;
+}
+
+bool headerMatchesWriter(const QDomElement& section, quint64 highest, bool anyNested)
+{
+	return headerVersionMatches(section, anyNested) && headerNamespaceMatches(section)
+		&& headerSeqMatches(section, highest) && headerAttributesSupported(section);
+}
+
+//! True when the section must be claimed by nothing and preserved verbatim:
+//! empty, a header writeTo would rewrite, or an exhausted sequence
+//! (`highest + 1` at UINT64_MAX is 0, and the next append would then write
+//! seq="0", which this same loader rejects as malformed).
+bool headerRefused(const QDomElement& section, const QList<Change>& parsed, quint64 highest)
+{
+	bool anyNested = false;
+	for (const Change& change : parsed) { anyNested = anyNested || !change.nested.isEmpty(); }
+	return parsed.isEmpty() || !headerMatchesWriter(section, highest, anyNested)
+		|| highest == std::numeric_limits<quint64>::max();
 }
 
 bool parseEntries(const QDomElement& section, bool versionTwo, QList<Change>* parsed, quint64* highest)
@@ -360,18 +393,15 @@ bool Section::load(const QDomElement& section)
 	// Claim nothing (and preserve the element verbatim as unclaimed) when the
 	// section is empty or any child is foreign: a write-back of a partial or
 	// future-shaped section would be the rewrite the append-only rule forbids.
-	if (parsed.isEmpty()) { return false; }
-	// The header is part of the shape: only the attributes writeTo emits (v,
-	// seq, the z binding), with seq present, in writeTo's spelling and equal
-	// to the highest child seq it sets it from. An unknown, missing,
-	// noncanonical or mismatching seq - or a differently bound z prefix -
-	// would be dropped or changed by the next save.
-	if (!headerMatchesWriter(section, highest)) { return false; }
-	// An exhausted sequence is refused, not wrapped: `highest + 1` at
-	// UINT64_MAX is 0, and the next append would then write seq="0" - which
-	// this same loader rejects as malformed (a seq of zero is refused above).
-	// Claiming the section would leave it in memory unwritable.
-	if (highest == std::numeric_limits<quint64>::max()) { return false; }
+	// The header is part of the shape too: only the attributes writeTo emits
+	// (v, seq, the z binding), with seq present, in writeTo's spelling and
+	// equal to the highest child seq it sets it from, v equal to the shape
+	// writeTo derives from those entries (absent v is the legacy spelling),
+	// and the z binding - when present - equal to the writer's URI. An
+	// unknown, missing, noncanonical or mismatching seq, a present empty or
+	// foreign binding, or a present v the writer would change - would be
+	// dropped or changed by the next save.
+	if (headerRefused(section, parsed, highest)) { return false; }
 
 	clear();
 	m_changes = parsed;

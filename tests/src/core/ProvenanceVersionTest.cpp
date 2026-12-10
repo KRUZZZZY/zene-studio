@@ -42,6 +42,13 @@ using namespace lmms;
 namespace
 {
 
+QString readFile(const QString& path)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return QString(); }
+	return QString::fromUtf8(file.readAll());
+}
+
 QDomDocument parseFile(const QString& path)
 {
 	QDomDocument document;
@@ -257,6 +264,62 @@ private slots:
 			QVERIFY(Engine::getSong()->saveProjectFile(again, false));
 			QCOMPARE(allChanges(parseFile(again)).size(), 2);
 		}
+	}
+
+	//! THE HEADER: the section's attributes are `v` and `seq` (plus `xmlns:z`),
+	//! and `seq` is the highest child seq. Carrying an attribute this writer
+	//! never emits, a differently bound `z`, or an absent/malformed/mismatched
+	//! `seq` is not this writer's shape: claiming it lets writeTo() rewrite the
+	//! header, silently dropping or changing that metadata. Refused sections
+	//! are preserved verbatim; the legacy header (no `v`, no `xmlns:z`) still loads.
+	void aSectionWithAForeignOrMismatchedHeaderIsPreservedWhenTheProjectIsResaved()
+	{
+		const QString entry = QStringLiteral(
+			"<z:change seq=\"1\" at=\"2026-01-01T00:00:00Z\" actor=\"human\""
+			" instance=\"0123abcd-456\" command=\"track.add\"/>");
+		const QStringList foreign = {
+			QStringLiteral("<z:provenance v=\"1\" seq=\"1\" future=\"x\" xmlns:z=\"urn:other\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"1\" seq=\"9\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"1\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"1\" seq=\"01\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"1\" seq=\"18446744073709551616\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"1\" seq=\"1\" xmlns:z=\"urn:other\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"1\" seq=\"1\" xmlns:z=\"\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"2\" seq=\"1\">%1</z:provenance>"),
+			QStringLiteral("<z:provenance v=\"\" seq=\"1\">%1</z:provenance>"),
+		};
+		const int heldBefore = heldChanges().size();
+		const quint64 lastBefore = provenance::Section::instance().lastSeq();
+		for (const QString& header : foreign)
+		{
+			QDomDocument document;
+			QVERIFY(document.setContent(header.arg(entry)));
+			QVERIFY2(!provenance::Section::instance().load(document.documentElement()), qPrintable(header));
+			QCOMPARE(heldChanges().size(), heldBefore);
+			QCOMPARE(provenance::Section::instance().lastSeq(), lastBefore);
+		}
+
+		QString xml = readFile(m_pristine);
+		const int closingSong = xml.lastIndexOf(QStringLiteral("</song>"));
+		QVERIFY(closingSong >= 0);
+		xml.insert(closingSong, foreign.first().arg(entry));
+		const QString input = m_dir.filePath(QStringLiteral("foreign-header.mmp"));
+		QFile file(input);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		const QByteArray inputBytes = xml.toUtf8();
+		QCOMPARE(file.write(inputBytes), qint64(inputBytes.size()));
+		file.close();
+		loadProject(input);
+		QVERIFY(heldChanges().isEmpty());
+		const QString output = m_dir.filePath(QStringLiteral("foreign-header-resaved.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(output, false));
+		const QString saved = readFile(output);
+		QVERIFY2(saved.contains(QStringLiteral("future=\"x\"")) && saved.contains(QStringLiteral("xmlns:z=\"urn:other\"")),
+			"foreign header attributes must survive a load and save");
+		QDomDocument legacy;
+		QVERIFY(legacy.setContent(QStringLiteral("<z:provenance seq=\"1\">%1</z:provenance>").arg(entry)));
+		QVERIFY(provenance::Section::instance().load(legacy.documentElement()));
+		QCOMPARE(provenance::Section::instance().lastSeq(), quint64(1));
 	}
 
 };
