@@ -127,17 +127,27 @@ void InputChannelMeters::paintEvent(QPaintEvent*)
 	p.setFont(tokens::font(tokens::TextRole::Caption));
 	p.setPen(pal.text);
 	const int half = height() / 2;
+	const int pitch = BarWidth + Gap;
 	const auto row = [&](const std::vector<Meter>& meters, int top, int bottom, const QString& empty) {
 		if (meters.empty()) { p.drawText(QRect(0, top, width(), bottom - top), Qt::AlignCenter, empty); return; }
 		for (std::size_t i = 0; i < meters.size(); ++i)
 		{
-			const QRect bar(Gap + static_cast<int>(i) * (BarWidth + Gap), top + 4, BarWidth, bottom - top - 26);
+			const QRect bar(Gap + static_cast<int>(i) * pitch, top + 4, BarWidth, bottom - top - 26);
 			p.fillRect(bar, pal.control);
 			const double db = inputreadings::peakDb(meters[i].level);
 			const int y = bar.bottom() - static_cast<int>(shareOf(meters[i].level) * bar.height());
 			p.fillRect(QRect(bar.left(), y, bar.width(), bar.bottom() - y), db > -6.0 ? pal.meterHigh : db > -18.0 ? pal.meterMid : pal.meterLow);
-			p.drawText(QRect(bar.left() - Gap / 2, bar.bottom() + 2, BarWidth + Gap, 20), Qt::AlignCenter | Qt::TextWordWrap,
-				p.fontMetrics().elidedText(meters[i].label, Qt::ElideMiddle, BarWidth * 3));
+			// The caption's room ends where the next column starts - the row's edge for the last one - so no caption
+			// runs into its neighbour's. It is elided to exactly that room and stays centred under its bar, moved
+			// inside the room only when the wider room would take it out of the window: its own rectangle never cuts it.
+			const int roomLeft = bar.left() - Gap / 2;
+			const int roomRight = std::min(i + 1 < meters.size() ? bar.left() + pitch : width(), width());
+			const int room = roomRight - roomLeft;
+			if (room <= 0) { continue; }  // a column past the row's edge has nothing on screen to caption
+			const QString caption = p.fontMetrics().elidedText(meters[i].label, Qt::ElideMiddle, room);
+			const int shown = std::min(p.fontMetrics().horizontalAdvance(caption), room);
+			const int x = std::clamp(bar.left() + BarWidth / 2 - shown / 2, roomLeft, roomRight - shown);
+			p.drawText(QRect(x, bar.bottom() + 2, shown, 20), Qt::AlignLeft | Qt::AlignVCenter, caption);
 		}
 	};
 	row(m_channels, 0, half, tr("No capture input"));
