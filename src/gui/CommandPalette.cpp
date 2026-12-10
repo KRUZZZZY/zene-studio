@@ -72,7 +72,14 @@ QString clean(QString text)
 	return out.trimmed();
 }
 
-void walk(QMenu* menu, const QString& path, QList<PaletteEntry>& out, QSet<QMenu*>& seen)
+//! A leaf action the walk leaves out: no label, or disabled when the caller wants what can run now. A shortcut
+//! map wants every action: a key belongs to Redo while the redo stack is empty and Redo is greyed out.
+bool leftOut(const QString& label, const QAction* action, bool includeDisabled)
+{
+	return label.isEmpty() || (!includeDisabled && !action->isEnabled());
+}
+
+void walk(QMenu* menu, const QString& path, QList<PaletteEntry>& out, QSet<QMenu*>& seen, bool includeDisabled)
 {
 	if (menu == nullptr || seen.contains(menu)) { return; }
 	seen.insert(menu);
@@ -85,10 +92,10 @@ void walk(QMenu* menu, const QString& path, QList<PaletteEntry>& out, QSet<QMenu
 		const QString label = clean(action->text());
 		if (QMenu* sub = action->menu())
 		{
-			walk(sub, path.isEmpty() ? label : path + QStringLiteral(" ▸ ") + label, out, seen);
+			walk(sub, path.isEmpty() ? label : path + QStringLiteral(" ▸ ") + label, out, seen, includeDisabled);
 			continue;
 		}
-		if (label.isEmpty() || !action->isEnabled()) { continue; }
+		if (leftOut(label, action, includeDisabled)) { continue; }
 		PaletteEntry entry;
 		entry.label = label;
 		entry.path = path;
@@ -122,14 +129,14 @@ int score(const QString& text, const QString& query)
 
 } // namespace
 
-QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar)
+QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar, bool includeDisabled)
 {
 	QList<PaletteEntry> out;
 	if (bar == nullptr) { return out; }
 	QSet<QMenu*> seen;
 	for (QAction* top : bar->actions())
 	{
-		if (top->menu() != nullptr) { walk(top->menu(), clean(top->text()), out, seen); }
+		if (top->menu() != nullptr) { walk(top->menu(), clean(top->text()), out, seen, includeDisabled); }
 	}
 	return out;
 }
