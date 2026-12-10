@@ -68,15 +68,29 @@ void addLadspaCategory(const l_sortable_plugin_t& plugins, const QString& kind, 
 	}
 }
 
+//! True when this build can instantiate the one module every LADSPA device is
+//! hosted by ('ladspaeffect', ControlDeviceHosted.cpp's ladspaDeviceModule) -
+//! the same check plugin.load makes before it instantiates.
+bool ladspaHostIsBuilt()
+{
+	ControlResult ignored;
+	return controlPluginIsInstantiable(QStringLiteral("ladspaeffect"), &ignored);
+}
+
 //! Which LADSPA entries the engine can actually load, and as what.
 void collectLadspaCategories(Ladspa2LMMS* manager, QHash<QString, QString>* kinds,
 	QSet<QString>* loadableKeys)
 {
-	// Only plugins hosted by the 'ladspaeffect' descriptor are loadable: this
-	// build has one LADSPA host descriptor and it is of Plugin::Type::Effect.
-	// LADSPA Source (instrument) plugins therefore have no host and refuse,
-	// which plugin.list reports as loadable=false rather than hiding them.
-	addLadspaCategory(manager->getValidEffects(), QStringLiteral("effect"), true, kinds, loadableKeys);
+	// Only plugins hosted by the 'ladspaeffect' descriptor are loadable, and
+	// only where this build carries that host: it is the single LADSPA host
+	// descriptor and it is of Plugin::Type::Effect, so a build without the
+	// module refuses every LADSPA entry (ControlDeviceHosted.cpp's
+	// ladspaDeviceModule). LADSPA Source (instrument), analysis and other
+	// plugins have no host of their own. All of them are reported as
+	// loadable=false rather than hidden, so the pickers do not offer a device
+	// plugin.load would refuse.
+	const bool effectHostBuilt = ladspaHostIsBuilt();
+	addLadspaCategory(manager->getValidEffects(), QStringLiteral("effect"), effectHostBuilt, kinds, loadableKeys);
 	addLadspaCategory(manager->getInstruments(), QStringLiteral("instrument"), false, kinds, loadableKeys);
 	addLadspaCategory(manager->getAnalysisTools(), QStringLiteral("tool"), false, kinds, loadableKeys);
 	addLadspaCategory(manager->getOthers(), QStringLiteral("other"), false, kinds, loadableKeys);
