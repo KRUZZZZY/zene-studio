@@ -4,154 +4,131 @@ Cluster: testfix-RecordingCrashLossTest
 
 ## Verdict and decision
 
-FIXED (test defect; the product behaviour is correct). The recorder does not lose more
-than the stated bound while the disk-writer is healthy — the old test manufactured an
-unhealthy writer by pacing its pushes with the wall clock, then asserted the healthy-writer
-bound anyway.
+FIXED. Two defects, in the test and (found by the redesigned test) in the product:
 
-Evidence for the decision:
+1. **The original test was wall-clock paced** (`sleep_until` on an accumulated deadline):
+   after a scheduling stall it burst-pushed the stall's worth of audio, so the measured
+   loss was the stall, not the recorder's lag — hence failing in the loaded promoting bar
+   while passing alone. The bound itself is conditional on a healthy disk-writer
+   (`include/RecordingJournal.h:28-38`), so no product change could make that pacing
+   sound. (Round-1 attempt fixed only this, but latched the pusher on *commits*, which
+   reset the journal lag to zero at every stage and made the loss assertion a consequence
+   of the setup. That design is removed; see below.)
+2. **Real product defect, found by the sustained redesign:** `TrackRecorder::commitTake()`
+   advanced the journal high-water mark (`m_journalFrames`) and counted the commit
+   *whether or not the journal file write succeeded* (`src/core/audio/TrackRecorder.cpp`,
+   commitTake/writeJournal, pre-fix). One failed journal write (transient ENOSPC/EMFILE, a
+   directory that stops accepting the side file) therefore left the on-disk journal stale
+   while the writer believed it current, and the next journal update waited a whole fresh
+   interval — the crash-recovery lag exceeds the stated bound by the frames pushed while
+   the journal was stale, with an otherwise healthy writer. Fix: `writeJournal()` now
+   returns success, and `commitTake()` advances `m_journalFrames` and counts the commit
+   only on success (`src/core/audio/TrackRecorder.cpp:280-284,291-302`;
+   `include/TrackRecorder.h:172-177,183-189`, declarations/docs changed together). The
+   writer loop's existing condition (`recorded - journalled >= interval`,
+   `src/core/audio/TrackRecorder.cpp:444-448`) then retries the commit after the next
+   batch instead of after a fresh interval. Success-path behaviour is unchanged.
 
-- The stated contract is conditional, by design, in `include/RecordingJournal.h:28-38`:
-  a crash loses at most `lossBoundFrames()` "while the disk-writer is healthy", and a
-  *stalled* writer is explicitly the excluded case (whatever sat in the ring is lost, up to
-  `RingCapacityFrames`). The product honours this: commits (WAV header rewrite + sync +
-  journal rewrite, `src/core/audio/TrackRecorder.cpp:265-280`) run only on the
-  disk-writer thread, triggered from `writerLoop()` at `src/core/audio/TrackRecorder.cpp:436-440`;
-  no correct product change can make the bound hold while that thread is descheduled,
-  because the audio thread may not do file I/O. So the finding's "fix the product if the
-  product is wrong" branch does not apply.
-- The old test paced pushes with `sleep_until` on an accumulated deadline (old
-  `tests/src/core/RecordingCrashLossTest.cpp` child loop). After any scheduling stall
-  (CPU throttling in the promoting bar freezes the whole process), `sleep_until` returns
-  immediately for every missed period, so the child burst-pushes the entire stall's worth
-  of audio in microseconds while the writer is still catching up. The measured "loss" is
-  then the stall duration, not the recorder's lag — which is why the test failed in a
-  loaded bar and passed alone.
-- Deterministic reproduction against the *old* binary: SIGSTOP/SIGCONT the crash child
-  for 0.8 s mid-recording (a scheduler stall, applied externally, affecting both the
-  pushing thread and the writer thread exactly as CPU throttling does):
-  - `logs/repro-old-sigstop.log`: captured=48640, journal frames_on_disk=10240,
-    file frames=10240, recovered=10240, **lost=38400 > bound 8896**.
-  - Formal RED run (step 4b, below): captured=48640, recovered=15360, **lost=33280**,
-    assertion `lost<=8896` false, EXIT=1 (`logs/red-reverted-sigstop.log`).
-  The loss tracks the stall (0.8 s ≈ 38400 frames), confirming the mechanism.
+## The redesigned deterministic test
 
-## The fix (test only, no product change)
+`tests/src/core/RecordingCrashLossTest.cpp`: the crash child pushes blocks one by one and
+after each push waits **only until the writer has recorded that block**
+(`framesRecorded == framesPushed`) — never for a commit. That latch is the deterministic
+surrogate for the device clock: the pusher cannot burst ahead of the writer's recording
+(the original flake), but recorded-but-not-journalled lag is entirely the writer's to
+bound. After every block the child samples `pushed - journalledFrames()` and reports the
+worst value outside the failure window; the parent asserts it stays within
+`lossBoundFrames()` at the project's rate, plus the original final assertions (recovered
+take loses at most the bound and under a second, libsndfile holds and reads every
+recovered frame, pattern check). Because the ring publishes only whole 512-frame writes
+(`include/RecordRingBuffer.h:111`) and the writer commits in program order, a healthy
+writer's sampled lag is at most ~5120 frames (observed exactly 5120 in every sustained
+row) — the 8896 assertion has margin, and it is *not* implied by the setup: the setup
+bounds only pushed-minus-recorded (= 0 at sampling), never recorded-minus-journalled.
 
-`tests/src/core/RecordingCrashLossTest.cpp` rewritten so the crash points are latched on
-the recorder's own counters instead of the wall clock; no assertion was loosened, skipped
-or retried, and no timeout or tolerance was widened (`waitForFinished(30000)` and the
-QTest QTRY defaults are unchanged):
+Two rows inject journal-write failures deterministically: for blocks 20–44 the child makes
+the take directory read-only (the open WAV keeps appending; the journal's QSaveFile temp
+can no longer be created), then restores it. The child verifies with a probe file that
+the directory really refuses new files (exit 6 otherwise — a loud failure, never a silent
+no-op, e.g. under root). One row is killed 2 blocks after the heal, before a fresh
+interval could elapse; one sustains to 2.1 s after the heal.
 
-- Crash child protocol (`--crash-child <take> <report> <pre-blocks> <final-blocks>
-  <writer-catches-up>`): pre-blocks are pushed in stages of 10 blocks (5120 frames, the
-  first block multiple at/over the 4800-frame journal interval). After each stage the child
-  waits (`waitForCondition`, yield-spin on atomic counters) until `commitCount` has moved
-  *and* `framesRecorded == framesPushed`. Because `RecordRingBuffer` publishes only whole
-  512-frame writes (`include/RecordRingBuffer.h:111`), recorded increments are
-  512-multiples, so the crossing commit lands exactly at the stage end:
-  `journalled == recorded == pushed`, writer idle. The child reports that journalled count
-  as `synced`.
-- Final blocks are then pushed in one burst and the child SIGKILLs itself — either
-  immediately, or (the deterministic form of the old grace sleeps) after latching until
-  `framesRecorded == framesPushed`. Whatever the writer does during the burst can only
-  raise the recovered count above `synced` (commits are monotonic; a crash mid-commit
-  leaves the previous journal/header), so `lost <= finalBlocks*512 <= bound` holds on
-  every scheduler. The parent additionally asserts the exact counts
-  (`captured == (pre+final)*512`, `synced == pre*512`, `framesOnDisk >= synced`,
-  `recovered >= synced`, and `recovered == synced` for the writer-catches-up rows, whose
-  final burst is under one journal interval so no commit can fire) — strictly stronger
-  than the old lost-only assertions, which are all retained (lost < 1 s, lost <= bound,
-  libsndfile holds and can read every recovered frame, pattern check).
-- `captureStaysAllocationFreeWhileTheWriterCommits` likewise replaced its
-  `sleep_for(10667us)` pacing with the same latched stages: counting is enabled only
-  around the pushes themselves, and between stages the test QTRY-latches on
-  `framesRecorded >= pushedTarget`, so the writer provably commits between stages.
-- Rows keep the old meanings and captured totals where they matter: first block (512),
-  a few blocks (3072), just under one interval (4608), just over one interval
-  (6144 = 5120 latched + 1024), 0.5 s (24576), 1 s (48640), 2.1 s (101376), plus a
-  just-under-the-bound row (8704 of 8896 after the last commit). `theReportStatesTheMeasuredBound`
-  is unchanged.
+Results on the old product (`logs/test-1-red-oldproduct.log`, EXIT=1): all sustained rows
+pass (maxlag=5120), the killed-soon-after-heal row fails — captured=24064,
+`journalled_internal=20480` (advanced despite failed writes), recovered=5120 (stale
+journal file), **lost=18944 > bound 8896**. On the fixed product
+(`logs/test-2-green.log`, EXIT=0): that row recovers=23040, lost=1024 (the retry lands on
+the first post-heal batch); totals 13 passed, 0 failed.
 
-First GREEN run (`logs/test-3-verbose.log`, EXIT=0): every row recovers exactly its
-latched commit (e.g. `pre=190 final=17 captured=105984 synced=97280 recovered=97280
-lost=8704 bound=8896`), allocation test commits=12, total test time 1.26 s (was 9.77 s).
+## Negative controls (same regression test, old vs corrected behaviour)
 
-## Commands run (all output in the run logs folder; exits copied from the logs)
+- **Procedure 4b, product patch reversed/restored** (`logs/fix.patch` = diff of
+  `src/core/audio/TrackRecorder.cpp` + `include/TrackRecorder.h` only):
+  `git apply -R` → rebuild EXIT=0 → `ctest -R RecordingCrashLossTest` **EXIT=8**,
+  lost=18944 (`logs/test-3-reverted-RED.log`) → `git apply` → rebuild EXIT=0 →
+  same ctest command **EXIT=0** (`logs/test-4-restored-GREEN.log`). The test compiles and
+  runs identically against both products (public API only); only the behaviour differs.
+- **Mutation control for sustained lag** (temporary, reverted, not shipped): with the
+  writer's commit call disabled, the *same* test fails every sustained row on the sampled
+  lag assertion — journal lag accumulates to 10240 (20 blocks), 24576, 48640 and 101376
+  frames (2.1 s row), EXIT=7 (`logs/test-5-mutation-nocommits.log`). This proves the
+  sustained-capture assertions detect accumulated writer lag rather than following from
+  the setup, addressing the round-1 send-back directly.
 
-- `cmake --build build --target RecordingCrashLossTest -j4` (baseline) — EXIT=0 (`logs/build-1.log`)
-- `ctest -R RecordingCrashLossTest --output-on-failure` from `build/tests` (baseline,
-  alone) — EXIT=0, passed in 9.77 s (`logs/test-1-baseline-alone.log`); matches the
-  finding: passes alone. 12 parallel instances also all EXIT=0 (`logs/parallel-*.log`,
-  max lost 4608) — plain parallelism on this 20-core box does not stall a process long
-  enough; the SIGSTOP stall below is the deterministic trigger.
-- SIGSTOP/SIGCONT 0.8 s stall of the old crash child — lost=38400 > 8896
-  (`logs/repro-old-sigstop.log`)
-- `cmake --build build --target RecordingCrashLossTest -j4` (rewritten) — EXIT=0 (`logs/build-2.log`)
-- `ctest -R RecordingCrashLossTest --output-on-failure` — EXIT=0 in 1.27 s (`logs/test-2-rewritten.log`)
-- `./RecordingCrashLossTest` verbose — EXIT=0, 14 passed (`logs/test-3-verbose.log`)
-- 16 parallel instances of the rewritten binary — all EXIT=0, max lost 8704, no FAIL
-  (`logs/parallel-new-*.log`)
-- `git diff -- tests/src/core/RecordingCrashLossTest.cpp > .../logs/test-fix.patch` — EXIT=0;
-  `git apply -R .../logs/test-fix.patch` — EXIT=0
-- `cmake --build build --target RecordingCrashLossTest -j4` (reverted/old test) — EXIT=0 (`logs/build-3-reverted.log`)
-- RED: SIGSTOP stall script vs reverted binary, asserting lost<=8896 — **EXIT=1**,
-  lost=33280 (`logs/red-reverted-sigstop.log`)
-- `git apply .../logs/test-fix.patch` — EXIT=0;
-  `cmake --build build --target RecordingCrashLossTest -j4` — EXIT=0 (`logs/build-4-restored.log`)
-- `ctest -R RecordingCrashLossTest --output-on-failure` — EXIT=0 in 1.30 s (`logs/test-4-green-restored.log`)
-- GREEN stall script (same 0.8 s SIGSTOP stall vs restored binary) — EXIT=0,
-  captured=48640 synced=46080 recovered=46080 lost=2560 (`logs/green-restored-sigstop.log`)
-- `cmake --build build --target RecordingCrashLossTest RecordingRealtimeTest
-  RecordingRecoveryMenuTest ControlRecordingRoutesTest RecordingInputPathTest
-  RecordingPassTest RecordingLatencyTest TwoTrackRecordingHarness -j4` — EXIT=0 (`logs/build-5-family.log`)
-- `ctest -R Recording --output-on-failure` — EXIT=0, 9/9 passed (`logs/test-5-family.log`)
+## Commands run (r2 logs folder; exits copied from the logs)
+
+- `cmake --build build --target RecordingCrashLossTest -j4` (old product + new test) — EXIT=0 (`logs/build-1-red-oldproduct.log`)
+- `./RecordingCrashLossTest` (old product) — **EXIT=1**, journal-failure row lost=18944 (`logs/test-1-red-oldproduct.log`)
+- `cmake --build build --target RecordingCrashLossTest -j4` (product fix) — EXIT=0 (`logs/build-2-green.log`)
+- `./RecordingCrashLossTest` (fixed) — EXIT=0, 13 passed (`logs/test-2-green.log`)
+- `git diff -- src/core/audio/TrackRecorder.cpp include/TrackRecorder.h > logs/fix.patch` — EXIT=0; `git apply -R logs/fix.patch` — EXIT=0
+- rebuild reverted — EXIT=0 (`logs/build-3-reverted.log`); `ctest -R RecordingCrashLossTest --output-on-failure` — **EXIT=8** (`logs/test-3-reverted-RED.log`)
+- `git apply logs/fix.patch` — EXIT=0; rebuild — EXIT=0 (`logs/build-4-restored.log`); same ctest — EXIT=0 (`logs/test-4-restored-GREEN.log`)
+- Mutation (commits disabled): rebuild EXIT=0 (`logs/build-5-mutation.log`); `./RecordingCrashLossTest` — EXIT=7, sustained lag to 101376 (`logs/test-5-mutation-nocommits.log`); mutation reverted by edit
+- `cmake --build build --target RecordingCrashLossTest zene -j4` — EXIT=0 (`logs/build-6-restored-plus-zene.log`)
+- 12 parallel instances of the fixed binary — all EXIT=0 (`logs/parallel-new-*.log`)
+- Family rebuild (header changed; all includers) — EXIT=0 (`logs/build-7-family.log`); `ctest -R Recording --output-on-failure` — EXIT=0, 9/9 (`logs/test-6-family.log`)
 - `python3 .../qwen/feature_check.py <worktree>` — EXIT=0, RESULT: PASS, all 8 gates PASS (`logs/gates-1.log`)
-
-Adaptation note for step 4b: there is no product change to revert (the product is right),
-so the patch reversed/restored is the test-fix patch itself, and the RED condition is the
-test's own failure mode (writer stall), applied deterministically with SIGSTOP instead of
-hoping the bar stalls the process. Without the rewrite the stall makes the bound
-assertion fail (EXIT=1, lost 33280–38400); with it the same stall passes (EXIT=0,
-lost 2560).
 
 ## Self-check
 
-- Tester fails without the fix / passes with it: demonstrated above — reverted (old) test
-  binary + deterministic 0.8 s stall → EXIT=1 (lost=33280 > 8896, `logs/red-reverted-sigstop.log`);
-  restored (rewritten) binary → `ctest -R RecordingCrashLossTest` EXIT=0
-  (`logs/test-4-green-restored.log`) and the identical stall → EXIT=0, lost=2560
-  (`logs/green-restored-sigstop.log`). The old test passing alone (EXIT=0,
-  `logs/test-1-baseline-alone.log`) is precisely the reported flake.
-- Deterministic: no wall-clock timing, sleeps or races remain in the test code (only the
-  words in comments). Synchronisation is by latch on the recorder's atomic counters
-  (`commitCount`, `framesRecorded`, `framesPushed`, `journalledFrames`) via a yield-spin
-  in the child and QTRY_VERIFY in the allocation test — the same seam the product already
-  exposes for tests. Outcomes asserted (exact captured/synced/recovered relationships)
-  are scheduler-invariant by the monotonic-commit argument in the file header; verified
-  empirically under 16-way parallel load (all EXIT=0) and under external SIGSTOP stalls.
-- Fix at the cause, complete, siblings consistent: the cause is the test's wall-clock
-  pacing, fixed in the test. No product code changed, so every caller/sibling is
-  untouched and consistent: `lossBoundFrames`/`recoverableFrames` users
-  (`src/core/ControlCommandsRecording.cpp:131`, `src/core/RecordingJournal.cpp:358,371`),
-  `journalledFrames` user (`src/core/ControlRecordingSupport.cpp:207`), Recovery menu
-  scan path, and `MultiTrackRecorder` wrapping `TrackRecorder` — all verified by the
-  family run (`ctest -R Recording`, 9/9 EXIT=0, `logs/test-5-family.log`).
-- No collateral damage: zero product, format or data changes; journals/WAVs are written
-  and read by the unchanged product code. Bound figures unchanged
-  (`theReportStatesTheMeasuredBound` still asserts 4800 and 8896 and passes). No new
-  limit or check was added to any product path, so no legitimate caller can be rejected.
-- Product-correct (false-positive) evidence: `include/RecordingJournal.h:28-38` states
-  the bound holds while the disk-writer is healthy and excludes a stalled writer;
-  commits happen only on the writer thread (`src/core/audio/TrackRecorder.cpp:265-280,436-440`),
-  so a >0.185 s writer stall necessarily exceeds the bound on the audio side pushing
-  realtime audio — intended behaviour, now no longer asserted against by the test.
-  Undo/commands/realtime: no product code, no commands, nothing on the audio thread was
-  added or changed; the allocation test still proves the audio-side entry point allocates
-  nothing while the writer commits (commits=12 in the verbose run).
+- The regression test FAILS with the product change reverted and PASSES with it: same
+  `ctest -R RecordingCrashLossTest --output-on-failure` command both ways — EXIT=8 with
+  the fix patch reversed (lost=18944 > 8896 on the journal-failure row), EXIT=0 restored
+  (lost=1024 on that row). Binary-level pair likewise EXIT=1 → EXIT=0
+  (`logs/test-1-red-oldproduct.log`, `logs/test-2-green.log`).
+- Deterministic: no wall-clock timing, sleeps or races in the test. Synchronisation is
+  latches on the recorder's atomic counters (`framesRecorded == framesPushed` per block;
+  no commit latch anywhere); failure injection is a filesystem permission toggle at exact
+  block counts, probe-verified. The writer-loop invariant (recorded−journalled < interval
+  + one batch, in writer program order) makes the healthy outcomes scheduler-independent;
+  verified under 12-way parallel load (all EXIT=0). Local TSan does not run on this box;
+  the only cross-thread state read is the existing atomics, unchanged in kind.
+- Fix at the cause and complete: the cause was commitTake advancing the journal
+  high-water on a failed write. Checked every caller/sibling of the changed functions:
+  `writeJournal()` callers are `arm()` (ignores the result; its pre-existing
+  journal-exists check still governs the no-journal path) and `commitTake()` (now gated);
+  `journalledFrames()`'s only product reader is `ControlRecordingSupport.cpp:207`
+  (`frames_journalled` — now truthful about the on-disk journal, same type/range);
+  `commitCount()` is read by tests/logging only and now counts successful commits, as its
+  header comment now states. `MultiTrackRecorder` and the recovery menu/control paths are
+  untouched and covered by the family run (9/9 EXIT=0).
+- No collateral damage: success-path journal/header/file contents are byte-identical to
+  before (same write order, same values); only the failure path changes (retry next batch,
+  high-water not advanced). Old projects/saves are unaffected (no format change; journal
+  v2 untouched). The one behavioural cost is bounded to the failure case: while journal
+  writes keep failing, the writer re-attempts header+sync per batch — already the degraded
+  case, and it keeps the take's header current throughout.
+- ALREADY-FIXED/FALSE-POSITIVE evidence (for the original wall-clock flake): the bound's
+  healthy-writer condition at `include/RecordingJournal.h:28-38`; for the product defect
+  the verdict is REAL, proven by the same-test failure above (lost=18944 with the fix
+  reverted). Undo/commands/realtime: no commands added, no undo surface touched, nothing
+  new on the audio thread (all changes are on the disk-writer thread); the allocation
+  test still proves the audio-side entry point allocates nothing while commits happen.
 
 ## Other findings
 
-- None in product code. The pre-existing Windows `QSKIP` for the SIGKILL rows was left
-  exactly as it was (not added by this change); the latch child remains POSIX-only
-  because it kills itself with SIGKILL.
+- The read-only-directory failure injection assumes a non-root POSIX user (as in CI and
+  this box, uid 1000); under root the probe check makes the child exit 6 and the row fail
+  loudly rather than pass vacuously. The pre-existing Windows QSKIP for SIGKILL rows is
+  unchanged and not added by this change.

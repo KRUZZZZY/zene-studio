@@ -24,37 +24,40 @@
  */
 
 // The test binary doubles as the crashing process. `RecordingCrashLossTest --crash-child
-// <take> <report> <pre-blocks> <final-blocks> <writer-catches-up>` arms a TrackRecorder and
-// pushes blocks of 512 frames in two phases, synchronised on the recorder's own counters
-// instead of the wall clock (the previous version paced the pushes with sleep_until, and a
-// scheduling stall longer than the loss bound - CPU throttling in a loaded test bar does
-// exactly this - made sleep_until return immediately for every missed period, so the child
-// burst-pushed far more audio than the writer had journalled and the measured loss was the
-// stall, not the recorder's lag: see RecordingJournal.h, the bound holds while the
-// disk-writer is healthy, not while it is stalled):
+// <take> <report> <total-blocks> <fail-start> <fail-blocks>` arms a TrackRecorder and pushes
+// <total-blocks> blocks of 512 frames one by one. After each push it waits only until the
+// writer has *recorded* that block (framesRecorded == framesPushed) - never until it has
+// committed it. That latch is the deterministic surrogate for the device clock that paced
+// the original version (and whose sleep_until catch-up bursts after a scheduling stall
+// made the measured loss equal the stall: see RecordingJournal.h, the bound holds while
+// the disk-writer is healthy, not while it is stalled):
 //
-//   * pre-blocks are pushed in stages of ten blocks (5120 frames: the first block multiple
-//     at or over the 4800-frame journal interval), waiting after each stage until the
-//     writer has both recorded every pushed frame and committed past it. A stage therefore
-//     ends exactly on a journal commit: journalled == recorded == pushed, with nothing in
-//     flight. The child reports that journalled count as `synced`.
-//   * final-blocks are then pushed with nothing in between, and the child kills itself
-//     with SIGKILL (no destructor, no disarm, no flush) - either at once, or, when
-//     writer-catches-up is set, after waiting until the writer has recorded every pushed
-//     frame (the deterministic form of the old "grace" sleep: a latch on framesRecorded,
-//     not an arbitrary number of milliseconds).
-//
-// Whatever the writer thread manages to do during the final burst can only move the
-// recovered count up from `synced` (commits are monotonic, a crash mid-commit leaves the
-// previous journal and header), so lost <= final-blocks * 512 <= the stated bound for
-// every row, on every scheduler. The parent then runs the recovery path (journal scan and
-// recoverableFrames) on what the dead process left and compares it with those exact counts.
+//   * Because the pusher never runs ahead of the writer's recording, the only lag left
+//     unaccounted at any sample is recorded-but-not-journalled - exactly the lag the
+//     writer's commit cadence must bound. The child samples that lag after every block
+//     and reports the worst outside the failure window; a writer that stops committing,
+//     or commits ever less often, accumulates lag across the sustained run and trips it.
+//   * Two rows additionally make the take's directory read-only for a stretch of blocks
+//     (the already-open WAV keeps appending; the journal's QSaveFile temp can no longer
+//     be created, so journal writes fail), then restore it. The recorder must retry the
+//     failed commit promptly after the directory is writable again instead of waiting
+//     out a whole fresh journal interval with a stale journal on disk, or the loss at
+//     the kill exceeds the bound by the frames pushed during the failure. The child
+//     verifies the read-only directory really refuses a probe file (exit 6 otherwise),
+//     so the injection can never silently degrade into a no-op (e.g. under root).
+//   * Finally the child kills itself with SIGKILL (no destructor, no disarm, no flush).
+//     The parent runs the recovery path (journal scan and recoverableFrames) and asserts
+//     the recovered take loses at most the stated bound, and that the sampled lag stayed
+//     inside it. Nothing in the setup waits for a commit, so neither assertion follows
+//     from the setup: both fail if the writer's journal lag grows.
 
 #include <QtTest>
 
 #include <csignal>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -107,16 +110,6 @@ void pushBlock(lmms::TrackRecorder& recorder, std::vector<float>& block, std::si
 	recorder.processInputInterleaved(block.data(), 1, static_cast<lmms::f_cnt_t>(block.size()));
 }
 
-//! Pushes \a count blocks, the pattern continuing at block \a index (advanced past them).
-void pushBlocks(lmms::TrackRecorder& recorder, std::vector<float>& block, std::size_t& index, int count)
-{
-	for (int b = 0; b < count; ++b)
-	{
-		pushBlock(recorder, block, index);
-		++index;
-	}
-}
-
 //! Waits until \a condition holds, yielding to the disk-writer thread. This is a latch on
 //! the recorder's own counters, not a timing assumption: however long the wait takes, the
 //! state it observes (and everything the parent asserts about it) is the same. If the
@@ -127,50 +120,69 @@ void waitForCondition(Condition&& condition)
 	while (!condition()) { std::this_thread::yield(); }
 }
 
-//! The crashing process: never returns. See the file header for the two-phase protocol:
-//! latched stages up to a known journal commit, one unlatched final burst, then SIGKILL.
-int runCrashChild(const char* take, const char* report, int preBlocks, int finalBlocks,
-	bool writerCatchesUp)
+//! Makes \a dir read-only or writable again (owner write bit). False only when the
+//! permission change itself failed; \a probe names a file the caller creates to verify
+//! a read-only directory really refuses new files.
+bool setDirWritable(const std::filesystem::path& dir, bool writable)
 {
-	if (preBlocks % BlocksPerCommitStage != 0) { return 4; } // a stage must end on its commit
+	const auto perms = std::filesystem::perms::owner_write | std::filesystem::perms::group_write
+		| std::filesystem::perms::others_write;
+	std::error_code ec;
+	if (writable)
+	{
+		std::filesystem::permissions(dir, perms, std::filesystem::perm_options::add, ec);
+	}
+	else
+	{
+		std::filesystem::permissions(dir, perms, std::filesystem::perm_options::remove, ec);
+	}
+	return !ec;
+}
+
+//! The crashing process: never returns. See the file header for the protocol: sustained
+//! per-block pushes latched only on the writer having *recorded* each block (never on a
+//! commit), journal-lag sampling, an optional read-only-directory failure window during
+//! which journal writes fail, then SIGKILL at a moment the pusher controls exactly.
+int runCrashChild(const char* take, const char* report, int totalBlocks, int failStart,
+	int failBlocks)
+{
 	lmms::TrackRecorder recorder;
 	if (!recorder.arm(take, Rate, 0)) { return 2; }
+	const std::filesystem::path dir = std::filesystem::path(take).parent_path();
 	std::vector<float> block(BlockFrames, 0.f);
-	std::size_t index = 0;
+	const std::uint64_t bound = recjournal::lossBoundFrames(Rate);
+	std::uint64_t maxLag = 0;
+	bool sampling = true;
 
-	std::uint64_t commitsBefore = recorder.commitCount();
-	for (int done = 0; done < preBlocks; done += BlocksPerCommitStage)
+	for (int i = 0; i < totalBlocks; ++i)
 	{
-		pushBlocks(recorder, block, index, BlocksPerCommitStage);
-		// The stage ends on its commit: the writer recorded every pushed frame and the
-		// commit past them landed (commitCount moves only after the journal is written),
-		// so journalled == recorded == pushed and the writer is idle and stable here.
-		waitForCondition([&recorder, commitsBefore] {
-			return recorder.commitCount() > commitsBefore
-				&& recorder.framesRecorded() == recorder.framesPushed();
-		});
-		commitsBefore = recorder.commitCount();
-	}
-	// Exact, because the audio side is single-threaded here and the writer is idle: this is
-	// the frames_on_disk value the journal on disk holds at this moment.
-	const std::uint64_t synced = recorder.journalledFrames();
-
-	pushBlocks(recorder, block, index, finalBlocks);
-	if (writerCatchesUp)
-	{
-		// The writer has written every pushed frame when this latch releases; for the
-		// rows that use it the final burst is under one journal interval, so no commit
-		// has fired since `synced` and the journal and header still name exactly it.
+		if (i == failStart && failBlocks > 0)
+		{
+			if (!setDirWritable(dir, false)) { return 5; }
+			std::ofstream probe(dir / "journal-probe.tmp");
+			if (probe) { std::filesystem::remove(dir / "journal-probe.tmp"); return 6; }
+		}
+		if (i == failStart + failBlocks && failBlocks > 0)
+		{
+			if (!setDirWritable(dir, true)) { return 5; }
+		}
+		const bool inWindow = failBlocks > 0 && i >= failStart && i < failStart + failBlocks;
+		pushBlock(recorder, block, static_cast<std::size_t>(i));
+		// Latch on recording only: the writer has written this block to the take file.
+		// Whether it has also journalled it is precisely what the parent asserts about.
 		waitForCondition([&recorder] {
 			return recorder.framesRecorded() == recorder.framesPushed();
 		});
+		const std::uint64_t lag = recorder.framesPushed() - recorder.journalledFrames();
+		if (inWindow) { sampling = false; }
+		else if (!sampling && lag <= bound) { sampling = true; }
+		if (sampling && lag > maxLag) { maxLag = lag; }
 	}
-	const std::uint64_t captured = recorder.framesPushed();
 	{
 		std::ofstream out(report, std::ios::trunc);
-		out << captured << ' ' << synced << ' ' << recorder.framesRecorded() << ' '
+		out << recorder.framesPushed() << ' ' << maxLag << ' ' << recorder.framesRecorded() << ' '
 			<< recorder.commitCount() << ' ' << recorder.commitNanoseconds() << ' '
-			<< recorder.overflowCount() << '\n';
+			<< recorder.overflowCount() << ' ' << recorder.journalledFrames() << '\n';
 	}
 	raise(SIGKILL);
 	return 3; // unreachable
@@ -184,26 +196,26 @@ class RecordingCrashLossTest : public QObject
 	Q_OBJECT
 
 private slots:
-	//! A child process records and is SIGKILLed at controlled points: a known number of
-	//! latched stages in (each ending exactly on a journal commit - see the file header),
-	//! then a final burst of a known size. Each time the recovered take must hold at least
-	//! the last latched commit, and lose at most that final burst - which every row keeps
-	//! inside the stated bound, and under a second.
+	//! A child process records sustained audio (pusher latched only on the writer having
+	//! recorded each block - see the file header) and is SIGKILLed at a controlled point.
+	//! The journal lag sampled after every block outside the failure window, and the loss
+	//! in the recovered take, must both stay inside the stated bound: the setup never
+	//! waits for a commit, so a writer whose journal lag accumulates - during sustained
+	//! capture, or across a stretch of failed journal writes followed by recovery - fails.
 	void sigkillAtControlledPointsLosesLessThanTheBound_data()
 	{
-		QTest::addColumn<int>("preBlocks");
-		QTest::addColumn<int>("finalBlocks");
-		QTest::addColumn<bool>("writerCatchesUp");
-		QTest::newRow("immediately after the first block") << 0 << 1 << false;
-		QTest::newRow("a few blocks in") << 0 << 6 << false;
-		QTest::newRow("just under one commit interval") << 0 << 9 << false;
-		QTest::newRow("just over one commit interval") << 10 << 2 << false;
-		QTest::newRow("0.5 s in") << 40 << 8 << false;
-		QTest::newRow("0.5 s in, writer wrote every pushed frame") << 40 << 8 << true;
-		QTest::newRow("1 s in") << 90 << 5 << false;
-		QTest::newRow("1 s in, writer wrote every pushed frame") << 90 << 5 << true;
-		QTest::newRow("2.1 s in") << 190 << 8 << false;
-		QTest::newRow("2.1 s in, just under the bound after the last commit") << 190 << 17 << false;
+		QTest::addColumn<int>("totalBlocks");
+		QTest::addColumn<int>("failStart");
+		QTest::addColumn<int>("failBlocks");
+		QTest::newRow("immediately after the first block") << 1 << 0 << 0;
+		QTest::newRow("a few blocks in") << 6 << 0 << 0;
+		QTest::newRow("just under one commit interval") << 9 << 0 << 0;
+		QTest::newRow("just over one commit interval") << 20 << 0 << 0;
+		QTest::newRow("0.5 s in") << 48 << 0 << 0;
+		QTest::newRow("1 s in") << 95 << 0 << 0;
+		QTest::newRow("2.1 s in") << 198 << 0 << 0;
+		QTest::newRow("journal writes fail mid-capture, killed soon after heal") << 47 << 20 << 25;
+		QTest::newRow("journal writes fail mid-capture, sustained after heal") << 198 << 20 << 25;
 	}
 
 	void sigkillAtControlledPointsLosesLessThanTheBound()
@@ -211,9 +223,9 @@ private slots:
 #ifdef _WIN32
 		QSKIP("SIGKILL of a child process is POSIX-only");
 #else
-		QFETCH(int, preBlocks);
-		QFETCH(int, finalBlocks);
-		QFETCH(bool, writerCatchesUp);
+		QFETCH(int, totalBlocks);
+		QFETCH(int, failStart);
+		QFETCH(int, failBlocks);
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
 		const QString take = dir.filePath("crash.wav");
@@ -221,42 +233,45 @@ private slots:
 
 		QProcess child;
 		child.start(QCoreApplication::applicationFilePath(),
-			{QStringLiteral("--crash-child"), take, report, QString::number(preBlocks),
-				QString::number(finalBlocks), writerCatchesUp ? QStringLiteral("1") : QStringLiteral("0")});
+			{QStringLiteral("--crash-child"), take, report, QString::number(totalBlocks),
+				QString::number(failStart), QString::number(failBlocks)});
 		QVERIFY(child.waitForFinished(30000));
 		QCOMPARE(child.exitStatus(), QProcess::CrashExit); // killed, not exited
+		// The child makes the take directory read-only during the failure window; put it
+		// back defensively so QTemporaryDir cleanup (and nothing else) can proceed.
+		std::error_code ec;
+		std::filesystem::permissions(dir.path().toStdString(),
+			std::filesystem::perms::owner_write | std::filesystem::perms::group_write
+				| std::filesystem::perms::others_write,
+			std::filesystem::perm_options::add, ec);
 		QVERIFY2(!QFile::exists(report) || QFileInfo(report).size() > 0, "child report empty");
 
 		std::ifstream in(report.toStdString());
-		std::uint64_t captured = 0, synced = 0, recordedAtReport = 0, commits = 0, nanos = 0, overflow = 1;
-		in >> captured >> synced >> recordedAtReport >> commits >> nanos >> overflow;
-		// The counts are exact: one pushing thread, and the latched stages ended on
-		// commits (synced is the journal's frames_on_disk at the last latch).
-		QCOMPARE(captured, static_cast<std::uint64_t>((preBlocks + finalBlocks) * BlockFrames));
-		QCOMPARE(synced, static_cast<std::uint64_t>(preBlocks * BlockFrames));
+		std::uint64_t captured = 0, maxLag = 0, recordedAtReport = 0, commits = 0, nanos = 0,
+			overflow = 1, journalledInternal = 0;
+		in >> captured >> maxLag >> recordedAtReport >> commits >> nanos >> overflow
+			>> journalledInternal;
+		QCOMPARE(captured, static_cast<std::uint64_t>(totalBlocks * BlockFrames));
 		QCOMPARE(overflow, std::uint64_t{0});
+		// SUSTAINED LAG: sampled after every block the writer had recorded, outside the
+		// injected failure window. The setup never waits for a commit, so this fails if
+		// the writer's journal lag accumulates during sustained capture.
+		QVERIFY2(maxLag <= recjournal::lossBoundFrames(Rate),
+			qPrintable(QStringLiteral("journal lag reached %1 frames, above the bound %2")
+				.arg(maxLag).arg(recjournal::lossBoundFrames(Rate))));
 
 		// THE RECOVERY PATH, exactly as File > Recover Recordings runs it.
 		const auto found = recjournal::scan(dir.path());
 		QCOMPARE(found.size(), 1);
-		QVERIFY2(found.first().framesOnDisk >= synced,
-			qPrintable(QStringLiteral("journal holds %1 frames, below the latched commit %2")
-				.arg(found.first().framesOnDisk).arg(synced)));
 		const std::uint64_t recovered = recjournal::recoverableFrames(found.first());
 		QVERIFY(recovered <= captured);
-		// Everything latched before the final burst survives the kill, however much of
-		// the burst the writer also got into the journal before it died.
-		QVERIFY2(recovered >= synced,
-			qPrintable(QStringLiteral("recovered %1 frames, below the latched commit %2")
-				.arg(recovered).arg(synced)));
-		if (writerCatchesUp) { QCOMPARE(recovered, synced); }
 		const std::uint64_t lost = captured - recovered;
 
-		qInfo().noquote() << QStringLiteral("CRASHLOSS pre=%1 final=%2 catchup=%3 captured=%4 synced=%5 "
-			"recorded_at_report=%6 recovered=%7 lost=%8 frames (%9 s) bound=%10 frames; "
-			"commits_at_report=%11 commit_ms=%12")
-			.arg(preBlocks).arg(finalBlocks).arg(writerCatchesUp).arg(captured).arg(synced)
-			.arg(recordedAtReport).arg(recovered).arg(lost)
+		qInfo().noquote() << QStringLiteral("CRASHLOSS blocks=%1 fail=%2+%3 captured=%4 maxlag=%5 "
+			"journalled_internal=%6 recorded_at_report=%7 recovered=%8 lost=%9 frames (%10 s) "
+			"bound=%11 frames; commits_at_report=%12 commit_ms=%13")
+			.arg(totalBlocks).arg(failStart).arg(failBlocks).arg(captured).arg(maxLag)
+			.arg(journalledInternal).arg(recordedAtReport).arg(recovered).arg(lost)
 			.arg(static_cast<double>(lost) / Rate, 0, 'f', 4)
 			.arg(recjournal::lossBoundFrames(Rate)).arg(commits).arg(nanos / 1.0e6, 0, 'f', 2);
 
@@ -334,7 +349,7 @@ int main(int argc, char** argv)
 	if (argc == 7 && QByteArray(argv[1]) == "--crash-child")
 	{
 		return runCrashChild(argv[2], argv[3], QByteArray(argv[4]).toInt(),
-			QByteArray(argv[5]).toInt(), QByteArray(argv[6]) == "1");
+			QByteArray(argv[5]).toInt(), QByteArray(argv[6]).toInt());
 	}
 #endif
 	QCoreApplication app(argc, argv);

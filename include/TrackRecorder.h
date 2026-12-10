@@ -169,9 +169,11 @@ public:
 	//! file - see include/RecordingJournal.h.
 	std::uint64_t journalledFrames() const noexcept { return m_journalFrames.load(std::memory_order_relaxed); }
 
-	//! Commits made by the disk-writer (header rewrite + sync + journal) since arm(),
-	//! and the nanoseconds it spent in them: the honest I/O cost of the short
-	//! journal interval (Q050-045). Reset by arm().
+	//! Commits made by the disk-writer (header rewrite + sync + journal write) since
+	//! arm(), and the nanoseconds it spent in commit attempts: the honest I/O cost of
+	//! the short journal interval (Q050-045). Reset by arm(). A commit whose journal
+	//! write fails is not counted and does not advance journalledFrames(); the writer
+	//! retries it after the next batch instead of waiting out a fresh interval.
 	std::uint64_t commitCount() const noexcept { return m_commitCount.load(std::memory_order_relaxed); }
 	std::uint64_t commitNanoseconds() const noexcept { return m_commitNanos.load(std::memory_order_relaxed); }
 
@@ -181,8 +183,10 @@ private:
 	void commitTake();
 
 	//! Writes the take journal with the frames recorded so far (0.3.0). Called
-	//! from arm() and from writerLoop() - never from the audio thread.
-	void writeJournal();
+	//! from arm() and from writerLoop() - never from the audio thread. Returns
+	//! false when the journal file could not be written (true when there is no
+	//! journal path: nothing to write, and arm() already reported that case).
+	bool writeJournal();
 
 	std::unique_ptr<RecordRingBuffer> m_ring; // allocated in the constructor
 	std::vector<sample_t> m_writeScratch;      // allocated in the constructor
