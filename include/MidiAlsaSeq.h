@@ -206,7 +206,8 @@ private:
 	void drainOutQueue();
 
 #ifdef LMMS_HAVE_ALSA
-	QMutex m_seqMutex;
+	//! Mutable: the const sourcePortName() locks it around its handle lookup.
+	mutable QMutex m_seqMutex;
 	snd_seq_t * m_seqHandle;
 	struct Ports
 	{

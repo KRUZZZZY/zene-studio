@@ -719,6 +719,9 @@ QString MidiAlsaSeq::sourcePortName( const MidiEvent & _event ) const
 	if( _event.sourcePort() )
 	{
 		const auto addr = static_cast<const snd_seq_addr_t*>(_event.sourcePort());
+		// cluster new-p18-53: the lookup uses the shared handle, which every other
+		// user serializes on m_seqMutex; the const method locks the mutable mutex.
+		QMutexLocker locker( &m_seqMutex );
 		return portName( m_seqHandle, addr );
 	}
 	return MidiClient::sourcePortName( _event );
@@ -828,7 +831,10 @@ void MidiAlsaSeq::subscribeWritablePort( MidiPort * _port,
  *  reader thread, the one thread that may call this - does, which is what makes
  *  an unguarded cache correct here. A cached name therefore survives a device
  *  being renumbered while Zene runs: the follower's lock then drops on its own
- *  after lock_timeout_ms, which is stated in docs/KNOWN-LIMITATIONS.md. */
+ *  after lock_timeout_ms, which is stated in docs/KNOWN-LIMITATIONS.md.
+ *  The caller holds m_seqMutex around the call (cluster new-p18-53): resolving a
+ *  name queries the shared handle, which the port-list timer and the port
+ *  management methods use under that mutex. */
 static QString clockSenderName( snd_seq_t * seq, const snd_seq_addr_t & addr )
 {
 	static thread_local bool resolved = false;
@@ -878,11 +884,17 @@ static quint32 sequencerClockValue( const snd_seq_event_t* ev, MidiClockMessage 
 void MidiAlsaSeq::run()
 {
 	// watch the pipe and sequencer input events
-	int pollfd_count = snd_seq_poll_descriptors_count( m_seqHandle,
-								POLLIN );
-	auto pollfd_set = new struct pollfd[pollfd_count + 1];
-	snd_seq_poll_descriptors( m_seqHandle, pollfd_set + 1, pollfd_count,
-								POLLIN );
+	// cluster new-p18-53: these queries use the shared handle too, so they take
+	// the same mutex as every other handle user (the port-list timer can be due
+	// while this thread is starting).
+	int pollfd_count;
+	struct pollfd * pollfd_set = nullptr;
+	{
+		QMutexLocker locker( &m_seqMutex );
+		pollfd_count = snd_seq_poll_descriptors_count( m_seqHandle, POLLIN );
+		pollfd_set = new struct pollfd[pollfd_count + 1];
+		snd_seq_poll_descriptors( m_seqHandle, pollfd_set + 1, pollfd_count, POLLIN );
+	}
 	pollfd_set[0].fd = m_pipe[0];
 	pollfd_set[0].events = POLLIN;
 	++pollfd_count;
@@ -972,9 +984,18 @@ void MidiAlsaSeq::run()
 				const MidiClockMessage clockMessage = sequencerClockMessage( ev );
 				if( clockMessage != MidiClockMessage::None )
 				{
+					// cluster new-p18-53: resolving the sender queries the shared
+					// handle, so it runs under m_seqMutex like the port-list timer
+					// and port management. The lock is released before the dispatch:
+					// dispatch may re-enter port management (see the batch comment).
+					QString senderName;
+					{
+						QMutexLocker locker( &m_seqMutex );
+						senderName = clockSenderName( m_seqHandle, ev->source );
+					}
 					MidiClock::instance()->handleInputMessage( clockMessage,
 						sequencerClockValue( ev, clockMessage ), MidiClock::nowNs(),
-						clockSenderName( m_seqHandle, ev->source ) );
+						senderName );
 					continue;
 				}
 			}
