@@ -349,11 +349,14 @@ DocumentIndex parseDocumentIndex( const QDomElement & root )
 namespace
 {
 
-//! Is this the content element whose direct children are the sections?
-//! `contentDepth` is -1 outside it, so this is false elsewhere in the document.
-bool isContentElement( int contentDepth, const QString & name, const QString & contentElementName )
+//! Is this the content element whose direct children are the sections? Only
+//! a direct child of the document root qualifies (`depth == 1` at its start
+//! tag: the root is depth 0, its children start at depth 1). A same-named
+//! element inside another wrapper is foreign content, not the project body.
+bool isContentElement( int contentDepth, int depth, const QString & name,
+	const QString & contentElementName )
 {
-	return contentDepth < 0 && name == contentElementName;
+	return contentDepth < 0 && depth == 1 && name == contentElementName;
 }
 
 //! Is this a section the caller asked to remove - a DIRECT child of the content
@@ -435,7 +438,7 @@ bool scanSectionRanges( const QByteArray & data, const QString & contentElementN
 		{
 			const QString name = xml.qualifiedName().toString();
 
-			if( isContentElement( contentDepth, name, contentElementName ) )
+			if( isContentElement( contentDepth, depth, name, contentElementName ) )
 			{
 				contentDepth = depth;
 			}

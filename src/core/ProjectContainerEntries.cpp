@@ -263,11 +263,11 @@ qint64 bytePositionOfCharacter( const QByteArray& bytes, qint64 characterOffset 
 }
 
 /*! Walk \a xml - already open over \a bytes - to the start tag of the FIRST
- *  element named \a contentElementName, and answer the offset just past that
- *  tag, or -1 with \a error set. Matching the first element of that name, at
- *  any depth, is scanSectionRanges()'s own rule - and the caller has already
- *  proved with the DOM that a root child of that name exists, so the two
- *  parsers agree on which element this is.
+ *  element named \a contentElementName that is a DIRECT child of the document
+ *  root, and answer the offset just past that tag, or -1 with \a error set.
+ *  Matching the root's own content child is scanSectionRanges()'s own rule;
+ *  a same-named element inside another wrapper is foreign content and never
+ *  the project body.
  *
  *  Two measured properties do the arithmetic, both recorded on
  *  reduceDocumentSections: characterOffset() at a StartElement sits just PAST
@@ -289,25 +289,34 @@ qint64 bytePositionOfCharacter( const QByteArray& bytes, qint64 characterOffset 
 bool walkToContentStart( QXmlStreamReader& xml, const QByteArray& bytes,
 	const QString& contentElementName, qint64* startTagEnd, QString* error )
 {
+	int depth = 0;
 	while( !xml.atEnd() )
 	{
 		const QXmlStreamReader::TokenType token = xml.readNext();
 
-		if( token != QXmlStreamReader::StartElement ) { continue; }
-		if( xml.qualifiedName().toString() != contentElementName ) { continue; }
-
-		const qint64 afterTag = bytePositionOfCharacter( bytes, xml.characterOffset() );
-		const qint64 tagStart = bytes.lastIndexOf( '<', afterTag - 1 );
-		const qint64 tagEnd = findStartTagEnd( bytes, tagStart );
-		if( tagEnd <= 0 || bytes.at( tagEnd - 1 ) == '/' )
+		if( token == QXmlStreamReader::StartElement )
 		{
-			setError( error, QStringLiteral( "the <%1> element is empty, so there "
-				"is no interior to place sections into" )
-				.arg( contentElementName ) );
-			return false;
+			if( xml.qualifiedName().toString() == contentElementName && depth == 1 )
+			{
+				const qint64 afterTag = bytePositionOfCharacter( bytes, xml.characterOffset() );
+				const qint64 tagStart = bytes.lastIndexOf( '<', afterTag - 1 );
+				const qint64 tagEnd = findStartTagEnd( bytes, tagStart );
+				if( tagEnd <= 0 || bytes.at( tagEnd - 1 ) == '/' )
+				{
+					setError( error, QStringLiteral( "the <%1> element is empty, so there "
+						"is no interior to place sections into" )
+						.arg( contentElementName ) );
+					return false;
+				}
+				*startTagEnd = tagEnd + 1;
+				return true;
+			}
+			++depth;
 		}
-		*startTagEnd = tagEnd + 1;
-		return true;
+		else if( token == QXmlStreamReader::EndElement )
+		{
+			if( depth > 0 ) { --depth; }
+		}
 	}
 
 	setError( error, QStringLiteral(

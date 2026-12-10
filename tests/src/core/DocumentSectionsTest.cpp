@@ -313,6 +313,53 @@ private slots:
 		QVERIFY( reduced.contains( "<b/>" ) );
 	}
 
+	//! A same-named element OUTSIDE another active wrapper before the real
+	//! project content must not be treated as the content element. The
+	//! content element is the expected direct child of the document root;
+	//! a wrapper containing a `<song>` with a direct `<bigclip>` is not it.
+	void aWrapperSongBeforeTheProjectContentIsNotTheContentElement()
+	{
+		const QByteArray data(
+			"<zene-project version=\"31\" type=\"song\" xmlns:z=\"urn:zene:core:1\">\n"
+			"  <head bpm=\"124\"/>\n"
+			"  <wrapper>\n"
+			"    <song><bigclip><outer-only/></bigclip></song>\n"
+			"  </wrapper>\n"
+			"  <song>\n"
+			"    <bigclip><clip id=\"1\"/></bigclip>\n"
+			"    <keep/>\n"
+			"  </song>\n"
+			"</zene-project>\n" );
+
+		QStringList skipped;
+		SectionRanges found;
+		QVERIFY( scanSectionRanges( data, QString::fromLatin1( kContent ),
+			{ QStringLiteral( "bigclip" ) }, found ) );
+		QCOMPARE( int( found.ranges.size() ), 1 );
+
+		const QByteArray reduced = reduceDocumentSections( data, QString::fromLatin1( kContent ),
+			{ QStringLiteral( "bigclip" ) }, &skipped );
+
+		QCOMPARE( skipped.join( QStringLiteral( "," ) ), QStringLiteral( "bigclip" ) );
+		QVERIFY2( reduced.contains( "<outer-only/>" ),
+			"a bigclip outside the project content was removed" );
+		QCOMPARE( int( parse( reduced ).elementsByTagName( QStringLiteral( "bigclip" ) ).count() ), 1 );
+
+		const QDomDocument document = parse( reduced );
+		QCOMPARE( directChildrenNamed( contentOf( document, QStringLiteral( "song" ) ),
+			QStringLiteral( "bigclip" ) ), 0 );
+		QVERIFY2( !contentOf( document, QStringLiteral( "song" ) )
+			.firstChildElement( QStringLiteral( "keep" ) ).isNull(),
+			"the kept section of the real content element was removed" );
+
+		const QDomElement wrapper =
+			document.documentElement().firstChildElement( QStringLiteral( "wrapper" ) );
+		QVERIFY2( !wrapper.isNull(), "the wrapper element did not survive the reduction" );
+		const QDomElement wrappedSong = wrapper.firstChildElement( QStringLiteral( "song" ) );
+		QVERIFY2( !wrappedSong.isNull(), "the wrapped song element did not survive the reduction" );
+		QCOMPARE( directChildrenNamed( wrappedSong, QStringLiteral( "bigclip" ) ), 1 );
+	}
+
 	//! What the mechanism is FOR, stated as an assertion: the unselected
 	//! section's content is not merely dropped afterwards - it never reaches a
 	//! parser, so the reduced parse holds none of its objects. This is the
