@@ -78,6 +78,15 @@ WasmEffectControlDialog::WasmEffectControlDialog(WasmEffectControls* controls) :
 		this, &WasmEffectControlDialog::refreshStatus);
 	m_statusTimer->start();
 
+	// The controls belong to the effect, while this dialog belongs to the window that
+	// shows it, so the controls can be destroyed first (the device removed with its
+	// editor open). Nothing else would stop the status timer: stop it, and close the
+	// window whose models went with the controls, before the next tick.
+	connect(controls, &QObject::destroyed, this, [this] {
+		m_statusTimer->stop();
+		close();
+	});
+
 	refreshStatus();
 }
 
@@ -89,12 +98,20 @@ void WasmEffectControlDialog::chooseModule()
 	{
 		return;
 	}
+	if (m_wasmControls.isNull())
+	{
+		return;
+	}
 	m_wasmControls->loadModule(path);
 	refreshStatus();
 }
 
 void WasmEffectControlDialog::refreshStatus()
 {
+	if (m_wasmControls.isNull())
+	{
+		return;
+	}
 	const QString path = m_wasmControls->modulePath();
 	m_pathLabel->setText(path.isEmpty()
 		? tr("(no module loaded)")

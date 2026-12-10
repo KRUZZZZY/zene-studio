@@ -2428,6 +2428,14 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 
+# cluster new-p9-543: the WASM status dialog keeps a raw controls pointer and a 500 ms timer
+# that reads it; destroying the controls first left the timer running against the freed object.
+# The shipping dialog source is compiled into the test, which supplies the controls' non-hosting
+# half itself (the module-hosting half needs the wasmtime C API this build may not have).
+# Registered LAST for the same reason as the tests above: the mechanical negative control
+# (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and only high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/WasmEffectControlDialogLifetimeTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)
@@ -2745,6 +2753,18 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "RnnoiseDenoiserEffectTest")
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
+	# cluster new-p9-543: the test compiles the shipping WASM control dialog; the controls'
+	# hosting half is supplied by the test (see the test's header), so no wasmtime is needed.
+	if(LMMS_TEST_NAME STREQUAL "WasmEffectControlDialogLifetimeTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect/WasmEffectControlDialog.cpp
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect/WasmEffectControlDialog.h
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect/WasmEffectControls.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE LMMS_TESTING)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "VstSubPluginFeaturesTest")
