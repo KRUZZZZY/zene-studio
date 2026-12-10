@@ -153,8 +153,14 @@ void MidiClientRaw::parseData( const unsigned char c )
 	{
 		if( c == MidiSystemReset )
 		{
+			/* System Reset is a real-time message too (cluster new-p18-55):
+			 * dispatch it like the clock family below and leave the running
+			 * status untouched, exactly as the rule at the top of this
+			 * function states. Clearing m_status here discarded the next
+			 * running-status message (and aborted a message the reset was
+			 * interleaved into) while every other real-time byte resumed
+			 * the surrounding message. */
 			m_midiParseData.m_midiEvent.setType( MidiSystemReset );
-			m_midiParseData.m_status = 0;
 			processParsedEvent();
 			return;
 		}
