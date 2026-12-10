@@ -59,6 +59,15 @@ namespace lmms
  * bytes that reach the file are the bytes that were measured, unchanged. The
  * measured signal and the rendered signal cannot diverge.
  *
+ * A report measures one finite render (or file), so its true-peak readings
+ * are taken at end-of-stream: reading() / truePeakDbtp() /
+ * peakToLoudnessRatioDb() and verdict() first flush the meter's true-peak
+ * FIR with zero padding past the last fed sample (LufsMeter::flushTruePeak()),
+ * so an inter-sample peak that exists only in the final interpolated samples
+ * counts. The flush is tentative - feeding another block discards it without
+ * touching the meter's history - so polling a reading mid-render is safe and
+ * the next block measures from the real samples alone.
+ *
  * Target: EBU R128 (EBU Tech 3343 delivery guidance over the ITU-R BS.1770-4
  * measurement): programme loudness -23.0 LUFS-I with a tolerance of 0.5 LU, and
  * a maximum true peak of -1.0 dBTP. That is a published specification with a
@@ -130,8 +139,9 @@ public:
 	 */
 	void addPlanarBlock(const sample_t* const* channels, ch_cnt_t channelCount, f_cnt_t frameCount);
 
-	//! Snapshot of the meter's four values at this instant.
-	LufsMeter::Reading reading() const { return m_meter.read(); }
+	//! Snapshot of the meter's four values at this instant, its true peak
+	//! flushed to end-of-stream (see the class note above).
+	LufsMeter::Reading reading() const { m_meter.flushTruePeak(); return m_meter.read(); }
 	//! Gated integrated loudness of the whole render (LUFS-I).
 	float integratedLufs() const { return m_meter.integratedLufs(); }
 	//! Loudness of the last 400 ms (LUFS-M).
@@ -143,9 +153,9 @@ public:
 	//! EBU Tech 3342 loudness range (LU) over the measured programme.
 	float loudnessRangeLu() const { return m_meter.loudnessRangeLu(); }
 	//! Peak-to-loudness ratio (dB): true peak less gated integrated loudness.
-	float peakToLoudnessRatioDb() const { return m_meter.peakToLoudnessRatioDb(); }
-	//! Maximum true peak (dBTP) over the whole render.
-	float truePeakDbtp() const { return m_meter.truePeakDbtp(); }
+	float peakToLoudnessRatioDb() const { m_meter.flushTruePeak(); return m_meter.peakToLoudnessRatioDb(); }
+	//! Maximum true peak (dBTP) over the whole render, flushed to end-of-stream.
+	float truePeakDbtp() const { m_meter.flushTruePeak(); return m_meter.truePeakDbtp(); }
 
 	//! Pass/warn against the EBU R128 target above.
 	Verdict verdict() const;
@@ -174,7 +184,11 @@ public:
 	static QString verdictName(const Verdict& verdict);
 
 private:
-	LufsMeter m_meter;
+	//! Mutable because the const readings above finalize the true peak (see
+	//! the class note): flushTruePeak() only records the flushed contribution
+	//! the next fed sample discards, so a const read at end-of-stream is
+	//! exact while a mid-render read leaves the measurement untouched.
+	mutable LufsMeter m_meter;
 	//! Loudest short-term window so far; -inf until 3 s have been fed.
 	float m_shortTermMax = LufsMeter::MinusInfinity;
 };

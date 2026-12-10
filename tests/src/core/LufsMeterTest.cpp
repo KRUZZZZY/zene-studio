@@ -87,6 +87,32 @@ std::vector<SampleFrame> concat(const std::vector<SampleFrame>& first, const std
 	return joined;
 }
 
+//! Frames of one period of a 12 kHz sine shifted 45 degrees off the sample
+//! instants (values s, s, -s, -s with s = sqrt(1/2)), repeated as needed.
+std::vector<SampleFrame> finalPatternFrames(std::size_t count)
+{
+	const sample_t s = static_cast<sample_t>(std::sqrt(0.5));
+	const sample_t pattern[4] = { s, s, -s, -s };
+	std::vector<SampleFrame> frames;
+	frames.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const sample_t value = pattern[i % 4];
+		frames.emplace_back(value, value);
+	}
+	return frames;
+}
+
+//! 100 ms of digital silence then \p count frames of the final pattern, so the
+//! pattern's inter-sample overshoot exists only in the stream's final samples.
+std::vector<SampleFrame> silenceThenFinalPattern(std::size_t count)
+{
+	auto buffer = makeSilence(0.1);
+	const auto tail = finalPatternFrames(count);
+	buffer.insert(buffer.end(), tail.begin(), tail.end());
+	return buffer;
+}
+
 void feed(LufsMeter& meter, const std::vector<SampleFrame>& buffer)
 {
 	meter.processBlock(buffer.data(), buffer.size());
@@ -464,6 +490,60 @@ private slots:
 		QVERIFY2(std::fabs(squareSamplePeak - 0.0) <= 0.01, qPrintable(describe(squareSamplePeak, 0.0, 0.01)));
 		QVERIFY2(squareMeter.truePeakDbtp() > 1.0, qPrintable(describe(squareMeter.truePeakDbtp(), 2.0, 1.0)));
 		QVERIFY2(squareMeter.truePeakDbtp() < 3.0, qPrintable(describe(squareMeter.truePeakDbtp(), 2.0, 1.0)));
+	}
+
+	//! Regression (cluster new-p8-145): the true-peak FIR reports its four
+	//! phases from the last twelve samples, centred several samples back, so a
+	//! finite stream ending in [s, s, -s, -s] (s = sqrt(1/2), sample peak
+	//! -3.01 dBFS) measures only the sample peak until the stream is flushed
+	//! with zero padding; the flushed interpolation reads 0.9501 = -0.44 dBTP.
+	//! Flushing is idempotent, feeding a real sample afterwards discards the
+	//! end-of-stream assumption (no zero gap enters the delay line), and an
+	//! empty or reset meter flushes to the sentinel.
+	void truePeakFlushCountsTheFinalInterpolatedSamples()
+	{
+		LufsMeter meter(SampleRate, 2);
+		feed(meter, silenceThenFinalPattern(4));
+		const float causal = meter.truePeakDbtp();
+		QVERIFY2(std::fabs(causal - -3.01f) <= 0.02f, qPrintable(describe(causal, -3.01, 0.02)));
+
+		meter.flushTruePeak();
+		const float flushed = meter.truePeakDbtp();
+		QVERIFY2(std::fabs(flushed - -0.44f) <= 0.1f, qPrintable(describe(flushed, -0.44, 0.1)));
+		meter.flushTruePeak();
+		QCOMPARE(meter.truePeakDbtp(), flushed);
+
+		// One more real sample: the end-of-stream assumption is gone, so the
+		// reading is the causal peak of the extended stream (still -3.01 dB,
+		// the same value a meter fed the whole extended stream reports).
+		feed(meter, finalPatternFrames(1));
+		QVERIFY2(std::fabs(meter.truePeakDbtp() - -3.01f) <= 0.02f,
+			qPrintable(describe(meter.truePeakDbtp(), -3.01, 0.02)));
+
+		meter.reset();
+		QCOMPARE(meter.truePeakDbtp(), LufsMeter::MinusInfinity);
+		meter.flushTruePeak();
+		QCOMPARE(meter.truePeakDbtp(), LufsMeter::MinusInfinity);
+	}
+
+	//! The flush works on the same fixed-size state as the feed path: a scratch
+	//! copy of the delay line, no allocation.
+	void flushingTheTruePeakAllocatesNothing()
+	{
+		LufsMeter meter(SampleRate, 2);
+		feed(meter, silenceThenFinalPattern(4));
+		meter.flushTruePeak();
+
+		lmms::test::tlCountAllocations = true;
+		lmms::test::resetAllocationCount();
+		for (int block = 0; block < 64; ++block)
+		{
+			meter.flushTruePeak();
+			QVERIFY(meter.truePeakDbtp() > -1.0f);
+		}
+		lmms::test::tlCountAllocations = false;
+
+		QCOMPARE(static_cast<qulonglong>(lmms::test::tlAllocationCount), static_cast<qulonglong>(0));
 	}
 
 	//! Program rule (AGENTS.md): a method that can run on the audio thread must

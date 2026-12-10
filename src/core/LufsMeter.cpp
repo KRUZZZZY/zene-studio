@@ -372,7 +372,7 @@ float LufsMeter::truePeakDbtp() const
 	double peak = 0.0;
 	for (ch_cnt_t channel = 0; channel < m_channelCount; ++channel)
 	{
-		peak = std::max(peak, m_truePeak[channel].peak);
+		peak = std::max(peak, std::max(m_truePeak[channel].peak, m_truePeak[channel].flushedPeak));
 	}
 	return peak > 0.0 ? static_cast<float>(20.0 * std::log10(peak)) : MinusInfinity;
 }
@@ -473,8 +473,18 @@ void LufsMeter::updateTruePeak(ch_cnt_t channel, sample_t value)
 	static_assert(std::size(TruePeakCoefficients) == TruePeakTaps, "true-peak table is not 12 taps per phase");
 
 	TruePeakState& state = m_truePeak[channel];
+	// A real sample after a flush means the stream did not end there: the
+	// flushed contribution was computed against assumed silence and no longer
+	// applies. The delay line was never polluted by the virtual padding, so
+	// discarding it leaves the causal history exactly as fed.
+	state.flushedPeak = 0.0;
 	state.line[state.writeIndex] = value;
+	state.peak = std::max(state.peak, interpolatedPeak(state.line, state.writeIndex, value));
+	state.writeIndex = (state.writeIndex + 1) % TruePeakTaps;
+}
 
+double LufsMeter::interpolatedPeak(const std::array<float, TruePeakTaps>& line, int writeIndex, sample_t value)
+{
 	// The un-interpolated sample is part of the maximum, so the meter can never
 	// under-read a peak-sample meter.
 	double peak = std::fabs(static_cast<double>(value));
@@ -483,14 +493,38 @@ void LufsMeter::updateTruePeak(ch_cnt_t channel, sample_t value)
 		double interpolated = 0.0;
 		for (int tap = 0; tap < TruePeakTaps; ++tap)
 		{
-			// state.writeIndex holds x[n]; tap k wants x[n-k].
+			// writeIndex holds x[n]; tap k wants x[n-k].
 			interpolated += TruePeakCoefficients[tap][phase]
-				* state.line[(state.writeIndex + TruePeakTaps - tap) % TruePeakTaps];
+				* line[(writeIndex + TruePeakTaps - tap) % TruePeakTaps];
 		}
 		peak = std::max(peak, std::fabs(interpolated));
 	}
-	state.peak = std::max(state.peak, peak);
-	state.writeIndex = (state.writeIndex + 1) % TruePeakTaps;
+	return peak;
+}
+
+void LufsMeter::flushTruePeak()
+{
+	// The interpolation phases centred on the last real samples are only
+	// reported once samples several taps later have passed through the delay
+	// line, so a stream that ends there never reports them. Run the same FIR
+	// over TruePeakTaps of zero padding - enough for every real sample to
+	// leave the line, after which every phase is exactly zero - on a scratch
+	// copy of each channel's line, and keep the largest magnitude seen. The
+	// real line and write index are untouched (see updateTruePeak()).
+	for (ch_cnt_t channel = 0; channel < m_channelCount; ++channel)
+	{
+		TruePeakState& state = m_truePeak[channel];
+		auto line = state.line;
+		int writeIndex = state.writeIndex;
+		double flushed = state.flushedPeak;
+		for (int step = 0; step < TruePeakTaps; ++step)
+		{
+			line[writeIndex] = 0.0f;
+			flushed = std::max(flushed, interpolatedPeak(line, writeIndex, 0.0f));
+			writeIndex = (writeIndex + 1) % TruePeakTaps;
+		}
+		state.flushedPeak = flushed;
+	}
 }
 
 #ifdef LMMS_TESTING

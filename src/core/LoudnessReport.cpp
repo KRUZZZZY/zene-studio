@@ -147,7 +147,7 @@ LoudnessReport::Verdict LoudnessReport::verdict() const
 	result.measured = true;
 	result.deviationLu = integrated - EbuR128TargetLufs;
 	result.loudnessOk = std::fabs(result.deviationLu) <= EbuR128ToleranceLu;
-	const float truePeak = m_meter.truePeakDbtp();
+	const float truePeak = truePeakDbtp();
 	result.truePeakOk = std::isfinite(truePeak) && truePeak <= EbuR128TruePeakCeilingDbtp;
 	return result;
 }
