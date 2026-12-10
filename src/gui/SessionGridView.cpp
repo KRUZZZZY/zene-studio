@@ -39,6 +39,7 @@
 #include <QVBoxLayout>
 
 #include "AccessibleWidgets.h"
+#include "Appearance.h"
 #include "ControlRegistry.h"
 #include "DesignTokens.h"
 #include "SessionGridCells.h"
@@ -127,7 +128,32 @@ SessionGridView::SessionGridView(QWidget* parent) :
 	connect(m_stopAll, &QToolButton::clicked, this, [this] { report(run(QStringLiteral("session.stop_all"))); });
 	connect(&m_timer, &QTimer::timeout, this, &SessionGridView::refresh);
 	m_timer.start(RefreshMs);
+	// Q050-235: the workspace applies at once - the buttons built now are sized again when it changes.
+	appearance::addWorkspaceListener(this, [this] { applyTapTargets(); });
 	refresh();
+}
+
+
+SessionGridView::~SessionGridView() { appearance::removeWorkspaceListener(this); }
+
+
+void SessionGridView::sizeButton(QToolButton* button)
+{
+	// 0.5.0 L14 (Q050-235): the real hit rectangle, not only the artwork - 72 x 26 normally, at least 72 x 44 in
+	// the touch workspace, and larger again in accessible mode.
+	const int height = std::max(tokens::targetSize() + tokens::space::xxs, tokens::tapTargetSize());
+	button->setMinimumSize(std::max(CellWidth, height), height);
+}
+
+
+void SessionGridView::applyTapTargets()
+{
+	m_undoReplace->setMinimumHeight(tokens::tapTargetSize());
+	sizeButton(m_stopAll);
+	for (const auto* list : {&m_cells, &m_sceneButtons, &m_stopButtons})
+	{
+		for (QToolButton* button : *list) { sizeButton(button); }
+	}
 }
 
 
@@ -136,10 +162,7 @@ QToolButton* SessionGridView::makeButton(const QString& command)
 	auto* button = new QToolButton(this);
 	button->setProperty("controlCommand", command);
 	button->setFocusPolicy(Qt::StrongFocus);
-	// 0.5.0 L14 (Q050-235): the real hit rectangle, not only the artwork - 72 x 26 normally, at least 72 x 44 in
-	// the touch workspace, and larger again in accessible mode.
-	const int height = std::max(tokens::targetSize() + tokens::space::xxs, tokens::tapTargetSize());
-	button->setMinimumSize(std::max(CellWidth, height), height);
+	sizeButton(button);
 	button->installEventFilter(this);
 	button->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(button, &QWidget::customContextMenuRequested, this,
