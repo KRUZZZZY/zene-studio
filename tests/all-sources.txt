@@ -255,6 +255,7 @@ include/BatchFreeze.h
 include/BiquadDesign.h
 include/BounceInPlace.h
 include/BrowserCatalog.h
+include/BrowserFilterScroll.h
 include/BrowserIndex.h
 include/BrowserPanel.h
 include/BrowserPeakCache.h
@@ -2455,6 +2456,7 @@ src/gui/AudioAlsaSetupWidget.cpp
 src/gui/AudioDeviceSetupWidget.cpp
 src/gui/AutomatableModelView.cpp
 src/gui/AutomationModeMenu.cpp
+src/gui/BrowserFilterScroll.cpp
 src/gui/BrowserResults.cpp
 src/gui/BrowserSearchRow.cpp
 src/gui/BrowserSearchView.cpp
