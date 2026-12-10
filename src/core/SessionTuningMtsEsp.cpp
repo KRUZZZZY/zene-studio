@@ -51,6 +51,17 @@ namespace lmms
 
 bool SessionTuning::mtsEspLibraryPresent()
 {
+#ifdef LMMS_TESTING
+	// Controllable-backend seam (new-p17-169 r2, test builds only): the
+	// ZENE_TEST_MTS_ESP_PRESENT environment variable, when set and non-empty,
+	// forces the presence answer ("0" forces absent) so a test can drive the
+	// armed-master state machine on a box with no libMTS.so installed - the
+	// wrapper's MTS_* calls stay inert no-ops there, which is all the state
+	// machine needs. Checked before the cache so a test can toggle it within
+	// one process; production builds never see this code.
+	const QByteArray forced = qgetenv("ZENE_TEST_MTS_ESP_PRESENT");
+	if (!forced.isEmpty()) { return forced != "0"; }
+#endif
 	// Cached: the wrapper loads (or fails to load) the IPC core once, at
 	// static initialisation, and that cannot change for the life of the
 	// process. The probe asks the LOADER - the wrappers expose no

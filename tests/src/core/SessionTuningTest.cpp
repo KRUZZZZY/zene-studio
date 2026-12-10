@@ -172,6 +172,46 @@ QJsonArray holedFrequencies()
 	return frequencies;
 }
 
+//! Controllable-backend seam guard (new-p17-169 r2): forces the test build's
+//! MTS-ESP presence probe to answer "present" (the LMMS_TESTING env override
+//! in SessionTuning::mtsEspLibraryPresent) for its scope, restoring the prior
+//! environment on destruction - including the early return a failed QVERIFY
+//! takes. With presence forced, the vendored wrapper's MTS_* calls stay inert
+//! no-ops on a box without libMTS.so, which is exactly what the armed-master
+//! state machine under test needs (flags + publish gating, not IPC transport).
+struct ForcedMtsEspPresence
+{
+	ForcedMtsEspPresence()
+		: m_hadValue(qEnvironmentVariableIsSet("ZENE_TEST_MTS_ESP_PRESENT"))
+		, m_value(qgetenv("ZENE_TEST_MTS_ESP_PRESENT"))
+	{
+		qputenv("ZENE_TEST_MTS_ESP_PRESENT", "1");
+	}
+	~ForcedMtsEspPresence()
+	{
+		if (m_hadValue) { qputenv("ZENE_TEST_MTS_ESP_PRESENT", m_value); }
+		else { qunsetenv("ZENE_TEST_MTS_ESP_PRESENT"); }
+	}
+	ForcedMtsEspPresence(const ForcedMtsEspPresence&) = delete;
+	ForcedMtsEspPresence& operator=(const ForcedMtsEspPresence&) = delete;
+	bool m_hadValue;
+	QByteArray m_value;
+};
+
+//! mts.get_state's master flag as clients/state report it.
+bool masterArmed()
+{
+	return run(QStringLiteral("mts.get_state")).result
+		.value(QStringLiteral("mts_master")).toBool();
+}
+
+//! mts.get_state's unmapped-key count for the current table.
+int unmappedKeyCount()
+{
+	return run(QStringLiteral("mts.get_state")).result
+		.value(QStringLiteral("mts_unmapped_keys")).toInt();
+}
+
 //! The 12-TET value the pre-#712 branch computes - from the MODELS: base
 //! note, master pitch, pitch knob (no detune automation, no slide).
 double baseline12Tet(int key, int baseNote, int masterPitch, double pitchCents)
@@ -1678,82 +1718,70 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
 	}
 
-	//! Arming the master over a table with unmapped keys (frequency 0) must be
-	//! REFUSED naming the unmapped keys - never a success that leaves clients
-	//! on an older table while the state claims publication (new-p17-169). The
-	//! refusal outranks the library-absent one: on a box without libMTS.so the
-	//! pre-fix code refused too, but named only the library; on a box with it,
-	//! the pre-fix arm simply succeeded. The unmapped wording distinguishes
-	//! the fix in both worlds.
+	//! The armed-master lifecycle over unmapped keys (new-p17-169, r2): with
+	//! the controllable backend PRESENT (ForcedMtsEspPresence), arming over a
+	//! whole table succeeds; loading a holed table while armed brings the
+	//! master down (state must not claim publication of a table clients never
+	//! received); undoing that mutation restores BOTH the whole table and the
+	//! armed master; redoing it reproduces the disarmed state; and arming
+	//! directly over the holed table is refused naming the unmapped keys.
+	//! Every transition is asserted on this host - no library-present branch.
 	void masterSetRefusesTableWithUnmappedKeys()
 	{
+		const ForcedMtsEspPresence forced;
+		QVERIFY2(SessionTuning::mtsEspLibraryPresent(),
+			"the controllable-backend seam did not force presence");
 		Song* song = Engine::getSong();
 		song->clearProject();
 		const ControlResult disarmed = run(QStringLiteral("mts.master_set"),
 			QJsonObject{{QStringLiteral("enabled"), false}});
 		QVERIFY2(disarmed.ok, qPrintable(disarmed.errorMessage));
+		QVERIFY(!masterArmed());
 
-		const ControlResult holed = run(QStringLiteral("mts.set_tuning"),
-			QJsonObject{{QStringLiteral("frequencies"), holedFrequencies()},
-				{QStringLiteral("source"), QStringLiteral("holed-table fixture")}});
-		QVERIFY2(holed.ok, qPrintable(holed.errorMessage));
-
-		QString error;
-		QVERIFY2(!SessionTuning::instance()->setMtsMaster(true, &error),
-			"arming the MTS-ESP master succeeded over a table with an unmapped key");
-		QVERIFY2(error.contains(QStringLiteral("unmapped")), qPrintable(error));
-		QVERIFY2(!SessionTuning::instance()->mtsMasterEnabled(),
-			"the master flag is armed after a refused arm over a holed table");
-
-		const int depthBefore = Engine::projectJournal()->undoDepth();
-		const ControlResult refused = run(QStringLiteral("mts.master_set"),
-			QJsonObject{{QStringLiteral("enabled"), true}});
-		QVERIFY2(!refused.ok, "mts.master_set reported success over a holed table");
-		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
-		QVERIFY2(refused.errorMessage.contains(QStringLiteral("unmapped")),
-			qPrintable(refused.errorMessage));
-		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
-
-		const QJsonObject state = run(QStringLiteral("mts.get_state")).result;
-		QCOMPARE(state.value(QStringLiteral("mts_unmapped_keys")).toInt(), 1);
-		QVERIFY(!state.value(QStringLiteral("mts_master")).toBool());
-
-		// The same arm over a whole table keeps the pre-existing behaviour:
-		// refused for the missing library here, armed where it is installed.
 		const ControlResult whole = run(QStringLiteral("mts.set_tuning"),
 			QJsonObject{{QStringLiteral("frequencies"),
 					frequenciesOf(SessionTuning::TableSize, 440.0)},
 				{QStringLiteral("source"), QStringLiteral("whole-table fixture")}});
 		QVERIFY2(whole.ok, qPrintable(whole.errorMessage));
-		if (SessionTuning::mtsEspLibraryPresent())
-		{
-			const ControlResult armed = run(QStringLiteral("mts.master_set"),
-				QJsonObject{{QStringLiteral("enabled"), true}});
-			QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
-			QVERIFY(run(QStringLiteral("mts.get_state")).result
-				.value(QStringLiteral("mts_master")).toBool());
-			// Loading the holed table while armed must not leave the master
-			// claiming publication of a table clients never received: the
-			// publish fails whole, so the master comes down with it.
-			const ControlResult holedAgain = run(QStringLiteral("mts.set_tuning"),
-				QJsonObject{{QStringLiteral("frequencies"), holedFrequencies()},
-					{QStringLiteral("source"), QStringLiteral("holed-while-armed fixture")}});
-			QVERIFY2(holedAgain.ok, qPrintable(holedAgain.errorMessage));
-			const QJsonObject armedState = run(QStringLiteral("mts.get_state")).result;
-			QVERIFY2(!armedState.value(QStringLiteral("mts_master")).toBool(),
-				"mts_master still claims publication after a holed table replaced "
-				"the published one");
-			QCOMPARE(armedState.value(QStringLiteral("mts_unmapped_keys")).toInt(), 1);
-			const ControlResult down = run(QStringLiteral("mts.master_set"),
-				QJsonObject{{QStringLiteral("enabled"), false}});
-			QVERIFY2(down.ok, qPrintable(down.errorMessage));
-		}
-		else
-		{
-			QString libError;
-			QVERIFY(!SessionTuning::instance()->setMtsMaster(true, &libError));
-			QVERIFY2(libError.contains(QStringLiteral("libMTS.so")), qPrintable(libError));
-		}
+		QCOMPARE(unmappedKeyCount(), 0);
+
+		const ControlResult armed = run(QStringLiteral("mts.master_set"),
+			QJsonObject{{QStringLiteral("enabled"), true}});
+		QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
+		QVERIFY2(masterArmed(), "arming over a whole table did not arm the master");
+
+		const ControlResult holed = run(QStringLiteral("mts.set_tuning"),
+			QJsonObject{{QStringLiteral("frequencies"), holedFrequencies()},
+				{QStringLiteral("source"), QStringLiteral("holed-while-armed fixture")}});
+		QVERIFY2(holed.ok, qPrintable(holed.errorMessage));
+		QCOMPARE(unmappedKeyCount(), 1);
+		QVERIFY2(!masterArmed(),
+			"mts_master still claims publication after a holed table replaced "
+			"the published one");
+
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(unmappedKeyCount(), 0);
+		QVERIFY2(masterArmed(),
+			"undoing the holed load restored the table but not the master "
+			"publication it had automatically disarmed");
+
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(unmappedKeyCount(), 1);
+		QVERIFY2(!masterArmed(),
+			"redoing the holed load did not reproduce the disarmed state");
+
+		QString error;
+		QVERIFY2(!SessionTuning::instance()->setMtsMaster(true, &error),
+			"arming the MTS-ESP master succeeded over a table with an unmapped key");
+		QVERIFY2(error.contains(QStringLiteral("unmapped")), qPrintable(error));
+		QVERIFY(!SessionTuning::instance()->mtsMasterEnabled());
+
+		const ControlResult reset = run(QStringLiteral("mts.reset"));
+		QVERIFY2(reset.ok, qPrintable(reset.errorMessage));
+		const ControlResult down = run(QStringLiteral("mts.master_set"),
+			QJsonObject{{QStringLiteral("enabled"), false}});
+		QVERIFY2(down.ok, qPrintable(down.errorMessage));
 	}
 
 	//! A repeated mts.master_set changes nothing and must not sit on the undo

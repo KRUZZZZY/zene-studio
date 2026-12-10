@@ -124,11 +124,23 @@ QString tableMechanism(const QString& what)
  *  (undo) and to `after` (redo, so a redo is faithful), and return the state
  *  plus the transaction. \a before MUST be the state captured before the write
  *  - every caller takes it before calling the engine.
+ *
+ *  The master flag is part of the before/after state too (new-p17-169 r2): a
+ *  mutation to a holed table brings an armed master down as a publish side
+ *  effect (SessionTuning::publishToMtsEsp), which is not in the table
+ *  snapshot - so the step captures \a masterBefore (the caller reads it
+ *  before the write, beside `before`) and `masterAfter` here, and the
+ *  closures re-apply them after the table flip. Undoing the holed mutation
+ *  therefore re-arms and republishes the restored whole table; redoing it
+ *  reproduces the disarmed state. A re-arm the current table makes
+ *  unpublishable is refused by setMtsMaster and simply leaves the master
+ *  down - the state stays honest either way.
  */
 ControlResult tableMutation(const QJsonObject& before, const QString& mechanism,
 	std::shared_ptr<const Scale> beforeScale = nullptr,
 	std::shared_ptr<const Keymap> beforeKeymap = nullptr,
-	bool restoreBuiltFrom = false)
+	bool restoreBuiltFrom = false,
+	bool masterBefore = false)
 {
 	const QJsonObject after = SessionTuning::instance()->stateJson();
 	// stateJson() carries the table only; the Scale / Keymap the table was BUILT
@@ -137,19 +149,22 @@ ControlResult tableMutation(const QJsonObject& before, const QString& mechanism,
 	// reporting the scale or keymap an undone load installed).
 	const auto afterScale = SessionTuning::instance()->scale();
 	const auto afterKeymap = SessionTuning::instance()->keymap();
+	const bool masterAfter = SessionTuning::instance()->mtsMasterEnabled();
 	control::addUndoStep(
-		[before, beforeScale, beforeKeymap, restoreBuiltFrom]() {
+		[before, beforeScale, beforeKeymap, restoreBuiltFrom, masterBefore]() {
 			QString ignored;
 			SessionTuning::instance()->setState(before, &ignored);
 			if (restoreBuiltFrom)
 			{
 				SessionTuning::instance()->setBuiltFrom(beforeScale, beforeKeymap);
 			}
+			SessionTuning::instance()->setMtsMaster(masterBefore, &ignored);
 		},
-		[after, afterScale, afterKeymap]() {
+		[after, afterScale, afterKeymap, masterAfter]() {
 			QString ignored;
 			SessionTuning::instance()->setState(after, &ignored);
 			SessionTuning::instance()->setBuiltFrom(afterScale, afterKeymap);
+			SessionTuning::instance()->setMtsMaster(masterAfter, &ignored);
 		});
 	const QJsonObject transaction = transactionPayload(before,
 		QStringLiteral("mts.set_tuning"), before, true, mechanism);
@@ -187,6 +202,7 @@ ControlResult loadScale(const QJsonObject& args)
 			QStringLiteral("no scale file at '%1' (a path argument must be absolute)").arg(path));
 	}
 	const QJsonObject before = SessionTuning::instance()->stateJson();
+	const bool masterBefore = SessionTuning::instance()->mtsMasterEnabled();
 	const auto beforeScale = SessionTuning::instance()->scale();
 	const auto beforeKeymap = SessionTuning::instance()->keymap();
 	QString error;
@@ -195,7 +211,7 @@ ControlResult loadScale(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused, error);
 	}
 	return tableMutation(before, tableMechanism(QStringLiteral("an .scl was loaded")),
-		beforeScale, beforeKeymap, true);
+		beforeScale, beforeKeymap, true, masterBefore);
 }
 
 /*! mts.load_keymap - parse a .kbm and rebuild the table's content with it.
@@ -222,6 +238,7 @@ ControlResult loadKeymap(const QJsonObject& args)
 			QStringLiteral("no keymap file at '%1' (a path argument must be absolute)").arg(path));
 	}
 	const QJsonObject before = SessionTuning::instance()->stateJson();
+	const bool masterBefore = SessionTuning::instance()->mtsMasterEnabled();
 	const auto beforeScale = SessionTuning::instance()->scale();
 	const auto beforeKeymap = SessionTuning::instance()->keymap();
 	QString error;
@@ -230,7 +247,7 @@ ControlResult loadKeymap(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused, error);
 	}
 	return tableMutation(before, tableMechanism(QStringLiteral("a .kbm was loaded")),
-		beforeScale, beforeKeymap, true);
+		beforeScale, beforeKeymap, true, masterBefore);
 }
 
 /*! mts.set_tuning - the whole-table writer and the inverse every mutating
@@ -253,6 +270,7 @@ ControlResult setTuning(const QJsonObject& args)
 	}
 
 	const QJsonObject before = SessionTuning::instance()->stateJson();
+	const bool masterBefore = SessionTuning::instance()->mtsMasterEnabled();
 	QString error;
 	if (hasFrequencies)
 	{
@@ -269,7 +287,8 @@ ControlResult setTuning(const QJsonObject& args)
 		{
 			return ControlResult::failure(ControlErrorKind::Refused, error);
 		}
-		return tableMutation(before, tableMechanism(QStringLiteral("the table was written")));
+		return tableMutation(before, tableMechanism(QStringLiteral("the table was written")),
+			nullptr, nullptr, false, masterBefore);
 	}
 
 	const int note = args.value(QStringLiteral("note")).toInt(-1);
@@ -279,7 +298,8 @@ ControlResult setTuning(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, error);
 	}
-	return tableMutation(before, tableMechanism(QStringLiteral("one note was written")));
+	return tableMutation(before, tableMechanism(QStringLiteral("one note was written")),
+		nullptr, nullptr, false, masterBefore);
 }
 
 /*! mts.set_note - one note's frequency, the per-note form MTS-ESP calls
@@ -293,12 +313,14 @@ ControlResult setNote(const QJsonObject& args)
 	const double frequency = args.value(QStringLiteral("frequency")).toDouble(0.0);
 	const QString source = args.value(QStringLiteral("source")).toString();
 	const QJsonObject before = SessionTuning::instance()->stateJson();
+	const bool masterBefore = SessionTuning::instance()->mtsMasterEnabled();
 	QString error;
 	if (!SessionTuning::instance()->setNoteFrequency(note, frequency, source, &error))
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, error);
 	}
-	return tableMutation(before, tableMechanism(QStringLiteral("one note was written")));
+	return tableMutation(before, tableMechanism(QStringLiteral("one note was written")),
+		nullptr, nullptr, false, masterBefore);
 }
 
 //! mts.reset - 12-TET content and inactive: with the table off, render takes
@@ -306,9 +328,11 @@ ControlResult setNote(const QJsonObject& args)
 ControlResult resetTable(const QJsonObject&)
 {
 	const QJsonObject before = SessionTuning::instance()->stateJson();
+	const bool masterBefore = SessionTuning::instance()->mtsMasterEnabled();
 	SessionTuning::instance()->reset();
 	return tableMutation(before,
-		tableMechanism(QStringLiteral("the session table was reset to inactive 12-TET")));
+		tableMechanism(QStringLiteral("the session table was reset to inactive 12-TET")),
+		nullptr, nullptr, false, masterBefore);
 }
 
 /*! mts.master_set - arm or disarm the MTS-ESP publication. Arming with no

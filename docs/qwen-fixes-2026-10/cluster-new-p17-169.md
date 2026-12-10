@@ -1,142 +1,151 @@
 FIXED
 
 Cluster new-p17-169: MTS-ESP could report success while continuing to publish an old table.
+Round 2 addresses the round-1 review: undo/redo of a mutation that automatically
+disarmed the master, and regression coverage that exercises the armed transitions
+on a host without libMTS.so via a controllable-backend seam.
 
 ## Verdict evidence (REAL, fixed)
 
-Pre-fix code, seen this session at `src/core/SessionTuningMtsEsp.cpp:89-111` (historical
-numbering): `setMtsMaster(true)` registered the master, set `m_masterEnabled = true`,
-called `publishToMtsEsp()` ignoring its silent drop, and returned `true`. And
-`publishToMtsEsp()` (`:125-139` historical) returned without publishing whenever any
-entry was not `> 0.0` — the unmapped-key marker — leaving the previously published
-table (or none) with clients while `mts.get_state` reported `mts_master: true`.
-Every table mutation funnels through `commit()` -> `publishToMtsEsp()`
-(`src/core/SessionTuning.cpp:295`; scale/keymap loaders
-`src/core/SessionTuningScala.cpp:421,471`), so loading a keymap with unmapped keys
-while armed hit the same silent path. `mtsEspJson()` reported only the flag, so no
-surface (control `mts.get_state` or the Session Tuning menu, which keys its
-"published over MTS-ESP" text and checkbox off `mts_master` at
-`src/gui/SessionTuningMenu.cpp:144,175`) could tell the table was not published.
+Pre-fix code, seen in round 1 at `src/core/SessionTuningMtsEsp.cpp:89-111`
+(historical numbering): `setMtsMaster(true)` registered the master, set
+`m_masterEnabled = true`, called `publishToMtsEsp()` ignoring its silent drop,
+and returned `true`. And `publishToMtsEsp()` (`:125-139` historical) returned
+without publishing whenever any entry was not `> 0.0` — the unmapped-key marker —
+leaving the previously published table (or none) with clients while
+`mts.get_state` reported `mts_master: true`. Every table mutation funnels through
+`commit()` -> `publishToMtsEsp()` (`src/core/SessionTuning.cpp:295`;
+scale/keymap loaders `src/core/SessionTuningScala.cpp:421,471`), so loading a
+keymap with unmapped keys while armed hit the same silent path.
+
+Round-1 fix (already on this branch): arm refuses holed tables, a failed publish
+brings the master down, `mts_unmapped_keys` is reported. Round-1 review gaps,
+both fixed in round 2 below: (a) that auto-disarm was a publish side effect not
+in the table snapshot, so undoing the holed mutation restored the table but left
+the master down; (b) the regression's armed branch required a real libMTS.so,
+so on this host it never ran.
 
 ## Fix
 
-- `src/core/SessionTuningMtsEsp.cpp:120-155` (`setMtsMaster`): arming now checks the
-  current table FIRST (before the library probe, since a holed table is
-  unpublishable even with libMTS.so installed) and refuses with `unmappedTableError()`
-  (`:110-118`, names the unmapped count and first key), writing nothing — matching the
-  existing library-absent refusal contract. After registering, the publish result is
-  honoured: a commit that holed the table between check and publish brings the arm
-  down and refuses instead of returning success.
-- `src/core/SessionTuningMtsEsp.cpp:169-193` (`publishToMtsEsp`, now returns bool):
-  a failed publish over unmapped keys deregisters the master and clears
-  `m_masterEnabled`, so armed implies the current table is the published one. This
-  covers every sibling caller through `commit()` (load_scale, load_keymap,
-  set_tuning, set_note, reset, GUI feeds, undo replays via `setState`) with no
-  per-caller changes. The internal table itself is unchanged (unmapped keys stay
-  silent internally, exactly as before); only the MTS-ESP claim becomes honest.
-- Reporting: `mtsEspJson()` (`:164`) and `fullState()` in
-  `src/core/ControlCommandsMts.cpp` now carry `unmapped_keys` /
-  `mts_unmapped_keys`, and both result schemas that carry the full state —
-  `mts.get_state` (`ControlCommandsMts.cpp:384`) and `mts.master_set` (`:530`) —
-  declare it. Header contracts updated in `include/SessionTuning.h` (`setMtsMaster`,
-  `mtsEspJson`, `publishToMtsEsp` docs + the three new private helpers).
+Round 1 (unchanged in round 2):
 
-No new control command, no audio-thread change (all new code is control-thread
-publication/state; the audio-side `noteToFreq`/`isActive` are untouched), no undo
-shape change (the master flag's recorded step is unchanged; a refused arm records
-no step, exactly like the library refusal).
+- `src/core/SessionTuningMtsEsp.cpp` (`setMtsMaster`): arming checks the current
+  table FIRST (before the library probe) and refuses holed tables naming the
+  unmapped count/first key, writing nothing; the publish result is honoured.
+- `publishToMtsEsp()` (returns bool): a failed publish over unmapped keys
+  deregisters the master and clears `m_masterEnabled`, so armed implies the
+  current table is the published one — covering every `commit()` caller.
+- Reporting: `unmapped_keys` / `mts_unmapped_keys` in `mtsEspJson()` /
+  `fullState()`, declared in the `mts.get_state` and `mts.master_set` result
+  schemas (`src/core/ControlCommandsMts.cpp`). Header contracts in
+  `include/SessionTuning.h`.
+
+Round 2:
+
+- Undo/redo restore the master flag: `tableMutation()` in
+  `src/core/ControlCommandsMts.cpp` now takes `masterBefore` (each of the five
+  callers — `mts.load_scale`, `mts.load_keymap`, `mts.set_tuning` both shapes,
+  `mts.set_note`, `mts.reset` — captures `mtsMasterEnabled()` beside its
+  before-state) and captures `masterAfter` after the write; the undo closure
+  re-applies `setMtsMaster(masterBefore)` after restoring table + Scale/Keymap
+  metadata, and the redo closure re-applies `setMtsMaster(masterAfter)`.
+  Undoing a holed load therefore re-arms and republishes the restored whole
+  table; redoing it reproduces the disarmed state. Still ONE undo step per
+  mutation (the step merely also restores the flag the mutation's publish
+  side-effect changed).
+- Controllable-backend test seam: in `LMMS_TESTING` builds only,
+  `SessionTuning::mtsEspLibraryPresent()` (`src/core/SessionTuningMtsEsp.cpp`)
+  honours the `ZENE_TEST_MTS_ESP_PRESENT` environment variable (non-empty
+  forces present, `"0"` forces absent) before the cached probe. Production
+  builds are untouched; the seam adds no symbol the test compiles against, so
+  the test still builds and runs (and fails) against the reverted product.
+
+No new control command, no audio-thread change (publication/state code is
+control-thread only, same callers as before; `noteToFreq`/`isActive` untouched).
 
 ## Regression test
 
-`tests/src/core/SessionTuningTest.cpp`: new slot `masterSetRefusesTableWithUnmappedKeys`
-(+ `holedFrequencies()` helper, 440 Hz except key 60 = 0). It writes a holed table,
-then asserts: direct `setMtsMaster(true)` refuses naming "unmapped" and leaves the
-flag down; `mts.master_set` refuses (`Refused`, no undo step) with the same wording;
-`mts.get_state` reports `mts_unmapped_keys == 1` and `mts_master == false`; then a
-whole table restores the pre-existing behaviour (library refusal here — this box has
-no `/usr/local/lib/libMTS.so`; armed success where installed, including the
-holed-load-while-armed auto-disarm asserted in the installed-library branch,
-following the existing test's branch-on-presence pattern).
+`tests/src/core/SessionTuningTest.cpp`, slot
+`masterSetRefusesTableWithUnmappedKeys` (rewritten in round 2; helpers
+`holedFrequencies()`, `ForcedMtsEspPresence` RAII env guard, `masterArmed()`,
+`unmappedKeyCount()`). With presence forced, every transition runs on this
+host — no library-present branch:
+1. whole table written, `mts.master_set` arms (`mts_master == true`, 0 unmapped);
+2. holed table loaded via `mts.set_tuning` -> master down, 1 unmapped;
+3. `control.undo` -> whole table back AND master armed again;
+4. `control.redo` -> holed table back AND master down again;
+5. direct `setMtsMaster(true)` over the holed table refuses naming "unmapped".
+Then reset + disarm cleanup. RED (round-2 test, round-1 product): EXIT=8 at the
+seam assertion (presence not forceable). Isolated undo proof (seam kept, only
+the `ControlCommandsMts.cpp` undo capture reverted): EXIT=8 at
+`'masterArmed()' returned FALSE. (undoing the holed load restored the table but
+not the master publication...)` — arm and holed-disarm assertions pass first, so
+the armed transition genuinely executes. GREEN: EXIT=0; whole
+`ctest -R SessionTuning` family EXIT=0.
 
-RED (test + no product change): `ctest -R SessionTuningTest` EXIT=8 —
-`FAIL! SessionTuningTest::masterSetRefusesTableWithUnmappedKeys()
-'error.contains(QStringLiteral("unmapped"))' returned FALSE` (pre-fix error named
-only the missing library; on a libMTS.so box the pre-fix arm succeeds outright).
-GREEN: EXIT=0. Whole `ctest -R SessionTuning` family (SessionTuningTest,
-SessionTuningPublicationTest, SessionTuningMenuTest) EXIT=0. The 4b revert/reapply
-proof (fix.patch removed -> EXIT=8, reapplied -> EXIT=0) is recorded below; logs in
-the run log folder (`test-1-red.log`, `test-6-without-fix.log`, `test-7-with-fix.log`).
-
-## Commands run (EXIT codes, unpiped)
+## Commands run (EXIT codes, unpiped; logs in the r2 log folder)
 
 - `cmake --build build --target SessionTuningTest -j4` (RED build) -> EXIT=0 (`build-1.log`)
-- `ctest -R SessionTuningTest --output-on-failure` from `build/tests` -> EXIT=8 (`test-1-red.log`)
-- `cmake --build build --target SessionTuningTest zene -j4` (GREEN build) -> EXIT=0 (`build-2.log`, `build-3.log`)
-- `ctest -R SessionTuningTest --output-on-failure` -> EXIT=8 first (`test-2-green.log`,
-  closed result schemas rejected the new field), then EXIT=0 after declaring
-  `mts_unmapped_keys` in the two result schemas (`test-3-green.log`)
-- `cmake --build build --target SessionTuningPublicationTest SessionTuningMenuTest -j4` -> EXIT=0 (`build-4.log`)
-- `ctest -R SessionTuning --output-on-failure` -> EXIT=0 (`test-5-family.log`)
-- 4b: `git diff -- include/SessionTuning.h src/core/SessionTuningMtsEsp.cpp src/core/ControlCommandsMts.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` -> EXIT=0;
-  rebuild -> EXIT=0 (`build-5-reverted.log`); `ctest -R SessionTuningTest` -> EXIT=8 (`test-6-without-fix.log`);
-  `git apply .../logs/fix.patch` -> EXIT=0; rebuild all four targets -> EXIT=0 (`build-6-restored.log`);
-  `ctest -R SessionTuningTest` -> EXIT=0 (`test-7-with-fix.log`)
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> EXIT=0 (`feature-check-1.log`): all 8 gates PASS, complexity/file-length "no new item in your files".
+- `ctest -R '^SessionTuningTest$' --output-on-failure` from `build/tests` -> EXIT=8 (`test-1-red.log`, seam assertion)
+- `cmake --build build --target SessionTuningTest zene -j4` -> EXIT=0 (`build-2.log`)
+- `ctest -R '^SessionTuningTest$' --output-on-failure` -> EXIT=0 (`test-2-green.log`)
+- `ctest -R SessionTuning --output-on-failure` -> EXIT=0 (`test-3-family.log`)
+- 4b: `git diff -- src/core/SessionTuningMtsEsp.cpp src/core/ControlCommandsMts.cpp > r2/logs/fix.patch && git apply -R r2/logs/fix.patch` -> EXIT=0;
+  rebuild -> EXIT=0 (`build-3-reverted.log`); `ctest -R '^SessionTuningTest$'` -> EXIT=8 (`test-4-without-fix.log`);
+  `git apply r2/logs/fix.patch` -> EXIT=0; rebuild -> EXIT=0 (`build-4-restored.log`);
+  `ctest -R '^SessionTuningTest$'` -> EXIT=0 (`test-5-with-fix.log`)
+- Isolated undo proof: `git diff -- src/core/ControlCommandsMts.cpp > r2/logs/fix-undo-only.patch && git apply -R ...` -> EXIT=0;
+  rebuild -> EXIT=0 (`build-5-undo-reverted.log`); `ctest -R '^SessionTuningTest$'` -> EXIT=8 (`test-6-undo-reverted.log`, undo-assertion failure);
+  `git apply .../fix-undo-only.patch` -> EXIT=0; rebuild all targets -> EXIT=0 (`build-6-final.log`);
+  `ctest -R SessionTuning` -> EXIT=0 (`test-7-family-final.log`)
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> EXIT=0 (`feature-check-1.log`): all 8 gates PASS.
 
 ## Self-check
 
-- Red/green proof: `test-6-without-fix.log` EXIT=8 vs `test-7-with-fix.log` EXIT=0,
-  both from `ctest -R SessionTuningTest` in `build/tests`; the only failing slot
-  without the fix is the new `masterSetRefusesTableWithUnmappedKeys`.
-- Determinism: the test uses no sleeps, wall-clock reads or threads. It injects the
-  holed table directly as values (440 Hz everywhere, key 60 = 0 via
-  `holedFrequencies()`) through synchronous control commands and asserts on their
-  immediate results and `mts.get_state` read-back.
-- Verdict is FIXED (not ALREADY-FIXED / FALSE-POSITIVE), so no not-real evidence
-  citation is owed; the pre-fix evidence is quoted at the top of this report.
-- Sibling commands in `src/core/ControlCommandsMts.cpp`, each checked against the fix:
-  `mts.get_state` — gains `mts_unmapped_keys` with its result schema updated, the
-  reporting surface for the refusal/disarm; `mts.master_set` — the refused arm
-  (typed `Refused`, no undo step, flag untouched, so a previously armed master
-  keeps the registration and the table it actually published);
-  `mts.load_scale`, `mts.load_keymap`, `mts.set_tuning`, `mts.set_note` — all end
-  in `commit()` -> `publishToMtsEsp()` (`src/core/SessionTuning.cpp:295`), so a
-  holed result now brings an armed master down through the one shared publish
-  path, and a whole result republishes as before; `mts.set_note` cannot itself
-  create a hole (it refuses frequency 0). `mts.reset` — installs the whole 12-TET
-  table, so an armed master republishes it and stays armed, unchanged. Undo
-  closures for table mutations replay through `setState()` -> `commit()`, so they
-  inherit the same publish-or-disarm behaviour with no closure changes.
-- No skip/xfail added anywhere; the installed-library assertions branch on
-  `SessionTuning::mtsEspLibraryPresent()` exactly like the pre-existing
-  `masterSetReportsItsOwnMtsEspState` slot, because this box has no libMTS.so
-  (`ls /usr/local/lib/libMTS.so` -> No such file, EXIT=2). The RED failure here is
-  the unmapped-wording assertion, which fails pre-fix in both library worlds.
-- Registration: all three product files were already listed in
-  `tests/fork-sources.txt` (`include/SessionTuning.h`, `src/core/ControlCommandsMts.cpp`,
-  `src/core/SessionTuningMtsEsp.cpp`); no new file was added, and the
-  `fork-sources` / `all-sources-reproduce` gates PASS.
-- Realtime: no audio-thread code touched; `publishToMtsEsp` and helpers run only on
-  the control thread (called from `commit()` and `setMtsMaster()`), same callers as
-  before. No new allocation/lock/log on the render path.
-- Undo/commands: no control command added or removed; `mts.master_set` args schema
-  unchanged (only the result schema gained the declared `mts_unmapped_keys`).
-  Refusals write nothing and record no undo step, as before.
-- Collateral: on this box (no library) behaviour is identical except the refusal
-  wording when the table has unmapped keys (unmapped named before the library);
-  whole-table arms, disarm idempotence and the repeated-arm no-step rule are
-  covered by the unchanged slots, all passing.
-- GUI: no file under `src/gui` changed, so no screenshot obligation arises; the
-  menu's `mts_master`-keyed checkbox/status text becomes truthful through the core
-  flag. The menu's generic refusal forward-line ("Install the MTS-ESP library...")
-  is still shown under a hole refusal — see Other findings.
+- Red/green proof: whole round-2 product diff reverted -> EXIT=8
+  (`test-4-without-fix.log`); restored -> EXIT=0 (`test-5-with-fix.log`). Stronger
+  isolation: seam kept, only the undo capture reverted -> EXIT=8 failing at the
+  undo-restores-master assertion after arm/disarm assertions pass
+  (`test-6-undo-reverted.log`). The only failing slot in every red run is
+  `masterSetRefusesTableWithUnmappedKeys`.
+- Determinism: no sleeps, wall-clock or threads. Injected values: the holed
+  table (440 Hz, key 60 = 0) and the forced-presence env seam
+  (`ZENE_TEST_MTS_ESP_PRESENT=1`, RAII-restored). All steps are synchronous
+  control commands with immediate read-back via `mts.get_state`.
+- Fix at the cause, complete: arm refusal and publish-disarm live in
+  `SessionTuningMtsEsp.cpp` (the one publish path every mutation funnels
+  through); undo/redo flag capture lives in the one shared `tableMutation()`
+  tail. Callers checked: `commit()` (all table writers incl. GUI feeds and
+  `setState` undo replays), `masterSet` command + its undo closures (unchanged,
+  still restore the flag for arm/disarm steps), `mtsEspJson()`/`fullState()`
+  consumers (Session Tuning menu reads `mts_master`/`mts_library`, both still
+  present and now truthful).
+- Sibling commands: `mts.get_state` (gains `mts_unmapped_keys`, schema declared);
+  `mts.master_set` (refusal writes nothing, no undo step, as before);
+  `mts.load_scale`/`mts.load_keymap`/`mts.set_tuning`/`mts.set_note`/`mts.reset`
+  all pass `masterBefore` and their undo/redo now also restores the flag —
+  `mts.set_note` cannot create a hole (refuses 0 Hz) and `mts.reset` installs a
+  whole table, so their master flag round-trips unchanged through undo/redo.
+- No collateral damage: internal table semantics unchanged (unmapped = silent
+  internally, as before); whole-table arm/disarm/repeated-arm behaviour covered
+  by the unchanged pre-existing slots, all passing; the env seam exists only in
+  `LMMS_TESTING` builds and is inert when unset. No saved-data format changed.
+- Registration: no new product file; both changed product files were already in
+  `tests/fork-sources.txt`; `fork-sources`/`all-sources-reproduce` gates PASS.
+- Realtime/undo/commands: nothing new on the audio thread; no command added;
+  undo remains one honest step per mutation (flag restoration is inside the
+  same recorded step, not a second step).
+- Verdict FIXED, so the ALREADY-FIXED/FALSE-POSITIVE citation item does not apply.
+- GUI: no `src/gui` file changed, so no screenshot obligation; the menu's
+  `mts_master`-keyed text/checkbox is now truthful via the core flag (round-1
+  note on its refusal forward-line remains under Other findings).
 
 ## Other findings
 
 - `src/gui/SessionTuningMenu.cpp:85`: the default refusal forward-line for
-  `mts.master_set` always advises installing the MTS-ESP library, which is wrong
-  advice for a hole refusal on a box that has the library (the box's full reason,
-  naming the unmapped keys, is shown above it). Not fixed here: distinguishing the
-  two refusals in the menu needs a GUI change whose armed state is unreachable on
-  this box (the menu disables the master item entirely when the library is absent,
-  `SessionTuningMenu.cpp:146`), so it could not be honestly screenshot-verified.
+  `mts.master_set` always advises installing the MTS-ESP library, which is
+  wrong advice for a hole refusal on a box that has the library (the full
+  reason, naming unmapped keys, is shown above it). Not fixed here: the armed
+  state behind that refusal is unreachable through the menu on a library-less
+  box (the menu disables the master item, `SessionTuningMenu.cpp:146`), so a
+  GUI change could not be honestly screenshot-verified in this environment.
