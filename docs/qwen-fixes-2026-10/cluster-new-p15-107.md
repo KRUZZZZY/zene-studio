@@ -84,6 +84,9 @@ product file and no header change.
   `playNoteImpl` gained nothing - no allocation, lock, logging or wait on the
   audio thread; no undo state is involved.
 - Gates: feature_check.py EXIT=0, RESULT: PASS, saved in logs/feature-check.log.
+- ALREADY-FIXED/FALSE-POSITIVE evidence: not applicable; the verdict is FIXED (REAL),
+  shown by the unguarded `getGUI()`-only condition at Mallets.cpp:688 before the fix
+  and the `UnattendedRun.h:44-51` contract it violated.
 
 ## Other findings
 
