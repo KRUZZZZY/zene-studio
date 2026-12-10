@@ -233,6 +233,39 @@ private slots:
 		centre->close();
 	}
 
+	//! gui-1202: the Access topic names the route by the words the release note, README and the
+	//! help centre give it - "accessibility feedback" - and that text is the anchor to the
+	//! accessibility report form, so the manual's Find reaches the form the driver looked for
+	//! (findInManual is what the find field's Enter runs, src/gui/HelpCenter.cpp:165).
+	void theAccessTopicLinksTheAccessibilityFeedbackForm()
+	{
+		HelpCenter* centre = HelpCenter::showHelp(QStringLiteral("access"), false);
+		QVERIFY(centre != nullptr);
+		QVERIFY2(centre->findInManual(QStringLiteral("accessibility feedback")),
+			"the manual's Find does not reach 'accessibility feedback' in the Access topic");
+		centre->close();
+		QFile manual(ConfigManager::inst()->dataDir() + QStringLiteral("manual/index.html"));
+		QVERIFY(manual.open(QIODevice::ReadOnly));
+		QTextDocument page;
+		page.setHtml(QString::fromUtf8(manual.readAll()));
+		const QString url = QStringLiteral("https://github.com/KRUZZZZY/zene-studio/issues/new?template=accessibility-report.yml");
+		bool paragraphSeen = false;
+		bool linkSeen = false;
+		for (QTextBlock block = page.begin(); block.isValid(); block = block.next())
+		{
+			if (!block.text().contains(QStringLiteral("Reporting an accessibility blocker"))) { continue; }
+			paragraphSeen = true;
+			for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+			{
+				const QTextFragment piece = it.fragment();
+				if (!piece.text().contains(QStringLiteral("accessibility feedback"))) { continue; }
+				linkSeen = piece.charFormat().isAnchor() && piece.charFormat().anchorHref() == url;
+			}
+		}
+		QVERIFY2(paragraphSeen, "the manual has no 'Reporting an accessibility blocker' paragraph");
+		QVERIFY2(linkSeen, "the accessibility feedback form is not a link to the accessibility report form");
+	}
+
 	//! Q050-323: the manual has a searchable task-indexed quick start, each task links to its
 	//! area reference and to registered commands and installed tours, and Find reaches them.
 	void theQuickStartIsSearchableAndReachesEveryArea()
