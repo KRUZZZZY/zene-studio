@@ -3509,6 +3509,7 @@ tests/src/gui/ClipWaveformEditTest.cpp
 tests/src/gui/ClipWaveformOutlineTest.cpp
 tests/src/gui/CollabPanelTest.cpp
 tests/src/gui/CommandFormTest.cpp
+tests/src/gui/CommandPaletteFocusTest.cpp
 tests/src/gui/CommandPaletteTest.cpp
 tests/src/gui/ControlCommandsMacrosTest.cpp
 tests/src/gui/ControlCommandsSaveVersionTest.cpp
