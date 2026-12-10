@@ -247,6 +247,89 @@ private slots:
 
 		tracker.resetAll();
 	}
+
+	//! Cluster 4861: a device whose client has died is still CONFIGURED
+	//! separate-process - the plugin reports "separate-process-exited", a
+	//! liveness sub-state of the separate mode, not the in-process mode. So
+	//! oop.set_mode must report mode_before/mode_after (and the transaction's
+	//! recorded fallback) as separate-process for such a device: reporting
+	//! in-process would tell the caller the device already runs in-process
+	//! and that "restoring" it means staying there.
+	void modeBeforeOfAnExitedSeparateDeviceIsSeparateProcess()
+	{
+		std::unique_ptr<InstrumentTrack> track;
+		const QString unavailable = loadZynClientOrSkipReason(&track);
+		QVERIFY2(unavailable.isEmpty(), qPrintable(unavailable));
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		HostTracker& tracker = HostTracker::instance();
+		tracker.resetAll();
+
+		const QJsonObject address{
+			{QStringLiteral("target"), control::trackIdOf(track.get())},
+			{QStringLiteral("plugin"), QStringLiteral("inst")}};
+
+		// Host it out of process: the normal transition, in-process first.
+		const ControlResult hosted = setModeResult(registry, address,
+			QStringLiteral("separate-process"));
+		QVERIFY2(hosted.ok, qPrintable(hosted.errorMessage));
+		QCOMPARE(hosted.result.value(QStringLiteral("mode_before")).toString(),
+			QStringLiteral("in-process"));
+		QCOMPARE(hosted.result.value(QStringLiteral("mode_after")).toString(),
+			QStringLiteral("separate-process"));
+		QCOMPARE(hosted.result.value(QStringLiteral("changed")).toBool(), true);
+		QTRY_VERIFY_WITH_TIMEOUT(liveClientPid(registry, address) > 0, 15000);
+		const qint64 pid = liveClientPid(registry, address);
+
+		// Kill the client: the plugin now reports separate-process-exited and
+		// the slot resolves to client-exited, but the configured mode has not
+		// moved - nobody asked for in-process.
+		killAndCount(registry, address, pid, 1);
+		QTRY_VERIFY_WITH_TIMEOUT(hostingField(registry, address, QStringLiteral("plugin_reports"))
+			== QStringLiteral("separate-process-exited"), 15000);
+		QCOMPARE(hostingField(registry, address, QStringLiteral("state")),
+			QStringLiteral("client-exited"));
+
+		// Asking for separate-process again changes nothing (the mode is
+		// already separate, only the client is gone - restarting it is
+		// oop.restart's verb), and both reported modes must say so.
+		const ControlResult again = setModeResult(registry, address,
+			QStringLiteral("separate-process"));
+		QVERIFY2(again.ok, qPrintable(again.errorMessage));
+		QCOMPARE(again.result.value(QStringLiteral("mode_before")).toString(),
+			QStringLiteral("separate-process"));
+		QCOMPARE(again.result.value(QStringLiteral("mode_after")).toString(),
+			QStringLiteral("separate-process"));
+		QCOMPARE(again.result.value(QStringLiteral("changed")).toBool(), false);
+
+		// Switching to in-process is a real change FROM separate: the
+		// transaction must record separate-process as the mode to fall
+		// back to, in its before-block and in the mechanism sentence.
+		const ControlResult switched = setModeResult(registry, address,
+			QStringLiteral("in-process"));
+		QVERIFY2(switched.ok, qPrintable(switched.errorMessage));
+		QCOMPARE(switched.result.value(QStringLiteral("mode_before")).toString(),
+			QStringLiteral("separate-process"));
+		QCOMPARE(switched.result.value(QStringLiteral("mode_after")).toString(),
+			QStringLiteral("in-process"));
+		QCOMPARE(switched.result.value(QStringLiteral("changed")).toBool(), true);
+		QCOMPARE(switched.result.value(QStringLiteral("hosting")).toObject()
+				.value(QStringLiteral("plugin_reports")).toString(),
+			QStringLiteral("in-process"));
+		// The handler's __transaction block is a private side channel the
+		// dispatch drops from the reply (finishResult); the record it feeds
+		// is the one a caller reads back through control.transactions.
+		const ControlRegistry::Transaction* tx = registry->lastTransaction();
+		QVERIFY2(tx != nullptr, "oop.set_mode recorded no transaction record");
+		QCOMPARE(tx->command, QStringLiteral("oop.set_mode"));
+		QCOMPARE(tx->before.value(QStringLiteral("mode")).toString(),
+			QStringLiteral("separate-process"));
+		QVERIFY2(tx->mechanism.contains(QStringLiteral("\"separate-process\"")),
+			qPrintable(QStringLiteral("the fallback does not name separate-process: ")
+				+ tx->mechanism));
+
+		tracker.resetAll();
+	}
 #endif
 
 private:
@@ -291,6 +374,16 @@ private:
 			QVERIFY2(next != 0 && next != pid, "the restart did not produce a new client pid");
 			pid = next;
 		}
+	}
+
+	//! oop.set_mode for the addressed device, through the surface.
+	ControlResult setModeResult(ControlRegistry* registry, const QJsonObject& address,
+		const QString& mode)
+	{
+		return registry->invoke(QStringLiteral("oop.set_mode"), QJsonObject{
+			{QStringLiteral("target"), address.value(QStringLiteral("target")).toString()},
+			{QStringLiteral("plugin"), QStringLiteral("inst")},
+			{QStringLiteral("mode"), mode}});
 	}
 
 	//! Empty when the closed loop can run; otherwise the QSKIP the case makes.
