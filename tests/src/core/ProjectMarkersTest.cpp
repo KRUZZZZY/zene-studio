@@ -438,6 +438,52 @@ private slots:
 		QCOMPARE(run(QStringLiteral("marker.jump"), {{QStringLiteral("direction"), QStringLiteral("next")}}).errorKind, ControlErrorKind::NotFound);
 	}
 
+	//! find/next/previous hand out a pointer INTO the marker list, and the jump
+	//! runs a seek before it serializes it: seeking emits positionJumped
+	//! synchronously, and a listener may edit the list (the same hazard
+	//! MarkerActions guards against by copying before it runs a marker action).
+	//! The reply must describe the marker the jump CHOSE, and the listener's
+	//! edit must stand afterwards.
+	void jumpReportsTheMarkerItChoseWhenSeekingEditsTheList()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		// Added directly, not through marker.add: that command's undo step keeps
+		// copies of the list alive, so the edit below would detach the vector and
+		// leave the pointer reading the old storage - a use-after-free that only a
+		// sanitizer sees. Unshared, the edit happens in place and the aliasing is
+		// visible in the reply.
+		const int number = ProjectMarkers::instance().add(192, QStringLiteral("Chosen"), QString());
+		QVERIFY(number >= 0);
+		const QString id = QStringLiteral("mk-%1").arg(number);
+
+		bool edited = false;
+		const auto editDuringSeek = [&] {
+			if (edited) { return; }
+			const Marker* found = ProjectMarkers::instance().find(number);
+			if (found == nullptr) { return; }
+			Marker changed = *found;
+			changed.name = QStringLiteral("Edited");
+			ProjectMarkers::instance().replace(number, changed);
+			edited = true;
+		};
+		// transport.seek moves the active timeline and, when the transport is
+		// stopped, the Song timeline too: listen to both.
+		const auto noneConnection = QObject::connect(&song->getTimeline(Song::PlayMode::None),
+			&Timeline::positionJumped, editDuringSeek);
+		const auto songConnection = QObject::connect(&song->getTimeline(Song::PlayMode::Song),
+			&Timeline::positionJumped, editDuringSeek);
+
+		const ControlResult jumped = run(QStringLiteral("marker.jump"), {{QStringLiteral("marker"), id}});
+		QObject::disconnect(noneConnection);
+		QObject::disconnect(songConnection);
+
+		QVERIFY2(jumped.ok, qPrintable(jumped.errorMessage));
+		QVERIFY2(edited, "the seek never reached the marker edit, so this test proves nothing");
+		QCOMPARE(jumped.result.value(QStringLiteral("name")).toString(), QStringLiteral("Chosen"));
+		QCOMPARE(ProjectMarkers::instance().find(number)->name, QStringLiteral("Edited"));
+	}
+
 	void markersRoundTripThroughTheProjectFile()
 	{
 		QTemporaryDir dir;
