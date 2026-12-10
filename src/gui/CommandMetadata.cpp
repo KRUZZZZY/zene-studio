@@ -169,6 +169,28 @@ const QHash<QString, const char*>& descriptionWordings()
 			"so nothing has to be recalled from elsewhere. A load that does not fit is refused with its reason. "
 			"Adding an effect is one undo step; replacing an instrument may not be undone, and its parameter "
 			"values go with it.")},
+		// gui-1201-session-c-midi-clock-source-menus-t03: the Sync menu's two clock forms. Their registry text names
+		// midi.device_list, clock.get_state and control.undo, points at docs/KNOWN-LIMITATIONS.md and says the
+		// wire's invalid_args and the audio thread; a musician reads the port, the tempo, the lock and the undo.
+		{QStringLiteral("clock.slave_set"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Follow the MIDI clock of another device or program instead of keeping your own time. The tempo is "
+			"measured over one quarter note of clock pulses and, with tempo following on, written to the project once "
+			"it has left the dead band. With no clock arriving, nothing locks: the tempo and the transport stay "
+			"as they are, and the clock status reads not locked. The source port is the input to follow, named as "
+			"the Clock Source list in the Edit menu's MIDI Clock submenu names it; clock from any other port is "
+			"ignored and counted, and choosing a different source forgets the measurement. An empty source port "
+			"follows a clock from wherever it arrives, which is the only choice for an input that cannot say "
+			"which port a byte came from. A name too long to hold is refused, not shortened. The drift bound is "
+			"how far one pulse may stray from the average and still count as locked. Undo restores these "
+			"settings, but not the tempo the follower has already written. Start, Stop, Continue and Song "
+			"Position messages are counted and shown in the clock status; the transport does not yet follow "
+			"them.")},
+		{QStringLiteral("clock.master_set"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Send this project's MIDI clock to another device or program: 24 clock pulses to the quarter note, "
+			"with Start, Stop, Continue and a Song Position whenever the transport starts, stops or moves. The "
+			"port is the output to send to, named as the device list names it; an empty port keeps the current "
+			"one. Turning it on without a MIDI output to send through is refused with its reason, rather than "
+			"reporting a success that sends nothing. Undo restores both the on or off setting and the port.")},
 		// gui-1201-session-a-layer-rack-zones-t04: the zone list's Edit... form. Its registry text routes through
 		// two command ids ('rack.layer_zone_remove then rack.layer_zone_add') and a zone-<n> id, and ends on the
 		// ProjectJournal; a musician editing a zone reads the ranges, the place in the list and the undo instead.
