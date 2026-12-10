@@ -1640,6 +1640,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/BrowserTagMenuTest.cpp
 	# 0.5.0 L11 (Q050-133): a browser file drag carries a text/uri-list URL beside its StringPair payload.
 	src/gui/BrowserDragUrlTest.cpp
+	# cluster gui-1202-session-c-sfz-player-instrument-b01: a double click on an instrument browser
+	# row loads its instrument on a new track instead of starting a drag.
+	src/gui/PluginBrowserRowTest.cpp
 	# File search results queued for an older query are ignored by the current browser search.
 	src/gui/FileSearchJobTest.cpp
 	# cluster new-p21-165: a file browser tree destroyed with a preview playing stops it, and a tree
@@ -3434,6 +3437,18 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
+	# cluster gui-1202-session-c-sfz-player-instrument-b01: the regression double-clicks the row the
+	# instrument browser shows, so this build's real instrument module has to exist beside the test
+	# binary and be on the plug-in search path before the browser scans (the pattern AudioEditingTest
+	# and the mastering sequence tests use). The module and the host's own symbols are both needed:
+	# a plug-in MODULE resolves the host core's symbols from the process that loads it.
+	if(LMMS_TEST_NAME STREQUAL "PluginBrowserRowTest" AND TARGET tripleoscillator)
+		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
+		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
+	endif()
+
 	# Q050-283.2: track.set_role loads a real instrument (tripleoscillator) into the neutral row.
 	if(LMMS_TEST_NAME STREQUAL "HybridTrackInstrumentRoleTest" OR LMMS_TEST_NAME STREQUAL "HybridTrackRoleGuiTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
@@ -4702,6 +4717,7 @@ set_tests_properties(ArticulationMapEditorTest PROPERTIES ENVIRONMENT "QT_QPA_PL
 set_tests_properties(ExternalMidiDeviceTest ExternalDeviceCardTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserTagMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserDragUrlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PluginBrowserRowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileSearchJobTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileBrowserPreviewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VisibilitySetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
