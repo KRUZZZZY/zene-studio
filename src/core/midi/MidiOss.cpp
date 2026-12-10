@@ -29,6 +29,7 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <chrono>
 #include <cstdlib>
 #include <fcntl.h>
@@ -43,6 +44,7 @@
 extern "C" ssize_t zeneOssDeviceWrite( int, const void*, std::size_t );
 extern "C" int zeneOssDeviceClose( int );
 extern "C" int zeneOssDevicePoll( struct pollfd*, nfds_t, int );
+extern "C" ssize_t zeneOssPipeWrite( int, const void*, std::size_t );
 
 namespace lmms
 {
@@ -62,6 +64,14 @@ struct MidiOss::OutputWriter
 	int fd = -1;
 	int readFd = -1;
 	std::promise<void> finished;
+	//! Output bytes never delivered: refused by sendByte() (pipe full or a failed
+	//! pipe write) or read by the writer but never taken by the device. Producers
+	//! (possibly the audio thread) only ever increment it on the refusal path, so
+	//! it must stay lock-free; the writer increments it for its own losses.
+	std::atomic<std::uint64_t> dropped{0};
+
+	static_assert( std::atomic<std::uint64_t>::is_always_lock_free,
+		"sendByte() must never take a lock for the refused-byte count" );
 };
 
 
@@ -198,7 +208,35 @@ void MidiOss::sendByte( const unsigned char c )
 		return;
 	}
 
-	[[maybe_unused]] const ssize_t queued = ::write( m_outPipe[1], &c, 1 );
+	// The pipe's write end is non-blocking (openOutputPipe()), so this never waits
+	// for space - the caller may be the audio thread. A write interrupted by a
+	// signal wrote nothing and the same byte is retried at once; any other failure
+	// (EAGAIN when the pipe is full, or a dead pipe) refuses the byte and counts
+	// it, as the full bounded queues of MidiAlsaRaw/MidiSndio count theirs. No
+	// allocation, lock or log on this path.
+	while( true )
+	{
+		const ssize_t queued = zeneOssPipeWrite( m_outPipe[1], &c, 1 );
+		if( queued == 1 )
+		{
+			return;
+		}
+		if( queued < 0 && errno == EINTR )
+		{
+			continue;
+		}
+		if( m_output )
+		{
+			m_output->dropped.fetch_add( 1, std::memory_order_relaxed );
+		}
+		return;
+	}
+}
+
+
+std::uint64_t MidiOss::outputQueueOverflowCount() const noexcept
+{
+	return m_output ? m_output->dropped.load( std::memory_order_relaxed ) : 0;
 }
 
 
@@ -217,6 +255,11 @@ extern "C" __attribute__((weak)) int zeneOssDevicePoll( struct pollfd* fds, nfds
 extern "C" __attribute__((weak)) int zeneOssDeviceClose( int fd )
 {
 	return ::close( fd );
+}
+
+extern "C" __attribute__((weak)) ssize_t zeneOssPipeWrite( int fd, const void* buf, size_t size )
+{
+	return ::write( fd, buf, size );
 }
 
 //! The only thread that writes to the device, so a blocking write() here cannot hold up the caller.
@@ -243,6 +286,11 @@ void MidiOss::runWriter( std::shared_ptr<OutputWriter> out )
 				{
 					continue;
 				}
+				// The device never took the rest of this batch: count it as
+				// undelivered instead of discarding it silently.
+				out->dropped.fetch_add(
+					static_cast<std::uint64_t>( static_cast<size_t>( n ) - done ),
+					std::memory_order_relaxed );
 				break;
 			}
 			done += static_cast<size_t>( written );
