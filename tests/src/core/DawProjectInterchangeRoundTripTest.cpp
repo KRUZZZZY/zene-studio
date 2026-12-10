@@ -2224,7 +2224,45 @@ void outOfRangeNoteFieldsAreRefused()
 				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
 				"<Transport><Tempo value=\"120\"/></Transport>"
 				"<Arrangement><TempoAutomation timeUnit=\"beats\"><RealPoint time=\"-1\" value=\"130\"/>"
-				"</TempoAutomation></Arrangement></Project>")}
+				"</TempoAutomation></Arrangement></Project>")},
+			{QStringLiteral("negative clip duration"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"0\" duration=\"-1\"><Notes>"
+				"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")},
+			{QStringLiteral("negative clip playStart"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"0\" duration=\"4\" playStart=\"-1\"><Notes>"
+				"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")},
+			{QStringLiteral("negative note duration"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"0\" duration=\"4\"><Notes>"
+				"<Note time=\"0\" duration=\"-1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")},
+			{QStringLiteral("negative metre map-point time"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Arrangement><TimeSignatureAutomation timeUnit=\"beats\">"
+				"<TimeSignaturePoint time=\"-1\" numerator=\"3\" denominator=\"4\"/>"
+				"</TimeSignatureAutomation></Arrangement></Project>")},
+			{QStringLiteral("tiny negative clip time"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"-0.001\" duration=\"4\"><Notes>"
+				"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")}
 		};
 
 		for (const auto& [description, xml] : fixtures)
