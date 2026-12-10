@@ -94,7 +94,8 @@ from the worktree root, ctest from `build/tests`, never piped.
 | Related families build | `cmake --build build --target ReversibilityContractTest VersionedSaveDialogTest UndoHistoryPanelTest` | 0 | `build-10-related.log` |
 | Related families test | `ctest -R 'ReversibilityContractTest\|VersionedSaveDialogTest\|UndoHistoryPanelTest' --output-on-failure` | 0 | `test-9-related.log` - 3/3 passed |
 | Gates | `python3 .../feature_check.py <worktree>` | 0 | `gate-1-feature-check.log` - RESULT: PASS (fork-sources, all-sources, no-upstream-regression, namespace, no-tautology, doc-figures, complexity, file-length) |
-| Completion check (pre-commit) | `python3 .../submit_check.py <worktree> new-p8-60` | 1 | `submit-check-1.log` - only the expected nothing-committed/report-missing FAILs; rerun after commit as `submit-check-2.log` |
+| Completion check (pre-commit) | `python3 .../submit_check.py <worktree> new-p8-60` | 1 | `submit-check-1.log` - only the expected nothing-committed/report-missing FAILs |
+| Completion check (post-commit) | `python3 .../submit_check.py <worktree> new-p8-60` | 0 | `submit-check-2.log` - PASS, RESULT: PASS - submit; final rerun after adding the app.* sibling answer: `submit-check-3.log` |
 
 Registration: `src/gui/ControlCommandsShell.cpp` is already listed in `tests/fork-sources.txt:2402`
 and the test file was already registered; no list file changed (fork-sources gate PASS).
@@ -136,6 +137,17 @@ and the test file was already registered; no list file changed (fork-sources gat
   For the record, the pre-existing declaration that made this partial rather than wholly missing
   is the row at `src/core/ControlReversibilityTableShell.cpp:64` and the synthesis at
   `src/core/ControlRegistry.cpp:623`; both are cited above with the measured gap they left.
+- ? Sibling commands in the command files you changed: app.about, app.ask, app.help,
+  app.online_help, app.task_cancel, app.tasks, app.tour, app.tours, app.update_check_get,
+  app.update_check_run, app.update_check_set, app.version, app.whats_new. Each is consistent
+  because none is affected: the product diff is a single hunk inside `registerSaveVersion`'s
+  handler (`src/gui/ControlCommandsShell.cpp:476`, verified with `git show` - one hunk, no other
+  function touched). In this file `app.about` (`:159`, shows the About dialog) and
+  `app.online_help` (`:178`, opens the browser) are non-mutating interface verbs with their own
+  handlers and unchanged reversibility rows (`ControlReversibilityTableShell.cpp:147`); the rest
+  of the `app.*` group is registered outside this file (e.g. `app.update_check_*` in
+  `src/core/ControlCommandsUpdateCheck.cpp`) and untouched. No ids, schemas, descriptions or
+  rows changed, which `ReversibilityContractTest` passing (`test-9-related.log`) confirms.
 
 ## Other findings
 
