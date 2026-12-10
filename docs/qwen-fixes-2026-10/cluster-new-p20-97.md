@@ -52,21 +52,36 @@ only one whose mask includes POLLERR|POLLHUP on *every* supported dispatcher
 ## Regression tests (`tests/src/core/PluginEditorHostTest.cpp`)
 
 - `outOfBandDataIsNotReportedAsError` — RED proof: sends one OOB byte to an
-  Error-only watched socketpair; pre-fix the Exception notifier fired
-  (POLLPRI) and Error was delivered.
+  Error-only watched TCP loopback socket; pre-fix the Exception notifier
+  fired (POLLPRI) and Error was delivered.
 - `aHangupReportsErrorToAnErrorOnlyWatcher` — contract guard: unread normal
   data must not report Error, peer close must.
+- `changingErrorOnlyWatchToReadRestoresNotifications` — round-3 guard: after
+  an Error-only watch suspends on pending data, `modifyFd(Read)` must
+  re-enable the shared notifier and deliver the byte as Read.
 
 No sleeps-as-assertions: readiness is awaited with QTRY_VERIFY_WITH_TIMEOUT;
 the fixed qWait windows only give a level-triggered notifier its chance to
 (false-)fire.
 
-Round 2 (rejection addressed): the external check counted the two new slots'
-Windows `QSKIP` guards as added skips and sent the work back. Both slots are
+Round 2 (rejection addressed): the external check counted the new slots'
+Windows `QSKIP` guards as added skips and sent the work back. The slots are
 now compiled out on Windows instead (whole-slot `#ifndef Q_OS_WIN`, case left
 out per the brief — no skip macro anywhere in the new code); the two
-pre-existing QSKIPs in the file's older slots are untouched base code. The
-test bodies are byte-identical, so the RED/GREEN evidence below stands.
+pre-existing QSKIPs in the file's older slots are untouched base code.
+
+Round 3 (QA regressions addressed): QA found (a) changing a suspended
+Error-only watch to Read left the shared notifier disabled, losing readable
+callbacks — `syncErrorWake`'s timer-removal branch now re-enables
+`notifiers[0]` (null-guarded); and (b) the AF_UNIX urgent fixture is rejected
+by macOS (`EOPNOTSUPP` for PRUS_OOB) — the fixture is now loopback TCP
+(socket/bind/listen/getsockname/connect/accept) with all QVERIFY steps and
+the MSG_OOB assertions kept at full strength. QA's correction commit
+`d8648749e9` was recovered by hand-apply (cherry-pick is blocked in this
+lane): the added code lines match QA's diff exactly (32/32, verified by
+script); two explanatory comments were added. TCP probe evidence: urgent
+data sets only POLLPRI (`poll events=POLLIN → revents=0`), the Exception
+notifier fires for it, and the byte remains readable via `recv(MSG_OOB)`.
 
 ## Commands and EXIT codes (logs in the run log folder)
 
@@ -102,13 +117,33 @@ Round 2 (skip removal only; logs in `new-p20-97.r2/logs`):
 - Gates: `python3 .../feature_check.py <worktree>` EXIT=0, all 8 PASS
   (`feature-check-1.log`).
 
+Round 3 (logs in `new-p20-97.r3/logs`):
+- Recovery: `git cat-file -t d8648749e9` EXIT=0 (object reachable);
+  `git cherry-pick d8648749e9` EXIT=97 (lane guard) → hand-applied;
+  code-line comparison vs QA diff: MATCH 32/32.
+- GREEN: build EXIT=0; `ctest -R PluginEditorHostTest` EXIT=0 (`test-green-3.log`);
+  verbose run `Totals: 8 passed, 0 failed, 0 skipped` (`test-verbose-1.log`).
+- Reconfiguration RED: revert only the round-3 product line
+  (`git apply -R fix-r3.patch` EXIT=0) → rebuild EXIT=0 → ctest EXIT=8,
+  `changingErrorOnlyWatchToReadRestoresNotifications` FAIL at line 104
+  (`test-red1-1.log`); re-applied EXIT=0 → GREEN again.
+- Full RED: `git diff 8e48d6bd35 -- <product files> > fix-full.patch` EXIT=0;
+  `git apply -R` EXIT=0 → rebuild EXIT=0 → `outOfBandDataIsNotReportedAsError`
+  FAIL at line 160 (binary EXIT=1, `test-redfull-1.log` — the reconfiguration
+  case is green there by design: base code never suspends, nothing to lose);
+  `git apply` EXIT=0 → rebuild EXIT=0 → ctest EXIT=0 (`test-green-3.log`).
+- Main binary: `cmake --build build --target zene -j4` EXIT=0 (`build-zene-1.log`).
+- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, all 8 PASS
+  (`feature-check-1.log`).
+
 ## Self-check
 
-- Regression fails without fix / passes with it: round 2 re-proof —
-  `git apply -R fix.patch` then rebuild+ctest EXIT=8 (`test-red-1.log`,
-  OOB reported as Error); `git apply fix.patch` then rebuild+ctest EXIT=0
-  (`test-green-2.log`). Round 1 showed the same cycle (`test-redcheck-2.log` /
-  `test-green-6.log`).
+- Regression fails without fix / passes with it: round 3 —
+  full product revert vs base: OOB case FAIL (`test-redfull-1.log`, binary
+  EXIT=1); round-3-line-only revert: reconfiguration case FAIL (ctest
+  EXIT=8, `test-red1-1.log`); with fix: ctest EXIT=0 (`test-green-3.log`).
+  Rounds 1–2 showed the same OOB cycle (`test-redcheck-2.log` /
+  `test-green-6.log`, r2 `test-red-1.log` / `test-green-2.log`).
 - Deterministic, no wall-clock races: the seam is the real level-triggered Qt
   notifier itself — conditions (hangup by closing the writer, one OOB byte)
   are established synchronously before the loop runs; readiness is awaited
@@ -117,15 +152,17 @@ Round 2 (skip removal only; logs in `new-p20-97.r2/logs`):
   its chance to (false-)fire. No sleeps decide the outcome. No skip or
   expected-failure macro was added (round-2 fix above).
 - Completion-check FAILs: none — `submit_check.py` EXIT=0 RESULT: PASS
-  (round-1 `submit-check-1.log`, round-2 `submit-check-2.log`); its ASK
-  items are answered in this section.
+  (round-1 `submit-check-1.log`, round-2 `submit-check-2.log`, round-3
+  `submit-check-1.log` in `new-p20-97.r3/logs`); its ASK items are answered
+  in this section.
 - "REAL verdict backed by code/contract": Exception-notifier/POLLPRI evidence
   and CLAP header cited above; hangup gap on Qt5/pre-6.9-glib cited from
   qtbase source/diff (URL: https://github.com/qt/qtbase — qeventdispatcherglib.cpp,
   commit 4ba106b38f).
-- Regression fails without fix / passes with it: EXIT=8 vs EXIT=0, logs cited.
 - Cause complete, siblings checked: VST3 (Read-only) and CLAP (all bits)
   adapters inspected; non-Unix documented fallback; no other `Error` users.
+  Round-3 sibling found by QA and fixed: the Error-only suspension's
+  re-enable on reconfiguration (`syncErrorWake` timer-removal branch).
 - No collateral: Read/Write/timer paths unchanged (existing tests pass);
   no saved-data format touched; no new limits.
 - Realtime/undo/commands: main-thread only; no new allocation on audio
@@ -138,6 +175,8 @@ Round 2 (skip removal only; logs in `new-p20-97.r2/logs`):
 - Unverified: Qt 5 / Windows / macOS builds cannot run on this box; the fix
   relies on the documented, source-cited invariant that Read notifiers carry
   POLLERR|POLLHUP on all Unix dispatchers (verified in Qt 5 and Qt 6 source).
+  The TCP urgent fixture is portable (macOS rejects AF_UNIX MSG_OOB) but was
+  only executed on Linux here.
   TSan does not run locally; the shared-notifier suspension is main-thread
   only, no cross-thread state added.
 

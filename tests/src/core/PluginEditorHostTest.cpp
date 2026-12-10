@@ -32,6 +32,7 @@
 #include <QtGlobal>
 
 #ifndef Q_OS_WIN
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -87,6 +88,25 @@ private slots:
 	//! POSIX-only case, compiled out on Windows (no skip: the case simply does
 	//! not exist there, like the rest of the fd half of this host).
 #ifndef Q_OS_WIN
+	//! new-p20-97 (QA regression): switching a suspended Error-only watch to
+	//! Read must re-enable the shared notifier - the pending byte, unread while
+	//! only errors were watched for, must be delivered as Read.
+	void changingErrorOnlyWatchToReadRestoresNotifications()
+	{
+		int fds[2] = {-1, -1};
+		QVERIFY(::pipe(fds) == 0);
+		PluginEditorHost host;
+		unsigned seen = 0;
+		QVERIFY(host.registerFd(fds[0], PluginEditorHost::Error, [&](int, unsigned flags) { seen |= flags; }));
+		QCOMPARE(::write(fds[1], "x", 1), ssize_t{1});
+		QTest::qWait(50);
+		QVERIFY(host.modifyFd(fds[0], PluginEditorHost::Read));
+		QTRY_VERIFY_WITH_TIMEOUT((seen & PluginEditorHost::Read) != 0, 500);
+		QVERIFY(host.unregisterFd(fds[0]));
+		::close(fds[0]);
+		::close(fds[1]);
+	}
+
 	void aHangupReportsErrorToAnErrorOnlyWatcher()
 	{
 		int fds[2] = {-1, -1};
@@ -113,8 +133,24 @@ private slots:
 	//! Exception condition, which is POLLPRI: urgent data fires it.)
 	void outOfBandDataIsNotReportedAsError()
 	{
+		// Loopback TCP, not an AF_UNIX pair: macOS rejects MSG_OOB on
+		// Unix-domain sockets (EOPNOTSUPP), TCP urgent data is portable.
+		const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+		QVERIFY(listener >= 0);
+		sockaddr_in address{};
+		address.sin_family = AF_INET;
+		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		QVERIFY(::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+		QVERIFY(::listen(listener, 1) == 0);
+		socklen_t length = sizeof(address);
+		QVERIFY(::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length) == 0);
 		int sv[2] = {-1, -1};
-		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+		sv[1] = ::socket(AF_INET, SOCK_STREAM, 0);
+		QVERIFY(sv[1] >= 0);
+		QVERIFY(::connect(sv[1], reinterpret_cast<sockaddr*>(&address), length) == 0);
+		sv[0] = ::accept(listener, nullptr, nullptr);
+		QVERIFY(sv[0] >= 0);
+		::close(listener);
 		PluginEditorHost host;
 		unsigned errorSeen = 0;
 		QVERIFY(host.registerFd(sv[0], PluginEditorHost::Error, [&](int, unsigned flags) { errorSeen |= flags; }));

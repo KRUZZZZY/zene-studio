@@ -172,6 +172,10 @@ void PluginEditorHost::syncErrorWake(int fd, FdEntry& entry)
 	{
 		entry.errorCheck->stop();
 		entry.errorCheck.release()->deleteLater();
+		// The reconfiguration removed the only reason the shared notifier was
+		// suspended (Error-only data spin guard): wake it so the new flags -
+		// e.g. a fresh Read watch over already-pending data - fire at once.
+		if (entry.notifiers[0] != nullptr) { entry.notifiers[0]->setEnabled(true); }
 	}
 #else
 	(void)fd;
