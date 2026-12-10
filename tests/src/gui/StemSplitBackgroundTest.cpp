@@ -124,10 +124,15 @@ class StemSplitBackgroundTest : public QObject
 	Q_OBJECT
 
 	QTemporaryDir m_dir;
+	//! An EMPTY stem-model directory: the readiness cases turn on the model being absent, not on a stub.
+	QTemporaryDir m_noModel;
 	QTimer m_boxes;
 	std::atomic<bool> m_entered{false};
 	std::atomic<bool> m_release{false};
 	std::atomic<std::thread::id> m_writer{};
+	//! 0 before the readiness cases, 1 during the first, 2 from the second on (see
+	//! prepareBackendForLaterCases: only the LAST of them may give the process a model again).
+	int m_readinessStage = 0;
 
 	//! A long clip that came from no file: two minutes of stereo, 42 MB to write.
 	SampleClip* longInMemoryClip()
@@ -162,10 +167,76 @@ class StemSplitBackgroundTest : public QObject
 		QTRY_VERIFY_WITH_TIMEOUT(progressDialog() == nullptr, 60000);
 	}
 
+	/*! Puts the stem store in front of an EMPTY model directory for its lifetime, and puts back
+	 *  whatever the build had afterwards - so a readiness case cannot leak "no model" into the
+	 *  cases that run a real job, and an early return cannot leave the environment changed. */
+	struct EmptyModelStore
+	{
+		QByteArray savedModel = qgetenv("LMMS_STEM_MODEL");
+		QByteArray savedDir = qgetenv("LMMS_STEM_MODEL_DIR");
+		QByteArray savedOffline = qgetenv("LMMS_STEM_OFFLINE");
+
+		EmptyModelStore(const QString& directory, const char* offline)
+		{
+			qunsetenv("LMMS_STEM_MODEL");
+			qputenv("LMMS_STEM_MODEL_DIR", QFile::encodeName(directory));
+			qputenv("LMMS_STEM_OFFLINE", offline);
+		}
+
+		~EmptyModelStore()
+		{
+			restore("LMMS_STEM_MODEL", savedModel);
+			restore("LMMS_STEM_MODEL_DIR", savedDir);
+			restore("LMMS_STEM_OFFLINE", savedOffline);
+		}
+
+		static void restore(const char* name, const QByteArray& value)
+		{
+			if (value.isEmpty()) { qunsetenv(name); return; }
+			qputenv(name, value);
+		}
+	};
+
+	//! A clip whose audio lives in memory on its own sample track: nothing to decode, nothing to resolve.
+	SampleClip* shortClip()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		auto* clip = track == nullptr ? nullptr : dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		if (clip == nullptr) { return nullptr; }
+		clip->setSampleBuffer(std::make_shared<const SampleBuffer>(
+			std::vector<SampleFrame>(4096, SampleFrame(0.25f, -0.25f)), StemModelSampleRate));
+		return clip;
+	}
+
+	int stemJobCount() const
+	{
+		return run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt();
+	}
+
+	/*! The readiness cases run against an empty model directory, and the surface builds its
+	 *  separator on first use, which fixes the model file path for the life of the process
+	 *  (src/core/OnnxRuntimeStemSeparator.cpp:191-194 takes StemModelStore::defaultModelPath()).
+	 *  The cases that follow run real jobs, so from then on the committed stub stands at the
+	 *  path the separator holds. */
+	void prepareBackendForLaterCases()
+	{
+		if (m_readinessStage < 2) { return; }
+		const QString installed = QDir(m_noModel.path()).filePath(QStringLiteral("htdemucs-fp16.onnx"));
+		if (!QFile::exists(installed)
+			&& !QFile::copy(QStringLiteral(LMMS_TEST_DATA_DIR) + QStringLiteral("/stub-4stem-linear.onnx"),
+				installed))
+		{
+			qWarning("the stub model could not be placed at %s", qPrintable(installed));
+			return;
+		}
+		qputenv("LMMS_STEM_MODEL", QFile::encodeName(installed));
+	}
+
 private slots:
 	void initTestCase()
 	{
 		QVERIFY(m_dir.isValid());
+		QVERIFY(m_noModel.isValid());
 		qputenv("TMPDIR", m_dir.path().toLocal8Bit());
 		qputenv("LMMS_STEM_MODEL", QFile::encodeName(QStringLiteral(LMMS_TEST_DATA_DIR) + QStringLiteral("/stub-4stem-linear.onnx")));
 		qputenv("LMMS_STEM_OFFLINE", "1");
@@ -190,7 +261,63 @@ private slots:
 		m_release.store(true);
 		QThreadPool::globalInstance()->waitForDone(60000);
 		QCoreApplication::processEvents();
+		prepareBackendForLaterCases();
 		QVERIFY2(s_messages.isEmpty(), qPrintable(s_messages.join(QStringLiteral(" | "))));
+	}
+
+	/*! gui-1203: the model is absent and no fetch is allowed (LMMS_STEM_OFFLINE - the state the UX
+	 *  sweep's harness creates at tests/control_socket_harness.py:248). The clip action EXPLAINS the
+	 *  missing model in the engine's own words and starts no job. That refusal is the documented
+	 *  contract (docs/KNOWN-LIMITATIONS.md:1874-1881), not a defect: a change that hides the
+	 *  explanation, or starts a job in this state, fails here.
+	 *
+	 *  Declared before the cases that run a job because a SUCCESSFUL backend probe is remembered
+	 *  for the process (src/core/ControlStemSupport.cpp:151-160). */
+	void offlineActionExplainsTheMissingModelAndStartsNoJob()
+	{
+		m_readinessStage = 1;
+		const EmptyModelStore emptyModel(m_noModel.path(), "1");
+		const QJsonObject state = run(QStringLiteral("stem.get_state")).result;
+		QCOMPARE(state.value(QStringLiteral("available")).toBool(), false);
+		QCOMPARE(state.value(QStringLiteral("fetch_on_first_use")).toBool(), false);
+		const QString reason = state.value(QStringLiteral("error")).toString();
+		QVERIFY2(!reason.isEmpty(), "the surface called itself unavailable and gave no reason");
+		SampleClip* clip = shortClip();
+		QVERIFY(clip != nullptr);
+		const int before = stemJobCount();
+
+		gui::StemSplitController::instance()->splitClipToStems(clip, QStringLiteral("standard"));
+
+		const QString said = s_messages.join(QLatin1Char('\n'));
+		QVERIFY2(said.contains(QStringLiteral("Stem separation is not ready.")), qPrintable(said));
+		QVERIFY2(said.contains(reason), qPrintable(said));
+		QCOMPARE(stemJobCount(), before);
+		s_messages.clear();
+	}
+
+	/*! gui-1203: the same clip, the same click, an empty model directory - but a fetch IS allowed,
+	 *  which is what a stock build (no LMMS_STEM_OFFLINE) gives a user. The action ASKS to download
+	 *  the pinned model instead of refusing, and an answer that is not Yes starts nothing. A change
+	 *  that drops this branch - telling a user who could download that separation is impossible -
+	 *  fails here. */
+	void fetchableActionAsksToDownloadInsteadOfRefusing()
+	{
+		m_readinessStage = 2;
+		const EmptyModelStore emptyModel(m_noModel.path(), "0");
+		const QJsonObject state = run(QStringLiteral("stem.get_state")).result;
+		QCOMPARE(state.value(QStringLiteral("available")).toBool(), false);
+		QCOMPARE(state.value(QStringLiteral("fetch_on_first_use")).toBool(), true);
+		SampleClip* clip = shortClip();
+		QVERIFY(clip != nullptr);
+		const int before = stemJobCount();
+
+		gui::StemSplitController::instance()->splitClipToStems(clip, QStringLiteral("standard"));
+
+		const QString said = s_messages.join(QLatin1Char('\n'));
+		QVERIFY2(said.contains(QStringLiteral("htdemucs-fp16")), qPrintable(said));
+		QVERIFY2(said.contains(QStringLiteral("Download it now from")), qPrintable(said));
+		QCOMPARE(stemJobCount(), before);
+		s_messages.clear();
 	}
 
 	//! No decoder runs on the caller for a source the header probe cannot open: a .ds is accepted unread, garbage refused.
