@@ -102,11 +102,14 @@ private slots:
 		std::unique_ptr<LinkPeerTransport> probe(createLinkUdpTransport(nullptr));
 		probe->start();
 		const LinkPeerTransport::LoopbackProbe measured = probe->loopbackProbe();
+		// Read BEFORE stop(): stop() replaces the reason with its own idle text
+		// ("not started"), and the skip below has to name what was measured here.
+		const QString measuredReason = probe->reason();
 		probe->stop();
 		m_multicastReason = measured.delivered ? QString()
 			: QStringLiteral("this host did not deliver a multicast datagram on 224.76.78.75:20808 "
 				"between two sockets (attempted=%1, elapsed_ms=%2, bound_ms=%3): %4")
-				.arg(measured.attempted).arg(measured.elapsedMs).arg(measured.boundMs).arg(probe->reason());
+				.arg(measured.attempted).arg(measured.elapsedMs).arg(measured.boundMs).arg(measuredReason);
 	}
 
 	//! The pin is the one README.lmms records, and the library is in this build.
@@ -121,6 +124,7 @@ private slots:
 	//! Two participants discover each other and form ONE session.
 	void twoParticipantsFormOneSession()
 	{
+		if (skipWhenMulticastCannotRun()) { return; }
 		joinBoth();
 		// At least one: a Link application elsewhere on the network is a legitimate
 		// member of the same session, so the count is a lower bound, never exact.
@@ -132,6 +136,7 @@ private slots:
 	//! one way, the audio-thread commit the other.
 	void tempoTravelsBothWays()
 	{
+		if (skipWhenMulticastCannotRun()) { return; }
 		joinBoth();
 		m_a->appSetTempo(133.5);
 		QVERIFY2(waitFor([this] { return sameTempo(m_b->appCapture(Quantum).tempo, 133.5); }, PropagationTimeoutMs),
@@ -147,6 +152,7 @@ private slots:
 	//! Both sides read the same phase at the same host time: the shared beat grid.
 	void phaseIsSharedAtTheSameHostTime()
 	{
+		if (skipWhenMulticastCannotRun()) { return; }
 		joinBoth();
 		// Let the clock offset estimate settle after the tempo changes above.
 		QTest::qWait(300);
@@ -163,6 +169,7 @@ private slots:
 	//! of one reaches the other, and so does the stop.
 	void startStopTravelsWhenShared()
 	{
+		if (skipWhenMulticastCannotRun()) { return; }
 		joinBoth();
 		m_a->enableStartStopSync(true);
 		m_b->enableStartStopSync(true);
@@ -183,6 +190,7 @@ private slots:
 	 *  eighth period, allocate nothing on this thread. */
 	void audioPeriodDoesNotAllocate()
 	{
+		if (skipWhenMulticastCannotRun()) { return; }
 		joinBoth();
 		m_b->resetHostTimeFilter();
 		const std::int64_t base = m_b->clockMicros();
@@ -208,11 +216,26 @@ private slots:
 	}
 
 private:
-	//! Both participants enabled and in one session, or a skip that names the
-	//! measurement that made discovery impossible on this host.
+	/*! True when this test has to stop before it touches a participant: this host
+	 *  measured that a multicast datagram does not cross it, and the skip naming
+	 *  that measurement is now in the log. A helper cannot skip for its caller -
+	 *  QSKIP is documented for a test function only and ends in a plain `return`
+	 *  (qtestcase.h:45), so written in joinBoth() it returned from the HELPER
+	 *  while the TEST ran on with m_a/m_b null and the next line dereferenced one
+	 *  (SIGSEGV in numPeers() at base 050). QTest::qSkip is the function QSKIP
+	 *  expands to (qtestcase.h:291-295); returning true here is what ends the
+	 *  test, at its call site. */
+	bool skipWhenMulticastCannotRun()
+	{
+		if (m_multicastReason.isEmpty()) { return false; }
+		QTest::qSkip(qPrintable(m_multicastReason), __FILE__, __LINE__);
+		return true;
+	}
+
+	//! Both participants enabled and in one session, or a failed join assertion.
+	//! Every caller asks skipWhenMulticastCannotRun() first.
 	void joinBoth()
 	{
-		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }
 		if (!m_a)
 		{
 			m_a = std::make_unique<AbletonLinkSession>(120.0);
