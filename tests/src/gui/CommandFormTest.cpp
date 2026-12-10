@@ -266,6 +266,26 @@ QStringList wireTermsOf(const CommandForm* form)
 	return found;
 }
 
+//! The control-API terms a MIDI clock form still shows (cluster gui-1201-session-c, UX T03): the id at its foot or
+//! in a label, and in its instructions a dotted command id, a documentation path, a wire error kind, a code span
+//! or a snake_case word. Empty for a form that reads as prose.
+QStringList clockWireTermsOf(const CommandForm* form, const QString& id)
+{
+	QStringList found;
+	if (!footnoteOf(form).isEmpty()) { found.append(QStringLiteral("the foot shows '%1'").arg(footnoteOf(form))); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(id)) { found.append(label->text()); }
+	}
+	const QString about = aboutOf(form);
+	for (const char* term : {"clock.", "midi.", "control.", "docs/", ".md", "invalid_args", "audio thread", "`"})
+	{
+		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
+	}
+	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
+	return found;
+}
+
 //! The product's Window menu, installed the way the shell installs it (WorkspaceMenus.cpp installWorkspaceMenus, run
 //! over a bar that already holds the Help menu it goes before), or nullptr when it did not appear.
 QMenu* workspaceWindowMenu(QMenuBar* bar)
@@ -1166,6 +1186,47 @@ private slots:
 			QVERIFY2(form->grab().save(shot), qPrintable(shot));
 		}
 		form->close();
+	}
+
+	//! cluster gui-1201-session-c (UX T03): Project tools > Sync > Follow MIDI Clock... (and its sibling Send MIDI
+	//! Clock...) are a person's dialogs. The entry names the command in words, so the form leaves the raw id off its
+	//! foot (gui-1129's contract), and its instructions carry no command id, documentation path or wire term. The
+	//! registry keeps its own text for control.commands_list and MCP, where those terms are the point.
+	void theSyncClockFormsReadInWordsWithoutTheWireTerms()
+	{
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		const QList<QStringList> entries{{QStringLiteral("Follow MIDI Clock..."), QStringLiteral("clock.slave_set")},
+			{QStringLiteral("Send MIDI Clock..."), QStringLiteral("clock.master_set")}};
+		QStringList problems;
+		for (const QStringList& entry : entries)
+		{
+			QAction* action = menuAction(&menu, {QStringLiteral("Sync"), entry.at(0)});
+			QVERIFY2(action != nullptr, qPrintable(entry.at(0)));
+			QCOMPARE(action->property("controlCommand").toString(), entry.at(1));
+			QVERIFY2(action->isEnabled(), "the command the entry runs is not registered");
+			// The command's own documentation still names the route it takes.
+			const ControlCommand* command = ControlRegistry::instance()->command(entry.at(1));
+			QVERIFY(command != nullptr);
+			QVERIFY2(command->description.contains(QStringLiteral("midi.device_list")) ||
+				command->description.contains(QStringLiteral("clock.get_state")), qPrintable(command->description));
+			CommandForm* form = formOpenedBy(action);
+			QVERIFY2(form != nullptr, qPrintable(entry.at(0)));
+			for (const QString& term : clockWireTermsOf(form, entry.at(1)))
+			{
+				problems.append(QStringLiteral("%1: %2").arg(entry.at(0), term));
+			}
+			QVERIFY2(aboutOf(form).contains(QStringLiteral("clock"), Qt::CaseInsensitive), qPrintable(aboutOf(form)));
+			// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+			const QString shot = qEnvironmentVariable("ZENE_SYNC_CLOCK_FORM_SHOT");
+			if (!shot.isEmpty())
+			{
+				form->resize(560, 560);
+				QVERIFY2(form->grab().save(QStringLiteral("%1-%2.png").arg(shot, entry.at(1))), qPrintable(shot));
+			}
+			form->close();
+		}
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" | "))));
 	}
 
 	//! cluster gui-1129 (UX T04), the class rather than the three strings: every command the launcher's
