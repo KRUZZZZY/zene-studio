@@ -280,6 +280,62 @@ private slots:
 		QCOMPARE( refused.patternId, -1 );
 	}
 
+	//! A content install refused by the full fixed table is counted as dropped,
+	//! exactly like a Follow plan or a press with no free entry: enqueueing
+	//! succeeds (the 256-command queue is not the bound), the refusal happens
+	//! when the audio thread installs, and only then is the count visible.
+	//! Re-publishing a known cell and publishing an empty one need no new
+	//! entry and are not drops; freeing an entry lets the refused cell in.
+	void aRefusedContentInstallIsCountedAsDropped()
+	{
+		SessionScheduler scheduler;
+		constexpr int expectedCapacity = int( SessionSlotContentTable::Capacity );
+		for( int i = 0; i < expectedCapacity; ++i )
+		{
+			QVERIFY( scheduler.publishSlotContent( i, 0, 4, 0 ) );
+			if( ( i + 1 ) % 64 == 0 )
+			{
+				scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+			}
+		}
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 0 ) );
+
+		// One distinct cell too many: the enqueue succeeds, the install is
+		// refused, and the refusal is counted where it happens.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity, 0, 4, 0 ) );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+
+		// Re-publishing a known cell replaces it in place: no entry needed,
+		// no drop, and the new content is what plays.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity - 1, 0, 9, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+		QVERIFY( scheduler.requestLaunch( expectedCapacity - 1, 0,
+			LaunchMode::Trigger, LaunchQuantisation::None ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( expectedCapacity - 1 ).patternId, 9 );
+
+		// An empty unknown cell takes no entry, so a full table does not
+		// refuse it either.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity + 72, 0, -1, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+
+		// Giving an entry back frees the table: the cell refused above now
+		// installs, still with no further drop.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity - 1, 0, -1, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity, 0, 4, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+		QVERIFY( scheduler.requestLaunch( expectedCapacity, 0,
+			LaunchMode::Trigger, LaunchQuantisation::None ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( expectedCapacity ).patternId, 4 );
+	}
+
 	/*! A cell with NOTHING to render does not take an entry of the fixed table.
 	 *  The model publishes every cell of the grid, an empty one included, and the
 	 *  table holds 128 entries: a grid one cell wider than that filled the whole
