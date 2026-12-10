@@ -55,6 +55,15 @@ protected:
 	void apply(const TestItem&) override {}
 };
 
+// The forgetful derived surface: no destructor override, no close() call. The base
+// destructor alone must stop the timer and release the port.
+class ForgetfulSurface : public MidiSurfaceInput<TestItem>
+{
+protected:
+	bool decode(const MidiEvent&, TestItem*) override { return false; }
+	void apply(const TestItem&) override {}
+};
+
 //! An engine and a ready agent surface for one slot, torn down on every exit path a QVERIFY takes.
 struct EngineForOneSlot
 {
@@ -97,6 +106,44 @@ private slots:
 		Engine::destroy();
 		QVERIFY(Engine::audioEngine() == nullptr);
 		QVERIFY(!surface->subscribed());
+	}
+
+	// A derived surface that forgets close() in its destructor: the base destructor must
+	// still stop the timer and release the port, instead of leaving both to the order in
+	// which the base members are destroyed. The probe runs while the port itself is being
+	// destroyed (MidiPort::~MidiPort sets its models false, which emits modeChanged):
+	// closed by the base destructor, the surface already reports closed at that point;
+	// left to member destruction, it still reports open while its port dies.
+	void baseDestructorReleasesPortWhenDerivedForgetsToClose()
+	{
+		Engine::init(true);
+		MidiClient* client = Engine::audioEngine()->midiClient();
+		QVector<MidiPort*> knownBefore;
+		for (const MidiReconnectAssignment& assignment : client->reconnect().assignments())
+		{
+			knownBefore.append(assignment.port);
+		}
+		auto* surface = new ForgetfulSurface;
+		surface->open(QStringLiteral("Test"), QStringLiteral("Probe:in"), QString());
+		MidiPort* port = nullptr;
+		for (const MidiReconnectAssignment& assignment : client->reconnect().assignments())
+		{
+			if (!knownBefore.contains(assignment.port)) { port = assignment.port; }
+		}
+		bool probed = false;
+		bool openWhilePortDied = true;
+		if (port != nullptr)
+		{
+			connect(port, &MidiPort::modeChanged, this, [&] {
+				probed = true;
+				openWhilePortDied = surface->isOpen();
+			});
+		}
+		delete surface;
+		Engine::destroy();
+		QVERIFY(port != nullptr);
+		QVERIFY(probed);
+		QVERIFY(!openWhilePortDied);
 	}
 
 	// No Engine::init(): the engine pointer is null, as it is before startup.
