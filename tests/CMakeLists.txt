@@ -2947,6 +2947,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
 	target_compile_definitions(${LMMS_TEST_NAME} PRIVATE LMMS_TESTING)
+	# cluster 5012 round 2: on Linux the stale-socket race test also injects
+	# at the product's first unlink() via --wrap, test-side only, so the
+	# interleaving can be driven even with the product seam reversed away.
+	if(LMMS_TEST_NAME STREQUAL "ControlServerStaleSocketRaceTest" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE ZENE_STALE_RACE_WRAP_UNLINK)
+		target_link_options(${LMMS_TEST_NAME} PRIVATE "LINKER:--wrap=unlink")
+	endif()
 	if(LMMS_TEST_NAME STREQUAL "ControlRenderOutputPathTest" OR LMMS_TEST_NAME STREQUAL "LinkAudioStreamTest"
 		OR LMMS_TEST_NAME STREQUAL "ControlOscServerTest" OR LMMS_TEST_NAME STREQUAL "ControllerScriptTest")
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

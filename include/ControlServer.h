@@ -126,15 +126,27 @@ public:
 	void close();
 
 #ifdef LMMS_TESTING
-	//! Test seam (cluster 5012): invoked by listen() after the socket path has
-	//! been classified stale and before that stale socket is removed, so a
-	//! test can deterministically replace the path in exactly the window a
-	//! concurrent starter's bind lands in. Shipping builds have no seam.
-	using StaleSocketRemovalTestHook = void (*)(void*);
+	//! Test seam (cluster 5012): invoked by listen() at two points of stale
+	//! removal, so a test can deterministically replace the path in exactly
+	//! the windows a concurrent starter's bind lands in: stage 0 after the
+	//! path was classified stale, stage 1 after the classified stale socket
+	//! passed its final identity/liveness check, immediately before it is
+	//! unlinked. Shipping builds have no seam.
+	using StaleSocketRemovalTestHook = void (*)(void* context, int stage);
 	static void setStaleSocketRemovalTestHook(StaleSocketRemovalTestHook hook, void* context)
 	{
 		s_staleSocketRemovalTestContext.store(context, std::memory_order_relaxed);
 		s_staleSocketRemovalTestHook.store(hook, std::memory_order_release);
+	}
+	//! Fires the installed seam for \p stage (0/1 above); public only so the
+	//! stale-removal helper in ControlServerSocket.cpp can reach stage 1.
+	static void notifyStaleSocketRemovalTestHook(bool unlinkStale, int stage)
+	{
+		if (!unlinkStale) { return; }
+		if (const auto hook = s_staleSocketRemovalTestHook.load(std::memory_order_acquire))
+		{
+			hook(s_staleSocketRemovalTestContext.load(std::memory_order_relaxed), stage);
+		}
 	}
 #endif
 
@@ -312,14 +324,6 @@ private:
 #ifdef LMMS_TESTING
 	static std::atomic<StaleSocketRemovalTestHook> s_staleSocketRemovalTestHook;
 	static std::atomic<void*> s_staleSocketRemovalTestContext;
-	static void notifyStaleSocketRemovalTestHook(bool unlinkStale)
-	{
-		if (!unlinkStale) { return; }
-		if (const auto hook = s_staleSocketRemovalTestHook.load(std::memory_order_acquire))
-		{
-			hook(s_staleSocketRemovalTestContext.load(std::memory_order_relaxed));
-		}
-	}
 #endif
 	QHash<int, Client> m_clients;
 	QTimer* m_clientSweep = nullptr;

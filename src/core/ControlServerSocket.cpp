@@ -31,6 +31,7 @@
 
 #include "ControlServer.h"
 
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 
@@ -243,39 +244,123 @@ bool isClassifiedSocket(const struct stat& info, quint64 device, quint64 inode)
 		&& static_cast<quint64>(info.st_ino) == inode;
 }
 
-//! Unlink the stale socket at \p nativePath ONLY while it is still the
-//! (device, inode) classified stale AND still has no live listener (the same
-//! liveness probe classification used, repeated here so a socket that
-//! started listening since is not removed either). Anything else at the
-//! path - a live socket bound by the instance that won the start-up race, a
-//! regular file put there since - is Changed: the caller refuses and touches
-//! nothing. Absent (the stale file already gone) needs no unlink, and the
-//! bind() that follows arbitrates between concurrent binders atomically.
-StaleRemoval removeStaleSocketIfUnchanged(const char* nativePath, quint64 device, quint64 inode, QString* problem)
+void setStaleProblem(QString* problem, const QString& message)
+{
+	if (problem) { *problem = message; }
+}
+
+//! The "the path changed" refusal every Changed outcome below reports.
+QString stalePathChangedProblem()
+{
+	return QStringLiteral("the control socket path changed while this instance was "
+		"starting: the stale socket it classified was replaced, so what is there "
+		"now will not be unlinked or bound over");
+}
+
+//! True when nothing is at \p nativePath.
+bool pathIsAbsent(const char* nativePath)
 {
 	struct stat info;
-	if (::lstat(nativePath, &info) != 0)
+	return ::lstat(nativePath, &info) != 0 && errno == ENOENT;
+}
+
+//! A claim pathname in the same directory as \p nativePath (so the rename
+//! stays on one filesystem), absent when generated: the socket's directory
+//! plus a short pid-and-counter component, independent of the socket's own
+//! basename length. Empty when \p nativePath has no directory part.
+QByteArray staleClaimCandidate(const QByteArray& nativePath)
+{
+	static std::atomic<unsigned long long> counter{0};
+	const int slash = nativePath.lastIndexOf('/');
+	if (slash < 0) { return {}; }
+	const unsigned long long attempt = counter.fetch_add(1, std::memory_order_relaxed);
+	return nativePath.left(slash + 1) + ".zstale."
+		+ QByteArray::number(static_cast<long long>(::getpid())) + "."
+		+ QByteArray::number(static_cast<long long>(attempt));
+}
+
+//! The first absent claim candidate for \p nativePath, in \p claimPath.
+bool freshStaleClaimPath(const QByteArray& nativePath, QByteArray* claimPath)
+{
+	for (int attempt = 0; attempt < 8; ++attempt)
 	{
-		if (errno == ENOENT) { return StaleRemoval::Absent; }
-		if (problem) { *problem = QString::fromLocal8Bit(std::strerror(errno)); }
+		const QByteArray candidate = staleClaimCandidate(nativePath);
+		if (candidate.isEmpty()) { return false; }
+		if (pathIsAbsent(candidate.constData())) { *claimPath = candidate; return true; }
+	}
+	return false;
+}
+
+//! Put the claimed entry back at \p nativePath after a mismatch, without
+//! ever overwriting whatever now holds the path: link() fails rather than
+//! replacing an occupant, and only our own claim name is unlinked after a
+//! successful link. Where link() refuses the inode outright, fall back to
+//! renaming back only while the path is still free. False leaves the entry
+//! at its claim name (preserved, unreachable by the socket path — the
+//! triple-race case where a third binder took the path during the claim).
+bool restoreClaimedEntry(const QByteArray& claimPath, const char* nativePath)
+{
+	if (::link(claimPath.constData(), nativePath) == 0)
+	{
+		::unlink(claimPath.constData());
+		return true;
+	}
+	if (errno == EEXIST) { return false; }
+	return pathIsAbsent(nativePath) && ::rename(claimPath.constData(), nativePath) == 0;
+}
+
+//! True when the claimed entry still is the classified stale socket AND
+//! still has no live listener (the classification probe, repeated through
+//! the claim pathname — the entry moved, the listener did not). A claim
+//! pathname too long for sockaddr_un cannot be probed by path; identity
+//! alone then decides (a different inode is still refused).
+bool claimedEntryIsUnchangedStale(const QByteArray& claimPath, quint64 device, quint64 inode)
+{
+	struct stat info;
+	if (::lstat(claimPath.constData(), &info) != 0) { return false; }
+	if (!isClassifiedSocket(info, device, inode)) { return false; }
+	if (claimPath.size() >= static_cast<int>(sizeof(sockaddr_un::sun_path))) { return true; }
+	return !socketHasLiveListener(claimPath.constData());
+}
+
+//! Atomically claim whatever is at \p nativePath, verify the claim, and
+//! remove it ONLY when it still is the (device, inode) classified stale
+//! with no live listener. The claim is rename(path, claimName) — one
+//! kernel operation moving the directory entry, so there is no
+//! check-then-unlink-by-name window: the entry checked is the entry under
+//! OUR unique claim name, and only that name is ever unlinked here. A
+//! replacement that won the start-up race before the claim is moved back
+//! (restoreClaimedEntry) and reported Changed; the caller then refuses and
+//! binds nothing. Absent (the stale file already gone) needs no removal,
+//! and the bind() that follows arbitrates between concurrent binders.
+StaleRemoval removeStaleSocketIfUnchanged(const char* nativePath, quint64 device, quint64 inode, QString* problem)
+{
+	const QByteArray pathBytes(nativePath);
+	QByteArray claimPath;
+	if (!freshStaleClaimPath(pathBytes, &claimPath))
+	{
+		setStaleProblem(problem, stalePathChangedProblem());
 		return StaleRemoval::Changed;
 	}
-	const bool unchangedStale = isClassifiedSocket(info, device, inode)
-		&& !socketHasLiveListener(nativePath);
-	if (!unchangedStale)
-	{
-		if (problem)
-		{
-			*problem = QStringLiteral("the control socket path changed while this instance was "
-				"starting: the stale socket it classified was replaced, so what is there "
-				"now will not be unlinked or bound over");
-		}
-		return StaleRemoval::Changed;
-	}
-	if (::unlink(nativePath) != 0)
+	if (::rename(nativePath, claimPath.constData()) != 0)
 	{
 		if (errno == ENOENT) { return StaleRemoval::Absent; }
-		if (problem) { *problem = QString::fromLocal8Bit(std::strerror(errno)); }
+		setStaleProblem(problem, QString::fromLocal8Bit(std::strerror(errno)));
+		return StaleRemoval::Changed;
+	}
+	if (!claimedEntryIsUnchangedStale(claimPath, device, inode))
+	{
+		restoreClaimedEntry(claimPath, nativePath);
+		setStaleProblem(problem, stalePathChangedProblem());
+		return StaleRemoval::Changed;
+	}
+#ifdef LMMS_TESTING
+	ControlServer::notifyStaleSocketRemovalTestHook(true, 1);
+#endif
+	if (::unlink(claimPath.constData()) != 0)
+	{
+		if (errno == ENOENT) { return StaleRemoval::Absent; }
+		setStaleProblem(problem, QString::fromLocal8Bit(std::strerror(errno)));
 		return StaleRemoval::Changed;
 	}
 	return StaleRemoval::Removed;
@@ -550,7 +635,7 @@ bool ControlServer::listen(const QString& path, QString* error)
 	// Cluster 5012 seam: between the stale classification above and the
 	// conditional removal in openBoundSocket(), a test may put a replacement
 	// at the path - the exact interleaving of two concurrent starters.
-	notifyStaleSocketRemovalTestHook(unlinkStale);
+	notifyStaleSocketRemovalTestHook(unlinkStale, 0);
 #endif
 
 	QString detail;

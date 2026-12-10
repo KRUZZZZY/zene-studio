@@ -22,19 +22,30 @@
  * instance's live socket and bound its own there, leaving the first
  * listening on a path nothing can reach.
  *
- * THE CONTRACT. Stale removal is conditional on the path still holding the
- * very (device, inode) that was classified stale. A different inode there -
- * live socket, regular file, anything - is refused typed `refused`, is not
- * unlinked, and is left exactly as it was. An unchanged stale socket is
- * still cleaned up and bound over (the ordinary crash-recovery path).
+ * THE CONTRACT. Stale removal is an atomic rename-claim: the entry at the
+ * path is moved to a unique claim name in the same directory, checked there
+ * (same (device, inode) as classified, still no live listener), and only
+ * that claim name is unlinked. A different inode there - live socket,
+ * regular file, anything, whenever it arrived - is restored and refused
+ * typed `refused`, never unlinked. An unchanged stale socket is still
+ * cleaned up and bound over (the ordinary crash-recovery path). A bare
+ * check-then-unlink-by-name is NOT the contract: it leaves the window
+ * between the final check and the unlink wide open to a replacement.
  *
- * DETERMINISM. The interleaving is injected through the LMMS_TESTING seam
- * ControlServer::setStaleSocketRemovalTestHook, which listen() invokes after
- * classification and before stale removal: the hook unlinks the stale socket
- * and puts the replacement at the path, synchronously on this thread. No
- * sleeps, no wall clock, no second process, no racing threads. Detection of
- * the seam fails closed (see StaleHookInstaller), so against a tree without
- * the seam this test fails at run time instead of failing to compile.
+ * DETERMINISM. Two synchronous injectors, both on this thread, no sleeps,
+ * no wall clock, no second process, no racing threads:
+ *   1. the LMMS_TESTING seam ControlServer::setStaleSocketRemovalTestHook —
+ *      stage 0 after classification, stage 1 after the final check passes,
+ *      immediately before the unlink;
+ *   2. on Linux, a --wrap=unlink interposer in this test binary (see
+ *      ZENE_STALE_RACE_WRAP_UNLINK in tests/CMakeLists.txt) that injects at
+ *      the first unlink() the product performs during listen(). It lives
+ *      entirely in the test, so it still injects when the product seam is
+ *      reversed away with the fix — the reversed-product run then fails on
+ *      the behaviour (listen() succeeding over the replacement), not on a
+ *      missing hook.
+ * listen() runs unconditionally in every slot: injection failure can never
+ * abort a slot before the product behaviour under test is exercised.
  */
 
 #include "ControlRegistry.h"
@@ -72,13 +83,16 @@ struct ReadyStateReset
 
 #if defined(Q_OS_UNIX)
 
-//! The seam has the one shape every hook in this file uses.
-using SwapHook = void (*)(void*);
+//! The seam has the one shape every hook in this file uses (context, stage).
+using SwapHook = void (*)(void*, int);
+
+void clearInjection();
 
 //! Installs the listen() seam when ControlServer exposes it (LMMS_TESTING).
-//! Against a tree without the seam - the unfixed one - install() reports
-//! false and the slot fails its QVERIFY2 at run time, instead of the test
-//! failing to compile in both states (the RemotePluginAudioPortsTest shape).
+//! install() returning false (tree without the seam) never aborts a slot:
+//! callers ignore the result and always run listen(), so a reversed-product
+//! run fails on the listen() outcome. Detection exists only so this file
+//! compiles both with and without the seam.
 template<typename T, typename = void>
 struct StaleHookInstaller
 {
@@ -97,10 +111,10 @@ struct StaleHookInstaller<T, std::void_t<decltype(T::setStaleSocketRemovalTestHo
 	static void clear() { T::setStaleSocketRemovalTestHook(nullptr, nullptr); }
 };
 
-//! Clears the seam however the slot leaves (QVERIFY returns on failure).
+//! Clears every injector however the slot leaves (QVERIFY returns on failure).
 struct HookClearer
 {
-	~HookClearer() { StaleHookInstaller<ControlServer>::clear(); }
+	~HookClearer() { clearInjection(); }
 };
 
 //! An fd closed on destruction: the replacement listener outlives listen().
@@ -132,7 +146,7 @@ struct TempSocketPath
 	}
 };
 
-//! What a seam hook leaves at the path, for the slot to assert on.
+//! What an injector leaves at the path, for the slot to assert on.
 struct SwapContext
 {
 	QByteArray nativePath;
@@ -140,6 +154,8 @@ struct SwapContext
 	quint64 liveDevice = 0;
 	quint64 liveInode = 0;
 	bool swapped = false;
+	int wantStage = 0;       //!< seam stage at which to inject (0 or 1)
+	int replacementKind = 0; //!< 0 = live listener, 1 = regular file
 };
 
 //! (device, inode) of the socket file at \p nativePath, or false.
@@ -189,20 +205,18 @@ bool bindListeningSocket(const QByteArray& nativePath, SwapContext* context)
 	return socketFileIdentity(nativePath, &context->liveDevice, &context->liveInode);
 }
 
-//! The seam, live case: the "first instance" unlinks the stale socket, binds
-//! its own there and listens - exactly the interleaving in the finding.
-void swapStaleForLiveListener(void* rawContext)
+//! The replacement, live case: the "first instance" unlinks the stale
+//! socket, binds its own there and listens - the interleaving in the finding.
+void performLiveSwap(SwapContext* context)
 {
-	auto* context = static_cast<SwapContext*>(rawContext);
 	::unlink(context->nativePath.constData());
 	context->swapped = bindListeningSocket(context->nativePath, context);
 }
 
-//! The seam, third-party case: the stale socket is replaced by a regular
-//! file carrying a payload the startup must not destroy.
-void swapStaleForRegularFile(void* rawContext)
+//! The replacement, third-party case: the stale socket is replaced by a
+//! regular file carrying a payload the startup must not destroy.
+void performFileSwap(SwapContext* context)
 {
-	auto* context = static_cast<SwapContext*>(rawContext);
 	const QByteArray payload("IMPORTANT PROJECT DATA\n");
 	::unlink(context->nativePath.constData());
 	const int fd = ::open(context->nativePath.constData(), O_CREAT | O_EXCL | O_WRONLY, 0644);
@@ -210,6 +224,64 @@ void swapStaleForRegularFile(void* rawContext)
 	const ssize_t written = ::write(fd, payload.constData(), static_cast<size_t>(payload.size()));
 	::close(fd);
 	context->swapped = written == static_cast<ssize_t>(payload.size());
+}
+
+void performSwap(SwapContext* context)
+{
+	if (context->swapped) { return; }
+	if (context->replacementKind == 1) { performFileSwap(context); }
+	else { performLiveSwap(context); }
+}
+
+//! The product seam: injects only at the stage the slot asked for.
+void seamHook(void* rawContext, int stage)
+{
+	auto* context = static_cast<SwapContext*>(rawContext);
+	if (stage == context->wantStage) { performSwap(context); }
+}
+
+#if defined(ZENE_STALE_RACE_WRAP_UNLINK)
+//! Linux test-binary interposer (see header comment): the first unlink()
+//! the product performs inside listen() first installs the replacement at
+//! the socket path, then forwards. Entirely test-side, so it injects even
+//! when the product seam was reversed away with the fix. In the fixed
+//! code the first unlink is unlink(claimName) after the claim check, so
+//! the replacement lands after the check — the check-to-unlink window.
+extern "C" int __real_unlink(const char* path);
+SwapContext* wrapContext = nullptr;
+bool wrapInjecting = false;
+
+void injectReplacementOnce()
+{
+	if (wrapContext == nullptr || wrapInjecting) { return; }
+	wrapInjecting = true;
+	performSwap(wrapContext);
+	wrapInjecting = false;
+}
+
+extern "C" int __wrap_unlink(const char* path)
+{
+	injectReplacementOnce();
+	return __real_unlink(path);
+}
+#endif
+
+//! Arm every available injector for \p context. Never fails a slot: the
+//! seam install result is deliberately ignored (see StaleHookInstaller).
+void installInjection(SwapContext* context)
+{
+#if defined(ZENE_STALE_RACE_WRAP_UNLINK)
+	wrapContext = context;
+#endif
+	StaleHookInstaller<ControlServer>::install(&seamHook, context);
+}
+
+void clearInjection()
+{
+#if defined(ZENE_STALE_RACE_WRAP_UNLINK)
+	wrapContext = nullptr;
+#endif
+	StaleHookInstaller<ControlServer>::clear();
 }
 
 //! True when a client can still connect to the replacement listener and the
@@ -239,6 +311,22 @@ int socketFlags(int fd)
 	return ::fcntl(fd, F_GETFL, 0);
 }
 
+//! The replacement live socket is the file at the path, same inode, still
+//! accepting, and still there after the refused server's close().
+bool liveReplacementSurvived(ControlServer& server, const SwapContext& context, const QByteArray& nativePath)
+{
+	if (server.isListening()) { return false; }
+	quint64 device = 0;
+	quint64 inode = 0;
+	if (!socketFileIdentity(nativePath, &device, &inode) || inode != context.liveInode) { return false; }
+	if (!listenerStillAccepts(context.liveListener.fd, socketFlags(context.liveListener.fd), nativePath))
+	{
+		return false;
+	}
+	server.close();
+	return socketFileIdentity(nativePath, &device, &inode) && inode == context.liveInode;
+}
+
 #endif // defined(Q_OS_UNIX)
 
 } // namespace
@@ -249,6 +337,7 @@ class ControlServerStaleSocketRaceTest : public QObject
 private Q_SLOTS:
 	void staleReplacedByLiveListenerIsNotUnlinked();
 	void staleReplacedByRegularFileSurvives();
+	void staleSwappedAfterFinalCheckIsNotUnlinked();
 	void unchangedStaleSocketIsStillCleanedUp();
 };
 
@@ -269,9 +358,9 @@ void ControlServerStaleSocketRaceTest::staleReplacedByLiveListenerIsNotUnlinked(
 
 	SwapContext context;
 	context.nativePath = nativePath;
-	QVERIFY2(StaleHookInstaller<ControlServer>::install(&swapStaleForLiveListener, &context),
-		"the ControlServer stale-removal test seam is missing: the interleaving "
-		"cannot be injected, so the race cannot be exercised");
+	context.wantStage = 0;
+	context.replacementKind = 0;
+	installInjection(&context);
 	HookClearer hookClearer;
 
 	ControlServer server(ControlRegistry::instance());
@@ -282,20 +371,9 @@ void ControlServerStaleSocketRaceTest::staleReplacedByLiveListenerIsNotUnlinked(
 	QVERIFY(context.swapped);
 	QVERIFY(!error.isEmpty());
 	QVERIFY(server.lastErrorKind() == ControlErrorKind::Refused);
-	QVERIFY(!server.isListening());
-
-	// The replacement is the same file, still listening, still reachable.
-	quint64 device = 0;
-	quint64 inode = 0;
-	QVERIFY(socketFileIdentity(nativePath, &device, &inode));
-	QCOMPARE(inode, context.liveInode);
-	QVERIFY(inode != staleInode);
-	QVERIFY(listenerStillAccepts(context.liveListener.fd, socketFlags(context.liveListener.fd), nativePath));
-
-	// And our refused startup owns nothing at the path: close() touches nothing.
-	server.close();
-	QVERIFY(socketFileIdentity(nativePath, &device, &inode));
-	QCOMPARE(inode, context.liveInode);
+	QVERIFY(context.liveInode != staleInode);
+	QVERIFY2(liveReplacementSurvived(server, context, nativePath),
+		"the replacement live socket was unlinked, replaced or left unreachable");
 }
 
 void ControlServerStaleSocketRaceTest::staleReplacedByRegularFileSurvives()
@@ -311,9 +389,9 @@ void ControlServerStaleSocketRaceTest::staleReplacedByRegularFileSurvives()
 	QByteArray payload("IMPORTANT PROJECT DATA\n");
 	SwapContext context;
 	context.nativePath = nativePath;
-	QVERIFY2(StaleHookInstaller<ControlServer>::install(&swapStaleForRegularFile, &context),
-		"the ControlServer stale-removal test seam is missing: the interleaving "
-		"cannot be injected, so the race cannot be exercised");
+	context.wantStage = 0;
+	context.replacementKind = 1;
+	installInjection(&context);
 	HookClearer hookClearer;
 
 	ControlServer server(ControlRegistry::instance());
@@ -330,6 +408,42 @@ void ControlServerStaleSocketRaceTest::staleReplacedByRegularFileSurvives()
 	QFile file(temp.path);
 	QVERIFY(file.open(QIODevice::ReadOnly));
 	QCOMPARE(file.readAll(), payload);
+}
+
+void ControlServerStaleSocketRaceTest::staleSwappedAfterFinalCheckIsNotUnlinked()
+{
+	ControlRegistry::setReady(true);
+	ReadyStateReset readyReset;
+
+	TempSocketPath temp;
+	QVERIFY2(temp.isValid(), "no temporary directory for the socket path");
+	const QByteArray nativePath = QFile::encodeName(temp.path);
+	QVERIFY(makeStaleSocket(nativePath));
+	quint64 staleDevice = 0;
+	quint64 staleInode = 0;
+	QVERIFY(socketFileIdentity(nativePath, &staleDevice, &staleInode));
+
+	// Stage 1: the replacement lands AFTER the final identity/liveness
+	// check passed, immediately before the unlink — the interleaving a
+	// check-then-unlink-by-name implementation cannot survive. (On Linux
+	// the wrap injector fires at that same unlink; first injector wins.)
+	SwapContext context;
+	context.nativePath = nativePath;
+	context.wantStage = 1;
+	context.replacementKind = 0;
+	installInjection(&context);
+	HookClearer hookClearer;
+
+	ControlServer server(ControlRegistry::instance());
+	QString error;
+	QVERIFY2(!server.listen(temp.path, &error),
+		"listen() unlinked a live socket that replaced the stale socket "
+		"between the final check and the unlink");
+	QVERIFY(context.swapped);
+	QVERIFY(server.lastErrorKind() == ControlErrorKind::Refused);
+	QVERIFY(context.liveInode != staleInode);
+	QVERIFY2(liveReplacementSurvived(server, context, nativePath),
+		"the replacement live socket was unlinked, replaced or left unreachable");
 }
 
 void ControlServerStaleSocketRaceTest::unchangedStaleSocketIsStillCleanedUp()
@@ -366,6 +480,7 @@ void ControlServerStaleSocketRaceTest::unchangedStaleSocketIsStillCleanedUp()
 // this platform, so the stale-socket interleaving does not exist here.
 void ControlServerStaleSocketRaceTest::staleReplacedByLiveListenerIsNotUnlinked() {}
 void ControlServerStaleSocketRaceTest::staleReplacedByRegularFileSurvives() {}
+void ControlServerStaleSocketRaceTest::staleSwappedAfterFinalCheckIsNotUnlinked() {}
 void ControlServerStaleSocketRaceTest::unchangedStaleSocketIsStillCleanedUp() {}
 #endif
 
