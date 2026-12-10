@@ -390,10 +390,12 @@ inline QJsonArray sceneStates(const SessionModel& model)
 
 /*! The launch engine's read-back - the half of the Session View a client cannot
  *  see in the model: how many clips have started, the grid line the newest start
- *  events fired on and HOW MANY fired on that one line, and the audio clock when
- *  they were noticed. Every field comes from an atomic that is safe to read from
- *  the model thread (SessionScheduler.h); the audio thread's slot table is
- *  deliberately NOT read here. */
+ *  events fired on and HOW MANY fired on that one line, the audio clock when
+ *  they were noticed, and WHICH cells' content was queued but never installed
+ *  because the fixed content table was full (3537) - dropped_commands counts
+ *  them, unpublished_cells names them. Every field comes from an atomic that is
+ *  safe to read from the model thread (SessionScheduler.h); the audio thread's
+ *  slot table is deliberately NOT read here. */
 inline QJsonObject launchState(Song& song, const SessionScheduler& scheduler)
 {
 	const SessionClockContext ctx = clockOf(song);
@@ -408,6 +410,16 @@ inline QJsonObject launchState(Song& song, const SessionScheduler& scheduler)
 		static_cast<double>(scheduler.processedCommands()));
 	launch.insert(QStringLiteral("dropped_commands"),
 		static_cast<double>(scheduler.droppedCommands()));
+	QJsonArray unpublished;
+	for (const SessionScheduler::RefusedContentCell& cell : scheduler.refusedContentCells())
+	{
+		QJsonObject entry;
+		entry.insert(QStringLiteral("track"), cell.track);
+		entry.insert(QStringLiteral("scene"), cell.scene);
+		entry.insert(QStringLiteral("pattern"), cell.patternId);
+		unpublished.append(entry);
+	}
+	launch.insert(QStringLiteral("unpublished_cells"), unpublished);
 	const std::uint64_t line = scheduler.lastStartLine();
 	launch.insert(QStringLiteral("start_line"), static_cast<int>(startLineTick(line)));
 	launch.insert(QStringLiteral("start_line_starts"), static_cast<int>(startLineStarts(line)));

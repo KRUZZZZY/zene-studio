@@ -488,6 +488,9 @@ bool SessionScheduler::consumeResetRequest() noexcept
 	// entry would let a cell of the NEXT project render the previous project's
 	// pattern. Bounded writes, no allocation - this runs on the audio thread.
 	m_slotContent.clear();
+	// The refused-cell ring goes with it (3537): last project's unpublished
+	// cells must not name cells of the next one.
+	clearRefusedContentCells();
 	return true;
 }
 

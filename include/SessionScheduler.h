@@ -30,6 +30,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <QtCore/QList>
+
 #include "LmmsTypes.h"
 #include "SessionArrangementRecorder.h"
 #include "SessionAudioRecorder.h"
@@ -257,12 +259,35 @@ public:
 	bool publishSlotContent( int track, int scene, int patternId, tick_t loopLengthTicks,
 		bool legato = false, tick_t startTicks = 0, const SampleBuffer* clip = nullptr, const SessionAudioShape& audio = {} ) noexcept;
 
+	//! One cell the audio thread refused to install because the content table
+	//! was full (3537). patternId is what the cell tried to publish
+	//! (-1 for an audio cell, whose clip pointer is not carried here).
+	struct RefusedContentCell
+	{
+		int track = -1;
+		int scene = -1;
+		int patternId = -1;
+	};
+	//! The cells whose content was queued but never installed because the
+	//! fixed content table was full, oldest first(up to MaxRefusedContentCells
+	//! newest - the ring overwrites the oldest, so a flood cannot grow it).
+	//! A cell that later installs (an entry was freed) is no longer listed.
+	//! Model thread; builds a short list from the audio thread's fixed ring -
+	//! the one snapshot a caller needs to name the unpublished cells, which
+	//! droppedCommands() alone cannot do.
+	QList<RefusedContentCell> refusedContentCells() const noexcept;
+	//! Capacity of the refused-cell ring; fixed, so the audio thread never
+	//! allocates recording a refusal.
+	static constexpr std::size_t MaxRefusedContentCells = 128;
+
 	//! What this column should render this period (#597). Audio thread.
 	SessionSlotPlayback playbackForColumn( int track ) const noexcept;
 
 	//! Q050-489: commands that can still be queued now - a lower bound, the audio thread only frees more. Model thread.
 	std::size_t commandQueueSpace() const noexcept { return m_queue.space(); }
-	//! Commands refused because the queue was full. Any thread.
+	//! Commands refused because the queue was full, or because a fixed table
+	//! had no free entry (a press, a Follow plan, a scene plan, or a content
+	//! cell - see refusedContentCells()). Any thread.
 	std::uint64_t droppedCommands() const noexcept
 	{
 		return m_dropped.load( std::memory_order_relaxed );
@@ -507,6 +532,13 @@ private:
 	void applyCommand( const Command& command, const SessionClockContext& ctx ) noexcept;
 	//! Audio thread: applies one published cell's content (#597); body in SessionPlayback.cpp.
 	bool applySlotContent( const SessionSlotContent& content ) noexcept;
+	//! Audio thread: records (or clears) one refused content cell in the fixed
+	//! ring; bounded, no allocation. Bodies in SessionPlayback.cpp.
+	void noteRefusedContentCell( const SessionSlotContent& content ) noexcept;
+	void noteContentInstalled( const SessionSlotContent& content ) noexcept;
+	//! Audio thread: clears the refused-cell ring (a project change, beside
+	//! m_slotContent.clear()); body in SessionPlayback.cpp.
+	void clearRefusedContentCells() noexcept;
 	//! Publishes one start event for the model thread. Audio thread; body in SessionFollow.cpp.
 	void publishStart( tick_t line, tick_t observed ) noexcept;
 	//! Applies a pending reset() request. True when everything was dropped.
@@ -572,6 +604,23 @@ private:
 	//! Audio thread, once per period: each column's phase and scene, packed per column.
 	void publishColumns() noexcept;
 	std::array<std::atomic<std::uint32_t>, PublishedColumns> m_columnStates{};
+
+	//! The refused-cell ring the model thread reads (3537): written only by
+	//! the audio thread (applyCommand's Content branch). Each slot carries
+	//! its address in a plain word the audio thread alone writes and the
+	//! pattern in an atomic - the model thread brackets its read of the pair
+	//! (seqlock-lite, SessionPlayback.cpp) so it can never pair one cell's
+	//! track with another's pattern. Address zero is empty.
+	struct RefusedSlot
+	{
+		std::uint32_t address = 0;
+		std::atomic<std::uint32_t> pattern{ 0 };
+	};
+	std::array<RefusedSlot, MaxRefusedContentCells> m_refusedContent{};
+	//! Audio-thread-only ring bookkeeping: how many slots hold a cell, and the
+	//! next slot a refusal overwrites (oldest first once full).
+	std::size_t m_refusedCount = 0;
+	std::size_t m_refusedNext = 0;
 
 	std::array<InstalledScenePlan, MaxFollowPlans> m_scenePlans{};
 	int m_activeScene = -1;

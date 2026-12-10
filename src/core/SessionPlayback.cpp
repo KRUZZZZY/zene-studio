@@ -146,6 +146,148 @@ bool SessionScheduler::applySlotContent( const SessionSlotContent& content ) noe
 }
 
 
+namespace
+{
+
+// One refused cell in two words (3537): track|scene as ONE plain word in
+// RefusedSlot::address (written only by the audio thread - the m_columnStates
+// precedent, SessionSceneFollow.cpp), patternId in RefusedSlot::pattern.
+// The model thread brackets its read of the pair (seqlock-lite): the writer
+// stores the pattern first, then the address, so a reader whose bracket
+// changes retries instead of pairing one cell's coordinates with another's
+// pattern. Zero address is empty. The grid clamps tracks at 512 and scenes
+// at 512 and a pattern id is a PatternStore index, so every field fits.
+
+
+std::uint32_t packRefusedAddress( int track, int scene ) noexcept
+{
+	return ( static_cast<std::uint32_t>( track ) << 16 ) | static_cast<std::uint32_t>( scene );
+}
+
+
+bool unpackRefusedAddress( std::uint32_t packed, int& track, int& scene ) noexcept
+{
+	if( packed == 0 )
+	{
+		return false;
+	}
+	track = static_cast<int>( packed >> 16 );
+	scene = static_cast<int>( packed & 0xffffu );
+	return true;
+}
+
+} // namespace
+
+
+void SessionScheduler::noteRefusedContentCell( const SessionSlotContent& content ) noexcept
+{
+	// Audio thread, from applyCommand's Content branch (3537). Bounded stores
+	// into fixed ring storage: no allocation, no lock, no log. A cell refused
+	// twice keeps its newest pattern; re-recording it in place cannot fill
+	// the ring with duplicates of one cell.
+	const std::uint32_t address = packRefusedAddress( content.track, content.scene );
+	for( std::size_t i = 0; i < m_refusedCount; ++i )
+	{
+		if( m_refusedContent[i].address == address )
+		{
+			m_refusedContent[i].pattern.store(
+				static_cast<std::uint32_t>( content.patternId ), std::memory_order_relaxed );
+			return;
+		}
+	}
+	RefusedSlot& slot = m_refusedContent[m_refusedNext];
+	slot.pattern.store( static_cast<std::uint32_t>( content.patternId ), std::memory_order_relaxed );
+	slot.address = address;
+	m_refusedNext = ( m_refusedNext + 1 ) % MaxRefusedContentCells;
+	if( m_refusedCount < MaxRefusedContentCells )
+	{
+		++m_refusedCount;
+	}
+}
+
+
+void SessionScheduler::noteContentInstalled( const SessionSlotContent& content ) noexcept
+{
+	// Audio thread (3537): a successful install - a first entry, a replacement,
+	// or an empty publish that takes no entry - means the cell is published
+	// now, so any refusal recorded for it is stale. Removal swaps the newest
+	// ring slot into the hole (the content table's own give-back shape).
+	const std::uint32_t address = packRefusedAddress( content.track, content.scene );
+	for( std::size_t i = 0; i < m_refusedCount; ++i )
+	{
+		if( m_refusedContent[i].address == address )
+		{
+			--m_refusedCount;
+			RefusedSlot& hole = m_refusedContent[i];
+			const RefusedSlot& last = m_refusedContent[m_refusedCount];
+			hole.pattern.store( last.pattern.load( std::memory_order_relaxed ), std::memory_order_relaxed );
+			hole.address = last.address;
+			if( m_refusedNext > m_refusedCount )
+			{
+				m_refusedNext = m_refusedCount;
+			}
+			return;
+		}
+	}
+}
+
+
+void SessionScheduler::clearRefusedContentCells() noexcept
+{
+	// Audio thread (3537), beside m_slotContent.clear() in consumeResetRequest:
+	// a project change starts a fresh grid, so last project's refusals must
+	// not name cells of the next one.
+	for( auto& slot : m_refusedContent )
+	{
+		slot.address = 0;
+		slot.pattern.store( 0, std::memory_order_relaxed );
+	}
+	m_refusedCount = 0;
+	m_refusedNext = 0;
+}
+
+
+QList<SessionScheduler::RefusedContentCell> SessionScheduler::refusedContentCells() const noexcept
+{
+	// Model thread (3537): one snapshot of the audio thread's fixed ring.
+	// Each slot's address is read twice around its pattern (seqlock-lite):
+	// the writer stores the pattern first, then the address, so equal
+	// brackets mean no write landed in between - or the slot was rewritten
+	// with the identical cell, which is indistinguishable and equally true.
+	// A mismatch retries rather than pairing one cell's coordinates with
+	// another's pattern. The ring bookkeeping (count/next) is audio-thread
+	// owned; a concurrent reset can at most shorten the snapshot.
+	QList<RefusedContentCell> refused;
+	const std::size_t count = m_refusedCount;
+	for( std::size_t i = 0; i < count; ++i )
+	{
+		const RefusedSlot& slot = m_refusedContent[i];
+		const std::uint32_t before = slot.address;
+		if( before == 0 )
+		{
+			continue;
+		}
+		const std::uint32_t pattern = slot.pattern.load( std::memory_order_relaxed );
+		if( slot.address != before )
+		{
+			continue; // rewritten under us: skip rather than name it wrong
+		}
+		int track = -1;
+		int scene = -1;
+		if( !unpackRefusedAddress( before, track, scene ) )
+		{
+			continue;
+		}
+		RefusedContentCell entry;
+		entry.track = track;
+		entry.scene = scene;
+		entry.patternId = static_cast<int>( pattern );
+		refused.append( entry );
+	}
+	return refused;
+}
+
+
 SessionSlotPlayback SessionScheduler::playbackForColumn( int track ) const noexcept
 {
 	SessionSlotPlayback view;

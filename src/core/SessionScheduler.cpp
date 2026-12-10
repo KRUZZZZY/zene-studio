@@ -375,10 +375,19 @@ void SessionScheduler::applyCommand( const Command& command, const SessionClockC
 		// Content, not a launch: stored for the cell and read by the render
 		// path (#597). Touches no launch state. Counted like a dropped press
 		// when the fixed table has no free entry, so a cell that was queued
-		// but never installed cannot be mistaken for a published one.
-		if( !applySlotContent( command.content ) )
+		// but never installed cannot be mistaken for a published one - and
+		// named in the refused ring (3537), because the count alone cannot
+		// say WHICH cell was not published. A successful install (including
+		// a replacement or an empty publish) clears any earlier refusal of
+		// the same cell: it is published now.
+		if( applySlotContent( command.content ) )
+		{
+			noteContentInstalled( command.content );
+		}
+		else
 		{
 			m_dropped.fetch_add( 1, std::memory_order_relaxed );
+			noteRefusedContentCell( command.content );
 		}
 		return;
 	}
