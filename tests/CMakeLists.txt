@@ -9127,6 +9127,35 @@ set_tests_properties(ControlRenderOutputPublish PROPERTIES
 			SKIP_RETURN_CODE 77
 		)
 	ENDIF()
+	# The session test's probe verdict, FORCED instead of measured (cluster
+	# testfix-AbletonLinkSessionTest). AbletonLinkSessionTest gates its five discovery
+	# slots on a two-socket probe over 224.76.78.75:20808: on a host that delivers
+	# multicast they join a real session, elsewhere they skip. A regression that
+	# depends on which host runs it proves nothing - with the fix reversed it passes
+	# wherever the probe delivers, because the crash is on the skipping path only.
+	# These two entries give the test process a private network in an unprivileged
+	# namespace, so BOTH paths run on every host: 'absent' has no multicast-capable
+	# interface (the probe never runs, attempted=0/ENODEV, every discovery slot skips -
+	# the path that crashed) and 'present' has an addressed veth pair carrying the
+	# group (the probe delivers, the participants really join, every slot runs).
+	# RUN_SERIAL and SKIP_RETURN_CODE 77 for ControlLinkSync's reasons. The seam is
+	# Linux-only (elsewhere the script reports 77, never "Passed"); on Linux a host
+	# that cannot enter a namespace FAILS this test rather than skipping it.
+	IF(LMMS_HAVE_ABLETON_LINK)
+		add_test(NAME AbletonLinkSessionTestMulticastAbsent
+			COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/link-session-multicast-environments.sh
+				absent $<TARGET_FILE:AbletonLinkSessionTest>)
+		add_test(NAME AbletonLinkSessionTestMulticastPresent
+			COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/link-session-multicast-environments.sh
+				present $<TARGET_FILE:AbletonLinkSessionTest>)
+		set_tests_properties(AbletonLinkSessionTestMulticastAbsent AbletonLinkSessionTestMulticastPresent
+			PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+			TIMEOUT 300
+			RUN_SERIAL TRUE
+			SKIP_RETURN_CODE 77
+		)
+	ENDIF()
 	# Auto-mastering wave 1 (feature rows 25 and 72 of docs/FEATURE-LIST-0.3.0.md;
 	# docs/AUTO-MASTERING.md, task #610), which is the release contract's section
 	# 3.1 claim for the `mastering.*` group: it starts the real binary, opens the
