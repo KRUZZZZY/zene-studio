@@ -128,12 +128,15 @@ ControlResult pluginReplace(const QJsonObject& args)
 	EffectChain* chain = old->effectChain();  // a rack chain's device too (MX-102)
 	const std::vector<Effect*>& effects = chain->effects();
 	const int slot = static_cast<int>(std::find(effects.begin(), effects.end(), old) - effects.begin());
+	// The append switches the chain on: capture the flag first so the step restores it if the
+	// replaced device was the chain's only one (journalEffectLoad).
+	const bool wasEnabled = chain->isEnabled();
 	Effect* fresh = controlInstantiateDevice(entry, chain, &error);
 	if (fresh == nullptr) { return error; }
 	placeEffect(chain, fresh, slot);
 	// The new device's step first, so the undo takes the old one back before it takes the new one out. Neither keeps
 	// the chain or a device: a track.remove and its undo rebuild them, so both find them again by id and slot.
-	journalEffectLoad(chain, fresh, entry, slot);
+	journalEffectLoad(chain, fresh, entry, slot, wasEnabled);
 	journalEffectRemoval(chain, old, slot + 1);
 	chain->removeEffect(old);
 	old->deleteLater();

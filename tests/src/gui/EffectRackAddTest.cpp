@@ -61,6 +61,7 @@
 #include "Knob.h"
 #include "Mixer.h"
 #include "PixmapButton.h"
+#include "ProjectJournal.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -383,6 +384,70 @@ private slots:
 		QVERIFY2(child.waitForFinished(120000), "the accessible-mode child did not finish");
 		QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
 			qPrintable(QString::fromLocal8Bit(child.readAll())));
+	}
+
+	//! gui-1211: one click on a fresh (empty, switched-off) rack's "Add effect" is ONE undo step.
+	//! appendEffect() switches the chain on through the journal, so before the fix that flag write
+	//! was the ONLY step the click left (no device step at all): one Ctrl+Z switched the chain back
+	//! off and left the added device in it. The click must record exactly one step; one undo must
+	//! take the device out and put the flag back as it was; one redo must restore both.
+	void addEffectToAFreshChainIsOneUndoStep()
+	{
+		MixerChannel* channel = Engine::mixer()->mixerChannel(Engine::mixer()->createChannel());
+		EffectChain* chain = &channel->m_fxChain;
+		QVERIFY(chain->effects().empty());
+		QVERIFY(!chain->isEnabled());
+		EffectRackView rack(chain);
+		rack.show();
+		QPushButton* add = addButton(&rack);
+		QVERIFY(add != nullptr);
+
+		QString device;
+		for (const QJsonValue& value : ControlRegistry::instance()->invoke(
+			QStringLiteral("plugin.list"), {{QStringLiteral("kind"), QStringLiteral("effect")},
+				{QStringLiteral("loadable_only"), true}}).result.value(QStringLiteral("devices")).toArray())
+		{
+			if (value.toObject().value(QStringLiteral("name")).toString() == QStringLiteral("amplifier"))
+			{ device = value.toObject().value(QStringLiteral("id")).toString(); break; }
+		}
+		QVERIFY2(!device.isEmpty(), "the amplifier fixture must be built");
+		DevicePicker::setChooser([d = device](DevicePicker::Kind, const QString&) { return d; });
+
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depthBefore = journal->undoDepth();
+		QVERIFY2(journal->isJournalling(), "the journal must be recording for the click to record a step");
+		QTest::mouseClick(add, Qt::LeftButton);
+		DevicePicker::setChooser({});
+		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
+		QVERIFY(chain->isEnabled());
+		QCOMPARE(journal->undoDepth(), depthBefore + 1);  // one click, one step
+
+		journal->undo();  // the editor's Ctrl+Z
+		QCOMPARE(static_cast<int>(chain->effects().size()), 0);
+		QVERIFY2(!chain->isEnabled(), "the undo left the chain switched on with no device");
+
+		journal->redo();
+		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
+		QVERIFY(chain->isEnabled());
+
+		// Proof capture (gui-1211): only when asked, grab the rack with its device back after
+		// the undo/redo round trip - the state the finding's Ctrl+Z must leave correct. The rack
+		// is a top-level test widget, so window.screenshot (window=active, the product's own
+		// command) renders it directly; grab() is the same render inside this process.
+		const QString proofDir = qEnvironmentVariable("ZENE_GUI_PROOF_DIR");
+		if (!proofDir.isEmpty())
+		{
+			rack.resize(EffectRackView::DEFAULT_WIDTH, 350);
+			rack.show();
+			rack.activateWindow();
+			QCoreApplication::processEvents();
+			const QString path = proofDir + QStringLiteral("/rack-one-step.png");
+			const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+			const bool saved = taken.ok && rack.grab().save(path, "PNG");
+			qInfo() << "rack proof screenshot:" << path << "window.screenshot ok=" << taken.ok
+				<< "grab saved=" << saved << qPrintable(taken.errorMessage);
+		}
 	}
 
 	//! The track resolver (ControlDeviceSupport.cpp:resolveTrackTarget) answers a

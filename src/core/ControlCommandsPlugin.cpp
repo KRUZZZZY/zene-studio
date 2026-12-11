@@ -162,6 +162,10 @@ ControlResult loadEffect(const ControlTarget& target, const ControlDeviceEntry& 
 	ControlResult error;
 	EffectChain* chain = resolveDeviceChain(target, args, &error);
 	if (chain == nullptr) { return error; }
+	// The append switches the chain on: capture the flag first so the ONE step restores it
+	// (journalEffectLoad). The registry merges this call's flag checkpoint and action step into
+	// one, but the step itself must still own the flag for a bare undo outside a command.
+	const bool wasEnabled = chain->isEnabled();
 	Effect* effect = controlInstantiateDevice(entry, chain, &error);
 	if (effect == nullptr) { return error; }
 	const int position = args.contains(QStringLiteral("position")) ? args.value(QStringLiteral("position")).toInt() : -1;
@@ -173,7 +177,7 @@ ControlResult loadEffect(const ControlTarget& target, const ControlDeviceEntry& 
 	// instrument REPLACEMENT has no such inverse: see loadInstrument.) The step
 	// finds the chain again by its target's id and the device by its slot: a
 	// removed track and its undo rebuild both as new objects.
-	control::journalEffectLoad(chain, effect, entry, index);
+	control::journalEffectLoad(chain, effect, entry, index, wasEnabled);
 
 	QJsonObject result;
 	result.insert(QStringLiteral("target"), target.id);

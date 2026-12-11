@@ -140,7 +140,7 @@ private slots:
 		entry.format = QStringLiteral("builtin");
 		entry.kind = QStringLiteral("effect");
 		entry.loadable = true;
-		control::journalEffectLoad(chain, loaded, entry, 0);
+		control::journalEffectLoad(chain, loaded, entry, 0, false);
 
 		ProjectJournal* journal = Engine::projectJournal();
 		const int depth = journal->undoDepth();

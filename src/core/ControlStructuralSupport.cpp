@@ -766,16 +766,15 @@ bool journalRemovalDocument(EffectChain* chain, Effect* effect, int index, const
 		xml.size() + static_cast<qint64>(abSlotsSnapshotSize(abSnapshot)));
 }
 
-void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot)
+void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot, bool wasEnabledBeforeLoad)
 {
 	const auto chainOf = recordedChainFinder(chain);
 	const QString plugin = pluginNameOf(effect);
 	auto made = std::make_shared<QPointer<Effect>>(effect);
 	addUndoStep(
-		[chainOf, made, slot, plugin]() {
-			// Taking off the only device switches the chain's enabled model off: no checkpoint of its own.
+		[chainOf, made, slot, plugin, wasEnabledBeforeLoad]() {
 			JournalPause quiet;
-			removeRecordedEffect(chainOf(), *made, slot, plugin);
+			if (EffectChain* live = chainOf()) { removeRecordedEffect(live, *made, slot, plugin); live->setEnabledUnjournalled(wasEnabledBeforeLoad); }
 		},
 		[chainOf, made, entry, slot]() {
 			JournalPause quiet;
@@ -784,8 +783,16 @@ void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEn
 			Effect* restored = live != nullptr ? controlInstantiateDevice(entry, live, &error) : nullptr;
 			*made = restored;
 			if (live != nullptr && restored == nullptr) { restoreFailed(error.errorKind, error.errorMessage); }
-			if (restored != nullptr) { placeEffect(live, restored, slot); }
+			if (restored != nullptr) { placeEffect(live, restored, slot); live->setEnabledUnjournalled(true); }
 		});
+}
+
+Effect* loadDeviceAsOneStep(EffectChain* chain, const ControlDeviceEntry& entry, ControlResult* error)
+{
+	const bool wasEnabled = chain->isEnabled();
+	Effect* effect = [&] { JournalPause quiet; return controlInstantiateDevice(entry, chain, error); }();
+	if (effect != nullptr) { journalEffectLoad(chain, effect, entry, static_cast<int>(chain->effects().size()) - 1, wasEnabled); }
+	return effect;
 }
 
 } // namespace control
