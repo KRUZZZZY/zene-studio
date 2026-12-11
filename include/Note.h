@@ -183,7 +183,7 @@ public:
 	 *  written only when set ("rep", "recl"/"recm", "art", "grp", "lyr"). */
 	const NoteConditions& conditions() const { return m_conditions; }
 	void setConditions(const NoteConditions& conditions) { m_conditions = conditions; }
-	bool recursOnPass(int pass) const { return m_conditions.recursOnPass(pass); }
+	bool recursOnPass(std::uint64_t pass) const { return m_conditions.recursOnPass(pass); }
 
 	int releaseVelocity() const { return m_releaseVelocity; }
 	void setReleaseVelocity( int velocity );

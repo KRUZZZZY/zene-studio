@@ -553,4 +553,35 @@ void NotePlaybackTest::aLoopWrapCountPassesTheThirtyTwoBitLimit() {
 	QCOMPARE(static_cast<std::uint64_t>(song->loopWraps()), limit + 1);
 	QCOMPARE(MidiPlayback::instance().pass(), 1);
 }
+void NotePlaybackTest::aWrapJumpLargerThanIntMaxDoesNotOverflowThePassCount() {
+	MidiPlayback& playback = MidiPlayback::instance();
+	// A failed QCOMPARE returns before the last lines: the guard puts the pass back to a fresh
+	// start on every return path, so later tests do not inherit a huge/negative pass.
+	struct ResetPass
+	{
+		MidiPlayback& playback;
+		~ResetPass()
+		{
+			playback.stopped();
+			playback.tickPlayed(0, 0);
+		}
+	} reset{playback};
+	playback.stopped();
+	playback.tickPlayed(10, 5);
+	QCOMPARE(static_cast<std::uint64_t>(playback.pass()), std::uint64_t{0});  // wraps before the start are no pass
+	// INT_MAX + 1 wraps between two ticks: static_cast<int>(that) is INT_MIN, so a pass counter
+	// narrowed to int reads negative here instead of the true wide count.
+	const std::uint64_t jump = static_cast<std::uint64_t>(std::numeric_limits<int>::max()) + 1;
+	playback.tickPlayed(11, 5 + jump);
+	QCOMPARE(static_cast<std::uint64_t>(playback.pass()), jump);
+	// The recurrence reads pass % length: the even pass above is the first of every two.
+	NoteConditions firstOfTwo;
+	firstOfTwo.recurLength = 2;
+	firstOfTwo.recurMask = 1;
+	QVERIFY(firstOfTwo.recursOnPass(playback.pass()));
+	// One more wrap: the pass keeps counting in the wide type, now odd.
+	playback.tickPlayed(12, 5 + jump + 1);
+	QCOMPARE(static_cast<std::uint64_t>(playback.pass()), jump + 1);
+	QVERIFY(!firstOfTwo.recursOnPass(playback.pass()));
+}
 
