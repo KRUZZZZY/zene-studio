@@ -31,6 +31,8 @@
 
 #include <QtTest>
 
+#include <QApplication>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QPushButton>
 #include <QTableView>
@@ -509,6 +511,72 @@ private slots:
 		QVERIFY(!threw);
 		QCOMPARE(v, 0);
 		QVERIFY(id.isEmpty());
+	}
+
+	// new-p23-131 (round 2): the same stale row reached through the open panel itself. The last row is
+	// deleted through the panel's own Delete button (its real entry point), then the panel's own source is
+	// read at the row that no longer exists: the answer is the empty record, not a throw, and the panel
+	// still shows the two surviving notes. The panel is captured with the product's window.screenshot.
+	void aStaleRowThroughThePanelAnswersEmptyAndStaysOpen()
+	{
+		// Delete the last note through the panel's own button, as a user would.
+		m_panel->table()->selectRow(2);
+		QPushButton* remove = nullptr;
+		for (QPushButton* button : m_panel->findChildren<QPushButton*>())
+		{
+			if (button->text() == QStringLiteral("Delete")) { remove = button; }
+		}
+		QVERIFY2(remove != nullptr, "the panel's Delete button must exist");
+		QTest::mouseClick(remove, Qt::LeftButton);
+		QTRY_COMPARE(m_clip->notes().size(), std::size_t{2});
+		m_panel->reload();
+		QCOMPARE(m_panel->table()->model()->rowCount(), 2);
+
+		// The row that no longer exists, read through the panel's own source: empty, no throw.
+		ItemListSource* source = m_panel->source();
+		bool threw = false;
+		int staleValue = -1;
+		QString staleId(QStringLiteral("unset"));
+		try { staleValue = source->value(2, 1); staleId = source->rowId(2); }
+		catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QCOMPARE(staleValue, 0);
+		QVERIFY(staleId.isEmpty());
+		QCOMPARE(source->value(0, 1), 60);  // a surviving row still reads its note
+
+		// The panel is still open and shows the two remaining notes.
+		QVERIFY(m_panel->isVisible());
+		QCOMPARE(cell(m_panel, 0, 1), NoteGrid::keyName(60));
+		QCOMPARE(cell(m_panel, 1, 1), NoteGrid::keyName(64));
+
+		// Capture the panel as a person sees it now, through the product's own window.screenshot, where
+		// this process has a shell window; else the panel's own grab() renders it. Nothing is written
+		// unless ZENE_ITEMLIST_STALE_SHOT names an absolute path.
+		const QString path = qEnvironmentVariable("ZENE_ITEMLIST_STALE_SHOT");
+		if (!path.isEmpty() && QFileInfo(path).isAbsolute())
+		{
+			m_panel->raise();
+			m_panel->activateWindow();
+			QCoreApplication::processEvents();
+			const ControlResult taken = invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+			if (taken.ok && QApplication::activeWindow() == m_panel)
+			{
+				qInfo().noquote() << "captured the notes list with window.screenshot window=active:" << path;
+			}
+			else
+			{
+				qInfo().noquote() << "window.screenshot did not render the panel ("
+					<< (taken.ok ? QStringLiteral("no active window") : taken.errorMessage) << "); grabbing it instead:" << path;
+				QVERIFY(m_panel->grab().save(path, "PNG"));
+			}
+		}
+
+		// Leave the fixture as it was found: the panel's Delete was one undo step.
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		m_panel->reload();
+		QCOMPARE(m_panel->table()->model()->rowCount(), 3);
 	}
 
 	void theCommandOpensAndClosesTheList()
