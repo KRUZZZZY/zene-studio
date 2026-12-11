@@ -127,6 +127,26 @@ QJsonObject transactionBlock(const QString& command, QJsonObject before, const Q
 	return out;
 }
 
+/*! Re-resolve, by target and plugin id, the device a mutating call just
+ *  acted on (cluster new-p9-50). `HostedDevice` holds raw pointers, and the
+ *  plugin call in between is generic invokable code: a reload that replaces
+ *  its owning effect/instrument deletes the wrapper this snapshot points
+ *  at, and any later read through it is a use-after-free (the snapshot's
+ *  strings stay safe). Both writers re-resolve before any post-call read;
+ *  in-tree plugins keep their wrapper, so for them this changes only the
+ *  pointer's provenance. A vanished device answers the resolve's failure.
+ */
+bool reresolveHostedDevice(HostedDevice* device, ControlResult* error)
+{
+	HostedDevice fresh;
+	const QJsonObject address{
+		{QStringLiteral("target"), device->targetId},
+		{QStringLiteral("plugin"), device->deviceId}};
+	if (!resolveHostedDevice(address, &fresh, error)) { return false; }
+	*device = fresh;
+	return true;
+}
+
 /*! oop.set_mode - choose the hosting mode of ONE device.
  *
  *  The decision order is fixed and each step is a different sentence: the mode
@@ -182,6 +202,10 @@ ControlResult handleSetMode(const QJsonObject& args)
 			QStringLiteral("oop.set_mode: %1/%2 implements %3 but the call was not delivered")
 				.arg(device.targetId, device.deviceId, QString::fromLatin1(SetHostingModeInvokable)));
 	}
+
+	// The call above may have replaced the wrapper: re-resolve before reading.
+	ControlResult reresolveError;
+	if (!reresolveHostedDevice(&device, &reresolveError)) { return reresolveError; }
 
 	QJsonObject hosting = hostedDeviceJson(device).value(QStringLiteral("hosting")).toObject();
 	QJsonObject result;
@@ -258,6 +282,10 @@ ControlResult handleRestart(const QJsonObject& args)
 	}
 
 	HostTracker::instance().noteRestart(family.client);
+
+	// The reload may have replaced the wrapper: re-resolve before reading.
+	ControlResult reresolveError;
+	if (!reresolveHostedDevice(&device, &reresolveError)) { return reresolveError; }
 
 	const qint64 pidAfter = deviceHostingProcessId(device);
 	QJsonObject result;
