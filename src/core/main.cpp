@@ -30,6 +30,7 @@
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QTimer>
@@ -38,6 +39,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTextStream>
+#include <QThread>
 #include <QUrl>
 
 #ifdef LMMS_BUILD_WIN32
@@ -59,6 +61,7 @@
 #endif
 
 #include <csignal>  // To register the signal handler
+#include <cstdlib>  // std::getenv (the GUI-exit test seam below)
 
 #include "MainApplication.h"
 #include "CrashReporter.h"
@@ -70,6 +73,8 @@
 #include "DataFile.h"
 #include "NotePlayHandle.h"
 #include "embed.h"
+#include "AudioDevice.h"
+#include "AudioEngine.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "Hardware.h"
@@ -166,6 +171,42 @@ static void binaryStdout()
 #else
 static inline void binaryStdout() {}
 #endif
+
+
+/*! GUI-exit test seam (ControlAbsentSocket): when ZENE_GUI_EXIT_SEAM_DIR is set
+ *  to a directory, pause here - the caller places this immediately AFTER
+ *  Engine::stopAudioEngine() and BEFORE `delete app` in main()'s GUI exit path -
+ *  record whether the audio device was still running at this exact point in
+ *  <dir>/after-audio-stop, and wait until <dir>/release appears (bounded at
+ *  120 s so a died test driver cannot park a real shutdown forever). Unset, this
+ *  is a single getenv at process exit and nothing else. The test reads the
+ *  record while the process is paused at this synchronisation point, which
+ *  makes the audio-stop ordering a deterministic assertion instead of a
+ *  teardown race that only sometimes crashes. Runs on the main thread during
+ *  shutdown; nothing here runs on the audio thread. */
+static void pauseAtGuiExitSeam()
+{
+	const char * seamDir = std::getenv( "ZENE_GUI_EXIT_SEAM_DIR" );
+	if( seamDir == nullptr || seamDir[0] == '\0' )
+	{
+		return;
+	}
+	const QString dir = QString::fromLocal8Bit( seamDir );
+	lmms::AudioEngine * engine = lmms::Engine::audioEngine();
+	const bool audioRunning = engine != nullptr && engine->audioDev() != nullptr &&
+			engine->audioDev()->isRunning();
+	QFile marker( dir + "/after-audio-stop" );
+	if( marker.open( QIODevice::WriteOnly | QIODevice::Text ) )
+	{
+		marker.write( audioRunning ? "audio-device-running=1\n" : "audio-device-running=0\n" );
+		marker.close();
+	}
+	const QString release = dir + "/release";
+	for( int waitedMs = 0; waitedMs < 120000 && !QFile::exists( release ); waitedMs += 5 )
+	{
+		QThread::msleep( 5 );
+	}
+}
 
 
 inline void loadTranslation( const QString & tname,
@@ -1984,10 +2025,16 @@ int main( int argc, char * * argv )
 	// AudioEngineWorkerThread::workerThreads while the render thread was iterating
 	// it in drainDeferredPlayHandleEdits() -> SIGSEGV in
 	// QArrayDataPointer::reallocateAndGrow, fault_addr=0, exit status -11 and a
-	// crash report after a clean "Shutting down..." (measured: 2 of 8
-	// ControlAbsentSocket runs, 5 of 5 with MALLOC_PERTURB_=165; gdb showed the
-	// main thread already inside libc exit()).
+	// crash report after a clean "Shutting down..." (measured intermittently:
+	// 2 of 8 ControlAbsentSocket runs, and only 1 of 5 in a later ctest round
+	// despite MALLOC_PERTURB_=165 - which is why the pauseAtGuiExitSeam
+	// synchronisation point below, not the crash, is the regression check;
+	// gdb showed the main thread already inside libc exit()).
 	Engine::stopAudioEngine();
+
+	// ControlAbsentSocket seam: paused here (only when armed by the test) the
+	// audio-stop ordering above can be inspected deterministically.
+	pauseAtGuiExitSeam();
 
 	delete app;
 
