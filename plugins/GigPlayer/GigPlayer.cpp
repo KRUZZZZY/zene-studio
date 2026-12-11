@@ -1366,6 +1366,14 @@ void GigInstrument::loadSample( GigSample& sample, SampleFrame* sampleData, f_cn
 	{
 		for( uint32_t i = 0; i < sample.region->SampleLoops; ++i )
 		{
+			// A loop of zero length holds no frames, and the loop index
+			// helpers take the index modulo the loop length: ignore such a
+			// loop and play the sample straight through instead.
+			if( sample.region->pSampleLoops[i].LoopLength == 0 )
+			{
+				continue;
+			}
+
 			loop = true;
 			loopType = static_cast<gig::loop_type_t>( sample.region->pSampleLoops[i].LoopType );
 			loopStart = sample.region->pSampleLoops[i].LoopStart;
