@@ -353,6 +353,77 @@ private slots:
 		QVERIFY(empty.load());
 		QCOMPARE(empty.quarantineCount(), 0);
 	}
+	/*! A quarantine entry stored in a relative (or dotted) spelling must still
+	    match the candidate's absolute path the scan checks - the scanner asks
+	    isQuarantined(file.absoluteFilePath()), so a verbatim relative entry
+	    never matches and the quarantined plugin is scanned anyway. Covers the
+	    add, load, check and remove paths, each with a relative spelling. */
+	void testRelativeQuarantinePathsAreNormalized()
+	{
+		using namespace lmms;
+
+		const QString savedCwd = QDir::currentPath();
+		QVERIFY(QDir::setCurrent(m_cacheDir->path()));
+		struct CwdRestore
+		{
+			QString cwd;
+			~CwdRestore() { QDir::setCurrent(cwd); }
+		};
+		CwdRestore cwdRestore{savedCwd};
+
+		const QString absolutePath = m_cacheDir->filePath("libbad.so");
+
+		// Added relatively, matched absolutely.
+		{
+			PluginScanCache cache(cachePath("relative-quarantine-add"));
+			cache.addToQuarantine("libbad.so", "crashes on load");
+			QVERIFY2(cache.isQuarantined(absolutePath),
+				"a relatively-added entry must match the absolute path the scan checks");
+			QCOMPARE(cache.quarantineCount(), 1);
+			QCOMPARE(cache.quarantineEntries().first().first, absolutePath);
+			QCOMPARE(cache.quarantineReason(absolutePath), QStringLiteral("crashes on load"));
+			// A dotted spelling of the same file is the same entry, not a second one.
+			cache.addToQuarantine("./libbad.so", "a second spelling must not duplicate the entry");
+			QCOMPARE(cache.quarantineCount(), 1);
+			QVERIFY(cache.save());
+
+			PluginScanCache reloaded(cachePath("relative-quarantine-add"));
+			QVERIFY(reloaded.load());
+			QVERIFY(reloaded.isQuarantined(absolutePath));
+		}
+
+		// A hand-written cache file with a relative entry: load normalises it,
+		// and the next save stores the normalised (absolute) spelling.
+		{
+			const QString cacheFile = cachePath("relative-quarantine-legacy");
+			{
+				QFile file(cacheFile);
+				QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+				file.write(R"({"version":1,"files":[],"quarantine":[{"path":"libbad.so","reason":"hand-written entry"}]})");
+			}
+			PluginScanCache cache(cacheFile);
+			QVERIFY(cache.load());
+			QVERIFY2(cache.isQuarantined(absolutePath),
+				"a relative quarantine entry from disk must match the scanned absolute path");
+			QCOMPARE(cache.quarantineReason(absolutePath), QStringLiteral("hand-written entry"));
+			QVERIFY(cache.save());
+
+			PluginScanCache reloaded(cacheFile);
+			QVERIFY(reloaded.load());
+			QVERIFY(reloaded.isQuarantined(absolutePath));
+			QCOMPARE(reloaded.quarantineEntries().first().first, absolutePath);
+		}
+
+		// A relative lookup and removal reach the same entry.
+		{
+			PluginScanCache cache(cachePath("relative-quarantine-legacy"));
+			QVERIFY(cache.load());
+			QVERIFY(cache.isQuarantined("libbad.so"));
+			QVERIFY(cache.removeFromQuarantine("./libbad.so"));
+			QVERIFY(!cache.isQuarantined(absolutePath));
+		}
+	}
+
 	/*! The enumeration the control surface's `plugin.scan_cache_list` needs
 	    (2026-09-14): every record the cache holds, in PATH ORDER. The order is
 	    part of the answer - the hash's iteration order is unspecified, so a

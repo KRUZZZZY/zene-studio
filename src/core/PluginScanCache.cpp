@@ -65,6 +65,18 @@ QString statusToString(PluginScanRecord::Status status)
 	return s_notAPlugin;
 }
 
+/*! The one spelling every quarantine entry is stored and compared in: the
+    clean absolute path. The scan checks a candidate's absoluteFilePath(), so
+    a relative or dotted entry stored verbatim can never match it and the
+    quarantined plugin would be scanned anyway. cleanPath also resolves "."
+    and ".." without touching symlinks (canonicalisation would, and could
+    hide a different file than the one the scan saw), and it leaves an
+    absolute pseudo-path such as an Audio Unit's "/AudioUnits/..." unchanged. */
+QString normalizedQuarantinePath(const QString& path)
+{
+	return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
 bool statusFromString(const QString& text, PluginScanRecord::Status& out)
 {
 	if (text == QLatin1String(s_hasDescriptor)) { out = PluginScanRecord::Status::HasDescriptor; return true; }
@@ -241,7 +253,14 @@ void PluginScanCache::readQuarantine(const QJsonObject& root)
 		const QJsonObject entry = value.toObject();
 		const QString path = entry.value("path").toString();
 		if (path.isEmpty()) { continue; }
-		m_quarantine.append({path, entry.value("reason").toString()});
+		const QString normalized = normalizedQuarantinePath(path);
+		bool known = false;
+		for (const auto& existing : m_quarantine)
+		{
+			if (existing.first == normalized) { known = true; break; }
+		}
+		if (known) { continue; }
+		m_quarantine.append({normalized, entry.value("reason").toString()});
 	}
 }
 
@@ -345,9 +364,11 @@ QList<PluginScanRecord> PluginScanCache::records() const
 
 bool PluginScanCache::isQuarantined(const QString& path) const
 {
+	if (path.isEmpty()) { return false; }
+	const QString normalized = normalizedQuarantinePath(path);
 	for (const auto& entry : m_quarantine)
 	{
-		if (entry.first == path) { return true; }
+		if (entry.first == normalized) { return true; }
 	}
 	return false;
 }
@@ -355,9 +376,11 @@ bool PluginScanCache::isQuarantined(const QString& path) const
 
 QString PluginScanCache::quarantineReason(const QString& path) const
 {
+	if (path.isEmpty()) { return QString(); }
+	const QString normalized = normalizedQuarantinePath(path);
 	for (const auto& entry : m_quarantine)
 	{
-		if (entry.first == path) { return entry.second; }
+		if (entry.first == normalized) { return entry.second; }
 	}
 	return QString();
 }
@@ -366,16 +389,18 @@ QString PluginScanCache::quarantineReason(const QString& path) const
 void PluginScanCache::addToQuarantine(const QString& path, const QString& reason)
 {
 	if (path.isEmpty() || isQuarantined(path)) { return; }
-	m_quarantine.append({path, reason});
+	m_quarantine.append({normalizedQuarantinePath(path), reason});
 	m_dirty = true;
 }
 
 
 bool PluginScanCache::removeFromQuarantine(const QString& path)
 {
+	if (path.isEmpty()) { return false; }
+	const QString normalized = normalizedQuarantinePath(path);
 	for (auto it = m_quarantine.begin(); it != m_quarantine.end(); ++it)
 	{
-		if (it->first == path)
+		if (it->first == normalized)
 		{
 			m_quarantine.erase(it);
 			m_dirty = true;
