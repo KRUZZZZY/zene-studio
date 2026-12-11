@@ -40,11 +40,13 @@ template<typename T>
 constexpr int32_t CCONST(T a, T b, T c, T d)
 {
 	static_assert(std::is_convertible<T,int32_t>::value, "int32 compatibility required.");
-	return (
-		static_cast<int32_t>(a) << 24 |
-		static_cast<int32_t>(b) << 16 |
-		static_cast<int32_t>(c) << 8 |
-		static_cast<int32_t>(d) << 0);
+	// Pack each argument as one unsigned byte: shifting as signed int32_t would
+	// sign-extend a high-bit (negative char) byte into the bytes above it.
+	return static_cast<int32_t>(
+		(static_cast<uint32_t>(static_cast<uint8_t>(a)) << 24) |
+		(static_cast<uint32_t>(static_cast<uint8_t>(b)) << 16) |
+		(static_cast<uint32_t>(static_cast<uint8_t>(c)) << 8) |
+		(static_cast<uint32_t>(static_cast<uint8_t>(d)) << 0));
 }
 
 constexpr int audioMasterAutomate = 0;

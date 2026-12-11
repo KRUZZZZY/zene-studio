@@ -7221,6 +7221,21 @@ target_link_libraries(CarlaKnobCleanupTest PRIVATE
 	${QT_QTTEST_LIBRARY})
 target_compile_features(CarlaKnobCleanupTest PRIVATE cxx_std_20)
 
+# cluster new-p14-390-port: CCONST in include/aeffectx.h must pack each byte unsigned, so a high-bit
+# or negative byte does not sign-extend into the bytes above it. Header-only helper, so no product
+# library is needed; the VOLATILE runtime cases keep the old signed shifts observable.
+add_executable(CConstTest src/plugins/CConstTest.cpp)
+add_test(NAME CConstTest COMMAND CConstTest)
+set_tests_properties(CConstTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 120)
+target_include_directories(CConstTest PRIVATE
+	${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(CConstTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY})
+target_compile_features(CConstTest PRIVATE cxx_std_20)
+
 # The raw ReverbSC support loop is a separate C source, so compile that exact
 # implementation into its focused streaming regression test.
 add_executable(ReverbSCRawProcessingTest
