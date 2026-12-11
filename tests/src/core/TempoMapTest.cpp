@@ -54,6 +54,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -844,6 +845,24 @@ private slots:
 		TempoMap loaded;
 		QVERIFY(loaded.loadSettings(root.firstChildElement()));
 		QVERIFY(loaded == map);
+	}
+
+	//! Cluster new-p15-179-port: a seconds value past the end of the tick grid
+	//! saturates at MaxTick instead of converting an out-of-range double to
+	//! tick_t (undefined, INT32_MIN on x86-64). In-range answers are unchanged.
+	void tickAtSecondsSaturatesPastTheTickGrid()
+	{
+		const TempoMap map = threeEventMap();
+		const TempoMap empty;
+		const tick_t maxTick = std::numeric_limits<tick_t>::max();
+		QCOMPARE(map.tickAtSeconds(std::numeric_limits<double>::infinity(), kGlobalTempo()), maxTick);
+		QCOMPARE(empty.tickAtSeconds(std::numeric_limits<double>::infinity(), kGlobalTempo()), maxTick);
+		QCOMPARE(map.tickAtSeconds(1e30, kGlobalTempo()), maxTick);
+		QCOMPARE(empty.tickAtSeconds(1e30, kGlobalTempo()), maxTick);
+		QCOMPARE(map.tickAtSeconds(std::numeric_limits<double>::quiet_NaN(), kGlobalTempo()), tick_t{0});
+		QCOMPARE(map.tickAtSeconds(-1e30, kGlobalTempo()), tick_t{0});
+		QCOMPARE(map.tickAtSeconds(map.secondsAtTick(maxTick, kGlobalTempo()), kGlobalTempo()), maxTick);
+		QCOMPARE(map.tickAtFrame(std::numeric_limits<f_cnt_t>::max(), engineSampleRate(), kGlobalTempo()), maxTick);
 	}
 };
 
