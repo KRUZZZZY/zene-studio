@@ -450,6 +450,32 @@ private slots:
 		QVERIFY(run(QStringLiteral("clip.set_locked"), {{QStringLiteral("clip"), clip}, {QStringLiteral("locked"), false}}).ok);
 	}
 
+	//! new-p17-57: a drag left past tick zero lands at zero (one undo step) instead of being refused,
+	//! on both the lone-span route (track.folder_move) and the selected route (track.folder_span_move).
+	void aDragLeftPastZeroClampsAtZero()
+	{
+		const Spans a = layoutOf(m_a);
+		const Spans b = layoutOf(m_b);
+		const int oneBar = static_cast<int>(viewOf(m_folder)->trackContainerView()->pixelsPerBar());
+		// Lone first clip (span starts at 0, clips at 0 and 96): two bars left clamps to delta zero.
+		const QPoint from = m_lane->spanRect(m_lane->spans()[0]).center();
+		QTest::mousePress(m_lane, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, from - QPoint(2 * oneBar, 0));
+		QCOMPARE(layoutOf(m_a), a);
+		QCOMPARE(layoutOf(m_b), b);
+		// Selected second clip (span starts at 768): five bars left clamps to delta -768, not a refusal.
+		QTest::mouseClick(m_lane, Qt::LeftButton, Qt::NoModifier, m_lane->spanRect(m_lane->spans()[1]).center());
+		const QPoint from2 = m_lane->spanRect(m_lane->spans()[1]).center();
+		QTest::mousePress(m_lane, Qt::LeftButton, Qt::NoModifier, from2);
+		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, from2 - QPoint(5 * oneBar, 0));
+		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {0, 192}}));
+		QCOMPARE(layoutOf(m_b), b);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(layoutOf(m_a), a);
+		QCOMPARE(layoutOf(m_b), b);
+		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
+	}
+
 private:
 	static tick_t bar() { return TimePos::ticksPerBar(); }
 

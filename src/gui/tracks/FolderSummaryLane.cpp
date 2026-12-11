@@ -179,8 +179,13 @@ int FolderSummaryLane::spanAt(const QPoint& pos) const
 
 bool FolderSummaryLane::moveSpan(const FolderSpan& span, tick_t delta)
 {
+	// new-p17-57: the copy path clamps its destination to zero; a move clamps the same way, so a drag
+	// left past the song's start lands at zero (one undo step) instead of being refused. The commands
+	// still refuse a delta that would pass zero (a caller naming its own delta), so nothing here can
+	// place a clip before tick zero - span.start is the earliest clip of a summary clip.
+	const tick_t clamped = std::max<tick_t>(-span.start, delta);
 	const bool done = run(QStringLiteral("track.folder_move"), {{QStringLiteral("folder"), control::trackIdOf(m_folder)},
-		{QStringLiteral("delta"), static_cast<int>(delta)}, {QStringLiteral("start"), static_cast<int>(span.start)},
+		{QStringLiteral("delta"), static_cast<int>(clamped)}, {QStringLiteral("start"), static_cast<int>(span.start)},
 		{QStringLiteral("end"), static_cast<int>(span.end)}});
 	update();
 	return done;
@@ -393,8 +398,11 @@ void FolderSummaryLane::finishDrag(const FolderSpan& span, Drag drag, tick_t del
 	else if (!FolderSpanSelection::instance().holds(m_folder, span)) { moveSpan(span, delta); }
 	else
 	{
+		// Same clamp as moveSpan(): the selection's earliest clip rides on this span's earliest,
+		// and every other held clip starts no earlier, so clamping by this span's start keeps the
+		// whole selection at or after tick zero (the command still refuses past it).
 		QJsonObject args = targetsOf(span);
-		args.insert(QStringLiteral("delta"), static_cast<int>(delta));
+		args.insert(QStringLiteral("delta"), static_cast<int>(std::max<tick_t>(-span.start, delta)));
 		run(QStringLiteral("track.folder_span_move"), args);
 	}
 }
