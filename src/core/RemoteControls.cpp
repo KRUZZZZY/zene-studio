@@ -54,9 +54,21 @@ QList<AutomatableModel*> parametersOf(const QString& target, const QString& plug
 
 int ccValueOf(const AutomatableModel* model)
 {
-	const float span = model->maxValue<float>() - model->minValue<float>();
-	if (span <= 0.f) { return 0; }
-	return std::clamp(static_cast<int>(std::lround((model->value<float>() - model->minValue<float>()) / span * 127.f)), 0, 127);
+	const float lower = model->minValue<float>();
+	const float upper = model->maxValue<float>();
+	const float value = model->value<float>();
+	const float span = upper - lower;
+	// A plugin may report limits or a value that are NaN or infinite, and the span test below cannot
+	// see those: every comparison against a NaN is false, so such a span is not "<= 0". Rounding the
+	// normalised value is then a domain error whose result is unspecified, and the cast of that long
+	// to int on top of it is undefined - the knob would show whatever the platform happened to leave.
+	// Such a parameter reports 0, the same "nothing to show" as a nonpositive span.
+	if (!std::isfinite(lower) || !std::isfinite(upper) || !std::isfinite(value) || !std::isfinite(span)
+		|| span <= 0.f)
+	{
+		return 0;
+	}
+	return std::clamp(static_cast<int>(std::lround((value - lower) / span * 127.f)), 0, 127);
 }
 
 int pagesOf(const QList<AutomatableModel*>& models)
@@ -72,6 +84,10 @@ int pageWithin(int page, const QList<AutomatableModel*>& models)
 }
 
 } // namespace
+
+#ifdef LMMS_TESTING
+int RemoteControls::ccValueFor(const AutomatableModel* model) { return ccValueOf(model); }
+#endif
 
 RemoteControls::RemoteControls() = default;
 

@@ -4416,3 +4416,7 @@ docs/qwen-fixes-2026-10/train-63-socket-shutdown-notice.md
 docs/qwen-fixes-2026-10/cluster-new-p15-29.md
 # cluster new-p12-110: the Hydrogen BOM regression report; its test file is registered above (cluster new-p10-224).
 docs/qwen-fixes-2026-10/cluster-new-p12-110.md
+# cluster new-p16-192: a parameter whose limits or value are NaN or infinite no longer has its
+# feedback byte rounded from a non-representable value - the regression test and its report (fork-NEW).
+tests/src/core/RemoteFeedbackRangeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-192.md
