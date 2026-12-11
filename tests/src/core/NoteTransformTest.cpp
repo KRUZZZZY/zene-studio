@@ -32,6 +32,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -90,6 +92,36 @@ std::vector<int> volumesOf( const NoteVector& notes )
 	std::vector<int> out;
 	for( const Note* n : notes ) { out.push_back( n->getVolume() ); }
 	return out;
+}
+
+/*! The position a note at \a pos ends at after quantizeNotes() with a seeded
+ *  humanise. A FRESH note per call, because the draw is part of the note's own
+ *  identity (its pitch and length) and of the grid slot it is taken to. */
+tick_t humanisedPosition( tick_t pos, tick_t grid, NoteTransform::QuantizeMode mode,
+	tick_t span, uint32_t seed )
+{
+	NoteTable t;
+	Note* note = t.add( 60, pos, 24, 100 );
+	NoteTransform::QuantizeOptions options;
+	options.grid = grid;
+	options.mode = mode;
+	options.humaniseTicks = span;
+	options.seed = seed;
+	NoteTransform::quantizeNotes( t.vector(), options );
+	return note->pos().getTicks();
+}
+
+/*! Whether \a moved honours the humanise's documented contract: at most \a span
+ *  from where the grid put it (\a target), never before tick 0 and never past
+ *  the last tick the tick type can hold. */
+bool insideHumaniseBound( tick_t moved, tick_t target, tick_t span )
+{
+	const std::int64_t low = std::max<std::int64_t>( 0, static_cast<std::int64_t>( target ) - span );
+	const std::int64_t high = std::min<std::int64_t>(
+		static_cast<std::int64_t>( std::numeric_limits<tick_t>::max() ),
+		static_cast<std::int64_t>( target ) + span );
+	return static_cast<std::int64_t>( moved ) >= low
+		&& static_cast<std::int64_t>( moved ) <= high;
 }
 
 //! The pitch classes a filter selects, identified by key.
@@ -506,6 +538,63 @@ private slots:
 			anyMoved = anyMoved || first[i] != start;
 		}
 		QVERIFY( anyMoved );
+	}
+
+	//! BUG new-p16-147: the humanise jitter was added to the quantised position
+	//! in an int, so a note near tick_t's ceiling plus a positive draw overflowed
+	//! the addition - undefined behaviour, and in practice a wrap to a large
+	//! negative that the floor at 0 turned into tick 0: the note jumped to the
+	//! start of the song instead of staying on its slot. The sum is 64-bit now
+	//! and saturates at the last tick the type can hold, the bound Note::quantized
+	//! already applies (src/core/Note.cpp).
+	void humaniseOnACeilingNoteStaysWithinItsBound()
+	{
+		const tick_t maximum = std::numeric_limits<tick_t>::max();
+		// The widest jitter the control surface allows: humanise_ticks is capped
+		// at (grid - 1) / 2, so a seven-tick grid takes a three-tick draw. The
+		// Floor target is two ticks short of the ceiling, so a +2 or +3 draw
+		// crosses it - the smallest surface-reachable case that does.
+		const tick_t grid = 7;
+		const tick_t span = 3;
+		// Floor takes the note to (maximum / grid) * grid.
+		const tick_t target = ( maximum / grid ) * grid;
+		bool saturates = false;
+		for( uint32_t seed = 0; seed < 64; ++seed )
+		{
+			const tick_t moved = humanisedPosition( maximum, grid,
+				NoteTransform::QuantizeMode::Floor, span, seed );
+			QVERIFY2( insideHumaniseBound( moved, target, span ),
+				qPrintable( QStringLiteral( "seed %1 left the note at %2, outside [%3, %4]" )
+					.arg( seed ).arg( moved ).arg( target - span ).arg( maximum ) ) );
+			saturates = saturates || moved == maximum;
+		}
+		// And the positive draws did land ON the ceiling: the bound above would
+		// hold vacuously if none of these seeds drew one.
+		QVERIFY( saturates );
+	}
+
+	//! The engine takes the humanise amount as given (the surface's cap is the
+	//! one above), so the ceiling bound holds in every mode and for a span wider
+	//! than one tick: the note saturates at the last tick, it never wraps.
+	void humaniseSaturatesAtTheCeilingInEveryMode()
+	{
+		const tick_t maximum = std::numeric_limits<tick_t>::max();
+		const tick_t span = 8;
+		const NoteTransform::QuantizeMode modes[] = { NoteTransform::QuantizeMode::Nearest,
+			NoteTransform::QuantizeMode::Floor, NoteTransform::QuantizeMode::Ceil };
+		for( NoteTransform::QuantizeMode mode : modes )
+		{
+			// A one-tick grid leaves the note exactly where it is in every mode,
+			// so the humanise is the only thing that moves it.
+			bool saturates = false;
+			for( uint32_t seed = 0; seed < 64; ++seed )
+			{
+				const tick_t moved = humanisedPosition( maximum, 1, mode, span, seed );
+				QVERIFY( insideHumaniseBound( moved, maximum, span ) );
+				saturates = saturates || moved == maximum;
+			}
+			QVERIFY( saturates );
+		}
 	}
 
 	void snapToScaleMovesOnlyOutOfKeyNotes()
