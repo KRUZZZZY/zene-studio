@@ -633,6 +633,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/FrozenTakeHandoffTest.cpp
 	src/core/FrozenTakeRoundTwoTest.cpp
 	src/core/FreezeRegionRepairTest.cpp
+	# cluster new-p10-434: a frozen take's qint64 source window is cut or refused at Sample's int bounds, never wrapped.
+	src/core/FrozenTakeWindowBoundsTest.cpp
 	# Q050-124: a frozen mixer bus - capture, substitution, commands, undo, save/load, failures, allocation probe.
 	src/core/MixerBusFreezeTest.cpp
 	src/core/AudioBusPlayHandleQueueTest.cpp

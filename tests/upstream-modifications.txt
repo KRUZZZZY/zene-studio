@@ -6449,3 +6449,4 @@ include/OversamplingHelpers.h	BUG new-p10-283: setup()/setSampleRate()/setPassba
 tests/src/core/DeviceDspTest.cpp	cluster new-p10-283: declare the two oversampler rate/passband regressions.
 tests/src/core/DeviceDspTestParts3.h	cluster new-p10-283: define the two oversampler rate/passband regressions.
 docs/qwen-fixes-2026-10/cluster-new-p10-283.md	cluster new-p10-283 report.
+src/core/Track.cpp	cluster new-p10-434 (2026-11-28): LMMS_TESTING-only window probe (setFrozenTakeWindowProbeForTest) in playFrozenTake, so the frozen pass's qint64 source window can be driven past INT_MAX; product behaviour unchanged; held by tests/src/core/FrozenTakeWindowBoundsTest.cpp.

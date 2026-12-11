@@ -104,6 +104,8 @@ constexpr TrackRestoreRule TRACK_RESTORE_SCHEMA[] = {
 void (*s_frozenTakeLockProbeForTest)() = nullptr;
 //! Test seam for Track::create: called once the new track exists, before it is finished; null in product use.
 void (*s_createFaultProbeForTest)() = nullptr;
+//! Test seam for FrozenTakeWindowBoundsTest: may rewrite a pass's source window before it is narrowed; null in product use.
+void (*s_frozenTakeWindowProbeForTest)(qint64&, qint64&) = nullptr;
 #endif
 
 //! The schema's default for \a attribute (SPEC-ARCH-4 1.7 R6).
@@ -269,6 +271,12 @@ void Track::setCreateFaultProbeForTest(void (*probe)())
 void Track::setFrozenTakeLockProbeForTest(void (*probe)())
 {
 	s_frozenTakeLockProbeForTest = probe;
+}
+
+//! Free function so the seam needs no Track.h change; FrozenTakeWindowBoundsTest declares the same prototype.
+void setFrozenTakeWindowProbeForTest(void (*probe)(qint64&, qint64&))
+{
+	s_frozenTakeWindowProbeForTest = probe;
 }
 #endif
 
@@ -1592,6 +1600,17 @@ qint64 Track::frozenTakeSourceFrame(const TempoMap& map, int globalTempo, tick_t
 }
 
 
+bool Track::frozenTakeSampleWindow(qint64 sourceIn, qint64 sourceOut, int& windowIn, int& windowOut) noexcept
+{
+	constexpr qint64 maxFrame = std::numeric_limits<int>::max();
+	const qint64 cutOut = std::min(sourceOut, maxFrame);
+	if (sourceIn < 0 || sourceIn >= cutOut) { return false; }
+	windowIn = static_cast<int>(sourceIn);
+	windowOut = static_cast<int>(cutOut);
+	return true;
+}
+
+
 bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t offset)
 {
 	if (!m_frozen.isFrozen()) { return false; }
@@ -1645,7 +1664,7 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	}
 	// Every pass maps through the one helper, in force or not: its no-tempo-map branch is the widened span, so a
 	// negative take start with a large seek cannot wrap here either.
-	const qint64 sourceIn = frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
+	qint64 sourceIn = frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
 		static_cast<int>(bufferRate), oneRate);
 	// The take ends where it says it ends, not where its file happens to end: a pass that began
 	// inside the window stops at the source frame the same mapping gives for `endTicks` (cluster
@@ -1656,7 +1675,13 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 		sourceOut = std::min(sourceOut, frozenTakeSourceFrame(m_frozenLastMap, globalTempo,
 			m_frozen.startTicks, m_frozen.endTicks, static_cast<int>(bufferRate), oneRate));
 	}
-	if (sourceIn >= sourceOut)
+#ifdef LMMS_TESTING
+	if (s_frozenTakeWindowProbeForTest != nullptr) { s_frozenTakeWindowProbeForTest(sourceIn, sourceOut); }
+#endif
+	// Sample holds int frame indices: a window beyond INT_MAX is cut or refused here, never wrapped.
+	int windowIn = 0;
+	int windowOut = 0;
+	if (!frozenTakeSampleWindow(sourceIn, sourceOut, windowIn, windowOut))
 	{
 		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
 		return false;
@@ -1678,8 +1703,8 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	// this pass. The pool keeps each overlapping pass's cursor and resampler
 	// separate and supplies one shared no-effects bus.
 	AudioEngine* const audio = Engine::audioEngine();
-	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, static_cast<int>(sourceIn),
-		static_cast<int>(sourceOut), 1.0f, offset, this, false);
+	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, windowIn,
+		windowOut, 1.0f, offset, this, false);
 	if (handle == nullptr)
 	{
 		frozenVoiceFinished();
