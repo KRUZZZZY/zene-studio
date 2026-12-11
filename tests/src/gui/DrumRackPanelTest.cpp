@@ -36,6 +36,8 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QAction>
+#include <QMainWindow>
 #include <QMenu>
 #include <QPointer>
 #include <QSpinBox>
@@ -84,6 +86,16 @@ DrumRackPanel* openPanel()
 		if (auto* panel = qobject_cast<DrumRackPanel*>(widget); panel != nullptr && panel->isVisible()) { return panel; }
 	}
 	return nullptr;
+}
+
+//! Closes a panel a failed case left open, so the next case opens its own.
+void closeOpenPanels()
+{
+	while (DrumRackPanel* panel = openPanel())
+	{
+		panel->close();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	}
 }
 
 //! Type @a text into @a widget as a person does: select what is there, type, press Return.
@@ -420,6 +432,116 @@ private slots:
 		QTest::mouseClick(panel->sampleButton(2), Qt::LeftButton);
 		QVERIFY2(panel->statusText().contains(QStringLiteral("no sample file")), qPrintable(panel->statusText()));
 		QVERIFY2(!panel->statusText().contains(QStringLiteral(": done")), qPrintable(panel->statusText()));
+		panel->close();
+	}
+
+	//! gui-1211: Ctrl+Z pressed in the pad panel itself (Add Pad... holding the focus, as after a
+	//! click on it) takes back the last pad added, and Ctrl+Shift+Z puts it back - the panel routes
+	//! the project undo/redo keys instead of leaving them to a main window it is not part of.
+	void ctrlZInThePanelRemovesTheLastPadAdded()
+	{
+		closeOpenPanels();
+		const ControlResult made = run(QStringLiteral("track.drum_rack"), {{QStringLiteral("name"), QStringLiteral("Keys")},
+			{QStringLiteral("pads"), QJsonArray{QJsonObject{{QStringLiteral("sample"), sample("bassdrum01.ogg")}}}}});
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		const QString folder = made.result.value(QStringLiteral("folder")).toString();
+		const auto pads = [folder] {
+			return run(QStringLiteral("track.drum_rack_get_state"), {{QStringLiteral("track"), folder}}).result.value(QStringLiteral("pads")).toArray();
+		};
+
+		QMenu menu;
+		addTrackFolderMenu(&menu, Engine::getSong()->findTrackById(folder.section(QLatin1Char('-'), 1).toInt()));
+		actionIn(&menu, QObject::tr("Drum Rack Pads..."))->trigger();
+		DrumRackPanel* panel = openPanel();
+		QVERIFY(panel != nullptr);
+		QCOMPARE(pads().size(), 1);
+
+		DrumRackPanel::setSampleChooser([](QWidget*) { return sample("snare01.ogg"); });
+		QTest::mouseClick(panel->addButton(), Qt::LeftButton);
+		QVERIFY2(pads().size() == 2, qPrintable(panel->statusText()));
+		QCOMPARE(pads().at(1).toObject().value(QStringLiteral("key")).toInt(), 37);
+
+		// The key exact the sweep pressed, with the panel (its Add Pad... button) holding the focus.
+		panel->raise();
+		panel->activateWindow();
+		panel->addButton()->setFocus(Qt::OtherFocusReason);
+		QCoreApplication::processEvents();
+		QVERIFY(panel->addButton()->hasFocus());
+		QTest::keyClick(panel->addButton(), Qt::Key_Z, Qt::ControlModifier);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		panel->refresh();
+		QCOMPARE(pads().size(), 1);
+		QCOMPARE(panel->rowCount(), 1);
+		saveShotIfAsked(panel);
+
+		// Redo restores the pad; a second undo removes it again. One step each, never two.
+		QTest::keyClick(panel->addButton(), Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		panel->refresh();
+		QCOMPARE(pads().size(), 2);
+		QTest::keyClick(panel->addButton(), Qt::Key_Z, Qt::ControlModifier);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		panel->refresh();
+		QCOMPARE(pads().size(), 1);
+		QCOMPARE(panel->rowCount(), 1);
+
+		// A pad's own text fields keep Ctrl+Z for their text, as everywhere in this codebase
+		// (panelshortcuts::handle: "A text-entry widget with the focus keeps its keys"): the
+		// typed X is taken back, the pad and its key are not.
+		panel->nameEdit(0)->setFocus();
+		QTest::keyClicks(panel->nameEdit(0), QStringLiteral("X"));
+		QCOMPARE(panel->nameEdit(0)->text(), QStringLiteral("bassdrum01X"));
+		QTest::keyClick(panel->nameEdit(0), Qt::Key_Z, Qt::ControlModifier);
+		QCOMPARE(panel->nameEdit(0)->text(), QStringLiteral("bassdrum01"));
+		QCOMPARE(pads().size(), 1);
+		panel->keyBox(0)->setFocus();
+		QTest::keyClick(panel->keyBox(0), Qt::Key_Z, Qt::ControlModifier);
+		QCOMPARE(pads().size(), 1);
+		QCOMPARE(panel->keyBox(0)->value(), 36);
+		panel->close();
+	}
+
+	//! gui-1211, with a main window present: its application-wide Undo action (MainWindow's
+	//! Ctrl+Z) and the panel's own route must not cancel each other out or fire twice - one
+	//! Ctrl+Z in the panel undoes exactly one step, the pad add.
+	void ctrlZInThePanelUndoesExactlyOnceWithAMainWindowPresent()
+	{
+		closeOpenPanels();
+		QMainWindow mainWindow;
+		auto* mainUndo = new QAction(&mainWindow);
+		mainUndo->setShortcut(QKeySequence(QKeySequence::Undo));
+		mainUndo->setShortcutContext(Qt::ApplicationShortcut);
+		connect(mainUndo, &QAction::triggered, &mainWindow, [] { run(QStringLiteral("control.undo")); });
+		mainWindow.show();
+
+		const ControlResult made = run(QStringLiteral("track.drum_rack"), {{QStringLiteral("name"), QStringLiteral("KeysMain")},
+			{QStringLiteral("pads"), QJsonArray{QJsonObject{{QStringLiteral("sample"), sample("bassdrum01.ogg")}}}}});
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		const QString folder = made.result.value(QStringLiteral("folder")).toString();
+		const auto pads = [folder] {
+			return run(QStringLiteral("track.drum_rack_get_state"), {{QStringLiteral("track"), folder}}).result.value(QStringLiteral("pads")).toArray();
+		};
+
+		QMenu menu;
+		addTrackFolderMenu(&menu, Engine::getSong()->findTrackById(folder.section(QLatin1Char('-'), 1).toInt()));
+		actionIn(&menu, QObject::tr("Drum Rack Pads..."))->trigger();
+		DrumRackPanel* panel = openPanel();
+		QVERIFY(panel != nullptr);
+
+		DrumRackPanel::setSampleChooser([](QWidget*) { return sample("snare01.ogg"); });
+		QTest::mouseClick(panel->addButton(), Qt::LeftButton);
+		QVERIFY2(pads().size() == 2, qPrintable(panel->statusText()));
+
+		panel->raise();
+		panel->activateWindow();
+		panel->addButton()->setFocus(Qt::OtherFocusReason);
+		QCoreApplication::processEvents();
+		QVERIFY(panel->addButton()->hasFocus());
+		QTest::keyClick(panel->addButton(), Qt::Key_Z, Qt::ControlModifier);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		panel->refresh();
+		QCOMPARE(pads().size(), 1);
+		QCOMPARE(panel->rowCount(), 1);
 		panel->close();
 	}
 };

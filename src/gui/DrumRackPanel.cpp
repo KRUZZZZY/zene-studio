@@ -31,6 +31,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
@@ -88,6 +89,25 @@ DrumRackPanel::DrumRackPanel(const QString& folderId, QWidget* parent) :
 	m_status->setWordWrap(true);
 	outer->addWidget(m_status);
 	outer->addStretch(1);
+	// gui-1211: this panel is a window of its own, so the main window's application-wide
+	// undo action is not a route a key pressed here can rely on (and no main window exists
+	// at all over a socket-only session). The panel carries its own Undo/Redo keys, running
+	// the same control.undo / control.redo the main window's actions declare.
+	auto* undo = new QShortcut(QKeySequence(QKeySequence::Undo), this);
+	connect(undo, &QShortcut::activated, this, [this] { run(tr("Undo"), QStringLiteral("control.undo"), {}); });
+	// The standard Redo key differs by platform (Ctrl+Y here, Ctrl+Shift+Z elsewhere); bind
+	// both spellings, plus the standard, so either reaches control.redo. Each sequence is
+	// listed once: a duplicate would make the shortcut ambiguous with itself.
+	QList<QKeySequence> redoKeys;
+	for (const QKeySequence& sequence : {QKeySequence(QKeySequence::Redo),
+			QKeySequence(QStringLiteral("Ctrl+Shift+Z")), QKeySequence(QStringLiteral("Ctrl+Y"))})
+	{
+		if (!redoKeys.contains(sequence)) { redoKeys << sequence; }
+	}
+	auto* redo = new QShortcut(this);
+	redo->setKeys(redoKeys);
+	connect(redo, &QShortcut::activated, this, [this] { run(tr("Redo"), QStringLiteral("control.redo"), {}); });
+
 	connect(&m_timer, &QTimer::timeout, this, &DrumRackPanel::refresh);
 	m_timer.start(RefreshMs);
 	refresh();
