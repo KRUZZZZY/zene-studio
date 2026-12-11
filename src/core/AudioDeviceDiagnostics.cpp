@@ -30,6 +30,7 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "RealtimeMemory.h"
 
 namespace lmms
 {
@@ -105,6 +106,24 @@ QJsonObject failureReading(const AudioDevice* device)
 	return out;
 }
 
+//! gui-1203: what the process pinned in RAM, so a late period on a host that pinned nothing is explained.
+QJsonObject memoryLockReport()
+{
+	using realtimememory::LockMode;
+	const realtimememory::Result result = realtimememory::current();
+	const char* mode = "none";
+	if (result.mode == LockMode::All) { mode = "all"; }
+	else if (result.mode == LockMode::RenderBuffers) { mode = "render_buffers"; }
+	return QJsonObject{
+		{QStringLiteral("mode"), QLatin1String(mode)},
+		{QStringLiteral("unlimited"), result.unlimited},
+		{QStringLiteral("limit_bytes"), static_cast<double>(result.limitBytes)},
+		{QStringLiteral("locked_bytes"), static_cast<double>(result.lockedBytes)},
+		{QStringLiteral("regions_locked"), static_cast<double>(result.regionsLocked)},
+		{QStringLiteral("regions_skipped"), static_cast<double>(result.regionsSkipped)},
+		{QStringLiteral("summary"), realtimememory::summaryText(result)}};
+}
+
 } // namespace
 
 QJsonObject audioDeviceReport(AudioEngine* engine)
@@ -125,7 +144,8 @@ QJsonObject audioDeviceReport(AudioEngine* engine)
 		{QStringLiteral("input_latency"), latency(timing.inputLatencyFrames, timing.inputLatencyBasis, inputRate)},
 		{QStringLiteral("output_latency"), latency(timing.outputLatencyFrames, timing.outputLatencyBasis, rate)},
 		{QStringLiteral("xruns"), reading(xrunCount(device, timing), QStringLiteral("count"))},
-		{QStringLiteral("failure"), failureReading(device)}};
+		{QStringLiteral("failure"), failureReading(device)},
+		{QStringLiteral("memory_lock"), memoryLockReport()}};
 }
 
 } // namespace lmms

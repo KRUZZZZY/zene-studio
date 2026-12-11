@@ -35,6 +35,7 @@
 #include "CrashReporter.h"
 #include "AudioWorkerWake.h"
 #include "Hardware.h"
+#include "RealtimeMemory.h"
 #include "RealtimeScope.h"
 #include "ThreadableJob.h"
 
@@ -446,6 +447,7 @@ void AudioEngineWorkerThread::run()
 {
 	crashreporter::installAlternateStackForCurrentThread();
 	disableDenormals();
+	realtimememory::lockCurrentThreadStack();
 	s_renderSlot = m_renderSlot;
 	DeferredPlayHandleEdits* const previousPending = s_currentDeferredPlayHandleEdits;
 	s_currentDeferredPlayHandleEdits = &m_deferredPlayHandleEdits;
