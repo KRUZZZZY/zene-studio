@@ -61,6 +61,29 @@ No product code was changed, so there is no RED/GREEN pair: the isolated test
 passes on the unmodified branch, which is the evidence that the behaviour is by
 design.
 
+## Self-check
+
+- Regression test fails with the product change reverted and passes with it:
+  not applicable. The verdict is FALSE-POSITIVE and there is no product change,
+  so no RED/GREEN pair can exist. The isolated shared-label experiment passed on
+  the unmodified branch (`test-2.log`, EXIT=0: assign a label to A -> 1 result;
+  assign the same label to B -> 2 results; clear B -> 1), which is the evidence
+  that the behaviour is by design.
+- Deterministic: yes. The experiment used `QTemporaryDir` fixtures and
+  `BrowserTagStore::openAt(<temp>/tags.json)` as the isolation seam; no sleeps,
+  wall-clock timing or races.
+- Fix at the cause and complete: no fix was made, so no caller or sibling
+  changed. The two query engines and the GUI dropdown read the same per-file
+  label store and are untouched.
+- No collateral damage: no product code, data format or saved collection was
+  changed; `git status` is clean apart from the committed report.
+- FALSE-POSITIVE evidence: `src/core/BrowserCatalog.cpp:528-529` filters by
+  each item's own label, `src/core/BrowserCatalog.cpp:293` fills that label from
+  the store per path, `src/core/BrowserTagStore.cpp:339-341` keys it by the
+  canonical path and `src/core/BrowserTagStore.cpp:354-361` counts every file
+  carrying a label; `tests/src/core/BrowserCatalogQueryTest.cpp:173-225` already
+  specifies the same contract.
+
 ## Other findings
 
 - In this environment `BrowserCatalogQueryTest::theQueryMatchesNameTagAndMetadata`
