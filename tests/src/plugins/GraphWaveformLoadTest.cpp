@@ -75,7 +75,8 @@ struct Subject
 	float low;
 	float high;
 	bool integral;                //!< FreeBoy's wave pattern holds whole steps 0..15
-	bool refusalRestoresDefault;  //!< DynamicsProcessor resets to its default curve (unchanged)
+	bool refusalRestoresDefault;  //!< DynamicsProcessor resets to its default curve (unchanged);
+	                              //!< Xpressive resets to its default silence (cluster new-p15-244)
 };
 
 const std::vector<Subject>& subjects()
@@ -84,7 +85,7 @@ const std::vector<Subject>& subjects()
 		{"watsyn", "Watsyn", false, {"a1_wave", "a2_wave", "b1_wave", "b2_wave"}, -1.0f, 1.0f, false, false},
 		{"freeboy", "FreeBoy", false, {"sampleShape"}, 0.0f, 15.0f, true, false},
 		{"vibedstrings", "Vibed", false, {"graph0", "graph4", "graph8"}, -1.0f, 1.0f, false, false},
-		{"xpressive", "Xpressive", false, {"W1sample", "W2sample", "W3sample"}, -1.0f, 1.0f, false, false},
+		{"xpressive", "Xpressive", false, {"W1sample", "W2sample", "W3sample"}, -1.0f, 1.0f, false, true},
 		{"bitinvader", "BitInvader", false, {"sampleShape"}, -1.0f, 1.0f, false, false},
 		{"multitapecho", "Multitap Echo", true, {"ampsteps", "lpsteps"}, -60.0f, 0.0f, false, false},
 		{"waveshaper", "Wave Shaper", true, {"waveShape"}, 0.0f, 1.0f, false, false},
