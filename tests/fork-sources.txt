@@ -2787,9 +2787,11 @@ tests/src/core/AafImportTest.cpp
 tests/src/core/AbletonLinkAllocatorTest.cpp
 tests/src/core/AbletonLinkContextStopTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
+tests/src/core/AbletonLinkIocpRecvOpTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+tests/src/core/win32-iocp-host/iocp_windows_stub.hpp
 tests/src/core/win32-iphlpapi-host/iphlpapi.h
 tests/src/core/win32-iphlpapi-host/winsock2.h
 tests/src/core/win32-iphlpapi-host/ws2tcpip.h

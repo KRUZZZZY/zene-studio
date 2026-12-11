@@ -2065,7 +2065,12 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	# the hosts that do not have them.
 	IF(NOT WIN32)
 		LIST(APPEND LMMS_TESTS
-			src/core/AbletonLinkWindowsInterfaceScanTest.cpp)
+			src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+			# The vendored IOCP recvfrom/recvmsg ops (new-p9-516): completion on
+			# the owner-null destruction path must not touch the caller's
+			# endpoint/flags. Host-compiled against win32-iocp-host/ like the
+			# scan test above.
+			src/core/AbletonLinkIocpRecvOpTest.cpp)
 	ENDIF()
 ENDIF()
 
@@ -9707,6 +9712,10 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		target_link_libraries(AbletonLinkWindowsInterfaceScanTest PRIVATE ableton_link)
 		target_include_directories(AbletonLinkWindowsInterfaceScanTest PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src/core/win32-iphlpapi-host")
+		# The IOCP ops are asio headers: the test needs ableton_link's include
+		# directories and ASIO_STANDALONE definitions (its window stub is
+		# included by relative path from the test source).
+		target_link_libraries(AbletonLinkIocpRecvOpTest PRIVATE ableton_link)
 	ENDIF()
 ENDIF()
 # The browser.* group: BrowserCatalogTest drives libsndfile and the config
