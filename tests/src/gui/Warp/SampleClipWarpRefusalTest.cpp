@@ -62,6 +62,7 @@
 #include "Song.h"
 #include "SongEditor.h"
 #include "TextFloat.h"
+#include "TrackContainerView.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -142,6 +143,12 @@ bool triggerInSubmenu(QWidget* target, const QString& submenu, const QString& wa
 	return found;
 }
 
+void movePointer(QWidget* target, const QPoint& to, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+	QMouseEvent move(QEvent::MouseMove, QPointF(to), QPointF(target->mapToGlobal(to)), Qt::NoButton, Qt::LeftButton, modifiers);
+	QCoreApplication::sendEvent(target, &move);
+}
+
 //! warp.list as the agent reads it: [source_frame, offset_ticks] per marker, in order.
 std::vector<std::pair<qint64, qint64>> agentMapOf(const Clip* clip)
 {
@@ -196,6 +203,8 @@ private slots:
 
 	void init()
 	{
+		// The Knife regression below switches the arranger tool; never leak it into the next case.
+		m_editor->setEditModeDraw();
 		Engine::getSong()->clearProject();
 		m_track = new SampleTrack(Engine::getSong());
 		m_clip = dynamic_cast<SampleClip*>(m_track->createClip(TimePos(0)));
@@ -273,6 +282,66 @@ private slots:
 			"the added marker is not drawn: the clip painted from a stale cached image");
 	}
 
+	//! gui-1211: Knife mode must not bypass ENABLED warp editing. With the clip selected, the arranger in
+	//! Knife and Warp markers > Edit warp markers on, a double-click adds a marker (amber line), dragging it
+	//! moves it (one warp.move, undone by one undo), a double-click on it removes it, and the clip itself is
+	//! neither moved nor split. With editing turned back off, Knife's double-click guard applies again.
+	void warpEditingSurvivesKnifeModeForAddDragUndoAndRemove()
+	{
+		m_view->setSelected(true);
+		m_editor->setEditModeKnife();
+		QVERIFY(static_cast<TrackContainerView*>(m_editor)->knifeMode());
+		QVERIFY(triggerInSubmenu(m_view, QStringLiteral("Warp markers"), QStringLiteral("Edit warp markers")));
+		QVERIFY(m_view->warpEditing());
+		m_view->setWarpSnap(WarpSnap::Off);
+		QCoreApplication::processEvents();
+
+		const int tolerance = static_cast<int>(std::ceil(1.0f / m_view->warpOverlayFrame(0).pixelsPerTick));
+		const int y = m_view->height() / 2;
+		QTest::mouseDClick(m_view, Qt::LeftButton, Qt::NoModifier, QPoint(pixelOfTick(100), y));
+		QCoreApplication::processEvents();
+
+		QCOMPARE(m_clip->warpMarkers().size(), 1);
+		QCOMPARE(m_track->numOfClips(), 1);
+		QCOMPARE(m_clip->startPosition().getTicks(), 0);
+		const auto beforeDrag = agentMapOf(m_clip);
+		const int addedOffset = static_cast<int>(beforeDrag.at(0).second);
+		QVERIFY2(std::abs(addedOffset - 100) <= tolerance, "the marker is not where the double-click was");
+		QVERIFY2(amberRowsAt(m_view->grab().toImage(), pixelOfTick(addedOffset)) > m_view->height() / 2,
+			"no amber line through the waveform at the added marker");
+		saveShotIfAsked();
+
+		QTest::mousePress(m_view, Qt::LeftButton, Qt::NoModifier, QPoint(pixelOfTick(addedOffset), y));
+		QVERIFY(m_view->warpDragging());
+		movePointer(m_view, QPoint(pixelOfTick(140), y));
+		QTest::mouseRelease(m_view, Qt::LeftButton, Qt::NoModifier, QPoint(pixelOfTick(140), y));
+		QCoreApplication::processEvents();
+		QCOMPARE(static_cast<int>(agentMapOf(m_clip).size()), 1);
+		QVERIFY2(std::abs(static_cast<int>(agentMapOf(m_clip).at(0).second) - 140) <= tolerance + 1,
+			"the dragged marker did not land where it was dropped");
+		QCOMPARE(m_track->numOfClips(), 1);
+		QCOMPARE(m_clip->startPosition().getTicks(), 0);
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo")).ok);
+		QCoreApplication::processEvents();
+		QCOMPARE(agentMapOf(m_clip), beforeDrag);
+
+		const int markerX = pixelOfTick(static_cast<int>(m_clip->warpMarkers()[0].offsetTicks));
+		QTest::mouseDClick(m_view, Qt::LeftButton, Qt::NoModifier, QPoint(markerX, y));
+		QCoreApplication::processEvents();
+		QVERIFY(m_clip->warpMarkers().empty());
+
+		// Editing off restores the Knife guard: a double-click neither adds nor opens the sample picker path.
+		m_view->setWarpEditing(false);
+		QTest::mouseDClick(m_view, Qt::LeftButton, Qt::NoModifier, QPoint(pixelOfTick(100), y));
+		QCoreApplication::processEvents();
+		QVERIFY(m_clip->warpMarkers().empty());
+		QCOMPARE(m_track->numOfClips(), 1);
+
+		m_editor->setEditModeDraw();
+		QVERIFY(!static_cast<TrackContainerView*>(m_editor)->knifeMode());
+	}
+
 private:
 	//! The engine's full marker set: strictly increasing in both coordinates, one marker per tick.
 	static QJsonArray maxMap()
@@ -324,6 +393,16 @@ private:
 			{{QStringLiteral("path"), QDir(dir).filePath(name + QStringLiteral(".png"))},
 				{QStringLiteral("window"), QStringLiteral("main")}});
 		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+	}
+
+	//! Writes the clip view as drawn now to the absolute path in ZENE_WARP_KNIFE_SHOT, when that names one,
+	//! and nothing otherwise. The clip view is not a top-level window, so window.screenshot(window=active)
+	//! cannot target it; this grab() is the fallback capture() above cannot make for a child widget.
+	void saveShotIfAsked()
+	{
+		const QString path = qEnvironmentVariable("ZENE_WARP_KNIFE_SHOT");
+		if (path.isEmpty()) { return; }
+		QVERIFY2(m_view->grab().save(path, "PNG"), qPrintable(path));
 	}
 
 	QTemporaryDir m_home;
