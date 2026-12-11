@@ -118,7 +118,13 @@ qint64 aafTicksFromFrames(qint64 frames, int sampleRate, double tempo)
 {
 	if (sampleRate <= 0 || tempo <= 0.0) { return 0; }
 	const long double beats = static_cast<long double>(frames) / sampleRate * tempo / 60.0L;
-	return static_cast<qint64>(std::llround(beats * AafTicksPerQuarterNote));
+	// A count int64 cannot hold saturates: llround's result for it is unspecified (INT64_MIN on x86), which
+	// would turn an enormous span into a tiny or negative one.
+	const long double ticks = std::round(beats * AafTicksPerQuarterNote);
+	constexpr auto limit = static_cast<long double>(std::numeric_limits<qint64>::max());
+	if (ticks >= limit) { return std::numeric_limits<qint64>::max(); }
+	if (ticks <= -limit) { return std::numeric_limits<qint64>::min(); }
+	return static_cast<qint64>(ticks);
 }
 
 QString aafDefaultMediaDir(const QString& aafPath, const QString& projectFile)
