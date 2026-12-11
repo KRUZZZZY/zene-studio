@@ -318,6 +318,20 @@ inline unsigned int rotateLeft(unsigned int x, const int b)
 	return x;
 }
 
+/*! Normalize a 32-bit hash to the signed unit range [-1, 1].
+ *
+ * The hash's top bit is its sign, so the mapping is spelled out here: the hash
+ * is the two's complement value reduced modulo 2^32. The divisor is the
+ * positive 2^31. Written as `1 << 31` it would be INT_MIN on a 32-bit int, and
+ * dividing by that negative value inverts the sign of every value.
+ */
+inline float signedHashUnit(const unsigned int hash)
+{
+	const double signed_hash = hash < 0x80000000u ? static_cast<double>(hash)
+		: static_cast<double>(hash) - 4294967296.0;
+	return static_cast<float>(signed_hash / 2147483648.0);
+}
+
 struct RandomVectorSeedFunction : public exprtk::ifunction<float>
 {
 	using exprtk::ifunction<float>::operator();
@@ -338,7 +352,7 @@ struct RandomVectorSeedFunction : public exprtk::ifunction<float>
 		const unsigned int sa = irseed / data_size;
 		unsigned int res=rotateLeft(random_data[(xi + 23 * si + 1) % data_size] ^ random_data[(xi / data_size + sa) % data_size],sa % 31 + 1);
 		res ^= rotateLeft(random_data[(3 * xi + si + 13) % data_size],(xi+2*si) % 32) ^rotateLeft( random_data[(xi / data_size + 2 * sa) % data_size],xi % 31 + 1);
-		return static_cast<int>(res) / (float)(1 << 31);
+		return signedHashUnit(res);
 	}
 
 	inline float operator()(const float& index,const float& seed) override
