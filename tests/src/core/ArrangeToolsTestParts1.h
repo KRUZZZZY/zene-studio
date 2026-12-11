@@ -499,6 +499,25 @@ void ArrangeToolsTest::aScoreRefusesTicksTooLargeToSnap() {
 		QVERIFY2(!QFileInfo::exists(path), qPrintable(what));
 	}
 }
+void ArrangeToolsTest::aScoreRefusesATimeSignatureTooLargeForTheBarLength() {
+	// 3472: `DefaultTicksPerBar * numerator` was an int product, so a huge numerator wrapped (undefined behaviour)
+	// into a bogus bar length. A bar no score can hold is refused (empty score); a large but sound one is kept.
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+	clip->addNote(Note(TimePos(48), TimePos(0), 60), false);
+	constexpr int top = std::numeric_limits<int>::max();
+	for (const int numerator : {top, top / 2, top / 192 + 1, 12000000})
+	{
+		const QString what = QStringLiteral("numerator %1").arg(numerator);
+		QVERIFY2(musicXmlOf(*clip, numerator, 4, QStringLiteral("Big")).isEmpty(), qPrintable(what));
+		QVERIFY2(musicXmlOf(*clip, numerator, 1, QStringLiteral("Big")).isEmpty(), qPrintable(what));
+	}
+	// A huge numerator over an equally huge denominator is a bar of one beat: well inside the range, so kept.
+	const QString equal = musicXmlOf(*clip, top, top, QStringLiteral("Equal"));
+	QVERIFY(equal.contains(QStringLiteral("<beats>%1</beats>").arg(top)));
+	// An ordinary signature is unchanged.
+	QVERIFY(!musicXmlOf(*clip, 7, 8, QStringLiteral("Seven")).isEmpty());
+}
 void ArrangeToolsTest::aNegativeNoteKeepsItsOwnGridLine() {
 	// The score's grid is a 64th (3 ticks). `(ticks + Grid / 2) / Grid` adds the half step BEFORE a division that
 	// truncates TOWARD ZERO, so it rounded a negative tick UP: -3, already on a grid line, came out as 0 and -5 as
