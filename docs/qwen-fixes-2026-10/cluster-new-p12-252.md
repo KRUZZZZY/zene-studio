@@ -2,192 +2,142 @@ FIXED
 
 # Cluster new-p12-252 - GUI can read a mixed SlicerT playhead snapshot
 
-Verdict: **FIXED**. The finding is real on this branch.
+Verdict: **FIXED** (round 2). Round 1's compare-exchange version claim was sent back on two
+review points, both correct: the publisher could spin on the audio thread behind a preempted
+holder, and the relaxed payload stores did not formally synchronize with the reader's acquire
+fence, so a mixed tuple was still formally reachable. Round 2 replaces that design with one
+packed atomic word; the round-1 design and its proofs are superseded by the evidence below
+(round-1 logs remain in `new-p12-252.r1/logs`).
 
-## Evidence (before the fix)
+## The defect (unchanged from round 1)
 
-- `plugins/SlicerT/SlicerT.cpp:471-476` (pre-fix) `SlicerT::publishPlayhead` stored
-  `m_playheadCurrent`, `m_playheadStart`, `m_playheadEnd` as three separate
-  `std::memory_order_relaxed` stores, with no version tying them together.
-- `plugins/SlicerT/SlicerT.cpp:478-488` (pre-fix) `SlicerT::pollPlayhead` loaded the three
-  atomics separately, relaxed, compared them against the shown tuple, and emitted
-  `isPlaying(current, start, end)`. A poll between the stores therefore combined the new
-  publication's current with the previous publication's start/end.
-- Writers: `playNoteImpl` publishes at every exit (`SlicerT.cpp:194,207,238,250,291,293`
-  pre-fix; a sounding slice publishes `(currentNote, sliceStart, sliceEnd)`, every other exit
-  the stop tuple `(-1, 0, 0)`), and `deleteNotePluginData` publishes the stop tuple. The reader
-  is the view's 20 ms `QTimer` (`plugins/SlicerT/SlicerTView.cpp:67-69` connecting to
-  `pollPlayhead`), and the receiver draws exactly those three values as the highlighted slice
-  and playhead line (`plugins/SlicerT/SlicerTWaveform.cpp:90,294-304`).
-- Sibling checked and not affected: `AudioFileProcessor` also polls a playhead from a timer
-  (`plugins/AudioFileProcessor/AudioFileProcessor.cpp:282-294`), but it publishes one atomic
-  frame count - a single value cannot be mixed across publications.
+- Originally `plugins/SlicerT/SlicerT.cpp:471-488` (pre-fix): `publishPlayhead` stored current,
+  start and end as three separate relaxed atomics; `pollPlayhead` loaded them separately and
+  emitted `isPlaying(current, start, end)`. A GUI poll between the stores combined one
+  publication's current with another's bounds.
+- Writers: every exit of `playNoteImpl` (`SlicerT.cpp:346-348` final form) and
+  `deleteNotePluginData` (`:369`) publish either `(currentNote, sliceStart, sliceEnd)` or the
+  stop tuple `(-1, 0, 0)`. Reader: the view's 20 ms timer (`SlicerTView.cpp:67-69`); receiver
+  draws the three values as slice highlight + playhead line (`SlicerTWaveform.cpp:90,294-304`).
+- Sibling checked: `AudioFileProcessor`'s playhead poll (`AudioFileProcessor.cpp:282-294`) is
+  a single atomic frame count - one value cannot mix across publications. Its stutter
+  continuation packing packed one word the same way (`AudioFileProcessor.h:160-184`).
 
-## The fix
+## Round 2 design: one packed atomic word
 
-A versioned snapshot (seqlock discipline) in the same two files; no signal, parameter, saved
-state, command or undo change.
+- `plugins/SlicerT/SlicerT.h:180`: the three value atomics and the round-1 sequence are
+  replaced by `std::atomic<std::uint64_t> m_playhead{0}`.
+- `plugins/SlicerT/SlicerT.cpp:107-151`: the layout. Current occupies 22 bits (code 0 = stop
+  sentinel; codes 1..2^22-1 map fraction 0..1), start and end 21 bits each (0..2^21-1 map
+  0..1). `quantizeFraction` (`:125-130`) clamps and rounds to nearest (non-positive/NaN -> 0,
+  >=1 -> max), is monotonic, and is branch-only integer/float arithmetic.
+- `plugins/SlicerT/SlicerT.cpp:533-541`: `publishPlayhead` is the hook call plus **one**
+  relaxed store of the packed word. No loop, no claim, no sequence: a publisher never waits
+  for another publisher, a preempted publisher blocks nobody, and any number of render-thread
+  publishers produce whole tuples (last store wins, whole).
+- `plugins/SlicerT/SlicerT.cpp:543-553`: `pollPlayhead` makes **one** relaxed load and decodes
+  it. Coherence needs no cross-object ordering argument: a load of one atomic object returns
+  exactly one store's whole word from that object's modification order, so the decoded tuple
+  is always one publication - the relaxed ordering is sufficient here precisely because there
+  is a single object (the same reasoning as `AudioFileProcessor`'s stutter word). The round-1
+  hole (new relaxed payload read under an old sequence) cannot arise: there is no payload
+  outside the word.
+- `plugins/SlicerT/SlicerT.cpp:45-51`: `static_assert` the word is always lock-free.
+- Precision: the three fractions are GUI drawing coordinates (highlight rect + line position
+  on a waveform at most ~10000 px wide). Quantization steps are 1/4194302 (current) and
+  1/2097151 (bounds) of the sample - under 1e-6, i.e. under 0.01 px at any width, and zero
+  effect on rendered audio (pack/unpack never touch the audio path's samples). Inputs outside
+  [0,1] clamp; NaN maps to 0 (bounds) or the stop sentinel (current) instead of UB. The stop
+  tuple `(-1, 0, 0)` packs to word 0, exactly the member's initial value, and shown-tuple
+  coalescing (`:548`) is unchanged.
+- All seven publish call sites, the `isPlaying` signature (`SlicerT.h:55`), save/load and the
+  render path are untouched. No command or undo change.
 
-- `plugins/SlicerT/SlicerT.h:178` adds `std::atomic<std::uint64_t> m_playheadSequence` beside
-  the three existing value atomics (`:179-181`); `:174` declares `tryReadPlayhead`.
-- `plugins/SlicerT/SlicerT.cpp:486-507` `publishPlayhead` claims the version with a
-  compare-exchange (even -> odd), stores current/start/end, then stores the even successor with
-  release ordering. The compare-exchange claim matters because notes of one instrument render
-  on several engine threads at once (the same fact `SamplerVoicePool.h` documents for the
-  sampler): two publishers can now never hold the version at the same time, so their stores
-  cannot interleave into one tuple. The loser of the claim spins only over the winner's three
-  stores - no allocation, free, lock, wait-for-callback or log on the render path.
-- `plugins/SlicerT/SlicerT.cpp:509-526` `tryReadPlayhead` accepts a tuple only when the
-  sequence is even and unchanged across the three loads, with an acquire fence before the
-  re-check; it retries at most four times and then reports no tuple.
-- `plugins/SlicerT/SlicerT.cpp:528-539` `pollPlayhead` emits only an accepted tuple that
-  differs from the shown one; a poll that catches a publication in flight emits nothing that
-  tick and the 20 ms timer retries. Coalescing (emit only on change) is unchanged.
-- `plugins/SlicerT/SlicerT.cpp:47-51` `static_assert`s both atomics are always lock-free, so
-  the scheme cannot silently become a locking one on a supported platform.
-- All seven publish call sites and the single emit site are unchanged; every exit of
-  `playNoteImpl` and `deleteNotePluginData` still publishes exactly the tuple it published
-  before, bit-for-bit (the values are still the same three floats; only the version guard is new).
+## Regression test (round 2)
 
-### Concurrency argument (and its limit)
-
-Single claimant at a time follows from the CAS: only the thread that moved the sequence from
-even to odd stores values, and it stores the even successor (release) after the value stores.
-A reader that sees that even value with acquire ordering, and then re-reads the same value,
-has loaded the three values of that one publication, because no other store to them can occur
-while the version is unchanged (the next publisher must first claim odd). Float/uint64 atomic
-loads and stores also keep this free of C++ data races. Local TSan does not run on this box,
-so the argument above is the evidence for the threaded case; the deterministic test below
-covers the exact mid-publish interleaving on one stack, and the family tests cover the
-render thread end to end. A poll tick can be skipped under contention - the playhead is a
-20 ms display poll, so the next tick delivers the current tuple; nothing blocks.
-
-## Regression test
-
-`tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp`, target `SlicerTPlayheadSnapshotTest`
-(registered in `tests/CMakeLists.txt`; the plug-in's own sources are compiled into the test
-binary with `LMMS_TESTING`, the `SlicerTSliceDetectionTest` shape, so the shipping publish/poll
-code runs - not a copy).
-
-Determinism: no thread, sleep or clock. The `LMMS_TESTING` hook
-(`plugins/SlicerT/SlicerT.h:177,187`; invoked at `SlicerT.cpp:503`, between the current store
-and the start store - the exact boundary the finding names) polls synchronously inside the
-publication, which is the GUI timer landing mid-publish made deterministic on one stack.
+`tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp` (sources compiled into the test binary with
+`LMMS_TESTING`, the `SlicerTSliceDetectionTest` shape). Deterministic: the hook runs inside
+`publishPlayhead` at the publication boundary on the publishing stack and polls or publishes
+synchronously there; no thread, sleep or clock. Tuple equality uses a 1e-6 tolerance for the
+packed fractions (`matches()` in the test); the stop tuple is exact; coherence (position
+inside its own bounds, monotonic quantization preserves it) is asserted exactly.
 
 | case | what it drives | what it asserts |
 | --- | --- | --- |
-| `pollInTheMiddleOfAPublishEmitsNothing` (`:157`) | seed slice A `(0.375, 0.25, 0.5)`, poll inside the publish of B `(0.75, 0.5, 1.0)`, then poll inside the publish of the stop tuple `(-1, 0, 0)` | 0 emissions during either mid-publish poll (`:186`, `:212`); the following poll emits exactly B, then exactly the stop tuple, each coherent |
-| `soundingSliceNotePublishesOneCoherentTuple` (`:226`) | one real rendered period of slice note index 1 (`0.25..0.5`) via `NotePlayHandle::play`, poll inside its publish | 0 emissions at the hook (`:251`); the next poll emits one tuple with `start == 0.25`, `end == 0.5` and current inside the slice |
+| `pollInTheMiddleOfAPublishEmitsNothing` | seed A `(0.375, 0.25, 0.5)`; poll inside the publish of B `(0.75, 0.5, 1.0)`; poll inside the publish of the stop tuple | 0 emissions during either mid-publish poll; next poll emits B whole, then the stop tuple exactly |
+| `soundingSliceNotePublishesOneCoherentTuple` | one real rendered period of slice note index 1 (`0.25..0.5`), poll inside its publish | 0 emissions at the hook; next poll emits one coherent tuple with bounds `0.25/0.5` |
+| `interleavedSecondPublisherCannotMixTheTuple` (new in round 2) | hook publishes a second tuple C `(0.625, 0.5, 0.75)` whole and polls, while the outer publisher B is at its publication boundary; then B lands | emissions are exactly C whole, then B whole, each coherent; no mixed tuple; against the round-1 CAS design this case deadlocks (see table row 2) |
 
-Test matrix coverage: normal path (seed poll, B poll, rendered note poll), failure path
-(poll catches a publication in flight -> no emission that tick, next tick emits the whole
-tuple - both transitions, active->active and active->stop), reconfiguration (the published
-slice changes A -> B -> stop and the slices themselves come from `loadSettings`), exhaustion
-(the reader is bounded: four attempts then a skipped tick, exercised by the hook poll
-returning on the publishing stack instead of spinning - a spinning reader would deadlock the
-test), audio-thread constraints (publish is CAS + three relaxed stores + one release store,
-asserted lock-free at compile time; the existing allocation assertions in
-`SlicerTPlayheadTest` still pass in the family run), platforms (standard C++20 atomics only,
-no OS or Qt-version-specific API).
-
-## Commands and EXIT codes (logs in `.../new-p12-252.r1/logs`)
+## Commands and EXIT codes (this run, logs in `.../new-p12-252.r2/logs`)
 
 | # | command | log | EXIT |
 |---|---------|-----|------|
-| 1 | `cmake --build build --target SlicerTPlayheadSnapshotTest slicert -j4` (before the tree knew the new target) | `build-1.log` | 2 |
-| 2 | `cmake -S . -B build` (refused by the lane guard: configuring is the parent's job) | `configure-1.log` | 97 |
-| 3 | `cmake --build build --target SlicerTSliceDetectionTest -j4` (triggers the build system's own reconfigure; new target now exists) | `build-2.log` | 0 |
-| 4 | `cmake --build build --target SlicerTPlayheadSnapshotTest slicert -j4` | `build-3.log` | 0 |
-| 5 | `ctest -R '^SlicerTPlayheadSnapshotTest$' --output-on-failure` from `build/tests` (first green attempt: the rendered-note case published nothing because the fixture had not installed the instrument on its track) | `test-1-green.log` | 8 |
-| 6 | fixture fixed to install via `InstrumentTrack::setInstrumentForTest`; rebuild | `build-4.log` | 0 |
-| 7 | `ctest -R '^SlicerTPlayheadSnapshotTest$' --output-on-failure` | `test-2-green.log` | 0 |
-| 8 | `cmake --build build --target zene slicert SlicerTPlayheadTest SlicerTWaveformTest SlicerTSliceDetectionTest SlicerTZoomTest SlicerTSampleSwapGuiTest SlicerTSliceControlsTest -j4` (every target including the changed header) | `build-5-family.log` | 0 |
-| 9 | `ctest -R 'SlicerT' --output-on-failure` | `test-3-family.log` | 0 (7/7) |
-| 10 | RED mutant: `publishPlayhead` reverted to the pre-fix three unguarded stores (hook kept between the first and second store); `git diff -- plugins/SlicerT/SlicerT.cpp > mutant-red.patch`, rebuild | `build-6-red.log` | 0 / 0 |
-| 11 | RED run `ctest -R '^SlicerTPlayheadSnapshotTest$' --output-on-failure` | `test-4-red.log` | **8** |
-| 12 | restore the green file (`cp` from the saved copy), rebuild, rerun | `build-7-green-again.log`, `test-5-green-again.log` | 0 / 0 |
-| 13 | literal procedure 4b: `git diff -- plugins/SlicerT/SlicerT.cpp plugins/SlicerT/SlicerT.h > fix.patch` then `git apply -R fix.patch`, rebuild | `build-8-4b-revert.log` | 0 / 0 / **2** |
-| 14 | with the whole patch reversed, `ctest -R '^SlicerTPlayheadSnapshotTest$' --output-on-failure` runs the stale green binary (the seam is part of the product change, so the test cannot rebuild) | `test-6-4b-revert-stale.log` | 0 |
-| 15 | `git apply fix.patch`, rebuild, rerun | `build-9-4b-restore.log`, `test-7-4b-restore.log` | 0 / 0 / 0 |
-| 16 | `bash tests/all-sources-reproduce.sh` | `allsources-1.log` | 0 (`REPRODUCES`) |
-| 17 | `python3 .../qwen/feature_check.py <worktree>` | `feature-check-1.log` | 0 |
-| 18 | final rebuild `cmake --build build --target zene slicert SlicerTPlayheadTest SlicerTPlayheadSnapshotTest SlicerTWaveformTest SlicerTSliceDetectionTest SlicerTZoomTest SlicerTSampleSwapGuiTest SlicerTSliceControlsTest -j4` and family `ctest -R 'SlicerT'` | `build-10-final.log`, `test-8-family-final.log` | 0 / 0 (7/7) |
+| 1 | updated test (tolerance + interleaved case) built against the round-1 product; run the two round-1 cases directly | `build-1.log`, `test-1-red-old-cases.log` | 0 / 0 |
+| 2 | `timeout 20 ./SlicerTPlayheadSnapshotTest interleavedSecondPublisherCannotMixTheTuple` against round-1 code: the nested publisher spins in the CAS claim loop behind the outer publisher waiting on the hook - killed by timeout, case never completes | `test-2-red-interleaved-hang.log` | **124** |
+| 3 | packed-word fix; `cmake --build build --target SlicerTPlayheadSnapshotTest slicert -j4` | `build-2.log` | 0 |
+| 4 | `ctest -R '^SlicerTPlayheadSnapshotTest$' --output-on-failure` from `build/tests` | `test-3-green.log` | 0 |
+| 5 | literal 4b: `git diff -- plugins/SlicerT/SlicerT.cpp plugins/SlicerT/SlicerT.h > fix.patch`, `git apply -R fix.patch` (back to round-1 code), rebuild | `build-3-4b-revert.log` | 0 / 0 / 0 |
+| 6 | literal 4b run without the fix: `timeout 30 ./SlicerTPlayheadSnapshotTest` - first two cases PASS, interleaved case hangs in the spin, killed | `test-4-4b-revert.log` | **124** |
+| 7 | `git apply fix.patch`, rebuild, `ctest -R '^SlicerTPlayheadSnapshotTest$'` | `build-4-4b-restore.log`, `test-5-4b-restore.log` | 0 / 0 / 0 |
+| 8 | torn-word mutant (publish writes current bits, hook, then start/end bits onto the then-current word): `git diff > mutant-red.patch`, rebuild, `ctest -R '^SlicerTPlayheadSnapshotTest$'` | `build-5-red.log`, `test-6-red.log` | 0 / 0 / **8** |
+| 9 | restore green file, rebuild every target including the changed header (`zene slicert` + six SlicerT tests) | `build-6-final.log` | 0 |
+| 10 | `ctest -R 'SlicerT' --output-on-failure` | `test-7-family.log` | 0 (7/7) |
+| 11 | `python3 .../qwen/feature_check.py <worktree>` | `feature-check-1.log` | 0 |
 
-RED output (`test-4-red.log`), both cases fail at the mid-publish emission assertion - in the
-mutant the poll inside the publication emits the mixed tuple (new current against the previous
-start/end):
+RED outputs: row 2/6 (round-1 code): the test binary hangs inside
+`interleavedSecondPublisherCannotMixTheTuple` - in `test-4-4b-revert.log` the first two cases
+PASS and the third never prints, timeout EXIT=124. Row 8 (torn-word mutant, packed API kept):
+all three cases fail - mid-publish polls emit 1 mixed tuple and the outer emission mixes the
+two publications:
 
 ```
-FAIL!  : SlicerTPlayheadSnapshotTest::pollInTheMiddleOfAPublishEmitsNothing() Compared values are not the same
-   Actual   (emittedDuringPublish): 1
-   Expected (0)                   : 0
-   Loc: [../../tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp(186)]
-FAIL!  : SlicerTPlayheadSnapshotTest::soundingSliceNotePublishesOneCoherentTuple() Compared values are not the same
-   Actual   (emittedDuringPublish): 1
-   Expected (0)                   : 0
-   Loc: [../../tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp(251)]
-Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted
+FAIL!  : ...::pollInTheMiddleOfAPublishEmitsNothing() Actual (emittedDuringPublish): 1 Expected (0) : 0
+FAIL!  : ...::soundingSliceNotePublishesOneCoherentTuple() Actual (emittedDuringPublish): 1 Expected (0) : 0
+FAIL!  : ...::interleavedSecondPublisherCannotMixTheTuple() 'matches(outer, 0.75f, 0.5f, 1.0f)' returned FALSE.
+Totals: 2 passed, 3 failed, 0 skipped, 0 blacklisted
 ```
 
-The literal whole-patch reversal (#13-14) is recorded because the procedure names it. On its
-own it proves nothing here: reversing the product patch also removes the test seam, so the
-test does not rebuild (EXIT 2) and the stale binary passes. The mutant (#10-11) is the proof
-that the test catches the defect: it restores exactly the pre-fix publication behaviour while
-keeping the seam, and the test fails.
-
-Gates (#17), EXIT 0: `RESULT: PASS` - all eight rows PASS (`fork-sources`,
-`all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`,
-`doc-figures`, `complexity`, `file-length`).
-
-Registration: `tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp` is in
-`tests/fork-sources.txt` and `tests/all-sources.txt` (the latter verified by its own recipe,
-#16); the changed inherited files `plugins/SlicerT/SlicerT.cpp`, `plugins/SlicerT/SlicerT.h`
-and `tests/CMakeLists.txt` carry new-p12-252 reasons in `tests/upstream-modifications.txt`.
-All three list files end with a newline.
+Gates (row 11), EXIT 0: `RESULT: PASS`, all eight rows PASS. Registration: the test file was
+registered in round 1 (`fork-sources.txt`, `all-sources.txt`, `tests/CMakeLists.txt`);
+`tests/upstream-modifications.txt` gained round-2 superseding reasons for
+`plugins/SlicerT/SlicerT.cpp` and `plugins/SlicerT/SlicerT.h`. List files end with a newline.
 
 ## Self-check
 
-- **The regression FAILS with the product behaviour reverted and PASSES with the fix.**
-  RED mutant (pre-fix stores, seam kept): `ctest -R '^SlicerTPlayheadSnapshotTest$'` EXIT=8,
-  both cases failing at `:186` / `:251` (`test-4-red.log`). GREEN: EXIT=0
-  (`test-2-green.log`, `test-5-green-again.log`, `test-7-4b-restore.log`). The literal
-  patch reversal is rows #13-15 above, including its known stale-binary artefact.
-- **The test is deterministic.** No wall-clock timing, sleep, thread or race: the
-  mid-publish poll is a synchronous re-entrant call from the `LMMS_TESTING` hook placed
-  between the first and second store inside `publishPlayhead` (`SlicerT.cpp:503`), the
-  rendered-note case is one driven period, and every tuple uses exact binary fractions.
-  No skip was added anywhere (0 skipped in every run above).
-- **The fix is at the cause and complete.** Publication and poll are the only writer/reader
-  of the three playhead atomics (seven publish call sites, one emit site, all checked at
-  `SlicerT.cpp:202,215,246,258,299,301,322,538`); both now go through the version. The CAS
-  claim also covers the multi-writer case (notes on several engine threads), which a plain
-  single-writer seqlock would not. The sibling `AudioFileProcessor` playhead is a single
-  atomic and needs no change. Changed header and definition went together; every target
-  including `SlicerT.h` was rebuilt (#8, #18).
-- **No collateral damage.** The three published floats, the `isPlaying` signature
-  (`SlicerT.h:55`), the shown-tuple coalescing, save/load (`saveSettings`/`loadSettings`
-  untouched) and all rendered audio are unchanged; old projects load exactly as before. The
-  only new limits are internal: the reader's four bounded attempts (a skipped display tick,
-  not a rejected publication) and the static lock-free requirements. No command was added,
-  so the ControlCommandsSnapshot canary does not move.
-- **Realtime/undo/commands.** On the render path `publishPlayhead` is one CAS claim loop
-  (spins only over a sibling publisher's three stores), three relaxed stores, one release
-  store and an empty hook call in shipping builds: no allocation, free, mutex, log or
-  allocating Qt call. The hook member and test wrappers exist only under `LMMS_TESTING`.
-  Undo is untouched (no model or command changed).
-- **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED with the pre-fix
-  evidence at the top of this report.
-- **Gates and completion check.** `feature_check.py` EXIT=0, all rows PASS (#17).
-  `python3 .../qwen/submit_check.py <worktree> new-p12-252` (`submit-check-1.log`) EXIT=0,
-  `RESULT: PASS - submit` (commits, clean tree, report, tests registered, gates all PASS).
-  Its five ASK items are the five bullets above, answered from the logs named there; the
-  proof manifest for this run is `new-p12-252.r1/logs/proof.json`.
+- **The regression FAILS without the fix and PASSES with it.** Without round 2 (round-1 code):
+  EXIT=124, the interleaved case hangs in the CAS spin (rows 2, 6). With the torn-word mutant
+  (mixed tuples through the packed API): EXIT=8, all three cases fail (row 8). With the fix:
+  EXIT=0 (rows 4, 7, 10). Literal 4b commands and both exits are rows 5-7.
+- **The test is deterministic.** No wall-clock timing, sleeps or races: interleavings are
+  injected by the `LMMS_TESTING` hook on the publishing stack (poll-inside-publish and
+  publish-inside-publish), values are fixed fractions, the rendered case is one driven period.
+  The only timeouts are the external `timeout` wrappers that *demonstrate* the round-1 hang;
+  the shipped test itself completes in <1s. No skip added (0 skipped in every completed run).
+- **The fix is at the cause and complete.** The cause was three separately stored values; now
+  there is one stored value. Every writer (7 publish sites) and the one reader go through the
+  single word. Multi-writer interleaving is covered by the new third case, not just argued.
+  The sibling `AudioFileProcessor` playhead/stutter words were checked and are already
+  single-word. Header and definition changed together; all including targets rebuilt (row 9).
+- **No collateral damage.** Saved data, parameters, signal signature, coalescing and audio
+  rendering are unchanged; old projects load as before. The only behavioural delta outside
+  the bug is display-coordinate quantization under 1e-6 of the sample (sub-pixel at any
+  realistic width), plus clamping of out-of-range fractions that no caller produces. No new
+  limit rejects any caller: publish never waits, refuses or drops - it always stores.
+- **Realtime/undo/commands.** Audio thread: one hook call (empty in shipping builds), one
+  pack (clamp/round/shift arithmetic), one relaxed store. No allocation, free, lock, spin,
+  wait or log. No command added (ControlCommandsSnapshot unaffected); undo untouched.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not claimed - verdict FIXED. Round 1's design is
+  explicitly superseded: its spin is demonstrated hanging by rows 2/6, and its relaxed-payload
+  ordering hole is removed by construction (single atomic object, `SlicerT.cpp:540,547`).
+- **Gates and completion check.** `feature_check.py` EXIT=0 all PASS (row 11);
+  `submit_check.py` result is recorded in `new-p12-252.r2/logs/submit-check-*.log` and the
+  proof manifest `new-p12-252.r2/logs/proof.json` names the final commit. Local TSan does not
+  run on this box; threaded correctness rests on the single-object atomicity argument above
+  plus the deterministic interleaving cases, as stated.
 
 ## Other findings
 
-- The lane build tree refused a direct `cmake -S . -B build` (bunny-guard, EXIT=97, log
-  `configure-1.log`); building any existing target regenerated the tree and created the new
-  test target. Noted for the next lane that adds a test target.
-- `SlicerTPlayheadTest::aSoundingSliceNoteEmitsItsPlayheadFromTheGuiThreadOnly` still carries
-  its pre-existing bounded `QTest::qWait(120)` for a real timer tick (documented in
-  cluster-4468's report). Unchanged here; the new test has no wall-clock dependency.
+- The pre-existing untracked `Testing/` directory in the worktree (noted by the round-1
+  reviewer) is still present and untouched; nothing in it was staged.
+- `SlicerTPlayheadTest` keeps its pre-existing bounded `QTest::qWait(120)` timer wait
+  (cluster 4468); unchanged, and not used by the new test.

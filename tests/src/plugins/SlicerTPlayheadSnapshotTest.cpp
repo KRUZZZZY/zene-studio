@@ -24,25 +24,26 @@
 // start/end as three separate relaxed atomics, and pollPlayhead() loaded them separately. A GUI
 // poll landing between the stores emitted a tuple mixed across two publications - a new current
 // drawn against the previous slice's bounds, or the stop sentinel (-1, 0, 0) carrying the old
-// slice's start/end. The fix publishes the three values under a version counter (even = stable,
-// odd = publishing, claimed by compare-exchange so notes rendering on several engine threads
-// cannot interleave their stores) and accepts a tuple only when the version is even and unchanged
-// across the three loads; a poll that catches a publication in flight emits nothing and the next
-// timer tick retries.
+// slice's start/end. The fix packs the three fractions into ONE atomic word (21-22 bits each,
+// the stop sentinel its own code) published with a single store and read with a single load, so
+// every load returns exactly one publication whole - with no spin, lock or retry on either
+// thread, however many note jobs publish at once. The packed fractions are the GUI's drawing
+// coordinates: quantization is under 1e-6 of the sample, far below a pixel.
 //
 // The plug-in is a module, so its sources are compiled into this test binary (the
 // SlicerTSliceDetectionTest shape) and the test drives the shipping publish/poll path and a real
-// rendered slice note. The interleaving is made deterministic with the LMMS_TESTING hook, which
-// runs inside publishPlayhead() between the current store and the start store - exactly where the
-// GUI timer used to land - and polls synchronously there. No thread, sleep or clock is involved:
-// the hook runs on the publishing stack, so "the timer fired mid-publish" is a plain re-entrant
-// call. All tuples use exact binary fractions, so a coherent tuple compares bit-for-bit.
+// rendered slice note. Interleavings are made deterministic with the LMMS_TESTING hook, which
+// runs inside publishPlayhead() at the publication boundary and polls - or publishes a second,
+// interleaved tuple - synchronously there. No thread, sleep or clock is involved: the hook runs
+// on the publishing stack, so "the timer fired mid-publish" is a plain re-entrant call. Tuple
+// comparisons use a 1e-6 tolerance for the packed fractions (the stop tuple is exact).
 
 #include <QtTest>
 
 #include <QSignalSpy>
 #include <QVariant>
 
+#include <cmath>
 #include <vector>
 
 #include "Engine.h"
@@ -85,6 +86,16 @@ Tuple emittedAt(const QSignalSpy& spy, int index)
 {
 	const QVariantList arguments = spy.at(index);
 	return Tuple{arguments.at(0).toFloat(), arguments.at(1).toFloat(), arguments.at(2).toFloat()};
+}
+
+//! Whether \a tuple is the publication (current, start, end), within the packed fractions' step.
+bool matches(const Tuple& tuple, float current, float start, float end)
+{
+	const float tolerance = 1e-6f;
+	if (current == -1.f) { return tuple.current == -1.f && std::fabs(tuple.start - start) <= tolerance
+		&& std::fabs(tuple.end - end) <= tolerance; }
+	return std::fabs(tuple.current - current) <= tolerance && std::fabs(tuple.start - start) <= tolerance
+		&& std::fabs(tuple.end - end) <= tolerance;
 }
 
 //! A tuple one publication produced: the stop sentinel with no bounds, or a position inside its slice.
@@ -164,9 +175,7 @@ private slots:
 		fixture.slicer->testPublishPlayhead(0.375f, 0.25f, 0.5f);
 		fixture.slicer->testPollPlayhead();
 		QCOMPARE(playheads.count(), 1);
-		QCOMPARE(emittedAt(playheads, 0).current, 0.375f);
-		QCOMPARE(emittedAt(playheads, 0).start, 0.25f);
-		QCOMPARE(emittedAt(playheads, 0).end, 0.5f);
+		QVERIFY2(matches(emittedAt(playheads, 0), 0.375f, 0.25f, 0.5f), "the seed poll did not emit slice A whole");
 		playheads.clear();
 
 		int hookRuns = 0;
@@ -191,9 +200,7 @@ private slots:
 		QCOMPARE(playheads.count(), 1);
 		const Tuple active = emittedAt(playheads, 0);
 		QVERIFY2(coherent(active), "the emitted tuple is not one publication");
-		QCOMPARE(active.current, 0.75f);
-		QCOMPARE(active.start, 0.5f);
-		QCOMPARE(active.end, 1.0f);
+		QVERIFY2(matches(active, 0.75f, 0.5f, 1.0f), "the emitted tuple is not slice B whole");
 		playheads.clear();
 
 		// The stop publication, polled mid-publish: before the fix the poll read
@@ -255,11 +262,59 @@ private slots:
 		QCOMPARE(playheads.count(), 1);
 		const Tuple tuple = emittedAt(playheads, 0);
 		QVERIFY2(coherent(tuple), "the rendered note's tuple is not one publication");
-		QCOMPARE(tuple.start, 0.25f);
-		QCOMPARE(tuple.end, 0.5f);
-		QVERIFY(tuple.current >= 0.25f && tuple.current <= 0.5f);
+		QVERIFY2(std::fabs(tuple.start - 0.25f) <= 1e-6f && std::fabs(tuple.end - 0.5f) <= 1e-6f,
+			"the rendered note's tuple does not carry its slice's bounds");
+		QVERIFY(tuple.current >= 0.24f && tuple.current <= 0.51f);
 
 		NotePlayHandleManager::release(handle);
+	}
+
+	//! A second publisher interleaved at the first publisher's publication boundary (two note
+	//! jobs of this instrument publishing at once, made deterministic on one stack): the nested
+	//! publication is emitted whole, the outer publication then lands whole, and no emission is
+	//! ever a mix of the two. Against the round-1 compare-exchange design the nested publish
+	//! spun forever waiting for the outer publisher that was waiting on the hook - the realtime
+	//! defect this case exists to exclude.
+	void interleavedSecondPublisherCannotMixTheTuple()
+	{
+		Fixture fixture;
+		QSignalSpy playheads(fixture.slicer, SIGNAL(isPlaying(float, float, float)));
+		QVERIFY(playheads.isValid());
+
+		fixture.slicer->testPublishPlayhead(0.375f, 0.25f, 0.5f);
+		fixture.slicer->testPollPlayhead();
+		QCOMPARE(playheads.count(), 1);
+		playheads.clear();
+
+		int hookRuns = 0;
+		bool insideHook = false;
+		int emittedByNestedPoll = -1;
+		fixture.slicer->m_playheadPublishHook = [&]
+		{
+			++hookRuns;
+			if (insideHook) { return; }
+			insideHook = true;
+			fixture.slicer->testPublishPlayhead(0.625f, 0.5f, 0.75f);
+			fixture.slicer->testPollPlayhead();
+			emittedByNestedPoll = playheads.count();
+			insideHook = false;
+		};
+
+		fixture.slicer->testPublishPlayhead(0.75f, 0.5f, 1.0f);
+		fixture.slicer->m_playheadPublishHook = nullptr;
+
+		QVERIFY2(hookRuns >= 1, "the publication hook never ran, so the interleaving was not exercised");
+		QCOMPARE(emittedByNestedPoll, 1);
+		QCOMPARE(playheads.count(), 1);
+		const Tuple nested = emittedAt(playheads, 0);
+		QVERIFY2(coherent(nested), "the nested publication was not emitted whole");
+		QVERIFY2(matches(nested, 0.625f, 0.5f, 0.75f), "the nested emission is not its own tuple");
+
+		fixture.slicer->testPollPlayhead();
+		QCOMPARE(playheads.count(), 2);
+		const Tuple outer = emittedAt(playheads, 1);
+		QVERIFY2(coherent(outer), "the outer publication was not emitted whole");
+		QVERIFY2(matches(outer, 0.75f, 0.5f, 1.0f), "the outer emission mixes the two publications");
 	}
 };
 

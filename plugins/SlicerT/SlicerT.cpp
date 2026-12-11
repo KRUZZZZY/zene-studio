@@ -42,13 +42,11 @@
 
 namespace lmms {
 
-// The playhead version and its three values are published and read on the render/GUI threads with
-// atomics only (cluster new-p12-252): the versioned snapshot is lock-free by construction, and a
-// platform where either atomic were not lock-free would turn the render path into a locking one.
+// The playhead word is published and read on the render/GUI threads with one atomic (cluster
+// new-p12-252): a platform where it were not lock-free would turn the render path into a
+// locking one, so require it at compile time (the AudioFileProcessor playhead's own check).
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
-	"the SlicerT playhead version must be lock-free on the render path");
-static_assert(std::atomic<float>::is_always_lock_free,
-	"the SlicerT playhead values must be lock-free on the render path");
+	"the SlicerT playhead word must be lock-free on the render path");
 
 extern "C" {
 Plugin::Descriptor PLUGIN_EXPORT slicert_plugin_descriptor = {
@@ -102,6 +100,55 @@ QString sliceAttributeName(std::size_t control, std::size_t slice)
 	static const char* const prefixes[slicer::SliceControlCount] = {"sliceGain_", "slicePan_", "sliceFilter_",
 		"sliceRandom_"};
 	return QString::fromLatin1(prefixes[control]) + QString::number(slice);
+}
+
+//! The packed playhead word (cluster new-p12-252): one publication, one value. Layout, top down:
+//! current in 22 bits (code 0 is the stop sentinel; codes 1..2^22-1 map 0..1), then start and end
+//! in 21 bits each (code 0..2^21-1 map 0..1). The three fractions are GUI drawing coordinates,
+//! so quantization steps under 1e-6 of the sample are far below a pixel. Quantization is
+//! monotonic (a larger fraction never gets a smaller code), so a coherent input tuple decodes
+//! to a coherent tuple. Any number of render threads may store the word: the last store wins,
+//! whole, because a load reads exactly one store's word.
+struct PlayheadTuple
+{
+	float current = -1.f;
+	float start = 0.f;
+	float end = 0.f;
+};
+
+constexpr std::uint32_t PlayheadCurrentScale = (std::uint32_t{1} << 22) - 2;
+constexpr std::uint32_t PlayheadFractionScale = (std::uint32_t{1} << 21) - 1;
+constexpr int PlayheadCurrentShift = 42;
+constexpr int PlayheadStartShift = 21;
+
+//! \a fraction clamped into 0..\a scale, rounded to nearest. Non-positive and NaN map to 0.
+std::uint32_t quantizeFraction(float fraction, std::uint32_t scale) noexcept
+{
+	if (!(fraction > 0.f)) { return 0; }
+	if (fraction >= 1.f) { return scale; }
+	return static_cast<std::uint32_t>(fraction * static_cast<float>(scale) + 0.5f);
+}
+
+auto packPlayhead(float current, float start, float end) noexcept -> std::uint64_t
+{
+	const std::uint32_t currentCode = current >= 0.f
+		? 1 + quantizeFraction(current, PlayheadCurrentScale)
+		: 0;
+	const auto startCode = quantizeFraction(start, PlayheadFractionScale);
+	const auto endCode = quantizeFraction(end, PlayheadFractionScale);
+	return (static_cast<std::uint64_t>(currentCode) << PlayheadCurrentShift)
+		| (static_cast<std::uint64_t>(startCode) << PlayheadStartShift) | endCode;
+}
+
+auto unpackPlayhead(std::uint64_t word) noexcept -> PlayheadTuple
+{
+	const auto currentCode = static_cast<std::uint32_t>(word >> PlayheadCurrentShift);
+	const auto startCode = static_cast<std::uint32_t>((word >> PlayheadStartShift) & PlayheadFractionScale);
+	const auto endCode = static_cast<std::uint32_t>(word & PlayheadFractionScale);
+	if (currentCode == 0) { return PlayheadTuple{-1.f, 0.f, 0.f}; }
+	return PlayheadTuple{static_cast<float>(currentCode - 1) / static_cast<float>(PlayheadCurrentScale),
+		static_cast<float>(startCode) / static_cast<float>(PlayheadFractionScale),
+		static_cast<float>(endCode) / static_cast<float>(PlayheadFractionScale)};
 }
 
 //! The slice of \a points that contains \a point (both fractions of the sample), or -1.
@@ -485,57 +532,24 @@ void SlicerT::playheadPublishHook() const
 
 void SlicerT::publishPlayhead(float current, float start, float end) noexcept
 {
-	// Claim the version (even -> odd) so only one publisher stores at a time: a sibling note job on
-	// another engine thread spins only over this publisher's three stores, which allocate and lock
-	// nothing. The sequence is stored back even with release ordering, after all three values.
-	auto sequence = m_playheadSequence.load(std::memory_order_acquire);
-	while (true)
-	{
-		if ((sequence & 1) == 0
-			&& m_playheadSequence.compare_exchange_weak(sequence, sequence + 1,
-				std::memory_order_acq_rel, std::memory_order_acquire))
-		{
-			break;
-		}
-		sequence = m_playheadSequence.load(std::memory_order_acquire);
-	}
-	m_playheadCurrent.store(current, std::memory_order_relaxed);
+	// One relaxed store of the packed word (cluster new-p12-252): atomicity of the single word
+	// is the whole coherence story - a poll load returns this publication whole or the previous
+	// one whole, never a mix, with no ordering ceremony between separate payload objects and
+	// no waiting for a sibling publisher. Nothing here allocates, locks or logs.
 	playheadPublishHook();
-	m_playheadStart.store(start, std::memory_order_relaxed);
-	m_playheadEnd.store(end, std::memory_order_relaxed);
-	m_playheadSequence.store(sequence + 2, std::memory_order_release);
-}
-
-bool SlicerT::tryReadPlayhead(float& current, float& start, float& end) const noexcept
-{
-	// Bounded retries: a poll that catches a publication in flight (odd version) or loses the race
-	// four times reports no tuple and emits nothing; the view's 20 ms timer polls again. A tuple is
-	// accepted only when the version was even and unchanged across the three loads, so it is always
-	// exactly one publication - never a new current against the previous start/end.
-	for (int attempt = 0; attempt < 4; ++attempt)
-	{
-		const auto before = m_playheadSequence.load(std::memory_order_acquire);
-		if ((before & 1) != 0) { continue; }
-		current = m_playheadCurrent.load(std::memory_order_relaxed);
-		start = m_playheadStart.load(std::memory_order_relaxed);
-		end = m_playheadEnd.load(std::memory_order_relaxed);
-		std::atomic_thread_fence(std::memory_order_acquire);
-		if (before == m_playheadSequence.load(std::memory_order_acquire)) { return true; }
-	}
-	return false;
+	m_playhead.store(packPlayhead(current, start, end), std::memory_order_relaxed);
 }
 
 void SlicerT::pollPlayhead()
 {
-	float current = 0.f;
-	float start = 0.f;
-	float end = 0.f;
-	if (!tryReadPlayhead(current, start, end)) { return; }
-	if (current == m_shownCurrent && start == m_shownStart && end == m_shownEnd) { return; }
-	m_shownCurrent = current;
-	m_shownStart = start;
-	m_shownEnd = end;
-	emit isPlaying(current, start, end);
+	// One relaxed load of the same word: it reads exactly one publisher's store in the word's
+	// modification order, so the decoded tuple is always one publication (GUI thread only).
+	const PlayheadTuple tuple = unpackPlayhead(m_playhead.load(std::memory_order_relaxed));
+	if (tuple.current == m_shownCurrent && tuple.start == m_shownStart && tuple.end == m_shownEnd) { return; }
+	m_shownCurrent = tuple.current;
+	m_shownStart = tuple.start;
+	m_shownEnd = tuple.end;
+	emit isPlaying(tuple.current, tuple.start, tuple.end);
 }
 
 // uses the spectral flux to determine the change in magnitude
