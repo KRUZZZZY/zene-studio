@@ -276,6 +276,7 @@ void FrequencyShifterEffect::updateSampleRate()
 	std::fill(m_ringBuf.begin(), m_ringBuf.end(), std::array<float, 2>{});
 	m_writeIndex = 0;
 	m_dampState = {};
+	m_toneState = {};
 	const float delayLen = (m_controls.m_delayLengthLong.value() + m_controls.m_delayLengthShort.value())
 		* 0.001f * m_sampleRate;
 	m_trueDelay = std::max(delayLen, 1.f);

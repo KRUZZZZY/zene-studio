@@ -1065,6 +1065,16 @@ namespace lmms
 			return concrete(effect).m_trueDelay;
 		}
 
+		static auto toneState(const Effect& effect) -> std::array<float, 2>
+		{
+			return concrete(effect).m_toneState;
+		}
+
+		static auto dampState(const Effect& effect) -> std::array<float, 2>
+		{
+			return concrete(effect).m_dampState;
+		}
+
 		static auto ringBufferSizeForRate(const Effect& effect, sample_rate_t rate) -> int
 		{
 			const auto& controls = concrete(effect).m_controls;
@@ -1207,6 +1217,7 @@ private slots:
 	void sf2FailedLoadPreservesCurrentFontAndSource();
 	void sf2PatchListKeepsEarlierDuplicateAndLaterUniqueProgram();
 	void frequencyShifterSampleRateDropKeepsDelayIndicesInRange();
+	void frequencyShifterSampleRateChangeClearsToneState();
 
 private:
 	std::vector<QLibrary*> m_libraries;
@@ -7503,6 +7514,54 @@ void PluginPortsMigrationTest::frequencyShifterSampleRateDropKeepsDelayIndicesIn
 	lmms::SampleFrame* nextChannels[1] = {&next};
 	lmms::AudioBus nextBus{nextChannels, 1, 1};
 	shifter->processAudioBuffer(nextBus);
+}
+
+void PluginPortsMigrationTest::frequencyShifterSampleRateChangeClearsToneState()
+{
+	auto library = std::make_unique<QLibrary>(QString::fromUtf8(PART_C_MIGRATED_frequencyshifter));
+	library->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(library->load(), qPrintable(library->errorString()));
+	m_libraries.push_back(library.release());
+	auto entry = reinterpret_cast<MainFn>(m_libraries.back()->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto shifter = std::unique_ptr<lmms::Effect>{static_cast<lmms::Effect*>(entry(nullptr, nullptr))};
+	QVERIFY(shifter != nullptr);
+
+	auto* engine = lmms::Engine::audioEngine();
+	auto* device = engine->audioDev();
+	QVERIFY(device != nullptr);
+	const auto originalRate = engine->outputSampleRate();
+	struct RestoreRate
+	{
+		lmms::AudioEngine* engine;
+		lmms::AudioDevice* device;
+		lmms::sample_rate_t sampleRate;
+		~RestoreRate()
+		{
+			device->setSampleRateForTesting(sampleRate);
+			engine->sampleRateChanged();
+		}
+	} restore{engine, device, originalRate};
+
+	constexpr lmms::f_cnt_t frames = 256;
+	std::vector<lmms::SampleFrame> input(static_cast<std::size_t>(frames), lmms::SampleFrame{0.25f, -0.25f});
+	lmms::SampleFrame* inputChannels[1] = {input.data()};
+	lmms::AudioBus inputBus{inputChannels, 1, frames};
+	shifter->processAudioBuffer(inputBus);
+
+	const auto toneBefore = lmms::FrequencyShifterEffectTestAccess::toneState(*shifter);
+	QVERIFY2(toneBefore[0] != 0.f || toneBefore[1] != 0.f,
+		"precondition: processing must leave non-zero tone filter state");
+
+	device->setSampleRateForTesting(originalRate == 96000 ? 48000 : 96000);
+	engine->sampleRateChanged();
+
+	const auto dampAfter = lmms::FrequencyShifterEffectTestAccess::dampState(*shifter);
+	const auto toneAfter = lmms::FrequencyShifterEffectTestAccess::toneState(*shifter);
+	QCOMPARE(dampAfter[0], 0.f);
+	QCOMPARE(dampAfter[1], 0.f);
+	QVERIFY2(toneAfter[0] == 0.f && toneAfter[1] == 0.f,
+		"tone filter state must be cleared with the damp state and delay ring on a sample-rate change");
 }
 
 void PluginPortsMigrationTest::waterfallHistoryIsCopiedUnderProcessorLocks()
