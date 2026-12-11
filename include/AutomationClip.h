@@ -413,10 +413,15 @@ public slots:
 	void flipX(int start = -1, int end = -1);
 
 public:
+	//! The most points one drawShape may name. A draw over more is refused whole (see drawShape).
+	static constexpr long long DrawShapeMaxPoints = 1 << 16;
+
 	//! 0.5.0 L06 (AutomationClipTransforms.cpp). ED-184: replace the points in [@a start, @a end]
 	//! with @a shape (@a cycles periods, @a low..@a high, a point every @a step ticks and one at @a end;
-	//! @a seed makes Random repeatable).
-	void drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed = 1);
+	//! @a seed makes Random repeatable). Returns false, leaving the clip unchanged, when the draw is
+	//! refused whole: an empty or inverted range, a non-positive @a step, or more than
+	//! DrawShapeMaxPoints points; true when the shape was drawn.
+	bool drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed = 1);
 	//! ED-186: the points in [@a start, @a end] rescaled about @a start in time (then shifted by
 	//! @a timeOffset) and about the range's middle in value (then shifted); how many moved.
 	int transformRange(int start, int end, double timeScale, int timeOffset, double valueScale, double valueOffset);

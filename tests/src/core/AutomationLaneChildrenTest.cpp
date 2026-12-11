@@ -528,6 +528,31 @@ private slots:
 		QVERIFY(control::existingAutomationClip(model) == nullptr);  // and the refusal recorded nothing
 	}
 
+	/*! AutomationClip::drawShape refuses a draw that would name more than its point cap whole and without
+	 *  editing, but it returned void, so automation.draw_shape acknowledged such a draw as a success that
+	 *  changed nothing. The command must refuse it (before it makes the automation track or clip), while a
+	 *  draw inside the limit still succeeds. */
+	void drawShapeCommandRefusesAnOversizedDraw()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		QVERIFY(!parameter.isEmpty());
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		const ControlResult drawn = run(QStringLiteral("automation.draw_shape"), addressed(id, parameter,
+			{{QStringLiteral("start"), 0}, {QStringLiteral("end"), 200000}, {QStringLiteral("shape"), QStringLiteral("saw")},
+				{QStringLiteral("step"), 1}}));
+		QVERIFY(!drawn.ok);  // refused, not acknowledged as a success that drew nothing
+		QCOMPARE(drawn.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(control::existingAutomationClip(model) == nullptr);  // and the refusal recorded nothing
+
+		const ControlResult inside = run(QStringLiteral("automation.draw_shape"), addressed(id, parameter,
+			{{QStringLiteral("start"), 0}, {QStringLiteral("end"), 192}, {QStringLiteral("shape"), QStringLiteral("triangle")},
+				{QStringLiteral("step"), 48}}));
+		QVERIFY2(inside.ok, qPrintable(inside.errorMessage));  // a draw inside the limit still draws
+		QVERIFY(control::existingAutomationClip(model) != nullptr);
+	}
+
 private:
 	static QString fileText(const QString& path)
 	{
