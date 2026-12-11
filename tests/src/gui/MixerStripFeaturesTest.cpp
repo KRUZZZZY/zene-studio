@@ -206,6 +206,12 @@ private slots:
 		QVERIFY(m_home.isValid());
 		guitest::startGui(m_home);
 		QVERIFY(getGUI() != nullptr);
+		// This file is the audio thread for every period it feeds by hand: the dummy device
+		// GuiApplication started renders silence periods of its own, and a silence period folded
+		// into the VU feeding in theStripMenuSetsThatStripsMeterMode drags the needle off the
+		// -18 dBFS reference (the promoting-bar failure at that case's peak assertion).
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		QVERIFY2(!Engine::audioEngine()->audioDev()->isRunning(), "the dummy device rendered periods behind this case");
 		ControlRegistry::setReady(true);
 		getGUI()->mainWindow()->show();
 		getGUI()->mainWindow()->revealPanel(QStringLiteral("mixer"));

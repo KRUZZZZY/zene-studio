@@ -200,14 +200,16 @@ bool InstrumentTrack::noteIsAlreadySounding(const Note& note, const MidiClip* cl
 {
 	// The handle's originating clip and the originating note's id (Note::id(), stable while the note
 	// lives): a same-key note in another overlapping clip is not this note (r2), and neither is a twin
-	// of the same key and position in this clip, which the model permits (r4). Audio thread, under
-	// play()'s tryLock: reads the handle list, allocates nothing.
+	// of the same key and position in this clip, which the model permits (r4). A clip instance is
+	// identified by its serial, since an address can be reused after the clip is deleted and note ids
+	// repeat once ProjectIds saturates (new-p15-139). Audio thread, under play()'s tryLock: reads the
+	// handle list, allocates nothing.
 	const int id = note.id();
 	for (PlayHandle* handle : Engine::audioEngine()->playHandles())
 	{
 		auto* noteHandle = dynamic_cast<NotePlayHandle*>(handle);
 		if (noteHandle == nullptr || noteHandle->instrumentTrack() != this) { continue; }
-		if (noteHandle->clip() != clip || noteHandle->sourceNoteId() != id) { continue; }
+		if (!noteHandle->originatesFrom(clip) || noteHandle->sourceNoteId() != id) { continue; }
 		// A released handle is a release tail, not the note: a loop may sound the note again over it.
 		if (noteHandle->isReleased()) { continue; }
 		return true;
@@ -322,7 +324,8 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 	std::atomic_bool* baseInstrumentAccepted)
 {
 	// MX-112: a layer rack whose zones leave the track's own instrument out of this note.
-	if (!m_layers.baseTakesNoteOn(event.key(), event.velocity(), baseInstrumentAccepted)) { return; }
+	const int baseVelocity = m_midiPort.baseVelocity();  // the zones' note volume 100, as liveLayersFor reads it
+	if (!m_layers.baseTakesNoteOn(event.key(), event.velocity(), baseInstrumentAccepted, baseVelocity)) { return; }
 	// cluster new-p9-189: AUDIO thread. The piano key state and the running-note count are
 	// atomic, so this path takes no lock: a wait here would stall the period.
 	m_piano.setKeyState(event.key(), true);  // event.key() = original key
@@ -330,7 +333,7 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 	{
 		// MX-114: the MIDI part (channel) the note plays on; without parts, the fallback channel.
 		const int previousChannel = m_midiParts.channelOfKey(event.key(), fallbackChannel);
-		const int channel = m_midiParts.noteOnChannel(event.key(), event.velocity(), fallbackChannel);
+		const int channel = m_midiParts.noteOnChannel(event.key(), event.velocity(), fallbackChannel, baseVelocity);
 		// A key already sounding is retriggered: release its previous channel first.
 		if (m_runningMidiNotes[key].fetch_add(1, std::memory_order_relaxed) > 0)
 		{

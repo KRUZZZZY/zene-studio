@@ -91,6 +91,7 @@
 #include <QDomElement>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <span>
 
@@ -252,6 +253,14 @@ public:
 	}
 
 	// ---- testmpe::ConsumerProbe ----
+	void setLogSeam( LogSeam seam ) override { m_logSeam.store( seam, std::memory_order_release ); }
+	QString logEvents() const override { return eventsText(); }
+	void clearLog() override
+	{
+		m_loggedEvents.store( 0, std::memory_order_release );
+		m_held.store( 0, std::memory_order_release );
+	}
+
 	int value( testmpe::Axis axis, int channel ) const override
 	{
 		return m_value[std::clamp<int>( static_cast<int>( axis ), 0, kAxisCount - 1 )]
@@ -287,24 +296,21 @@ public:
 	//! test thread after the blocks are rendered; loadSettings() of an element with a 'clearlog' attribute starts a new log.
 	void saveSettings( QDomDocument&, QDomElement& element ) override
 	{
-		QStringList events;
-		for( int i = 0; i < m_loggedEvents; ++i )
-		{
-			const LoggedEvent& e = m_log[i];
-			events << ( e.type == MidiControlChange ? QStringLiteral( "c%1=%2" ).arg( e.first ).arg( e.second )
-				: e.type == MidiProgramChange ? QStringLiteral( "p%1" ).arg( e.first )
-				: QStringLiteral( "k%1" ).arg( e.first ) );
-		}
-		element.setAttribute( QStringLiteral( "events" ), events.join( QLatin1Char( ' ' ) ) );
+		element.setAttribute( QStringLiteral( "events" ), eventsText() );
 		// The frame offset in the period each logged event was handed in, and how many keys are down now.
+		const int logged = recordedEvents();
 		QStringList offsets;
-		for( int i = 0; i < m_loggedEvents; ++i ) { offsets << QString::number( m_log[i].offset ); }
+		for( int i = 0; i < logged; ++i ) { offsets << QString::number( m_log[i].offset ); }
 		element.setAttribute( QStringLiteral( "offsets" ), offsets.join( QLatin1Char( ' ' ) ) );
-		element.setAttribute( QStringLiteral( "held" ), m_held );
+		element.setAttribute( QStringLiteral( "held" ), m_held.load( std::memory_order_acquire ) );
 	}
 	void loadSettings( const QDomElement& element ) override
 	{
-		if( element.hasAttribute( QStringLiteral( "clearlog" ) ) ) { m_loggedEvents = 0; m_held = 0; }
+		if( element.hasAttribute( QStringLiteral( "clearlog" ) ) )
+		{
+			m_loggedEvents.store( 0, std::memory_order_release );
+			m_held.store( 0, std::memory_order_release );
+		}
 	}
 
 protected:
@@ -340,27 +346,71 @@ private:
 	struct LoggedEvent { int type; int first; int second; int offset; };
 	static constexpr int kLogCapacity = 64;
 
-	//! Fixed storage and plain int writes, so the audio thread that calls handleMidiEvent allocates nothing.
+	//! Fixed storage and atomics only, so the audio thread that calls handleMidiEvent allocates nothing and takes
+	//! no lock - while the two deliveries of one chord that arrive together each get their own slot (takeLogSlot).
 	void logEvent( const MidiEvent& event, f_cnt_t offset )
 	{
-		if( event.type() == MidiNoteOn ) { ++m_held; }
-		else if( event.type() == MidiNoteOff ) { --m_held; }
-		if( m_loggedEvents >= kLogCapacity ) { return; }
+		countHeld( event );
 		const int at = static_cast<int>( offset );
+		LoggedEvent logged{};
 		switch( event.type() )
 		{
-			case MidiNoteOn: m_log[m_loggedEvents++] = { MidiNoteOn, event.key(), 0, at }; break;
-			case MidiProgramChange: m_log[m_loggedEvents++] = { MidiProgramChange, event.program(), 0, at }; break;
+			case MidiNoteOn: logged = { MidiNoteOn, event.key(), 0, at }; break;
+			case MidiProgramChange: logged = { MidiProgramChange, event.program(), 0, at }; break;
 			case MidiControlChange:
-				m_log[m_loggedEvents++] = { MidiControlChange, event.controllerNumber(), event.controllerValue(), at };
+				logged = { MidiControlChange, event.controllerNumber(), event.controllerValue(), at };
 				break;
-			default: break;
+			default: return;  // the log keeps note-ons, program changes and controllers, nothing else
 		}
+		if( m_loggedEvents.load( std::memory_order_relaxed ) >= kLogCapacity ) { return; }
+		const int slot = takeLogSlot();
+		if( slot < kLogCapacity ) { m_log[slot] = logged; }
+	}
+
+	//! How many events the log holds: the reserved count, cut at the end of the fixed array (two
+	//! deliveries that overlap can reserve past it, the array cannot grow).
+	int recordedEvents() const
+	{
+		return std::min( m_loggedEvents.load( std::memory_order_acquire ), kLogCapacity );
+	}
+
+	//! The log as the 'events' attribute reads it: "k60 p3 c32=127" - a key, a program, a controller=value.
+	QString eventsText() const
+	{
+		QStringList events;
+		const int logged = recordedEvents();
+		for( int i = 0; i < logged; ++i )
+		{
+			const LoggedEvent& e = m_log[i];
+			events << ( e.type == MidiControlChange ? QStringLiteral( "c%1=%2" ).arg( e.first ).arg( e.second )
+				: e.type == MidiProgramChange ? QStringLiteral( "p%1" ).arg( e.first )
+				: QStringLiteral( "k%1" ).arg( e.first ) );
+		}
+		return events.join( QLatin1Char( ' ' ) );
+	}
+
+	//! Note-ons minus note-offs: what the readback reports as 'held'.
+	void countHeld( const MidiEvent& event )
+	{
+		if( event.type() == MidiNoteOn ) { m_held.fetch_add( 1, std::memory_order_relaxed ); }
+		else if( event.type() == MidiNoteOff ) { m_held.fetch_sub( 1, std::memory_order_relaxed ); }
+	}
+
+	//! The slot a delivery logs into, taken before the event reaches it. One atomic step: the engine plays a
+	//! chord's voices on two worker threads at once, so two deliveries of this instrument are in flight
+	//! together, and a plain read-then-write of the index gave both of them the same slot - one was lost.
+	//! A test's seam runs after the slot is taken, putting the second delivery in the window on purpose.
+	int takeLogSlot()
+	{
+		const int slot = m_loggedEvents.fetch_add( 1, std::memory_order_relaxed );
+		if( const LogSeam seam = m_logSeam.exchange( nullptr, std::memory_order_acq_rel ) ) { seam( *this ); }
+		return slot;
 	}
 
 	LoggedEvent m_log[kLogCapacity] = {};
-	int m_loggedEvents = 0;
-	int m_held = 0;  //!< note-ons minus note-offs
+	std::atomic<int> m_loggedEvents{ 0 };
+	std::atomic<int> m_held{ 0 };  //!< note-ons minus note-offs
+	std::atomic<LogSeam> m_logSeam{ nullptr };
 	//! Remember one event for the probe: its value, the period offset it
 	//! arrived at, and a count. Fixed arrays, no allocation.
 	void record( int axis, int channel, int value, f_cnt_t offset )

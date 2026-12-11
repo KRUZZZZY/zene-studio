@@ -177,11 +177,14 @@ private:
 		return i < m_text.size() && (m_text.at(i).isDigit() || (point && m_text.at(i) == QLatin1Char('.')));
 	}
 
-	//! An exponent ("e3", "E-2") starts at the current character.
+	//! An exponent ("e3", "E-2", "e+2") starts at the current character: the marker, an
+	//! optional sign, then at least one digit.
 	bool exponentAhead() const
 	{
-		const bool marker = m_pos < m_text.size() && m_text.at(m_pos).toLower() == QLatin1Char('e');
-		return marker && (digitAt(m_pos + 1) || (m_pos + 2 < m_text.size() && m_text.at(m_pos + 1) == QLatin1Char('-') && digitAt(m_pos + 2)));
+		if (m_pos >= m_text.size() || m_text.at(m_pos).toLower() != QLatin1Char('e')) { return false; }
+		const QChar sign = m_pos + 1 < m_text.size() ? m_text.at(m_pos + 1) : QChar();
+		const bool signedExponent = sign == QLatin1Char('-') || sign == QLatin1Char('+');
+		return digitAt(m_pos + (signedExponent ? 2 : 1));
 	}
 
 	bool number()
@@ -190,8 +193,9 @@ private:
 		while (digitAt(m_pos, true)) { ++m_pos; }
 		if (exponentAhead())
 		{
-			m_pos += 2;
-			while (digitAt(m_pos)) { ++m_pos; }
+			++m_pos;                             // the marker
+			if (!digitAt(m_pos)) { ++m_pos; }    // its optional sign
+			while (digitAt(m_pos)) { ++m_pos; }  // and every digit of the exponent
 		}
 		bool ok = false;
 		const double value = m_text.mid(start, m_pos - start).toDouble(&ok);

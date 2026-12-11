@@ -377,6 +377,8 @@ void registerLivecodeCommands(ControlRegistry& registry)
 			{QStringLiteral("next_beat_ticks"),
 				QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 			{QStringLiteral("count"), control::integerProperty(0, 0x7fffffff)},
+			{QStringLiteral("in_flight"), control::booleanProperty()},
+			{QStringLiteral("in_flight_id"), control::stringProperty()},
 			{QStringLiteral("schedules"), QJsonObject{{QStringLiteral("type"),
 				QStringLiteral("array")}}},
 			{QStringLiteral("counters"), QJsonObject{{QStringLiteral("type"),

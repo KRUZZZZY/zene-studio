@@ -228,17 +228,25 @@ ControlResult openTelemetryConsentScreen()
 	// "controlCommand") and by the registry handler of that command - SPEC A11's
 	// "one action, one implementation", so the menu item and the agent surface
 	// cannot drift into two screens.
-	if (isUnattendedRun())
+	//
+	// The gate is the display alone (include/UnattendedRun.h): an agent instance
+	// on a visible display (the GUI sweep) still has a person at the keyboard
+	// who clicked Help or the palette, so its menu entry must open the screen.
+	// Socket callers never reach here: the registry refuses `requires: human`
+	// before this handler runs (ControlRegistry.cpp checkRequires), so an agent
+	// can never consent on the user's behalf. Only a truly display-less run
+	// refuses: QDialog::exec() there would block the instance on a click that
+	// never comes (task #625). The registry's display flag (initialised from
+	// hasDisplay(), overridable in tests - the CommandRun::announce precedent)
+	// stands in for the platform under offscreen test runs; in production the
+	// two agree, so a display-less run is refused either way.
+	if (!hasDisplay() && !ControlRegistry::instance()->isDisplayAvailable())
 	{
-		// Nobody can answer this screen: --control-socket, or a platform with no
-		// display. QDialog::exec() here would block the instance on a click that
-		// never comes (task #625), so refuse, typed, and name the read-only
-		// alternative the agent does have.
 		return ControlResult::failure(ControlErrorKind::Requires,
 			QStringLiteral("telemetry.consent opens a dialog and requires a human: this instance "
-				"was started with --control-socket or on a platform with no display, so the "
-				"consent screen would never be answered. Consent is a human decision; read the "
-				"state and the exact payload with telemetry.status instead."));
+				"runs on a platform with no display, so the consent screen would never be "
+				"answered. Consent is a human decision; read the state and the exact payload "
+				"with telemetry.status instead."));
 	}
 
 #ifdef ZENE_TELEMETRY_ENABLED

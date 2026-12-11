@@ -72,6 +72,52 @@ bool set(MidiInputTransform& transform, const QJsonObject& fields)
 	return transform.fromJson(fields, &why);
 }
 
+//! What the store probe records while a range moves from 0..20 to 30..40.
+struct RangeProbe
+{
+	MidiInputTransform* transform = nullptr;
+	int calls = 0;
+	int torn = 0;  //!< calls in which neither the old-range note nor the new-range note passed
+	std::array<bool, 16> oldNotePassed{};  //!< per probe channel: its key-10 note-on passed
+};
+
+//! Called between two stores: one note-on in the old range (10) and one in the new (35) on channel
+//! "call number", as the MIDI input thread could send them.
+void rangeProbe(void* context)
+{
+	auto* probe = static_cast<RangeProbe*>(context);
+	const int channel = probe->calls++;
+	if (channel >= 16) { return; }
+	MidiEvent oldNote = noteOn(10, 100, channel);
+	MidiEvent newNote = noteOn(35, 100, channel);
+	const bool oldPassed = probe->transform->apply(&oldNote);
+	const bool newPassed = probe->transform->apply(&newNote);
+	if (!oldPassed && !newPassed) { ++probe->torn; }
+	probe->oldNotePassed[channel] = oldPassed;
+}
+
+void verifyNoTornRange(const RangeProbe& probe)
+{
+	QVERIFY2(probe.calls >= 2, "the probe ran between the stores, so the test is not vacuous");
+	QVERIFY2(probe.torn == 0, "mid-update the range was neither the old nor the new one: every note was dropped");
+}
+
+//! After the update the range is 30..40, and a key that went down in the old range comes up.
+void verifyRangeSettled(MidiInputTransform& transform, const RangeProbe& probe)
+{
+	MidiEvent inside = noteOn(35, 100, 15);
+	QVERIFY2(transform.apply(&inside), "a note in the new range passes");
+	MidiEvent outside = noteOn(10, 100, 15);
+	QVERIFY2(!transform.apply(&outside), "a note in the old range is dropped");
+	for (int channel = 0; channel < 16 && channel < probe.calls; ++channel)
+	{
+		if (!probe.oldNotePassed[channel]) { continue; }
+		MidiEvent off = noteOff(10, channel);
+		QVERIFY2(transform.apply(&off), "the release of a note that went down in the old range is passed");
+		QCOMPARE(off.key(), 10);
+	}
+}
+
 } // namespace
 
 class MidiInputTransformTest : public QObject
@@ -199,6 +245,40 @@ private slots:
 		QCOMPARE(inside.key(), 60);
 		MidiEvent outside = noteOn(80, 100);
 		QVERIFY(!transform.apply(&outside));
+	}
+
+	//! The key range is TWO settings, stored one after the other while the MIDI input thread may run
+	//! apply(): moving 0..20 to 30..40 stored key_low = 30 first, and a note-on arriving before key_high
+	//! = 40 saw the range 30..20 and dropped every note. Mid-update the input thread must see the whole
+	//! old range or the whole new one, never a mix. The store probe plays the input thread between the
+	//! stores: each call sends a note in the old range (10) and one in the new (35) on its own channel.
+	void aRangeUpdateIsNeverSeenHalfWritten()
+	{
+		MidiInputTransform transform;
+		QVERIFY(set(transform, {{QStringLiteral("key_low"), 0}, {QStringLiteral("key_high"), 20}}));
+		RangeProbe probe{&transform};
+		transform.setStoreProbeForTest(&rangeProbe, &probe);
+		const bool updated = set(transform, {{QStringLiteral("key_low"), 30}, {QStringLiteral("key_high"), 40}});
+		transform.setStoreProbeForTest(nullptr, nullptr);
+		QVERIFY(updated);
+		verifyNoTornRange(probe);
+		verifyRangeSettled(transform, probe);
+	}
+
+	//! The same for a range read back from a project: load() stores every setting one by one too.
+	void aLoadedRangeIsNeverSeenHalfWritten()
+	{
+		MidiInputTransform transform;
+		QVERIFY(set(transform, {{QStringLiteral("key_low"), 0}, {QStringLiteral("key_high"), 20}}));
+		QDomDocument doc;
+		QDomElement track = doc.createElement(QStringLiteral("instrumenttrack"));
+		track.setAttribute(QStringLiteral("inputtransform"), QStringLiteral("{\"key_low\":30,\"key_high\":40}"));
+		RangeProbe probe{&transform};
+		transform.setStoreProbeForTest(&rangeProbe, &probe);
+		transform.load(track);
+		transform.setStoreProbeForTest(nullptr, nullptr);
+		verifyNoTornRange(probe);
+		verifyRangeSettled(transform, probe);
 	}
 
 	//! The refusal is reported through an OUTPUT pointer, and nothing in the

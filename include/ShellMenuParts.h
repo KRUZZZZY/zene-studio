@@ -33,6 +33,7 @@
 
 class QAction;
 class QMenu;
+class QWidget;
 
 namespace lmms
 {
@@ -51,9 +52,19 @@ namespace menuparts
 
 LMMS_EXPORT QString tr(const char* text);
 
-//! An entry running @a id with @a fixed - through its form when @a ask, with @a defaults.
+//! The widget @a menu belongs to: the first non-menu ancestor, past every enclosing QMenu (a
+//! CaptionMenu included - qobject_cast, never an exact class). A dialog or form opened from a menu
+//! belongs to it: a context menu is deleted the moment its action is chosen, so a form parented
+//! to an enclosing menu dies with it (gui-1211), while the persistent host - the track header,
+//! the mixer strip view - keeps the form's chrome. A parentless menu chain has no host: the main
+//! window owns the dialog then, so it outlives the menu that opened it.
+LMMS_EXPORT QWidget* hostWidget(QMenu* menu);
+
+//! An entry running @a id with @a fixed - through its form when @a ask, with @a defaults. The form keeps
+//! the entry's words as its title, so @a showCommandId false leaves the raw id off its foot for an entry
+//! that already names the command in words (CommandForm.h's contract; gui-1129, gui-1201, gui-1202).
 LMMS_EXPORT QAction* add(QMenu* menu, const char* label, const char* id, const QJsonObject& fixed, bool ask,
-	const QJsonObject& defaults = {}, bool showResult = false);
+	const QJsonObject& defaults = {}, bool showResult = false, bool showCommandId = true);
 
 //! A submenu of @a id's values for @a key (enum or On/Off), each run at once with @a fixed.
 LMMS_EXPORT void choices(QMenu* menu, const char* label, const char* id, const char* key, const QJsonObject& fixed);

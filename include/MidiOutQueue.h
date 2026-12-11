@@ -1,5 +1,5 @@
 /*
- * MidiOutQueue.h - fixed-capacity SPSC queue for realtime MIDI output.
+ * MidiOutQueue.h - fixed-capacity MPSC queue for realtime MIDI output.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -23,12 +23,19 @@ namespace lmms
 
 class MidiPort;
 
-//! A preallocated, lock-free single-producer/single-consumer MIDI output queue.
+/*! A preallocated, lock-free multi-producer/single-consumer MIDI output queue.
+ *
+ *  The audio path is not its only producer: the note path pushes from the render thread
+ *  (InstrumentTrack -> MidiPort::processOutEvent) and a patch change pushes from the main thread
+ *  (MidiPort::sendOutputPatch), both into one MidiAlsaSeq output queue. Positions are therefore
+ *  claimed with one compare-exchange and every slot carries its own sequence number, so two
+ *  producers never write the same slot and the consumer never reads one that is still being
+ *  written. push() from any thread, pop() from the one consumer thread. */
 class MidiOutQueue
 {
 public:
-	//! How many events the producer may have outstanding before push() refuses an ordinary one. This is the
-	//! limit the queue has always had: a producer of note-ons, controllers, clock or sysex sees no change.
+	//! How many events the producers may have outstanding before push() refuses an ordinary one. This is
+	//! the limit the queue has always had: a producer of note-ons, controllers, clock or sysex sees no change.
 	static constexpr std::size_t Capacity = 1024;
 
 	/*! Q3244: slots past Capacity that only a note-off may take. A refused note-off is the one refusal the
@@ -59,28 +66,82 @@ public:
 	static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
 		"MidiOutQueue requires lock-free 64-bit atomics");
 
-	//! Producer side (the audio thread). Never waits, allocates, or locks.
+	MidiOutQueue() noexcept
+	{
+		// Slot i starts free for ring position i; the consumer stores position + Slots when it frees a slot.
+		for (std::size_t i = 0; i < Slots; ++i) { m_slots[i].sequence.store(i, std::memory_order_relaxed); }
+	}
+
+#ifdef LMMS_TESTING
+	/*! Test seam, never set by the product: push() calls @a hook after it has read the producer position and
+	 *  before it claims it, so a test can hold a producer in that window on purpose instead of hoping for a
+	 *  race. Null (unset) everywhere outside a test. */
+	void setPushHookForTesting(void (*hook)()) noexcept
+	{
+		m_pushHookForTesting = hook;
+	}
+#endif
+
+	//! Producer side: any thread. Never waits, allocates, or locks.
 	bool push(const MidiEvent& event, const TimePos& time, const MidiPort* port, std::int64_t dueNs = 0) noexcept
 	{
-		const auto write = m_write.load(std::memory_order_relaxed);
-		const auto read = m_read.load(std::memory_order_acquire);
 		// Q3244: a note-off may also use the reserve, so a full queue (and the burst behind it) costs no note
 		// its release. Every other event stops at Capacity, exactly as before.
 		const std::size_t limit = event.type() == MidiNoteOff ? Slots : Capacity;
-		if (write - read >= limit)
+		std::uint64_t position = m_write.load(std::memory_order_relaxed);
+		for (;;)
 		{
-			m_overflow.fetch_add(1, std::memory_order_relaxed);
-			return false;
+			runPushHookForTesting();
+			const std::uint64_t read = m_read.load(std::memory_order_acquire);
+			if (read > position)
+			{
+				// Round 3: this producer's position is stale. Another producer claimed it and the consumer
+				// has already delivered that event, so the head is PAST the position read above and the
+				// unsigned distance below would wrap to a huge number, refusing an event while the queue is
+				// empty. Re-read the claim position - the consumer is never past it - and decide on that.
+				// (When read <= position the distance is exact, so a refusal there is a real full queue.)
+				position = m_write.load(std::memory_order_relaxed);
+				continue;
+			}
+			if (position - read >= limit)
+			{
+				m_overflow.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			// The slot at this position is free only when it still carries the previous lap's event: its
+			// sequence then equals this position. Another producer's claim bumps m_write, so the compare-
+			// exchange gives exactly one producer the position.
+			Slot& slot = m_slots[position & ( Slots - 1 )];
+			const auto sequence = slot.sequence.load(std::memory_order_acquire);
+			const auto difference = static_cast<std::ptrdiff_t>(sequence) - static_cast<std::ptrdiff_t>(position);
+			if (difference == 0)
+			{
+				if (m_write.compare_exchange_weak(position, position + 1, std::memory_order_relaxed))
+				{
+					slot.value = Command{event, time, port, dueNs};
+					// Publish the slot itself, then let the consumer and the other producers see it.
+					slot.sequence.store(position + 1, std::memory_order_release);
+					return true;
+				}
+			}
+			else if (difference < 0)
+			{
+				// Still holding the previous lap's event (the consumer has not freed it): full, exactly as a
+				// producer that found no room. Counted so a refusal is never silent.
+				m_overflow.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			else
+			{
+				position = m_write.load(std::memory_order_relaxed);
+			}
 		}
-		m_slots[write & (Slots - 1)] = Command{event, time, port, dueNs};
-		m_write.store(write + 1, std::memory_order_release);
-		return true;
 	}
 
 	//! Producer side, for a consumer that sleeps in poll() (cluster 5129). Pushes exactly as push() does and
 	//! returns true when the producer must wake the consumer: the push was accepted and no wake has been
-	//! requested since the consumer's last acknowledgeWake(). One wake per drain, not one per event.
-	//! Never waits, allocates, or locks.
+	//! requested since the consumer's last acknowledgeWake(). One wake per drain, not one per event, whichever
+	//! producer's push is the first after the acknowledge. Never waits, allocates, or locks.
 	bool pushAndRequestWake(const MidiEvent& event, const TimePos& time, const MidiPort* port,
 		std::int64_t dueNs = 0) noexcept
 	{
@@ -94,12 +155,18 @@ public:
 		m_wakePending.store(false, std::memory_order_seq_cst);
 	}
 
-	//! Consumer side (the MIDI/sequencer thread). Never allocates or locks.
+	//! Consumer side (the MIDI/sequencer thread). Never allocates or locks. False when the head slot holds no
+	//! event yet: empty, or a producer has claimed it and is still writing it, so the caller drains the rest
+	//! on its next call.
 	bool pop(Command& command) noexcept
 	{
-		const auto read = m_read.load(std::memory_order_relaxed);
-		if (read == m_write.load(std::memory_order_acquire)) { return false; }
-		command = m_slots[read & (Slots - 1)];
+		const std::uint64_t read = m_read.load(std::memory_order_relaxed);
+		Slot& slot = m_slots[read & ( Slots - 1 )];
+		const auto sequence = slot.sequence.load(std::memory_order_acquire);
+		if (static_cast<std::ptrdiff_t>(sequence) - static_cast<std::ptrdiff_t>(read + 1) < 0) { return false; }
+		command = slot.value;
+		// Free the slot for ring position read + Slots before publishing the head that new producers read.
+		slot.sequence.store(read + Slots, std::memory_order_release);
 		m_read.store(read + 1, std::memory_order_release);
 		return true;
 	}
@@ -112,12 +179,36 @@ public:
 	}
 
 private:
-	std::array<Command, Slots> m_slots{};
+	//! Runs the test hook if one is set; an empty body in a product build.
+	void runPushHookForTesting() noexcept
+	{
+#ifdef LMMS_TESTING
+		if (m_pushHookForTesting != nullptr) { m_pushHookForTesting(); }
+#endif
+	}
+
+	//! One ring cell: its sequence number says which position it holds. A producer claims the position by
+	//! advancing m_write and then stores position + 1 here with a release store; the consumer stores
+	//! position + Slots here when it has copied the event out. Sequence and value are separate members so the
+	//! publish is a single atomic store and the value is never read half-written.
+	struct Slot
+	{
+		std::atomic<std::uint64_t> sequence{0};
+		Command value{};
+	};
+
+	std::array<Slot, Slots> m_slots{};
+	//! The next free ring position, claimed by one compare-exchange per push; written by producers only.
 	alignas(64) std::atomic<std::uint64_t> m_write{0};
+	//! The consumer's next ring position, published so the producers can tell how many events are pending.
 	alignas(64) std::atomic<std::uint64_t> m_read{0};
 	std::atomic<std::uint64_t> m_overflow{0};
 	//! Set by the first accepted push after an acknowledgeWake(); see pushAndRequestWake().
 	std::atomic<bool> m_wakePending{false};
+#ifdef LMMS_TESTING
+	//! The setPushHookForTesting() callback; only a test sets it.
+	void (*m_pushHookForTesting)() = nullptr;
+#endif
 };
 
 } // namespace lmms

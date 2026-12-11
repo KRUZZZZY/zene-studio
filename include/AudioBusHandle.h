@@ -107,7 +107,9 @@ public:
 	bool requiresProcessing() const override { return true; }
 
 	//! Any thread. The render owner applies directly, worker edits use fixed buffers, and other off-stage edits use the queue (cluster 5467).
-	void addPlayHandle(PlayHandle* handle);
+	//! False when the add was dropped (a full queue on a realtime thread, or full deferral storage), so the
+	//! caller must not treat the handle as registered with this bus (cluster new-p17-223).
+	bool addPlayHandle(PlayHandle* handle);
 	void removePlayHandle(PlayHandle* handle);
 	std::uint64_t droppedPlayHandleEdits() const noexcept
 	{
@@ -220,8 +222,10 @@ private:
 		bool add;
 	};
 	//! Routes one edit: owner-stage direct, worker-stage buffered, other off-stage queued.
-	void postPlayHandleEdit(PlayHandleEdit edit);
-	void applyPlayHandleEdit(const PlayHandleEdit& edit);
+	//! False only when the edit was dropped (counted in droppedPlayHandleEdits()).
+	bool postPlayHandleEdit(PlayHandleEdit edit);
+	//! False only when an add found the list and the deferral storage full and was dropped.
+	bool applyPlayHandleEdit(const PlayHandleEdit& edit);
 	//! Applies every queued edit in the order it was posted. The queue has ONE consumer at a time: the render
 	//! owner in doProcessing(), or - only when no render is draining the queue - a producer that holds the
 	//! engine change lock, which keeps the render out. Never a producer racing a live consumer.

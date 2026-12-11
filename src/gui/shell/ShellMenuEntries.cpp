@@ -118,9 +118,10 @@ void clipScoreEntries(QMenu* menu, const QJsonObject& self)
 	QAction* score = menu->addAction(tr("Export as MusicXML..."));
 	score->setProperty("controlCommand", QStringLiteral("clip.export_musicxml"));
 	QObject::connect(score, &QAction::triggered, menu, [menu, self] {
-		const QString path = QFileDialog::getSaveFileName(menu->parentWidget(), tr("Export as MusicXML"), QString(), tr("MusicXML (*.musicxml)"));
+		QWidget* host = hostWidget(menu);
+		const QString path = QFileDialog::getSaveFileName(host, tr("Export as MusicXML"), QString(), tr("MusicXML (*.musicxml)"));
 		if (path.isEmpty()) { return; }
-		runCommand(menu->parentWidget(), CommandCall{QStringLiteral("clip.export_musicxml"),
+		runCommand(host, CommandCall{QStringLiteral("clip.export_musicxml"),
 			with(self, "path", path.endsWith(QLatin1String(".musicxml")) ? path : path + QStringLiteral(".musicxml")), {}, QString(), false});
 	});
 }
@@ -177,7 +178,7 @@ void crossfadeEditorEntries(QMenu* menu, Clip* clip)
 	const QPointer<SampleClip> other = CrossfadeEditorDialog::overlapping(clip);
 	editor->setEnabled(!self.isNull() && !other.isNull());
 	QObject::connect(editor, &QAction::triggered, menu, [self, other, menu] {
-		if (self && other) { CrossfadeEditorDialog::openFor(self, other, menu->parentWidget()); }
+		if (self && other) { CrossfadeEditorDialog::openFor(self, other, hostWidget(menu)); }
 	});
 }
 
@@ -190,7 +191,7 @@ void offsetEntry(QMenu* menu, const QString& label, const QString& target, int s
 	QAction* action = menu->addAction(label.arg(samples));
 	action->setProperty("controlCommand", QStringLiteral("pdc.set_offset"));
 	QObject::connect(action, &QAction::triggered, menu, [target, samples, menu] {
-		runCommand(menu->parentWidget(), CommandCall{QStringLiteral("pdc.set_offset"), {{QStringLiteral("target"), target}},
+		runCommand(hostWidget(menu), CommandCall{QStringLiteral("pdc.set_offset"), {{QStringLiteral("target"), target}},
 			{{QStringLiteral("offset_samples"), samples}}, QString(), true});
 	});
 }

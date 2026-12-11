@@ -23,10 +23,12 @@
  */
 
 #include "SessionGridMenus.h"
+#include "SessionGridView.h"
 
 #include <algorithm>
 
 #include <QMenu>
+#include <QToolButton>
 
 #include <QJsonArray>
 
@@ -165,6 +167,25 @@ void addPlaybackEntries(QMenu* menu, const QJsonObject& where, const QJsonObject
 	});
 }
 
+/*! gui-1203: the arguments "Edit Cell..." starts a cell's form at - what the cell holds now, so Run with
+ *  one field changed changes that field alone. A cell's state always reports `pattern` (session.get_state),
+ *  and an audio or empty cell reports -1 for "no pattern"; session.set_slot takes a pattern id of 0 or
+ *  more, so carrying that -1 into the form refused every unrelated edit (the finding's -6 dB gain) before
+ *  the command was dispatched. A field the form does not carry is not sent, which is what "no pattern" is. */
+QJsonObject cellEditDefaults(const QJsonObject& slot)
+{
+	QJsonObject defaults;
+	for (const char* key : {"type", "name", "mode", "quantisation", "pattern", "source", "legato"})
+	{
+		const QString name = QLatin1String(key);
+		if (!slot.contains(name)) { continue; }
+		const QJsonValue value = slot.value(name);
+		if (name == QLatin1String("pattern") && value.toInt() < 0) { continue; }
+		defaults.insert(name, value);
+	}
+	return defaults;
+}
+
 } // namespace
 
 //! WF-061: an entry opening the follow-action editor on @a chain, written back through @a command.
@@ -183,11 +204,7 @@ void populateCell(QMenu* menu, int track, int scene, const QJsonObject& slot)
 	const QString title = QObject::tr("Track %1, scene %2").arg(track + 1).arg(scene + 1);
 	addCommandAction(menu, QObject::tr("Edit Cell..."), QStringLiteral("session.set_slot"), [where, slot, title] {
 		CommandCall edit = call(QStringLiteral("session.set_slot"), where, title);
-		for (const char* key : {"type", "name", "mode", "quantisation", "pattern", "source", "legato"})
-		{
-			const QString name = QLatin1String(key);
-			if (slot.contains(name)) { edit.defaults.insert(name, slot.value(name)); }
-		}
+		edit.defaults = cellEditDefaults(slot);
 		return edit;
 	});
 	addPatternPicker(menu, where, title);
@@ -328,3 +345,43 @@ void populateGrid(QMenu* menu, int tracks, int scenes)
 }
 
 } // namespace lmms::gui::SessionGridMenus
+
+namespace lmms::gui
+{
+
+void SessionGridView::showMenu(QToolButton* button, const QPoint& global)
+{
+	QMenu menu(this);
+	populateMenu(&menu, button);
+	if (!menu.isEmpty()) { menu.exec(global); }
+	refresh();
+}
+
+
+void SessionGridView::populateMenu(QMenu* menu, QToolButton* button) const
+{
+	const auto cell = std::find(m_cells.begin(), m_cells.end(), button);
+	const auto scene = std::find(m_sceneButtons.begin(), m_sceneButtons.end(), button);
+	if (button != nullptr && cell != m_cells.end())
+	{
+		const int index = static_cast<int>(cell - m_cells.begin());
+		const int track = index / m_scenes;
+		const int row = index % m_scenes;
+		SessionGridMenus::populateCell(menu, track, row, slotAt(track, row));
+		for (QAction* action : menu->actions())  // WF-055: a take this grid starts, it lands
+		{
+			if (action->property("recordTake").toBool()) { connect(action, &QAction::triggered, this, [this] { m_landTake = true; }); }
+		}
+		SessionGridMenus::populateSubScenes(menu, -1, m_subScenes, selection());  // WF-064
+	}
+	else if (button != nullptr && scene != m_sceneButtons.end())
+	{
+		const int row = static_cast<int>(scene - m_sceneButtons.begin());
+		SessionGridMenus::populateScene(menu, row, m_sceneStates.at(row).toObject());
+		SessionGridMenus::populateSubScenes(menu, row, m_subScenes, selection());  // WF-064
+	}
+	else { SessionGridMenus::populateGrid(menu, m_gridTracks, m_gridScenes); }
+}
+
+
+} // namespace lmms::gui

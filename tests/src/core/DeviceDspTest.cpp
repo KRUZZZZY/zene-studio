@@ -417,6 +417,12 @@ private slots:
 
 	void oversamplerStageRangeEndpointsRemainValid();
 
+	//! Zero, negative, NaN and infinite rates or passbands must leave a configured sampler untouched.
+	void oversamplerRejectsInvalidRatesAndPassbands();
+
+	//! The default passband at or above Nyquist must still give finite, usable filters.
+	void oversamplerClampsPassbandAtOrAboveNyquist();
+
 	void quadratureLfoRejectsNaNFrequency();
 
 	void quadratureLfoRejectsZeroSampleRate();
