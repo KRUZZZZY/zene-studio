@@ -177,10 +177,11 @@ All three list files end with a newline.
   Undo is untouched (no model or command changed).
 - **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED with the pre-fix
   evidence at the top of this report.
-- **Gates and completion check.** `feature_check.py` EXIT=0, all rows PASS (#17). The
-  completion-check result and any "?" answers from `submit_check.py` are recorded in the
-  proof manifest for this run (`new-p12-252.r1/logs/proof.json`, naming this commit); if the
-  checker asks anything further it is answered here from the logs above, not from memory.
+- **Gates and completion check.** `feature_check.py` EXIT=0, all rows PASS (#17).
+  `python3 .../qwen/submit_check.py <worktree> new-p12-252` (`submit-check-1.log`) EXIT=0,
+  `RESULT: PASS - submit` (commits, clean tree, report, tests registered, gates all PASS).
+  Its five ASK items are the five bullets above, answered from the logs named there; the
+  proof manifest for this run is `new-p12-252.r1/logs/proof.json`.
 
 ## Other findings
 
