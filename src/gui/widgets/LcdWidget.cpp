@@ -28,6 +28,8 @@
 #include <QStyleOptionFrame>
 #include <QPainter>
 
+#include <cmath>
+
 #include "LcdWidget.h"
 #include "ControlCues.h"
 
@@ -39,6 +41,15 @@
 
 namespace lmms::gui
 {
+
+namespace
+{
+
+//! The text a field paints when it is given a number it cannot show - the same "unset" text the
+//! MIDI channel and controller fields use. A function, not a global, so no startup order is involved.
+QString noNumberText() { return QStringLiteral("---"); }
+
+} // namespace
 
 LcdWidget::LcdWidget(QWidget* parent, const QString& name, bool leadingZero) :
 	LcdWidget(1, parent, name, leadingZero)
@@ -89,8 +100,31 @@ void LcdWidget::setValue(int value)
 	}
 }
 
+bool LcdWidget::canShowAsInteger(float value)
+{
+	// An int is 32 bits wide: the cast is defined for INT_MIN (-2^31) up to the float below 2^31,
+	// and only a finite value has one at all. -2^31 is exactly representable, so the low end is
+	// inclusive; 2^31 is not an int, so the high end is not.
+	constexpr float limit = 2147483648.f;
+	return std::isfinite(value) && value >= -limit && value < limit;
+}
+
+void LcdWidget::setValueUnavailable()
+{
+	if (m_display == noNumberText()) { return; }
+	m_display = noNumberText();
+	update();
+}
+
 void LcdWidget::setValue(float value)
 {
+	if (!canShowAsInteger(value))
+	{
+		// Converting this to int is undefined behaviour (NaN's conversion is an arbitrary number),
+		// so the field shows that it has no number rather than one made of it.
+		setValueUnavailable();
+		return;
+	}
 	if (-1 < value && value < 0)
 	{
 		QString s = QString::number(static_cast<int>(value));
