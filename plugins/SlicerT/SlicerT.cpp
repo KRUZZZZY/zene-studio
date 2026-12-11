@@ -42,6 +42,14 @@
 
 namespace lmms {
 
+// The playhead version and its three values are published and read on the render/GUI threads with
+// atomics only (cluster new-p12-252): the versioned snapshot is lock-free by construction, and a
+// platform where either atomic were not lock-free would turn the render path into a locking one.
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+	"the SlicerT playhead version must be lock-free on the render path");
+static_assert(std::atomic<float>::is_always_lock_free,
+	"the SlicerT playhead values must be lock-free on the render path");
+
 extern "C" {
 Plugin::Descriptor PLUGIN_EXPORT slicert_plugin_descriptor = {
 	LMMS_STRINGIFY(PLUGIN_NAME),
@@ -468,18 +476,61 @@ bool SlicerT::setSliceControl(int slice, const QString& name, double value)
 	return true;
 }
 
+void SlicerT::playheadPublishHook() const
+{
+#ifdef LMMS_TESTING
+	if (m_playheadPublishHook) { m_playheadPublishHook(); }
+#endif
+}
+
 void SlicerT::publishPlayhead(float current, float start, float end) noexcept
 {
+	// Claim the version (even -> odd) so only one publisher stores at a time: a sibling note job on
+	// another engine thread spins only over this publisher's three stores, which allocate and lock
+	// nothing. The sequence is stored back even with release ordering, after all three values.
+	auto sequence = m_playheadSequence.load(std::memory_order_acquire);
+	while (true)
+	{
+		if ((sequence & 1) == 0
+			&& m_playheadSequence.compare_exchange_weak(sequence, sequence + 1,
+				std::memory_order_acq_rel, std::memory_order_acquire))
+		{
+			break;
+		}
+		sequence = m_playheadSequence.load(std::memory_order_acquire);
+	}
 	m_playheadCurrent.store(current, std::memory_order_relaxed);
+	playheadPublishHook();
 	m_playheadStart.store(start, std::memory_order_relaxed);
 	m_playheadEnd.store(end, std::memory_order_relaxed);
+	m_playheadSequence.store(sequence + 2, std::memory_order_release);
+}
+
+bool SlicerT::tryReadPlayhead(float& current, float& start, float& end) const noexcept
+{
+	// Bounded retries: a poll that catches a publication in flight (odd version) or loses the race
+	// four times reports no tuple and emits nothing; the view's 20 ms timer polls again. A tuple is
+	// accepted only when the version was even and unchanged across the three loads, so it is always
+	// exactly one publication - never a new current against the previous start/end.
+	for (int attempt = 0; attempt < 4; ++attempt)
+	{
+		const auto before = m_playheadSequence.load(std::memory_order_acquire);
+		if ((before & 1) != 0) { continue; }
+		current = m_playheadCurrent.load(std::memory_order_relaxed);
+		start = m_playheadStart.load(std::memory_order_relaxed);
+		end = m_playheadEnd.load(std::memory_order_relaxed);
+		std::atomic_thread_fence(std::memory_order_acquire);
+		if (before == m_playheadSequence.load(std::memory_order_acquire)) { return true; }
+	}
+	return false;
 }
 
 void SlicerT::pollPlayhead()
 {
-	const float current = m_playheadCurrent.load(std::memory_order_relaxed);
-	const float start = m_playheadStart.load(std::memory_order_relaxed);
-	const float end = m_playheadEnd.load(std::memory_order_relaxed);
+	float current = 0.f;
+	float start = 0.f;
+	float end = 0.f;
+	if (!tryReadPlayhead(current, start, end)) { return; }
 	if (current == m_shownCurrent && start == m_shownStart && end == m_shownEnd) { return; }
 	m_shownCurrent = current;
 	m_shownStart = start;

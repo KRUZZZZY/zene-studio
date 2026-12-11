@@ -29,6 +29,9 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#ifdef LMMS_TESTING
+#include <functional>
+#endif
 
 #include "AutomatableModel.h"
 #include "ComboBoxModel.h"
@@ -158,13 +161,34 @@ private:
 
 	InstrumentTrack* m_parentTrack;
 
-	//! The playhead the audio thread last published (cluster 4468): three atomics, written by the render
-	//! thread and read by pollPlayhead() on the GUI thread. The render thread never emits a signal.
+	//! The playhead the audio thread last published (cluster 4468): three atomics guarded by a version
+	//! counter, written by the render thread and read by pollPlayhead() on the GUI thread. The render
+	//! thread never emits a signal. The sequence is even while no publication is in flight and odd
+	//! while the three values are stored: a publisher claims the odd value with compare-exchange, so
+	//! notes of this instrument rendering on several engine threads at once cannot interleave their
+	//! stores, and a reader accepts a tuple only when the sequence is even and unchanged across its
+	//! three loads (cluster new-p12-252). A poll that catches a publication in flight skips the tick
+	//! instead of emitting a tuple mixed across two publications; the view's timer polls again.
 	void publishPlayhead(float current, float start, float end) noexcept;
 	void pollPlayhead();
+	bool tryReadPlayhead(float& current, float& start, float& end) const noexcept;
+	//! Runs between the first and the second value store of publishPlayhead(), where a GUI poll used
+	//! to read the new current against the old start/end. Empty unless a test installs a hook.
+	void playheadPublishHook() const;
+	std::atomic<std::uint64_t> m_playheadSequence{0};
 	std::atomic<float> m_playheadCurrent{-1.f};
 	std::atomic<float> m_playheadStart{0.f};
 	std::atomic<float> m_playheadEnd{0.f};
+#ifdef LMMS_TESTING
+protected:
+	//! Test seams (cluster new-p12-252): the hook a regression test installs at the exact store
+	//! boundary above, and reads/writes that let it publish and poll without private access. Absent
+	//! from a shipping build, which does not define LMMS_TESTING.
+	std::function<void()> m_playheadPublishHook;
+	void testPublishPlayhead(float current, float start, float end) noexcept { publishPlayhead(current, start, end); }
+	void testPollPlayhead() { pollPlayhead(); }
+private:
+#endif
 	//! The values pollPlayhead() last emitted (GUI thread only).
 	float m_shownCurrent = -1.f;
 	float m_shownStart = 0.f;

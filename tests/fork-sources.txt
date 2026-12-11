@@ -4362,3 +4362,8 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster new-p12-252 (2026-12): the SlicerT playhead snapshot is one coherent tuple - a GUI poll landing
+# between the render thread's stores can no longer emit a new current against the previous slice's
+# start/end (fork-NEW regression, the plug-in's sources compiled into the test binary).
+tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p12-252.md
