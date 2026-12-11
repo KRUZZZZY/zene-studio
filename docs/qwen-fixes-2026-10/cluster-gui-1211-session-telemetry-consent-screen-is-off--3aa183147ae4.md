@@ -89,6 +89,10 @@ Commands (all logs in the run log folder; EXIT taken unpiped):
 | platforms | no Qt-6-only API; builds with telemetry ON (this build); OFF build untouched |
 
 ## Self-check
+- Sibling commands in the changed file: `telemetry.consent` keeps
+  `requires: display, human` and its registry refusal (asserted in the test);
+  `telemetry.status` is read-only and untouched (no requires, answers
+  headless as before — `ControlRegistryTest` still passes). Both consistent.
 - REAL with evidence: yes (handler line, predicate definition, registry refusal).
 - Regression fails without fix / passes with it: yes, proven by patch reversal
   above (EXIT 8 → 0). No skips, no sleeps.
