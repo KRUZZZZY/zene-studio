@@ -22,6 +22,8 @@
  *
  */
 
+#include "RackNodes.h"
+#include "RoutingChainNodes.h"
 #include "RoutingGraph.h"
 #include "RoutingNodes.h"
 
@@ -113,6 +115,8 @@ private slots:
 	void ContinuesAcrossBlocks();
 	void RejectsCycle();
 	void RoundTripsSaveLoad();
+	void SaveRefusesNodesLoadCannotRebuild_data();
+	void SaveRefusesNodesLoadCannotRebuild();
 	void ProcessingDoesNotAllocate();
 	void RejectsUnknownNodeType();
 	void NodeTopologyEdgeCases();
@@ -319,6 +323,44 @@ void RoutingGraphTest::RoundTripsSaveLoad()
 		QVERIFY(std::memcmp(first.buffer(c).data(), second.buffer(c).data(),
 			Frames * sizeof(float)) == 0);
 	}
+}
+
+void RoutingGraphTest::SaveRefusesNodesLoadCannotRebuild_data()
+{
+	QTest::addColumn<QString>("type");
+	QTest::newRow("chain_input") << QStringLiteral("chain_input");
+	QTest::newRow("effect") << QStringLiteral("effect");
+	QTest::newRow("rack_sum") << QStringLiteral("rack_sum");
+}
+
+//! load() cannot rebuild a node that wraps a host buffer, effect or chain, so save() must not write a
+//! graph holding one: the document it produced was one this build's own loader rejected.
+void RoutingGraphTest::SaveRefusesNodesLoadCannotRebuild()
+{
+	QFETCH(QString, type);
+
+	RoutingGraph original;
+	std::unique_ptr<RoutingNode> bridge;
+	if (type == QLatin1String("chain_input")) { bridge = std::make_unique<ChainInputNode>(); }
+	else if (type == QLatin1String("effect")) { bridge = std::make_unique<EffectNode>(); }
+	else { bridge = std::make_unique<RackSumNode>(); }
+	QCOMPARE(bridge->typeName(), type);
+
+	const int bridgeId = original.addNode(std::move(bridge));
+	const int gainId = original.addNode(std::make_unique<GainNode>(0.5f));
+	QVERIFY(original.connect(bridgeId, gainId));
+	QVERIFY(original.setOutputNode(gainId));
+
+	DataFile dataFile(DataFile::Type::InstrumentTrackSettings);
+	original.save(dataFile.content());
+
+	// nothing half-written: no graph element appears in the document at all
+	QVERIFY(dataFile.content().firstChildElement(QStringLiteral("routinggraph")).isNull());
+
+	// and the loader's own verdict on that document stays "no graph", never a silent partial one
+	RoutingGraph restored;
+	QVERIFY(!restored.load(dataFile.content()));
+	QCOMPARE(restored.nodeCount(), 0);
 }
 
 void RoutingGraphTest::ProcessingDoesNotAllocate()
