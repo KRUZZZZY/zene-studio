@@ -386,16 +386,94 @@ private slots:
 		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
 		QCOMPARE(trackOf().size(), 2);
 
-		// APPEND adds what the track does not already hold AT THOSE POSITIONS.
-		// The POSITION is the key, so re-detecting the same clip replaces the
-		// two events it wrote a moment ago rather than duplicating them: a
-		// chord track cannot hold two chords at one tick. That is the engine's
-		// rule, asserted here rather than assumed.
-		QVERIFY(run(QStringLiteral("chord.detect_to_track"),
-			{{QStringLiteral("clip"), clip}, {QStringLiteral("append"), true}}).ok);
+		// APPEND adds what the track does not already hold AT THOSE POSITIONS:
+		// a detected chord landing on a tick that already holds one is reported
+		// as skipped and the existing chord stays. Re-detecting the same clip
+		// with append true therefore writes nothing, so the call is refused
+		// typed by the nothing-written rule and the track is untouched - that
+		// is Luna cluster 3800-port: append must never silently overwrite an
+		// existing chord. The mixed case (one collision, one free tick) is
+		// appendDoesNotOverwriteAnExistingChord below.
+		const ControlResult appended = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("append"), true}});
+		QVERIFY2(!appended.ok, "an append that would overwrite every chord was accepted");
+		QCOMPARE(appended.errorKind, ControlErrorKind::Refused);
 		QCOMPARE(trackOf().size(), 2);
 		QCOMPARE(trackOf()[0].pos, 0);
+		QCOMPARE(trackOf()[0].chord, QStringLiteral("Major"));
 		QCOMPARE(trackOf()[1].pos, 192);
+	}
+
+	/*! 3800-port - APPEND must not silently overwrite an existing chord. The
+	 *  position is the key (include/ChordTrack.h), so a detected chord landing
+	 *  on an occupied tick cannot be stored beside the one there. With append
+	 *  false the track is replaced, so the same slice overwrites by design;
+	 *  with append true it must be skipped and reported, and the chord already
+	 *  on the track must still be there afterwards - same name, same root,
+	 *  same tick. A slice at a free tick still appends in the same call. */
+	void appendDoesNotOverwriteAnExistingChord()
+	{
+		// A chord the user already wrote at tick 0, by hand.
+		QVERIFY(run(QStringLiteral("chord.set"),
+			{{QStringLiteral("pos"), 0}, {QStringLiteral("chord"), QStringLiteral("Maj7")},
+				{QStringLiteral("root"), 0}, {QStringLiteral("octave"), 4}}).ok);
+
+		// A clip spelling C Major at tick 0 and F Major at tick 192.
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 0, 100));
+		QVERIFY(addNote(clip, 64, 0, 100));
+		QVERIFY(addNote(clip, 67, 0, 100));
+		QVERIFY(addNote(clip, 65, 192, 100));
+		QVERIFY(addNote(clip, 69, 192, 100));
+		QVERIFY(addNote(clip, 72, 192, 100));
+
+		const ControlResult appended = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("append"), true}});
+		QVERIFY2(appended.ok, qPrintable(appended.errorMessage));
+		// The slice at tick 0 would overwrite the Maj7: it is skipped, never
+		// written. The slice at tick 192 is free and still appends.
+		QCOMPARE(appended.result.value(QStringLiteral("written")).toInt(), 1);
+		QCOMPARE(appended.result.value(QStringLiteral("skipped")).toInt(), 1);
+
+		const QVector<EventAt> track = trackOf();
+		QCOMPARE(track.size(), 2);
+		QCOMPARE(track[0].pos, 0);
+		QCOMPARE(track[0].chord, QStringLiteral("Maj7"));
+		QCOMPARE(track[0].root, 0);
+		QCOMPARE(track[1].pos, 192);
+		QCOMPARE(track[1].chord, QStringLiteral("Major"));
+		QCOMPARE(track[1].root, 5);
+	}
+
+	/*! 3800-port, the exhaustion path: when EVERY detected chord would collide
+	 *  in append mode, nothing is written - so the call is refused typed and the
+	 *  track is left exactly as it was, by the command's own nothing-written
+	 *  rule, and no undo step is recorded. */
+	void appendCollidingWithEverySliceIsRefusedAndWritesNothing()
+	{
+		QVERIFY(run(QStringLiteral("chord.set"),
+			{{QStringLiteral("pos"), 0}, {QStringLiteral("chord"), QStringLiteral("Maj7")},
+				{QStringLiteral("root"), 0}, {QStringLiteral("octave"), 4}}).ok);
+
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 0, 100));
+		QVERIFY(addNote(clip, 64, 0, 100));
+		QVERIFY(addNote(clip, 67, 0, 100));
+
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult refused = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("append"), true}});
+		QVERIFY2(!refused.ok, "an append that would overwrite every chord was accepted");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("nothing to write")),
+			qPrintable(refused.errorMessage));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+		const QVector<EventAt> track = trackOf();
+		QCOMPARE(track.size(), 1);
+		QCOMPARE(track[0].pos, 0);
+		QCOMPARE(track[0].chord, QStringLiteral("Maj7"));
 	}
 
 	void theDetectionAddsTheClipArrangementPosition()
