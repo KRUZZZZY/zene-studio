@@ -111,6 +111,7 @@ SET(LMMS_SRCS
 	gui/CommandForm.cpp
 	gui/CommandFormFields.cpp
 	gui/CommandMetadata.cpp
+	gui/CommandProseText.cpp
 	gui/CommandRun.cpp
 	gui/RevisionComparisonText.cpp
 	gui/LayoutMenu.cpp
@@ -272,6 +273,7 @@ SET(LMMS_SRCS
 	gui/ChainPresetMenu.cpp
 	gui/ChannelPickDialog.cpp
 	gui/BrowserSearchRow.cpp
+	gui/BrowserFilterScroll.cpp
 	gui/BrowserSearchView.cpp
 	gui/BrowserSearchViewMedia.cpp
 	gui/BrowserResults.cpp

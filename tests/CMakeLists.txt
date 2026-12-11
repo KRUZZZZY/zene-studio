@@ -1378,6 +1378,12 @@ src/core/ControlPathRulesTest.cpp
 	# layout asks for at the width it gets, so its master strip's bottom stays above the edge. One offscreen
 	# screen, written by the test's own main() before QApplication.
 	src/gui/MixerPopOutFitTest.cpp
+	# GUI sweep 050/m0-train-61 (cluster gui-1203-session-b-accessible-mode-large-targets): with accessible mode
+	# on, the main window opened 1600x1055 on a 1600x1000 display because the shell's layout minimum was taller
+	# than the screen and Qt grows a window to its minimum. The real application, accessible config, over a
+	# 1366x768 offscreen screen written by the test's own main() before QApplication: the window asked for the
+	# whole display is the whole display, never more.
+	src/gui/MainWindowScreenFitTest.cpp
 	# 0.5.0 wave 3 themes 8/22: region tabs, footer/header overflow, the Tools home, personal vs project layouts
 	src/gui/ShellHomesTest.cpp
 	# The design tokens: every declared text/surface pair AA, the generated stylesheet AA, the
@@ -1499,6 +1505,10 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/MixerMeteringTest.cpp
 	# MixerStripFeaturesTest: the strip's Console section, its meter mode, the delay entries and the input meters (Q050-088/108/339/340).
 	src/gui/MixerStripFeaturesTest.cpp
+	# gui-1203 session-c-mixer-input-meters, V01: the Input Meters window's captions are painted inside the room
+	# their column leaves them (the finding: a lone armed track's "Sample - In 3" was cut to "ampl." with most of
+	# the row empty). Its own binary: MixerStripFeaturesTest is at the file-length ratchet.
+	src/gui/InputChannelMetersTest.cpp
 	# Q050-227.1: the mixer's dockable regions and separator drags, and the layout a project saves of them.
 	src/gui/MixerZonesTest.cpp
 	# Q050-227.2: pinned mixer strips: pin, unpin, scroll, resize, save and restore.
@@ -1640,6 +1650,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/BrowserTagMenuTest.cpp
 	# 0.5.0 L11 (Q050-133): a browser file drag carries a text/uri-list URL beside its StringPair payload.
 	src/gui/BrowserDragUrlTest.cpp
+	# cluster gui-1202-session-c-sfz-player-instrument-b01: a double click on an instrument browser
+	# row loads its instrument on a new track instead of starting a drag.
+	src/gui/PluginBrowserRowTest.cpp
 	# File search results queued for an older query are ignored by the current browser search.
 	src/gui/FileSearchJobTest.cpp
 	# cluster new-p21-165: a file browser tree destroyed with a preview playing stops it, and a tree
@@ -1679,6 +1692,8 @@ src/core/ControlPathRulesTest.cpp
 	# Q050-125: the clip-gain handle, envelope points and the polarity item are DRAGGED/TRIGGERED on the
 	# real clip view, and the drawn waveform follows the gain curve.
 	src/gui/ClipWaveformEditTest.cpp
+	# gui-1201: the Insert Test Signal tone clip is drawn with a peak envelope, not as a flat slab.
+	src/gui/ClipWaveformOutlineTest.cpp
 	# A sample clip's Warp mode submenu (warp.stretch), Q050-036's five spec modes.
 	src/gui/SampleClipWarpModeMenuTest.cpp
 	# gui-1201: the menu a person right-clicks on a sample clip in the arrangement offers
@@ -1737,6 +1752,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/MixerLatencyTextTest.cpp
 	# M3.4: the command palette - what it lists, how it ranks, what it runs.
 	src/gui/CommandPaletteTest.cpp
+	# gui-1203 B19: opening the palette hands its search field the keyboard (its own target: the
+	# suite above is at the 500-code-line file-length cap).
+	src/gui/CommandPaletteFocusTest.cpp
 	# 0.5.0 W1: the schema-built command form, its dispatcher, choice menus and the list dialog.
 	src/gui/CommandFormTest.cpp
 	# gui-1129-session-c-track-delay-offset-v03: a command form the track header's More menu opens
@@ -1781,6 +1799,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/TouchWorkspaceTest.cpp
 	# gui-1129: accessible mode keeps the shell's minimum width within a 1600 px screen.
 	src/gui/AccessibleShellSizingTest.cpp
+	# gui-1204: accessible mode keeps the main window's minimum height within a 1000 px screen (the mixer's
+	# strips scroll instead of growing the window past the screen).
+	src/gui/AccessibleWindowHeightTest.cpp
 	# M3 item 6: the take lanes panel - comp, audition and consolidate from its own buttons.
 	src/gui/TakeLanesPanelTest.cpp
 	# 0.5.0 F2 interface: an instrument track's output buses, MIDI parts, layer rack and per-voice modulation.
@@ -2439,6 +2460,13 @@ list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 # above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
+# cluster gui-1204-session-b-piano-roll-alt-arrow-navigatio-3121c182d6f2: accessible mode's 52 px note
+# rows against window.note_editor_set's own resultSchema - the Inspector's "Edit notes" is clicked in the
+# real interface started in accessible mode, the reply the click produces is held to the schema, and the
+# state is captured by the product's window.screenshot command. Registered LAST for the same reason as the
+# tests above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
+# only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/NoteEditorAccessibleSchemaTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -3441,6 +3469,18 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
+	# cluster gui-1202-session-c-sfz-player-instrument-b01: the regression double-clicks the row the
+	# instrument browser shows, so this build's real instrument module has to exist beside the test
+	# binary and be on the plug-in search path before the browser scans (the pattern AudioEditingTest
+	# and the mastering sequence tests use). The module and the host's own symbols are both needed:
+	# a plug-in MODULE resolves the host core's symbols from the process that loads it.
+	if(LMMS_TEST_NAME STREQUAL "PluginBrowserRowTest" AND TARGET tripleoscillator)
+		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
+		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
+	endif()
+
 	# Q050-283.2: track.set_role loads a real instrument (tripleoscillator) into the neutral row.
 	if(LMMS_TEST_NAME STREQUAL "HybridTrackInstrumentRoleTest" OR LMMS_TEST_NAME STREQUAL "HybridTrackRoleGuiTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
@@ -4295,6 +4335,19 @@ target_compile_definitions(ControlHostedDeviceCatalogueTest PRIVATE
 	LMMS_FAKE_HOSTS_DIR="${CMAKE_CURRENT_BINARY_DIR}/fake-hosts")
 set_target_properties(ControlHostedDeviceCatalogueTest PROPERTIES ENABLE_EXPORTS ON)
 
+# Supply a valid LADSPA effect even on machines without system LADSPA plugins.
+add_library(catalogue_ladspa_fixture MODULE src/plugins/PartialInitFailureLadspa.cpp)
+target_include_directories(catalogue_ladspa_fixture PRIVATE "${CMAKE_SOURCE_DIR}/include")
+if(MSVC)
+	target_link_options(catalogue_ladspa_fixture PRIVATE /EXPORT:ladspa_descriptor)
+endif()
+set_target_properties(catalogue_ladspa_fixture PROPERTIES
+	LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/catalogue-ladspa-fixture"
+	RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/catalogue-ladspa-fixture")
+target_compile_definitions(ControlHostedDeviceCatalogueTest PRIVATE
+	CATALOGUE_LADSPA_FIXTURE_PATH="$<TARGET_FILE:catalogue_ladspa_fixture>")
+add_dependencies(ControlHostedDeviceCatalogueTest catalogue_ladspa_fixture)
+
 # The proof's own wiring: the fixture directory it points LMMS_PLUGIN_DIR at,
 # the module built before ctest runs, and the exports a plug-in module
 # resolves its LMMS symbols from at load time (the zene executable and the
@@ -4531,6 +4584,7 @@ set_tests_properties(MixerPinnedStripsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFO
 set_tests_properties(DevicePanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InspectorAddInsertCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(NoteEditorAccessibleSchemaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackManagerCpuColumnCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4543,6 +4597,7 @@ set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLAT
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserSearchRowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(CommandPaletteFocusTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackHeaderOwnedDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VcaStripViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4559,6 +4614,7 @@ set_tests_properties(MidiWorkflowBindingsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_
 set_tests_properties(SessionSubSceneGridTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TouchWorkspaceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AccessibleShellSizingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(AccessibleWindowHeightTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TakeLanesPanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InstrumentSetupUiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ShortcutsPageTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4708,6 +4764,7 @@ set_tests_properties(ArticulationMapEditorTest PROPERTIES ENVIRONMENT "QT_QPA_PL
 set_tests_properties(ExternalMidiDeviceTest ExternalDeviceCardTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserTagMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserDragUrlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PluginBrowserRowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileSearchJobTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileBrowserPreviewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VisibilitySetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4720,7 +4777,7 @@ set_tests_properties(TrackRenderMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 set_tests_properties(RenderMenuQueueTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BatchFreezeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(GrooveMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-set_tests_properties(ClipEditsMenuTest ClipEffectsDialogTest SampleClipWarpModeMenuTest ClipWaveformEditTest SampleClipContextMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ClipEditsMenuTest ClipEffectsDialogTest SampleClipWarpModeMenuTest ClipWaveformEditTest ClipWaveformOutlineTest SampleClipContextMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ChainPresetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControllerMappingEditorTest ControllerScriptTest MidiOutTimingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RackMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -7709,10 +7766,25 @@ set_tests_properties(FileLengthGate PROPERTIES
 	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 	TIMEOUT 300)
 
+# Train 29 registered the unchanged Gate 4 executable with --check as NoteCanvasComplexityGate.
+# No SKIP_RETURN_CODE: this gate is the complexity ratchet, and a host that cannot measure must
+# report a failure rather than a skip (cluster testfix-NoteCanvasComplexityGate, 2026-12-01).
 add_test(NAME NoteCanvasComplexityGate
 	COMMAND bash ${CMAKE_SOURCE_DIR}/tests/complexity-gate.sh --check)
 set_tests_properties(NoteCanvasComplexityGate PROPERTIES
 	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 300)
+
+# Holds that rule: with no lizard on PATH the gate must exit non-zero and never 77 (CTest's skip
+# code), so no host can report this ratchet green without measuring it, and with the probe answered
+# it must go on to measure. It drives the gate's own python3 probe through PATH, so it answers the
+# same way on a host with lizard and on one without. POSIX only: the seam is a /bin/sh shim.
+if(PYTHON3_EXECUTABLE AND UNIX)
+	add_test(NAME ComplexityGateMissingTool
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/complexity-gate-missing-tool-check.py
+			${CMAKE_SOURCE_DIR})
+	set_tests_properties(ComplexityGateMissingTool PROPERTIES TIMEOUT 300)
+endif()
 
 # Per-method complexity regression (cluster ci-6d61162ce0abfd39, 2026-11-10). Hosted CI failed
 # Gate 4 - the CCN <= 10 ratchet - at a1a98b67b2 with eight regressions, each a function that had
@@ -8206,6 +8278,15 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			${CMAKE_CURRENT_SOURCE_DIR}/control-accessible-shell.py
 			$<TARGET_FILE:zene>)
 	set_tests_properties(ControlAccessibleShell PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+	# gui-1201: the Browser Search view's wrapped rows keep their height (the view in accessible mode, rendered).
+	add_test(NAME ControlBrowserSearchRows
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-browser-search-rows.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlBrowserSearchRows PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
@@ -8780,6 +8861,18 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		# ControlCommandsSnapshot precedent.
 		SKIP_RETURN_CODE 77
 	)
+	# The flows' delivery readings driven by a fake session whose captured
+	# count arrives only after a fixed number of status reads - the delayed
+	# MidiAlsaSeq receive thread modelled without a sequencer, a binary or
+	# a wall clock. This is the deterministic half of ControlMidiReconnect's
+	# flake (the probe's "done" precedes the receive thread's capture);
+	# the registered proof above remains the end-to-end measurement.
+	add_test(NAME MidiReconnectFlowsTest
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/midi_reconnect_flows_test.py)
+	set_tests_properties(MidiReconnectFlowsTest PROPERTIES
+		TIMEOUT 120
+	)
 	# wasm.* (item #614): host the ABI example effect in the WASM DSP sandbox
 	# END TO END through --control-socket, and read back what the ABI does with it.
 	# Registered only when the sandbox is compiled in (WANT_WASM, which needs the
@@ -9052,6 +9145,35 @@ set_tests_properties(ControlRenderOutputPublish PROPERTIES
 				${CMAKE_CURRENT_SOURCE_DIR}/control-link-interop.py
 				$<TARGET_FILE:zene>)
 		set_tests_properties(ControlLinkInterop PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+			TIMEOUT 300
+			RUN_SERIAL TRUE
+			SKIP_RETURN_CODE 77
+		)
+	ENDIF()
+	# The session test's probe verdict, FORCED instead of measured (cluster
+	# testfix-AbletonLinkSessionTest). AbletonLinkSessionTest gates its five discovery
+	# slots on a two-socket probe over 224.76.78.75:20808: on a host that delivers
+	# multicast they join a real session, elsewhere they skip. A regression that
+	# depends on which host runs it proves nothing - with the fix reversed it passes
+	# wherever the probe delivers, because the crash is on the skipping path only.
+	# These two entries give the test process a private network in an unprivileged
+	# namespace, so BOTH paths run on every host: 'absent' has no multicast-capable
+	# interface (the probe never runs, attempted=0/ENODEV, every discovery slot skips -
+	# the path that crashed) and 'present' has an addressed veth pair carrying the
+	# group (the probe delivers, the participants really join, every slot runs).
+	# RUN_SERIAL and SKIP_RETURN_CODE 77 for ControlLinkSync's reasons. The seam is
+	# Linux-only (elsewhere the script reports 77, never "Passed"); on Linux a host
+	# that cannot enter a namespace FAILS this test rather than skipping it.
+	IF(LMMS_HAVE_ABLETON_LINK)
+		add_test(NAME AbletonLinkSessionTestMulticastAbsent
+			COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/link-session-multicast-environments.sh
+				absent $<TARGET_FILE:AbletonLinkSessionTest>)
+		add_test(NAME AbletonLinkSessionTestMulticastPresent
+			COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/link-session-multicast-environments.sh
+				present $<TARGET_FILE:AbletonLinkSessionTest>)
+		set_tests_properties(AbletonLinkSessionTestMulticastAbsent AbletonLinkSessionTestMulticastPresent
+			PROPERTIES
 			ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 			TIMEOUT 300
 			RUN_SERIAL TRUE
@@ -9923,6 +10045,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 	set_tests_properties(MmpzGitDepthTest PROPERTIES
 		TIMEOUT 1800
 	)
+	# The stock-zlib deflate the container round trip depends on (tools/mmpz-git/
+	# zdeflate.py, 2026-12-06): a zlib-ng Python (CachyOS, Fedora, openSUSE) deflates
+	# the same XML to different bytes, which failed MmpzGitDepthTest's byte-identical
+	# round trip on every shipped demo.  Port vs the 38 fixtures, vs stock zlib 1.3.2
+	# known answers (stored / fixed / overflow-repair / window-slide paths), and a real
+	# `git` commit -> delete -> checkout through the installed clean/smudge filter.
+	# Measured ~14 s on a zlib-ng host (pure-Python path), ~7 s on stock zlib.
+	add_test(NAME MmpzGitDeflateTest
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_SOURCE_DIR}/tools/mmpz-git/tests/test_zdeflate.py -v)
+	set_tests_properties(MmpzGitDeflateTest PROPERTIES TIMEOUT 300)
 else()
 	message(STATUS "python3 not found: ControlCommandsSnapshot is not registered")
 endif()
@@ -10845,3 +10978,9 @@ add_test(NAME LayerZoneEditFormTest COMMAND InstrumentSetupUiTest theZoneEditFor
 set_tests_properties(LayerZoneEditFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME AddSendFormTest COMMAND InspectorChannelRoutingTest theAddSendFormReadsInWordsWithoutTheWireTerms)
 set_tests_properties(AddSendFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# cluster gui-1201-session-c-midi-clock-source-menus: the Sync > Follow/Send MIDI Clock... forms are judged by one case
+# in the binary that already drives the command form. Numbered here for the same reason as the entries above
+# (qwen/negctl.py reads "Test #<n>:" with one space).
+add_test(NAME SyncClockFormsTest COMMAND CommandFormTest theSyncClockFormsReadInWordsWithoutTheWireTerms)
+set_tests_properties(SyncClockFormsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -3341,6 +3341,35 @@ bool PianoRoll::editorWindowHasFocus() const
 
 
 
+/*! The key whose row names itself when no row on screen names itself (cluster gui-1202, D-PR1).
+ *
+ *  Every C row is named, and the other white rows only while ui/printnotelabels ("Enable note labels
+ *  in piano roll") is on, so a visible range that holds no C row carried no pitch name at all - and
+ *  such a range is reachable: the narrowest strip the roll draws is ten rows (KEY_AREA_MIN_HEIGHT),
+ *  and ten consecutive keys can skip every C. The highest white row of the range then carries the
+ *  name, as the note editor's key column does for its own fold (NoteKeyboardView::referenceRow,
+ *  docs/NOTE-EDITOR.md section 4).
+ *
+ *  \param topKey the highest key the strip draws
+ *  \param bottomKey the lowest key the strip draws
+ *  \param drawNoteNames whether ui/printnotelabels names every white row already
+ *  \return the key whose row carries the name, or -1 when a row on screen names itself
+ */
+static int nameReferenceKey(const int topKey, const int bottomKey, const bool drawNoteNames)
+{
+	if (drawNoteNames) { return -1; }  // every white row names itself
+	for (int key = topKey; key >= bottomKey; --key)
+	{
+		if (key % KeysPerOctave == 0) { return -1; }  // a C row names itself
+	}
+	for (int key = topKey; key >= bottomKey; --key)
+	{
+		if (Piano::isWhiteKey(key)) { return key; }
+	}
+	return -1;
+}
+
+
 void PianoRoll::paintEvent(QPaintEvent * pe )
 {
 	bool drawNoteNames = ConfigManager::inst()->value( "ui", "printnotelabels").toInt();
@@ -3523,6 +3552,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			}
 			return 0; // should never happen
 		};
+		// The row that names itself where nothing else does; set below, once the drawn range is known.
+		int referenceKey = -1;
 		// lambda function to draw a key
 		auto drawKey = [&](
 			const int key,
@@ -3564,7 +3595,7 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			// draw key
 			p.drawRect(PIANO_X, yt, kw, kh);
 			// draw note name
-			if (static_cast<Key>(keyCode) == Key::C || (drawNoteNames && Piano::isWhiteKey(key)))
+			if (static_cast<Key>(keyCode) == Key::C || (drawNoteNames && Piano::isWhiteKey(key)) || key == referenceKey)
 			{
 				// small font sizes have 1 pixel offset instead of 2
 				auto zoomOffset = m_zoomYLevels[m_zoomingYModel.value()] > 1.0f ? 2 : 1;
@@ -3605,6 +3636,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 		}
 		// loop through visible keys
 		const int lastKey = qMax(0, topKey - m_pianoKeysVisible);
+		// A range of rows with no C row on screen would carry no pitch name at all (D-PR1).
+		referenceKey = nameReferenceKey(topKey, lastKey + 1, drawNoteNames);
 		for (int key = topKey; key > lastKey; --key)
 		{
 			bool whiteKey = Piano::isWhiteKey(key);

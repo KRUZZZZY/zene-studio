@@ -255,6 +255,7 @@ include/BatchFreeze.h
 include/BiquadDesign.h
 include/BounceInPlace.h
 include/BrowserCatalog.h
+include/BrowserFilterScroll.h
 include/BrowserIndex.h
 include/BrowserPanel.h
 include/BrowserPeakCache.h
@@ -2455,6 +2456,7 @@ src/gui/AudioAlsaSetupWidget.cpp
 src/gui/AudioDeviceSetupWidget.cpp
 src/gui/AutomatableModelView.cpp
 src/gui/AutomationModeMenu.cpp
+src/gui/BrowserFilterScroll.cpp
 src/gui/BrowserResults.cpp
 src/gui/BrowserSearchRow.cpp
 src/gui/BrowserSearchView.cpp
@@ -2473,6 +2475,8 @@ src/gui/CommandLists.cpp
 src/gui/CommandListsCustom.cpp
 src/gui/CommandMetadata.cpp
 src/gui/CommandPalette.cpp
+src/gui/CommandProseText.cpp
+src/gui/CommandProseText.h
 src/gui/CommandRun.cpp
 src/gui/CompSwipeStrip.cpp
 src/gui/ConsoleStripSection.cpp
@@ -3463,10 +3467,12 @@ tests/src/gui/AafImportMenuTest.cpp
 tests/src/gui/AccessibilityHelperTest.cpp
 tests/src/gui/AccessibilityWalkTest.cpp
 tests/src/gui/AccessibleShellSizingTest.cpp
+tests/src/gui/AccessibleWindowHeightTest.cpp
 tests/src/gui/AgentSurfaceReportTest.cpp
 tests/src/gui/ArrangerClipboardKeysTest.cpp
 tests/src/gui/ArrangerFileDropTest.cpp
 tests/src/gui/ArrangerKeysNavigatorTest.cpp
+tests/src/gui/ArrangerKeysNavigatorTestParts1.h
 tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
 tests/src/gui/ArrangerTakePunchTest.cpp
 tests/src/gui/ArrangerTimelineTest.cpp
@@ -3507,8 +3513,10 @@ tests/src/gui/ClipEditsMenuTest.cpp
 tests/src/gui/ClipEffectsDialogTest.cpp
 tests/src/gui/ClipMuteRepaintTest.cpp
 tests/src/gui/ClipWaveformEditTest.cpp
+tests/src/gui/ClipWaveformOutlineTest.cpp
 tests/src/gui/CollabPanelTest.cpp
 tests/src/gui/CommandFormTest.cpp
+tests/src/gui/CommandPaletteFocusTest.cpp
 tests/src/gui/CommandPaletteTest.cpp
 tests/src/gui/ControlCommandsMacrosTest.cpp
 tests/src/gui/ControlCommandsSaveVersionTest.cpp
@@ -3547,6 +3555,7 @@ tests/src/gui/GuiTestApplication.h
 tests/src/gui/HelpAccessTest.cpp
 tests/src/gui/HybridTrackGuiTest.cpp
 tests/src/gui/HybridTrackRoleGuiTest.cpp
+tests/src/gui/InputChannelMetersTest.cpp
 tests/src/gui/InspectorAddInsertCaptureTest.cpp
 tests/src/gui/InspectorChannelRoutingTest.cpp
 tests/src/gui/InstrumentSetupUiTest.cpp
@@ -3565,6 +3574,7 @@ tests/src/gui/LmmsStyleTest.cpp
 tests/src/gui/LoopDropWarpTest.cpp
 tests/src/gui/Lv2ViewBaseLifetimeTest.cpp
 tests/src/gui/MainWindowGeometryTest.cpp
+tests/src/gui/MainWindowScreenFitTest.cpp
 tests/src/gui/MainWindowTest.cpp
 tests/src/gui/MasteringChoicesGuiTest.cpp
 tests/src/gui/MasteringReleaseGuiTest.cpp
@@ -3603,6 +3613,7 @@ tests/src/gui/MpeInputActionTest.cpp
 tests/src/gui/NStateButtonActivationTest.cpp
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/NoteBackgroundAudioTest.cpp
+tests/src/gui/NoteEditorAccessibleSchemaTest.cpp
 tests/src/gui/NoteEditorFlTest.cpp
 tests/src/gui/NoteEditorStepInputTest.cpp
 tests/src/gui/NoteEditorTest.cpp
@@ -3619,6 +3630,7 @@ tests/src/gui/PianoRollRecordTest.cpp
 tests/src/gui/PianoRollUndoKeyTest.cpp
 tests/src/gui/PianoViewFocusTest.cpp
 tests/src/gui/PinConnectorTest.cpp
+tests/src/gui/PluginBrowserRowTest.cpp
 tests/src/gui/PluginCompatEditorProbe.cpp
 tests/src/gui/PluginControlDialogsTest.cpp
 tests/src/gui/PluginGestureUndoTest.cpp

@@ -128,7 +128,7 @@
 #     tests/src/core/OutOfProcessHostSupport.h tests/zene-api-boundary.py \
 #     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/HydrogenImportLocalFileMngTest.cpp ; \
-#     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp tests/src/gui/PianoViewFocusTest.cpp tests/src/gui/RecordingRecoveryMenuTest.cpp ; \
+#     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp tests/src/gui/PianoViewFocusTest.cpp tests/src/gui/RecordingRecoveryMenuTest.cpp tests/src/gui/CommandPaletteFocusTest.cpp ; \
 #     tests/mmpz-v2-container-refusal.py tests/src/core/DeviceMovesUndoTest.cpp \
 #     tests/src/plugins/ReverbScAllocationTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-livecode-commands.py ; \
@@ -2386,6 +2386,8 @@ src/gui/CommandLists.cpp
 src/gui/CommandListsCustom.cpp
 src/gui/CommandMetadata.cpp
 src/gui/CommandPalette.cpp
+src/gui/CommandProseText.cpp
+src/gui/CommandProseText.h
 src/gui/CommandRun.cpp
 src/gui/CompSwipeStrip.cpp
 src/gui/ConsoleStripSection.cpp
@@ -2712,6 +2714,7 @@ tests/mcp_stdio_session.py
 tests/midi-clock-docs-gate.py
 tests/midi-input-support-doc-check.py
 tests/midi_reconnect_flows.py
+tests/midi_reconnect_flows_test.py
 tests/midi_reconnect_probe.py
 tests/mmpz-v2-container-refusal.py
 tests/neuralamp-wav-run-sample-rate-warning.py
@@ -3238,6 +3241,10 @@ tests/src/gui/RecordingRecoveryMenuTest.cpp
 # 2026-10-23 (cluster Q050-146, unit Q050-094): the Record Mode menu and Rec mode readout test - a fork-new GUI test,
 # named by hand like its neighbour above.
 tests/src/gui/RecordModeMenuTest.cpp
+# gui-1203 B19: the palette's own focus regression - a fork-new GUI test, named by hand like its
+# neighbours above (the current core-test keep-list does not cover tests/src/gui). Its own executable
+# because CommandPaletteTest.cpp is at the 500-code-line file-length cap.
+tests/src/gui/CommandPaletteFocusTest.cpp
 tests/src/gui/TaskIndicatorTest.cpp
 # 2026-10-20 (cluster Q050-141): the touch-first layout's rendered targets and touch selection.
 tests/src/gui/TouchLayoutTest.cpp
@@ -3368,11 +3375,15 @@ tests/src/gui/MixerPinnedStripsTest.cpp
 tests/src/gui/MixerInsertLatencyTest.cpp
 tests/src/gui/RealtimeExportMenuTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp
+tests/src/gui/InputChannelMetersTest.cpp
 tests/src/gui/PinConnectorTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
 tests/src/gui/RackDeferredLifetimeTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
 tests/src/core/TrackOffsetTest.cpp
+# cluster gui-1202-session-c-sfz-player-instrument-b01: a double click on an instrument
+# browser row loads it on a new track (the press no longer starts the drag).
+tests/src/gui/PluginBrowserRowTest.cpp
 tests/src/gui/PluginControlDialogsTest.cpp
 tests/src/gui/MixerWindowsTest.cpp
 tests/src/gui/SurroundPannerTest.cpp
@@ -3703,6 +3714,8 @@ docs/qwen-fixes-2026-10/cluster-Q050-167.md
 # the real SampleClipView - the GUI half of the on-waveform editing wave, held by the drawn waveform's
 # own pixels (fork-NEW; under tests/src/gui, which the recipe's pathspec does not cover, so named here).
 tests/src/gui/ClipWaveformEditTest.cpp
+# gui-1201: the Insert Test Signal tone clip is drawn with a peak envelope (fork-NEW test).
+tests/src/gui/ClipWaveformOutlineTest.cpp
 # cluster Q050-125 (2026-10): the clip gain handle, envelope points and polarity on the waveform - the unit's
 # report (fork-NEW).
 docs/qwen-fixes-2026-10/cluster-Q050-125.md
@@ -4061,6 +4074,9 @@ tests/threads-target-windows-configure.py
 tests/cmake-threads-scope.sh
 # Train 29: also holds NoteCanvas::mousePressEvent at CCN <= 10 (red before lookup extraction).
 tests/complexity-regression-check.py
+# cluster testfix-NoteCanvasComplexityGate (2026-12-01): holds the gate's missing-tool branch, which
+# must report 77 (a skip) instead of a failure; red before the gate exited 77.
+tests/complexity-gate-missing-tool-check.py
 # cluster ci-3eb9bda8aa6785a3 (2026-11): the MinGW64 PPA signing key is committed and pinned with signed-by=
 # instead of fetched from a network keyserver at run time; the regression checks the script, verifies the real
 # Launchpad-signed InRelease fixture with gpgv, and carries two keyring fixtures plus its report (fork-NEW).
@@ -4317,6 +4333,7 @@ tests/src/gui/SafeStartPromptTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f.md
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/AccessibleShellSizingTest.cpp
+tests/src/gui/AccessibleWindowHeightTest.cpp
 tests/control-accessible-shell.py
 # cluster gui-1129-session-a-accessibility-knob-keyboard (2026-11): a shell panel popped out of the bottom region
 # kept its docked place with the window's lower controls below the screen - the pop-out is fitted to the screen
@@ -4363,3 +4380,25 @@ docs/qwen-fixes-2026-10/cluster-gui-1202-session-mixer-pop-out-b09-6df5d524a1d5.
 docs/qwen-fixes-2026-10/cluster-new-p20-44.md
 # cluster 2252 (2026-11): the export dialog disables its Render quality group (Dither/Resampling) while a render runs.
 docs/qwen-fixes-2026-10/cluster-2252.md
+# cluster gui-1202-session-split-a-stereo-sample-to-stems (2026-12): FALSE-POSITIVE record - the GUI's
+# "Split to stems" consent question is asked whenever stem.get_state reports fetch_on_first_use; the sweep's
+# launcher sets LMMS_STEM_OFFLINE=1 over an empty model store, so the not-ready warning it saw is the
+# documented offline refusal, not a defect (fork-NEW doc, no product change).
+docs/qwen-fixes-2026-10/cluster-gui-1202-session-split-a-stereo-sample-to-stems-a-4a2f1a27cf19.md
+tests/src/gui/ArrangerKeysNavigatorTestParts1.h
+# cluster gui-1203-session-b-accessible-mode-large-targets (2026-12, GUI sweep 050/m0-train-61): in accessible mode
+# the shell's layout minimum came out taller than the screen (the 44 px targets, the region tabs and the docked note
+# editor), and Qt grows a window to its minimum, so the window opened 1600x1055 on a 1600x1000 display with its
+# bottom controls cut. The main window now never needs more room than the screen it opens on (fork-NEW regression,
+# real application in accessible mode over a 1366x768 screen).
+tests/src/gui/MainWindowScreenFitTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1203-session-b-accessible-mode-large-targets--3b4bd1c257a9.md
+# cluster gui-1201-session-c-browser-category-filter-v03-005dcb217181 (2026-12): a short Browser pane scrolls the Search view's filter rows instead of squeezing the wrapped rows together or pushing the results off the pane.
+docs/qwen-fixes-2026-10/cluster-gui-1201-session-c-browser-category-filter-v03-005dcb217181.md
+tests/control-browser-search-rows.py
+include/BrowserFilterScroll.h
+src/gui/BrowserFilterScroll.cpp
+tests/control_socket_path_logging.py
+docs/qwen-fixes-2026-10/cluster-testfix-ControlSocketPathSafety.md
+# Train 63: evidence for the socket shutdown notice repair and its regression.
+docs/qwen-fixes-2026-10/train-63-socket-shutdown-notice.md
