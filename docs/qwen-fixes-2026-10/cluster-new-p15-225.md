@@ -90,6 +90,15 @@ early, the view count is restored and `everyViewIsForALiveTrack()` holds.
   `RESULT: PASS` (all gates PASS; complexity/file-length "no new item in your files").
   Re-run after adding this report:
   `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-2.log 2>&1; echo EXIT=$?` -> EXIT=0, `RESULT: PASS`.
+- Formal patch replay (step 4b form): `logs/fix.patch` is the guard-addition
+  patch (`git diff -R` from the temporarily unguarded tree). From the guarded
+  HEAD tree: `git apply -R logs/fix.patch; echo EXIT=$?` -> EXIT=0, rebuild
+  EXIT=0 (logs/build-5.log), `ctest -R TrackViewDeferredLifetimeTest
+  --output-on-failure > logs/test-6.log 2>&1; echo EXIT=$?` -> EXIT=8
+  (SEGFAULT). Then `git apply logs/fix.patch; echo EXIT=$?` -> EXIT=0
+  (working tree clean again, product file identical to HEAD), rebuild
+  EXIT=0 (logs/build-6.log), `ctest -R TrackViewDeferredLifetimeTest
+  --output-on-failure > logs/test-7.log 2>&1; echo EXIT=$?` -> EXIT=0.
 
 Note on red/green method: because the verdict is ALREADY-FIXED there is no
 new product hunk to reverse in the final commit. The red runs above were made
@@ -101,9 +110,10 @@ Q050-317.1 landed.
 ## Self-check
 - Regression test fails without the product fix and passes with it: removing
   the live-list guard gave ctest EXIT=8 (SEGFAULT in `updateFolderIndent()`
-  from the zero-delay lambda, test-2.log and again test-3.log); with the
-  guard restored, ctest EXIT=0 (test-4.log) and the single-function run
-  EXIT=0 (test-5.log).
+  from the zero-delay lambda, test-2.log and again test-3.log, and again via
+  `git apply -R logs/fix.patch` in test-6.log EXIT=8); with the guard
+  restored, ctest EXIT=0 (test-4.log, test-7.log after the patch replay) and
+  the single-function run EXIT=0 (test-5.log).
 - Deterministic: no sleeps, wall-clock timing or races. The seam is explicit
   event-loop control: `sendPostedEvents()` builds the view without firing
   timers, the track is deleted in-thread on the GUI thread, then
