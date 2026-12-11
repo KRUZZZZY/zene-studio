@@ -154,7 +154,7 @@ void PatternEditor::removeViewsForPattern(int pattern)
 {
 	for( TrackView* view : trackViews() )
 	{
-		view->getTrackContentWidget()->removeClipView(pattern);
+		view->getTrackContentWidget()->removeClipViewForPattern(pattern);
 	}
 }
 

@@ -60,6 +60,10 @@ public slots:
 private:
 	PatternTrack* m_patternTrack;
 	TrackLabelButton * m_trackLabel;
+	// This view's pattern number, kept so teardown targets its own pattern.
+	// The registry entry is erased by ~PatternTrack before this destructor runs,
+	// and a lookup then returns 0 -- a real index. -1 means "not yet known".
+	int m_patternIndex = -1;
 } ;
 
 

@@ -3381,6 +3381,7 @@ tests/src/gui/RealtimeExportMenuTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp
 tests/src/gui/InputChannelMetersTest.cpp
 tests/src/gui/PinConnectorTest.cpp
+tests/src/gui/PatternTrackViewTeardownTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
 tests/src/gui/RackDeferredLifetimeTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp

@@ -3628,6 +3628,7 @@ tests/src/gui/OnlineHelpNoticeTest.cpp
 tests/src/gui/OscServerMenuTest.cpp
 tests/src/gui/PanelShortcutsTest.cpp
 tests/src/gui/PatcherCanvasTest.cpp
+tests/src/gui/PatternTrackViewTeardownTest.cpp
 tests/src/gui/PerformViewTest.cpp
 tests/src/gui/PianoRollBenchmarkTest.cpp
 tests/src/gui/PianoRollRecordTest.cpp
