@@ -45,11 +45,17 @@ environments; no product or test code changes were needed or made.
 | `ctest -R AbletonLinkSessionTestMulticast --output-on-failure` (from build/tests) | 0 | `ctest-01.log` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-01.log` — all 8 gates PASS, `RESULT: PASS` (0 changed files) |
 
-No RED/GREEN patch reversal was performed this session: the verdict is
-ALREADY-FIXED, i.e. there is no product change of ours to revert. The
-regression harness already exists (`tests/link-session-multicast-environments.sh`
-absent/present modes) and was exercised above in both directions; the prior
-cluster record documents the reversed-fix crash (exit 139 / ctest 8).
+RED/GREEN reproduced this session by restoring the pre-fix test file
+(`git show c6a31f55d5^:tests/src/core/AbletonLinkSessionTest.cpp`, the revision
+before the guard landed): build EXIT 0 (`build-red2.log`), then
+`bash tests/link-session-multicast-environments.sh absent build/tests/AbletonLinkSessionTest`
+EXIT 1 (`red-absent-02.log`) — `attempted=0` skip, then `absent: test exit=139`
+(SIGSEGV) and `FAIL: absent: the test exited 139`. Restored with
+`git checkout -- tests/src/core/AbletonLinkSessionTest.cpp`, rebuilt
+(`build-green2.log` EXIT 0), and both modes PASS again (`green-absent-02.log`
+EXIT 0, `green-present-02.log` EXIT 0). The parent of the later commit
+9199212296 still carries the guard (that commit only restored the join
+assertion), so the true pre-fix revision is the one used above.
 
 ## Self-check
 
@@ -59,7 +65,12 @@ cluster record documents the reversed-fix crash (exit 139 / ctest 8).
   (`AbletonLinkSessionTestMulticastAbsent`/`Present`, tests/CMakeLists.txt:9172-9184);
   absent mode forces the crashing skip path in a network namespace (no
   sleeps/races on host network), present mode proves the fix cannot pass by
-  skipping everything (8 passed, 0 skipped). Both PASS this session.
+  skipping everything (8 passed, 0 skipped). Both PASS this session, and the
+  pre-fix file FAILS absent mode this session (EXIT 1, test exit 139 SIGSEGV;
+  `red-absent-02.log`) while the current file PASSES (EXIT 0;
+  `green-absent-02.log`) — red/green with the same command. Seam: unprivileged
+  network namespace (`unshare -rn`); injected value: the probe verdict forced
+  by the namespace's interfaces (loopback-only vs addressed veth pair).
 - **Siblings checked:** all five `joinBoth()` callers guarded in the test body
   (:127,:139,:155,:172,:193). Sibling `AbletonLinkInteropTest.cpp` QSKIP-in-helper
   is a separate defect (documented in the prior cluster record), not changed here.
