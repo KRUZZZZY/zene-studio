@@ -50,6 +50,7 @@ struct FlexEnvelope::Impl {
     float currentLevel_ { 0.0 };
     float currentTime_ { 0.0 };
     absl::optional<size_t> currentFramesUntilRelease_ { absl::nullopt };
+    absl::optional<size_t> currentFramesUntilCancel_ { absl::nullopt };
     bool isReleased_ { false };
     bool freeRunning_ { false };
 
@@ -57,6 +58,7 @@ struct FlexEnvelope::Impl {
     void process(absl::Span<float> out);
     bool advanceToStage(unsigned stageNumber);
     bool advanceToNextStage();
+    void applyCancelRelease();
     void updateCurrentTimeAndLevel(int delay = 0);
 };
 
@@ -85,6 +87,8 @@ void FlexEnvelope::configure(const FlexEGDescription* desc)
     //
     impl.freeRunning_ = false;
     impl.isReleased_ = false;
+    impl.currentFramesUntilRelease_ = absl::nullopt;
+    impl.currentFramesUntilCancel_ = absl::nullopt;
 
     //
     impl.currentStageNumber_ = 0;
@@ -96,7 +100,11 @@ void FlexEnvelope::start(unsigned triggerDelay)
 {
     Impl& impl = *impl_;
     impl.delayFramesLeft_ = triggerDelay;
+    // A fresh trigger supersedes any pending release/cancel of the previous note
+    // (configure() already cleared isReleased_ on the source-init path).
+    impl.isReleased_ = false;
     impl.currentFramesUntilRelease_ = absl::nullopt;
+    impl.currentFramesUntilCancel_ = absl::nullopt;
     impl.advanceToStage(0);
 }
 
@@ -109,27 +117,41 @@ void FlexEnvelope::setFreeRunning(bool freeRunning)
 void FlexEnvelope::release(unsigned releaseDelay)
 {
     Impl& impl = *impl_;
+    // A release registered after a still-pending cancel supersedes that cancel.
+    impl.currentFramesUntilCancel_ = absl::nullopt;
     impl.currentFramesUntilRelease_ = releaseDelay;
 }
 
 void FlexEnvelope::cancelRelease(unsigned delay)
 {
-    UNUSED(delay);
     Impl& impl = *impl_;
-    const FlexEGDescription& desc = *impl.desc_;
 
-    if (impl.currentFramesUntilRelease_) {
-        // Cancel the future release
-        impl.currentFramesUntilRelease_ = absl::nullopt;
+    if (!impl.currentFramesUntilRelease_ && !impl.isReleased_)
+        return;
+
+    if (delay == 0) {
+        impl.applyCancelRelease();
         return;
     }
 
-    if (!impl.isReleased_)
+    // Take effect at the requested frame inside process(), mirroring releaseDelay.
+    impl.currentFramesUntilCancel_ = delay;
+}
+
+void FlexEnvelope::Impl::applyCancelRelease()
+{
+    if (currentFramesUntilRelease_) {
+        // Cancel the future release
+        currentFramesUntilRelease_ = absl::nullopt;
+        return;
+    }
+
+    if (!isReleased_)
         return;
 
-    impl.isReleased_ = false;
-    impl.advanceToStage(desc.sustain);
-    impl.stageTargetLevel_ = impl.currentLevel_;
+    isReleased_ = false;
+    advanceToStage(desc_->sustain);
+    stageTargetLevel_ = currentLevel_;
 }
 
 unsigned FlexEnvelope::getRemainingDelay() const noexcept
@@ -193,6 +215,13 @@ void FlexEnvelope::Impl::process(absl::Span<float> out)
     size_t frameIndex = 0;
 
     while (frameIndex < numFrames) {
+        // Check for a scheduled cancel first: at a tie it prevents the release,
+        // after the release point it returns the envelope to sustain.
+        if (currentFramesUntilCancel_ && *currentFramesUntilCancel_ == 0) {
+            currentFramesUntilCancel_ = absl::nullopt;
+            applyCancelRelease();
+        }
+
         // Check for release
         if (currentFramesUntilRelease_ && *currentFramesUntilRelease_ == 0) {
             isReleased_ = true;
@@ -225,10 +254,12 @@ void FlexEnvelope::Impl::process(absl::Span<float> out)
             }
         }
 
-        // Process without going past the release point, if there is one
+        // Process without going past the release or cancel point, if there is one
         size_t maxFrameIndex = numFrames;
         if (currentFramesUntilRelease_)
             maxFrameIndex = std::min(maxFrameIndex, frameIndex + *currentFramesUntilRelease_);
+        if (currentFramesUntilCancel_)
+            maxFrameIndex = std::min(maxFrameIndex, frameIndex + *currentFramesUntilCancel_);
 
         // Process the current stage
         float time = currentTime_;
@@ -254,9 +285,11 @@ void FlexEnvelope::Impl::process(absl::Span<float> out)
         }
         currentLevel_ = level;
 
-        // Update the counter to release
+        // Update the counters to release and cancel
         if (currentFramesUntilRelease_)
             *currentFramesUntilRelease_ -= framesDone;
+        if (currentFramesUntilCancel_)
+            *currentFramesUntilCancel_ -= framesDone;
 
         currentTime_ = time;
     }

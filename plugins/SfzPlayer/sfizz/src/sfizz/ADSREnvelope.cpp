@@ -47,6 +47,7 @@ void ADSREnvelope::reset(const EGDescription& desc, const Region& region, int de
     currentState = State::Delay; // Has to be before the update
     updateValues(delay);
     releaseDelay = 0;
+    cancelReleaseDelay = -1;
     shouldRelease = false;
     freeRunning = (
         (this->sustain <= Float(config::sustainFreeRunningThreshold))
@@ -91,11 +92,20 @@ void ADSREnvelope::getBlockInternal(absl::Span<Float> output) noexcept
     Float currentValue = this->currentValue;
     bool shouldRelease = this->shouldRelease;
     int releaseDelay = this->releaseDelay;
+    int cancelReleaseDelay = this->cancelReleaseDelay;
     Float transitionDelta = this->transitionDelta;
 
     while (!output.empty()) {
         size_t count = 0;
         size_t size = output.size();
+
+        // A scheduled cancel fires before a release at the same frame.
+        if (cancelReleaseDelay == 0) {
+            cancelReleaseDelay = -1;
+            currentState = State::Sustain;
+            shouldRelease = false;
+            releaseDelay = -1;
+        }
 
         if (shouldRelease) {
             if (releaseDelay > 0) {
@@ -106,6 +116,11 @@ void ADSREnvelope::getBlockInternal(absl::Span<Float> output) noexcept
                 currentState = State::Release;
                 releaseDelay = -1;
             }
+        }
+
+        if (cancelReleaseDelay > 0) {
+            // prevent computing the segment further than the cancel point
+            size = std::min<size_t>(size, static_cast<size_t>(cancelReleaseDelay));
         }
 
         Float previousValue;
@@ -182,6 +197,9 @@ void ADSREnvelope::getBlockInternal(absl::Span<Float> output) noexcept
         if (shouldRelease)
             releaseDelay = std::max(-1, releaseDelay - static_cast<int>(count));
 
+        if (cancelReleaseDelay > 0)
+            cancelReleaseDelay = std::max(0, cancelReleaseDelay - static_cast<int>(count));
+
         output.remove_prefix(count);
     }
 
@@ -189,6 +207,7 @@ void ADSREnvelope::getBlockInternal(absl::Span<Float> output) noexcept
     this->currentValue = currentValue;
     this->shouldRelease = shouldRelease;
     this->releaseDelay = releaseDelay;
+    this->cancelReleaseDelay = cancelReleaseDelay;
     this->transitionDelta = transitionDelta;
 
     ASSERT(!hasNanInf(output));
@@ -196,16 +215,24 @@ void ADSREnvelope::getBlockInternal(absl::Span<Float> output) noexcept
 
 void ADSREnvelope::startRelease(int releaseDelay) noexcept
 {
+    // A release registered after a still-pending cancel supersedes that cancel.
+    cancelReleaseDelay = -1;
     shouldRelease = true;
     this->releaseDelay = releaseDelay;
 }
 
 void ADSREnvelope::cancelRelease(int delay) noexcept
 {
-    (void)delay;
-    currentState = State::Sustain;
-    shouldRelease = false;
-    this->releaseDelay = -1;
+    if (delay <= 0) {
+        currentState = State::Sustain;
+        shouldRelease = false;
+        this->releaseDelay = -1;
+        cancelReleaseDelay = -1;
+        return;
+    }
+
+    // Take effect at the requested frame inside getBlock(), mirroring releaseDelay.
+    cancelReleaseDelay = delay;
 }
 
 void ADSREnvelope::setReleaseTime(Float timeInSeconds) noexcept
