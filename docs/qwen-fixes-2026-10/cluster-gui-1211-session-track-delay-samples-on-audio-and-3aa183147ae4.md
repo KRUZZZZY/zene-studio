@@ -124,4 +124,42 @@ offscreen property), `tests/fork-sources.txt`, `tests/all-sources.txt` (recipe p
 
 ## Self-check
 
-To be filled from `submit-1.log` (see below).
+Pre-submit check (`submit-1.log`, EXIT=0): commits on the branch PASS, working tree clean PASS,
+report present PASS, tests added PASS (`tests/src/gui/ChannelDelayFormLifetimeTest.cpp`), new test
+registered PASS, gates PASS. Its ASKs, answered with evidence:
+
+1. **Regression test FAILS reverted / PASSES applied?** Yes — the 4b sequence in the table above:
+   `git apply -R logs/fix.patch` (APPLY_REVERSE_EXIT=0), rebuild EXIT=0 (`build-4b-red.log`),
+   `ctest -R '^ChannelDelayFormLifetimeTest$'` EXIT=8 (`test-4b-red.log`: `!guard.isNull()` FALSE,
+   "the Channel Delay form died with its context menu"); then `git apply logs/fix.patch`
+   (APPLY_FORWARD_EXIT=0), rebuild EXIT=0 (`build-4b-green.log`), same ctest family EXIT=0
+   (`test-4b-green.log`: 5/5 passed). The first RED (before any product change) is `test-red-2.log`
+   EXIT=8 for the same slot.
+2. **Deterministic?** Yes. No wall-clock, sleeps, `QTest::qWait`, timers or `exec()`: the slot
+   triggers the real QAction, deletes the menu chain synchronously (the exact statement
+   `MixerChannelView.cpp:546` performs), and reads a `QPointer<CommandForm>` — no races, offscreen
+   platform. The only injected value is the finding's own 220 samples, set via
+   `CommandForm::setField` and accepted, then read back from `offsetFrames()`.
+3. **Fix at the cause and complete?** Yes. The cause is one-level `menu->parentWidget()` parenting
+   of persistent forms; the fix is the shared `menuparts::hostWidget` walk
+   (`ShellMenuParts.cpp:41`, declared `ShellMenuParts.h:61`) applied to every hand-written
+   form/dialog site in the two files that had the shape: `offsetEntry` (both track and channel
+   delay), `crossfadeEditorEntries`, `clipScoreEntries`, and in `populateChannel` the
+   "Adjust Channels Together" form plus the Send/Route pair's picker+run and the last-touched
+   notice; `menuparts::list` now uses the same helper. Checked and deliberately untouched (safe,
+   one level on host-owned menus): `add()`/`addCommandAction`/`addCommandChoices` already walk via
+   `CommandRun.cpp:51`; `SampleEditorDialog::addOpenAction`/`addSplitStereoAction` (host-owned
+   arrangement/Inspector menus, singleton editor); `DeviceActionMenu`, `EffectDeviceMenu`,
+   `GrooveMenu`, `MenuBarExtras`, `CrashReportMenu`. Master exclusion for Channel Delay unchanged
+   (`ShellMenuEntries.cpp:216`-equivalent, still `index() != 0`, pinned by the existing slot).
+4. **No collateral damage?** User-visible behaviour outside the bug is unchanged: the same entries,
+   labels, commands, defaults and undo steps (`pdc.set_offset` untouched — bounds, master refusal
+   and single `addUndoStep` at `ControlCommandsTrackOffset.cpp:85-146` are exactly as before, so
+   saved projects load and offsets persist identically). No new limit or check was added — the only
+   new branch is the parentless-menu fallback in `hostWidget`, which only *adds* a parent (the main
+   window) where `menu->parentWidget()` previously yielded null/a menu; for every hosted menu the
+   resolved host is the same non-menu widget `CommandRun::hostOf` already chose, so the track
+   header form stays inside the header (`TrackHeaderOwnedDialogTest` PASS in `test-4b-green.log`).
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence?** Not applicable — verdict is FIXED (REAL, proven by
+   the RED runs above: before the fix the form is destroyed with its context menu, `test-red-2.log`
+   / `test-4b-red.log` EXIT=8).
