@@ -193,37 +193,8 @@ LMMS_EXPORT void detachEffect(EffectChain* chain, Effect* effect);
  *  undo rebuild the track - its chain and its devices too - as NEW objects under
  *  the same id, so a kept EffectChain* or Effect* would name freed memory. A step
  *  whose chain is gone does nothing.
- *
- *  The append switches \a chain on, and that flag is part of the same edit: the
- *  step restores \a wasEnabledBeforeLoad - the flag the chain had BEFORE the
- *  append - on undo and switches it on again on redo, with neither flag write
- *  journalled, so one load stays one Ctrl+Z on a chain that was switched on and
- *  on one that was off (gui-1211). Callers pass chain->isEnabled() captured
- *  before they appended.
  */
-LMMS_EXPORT void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot,
-	bool wasEnabledBeforeLoad);
-
-/*! Loads \a entry onto \a chain and records it as ONE action step - the whole of
- *  "add this device", the chain's enabled flag included. appendEffect() switches
- *  the chain on, so a plain load on a switched-off chain writes that flag as a
- *  checkpoint of its own and costs a second Ctrl+Z (the flag step alone leaves
- *  the device in place); here the flag write is not journalled and the step owns
- *  it: its undo takes the device out and puts the flag back to the value the
- *  chain had BEFORE the load, and its redo instantiates \a entry at the same
- *  slot again and switches the chain on (the state the load left). Both closures
- *  run with the journal paused, so neither pushes a checkpoint of its own - the
- *  discipline journalRemovalDocument() keeps for a removal.
- *
- *  A caller uses this instead of controlInstantiateDevice() + journalEffectLoad()
- *  when the load must be one undo step on a switched-off chain as well as on a
- *  switched-on one. Returns the appended device, or nullptr with \a error set by
- *  controlInstantiateDevice() - and then nothing is recorded. With no journal
- *  open it is the plain append. plugin.load's own path keeps the plain pair,
- *  merged into one step by the registry.
- */
-LMMS_EXPORT Effect* loadDeviceAsOneStep(EffectChain* chain, const ControlDeviceEntry& entry,
-	ControlResult* error);
+LMMS_EXPORT void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot);
 
 //! Find a recorded chain again by its owner's address; an unaddressable chain is guarded until deleted.
 LMMS_EXPORT std::function<EffectChain*()> recordedChainFinder(EffectChain* chain);

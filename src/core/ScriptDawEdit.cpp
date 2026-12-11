@@ -227,9 +227,6 @@ void applyLoadEffect(EffectChain* chain, const QString& reference)
 		logRefusal(QStringLiteral("loading '%1'").arg(reference), error);
 		return;
 	}
-	// The append switches the chain on: capture the flag first so the ONE step restores it
-	// (journalEffectLoad).
-	const bool wasEnabled = chain->isEnabled();
 	Effect* effect = controlInstantiateDevice(entry, chain, &error);
 	if (effect == nullptr)
 	{
@@ -239,7 +236,7 @@ void applyLoadEffect(EffectChain* chain, const QString& reference)
 	// SPEC A16: the same recorded action step plugin.load records - unloading
 	// the instance it appended restores the chain exactly. It finds the chain
 	// again by its channel's id: a deleted channel takes the chain with it.
-	control::journalEffectLoad(chain, effect, entry, static_cast<int>(chain->effects().size()) - 1, wasEnabled);
+	control::journalEffectLoad(chain, effect, entry, static_cast<int>(chain->effects().size()) - 1);
 }
 
 void applyRemoveEffect(EffectChain* chain, int index)

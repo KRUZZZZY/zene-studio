@@ -34,7 +34,6 @@
 #include <QVBoxLayout>
 
 #include "ControlDeviceSupport.h"
-#include "ControlStructuralSupport.h"
 #include "DeprecationHelper.h"
 #include "DevicePicker.h"
 #include "EffectView.h"
@@ -262,18 +261,13 @@ void EffectRackView::addEffect()
 	int index = -1;
 	ControlResult error;
 	Effect* fx = controlDeviceById(device, &entry, &index, &error)
-		? control::loadDeviceAsOneStep(fxChain(), entry, &error) : nullptr;
+		? controlInstantiateDevice(entry, fxChain(), &error) : nullptr;
 	if (fx == nullptr)
 	{
 		// The picker offers only loadable devices; one whose files went away since it listed them says why.
 		QMessageBox::warning(this, tr("Add effect"), error.errorMessage);
 		return;
 	}
-	// The append is an EDIT and it is ONE undo step, on a switched-off chain as well as on a
-	// switched-on one: loadDeviceAsOneStep() records the device and the chain's enabled flag
-	// together, so Ctrl+Z takes the device out and puts the flag back as the click found it,
-	// and Redo restores both. Instantiating directly recorded nothing, so Ctrl+Z had only
-	// appendEffect()'s flag checkpoint to reverse and left the device in the chain (gui-1211).
 	update();
 
 	// Find the effectView, and show the controls

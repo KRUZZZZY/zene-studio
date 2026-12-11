@@ -263,7 +263,7 @@ private slots:
 		unavailable.format = QStringLiteral("builtin");
 		unavailable.kind = QStringLiteral("effect");
 		unavailable.loadable = true;
-		control::journalEffectLoad(chain, loaded, unavailable, 0, true);
+		control::journalEffectLoad(chain, loaded, unavailable, 0);
 
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(chain->effects().empty());
