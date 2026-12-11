@@ -3148,6 +3148,7 @@ tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MeterTapTest.cpp
 tests/src/core/MidiAlsaRawShutdownTest.cpp
+tests/src/core/MidiAlsaSeqPortReuseTest.cpp
 tests/src/core/MidiAlsaSeqShutdownTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp

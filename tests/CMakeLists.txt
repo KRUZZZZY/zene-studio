@@ -2183,6 +2183,10 @@ if(LMMS_HAVE_ALSA)
 	list(APPEND LMMS_TESTS src/core/MidiAlsaRawShutdownTest.cpp)
 	# Q050-488: the sequencer worker is joined before the project's ports are destroyed.
 	list(APPEND LMMS_TESTS src/core/MidiAlsaSeqShutdownTest.cpp)
+	# cluster new-p15-114: a queued event whose port is removed between the
+	# source-port lookup and snd_seq_event_output must not be submitted
+	# from the removed (or a reused) ALSA port id.
+	list(APPEND LMMS_TESTS src/core/MidiAlsaSeqPortReuseTest.cpp)
 endif()
 
 # cluster 5463: an open PortAudio input is published through AudioInputPath, so a record route can

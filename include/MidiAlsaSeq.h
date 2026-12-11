@@ -85,6 +85,14 @@ public:
 	{
 		m_nowNsForTesting.store(nowNs, std::memory_order_relaxed);
 	}
+	//! Test seam (MidiAlsaSeqPortReuseTest): @a hook runs on the sequencer
+	//! thread between reading the source port id and submitting the event
+	//! to ALSA. A plain function pointer, set before the worker is allowed
+	//! to drain and cleared after; never set by the product.
+	void setAfterPortLookupHookForTesting(void (*hook)()) noexcept
+	{
+		m_afterPortLookupHookForTesting = hook;
+	}
 #endif
 	/*! Q050-277: the sequencer thread's drain, for a PipeOnlyForTesting client (whose thread does not run): pops what
 	 *  both output queues hold, the audio thread's first, and hands each command to @a sink with whether it came
@@ -259,6 +267,12 @@ private:
 #ifdef LMMS_TESTING
 	std::atomic<bool> m_pollWaitActiveForTesting{false};
 	std::atomic<std::int64_t> m_nowNsForTesting{0};
+	//! Test seam (MidiAlsaSeqPortReuseTest): called on the sequencer thread
+	//! after the source port id has been read and before the event is
+	//! submitted, so a test can hold that window open and observe whether
+	//! another thread's removePort() can complete inside it. Null (unset)
+	//! everywhere outside a test.
+	void (*m_afterPortLookupHookForTesting)() = nullptr;
 #endif
 
 

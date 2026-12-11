@@ -458,14 +458,26 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command, Sc
 	// methods of MIDI-port - it's a mess...
 	auto p = const_cast<MidiPort*>(port);
 
-	int sourcePort = -1;
-	{
-		QMutexLocker locker( &m_seqMutex );
-		const auto it = m_portIDs.constFind( p );
-		if( it == m_portIDs.cend() ) { return; }
-		sourcePort = it.value()[1] != -1 ? it.value()[1] : it.value()[0];
-	}
+	// new-p15-114: the mutex is held from this lookup through
+	// snd_seq_event_output below. removePort() and applyPortMode() delete
+	// the ALSA port under the same mutex, so with the lock dropped in
+	// between a removal could free (and ALSA reuse) the id this event is
+	// then submitted from - losing the event to a dead port, or sending
+	// it from another port altogether. Holding it here serializes the
+	// submission against the deletion: the event leaves from the live
+	// port, or the port is already gone and the event is dropped above.
+	QMutexLocker locker( &m_seqMutex );
+	const auto it = m_portIDs.constFind( p );
+	if( it == m_portIDs.cend() ) { return; }
+	const int sourcePort = it.value()[1] != -1 ? it.value()[1] : it.value()[0];
 	if( sourcePort < 0 ) { return; }
+
+#ifdef LMMS_TESTING
+	if( m_afterPortLookupHookForTesting != nullptr )
+	{
+		m_afterPortLookupHookForTesting();
+	}
+#endif
 
 	snd_seq_event_t ev;
 	snd_seq_ev_clear( &ev );
@@ -588,7 +600,7 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command, Sc
 			return;
 	}
 
-	QMutexLocker locker( &m_seqMutex );
+	// The mutex taken at the lookup above is still held: see there.
 	if( int err = snd_seq_event_output( m_seqHandle, &ev ); err < 0 )
 	{
 		qCritical( "MidiAlsaSeq: cannot queue outbound MIDI event: %s", snd_strerror( err ) );
