@@ -380,6 +380,115 @@ private slots:
 		NotePlayHandleManager::release(fresh);
 	}
 
+	//! BUG 3 (new-p21-234): retired Mallets voice pools are never released. Every
+	//! sample-rate change builds a new pool and keeps the old one in m_pools for
+	//! the whole life of the instrument, so repeated device/sample-rate
+	//! changes accumulate pools without bound (each pool owns 128 prepared STK
+	//! voices). A retired pool whose slots are all free again may - and must -
+	//! be dropped. This test drives the production reconfiguration path
+	//! synchronously (the device is stopped in initTestCase, so the audio
+	//! thread is idle and a release is safe) and observes the pool count:
+	//!
+	//! - after one rate change the count is 2 (the sustained note still owns
+	//!   a slot of the retired pool, so it must stay);
+	//! - after the sustained note ends and a further rate change re-prunes,
+	//!   the count is 1, not 3 - both idle retired pools are gone, leaving
+	//!   only the published pool;
+	//! - a new note is voiced from the new current pool either way.
+	//!
+	//! The count is read through the production LMMS_TESTING seam in
+	//! Mallets.h; without the prune the third check fails.
+	void retiredVoicePoolsAreReleasedOnceIdle()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+
+		auto* engine = Engine::audioEngine();
+		auto* device = engine->audioDev();
+		QVERIFY(device != nullptr);
+		const sample_rate_t originalRate = device->sampleRate();
+		struct RestoreRate
+		{
+			AudioEngine* engine;
+			AudioDevice* device;
+			sample_rate_t rate;
+			~RestoreRate()
+			{
+				device->setSampleRateForTesting(rate);
+				emit engine->sampleRateChanged();
+			}
+		} restoreRate{engine, device, originalRate};
+
+		const std::unique_ptr<MalletsInstrument> instrument{new MalletsInstrument(track)};
+		const std::size_t poolsAtStart = instrument->malletsVoicePoolCountForTesting();
+		QCOMPARE(poolsAtStart, std::size_t{1});
+
+		const f_cnt_t frames = engine->framesPerPeriod();
+		QVERIFY(frames > 0);
+		std::vector<SampleFrame> data(static_cast<std::size_t>(frames));
+		const Note note{TimePos{static_cast<tick_t>(frames * 8)}, TimePos{0}, DefaultKey};
+
+		auto* sustained = NotePlayHandleManager::acquire(track, 0, frames * 8, note,
+			nullptr, -1, NotePlayHandle::Origin::MidiClip);
+		QVERIFY(sustained != nullptr);
+		QVERIFY2(renderMalletsNote(instrument.get(), sustained, data),
+			"a Mallets note was silent before the device change");
+		QVERIFY2(sustained->m_pluginData != nullptr,
+			"the sustained note rendered without claiming a prepared voice");
+		{
+			const auto counts = instrument->malletsVoicePoolSlotsInUseForTesting();
+			QCOMPARE(counts.size(), std::size_t{1});
+			QCOMPARE(counts[0], 1);
+		}
+
+		// First reconfiguration: a new pool is published; the retired pool
+		// still owns the sustained note's slot, so it must be kept.
+		const sample_rate_t secondRate = originalRate == 44100 ? 32000 : 44100;
+		device->setSampleRateForTesting(secondRate);
+		emit engine->sampleRateChanged();
+		QCOMPARE(instrument->malletsVoicePoolCountForTesting(), poolsAtStart + 1);
+		{
+			const auto counts = instrument->malletsVoicePoolSlotsInUseForTesting();
+			QCOMPARE(counts.size(), std::size_t{2});
+			QCOMPARE(counts[0], 1);
+			QCOMPARE(counts[1], 0);
+		}
+		QVERIFY2(renderMalletsNote(instrument.get(), sustained, data),
+			"the sustained note lost its voice when the device changed");
+
+		// Release the note; the retired pool is idle again. The next
+		// reconfiguration must prune it, and a fresh note must render from
+		// the newest pool.
+		instrument->deleteNotePluginData(sustained);
+		NotePlayHandleManager::release(sustained);
+		{
+			const auto counts = instrument->malletsVoicePoolSlotsInUseForTesting();
+			QCOMPARE(counts.size(), std::size_t{2});
+			QCOMPARE(counts[0], 0);
+			QCOMPARE(counts[1], 0);
+		}
+		const sample_rate_t thirdRate = secondRate == 44100 ? 32000 : 44100;
+		device->setSampleRateForTesting(thirdRate);
+		emit engine->sampleRateChanged();
+		// The published pool plus every retired pool still serving a note:
+		// none is serving now, so only the published pool remains. Without
+		// the prune the count would be poolsAtStart + 2 here.
+		QCOMPARE(instrument->malletsVoicePoolCountForTesting(), poolsAtStart);
+		{
+			const auto counts = instrument->malletsVoicePoolSlotsInUseForTesting();
+			QCOMPARE(counts.size(), std::size_t{1});
+			QCOMPARE(counts[0], 0);
+		}
+
+		auto* fresh = NotePlayHandleManager::acquire(track, 0, frames * 8, note,
+			nullptr, -1, NotePlayHandle::Origin::MidiClip);
+		QVERIFY(fresh != nullptr);
+		QVERIFY2(renderMalletsNote(instrument.get(), fresh, data),
+			"a note started after the pools were pruned was not voiced");
+		instrument->deleteNotePluginData(fresh);
+		NotePlayHandleManager::release(fresh);
+	}
+
 	//! BUG 11 (new-p17-91): with the STK rawwaves missing the instrument renders silence, and its only
 	//! warning is the view's message box. A render with no view (headless, an agent instance) must still
 	//! learn of it: loading the instrument into a project reports it through Song::collectError, which

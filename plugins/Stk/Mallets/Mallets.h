@@ -242,11 +242,30 @@ private:
 	//! instrument's own limit and no other instrument can take its voices.
 	std::atomic<MalletsVoicePool*> m_voicePool{nullptr};
 
-	//! Every pool this instrument built: the current one and the pools of an
-	//! earlier sample rate that sustained notes still render through. Owning
-	//! them here keeps the pointed-to pool alive for as long as any note may
-	//! hold one of its voices. Control thread only.
+	//! Every pool this instrument built and has not retired yet: the current
+	//! one and the pools of an earlier sample rate that sustained notes still
+	//! render through. Owning them here keeps the pointed-to pool alive for
+	//! as long as any note may hold one of its voices. Retired pools whose
+	//! slots are all free again are dropped by pruneRetiredPools() on the
+	//! control thread, so this list does not grow without bound. Control
+	//! thread only.
 	std::vector<std::unique_ptr<MalletsVoicePool>> m_pools;
+
+	//! Drops retired pools with no slot in use (cluster new-p21-234);
+	//! control thread only, from the sample-rate-change slot.
+	void pruneRetiredPools();
+
+public:
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p21-234): pools owned right now.
+	std::size_t malletsVoicePoolCountForTesting() const;
+
+	//! Test seam (cluster new-p21-234): slots in use per owned pool, in
+	//! ownership order (the last entry is the published pool).
+	std::vector<int> malletsVoicePoolSlotsInUseForTesting() const;
+
+private:
+#endif
 
 	//! The one voice budget of the instrument. Every pool - the current one
 	//! and every retired one that still serves a sustained note - draws from
