@@ -50,10 +50,6 @@ PatternTrackView::PatternTrackView(PatternTrack* pt, TrackContainerView* tcv) :
 	connect( m_trackLabel, SIGNAL(clicked(bool)),
 			this, SLOT(clickedTrackLabel()));
 	setModel(pt);
-	// Capture AFTER TrackView's constructor, whose modelChanged() connection can
-	// already have closed this view (destroyedTrack during a wholesale restore):
-	// the number must be ours before any teardown reads it.
-	m_patternIndex = pt->patternIndex();
 }
 
 
@@ -62,23 +58,20 @@ PatternTrackView::PatternTrackView(PatternTrack* pt, TrackContainerView* tcv) :
 namespace
 {
 
-// The pattern this view strips on teardown. The cached number covers the track
-// dying first (its destructor erased the registry entry, so a lookup now reads
-// 0 -- a real index); a live lookup covers a swap, which renumbers the track
-// while its view lives. -1 (never captured) strips nothing rather than slot 0.
-int patternForTeardown(PatternTrack* track, int cached)
+// The pattern this view strips on teardown, or -1 to strip nothing. Only a
+// LIVE track resolves: while it lives the registry lookup follows swaps and
+// earlier deletions. Once the track is destroyed its clips are deleted by
+// ~PatternTrack (PatternStore::removePattern), each ClipView closes itself
+// from destroyedClip, and survivors shift down --- any by-number strip then
+// would hit a survivor that moved into the deleted bar. A dead track must
+// strip nothing. findPatternTrack compares pointers only, so it never
+// dereferences the (possibly freed) track object.
+int patternForTeardown(PatternTrack* track)
 {
-	if (cached < 0 || track == nullptr)
+	if (track == nullptr)
 	{
-		return cached;
+		return -1;
 	}
-	// The live registration is the source of truth while the track lives: a swap
-	// renumbers it, and findPatternTrack compares pointers only. When the track
-	// is already destroyed its entry is erased, no live number matches the
-	// pointer, and the cached number -- captured at construction -- is this
-	// view's own. A recycled address is only a risk if a new track reuses it
-	// before this view dies; the loop then finds the LIVE track at its number,
-	// which is also the number teardown must strip for that address.
 	for (int n = 0; ; ++n)
 	{
 		PatternTrack* found = PatternTrack::findPatternTrack(n);
@@ -91,20 +84,19 @@ int patternForTeardown(PatternTrack* track, int cached)
 			return n;
 		}
 	}
-	return cached;
+	return -1;
 }
 
 } // namespace
 
 PatternTrackView::~PatternTrackView()
 {
-	// cluster 5210: the track's own destructor erases its registry entry BEFORE
-	// this runs (the view is closed from destroyedTrack(), or deleted by
-	// deleteTrackView()/removeAllTrackViews() after the track is gone), so
-	// s_infoMap.value(m_patternTrack) would read 0 -- a real pattern index --
-	// and strip pattern 0's views instead of this track's. The cached number
-	// is this view's own, refreshed from the live track while it still lives.
-	const int pattern = patternForTeardown(m_patternTrack, m_patternIndex);
+	// cluster 5210: strip only while the track still lives. A destroyed
+	// track's clips already closed their own views during removePattern, and
+	// survivors shifted into its bar --- stripping by number here would remove
+	// a survivor (the pre-fix code read 0 from the erased entry and stripped
+	// pattern 0 in all cases).
+	const int pattern = patternForTeardown(m_patternTrack);
 	if (pattern >= 0 && getGUI() != nullptr && getGUI()->patternEditor() != nullptr)
 	{
 		getGUI()->patternEditor()->m_editor->removeViewsForPattern(pattern);
@@ -116,7 +108,7 @@ PatternTrackView::~PatternTrackView()
 
 bool PatternTrackView::close()
 {
-	const int pattern = patternForTeardown(m_patternTrack, m_patternIndex);
+	const int pattern = patternForTeardown(m_patternTrack);
 	if (pattern >= 0 && getGUI() != nullptr && getGUI()->patternEditor() != nullptr)
 	{
 		getGUI()->patternEditor()->m_editor->removeViewsForPattern(pattern);

@@ -180,49 +180,44 @@ private slots:
 			}
 		}
 		QVERIFY(storeView != nullptr);
-		QCOMPARE(clipBarsOfRow(storeView), (QStringList{QStringLiteral("0")}));
+		// Both survivors stay listed: bar 0 (first) and the renumbered bar 1 (third, shifted from 2).
+		QCOMPARE(clipBarsOfRow(storeView), (QStringList{QStringLiteral("0"), QStringLiteral("1")}));
 	}
 
-	//! After a swap the view still targets the pattern it now represents, never the pre-swap number.
-	void viewsFollowPatternSwapAndClose()
+	//! Independent live-close path: after a swap, closing the renumbered view strips its CURRENT pattern.
+	void liveCloseAfterSwapStripsOnlyCurrentPattern()
 	{
-		// Two patterns survive the first test (0 and the renumbered 1); add one more so the swap has a pair.
-		QCOMPARE(Engine::patternStore()->numOfPatterns(), 2);
-		QCOMPARE(patternZeroClipViews(), 1);
-		Engine::getSong()->addPatternTrack();
+		Track* instrument = Track::create(Track::Type::Instrument, Engine::patternStore());
+		QVERIFY(instrument != nullptr);
 		runEvents();
-		QCOMPARE(Engine::patternStore()->numOfPatterns(), 3);
-		QCOMPARE(patternZeroClipViews(), 1);
-
-		TrackView* storeView0 = nullptr;
-		for (TrackView* view : patternEditorView()->trackViews())
-		{
-			if (view->getTrack()->type() == Track::Type::Instrument)
-			{
-				storeView0 = view;
-			}
-		}
-		QVERIFY(storeView0 != nullptr);
-		Track* instrument = storeView0->getTrack();
-
-		PatternTrack* first = PatternTrack::findPatternTrack(0);
-		PatternTrack* second = PatternTrack::findPatternTrack(2);
-		QVERIFY(first != nullptr);
-		QVERIFY(second != nullptr);
-		PatternTrack::swapPatternTracks(first, second);
+		PatternTrack* b = makePattern();
+		QVERIFY(b != nullptr);
 		runEvents();
-		QCOMPARE(first->patternIndex(), 2);
-		QCOMPARE(second->patternIndex(), 0);
-		QCOMPARE(patternZeroClipViews(), 1);
-
-		PatternTrackView* secondView = viewOf(second);
-		QVERIFY(secondView != nullptr);
-		QVERIFY(secondView->close());
+		PatternTrack* c = makePattern();
+		QVERIFY(c != nullptr);
 		runEvents();
-		QCOMPARE(PatternTrack::findPatternTrack(2), first);
-		QCOMPARE(PatternTrack::findPatternTrack(0), second);
-		QVERIFY(viewOf(second) == nullptr);
-		QVERIFY(viewOf(first) != nullptr);
+		const int bIndex = b->patternIndex();
+		const int cIndex = c->patternIndex();
+		QVERIFY(cIndex == bIndex + 1);
+		const int zeroBefore = patternZeroClipViews();
+		QVERIFY(zeroBefore >= 1);
+
+		PatternTrack::swapPatternTracks(b, c);
+		runEvents();
+		QCOMPARE(b->patternIndex(), cIndex);
+		QCOMPARE(c->patternIndex(), bIndex);
+
+		PatternTrackView* cView = viewOf(c);
+		QVERIFY(cView != nullptr);
+		QVERIFY(cView->close());
+		runEvents();
+		// c was renumbered to bIndex (not 0), so closing c leaves bar-0 listings untouched.
+		QCOMPARE(patternZeroClipViews(), zeroBefore);
+		QVERIFY(viewOf(c) == nullptr);
+		QVERIFY(viewOf(b) != nullptr);
+		QCOMPARE(PatternTrack::findPatternTrack(cIndex), b);
+		QCOMPARE(PatternTrack::findPatternTrack(bIndex), c);
+		QCOMPARE(instrument->numOfClips(), Engine::patternStore()->numOfPatterns());
 
 		TrackView* storeView = nullptr;
 		for (TrackView* view : patternEditorView()->trackViews())
@@ -233,10 +228,108 @@ private slots:
 			}
 		}
 		QVERIFY(storeView != nullptr);
-		// close() unlists the view for pattern 0; the model clips themselves stay (only a track delete removes them).
-		QCOMPARE(instrument->numOfClips(), 3);
-		QCOMPARE(clipBarsOfRow(storeView), (QStringList{QStringLiteral("2")}));
-		QCOMPARE(patternZeroClipViews(), 0);
+		QVERIFY(clipBarsOfRow(storeView).contains(QStringLiteral("0")));
+		QVERIFY(!clipBarsOfRow(storeView).contains(QString::number(bIndex)));
+	}
+
+	//! Delete the pattern-0 track AFTER a swap renumbered it: every survivor stays listed.
+	void deletingAfterSwapRemovesOnlyItsViews()
+	{
+		Track* instrument = Track::create(Track::Type::Instrument, Engine::patternStore());
+		QVERIFY(instrument != nullptr);
+		runEvents();
+		PatternTrack* t0 = PatternTrack::findPatternTrack(0);
+		QVERIFY(t0 != nullptr);
+		PatternTrack* u = makePattern();
+		QVERIFY(u != nullptr);
+		runEvents();
+		PatternTrack* v = makePattern();
+		QVERIFY(v != nullptr);
+		runEvents();
+		const int uIndex = u->patternIndex();
+		const int vIndex = v->patternIndex();
+		QVERIFY(vIndex == uIndex + 1);
+		const int patternsBefore = Engine::patternStore()->numOfPatterns();
+		const int zeroBefore = patternZeroClipViews();
+
+		// u was constructed at uIndex; the swap puts it at pattern 0.
+		PatternTrack::swapPatternTracks(t0, u);
+		runEvents();
+		QCOMPARE(u->patternIndex(), 0);
+		QCOMPARE(t0->patternIndex(), uIndex);
+
+		delete u;
+		runEvents();
+		QCOMPARE(Engine::patternStore()->numOfPatterns(), patternsBefore - 1);
+		// Bar 0 is reoccupied by the shifted survivor on every store row: listings unchanged in count.
+		QCOMPARE(patternZeroClipViews(), zeroBefore);
+		QCOMPARE(t0->patternIndex(), uIndex - 1);
+		QCOMPARE(v->patternIndex(), uIndex);
+		QVERIFY(viewOf(t0) != nullptr);
+		QVERIFY(viewOf(v) != nullptr);
+		QCOMPARE(instrument->numOfClips(), patternsBefore - 1);
+
+		TrackView* storeView = nullptr;
+		for (TrackView* view : patternEditorView()->trackViews())
+		{
+			if (view->getTrack() == instrument)
+			{
+				storeView = view;
+			}
+		}
+		QVERIFY(storeView != nullptr);
+		// The survivor that shifted into bar 0 and v, shifted into u's old bar, both stay listed.
+		QVERIFY(clipBarsOfRow(storeView).contains(QStringLiteral("0")));
+		QVERIFY(clipBarsOfRow(storeView).contains(QString::number(uIndex)));
+	}
+
+
+	//! Screenshot-verifiable: select pattern 0 via its track label, capture, delete the middle
+	//! pattern, re-select pattern 0, capture again. PNG paths via ZENE5210_SHOT_BEFORE/AFTER.
+	void patternZeroSurvivesMiddleDeletionInEditor()
+	{
+		Track* instrument = Track::create(Track::Type::Instrument, Engine::patternStore());
+		QVERIFY(instrument != nullptr);
+		runEvents();
+		PatternTrack* first = PatternTrack::findPatternTrack(0);
+		QVERIFY(first != nullptr);
+		PatternTrack* second = makePattern();
+		QVERIFY(second != nullptr);
+		runEvents();
+		PatternTrack* third = makePattern();
+		QVERIFY(third != nullptr);
+		runEvents();
+
+		auto saveShot = [](const char* envName) {
+			const QByteArray path = qgetenv(envName);
+			if (path.isEmpty())
+			{
+				return;
+			}
+			const QPixmap pixmap = getGUI()->mainWindow()->grab();
+			QVERIFY(!pixmap.isNull());
+			QVERIFY(pixmap.save(QString::fromUtf8(path), "PNG"));
+		};
+
+		PatternTrackView* firstView = viewOf(first);
+		QVERIFY(firstView != nullptr);
+		firstView->clickedTrackLabel();
+		runEvents();
+		QCOMPARE(Engine::patternStore()->currentPattern(), 0);
+		saveShot("ZENE5210_SHOT_BEFORE");
+
+		delete second;
+		runEvents();
+		QVERIFY(viewOf(first) != nullptr);
+		QVERIFY(viewOf(third) != nullptr);
+		firstView = viewOf(first);
+		QVERIFY(firstView != nullptr);
+		firstView->clickedTrackLabel();
+		runEvents();
+		QCOMPARE(Engine::patternStore()->currentPattern(), 0);
+		QCOMPARE(PatternTrack::findPatternTrack(0), first);
+		QVERIFY(patternZeroClipViews() >= 1);
+		saveShot("ZENE5210_SHOT_AFTER");
 	}
 
 private:
