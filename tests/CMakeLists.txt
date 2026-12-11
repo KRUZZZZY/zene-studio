@@ -955,6 +955,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MixerStripTest.cpp
 	# 0.5.0 L10: plugin.copy / chain.copy / plugin.ab, the plug-in organiser and folders.
 	src/core/DeviceCopyTest.cpp
+	# cluster new-p16-192: the control-change byte a remote-control page sends back for a parameter
+	# whose limits or value are not finite - ccValueOf() must not round a non-representable value.
+	src/core/RemoteFeedbackRangeTest.cpp
 	# The organiser, plug-in folder and preferred-format halves of DeviceCopyTest, split out to keep
 	# both files under the file-length ratchet.
 	src/core/DeviceOrganiserTest.cpp
