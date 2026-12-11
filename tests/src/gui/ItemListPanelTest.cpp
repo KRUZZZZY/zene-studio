@@ -468,6 +468,49 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
+	// new-p23-131: value()/rowId() on a row the list does not have must not throw. A stale row (a note deleted
+	// elsewhere between the panel's re-read and a cell's read) or a caller passing past the end reaches note(),
+	// whose m_order.at() threw std::out_of_range, and with no clip it dereferenced null. The source answers its
+	// empty record instead (empty id, 0), as clips/automation sources answer a missing row.
+	void outOfRangeNoteRowsAnswerEmptyNotThrow()
+	{
+		QObject owner;
+		ItemListSource* notes = itemlists::notes(m_editor, &owner);
+		QCOMPARE(notes->rowCount(), 3);
+		bool threw = false;
+		int atEnd = -1;
+		try { atEnd = notes->value(notes->rowCount(), 1); } catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QCOMPARE(atEnd, 0);
+		threw = false;
+		int negative = -1;
+		try { negative = notes->value(-1, 1); } catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QCOMPARE(negative, 0);
+		threw = false;
+		QString id(QStringLiteral("unset"));
+		try { id = notes->rowId(notes->rowCount()); } catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QVERIFY(id.isEmpty());
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		QCOMPARE(notes->value(0, 1), 60);  // a real row still reads its note
+	}
+
+	void aNoteRowWithNoClipAnswerEmptyNotThrow()
+	{
+		QObject owner;
+		ItemListSource* notes = itemlists::notes(nullptr, &owner);
+		QCOMPARE(notes->rowCount(), 0);
+		bool threw = false;
+		int v = -1;
+		QString id(QStringLiteral("unset"));
+		try { v = notes->value(0, 1); id = notes->rowId(0); }
+		catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QCOMPARE(v, 0);
+		QVERIFY(id.isEmpty());
+	}
+
 	void theCommandOpensAndClosesTheList()
 	{
 		m_panel->close();
