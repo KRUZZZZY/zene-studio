@@ -87,6 +87,18 @@ void ReadoutField::bind(IntModel* model, std::function<QString(int)> format, int
 	refresh();
 }
 
+void ReadoutField::bindEditText(std::function<QString()> editText)
+{
+	m_editText = std::move(editText);
+}
+
+void ReadoutField::bindDetailTip(std::function<QString()> detailTip)
+{
+	m_detailTip = std::move(detailTip);
+	m_shownTip.clear();
+	refresh();  // the detail line is read on refresh; a bind must not wait for the next tick
+}
+
 void ReadoutField::bindText(std::function<QString()> text, std::function<bool(const QString&)> typed)
 {
 	m_text = std::move(text);
@@ -110,6 +122,18 @@ void ReadoutField::refresh()
 	QString value;
 	if (m_model != nullptr && m_format) { value = m_format(m_model->value()); }
 	else if (m_text) { value = m_text(); }
+	// gui-1211: a derived display's detail line (the editable source value beside the
+	// shown one) rides on every refresh, so the tooltip never names a stale value.
+	if (m_detailTip)
+	{
+		const QString detail = m_detailTip();
+		if (detail != m_shownTip)
+		{
+			m_shownTip = detail;
+			const QString base = tr("%1: drag or scroll to change, double-click to type").arg(m_caption);
+			setToolTip(detail.isEmpty() ? base : base + QLatin1Char('\n') + detail);
+		}
+	}
 	if (value == m_value) { return; }
 	m_value = value;
 	setAccessibleDescription(m_value);
@@ -221,7 +245,11 @@ void ReadoutField::mouseDoubleClickEvent(QMouseEvent*)
 		connect(m_editor, &QLineEdit::editingFinished, this, &ReadoutField::commitTyped);
 	}
 	m_editor->setGeometry(rect().adjusted(tokens::space::xs, kCaptionHeight, -tokens::space::xs, -tokens::space::xxs));
-	m_editor->setText(m_model != nullptr ? QString::number(m_model->value()) : m_value);
+	// gui-1211: open on the value the commit will write (the model), not on a derived
+	// display: past a tempo-map event the field shows the mapped tempo, but typing
+	// edits the global tempo - the editor must say so by opening on it.
+	m_editor->setText(m_editText ? m_editText()
+		: m_model != nullptr ? QString::number(m_model->value()) : m_value);
 	m_editor->selectAll();
 	m_editor->show();
 	m_editor->setFocus();
@@ -396,18 +424,45 @@ TransportReadouts::TransportReadouts(QWidget* parent)
 	if (song != nullptr) { bindToSong(song); }
 }
 
+namespace
+{
+
+//! gui-1211: the tempo field's shown text. Past an active tempo-map event the mapped
+//! tempo differs from the global model the field edits, so both numbers show -
+//! "<mapped> (<global>)"; everywhere else the one number it always showed.
+QString tempoFieldText(Song* song, int globalTempo)
+{
+	const int mapped = song->tempoAtTick(song->getPlayPos().getTicks());
+	return mapped == globalTempo ? QStringLiteral("%1").arg(mapped)
+		: QObject::tr("%1 (%2)").arg(mapped).arg(globalTempo);
+}
+
+//! gui-1211: the tempo field's detail tip naming the global tempo its gestures edit,
+//! empty when the shown tempo IS the global one (no map event in force at the head).
+QString tempoFieldDetailTip(Song* song)
+{
+	const int globalTempo = song->tempoModel().value();
+	const int mapped = song->tempoAtTick(song->getPlayPos().getTicks());
+	return mapped == globalTempo ? QString()
+		: QObject::tr("Tempo map in force: %1 BPM here; drag, scroll or type edits the global tempo %2 BPM")
+			.arg(mapped).arg(globalTempo);
+}
+
+} // namespace
+
 void TransportReadouts::bindToSong(Song* song)
 {
 	// gui-1211: the readout names the tempo IN FORCE at the play head, not only the
 	// global model - an active tempo map retimes playback there (Song::followTempoMap)
 	// without touching the model, and the header must say the mapped tempo past its
 	// event, as transport.tempo_map_get's tempo_at_position does. The model is still
-	// the edit target (drag/scroll/type set the global tempo), so the format ignores
-	// the model's own value and asks the map at the play position; tick() refreshes
-	// the field as the head moves, and the model's dataChanged refresh covers edits.
-	m_tempo->bind(&song->tempoModel(), [song](int) {
-		return QStringLiteral("%1").arg(song->tempoAtTick(song->getPlayPos().getTicks()));
-	}, 3);
+	// the edit target (drag/scroll/type set the global tempo), so the display must not
+	// hide it: past an event the field shows "<mapped> (<global>)", the detail tip
+	// names the global value the gestures edit, and typing opens on the global value.
+	// tick() refreshes the field as the head moves; edits refresh via dataChanged.
+	m_tempo->bind(&song->tempoModel(), [song](int globalTempo) { return tempoFieldText(song, globalTempo); }, 3);
+	m_tempo->bindEditText([song]() { return QString::number(song->tempoModel().value()); });
+	m_tempo->bindDetailTip([song]() { return tempoFieldDetailTip(song); });
 	MeterModel* meter = &song->getTimeSigModel();
 	m_meter->bindText([meter]() { return QStringLiteral("%1/%2").arg(meter->getNumerator()).arg(meter->getDenominator()); },
 		[meter](const QString& typed) { return setMeterTyped(meter, typed); });
