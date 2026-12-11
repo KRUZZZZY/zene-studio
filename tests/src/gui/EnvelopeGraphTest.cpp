@@ -23,12 +23,18 @@
 
 #include <QtTest>
 
+#include <QDir>
+#include <QImage>
+#include <QPainter>
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 
 #include "Engine.h"
 #include "EnvelopeAndLfoParameters.h"
+#include "EnvelopeAndLfoView.h"
 #include "EnvelopeGraph.h"
 #include "Graph.h"
 
@@ -59,6 +65,44 @@ void expectConvolve(int centerOffset, const std::array<float, 4>& expected)
 
 } // namespace
 
+//! The view as it renders now, doubled so the amount indication is readable.
+QImage doubledRender(QWidget& widget)
+{
+	const QImage render = widget.grab().toImage();
+	return render.scaled(render.size() * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+//! Saves the view before and after a click side by side, each captioned with the amount its model
+//! held at capture time, for the visual record of that click sequence. Only a driver that names a
+//! directory in ZENE_ENVELOPE_GRAPH_SHOTS writes a file; a plain ctest run writes nothing, and
+//! nothing here depends on the time, on a display or on an event loop.
+bool saveAmountPair(const QImage& before, const QString& beforeCaption, const QImage& after,
+	const QString& afterCaption, const char* fileName)
+{
+	const QByteArray directory = qgetenv("ZENE_ENVELOPE_GRAPH_SHOTS");
+	if (directory.isEmpty()) { return true; }
+	constexpr int captionHeight = 24;
+	constexpr int divider = 8;
+	QImage pair{before.width() + divider + after.width(),
+		std::max(before.height(), after.height()) + captionHeight, QImage::Format_ARGB32};
+	pair.fill(QColor{32, 32, 32});
+	QPainter painter{&pair};
+	painter.drawImage(0, captionHeight, before);
+	painter.drawImage(before.width() + divider, captionHeight, after);
+	painter.setPen(Qt::white);
+	painter.drawText(QRect{6, 0, before.width() - 12, captionHeight}, Qt::AlignLeft | Qt::AlignVCenter,
+		beforeCaption);
+	painter.drawText(QRect{before.width() + divider + 6, 0, after.width() - 12, captionHeight},
+		Qt::AlignLeft | Qt::AlignVCenter, afterCaption);
+	painter.end();
+	QDir dir{QString::fromLocal8Bit(directory)};
+	if (!dir.mkpath(QStringLiteral("."))) { return false; }
+	const QString path = dir.filePath(QString::fromLatin1(fileName));
+	const bool saved = pair.save(path);
+	if (saved) { qInfo("pair saved: %s", qPrintable(path)); }
+	return saved;
+}
+
 class EnvelopeGraphTest : public QObject
 {
 	Q_OBJECT
@@ -81,6 +125,37 @@ private slots:
 
 		QTest::mouseClick(&graph, Qt::LeftButton);
 		QCOMPARE(params.getAmountModel().value(), 1.0f);
+	}
+
+	// graphModel range: a partially set amount is an enabled amount, so a click turns it
+	// full instead of dropping the user's value to zero (BUG new-p21-151). The click is driven
+	// on the graph inside the view that hosts it, beside the AMT knob it writes to.
+	void leftClickTurnsPartialAmountOnFully()
+	{
+		EnvelopeAndLfoParameters params(0.0f, nullptr);
+		EnvelopeAndLfoView view(nullptr);
+		view.setModel(&params);
+		view.resize(420, 320);
+		view.show();
+
+		auto* graph = view.findChild<EnvelopeGraph*>();
+		QVERIFY(graph != nullptr);
+
+		params.getAmountModel().setValue(0.5f);
+		const QImage before = doubledRender(view);
+
+		QTest::mouseClick(graph, Qt::LeftButton);
+		QCOMPARE(params.getAmountModel().value(), 1.0f);
+		const QImage after = doubledRender(view);
+		// The view shows the amount: the click has to change what is drawn, not only the model.
+		QVERIFY(before != after);
+		QVERIFY(saveAmountPair(before, QStringLiteral("Env mod amount = 0.50, before the click"),
+			after, QStringLiteral("Env mod amount = 1.00, after the click"),
+			"envelope-amount-click.png"));
+
+		// Full is the enabled state, so the next click switches the envelope off again.
+		QTest::mouseClick(graph, Qt::LeftButton);
+		QCOMPARE(params.getAmountModel().value(), 0.0f);
 	}
 
 	// graphModel::convolve: every centre offset, negative ones included, lands inside the samples.
