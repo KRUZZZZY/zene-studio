@@ -33,7 +33,10 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QFile>
 #include <QFontMetrics>
+#include <QImage>
+#include <QPainter>
 #include <QJsonArray>
 #include <QLayout>
 #include <QMdiArea>
@@ -90,6 +93,36 @@ QJsonObject headerEntry(const ShellHeader* header, const QString& name)
 		if (value.toObject().value(QStringLiteral("name")).toString() == name) { return value.toObject(); }
 	}
 	return {};
+}
+
+//! Evidence for the review: with ZENE_HEADER_MENU_SHOT=<dir> set, the header and its open context menu are
+//! saved as one PNG (header above, menu below); without it nothing is written and the test is unchanged.
+void saveMenuEvidence(QWidget* header, QWidget* popup, const QString& label)
+{
+	const QString dir = qEnvironmentVariable("ZENE_HEADER_MENU_SHOT");
+	if (dir.isEmpty()) { return; }
+	const QImage top = header->grab().toImage();
+	const QImage menu = popup->grab().toImage();
+	QImage both(qMax(top.width(), menu.width()), top.height() + menu.height() + 4, QImage::Format_ARGB32);
+	both.fill(Qt::white);
+	QPainter painter(&both);
+	painter.drawImage(0, 0, top);
+	painter.drawImage(0, top.height() + 4, menu);
+	painter.end();
+	both.save(dir + QStringLiteral("/header-menu-open.png"));
+	QFile note(dir + QStringLiteral("/header-menu-states.txt"));
+	if (note.open(QIODevice::WriteOnly | QIODevice::Append)) { note.write(label.toUtf8() + '\n'); }
+}
+
+//! The states after the header was destroyed inside the menu's loop (see saveMenuEvidence).
+void saveMenuStates(bool menuAliveAfterDelete)
+{
+	const QString dir = qEnvironmentVariable("ZENE_HEADER_MENU_SHOT");
+	if (dir.isEmpty()) { return; }
+	QFile note(dir + QStringLiteral("/header-menu-states.txt"));
+	if (!note.open(QIODevice::WriteOnly | QIODevice::Append)) { return; }
+	note.write(QByteArray("header destroyed inside menu exec; menu alive after delete: ")
+		+ (menuAliveAfterDelete ? "yes" : "no") + "\nexec returned, no double free\n");
 }
 
 QAction* item(const QMenu* menu, const QString& text)
@@ -441,6 +474,28 @@ private slots:
 		header->refit();
 		QVERIFY(!header->moreButton()->isVisible());
 		QVERIFY(!headerEntry(header, QStringLiteral("project_tools")).value(QStringLiteral("overflowed")).toBool());
+	}
+
+	void destroyingTheHeaderWhileItsMenuIsOpenDoesNotDeleteTheMenuTwice()
+	{
+		auto* header = new ShellHeader;
+		header->resize(600, 40);
+		header->show();
+		bool sawMenu = false;
+		bool menuAliveAfterDelete = false;
+		QTimer::singleShot(0, [&] {  // runs inside the menu's nested event loop
+			QPointer<QWidget> popup = QApplication::activePopupWidget();
+			sawMenu = !popup.isNull();
+			if (!sawMenu) { return; }
+			saveMenuEvidence(header, popup, QStringLiteral("menu open, header alive"));
+			delete header;  // the menu may go with it; the event handler must not destroy it a second time
+			menuAliveAfterDelete = !popup.isNull();
+			if (!popup.isNull()) { popup->close(); }
+		});
+		QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), header->mapToGlobal(QPoint(10, 10)));
+		QApplication::sendEvent(header, &event);
+		QVERIFY(sawMenu);  // reaching here at all: the old code aborted with a double free
+		saveMenuStates(menuAliveAfterDelete);
 	}
 
 	void theStateReportsTheRegionsAndTheFooterFit()

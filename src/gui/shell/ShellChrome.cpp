@@ -33,6 +33,7 @@
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QPainter>
+#include <QPointer>
 #include <QStyleOptionToolButton>
 
 #include "Accessibility.h"
@@ -390,7 +391,11 @@ void addExtrasSection(QMenu& menu)
 void ShellHeader::contextMenuEvent(QContextMenuEvent* event)
 {
 	// WF-116: right-click the header to choose its buttons (window.header_set, one undo step).
-	QMenu menu(this);
+	// The menu is the header's child (its entries' forms are parented past it to the header), but exec() runs
+	// a nested event loop: a header destroyed meanwhile deletes its child menu, so the menu is a heap object
+	// held by a QPointer, never a stack object that would be destroyed a second time.
+	QPointer<QMenu> owned = new QMenu(this);
+	QMenu& menu = *owned;
 	QStringList hidden;
 	const QJsonArray all = buttons();
 	for (const QJsonValue& value : all)
@@ -415,6 +420,7 @@ void ShellHeader::contextMenuEvent(QContextMenuEvent* event)
 	}
 	addExtrasSection(menu);
 	menu.exec(event->globalPos());
+	delete owned.data();  // null when the header (and so the menu) went away while the menu ran
 }
 
 QJsonArray ShellHeader::buttons() const
