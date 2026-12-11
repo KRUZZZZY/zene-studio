@@ -204,6 +204,15 @@ the product change reversed (EXIT 8) and passes with it re-applied
 - **Header rebuild scope.** No header changed, so no wider rebuild was
   triggered; `zene` and the test target were rebuilt with the fix
   (steps 3, 10).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence item.** Not applicable: the
+  verdict is FIXED (the bug was REAL - see the evidence list above and
+  the RED runs in steps 2 and 8, which fail on the unpatched code).
+- **Completion check.** `submit_check.py <worktree> new-p14-125` exited
+  0 with `RESULT: PASS - submit` (commits on the branch, working tree
+  clean, report present, tests added/changed, gates PASS); its five ASK
+  items are the five bullets above, each answered with the evidence
+  cited there. The log is `submit-1.log` in the log folder (a rerun
+  after this Self-check note was added is `submit-2.log`, same result).
 
 ## Other findings
 
