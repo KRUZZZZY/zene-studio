@@ -109,6 +109,40 @@ EXIT=0 as recorded above.
 
 ## Self-check
 
+Answers to the completion check's ASK items, in its order:
+
+1. *Test fails reverted, passes with the fix:* proven twice. Initial RED
+   (test-1-red.log) exit 8 and GREEN (test-2-green.log) exit 0; then the
+   step-4b cycle - `git apply -R` of the product patch, rebuild, ctest exit 8
+   (test-4-red-proof.log, same single failure), `git apply`, rebuild, ctest
+   exit 0 (test-5-green-proof.log). Logs: build-5-reversed.log (0),
+   build-6-restored.log (0).
+2. *Deterministic:* no sleeps, wall-clock, timing or races. The fixture size
+   is exact byte arithmetic computed at runtime (`cap - delta/2`, where
+   `delta` is the measured stored-path width minus `gone.wav`), the target
+   file name is a fixed 180-char name, and the before/after comparison is a
+   sha256 of the project file. No test seam was needed.
+3. *At the cause, every caller/sibling:* the check sits in
+   `controlRelinkProjectAsset`, the single rewrite engine. Its callers are
+   `project.relink` (`ControlCommandsProjectArchive.cpp:397`),
+   `project.collect_media` through `collectOne`
+   (`ControlCommandsCollectMedia.cpp:116`), and the direct engine call in
+   `FreezeRegionRepairTest` - all three behave consistently now, and the
+   FreezeRegionRepairTest family passes (test-3-freeze.log, exit 0).
+   `serialiseDocument` has no other caller (grep over `src/`).
+4. *No collateral damage:* the reader is untouched (`git diff` for this
+   commit touches only the relink TU, its header doc, the test and this
+   report), so old projects and saved data load exactly as before. The new
+   check uses the reader's own bound and its own comparison direction
+   (refuse `>`, reader accepts `<=`); the only outputs refused are ones the
+   reader already refuses, so no legitimate caller can exceed it and lose.
+5. *ALREADY-FIXED / FALSE-POSITIVE evidence:* not applicable - the verdict
+   is FIXED (REAL), evidenced by the reader bound at
+   `include/ControlProjectAssets.h:185` /
+   `ControlProjectAssetsDocument.cpp:62,74,104,172` against the pre-fix
+   writer at `ControlProjectAssetsRelink.cpp` (pre-fix) lines 211-216, and
+   by the RED runs above.
+
 - Realtime/audio thread: untouched. The change is in a file-IO engine called
   on the caller's thread; nothing in process/render paths changed, no new
   allocation, lock, wait or log on any audio path.
