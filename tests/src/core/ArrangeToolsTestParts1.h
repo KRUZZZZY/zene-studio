@@ -456,6 +456,27 @@ void ArrangeToolsTest::aChordOfMixedLengthsBecomesVoices() {
 	QVERIFY(melody.match(xml).hasMatch());
 	QVERIFY(xml.contains(QStringLiteral("<duration>96</duration>")));
 }
+void ArrangeToolsTest::aHeldNoteKeepsItsLengthWhenTheChordUnderItChanges() {
+	// 5311: voices were picked by length rank at each start, so a note held from tick 0 landed in a voice that the
+	// next start's chord reused, and laidOut() cut it short at tick 12.
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+	const std::vector<std::array<int, 3>> notes = {{24, 0, 60}, {48, 0, 62}, {12, 12, 64}, {24, 12, 65}, {36, 12, 67}};  // length, start, key
+	for (const auto& [length, start, key] : notes)
+	{
+		clip->addNote(Note(TimePos(length), TimePos(start), key), false);
+	}
+	const QString xml = musicXmlOf(*clip, 4, 4, QStringLiteral("Held"));
+	QVERIFY(!xml.isEmpty());
+	QVERIFY(!xml.contains(QStringLiteral("<tie ")));  // nothing was cut, so nothing is tied
+	const std::vector<std::tuple<const char*, int, int>> expected = {{"C", 4, 24}, {"D", 4, 48}, {"E", 4, 12}, {"F", 4, 24}, {"G", 4, 36}};
+	for (const auto& [step, octave, duration] : expected)
+	{
+		const QRegularExpression pattern(QStringLiteral("<step>%1</step>\\s*<octave>%2</octave>\\s*</pitch>\\s*<duration>%3</duration>")
+			.arg(QLatin1String(step)).arg(octave).arg(duration));
+		QVERIFY2(pattern.match(xml).hasMatch(), qPrintable(QStringLiteral("%1%2 should last %3 ticks").arg(QLatin1String(step)).arg(octave).arg(duration)));
+	}
+}
 void ArrangeToolsTest::aScoreRefusesTicksTooLargeToSnap() {
 	// 3471: snapping did `ticks + Grid / 2` in int, so a note at the top of the tick range wrapped negative and
 	// the score silently dropped it. A tick no score can hold is refused: an empty score, and no file.
