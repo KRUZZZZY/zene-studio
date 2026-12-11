@@ -2467,6 +2467,11 @@ list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
 # tests above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/NoteEditorAccessibleSchemaTest.cpp)
+# gui-1211 Step 1: the Channel Delay form opened from a strip's More > Strip menu outlives that
+# menu chain (MixerChannelView deletes it when exec() returns). Registered LAST for the same
+# reason as the tests above: the mechanical negative control (qwen/negctl.py) reads the test
+# NAMES out of `ctest -N`, and only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/ChannelDelayFormLifetimeTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -4603,6 +4608,7 @@ set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=
 set_tests_properties(CommandPaletteFocusTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackHeaderOwnedDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ChannelDelayFormLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VcaStripViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RevisionsDocsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RevisionsWorkflowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

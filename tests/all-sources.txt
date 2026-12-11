@@ -3511,6 +3511,7 @@ tests/src/gui/CarlaVst2EffectTestSupport.h
 tests/src/gui/CarlaVst2HostingTest.cpp
 tests/src/gui/CarlaVst2TestSupport.h
 tests/src/gui/ChainPresetMenuTest.cpp
+tests/src/gui/ChannelDelayFormLifetimeTest.cpp
 tests/src/gui/ChannelPickDialogTest.cpp
 tests/src/gui/ChordProgressionPanelTest.cpp
 tests/src/gui/ClipEditsMenuTest.cpp
