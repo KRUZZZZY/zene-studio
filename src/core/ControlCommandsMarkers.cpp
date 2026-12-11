@@ -136,12 +136,7 @@ ControlResult addMarker(const QJsonObject& args)
 //! is, rather than once per crossing in playback.
 bool actionArgsAreRunnable(const Marker& marker)
 {
-	if (marker.action.isEmpty()) { return true; }
-	const ControlCommand* action = ControlRegistry::instance()->command(marker.action);
-	if (action == nullptr) { return false; }
-	const QJsonObject stored = marker.args.isEmpty() ? QJsonObject()
-		: QJsonDocument::fromJson(marker.args.toUtf8()).object();
-	return ControlRegistry::validateArgs(action->argsSchema, stored).isEmpty();
+	return markeractions::actionProblem(marker.action, marker.args).isEmpty();
 }
 
 //! WF-073: 'action' (a command; empty removes it) and 'args' onto @a marker; false for an action that is not one.
