@@ -113,6 +113,16 @@ fork-NEW, so no list-file change was needed; the gates above confirm it.
     a non-runnable pair drops only that pair, never the marker or project.
 - [x] Realtime/undo/commands: no audio-thread change, no new commands,
     undo path untouched.
+- [x] Sibling commands named by the submit check: in
+    `src/core/ControlCommandsMarkers.cpp` the diff touches only
+    `actionArgsAreRunnable` (now delegating to `actionProblem`); `marker.add`
+    (no action field), `marker.list`, `marker.jump` and `marker.remove` are
+    unchanged and unaffected — `marker.set` keeps its refusal (same
+    `InvalidArgs` path, broader JSON-shape rejection noted above).
+    `transport.*` (audition/get_state/play/panic/...) are not defined in any
+    changed file; they appear only as possible marker-action targets invoked
+    by the unchanged crossing path, so their registration and behaviour are
+    untouched.
 - [x] Gates pass: feature_check RESULT: PASS (`gates-1.log`, exit 0);
     complexity and file-length gates exit 0; `git diff --check` exit 0.
 - [x] No skips added (`QSKIP`/`QEXPECT_FAIL` absent from the diff); test
