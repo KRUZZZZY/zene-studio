@@ -186,11 +186,12 @@ promoting bar while passing alone, with no code change behind it.
   untouched); no undo surface. Registration: no new files; the changed file
   was already registered (`tests/CMakeLists.txt` lists
   `src/core/TwoTrackRecordingHarness.cpp`); gates pass (`logs/gates-1.log`).
-- Completion-check FAILs: none outstanding at writing time; any "?" items from
-  `submit_check.py` are answered from the evidence above (test-only fix:
-  product behaviour is proven unchanged by the 6/6 family run, since every
-  product binary in the family was rebuilt from unmodified sources and
-  passed).
+- Completion check: `python3 .../qwen/submit_check.py <worktree> testfix-TwoTrackRecordingHarness`
+  — EXIT=0, `RESULT: PASS - submit`, no FAILs (`logs/submit-check-1.log`); its
+  five ASK items are the five bullets above, each answered with the cited log
+  evidence (test-only fix: product behaviour is proven unchanged by the 6/6
+  family run, since every product binary in the family was rebuilt from
+  unmodified sources and passed).
 
 ## Other findings
 
