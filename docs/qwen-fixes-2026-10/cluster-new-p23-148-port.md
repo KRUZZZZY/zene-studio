@@ -160,6 +160,39 @@ Final state (after an include-order tidy in the test, no logic change):
   no-tautology, doc-figures, complexity and file-length all PASS; no new
   baseline items). gates-1.log (pre-tidy diff) also EXIT=0.
 
+## Re-verification (second session, fresh logs 20-23)
+
+The committed fix (af34a2fae5) was re-verified from scratch before this
+append: the screenshot was viewed (live main window, sha256 below) and the
+sibling gates re-read at src/gui/MainWindow.cpp:220-251 (startup-gated
+timer + aboutToQuit connection) and :1814-1815 (ungated cleanup/accept).
+
+- `cmake --build build --target zene MainWindowTest NewProjectPromptTest -j4`
+  → build-20-green.log, EXIT=0
+- `ctest -R '^(MainWindowTest|NewProjectPromptTest)$' --output-on-failure`
+  (from build/tests) → test-20-green.log, EXIT=0 (2/2 passed)
+- `ZENE_GUI_PROOF_DIR=.../logs/proof-shots2 QT_QPA_PLATFORM=offscreen
+  ./build/tests/MainWindowTest closeWithAutosaveDisabledAcceptsAndCleansUpTheRecoveryFile`
+  → test-21-proof.log, EXIT=0; screenshot
+  `proof-shots2/close-autosave-disabled-before-close.png` sha256
+  `07b5876c734855e9a7a2837c90c77c6e025c4921c2dad2239fa0b81d63d5bba8`
+  (identical to the first capture; viewed this session)
+- 4b: `git diff HEAD~1 -- src/gui/MainWindow.cpp > .../logs/fix.patch`
+  (DIFF_EXIT=0; byte-identical to the patch already in the log folder,
+  verified with diff, DIFF_EXIT=0) → `git apply -R .../logs/fix.patch`
+  (REVERT_EXIT=0) → `cmake --build build --target zene MainWindowTest -j4`
+  (build-21-reverted.log, EXIT=0) → `ctest -R '^MainWindowTest$'
+  --output-on-failure` from build/tests (test-22-reverted-red.log,
+  **EXIT=8**: `FAIL! ... '!QFileInfo::exists(recoveryFile)' returned FALSE`
+  at MainWindowTest.cpp:223, Totals: 17 passed, 1 failed) →
+  `git apply .../logs/fix.patch` (APPLY_EXIT=0, working tree clean again) →
+  `cmake --build build --target zene MainWindowTest NewProjectPromptTest -j4`
+  (build-22-restored.log, EXIT=0) → `ctest -R
+  '^(MainWindowTest|NewProjectPromptTest)$' --output-on-failure` from
+  build/tests (test-23-restored-green.log, EXIT=0, 2/2 passed)
+- `python3 .../feature_check.py <worktree>` → gates-20.log, **EXIT=0**,
+  RESULT: PASS (all eight checks PASS)
+
 ## Self-check
 
 - **Regression test FAILS reverted / PASSES restored?** Yes, proven twice:
@@ -167,6 +200,9 @@ Final state (after an include-order tidy in the test, no logic change):
   assertion) and the 4b revert run (test-8-reverted-red.log, EXIT=8, same
   single FAIL, Totals 17 passed/1 failed); restored GREEN
   (test-9-restored-green.log EXIT=0, test-11-final-green.log EXIT=0).
+  Re-proven fresh in the second session: test-22-reverted-red.log EXIT=8
+  (same single FAIL at MainWindowTest.cpp:223), test-23-restored-green.log
+  EXIT=0.
 - **Deterministic, no timing/sleeps/races?** Yes. Synchronous setup
   (fresh unmodified project verified via `!isModified()`, planted recovery
   file verified to exist), then one synchronous `QWidget::close()`. The only
