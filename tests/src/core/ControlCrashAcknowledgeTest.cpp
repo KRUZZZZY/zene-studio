@@ -36,6 +36,18 @@
 // The command is the seam, so the claim is made through it: the same path a
 // client takes, with the engine up (the command is engine-gated) and the
 // reporter installed over a temporary working directory.
+//
+// The ARM PAIR's `directory` argument is measured here too (cluster new-p17-1),
+// because this is the crash reporter's control-command binary: engine up, the
+// command driven through the registry. (The ENGINE half of the pair -
+// install()/uninstall() and a real SIGSEGV - is tests/src/core/
+// CrashReporterArmTest.cpp.) `crash.enable` refuses to MOVE the reporter, since
+// crash.disable's recorded inverse takes no directory and could never move it
+// back - but the remembered directory is absolute and a caller standing in it
+// may name it ".": ONE directory, two spellings. A check that only cleaned the
+// paths refused that call as a move it is not. The cases below pin the accepted
+// call, the move that must STILL be refused (naming a different directory
+// relatively), and the no-argument re-arm.
 
 #include "CrashReporter.h"
 #include "ControlRegistry.h"
@@ -45,10 +57,40 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QTemporaryDir>
 
 #ifndef Q_OS_WIN
 #include <unistd.h>
+
+namespace
+{
+
+/*! Stands the process in \a directory for one case: a relative `directory`
+ *  argument is resolved against the process's working directory, which is the
+ *  whole point of the regression. The previous directory is put back on the way
+ *  out, before the temporary it points into can be removed. */
+class InDirectory
+{
+public:
+	explicit InDirectory(const QString& directory)
+		: m_previous(QDir::currentPath()), m_moved(QDir::setCurrent(directory))
+	{
+	}
+
+	~InDirectory() { QDir::setCurrent(m_previous); }
+
+	InDirectory(const InDirectory&) = delete;
+	InDirectory& operator=(const InDirectory&) = delete;
+
+	bool moved() const { return m_moved; }
+
+private:
+	QString m_previous;
+	bool m_moved;
+};
+
+} // namespace
 #endif
 
 class ControlCrashAcknowledgeTest : public QObject
@@ -194,6 +236,104 @@ private slots:
 		QVERIFY2(listed.ok, qPrintable(listed.errorMessage));
 		QCOMPARE(listed.result.value(QStringLiteral("report_count")).toInt(), 1);
 		QCOMPARE(listed.result.value(QStringLiteral("offered")).toBool(), false);
+	}
+
+	// -----------------------------------------------------------------------
+	// THE REGRESSION (cluster new-p17-1): after a disarm, naming the remembered
+	// directory "." while the process stands in it must ARM the reporter, not
+	// refuse the move. What is remembered afterwards is the ABSOLUTE directory,
+	// so the recorded inverse does not depend on where a later call stands.
+	// -----------------------------------------------------------------------
+	void enable_accepts_relative_directory_naming_the_remembered_root()
+	{
+		lmms::Engine::init(true);
+		m_engineStarted = true;
+		lmms::ControlRegistry::setReady(true);
+
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		const QString root = QDir::cleanPath(dir.path());
+		QVERIFY2(lmms::crashreporter::install(dir.path().toStdString()),
+			"the reporter must arm over the temporary working directory");
+		// The state crash.disable leaves: disarmed, the directory remembered.
+		QVERIFY2(lmms::crashreporter::uninstall(), "the arm before the call must have taken");
+
+		{
+			InDirectory here(root);
+			QVERIFY2(here.moved(), "could not stand in the remembered report directory");
+			const lmms::ControlResult result = lmms::ControlRegistry::instance()->invoke(
+				QStringLiteral("crash.enable"),
+				QJsonObject{{QStringLiteral("directory"), QStringLiteral(".")}});
+			QVERIFY2(result.ok, qPrintable(result.errorMessage));
+			QVERIFY2(lmms::crashreporter::handlersArmed(),
+				"the command reported success, so the kernel's dispositions must name the handler");
+			QCOMPARE(QString::fromStdString(lmms::crashreporter::reportDirectory()), root);
+			QCOMPARE(result.result.value(QStringLiteral("report_directory")).toString(),
+				root + QStringLiteral("/%1").arg(QString::fromUtf8(lmms::crashreporter::kReportDirName)));
+		}
+	}
+
+	// -----------------------------------------------------------------------
+	// The negative control: a RELATIVE directory that names a different
+	// directory is still a move, and a move is still refused. Without this the
+	// fix could pass by accepting any directory at all.
+	// -----------------------------------------------------------------------
+	void enable_still_refuses_a_different_relative_directory()
+	{
+		lmms::Engine::init(true);
+		m_engineStarted = true;
+		lmms::ControlRegistry::setReady(true);
+
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		const QString root = QDir::cleanPath(dir.path());
+		QVERIFY2(QDir().mkpath(root + QStringLiteral("/second-report-dir")),
+			"could not create the second report directory");
+		QVERIFY(lmms::crashreporter::install(dir.path().toStdString()));
+		QVERIFY(lmms::crashreporter::uninstall());
+
+		{
+			InDirectory here(root);
+			QVERIFY2(here.moved(), "could not stand in the remembered report directory");
+			const lmms::ControlResult result = lmms::ControlRegistry::instance()->invoke(
+				QStringLiteral("crash.enable"),
+				QJsonObject{{QStringLiteral("directory"), QStringLiteral("second-report-dir")}});
+			// A typed refusal is a failed result, so this one comparison covers
+			// both "it failed" and "it failed for the move".
+			QCOMPARE(result.errorKind, lmms::ControlErrorKind::Refused);
+			QVERIFY2(result.errorMessage.contains(QStringLiteral("cannot move it"))
+					&& result.errorMessage.contains(root),
+				qPrintable(result.errorMessage));
+			QVERIFY2(!lmms::crashreporter::handlersArmed(),
+				"a refused arm must not arm the reporter");
+			QVERIFY2(!lmms::crashreporter::isInstalled(),
+				"a refused arm must not install the reporter");
+			QCOMPARE(QString::fromStdString(lmms::crashreporter::reportDirectory()), root);
+		}
+	}
+
+	// -----------------------------------------------------------------------
+	// The normal path, beside the one that was broken: with no arguments the
+	// command still arms the directory the reporter remembers.
+	// -----------------------------------------------------------------------
+	void enable_without_arguments_arms_the_remembered_directory()
+	{
+		lmms::Engine::init(true);
+		m_engineStarted = true;
+		lmms::ControlRegistry::setReady(true);
+
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(lmms::crashreporter::install(dir.path().toStdString()));
+		QVERIFY(lmms::crashreporter::uninstall());
+
+		const lmms::ControlResult result =
+			lmms::ControlRegistry::instance()->invoke(QStringLiteral("crash.enable"));
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QVERIFY2(lmms::crashreporter::handlersArmed(),
+			"the command reported success, so the kernel's dispositions must name the handler");
+		QCOMPARE(QString::fromStdString(lmms::crashreporter::reportDirectory()),
+			QDir::cleanPath(dir.path()));
 	}
 #endif // Q_OS_WIN
 
