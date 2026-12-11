@@ -92,6 +92,8 @@ LOGS = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-351.r1/logs`
 | Rebuild `zene` with fix reapplied | `cmake --build build --target zene -j4 > LOGS/build-9.log 2>&1` | 0 |
 | Gates, first run (new test still untracked, so the `git ls-files` recipe in `tests/all-sources.txt` did not derive it) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOGS/gate-1.log 2>&1` | 1 |
 | Gates, after `git add` of the new test | same command, `> LOGS/gate-2.log 2>&1` | 0 |
+| Gates, rerun after committing (7 files incl. this report) | same command, `> LOGS/gate-3.log 2>&1` | 0 |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-351 > LOGS/submit-1.log 2>&1` | 0 (`RESULT: PASS - submit`; its ASK items are answered in Self-check above) |
 
 RED failing assertion (`test-1.log`, and again in `test-4.log` with the fix
 reverted), while the song/ghost control slot passed:
@@ -119,6 +121,34 @@ files); `RESULT: PASS`, EXIT=0.
 
 ## Self-check
 
+- Regression test catches the bug: with the product fix reverted
+  (`git apply -R fix.patch`, rebuilt) the test fails — `test-4.log`, EXIT=8,
+  `shouldPersist() returned FALSE` in
+  `TrackLooksPatternStoreTest::aPatternStoreTracksIconIsSaved`; with the fix
+  applied (rebuilt) it passes — `test-5.log`, EXIT=0. Same pair originally:
+  RED `test-1.log` EXIT=8, GREEN `test-2.log` EXIT=0.
+- Deterministic: the test drives the public `TrackLooks::setIcon` /
+  `shouldPersist` / `save` / `load` seam directly against the in-memory
+  Engine containers and a `QDomDocument`; track creation is synchronous.
+  No wall-clock timing, `qWait`, sleeps, timers, threads or network; the only
+  inputs are the fixed icon names (`"drums"`, `"guitar"`, `"ghost-icon"`) and
+  a ghost id derived as highest live id + 100000.
+- Cause and completeness: the only callers of the old `songHasTrack` were
+  `shouldPersist()` and `save()` in the same file, and both now go through
+  `trackExists` (TrackLooks.cpp:82 and :92), so the existence check and the
+  save walk cannot disagree. Siblings examined: `TrackKeyNames` (already
+  pattern-store aware; the model for this fix), `TrackVersions` and
+  `TrackSpacers` (same Song-only pattern — see Other findings, left for a
+  follow-up with its own evidence). The display caller
+  (`TrackIcons.cpp:62` via `TrackLabelButton`) and `load()` needed no change.
+- No collateral damage: no limit was added — the existence check only widened
+  from one container to both, and still excludes ids in neither (ghost slot
+  of the new test). `load()` and the file format are untouched, so old
+  projects load and re-save as before; `CustomAccessTest` (song-track icon
+  save/load round trip, no-icon project writes no `<track-looks>`) passes in
+  the family run.
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable — verdict is FIXED
+  on this branch, per the RED run above.
 - Realtime: the changed code runs only inside `shouldPersist()`/`save()`
   (project save, UI thread). No allocation, lock, log or Qt call was added to
   any audio-thread path; `findTrackById` over the pattern store is the same
