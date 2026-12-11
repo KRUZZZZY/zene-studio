@@ -272,6 +272,60 @@ private slots:
 		QCOMPARE(memberClip->startPosition().getTicks(), memberStart);
 	}
 
+	/*! The anchor's destination is schema-bounded, but a peer clip the lock drags
+	 *  with it is not: a peer starting before the anchor, moved by the anchor's
+	 *  delta, can be pushed before tick 0. The whole lock must refuse BEFORE any
+	 *  clip moves (the same preflight vca.edit_trim already does for its edges),
+	 *  and a peer landing exactly on tick 0 is in range and still moves.
+	 */
+	void aLockedMoveThatWouldPushAPeerBeforeTheSongStartWritesNothing()
+	{
+		clearGroups();
+		const QString first = addTrack(QStringLiteral("instrument"));
+		const QString second = addTrack(QStringLiteral("instrument"));
+		QVERIFY(!first.isEmpty() && !second.isEmpty());
+		const QString anchor = addClip(first, 100, 500);
+		const QString peer = addClip(second, 0, 500);
+		QVERIFY(!anchor.isEmpty() && !peer.isEmpty());
+		const QString group = createGroup(QStringLiteral("BeforeStart"));
+		for (const QString& track : {first, second})
+		{
+			QVERIFY(run(QStringLiteral("vca.track_add"),
+				{{QStringLiteral("group"), group}, {QStringLiteral("track"), track}}).ok);
+		}
+
+		// Moving the anchor to tick 0 is a delta of -100: the peer at tick 0
+		// would land at -100. Refused, typed, and nothing moved.
+		const ControlResult refused = run(QStringLiteral("vca.edit_move"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("clip"), anchor},
+				{QStringLiteral("position"), 0}});
+		QVERIFY2(!refused.ok, "a locked move pushed a peer before the song start");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("before the song start")),
+			qPrintable(refused.errorMessage));
+		QCOMPARE(clipPosition(anchor), 100);
+		QCOMPARE(clipPosition(peer), 0);
+
+		// Boundary: a peer landing exactly on tick 0 is in range. Put the peer
+		// at tick 50 (the shape a loaded project can carry) and move the anchor
+		// by -50: both move, the peer stops exactly at the song start.
+		Clip* peerClip = clipOf(peer);
+		QVERIFY(peerClip != nullptr);
+		peerClip->movePosition(TimePos(50));
+		const ControlResult moved = run(QStringLiteral("vca.edit_move"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("clip"), anchor},
+				{QStringLiteral("position"), 50}});
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(moved.result.value(QStringLiteral("moved_count")).toInt(), 2);
+		QCOMPARE(clipPosition(anchor), 50);
+		QCOMPARE(clipPosition(peer), 0);
+		evidence(QStringLiteral("locked_move_before_start_refused=1 anchor_untouched=100 "
+			"peer_untouched=0 boundary_peer_at_0=1 moved=2"));
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(clipPosition(anchor), 100);
+		QCOMPARE(clipPosition(peer), 50);
+	}
+
 	// -- 2. the engine half: the edit set and the lock in the mixer element --
 
 	//! The ENTITY half of the feature, exercised directly: a group's
