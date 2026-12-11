@@ -64,52 +64,87 @@ weakened; the expectation changed because the behaviour intentionally changed.
 
 ## Commands and EXIT codes
 
-Run dir: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-244.r1/logs`.
+Round-1 run dir: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-244.r1/logs`.
+Round-2 run dir: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-244.r2/logs`.
 Worktree: `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-244`.
+Product fix commit: `4acbf4a17b`; round 2 re-verified it unchanged (only the proof
+manifest was rejected, for a non-schema `top_note` field) and re-ran the reversal
+proof against the committed fix.
+
+Round 1 (initial RED/GREEN, sibling update, first 4b pair):
 
 ```
-$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <run>/build-1.log 2>&1
+$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <r1>/build-1.log 2>&1
 EXIT=0
-$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <run>/test-1-red.log 2>&1
+$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <r1>/test-1-red.log 2>&1
 EXIT=8
   FAIL missingWaveformResetsToDefault / malformedWaveformResetsToDefault /
        nonFiniteWaveformResetsToDefault / missingWaveformResetsOnlyItsOwnWave
   PASS validWaveformLoadsExactly (+ the 4 pre-existing handoff cases)
-$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <run>/build-2-green.log 2>&1
+$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <r1>/build-2-green.log 2>&1
 EXIT=0
-$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <run>/test-2-green.log 2>&1
+$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <r1>/test-2-green.log 2>&1
 EXIT=0
-$ (cd build/tests && ctest -R "Xpressive|Waveform|GraphWaveform|ExprSynth|PluginPortsMigration" --output-on-failure) > <run>/test-3-family.log 2>&1
+$ (cd build/tests && ctest -R "Xpressive|Waveform|GraphWaveform|ExprSynth|PluginPortsMigration" --output-on-failure) > <r1>/test-3-family.log 2>&1
 EXIT=8        (10 of 12 "Not Run": those binaries were never built in this worktree;
                not a regression — see below)
-$ cmake --build build --target WaveformDataTest GraphWaveformLoadTest xpressive -j4 > <run>/build-3-siblings.log 2>&1
+$ cmake --build build --target WaveformDataTest GraphWaveformLoadTest xpressive -j4 > <r1>/build-3-siblings.log 2>&1
 EXIT=0
-$ (cd build/tests && ctest -R "WaveformDataTest|GraphWaveformLoadTest" --output-on-failure) > <run>/test-4-siblings.log 2>&1
+$ (cd build/tests && ctest -R "WaveformDataTest|GraphWaveformLoadTest" --output-on-failure) > <r1>/test-4-siblings.log 2>&1
 EXIT=8        (GraphWaveformLoadTest::xpressiveWaves(*): 11 rows expected keep-current;
                WaveformDataTest passed)
-$ cmake --build build --target GraphWaveformLoadTest -j4 > <run>/build-4-gwlt.log 2>&1     (after the subject flag flip)
+$ cmake --build build --target GraphWaveformLoadTest -j4 > <r1>/build-4-gwlt.log 2>&1     (after the subject flag flip)
 EXIT=0
-$ (cd build/tests && ctest -R GraphWaveformLoadTest --output-on-failure) > <run>/test-5-gwlt.log 2>&1
+$ (cd build/tests && ctest -R GraphWaveformLoadTest --output-on-failure) > <r1>/test-5-gwlt.log 2>&1
 EXIT=0        (all 11 xpressive damage rows + bundledPresetsRoundTripExactly pass)
-$ git diff -- plugins/Xpressive/Xpressive.cpp > <run>/fix.patch
+$ git diff -- plugins/Xpressive/Xpressive.cpp > <r1>/fix.patch
 EXIT=0
-$ git apply -R <run>/fix.patch
+$ git apply -R <r1>/fix.patch
 EXIT=0
-$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <run>/build-5-4bred.log 2>&1
+$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <r1>/build-5-4bred.log 2>&1
 EXIT=0
-$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <run>/test-6-4bred.log 2>&1
+$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <r1>/test-6-4bred.log 2>&1
 EXIT=8        (4b red: the test fails without the product fix)
-$ git apply <run>/fix.patch
+$ git apply <r1>/fix.patch
 EXIT=0
-$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <run>/build-6-4bgreen.log 2>&1
+$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <r1>/build-6-4bgreen.log 2>&1
 EXIT=0
-$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <run>/test-7-4bgreen.log 2>&1
+$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <r1>/test-7-4bgreen.log 2>&1
 EXIT=0        (4b green: passes with the fix)
-$ cmake --build build --target zene -j4 > <run>/build-7-zene.log 2>&1
+$ cmake --build build --target zene -j4 > <r1>/build-7-zene.log 2>&1
 EXIT=0
-$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <run>/feature-check-1.log 2>&1
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <r1>/feature-check-1.log 2>&1
 EXIT=0        (RESULT: PASS — fork-sources, all-sources-reproduce, no-upstream-regression,
                check-namespace, no-tautology, doc-figures, complexity, file-length)
+```
+
+Round 2 (re-verify the committed fix; `<r2>` = the r2 run dir):
+
+```
+$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <r2>/build-1.log 2>&1
+EXIT=0
+$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <r2>/test-1-green.log 2>&1
+EXIT=0
+$ git diff 4acbf4a17b^ 4acbf4a17b -- plugins/Xpressive/Xpressive.cpp > <r2>/fix.patch
+EXIT=0
+$ git apply -R <r2>/fix.patch
+EXIT=0
+$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <r2>/build-2-red.log 2>&1
+EXIT=0
+$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <r2>/test-2-red.log 2>&1
+EXIT=8        (same 4 waveform FAILs as round 1; control + pre-existing cases pass)
+$ git apply <r2>/fix.patch
+EXIT=0
+$ cmake --build build --target XpressiveExpressionHandoffTest -j4 > <r2>/build-3-green.log 2>&1
+EXIT=0
+$ (cd build/tests && ctest -R XpressiveExpressionHandoffTest --output-on-failure) > <r2>/test-3-green.log 2>&1
+EXIT=0
+$ cmake --build build --target zene -j4 > <r2>/build-4-zene.log 2>&1
+EXIT=0
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <r2>/feature-check-1.log 2>&1
+EXIT=0        (RESULT: PASS)
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> new-p15-244 > <r2>/submit-check-1.log 2>&1
+EXIT=0        (RESULT: PASS - submit; see the Self-check answers below)
 ```
 
 ## Self-check
@@ -118,9 +153,10 @@ EXIT=0        (RESULT: PASS — fork-sources, all-sources-reproduce, no-upstream
   (`plugins/Xpressive/Xpressive.cpp:239-275`, `src/core/WaveformData.cpp:123-130`,
   `src/core/AutomatableModel.cpp:456-459`).
 - Deterministic regression test fails without / passes with the fix: yes — RED
-  `test-1-red.log` EXIT=8 and the mechanical 4b pair (`test-6-4bred.log` EXIT=8,
-  `test-7-4bgreen.log` EXIT=0). No timing, sleeps, threads or races: every step is a
-  synchronous `loadSettings` call with fixed in-memory XML.
+  `test-1-red.log` (r1) EXIT=8 and the mechanical 4b pairs (`test-6-4bred.log` EXIT=8 /
+  `test-7-4bgreen.log` EXIT=0 in r1; `test-2-red.log` EXIT=8 / `test-3-green.log`
+  EXIT=0 in r2, re-run against the committed fix). No timing, sleeps, threads or
+  races: every step is a synchronous `loadSettings` call with fixed in-memory XML.
 - Fix at the cause, siblings checked: the reset is at the Xpressive call site, per
   wave graph; `validWaveformLoadsExactly` proves the Ok path is untouched. All
   `waveform::loadGraph` callers were inspected — DynamicsProcessor already resets
@@ -128,8 +164,9 @@ EXIT=0        (RESULT: PASS — fork-sources, all-sources-reproduce, no-upstream
   (below), not changed here.
 - No collateral damage: saved format unchanged; valid payloads load bit-exactly;
   bundled presets still round-trip (`bundledPresetsRoundTripExactly` passes in
-  `test-5-gwlt.log`); diagnostics unchanged (malformed payloads still report once,
-  absent/empty still silent — both asserted by `GraphWaveformLoadTest`).
+  `test-5-gwlt.log`, r1); diagnostics unchanged (malformed payloads still report once,
+  absent/empty still silent — both asserted by `GraphWaveformLoadTest`). The fix
+  adds no limit or check, so no legitimate caller is rejected.
 - Realtime/undo/commands: `loadSettings` runs on the main thread; nothing new on the
   audio thread; no allocation/lock/log added there; no control command added; undo
   untouched (a journal restore of a checkpoint whose waveform was valid still loads
@@ -140,7 +177,10 @@ EXIT=0        (RESULT: PASS — fork-sources, all-sources-reproduce, no-upstream
 - Registration and gates: both edited test files were already registered in
   `tests/fork-sources.txt` and the product file in
   `tests/upstream-modifications.txt`; `feature_check.py` reports RESULT: PASS
-  (`feature-check-1.log`, EXIT=0), including complexity and file-length (no new item).
+  (`feature-check-1.log` in both r1 and r2, EXIT=0), including complexity and
+  file-length (no new item). `submit_check.py` (r2 `submit-check-1.log`, EXIT=0)
+  reports RESULT: PASS with no FAIL; the five ASK items are answered by the bullets
+  above (the ALREADY-FIXED/FALSE-POSITIVE item does not apply — verdict is FIXED).
 
 ## Other findings
 
