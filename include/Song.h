@@ -231,16 +231,19 @@ public:
 		return m_nLoadingTrack;
 	}
 
-	inline int getMilliseconds() const
+	inline qint64 getMilliseconds() const
 	{
 		return getMilliseconds(m_playMode);
 	}
 
 	//! Returns the elapsed milliseconds since the start of the song
 	//! This function attempts to give the correct value even despite mid-song tempo changes
-	inline int getMilliseconds(PlayMode playMode) const
+	//! The value is qint64 (new-p10-467): the Timeline's elapsed seconds is a double and a seek can
+	//! land past INT_MAX ms (~24.8 days) long before the tick range ends, so a 32-bit return wrapped
+	//! to negative times in every readout that formats it.
+	inline qint64 getMilliseconds(PlayMode playMode) const
 	{
-		return 1000 * getTimeline(playMode).getElapsedSeconds();
+		return static_cast<qint64>(1000.0 * getTimeline(playMode).getElapsedSeconds());
 	}
 
 	inline int getBars() const
