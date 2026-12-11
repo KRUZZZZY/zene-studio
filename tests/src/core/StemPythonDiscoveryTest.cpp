@@ -51,6 +51,7 @@
 #include <QTemporaryDir>
 
 #include "SampleBuffer.h"
+#include "SampleFrame.h"
 #include "StemSeparation/ExternalProcessStemSeparator.h"
 #include "StemSeparation/StemTypes.h"
 
@@ -119,6 +120,30 @@ QString findPython()
 		}
 	}
 	return QString();
+}
+
+//! A StemSet as a successful run leaves it: four non-null buffers (cluster new-p23-93).
+StemSet staleStemSet(std::size_t frames)
+{
+	StemSet stems;
+	const std::vector<SampleFrame> data(frames, SampleFrame(0.5f, -0.5f));
+	for (auto& stem : stems)
+	{
+		stem = std::make_shared<const SampleBuffer>(data, StemModelSampleRate);
+	}
+	return stems;
+}
+
+//! Fails the calling test when @a stems still holds an entry (cluster new-p23-93).
+void verifyNoStemsRemain(const StemSet& stems, const QString& context)
+{
+	for (int s = 0; s < NumStems; ++s)
+	{
+		QVERIFY2(stems[static_cast<std::size_t>(s)] == nullptr,
+			qPrintable(context + QStringLiteral(": the ")
+				+ QLatin1String(stemName(static_cast<Stem>(s)))
+				+ QStringLiteral(" buffer of the previous run survived")));
+	}
 }
 
 /*! Writes a sitecustomize.py into @a dir that appends one line to @a marker on
@@ -296,6 +321,44 @@ private slots:
 			"separate() must resolve the interpreter it deferred from the constructor");
 		QVERIFY2(!error.isEmpty(),
 			"a separation that cannot start must report why");
+	}
+
+	/*! Bug (cluster new-p23-93): a separate() that does not succeed must not
+	 *  leave the caller's StemSet holding the stems of an earlier run. The
+	 *  backend's failure returns all happen before readStems() filled the set,
+	 *  so a reused StemSet showed those stems through a failed call. Neither
+	 *  case below starts a child process, so neither needs onnxruntime. */
+	void failedSeparatePublishesNoStaleStems()
+	{
+		// A model that is not there is refused before any child process starts.
+		{
+			ExternalProcessStemSeparator separator(QStringLiteral("/nonexistent/python3"),
+				QStringLiteral("/nonexistent/stem_split_cli.py"),
+				QStringLiteral("/nonexistent/model.onnx"));
+			StemSet stems = staleStemSet(64);
+			QString error;
+			const auto status = separator.separate(SampleBuffer(), StemModelSampleRate,
+				HTDemucsSegmentFrames, DefaultStemQuality, StemSeparator::ProgressFn(),
+				stems, error);
+			QVERIFY2(status == StemSeparator::Status::Failed, qPrintable(error));
+			QVERIFY2(!error.isEmpty(), "a refused separation must report why");
+			verifyNoStemsRemain(stems, QStringLiteral("missing model"));
+		}
+
+		// A rate the backend refuses, with the model present (the stub fixture).
+		{
+			ExternalProcessStemSeparator separator(QStringLiteral("/nonexistent/python3"),
+				QStringLiteral("/nonexistent/stem_split_cli.py"),
+				QStringLiteral(LMMS_TEST_DATA_DIR "/stub-4stem-linear.onnx"));
+			StemSet stems = staleStemSet(64);
+			QString error;
+			const auto status = separator.separate(SampleBuffer(), StemModelSampleRate / 2,
+				HTDemucsSegmentFrames, DefaultStemQuality, StemSeparator::ProgressFn(),
+				stems, error);
+			QVERIFY2(status == StemSeparator::Status::Failed, qPrintable(error));
+			QVERIFY2(error.contains(QStringLiteral("44100")), qPrintable(error));
+			verifyNoStemsRemain(stems, QStringLiteral("refused sample rate"));
+		}
 	}
 
 	/*! A slow failing candidate must not starve a later candidate that works.

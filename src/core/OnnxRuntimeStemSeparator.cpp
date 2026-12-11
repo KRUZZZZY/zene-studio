@@ -244,6 +244,10 @@ StemSeparator::Status OnnxRuntimeStemSeparator::separate(const SampleBuffer& mix
 	StemSet& out,
 	QString& error)
 {
+	// The caller may hand in the StemSet of an earlier run (StemSeparator.h). Only
+	// Success promises a full set, and every refusal below returns before the
+	// output is written, so nothing from that run may survive here.
+	out.fill(nullptr);
 	try
 	{
 		if (!StemModelStore::isModelPresent(m_modelPath, &error))
