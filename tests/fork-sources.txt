@@ -2782,6 +2782,7 @@ tests/src/gui/DrumRackPanelTest.cpp
 tests/src/gui/ExternalDeviceCardTest.cpp
 tests/src/plugins/AuParameterHandoffTest.cpp
 tests/stem-availability-docs-gate.py
+tests/src/core/AafImportOverflowTest.cpp
 tests/src/core/AafImportTest.cpp
 tests/src/core/AbletonLinkAllocatorTest.cpp
 tests/src/core/AbletonLinkContextStopTest.cpp
@@ -2930,6 +2931,7 @@ tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
+tests/src/core/FrozenTakeWindowBoundsTest.cpp
 tests/src/core/HardwareIoTest.cpp
 tests/src/core/HardwareOutputBusTest.cpp
 tests/src/core/HydrogenImportTest.cpp
@@ -2951,6 +2953,7 @@ tests/src/core/LadspaManagerTest.cpp
 tests/src/core/LadspaPortCountFixture.cpp
 tests/src/core/LibraryBrowserTest.cpp
 tests/src/core/LibraryProjectsTest.cpp
+tests/src/core/LibraryProjectsTestParts1.h
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/MidiWorkflowBindingsTest.cpp
 tests/src/core/PluginScanWorkerTest.cpp
@@ -2990,6 +2993,7 @@ tests/src/core/MidiCommandBindingsTest.cpp
 tests/src/core/MidiLearnTest.cpp
 tests/src/core/MidiLearnThreadTest.cpp
 tests/src/core/MidiSurfaceInputTest.cpp
+tests/src/core/MidiOutQueueProducersTest.cpp
 tests/src/core/MidiOutQueueTest.cpp
 tests/src/core/MidiProbabilityPersistenceTest.cpp
 tests/src/core/MidiEventToByteSeqTest.cpp
@@ -3081,6 +3085,7 @@ tests/src/core/RemotePluginShmFifoTest.cpp
 tests/src/core/RetroMidiRingTest.cpp
 tests/src/core/RetroTakeDefaultPathTest.cpp
 tests/src/core/ReversibilityContractTest.cpp
+tests/src/core/ReversibilityRecordBoundsTest.cpp
 tests/src/core/ReversibilityTestSupport.h
 tests/src/core/ReversibilityUndoDeviceTest.cpp
 tests/src/core/ReversibilityUndoTest.cpp
@@ -4410,3 +4415,12 @@ docs/qwen-fixes-2026-10/train-63-socket-shutdown-notice.md
 # refused before the recorder ring is consumed instead of landing an empty clip - this report; the
 # regression source is listed with the other session-record tests above.
 docs/qwen-fixes-2026-10/cluster-new-p15-29.md
+# cluster new-p12-110: the Hydrogen BOM regression report; its test file is registered above (cluster new-p10-224).
+docs/qwen-fixes-2026-10/cluster-new-p12-110.md
+# cluster new-p16-192: a parameter whose limits or value are NaN or infinite no longer has its
+# feedback byte rounded from a non-representable value - the regression test and its report (fork-NEW).
+tests/src/core/RemoteFeedbackRangeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-192.md
+# cluster new-p22-34: a crossfader position that is not a number is refused, not stored (std::clamp passes NaN through).
+tests/src/core/MixerCrossfaderPositionTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p22-34.md

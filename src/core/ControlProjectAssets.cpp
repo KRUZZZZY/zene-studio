@@ -194,11 +194,50 @@ using namespace projectassets;
 namespace
 {
 
-/*! Walks the document in order and records every reference. \a parentChain is
+/*! The inline-media half of the digest material (see digestOf), accumulated as
+ *  the document is walked. \a present is what keeps an EMPTY section out of the
+ *  material: a project that carries no inline media must digest byte for byte as
+ *  it did before inline content entered the digest. */
+struct EmbeddedMediaDigest
+{
+	QCryptographicHash hash{QCryptographicHash::Sha256};
+	bool present = false;
+
+	//! One line per element: its tag, the path it also stores (usually empty -
+	//! SampleClip::saveSettings writes `data` only for a clip with no `src`), and
+	//! the sha256 of the inline text. Hashing the text instead of holding it keeps
+	//! a project with many embedded samples from costing a second copy of every
+	//! sample; only a sha256 collision can make two different media share a line.
+	//! \a embedded is the answer the element already has (its inline attribute is
+	//! present, for an element that names no file, or fillReference's `embedded`
+	//! for a reference), so the walker keeps the branch count it had before.
+	void addIfEmbedded(const QDomElement& element, const AssetElement& spec, bool embedded)
+	{
+		if (!embedded) { return; }
+		const QString inlineText = element.attribute(QString::fromLatin1(spec.embedAttribute));
+		hash.addData(element.tagName().toUtf8());
+		hash.addData(QByteArrayLiteral("\t"));
+		hash.addData(element.attribute(QString::fromLatin1(spec.attribute)).toUtf8());
+		hash.addData(QByteArrayLiteral("\t"));
+		hash.addData(QCryptographicHash::hash(inlineText.toUtf8(), QCryptographicHash::Sha256).toHex());
+		hash.addData(QByteArrayLiteral("\n"));
+		present = true;
+	}
+
+	//! The section's sha256, or an empty string when the document carried no
+	//! inline media (which is what keeps the section out of the digest material).
+	QString hex() const
+	{
+		return present ? QString::fromLatin1(hash.result().toHex()) : QString();
+	}
+};
+
+/*! Walks the document in order and records every reference, and every element's
+ *  inline media in \a embedded. \a parentChain is
  *  the slash-joined chain of ancestor tags of the element being examined
  *  (empty for a direct child of the root). */
 void collectReferences(const QDomElement& parent, const QString& parentChain,
-	const QString& projectDir, ProjectAssetScan* out)
+	const QString& projectDir, ProjectAssetScan* out, EmbeddedMediaDigest* embedded)
 {
 	for (QDomElement element = parent.firstChildElement(); !element.isNull();
 		element = element.nextSiblingElement())
@@ -223,15 +262,20 @@ void collectReferences(const QDomElement& parent, const QString& parentChain,
 					&& element.hasAttribute(QString::fromLatin1(spec.embedAttribute)))
 				{
 					++out->embeddedCount;
+					embedded->addIfEmbedded(element, spec, true);
 				}
 				continue;
 			}
 			ProjectAssetReference ref;
 			fillReference(element, spec, out->references.size(), projectDir, &ref);
+			// A reference can name a file AND carry inline media (a hand-edited
+			// or legacy document). Its own digest line says only "embedded", so
+			// the inline bytes are added here too.
+			embedded->addIfEmbedded(element, spec, ref.embedded);
 			out->references.append(ref);
 		}
 		const QString chain = parentChain.isEmpty() ? tag : parentChain + QLatin1Char('/') + tag;
-		collectReferences(element, chain, projectDir, out);
+		collectReferences(element, chain, projectDir, out, embedded);
 	}
 }
 
@@ -245,7 +289,14 @@ void collectReferences(const QDomElement& parent, const QString& parentChain,
  *  are kept apart: a present-but-unhashed file (project.missing_assets hashes
  *  nothing, and project.hash_assets leaves an over-cap file unhashed) is not the
  *  same state as a missing one, and folding the two together made a project with
- *  its media on disk digest exactly like the same project with its media gone. */
+ *  its media on disk digest exactly like the same project with its media gone.
+ *
+ *  Inline media is content the reference lines cannot carry: `<sampleclip src="">`
+ *  names no file, so it is never a reference, and a reference that names a file AND
+ *  embeds media is answered by the single word "embedded". Two projects whose
+ *  embedded samples differ therefore digested the same. The project's inline media
+ *  is APPENDED as one section, and only when there is any, so a project without
+ *  inline media digests byte for byte as it did before. */
 QString projectassets::digestOf(const ProjectAssetScan& scan)
 {
 	QByteArray material;
@@ -259,6 +310,12 @@ QString projectassets::digestOf(const ProjectAssetScan& scan)
 		else if (ref.embedded) { material += "embedded"; }
 		else if (ref.exists) { material += "unhashed"; }
 		else { material += "missing"; }
+		material += '\n';
+	}
+	if (!scan.embeddedMediaSha256.isEmpty())
+	{
+		material += "embedded\t";
+		material += scan.embeddedMediaSha256.toUtf8();
 		material += '\n';
 	}
 	return QString::fromLatin1(QCryptographicHash::hash(material,
@@ -446,6 +503,7 @@ bool controlScanProjectAssets(const QString& projectPath, ProjectAssetScan* out,
 	out->format = format;
 	out->references.clear();
 	out->embeddedCount = 0;
+	out->embeddedMediaSha256.clear();
 	out->digest.clear();
 
 	const QString projectDir = QFileInfo(projectPath).absolutePath();
@@ -457,7 +515,9 @@ bool controlScanProjectAssets(const QString& projectPath, ProjectAssetScan* out,
 				.arg(projectPath));
 		return false;
 	}
-	collectReferences(root, QString(), projectDir, out);
+	EmbeddedMediaDigest embeddedMedia;
+	collectReferences(root, QString(), projectDir, out, &embeddedMedia);
+	out->embeddedMediaSha256 = embeddedMedia.hex();
 	if (out->references.size() > MaxProjectAssetReferences)
 	{
 		*error = ControlResult::failure(ControlErrorKind::Refused,

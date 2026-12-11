@@ -625,11 +625,16 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiSurfaceInputTest.cpp
 	src/core/MidiRetroCaptureTest.cpp
 	src/core/MidiOutQueueTest.cpp
+	# cluster new-p14-167-port: the output queue's two producers - the audio thread's notes and the main
+	# thread's patch change - both reach the consumer, driven through a test-only push hook.
+	src/core/MidiOutQueueProducersTest.cpp
 	# Q050-246: repeated 1/32-note output timing through an ALSA sequencer loopback (skips without ALSA).
 	src/core/MidiOutTimingTest.cpp
 	src/core/FrozenTakeHandoffTest.cpp
 	src/core/FrozenTakeRoundTwoTest.cpp
 	src/core/FreezeRegionRepairTest.cpp
+	# cluster new-p10-434: a frozen take's qint64 source window is cut or refused at Sample's int bounds, never wrapped.
+	src/core/FrozenTakeWindowBoundsTest.cpp
 	# Q050-124: a frozen mixer bus - capture, substitution, commands, undo, save/load, failures, allocation probe.
 	src/core/MixerBusFreezeTest.cpp
 	src/core/AudioBusPlayHandleQueueTest.cpp
@@ -815,6 +820,11 @@ src/core/ControlPathRulesTest.cpp
 	src/core/SampleClipRecordTeardownTest.cpp
 	src/core/RelativePathsTest.cpp
 	src/core/ReversibilityContractTest.cpp
+	# The record's BYTE bound where the newest record alone is bigger than the whole
+	# cap (cluster 5020): automation.clear over a clip whose points fill more than
+	# MaxTransactionBytes, split out of ReversibilityContractTest to keep that file
+	# under the file-length ratchet.
+	src/core/ReversibilityRecordBoundsTest.cpp
 	src/core/ReversibilityUndoTest.cpp
 	# The device half of the A16 undo proofs (plugin.bypass, plugin.unload and the
 	# device-state restore), split out of ReversibilityUndoTest to keep both files
@@ -945,6 +955,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MixerStripTest.cpp
 	# 0.5.0 L10: plugin.copy / chain.copy / plugin.ab, the plug-in organiser and folders.
 	src/core/DeviceCopyTest.cpp
+	# cluster new-p16-192: the control-change byte a remote-control page sends back for a parameter
+	# whose limits or value are not finite - ccValueOf() must not round a non-representable value.
+	src/core/RemoteFeedbackRangeTest.cpp
 	# The organiser, plug-in folder and preferred-format halves of DeviceCopyTest, split out to keep
 	# both files under the file-length ratchet.
 	src/core/DeviceOrganiserTest.cpp
@@ -1110,6 +1123,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ExternalMidiDeviceTest.cpp
 	# 0.5.0 L08 (Q050-231.1): mixer.masking_report - deterministic clashes and cut proposals over fixed tones, read only.
 	src/core/MixerMaskingReportTest.cpp
+	# cluster new-p22-34: a crossfader position that is not a number is refused, not stored (std::clamp passes NaN through).
+	src/core/MixerCrossfaderPositionTest.cpp
 	# cluster new-p12-59: finite trims and dim values cannot overflow the published gain.
 	src/core/ControlRoomTest.cpp
 	# cluster new-p14-29 (BUG 14): order_by_tracks refuses an index that names no channel, observed before the read.
@@ -1302,6 +1317,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/DawProjectDeflateImportTest.cpp
 	# 0.5.0 F4 (WF-038): AAF import through LibAAF; the fixture cases skip without the library
 	src/core/AafImportTest.cpp
+	# The AAF builder refuses placement arithmetic that overflows int64 (cluster new-p15-241)
+	src/core/AafImportOverflowTest.cpp
 	# 0.5.0 F5 (ED-054): the video track; the FFmpeg cases skip without the library
 	src/core/VideoTrackTest.cpp
 	# 0.5.0 L04 (Q050-180.1, Q050-139 folded in): several positioned video clips on the one video track - ids,
@@ -3369,6 +3386,21 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "SfzPlayerTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/abseil-cpp)
+	endif()
+
+	# cluster 5020: ReversibilityRecordBoundsTest compiles TripleOscillator's own sources
+	# into the test (the MpeSynthExpressionTest shape) and installs that instance on its
+	# track, so automation.clear runs on a real instrument's parameter on every platform -
+	# a Windows test host cannot load a plug-in module, and the module route would have to
+	# skip there.
+	if(LMMS_TEST_NAME STREQUAL "ReversibilityRecordBoundsTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator/TripleOscillator.cpp
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator/TripleOscillator.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator ${CMAKE_BINARY_DIR}/plugins/TripleOscillator)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			PLUGIN_NAME=tripleoscillator tripleoscillator_EXPORTS)
 	endif()
 
 	# Q050-103: the envelope and voice-reuse test renders through the build's audiofileprocessor module.

@@ -57,6 +57,30 @@
 
 using namespace modtest;
 
+namespace
+{
+
+//! The project block a track route loads from (cluster new-p23-178): one named
+//! route whose 'track' is \a track, everything else well formed.
+QDomElement aTrackRouteDocument(QDomDocument& doc, const QString& track)
+{
+	QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+	doc.appendChild(root);
+	QDomElement block = doc.createElement(QStringLiteral("modulator"));
+	block.setAttribute(QStringLiteral("name"), QStringLiteral("Bound"));
+	block.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+	block.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+	QDomElement route = doc.createElement(QStringLiteral("route"));
+	route.setAttribute(QStringLiteral("parameter"), QStringLiteral("Gain"));
+	route.setAttribute(QStringLiteral("depth"), QStringLiteral("0.5"));
+	route.setAttribute(QStringLiteral("track"), track);
+	block.appendChild(route);
+	root.appendChild(block);
+	return root;
+}
+
+} // namespace
+
 
 class ModulationLayerTest : public QObject
 {
@@ -673,6 +697,30 @@ private slots:
 		root.appendChild(bad);
 		QCOMPARE(layer.loadSettings(root), false);
 		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! Cluster new-p23-178: a named route whose 'track' is present and is not a
+	//! number is a corrupt block, not track 0. The checked intAttribute in
+	//! readRoute is what refuses it: an unchecked toInt() read "bad" as 0,
+	//! std::max(-1, 0) kept it, and the route silently followed track 0.
+	void aMalformedTrackAttributeIsRefused()
+	{
+		QDomDocument doc;
+		ModulationLayer layer;
+		QCOMPARE(layer.loadSettings(aTrackRouteDocument(doc, QStringLiteral("bad"))), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! The other side of that check: a numeric 'track' is kept exactly as
+	//! authored, so the checked parse never refuses a legitimate track route.
+	void aNumericTrackAttributeKeepsItsTrack()
+	{
+		QDomDocument doc;
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(aTrackRouteDocument(doc, QStringLiteral("3"))));
+		QCOMPARE(layer.modulatorCount(), 1);
+		QCOMPARE(layer.modulator(0)->routeCount(), 1);
+		QCOMPARE(layer.modulator(0)->routes.front().track, 3);
 	}
 
 	//! An absent route address keeps its documented default (channel, chain and

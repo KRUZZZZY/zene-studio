@@ -197,10 +197,11 @@ private slots:
 
 
 protected:
-	/*! Q050-277: the off-audio output (MidiClock's capture sender). It does NOT touch m_outQueue - that queue is
-	 *  single-producer and its producer is the audio thread - but pushes into m_nonAudioQueue, whose one producer is
-	 *  whoever holds MidiClient's off-audio mutex, and wakes the sequencer thread, which drains both queues: one
-	 *  consumer merges track MIDI and capture clock. False when that queue is full. */
+	/*! Q050-277: the off-audio output (MidiClock's capture sender). It does NOT touch m_outQueue but pushes into
+	 *  m_nonAudioQueue, whose one producer is whoever holds MidiClient's off-audio mutex, and wakes the sequencer
+	 *  thread, which drains both queues: one consumer merges track MIDI and capture clock. A queue of its own keeps
+	 *  the audio path's room for notes and its own refusal count (nonAudioQueueOverflowCount()). False when that
+	 *  queue is full. */
 	bool processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port ) override;
 
 private:
@@ -240,6 +241,8 @@ private:
 #endif
 
 	int m_queueID;
+	//! The audio path's output queue. Its producers are the render thread (notes) and the main thread (a patch
+	//! change, MidiPort::sendOutputPatch), so it is multi-producer: see include/MidiOutQueue.h.
 	MidiOutQueue m_outQueue;
 	//! Q050-277: what processNonAudioOutEvent() hands the sequencer thread (one producer: MidiClient's off-audio mutex).
 	MidiOutQueue m_nonAudioQueue;

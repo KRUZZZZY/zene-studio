@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 #include <hiir/PolyphaseIir2Designer.h>
 
@@ -45,13 +46,33 @@ inline constexpr int HIIR_DEFAULT_MAX_COEFS = 8;
 namespace lmms
 {
 
+namespace oversampling_detail
+{
+
+//! hiir's designer accepts a transition bandwidth in ]0 ; 0.5[ only.
+inline constexpr float MinTransition = 0.001f;
+inline constexpr float MaxTransition = 0.5f - MinTransition;
+
+inline bool validSampleRate(float sampleRate) { return std::isfinite(sampleRate) && sampleRate > 0.f; }
+inline bool validPassband(float passband) { return std::isfinite(passband) && passband > 0.f; }
+
+//! Transition bandwidth for the first stage, constrained to the designer's valid range.
+//! A passband at or above Nyquist leaves no transition band, so it is clamped to the narrowest one.
+inline float firstStageTransition(float passband, float sampleRate)
+{
+	const double bw = 0.5 - static_cast<double>(passband) / static_cast<double>(sampleRate);
+	return static_cast<float>(std::clamp(bw, static_cast<double>(MinTransition), static_cast<double>(MaxTransition)));
+}
+
+} // namespace oversampling_detail
+
 template<int MaxStages, int MaxCoefs = 8>
 class Upsampler
 {
 public:
 	void reset()
 	{
-		float bw = 0.5f - m_passband / m_sampleRate;
+		float bw = oversampling_detail::firstStageTransition(m_passband, m_sampleRate);
 
 		// Stage 1
 		double coefsFirst[s_firstCoefCount];
@@ -81,6 +102,7 @@ public:
 	void setup(int stages, float sampleRate, float passband = HIIR_DEFAULT_PASSBAND)
 	{
 		if (stages < 0 || stages > MaxStages) { return; }
+		if (!oversampling_detail::validSampleRate(sampleRate) || !oversampling_detail::validPassband(passband)) { return; }
 		m_stages = stages;
 		m_sampleRate = sampleRate;
 		m_passband = passband;
@@ -128,8 +150,18 @@ public:
 		m_stages = stages;
 		reset();
 	}
-	void setSampleRate(float sampleRate) { m_sampleRate = sampleRate; reset(); }
-	void setPassband(float passband) { m_passband = passband; reset(); }
+	void setSampleRate(float sampleRate)
+	{
+		if (!oversampling_detail::validSampleRate(sampleRate)) { return; }
+		m_sampleRate = sampleRate;
+		reset();
+	}
+	void setPassband(float passband)
+	{
+		if (!oversampling_detail::validPassband(passband)) { return; }
+		m_passband = passband;
+		reset();
+	}
 
 private:
 	static constexpr int s_firstCoefCount = MaxCoefs;
@@ -157,7 +189,7 @@ class Downsampler
 public:
 	void reset()
 	{
-		float bw = 0.5f - m_passband / m_sampleRate;
+		float bw = oversampling_detail::firstStageTransition(m_passband, m_sampleRate);
 
 		// Stage 1
 		double coefsFirst[s_firstCoefCount];
@@ -187,6 +219,7 @@ public:
 	void setup(int stages, float sampleRate, float passband = HIIR_DEFAULT_PASSBAND)
 	{
 		if (stages < 0 || stages > MaxStages) { return; }
+		if (!oversampling_detail::validSampleRate(sampleRate) || !oversampling_detail::validPassband(passband)) { return; }
 		m_stages = stages;
 		m_sampleRate = sampleRate;
 		m_passband = passband;
@@ -230,8 +263,18 @@ public:
 		m_stages = stages;
 		reset();
 	}
-	void setSampleRate(float sampleRate) { m_sampleRate = sampleRate; reset(); }
-	void setPassband(float passband) { m_passband = passband; reset(); }
+	void setSampleRate(float sampleRate)
+	{
+		if (!oversampling_detail::validSampleRate(sampleRate)) { return; }
+		m_sampleRate = sampleRate;
+		reset();
+	}
+	void setPassband(float passband)
+	{
+		if (!oversampling_detail::validPassband(passband)) { return; }
+		m_passband = passband;
+		reset();
+	}
 
 private:
 	static constexpr int s_firstCoefCount = MaxCoefs;
