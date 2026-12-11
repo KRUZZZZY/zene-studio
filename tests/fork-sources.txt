@@ -4424,3 +4424,7 @@ docs/qwen-fixes-2026-10/cluster-new-p16-192.md
 # cluster new-p22-34: a crossfader position that is not a number is refused, not stored (std::clamp passes NaN through).
 tests/src/core/MixerCrossfaderPositionTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p22-34.md
+# cluster 4089: the Win32 acceptor raced closeWin32()'s clear of m_pipeName; the
+# acceptor now owns a by-value copy and close clears only after the join.
+tests/control-win32-pipe-race-check.py
+docs/qwen-fixes-2026-10/cluster-4089.md

@@ -7746,6 +7746,20 @@ IF(WIN32 AND PYTHON3_EXECUTABLE)
 	)
 ENDIF()
 
+# Cluster 4089 (BUG 12): closeWin32() cleared m_pipeName before joining the accept
+# thread that read it - an unsynchronized QString data race when close followed
+# listen immediately. The named-pipe transport is Windows-only (compiles to
+# nothing on POSIX), so the invariants that remove the race - the acceptor works
+# on a by-value copy of the pipe name, and the member is cleared only after the
+# join - are pinned from the sources by a check that runs wherever a python3 is.
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME ControlWin32PipeRaceCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-win32-pipe-race-check.py
+			${CMAKE_SOURCE_DIR})
+	set_tests_properties(ControlWin32PipeRaceCheck PROPERTIES TIMEOUT 300)
+endif()
+
 # The golden-audio programme's MEASURING INSTRUMENT, controlled on inputs whose answer is
 # known (2026-09-15, lane 030/golden-audio, board task #679). tests/golden_audio_selftest.py
 # synthesises its WAVs in a temp directory - two identical renders, one sample moved by one
