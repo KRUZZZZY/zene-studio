@@ -3239,6 +3239,8 @@ tests/src/gui/PianoViewFocusTest.cpp
 # 2026-10-16 (cluster Q050-179): the Rec left readout's regression test is a fork-new GUI test,
 # named by hand as its neighbour above (the current core-test keep-list does not cover tests/src/gui).
 tests/src/gui/RecordRemainingTest.cpp
+# gui-1211: the header tempo readout follows the active tempo map's tempo at the play head.
+tests/src/gui/TransportTempoReadoutTest.cpp
 # cluster new-p14-48-port-port: deterministic recovery redo failure and exact undo-depth tests.
 tests/src/gui/RecordingRecoveryMenuTest.cpp
 # 2026-10-23 (cluster Q050-146, unit Q050-094): the Record Mode menu and Rec mode readout test - a fork-new GUI test,

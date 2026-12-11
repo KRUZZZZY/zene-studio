@@ -398,7 +398,16 @@ TransportReadouts::TransportReadouts(QWidget* parent)
 
 void TransportReadouts::bindToSong(Song* song)
 {
-	m_tempo->bind(&song->tempoModel(), [](int v) { return QStringLiteral("%1").arg(v); }, 3);
+	// gui-1211: the readout names the tempo IN FORCE at the play head, not only the
+	// global model - an active tempo map retimes playback there (Song::followTempoMap)
+	// without touching the model, and the header must say the mapped tempo past its
+	// event, as transport.tempo_map_get's tempo_at_position does. The model is still
+	// the edit target (drag/scroll/type set the global tempo), so the format ignores
+	// the model's own value and asks the map at the play position; tick() refreshes
+	// the field as the head moves, and the model's dataChanged refresh covers edits.
+	m_tempo->bind(&song->tempoModel(), [song](int) {
+		return QStringLiteral("%1").arg(song->tempoAtTick(song->getPlayPos().getTicks()));
+	}, 3);
 	MeterModel* meter = &song->getTimeSigModel();
 	m_meter->bindText([meter]() { return QStringLiteral("%1/%2").arg(meter->getNumerator()).arg(meter->getDenominator()); },
 		[meter](const QString& typed) { return setMeterTyped(meter, typed); });
@@ -476,6 +485,7 @@ void TransportReadouts::setRemainingTestSource(RemainingTestSource source)
 void TransportReadouts::tick()
 {
 	if (Engine::getSong() == nullptr) { return; }
+	m_tempo->refresh();  // gui-1211: the tempo in force at the play head (the tempo map), as it moves
 	m_position->refresh();
 	m_time->refresh();
 	m_load->refresh();

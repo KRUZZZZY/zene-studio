@@ -3704,6 +3704,7 @@ tests/src/gui/TrackManagerCpuColumnCaptureTest.cpp
 tests/src/gui/TrackRenderMenuTest.cpp
 tests/src/gui/TrackRouteDropTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
+tests/src/gui/TransportTempoReadoutTest.cpp
 tests/src/gui/UndoHistoryPanelTest.cpp
 tests/src/gui/UpdateCheckHiddenTest.cpp
 tests/src/gui/UpdateCheckWindowsTest.cpp
