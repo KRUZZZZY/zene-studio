@@ -155,6 +155,24 @@ both tests are already ALSA-only (`tests/CMakeLists.txt:2183,2185` under
   (`tests/fork-sources.txt`, `tests/CMakeLists.txt:2183,2185`); gates PASS
   (`gates-1.log`, EXIT=0).
 
+### Re-verification (rerun this session, new numbered logs)
+
+The ALREADY-FIXED verdict and RED/GREEN proof above were rerun from scratch:
+
+- `git apply --check .../logs/red-volatile.patch` EXIT=0; `git apply` EXIT=0
+  (simulated pre-fix `volatile bool m_quit` in both headers + plain Raw accesses).
+- Build tests only: EXIT=0 (`build-4-red.log`). Direct slots from `build/tests`:
+  `./MidiAlsaRawShutdownTest quitFlagIsAtomic` EXIT=1 (`run-7-raw-red.log`, FAIL at
+  `MidiAlsaRawShutdownTest.cpp(267)`); `./MidiAlsaSeqShutdownTest quitFlagIsAtomic`
+  EXIT=1 (`run-8-seq-red.log`, FAIL at `MidiAlsaSeqShutdownTest.cpp(230)`).
+- `git apply -R .../logs/red-volatile.patch` EXIT=0; `git status --porcelain` empty
+  (product tree restored byte-identical, no product change in this cluster).
+- Rebuild `zene` + both tests: EXIT=0 (`build-5-green.log`).
+  `ctest -R '^(MidiAlsaRawShutdownTest|MidiAlsaSeqShutdownTest)$' --output-on-failure`
+  from `build/tests`: EXIT=0, 2/2 passed (`test-3.log`). Direct slots EXIT=0; EXIT=0
+  (`run-9-raw-green.log`, `run-10-seq-green.log`).
+- Gates: `feature_check.py` EXIT=0, RESULT: PASS (`gates-2.log`).
+
 ## Other findings
 
 - `include/MidiAlsaSeq.h:32-34` includes `<atomic>` only under
