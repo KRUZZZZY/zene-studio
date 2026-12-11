@@ -298,7 +298,55 @@ void verifyRingWrapRamp(const QString& label)
 		qPrintable(QStringLiteral("%1: %2").arg(label, failures.join(QStringLiteral("; ")))));
 }
 
+template<typename Sampler>
+bool keepsConfigurationOnInvalidInput(float badRate, float badPassband)
+{
+	Sampler sampler;
+	sampler.setup(2, 44100.f, 10000.f);
+	sampler.setup(3, badRate);
+	sampler.setup(3, 48000.f, badPassband);
+	sampler.setSampleRate(badRate);
+	sampler.setPassband(badPassband);
+	return sampler.getStages() == 2 && sampler.getSampleRate() == 44100.f && sampler.getPassband() == 10000.f;
+}
+
+//! Runs an impulse through the upsampler and the downsampler; true when every output stays finite.
+bool impulseStaysFinite(float sampleRate, float passband)
+{
+	Upsampler<4> up;
+	Downsampler<4> down;
+	up.setup(3, sampleRate, passband);
+	down.setup(3, sampleRate, passband);
+	std::array<float, 8> frame{};
+	for (int n = 0; n < 64; ++n)
+	{
+		up.processSample(frame.data(), n == 0 ? 1.f : 0.f);
+		if (!std::isfinite(down.processSample(frame.data()))) { return false; }
+	}
+	return true;
+}
+
 } // namespace
+
+void DeviceDspTest::oversamplerRejectsInvalidRatesAndPassbands()
+{
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float inf = std::numeric_limits<float>::infinity();
+	for (const float bad : {0.f, -1.f, nan, inf})
+	{
+		QVERIFY(keepsConfigurationOnInvalidInput<Upsampler<4>>(bad, bad));
+		QVERIFY(keepsConfigurationOnInvalidInput<Downsampler<4>>(bad, bad));
+	}
+}
+
+void DeviceDspTest::oversamplerClampsPassbandAtOrAboveNyquist()
+{
+	// The default 19600 Hz passband at 22050 Hz is above Nyquist (11025 Hz).
+	QVERIFY(impulseStaysFinite(22050.f, HIIR_DEFAULT_PASSBAND));
+	QVERIFY(impulseStaysFinite(44100.f, 22050.f));
+	QVERIFY(impulseStaysFinite(44100.f, 40000.f));
+	QVERIFY(impulseStaysFinite(44100.f, HIIR_DEFAULT_PASSBAND));
+}
 
 //! The feedback comb's ring wraps every four frames here, so each read may cross the wrap.
 void DeviceDspTest::combFeedbackRingWrapRamp()
