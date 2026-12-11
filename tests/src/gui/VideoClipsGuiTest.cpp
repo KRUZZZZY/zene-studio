@@ -27,7 +27,9 @@
  *  - View > Add Video Clip... and the lane's double-click add clips through video.clip_add (the file dialog answered
  *    by the test); a drag moves one clip through video.set_offset as ONE undo step; the context menu moves a clip's
  *    start to the play position and renders the loop range's frames (video.render_frames);
- *  - the added and moved clips save and reopen with their addresses. */
+ *  - the added and moved clips save and reopen with their addresses;
+ *  - Q050-495: the lane's context menu extracts a clip's sound in the background (video.extract_audio) onto a new
+ *    audio track at the clip's offset, one undo step; in a build without FFmpeg it asserts unavailability instead. */
 
 #include <QtTest>
 
@@ -321,7 +323,8 @@ private slots:
 	//! track at the clip's offset, and one undo removes that track.
 	void theContextMenuExtractsTheClipsAudioInTheBackground()
 	{
-		if (!needClips()) { QSKIP("no FFmpeg in this build, or the test clips could not be made"); }
+#ifdef ZENE_HAVE_FFMPEG
+		QVERIFY2(needClips(), "no FFmpeg available, or the test clips could not be made");
 		QVERIFY(!addClip(m_a, 192).isEmpty());
 		settle();
 		QTRY_VERIFY(m_lane->isVisible());
@@ -366,6 +369,13 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore);
 		QVERIFY(QFileInfo::exists(wav));
+#else
+		// Criterion 3's hiding half: without FFmpeg nothing can be attached, the lane stays hidden,
+		// and there is no clip to extract from - the menu item must not be there to find.
+		QVERIFY(!VideoDecoder::available());
+		QVERIFY(run(QStringLiteral("video.get_state")).errorKind == ControlErrorKind::Requires);
+		QVERIFY(!m_lane->isVisible());
+#endif
 	}
 
 private:
