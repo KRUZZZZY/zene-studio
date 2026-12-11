@@ -815,6 +815,11 @@ src/core/ControlPathRulesTest.cpp
 	src/core/SampleClipRecordTeardownTest.cpp
 	src/core/RelativePathsTest.cpp
 	src/core/ReversibilityContractTest.cpp
+	# The record's BYTE bound where the newest record alone is bigger than the whole
+	# cap (cluster 5020): automation.clear over a clip whose points fill more than
+	# MaxTransactionBytes, split out of ReversibilityContractTest to keep that file
+	# under the file-length ratchet.
+	src/core/ReversibilityRecordBoundsTest.cpp
 	src/core/ReversibilityUndoTest.cpp
 	# The device half of the A16 undo proofs (plugin.bypass, plugin.unload and the
 	# device-state restore), split out of ReversibilityUndoTest to keep both files
@@ -3369,6 +3374,21 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "SfzPlayerTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/abseil-cpp)
+	endif()
+
+	# cluster 5020: ReversibilityRecordBoundsTest compiles TripleOscillator's own sources
+	# into the test (the MpeSynthExpressionTest shape) and installs that instance on its
+	# track, so automation.clear runs on a real instrument's parameter on every platform -
+	# a Windows test host cannot load a plug-in module, and the module route would have to
+	# skip there.
+	if(LMMS_TEST_NAME STREQUAL "ReversibilityRecordBoundsTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator/TripleOscillator.cpp
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator/TripleOscillator.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator ${CMAKE_BINARY_DIR}/plugins/TripleOscillator)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			PLUGIN_NAME=tripleoscillator tripleoscillator_EXPORTS)
 	endif()
 
 	# Q050-103: the envelope and voice-reuse test renders through the build's audiofileprocessor module.

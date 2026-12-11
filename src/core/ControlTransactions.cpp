@@ -26,7 +26,10 @@
 /*
  * ONE RECORD PER UNDO STEP. The record is bounded TWO ways - a count cap and a
  * total byte cap - and evicted FIFO, so the newest record (the one control.undo
- * reads) is never the one dropped. A record whose journal step a bound has
+ * reads) is never the one dropped. The byte cap is applied to each record BEFORE it
+ * is retained (boundRecord): its prose is counted, its before-state is truncated to
+ * what remains, and a record that cannot be made to fit at all is refused rather
+ * than stored over the cap (cluster 5020). A record whose journal step a bound has
  * evicted is REFUSED by control.undo rather than unwound, which is what the
  * `step` serial on the record is for; see ControlCommandsControl.cpp.
  *
@@ -36,6 +39,7 @@
  * These are still ControlRegistry's own member functions.
  */
 
+#include <QByteArray>
 #include <QJsonDocument>
 
 #include "ControlEdit.h"
@@ -57,11 +61,172 @@ int control::serialisedRecordBytes(const ControlRegistry::Transaction& tx)
 		+ static_cast<int>(tx.command.toUtf8().size());
 }
 
+namespace
+{
+
+//! How much of its mechanism text a bounded record keeps, beside the explanation.
+//! A CONSTANT, so the allocator can reserve the prose before it places a payload:
+//! the round-3 finding was prose appended after the measurement, which left the
+//! record's own byte count stale and let a boundary record exceed the cap.
+constexpr int kMechanismAllowance = 1024;
+//! Room for the marker that replaces a payload that cannot be kept at all.
+constexpr int kMarkerReserve = 128;
+
+//! What every bounded record says, and all it says in fixed length: the numbers a
+//! client needs are in the record's JSON markers, not in prose whose length would
+//! then depend on them.
+QString boundExplanation()
+{
+	return QStringLiteral("bounded: this record was larger than the whole byte cap, so what could not be "
+		"retained is truncated or marked here - the journal step is what restores the state; ");
+}
+
+int compactBytes(const QJsonObject& object)
+{
+	return QJsonDocument(object).toJson(QJsonDocument::Compact).size();
+}
+
+//! The marker for a payload that could not be kept at all: what it weighed, and that
+//! this record does not hold it.
+QJsonObject notRetainedMarker(int requestedBytes)
+{
+	return QJsonObject{{QStringLiteral("cap_bytes"), control::MaxTransactionBytes},
+		{QStringLiteral("requested_bytes"), requestedBytes},
+		{QStringLiteral("state_not_retained"), true}};
+}
+
+/*! The before-state cut down to \a budget bytes: KEPT WHOLE when it fits, a prefix
+ *  of its serialised text plus the count of bytes that did not when it does not, and
+ *  the plain marker when not even the smallest prefix fits. The prefix is chosen by
+ *  measuring the real serialiser, so escaping and the marker's own digits are in the
+ *  count rather than estimated - the number in the record is the number it costs.
+ */
+QJsonObject beforeWithin(const QJsonObject& full, int budget)
+{
+	const QString text = QString::fromUtf8(QJsonDocument(full).toJson(QJsonDocument::Compact));
+	const int requested = static_cast<int>(text.toUtf8().size());
+	int lo = 0;
+	int hi = text.size();
+	QJsonObject best;
+	while (lo <= hi)
+	{
+		const int mid = lo + (hi - lo) / 2;
+		const QString kept = text.left(mid);
+		const QJsonObject candidate{{QStringLiteral("requested_bytes"), requested},
+			{QStringLiteral("retained_text"), kept},
+			{QStringLiteral("state_truncated"), true},
+			{QStringLiteral("truncated_bytes"), requested - static_cast<int>(kept.toUtf8().size())}};
+		if (compactBytes(candidate) <= budget) { best = candidate; lo = mid + 1; }
+		else { hi = mid - 1; }
+	}
+	return best.isEmpty() ? notRetainedMarker(requested) : best;
+}
+
+//! The mechanism text as a bounded record carries it: the constant explanation, then
+//! as much of the original as the allowance permits and, when it had to be cut, the
+//! count of bytes that were not kept.
+QString mechanismWithin(const QString& original, int* truncatedBytes)
+{
+	const QByteArray raw = original.toUtf8();
+	if (raw.size() <= kMechanismAllowance) { return boundExplanation() + original; }
+	const QString kept = QString::fromUtf8(raw.left(kMechanismAllowance));
+	*truncatedBytes = raw.size() - static_cast<int>(kept.toUtf8().size());
+	return boundExplanation() + kept
+		+ QStringLiteral(" mechanism_truncated_bytes=%1;").arg(*truncatedBytes);
+}
+
+/*! Makes ONE record fit the byte cap, and says what it had to give up (cluster 5020).
+ *
+ *  One budget, allocated in one place: the command id and the prose are the fixed
+ *  cost, the inverse is the way back and has first claim on what is left, the
+ *  before-state - the informational half - takes what remains and is TRUNCATED to it
+ *  rather than dropped, and the mechanism text is cut to the allowance. Nothing is
+ *  placed before it is measured, and the record is re-measured at the end: the byte
+ *  count it carries is the bytes it costs.
+ *
+ *  Returns false when the record cannot be made to fit at all - only a command id
+ *  that is itself over the cap can do that - which is the caller's cue to REFUSE it
+ *  rather than retain it over the cap.
+ */
+bool boundRecord(ControlRegistry::Transaction& tx)
+{
+	tx.bytes = control::serialisedRecordBytes(tx);
+	if (tx.bytes <= control::MaxTransactionBytes) { return true; }
+
+	const QJsonObject fullBefore = tx.before;
+	const QJsonObject fullInverse = tx.inverse;
+	const bool inverseWasTheWayBack =
+		fullInverse.value(QStringLiteral("applies")).toString() == QLatin1String("command");
+	int mechanismTruncated = 0;
+	const QString mechanism = mechanismWithin(tx.mechanism, &mechanismTruncated);
+
+	// The fixed cost, measured before anything is placed: the command id, the prose
+	// (constant explanation plus at most the allowance) and a before-state marker's room.
+	const int fixed = static_cast<int>(tx.command.toUtf8().size())
+		+ static_cast<int>(mechanism.toUtf8().size()) + kMarkerReserve;
+
+	// The inverse is the way back, so it is fitted first: whole when it fits, and the
+	// marker only when it does not - and then the record stops claiming reversibility
+	// when the inverse was what it claimed (an inverse that applies to the journal does
+	// not, because the undo walks the journal either way).
+	if (compactBytes(fullInverse) > control::MaxTransactionBytes - fixed)
+	{
+		tx.inverse = QJsonObject{{QStringLiteral("applies"), QStringLiteral("journal")},
+			{QStringLiteral("requested_bytes"), compactBytes(fullInverse)},
+			{QStringLiteral("state_not_retained"), true}};
+		if (inverseWasTheWayBack) { tx.reversible = false; }
+	}
+	tx.mechanism = mechanism;
+
+	// Then the before-state, to whatever remains.
+	const int left = control::MaxTransactionBytes - fixed - compactBytes(tx.inverse);
+	tx.before = compactBytes(fullBefore) <= left ? fullBefore : beforeWithin(fullBefore, left);
+	tx.bytes = control::serialisedRecordBytes(tx);
+	if (tx.bytes <= control::MaxTransactionBytes) { return true; }
+
+	// Post-condition: the cap is the RECORD's invariant, not the eviction loop's. If the
+	// allocation above could not land inside it, every payload goes; if even that does
+	// not fit, the caller must refuse the record instead of retaining it whole.
+	tx.mechanism = mechanismTruncated > 0
+		? boundExplanation() + QStringLiteral("mechanism_truncated_bytes=%1;").arg(mechanismTruncated)
+		: boundExplanation();
+	tx.inverse = QJsonObject{{QStringLiteral("applies"), QStringLiteral("journal")},
+		{QStringLiteral("requested_bytes"), compactBytes(fullInverse)},
+		{QStringLiteral("state_not_retained"), true}};
+	if (inverseWasTheWayBack) { tx.reversible = false; }
+	tx.before = notRetainedMarker(compactBytes(fullBefore));
+	tx.bytes = control::serialisedRecordBytes(tx);
+	return tx.bytes <= control::MaxTransactionBytes;
+}
+
+} // namespace
+
 void ControlRegistry::trimTransactions()
 {
 	// FIFO on both caps, and the newest record is never dropped (`size() > 1`
 	// in the byte branch): a client must always be able to ask what the last
-	// command was. What was dropped is counted and reported, never hidden.
+	// command was. That promise is exactly why a record that is larger than the
+	// WHOLE budget on its own is bounded here rather than kept whole (cluster
+	// 5020): the byte cap is on what the registry retains, so its payload - not
+	// the record - is what gives way, and `retained_bytes` can never sit above
+	// `cap_bytes` for as long as that record stays the newest. What was dropped
+	// is counted and reported, never hidden.
+	if (!m_transactions.isEmpty()
+		&& m_transactions.last().bytes > control::MaxTransactionBytes)
+	{
+		Transaction& top = m_transactions.last();
+		const int whole = top.bytes;
+		if (boundRecord(top)) { m_recordedBytes += top.bytes - whole; }
+		else
+		{
+			// Bounded and still over the cap: the record cannot be retained honestly, so it is
+			// not retained at all - and counted, so a client can tell that from eviction.
+			m_recordedBytes -= whole;
+			m_transactions.removeLast();
+			++m_refused;
+		}
+	}
+	Q_ASSERT(m_transactions.isEmpty() || m_transactions.last().bytes <= control::MaxTransactionBytes);
 	while (m_transactions.size() > control::MaxTransactionRecords
 		|| (m_recordedBytes > control::MaxTransactionBytes && m_transactions.size() > 1))
 	{
@@ -105,6 +270,14 @@ void ControlRegistry::recordTransaction(const Transaction& tx)
 	// agent never sees a record for a step it can no longer undo.
 	Transaction stamped = tx;
 	stamped.bytes = control::serialisedRecordBytes(stamped);
+	// Bounded before it is retained, not by the eviction loop afterwards: the cap is the
+	// RECORD's invariant (cluster 5020). A record that cannot be made to fit is refused -
+	// not appended, and counted - so `retained_bytes` is never a number above `cap_bytes`.
+	if (!boundRecord(stamped))
+	{
+		++m_refused;
+		return;
+	}
 
 	m_transactions.append(stamped);
 	m_recordedBytes += stamped.bytes;
@@ -177,6 +350,9 @@ QJsonObject ControlRegistry::transactionsReport() const
 	// `capped` says out loud that older records were dropped, so a client can
 	// tell "this is the whole history" from "this is what the bound retains".
 	out.insert(QStringLiteral("capped"), m_evicted > 0);
+	// `refused` counts the records that could not be made to fit the byte cap at all and
+	// were therefore not retained (cluster 5020): the cap is a cap, not a target.
+	out.insert(QStringLiteral("refused"), m_refused);
 	return out;
 }
 
@@ -186,6 +362,7 @@ void ControlRegistry::clearTransactions()
 	m_transactions.clear();
 	m_recordedBytes = 0;
 	m_evicted = 0;
+	m_refused = 0;
 }
 namespace control
 {
