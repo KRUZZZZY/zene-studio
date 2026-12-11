@@ -4339,3 +4339,6 @@ src/core/ControlFrontEnd.cpp
 src/core/ControlCommandsInterface.cpp
 src/gui/ShortcutFrontEnd.cpp
 tests/control-interface-delegation.py
+# cluster ci-65b196d0fc091d87: GCC 11 rejects [[maybe_unused]] on the MidiHandoffQueue data member (hosted -Werror=attributes).
+tests/midi-handoff-maybe-unused-member-check.py
+docs/qwen-fixes-2026-10/cluster-ci-65b196d0fc091d87.md
