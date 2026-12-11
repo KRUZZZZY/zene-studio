@@ -292,6 +292,19 @@ Realtime: the hardening removes one cast pair per loop turn; no allocation, lock
 Delegation: Haiku ran the three build-and-ctest rounds (green, red, green plus the Vst3 family) and
 reported exit codes; I swapped the header myself, read the logs and verified the numbers above.
 
+### Self-check, round 4
+
+- *Fails with the product change reverted, passes with it:* red = round-1 header (position marker) →
+  `ctest -R Vst3Host` EXIT=8, 3 failed; green = HEAD → EXIT=0, 32 passed, family 8 of 8 EXIT=0 (§6).
+  The uint32 subtraction itself has no behavioural red (it removes undefined behaviour only); said so in §6.
+- *Deterministic:* counters are seeded through `MidiQueueTestAccess::seedEmpty`, frame offsets are injected,
+  one thread, no clock, sleep or random.
+- *Complete:* `push` and `pop` are the only two ring-difference sites; both changed; `AuHost.cpp` consumes through
+  `pop()` and gets the same arithmetic.
+- *No collateral damage:* no save/load, command or undo code touched; for every position below 2^31 the
+  new difference equals the old one; capacity unchanged.
+- *ALREADY-FIXED / FALSE-POSITIVE:* not applicable, verdict FIXED.
+
 ## Other findings
 
 - `plugins/ClapEffect/ClapHostNotes.cpp:300-309` (`drainNoteQueue`) has the same shape as the VST3
