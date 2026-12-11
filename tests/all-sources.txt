@@ -2880,6 +2880,7 @@ tests/src/core/AudioAnalysisTest.cpp
 tests/src/core/AudioAutomationToolsTest.cpp
 tests/src/core/AudioBufferTest.cpp
 tests/src/core/AudioBurstSupport.h
+tests/src/core/AudioBusEditRefusalTest.cpp
 tests/src/core/AudioBusHandleTest.cpp
 tests/src/core/AudioBusPlayHandleQueueTest.cpp
 tests/src/core/AudioBusTest.cpp

@@ -64,29 +64,46 @@ public:
 
 	bool push( T value )
 	{
-		Element * e = m_allocator->alloc();
+		Element * e = reserve(std::move_if_noexcept(value));
 		if( e == nullptr )
 		{
 			return false;
 		}
+		publish(e);
+		return true;
+	}
+
+	//! Allocates an unlinked element holding \a value (lock-free); nullptr when the allocator is exhausted.
+	//! The caller either publish()es it or returns it with free().
+	Element * reserve( T value )
+	{
+		Element * e = m_allocator->alloc();
+		if( e == nullptr )
+		{
+			return nullptr;
+		}
 		try
 		{
-			std::construct_at(e, std::move_if_noexcept(value),
-				m_first.load(std::memory_order_relaxed));
+			std::construct_at(e, std::move_if_noexcept(value), nullptr);
 		}
 		catch (...)
 		{
 			m_allocator->free(e);
 			throw;
 		}
+		return e;
+	}
 
+	//! Links an element from reserve() onto the list (lock-free).
+	void publish( Element * e )
+	{
+		e->next = m_first.load(std::memory_order_relaxed);
 		while (!m_first.compare_exchange_weak(e->next, e,
 				std::memory_order_release,
 				std::memory_order_relaxed))
 		{
 			// Empty loop (compare_exchange_weak updates e->next)
 		}
-		return true;
 	}
 
 	Element * popList()

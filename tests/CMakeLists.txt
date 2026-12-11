@@ -638,6 +638,8 @@ src/core/ControlPathRulesTest.cpp
 	# Q050-124: a frozen mixer bus - capture, substitution, commands, undo, save/load, failures, allocation probe.
 	src/core/MixerBusFreezeTest.cpp
 	src/core/AudioBusPlayHandleQueueTest.cpp
+	# cluster new-p17-223: a realtime add the bus refuses is parked, not freed on the audio thread, and reclaimed off it.
+	src/core/AudioBusEditRefusalTest.cpp
 	src/core/AutomationRenderAllocationTest.cpp
 	# cluster gui-1201: starting a note (play handle buffer, base detuning, session tuning) allocates nothing on the render thread.
 	src/core/NoteStartAllocationTest.cpp
