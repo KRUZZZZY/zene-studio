@@ -50,16 +50,23 @@ QString labelFor(const QString& wire)
 	return wire;
 }
 
-//! A combo of @a choices (wire names) with @a current selected; choosing runs @a command with
-//! { @a argument: the wire name }.
-QComboBox* choiceBox(const QJsonArray& choices, const QString& current, const QString& command,
-	const QString& argument, const QString& name, QWidget* parent)
+//! A combo of @a choices (wire names) with @a current selected.
+QComboBox* choiceBox(const QJsonArray& choices, const QString& current, const QString& name,
+	QWidget* parent)
 {
 	auto* box = new QComboBox(parent);
 	box->setAccessibleName(name);
-	box->setProperty("controlCommand", command);
 	for (const QJsonValue& choice : choices) { box->addItem(labelFor(choice.toString()), choice.toString()); }
 	box->setCurrentIndex(std::max(0, box->findData(current)));
+	return box;
+}
+
+//! A combo whose choice runs @a command with { @a argument: the wire name } as soon as it changes.
+QComboBox* appliedChoiceBox(const QJsonArray& choices, const QString& current, const QString& command,
+	const QString& argument, const QString& name, QWidget* parent)
+{
+	auto* box = choiceBox(choices, current, name, parent);
+	box->setProperty("controlCommand", command);
 	QObject::connect(box, QOverload<int>::of(&QComboBox::currentIndexChanged), box, [box, command, argument] {
 		ControlRegistry::instance()->invoke(command, {{argument, box->currentData().toString()}});
 	});
@@ -73,19 +80,34 @@ QGroupBox* makeExportQualityControls(QWidget* parent)
 	const QJsonObject settings = ControlRegistry::instance()->invoke(QStringLiteral("export.get_settings"), QJsonObject{}).result;
 	auto* group = new QGroupBox(QGroupBox::tr("Render quality"), parent);
 	auto* form = new QFormLayout(group);
-	QComboBox* dither = choiceBox(settings.value(QStringLiteral("dither_mode_choices")).toArray(),
+	QComboBox* dither = appliedChoiceBox(settings.value(QStringLiteral("dither_mode_choices")).toArray(),
 		settings.value(QStringLiteral("dither_mode")).toString(), QStringLiteral("export.set_dither"),
 		QStringLiteral("mode"), QGroupBox::tr("Dither"), group);
 	dither->setToolTip(QGroupBox::tr("For the integer formats. Off by default, so a render is byte-for-byte "
 		"reproducible; noise shaping applies to 16-bit output (24-bit gets plain TPDF)."));
+	// Resampling is NOT applied here (cluster gui-1211): choosing a sinc converter used to run
+	// export.set_src_quality at once, which reconfigures every retained converter (the whole
+	// realtime voice pool) and then stayed resident, because the render captured the new
+	// selection as its pre-render value. The choice is staged in this combo instead and handed
+	// to the render's OutputSettings by ExportProjectDialog::exportSettings(), so the pool is
+	// only rebuilt while the render actually needs it and is put back when the render retires.
 	QComboBox* resampling = choiceBox(settings.value(QStringLiteral("src_quality_choices")).toArray(),
-		settings.value(QStringLiteral("src_quality")).toString(), QStringLiteral("export.set_src_quality"),
-		QStringLiteral("src_quality"), QGroupBox::tr("Resampling"), group);
+		settings.value(QStringLiteral("src_quality")).toString(), QGroupBox::tr("Resampling"), group);
 	resampling->setToolTip(QGroupBox::tr("The converter every sample at another rate is resampled with "
 		"during the render. Linear is what the engine has always used."));
 	form->addRow(QGroupBox::tr("Dither:"), dither);
 	form->addRow(QGroupBox::tr("Resampling:"), resampling);
 	return group;
+}
+
+QComboBox* exportResamplingCombo(const QGroupBox* group)
+{
+	if (group == nullptr) { return nullptr; }
+	for (QComboBox* box : group->findChildren<QComboBox*>())
+	{
+		if (box->accessibleName() == QGroupBox::tr("Resampling")) { return box; }
+	}
+	return nullptr;
 }
 
 } // namespace lmms::gui
