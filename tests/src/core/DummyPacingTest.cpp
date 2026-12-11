@@ -86,6 +86,39 @@ private slots:
 		qunsetenv("LMMS_DUMMY_INPUT_LATENCY");
 		qunsetenv("LMMS_DUMMY_OUTPUT_LATENCY");
 	}
+
+	/*! gui-1211: the Dummy render thread must run ahead of the host's default priority, like
+	 *  every other QThread audio backend in the tree (AudioAlsa, AudioOss, AudioPulseAudio and
+	 *  AudioSndio all start at QThread::HighPriority). At the inherited/default priority a
+	 *  loaded host can starve the sleeping render thread past its period, and the engine then
+	 *  records a late period (12.19 ms and 6.20 ms against a 5.80 ms period in train-63) even
+	 *  though the render work itself was ~2 % of the period. QThread::priority() reports the
+	 *  requested scheduling priority, so this needs no wall-clock timing. The engine's own
+	 *  device is stopped for the check - two render threads must never drive the engine - and
+	 *  restarted afterwards. */
+	void theRenderThreadStartsAtHighPriority()
+	{
+		AudioEngine* engine = Engine::audioEngine();
+		bool success = false;
+		AudioDummy device(success, engine);
+		QVERIFY(success);
+
+		AudioDevice* engineDevice = engine->audioDev();
+		const bool wasRunning = engineDevice != nullptr && engineDevice->isRunning();
+		if( engineDevice != nullptr ) { engineDevice->stopProcessing(); }
+
+		device.startProcessing();
+		const QThread::Priority firstRun = device.priority();
+		device.stopProcessing();
+		device.startProcessing();  // a restart (device reconfiguration) takes the same path
+		const QThread::Priority secondRun = device.priority();
+		device.stopProcessing();
+
+		if( wasRunning ) { engineDevice->startProcessing(); }
+
+		QCOMPARE(firstRun, QThread::HighPriority);
+		QCOMPARE(secondRun, QThread::HighPriority);
+	}
 };
 
 QTEST_GUILESS_MAIN(DummyPacingTest)

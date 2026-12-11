@@ -93,7 +93,14 @@ public:
 private:
 	void startProcessingImpl() override
 	{
-		start();
+		// gui-1211: like every other QThread audio backend (AudioAlsa, AudioOss,
+		// AudioPulseAudio, AudioSndio), the render thread starts ahead of the host's
+		// default priority. At the inherited priority a loaded host can starve the
+		// sleeping thread past its period, and the engine records a late period for
+		// a render whose work took a small fraction of the period (12.19 ms and
+		// 6.20 ms against a 5.80 ms period in train-63). Regression:
+		// DummyPacingTest::theRenderThreadStartsAtHighPriority.
+		start( QThread::HighPriority );
 	}
 
 	void stopProcessingImpl() override
