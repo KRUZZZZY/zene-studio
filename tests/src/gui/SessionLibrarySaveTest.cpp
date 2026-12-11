@@ -554,6 +554,7 @@ private slots:
 			{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), m_tone},
 			{QStringLiteral("name"), QStringLiteral("Seed Intro kick.wav")}}).ok);
 		SessionGridView view; view.refresh(); QMenu menu; view.populateMenu(&menu, view.cellButton(0, 0));
+		while (CommandForm* stale = visibleForm()) { stale->hide(); }  // an earlier test's refused-save form may still be open
 		QAction* save = menuAction(&menu, {QStringLiteral("Save to Library...")});
 		QVERIFY2(save != nullptr, "a populated audio cell's menu has no Save to Library... entry");
 		save->trigger(); CommandForm* form = visibleForm();
