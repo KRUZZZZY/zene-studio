@@ -234,6 +234,10 @@ void MidiClipView::transposeClips(QVector<ClipView*> clipvs, int semitones)
 	// note.transpose gets from ControlRegistry::runHandler's merge.
 	QVector<MidiClip*> clips;
 	QVector<Track*> tracks;
+	// One representative per link group: notesChanged() mirrors the transpose onto every peer,
+	// so transposing a second selected peer would apply the relative shift a second time
+	// (cluster new-p16-113). Unlinked clips (linkId<=0) are always distinct.
+	std::set<int> seenLinkGroups;
 	for (ClipView* clipview: clipvs)
 	{
 		auto mcv = qobject_cast<MidiClipView*>(clipview);
@@ -241,6 +245,7 @@ void MidiClipView::transposeClips(QVector<ClipView*> clipvs, int semitones)
 
 		MidiClip* clip = mcv->getMidiClip();
 		if (clip->notes().empty()) { continue; }
+		if (clip->linkId() > 0 && !seenLinkGroups.insert(clip->linkId()).second) { continue; }
 		clips.append(clip);
 
 		const QVector<Clip*> group = clip->linkId() > 0 ? ClipLinks::groupOf(clip)
