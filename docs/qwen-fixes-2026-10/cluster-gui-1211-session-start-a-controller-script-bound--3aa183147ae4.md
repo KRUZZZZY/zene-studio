@@ -71,6 +71,18 @@ state; the file is read once at start on the caller thread).
 - Old behaviour preserved for absolute paths; empty path and missing file keep typed refusals.
 - TSan not run (not available on this box, per AGENTS.md); the change is a pure string resolution at the
   command boundary, no shared state.
+- Regression RED/GREEN exit codes: without the product change `ctest -R ControllerScriptTest` EXIT=8
+  (test-red1.log initial, test-red2.log after `git apply -R` of fix.patch); with it EXIT=0
+  (test-green1.log, test-green2.log). Deterministic: the seam is `QTemporaryDir` + `QDir::setCurrent`;
+  no sleeps, timestamps, or races.
+- Siblings in the changed file, untouched and consistent: `controller.script_stop` / `script_state`
+  (name-only, no path semantics; `script_state` reports the stored resolved path verbatim);
+  `controller.feedback`, `controller.map`, `controller.soft_takeover`, `controller.surface_state`,
+  `controller.template_apply/delete/list/save`, `controller.unmap` are other commands in other files
+  (`ControlCommandsController*.cpp`), none resolving a script path; the only other path into
+  `ControllerScript::start` is the existing C++ test helper with absolute paths, unchanged.
+- `submit_check.py` (submit-check.log): PASS, EXIT=0; the ASK items above are answered here with the
+  named logs.
 
 ## Other findings
 - The committed `commands_snapshot.json` is stale in 15 entries unrelated to this fix
