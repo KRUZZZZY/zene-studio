@@ -74,7 +74,12 @@ adding the init), adds a removable control, connects `modelRemoved` to the
 view row removal, clicks the button, and asserts: button and model still
 alive, model still in the group, layout item still present immediately after
 `click()` returns; after `QCoreApplication::processEvents()` the button and
-model are gone, the group is empty and the layout item is cleared.
+model are gone, the group is empty and the layout item is cleared. Round 2
+(review: the round-1 shell screenshot showed no removable control): the
+fixture puts the view in a titled window with a sized, labelled control
+widget ("Level (removable)") and, when `ZENE_GUI_EVIDENCE_DIR` is set,
+captures the window with `QWidget::grab()` immediately before the click and
+again after the deferred removal — see "GUI evidence (round 2)" below.
 
 Test matrix: normal path (deferred removal completes: covered); failure path
 (synchronous destruction during the click: RED below); exhaustion (repeated
@@ -86,10 +91,46 @@ call runs: Qt drops the call bound to `this`; model then lives/dies with its
 group owner as before); audio thread (n/a, GUI only); platforms (offscreen
 QtTest, no platform code).
 
+## GUI evidence (round 2)
+
+Round 1 was sent back (`test-proves-nothing`): `tests/control-shell.py`
+captures shell views without creating or clicking a removable control, and
+the sole production caller passes `removable=false`
+(`src/gui/Lv2ViewBase.cpp:123`), so no control-socket path can build the
+button. Round 2 therefore drives the changed widget itself: the regression
+test's fixture window (`LinkedModelGroupViewLifetimeTest.cpp`,
+`clickingRemoveDoesNotDestroyTheButtonDuringTheClick`) shows the removable
+row — "Level (removable)" label plus the discard button — clicks that real
+button, and captures the window before and after. Command (exit 0,
+`test-fixture-2.log`):
+
+```sh
+cd build/tests && ZENE_GUI_EVIDENCE_DIR="$LOG/shots" QT_QPA_PLATFORM=offscreen \
+  ./LinkedModelGroupViewLifetimeTest clickingRemoveDoesNotDestroyTheButtonDuringTheClick
+```
+
+Captures in the log folder (`$LOG/shots/`), both viewed this session:
+
+- `new-p9-225-remove-before.png` (sha256
+  `fdcbd01d5d55cf762ce8e8ecf6797471afaaefd30847663ccd03676c9fa46053`):
+  title "Removable linked control — click the discard button", the
+  "Level (removable)" row and its discard button visible.
+- `new-p9-225-remove-after.png` (sha256
+  `2fe945fe27f8ccc7cbf7e45f2fb8459c26a933f52fd56d92de13c8bde204919e`):
+  same window after the click and one event-loop turn; the row and button
+  are gone. The two files differ (`cmp` exit non-zero is not needed — the
+  sha256s differ and both images were opened and checked).
+
+The first capture attempt (`test-fixture-1.log`) rendered an empty row: the
+bare test widget had no size offscreen. Fixed by giving the test control a
+sized labelled top widget and the window a minimum size; the captures above
+are from `test-fixture-2.log`.
+
 ## Commands and EXIT codes
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-225.r1/logs`
-(`LOG` below). `-j4` throughout; ctest run from `build/tests`.
+Log folder: round 1 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-225.r1/logs`;
+round 2 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-225.r2/logs`
+(r2 `LOG` below). `-j4` throughout; ctest run from `build/tests`.
 
 | Step | Command | EXIT | Log |
 |---|---|---|---|
@@ -106,19 +147,21 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-225.r1/logs`
 | 4b test fixed (must PASS) | `ctest -R '^LinkedModelGroupViewLifetimeTest$' --output-on-failure` | 0 | `test-4b-fixed.log`; also `test-green-1.log` EXIT=0 |
 | Siblings build | `cmake --build build --target Lv2ViewBaseLifetimeTest AutomatableModelTest LinkedModelGroupsTest -j4` | 0 | `build-siblings-1.log` |
 | Siblings test | `ctest -R 'Lv2ViewBaseLifetimeTest\|AutomatableModelTest\|LinkedModelGroupsTest' --output-on-failure` | 0 (3/3) | `test-siblings-1.log` |
-| GUI harness | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene $LOG/shots` | 0 — every check held, three view screenshots rendered | `gui-harness-1.log` |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $PWD` | 0 (all 8 PASS) | `gates-1.log` (2 files), re-run after ledger+report as `gates-2.log` |
+| GUI harness (round 1, superseded) | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene $LOG/shots` | 0 — every check held, three view screenshots rendered | `gui-harness-1.log` (r1) |
+| Gates (round 1) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $PWD` | 0 (all 8 PASS) | `gates-1.log` (r1), `gates-2.log` (r1) |
+| Round 2: fixture build | `cmake --build build --target LinkedModelGroupViewLifetimeTest -j4` | 0 | `build-2.log` (r2) |
+| Round 2: fixture run with captures | `cd build/tests && ZENE_GUI_EVIDENCE_DIR="$LOG/shots" QT_QPA_PLATFORM=offscreen ./LinkedModelGroupViewLifetimeTest clickingRemoveDoesNotDestroyTheButtonDuringTheClick` | 0 | `test-fixture-2.log` (r2) |
+| Round 2: full test green | `ctest -R '^LinkedModelGroupViewLifetimeTest$' --output-on-failure` | 0 | `test-green-1.log` (r2) |
+| Round 2: 4b save+revert | `git diff 5f6b655e70 -- src/gui/LinkedModelGroupViews.cpp > fix.patch` then `git apply -R fix.patch` | 0 / 0 | `4b-revert.log` (r2) |
+| Round 2: 4b unfixed build+test | rebuild `-j4`, then `ctest -R '^LinkedModelGroupViewLifetimeTest$' --output-on-failure` | 0 / **8** (FAIL at `LinkedModelGroupViewLifetimeTest.cpp(293)`, same assertion) | `build-4b-unfixed.log`, `test-4b-unfixed.log` (r2) |
+| Round 2: 4b re-apply+rebuild+test | `git apply fix.patch`, rebuild, `ctest …` | 0 / 0 / 0 | `4b-reapply.log`, `build-4b-fixed.log`, `test-4b-fixed.log` (r2) |
+| Round 2: siblings | build `Lv2ViewBaseLifetimeTest AutomatableModelTest LinkedModelGroupsTest zene`, then `ctest -R 'Lv2ViewBaseLifetimeTest\|AutomatableModelTest\|LinkedModelGroupsTest' --output-on-failure` | 0 / 0 (3/3) | `build-siblings-1.log`, `test-siblings-1.log` (r2) |
+| Round 2: gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $PWD` | 0 | `gates-2.log` (r2) |
 
-GUI evidence note: the harness screenshot (`$LOG/shots/shell-arrange.png`,
-sha256 `69850c4fe96656c3b344f05583349d85e631f5e618faed29327ee38616892821`,
-viewed this session: main arrange shell) proves the rebuilt app runs and
-renders under the control socket. It cannot show the changed entry point:
-the remove button exists only for `removable=true`, which no production
-caller passes (`Lv2ViewBase.cpp:123` passes `false`), so there is no socket
-path that builds it. The driven interaction for this fix is the widget-level
-click in the regression test above (`QPushButton::click()` on the real
-button in a real `LinkedModelGroupView`); a shell screenshot would show a
-state the fix does not change, which the brief forbids capturing as evidence.
+The round-1 shell harness (`control-shell.py`, three view screenshots,
+exit 0) is retained above for the record but is no longer offered as the GUI
+evidence: the reviewer was right that it never creates or clicks a removable
+control. The round-2 fixture captures in "GUI evidence (round 2)" replace it.
 
 ## Files committed
 
@@ -134,10 +177,14 @@ newline).
 ## Self-check
 
 1. **Regression test FAILS with the product change reverted and PASSES with it.**
-   Yes: RED on the original code EXIT=8 (`test-red-2.log`, FAIL at
-   `LinkedModelGroupViewLifetimeTest.cpp(264)`); 4b pair with the saved
-   `fix.patch` — reverse-applied EXIT=8 (`test-4b-unfixed.log`), re-applied
-   EXIT=0 (`test-4b-fixed.log`). Commands and EXIT codes in the table above.
+   Yes: RED on the original code EXIT=8 (`test-red-2.log` r1, FAIL at
+   `LinkedModelGroupViewLifetimeTest.cpp(264)`); round-1 4b pair EXIT=8/0;
+   round-2 4b pair (new fixture test code): reverse-applied EXIT=8
+   (`test-4b-unfixed.log` r2, FAIL at `LinkedModelGroupViewLifetimeTest.cpp(293)`),
+   re-applied EXIT=0 (`test-4b-fixed.log` r2). Commands and EXIT codes in the
+   table above. Round 2 changed no product code — only the fixture captures
+   and this report — so the round-2 4b `fix.patch` is the same product diff
+   measured from the base commit.
 2. **Deterministic.** Yes. No clock, sleep, timer or thread: the click is
    `QPushButton::click()` (direct `clicked` emission), the assertion point is
    immediately after it returns, and the deferral seam is the Qt event queue

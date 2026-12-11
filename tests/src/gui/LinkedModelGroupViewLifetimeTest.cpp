@@ -24,8 +24,10 @@
 
 #include <QtTest>
 
+#include <QLabel>
 #include <QPointer>
 #include <QPushButton>
+#include <QVBoxLayout>
 
 #include <array>
 #include <atomic>
@@ -145,7 +147,18 @@ namespace
 class TestControl final : public Control
 {
 public:
-	QWidget* topWidget() override { return new QWidget; }
+	QWidget* topWidget() override
+	{
+		// Sized, labelled stand-in for a real control's widget, so the
+		// fixture window renders under the offscreen platform.
+		auto* widget = new QWidget;
+		widget->setMinimumSize(220, 48);
+		auto* layout = new QVBoxLayout(widget);
+		auto* label = new QLabel(QStringLiteral("Level (removable)"), widget);
+		label->setMinimumSize(220, 24);
+		layout->addWidget(label);
+		return widget;
+	}
 	void setText(const QString&) override {}
 	void setModel(AutomatableModel*) override {}
 	AutomatableModel* model() override { return m_model; }
@@ -240,7 +253,19 @@ private slots:
 	void clickingRemoveDoesNotDestroyTheButtonDuringTheClick()
 	{
 		LinkedModelGroup group(nullptr);
+		// Fixture window: the real view plus a title the captures show.
+		QWidget window;
+		window.setWindowTitle(QStringLiteral("new-p9-225 removable control"));
+		window.setMinimumSize(640, 220);
+		window.resize(640, 220);
+		auto* windowLayout = new QVBoxLayout(&window);
+		windowLayout->addWidget(new QLabel(
+			QStringLiteral("Removable linked control — click the discard button"), &window));
 		TestLinkedModelGroupView view(&group);
+		windowLayout->addWidget(&view);
+		window.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&window));
+
 		auto* model = new FloatModel(0.f, 0.f, 1.f, 0.1f);
 		group.addModel(model, QStringLiteral("control"));
 		QPointer<FloatModel> watchedModel(model);
@@ -258,6 +283,10 @@ private slots:
 		QVERIFY(button != nullptr);
 		QPointer<QPushButton> watchedButton(button);
 
+		// Driven interaction, captured: the removable row with its button.
+		QCoreApplication::processEvents();
+		grabFixture(window, QStringLiteral("new-p9-225-remove-before.png"));
+
 		button->click();
 
 		// Still inside the caller's click(): nothing may be gone yet.
@@ -274,6 +303,21 @@ private slots:
 		QVERIFY(watchedModel.isNull());
 		QCOMPARE(group.modelNum(), std::size_t{0});
 		QVERIFY(layout->itemByString(QStringLiteral("Control Display")) == nullptr);
+
+		// Resulting state, captured: the row (and its button) are gone.
+		QCoreApplication::processEvents();
+		grabFixture(window, QStringLiteral("new-p9-225-remove-after.png"));
+	}
+
+	// Renders the fixture window to a PNG named in the evidence directory
+	// (ZENE_GUI_EVIDENCE_DIR); a no-op in normal test runs.
+	static void grabFixture(QWidget& window, const QString& fileName)
+	{
+		const QByteArray dir = qgetenv("ZENE_GUI_EVIDENCE_DIR");
+		if (dir.isEmpty()) { return; }
+		const QString path = QString::fromUtf8(dir) + QLatin1Char('/') + fileName;
+		QVERIFY(window.grab().save(path, "PNG"));
+		qInfo().noquote() << "captured removable-control fixture:" << path;
 	}
 };
 
