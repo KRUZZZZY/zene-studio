@@ -146,6 +146,21 @@ void collectReferencesAndRewrite(const QDomElement& parent, const QString& paren
 	}
 }
 
+/*! Refuses a relink whose rewritten document would pass the bound the read half
+ *  refuses at (MaxProjectAssetDocumentBytes: the file on disk, and for a .mmpz
+ *  the expanded size it declares and actually inflates to -
+ *  readProjectDocument, ControlProjectAssetsDocument.cpp). \a aspect names the
+ *  size that would pass ("an expanded document", "a stored file", ...). */
+bool refuseRelinkOverCap(const QString& projectPath, qint64 producedBytes, const QString& aspect,
+	ControlResult* error)
+{
+	*error = ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("relinking %1 would produce %2 of %3 bytes, over the %4-byte limit "
+			"this verb reads; the rewritten project was not written and %1 is unchanged")
+			.arg(projectPath, aspect).arg(producedBytes).arg(MaxProjectAssetDocumentBytes));
+	return false;
+}
+
 //! Writes the rewritten document, or (dry run) reports it without writing.
 bool commitRelink(const QString& projectPath, bool dryRun, ProjectAssetRelink* out,
 	ControlResult* error)
@@ -208,12 +223,35 @@ bool controlRelinkProjectAsset(const QString& projectPath, const QString& from, 
 		return false;
 	}
 
-	out->bytes = serialiseDocument(&document);
+	// The rewritten document must stay inside the bound the read half refuses at.
+	// Re-serialising a compact near-cap project pretty-prints it, and the stored
+	// value can be wider than the raw it replaces, so a readable input can
+	// rewrite over the cap; writing that would leave a project this verb itself
+	// refuses to open again. Refused before the write - in a dry run too, so a
+	// preview never promises a result the same call would then refuse to write.
+	const QByteArray xml = serialiseDocument(&document);
+	if (xml.size() > MaxProjectAssetDocumentBytes)
+	{
+		return refuseRelinkOverCap(projectPath, xml.size(),
+			format == QLatin1String("mmpz") ? QStringLiteral("an expanded document")
+				: QStringLiteral("a project file"), error);
+	}
+	out->bytes = xml;
 	// An .mmpz is the same XML, qCompress'd (DataFile::writeFile writes exactly
 	// this for the mmpz/xptz extensions): writing the plain XML back into a
 	// .mmpz would produce a file the loader's qUncompress refuses, so the format
-	// the file arrived in is the format it leaves in.
-	if (format == QLatin1String("mmpz")) { out->bytes = qCompress(out->bytes); }
+	// the file arrived in is the format it leaves in. The stored bytes are
+	// measured against the same cap, exactly as the reader measures them first.
+	if (format == QLatin1String("mmpz"))
+	{
+		QByteArray compressed = qCompress(out->bytes);
+		if (compressed.size() > MaxProjectAssetDocumentBytes)
+		{
+			return refuseRelinkOverCap(projectPath, compressed.size(),
+				QStringLiteral("a stored file"), error);
+		}
+		out->bytes = compressed;
+	}
 	out->sha256 = controlSha256OfBytes(out->bytes);
 	return commitRelink(projectPath, dryRun, out, error);
 }

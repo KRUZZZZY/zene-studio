@@ -247,6 +247,11 @@ LMMS_EXPORT bool controlHashProjectAssets(const QString& projectPath, ProjectAss
  *  the root element to `zene-project` and does NOT touch the creator
  *  attributes: a relink is not a save, and a legacy root that is renamed here
  *  would be a change the caller did not ask for.
+ *
+ *  Refuses - writing nothing, in a dry run too - when the re-serialised
+ *  document, expanded or as stored, would exceed MaxProjectAssetDocumentBytes:
+ *  the same bound the read half refuses at, so a relink never writes a project
+ *  its own reader would refuse to open again.
  */
 LMMS_EXPORT bool controlRelinkProjectAsset(const QString& projectPath, const QString& from,
 	const QString& to, const QString& expectSha256, bool dryRun, ProjectAssetRelink* out,

@@ -333,6 +333,30 @@ bool writeOver64MiBProject(const QString& path, const QByteArray& document)
 			== document.size() - closeAt;
 }
 
+/*! A compact project of exactly \a totalBytes (ASCII, so chars == bytes): one
+ *  sampleclip naming `gone.wav`, plus a `<pad>` text node of 'x' filling the rest.
+ *  Compact on purpose: the relink's re-serialisation pretty-prints it, so the
+ *  rewritten document is the input plus indent, never smaller. */
+QByteArray nearCapCompactProject(qint64 totalBytes)
+{
+	const QByteArray head("<zene-project creator=\"Zene Studio\" version=\"1.0\" type=\"song\"><song>"
+		"<trackcontainer type=\"song\"><track name=\"Audio\" type=\"0\"><instrumenttrack>"
+		"<sampleclip pos=\"0\" len=\"192\" src=\"gone.wav\"/></instrumenttrack></track>"
+		"</trackcontainer><pad>");
+	const QByteArray tail("</pad></song></zene-project>");
+	QByteArray document = head;
+	const QByteArray chunk(1024 * 1024, 'x');
+	qint64 padding = totalBytes - head.size() - tail.size();
+	while (padding > 0)
+	{
+		const qint64 count = qMin<qint64>(padding, chunk.size());
+		document.append(chunk.constData(), count);
+		padding -= count;
+	}
+	document.append(tail);
+	return document;
+}
+
 //! The reference whose stored value is \a raw.
 QJsonObject referenceWithRaw(const QJsonArray& references, const QString& raw)
 {
@@ -769,6 +793,85 @@ private slots:
 		QVERIFY2(grown.errorMessage.contains(QStringLiteral("inflates to more than")),
 			qPrintable(QStringLiteral("an understated header inflated past the cap: %1")
 				.arg(grown.errorMessage)));
+	}
+	//! Relink must not WRITE a project its own reader would refuse. The reader
+	//! (readProjectDocument, ControlProjectAssetsDocument.cpp) refuses a file over
+	//! MaxProjectAssetDocumentBytes on disk and, for a .mmpz, expanded past it;
+	//! the writer re-serialises compact XML pretty-printed and swaps in a longer
+	//! stored path, so a just-under-cap input rewrites to a just-over-cap output.
+	//! The .mmpz half is the discriminating one: its stored bytes stay tiny (the
+	//! padding compresses away), so only the EXPANDED size refuses it - a check
+	//! of the final file size alone would still write it.
+	void relinkRefusesToWriteAProjectItsOwnReaderWouldRefuse()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+
+		// The relink target carries a long file name, so the value written into
+		// the document is wider than the "gone.wav" it replaces by a known margin.
+		const QString target = dir.filePath(QString(180, QLatin1Char('f')) + QStringLiteral(".wav"));
+		QVERIFY(writeBytes(target, fakeWave(32)));
+		const QString stored = control::controlProjectAssetStoredPath(target);
+		const qint64 delta = stored.size() - QStringLiteral("gone.wav").size();
+		QVERIFY2(delta > 64, qPrintable(QStringLiteral("the stored path is no wider than "
+			"the raw it replaces: %1").arg(stored)));
+		const qint64 cap = lmms::control::MaxProjectAssetDocumentBytes;
+		// Input sits half a delta under the cap, so the rewritten output (input
+		// plus the wider stored value, plus indent) is over it by construction.
+		const qint64 inputBytes = cap - delta / 2;
+
+		for (const QString& format : {QStringLiteral("mmp"), QStringLiteral("mmpz")})
+		{
+			const QString project = dir.filePath(QStringLiteral("near.") + format);
+			QByteArray document = nearCapCompactProject(inputBytes);
+			QCOMPARE(document.size(), inputBytes);
+			if (format == QLatin1String("mmpz")) { document = qCompress(document); }
+			QVERIFY(writeBytes(project, document));
+			const QString beforeSha = sha256Of(project);
+
+			// The premise: this verb's reader ACCEPTS the input project.
+			control::ProjectAssetScan scan;
+			ControlResult scanError;
+			QVERIFY2(control::controlScanProjectAssets(project, &scan, &scanError),
+				qPrintable(scanError.errorMessage));
+			QCOMPARE(scan.references.size(), 1);
+
+			// The real run and the dry run both refuse, naming the cap, and the
+			// file on disk is byte-identical afterwards (nothing was written).
+			const bool dryRuns[2] = {false, true};
+			for (const bool dryRun : dryRuns)
+			{
+				control::ProjectAssetRelink relink;
+				ControlResult error;
+				QVERIFY2(!control::controlRelinkProjectAsset(project, QStringLiteral("gone.wav"),
+						target, QString(), dryRun, &relink, &error),
+					qPrintable(QStringLiteral("relink (dry_run=%1) wrote a project its own "
+						"reader refuses").arg(dryRun)));
+				QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+				QVERIFY2(error.errorMessage.contains(QStringLiteral("over")),
+					qPrintable(QStringLiteral("the refusal did not name the cap: %1")
+						.arg(error.errorMessage)));
+				QVERIFY2(error.errorMessage.contains(QStringLiteral("not written")),
+					qPrintable(QStringLiteral("the refusal did not say nothing was written: %1")
+						.arg(error.errorMessage)));
+				QCOMPARE(sha256Of(project), beforeSha);
+			}
+		}
+
+		// Positive control: a small project relinks exactly as before, and the
+		// rewritten file scans clean (the reference now resolves to the target).
+		const QString small = dir.filePath(QStringLiteral("small.mmp"));
+		QVERIFY(writeBytes(small, referenceDocument({QStringLiteral("gone.wav")})));
+		control::ProjectAssetRelink relink;
+		ControlResult error;
+		QVERIFY2(control::controlRelinkProjectAsset(small, QStringLiteral("gone.wav"), target,
+				QString(), false, &relink, &error),
+			qPrintable(error.errorMessage));
+		QCOMPARE(relink.replaced, 1);
+		control::ProjectAssetScan scan;
+		QVERIFY2(control::controlScanProjectAssets(small, &scan, &error),
+			qPrintable(error.errorMessage));
+		QCOMPARE(scan.missingCount(), 0);
 	}
 	//! Hashing is the identity step: the digest is stable, and relinking
 	//! changes it, because the digest covers the reference set and its hashes.
