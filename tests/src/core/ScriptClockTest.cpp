@@ -78,13 +78,22 @@ QJsonObject entryFor(const QJsonObject& state, const QString& id)
 //! How many times the clock has actually RUN a hook body since it started -
 //! fires + errors + busy_skips. A spurious edge is the defect, and every path
 //! out of a fire moves one of the three (this suite runs no Lua engine, so the
-//! run lands in errors or busy_skips, not in fires).
+//! run lands in errors or busy_skips, not in fires) - or still owed / in flight,
+//! so an asynchronous spurious fire is caught the moment the poll returns.
 int hookRuns(const ScriptClock& clock)
 {
-	const QJsonObject counters = clock.stateJson().value(QStringLiteral("counters")).toObject();
+	const QJsonObject state = clock.stateJson();
+	const QJsonObject counters = state.value(QStringLiteral("counters")).toObject();
+	int owed = 0;
+	const QJsonArray schedules = state.value(QStringLiteral("schedules")).toArray();
+	for (const QJsonValue& value : schedules)
+	{
+		owed += value.toObject().value(QStringLiteral("pending_fires")).toInt();
+	}
 	return counters.value(QStringLiteral("fires")).toInt()
 		+ counters.value(QStringLiteral("errors")).toInt()
-		+ counters.value(QStringLiteral("busy_skips")).toInt();
+		+ counters.value(QStringLiteral("busy_skips")).toInt()
+		+ owed + (state.value(QStringLiteral("in_flight")).toBool() ? 1 : 0);
 }
 
 } // namespace
@@ -523,6 +532,8 @@ void ScriptClockTest::aLogLineCannotMasqueradeAsABudgetFailure()
 	clock.pollOnce();
 	song->playSong();
 	clock.pollOnce();
+	QTRY_COMPARE_WITH_TIMEOUT(entryFor(clock.stateJson(), QStringLiteral("lc-t-masq"))
+		.value(QStringLiteral("fires")).toInt(), 1, 30000);
 
 	const QJsonObject entry = entryFor(clock.stateJson(), QStringLiteral("lc-t-masq"));
 	QCOMPARE(entry.value(QStringLiteral("errors")).toInt(), 1);

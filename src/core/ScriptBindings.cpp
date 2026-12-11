@@ -302,10 +302,10 @@ void registerAll(lua_State* L, ScriptEngine* engine)
 			.addFunction("setInstructionBudget", +[](int budget) {
 				// A negative int would wrap to an all-but-unlimited quint64; 0 would refuse every run.
 				if (budget < 1) { throw std::runtime_error("setInstructionBudget: budget must be >= 1"); }
-				ScriptEngine::instance()->setInstructionBudget(static_cast<quint64>(budget));
+				ScriptEngine::instance()->setScriptInstructionBudget(static_cast<quint64>(budget));
 			})
 			.addFunction("instructionBudget", +[]() -> int {
-				return static_cast<int>(ScriptEngine::instance()->instructionBudget());
+				return static_cast<int>(ScriptEngine::instance()->scriptInstructionBudget());
 			})
 			.addFunction("projectDir", +[]() -> QString {
 				return ScriptEngine::instance()->projectDir();

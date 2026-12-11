@@ -1122,6 +1122,7 @@ core/ControlPathRules.cpp
 	core/ScriptDawEdit.cpp
 	core/ScriptDawEffects.cpp
 	core/ScriptEngine.cpp
+	core/ScriptEngineAsync.cpp
 	core/ScriptImport.cpp
 	core/ScriptPackage.cpp
 	core/LmmsSemaphore.cpp

@@ -2568,11 +2568,25 @@ measured by `ScriptClockTest` or the `ControlLivecodeCommands` transcript:
 - **The source is snapshotted at schedule time**: editing the file behind a `path` changes nothing
   until `livecode.schedule` runs again for that id (the live edit is re-scheduling it - replace in
   place, one slot).
-- **Every fire is budget-bounded** (per-fire instruction budget; `budget: 0` inherits the engine's
-  5,000,000): a runaway hits `instruction budget exceeded`, recorded typed in `last_error` /
-  `budget_exceeded` - and a schedule that ALWAYS overruns still costs its control thread that budget
-  on every bar (bounded, not free). The audio thread is never on this path, which the transcript's
-  negative control proves by reading the play head advancing across the overrun.
+- **Every fire is budget-bounded** (per-fire instruction budget, passed to that run only; `budget: 0`
+  inherits the engine's 5,000,000). A nonzero budget is scoped to its fire, as a `script.run` `budget`
+  is to its run: `lmms.instructionBudget()` reads it, and an `lmms.setInstructionBudget()` inside the
+  run ends with it, leaving the engine budget untouched. A runaway hits `instruction budget exceeded`, recorded typed in
+  `last_error` / `budget_exceeded`. A schedule that ALWAYS overruns still occupies the script worker for
+  that budget on every bar (bounded, not free), but it no longer blocks the UI thread. The audio thread
+  is never on this path, which the transcript's negative control proves by reading the play head
+  advancing across the overrun.
+- **Hook fires run asynchronously, one at a time, in rotation.** `pollOnce` runs no Lua: it queues the
+  fires the crossed boundaries owe (`pending_fires`) and starts the next one on the script worker,
+  returning at once (`in_flight` / `in_flight_id` in `livecode.get_state`). A heavy fire no longer
+  blocks the UI thread, and removing its schedule cancels the run. The cursor moves after every start,
+  so a heavy schedule takes one turn and cannot starve the ones after it. A schedule owes at most
+  `CrossCap` fires; the excess crossings are counted as `poll_budget_skips`, and a start refused
+  because the worker was busy leaves the fire owed (`busy_skips`).
+- **A hook's reads of engine objects are not serialised against UI edits.** While a fire runs the UI
+  thread stays live, so a script that READS engine objects (for example a model's value) is not held
+  still by a parked control thread the way a synchronous `script.run` is; its edits still go through
+  the queued apply side on the UI thread.
 - **Two hard caps, both stated in the live-code panel.** A single source is capped at 65,536 UTF-8 bytes
   (`ScriptClock::SourceByteCap`) and the registry holds at most 64 schedules
   (`ScriptClock::MaxScheduleCount`); scheduling past either is a typed refusal and changes nothing. The
