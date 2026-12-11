@@ -124,13 +124,18 @@ failure; after building them, `test-4-family.log` is 5/5 exit 0.)
   (`gate-2-refactor.log`; CCN: `editMove` 10, `checkMoveDestinations` 6, test slot 4).
 - **Registration:** no new product file; both product files and the test file are existing
   registered sources - nothing to add to `fork-sources.txt` / `upstream-modifications.txt`.
-- **Submit check (`check-1-submit.log`, exit 1):** the `?` items are answered by the bullets above.
-  Its FAILs were (a) `editMove` CCN 14 - fixed by the helper extraction, gates re-run exit 0;
-  (b) "commits on the branch", "working tree clean", "tests added or changed" - all three require
-  the commit, and `git commit` is refused by this session's shell permission policy
-  (`Permission denied: shell` on every variant tried; `git add`/`git diff`/`git apply` run fine and
-  the four files are staged). The commit is the one step this session could not perform; the tree
-  is otherwise exactly the tested code (`git diff --cached` = `fix-final.patch` + test + report).
+- **Submit check:** first run exit 1 (`check-1-submit.log`) - its CCN-14 FAIL is fixed by the helper
+  extraction and its three commit-dependent FAILs cleared when the commit landed. Final run on the
+  committed tree: `submit_check.py <worktree> 311` exit **0**, every row PASS, `RESULT: PASS -
+  submit` (`check-3-committed.log`). The `?` items are answered by the bullets above; the sibling
+  item it lists is answered here: `vca.edit_trim` already preflights (ControlCommandsVcaEditMore.cpp:
+  219-229); `vca.edit_split` cuts at a schema-bounded tick strictly inside the anchor, `vca.edit_slip`
+  moves only content offsets, `vca.edit_fade` sets lengths - none moves a clip start below 0;
+  `vca.assign`, `vca.color_members`, `vca.create`, `vca.get_state`, `vca.list`, `vca.remove`,
+  `vca.rename`, `vca.set_gain`, `vca.set_links` (ControlCommandsVcaNest.cpp), `vca.set_mute`,
+  `vca.set_phase_lock`, `vca.set_solo`, `vca.track_add`, `vca.track_remove`, `vca.unassign` touch
+  channels, gain, colour or membership - no tick arithmetic. The full `ControlVca` family (5/5,
+  `test-7-family-refactor.log`) covers all of them unchanged.
 
 ## Other findings
 
