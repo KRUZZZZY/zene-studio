@@ -258,6 +258,40 @@ private slots:
 		QCOMPARE(sha256Of(sidecar), before);
 	}
 
+	//! The same failure with its take gone (cluster new-p20-1-port): the take's
+	//! WAV is no longer there, so nothing about this side file reads as an
+	//! interrupted capture any more - and it is STILL recovery state, not an
+	//! absent one. A guard written as "refuse when the journal reads AND
+	//! isRecoverable()" falls through here (isRecoverable requires the take to
+	//! exist) and replaces the only record of the capture with a fresh start at
+	//! zero frames, which is exactly the overwrite the finding names.
+	void anUnreadableSidecarWithoutItsTakeIsAlsoRefused()
+	{
+		const QString take = QDir(m_world.path()).filePath(QStringLiteral("take-gone.wav"));
+		const QString sidecar = journalPathFor(take);
+		QVERIFY(!QFileInfo::exists(take));
+		QFile damaged(sidecar);
+		QVERIFY(damaged.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		damaged.write("# zene-studio recording journal\nversion=2\ngarbage-with-no-take-line\n");
+		damaged.close();
+		const QByteArray before = sha256Of(sidecar);
+		QVERIFY(!before.isEmpty());
+		const QJsonArray transactionsBefore = run(QStringLiteral("control.transactions"))
+			.result.value(QStringLiteral("transactions")).toArray();
+
+		const ControlResult begun = run(QStringLiteral("record.journal_begin"), beginArgs(take));
+		QVERIFY2(!begun.ok,
+			"record.journal_begin replaced an unreadable side file whose take is gone");
+		QCOMPARE(begun.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(begun.errorMessage.contains(sidecar), qPrintable(begun.errorMessage));
+		QCOMPARE(sha256Of(sidecar), before);
+
+		// A refusal is not an edit here either: no undo step was pushed.
+		const QJsonArray transactionsAfter = run(QStringLiteral("control.transactions"))
+			.result.value(QStringLiteral("transactions")).toArray();
+		QCOMPARE(transactionsAfter.size(), transactionsBefore.size());
+	}
+
 	//! Reconfiguration path: a journal a clean stop retired leaves no sidecar, so
 	//! the same take can be captured again.
 	void aRetiredJournalCanBeStartedAgain()
