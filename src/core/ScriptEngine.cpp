@@ -265,29 +265,22 @@ private:
 	static int print(lua_State* L)
 	{
 		ScriptWorker* worker = workerFromState(L);
-		const int count = lua_gettop(L);
-		const qsizetype limit = ScriptConsole::CaptureBuffer::characterLimit();
-		QString message;
-		for (int i = 1; i <= count; ++i)
+		int status = LUA_OK;
 		{
-			if (message.size() >= limit)
+			// The line is a Qt allocation, so it is destroyed here, before the
+			// raise below: a longjmp runs no destructor, and
+			// ScriptConsole::appendPrintArguments converts under a protected
+			// call precisely so its raise reaches this scope instead.
+			QString message;
+			status = ScriptConsole::appendPrintArguments(L, message, lua_gettop(L));
+			if (status == LUA_OK && worker != nullptr)
 			{
-				break;
+				worker->m_engine->logMessage(message);
 			}
-			std::size_t length = 0;
-			const char* text = luaL_tolstring(L, i, &length);
-			if (i > 1 && message.size() < limit)
-			{
-				message += QLatin1Char('\t');
-			}
-			const auto room = static_cast<std::size_t>(limit - message.size());
-			message += QString::fromUtf8(text,
-				static_cast<int>(qMin<std::size_t>(length, room)));
-			lua_pop(L, 1);
 		}
-		if (worker != nullptr)
+		if (status != LUA_OK)
 		{
-			worker->m_engine->logMessage(message);
+			return lua_error(L);
 		}
 		return 0;
 	}
