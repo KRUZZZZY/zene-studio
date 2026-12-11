@@ -625,6 +625,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiSurfaceInputTest.cpp
 	src/core/MidiRetroCaptureTest.cpp
 	src/core/MidiOutQueueTest.cpp
+	# cluster new-p14-167-port: the output queue's two producers - the audio thread's notes and the main
+	# thread's patch change - both reach the consumer, driven through a test-only push hook.
+	src/core/MidiOutQueueProducersTest.cpp
 	# Q050-246: repeated 1/32-note output timing through an ALSA sequencer loopback (skips without ALSA).
 	src/core/MidiOutTimingTest.cpp
 	src/core/FrozenTakeHandoffTest.cpp
