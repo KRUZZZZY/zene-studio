@@ -393,22 +393,36 @@ int crossfadeContainer(Clip* a, Clip* b, QString* why)
 	return 1;
 }
 
-//! Crossfade @a earlier into @a later over their overlap using edge-anchored ramps.
-bool crossfade(Clip* earlier, Clip* later)
+//! The fades one crossfade gesture has written on the moved clip so far. A clip moved across several clips fades
+//! across all of them: its fade-in covers its longest overlap with an earlier clip, its fade-out its longest overlap
+//! with a later one, so no overlap's crossfade is cut short by the one processed after it.
+struct MovedFades
+{
+	tick_t in = 0;
+	tick_t out = 0;
+};
+
+//! Crossfade @a earlier into @a later over their overlap using edge-anchored ramps. The side that is @a moved gets
+//! the longest of its overlaps in this gesture (\a combined); the other clip gets this pair's overlap.
+bool crossfade(Clip* earlier, Clip* later, const Clip* moved, MovedFades* combined)
 {
 	const tick_t overlap = std::min(earlier->endPosition().getTicks(), later->endPosition().getTicks())
 		- later->startPosition().getTicks();
 	if (overlap <= 0) { return true; }
+	tick_t outTicks = overlap;
+	tick_t inTicks = overlap;
+	if (earlier == moved) { outTicks = combined->out = std::max(combined->out, overlap); }
+	else { inTicks = combined->in = std::max(combined->in, overlap); }
 	ClipEdits out = earlier->clipEdits();
 	out.fadeInOffsetTicks = 0;
-	out.fadeOutTicks = overlap;
+	out.fadeOutTicks = outTicks;
 	out.fadeOutShape = FadeShape::EqualPower;
 	out.fadeOutOffsetTicks = 0;
 	out.fadeOffsetGap = false;
 	earlier->setClipEdits(out);
 	ClipEdits in = later->clipEdits();
 	in.fadeOutOffsetTicks = 0;
-	in.fadeInTicks = overlap;
+	in.fadeInTicks = inTicks;
 	in.fadeInShape = FadeShape::EqualPower;
 	in.fadeInOffsetTicks = 0;
 	in.fadeOffsetGap = false;
@@ -423,7 +437,8 @@ namespace
 
 //! What the overlap mode does to ONE clip @a other under @a moved (which spans [start, end)). False when it could
 //! do nothing (a crossfade of a clip too short for it, with \a why).
-bool overlapOne(Clip* moved, Clip* other, Overlap mode, tick_t start, tick_t end, bool containerGesture, QString* why)
+bool overlapOne(Clip* moved, Clip* other, Overlap mode, tick_t start, tick_t end, bool containerGesture, QString* why,
+	MovedFades* fades)
 {
 	if (mode == Overlap::Crossfade)
 	{
@@ -432,7 +447,7 @@ bool overlapOne(Clip* moved, Clip* other, Overlap mode, tick_t start, tick_t end
 			const int container = crossfadeContainer(moved, other, why);
 			if (container != 0) { return container > 0; }
 		}
-		return other->startPosition().getTicks() < start ? crossfade(other, moved) : crossfade(moved, other);
+		return other->startPosition().getTicks() < start ? crossfade(other, moved, moved, fades) : crossfade(moved, other, moved, fades);
 	}
 	// Trim: cut the other clip at the moved clip's edges and drop what lies under it.
 	// Each resulting piece keeps its own independent window and the original link id.
@@ -476,12 +491,13 @@ int applyOverlap(Clip* moved, Overlap mode, QString* skipped, bool containerGest
 	const tick_t start = moved->startPosition().getTicks();
 	const tick_t end = moved->endPosition().getTicks();
 	int changed = 0;
+	MovedFades fades;
 	// overlapEffects() is a copy taken before anything is split, so the splits below do not feed it.
 	for (const OverlapEffect& effect : overlapEffects(moved, start, end))
 	{
 		if (effect.locked) { continue; }  // a lock protects it (the drop or the command was refused already)
 		QString why;
-		if (overlapOne(moved, effect.clip, effectiveMode, start, end, containerGesture, &why)) { ++changed; }
+		if (overlapOne(moved, effect.clip, effectiveMode, start, end, containerGesture, &why, &fades)) { ++changed; }
 		else if (skipped != nullptr && skipped->isEmpty()) { *skipped = why; }
 	}
 	return changed;
