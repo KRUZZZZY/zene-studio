@@ -63,13 +63,21 @@ the one-undo inverse all remain at full strength.
   holder each call; the flows comment (`tests/midi_reconnect_flows.py`
   `check_loss`) records that the replug fixture separately guarantees the
   new number.
-- Regression coverage in `tests/midi_reconnect_flows_test.py`:
-  `holder_allocation_handles_intervening_clients` (`:318`) models the
-  allocator handing `130:0` to the first candidate and `132:0` to the
-  second, plus exhaustion and rename-failure paths;
-  `probe_renames_candidate` (`:348`) proves the probe promotes exactly
-  once and answers `done`. Both are observation-count/latch driven — no
-  wall-clock outcome, no sleeps deciding an assertion.
+- Round 2 (reviewer send-back, this commit): the regression now drives
+  the real `restart()` orchestration, not the helper in isolation. The
+  entry's `restart` closure is extracted as `make_restart`
+  (module-level in `tests/control-midi-reconnect.py`, `main()` installs
+  it); `replug_orchestration_promotes_distinct_candidate`
+  (`tests/midi_reconnect_flows_test.py`) injects a candidate factory
+  whose allocator hands `130:0` then `132:0`, and asserts the promoted
+  controller (`132:0`, renamed to the controller name, installed in the
+  context) and the retained holder (kept in the controllers list under
+  its candidate name). Restoring the original single-shot `restart`
+  fails it with the *observed* wrong result (old-address candidate
+  returned, nothing promoted — see adversarial log below), while the
+  helper remains present. `probe_renames_candidate` no longer loops
+  `serve()` against a 0.2 s hold: it calls `serve_rename` directly,
+  twice, synchronously — no clock anywhere in the case.
 
 Honest limit of this session's evidence: this sandbox has no
 `/dev/snd/seq` (`ls /dev/snd/` → No such file or directory), so the real
@@ -83,18 +91,28 @@ end-to-end pass rests on the train's run of the same ctest.
 
 | Path | Covered by | State |
 | --- | --- | --- |
-| normal: candidate on a new number promoted by rename | `holder_allocation_handles_intervening_clients` immediate-distinct case; real `restart()` `:351` | PASS |
-| failure (bar flake): first candidate reclaims the old number | allocator hands `130:0` then `132:0`; older code had no such selection | PASS with fix; RED below (no `start_distinct_replug`) |
-| exhaustion: every candidate takes the old number / starts fail | bounded attempts → `None` → existing check reports it | PASS (unit) |
-| rename failure: dll `done` never comes | `rename_failed is None` case | PASS (unit) |
+| normal: real `restart()` promotes a new-number candidate | `replug_orchestration_promotes_distinct_candidate` (drives `make_restart`→`start_distinct_replug`), installed by `main()` | PASS |
+| failure (bar flake): first candidate reclaims the old number | same case with allocator `130:0`→`132:0`; original single-shot `restart` restored | **FAIL observed** (round-2 adversarial, `test-2-adversarial-original-restart.log`) |
+| exhaustion: every candidate takes the old number | `replug_orchestration_exhaustion_and_rename_failure` → `None`, context untouched | PASS (unit) |
+| rename failure: `done` never comes | same case; `restart()` refuses | PASS (unit) |
+| probe promotion exactly-once | `probe_renames_candidate` calls `serve_rename` directly, twice — no loop/clock | PASS; scheduling-proof by construction |
 | delivery latch (round 2, unchanged) | delayed/immediate/25-observation and staged forbidden cases | PASS |
 | reconfiguration: mode off/on, holder poll witnesses | scripted mode cases; real `check_loss`/`check_mode_switch` | PASS (unit); real proof Skipped here |
 | audio thread: no product code touched | `git diff -- src include plugins` | empty (0 bytes) |
-| supported platforms: pure Python test-tree change | `py_compile` EXIT 0 | `test-18-pycompile-final.log` |
+| supported platforms: pure Python test-tree change | `py_compile` EXIT 0 | `test-7-pycompile.log` (r2 logs) |
 
-## Commands and EXIT codes (logs `.../testfix-ControlMidiReconnect-r2.r1/logs/`)
+## Commands and EXIT codes (logs `.../testfix-ControlMidiReconnect-r2.r1/logs/`; round 2 in `...r2/logs/`)
 
 | Step | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| GREEN unit (round-2 orchestration regression) | `python3 tests/midi_reconnect_flows_test.py` | 0 | test-1-green-unit-r2.log (r2) |
+| ADVERSARIAL: original single-shot `restart` restored, helper present | `python3 tests/midi_reconnect_flows_test.py` | **1** | test-2-adversarial-original-restart.log (r2) |
+| GREEN unit (fixed entry restored) | `python3 tests/midi_reconnect_flows_test.py` | 0 | test-3-green-unit-restored.log (r2) |
+| 4b RED (round-2 patch reversed) | `git apply -R logs/fix.patch && ctest -R '^MidiReconnectFlowsTest$' --output-on-failure` | **8** | test-4-4b-red-final.log (r2) |
+| 4b GREEN (round-2 patch applied) | `git apply logs/fix.patch && ctest -R '^(MidiReconnectFlowsTest\|MidiReconnectTest\|ControlMidiReconnectSharedTest\|ControlMidiReconnect)$' --output-on-failure` | 0 | test-5-4b-green-final.log (r2) |
+| repeat | `ctest -R '^MidiReconnectFlowsTest$' --repeat until-fail:3` | 0 | test-6-repeat3.log (r2) |
+| syntax | `python3 -m py_compile <4 test files>` | 0 | test-7-pycompile.log (r2) |
+| gates (round 2) | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 PASS | gate-1-feature-check-r2.log (r2) |
 | --- | --- | --- | --- |
 | baseline unit (pre-fix tree, round-2 latch only) | `python3 tests/midi_reconnect_flows_test.py` | 0 | test-1-baseline-unit.log |
 | RED unit (new regression, no fixture) | `python3 tests/midi_reconnect_flows_test.py` | 1 | test-2-red-unit.log |
@@ -137,18 +155,25 @@ yet; after `build-1.log` the same family passed (EXIT 0).
 2. **Deterministic, no deadline decides an outcome.** Candidate
    selection is by the candidate's own reported address
    (`candidate.address.split(":",1)[0] != old_client`,
-   `tests/control-midi-reconnect.py:286`); the unit fake injects the
-   allocation order (`130:0` then `132:0`), not time. The delivery latch
-   is round 2's content fence, unchanged.
+   `start_distinct_replug`); the unit fake injects the allocation order
+   (`130:0` then `132:0`), not time. `probe_renames_candidate` calls
+   `serve_rename` synchronously — no `serve()` loop, no hold deadline,
+   no clock — and asserts exactly-once across two calls. The delivery
+   latch is round 2's content fence, unchanged.
 3. **At the cause, complete.** The cause was an unproven premise — the
    recreated client *might* share the old address — feeding the
    new-address assert at `tests/midi_reconnect_flows.py:410`. The fixture
    now proves distinctness before the assert can run, on both replug
-   paths (`check_reattach` and `check_mode_switch` both go through
-   `restart()` → `start_distinct_replug`), and retains old-address
-   candidates alive instead of killing them (which would free the number
-   again). `hold()` is a fresh holder per call; probe rename is
-   exactly-once (`serve_rename`, unit-proven).
+   paths (`check_reattach` and `check_mode_switch` both go through the
+   `restart` that `main()` installs from `make_restart`), and retains
+   old-address candidates alive instead of killing them (which would
+   free the number again). `hold()` is a fresh holder per call; probe
+   rename is exactly-once (`serve_rename`, unit-proven).
+   Round-2 adversarial proof: restoring the original single-shot
+   `restart` (helper left in place) fails the orchestration cases with
+   the observed wrong result — the `130:0` candidate returned under its
+   candidate name, nothing promoted (`test-2-adversarial-original-restart.log`,
+   EXIT 1) — where round 1 passed that mutation by construction.
 4. **No collateral damage.** Only `tests/` files changed; no product
    behaviour, saved data, command or schema changes (the rename-file
    protocol is internal to this test pair; the probe's burst protocol is

@@ -315,43 +315,103 @@ def probe_parses_velocity_stamps():
                  "%s; %s" % (stamped_evidence, legacy_evidence))
 
 
-def holder_allocation_handles_intervening_clients():
+def load_entry_module():
     spec = importlib.util.spec_from_file_location(
         "control_midi_reconnect", os.path.join(os.path.dirname(__file__),
                                                "control-midi-reconnect.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def replug_orchestration_promotes_distinct_candidate():
+    # Drive the REAL restart closure the entry installs
+    # (make_restart -> start_distinct_replug), with ALSA replaced by a
+    # candidate factory. The allocator hands the freed number to the
+    # first candidate and a new number to the second - the bar's
+    # interleaving - so the original single-shot restart (start one
+    # client under the controller name and keep it, whatever address)
+    # returns the old-address client and fails the assertions below.
+    module = load_entry_module()
     allocated = []
-    addresses = iter(("130:0", "132:0"))
     promoted = []
+    addresses = iter(("130:0", "132:0"))
 
-    def start(_index):
-        holder = SimpleNamespace(address=next(addresses))
-        holder.rename = lambda name: promoted.append((holder.address, name)) or True
-        allocated.append(holder)
-        return holder
+    def make_candidate(_instance, controllers, _tag, _index):
+        candidate = SimpleNamespace(address=next(addresses),
+                                    name="Zene Replug Candidate", port_name="controller")
+        candidate.full_name = "%s Zene Replug Candidate:controller" % candidate.address
+        def rename(name, candidate=candidate):
+            promoted.append((candidate.address, name))
+            candidate.name = name
+            candidate.full_name = "%s %s:controller" % (candidate.address, name)
+            return True
+        candidate.rename = rename
+        controllers.append(candidate)
+        allocated.append(candidate)
+        return candidate
 
-    holder = module.start_distinct_replug("130:0", start)
-    exhausted = module.start_distinct_replug("130:0", lambda _index: None)
-    immediate = module.start_distinct_replug(
-        "130:0", lambda _index: SimpleNamespace(
-            address="133:0", rename=lambda name: name == flows.CONTROLLER))
-    failed = SimpleNamespace(address="134:0", rename=lambda _name: False)
-    rename_failed = module.start_distinct_replug("130:0", lambda _index: failed)
-    return check("replug retains an old-address candidate and promotes a different one",
-                 len(allocated) == 2 and holder is allocated[1] and exhausted is None
-                 and immediate is not None and rename_failed is None
+    original = SimpleNamespace(address="130:0", name=flows.CONTROLLER,
+                               full_name="130:0 %s:controller" % flows.CONTROLLER)
+    context = {"controller": original}
+    controllers = []
+    restart = module.make_restart(SimpleNamespace(tmp="/unused"), controllers,
+                                  context, make_candidate)
+    started = restart()
+    second_promoted = len(allocated) > 1 and started is allocated[1] \
+        and context["controller"] is allocated[1]
+    return check("replug orchestration promotes a different address, holder retained",
+                 second_promoted
+                 and started.address == "132:0" and started.name == flows.CONTROLLER
+                 and started.full_name == "132:0 %s:controller" % flows.CONTROLLER
+                 and allocated[0] in controllers and allocated[0].name != flows.CONTROLLER
                  and promoted == [("132:0", flows.CONTROLLER)],
-                 "allocated=%r holder=%r exhausted=%r" % (allocated, holder, exhausted))
+                 "started=%r allocated=%r promoted=%r" % (started, allocated, promoted))
+
+
+def replug_orchestration_exhaustion_and_rename_failure():
+    # The same real closure, driven into its two refusal paths: every
+    # candidate reclaims the old number, and a distinct candidate whose
+    # rename is refused. Either way restart() must refuse (None) and
+    # leave the context's controller untouched - never silently keep an
+    # old-address client under the controller name.
+    module = load_entry_module()
+    original = SimpleNamespace(address="130:0", name=flows.CONTROLLER,
+                               full_name="130:0 %s:controller" % flows.CONTROLLER)
+
+    def old_address_candidate(_instance, _controllers, _tag, _index):
+        return SimpleNamespace(address="130:0", name="Zene Replug Candidate",
+                               full_name="130:0 Zene Replug Candidate:controller",
+                               rename=lambda _name: True)
+
+    def refused_rename_candidate(_instance, _controllers, _tag, _index):
+        return SimpleNamespace(address="134:0", name="Zene Replug Candidate",
+                               full_name="134:0 Zene Replug Candidate:controller",
+                               rename=lambda _name: False)
+
+    exhausted_context = {"controller": original}
+    exhausted = module.make_restart(SimpleNamespace(tmp="/unused"), [],
+                                    exhausted_context, old_address_candidate)()
+    refused_context = {"controller": original}
+    refused = module.make_restart(SimpleNamespace(tmp="/unused"), [],
+                                  refused_context, refused_rename_candidate)()
+    return check("replug orchestration refuses exhaustion and rename failure",
+                 exhausted is None and exhausted_context["controller"] is original
+                 and refused is None and refused_context["controller"] is original,
+                 "exhausted=%r refused=%r" % (exhausted, refused))
 
 
 def probe_renames_candidate():
+    # A direct synchronous call - no serve() loop, no deadline, no clock:
+    # termination is the already-answered file content, and the
+    # exactly-once assertion cannot be raced by scheduling.
     with tempfile.TemporaryDirectory(prefix="midi-reconnect-rename-") as tmp:
         rename_file = os.path.join(tmp, "rename")
         with open(rename_file, "w") as handle:
             handle.write(flows.CONTROLLER)
         probe = RecordingProbe()
-        probe_module.serve(probe, None, 0.2, rename_file)
+        probe_module.serve_rename(probe, rename_file)
+        probe_module.serve_rename(probe, rename_file)
         with open(rename_file) as handle:
             answer = handle.read()
     return check("probe promotes the candidate exactly once",
@@ -366,7 +426,9 @@ def main():
                mode_switch_clean_passes(),
                mode_switch_forbidden_before_fence_is_caught(),
                probe_parses_velocity_stamps(),
-               holder_allocation_handles_intervening_clients(), probe_renames_candidate()]
+               replug_orchestration_promotes_distinct_candidate(),
+               replug_orchestration_exhaustion_and_rename_failure(),
+               probe_renames_candidate()]
     print("=== %s ===" % ("PASS" if all(results) else "FAIL"))
     return 0 if all(results) else 1
 

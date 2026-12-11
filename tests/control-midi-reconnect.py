@@ -295,6 +295,40 @@ def start_distinct_replug(old_address, start_candidate):
     return None
 
 
+def make_restart(instance, controllers, context, make_candidate=None):
+    """Build the replug closure `main()` installs as context["restart"].
+
+    One more client under the SAME name (a replug), promoted only on a
+    DIFFERENT address - see start_distinct_replug. `make_candidate`
+    defaults to starting a real external probe client; the flows unit
+    test injects a fake one so the whole orchestration (tag numbering,
+    candidate naming, holder retention, context replacement) runs
+    deterministically with no sequencer and no clock.
+    """
+    restarts = {"tag": 0}
+
+    def candidate(index):
+        if make_candidate is not None:
+            return make_candidate(instance, controllers, restarts["tag"], index)
+        probe = Controller(instance.tmp, "Zene Replug Candidate %d" % index,
+                           flows.CONTROLLER_PORT,
+                           "again%d-%d" % (restarts["tag"], index))
+        controllers.append(probe)
+        probe.start()
+        return probe if probe.wait_ready(Problems()) else None
+
+    def restart():
+        restarts["tag"] += 1
+        started = start_distinct_replug(context["controller"].address, candidate)
+        if started is None:
+            print("      could not start a different-address controller")
+        else:
+            context["controller"] = started
+        return started
+
+    return restart
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -336,25 +370,7 @@ def main():
               % (controller.full_name, controller.address, bystander.full_name,
                  bystander.address))
 
-        restarts = {"tag": 0}
-
-        def restart():
-            """Start one more client under the SAME name (a replug)."""
-            restarts["tag"] += 1
-            def candidate(index):
-                probe = Controller(instance.tmp, "Zene Replug Candidate %d" % index,
-                                   flows.CONTROLLER_PORT,
-                                   "again%d-%d" % (restarts["tag"], index))
-                controllers.append(probe)
-                probe.start()
-                return probe if probe.wait_ready(Problems()) else None
-            started = start_distinct_replug(controller_context["controller"].address,
-                                             candidate)
-            if started is None:
-                print("      could not start a different-address controller")
-            else:
-                controller_context["controller"] = started
-            return started
+        restart = make_restart(instance, controllers, controller_context)
 
         context = {"session": session, "instance": instance, "aconnect": aconnect,
                    "controller": controller, "bystander": bystander,
