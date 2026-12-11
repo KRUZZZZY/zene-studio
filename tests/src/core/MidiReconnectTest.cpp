@@ -127,6 +127,19 @@ class FakeMidiClient : public MidiClient
 public:
 	void processOutEvent(const MidiEvent&, const TimePos&, const MidiPort*) override {}
 
+	//! Test probe (new-p21-239): how many times \a port is still registered.
+	//! Reads the base list through the derived class, so a stale entry left
+	//! by a double-add is visible without dereferencing freed memory.
+	int registrationsOf(const MidiPort* port) const
+	{
+		int count = 0;
+		for (const MidiPort* p : m_midiPorts)
+		{
+			if (p == port) { ++count; }
+		}
+		return count;
+	}
+
 	QStringList readablePorts() const override { return m_live; }
 
 	//! The subscriptions the engine has asked this client for, in order.
@@ -500,6 +513,27 @@ private slots:
 		// The name it already held wins, so nothing was re-subscribed.
 		QCOMPARE(client.reconnect().assignments().front().name, first);
 		QCOMPARE(client.reconnect().reconnected(), 0);
+	}
+
+	//! A port registered twice must not leave a dangling entry behind when it
+	//! is destroyed: ~MidiClient later walks the list and would touch freed
+	//! memory. The probe reads the registration count through the derived
+	//! test client instead of relying on a crash.
+	void aDoubleRegisteredPortLeavesNoDanglingEntry()
+	{
+		FakeMidiClient client;
+		FakeProcessor processor;
+		auto* port = new MidiPort(QStringLiteral("Default"), &client, &processor, nullptr,
+			MidiPort::Mode::Input);
+		const MidiPort* address = port;
+		// The constructor registers once; a second addPort is the double-add
+		// the unpaired registration allowed. The single removePort below is
+		// the one ~MidiPort makes, and it must clear every entry or the
+		// survivor dangles after the port is freed.
+		client.addPort(port);
+		client.removePort(port);
+		QCOMPARE(client.registrationsOf(address), 0);
+		delete port;
 	}
 
 	//! A destroyed port leaves nothing behind: the memory never names a dead

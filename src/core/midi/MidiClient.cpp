@@ -99,7 +99,14 @@ void MidiClient::applyPortName( MidiPort* )
 
 void MidiClient::addPort( MidiPort* port )
 {
-	m_midiPorts.push_back( port );
+	// A port registers itself once, from its constructor. A second add of the
+	// same pointer would strand a duplicate entry that the destructor's single
+	// removePort cannot pair with, leaving ~MidiClient to touch freed memory
+	// (new-p21-239). Refuse the duplicate so add/remove stay one-to-one.
+	if( std::find( m_midiPorts.begin(), m_midiPorts.end(), port ) == m_midiPorts.end() )
+	{
+		m_midiPorts.push_back( port );
+	}
 }
 
 
@@ -112,11 +119,12 @@ void MidiClient::removePort( MidiPort* port )
 		return;
 	}
 
-	auto it = std::find(m_midiPorts.begin(), m_midiPorts.end(), port);
-	if( it != m_midiPorts.end() )
-	{
-		m_midiPorts.erase( it );
-	}
+	// Erase every entry for this port, not just the first: a duplicate left
+	// by an older double-add must not dangle for ~MidiClient to touch
+	// (new-p21-239). Subclass overrides still dispatch here unchanged.
+	m_midiPorts.erase(
+		std::remove( m_midiPorts.begin(), m_midiPorts.end(), port ),
+		m_midiPorts.end() );
 }
 
 
