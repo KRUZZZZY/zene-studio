@@ -157,6 +157,32 @@ void RecordToolsTest::aGroupedChoiceNamesOneSource() {
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
 }
+void RecordToolsTest::aGroupedChoiceRefusesAnInvalidRange() {
+	SampleTrack* kick = twoTakeTrack();
+	SampleTrack* snare = twoTakeTrack();
+	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
+	// Reversed range, empty range, end before begin: comp.select answers InvalidArgs typed
+	// before any track is touched (checkRange). select_group must say the same, with no
+	// composite moved and no undo step recorded - not Refused blaming the span budget.
+	const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+	for (const auto& [begin, end] : std::array<std::pair<int, int>, 3>{{{192, 192}, {384, 192}, {192, 0}}})
+	{
+		const ControlResult reversed = run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks},
+			{QStringLiteral("begin"), begin}, {QStringLiteral("end"), end}, {QStringLiteral("lane"), 1}});
+		QCOMPARE(reversed.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+		QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	}
+	// The valid range still composites every named track as one undo step.
+	QVERIFY(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
+		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 1}}).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+}
 void RecordToolsTest::aLoopedTakeBecomesPasses() {
 	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
 	Clip* take = track->createClip(TimePos(192));

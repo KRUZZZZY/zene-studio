@@ -223,6 +223,14 @@ ControlResult selectGroup(const QJsonObject& args)
 	if (!groupTracks(args, &tracks, &error)) { return error; }
 	const int begin = args.value(QStringLiteral("begin")).toInt(-1);
 	const int end = args.value(QStringLiteral("end")).toInt(-1);
+	// The range is validated here, once, like comp.select's: the schema bounds each tick on
+	// its own, so end <= begin would otherwise reach the per-track refusal below and be
+	// reported as the lane's span budget rather than as the invalid argument it is.
+	QString reason;
+	if (!checkCompRange(begin, end, &reason))
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, reason);
+	}
 	const int lane = args.value(QStringLiteral("lane")).toInt(-1);
 	const int srcpos = args.value(QStringLiteral("srcpos")).toInt(0);
 	// Every track is asked first: one that cannot take the choice refuses the whole edit.
