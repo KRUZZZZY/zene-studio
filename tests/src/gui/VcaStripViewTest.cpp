@@ -37,7 +37,9 @@
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QFile>
+#include <QImage>
 #include <QMenu>
+#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -491,7 +493,71 @@ private slots:
 		mixer->clearVcaGroups();
 	}
 
+	// new-p15-233: contextMenuEvent exec()s a stack QMenu parented to the strip, so a
+	// group removal during that nested loop (deleteLater via the model's destroyed,
+	// or a direct delete) destroys the stack menu and the frame destroys it again.
+	// The zero-delay timer runs inside exec()'s loop and removes the group (vca.remove,
+	// the control-client path), which retires the strip; exec() must return cleanly.
+	void removingTheGroupWhileTheStripMenuIsOpenDoesNotDeleteTheMenuTwice()
+	{
+		Mixer* mixer = Engine::mixer();
+		mixer->clearVcaGroups();
+		VcaGroup* group = mixer->createVcaGroup(QStringLiteral("Doomed"));
+		const int groupId = group->id();
+		QPointer<VcaStripView> strip = new VcaStripView(group);
+		strip->show();
+		bool sawMenu = false;
+		bool menuAliveAfterDelete = false;
+		QTimer::singleShot(0, [&, groupId] {  // runs inside the menu's nested loop
+			QPointer<QWidget> popup = QApplication::activePopupWidget();
+			sawMenu = !popup.isNull();
+			if (!sawMenu) { return; }
+			saveStripMenuPng(strip.data(), popup.data());
+			QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("vca.remove"),
+				{{QStringLiteral("group"), QStringLiteral("vca-%1").arg(groupId)}}).ok);
+			// MixerView::refreshVcaStrips delete()s strips synchronously (MixerView.cpp:622);
+			// the same happens here, inside the menu's nested loop.
+			delete strip.data();
+			menuAliveAfterDelete = !popup.isNull();
+			if (!popup.isNull()) { popup->close(); }
+		});
+		QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(4, 4), strip->mapToGlobal(QPoint(4, 4)));
+		QApplication::sendEvent(strip.data(), &event);
+		QVERIFY2(sawMenu, "the right-click did not open the strip's menu");
+		QTRY_VERIFY2(strip.isNull(), "the strip survived its group's removal");
+		saveStripMenuStates(menuAliveAfterDelete);
+		QVERIFY(QApplication::activePopupWidget() == nullptr);
+		QVERIFY(mixer->vcaGroups().empty());
+	}
+
 private:
+	//! With STRIP_MENU_PROOF_DIR set, the strip and its open context menu are saved as one PNG
+	//! (proof of the entry point driven); without it nothing is written and the test is unchanged.
+	static void saveStripMenuPng(QWidget* strip, QWidget* popup)
+	{
+		const QString dir = qEnvironmentVariable("STRIP_MENU_PROOF_DIR");
+		if (dir.isEmpty() || strip == nullptr || popup == nullptr) { return; }
+		const QImage top = strip->grab().toImage();
+		const QImage menu = popup->grab().toImage();
+		QImage both(qMax(top.width(), menu.width()), top.height() + menu.height() + 4, QImage::Format_ARGB32);
+		both.fill(Qt::white);
+		QPainter painter(&both);
+		painter.drawImage(0, 0, top);
+		painter.drawImage(0, top.height() + 4, menu);
+		painter.end();
+		both.save(dir + QStringLiteral("/strip-menu-open.png"));
+	}
+
+	//! The states after the strip was destroyed inside the menu's loop (see saveStripMenuPng).
+	static void saveStripMenuStates(bool menuAliveAfterDelete)
+	{
+		const QString dir = qEnvironmentVariable("STRIP_MENU_PROOF_DIR");
+		if (dir.isEmpty()) { return; }
+		QFile note(dir + QStringLiteral("/strip-menu-states.txt"));
+		if (!note.open(QIODevice::WriteOnly | QIODevice::Append)) { return; }
+		note.write(QByteArray("strip destroyed inside menu exec; menu alive after delete: ")
+			+ (menuAliveAfterDelete ? "yes" : "no") + "\nexec returned, no double free\n");
+	}
 	//! A file of the source tree (the test binary runs from <build>/tests), or empty when it is not reachable.
 	static QString readSource(const QString& relative)
 	{
