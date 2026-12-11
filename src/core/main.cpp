@@ -1887,6 +1887,55 @@ int main( int argc, char * * argv )
 				return EXIT_SUCCESS;
 			}
 		}
+		// Safe start (cluster gui-1211): this launch runs safe, so the project
+		// it loads is the one the crashed session had open - the marker's
+		// project (include/SafeStart.h: "loads the project with THIRD-PARTY
+		// PLUGIN INSTANCES SKIPPED"). The open-last-project preference must
+		// not gate it: with the preference off the crashed session's project
+		// was named in the notice and then a default project opened instead.
+		// An explicit file, an import, a queued file and an offered recovery
+		// all outrank it (they are the branches above and in the condition),
+		// and a marker naming a missing file or a template falls through to
+		// the preference exactly as the recent-projects branch does. An
+		// acknowledged crash is not a safe start, so it never forces the
+		// reopen.
+		else if( safestart::safeStartActive() &&
+			!safestart::lastSession().projectPath.empty() &&
+			!recoveryFilePresent )
+		{
+			const QString crashedProject = QString::fromStdString(
+				safestart::lastSession().projectPath );
+			const QFileInfo crashedFile( crashedProject );
+
+			if( crashedFile.exists() &&
+				crashedFile.suffix().toLower() != "mpt" )
+			{
+				Engine::getSong()->loadProject( crashedProject );
+			}
+			else if( ConfigManager::inst()->
+					value( "app", "openlastproject" ).toInt() &&
+				!ConfigManager::inst()->
+					recentlyOpenedProjects().isEmpty() )
+			{
+				QString f = ConfigManager::inst()->
+						recentlyOpenedProjects().first();
+				QFileInfo recentFile( f );
+
+				if ( recentFile.exists() &&
+					recentFile.suffix().toLower() != "mpt" )
+				{
+					Engine::getSong()->loadProject( f );
+				}
+				else
+				{
+					Engine::getSong()->createNewProject();
+				}
+			}
+			else
+			{
+				Engine::getSong()->createNewProject();
+			}
+		}
 		// If enabled, open last project if there is one. Else, create
 		// a new one.
 		else if( ConfigManager::inst()->
