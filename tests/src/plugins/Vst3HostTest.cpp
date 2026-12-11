@@ -256,6 +256,7 @@ private slots:
 	void testDroppedOutputCounterUsesAtomicAccess();
 	void testDroppedMidiCounterUsesAtomicAccess();
 	void testRetriggerGetsANewNoteId();
+	void testNonFiniteNoteExpressionIsNotCarried();
 	void testEditorRefusalWithoutAnErrorStringDoesNotCrash();
 
 private:
@@ -952,6 +953,62 @@ void Vst3HostTest::testRetriggerGetsANewNoteId()
 	QCOMPARE(release.noteOff.noteId, voiceA);
 	QCOMPARE(tail.noteExpressionValue.noteId, voiceA);
 	QCOMPARE(after.noteExpressionValue.noteId, voiceB);
+}
+
+/*! new-p16-261: std::clamp does not sanitize NaN - both of its comparisons are false - so a
+ *  non-finite note-expression value passed through it unchanged, outside the [0,1] a VST3 note
+ *  expression value is defined on. The host refuses it, as it already refuses an expression with
+ *  no note id, and as the modulation layer already refuses a non-finite project value
+ *  (ModulationLayer.cpp:101). A finite value, including one an infinity saturates to, keeps the
+ *  clamp's behaviour exactly. */
+void Vst3HostTest::testNonFiniteNoteExpressionIsNotCarried()
+{
+	constexpr int Frames = 1024;
+	const auto nan = std::numeric_limits<double>::quiet_NaN();
+	const auto infinity = std::numeric_limits<double>::infinity();
+	const MidiEventIn nanExpression{kNoteExpressionMidiType, 3, 60, 0, 10, true, 7, nan};
+	Steinberg::Vst::Event converted{};
+	QVERIFY2(!midiToVst3Event(nanExpression, 0, 5, &converted),
+		"a NaN note-expression value named no value, yet the host carried it to the plug-in");
+
+	const auto noteAt = [](int type, int frame, int velocity) {
+		return MidiEventIn{static_cast<std::uint8_t>(type), 3, 60, static_cast<std::uint8_t>(velocity), frame, true};
+	};
+	const auto expressionAt = [](int frame, double value) {
+		return MidiEventIn{kNoteExpressionMidiType, 3, 60, 0, frame, true, 7, value};
+	};
+	auto queue = std::make_unique<MidiQueue>();
+	QVERIFY(queue->push(noteAt(MidiNoteOn, 0, 100)));
+	QVERIFY(queue->push(expressionAt(10, nan)));        // refused: it names no value
+	QVERIFY(queue->push(expressionAt(20, 0.5)));        // carried unchanged
+	QVERIFY(queue->push(expressionAt(30, 2.0)));        // out of range: clamped, as before
+	QVERIFY(queue->push(expressionAt(40, infinity)));   // saturated, as before
+	QVERIFY(queue->push(expressionAt(50, -infinity)));  // saturated, as before
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+	Steinberg::Vst::EventList events{kMaxMidiEventsPerBlock};
+
+	// Audio thread: the refusal is two comparisons on a double - it allocates and frees nothing.
+	lmms::test::resetAllocationCount();
+	lmms::test::tlCountAllocations = true;
+	const int drained = drainMidiIntoEventList(*queue, scratch, events, 0, Frames);
+	lmms::test::tlCountAllocations = false;
+	QCOMPARE(lmms::test::tlAllocationCount, std::uint64_t{0});
+	QCOMPARE(lmms::test::tlFreeCount, std::uint64_t{0});
+
+	QCOMPARE(drained, 6);
+	QCOMPARE(events.getEventCount(), 5);  // the NaN expression is the one event that is not carried
+	Steinberg::Vst::Event event{};
+	QCOMPARE(events.getEvent(0, event), Steinberg::kResultOk);
+	QCOMPARE(event.type, Steinberg::Vst::Event::kNoteOnEvent);
+	QCOMPARE(events.getEvent(1, event), Steinberg::kResultOk);
+	QCOMPARE(event.type, Steinberg::Vst::Event::kNoteExpressionValueEvent);
+	QCOMPARE(event.noteExpressionValue.value, 0.5);
+	QCOMPARE(events.getEvent(2, event), Steinberg::kResultOk);
+	QCOMPARE(event.noteExpressionValue.value, 1.0);
+	QCOMPARE(events.getEvent(3, event), Steinberg::kResultOk);
+	QCOMPARE(event.noteExpressionValue.value, 1.0);
+	QCOMPARE(events.getEvent(4, event), Steinberg::kResultOk);
+	QCOMPARE(event.noteExpressionValue.value, 0.0);
 }
 
 /*! An editor view whose platform support and attach can each be refused, for the editor's refusal paths. */
