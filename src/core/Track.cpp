@@ -122,6 +122,26 @@ const char* trackRestoreDefault(const char* attribute)
 	return "";
 }
 
+/*! The integer the schema's \a attribute carries on \a element (SPEC-ARCH-4 1.7
+ *  R6): the text the file holds, or the default the table declares when the
+ *  attribute is ABSENT - and the same default when its text is not a number.
+ *
+ *  The check is not academic: a silent toInt() answers 0 for text it could not
+ *  parse, and 0 is a value this vocabulary already MEANS - `visible="0"` is a
+ *  track the file HID, `mixlink="0"` names the master channel, `folder="0"` a
+ *  real folder id - so a corrupted or hand-edited value asserted a state the
+ *  file never stated: a track hidden that nobody hid (cluster new-p14-347). It
+ *  is the rule the visibility-set loader already applies to an unparseable track
+ *  id (TrackContainerFolders.cpp, loadVisibilitySetState).
+ */
+int trackRestoreInt(const QDomElement& element, const char* attribute)
+{
+	const QString fallback = QString::fromLatin1(trackRestoreDefault(attribute));
+	bool parsed = false;
+	const int stored = element.attribute(QString::fromLatin1(attribute), fallback).toInt(&parsed);
+	return parsed ? stored : fallback.toInt();
+}
+
 /*! The clip of a track whose position and length are exactly these ticks, or
  *  nullptr.
  *
@@ -1042,7 +1062,11 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// The folder relation and the visibility flag (docs/TRACK-FOLDER-DESIGN.md
 	// sections 4.3/4.4; owner items 3+20+21): both reset on absence - the rule
 	// and both defaults live once in TRACK_RESTORE_SCHEMA above
-	// (SPEC-ARCH-4 1.7 R6), the attribute-valued half that table drives.
+	// (SPEC-ARCH-4 1.7 R6), the attribute-valued half that table drives. The
+	// text is read through trackRestoreInt(), so text that is not a number takes
+	// that same default rather than the 0 a silent toInt() answers - 0 is the
+	// value that HIDES the track, links the master channel, or names folder 0
+	// (cluster new-p14-347).
 	//
 	// It is done HERE, at the END of the walk, and not before it: the child's
 	// own `mixch` is loaded by its own loadTrackSpecificSettings above, and
@@ -1054,17 +1078,14 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// walk by TrackContainer::resolveTrackFolders when it does not, because a
 	// file may name a folder that is constructed later in the same walk (a
 	// folder created after the tracks it holds sits after them in the file).
-	m_pendingFolderId = element.attribute( "folder",
-		trackRestoreDefault( "folder" ) ).toInt();
-	m_visible = element.attribute( "visible",
-		trackRestoreDefault( "visible" ) ).toInt() != 0;
+	m_pendingFolderId = trackRestoreInt( element, "folder" );
+	m_visible = trackRestoreInt( element, "visible" ) != 0;
 	// 0.5.0 Q050-022: a checkpoint restore re-reads this track's own XML (an
 	// undo/redo of automation.lanes_set_collapsed lands here), so the fold flag
 	// is announced when it actually changes - the same signal the setter emits -
 	// and the arranger follows the undo/redo without the caller realigning it.
 	const bool lanesCollapsedBefore = m_automationLanesCollapsed;
-	m_automationLanesCollapsed = element.attribute( "autolanes",
-		trackRestoreDefault( "autolanes" ) ).toInt() != 0;
+	m_automationLanesCollapsed = trackRestoreInt( element, "autolanes" ) != 0;
 	if( lanesCollapsedBefore != m_automationLanesCollapsed )
 	{
 		emit automationLanesCollapsedChanged();
@@ -1073,7 +1094,7 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	if( !presetMode )
 	{
 		m_linkedChannelId = ProjectIds::isDocumentElement( element )
-			? element.attribute( "mixlink", trackRestoreDefault( "mixlink" ) ).toInt() : -1;
+			? trackRestoreInt( element, "mixlink" ) : -1;
 	}
 	{
 		TrackFolder* resolved = loadableParentFolder( this, m_pendingFolderId );
