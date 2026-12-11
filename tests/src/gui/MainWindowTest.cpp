@@ -32,6 +32,8 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QLabel>
 #include <QMenu>
@@ -163,6 +165,68 @@ private slots:
 		QVERIFY(shell->model().isVisible(QStringLiteral("mixer")));
 		QCOMPARE(shell->model().openIn(ShellRegion::Bottom), QStringLiteral("mixer"));
 		QCOMPARE(tabs->currentId(), QStringLiteral("mixer"));
+	}
+
+	//! new-p23-148-port: closing the main window with autosave DISABLED must still be accepted and
+	//! must still run the session cleanup. closeEvent gated both sessionCleanup() and accept() on
+	//! ui/enableautosave, so a clean close in that configuration left the recovery file behind (and
+	//! acceptance relied on QCloseEvent's default instead of the handler agreeing). The close is
+	//! driven through the widget itself (QWidget::close(), what the title-bar X delivers), with a
+	//! recovery file planted at ConfigManager's recovery path, and the window is shown again for the
+	//! tests that follow. Seam: MainWindow is WA_DeleteOnClose (MainWindow.cpp:193) and its destructor
+	//! destroys the Engine, so this shared fixture would lose its window for every later test; the
+	//! test clears that one attribute for the duration of the close and the scope guard restores it -
+	//! the close path itself (mayChangeProject, closeEvent, hide-on-accept) runs unmodified.
+	void closeWithAutosaveDisabledAcceptsAndCleansUpTheRecoveryFile()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY(window != nullptr);
+		Engine::getSong()->createNewProject();
+		QCoreApplication::sendPostedEvents(nullptr, 0);
+		QCoreApplication::processEvents();
+		QVERIFY(!Engine::getSong()->isModified());
+		window->setSession(MainWindow::SessionState::Normal);
+		window->show();
+		window->activateWindow();
+		QCoreApplication::processEvents();
+
+		const QString recoveryFile = ConfigManager::inst()->recoveryFile();
+		QVERIFY(QDir().mkpath(QFileInfo(recoveryFile).absolutePath()));
+		{
+			QFile recovery(recoveryFile);
+			QVERIFY(recovery.open(QIODevice::WriteOnly));
+			QCOMPARE(recovery.write(QByteArrayLiteral("recover\n")), qint64(8));
+			recovery.close();
+		}
+		QVERIFY(QFileInfo::exists(recoveryFile));
+
+		const QString oldAutoSave = ConfigManager::inst()->value(
+			QStringLiteral("ui"), QStringLiteral("enableautosave"));
+		const auto restore = qScopeGuard([&] {
+			ConfigManager::inst()->setValue(QStringLiteral("ui"),
+				QStringLiteral("enableautosave"), oldAutoSave);
+			QFile::remove(recoveryFile);
+			window->setSession(MainWindow::SessionState::Normal);
+			window->setAttribute(Qt::WA_DeleteOnClose, true);
+			window->show();
+			window->activateWindow();
+			QCoreApplication::processEvents();
+		});
+		Q_UNUSED(restore);
+		ConfigManager::inst()->setValue(QStringLiteral("ui"),
+			QStringLiteral("enableautosave"), QStringLiteral("0"));
+		window->setAttribute(Qt::WA_DeleteOnClose, false);
+		captureWindowShot(QStringLiteral("close-autosave-disabled-before-close"));
+
+		QVERIFY2(window->close(), "the main window refused to close with autosave disabled");
+		QVERIFY2(!window->isVisible(), "an accepted close left the main window visible");
+		QVERIFY2(!QFileInfo::exists(recoveryFile),
+			"a clean close with autosave disabled left the recovery file behind");
+		QCOMPARE(window->getSession(), MainWindow::SessionState::Normal);
+		// No after-close shot: window.screenshot grab()s the widget itself and renders
+		// even a hidden window, so it cannot show the closed state; the assertions above
+		// (!isVisible, recovery file gone) are the after-close evidence, and the
+		// before-close capture is the driven window.
 	}
 
 	//! gui-1201-session-transport-space: Space toggles the transport while the Note Editor's note area holds the
