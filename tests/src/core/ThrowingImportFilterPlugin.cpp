@@ -13,7 +13,10 @@
 
 #include <stdexcept>
 
+#include "Engine.h"
 #include "ImportFilter.h"
+#include "PatternStore.h"
+#include "Track.h"
 
 #if defined(_MSC_VER)
 #define IMPORT_FILTER_TEST_EXPORT __declspec(dllexport)
@@ -46,9 +49,23 @@ public:
 	gui::PluginView* instantiateView(QWidget*) override { return nullptr; }
 
 protected:
-	bool tryImport(TrackContainer*) override
+	bool tryImport(TrackContainer* tc) override
 	{
-		throw std::runtime_error("test importer failure");
+		const QString name = file().fileName();
+		if (name != QLatin1String("throw-on-import") && name != QLatin1String("fail-after-track")
+			&& name != QLatin1String("succeed-with-track"))
+		{
+			return false;
+		}
+
+		Track::create(Track::Type::Automation, tc);
+		Track::create(Track::Type::Automation, Engine::patternStore());
+
+		if (name == QLatin1String("throw-on-import"))
+		{
+			throw std::runtime_error("test importer failure");
+		}
+		return name == QLatin1String("succeed-with-track");
 	}
 };
 
