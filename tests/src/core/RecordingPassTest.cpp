@@ -40,6 +40,7 @@
 #include <vector>
 
 #include <QJsonArray>
+#include <QScopeGuard>
 
 #include "AudioEngine.h"
 #include "ConfigManager.h"
@@ -356,6 +357,35 @@ private slots:
 		for (const tick_t at : {0, 11, 12, 192 + 48 + 12 + 2, 192 + 48 + 12 + 11})
 		{
 			QVERIFY(positionFromText(positionText(at), &tick));
+			QCOMPARE(tick, at);
+		}
+	}
+
+	//! Cluster new-p18-61: the subdivisions a position names stay inside the beat it selects. In a meter
+	//! that does not divide the bar evenly (5/7: 137 ticks a bar, 27 a beat, 6 a sixteenth, five
+	//! sixteenths) the sixteenth field and the tick field each fitted inside the beat, but their sum did
+	//! not: "1.1.5.5" was taken as tick 29 and read back as "1.2.1.2", a position in the next beat.
+	void aSubdivisionStaysInsideItsBeat()
+	{
+		using namespace musicaltime;
+		MeterModel& meter = Engine::getSong()->getTimeSigModel();
+		meter.setNumerator(5);
+		meter.setDenominator(7);
+		const auto restore = qScopeGuard([&meter] { meter.setNumerator(4); meter.setDenominator(4); });
+		QCOMPARE(Engine::getSong()->ticksPerBar(), 137);
+		// Where a spill lands: 4 * 6 + 5 is 29, beat 1's second tick, so the text that named beat 0 read back
+		// as "1.2.1.2" - the position had moved into the next beat.
+		QCOMPARE(positionText(29, 0, Format::BarsBeats), QStringLiteral("1.2.1.2"));
+		tick_t tick = 0;
+		QVERIFY(!positionFromText(QStringLiteral("1.1.5.5"), &tick));  // 4*6 + 5 = 29: a tick past the beat
+		QVERIFY(!lengthFromText(QStringLiteral("0.0.4.5"), &tick));
+		QVERIFY(positionFromText(QStringLiteral("1.1.5.2"), &tick) && tick == 26);  // the beat's own last sixteenth
+		QCOMPARE(positionText(136, 0, Format::BarsBeats), QStringLiteral("1.5.5.4"));  // the bar's spare tick is the last beat's
+		QVERIFY(positionFromText(QStringLiteral("1.5.5.4"), &tick) && tick == 136);
+		// Every position the formatter does emit still reads back as itself, over two bars.
+		for (tick_t at = 0; at < 2 * 137; ++at)
+		{
+			QVERIFY(positionFromText(positionText(at, 0, Format::BarsBeats), &tick));
 			QCOMPARE(tick, at);
 		}
 	}
