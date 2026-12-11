@@ -35,6 +35,7 @@
 #include <QString>
 
 #include "ControlRegistry.h"
+#include "ControlResultCheck.h"
 #include "ControlReversibility.h"
 #include "ControlVcaTestSupport.h"
 #include "Engine.h"
@@ -203,6 +204,56 @@ private slots:
 		QVERIFY(restored->linksSolo());
 		QVERIFY(restored->isSuspended());
 		evidence(QStringLiteral("remove_undo parent=1 links=1 suspended=1"));
+	}
+
+	//! Cluster 4922: the reads (vca.get_state / vca.list) must report the nesting and
+	//! link choices the writers set - parent, links (gain/mute/solo) and suspended -
+	//! or a caller that set them cannot discover them again. The schema must declare
+	//! the same fields, so a checked run holds the reply to them.
+	void readsReportParentLinksAndSuspendedState()
+	{
+		clearGroups();
+		const QString parent = createGroup(QStringLiteral("Parent"));
+		const QString child = createGroup(QStringLiteral("Child"));
+		QVERIFY(!parent.isEmpty());
+		QVERIFY(!child.isEmpty());
+		QVERIFY(run(QStringLiteral("vca.set_parent"), {{QStringLiteral("group"), child},
+			{QStringLiteral("parent"), parent}}).ok);
+		QVERIFY(run(QStringLiteral("vca.set_links"), {{QStringLiteral("group"), child}, {QStringLiteral("gain"), false},
+			{QStringLiteral("mute"), false}, {QStringLiteral("solo"), true}, {QStringLiteral("suspended"), true}}).ok);
+
+		const ControlResult state = run(QStringLiteral("vca.get_state"), {{QStringLiteral("group"), child}});
+		QVERIFY2(state.ok, qPrintable(state.errorMessage));
+		QCOMPARE(state.result.value(QStringLiteral("parent")).toString(), parent);
+		const QJsonObject links = state.result.value(QStringLiteral("links")).toObject();
+		QVERIFY2(!links.isEmpty(), "vca.get_state reported no links object");
+		QCOMPARE(links.value(QStringLiteral("gain")).toBool(), false);
+		QCOMPARE(links.value(QStringLiteral("mute")).toBool(), false);
+		QCOMPARE(links.value(QStringLiteral("solo")).toBool(), true);
+		QCOMPARE(state.result.value(QStringLiteral("suspended")).toBool(), true);
+
+		const ControlResult list = run(QStringLiteral("vca.list"), {});
+		QVERIFY2(list.ok, qPrintable(list.errorMessage));
+		bool found = false;
+		for (const QJsonValue& value : list.result.value(QStringLiteral("groups")).toArray())
+		{
+			const QJsonObject entry = value.toObject();
+			if (entry.value(QStringLiteral("id")).toString() != child) { continue; }
+			found = true;
+			QCOMPARE(entry.value(QStringLiteral("parent")).toString(), parent);
+			QCOMPARE(entry.value(QStringLiteral("suspended")).toBool(), true);
+			const QJsonObject listed = entry.value(QStringLiteral("links")).toObject();
+			QCOMPARE(listed.value(QStringLiteral("gain")).toBool(), false);
+			QCOMPARE(listed.value(QStringLiteral("mute")).toBool(), false);
+			QCOMPARE(listed.value(QStringLiteral("solo")).toBool(), true);
+		}
+		QVERIFY(found);
+
+		const ControlCommand* cmd = ControlRegistry::instance()->command(QStringLiteral("vca.get_state"));
+		QVERIFY(cmd != nullptr);
+		const QString why = control::resultSchemaViolation(cmd->resultSchema, state.result);
+		QVERIFY2(why.isEmpty(), qPrintable(QStringLiteral("vca.get_state broke its resultSchema: %1").arg(why)));
+		evidence(QStringLiteral("reads_parent_links parent=%1 suspended=1 links=1 schema=1").arg(parent));
 	}
 
 	//! A member shared with another group (vca.assign also:true) comes back in the restored group too.
