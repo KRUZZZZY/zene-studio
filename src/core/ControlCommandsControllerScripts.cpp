@@ -47,11 +47,15 @@ namespace
 ControlResult scriptStart(const QJsonObject& args)
 {
 	const QString path = args.value(QStringLiteral("path")).toString();
-	if (!QFileInfo(path).isAbsolute())
+	if (path.isEmpty())
 	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'path' must be an absolute file path"));
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'path' must not be empty"));
 	}
-	const ControllerScript::Options options{args.value(QStringLiteral("name")).toString(), path,
+	// A relative path resolves against the entry working directory (absoluteFilePath), so the shipped
+	// example can be named by its repo-relative 'data/scripts/controller-surface.lua' when launched from
+	// the source tree, like script.run's path. The resolved path is stored, keeping Script State stable.
+	const QString resolvedPath = QFileInfo(path).absoluteFilePath();
+	const ControllerScript::Options options{args.value(QStringLiteral("name")).toString(), resolvedPath,
 		args.value(QStringLiteral("input")).toString(), args.value(QStringLiteral("output")).toString()};
 	QString error;
 	ControllerScript* script = ControllerScript::start(options, nullptr, &error);
@@ -110,7 +114,7 @@ const ReversibilityRow kScriptRows[] = {
 
 void registerControllerScriptCommands(ControlRegistry& registry)
 {
-	add(registry, "script_start", QStringLiteral("Start a Lua control-surface script ('path', an absolute .lua file) under "
+	add(registry, "script_start", QStringLiteral("Start a Lua control-surface script ('path', a .lua file - absolute or relative to the entry working directory) under "
 		"'name', bound to the MIDI client's 'input' and 'output' ports (midi.device_list / surface.mcu_ports names). "
 		"Each event from the input calls the script's on_midi(event) - event.type (note_on, note_off, cc, pitch_bend, "
 		"...), channel 1..16, key/velocity or controller/value - and the script runs registered commands with "
