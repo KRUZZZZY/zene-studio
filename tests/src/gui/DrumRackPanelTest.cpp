@@ -467,6 +467,9 @@ private slots:
 		panel->addButton()->setFocus(Qt::OtherFocusReason);
 		QCoreApplication::processEvents();
 		QVERIFY(panel->addButton()->hasFocus());
+		// Meta is the physical Control key on macOS, not the primary shortcut modifier.
+		QTest::keyClick(panel->addButton(), Qt::Key_Z, Qt::MetaModifier);
+		QCOMPARE(pads().size(), 2);
 		QTest::keyClick(panel->addButton(), Qt::Key_Z, Qt::ControlModifier);
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		panel->refresh();

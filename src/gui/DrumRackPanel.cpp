@@ -102,13 +102,9 @@ namespace
 bool hasPrimaryModifier(const QKeyEvent* event)
 {
 	const Qt::KeyboardModifiers modifiers = event->modifiers();
-#ifdef Q_OS_MAC
-	return modifiers.testFlag(Qt::MetaModifier) && !modifiers.testFlag(Qt::ControlModifier)
-		&& !modifiers.testFlag(Qt::AltModifier);
-#else
+	// Qt maps Command to ControlModifier on macOS, and its Control key to MetaModifier.
 	return modifiers.testFlag(Qt::ControlModifier) && !modifiers.testFlag(Qt::MetaModifier)
 		&& !modifiers.testFlag(Qt::AltModifier);
-#endif
 }
 
 bool isUndoKey(const QKeyEvent* event)
