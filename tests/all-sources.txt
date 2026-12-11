@@ -3182,6 +3182,7 @@ tests/src/core/MixerAdjustGainTest.cpp
 tests/src/core/MixerBusFreezeTest.cpp
 tests/src/core/MixerChannelPanTest.cpp
 tests/src/core/MixerConcurrencyTest.cpp
+tests/src/core/MixerCrossfaderPositionTest.cpp
 tests/src/core/MixerListenTest.cpp
 tests/src/core/MixerMaskingReportTest.cpp
 tests/src/core/MixerOrderByTracksTest.cpp

@@ -4421,3 +4421,6 @@ docs/qwen-fixes-2026-10/cluster-new-p12-110.md
 # feedback byte rounded from a non-representable value - the regression test and its report (fork-NEW).
 tests/src/core/RemoteFeedbackRangeTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p16-192.md
+# cluster new-p22-34: a crossfader position that is not a number is refused, not stored (std::clamp passes NaN through).
+tests/src/core/MixerCrossfaderPositionTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p22-34.md
