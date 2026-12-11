@@ -13,7 +13,8 @@ Add Pad... button holding focus, as after the sweep's clicks), Ctrl+Z left both 
 
 ## The fix (at the cause)
 
-1. `src/gui/DrumRackPanel.cpp:92-109` - the panel now carries its own Undo/Redo shortcuts
+1. `src/gui/DrumRackPanel.cpp:92-109` (round 1 form; superseded by the Round 2 section below,
+   which removes the QShortcut route entirely) - the panel now carries its own Undo/Redo shortcuts
    (the standard `QKeySequence::Undo`, and Redo bound to the standard key plus both
    `Ctrl+Shift+Z` and `Ctrl+Y`, deduplicated so the shortcut is never ambiguous with itself).
    Each runs the same `control.undo` / `control.redo` command MainWindow's actions declare,
@@ -139,3 +140,62 @@ ctrlZInThePanelRemovesTheLastPadAdded` from `build/tests`, EXIT=0 (`logs/test-7-
 - With a pad's name or trigger-key field focused, Ctrl+Z keeps its text-entry meaning
   (codebase contract, `include/PanelShortcuts.h:107-109`), so the project undo needs focus
   elsewhere in the panel. Noted for the sweep's benefit; not changed.
+
+## Round 2 (reviewer send-back): the panel shortcut was ambiguous with MainWindow's, and Qt-6-only
+
+The reviewer was right on both points, and both are now fixed at the cause:
+
+1. **[not-fixed] Ambiguity in a real main-window session.** Round 1's panel `QShortcut`
+   (WindowShortcut, Ctrl+Z) competed with MainWindow's installed application-wide Undo action
+   (`Qt::ApplicationShortcut`, `src/gui/MainWindow.cpp:437-451`): Qt declares the pair
+   ambiguous and fires neither. Round 1's test never installed its stand-in action
+   (`mainWindow.addAction(...)` was missing), so it could not see this. Reproduced exactly
+   before the round-2 fix: `QAction::event: Ambiguous shortcut overload: Ctrl+Z`,
+   `pads().size() 2` vs expected 1 (`r2/logs/test-1-red.log:95-99`, ctest EXIT=8).
+   **Resolution:** the panel no longer owns any `QShortcut` at all. Undo/Redo are taken in
+   `DrumRackPanel::keyPressEvent` (`src/gui/DrumRackPanel.cpp`, helpers `isUndoKey` /
+   `isRedoKey` / `hasPrimaryModifier`): a key the focused control does not take (button,
+   label, the panel itself) arrives at the panel and is taken once - there is no second
+   shortcut claimant, so nothing can be ambiguous and nothing double-fires, with or without
+   a main window present. A key a text field takes stays with the text field (asserted).
+2. **[ci-compile] Qt-6-only API.** Round 1 bound Redo with `QShortcut::setKeys`, absent in
+   Qt 5.15. The round-2 code uses no `QShortcut` and no Qt-6-only API: `keyPressEvent`
+   override, `QKeyEvent::key()`/`modifiers()`, `Qt::Key_Z/Y/ControlModifier` - all Qt 5.15-safe.
+3. **After-close focus handoff demonstrated.** The main-window test now also presses Ctrl+Y in
+   the panel (redo, exactly one step) and, after closing the panel, Ctrl+Z on the main window
+   itself, which undoes through the installed application-wide action
+   (`ctrlZInThePanelUndoesExactlyOnceWithAMainWindowPresent`, final section). The action is
+   installed with `mainWindow.addAction(mainUndo/mainRedo)` as MainWindow installs its own.
+
+Round-2 RED/GREEN (LOG2 = `.../gui-1211-session-create-a-drum-rack-folder-and-ad-3aa183147ae4.r2/logs`):
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| RED build (installed-action test, round-1 product code) | `cmake --build build --target DrumRackPanelTest -j 4 > LOG2/build-1-red.log 2>&1` | 0 |
+| RED run | `cd build/tests && ctest -R '^DrumRackPanelTest$' --output-on-failure > LOG2/test-1-red.log 2>&1` | 8 (`Ambiguous shortcut overload: Ctrl+Z`, pads 2 vs 1) |
+| GREEN build | `cmake --build build --target DrumRackPanelTest zene -j 4 > LOG2/build-8-proof2-green.log 2>&1` | 0 |
+| GREEN run | `cd build/tests && ctest -R '^DrumRackPanelTest$' --output-on-failure > LOG2/test-9-proof2-green.log 2>&1` | 0 |
+| GUI harness + screenshot | `ZENE_DRUMRACK_SHOT=LOG2/drumrack-ctrlz-after-undo.png ./DrumRackPanelTest ctrlZInThePanelRemovesTheLastPadAdded > LOG2/test-3-gui-shot.log 2>&1` | 0 |
+| Family (final binary) | `ctest -R '^(DrumRackPanelTest\|DrumRackPadsTest\|PanelShortcutsTest)$' > LOG2/test-10-family-final.log 2>&1` | 0 |
+| 4b: save round-2 product patch | `git diff -- src/gui/DrumRackPanel.cpp include/DrumRackPanel.h > LOG2/fix.patch && git apply -R LOG2/fix.patch` | 0 |
+| 4b: rebuild reverted | `cmake --build build --target DrumRackPanelTest -j 4 > LOG2/build-7-proof2-red.log 2>&1` | 0 |
+| **4b: RED again** | `ctest -R '^DrumRackPanelTest$' > LOG2/test-8-proof2-red.log 2>&1` | **8** (ambiguous again; the no-main-window case still passes, the installed-action case fails) |
+| 4b: restore + rebuild | `git apply LOG2/fix.patch` (0); `cmake --build build --target DrumRackPanelTest zene -j 4 > LOG2/build-8-proof2-green.log 2>&1` (0) | 0 |
+| **4b: GREEN again** | `ctest -R '^DrumRackPanelTest$' > LOG2/test-9-proof2-green.log 2>&1` | **0** |
+| Gates (first: complexity FAIL `DrumRackPanel::keyPressEvent CCN 15`, `LOG2/gates-1.log`; split into helpers, re-ran) | `python3 .../qwen/feature_check.py <worktree> > LOG2/gates-2.log 2>&1` | 0 - 8/8 PASS |
+
+Screenshot (round 2): `LOG2/drumrack-ctrlz-after-undo.png`, sha256
+`df02b57567f3390bb9855d00078142b5ace0257ce7e5c24134b3164a2bf8767d` (same bytes as round 1 -
+the rendered panel state is identical; I re-opened it: one pad bassdrum01/36, "Undo: done").
+Captured with the final binary via the same driver as round 1 (`LOG2/test-3-gui-shot.log`, EXIT=0).
+
+Round-2 self-check: (1) fails-without/passes-with - table above, both directions on the final
+patch. (2) deterministic - unchanged from round 1, no sleeps/timers. (3) complete - the
+competing routes are resolved by removing the panel shortcut entirely (one claimant per key
+in every session shape: panel widget handling in the panel, application action on the main
+window), and the sibling `showLayerRack` was re-checked (already parented; left unchanged as
+outside this finding). (4) no collateral damage - no command/format change; family passes;
+Qt 5.15 surface is `QWidget::keyPressEvent` + `QKeyEvent` only. (5) not ALREADY-FIXED.
+(6) unverified: no Qt 5.15 toolchain on this box to compile against - the API used is
+checked against the Qt 5/6 common surface by construction (no `setKeys`, no
+`QKeySequence::setKeys`, no Qt-6-only calls remain in the diff); no TSan on this box.

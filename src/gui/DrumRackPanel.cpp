@@ -31,7 +31,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QShortcut>
+#include <QKeyEvent>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
@@ -89,28 +89,68 @@ DrumRackPanel::DrumRackPanel(const QString& folderId, QWidget* parent) :
 	m_status->setWordWrap(true);
 	outer->addWidget(m_status);
 	outer->addStretch(1);
-	// gui-1211: this panel is a window of its own, so the main window's application-wide
-	// undo action is not a route a key pressed here can rely on (and no main window exists
-	// at all over a socket-only session). The panel carries its own Undo/Redo keys, running
-	// the same control.undo / control.redo the main window's actions declare.
-	auto* undo = new QShortcut(QKeySequence(QKeySequence::Undo), this);
-	connect(undo, &QShortcut::activated, this, [this] { run(tr("Undo"), QStringLiteral("control.undo"), {}); });
-	// The standard Redo key differs by platform (Ctrl+Y here, Ctrl+Shift+Z elsewhere); bind
-	// both spellings, plus the standard, so either reaches control.redo. Each sequence is
-	// listed once: a duplicate would make the shortcut ambiguous with itself.
-	QList<QKeySequence> redoKeys;
-	for (const QKeySequence& sequence : {QKeySequence(QKeySequence::Redo),
-			QKeySequence(QStringLiteral("Ctrl+Shift+Z")), QKeySequence(QStringLiteral("Ctrl+Y"))})
-	{
-		if (!redoKeys.contains(sequence)) { redoKeys << sequence; }
-	}
-	auto* redo = new QShortcut(this);
-	redo->setKeys(redoKeys);
-	connect(redo, &QShortcut::activated, this, [this] { run(tr("Redo"), QStringLiteral("control.redo"), {}); });
-
 	connect(&m_timer, &QTimer::timeout, this, &DrumRackPanel::refresh);
 	m_timer.start(RefreshMs);
 	refresh();
+}
+
+
+namespace
+{
+
+//! Whether @a event carries the platform's shortcut modifier alone (Ctrl, Cmd on macOS).
+bool hasPrimaryModifier(const QKeyEvent* event)
+{
+	const Qt::KeyboardModifiers modifiers = event->modifiers();
+#ifdef Q_OS_MAC
+	return modifiers.testFlag(Qt::MetaModifier) && !modifiers.testFlag(Qt::ControlModifier)
+		&& !modifiers.testFlag(Qt::AltModifier);
+#else
+	return modifiers.testFlag(Qt::ControlModifier) && !modifiers.testFlag(Qt::MetaModifier)
+		&& !modifiers.testFlag(Qt::AltModifier);
+#endif
+}
+
+bool isUndoKey(const QKeyEvent* event)
+{
+	return hasPrimaryModifier(event) && event->key() == Qt::Key_Z
+		&& !event->modifiers().testFlag(Qt::ShiftModifier);
+}
+
+//! Both Redo spellings: the standard key differs by platform (Ctrl+Y here, Ctrl+Shift+Z
+//! elsewhere), and a person reaches for either.
+bool isRedoKey(const QKeyEvent* event)
+{
+	return hasPrimaryModifier(event) && ((event->key() == Qt::Key_Z
+		&& event->modifiers().testFlag(Qt::ShiftModifier)) || event->key() == Qt::Key_Y);
+}
+
+} // namespace
+
+void DrumRackPanel::keyPressEvent(QKeyEvent* event)
+{
+	// gui-1211: the panel is a window of its own, so a key pressed here must reach the project
+	// undo even when no main window owns an application shortcut (socket-only sessions), and
+	// exactly once when one does. A QShortcut here cannot promise the second half: MainWindow's
+	// installed application-wide Undo/Redo actions carry the same sequences, and Qt declares
+	// such a pair ambiguous and fires neither ("Ambiguous shortcut overload: Ctrl+Z"). Widget
+	// key handling has no second claimant: a key the focused control does not take (a button,
+	// a label, the panel itself) arrives here and is taken once, running the same
+	// control.undo / control.redo MainWindow's actions run; a key a text field takes stays
+	// with the text field, as everywhere in this codebase.
+	if (isUndoKey(event))
+	{
+		run(tr("Undo"), QStringLiteral("control.undo"), {});
+		event->accept();
+		return;
+	}
+	if (isRedoKey(event))
+	{
+		run(tr("Redo"), QStringLiteral("control.redo"), {});
+		event->accept();
+		return;
+	}
+	QWidget::keyPressEvent(event);
 }
 
 

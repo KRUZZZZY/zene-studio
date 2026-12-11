@@ -501,9 +501,11 @@ private slots:
 		panel->close();
 	}
 
-	//! gui-1211, with a main window present: its application-wide Undo action (MainWindow's
-	//! Ctrl+Z) and the panel's own route must not cancel each other out or fire twice - one
-	//! Ctrl+Z in the panel undoes exactly one step, the pad add.
+	//! gui-1211, with a real main window present: its application-wide Undo/Redo actions are
+	//! installed on the window (as MainWindow's Edit actions are, in its menu), and the panel's
+	//! own route must not cancel either of them out as ambiguous or fire twice - one Ctrl+Z in
+	//! the panel undoes exactly one step, one Ctrl+Y redoes it, and after the panel closes a
+	//! Ctrl+Z on the main window undoes it again through the main window's action.
 	void ctrlZInThePanelUndoesExactlyOnceWithAMainWindowPresent()
 	{
 		closeOpenPanels();
@@ -512,6 +514,12 @@ private slots:
 		mainUndo->setShortcut(QKeySequence(QKeySequence::Undo));
 		mainUndo->setShortcutContext(Qt::ApplicationShortcut);
 		connect(mainUndo, &QAction::triggered, &mainWindow, [] { run(QStringLiteral("control.undo")); });
+		mainWindow.addAction(mainUndo);
+		auto* mainRedo = new QAction(&mainWindow);
+		mainRedo->setShortcut(QKeySequence(QKeySequence::Redo));
+		mainRedo->setShortcutContext(Qt::ApplicationShortcut);
+		connect(mainRedo, &QAction::triggered, &mainWindow, [] { run(QStringLiteral("control.redo")); });
+		mainWindow.addAction(mainRedo);
 		mainWindow.show();
 
 		const ControlResult made = run(QStringLiteral("track.drum_rack"), {{QStringLiteral("name"), QStringLiteral("KeysMain")},
@@ -542,7 +550,22 @@ private slots:
 		panel->refresh();
 		QCOMPARE(pads().size(), 1);
 		QCOMPARE(panel->rowCount(), 1);
+		// Redo in the panel: exactly the pad-add step comes back.
+		QTest::keyClick(panel->addButton(), Qt::Key_Y, Qt::ControlModifier);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		panel->refresh();
+		QCOMPARE(pads().size(), 2);
+		QCOMPARE(panel->rowCount(), 2);
+		// After the panel closes, Ctrl+Z on the main window undoes through its own action.
 		panel->close();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		mainWindow.raise();
+		mainWindow.activateWindow();
+		mainWindow.setFocus(Qt::OtherFocusReason);
+		QCoreApplication::processEvents();
+		QTest::keyClick(&mainWindow, Qt::Key_Z, Qt::ControlModifier);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(pads().size(), 1);
 	}
 };
 

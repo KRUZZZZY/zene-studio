@@ -36,6 +36,7 @@
 #include "lmms_export.h"
 
 class QGridLayout;
+class QKeyEvent;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -110,6 +111,9 @@ private:
 	void fillEffectsMenu(QMenu* menu, const QJsonObject& pad);
 	const std::vector<Device>& effectDevices();
 	const Row* rowAt(int pad) const;
+	//! gui-1211: the panel's own Undo/Redo keys (see the .cpp - a QShortcut here would be
+	//! ambiguous with the main window's application-wide Undo/Redo actions).
+	void keyPressEvent(QKeyEvent* event) override;
 
 	QString m_folderId;
 	QGridLayout* m_grid = nullptr;
