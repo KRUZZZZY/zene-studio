@@ -12,7 +12,8 @@
  * with a constant level (so the sum of any number of voices is exactly
  * proportional to the number of voices, whatever period each started in), and
  * --pingpong / --single-frame-loop create directional loop fixtures used by
- * the regression tests.
+ * the regression tests, and --zero-length-loop creates the malformed fixture
+ * whose forward loop has zero length (cluster new-p10-165).
  * Built with:
  *   g++ -std=c++17 make_gig.cpp -o make_gig $(pkg-config --cflags --libs gig)
  *
@@ -53,6 +54,7 @@ int main(int argc, char** argv)
     bool keyboardDimension = false;
     bool singleFrameLoop = false;
     bool pingPong = false;
+    bool zeroLengthLoop = false;
     bool oneFrameRelease = false;
     uint32_t layers = 0;
     bool dc = false;
@@ -63,6 +65,7 @@ int main(int argc, char** argv)
         if (arg == "--keyboard") keyboardDimension = true;
         else if (arg == "--pingpong") pingPong = true;
         else if (arg == "--single-frame-loop") { singleFrameLoop = true; pingPong = true; }
+        else if (arg == "--zero-length-loop") { zeroLengthLoop = true; }
         else if (arg == "--one-frame-release") oneFrameRelease = true;
         else if (arg == "--layers" && i + 1 < argc) layers = static_cast<uint32_t>(std::stoul(argv[++i]));
         else if (arg == "--dc") dc = true;
@@ -72,7 +75,9 @@ int main(int argc, char** argv)
     if (oneFrameRelease) { pingPong = false; keyboardDimension = false; }
     if (layers > 0) { pingPong = false; keyboardDimension = false; oneFrameRelease = false; }
     if (dc) { pingPong = false; keyboardDimension = false; oneFrameRelease = false; }
-    const bool releaseTrigger = !pingPong && !keyboardDimension && layers == 0 && !dc;
+    if (zeroLengthLoop) { pingPong = false; keyboardDimension = false; oneFrameRelease = false; }
+    const bool releaseTrigger = !pingPong && !keyboardDimension && layers == 0 && !dc
+        && !zeroLengthLoop;
     if (out.empty())
     {
         if (dc && layers > 0) out = "layered-dc.gig";
@@ -80,16 +85,17 @@ int main(int argc, char** argv)
         else if (layers > 0) out = "layered.gig";
         else if (keyboardDimension) out = "keyboard-dimension.gig";
         else if (singleFrameLoop) out = "single-frame-loop.gig";
+        else if (zeroLengthLoop) out = "zero-length-loop.gig";
         else if (pingPong) out = "pingpong.gig";
         else if (oneFrameRelease) out = "one-frame-release.gig";
         else out = "sine440.gig";
     }
     constexpr uint32_t LoopStart = 64;
-    const uint32_t loopLength = singleFrameLoop ? 1 : 64;
+    const uint32_t loopLength = zeroLengthLoop ? 0 : (singleFrameLoop ? 1 : 64);
     // The layered fixture only needs enough frames to measure a level, and it
     // has one sample per layer, so it is kept short to keep the file small.
     const uint32_t N = oneFrameRelease ? SR
-        : (layers > 0 ? SR / 4 : (pingPong ? SR / 4 : SR * SECONDS));
+        : (layers > 0 ? SR / 4 : ((pingPong || zeroLengthLoop) ? SR / 4 : SR * SECONDS));
 
     try
     {
@@ -98,23 +104,25 @@ int main(int argc, char** argv)
         // file name and writes the whole file, so it is not used here.
         gig::File* f = new gig::File();
         f->pInfo->Name      = dc ? "GigProof DC" : (layers > 0 ? "GigProof Layered"
-            : (pingPong ? "GigProof PingPong" : (keyboardDimension ? "GigProof KeyboardDimension" : "GigProof Sine440")));
+            : (zeroLengthLoop ? "GigProof ZeroLengthLoop" : (pingPong ? "GigProof PingPong" : (keyboardDimension ? "GigProof KeyboardDimension" : "GigProof Sine440"))));
         f->pInfo->Artists   = "gigproof";
         f->pInfo->Software  = std::string("libgig ") + gig::libraryVersion();
         f->pInfo->Comments  = layers > 0
             ? "Layered fixture: every region matches the same key, so one note has several matching samples"
             : (oneFrameRelease
             ? "GigPlayer regression: silent note and one-frame release trigger"
-            : (pingPong
+            : (zeroLengthLoop
+                ? "Malformed zero-length forward loop fixture for LMMS GigPlayer verification"
+                : (pingPong
                 ? "Bidirectional loop fixture for LMMS GigPlayer verification"
                 : (keyboardDimension ? "Keyboard dimension regression fixture for LMMS GigPlayer verification"
-                                     : "GigPlayer release-trigger regression fixture")));
+                                     : "GigPlayer release-trigger regression fixture"))));
         f->pInfo->Copyright = "public domain test tone";
 
         // ---------------------------------------------------------------- sample
         gig::Sample* s = f->AddSample();
-        configureSample(s, pingPong ? "pingpong_loop" : (keyboardDimension ? "zone0_sine440"
-                             : (oneFrameRelease ? "silent_note_1s" : "sine440_2s")));
+        configureSample(s, zeroLengthLoop ? "zero_length_loop" : (pingPong ? "pingpong_loop" : (keyboardDimension ? "zone0_sine440"
+                             : (oneFrameRelease ? "silent_note_1s" : "sine440_2s"))));
         gig::Sample* silentSample = nullptr;
         if (keyboardDimension)
         {
@@ -137,7 +145,17 @@ int main(int argc, char** argv)
         }
 
         std::vector<int16_t> pcm(N);
-        if (pingPong)
+        if (zeroLengthLoop)
+        {
+            // Silent before the loop start and constant from it on, so a build
+            // that honours the zero-length loop renders silence after it while
+            // a build that ignores the loop plays the remaining level.
+            for (uint32_t i = LoopStart; i < N; ++i)
+            {
+                pcm[i] = 4096;
+            }
+        }
+        else if (pingPong)
         {
             for (uint32_t i = 0; i < loopLength; ++i)
             {
@@ -196,7 +214,7 @@ int main(int argc, char** argv)
         // ------------------------------------------------------------ instrument
         gig::Instrument* instr = f->AddInstrument();
         instr->pInfo->Name    = layers > 0 ? "Layered"
-            : (pingPong ? "PingPong" : (keyboardDimension ? "KeyboardDimension" : "Sine440"));
+            : (zeroLengthLoop ? "ZeroLengthLoop" : (pingPong ? "PingPong" : (keyboardDimension ? "KeyboardDimension" : "Sine440")));
         instr->MIDIProgram    = 0;
         instr->MIDIBankCoarse = 0;
         instr->MIDIBankFine   = 0;
@@ -291,14 +309,14 @@ int main(int argc, char** argv)
                 dr->pSample     = (keyboardDimension && i == 1) ? silentSample : s;
                 dr->UnityNote   = 60;
                 dr->FineTune    = 0;
-                dr->PitchTrack  = !pingPong;
+                dr->PitchTrack  = !(pingPong || zeroLengthLoop);
                 dr->SampleLoops = 0;
-                if (pingPong)
+                if (pingPong || zeroLengthLoop)
                 {
                     dr->EG1Sustain = 1000;
                     DLS::sample_loop_t loop{};
                     loop.Size = sizeof(loop);
-                    loop.LoopType = gig::loop_type_bidirectional;
+                    loop.LoopType = zeroLengthLoop ? gig::loop_type_normal : gig::loop_type_bidirectional;
                     loop.LoopStart = LoopStart;
                     loop.LoopLength = loopLength;
                     dr->AddSampleLoop(&loop);

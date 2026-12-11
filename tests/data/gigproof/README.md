@@ -5,6 +5,10 @@ GigaStudio files used by `PluginPortsMigrationTest` to exercise `GigPlayer`.
 The sine fixture proves that the migrated plugin renders sample-exactly the
 same output as its pre-migration reference sources. The ping-pong fixture
 checks that a bidirectional loop reverses at its exclusive end.
+`zero-length-loop.gig` is the malformed fixture for a forward loop of zero
+length: the player must ignore the loop instead of taking a modulo by its
+length. It is silent before the loop start and carries a constant level from
+it on, so a player that wraps at the loop start renders silence there.
 
 `keyboard-dimension.gig` is a two-zone fixture used by the same test to check
 that normal notes select the keyboard zone matching their MIDI key. Zone zero
@@ -31,6 +35,7 @@ UNPROVEN.
 | `sine440.gig` | 376.7 KiB, sha256 `5382e8b48923d6154c6a7f9b43dc997cdbd27af2ae254b63951b3eed55fc4c11` |
 | `pingpong.gig` | 51.9 KiB, generated directional-loop regression fixture; hash below |
 | `single-frame-loop.gig` | generated one-frame directional-loop regression fixture |
+| `zero-length-loop.gig` | generated malformed zero-length forward-loop regression fixture (cluster new-p10-165) |
 | `keyboard-dimension.gig` | 376 KiB, sha256 `f3412f85f7e6763e837b77271df2c07725a3d792d239097170360c3631009239` |
 | `one-frame-release.gig` | generated one-frame release-sample regression fixture |
 | `layered12.gig` | generated twelve-layer regression fixture: twelve regions, all matching one key |
@@ -49,7 +54,10 @@ The ping-pong fixture contains a signed 16-bit ramp and a bidirectional loop
 over frames `[64, 128)`. Its frame values make forward wrapping and reading the
 exclusive endpoint distinguishable from reflecting backward. The one-frame
 fixture loops over `[64, 65)` and uses distinct neighboring samples to prove
-that every post-loop frame repeats frame 64.
+that every post-loop frame repeats frame 64. The zero-length fixture loops over
+`[64, 64)`, which holds no frames at all: its PCM is silent before frame 64 and
+a constant level from frame 64 on, so a player that stops at the loop start
+renders silence while a player that ignores the empty loop plays the level.
 
 `layered12.gig` and `dc.gig` cover the pool regressions of cluster
 `new-p9-149-port`. The layered fixture has twelve regions that all cover the
@@ -77,6 +85,7 @@ sha256sum sine440.gig   # expect 5382e8b48923d6154c6a7f9b43dc997cdbd27af2ae254b6
 ./make_gig --pingpong pingpong.gig
 sha256sum pingpong.gig  # expect d83de8483b5168af623187b214829f715efcaa5082997ae66df4f7137b9ca701
 ./make_gig --single-frame-loop single-frame-loop.gig
+./make_gig --zero-length-loop zero-length-loop.gig
 ./make_gig keyboard-dimension.gig --keyboard
 sha256sum keyboard-dimension.gig  # expect f3412f85f7e6763e837b77271df2c07725a3d792d239097170360c3631009239
 ./make_gig --one-frame-release one-frame-release.gig
