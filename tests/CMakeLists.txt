@@ -5419,6 +5419,17 @@ set_tests_properties(FreeBoy FreeBoyPoolReclamation FreeBoySampleRateHandoff PRO
 # level as the full-scale 16-bit path, not at half of it.
 add_test(NAME GigPlayer24BitFullScale COMMAND PluginPortsMigrationTest gigplayer24BitSamplePlaysAtFullScale)
 set_tests_properties(GigPlayer24BitFullScale PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Cluster new-p23-106: a GIG file that cannot be opened has to be reported
+# instead of silently leaving an empty instrument. Registered only where the
+# module is built and a test host can load it - the same condition as the slot
+# itself (see the declaration in PluginPortsMigrationTest.cpp), so it is never
+# a name ctest cannot find and never passes for want of a case to run.
+if(LMMS_HAVE_GIG AND PART_C_GIG_FILE AND NOT WIN32)
+	add_test(NAME GigPlayerReportsAFailedOpen
+		COMMAND PluginPortsMigrationTest gigplayerReportsAFileItCannotOpen)
+	set_tests_properties(GigPlayerReportsAFailedOpen PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 # Cluster new-p9-326: the focused OpulenZ held-note regression. It runs in the
 # PluginPortsMigrationTest executable (the plugin-module host it needs lives
 # there), so the registration is a second ctest entry over the same binary.
