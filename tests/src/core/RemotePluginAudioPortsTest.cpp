@@ -155,6 +155,22 @@ public:
 	auto channelName(ch_cnt_t, bool) const -> QString override { return {}; }
 };
 
+//! Compile-time channel counts (no inputs, stereo output), the shape ZynAddSubFx uses
+constexpr auto StaticStereoOutSettings = AudioPortsSettings {
+	.kind = AudioDataKind::F32,
+	.interleaved = false,
+	.inputs = 0,
+	.outputs = 2
+};
+
+class StaticRemotePorts final : public RemotePluginAudioPorts<StaticStereoOutSettings>
+{
+public:
+	using RemotePluginAudioPorts<StaticStereoOutSettings>::RemotePluginAudioPorts;
+
+	auto channelName(ch_cnt_t, bool) const -> QString override { return {}; }
+};
+
 //! Offset of plane `channel` from the block's base pointer, in samples
 constexpr auto planeOffset(ch_cnt_t channel, f_cnt_t frames) -> std::ptrdiff_t
 {
@@ -1157,6 +1173,35 @@ private slots:
 
 		QCOMPARE(buffers->initialized(), false);
 		QCOMPARE(buffers->frames(), f_cnt_t{0});
+	}
+
+	//! A port configuration with compile-time channel counts has a fixed-size access table. A remote
+	//! client that reports other counts must be refused before the table is written (it used to be
+	//! an assert, which compiles out and let the loop write past the table), and the buffers must
+	//! report NOT initialized so nothing reads the mismatched view.
+	void staticCountMismatchIsRefusedBeforeWritingTheTable()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(frames > 0);
+
+		StaticRemotePorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		auto* buffers = ports.buffers();
+
+		// The configured counts still work
+		buffers->updateBuffers(0, 2, frames);
+		QCOMPARE(buffers->initialized(), true);
+		QCOMPARE(buffers->output().channels(), ch_cnt_t{2});
+
+		// More channels than the 2-entry table holds, and a mismatch of the same total
+		buffers->updateBuffers(2, 2, frames);
+		QCOMPARE(buffers->initialized(), false);
+		QCOMPARE(buffers->frames(), f_cnt_t{0});
+
+		buffers->updateBuffers(0, 2, frames);
+		QCOMPARE(buffers->initialized(), true);
+		buffers->updateBuffers(1, 1, frames);
+		QCOMPARE(buffers->initialized(), false);
 	}
 
 #ifndef SYNC_WITH_SHM_FIFO
