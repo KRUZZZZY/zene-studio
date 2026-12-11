@@ -84,8 +84,17 @@ line must be flagged; a parameter use, a local use and a plain member must pass)
   `-Werror` locally.
 - No collateral damage: removing an attribute from a data member changes no layout, ABI, saved data or
   behaviour; nothing on the audio path changed; no control command added; no test weakened or skipped.
-- REGRESSION RED/GREEN: shown above with EXIT codes from both directions (4b).
-- Gates: feature_check PASS (exit 0). `submit_check.py` result is recorded after this report is committed.
+- REGRESSION RED/GREEN: shown above with EXIT codes from both directions (4b) — without the product
+  fix `ctest -R MidiHandoffMaybeUnusedMemberCheck` EXIT=8 (test-4-red-4b.log), with it EXIT=0
+  (test-5-green-4b.log).
+- Determinism: the regression is a pure source sweep over `include/**/*.h` plus in-test fixtures;
+  it compiles nothing, sleeps never, and reads no clock or environment, so it cannot flake. The seam
+  is textual: the exact defective line shape vs. the valid parameter/local shapes (fixtures in the
+  check itself prove the detector fires and does not over-fire).
+- Verdict-not-applicable item: this is FIXED (not ALREADY-FIXED/FALSE-POSITIVE), so no code-reference
+  verdict is owed; the cause and fix are evidenced above.
+- Gates: feature_check PASS (exit 0, feature-check.log / feature-check-2.log). `submit_check.py`
+  RESULT: PASS - submit (submit-check.log, EXIT=0).
 
 ## Other findings
 
