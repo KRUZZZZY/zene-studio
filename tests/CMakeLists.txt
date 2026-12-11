@@ -1927,6 +1927,12 @@ src/core/ControlPathRulesTest.cpp
 	# the number is three digits, so the mechanical proof can see this regression. The test's own
 	# header says the same thing.
 	src/core/ControlSessionRecordLandUndoTest.cpp
+	# cluster new-p15-29: landing refuses a MIDI launch whose pattern the PatternStore no longer
+	# holds (a pattern edited away while recording, or a restored cell naming a missing column)
+	# instead of landing an empty clip. Its own target: ControlSessionRecordLandTest already carries
+	# the pairing and destination refusals, and these cases took that file past the file-length
+	# ratchet's 500 code lines.
+	src/core/ControlSessionRecordLandPatternTest.cpp
 	# cluster new-p14-38: the no-op note transforms must not advertise an undo -
 	# a call that changed nothing records no transaction, so the journal's top is
 	# still the last REAL edit. Its own target, so the proof is one suite.
