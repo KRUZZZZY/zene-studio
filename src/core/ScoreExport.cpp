@@ -44,8 +44,12 @@ namespace
 
 constexpr int Grid = 3;  // a 64th note in ticks: everything is quantised to it
 
+//! The nearest 64th to @a ticks, rounded the same way on both sides of zero. `(ticks + Grid / 2)` alone adds the
+//! half step before a division that truncates TOWARD ZERO, so it rounded a negative tick UP: -3, already on a grid
+//! line, came out as 0 and -5 as -3, which drew a note lying before the clip's tick 0 inside the score's first bar.
+//! Taking the half step off a negative tick first makes it round half away from zero. Positive ticks are unchanged.
 //! Snapped in 64 bits: `ticks + Grid / 2` overflows an int at the top of the tick range.
-std::int64_t snapped(std::int64_t ticks) { return (ticks + Grid / 2) / Grid * Grid; }
+std::int64_t snapped(std::int64_t ticks) { return (ticks < 0 ? ticks - Grid / 2 : ticks + Grid / 2) / Grid * Grid; }
 
 //! The latest tick (after snapping) a score can hold with a bar's worth of room, so that the bar arithmetic
 //! (`end + barTicks - 1`, `bars * barTicks`) stays inside an int. Past it the score is refused (3471).
