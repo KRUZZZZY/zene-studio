@@ -35,6 +35,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 
+#include "CommandForm.h"
 #include "CommandListDialog.h"
 #include "CommandLists.h"
 #include "ControlRegistry.h"
@@ -42,6 +43,7 @@
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "HelpTasks.h"
+#include "ListTable.h"
 #include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "ShellCommandMenus.h"
@@ -312,6 +314,67 @@ private slots:
 		QCOMPARE(result.errorMessage, QStringLiteral("give 'file' or 'overrides', not both"));
 	}
 
+	//! cluster gui-1211: the Customise > Keyboard Shortcuts form's own refusal names BOTH commands.
+	//! Drive the real Set Keys... form: bind F9 to one real menu action, then try F9 on a second;
+	//! the form stays open showing the refusal, and the screenshot (ZENE_SHORTCUTS_CONFLICT_SHOT) holds it.
+	void aClashRefusalInTheFormNamesBothCommands()
+	{
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("shortcuts.reset")).ok);
+		QStringList holders;
+		for (const QJsonValue& value : ControlRegistry::instance()->invoke(QStringLiteral("shortcuts.list"))
+				.result.value(QStringLiteral("bindings")).toArray())
+		{
+			const QJsonObject row = value.toObject();
+			if (row.value(QStringLiteral("scope")).toString().isEmpty()
+				&& !row.value(QStringLiteral("default")).toString().isEmpty())
+			{
+				holders.append(row.value(QStringLiteral("id")).toString());
+				if (holders.size() == 2) { break; }
+			}
+		}
+		QVERIFY2(holders.size() == 2, "the menu map has fewer than two bound actions");
+		const QString existing = holders.at(0);
+		const QString destination = holders.at(1);
+		const ControlResult first = ControlRegistry::instance()->invoke(QStringLiteral("shortcuts.set"),
+			{{QStringLiteral("id"), existing},
+				{QStringLiteral("scope"), QString()}, {QStringLiteral("keys"), QStringLiteral("F9")}});
+		QVERIFY2(first.ok, qPrintable(first.errorMessage));
+		CommandListDialog dialog(CommandLists::shortcuts(), getGUI()->mainWindow());
+		dialog.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+		int row = -1;
+		for (int index = 0; index < dialog.rowCount(); ++index)
+		{
+			const QJsonObject item = dialog.row(index);
+			if (item.value(QStringLiteral("scope")).toString().isEmpty()
+				&& item.value(QStringLiteral("id")).toString() == destination) { row = index; }
+		}
+		QVERIFY2(row >= 0, qPrintable(QStringLiteral("the shortcuts list has no '%1' row").arg(destination)));
+		QPushButton* setKeys = nullptr;
+		for (QPushButton* candidate : dialog.findChildren<QPushButton*>())
+		{
+			if (candidate->text() == QStringLiteral("Set Keys...")) { setKeys = candidate; }
+		}
+		QVERIFY(setKeys != nullptr);
+		dialog.table()->selectDataRow(row);
+		QTest::mouseClick(setKeys, Qt::LeftButton);
+		CommandForm* form = nullptr;
+		for (CommandForm* candidate : dialog.findChildren<CommandForm*>())
+		{
+			if (candidate->isVisible()) { form = candidate; }
+		}
+		QVERIFY2(form != nullptr, "Set Keys... opened no form");
+		QVERIFY(form->setField(QStringLiteral("keys"), QStringLiteral("F9")));
+		form->accept();  // refused: the form stays open with the reason
+		QVERIFY(form->isVisible());
+		QVERIFY2(form->errorText().contains(existing), qPrintable(form->errorText()));
+		QVERIFY2(form->errorText().contains(destination), qPrintable(form->errorText()));
+		QVERIFY2(captureConflict(&dialog, form), "the conflict form could not be captured");
+		form->reject();
+		dialog.close();
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("shortcuts.reset")).ok);
+	}
+
 private:
 	//! Render @a dialog - its Presets... control and the keys the chosen map gave its table - with the product's
 	//! own window.screenshot command when this platform reports the dialog as the active window, else with the
@@ -329,6 +392,25 @@ private:
 			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
 		if (taken.ok && QApplication::activeWindow() == dialog) { return true; }
 		return dialog->grab().save(path, "PNG");
+	}
+
+	//! Render @a form (the open Set Keys... refusal) with the product's window.screenshot when the
+	//! platform reports it active, else the form's own grab(); dialog+form side by side when the
+	//! command captured the dialog. `ZENE_SHORTCUTS_CONFLICT_SHOT` names the PNG; unset, hermetic.
+	bool captureConflict(CommandListDialog* dialog, CommandForm* form)
+	{
+		const QString path = qEnvironmentVariable("ZENE_SHORTCUTS_CONFLICT_SHOT");
+		if (path.isEmpty()) { return true; }
+		form->raise();
+		form->activateWindow();
+		QCoreApplication::processEvents();
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QApplication::activeWindow() == form) { return true; }
+		if (taken.ok && QApplication::activeWindow() == dialog) { return true; }
+		dialog->raise();
+		QCoreApplication::processEvents();
+		return form->grab().save(path, "PNG");
 	}
 
 	QTemporaryDir m_home;
