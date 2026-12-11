@@ -79,19 +79,50 @@ cluster. No new product file, so `tests/fork-sources.txt` is unchanged.
 
 ## Self-check
 
-- RED/GREEN: the new input-only case segfaults without the product change (logs
-  `test-2-red.log`, `test-6-revert.log`) and passes with it (`test-5-green3.log`,
-  `test-7-reapplied.log`). The siblings (output-only, duplex, and the three
-  pre-existing cases) pass in both states.
-- Realtime: the callback change adds one null comparison and a conditional buffer
-  choice; the discard buffer is allocated in the constructor only. `publishCaptured`
-  is the pre-existing allocation-free publisher.
-- Collateral: `zene` rebuilt (log `build-8-reapplied.log`, EXIT 0); the duplex and
-  output-only paths, config keys, and saved settings are unchanged; channel count
-  reported for the input-only stream is the configured `outputchannels` exactly as
-  before (it is now only used to size the discard buffer, which is then discarded).
-- No undo/commands touched; no new control commands.
-- Gates: `feature_check.py` RESULT PASS (log `feature-check-1.log`, EXIT 0).
+- The regression test FAILS with the product change reverted and PASSES with it:
+  with `include/AudioPortAudio.h` and `src/core/audio/AudioPortAudio.cpp` reverted
+  (`git apply -R logs/fix.patch`, EXIT 0), the test binary segfaults -
+  `ctest -R AudioPortAudioInputPath` EXIT 8, `294 - AudioPortAudioInputPathTest
+  (SEGFAULT)` (logs `test-2-red.log` before the fix and `test-6-revert.log` after
+  the revert). With the fix re-applied (`git apply logs/fix.patch`, EXIT 0) the
+  same ctest exits 0, 7/7 cases pass (logs `test-5-green3.log`,
+  `test-7-reapplied.log`).
+- The test is deterministic: no wall-clock timing, sleeps or races. It uses the
+  existing fake-PortAudio seam in the same test file (the test's own `Pa_*`
+  definitions win over the library's): the fake `Pa_OpenStream` records the
+  callback and user data (`fakeStreamCallback`/`fakeStreamUserData`), and each
+  case drives that callback synchronously with injected buffers (a fixed 0.5f
+  input block, a null output buffer for the input-only stream) on the test
+  thread. There is no real audio thread, no hardware and no timing wait; the
+  input-bus check renders a fixed budget of periods and reads the double buffer.
+- The fix is at the cause and complete: the cause is `processCallback`
+  dereferencing the null output buffer PortAudio passes for an input-only stream.
+  Both branches that dereferenced it are fixed (the stopped `fill_n` and the
+  running `renderNextBuffer`), by rendering into the constructor-sized discard
+  buffer instead. Callers/siblings checked: the input side already guarded a
+  null input (`src/core/audio/AudioPortAudio.cpp:270` post-fix) and the
+  output-only sibling case is covered by `outputOnlyStreamIgnoresNullInput`; the
+  duplex sibling by `duplexStreamRendersAndCaptures`; the other PortAudio
+  callbacks in the tree (`src/3rdparty/jack2/windows/portaudio/`) are vendored
+  JACK, not this backend, and were not touched. `AudioDevice::publishCaptured`
+  already rejects null/empty blocks (`src/core/audio/AudioDevice.cpp:71`), so a
+  null input cannot reach the engine either.
+- No collateral damage: no config key, saved setting or project format changed;
+  an old configuration with a stale output device name now opens input-only and
+  captures (previously it crashed), and a working duplex/output-only setup opens
+  and renders exactly as before. The only new bound is the discard buffer size,
+  sized from the same `framesPerBuffer * outputDeviceChannels` the stream was
+  opened with, so it cannot reject a caller that legitimately exceeds it - a
+  longer-than-sized callback would be a PortAudio contract violation, and the
+  stopped branch guards a null/empty discard buffer before writing.
+- Realtime/undo/commands: the callback adds one null comparison and a buffer
+  choice; nothing allocates, locks, waits or logs on the audio thread (the
+  discard buffer is allocated in the constructor). No control commands added;
+  undo untouched.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable - the verdict is FIXED (REAL
+  bug, proved by the segfault above).
+- Gates: `feature_check.py` RESULT PASS (log `feature-check-1.log`, EXIT 0);
+  `submit_check.py` RESULT PASS (log `submit-check-1.log`, EXIT 0).
 
 ## Other findings
 
