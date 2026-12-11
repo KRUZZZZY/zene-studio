@@ -32,12 +32,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <span>
 #include <vector>
 
 #include "ArrangementEdits.h"
 #include "ClipEdits.h"
+#include "ClipPreFades.h"
 #include "ControlClipLinkSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -315,7 +317,42 @@ private slots:
 		QCOMPARE(arrangement::applyOverlap(two, arrangement::Overlap::Crossfade, &why), 1);
 	}
 
+	//! Pre-fade timing (BUG 11): start + offset past the tick range must not wrap the source window.
+	void aPreFadeWindowDoesNotWrapWhenStartPlusOffsetPassesTheTickRange()
+	{
+		SampleClip* clip = preFadedClip(1920);
+		QVERIFY(prefades::engaged(*clip));
+		// start + offset is past the largest tick: the clip's frame 0 lies far beyond any tick a pass can ask for.
+		clip->Clip::setStartTimeOffset(TimePos(std::numeric_limits<tick_t>::max()));
+		const SampleWindow early = prefades::window(*clip, TimePos(0));
+		QCOMPARE(early.sourceIn, f_cnt_t(0));  // far before the clip's source; wrapped, it read as far past it
+		QCOMPARE(early.sourceOut, f_cnt_t(0));
+	}
+
+	//! Pre-fade timing (BUG 11): an end plus its pre-fade-out past the largest tick is held there, not wrapped negative.
+	void aPreFadeSpanEdgeStaysInTheTickRangeNearItsLimit()
+	{
+		SampleClip* clip = preFadedClip(1920);
+		QVERIFY(prefades::spanEnd(*clip).getTicks() > clip->endPosition().getTicks() + 5);  // a tail longer than the margin below
+		clip->movePosition(TimePos(std::numeric_limits<tick_t>::max() - 5 - clip->length().getTicks()));
+		QVERIFY(prefades::engaged(*clip));
+		QCOMPARE(clip->endPosition().getTicks(), std::numeric_limits<tick_t>::max() - 5);
+		QCOMPARE(prefades::spanEnd(*clip).getTicks(), std::numeric_limits<tick_t>::max());
+	}
+
 private:
+	//! A one-second clip inside a four-second sample, the first and last second hidden, with a 24 tick pre-fade each side.
+	SampleClip* preFadedClip(int position)
+	{
+		SampleClip* clip = sampleClipAt(position, 96);
+		clip->setSampleWindow(SampleWindow(44100, 3 * 44100));
+		ClipEdits edits;
+		edits.preFadeInTicks = 24;
+		edits.preFadeOutTicks = 24;
+		clip->setClipEdits(edits);
+		return clip;
+	}
+
 	SampleClip* sampleClipAt(int position, int length)
 	{
 		if (m_track == nullptr || Engine::getSong()->tracks().empty()) { m_track = new SampleTrack(Engine::getSong()); }
