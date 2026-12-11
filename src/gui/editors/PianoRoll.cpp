@@ -141,6 +141,31 @@ static QString getNoteString(int key)
 	return s_noteStrings[key % 12] + QString::number(static_cast<int>(FirstOctave + key / KeysPerOctave));
 }
 
+//! The pixel offsets the roll computes stay inside this range: far outside any
+//! real viewport, and small enough that the coordinates drawn around them stay in int.
+constexpr qint64 MaxTickPixelOffset = qint64{ 1 } << 24;
+
+/*! The horizontal offset, in pixels, of @a tick from @a currentPosition at @a ppb
+ *  pixels per bar - the product taken in 64 bits, the result clipped. With @a
+ *  currentPosition 0 this is the pixels a span of @a tick ticks covers (a note's
+ *  length), which is how the note widths below use it.
+ *
+ *  A note, a clip end or a detuning node can sit far outside the viewport, and its
+ *  tick delta then overflows int when it is scaled by the zoom, as does the length
+ *  of a note that spans the song. That is undefined behaviour, and the wrapped
+ *  product puts the shape in the wrong place: a note 2^23 + 12 ticks out at the
+ *  widest zoom (1536 pixels per bar) landed at x = 96, inside the frame, while the
+ *  longest note a project can hold (1919808 ticks) came out NEGATIVE and vanished.
+ *  Multiplying in 64 bits keeps the sign, so the visibility checks in paintEvent
+ *  still reject a shape that is out of view, and clipping keeps the int range.
+ */
+static int xOffsetOfTick( int tick, int currentPosition, int ppb )
+{
+	const qint64 offset = ( static_cast<qint64>( tick ) - currentPosition )
+			* ppb / TimePos::ticksPerBar();
+	return static_cast<int>( std::clamp<qint64>( offset, -MaxTickPixelOffset, MaxTickPixelOffset ) );
+}
+
 // used for drawing of piano
 std::array<PianoRoll::KeyType, 12> PianoRoll::prKeyOrder
 {
@@ -1126,7 +1151,7 @@ void PianoRoll::drawDetuningInfo( QPainter & _p, const Note * _n, int _x,
 	{
 		// Current node values
 		int cur_ticks = POS(it);
-		int cur_x = _x + cur_ticks * m_ppb / TimePos::ticksPerBar();
+		int cur_x = _x + xOffsetOfTick( cur_ticks, 0, m_ppb );
 		const float cur_level = INVAL(it);
 		int cur_y = middle_y - cur_level * m_keyLineHeight;
 
@@ -1191,7 +1216,7 @@ void PianoRoll::drawDetuningInfo( QPainter & _p, const Note * _n, int _x,
 		for (timeMap::const_iterator it = map.begin(); it != map.end(); ++it)
 		{
 			int curTicks = POS(it);
-			int curX = _x + curTicks * m_ppb / TimePos::ticksPerBar();
+			int curX = _x + xOffsetOfTick( curTicks, 0, m_ppb );
 			const float curLevel = INVAL(it);
 			int curY = middle_y - curLevel * m_keyLineHeight;
 			_p.drawEllipse(
@@ -3407,9 +3432,7 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 	QRect const boundingRect = fontMetrics.boundingRect(QString("G-1")) + QMargins(0, 0, 1, 0);
 
 	auto xCoordOfTick = [this](int tick) {
-		return m_whiteKeyWidth + (
-			(tick - m_currentPosition) * m_ppb / TimePos::ticksPerBar()
-		);
+		return m_whiteKeyWidth + xOffsetOfTick( tick, m_currentPosition, m_ppb );
 	};
 
 	// Order of drawing
@@ -3804,9 +3827,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 
 				int pos_ticks = note->pos();
 
-				int note_width = len_ticks * m_ppb / TimePos::ticksPerBar();
-				const int x = ( pos_ticks - m_currentPosition ) *
-						m_ppb / TimePos::ticksPerBar();
+				const int note_width = xOffsetOfTick( len_ticks, 0, m_ppb );
+				const int x = xOffsetOfTick( pos_ticks, m_currentPosition, m_ppb );
 				// skip this note if not in visible area at all
 				if (!(x + note_width >= 0 && x <= width() - m_whiteKeyWidth))
 				{
@@ -3850,14 +3872,13 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			}
 
 			int pos_ticks = note->pos();
-			int note_width = len_ticks * m_ppb / TimePos::ticksPerBar();
+			const int note_width = xOffsetOfTick( len_ticks, 0, m_ppb );
 
-			int detuningLength = note->detuning() != nullptr && !note->detuning()->automationClip()->getTimeMap().isEmpty()
-				? note->detuning()->automationClip()->getTimeMap().lastKey() * m_ppb / TimePos::ticksPerBar()
+			const int detuningLength = note->detuning() != nullptr && !note->detuning()->automationClip()->getTimeMap().isEmpty()
+				? xOffsetOfTick( note->detuning()->automationClip()->getTimeMap().lastKey(), 0, m_ppb )
 				: note_width;
 
-			const int x = ( pos_ticks - m_currentPosition ) *
-					m_ppb / TimePos::ticksPerBar();
+			const int x = xOffsetOfTick( pos_ticks, m_currentPosition, m_ppb );
 			// Skip this note if not in visible area at all
 			// But still draw the note if the detuning curve extends past the end of it.
 			if (!(x + std::max(note_width, detuningLength) >= 0 && x <= width() - m_whiteKeyWidth))
@@ -3883,7 +3904,7 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			// end to this note's head (SPEC-slide-notes D-4)
 			if( note->slide() && slideSource != nullptr )
 			{
-				const int fromX = ( slideSource->endPos() - m_currentPosition ) * m_ppb / TimePos::ticksPerBar() + m_whiteKeyWidth;
+				const int fromX = xOffsetOfTick( slideSource->endPos(), m_currentPosition, m_ppb ) + m_whiteKeyWidth;
 				const int fromY = noteYPos( slideSource->key() ) + m_keyLineHeight / 2;
 				const int toX = x + m_whiteKeyWidth;
 				const int toY = noteYPos( note->key() ) + m_keyLineHeight / 2;
@@ -3986,9 +4007,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 
 			int pos_ticks = note->pos();
 
-			int note_width = len_ticks * m_ppb / TimePos::ticksPerBar();
-			const int x = ( pos_ticks - m_currentPosition ) *
-					m_ppb / TimePos::ticksPerBar();
+			const int note_width = xOffsetOfTick( len_ticks, 0, m_ppb );
+			const int x = xOffsetOfTick( pos_ticks, m_currentPosition, m_ppb );
 			// skip this note if not in visible area at all
 			if (!(x + note_width >= 0 && x <= width() - m_whiteKeyWidth))
 			{
@@ -4019,10 +4039,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 		height() - PR_TOP_MARGIN - m_notesEditHeight - PR_BOTTOM_MARGIN);
 
 	// now draw selection-frame
-	int x = ( ( sel_pos_start - m_currentPosition ) * m_ppb ) /
-						TimePos::ticksPerBar();
-	int w = ( ( ( sel_pos_end - m_currentPosition ) * m_ppb ) /
-						TimePos::ticksPerBar() ) - x;
+	const int x = xOffsetOfTick( sel_pos_start, m_currentPosition, m_ppb );
+	const int w = xOffsetOfTick( sel_pos_end, m_currentPosition, m_ppb ) - x;
 	int y = (int) y_base - sel_key_start * m_keyLineHeight;
 	int h = (int) y_base - sel_key_end * m_keyLineHeight - y;
 	p.setPen(m_selectedNoteColor);
