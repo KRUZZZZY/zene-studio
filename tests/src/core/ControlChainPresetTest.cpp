@@ -678,6 +678,49 @@ private slots:
 		QCOMPARE(deviceCount(target), 0);
 	}
 
+	//! BUG 10 (cluster 3823): an overwrite advertised `chain.save` with only a name -
+	//! a command that requires `target` and that would re-capture the chain rather
+	//! than restore the replaced bytes. The advertised inverse must be a command a
+	//! client can replay as given, and replaying it must put the old revision back.
+	void anOverwriteAdvertisesAReplayableInverseThatRestoresThePreviousBytes()
+	{
+		const QString source = addInstrumentTrack();
+		QStringList ids;
+		QVERIFY2(!source.isEmpty(), "could not create an instrument track");
+		QVERIFY2(loadEffects(source, 1, &ids) == 1, "could not load an effect");
+		QVERIFY2(savePreset(source, kPreset).ok, "the first capture failed");
+		const QString path = controlChainPresetDir() + kPreset + QStringLiteral(".zcp");
+		const QByteArray previous = readBytes(path);
+		QVERIFY(!previous.isEmpty());
+
+		QCOMPARE(loadEffects(source, 1, &ids), 1);  // a different chain, so different bytes
+		const ControlResult overwritten = savePreset(source, kPreset);
+		QVERIFY2(overwritten.ok, qPrintable(overwritten.errorMessage));
+		QVERIFY(overwritten.result.value(QStringLiteral("replaced")).toBool());
+		QVERIFY2(readBytes(path) != previous, "the overwrite did not change the file");
+
+		const QJsonObject inverse = stateOf(QStringLiteral("chain.save"))
+			.value(QStringLiteral("inverse")).toObject();
+		const QString op = inverse.value(QStringLiteral("op")).toString();
+		const ControlCommand* command = ControlRegistry::instance()->command(op);
+		QVERIFY2(command != nullptr, qPrintable(QStringLiteral("the advertised inverse names "
+			"no registered command: '%1'").arg(op)));
+		const QJsonObject inverseArgs = inverse.value(QStringLiteral("args")).toObject();
+		for (const QJsonValue& required : command->argsSchema.value(QStringLiteral("required")).toArray())
+		{
+			QVERIFY2(inverseArgs.contains(required.toString()),
+				qPrintable(QStringLiteral("the advertised inverse %1 is missing the required "
+					"argument '%2'").arg(op, required.toString())));
+		}
+		QVERIFY2(op == QStringLiteral("control.undo"), qPrintable(QStringLiteral(
+			"the inverse is '%1', not the recorded undo step that restores the bytes").arg(op)));
+
+		const ControlResult replayed = run(op, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QVERIFY2(readBytes(path) == previous, "replaying the inverse did not restore the replaced bytes");
+		run(QStringLiteral("chain.remove"), QJsonObject{{QStringLiteral("name"), kPreset}});
+	}
+
 	//! Rename and remove are reversible too, and the store is left as it was.
 	void theStoreEditsAreReversible()
 	{
