@@ -147,6 +147,40 @@ bool reresolveHostedDevice(HostedDevice* device, ControlResult* error)
 	return true;
 }
 
+//! Delivered set_mode's report: re-resolve first, then read the current device.
+ControlResult finishSetMode(HostedDevice& device, const QString& requested,
+	const QString& modeBefore, bool changed)
+{
+	ControlResult reresolveError;
+	if (!reresolveHostedDevice(&device, &reresolveError)) { return reresolveError; }
+	QJsonObject hosting = hostedDeviceJson(device).value(QStringLiteral("hosting")).toObject();
+	QJsonObject result;
+	result.insert(QStringLiteral("target"), device.targetId);
+	result.insert(QStringLiteral("device"), device.deviceId);
+	result.insert(QStringLiteral("plugin"), device.pluginKey);
+	result.insert(QStringLiteral("mode_requested"), requested);
+	result.insert(QStringLiteral("mode_before"), modeBefore);
+	result.insert(QStringLiteral("mode_after"), modeOf(device));
+	result.insert(QStringLiteral("changed"), changed);
+	result.insert(QStringLiteral("hosting"), hosting);
+	result.insert(QStringLiteral("note"),
+		QStringLiteral("The choice is per instance and is STORED (ZynAddSubFx keeps it as the "
+			"`separateprocess` attribute of its element), so a saved and reloaded project comes back in "
+			"the mode this call chose - oop.set_mode and the project file write the same value. A call "
+			"that asks for the mode already in force changes nothing and says so with changed=false."));
+	QJsonObject before;
+	before.insert(QStringLiteral("mode"), modeBefore);
+	result.insert(QStringLiteral("__transaction"),
+		transactionBlock(OutOfProcessSetModeId, before,
+			QStringLiteral("none: no checkpoint. The mode is a property of a plugin INSTANCE that the "
+				"switch itself destroys and re-creates, so there is nothing stored to put back. "
+				"FALLBACK: oop.set_mode with 'mode': \"%1\" - the recorded mode_before - which re-hosts "
+				"the instance the other way (the patch is carried over by the plugin's own reload). The "
+				"transaction records mode_before so a caller can see exactly what moved")
+				.arg(modeBefore)));
+	return ControlResult::success(result);
+}
+
 /*! oop.set_mode - choose the hosting mode of ONE device.
  *
  *  The decision order is fixed and each step is a different sentence: the mode
@@ -203,37 +237,7 @@ ControlResult handleSetMode(const QJsonObject& args)
 				.arg(device.targetId, device.deviceId, QString::fromLatin1(SetHostingModeInvokable)));
 	}
 
-	// The call above may have replaced the wrapper: re-resolve before reading.
-	ControlResult reresolveError;
-	if (!reresolveHostedDevice(&device, &reresolveError)) { return reresolveError; }
-
-	QJsonObject hosting = hostedDeviceJson(device).value(QStringLiteral("hosting")).toObject();
-	QJsonObject result;
-	result.insert(QStringLiteral("target"), device.targetId);
-	result.insert(QStringLiteral("device"), device.deviceId);
-	result.insert(QStringLiteral("plugin"), device.pluginKey);
-	result.insert(QStringLiteral("mode_requested"), requested);
-	result.insert(QStringLiteral("mode_before"), modeBefore);
-	result.insert(QStringLiteral("mode_after"), modeOf(device));
-	result.insert(QStringLiteral("changed"), changed);
-	result.insert(QStringLiteral("hosting"), hosting);
-	result.insert(QStringLiteral("note"),
-		QStringLiteral("The choice is per instance and is STORED (ZynAddSubFx keeps it as the "
-			"`separateprocess` attribute of its element), so a saved and reloaded project comes back in "
-			"the mode this call chose - oop.set_mode and the project file write the same value. A call "
-			"that asks for the mode already in force changes nothing and says so with changed=false."));
-
-	QJsonObject before;
-	before.insert(QStringLiteral("mode"), modeBefore);
-	result.insert(QStringLiteral("__transaction"),
-		transactionBlock(OutOfProcessSetModeId, before,
-			QStringLiteral("none: no checkpoint. The mode is a property of a plugin INSTANCE that the "
-				"switch itself destroys and re-creates, so there is nothing stored to put back. "
-				"FALLBACK: oop.set_mode with 'mode': \"%1\" - the recorded mode_before - which re-hosts "
-				"the instance the other way (the patch is carried over by the plugin's own reload). The "
-				"transaction records mode_before so a caller can see exactly what moved")
-				.arg(modeBefore)));
-	return ControlResult::success(result);
+	return finishSetMode(device, requested, modeBefore, changed);
 }
 
 /*! oop.restart - re-host ONE device: a fresh client process through the plugin's

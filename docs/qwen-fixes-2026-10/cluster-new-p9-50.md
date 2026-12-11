@@ -45,11 +45,15 @@ finding's `deviceHostingProcessId(device)` after `reloadHostedDevice(device)`.
   snapshot's `targetId`/`deviceId` (strings, safe to read from the stale
   snapshot) into a fresh `HostedDevice`, or returns the resolve's typed
   failure when the call left no device at that address.
-- `:206-208` (`handleSetMode`) and `:286-298` (`handleRestart`) - both
-  writers re-resolve immediately after the mutating plugin call, before any
-  post-call read of pid/state/mode/hosting. The failure return of the
-  mutating call itself needed no re-resolve: its messages use only the
-  copied strings.
+- `:150-182` `finishSetMode` (called at `:240` by `handleSetMode`) and
+  `:290-302` (`handleRestart`) - both writers re-resolve immediately after
+  the mutating plugin call, before any post-call read of pid/state/mode/
+  hosting. The failure return of the mutating call itself needed no
+  re-resolve: its messages use only the copied strings. (`finishSetMode`
+  is the extracted post-call report step: the first version of this fix
+  put the re-resolve branch inline in `handleSetMode` and took it to
+  CCN 11, over the gate's 10; extracting the report step keeps both
+  functions at or under target with no behaviour change.)
 - No header changed, no command added/removed, no wire shape changed. For a
   wrapper-preserving reload the re-resolution returns the same device, so
   existing behaviour is unchanged (the `OutOfProcess` family below passes).
