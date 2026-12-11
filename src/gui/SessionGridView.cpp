@@ -196,6 +196,10 @@ QToolButton* SessionGridView::stopButton(int track) const
 
 void SessionGridView::rebuild(int tracks, int scenes)
 {
+	// Cluster new-p15-201: the button Enter is holding is about to go, so its key-up can never arrive. The
+	// cell is let go straight through the command - the button on its way out must not refresh from inside
+	// the rebuild it is part of.
+	releaseHeldCell(false, false);
 	// deleteLater, not delete: a rebuild can be reached from a button's own click (the
 	// click refreshes), and a button must not be destroyed inside its own signal.
 	for (auto* list : {&m_cells, &m_sceneButtons, &m_stopButtons})
@@ -532,15 +536,9 @@ bool SessionGridView::eventFilter(QObject* watched, QEvent* event)
 {
 	auto* button = qobject_cast<QToolButton*>(watched);
 	if (button != nullptr && (dropOnCell(button, event) || selectOnCell(button, event))) { return true; }
+	if (button != nullptr && keyboardButton(button, event)) { return true; }
 	if (event->type() != QEvent::KeyPress || button == nullptr) { return QWidget::eventFilter(watched, event); }
-	auto* keyEvent = static_cast<QKeyEvent*>(event);
-	const auto key = keyEvent->key();
-	if (key == Qt::Key_Return || key == Qt::Key_Enter)
-	{
-		if (!keyEvent->isAutoRepeat()) { button->click(); }
-		return true;
-	}
-	QWidget* next = neighbour(button, key);
+	QWidget* next = neighbour(button, static_cast<QKeyEvent*>(event)->key());
 	if (next == nullptr) { return QWidget::eventFilter(watched, event); }
 	next->setFocus(Qt::TabFocusReason);
 	return true;

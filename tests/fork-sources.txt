@@ -2474,6 +2474,7 @@ src/gui/SampleSelectionView.cpp
 src/gui/ScriptBudgetAction.cpp
 src/gui/SessionGridCells.cpp
 src/gui/SessionGridDrop.cpp
+src/gui/SessionGridKeys.cpp
 src/gui/SessionGridMenus.cpp
 src/gui/SessionGridSelect.cpp
 src/gui/SessionGridView.cpp
