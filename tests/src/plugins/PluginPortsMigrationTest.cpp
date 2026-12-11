@@ -1137,6 +1137,7 @@ private slots:
 	void monstroLfoAttackRampsWithinPeriod();
 	void gigplayerBidirectionalLoopReflectsAtExclusiveEnd();
 	void gigplayerSingleFrameLoopRepeatsFrame();
+	void gigplayerZeroLengthLoopPlaysThrough();
 	void gigplayerNoProgressFallbackKeepsEarlierSamples();
 	void gigplayerForwardLoopZeroFillsShortRead();
 	void gigplayerAudioPathDoesNotAllocate();
@@ -4577,6 +4578,70 @@ void PluginPortsMigrationTest::gigplayerSingleFrameLoopRepeatsFrame()
 	QVERIFY2(std::fabs(laterRepeat - firstRepeat) < 0.001f,
 		qPrintable(QString{"one-frame loop should repeat frame 64, got %1 then %2"}
 			.arg(laterRepeat, 0, 'g', 6).arg(firstRepeat, 0, 'g', 6)));
+#endif
+}
+
+// A GIG file can declare a forward loop whose length is zero. The loop index
+// helper takes the index modulo the loop length, so a player that honours such
+// a loop divides by zero on the audio thread. A loop of zero length holds no
+// frames: the player must ignore it and play the sample straight through.
+//
+// The check drives the built GigPlayer module, so it is compiled only where
+// that module exists and the test host can load it (not Windows, see the note
+// on testHostCanLoadPluginModules()). Everywhere else it asserts.
+void PluginPortsMigrationTest::gigplayerZeroLengthLoopPlaysThrough()
+{
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+
+	const QString fixture = QDir{QString{QT_TESTCASE_SOURCEDIR}}
+		.filePath(QStringLiteral("data/gigproof/zero-length-loop.gig"));
+	auto track = std::make_unique<lmms::InstrumentTrack>(lmms::Engine::getSong());
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track.get(), nullptr));
+	QVERIFY(instrument != nullptr);
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("instrument"));
+	QDomElement saved = instrument->saveState(doc, root);
+	saved.setAttribute(QStringLiteral("src"), fixture);
+	saved.setAttribute(QStringLiteral("patch"), QStringLiteral("0"));
+	saved.setAttribute(QStringLiteral("bank"), QStringLiteral("0"));
+	instrument->restoreState(saved);
+
+	const auto frames = lmms::Engine::audioEngine()->framesPerPeriod();
+	const auto rendered = partc::renderInstrumentInFreshThread(*instrument, frames, lmms::DefaultKey);
+	delete instrument;
+
+	// The fixture is silent before the loop start at frame 64 and carries a
+	// constant level from it on, so a player that wraps at the zero-length
+	// loop start renders silence there.
+	constexpr int LoopStart = 64;
+	constexpr double FixtureRate = 44100.0;
+	const double outputRate = lmms::Engine::audioEngine()->outputSampleRate();
+	const auto outputFrame = [&](int fixtureFrame) {
+		return static_cast<std::size_t>(std::lround(fixtureFrame * outputRate / FixtureRate));
+	};
+
+	QVERIFY(rendered.size() > 2 * outputFrame(1000));
+
+	const float beforeLoop = rendered[2 * outputFrame(LoopStart - 16)];
+	QVERIFY2(std::fabs(beforeLoop) < 1e-6f,
+		qPrintable(QString{"frame %1 before the loop start is not silent (%2)"}
+			.arg(LoopStart - 16).arg(beforeLoop, 0, 'g', 6)));
+
+	for (const int frame : {LoopStart + 8, 4 * LoopStart, 1000})
+	{
+		const float sample = rendered[2 * outputFrame(frame)];
+		QVERIFY2(std::fabs(sample) > 1e-4f,
+			qPrintable(QString{"frame %1 after the zero-length loop start is silent (%2): the "
+				"player must ignore a loop of zero length and keep reading the sample"}
+				.arg(frame).arg(sample, 0, 'g', 6)));
+	}
 #endif
 }
 
