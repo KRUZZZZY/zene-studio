@@ -181,7 +181,68 @@ RED is a clean failure, not a crash:
 
 ## Self-check
 
-Filled after running `submit_check.py` for this cluster; see below.
+Answers to the ASK items from `submit_check.py` (run after the first commit
+of this report: EXIT=0, RESULT: PASS, no FAIL lines), each with evidence
+from this session's logs:
+
+- *The regression test FAILS with the product change reverted and PASSES
+  with it (exit codes).* Proven both ways twice. First RED/GREEN:
+  `test-red-1.log EXIT=8` (4 cases fail on `has_handler()` after
+  completion) → `test-green-2.log EXIT=0`. Then the mechanical revert:
+  `git diff -- <9 product files> > logs/fix.patch` EXIT=0,
+  `git apply -R logs/fix.patch` EXIT=0, rebuild EXIT=0
+  (`build-redproof.log`), ctest `test-redproof.log EXIT=8` with the same
+  four `has_handler()` failures; `git apply logs/fix.patch` EXIT=0,
+  rebuild EXIT=0 (`build-greenproof.log`), ctest
+  `test-greenproof.log EXIT=0`.
+- *The test is deterministic: no wall-clock timing, sleeps or races (name
+  the seam).* No sleeps, clocks or polling loops. Each operation is made
+  certain to complete (a byte is already in the socketpair, or the socket
+  is unopened so completion is posted synchronously), and
+  `io_context::run_one()` synchronises on the actual completion handler
+  (`tests/src/core/AbletonLinkIoUringCancellationTest.cpp`, `runUntil`
+  helper). The asserted state is read from the still-alive signal's slot
+  (`has_handler()`), so RED is a clean assertion failure, never a
+  timing-dependent crash.
+- *The fix is at the cause and complete: every caller and sibling checked.*
+  Cause: the io_uring leaf services installed `io_uring_op_cancellation`
+  holding `&impl.io_object_data_` and never withdrew it. Siblings checked
+  and fixed consistently: all 21 `slot.emplace` sites across
+  `io_uring_socket_service_base.hpp`, `io_uring_socket_service.hpp` and
+  `io_uring_descriptor_service.hpp` now pass the pooled I/O object by
+  value and store the slot in the operation; both callback classes
+  (socket-base and descriptor) changed together with
+  `cancel_ops_by_key`'s by-value signature (its only callers are those
+  callbacks). Completion paths checked one by one in
+  `impl/io_uring_service.ipp`: `perform_io` (normal + ENOBUFS),
+  `start_op` immediates, `do_cancel_ops` (including the first op),
+  `post_immediate_completion` overload covering the socket/descriptor
+  wrappers' noop and peer-open paths, fork-restarted ops intentionally
+  not cleared (they remain queued), and `shutdown()` draining.
+  `cancel_ops_by_key`'s own aborted-op set is deliberately not cleared
+  mid-emit (it would destroy the executing callback); in supported use
+  that set is empty and the by-value callback keeps even misuse safe —
+  reasoned in "The fix" above. Non-io_uring leaf services share the
+  upstream pattern but are outside this finding's scope (listed under
+  Other findings).
+- *No collateral damage: old projects/saved data, added limits.*
+  No limits or checks were added, no saved-data format, project loading,
+  undo or control-command surface changes; the change is confined to
+  vendored asio io_uring internals plus `cancellation_slot` gaining one
+  conditional-clear method, and the product build does not enable
+  io_uring at all (no `ASIO_HAS_IO_URING` in the build), so the shipped
+  `zene` binary's runtime paths are untouched except recompiling the one
+  asio-consuming TU against the additive header change. Evidence:
+  `cmake --build build --target zene -j4` EXIT=0
+  (`build-zene-1.log`); the AbletonLink family (the product path that
+  includes these headers) built EXIT=0 and 7 of 8 tests passed, the one
+  failure being the pre-existing sandbox multicast segfault documented in
+  the report (`test-family-2.log`). Nothing new runs on the audio thread
+  and no control commands were added (the snapshot canary is untouched:
+  `feature-check-2.log` all PASS).
+- *ALREADY-FIXED / FALSE-POSITIVE evidence (if applicable).* Not
+  applicable: verdict is FIXED on a REAL bug; the pre-fix evidence is in
+  "Verdict: REAL" above.
 
 ## Other findings
 
