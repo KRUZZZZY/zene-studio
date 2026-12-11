@@ -1189,6 +1189,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/WorkspaceAccessTest.cpp
 	# Qt reads the startup scale before QApplication; the selected config must win over its fallback file.
 	src/core/AppearanceStartupTest.cpp
+	# cluster 5054: at a 2x display the hard-coded widget sizes must stay in logical pixels.
+	src/gui/DpiHelperTest.cpp
 	# Q050-502: the Qt platform a Wayland desktop runs on (XWayland unless the user chose), and the editor refusal it leaves.
 	src/core/PluginWindowPlatformTest.cpp
 	src/core/CustomAccessTest.cpp
@@ -2818,6 +2820,12 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "LadspaDescriptionTest")
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES
 			ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
+	if(LMMS_TEST_NAME STREQUAL "DpiHelperTest")
+		# cluster 5054: a 2x display without hardware; Qt folds QT_SCALE_FACTOR into the
+		# screen device pixel ratio every widget geometry call is measured against.
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=2")
 	endif()
 	# BUGS_FOUND 11.23: on the hosted msvc-x64 runner the 300+ test executables' linker PDBs filled the
 	# build drive (run 36802800273: LNK1201 writing SessionSceneFollowTest.pdb). Tests link without a
