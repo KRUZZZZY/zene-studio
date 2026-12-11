@@ -43,3 +43,15 @@ Limitation: the drive is in-process (QTest sending a `QContextMenuEvent` under t
 ## Other findings
 - src/gui/MixerChannelView.cpp:508/:562: heap `CaptionMenu` parented to `this`, `delete contextMenu` after `exec()` — the raw pointer would dangle if the channel view were destroyed during exec (same family, lower exposure: no model-destroyed self-retirement). Worth the same QPointer treatment in its own job.
 - src/gui/ArrangerRulerLanes.cpp:518: `QMenu menu(this)` + `exec`, same stack shape; no known self-deletion path today.
+
+## Round 2 re-verification (fresh RED/GREEN cycle, r2 logs)
+
+The round-1 harvest was rejected for the report not being re-proven in the new run's log folder. The fix (`815bf8854b`) was re-proven end-to-end in logs r2 (`/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-233.r2/logs`):
+
+- `git diff be86a89e2f..HEAD -- src/gui/VcaStripView.cpp > L/fix.patch; git apply -R L/fix.patch` EXIT=0.
+- RED: `cmake --build build --target VcaStripViewTest -j4 > L/build-red.log` EXIT=0; `ctest -R VcaStripViewTest --output-on-failure --timeout 300 > L/test-red.log` EXIT=8 (`662 - VcaStripViewTest (SEGFAULT)`).
+- GREEN: `git apply L/fix.patch` EXIT=0; `cmake --build build --target VcaStripViewTest VcaStripLifetimeTest -j4 > L/build-green.log` EXIT=0; `ctest -R VcaStrip --output-on-failure --timeout 300 > L/test-green.log` EXIT=0 (2/2 passed).
+- Screenshot recaptured: `STRIP_MENU_PROOF_DIR=L/shots QT_QPA_PLATFORM=offscreen ./VcaStripViewTest removingTheGroupWhileTheStripMenuIsOpenDoesNotDeleteTheMenuTwice > L/shot-run.log` EXIT=0; `shots/strip-menu-open.png` sha256 f5aa2995e01dde35cc7cd5efb3a1d85b4d14ce506d5114e8bb3d33e2e28bd61f (identical to round 1); states note: menu dead after delete, exec returned.
+- `cmake --build build --target zene -j4 > L/build-zene.log` EXIT=0.
+- Gates: `feature_check.py` EXIT=0, RESULT: PASS (all 8 rows PASS, `L/gates.log`).
+- `submit_check.py` re-run after this addendum commit (see `L/verify-submit.log` in r1; r2 run recorded below in the commit session).
