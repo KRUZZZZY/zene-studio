@@ -94,6 +94,18 @@ constexpr float kToleranceDb = 1.0e-3f;
 const std::vector<int> kMembers = {2, 4, 6};
 const std::vector<int> kAllChannels = {1, 2, 3, 4, 5, 6, 7, 8};
 
+//! A stable track id the edit-set load tests name in a project file.
+constexpr int kEditTrackId = 4821;
+
+//! One `<edittrack>` child as a damaged or hand-edited file can carry it:
+//! `hasAttribute` false writes <edittrack/>; every other row sets `track` to
+//! `value` verbatim, including the empty string.
+struct EditTrackChild
+{
+	bool hasAttribute;
+	const char* value;
+};
+
 bool isMember(int channel)
 {
 	return std::find(kMembers.begin(), kMembers.end(), channel) != kMembers.end();
@@ -363,6 +375,31 @@ bool parseMixer(const char* xml, QDomDocument& doc, QDomElement& out)
 	out = doc.documentElement();
 	return true;
 }
+
+//! Append one `<edittrack>` child to @a groupDom, its `track` attribute set to
+//! @a value - or absent when @a hasAttribute is false.
+void appendEditTrack(QDomDocument& doc, QDomElement& groupDom, bool hasAttribute,
+	const QString& value)
+{
+	QDomElement editDom = doc.createElement(QStringLiteral("edittrack"));
+	if (hasAttribute)
+	{
+		editDom.setAttribute(QStringLiteral("track"), value);
+	}
+	groupDom.appendChild(editDom);
+}
+
+//! The `<edittrack>` shapes a damaged file carries. Every one of them makes
+//! QString::toInt() answer 0 without the caller being able to tell, and 0 is a
+//! real stable track id (ProjectIds hands it out first), so an unchecked
+//! conversion silently names the project's first track.
+const EditTrackChild kMalformedEditTracks[] = {
+	{false, ""},           // <edittrack/> - no attribute at all
+	{true, ""},            // track=""
+	{true, "bad"},         // track="bad"
+	{true, "-5"},          // a negative id names no track
+	{true, "4294967296"}   // a number that does not fit an int
+};
 
 } // namespace
 
@@ -1256,6 +1293,83 @@ private slots:
 		QVERIFY(bitEqual(mixer->mixerChannel(5)->vcaGain(), c->gain()));
 		evidence(QStringLiteral("membership master_refused=1 duplicate_refused=1"
 			" second_group_refused=1 index_shift_after_delete=6->5"));
+	}
+
+	// -- 7. the edit set as a project file names it --------------------------
+	//!
+	//! The loader reads an `<edittrack>` element's `track` attribute with a
+	//! conversion that answers 0 on every failure, and 0 is a REAL stable track
+	//! id (ProjectIds::reset() starts the counter at 0), so a malformed element
+	//! put the project's first track into the group's edit set - silently, and
+	//! a later media edit on any member was then applied to that track too.
+	void malformedEditTrackIdDoesNotBecomeTrackZero()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, {2});
+		QVERIFY(group != nullptr);
+		QVERIFY(group->addEditTrack(kEditTrackId));
+		const int groupId = group->id();
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		QDomElement savedGroup = root.firstChildElement(QStringLiteral("vcagroup"));
+		QVERIFY(!savedGroup.isNull());
+		// The element the application wrote (track="4821") stays; the damaged
+		// shapes are added beside it.
+		for (const EditTrackChild& child : kMalformedEditTracks)
+		{
+			appendEditTrack(doc, savedGroup, child.hasAttribute,
+				QString::fromLatin1(child.value));
+		}
+
+		mixer->loadSettings(root);
+		VcaGroup* loaded = mixer->vcaGroup(groupId);
+		QVERIFY(loaded != nullptr);
+		QString editSet;
+		for (int track : loaded->editTracks()) { editSet += QStringLiteral("%1,").arg(track); }
+		evidence(QStringLiteral("edittrack_load children=5 loaded_edit_set=%1")
+			.arg(editSet));
+
+		QVERIFY2(!loaded->hasEditTrack(0),
+			"a malformed <edittrack> attribute became track id 0, a live track");
+		QCOMPARE(loaded->editTracks().size(), static_cast<std::size_t>(1));
+		QCOMPARE(loaded->editTracks().front(), kEditTrackId);
+	}
+
+	//! Track id 0 is a real id, so an element that names it must still load:
+	//! the guard belongs on the CONVERSION, not on the value.
+	void editTrackZeroStillLoadsWhenTheFileNamesIt()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, {2});
+		QVERIFY(group != nullptr);
+		QVERIFY(group->addEditTrack(0));
+		QVERIFY(group->addEditTrack(kEditTrackId));
+		const int groupId = group->id();
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		QDomElement savedGroup = root.firstChildElement(QStringLiteral("vcagroup"));
+		QVERIFY(!savedGroup.isNull());
+		const QDomElement firstEdit = savedGroup.firstChildElement(QStringLiteral("edittrack"));
+		QVERIFY(!firstEdit.isNull());
+		QVERIFY2(firstEdit.attribute(QStringLiteral("track")) == QStringLiteral("0"),
+			qPrintable(QStringLiteral("the application wrote track \"%1\", not 0")
+				.arg(firstEdit.attribute(QStringLiteral("track")))));
+
+		mixer->loadSettings(root);
+		VcaGroup* loaded = mixer->vcaGroup(groupId);
+		QVERIFY(loaded != nullptr);
+		QCOMPARE(loaded->editTracks().size(), static_cast<std::size_t>(2));
+		QCOMPARE(loaded->editTracks().front(), 0);
+		QCOMPARE(loaded->editTracks().back(), kEditTrackId);
+		evidence(QStringLiteral("edittrack_load explicit_track_zero=loaded"));
 	}
 };
 

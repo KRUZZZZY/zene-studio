@@ -150,6 +150,25 @@ ProjectIndex parseProjectChannelIndex(const QString& text, int describedChannels
 	return ProjectIndex::Ok;
 }
 
+//! Read a project-supplied stable track id. The value is converted as a WIDE
+//! integer first for the same reason as an index: QString::toInt() answers 0
+//! for a missing, empty, non-numeric or overflowing value, and 0 is a REAL
+//! stable track id (ProjectIds hands it out first), so a conversion failure
+//! must never name the project's first track. A negative value names no track
+//! either - Track::id() comes from ProjectIds, which never hands one out.
+bool parseProjectTrackId(const QString& text, int& trackId)
+{
+	trackId = -1;
+	bool ok = false;
+	const qlonglong value = text.toLongLong(&ok);
+	if (!ok || value < 0 || value > std::numeric_limits<int>::max())
+	{
+		return false;
+	}
+	trackId = static_cast<int>(value);
+	return true;
+}
+
 //! True when @a element carries @a name as a float attribute whose value is not finite.
 //! loadSettings() would otherwise feed it straight into the model (NaN, +/-inf), so the
 //! loader skips that one setting and keeps the default it already reset to.
@@ -3240,7 +3259,18 @@ void Mixer::loadSettings( const QDomElement & _this )
 			// `missing` instead.
 			if( memberDom.nodeName() == QString( "edittrack" ) )
 			{
-				group->addEditTrack( memberDom.attribute( "track" ).toInt() );
+				// The attribute is converted by a CHECKED read: toInt() answers
+				// 0 for a missing, empty, non-numeric or overflowing value, and
+				// 0 is a real stable track id, so an unchecked conversion added
+				// the project's first track to an edit set that never named it.
+				// An element that names no track id is dropped; the application
+				// writes a plain non-negative id here, so no saved membership
+				// is lost.
+				int editTrack = -1;
+				if( parseProjectTrackId( memberDom.attribute( "track" ), editTrack ) )
+				{
+					group->addEditTrack( editTrack );
+				}
 				continue;
 			}
 			if( memberDom.nodeName() != QString( "member" ) )
