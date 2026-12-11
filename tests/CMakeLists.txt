@@ -546,6 +546,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ExportWavWriteErrorTest.cpp
 	src/core/LoudnessReportTest.cpp
 	src/core/LufsMeterTest.cpp
+	# cluster 5701: meter.measure_file refuses a file whose reads come up short (a
+	# truncated FLAC) instead of reporting the readable prefix as the whole file.
+	src/core/MeterMeasureFileShortReadTest.cpp
 	src/core/MasteringTest.cpp
 	src/core/MasteringTestSourceMix.cpp
 	# cluster 4056 (BUG 8): a mastering undo that could not remove or write back a
