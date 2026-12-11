@@ -131,8 +131,9 @@ const ReversibilityRow kVerbRows[] = {
 		"serialized state, so the checkpoint taken before the unlink carries the group id "
 		"and restoring it puts the member back in its group",
 		"ProjectJournal (Clip checkpoints: the same live checkpoint as clip.link_create; "
-		"the recorded inverse op is clip.link_create with the remaining member as the "
-		"anchor, and 'applies: journal' is what control.undo uses)",
+		"the recorded inverse op is control.undo with 'applies: journal' - not "
+		"clip.link_create, which would make the removed clip adopt the remaining "
+		"member's notes instead of keeping its own)",
 		""),
 	R("clip.link_make_unique", RC::TrueInverse, true,
 		"making one instance unique changes its own 'link' attribute and, when its departure leaves one member, the "
