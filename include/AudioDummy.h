@@ -30,6 +30,11 @@
 #include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <sched.h>
+#include <sys/resource.h>
+#endif
+
 #include "AudioDevice.h"
 #include "AudioDeviceSetupWidget.h"
 #include "AudioEngine.h"
@@ -99,7 +104,9 @@ private:
 		// sleeping thread past its period, and the engine records a late period for
 		// a render whose work took a small fraction of the period (12.19 ms and
 		// 6.20 ms against a 5.80 ms period in train-63). Regression:
-		// DummyPacingTest::theRenderThreadStartsAtHighPriority.
+		// DummyPacingTest::theRenderThreadStartsAtHighPriority. On Linux the request
+		// alone changes no kernel scheduling (round 2): run() raises the thread itself
+		// to SCHED_FIFO where permitted - see raiseRenderThreadScheduling() below.
 		start( QThread::HighPriority );
 	}
 
@@ -108,10 +115,43 @@ private:
 		stopProcessingThread( this );
 	}
 
+	/*! gui-1211 (round 2): QThread::HighPriority only records a requested priority - on
+	 *  Linux it leaves an unprivileged thread in SCHED_OTHER at its inherited nice value
+	 *  (measured this session: kernel policy and nice identical for Normal and High). So
+	 *  the render thread raises ITSELF here, once, before the paced loop: SCHED_FIFO at the
+	 *  middle of the realtime range, bounded by RLIMIT_RTPRIO, falling back to SCHED_RR and
+	 *  then to the untouched timesharing class where realtime priorities are not permitted.
+	 *  Runs once at thread start, never per period. Regression:
+	 *  DummyPacingTest::theRenderThreadReallyRunsFifo (reads sched_getscheduler() back). */
+	void raiseRenderThreadScheduling()
+	{
+#ifdef __linux__
+		const int lo = ::sched_get_priority_min( SCHED_FIFO );
+		const int hi = ::sched_get_priority_max( SCHED_FIFO );
+		if( lo < 0 || hi <= lo ) { return; }
+		int priority = lo + ( hi - lo ) / 2;
+		rlimit limit{};
+		if( ::getrlimit( RLIMIT_RTPRIO, &limit ) == 0 && limit.rlim_cur > 0
+			&& limit.rlim_cur != RLIM_INFINITY
+			&& limit.rlim_cur < static_cast<rlim_t>( priority ) )
+		{
+			priority = static_cast<int>( limit.rlim_cur );
+		}
+		struct sched_param param{};
+		param.sched_priority = priority;
+		if( ::sched_setscheduler( 0, SCHED_FIFO, &param ) != 0
+			&& ::sched_setscheduler( 0, SCHED_RR, &param ) != 0 )
+		{
+			// No realtime class permitted here: keep the timesharing class, record nothing.
+		}
+#endif
+	}
+
 	void run() override
 	{
 		crashreporter::installAlternateStackForCurrentThread();
 		realtimememory::lockCurrentThreadStack();
+		raiseRenderThreadScheduling();
 		// Paced against an absolute deadline, not "a period minus the render time": each sleep's
 		// overshoot used to be lost for good, so a host with coarse sleep slack (macOS) drifted
 		// far below real time - two bars in 25 s on the hosted macos-arm64 runner (run

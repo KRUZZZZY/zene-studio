@@ -33,6 +33,13 @@
 
 #include <QElapsedTimer>
 
+#ifdef Q_OS_LINUX
+#include <QDir>
+#include <QFile>
+#include <sched.h>
+#include <sys/resource.h>
+#endif
+
 #include "AudioDevice.h"
 #include "AudioDummy.h"
 #include "AudioEngine.h"
@@ -119,6 +126,70 @@ private slots:
 		QCOMPARE(firstRun, QThread::HighPriority);
 		QCOMPARE(secondRun, QThread::HighPriority);
 	}
+
+#ifdef Q_OS_LINUX
+	//! The tid of the (single, while the engine's device is stopped) Dummy render thread,
+	//! found by its thread name - or -1 while it has not appeared yet.
+	int dummyRenderTid() const
+	{
+		const QDir task(QStringLiteral("/proc/self/task"));
+		for (const QString& name : task.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+			QFile f(QStringLiteral("/proc/self/task/%1/comm").arg(name));
+			if (f.open(QIODevice::ReadOnly)
+				&& QString::fromUtf8(f.readAll()).trimmed().startsWith(QStringLiteral("lmms::AudioDumm"))) {
+				return name.toInt();
+			}
+		}
+		return -1;
+	}
+
+	//! Whether an unprivileged thread may raise itself to a realtime class here
+	//! (RLIMIT_RTPRIO). Where it may not, the device must keep its timesharing class.
+	bool realtimePermitted() const
+	{
+		rlimit limit{};
+		return getrlimit(RLIMIT_RTPRIO, &limit) == 0 && limit.rlim_cur > 0;
+	}
+
+	/*! gui-1211 (round 2): QThread::HighPriority only records a requested priority; on
+	 *  Linux it does not change the thread's kernel scheduling class or nice value for an
+	 *  unprivileged user (measured: TS/nice unchanged - see the cluster report). The render
+	 *  thread must therefore raise ITSELF, which this reads back from the kernel with
+	 *  sched_getscheduler(): SCHED_FIFO where realtime priorities are permitted, and the
+	 *  untouched SCHED_OTHER where they are not. Polling the kernel state is the
+	 *  synchronisation - the thread applies its policy as the first thing run() does. */
+	void theRenderThreadReallyRunsFifo()
+	{
+		AudioEngine* engine = Engine::audioEngine();
+		bool success = false;
+		AudioDummy device(success, engine);
+		QVERIFY(success);
+		const int expected = realtimePermitted() ? SCHED_FIFO : SCHED_OTHER;
+
+		AudioDevice* engineDevice = engine->audioDev();
+		const bool wasRunning = engineDevice != nullptr && engineDevice->isRunning();
+		if( engineDevice != nullptr ) { engineDevice->stopProcessing(); }
+
+		int seenFirst = SCHED_OTHER;
+		int seenSecond = SCHED_OTHER;
+		for (int run = 0; run < 2; ++run) {
+			device.startProcessing();
+			int policy = -1;
+			for (int attempt = 0; attempt < 400 && policy != expected; ++attempt) {
+				const int tid = dummyRenderTid();
+				if (tid > 0) { policy = sched_getscheduler(tid); }
+				if (policy != expected) { QTest::qWait(5); }
+			}
+			if (run == 0) { seenFirst = policy; } else { seenSecond = policy; }
+			device.stopProcessing();
+		}
+
+		if( wasRunning ) { engineDevice->startProcessing(); }
+
+		QCOMPARE(seenFirst, expected);
+		QCOMPARE(seenSecond, expected);
+	}
+#endif
 };
 
 QTEST_GUILESS_MAIN(DummyPacingTest)

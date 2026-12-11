@@ -1,129 +1,174 @@
 FIXED
 
-# gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4: "Dummy playback missed two render deadlines"
+# gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4: "Dummy playback missed two render deadlines" (round 2)
 
 ## Verdict
 
-REAL, and fixed. The Dummy backend was the only QThread-based audio backend that started its
-render thread at the host's inherited/default priority. On a loaded host that starved the
-sleeping render thread past its period, and the engine recorded a late period for a render
-whose actual work was a small fraction of the period.
+REAL, and fixed at the effective-scheduling layer. Round 1's fix (start the thread at
+`QThread::HighPriority`) was correctly sent back: on Linux that request changes neither the
+kernel scheduling class nor the nice value of an unprivileged thread, so it cannot have
+addressed the reported misses. This round (a) re-attributed the stalls by measurement,
+(b) makes the Dummy render thread actually run at a realtime class where the OS permits it,
+and (c) replaces the proves-nothing assertion with a kernel-state assertion, while keeping
+round 1's assertions intact.
 
-## Evidence
+## What round 1 got wrong (evidence)
 
-- The sweep's `perf.jsonl` (`m0-train-63/chunk-13`) records the engine's `late` counter
-  (the `LatePeriodLog`, `include/RenderDiagnostics.h:102-137`) stepping 0->1 and 1->2 during
-  `c-cpu-overload-diagnostics` playback at engine_cpu 9% and 2%. A late period is recorded by
-  `AudioEngine::noteLatePeriod()` (`src/core/AudioEngine.cpp:1140-1149`) only when the measured
-  period duration exceeds the period length (`m_profiler.lastPeriodMicros()` vs
-  `1000000 * framesPerPeriod / rate`). The finding's 12.19 ms and 6.20 ms against a 5.80 ms
-  period therefore measure wall time of one render period, which includes any scheduling
-  delay that hit the render thread while it ran or while it woke from `sleep_until`.
-- Every other QThread audio backend starts at high priority:
-  `src/core/audio/AudioAlsa.cpp:308` `start(QThread::HighPriority)`,
-  `src/core/audio/AudioOss.cpp:214`, `src/core/audio/AudioPulseAudio.cpp:83`,
-  `src/core/audio/AudioSndio.cpp:123`, all `start(QThread::HighPriority)`.
-  The offline `ProjectRenderer` does the same (`src/core/ProjectRenderer.cpp:275-279`).
-- `include/AudioDummy.h:94-97` (before this fix) was the outlier: plain `start();`, i.e.
-  `QThread::InheritPriority` on Qt 6 (verified by a scratch probe this session:
-  default-priority thread reported `priority()=7`, a `HighPriority` thread reported `4`;
-  logs `prio_probe_build.log`, program `prio_probe.cpp` in the run log folder).
-- The Dummy pacing loop itself (`include/AudioDummy.h:104-126`) already paces against an
-  absolute deadline and pays overshoot back; the missing piece was that the thread doing the
-  sleeping was scheduled like any ordinary thread, so on a busy host its wakeup/render could
-  be delayed past the deadline. (`lockCurrentThreadStack()` at `include/AudioDummy.h:107`,
-  from gui-1203, already covers the page-fault side; this fix covers the scheduling side.)
+Scratch probe `sched_probe.cpp`/`sched_probe.log` (r2 log folder), run as this unprivileged
+user with no `chrt` wrapper (`RLIMIT_RTPRIO=99`, `RLIMIT_NICE=31`): threads started at Qt
+Normal, High and TimeCritical all reported effective policy `SCHED_OTHER` and nice `-4`
+(the process nice) at thread start, while direct `sched_setscheduler(SCHED_FIFO/SCHED_RR)`
+and `setpriority(-5)` from inside a thread all succeeded (errno 0). So Qt's stored request
+(`priority()`, 7 vs 4) differs while the effective Linux scheduling is identical - exactly
+the reviewer's `chrt -o 0` probe result. `QThread::HighPriority` is kept at start (it is the
+right request on macOS/Windows and matches the sibling backends), but it is no longer the fix.
+
+## Attribution this session (which stall class is which)
+
+Temporary in-process probe (added to DummyPacingTest, run, then removed; output in
+`probe-run4.log`, r2 log folder) drove the real Dummy render thread of the test engine,
+reading `LatePeriodLog` deltas and the render thread's `majflt` (`/proc/<tid>/stat` field 12)
+over 3-8 s phases, stopped transport:
+
+| phase | late delta | render-thread majflt delta | worst late mark |
+|---|---|---|---|
+| baseline idle 3 s, TS | 0 | +1 | - |
+| 40 busy threads 8 s, TS | 0 | 0 | - |
+| 40 busy threads 8 s, FIFO (set externally) | 0 | 0 | - |
+| MADV_PAGEOUT of own process, TS, 4 s | 1 | +192 | took 35572 us vs 5804 us period |
+| MADV_PAGEOUT, FIFO, 4 s | 1 | +229 | took 22501 us |
+| MADV_PAGEOUT, TS again, 4 s | 1 | +232 | took 7605 us |
+
+Two stall classes, separated by measurement:
+
+1. **Scheduling/preemption** (Luna's stated cause for this cluster): at idle render sizes no
+   late period reproduced in 8 s under 2x-core oversubscription at either policy, so this
+   probe neither proves nor refutes preemption lates at playing render sizes. What is proven
+   is the mechanism gap: the thread ran in SCHED_OTHER at default priority, fully exposed to
+   every other session on a loaded sweep host; a realtime class removes it from that
+   competition. That is the class this fix addresses.
+2. **Major page faults** (the class gui-1203 measured and owns): every pageout phase produced
+   exactly one late period regardless of scheduling policy, coinciding with ~200 render-thread
+   major faults (swap-in of the evicted working set). No scheduling policy shortens swap-in
+   latency, and under this host's `RLIMIT_MEMLOCK` of 8 MB (`ulimit -l` = 8192, same here)
+   those pages cannot be pinned - gui-1203's report caveat stands verbatim. **Stated plainly:
+   if the sweep host evicts the render thread's pages again, this symptom can still fire via
+   class 2.** No claim is made that the sweep symptom is eliminated; the claim is that the
+   scheduling-margin defect Luna named is actually fixed, measurably, in kernel state.
 
 ## Fix
 
-`include/AudioDummy.h`, `AudioDummy::startProcessingImpl()`: `start();` ->
-`start( QThread::HighPriority );`, with a comment naming the gui-1211 evidence. One line of
-behaviour, no new allocation/lock/log on the audio thread (the priority is chosen when the
-thread is created, off the render loop), no control command added, no other behaviour changed.
-Registered in `tests/upstream-modifications.txt` (same commit).
+`include/AudioDummy.h`:
 
-Siblings checked: AudioAlsa/AudioOss/AudioPulseAudio/AudioSndio already use HighPriority;
-AudioJack/AudioPortAudio/AudioSdl/AudioSoundIo run on their library's callback thread, not a
-QThread started here; `AudioEngineWorkerThread` threads are backend-independent and unchanged
-(they inherit whatever the main thread runs at, for every backend). `ProjectRenderer` already
-starts high. No other caller of `AudioDummy::startProcessingImpl` exists beyond
-`AudioDevice::startProcessing()` (`src/core/audio/AudioDevice.cpp:127-135`), so every start and
-restart (device reconfiguration goes through the same path) gets the priority.
+- `startProcessingImpl()` keeps `start( QThread::HighPriority )` (round 1), comment updated.
+- New `AudioDummy::raiseRenderThreadScheduling()`, called once from `run()` right after
+  `lockCurrentThreadStack()` and before the paced loop (thread start only, never per period):
+  on Linux it requests `SCHED_FIFO` at the middle of the realtime range
+  (`sched_get_priority_min/max`), capped by `RLIMIT_RTPRIO` when finite; on refusal it tries
+  `SCHED_RR` at the same priority; on refusal it leaves the timesharing class untouched.
+  Non-Linux: no-op. No allocation, lock, wait or log added anywhere; the paced loop,
+  absolute-deadline logic, loopback fixture and stack locking are unchanged.
+- Registered in `tests/upstream-modifications.txt` (round-2 line, same commit).
+
+Siblings checked: AudioAlsa (`src/core/audio/AudioAlsa.cpp:308`), AudioOss (`:214`),
+AudioPulseAudio (`:83`) and AudioSndio (`:123`) start their QThreads at
+`QThread::HighPriority` only, so the same round-1 ineffectiveness applies to them on Linux.
+They are deliberately unchanged here: this finding is scoped to `include/AudioDummy.h:96`,
+their threads block on hardware-clocked device IO rather than pacing by `sleep_until`, and a
+per-backend realtime change needs its own validation. Follow-up proposal (evidence-backed,
+not done): apply the same one-shot raise in those backends' `run()` entry points; the
+`theRenderThreadReallyRunsFifo` pattern (kernel read-back) is the regression shape to copy.
+`AudioEngineWorkerThread` threads are backend-independent (every backend shares them) and are
+also unchanged; they inherit the main thread's class.
 
 ## Regression test
 
-`tests/src/core/DummyPacingTest.cpp::theRenderThreadStartsAtHighPriority` (existing test file
-for this area; `DummyPacingTest` was already registered in `tests/CMakeLists.txt:1017`).
-Deterministic, no wall-clock racing: `QThread::priority()` reports the requested scheduling
-priority of the started thread. The test stops the engine's own device (two render threads
-must never drive the engine), starts a standalone `AudioDummy`, asserts
-`priority() == QThread::HighPriority`, stops and restarts it (reconfiguration path) and
-asserts again, then restarts the engine device.
+`tests/src/core/DummyPacingTest.cpp`:
 
-Test matrix: normal start (asserted), restart/reconfiguration (asserted), engine-device
-interaction (engine device stopped during the check, restarted after; the other two tests in
-the file still pass), audio-thread constraints (fix touches only thread creation; nothing
-added to `run()`), platforms (`QThread::HighPriority` is portable Qt 5/6 API, the same call
-the four sibling backends make unconditionally).
+- Round 1's `theRenderThreadStartsAtHighPriority` is preserved verbatim (assertions included).
+- New Linux slot `theRenderThreadReallyRunsFifo`: stops the engine's device (never two render
+  threads), starts a standalone `AudioDummy`, finds its tid by thread name in
+  `/proc/self/task`, and polls `sched_getscheduler(tid)` - the kernel's effective policy,
+  not any stored request - until it equals the expected class (bounded 400 x 5 ms
+  synchronisation poll; the thread applies its policy as the first thing `run()` does).
+  Expected class is branched on permission (`getrlimit(RLIMIT_RTPRIO)`): `SCHED_FIFO` where
+  realtime priorities are permitted (this box: cur=99), `SCHED_OTHER` where they are not, so
+  the test is honest on unprivileged CI and strict on the affected configuration. Asserted
+  on first start and on a restart (device reconfiguration takes the same `run()` path), then
+  the engine device is restarted.
 
-Commands (all output in the run log folder
-`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4.r1/logs`):
+Commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4.r2/logs`):
 
-- RED (test added, no fix): `cmake --build build --target DummyPacingTest -j4` EXIT=0
-  (`build-1.log`); `ctest -R DummyPacingTest --output-on-failure` from `build/tests` EXIT=8
-  (`test-1.log`): `FAIL! theRenderThreadStartsAtHighPriority Actual (firstRun): 7 Expected
-  (QThread::HighPriority): 4`.
-- GREEN: `cmake --build build --target DummyPacingTest zene -j4` EXIT=0 (`build-2.log`);
+- Scheduling probe: `g++ ... sched_probe.cpp ... -lQt6Core` EXIT=0; `./sched_probe` EXIT=0
+  (`sched_probe.log`): all Qt priorities TS/nice -4, direct FIFO/RR/setpriority errno 0.
+- Attribution probe: temporary slot run via `./DummyPacingTest probeSchedulingAndFaults`
+  EXIT=0 (`probe-run4.log`, table above); slot removed afterwards.
+- RED (new test, round-1 product code): `cmake --build build --target DummyPacingTest -j4`
+  EXIT=0 (`build-6.log`); `ctest -R DummyPacingTest --output-on-failure` from `build/tests`
+  EXIT=8 (`test-1.log`): `theRenderThreadReallyRunsFifo Actual (seenFirst): 0 (SCHED_OTHER)
+  Expected (expected): 1 (SCHED_FIFO)` - while the round-1 enum assertion passed, which is
+  precisely the defect.
+- GREEN: `cmake --build build --target DummyPacingTest zene -j4` EXIT=0 (`build-8.log`;
+  `build-7.log` was a compile error in the first attempt, `rlimit` vs `rlim_t`, fixed);
   `ctest -R DummyPacingTest --output-on-failure` EXIT=0 (`test-2.log`).
-- Siblings: `cmake --build build --target RecordingLatencyTest TrackSynthesisLoadTest
-  CpuDiagnosticsDialogTest -j4` EXIT=0 (`build-3.log`); `ctest -R
-  'RecordingLatencyTest|TrackSynthesisLoadTest|CpuDiagnosticsDialogTest'
-  --output-on-failure` EXIT=0, 3/3 passed (`test-3.log`).
-- Revert proof (4b): `git diff -- include/AudioDummy.h > .../logs/fix.patch` EXIT=0;
-  `git apply -R .../logs/fix.patch` EXIT=0; rebuild EXIT=0 (`build-4-reverted.log`);
-  `ctest -R DummyPacingTest` EXIT=8 (`test-4-reverted.log`, same Actual 7 vs Expected 4);
-  `git apply .../logs/fix.patch` EXIT=0; rebuild `DummyPacingTest zene` EXIT=0
-  (`build-5-reapplied.log`); `ctest -R DummyPacingTest` EXIT=0 (`test-5-reapplied.log`).
+- Siblings: build of RecordingLatencyTest/TrackSynthesisLoadTest/CpuDiagnosticsDialogTest
+  EXIT=0 (`build-9.log`); `ctest -R 'RecordingLatencyTest|TrackSynthesisLoadTest|
+  CpuDiagnosticsDialogTest'` EXIT=0, 3/3 (`test-3.log`).
+- 4b revert proof (product files = `include/AudioDummy.h` only):
+  `git diff -- include/AudioDummy.h > .../logs/fix.patch` EXIT=0;
+  `git apply -R fix.patch` EXIT=0; rebuild EXIT=0 (`build-10-reverted.log`);
+  `ctest -R DummyPacingTest` EXIT=8 (`test-4-reverted.log`, Actual 0 vs Expected 1);
+  `git apply fix.patch` EXIT=0; rebuild `DummyPacingTest zene` EXIT=0
+  (`build-11-reapplied.log`); `ctest -R DummyPacingTest` EXIT=0 (`test-5-reapplied.log`).
 - Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py
-  <worktree>` EXIT=0 (`feature-check-1.log`): all 8 gates PASS (fork-sources,
-  all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology,
-  doc-figures, complexity, file-length).
-
-Not claimed: that this eliminates every possible late period on a loaded host. A render thread
-at `QThread::HighPriority` is favoured but still preemptible (it is not SCHED_FIFO realtime);
-if the render work itself or a major page fault exceeds the period, a late period is still
-recorded - correctly. The claim is the narrower one the code supports: the Dummy thread no
-longer runs at the same priority as every background thread, matching all sibling backends.
+  <worktree>` EXIT=0 (`feature-check-1.log`): 8/8 PASS.
 
 ## Self-check
 
-- "Is the verdict backed by code evidence?" Yes: `include/AudioDummy.h:94-97` (plain `start()`)
-  vs `src/core/audio/AudioAlsa.cpp:308`, `AudioOss.cpp:214`, `AudioPulseAudio.cpp:83`,
-  `AudioSndio.cpp:123` (all `start(QThread::HighPriority)`); late-period definition at
-  `src/core/AudioEngine.cpp:1140-1149` and `include/RenderDiagnostics.h:95-101`.
-- "Does the test fail without the fix and pass with it?" Yes, proven twice: initial RED
-  EXIT=8 (`test-1.log`), and the 4b revert/reapply cycle (EXIT=8 in `test-4-reverted.log`,
-  EXIT=0 in `test-5-reapplied.log`). No sleeps or wall-clock thresholds in the new test; it
-  reads `QThread::priority()` of the running thread.
-- "Any caller/sibling missed?" All QThread audio backends checked (see Fix above); library
-  callback backends (JACK/PortAudio/SDL/SoundIo) have no QThread start to change; restart path
-  asserted in the test.
-- "Collateral damage?" No project/data format touched; no new limits or checks; pacing loop,
-  loopback fixture and stack locking in `run()` untouched. `zene` rebuilt (EXIT=0) and
-  `RecordingLatencyTest`, `TrackSynthesisLoadTest`, `CpuDiagnosticsDialogTest` pass.
-- "Realtime/undo/commands?" Nothing new on the audio thread: the change is a thread-creation
-  argument. No allocation, lock, wait or log added anywhere in `run()`. No control command
-  added; undo untouched.
+- "The regression FAILS without the fix and PASSES with it (exit codes)?" Yes, twice over:
+  initial RED EXIT=8 (`test-1.log`) and the 4b cycle EXIT=8 without / EXIT=0 with
+  (`test-4-reverted.log`, `test-5-reapplied.log`). The failing assertion reads kernel state
+  (`sched_getscheduler`), so it cannot pass on the strength of a stored request.
+- "Deterministic - no wall-clock timing, sleeps or races (name the seam)?" The seam is the
+  kernel state of one named thread (`/proc/self/task/*/comm` -> `sched_getscheduler(tid)`),
+  reached by a bounded condition poll (the policy is applied as `run()`'s first action; the
+  poll waits for a state, it does not assert a duration). No timing threshold is asserted.
+  Permission is probed via `getrlimit(RLIMIT_RTPRIO)`, not assumed.
+- "Fix at the cause, every caller/sibling checked?" The cause named by the finding is the
+  render thread's scheduling margin; measured here that the Qt request leaves Linux
+  scheduling unchanged, so the fix changes the effective class in the render thread itself.
+  All QThread backends audited (see Siblings): Alsa/Oss/Pulse/Sndio share the ineffective
+  request and are proposed as a follow-up, deliberately unchanged in this scoped fix;
+  library-callback backends (JACK/PortAudio/SDL/SoundIo) have no such start; restart path
+  asserted in the test. The pageout/fault stall class is measured, reported above, and
+  belongs to gui-1203's memlock policy plus host configuration - not hidden.
+- "No collateral damage?" No project/data format touched; no new limits (the FIFO attempt
+  falls back silently where unpermitted, and is capped by the host's own RLIMIT_RTPRIO);
+  pacing loop unchanged; `zene` rebuilt EXIT=0; RecordingLatency/TrackSynthesisLoad/
+  CpuDiagnosticsDialog tests pass EXIT=0. Classic risk of a FIFO thread (starving the box if
+  it ever spun) is bounded by the existing loop: it `sleep_until`s whenever it is ahead of
+  its deadline and resets the deadline after a >250 ms stall.
+- "ALREADY-FIXED/FALSE-POSITIVE code evidence?" Not applicable - verdict is FIXED (round 2).
+  Round 1's overclaim is retracted above with probe evidence.
+- "Realtime/undo/commands?" The raise runs once at thread creation, before the loop; nothing
+  per-period was added (no allocation, lock, wait or log). No control command added; undo
+  untouched.
 - "Gates?" `feature_check.py` EXIT=0, 8/8 PASS (`feature-check-1.log`).
-- "GUI screenshot?" Not applicable: no `src/gui` file changed. The CPU diagnostics window was
-  the reporting surface, not the changed entry point; nothing in it changed.
-- "State-sequence (AudioEngine* files)?" Not applicable: `src/core/AudioEngine*` was not
-  changed; `include/AudioDummy.h` and one test file were. The test does drive
-  stop/start/stop/start of a device thread, recorded in `test-2.log` output.
+- "GUI screenshot?" Not applicable: no `src/gui` file changed; the diagnostics window was the
+  reporting surface, not a changed entry point.
+- "State-sequence for AudioEngine* files?" Not applicable: `src/core/AudioEngine*` was not
+  changed (the changed product file is `include/AudioDummy.h`). The test does drive
+  stop/start/stop/start of a device thread.
 - "Races?" The test stops the engine device before starting its own Dummy and restarts it
-  after, so exactly one render thread drives the engine at a time; `stopProcessing()` joins the
-  thread (`src/core/audio/AudioDevice.cpp:158-169`) before the next start. No new shared state.
+  after; `stopProcessing()` joins the thread before any restart. The product change touches
+  only the render thread's own scheduling attributes at its start; no shared state added.
 
 ## Other findings
 
-None.
+- The four sibling QThread backends (Alsa/Oss/PulseAudio/Sndio) have the same
+  effective-scheduling gap on Linux as round 1 demonstrated for Dummy. Proposed follow-up:
+  reuse the raise-once pattern in their `run()` entry points with per-backend validation
+  (not done here; see Siblings above).
+- The pageout/fault stall class (1 late per forced pageout at any policy, ~200 major faults)
+  remains reachable on hosts whose RLIMIT_MEMLOCK cannot pin the working set; raising the
+  sweep user's memlock limit (as gui-1203's report already recommended) is the host-side fix.
