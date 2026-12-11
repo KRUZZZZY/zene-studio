@@ -1965,6 +1965,10 @@ list(APPEND LMMS_TESTS src/core/SampleDecoderShortReadTest.cpp)
 # cluster new-p17-125: detectNotes() only analysed complete analysis windows, so a clip shorter
 # than one window detected no notes at all; it now ends with a window bounded by the buffer.
 list(APPEND LMMS_TESTS src/core/PitchTrackShortClipTest.cpp)
+# cluster new-p17-251: a take-group id read from a project file is reserved in the project id
+# counter, so a group number that outlives the clip that owned it can never be handed to a new
+# group. Its own target because StableTrackIdsTest.cpp is at Gate 7's 500-code-line limit.
+list(APPEND LMMS_TESTS src/core/TakeGroupIdReservationTest.cpp)
 
 # Offline stem separation tests (on by default, owner decision 14; see doc/STEM-SPLIT.md).
 IF(LMMS_HAVE_STEM_SPLIT)

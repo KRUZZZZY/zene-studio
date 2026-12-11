@@ -3150,6 +3150,7 @@ docs/qwen-fixes-2026-10/cluster-Q050-059.1.md
 tests/src/core/StereoDelay.cpp
 tests/src/core/StripMeterModeTest.cpp
 tests/src/core/SurroundTest.cpp
+tests/src/core/TakeGroupIdReservationTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TapTempoTest.cpp
 tests/src/core/TaskCenterTest.cpp
