@@ -4405,3 +4405,6 @@ tests/control_socket_path_logging.py
 docs/qwen-fixes-2026-10/cluster-testfix-ControlSocketPathSafety.md
 # Train 63: evidence for the socket shutdown notice repair and its regression.
 docs/qwen-fixes-2026-10/train-63-socket-shutdown-notice.md
+# cluster ci-65b196d0fc091d87: GCC 11 rejects [[maybe_unused]] on the MidiHandoffQueue data member (hosted -Werror=attributes).
+tests/midi-handoff-maybe-unused-member-check.py
+docs/qwen-fixes-2026-10/cluster-ci-65b196d0fc091d87.md

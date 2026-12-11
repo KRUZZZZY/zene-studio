@@ -7332,6 +7332,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PYTHON3_EXECUTABLE)
 	set_tests_properties(RemotePluginShmUnusedHelperCheck PROPERTIES TIMEOUT 300)
 endif()
 
+# Cluster ci-65b196d0fc091d87: hosted linux-x86_64 (ubuntu-22.04, GCC 11) stopped at
+# MidiHandoffQueue.h:607 with "'maybe_unused' attribute ignored [-Werror=attributes]" on
+# the m_pendingSlotReads data member (GCC 11 warns on [[maybe_unused]] for a FIELD_DECL;
+# fixed in GCC 12). This source sweep fails on any product header carrying the attribute
+# on a data member, on every host, so the defect cannot return behind a newer compiler.
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME MidiHandoffMaybeUnusedMemberCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/midi-handoff-maybe-unused-member-check.py
+			--root ${CMAKE_SOURCE_DIR})
+	set_tests_properties(MidiHandoffMaybeUnusedMemberCheck PROPERTIES TIMEOUT 120)
+endif()
+
 if(PYTHON3_EXECUTABLE)
 	add_test(NAME Qt5QStringListBraceCheck
 		COMMAND ${PYTHON3_EXECUTABLE}
