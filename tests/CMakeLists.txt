@@ -5692,6 +5692,44 @@ if(TARGET lomm)
 	add_dependencies(LommSampleRateTest lomm)
 endif()
 
+# Cluster new-p9-239: the LOMM dialog must paint one coherent set of meter levels. The plugin
+# sources are compiled into this test binary (the LommSampleRateTest pattern), so the test drives
+# the real effect and the mailbox the dialog reads, without loading a module.
+add_executable(LommMeterSnapshotTest
+	src/plugins/LommMeterSnapshotTest.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LOMM/LOMM.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LOMM/LOMM.h
+	${CMAKE_SOURCE_DIR}/plugins/LOMM/LOMMControls.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LOMM/LOMMControls.h
+	${CMAKE_SOURCE_DIR}/plugins/LOMM/LOMMControlDialog.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LOMM/LOMMControlDialog.h
+)
+add_test(NAME LommMeterSnapshotTest COMMAND LommMeterSnapshotTest)
+set_tests_properties(LommMeterSnapshotTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(LommMeterSnapshotTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	${CMAKE_SOURCE_DIR}/plugins/LOMM
+	# the generated plugin_export.h (PLUGIN_EXPORT) of the LOMM plugin
+	${CMAKE_BINARY_DIR}/plugins/LOMM
+)
+target_static_libraries(LommMeterSnapshotTest PRIVATE lmmsobjs)
+target_link_libraries(LommMeterSnapshotTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(LommMeterSnapshotTest PRIVATE cxx_std_20)
+target_compile_definitions(LommMeterSnapshotTest PRIVATE
+	LMMS_TESTING
+	PLUGIN_NAME=lomm
+	# the test compiles the plugin sources itself, so PLUGIN_EXPORT must not
+	# be the import attribute of the plugin's own export header
+	PLUGIN_STATIC_DEFINE
+)
+if(TARGET lomm)
+	add_dependencies(LommMeterSnapshotTest lomm)
+endif()
+
 # Cluster new-p9-130: the dynamics processor's sample-rate request is a flag the control
 # thread writes and the audio path reads and clears, and the RMS window it asks for used to
 # be resized inside the audio callback. The plugin sources are compiled into this test
