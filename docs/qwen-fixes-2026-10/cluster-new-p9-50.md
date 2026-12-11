@@ -154,6 +154,35 @@ Registered in `tests/CMakeLists.txt` (LMMS_TESTS list, next to
   inline-branch CCN 11 above; after the extraction the same gates pass
   directly, and submit_check was re-run for the final tree.
 
+### Re-verification (continuation session, this run)
+
+The product fix and test above were already committed (`bc9e84c7e6`,
+`067281d670`); this session re-ran the whole proof on the committed code
+and saw:
+
+- GREEN before toggling: `cmake --build build --target
+  OutOfProcessRestartStaleDeviceTest -j4` (build-14.log) EXIT=0;
+  `ctest -R OutOfProcessRestartStaleDeviceTest --output-on-failure`
+  from `build/tests` (test-11-green.log) EXIT=0, 1/1 passed.
+- 4b RED: `git diff 5f6b655e70 --
+  src/core/ControlCommandsOutOfProcessEdit.cpp >
+  .../logs/fix.patch` EXIT=0; `git apply -R .../logs/fix.patch`
+  EXIT=0; rebuild (build-15.log) EXIT=0; `ctest -R
+  OutOfProcessRestartStaleDeviceTest --output-on-failure`
+  (test-12-red.log) EXIT=8 - SEGFAULT in
+  `restartReportsTheReplacementDevice`, Thread 1 frames
+  `hasInvokable(Plugin*, ...)` <- `deviceHostingProcessId(...)` <-
+  `handleRestart` (test-12-red.log:205-207).
+- 4b GREEN: `git apply .../logs/fix.patch` EXIT=0 (tree clean vs HEAD
+  again); rebuild incl. `zene` (build-16.log) EXIT=0; `ctest -R
+  OutOfProcess --output-on-failure` (test-13-green.log) EXIT=0, 3/3
+  passed (`OutOfProcessHostTest`,
+  `OutOfProcessRestartStaleDeviceTest`,
+  `OutOfProcessHostClientLoopTest`).
+- Gates re-run: `feature_check.py` (feature-check-3.log) EXIT=0, all
+  eight rows PASS; `submit_check.py` at session start
+  (submit-check-3.log) EXIT=0, RESULT: PASS.
+
 ## Self-check
 
 Answers to the `submit_check.py` ASK items (first run, submit-check-1.log:
