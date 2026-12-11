@@ -2020,6 +2020,8 @@ IF(LMMS_HAVE_STEM_SPLIT)
 		# Q050-010: a stem job's mix is decoded and resampled on the worker, not before submit.
 		src/core/StemJobLoaderTest.cpp
 		src/core/StemModelStoreTest.cpp
+		# cluster new-p11-65: stem.model_download transfers on a worker and reports through app.tasks.
+		src/core/StemModelDownloadTaskTest.cpp
 		# Q050-062.1: the quality table and the hop formula every backend shares.
 		src/core/StemQualityTest.cpp
 		src/core/StemSplitPipelineTest.cpp

@@ -1905,13 +1905,14 @@ feature works with no network at all.
   its progress and its stems. The job, model and write verbs are `not_mutating` and leave no transaction;
   the one editing verb, `stem.tracks_create`, records a `true_inverse` transaction whose inverse removes
   all four tracks — a job itself is still not a document, and a written stem is an output.
-- **`stem.model_download` carries a DECLARED BOUND.** A performing transfer (an explicitly pinned spec)
-  runs on the control surface's own thread, so the surface does not answer — `control.ping` included —
-  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md:120-126` records for
-  `render.render` and the bounce/freeze commands, and the deferred-reply fix that document designs is
-  **not built in this release**. A stem job does not need this verb, because it fetches on its own
-  worker. The transfer's performing path is **not exercised by any registered proof**: the proof runs
-  with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
+- **`stem.model_download` runs a performing transfer as a background task** (cluster new-p11-65). A call
+  that has to transfer (an explicitly pinned spec, the file not already in place, not offline) returns at
+  once with a `task` id; `app.tasks` lists it as kind `model_download` with its progress, `app.task_cancel`
+  stops it, and it ends done, failed or cancelled, so the control surface keeps answering — `control.ping`
+  included — while it runs. A file already in place and an offline refusal need no transfer and still
+  answer synchronously. A stem job does not need this verb, because it fetches on its own worker. The
+  transfer is covered by the ctest `StemModelDownloadTaskTest` against a local HTTPS server; the registered
+  proof below runs with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
   (`tests/control-stem-commands.py`), which drives the real pipeline over `--control-socket` on the
   committed stub ONNX graph, and which **skips** (exit 77) on a host with no python onnxruntime rather
   than passing.

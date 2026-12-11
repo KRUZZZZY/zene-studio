@@ -2816,6 +2816,7 @@ tests/src/core/AudioAlsaSuspendShutdownTest.cpp
 tests/src/core/AudioAlsaWriteTest.cpp
 tests/src/core/AudioAnalysisTest.cpp
 tests/src/core/PeakJobsTest.cpp
+tests/src/core/StemModelDownloadTaskTest.cpp
 tests/src/core/PitchTrackCmndBoundary.h
 tests/src/core/PitchTrackShortClipTest.cpp
 tests/src/core/AudioAutomationToolsTest.cpp
