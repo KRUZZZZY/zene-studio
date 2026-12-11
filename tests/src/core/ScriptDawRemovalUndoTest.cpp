@@ -332,7 +332,8 @@ private slots:
 
 
 	/*! An enabled chain's only device removed through plugin.unload: one undo
-	 *  brings the device back, the chain is on again, and no checkpoint is left. */
+	 *  brings the device back, the chain is on again, and no checkpoint is left;
+	 *  one redo takes it out again, leaving the emptied chain switched off. */
 	void aPluginUnloadOfTheLastEffectOfAnEnabledChainRestoresItOnUndo()
 	{
 		QString device;
@@ -368,6 +369,10 @@ private slots:
 		QCOMPARE(QString::fromUtf8(chain->effects().front()->descriptor()->name), deviceName);
 		QVERIFY(chain->isEnabled());
 		QCOMPARE(journal->undoDepth(), 0);
+
+		journal->redo();
+		QVERIFY(chain->effects().empty());
+		QVERIFY(!chain->isEnabled());
 
 		mixer->deleteChannel(index);
 		engine->takeLogMessages();
