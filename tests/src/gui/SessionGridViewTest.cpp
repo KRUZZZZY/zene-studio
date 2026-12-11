@@ -60,6 +60,7 @@
 #include "SessionGridCells.h"
 #include "SessionGridMenus.h"
 #include "SessionGridView.h"
+#include "SessionScheduler.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -695,6 +696,59 @@ private slots:
 		view.refresh();
 		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);
 		QVERIFY2(!view.statusLine().contains(QStringLiteral("no clip to launch")), qPrintable(view.statusLine()));
+	}
+
+	/*! new-p9-424: releasing a cell whose session.release_slot is refused (the bounded scheduler
+	 *  queue is full) must show that refusal in the status line, like every other grid action,
+	 *  instead of discarding the result and leaving a held Gate/Repeat clip sounding silently.
+	 *  The dummy device is stopped so nothing drains the queue (SessionAudioRecordTest's fixture
+	 *  does the same); the press enqueues first, the queue is filled synchronously, then the
+	 *  release is sent. Cleanup restarts the device and stops the clip before the assertion is
+	 *  read, so a failure here cannot strand a full queue or a stopped device for the next test. */
+	void aRefusedReleaseIsShownInTheStatusLine()
+	{
+		bool restarted = false;
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		const auto restartDevice = qScopeGuard([&restarted] {
+			if (!restarted) { Engine::audioEngine()->audioDev()->startProcessing(); }
+		});
+		GridRestorer restore{};
+		restore.cells.push_back({1, 1});
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(setClip(1, 1, QStringLiteral("snare")));
+		SessionGridView view;
+		view.refresh();
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		SessionClockContext clock;
+		clock.ticksPerBar = 192;
+		clock.framesPerTick = 4.0f;
+		clock.transportRunning = true;
+		scheduler.processAudio(clock, 16);  // no queued leftover may refuse the press below
+		QToolButton* cell = view.cellButton(1, 1);
+		QVERIFY(cell != nullptr);
+		QTest::mousePress(cell, Qt::LeftButton);  // the press half: launch_slot enqueues and succeeds
+		while (scheduler.commandQueueSpace() > 0)
+		{
+			QVERIFY(scheduler.requestStop(999, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		}
+		const std::uint64_t dropped = scheduler.droppedCommands();
+		QTest::mouseRelease(cell, Qt::LeftButton);  // the release half: queue full, so it is refused
+		const QString line = view.statusLine();
+		// For the evidence run that asks for it, not an assertion: the grid with the refusal in its
+		// status line, as the release left it (the pattern ZENE_GRID_SIZE_DIALOG_SHOT uses).
+		const QString shot = qEnvironmentVariable("ZENE_REFUSED_RELEASE_SHOT");
+		if (!shot.isEmpty())
+		{
+			view.resize(720, 420);
+			QVERIFY2(view.grab().save(shot), qPrintable(shot));
+		}
+		const bool releaseWasDropped = scheduler.droppedCommands() > dropped;
+		restarted = true;
+		Engine::audioEngine()->audioDev()->startProcessing();
+		QVERIFY(run(QStringLiteral("session.stop_all")).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(1), -1, 3000);
+		QVERIFY(releaseWasDropped);
+		QVERIFY2(line.contains(QStringLiteral("the session command queue is full")), qPrintable(line));
 	}
 
 	/*! gui-1129: the Grid Size... dialog names itself in words - its title says Grid Size - and it does

@@ -240,11 +240,7 @@ void SessionGridView::rebuild(int tracks, int scenes)
 			QToolButton* cell = makeButton(QStringLiteral("session.launch_slot"));
 			cell->setAcceptDrops(true);  // WF-053: an audio file dropped here fills the cell
 			connect(cell, &QToolButton::pressed, this, [this, track, scene] { launchCell(track, scene); });
-			connect(cell, &QToolButton::released, this, [this, track, scene] {  // WF-063: the release half
-				ControlRegistry::instance()->invoke(QStringLiteral("session.release_slot"),
-					{{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}});
-				refresh();  // the click has just toggled the checkable cell: draw the session's state back at once
-			});
+			connect(cell, &QToolButton::released, this, [this, track, scene] { releaseCell(track, scene); });  // WF-063: the release half
 			m_grid->addWidget(cell, HeaderRow + scene, track);
 			m_cells.push_back(cell);
 		}
@@ -517,6 +513,19 @@ void SessionGridView::launchCell(int track, int scene)
 	// The refusal stays in the status line until the next action succeeds: refresh() runs every
 	// 150 ms and would otherwise replace it before anyone could read it.
 	report(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}}));
+}
+
+
+void SessionGridView::releaseCell(int track, int scene)
+{
+	// The release half of a press (WF-063). A refusal - the session command queue is full, so a
+	// held Gate/Repeat clip was not stopped - is reported like a press's, never discarded.
+	// A release that queues must not erase the press's refusal: report() would clear m_notice
+	// for an empty cell whose launch was refused, whose release still queues successfully.
+	const ControlResult result = run(QStringLiteral("session.release_slot"),
+		{{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}});
+	if (!result.ok) { report(result); return; }
+	refresh();  // the click has just toggled the checkable cell: draw the session's state back at once
 }
 
 
