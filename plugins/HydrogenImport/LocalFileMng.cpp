@@ -10,6 +10,29 @@
 namespace lmms
 {
 
+namespace
+{
+
+//! Bytes of the UTF-8 byte-order mark XML allows at the start of a file.
+constexpr int utf8BomSize = 3;
+
+bool hasUtf8Bom( const QByteArray& data )
+{
+	return data.startsWith( QByteArrayLiteral( "\xEF\xBB\xBF" ) );
+}
+
+//! Moves \a device past a leading UTF-8 BOM. Returns false when there is none.
+bool skipUtf8Bom( QIODevice& device )
+{
+	if ( !hasUtf8Bom( device.peek( utf8BomSize ) ) )
+	{
+		return false;
+	}
+	return device.seek( utf8BomSize );
+}
+
+} // namespace
+
 
 /* New QtXml based methods */
 
@@ -178,7 +201,8 @@ bool LocalFileMng::checkTinyXMLCompatMode( const QString& filename )
 	if ( !file.open(QIODevice::ReadOnly) )
 		return false;
 
-	QString line = file.readLine();
+	skipUtf8Bom( file );
+	const QByteArray line = file.readLine();
 	file.close();
 	if ( line.startsWith( "<?xml" )){
 		return false;
@@ -205,6 +229,8 @@ QDomDocument LocalFileMng::openXmlDocument( const QString& filename )
 		return QDomDocument();
 
 	if( TinyXMLCompat ) {
+		// The declaration below is prepended, so the BOM must not stay first.
+		skipUtf8Bom( file );
 		const QString enc = "UTF-8"; // unknown encoding, so assume utf-8 and call it a day
 	    QByteArray line;
 	    QByteArray buf = QString("<?xml version='1.0' encoding='%1' ?>\n")
