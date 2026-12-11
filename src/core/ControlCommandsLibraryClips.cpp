@@ -230,7 +230,12 @@ bool targetPath(const QJsonObject& args, bool audio, const QString& defaultName,
 		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("cannot create %1").arg(dir));
 		return false;
 	}
-	*path = QDir(dir).filePath(name + (audio ? QStringLiteral(".wav") : QStringLiteral(".mid")));
+	// A name that already carries the entry's extension - a cell or clip named e.g. "kick.wav",
+	// prefilled by the Save to Library menus, or typed whole on the socket - keeps it exactly;
+	// appending again would save "kick.wav.wav". Any other name gains the one extension.
+	const QString extension = audio ? QStringLiteral(".wav") : QStringLiteral(".mid");
+	const QString fileName = name.endsWith(extension, Qt::CaseInsensitive) ? name : name + extension;
+	*path = QDir(dir).filePath(fileName);
 	const QFileInfo target(*path);
 	if (target.isSymLink())
 	{

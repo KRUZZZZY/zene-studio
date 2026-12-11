@@ -544,6 +544,32 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 	}
 
+	//! Regression (gui-1211): a populated audio cell whose name already ends in ".wav" (a seeded/dropped
+	//! cell named e.g. "Seed Intro kick.wav") must save as exactly that name through its own menu, not as
+	//! "Seed Intro kick.wav.wav". Accepting the form's prefilled default is the reported repro; the
+	//! case-insensitive guard is also checked through the command with an upper-case extension.
+	void aCellNameThatAlreadyEndsInWavIsNotDoubled()
+	{
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), m_tone},
+			{QStringLiteral("name"), QStringLiteral("Seed Intro kick.wav")}}).ok);
+		SessionGridView view; view.refresh(); QMenu menu; view.populateMenu(&menu, view.cellButton(0, 0));
+		QAction* save = menuAction(&menu, {QStringLiteral("Save to Library...")});
+		QVERIFY2(save != nullptr, "a populated audio cell's menu has no Save to Library... entry");
+		save->trigger(); CommandForm* form = visibleForm();
+		QVERIFY2(form != nullptr, "Save to Library... opened no form");
+		QJsonObject args; QString error; QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("name")).toString(), QStringLiteral("Seed Intro kick.wav"));
+		clickRun(form);
+		const QString saved = QDir(ConfigManager::inst()->userSamplesDir()).filePath(QStringLiteral("Clips/Seed Intro kick.wav"));
+		QVERIFY2(QFileInfo::exists(saved), qPrintable(saved));
+		QVERIFY2(!QFileInfo::exists(saved + QStringLiteral(".wav")), "the .wav extension was doubled");
+		QVERIFY(run(QStringLiteral("control.undo")).ok); QVERIFY(!QFileInfo::exists(saved));
+		const QString upper = run(QStringLiteral("browser.save_clip"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("name"), QStringLiteral("Upper.WAV")}}).result.value(QStringLiteral("path")).toString();
+		QCOMPARE(QFileInfo(upper).fileName(), QStringLiteral("Upper.WAV")); QVERIFY(run(QStringLiteral("control.undo")).ok);
+	}
+
 private:
 	//! The index in m_out where @a clip's own first sound begins, or npos when it is not there.
 	std::size_t clipStart(const std::vector<SampleFrame>& clip) const
