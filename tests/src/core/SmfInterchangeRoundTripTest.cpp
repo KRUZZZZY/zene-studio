@@ -142,6 +142,36 @@ QByteArray trackWithoutEndOfTrack()
 	return smfFileWithBody(body);
 }
 
+//! A second MTrk chunk around \a body. plainFile() and smfFileWithBody() both
+//! build a file with exactly one, and a claim about a header that declares and
+//! carries two tracks needs a second one.
+QByteArray trackChunk(const QByteArray& body)
+{
+	QByteArray chunk("MTrk", 4);
+	const quint32 length = static_cast<quint32>(body.size());
+	for (int shift : {24, 16, 8, 0}) { chunk.append(static_cast<char>((length >> shift) & 0xFF)); }
+	return chunk + body;
+}
+
+//! A file carrying TWO tracks under the header's \a format: the first is
+//! plainFile()'s own (4/4 and 120 bpm at tick 0), the second carries 90 bpm at
+//! file tick 1920 (LMMS tick 192) and nothing else. Only a format that allows
+//! more than one track describes it, which is what the cases below measure.
+QByteArray twoTrackFile(int format)
+{
+	QByteArray bytes = plainFile(480, {{0, 120, 4, 4}});
+	bytes[8] = static_cast<char>((format >> 8) & 0xFF);
+	bytes[9] = static_cast<char>(format & 0xFF);
+	bytes[10] = static_cast<char>(0x00);
+	bytes[11] = static_cast<char>(0x02);  // the two tracks the file carries
+
+	QByteArray second;
+	appendVlq(second, 1920);
+	appendMeta(second, 0x51, QByteArray("\x0A\x2C\x2B", 3));  // 666667 us: 90 bpm
+	second.append(bodyEndingWithEndOfTrack());
+	return bytes + trackChunk(second);
+}
+
 } // namespace
 
 class SmfInterchangeRoundTripTest : public QObject
@@ -590,7 +620,11 @@ private slots:
 	//! not match is one of them.
 	void aFileWithFewerTracksThanItDeclaresIsRefused()
 	{
+		// Format 1: a format 0 header may not declare two tracks at all any
+		// more (aFormatZeroFileWithTwoTracksIsRefused), so the count comparison
+		// is measured on the format that is allowed to carry several.
 		QByteArray bytes = plainFile(480, {{0, 120, 4, 4}});
+		bytes[9] = static_cast<char>(0x01);
 		bytes[10] = static_cast<char>(0x00);
 		bytes[11] = static_cast<char>(0x02);  // declares two tracks, carries one
 		const QString file = path(m_directory, QStringLiteral("short-tracks.mid"));
@@ -606,12 +640,71 @@ private slots:
 		QVERIFY(!imported.ok);
 		QCOMPARE(digest(mapEvents()), QString());  // a refusal imports nothing
 
-		// The control: the same file declaring the one track it carries.
+		// The control: the same format-1 file declaring the one track it carries.
 		QByteArray honest = plainFile(480, {{0, 120, 4, 4}});
+		honest[9] = static_cast<char>(0x01);
 		const QString good = path(m_directory, QStringLiteral("matching-tracks.mid"));
 		QVERIFY(writeFile(good, honest));
 		QVERIFY2(run(QStringLiteral("interchange.smf_read"),
 			{{QStringLiteral("path"), good}}).ok, "a matching track count is read");
+	}
+
+	//! Format 0 is ONE track by the format's own definition: a single
+	//! multi-channel sequence in one time base. Format 1 is the multi-track
+	//! format, whose tracks share a tick origin and play together. This reader
+	//! merges every track onto one timeline, so a file that declares format 0
+	//! and carries two tracks was accepted and their tempo events were folded
+	//! into one map as if the header had said the two sequences play together -
+	//! a claim the header does not make. The declaration is refused instead,
+	//! like the format 2 and unknown formats before it.
+	void aFormatZeroFileWithTwoTracksIsRefused()
+	{
+		const QString file = path(m_directory, QStringLiteral("format-0-two-tracks.mid"));
+		QVERIFY(writeFile(file, twoTrackFile(0)));
+		const ControlResult read = run(QStringLiteral("interchange.smf_read"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(!read.ok, "a format 0 file declaring two tracks was accepted");
+		QCOMPARE(read.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(read.errorMessage.contains(QStringLiteral("format 0")),
+			qPrintable(read.errorMessage));
+		QVERIFY2(read.errorMessage.contains(QStringLiteral("one track")),
+			qPrintable(read.errorMessage));
+
+		const ControlResult imported = run(QStringLiteral("interchange.smf_import"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY(!imported.ok);
+		QCOMPARE(digest(mapEvents()), QString());  // a refusal imports nothing
+	}
+
+	//! The control for the case above: the SAME two tracks under format 1, the
+	//! multi-track format, are read and merged. The rule is format 0's own
+	//! one-track definition, not a new limit on how many tracks are read.
+	void twoTracksUnderFormatOneAreStillMerged()
+	{
+		const QString file = path(m_directory, QStringLiteral("format-1-two-tracks.mid"));
+		QVERIFY(writeFile(file, twoTrackFile(1)));
+		const ControlResult read = run(QStringLiteral("interchange.smf_read"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		QCOMPARE(read.result.value(QStringLiteral("track_count")).toInt(), 2);
+		const QJsonArray events = read.result.value(QStringLiteral("events")).toArray();
+		QCOMPARE(events.size(), 2);
+		const QJsonObject second = events.at(1).toObject();
+		QCOMPARE(second.value(QStringLiteral("tick")).toVariant().toLongLong(), 192LL);
+		QCOMPARE(second.value(QStringLiteral("bpm")).toInt(), 90);
+	}
+
+	//! And the other control: a format 0 file that declares and carries the one
+	//! track the format gives it is still read, tempo and metre included.
+	void aFormatZeroFileWithOneTrackIsRead()
+	{
+		const QString file = path(m_directory, QStringLiteral("format-0-one-track.mid"));
+		QVERIFY(writeFile(file, plainFile(480, {{0, 120, 4, 4}})));
+		const ControlResult read = run(QStringLiteral("interchange.smf_read"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		QCOMPARE(read.result.value(QStringLiteral("format")).toInt(), 0);
+		QCOMPARE(read.result.value(QStringLiteral("events")).toArray().size(), 1);
 	}
 
 	//! End of file is the only clean end of a chunk list. readTracks() treated
