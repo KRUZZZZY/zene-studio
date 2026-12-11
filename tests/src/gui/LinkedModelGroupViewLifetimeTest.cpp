@@ -24,6 +24,9 @@
 
 #include <QtTest>
 
+#include <QPointer>
+#include <QPushButton>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -31,9 +34,12 @@
 #include <cstdlib>
 #include <new>
 
+#include "AutomatableModel.h"
 #include "ControlLayout.h"
 #include "Controls.h"
+#include "Engine.h"
 #include "LinkedModelGroupViews.h"
+#include "LinkedModelGroups.h"
 
 namespace allocation_probe
 {
@@ -142,14 +148,17 @@ public:
 	QWidget* topWidget() override { return new QWidget; }
 	void setText(const QString&) override {}
 	void setModel(AutomatableModel*) override {}
-	AutomatableModel* model() override { return nullptr; }
+	AutomatableModel* model() override { return m_model; }
 	AutomatableModelView* modelView() override { return nullptr; }
+
+	AutomatableModel* m_model = nullptr;
 };
 
 class TestLinkedModelGroupView final : public LinkedModelGroupView
 {
 public:
-	TestLinkedModelGroupView() : LinkedModelGroupView(nullptr, nullptr, 1) {}
+	explicit TestLinkedModelGroupView(LinkedModelGroup* model = nullptr)
+		: LinkedModelGroupView(nullptr, model, 1) {}
 	using LinkedModelGroupView::addControl;
 	using LinkedModelGroupView::removeControl;
 };
@@ -161,6 +170,16 @@ class LinkedModelGroupViewLifetimeTest : public QObject
 	Q_OBJECT
 
 private slots:
+	void initTestCase()
+	{
+		lmms::Engine::init(true);
+	}
+
+	void cleanupTestCase()
+	{
+		lmms::Engine::destroy();
+	}
+
 	void removingAControlFreesItsDetachedLayoutItem()
 	{
 		TestLinkedModelGroupView view;
@@ -212,6 +231,49 @@ private slots:
 		view.removeControl(QStringLiteral("Control Display"));
 
 		QVERIFY(layout->itemByString(QStringLiteral("Control Display")) != nullptr);
+	}
+
+	// new-p9-225: the remove button must not destroy (or remove the model
+	// behind) its own widget while its clicked signal / mouse event is
+	// still on the stack. A subscriber that removes the view row in
+	// response to modelRemoved must run only after the click unwinds.
+	void clickingRemoveDoesNotDestroyTheButtonDuringTheClick()
+	{
+		LinkedModelGroup group(nullptr);
+		TestLinkedModelGroupView view(&group);
+		auto* model = new FloatModel(0.f, 0.f, 1.f, 0.1f);
+		group.addModel(model, QStringLiteral("control"));
+		QPointer<FloatModel> watchedModel(model);
+		auto* control = new TestControl;
+		control->m_model = model;
+		view.addControl(control, "control", "Control Display", true);
+
+		// The view row removal a real subscriber would do on modelRemoved.
+		QObject::connect(&group, &LinkedModelGroup::modelRemoved, &view,
+			[&view](AutomatableModel*) { view.removeControl(QStringLiteral("control")); });
+
+		auto* layout = static_cast<ControlLayout*>(view.layout());
+		QVERIFY(layout != nullptr);
+		auto* button = view.findChild<QPushButton*>();
+		QVERIFY(button != nullptr);
+		QPointer<QPushButton> watchedButton(button);
+
+		button->click();
+
+		// Still inside the caller's click(): nothing may be gone yet.
+		QVERIFY2(!watchedButton.isNull(),
+			"remove button destroyed during its own clicked signal");
+		QVERIFY2(!watchedModel.isNull(),
+			"control model deleted during the button's clicked signal");
+		QCOMPARE(group.modelNum(), std::size_t{1});
+		QVERIFY(layout->itemByString(QStringLiteral("Control Display")) != nullptr);
+
+		// Once the event loop turns, the deferred removal runs to completion.
+		QCoreApplication::processEvents();
+		QVERIFY(watchedButton.isNull());
+		QVERIFY(watchedModel.isNull());
+		QCOMPARE(group.modelNum(), std::size_t{0});
+		QVERIFY(layout->itemByString(QStringLiteral("Control Display")) == nullptr);
 	}
 };
 
