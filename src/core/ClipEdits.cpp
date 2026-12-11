@@ -216,7 +216,12 @@ float clipGainCurveAt(const ClipEdits& rawEdits, tick_t lengthTicks, double tick
 {
 	const ClipEdits edits = withValidOffsetFades(rawEdits, lengthTicks);
 	const auto length = static_cast<f_cnt_t>(std::max<tick_t>(1, lengthTicks));
-	const float fade = clipFadeGainAt(static_cast<f_cnt_t>(tick), length, edits.fadeInTicks, edits.fadeOutTicks,
+	// A tick before the clip's start is not a frame index: casting the negative value to the unsigned
+	// f_cnt_t is undefined, and the huge frame that produced fell PAST the fade-in's region, so a fade-in
+	// silent at tick 0 read as FULL gain one tick before it. The curve holds the value at the clip's first
+	// tick for anything before it - the rule envelopeGainAt follows before its first point, and the clamp
+	// every caller of this function already applies.
+	const float fade = clipFadeGainAt(static_cast<f_cnt_t>(std::max(0.0, tick)), length, edits.fadeInTicks, edits.fadeOutTicks,
 		edits.fadeInShape, edits.fadeOutShape, edits.fadeInOffsetTicks, edits.fadeOutOffsetTicks, edits.fadeOffsetGap);
 	return edits.gain * fade * envelopeGainAt(edits, tick);
 }
