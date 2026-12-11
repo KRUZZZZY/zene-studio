@@ -108,13 +108,21 @@ the one stem binary that never touches the surface, so the pin lives there.
   fresh `model_present` at `:177`, gate at `:211`; RED run reproduced the
   contradiction (`available` stayed true) with exit 1.
 - Regression test fails without the fix and passes with it (4b above, exits
-  1 and 0). No skips added (`QSKIP`/`QEXPECT_FAIL` absent from the new
-  test), no sleeps or wall-clock dependence.
+  1 and 0).
+- The test is deterministic: no skips added (`QSKIP`/`QEXPECT_FAIL` absent
+  from the new test), no sleeps, no wall-clock reads. Its only inputs are
+  injected values: a temp-dir model copy named by `LMMS_STEM_MODEL`, the
+  committed stub onnx fixture, and `LMMS_STEM_OFFLINE=1` to pin the
+  not-fetchable branch; the filesystem state (file present, then
+  `QFile::remove`) is the synchronisation.
 - Fix at the cause, both backends covered (the cache sat above `probe()`,
   shared by both arms); both callers of `available()` (`stateObject`,
   `start`) consistent; `fetchable()` behaviour unchanged.
 - No collateral: full stem family 18/18; no schema, command-id,
-  reversibility, or saved-data change; no audio-thread work touched.
+  reversibility, or saved-data change; no limit or check added, so nothing
+  new can reject a legitimate caller; no audio-thread work touched.
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE, so no contract
+  citation is owed for that item.
 - Registration: no new product files (deleted the abandoned
   `StemAvailabilityTest.cpp` draft before it was ever a target); the test
   lives in an existing registered file. Gates PASS (above).
