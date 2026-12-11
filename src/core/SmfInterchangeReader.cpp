@@ -401,14 +401,23 @@ bool validateDivision(int division, QString* error)
 	return true;
 }
 
-//! This import path builds ONE timeline out of the tracks. Format 1 shares a
-//! tick origin across them, so its tracks merge; format 2's tracks are
-//! independent sequences with their own origins and tempos, which would be
-//! merged as if they played together, and an unknown format says nothing at
-//! all about how its tracks relate. Both are refused rather than merged.
-bool validateFormat(int format, QString* error)
+//! This import path builds ONE timeline out of the tracks. Format 0 is a single
+//! track by definition, so a format 0 file that declares a second one describes
+//! tracks the format gives no shared origin to; format 1 shares a tick origin
+//! across its tracks, so its tracks merge; format 2's tracks are independent
+//! sequences with their own origins and tempos, which would be merged as if
+//! they played together, and an unknown format says nothing at all about how
+//! its tracks relate. All three are refused rather than merged.
+bool validateFormat(int format, int trackCount, QString* error)
 {
-	if (format == 0 || format == 1) { return true; }
+	if (format == 1 || (format == 0 && trackCount == 1)) { return true; }
+	if (format == 0)
+	{
+		*error = QStringLiteral("SMF format 0 is one track by definition - a single multi-channel "
+			"sequence - and this file declares %1; the format says nothing about how a second "
+			"format 0 track relates to the first, so they are refused rather than merged").arg(trackCount);
+		return false;
+	}
 	*error = QStringLiteral("SMF format %1 cannot be imported - this reader merges format 0 and "
 		"format 1 tracks onto one timeline, and format %1 does not share a tick origin "
 		"across its tracks").arg(format);
@@ -445,7 +454,7 @@ bool parseHeader(Cursor& cursor, SmfReadReport* report, QString* error)
 		return false;
 	}
 	if (!skipHeaderExtension(cursor, headerLength, error)) { return false; }
-	if (!validateFormat(format, error)) { return false; }
+	if (!validateFormat(format, trackCount, error)) { return false; }
 	if (!validateDivision(division, error)) { return false; }
 	report->format = format;
 	report->trackCount = trackCount;
