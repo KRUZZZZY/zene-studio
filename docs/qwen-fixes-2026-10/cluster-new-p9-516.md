@@ -121,6 +121,11 @@ All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-516.r1/logs/`.
 | 19 | `git add <the 8 explicit changed paths>` | 0 | - |
 | 20 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (again after staging this report, as feature-3.log, same result) | 0 | feature-2.log / feature-3.log: all 8 gates PASS (complexity and file-length: no new item in my files) |
 | 21 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-516` (pre-commit) | 1 | submit-1.log: only commit/report/tree items FAIL, gates PASS; rerun after commit, see Self-check |
+| 22 | `git apply -R …/logs/fix.patch && cmake --build build --target AbletonLinkIocpRecvOpTest -j4 && ctest -R AbletonLinkIocpRecvOpTest --output-on-failure` (re-verification this session) | 8 | test-9-verify-reverted.log: same 2 FAILs; apply EXIT 0, build EXIT 0 |
+| 23 | `git apply …/logs/fix.patch && cmake --build build --target AbletonLinkIocpRecvOpTest -j4 && ctest -R AbletonLinkIocpRecvOpTest --output-on-failure` (re-verification) | 0 | test-10-verify-green.log PASS; apply EXIT 0, build EXIT 0 |
+| 24 | `ctest -R AbletonLink --output-on-failure` (re-verification family) | 0 | test-11-family-verify.log: 10/10 passed |
+| 25 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (re-verification) | 0 | feature-4-verify.log: all 8 gates PASS |
+| 26 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-516` (final) | 0 | submit-3.log: RESULT PASS - submit (see Self-check) |
 
 A standalone host probe before the test was written (logs/build-probe4.log)
 printed the same shape: owner-null recvfrom resize_calls=1, owner-null
@@ -167,7 +172,11 @@ recvmsg flags 12345→0, owner-non-null both correct with handler called.
 
 `submit_check.py` was run pre-commit (EXIT 1, submit-1.log) with only the
 commit/report/working-tree items failing and `gates (feature_check.py)`
-PASS; it is rerun after the commit that carries this report.
+PASS; the final run after the commit (submit-3.log, EXIT 0) prints
+`RESULT: PASS - submit` with all rows PASS and the five `?` items answered
+by this section (the ALREADY-FIXED/FALSE-POSITIVE row is not applicable
+because the verdict is FIXED on a REAL defect, evidenced by the pre-fix
+lines in `fix.patch` and the RED logs above).
 
 ## Other findings
 
