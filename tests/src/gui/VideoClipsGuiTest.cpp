@@ -50,6 +50,9 @@
 #include "Song.h"
 #include "SongEditor.h"
 #include "TimeLineWidget.h"
+#include "SampleClip.h"
+#include "TaskCenter.h"
+#include "Track.h"
 #include "VideoDecoder.h"
 #include "VideoLane.h"
 #include "VideoReference.h"
@@ -313,7 +316,72 @@ private slots:
 		QVERIFY(reddish(early.pixel(early.width() / 2, early.height() / 2)));
 	}
 
+	//! Q050-495 criterion 1/2: the lane's context menu extracts the clip's sound in the background
+	//! (video.extract_audio with background:true) - the task area lists it, the sound lands on a new audio
+	//! track at the clip's offset, and one undo removes that track.
+	void theContextMenuExtractsTheClipsAudioInTheBackground()
+	{
+		if (!needClips()) { QSKIP("no FFmpeg in this build, or the test clips could not be made"); }
+		QVERIFY(!addClip(m_a, 192).isEmpty());
+		settle();
+		QTRY_VERIFY(m_lane->isVisible());
+		const int tracksBefore = static_cast<int>(Engine::getSong()->tracks().size());
+		bool found = false;
+		bool declared = false;
+		const int y = m_lane->height() / 2;
+		const QPoint onClip(m_editor->timeLine()->markerX(TimePos(192 + 24)), y);
+		QTimer::singleShot(0, [&found, &declared] {
+			auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+			if (menu == nullptr) { return; }
+			for (QAction* action : menu->actions())
+			{
+				if (action->text() != QStringLiteral("Extract Audio from Clip")) { continue; }
+				found = true;
+				declared = action->property("controlCommand").toString() == QStringLiteral("video.extract_audio");
+				menu->close();
+				action->trigger();
+				return;
+			}
+			menu->close();
+		});
+		QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, onClip, m_lane->mapToGlobal(onClip));
+		QApplication::sendEvent(m_lane, &menuEvent);
+		settle();
+		QVERIFY2(found, "the lane's context menu offers no Extract Audio from Clip item");
+		QCOMPARE(declared, true);
+		// The background decode is listed in the task area as a video_audio job.
+		QTRY_VERIFY_WITH_TIMEOUT(taskKind() == QStringLiteral("video_audio"), 10000);
+		// It lands on a new audio track at the clip's offset, aligned with the video.
+		QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore + 1, 20000);
+		const Track* landed = Engine::getSong()->tracks().back();
+		QCOMPARE(landed->type(), Track::Type::Sample);
+		QCOMPARE(landed->getClips().size(), std::size_t{1});
+		const auto* clip = dynamic_cast<const SampleClip*>(landed->getClips().front());
+		QVERIFY(clip != nullptr);
+		QCOMPARE(clip->startPosition().getTicks(), 192);
+		QVERIFY(QFileInfo(clip->sampleFile()).exists());
+		QTRY_VERIFY_WITH_TIMEOUT(taskState() == TaskState::Done, 20000);
+		// One undo step removes the track (the WAV stays on disk).
+		const QString wav = clip->sampleFile();
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore);
+		QVERIFY(QFileInfo::exists(wav));
+	}
+
 private:
+	//! The newest task's kind in the task area (empty when none).
+	QString taskKind() const
+	{
+		const std::vector<TaskInfo> tasks = TaskCenter::instance().tasks();
+		return tasks.empty() ? QString() : tasks.back().kind;
+	}
+
+	//! The newest task's state in the task area (Failed when none).
+	TaskState taskState() const
+	{
+		const std::vector<TaskInfo> tasks = TaskCenter::instance().tasks();
+		return tasks.empty() ? TaskState::Failed : tasks.back().state;
+	}
 	QAction* viewMenuItem(const QString& text)
 	{
 		for (QAction* top : getGUI()->mainWindow()->menuBar()->actions())

@@ -965,7 +965,11 @@ Video Frames of Loop Range... to write the picture at each moment of the loop ra
 song time). Each clip keeps its own id: <i>video.clip_add</i> returns the new id, <i>video.set_offset</i> and
 <i>video.clip_remove</i> accept one clip id, <i>video.get_state</i> lists every clip, and <i>video.render_frames</i>
 renders the whole track; every edit is one undo step, and a project
-saved with one video before opens as one clip. A clip's sound can be extracted to an audio track. Edit &gt; Collaborate... lets someone on your network (or
+saved with one video before opens as one clip. Right-click a clip in the video lane and choose Extract Audio from Clip to
+put that clip's sound on a new audio track at the clip's own position: the extraction runs in the background (its progress
+and Cancel are in the task area, bottom right), then the track lands aligned with the video - one undo step (Ctrl+Z)
+removes the track; the extracted WAV stays on disk next to the project. The same edit is <i>video.extract_audio</i> with
+<i>background</i> true, which an agent can drive through MCP. A build without FFmpeg has no such menu item. Edit &gt; Collaborate... lets someone on your network (or
 across the internet, where your router allows it) join the project: you share an invite code, every edit is sent to the
 others, and a remote invite gives a phone or another machine the transport and faders only. Nothing listens until you host,
 and you are asked first.</p>

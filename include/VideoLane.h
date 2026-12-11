@@ -53,8 +53,9 @@ class SongEditor;
  *  moves the play position there (transport.seek; a drag is told from a click on release), dragging a clip moves its
  *  song-tick start through video.set_offset, a double-click on empty lane space adds a clip (video.clip_add), and
  *  the context menu (Q050-180.1) adds a clip at the clicked tick, moves a clip's start to the play position,
- *  removes one, or renders the loop range's frames (video.render_frames). The lane reads VideoReference; every edit
- *  goes through the registered video.* commands. */
+ *  removes one, or renders the loop range's frames (video.render_frames); Extract Audio from Clip (Q050-495)
+ *  runs video.extract_audio in its background mode for the clip under the pointer. The lane reads
+ *  VideoReference; every edit goes through the registered video.* commands. */
 class LMMS_EXPORT VideoLane : public QWidget
 {
 	Q_OBJECT
