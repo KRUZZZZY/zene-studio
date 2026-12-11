@@ -25,6 +25,7 @@
 #include <QtTest>
 
 #include <QActionGroup>
+#include <QApplication>
 #include <QComboBox>
 #include <QHash>
 #include <QImage>
@@ -36,6 +37,7 @@
 #include <QToolButton>
 #include <QWheelEvent>
 
+#include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "ControllerLaneView.h"
 #include "ControlVocabulary.h"
@@ -1049,6 +1051,126 @@ private slots:
 		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("TestGroove1211")}}).ok);
 	}
 
+	//! gui-1211 r2: Extract Groove... through the Notes menu reads only the selected
+	//! notes when some are selected (the menu's stated scope). Slot 1 holds a selected
+	//! note at +4 ticks / velocity 120 and an unselected one at 0 / 60: whole-clip
+	//! extraction would average them to +2 / 90, selection extraction keeps +4 / 120.
+	void extractingAGrooveReadsOnlyTheSelectedNotes()
+	{
+		m_clip->addNote(Note(TimePos(48), TimePos(16), 62, 120), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 63, 60), false);
+		m_clip->rearrangeAllNotes();
+		select({noteAt(m_clip, 16, 62)});
+
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* extract = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("Extract Groove...")});
+		QVERIFY(extract != nullptr);
+		QVERIFY(runGrooveForm(extract, {{QStringLiteral("name"), QStringLiteral("SelGroove1211")},
+			{QStringLiteral("grid"), 12}}));
+
+		const QJsonObject step = grooveStep(QStringLiteral("SelGroove1211"), 1);
+		QCOMPARE(step.value(QStringLiteral("timing")).toInt(), 4);
+		QCOMPARE(step.value(QStringLiteral("velocity")).toInt(), 120);
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}).ok);
+	}
+
+	//! gui-1211 r2: both Apply Groove... (generic form) and the named pool entry move
+	//! only the selected notes - the unselected notes at slots 2 and 3 keep their
+	//! ticks and velocities - and each application is one undo step. With nothing
+	//! selected the whole clip is acted on instead (the round-1 test above).
+	void applyingAGrooveMovesOnlyTheSelectedNotes()
+	{
+		const QJsonArray steps = {
+			QJsonObject{{QStringLiteral("slot"), 0}, {QStringLiteral("timing"), 3}, {QStringLiteral("velocity"), 100}},
+			QJsonObject{{QStringLiteral("slot"), 1}, {QStringLiteral("timing"), -3}, {QStringLiteral("velocity"), 120}},
+			QJsonObject{{QStringLiteral("slot"), 2}, {QStringLiteral("timing"), 2}, {QStringLiteral("velocity"), 80}},
+			QJsonObject{{QStringLiteral("slot"), 3}, {QStringLiteral("timing"), -2}, {QStringLiteral("velocity"), 100}}};
+		QVERIFY(invoke(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), QStringLiteral("SelGroove1211")}, {QStringLiteral("length_ticks"), 48},
+				{QStringLiteral("step_ticks"), 12}, {QStringLiteral("steps"), steps}}).ok);
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 62, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(24), 63, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(36), 65, 77), false);
+		m_clip->rearrangeAllNotes();
+
+		select({noteAt(m_clip, 12, 62)});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* generic = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("Apply Groove...")});
+		QVERIFY(generic != nullptr);
+		QVERIFY(runGrooveForm(generic, {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}));
+		verifySelectionApply();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr && noteAt(m_clip, 12, 62)->getVolume() == 100,
+			"one undo did not restore the selected note after the generic apply");
+
+		select({noteAt(m_clip, 12, 62)});
+		menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* named = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("SelGroove1211")});
+		QVERIFY2(named != nullptr, "Notes > Groove does not list the groove by name");
+		QAction* grooveEntry = test::menuAction(menu, {QStringLiteral("Groove")});
+		QVERIFY(grooveEntry != nullptr && grooveEntry->menu() != nullptr);
+		saveGrooveEvidence(grooveEntry->menu(), m_editor);
+		named->trigger();
+		verifySelectionApply();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr && noteAt(m_clip, 12, 62)->getVolume() == 100,
+			"one undo did not restore the selected note after the named apply");
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}).ok);
+	}
+
+private:
+	//! What a selection-scoped apply must show: the selected slot-1 note took the
+	//! groove's tick (12 -> 9) and velocity (100 -> 120); the unselected notes at
+	//! 24 and 36 kept tick and velocity exactly. (A plain helper, not a slot: QtTest
+	//! would otherwise run it as a test with no fixture notes.)
+	void verifySelectionApply()
+	{
+		QVERIFY2(noteAt(m_clip, 9, 62) != nullptr, "the selected note did not move to the groove tick");
+		QCOMPARE(static_cast<int>(noteAt(m_clip, 9, 62)->getVolume()), 120);
+		QVERIFY2(noteAt(m_clip, 24, 63) != nullptr && noteAt(m_clip, 24, 63)->getVolume() == 100,
+			"the unselected note at 24 was moved by a selection-scoped apply");
+		QVERIFY2(noteAt(m_clip, 36, 65) != nullptr && noteAt(m_clip, 36, 65)->getVolume() == 77,
+			"the unselected note at 36 was moved by a selection-scoped apply");
+	}
+
+	//! Triggers @a entry (a Groove form entry), fills the CommandForm it opens with
+	//! @a fields and accepts it - the person's path through the generic entries.
+	bool runGrooveForm(QAction* entry, const QJsonObject& fields)
+	{
+		entry->trigger();
+		QCoreApplication::processEvents();
+		CommandForm* form = m_editor->findChild<CommandForm*>();
+		for (QWidget* top : QApplication::topLevelWidgets())
+		{
+			if (form == nullptr) { form = top->findChild<CommandForm*>(); }
+		}
+		if (form == nullptr) { return false; }
+		for (auto it = fields.begin(); it != fields.end(); ++it)
+		{
+			if (!form->setField(it.key(), it.value())) { form->close(); return false; }
+		}
+		form->accept();
+		QCoreApplication::processEvents();
+		return true;
+	}
+
+	//! The step @a slot of the named groove in the pool, read through groove.list.
+	QJsonObject grooveStep(const QString& name, int slot)
+	{
+		const QJsonArray steps = invoke(QStringLiteral("groove.list"), {{QStringLiteral("name"), name}})
+			.result.value(QStringLiteral("groove")).toObject().value(QStringLiteral("steps")).toArray();
+		for (const QJsonValue& value : steps)
+		{
+			const QJsonObject step = value.toObject();
+			if (step.value(QStringLiteral("slot")).toInt() == slot) { return step; }
+		}
+		return {};
+	}
+
+private slots:
 	void theMuteToolTogglesTheNoteAndItsSelection()
 	{
 		m_editor->setTool(NoteTool::Mute);

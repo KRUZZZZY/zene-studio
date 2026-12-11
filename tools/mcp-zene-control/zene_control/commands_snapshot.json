@@ -10985,6 +10985,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "scope": {
+            "enum": [
+              "clip",
+              "selection"
+            ],
+            "type": "string"
+          },
           "seed": {
             "maximum": 2147483647,
             "minimum": 0,
@@ -11000,7 +11007,7 @@
         ],
         "type": "object"
       },
-      "description": "Apply a named groove to a MIDI clip's notes: each note is snapped to the slot it is nearest to and given that slot's tick and that slot's velocity. 'strength' (0..1, default 1) is how far each note travels toward both, so 0.5 is half the feel and 1 is the groove exactly - at which point a second apply has nothing left to do. 'random_ticks' (0..192, default 0) and 'random_velocity' (0..200, default 0) add a jitter on top of the groove, drawn from each note's own identity and 'seed', so the same call on the same notes reproduces the same take. Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo restores every position and velocity.",
+      "description": "Apply a named groove to a MIDI clip's notes: each note is snapped to the slot it is nearest to and given that slot's tick and that slot's velocity. 'strength' (0..1, default 1) is how far each note travels toward both, so 0.5 is half the feel and 1 is the groove exactly - at which point a second apply has nothing left to do. 'random_ticks' (0..192, default 0) and 'random_velocity' (0..200, default 0) add a jitter on top of the groove, drawn from each note's own identity and 'seed', so the same call on the same notes reproduces the same take. 'scope' ('clip' default, or 'selection') limits the apply to the clip's selected notes. Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo restores every position and velocity.",
       "group": "groove",
       "id": "groove.apply",
       "mutating": true,
@@ -11107,6 +11114,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "clip",
+              "selection"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -11116,7 +11130,7 @@
         ],
         "type": "object"
       },
-      "description": "Capture the feel of a MIDI clip's notes into a NAMED groove: each slot's step becomes the mean timing deviation of the notes that fell in it and their mean velocity. The name is the key - extracting over an existing name replaces that groove. One undoable step (a recorded action checkpoint: the pool is project state the Song's journal checkpoint does not carry).",
+      "description": "Capture the feel of a MIDI clip's notes into a NAMED groove: each slot's step becomes the mean timing deviation of the notes that fell in it and their mean velocity. 'scope' ('clip' default, or 'selection') limits the capture to the clip's selected notes. The name is the key - extracting over an existing name replaces that groove. One undoable step (a recorded action checkpoint: the pool is project state the Song's journal checkpoint does not carry).",
       "group": "groove",
       "id": "groove.extract",
       "mutating": true,

@@ -208,6 +208,20 @@ bool readGrooveRandom(const QJsonObject& args, GrooveRandom* out, ControlResult*
 	return true;
 }
 
+//! The notes an apply moves: every note of the clip, or only the selected ones
+//! when 'scope' is 'selection' - the same scope groove.quantize takes below.
+//! Absent reads as the whole clip, which is what every existing caller asked for.
+NoteVector applyTargets(const MidiClip& clip, const QJsonObject& args)
+{
+	const bool selection = args.value(QStringLiteral("scope")).toString() == QStringLiteral("selection");
+	NoteVector targets;
+	for (Note* note : clip.notes())
+	{
+		if (!selection || note->selected()) { targets.push_back(note); }
+	}
+	return targets;
+}
+
 ControlResult grooveApply(const QJsonObject& args)
 {
 	GroovePool* pool = projectGroovePool();
@@ -248,7 +262,8 @@ ControlResult grooveApply(const QJsonObject& args)
 	const NoteSnapshot before = snapshotNotes(*clip);
 	const QJsonObject beforeState = grooveClipBefore(ref, *clip);
 	clip->addJournalCheckPoint();
-	applyGroove(clip->notes(), applied, strength, randomTicks, randomVelocity, seed);
+	const NoteVector targets = applyTargets(*clip, args);
+	applyGroove(targets, applied, strength, randomTicks, randomVelocity, seed);
 	// The notes moved, so the clip's own order (position, then key) has to be
 	// restored - the call note.move makes after it moves one note.
 	clip->rearrangeAllNotes();
@@ -394,11 +409,13 @@ void registerGrooveApply(ControlRegistry& registry)
 		"nothing left to do. 'random_ticks' (0..192, default 0) and 'random_velocity' "
 		"(0..200, default 0) add a jitter on top of the groove, drawn from each note's own "
 		"identity and 'seed', so the same call on the same notes reproduces the same take. "
-		"Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo "
+		"'scope' ('clip' default, or 'selection') limits the apply to the clip's selected "
+		"notes. Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo "
 		"restores every position and velocity.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("clip"), stringProperty()},
 		{QStringLiteral("name"), stringProperty()},
+		{QStringLiteral("scope"), enumProperty({QStringLiteral("clip"), QStringLiteral("selection")})},
 		{QStringLiteral("strength"), numberProperty()},
 		{QStringLiteral("random_ticks"), integerProperty(0, GrooveTemplate::MaxStepTicks)},
 		{QStringLiteral("random_velocity"), integerProperty(0, 200)},

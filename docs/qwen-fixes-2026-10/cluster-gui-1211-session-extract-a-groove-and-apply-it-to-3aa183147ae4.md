@@ -2,52 +2,52 @@ FIXED
 # gui-1211-session-extract-a-groove-and-apply-it-to-3aa183147ae4: The tested Groove menu and aligned notes do not imply named choices or timing moves
 
 ## Verdict
-FIXED (the named-choice half). The timing half is correct existing arithmetic, not a defect: extraction averages each note's deviation from its grid slot, so a grid-aligned source correctly yields zero timing offsets and applying it moves zero positions (it can still change velocities). The sweep's expected "applied notes move" only holds for a source with nonzero deviations, which the regression test uses.
+FIXED. Round 1 added the named groove listing to the Notes menu's Groove submenu. Round 2 (reviewer send-back) makes extraction and both generic and named application through that menu honour the selected-notes scope the menu states, while whole-clip behaviour is retained when nothing is selected. The "zero positions moved" half of the original sweep is correct arithmetic for a grid-aligned source (extraction averages deviations from grid slots), not a defect.
 
 ## Evidence (code read this session)
-- `src/gui/noteeditor/NoteEditorMenus.cpp:262-265` (before the fix): the Notes menu's Groove submenu offered only the generic `Apply Groove...` (`groove.apply` via a form) and `Extract Groove...` (`groove.extract`); no pooled groove was listed by name, so a groove extracted through this menu could not be chosen by name here - the user had to retype its name into the generic form.
-- `src/gui/GrooveMenu.cpp:90-105`: the piano-roll toolbar Groove menu already lists every pooled groove by name under "Apply groove" from `groove.list` (`templates[].name`) and applies it at a chosen strength. This Notes > Groove submenu was the inconsistent sibling.
-- `tests/src/gui/GrooveMenuTest.cpp:229-257`: the toolbar path is covered (extract "Swing", menu offers it, applying moves straight notes); no test covered the Notes menu listing a name.
-- Siblings checked: `src/gui/shell/ShellCommandMenus.cpp:242-246` (clip context menu) offers the same generic forms plus a "Grooves..." list dialog - left unchanged, it is not the repro path and already surfaces the pool by name; `src/gui/GrooveMenu.cpp` (toolbar) already lists names.
+- Round 1: `src/gui/noteeditor/NoteEditorMenus.cpp` Groove submenu offered only generic `Apply Groove...`/`Extract Groove...`; the toolbar menu already listed pooled grooves by name (`src/gui/GrooveMenu.cpp:90-105`).
+- Round 2 send-back, verified in code: the menu header states "Acting on N selected note(s)" (`NoteEditorMenus.cpp:238`) from `noteScope()`, and Quantise/Velocity/Timing already pass `scoped = {clip, scope}` (`NoteEditorMenus.cpp:242,249-253`), but the Groove entries dispatched with only `where = {clip}` and both handlers read/applied `clip->notes()` unconditionally (`ControlCommandsGroove.cpp` extract, `ControlCommandsGrooveEdit.cpp` apply).
+- Precedent for the fix shape: `groove.quantize` already takes an optional `scope` (`clip`|`selection`) enum and restricts its targets to selected notes (`ControlCommandsGrooveEdit.cpp` `quantizeTargets`, schema enum). The new `scope` on `groove.apply`/`groove.extract` mirrors it exactly; absent still means whole clip, so existing socket/toolbar/clip-menu callers are unchanged.
 
 ## Fix
-`src/gui/noteeditor/NoteEditorMenus.cpp` (`fillNotesMenu`, after the two generic entries): read the pool with `run("groove.list", {})` -> `templates`, and for each non-empty name add a separator-separated entry labelled with the name, property `groove.apply`, dispatching immediately (ask=false) with `{clip, name}` merged over the menu's clip. The menu is rebuilt on every `aboutToShow` (existing connection at `NoteEditorMenus.cpp:219`), so a groove extracted a moment earlier appears on the next open. Generic `Apply Groove...` (rename/strength via form) and `Extract Groove...` are unchanged; empty-pool behaviour is unchanged (no separator, no entries).
+- `src/core/ControlCommandsGrooveEdit.cpp:214` `applyTargets()` + use at `:265`: `groove.apply` applies only to selected notes when `scope == "selection"`; args schema gains the optional `scope` enum (default whole clip).
+- `src/core/ControlCommandsGroove.cpp:162` `extractSource()` + use at `:192`: `groove.extract` captures only from selected notes when `scope == "selection"`; schema gains the same optional enum. A selection-scoped extract with no selected notes hits the existing "no note a slot can be measured from" refusal.
+- `src/gui/noteeditor/NoteEditorMenus.cpp:262-285`: generic Apply, generic Extract and every named pool entry now dispatch with `scoped` (clip + the menu's live `noteScope()`) instead of clip-only, so selected-notes scope is honoured and nothing-selected stays whole-clip. Named entries from round 1 retained.
+- `tools/mcp-zene-control/zene_control/commands_snapshot.json`: `groove.apply` and `groove.extract` entries gain the `scope` property and the matching description sentences, keeping the offline bridge surface faithful to the binary (no new command ids; `ControlCommandsSnapshot` passes).
 
-## Regression test
-`tests/src/gui/NoteEditorTest.cpp`: `theNotesGrooveMenuListsNamedGroovesAndAppliesThem`, plus the `saveGrooveEvidence` helper (writes the open Groove submenu beside the editor to `$ZENE_EVIDENCE_PNG` when set).
-- Builds a swung source clip (every second 1/16 late by 4 ticks), extracts `TestGroove1211` via `groove.extract` (grid 12), deletes the source.
-- Adds a straight note at tick 12 (key 62) to the editor clip, opens the real Notes menu (`notesMenu()` emits `aboutToShow`), and requires `Groove > TestGroove1211` to exist with `controlCommand == groove.apply` and be enabled (RED: absent).
-- Captures the evidence screenshot of the open submenu, triggers the named entry itself (not the `groove.apply` command directly), and requires the note to move 12 -> 16 (the extracted +4 slot offset), then one `control.undo` to restore tick 12.
-- Removes the groove afterwards so the pool is left as found.
+## Regression tests
+`tests/src/gui/NoteEditorTest.cpp` (helpers `runGrooveForm`/`grooveStep`/`verifySelectionApply` are plain private methods, deliberately not slots):
+- `theNotesGrooveMenuListsNamedGroovesAndAppliesThem` (round 1, retained): named listing + apply + one undo, whole-clip when nothing selected.
+- `extractingAGrooveReadsOnlyTheSelectedNotes` (new): slot 1 holds a selected note at +4 ticks/velocity 120 and an unselected one at 0/60. Drives Notes > Groove > Extract Groove... through its real CommandForm with one note selected; asserts the extracted slot-1 step is timing +4, velocity 120 (whole-clip averaging would give +2/90).
+- `applyingAGrooveMovesOnlyTheSelectedNotes` (new): a feel groove (slot1 -3/120, slot2 +2/80, slot3 -2/100); drives the generic Apply Groove... form and then the named `SelGroove1211` entry, each with only the slot-1 note selected. Asserts the selected note moves 12->9 and velocity 100->120, the unselected notes at 24 (velocity 100) and 36 (velocity 77) are byte-identical in tick and velocity, and one `control.undo` restores the selected note after each application.
 
 | step | command | EXIT |
 |---|---|---|
-| RED build (test only) | `cmake --build build --target NoteEditorTest -j4 > …/logs/build-2.log 2>&1` | 0 |
-| RED run | `QT_QPA_PLATFORM=offscreen ./NoteEditorTest theNotesGrooveMenuListsNamedGroovesAndAppliesThem > …/logs/test-1-red.log 2>&1` (from `build/tests`) | 1 (`'named != nullptr' returned FALSE`, NoteEditorTest.cpp:1037) |
-| GREEN build | `cmake --build build --target zene NoteEditorTest -j4 > …/logs/build-3.log 2>&1` | 0 |
-| GREEN run | `ZENE_EVIDENCE_PNG=…/logs/groove-menu.png QT_QPA_PLATFORM=offscreen ./NoteEditorTest theNotesGrooveMenuListsNamedGroovesAndAppliesThem > …/logs/test-2-green.log 2>&1` | 0 |
-| family | `ctest -R "NoteEditorTest|GrooveMenuTest" --output-on-failure > …/logs/test-3-family.log 2>&1` (from `build/tests`, after building `GrooveMenuTest`, build-4 EXIT 0) | 0 (2/2 passed) |
-| 4b revert | `git diff -- src/gui/noteeditor/NoteEditorMenus.cpp > …/logs/fix.patch && git apply -R …/logs/fix.patch` | 0 |
-| 4b rebuild (reverted) | `cmake --build build --target NoteEditorTest -j4 > …/logs/build-5-reverted.log 2>&1` | 0 |
-| 4b test (reverted) | `QT_QPA_PLATFORM=offscreen ./NoteEditorTest theNotesGrooveMenuListsNamedGroovesAndAppliesThem > …/logs/test-4-reverted.log 2>&1` | 1 |
-| 4b restore | `git apply …/logs/fix.patch` | 0 |
-| 4b rebuild (restored) | `cmake --build build --target zene NoteEditorTest -j4 > …/logs/build-6-restored.log 2>&1` | 0 |
-| 4b test (restored) | `ZENE_EVIDENCE_PNG=…/logs/groove-menu.png QT_QPA_PLATFORM=offscreen ./NoteEditorTest theNotesGrooveMenuListsNamedGroovesAndAppliesThem > …/logs/test-5-restored.log 2>&1` | 0 |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/logs/feature-check-1.log 2>&1` | 0 (all PASS: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
+| RED build (tests only) | `cmake --build build --target NoteEditorTest -j4 > …/r2/logs/build-2.log 2>&1` | 0 |
+| RED run | `QT_QPA_PLATFORM=offscreen ./NoteEditorTest extractingAGrooveReadsOnlyTheSelectedNotes applyingAGrooveMovesOnlyTheSelectedNotes > …/r2/logs/test-1-red.log 2>&1` (from `build/tests`) | 2 (extraction slot-1 timing Actual 2, Expected 4; unselected note at 24 moved by both generic and named apply) |
+| GREEN build | `cmake --build build --target zene NoteEditorTest ControlGrooveCommandsTest GrooveMenuTest -j4 > …/r2/logs/build-3-green.log 2>&1` | 0 |
+| GREEN run | `ZENE_EVIDENCE_PNG=…/r2/logs/groove-menu.png QT_QPA_PLATFORM=offscreen ./NoteEditorTest theNotesGrooveMenuListsNamedGroovesAndAppliesThem extractingAGrooveReadsOnlyTheSelectedNotes applyingAGrooveMovesOnlyTheSelectedNotes > …/r2/logs/test-2-green.log 2>&1` | 0 |
+| family (first) | `ctest -R "NoteEditorTest|GrooveMenuTest|ControlGrooveCommandsTest|ControlCommandsSnapshot" … > …/r2/logs/test-3-family.log` | 8 (test-structure defect only: helper `verifySelectionApply()` auto-discovered as a slot; all real tests passed) |
+| family (after helper moved out of slots) | same ctest `> …/r2/logs/test-5-family.log` | 0 (4/4 passed, incl. ControlCommandsSnapshot) |
+| 4b revert | `git diff -- src/core/ControlCommandsGroove.cpp src/core/ControlCommandsGrooveEdit.cpp src/gui/noteeditor/NoteEditorMenus.cpp tools/mcp-zene-control/zene_control/commands_snapshot.json > …/r2/logs/fix.patch && git apply -R …/r2/logs/fix.patch` | 0 |
+| 4b rebuild (reverted) | `cmake --build build --target NoteEditorTest -j4 > …/r2/logs/build-5-reverted.log 2>&1` | 0 |
+| 4b test (reverted) | `QT_QPA_PLATFORM=offscreen ./NoteEditorTest extractingAGrooveReadsOnlyTheSelectedNotes applyingAGrooveMovesOnlyTheSelectedNotes > …/r2/logs/test-6-reverted.log 2>&1` | 2 (same two failures; note the round-1 named listing stays in place under this revert, so this isolates the scope hunks) |
+| 4b restore | `git apply …/r2/logs/fix.patch` | 0 |
+| 4b rebuild (restored) | `cmake --build build --target zene NoteEditorTest -j4 > …/r2/logs/build-6-restored.log 2>&1` | 0 |
+| 4b test (restored) | `ZENE_EVIDENCE_PNG=…/r2/logs/groove-menu.png QT_QPA_PLATFORM=offscreen ./NoteEditorTest theNotesGrooveMenuListsNamedGroovesAndAppliesThem extractingAGrooveReadsOnlyTheSelectedNotes applyingAGrooveMovesOnlyTheSelectedNotes > …/r2/logs/test-7-restored.log 2>&1` | 0 |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/r2/logs/feature-check-1.log 2>&1` | 0 (all PASS) |
 
-Screenshot: `…/logs/groove-menu.png` (sha256 `8422458ce059ff2d5f6acda3ed0f6205a9b3d9b19e808a55a5fd863e52256e29`), captured by the test itself with the Groove submenu open on `TestGroove1211` beside the editor, before triggering the entry. I opened the PNG and confirmed it shows Apply Groove... / Extract Groove... / TestGroove1211.
+Screenshot: `…/r2/logs/groove-menu.png`, captured by the test with the Groove submenu open listing `SelGroove1211` beside the editor while the D5 note is selected (white outline), before triggering the named entry. I opened the PNG and confirmed the menu entry, the selection outline and the editor state are visible.
 
 ## Self-check
-- REAL vs false-positive: the missing named listing in this menu was real (code above; RED test). The zero-positions-moved half is correct math for a grid-aligned source (extraction averages deviations from grid slots); no code changed there, and the test's timing assertion uses a swung source with nonzero deviations, per the finding's own repro note.
-- ASK re-verdict evidence (ALREADY-FIXED/FALSE-POSITIVE proof): not applicable - the verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE. The only sub-claim judged not-a-defect is "grid-aligned source moves zero positions", whose contract is the extraction arithmetic itself (mean deviation from the grid slot), exercised by the existing engine tests named in GrooveMenuTest/ControlGrooveCommandsTest (`GrooveTemplate` extraction); the fixable half is the missing named listing in `NoteEditorMenus.cpp`.
-- ASK deterministic seam: no clock, sleep, timer or race is involved; the test drives synchronous registered commands (`groove.extract`, the menu entry's `groove.apply`, `control.undo`) and asserts on note ticks - the injected values are the fixed swung source positions {0,16,24,40,48,64,72,88} at grid 12, which extract a deterministic +4 offset for slot 1.
-- Regression test fails without the fix and passes with it: demonstrated twice (initial RED test-1 EXIT 1; 4b revert test-4 EXIT 1; restored test-5 EXIT 0).
-- Deterministic, no timing/sleep: extraction and application are synchronous commands; the screenshot helper only pops the menu and grabs it. No wall-clock reads.
-- Cause complete / siblings: toolbar menu already listed names (GrooveMenu.cpp:90-105); clip context menu checked (ShellCommandMenus.cpp:242-246) - presents the pool via its "Grooves..." list and is outside the repro path, unchanged. Generic form entries kept, so strength-by-form users are unaffected.
-- Collateral: only additive menu entries when the pool is non-empty; no saved-data, project-format, undo-model or command-schema change (no new commands). One undo step verified in the test.
-- Realtime: GUI menu construction only; nothing on the audio thread.
-- Registration: no new files; both changed files are pre-existing fork sources (feature_check fork-sources PASS).
-- Complexity/file-length: feature_check PASS (no new items).
+- FAILS without the fix / PASSES with it: RED exit 2 (test-1) and 4b-reverted exit 2 (test-6) vs restored exit 0 (test-7); commands and codes in the table above.
+- Deterministic: no clocks, sleeps or races; the tests drive synchronous commands through the real menu actions and CommandForms and assert on fixed ticks/velocities (injected values: swung positions {0,16,24,40,48,64,72,88} at grid 12; feel steps slot1 -3/120, slot2 +2/80, slot3 -2/100). The one intermediate family failure was a QtTest slot-discovery artefact in my helpers, fixed by moving them out of the slots section - not a timing issue.
+- Cause complete / siblings: toolbar Groove menu (`GrooveMenu.cpp`) has no selection concept (it acts on the current clip) and is untouched; clip context menu (`ShellCommandMenus.cpp:242-246`) passes no scope, so it keeps whole-clip behaviour via the new default; socket callers without `scope` are unchanged. All three Notes-menu Groove entry points (generic apply, generic extract, named apply) now carry the same `scoped` the rest of the menu uses.
+- Sibling commands in the changed command files, one by one: `groove.apply` and `groove.extract` are the two widened here (optional `scope`, whole-clip default). `groove.quantize` already carries the identical `scope` semantics and is untouched - it is the precedent both now mirror. `groove.list` is read-only pool state and never touches notes. `groove.set`, `groove.rename` and `groove.remove` edit only the pool (their inverse is the pool action checkpoint in `ControlCommandsGroovePool.cpp`), never a clip's notes, so a note scope cannot apply to them and they are untouched.
+- No collateral damage: `scope` is optional with whole-clip default; no saved-data/project format change; no new command ids (snapshot canary passes, snapshot JSON updated for the two widened schemas); undo remains the clip journal checkpoint, verified one-step in both apply tests.
+- ALREADY-FIXED/FALSE-POSITIVE proof: not applicable - verdict FIXED. The only not-a-defect sub-claim (grid-aligned source extracts zero offsets) rests on the extraction contract in `GrooveTemplate.h:96-101` (slot step = mean deviation from the grid slot).
+- Realtime: menu construction and edit-time command handlers only; nothing on the audio thread.
+- Registration/gates: no new files; changed files are pre-existing fork sources plus the derived snapshot; feature_check all PASS.
 
 ## Other findings
-- The clip context menu (`ShellCommandMenus.cpp:242-246`) still offers only generic groove forms plus a "Grooves..." list dialog; adding named apply entries there would be consistent but is outside this finding's repro path, so it was not changed here.
+- The clip context menu (`ShellCommandMenus.cpp:242-246`) still offers only generic groove forms (now whole-clip by default) plus a "Grooves..." list; adding named/scope-aware entries there is outside this finding's repro path and was left unchanged (noted in round 1).
