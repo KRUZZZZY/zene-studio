@@ -424,6 +424,46 @@ private slots:
 		QCOMPARE( Note::quantized( TimePos( maximum ), 2 ).getTicks(), maximum );
 	}
 
+	//! BUG new-p16-245: TimePos( bar, ticks ) computed bar * ticksPerBar + ticks
+	//! in the signed tick type with no check, so a large bar was signed overflow -
+	//! undefined, and it stored a wrapped position nobody asked for. A bar and
+	//! tick pair outside tick_t has no exact position, so it now takes the nearest
+	//! one the tick type holds, at the edge of the range: every pair that fits
+	//! keeps exactly the position it always had.
+	void barPositionOutsideTheTickRangeIsClamped()
+	{
+		const tick_t ticksPerBar = TimePos::ticksPerBar();
+		QVERIFY( ticksPerBar > 0 );
+
+		// The ordinary path is unchanged: bar * ticksPerBar + ticks.
+		QCOMPARE( TimePos( 0, 0 ).getTicks(), 0 );
+		QCOMPARE( TimePos( 1, 5 ).getTicks(), ticksPerBar + 5 );
+		QCOMPARE( TimePos( 4, 24 ).getTicks(), 4 * ticksPerBar + 24 );
+		QCOMPARE( TimePos( -1, 0 ).getTicks(), -ticksPerBar );
+
+		const tick_t highest = std::numeric_limits<tick_t>::max();
+		const tick_t lowest = std::numeric_limits<tick_t>::min();
+		// The bars whose whole length still fits, and the tick offset that takes
+		// each of them to the end of the tick range.
+		const bar_t highestBar = highest / ticksPerBar;
+		const bar_t lowestBar = lowest / ticksPerBar;
+		const tick_t highestTicks = static_cast<tick_t>( highest - static_cast<std::int64_t>( highestBar ) * ticksPerBar );
+		const tick_t lowestTicks = static_cast<tick_t>( lowest - static_cast<std::int64_t>( lowestBar ) * ticksPerBar );
+
+		// The last positions that fit are exactly the requested ones.
+		QCOMPARE( TimePos( highestBar, highestTicks ).getTicks(), highest );
+		QCOMPARE( TimePos( lowestBar, lowestTicks ).getTicks(), lowest );
+
+		// One tick past either end no longer fits the tick type: the product and
+		// the sum used to wrap around, so the position is clamped instead.
+		QCOMPARE( TimePos( highestBar, static_cast<tick_t>( highestTicks + 1 ) ).getTicks(), highest );
+		QCOMPARE( TimePos( static_cast<bar_t>( highestBar + 1 ), 0 ).getTicks(), highest );
+		QCOMPARE( TimePos( lowestBar, static_cast<tick_t>( lowestTicks - 1 ) ).getTicks(), lowest );
+		QCOMPARE( TimePos( static_cast<bar_t>( lowestBar - 1 ), 0 ).getTicks(), lowest );
+		QCOMPARE( TimePos( std::numeric_limits<bar_t>::max(), 0 ).getTicks(), highest );
+		QCOMPARE( TimePos( std::numeric_limits<bar_t>::min(), 0 ).getTicks(), lowest );
+	}
+
 	//! quantizeNotes() - the options form the groove menu and groove.quantize use - by every mode,
 	//! and its velocity humanise: bounded, clamped, reproducible from the seed (gate 2, hosted run
 	//! 36747963198: the Floor/Ceil targets and the velocity draw entered uncovered).
