@@ -122,6 +122,8 @@ private:
  */
 class MidiQueue
 {
+	friend struct MidiQueueTestAccess;
+
 public:
 	MidiQueue()
 	{
@@ -145,8 +147,9 @@ public:
 		{
 			auto& cell = m_cells[position & kMask];
 			const auto sequence = cell.sequence.load(std::memory_order_acquire);
-			const auto difference = static_cast<std::int32_t>(sequence) -
-				static_cast<std::int32_t>(position);
+			// Subtract as uint32 (wraps, defined), then reinterpret: no signed overflow
+			// when the counters sit at the 0x7fffffff / 0x80000000 boundary.
+			const auto difference = static_cast<std::int32_t>(sequence - position);
 			if (difference == 0)
 			{
 				if (m_enqueue.compare_exchange_weak(position, position + 1,
@@ -176,8 +179,8 @@ public:
 		{
 			auto& cell = m_cells[position & kMask];
 			const auto sequence = cell.sequence.load(std::memory_order_acquire);
-			const auto difference = static_cast<std::int32_t>(sequence) -
-				static_cast<std::int32_t>(position + 1);
+			// Same unsigned subtraction as push(): defined at the 0x7fffffff / 0x80000000 boundary.
+			const auto difference = static_cast<std::int32_t>(sequence - (position + 1));
 			if (difference == 0)
 			{
 				if (m_dequeue.compare_exchange_weak(position, position + 1,

@@ -242,6 +242,56 @@ Reviewer points, one by one:
   showed a clean tree (no `Testing/`); every log in this round is written under
   `/home/kruzzzzy/.config/kads/zene/state/runs/1786.r2/logs`, which this session can write.
 
+## 6. Round 4 (logs in the run 1786.r4 log folder, `/home/kruzzzzy/.config/kads/zene/state/runs/1786.r4/logs`)
+
+Round 3 produced no commit. This round applied the saved leftover patch (friend `MidiQueueTestAccess`
+in `plugins/Vst3Effect/Vst3MidiQueue.h:125`, five seeded-boundary tests in
+`tests/src/plugins/Vst3HostTest.cpp`) on top of the count-based product code, which is unchanged.
+
+**Product hardening (one small change).** `push()` and `pop()` now subtract the ring sequence numbers as
+`uint32_t` and cast the difference to `int32_t` (`Vst3MidiQueue.h:150-152` and `:182-183`), instead of
+casting both operands first. The old form was signed overflow (undefined) when a counter sits at
+`0x7fffffff` / `0x80000000`; the wrapped unsigned difference is defined and yields the same value on
+every position the ring uses. Reachability: a position reaches 2^31 only after 2^31 queued events, so this
+is hardening, not an observed failure; no test can fail on it without a UBSan build, and the UBSan
+red-proof was dropped as instructed. The boundary tests `testMidiEmptyAtCounterSignBoundary` and
+`testMidiFullAtCounterSignBoundary` are therefore guards (they pass red and green), not red proofs.
+
+**New tests** (all single-threaded, seeded counters through the test-only friend, no clock, no sleep):
+`testMidiFreshOffsetAfterConsumedCarryAndHalfCycle`, `testMidiUnmarkedQueueKeepsFreshOffsetsAtCounterBoundaries`,
+`testMidiCarryAcrossCounterWrap`, `testMidiEmptyAtCounterSignBoundary`, `testMidiFullAtCounterSignBoundary`.
+
+**Red** — header at round 1 (`git show 37edaf6acb:plugins/Vst3Effect/Vst3MidiQueue.h`, position-based
+marker) plus the `friend struct MidiQueueTestAccess;` line, current tests:
+
+```
+cmake --build build --target zene Vst3HostTest -j4 > .../build-11-red.log 2>&1      EXIT=0
+cd build/tests && ctest -R Vst3Host --output-on-failure > .../test-11-red.log 2>&1  EXIT=8
+```
+`Totals: 29 passed, 3 failed` (test-11-red.log). Failures: `testMidiFreshOffsetAfterConsumedCarryAndHalfCycle`
+(`Vst3HostTest.cpp:746`, Actual -1, Expected 1), `testMidiUnmarkedQueueKeepsFreshOffsetsAtCounterBoundaries`
+(`:760`, Actual 0, Expected 19: a fresh offset rebased to 0) and `testMidiCarryAcrossCounterWrap`
+(`:773`, Actual -1, Expected 256).
+
+**Green** — HEAD header plus the uint32 hardening (`header-green-r4.h`, `fix-product-r4.patch`):
+
+```
+cmake --build build --target zene Vst3HostTest -j4 > .../build-12-green.log 2>&1   EXIT=0
+cd build/tests && ctest -R Vst3Host --output-on-failure > .../test-12-green.log 2>&1   EXIT=0
+cd build/tests && ctest -R Vst3 --output-on-failure > .../test-13-family.log 2>&1       EXIT=0  (8 of 8 passed)
+```
+`Vst3HostTest`: `Totals: 32 passed, 0 failed, 0 skipped` (test-12-green-verbose.log). An earlier green run
+of the same tree is `build-10-green.log` / `test-10-green.log` (both EXIT=0).
+
+Not verified: UBSan/TSan (not run, by instruction and because local TSan does not run here); the Apple
+Audio Unit module (`plugins/AuEffect`, a `MidiQueue::pop` consumer) and Qt 5 / MSVC builds cannot be built
+on this Linux box. The change is plain fixed-width unsigned arithmetic.
+
+Realtime: the hardening removes one cast pair per loop turn; no allocation, lock, wait or log is added.
+
+Delegation: Haiku ran the three build-and-ctest rounds (green, red, green plus the Vst3 family) and
+reported exit codes; I swapped the header myself, read the logs and verified the numbers above.
+
 ## Other findings
 
 - `plugins/ClapEffect/ClapHostNotes.cpp:300-309` (`drainNoteQueue`) has the same shape as the VST3
