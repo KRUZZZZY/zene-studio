@@ -63,6 +63,30 @@ Build/test logs are in
 
 ## Self-check
 
+Answers to the submit_check ASK items, with evidence:
+
+1. RED/GREEN exit codes: after `git apply -R fix.patch` and rebuild, the test
+   crashed with SIGSEGV in the `ExprFrontData` destructor and ctest exited 8
+   (`logs/test-04-red.log`); after re-applying `fix.patch` and rebuilding,
+   ctest exited 0 (`logs/test-05-green.log`). The first RED run before the fix
+   also segfaulted (`logs/test-02-red.log`).
+2. Deterministic test: `aliasedExprFrontIsDeletedOnce` uses the constant
+   expression `"1"`, zero pans and a fixed 64-frame render. It constructs the
+   synth directly with the same `ExprFront*` for both outputs (the test seam)
+   and lets it leave scope; there is no wall-clock timing, sleep, thread or
+   race.
+3. Fix at the cause, callers/siblings checked: constructor
+   `plugins/Xpressive/ExprSynth.cpp:772-776` and destructor
+   `plugins/Xpressive/ExprSynth.cpp:780-790` are the only ownership sites for
+   `m_exprO1`/`m_exprO2`. The only production caller,
+   `plugins/Xpressive/Xpressive.cpp:293-294,313`, passes distinct fronts, so
+   its behaviour is unchanged; `renderOutput` is unchanged.
+4. No collateral damage: no limit or new check was added, no save/load format
+   or project data is touched, and distinct-front rendering takes exactly the
+   previous path (initialise both, delete both). Old projects load as before.
+5. ALREADY-FIXED/FALSE-POSITIVE item: not applicable; the verdict is FIXED
+   and the bug was reproduced before the fix (see item 1).
+
 - Tester-skip check: the new slot uses only `QVERIFY`/`QCOMPARE`; no
   `QSKIP`, `QEXPECT_FAIL` or other skip was added.
 - Realtime check: constructor/destructor only; `renderOutput` unchanged, so
@@ -75,8 +99,9 @@ Build/test logs are in
   already existed, so no `fork-sources.txt`/`all-sources.txt` CMake change
   was needed, and `feature_check.py` reported PASS for fork-sources and
   all-sources-reproduce.
-- The remaining submit_check items are answered after the final run recorded
-  in the commit history for this cluster.
+- Final completion check: `python3 .../submit_check.py <worktree> new-p9-144`
+  reported `RESULT: PASS - submit` with EXIT=0 (log `submit-07.log`); it was
+  re-run after this Self-check was completed and again reported PASS.
 
 ## Other findings
 
