@@ -202,19 +202,23 @@ void registerSampleCommands(ControlRegistry& registry)
 	cmd.id = QStringLiteral("sample.generate");
 	cmd.group = QStringLiteral("sample");
 	cmd.verb = QStringLiteral("generate");
+	// The words a MUSICIAN reads: this description is the command form's about line (CommandForm.cpp
+	// reaches it through commandDescriptionInWords) as much as it is what control.commands_list, MCP
+	// and the committed snapshot hand an agent, so it says the clip model and the undo IN WORDS - no
+	// C++ scope, no header or design-document path (cluster gui-1202). The design record itself stays
+	// in this file's own comment, above, where a developer reads it.
 	cmd.description = QStringLiteral("Generate a buffer (kind: tone, white noise, pink noise or "
-		"silence) into a NEW audio clip on a sample track, routed through the non-destructive "
-		"clip model: Track::createClip makes the clip and SampleClip::setSampleBuffer hands it "
-		"the source, so an existing clip's audio is never overwritten (decision "
-		"design/specs/DECISION-706-DESTRUCTION-MODEL.md). One journal checkpoint before the "
-		"clip exists: one control.undo removes clip and buffer together. length is in ticks, "
-		"position the clip's start; frequency (Hz) and amplitude (0..1) reach the tone and "
-		"noise kinds - silence ignores them. In the interface a sample track's More menu - the "
-		"track header's and the Inspector's - offers it as Insert Test Signal..., which opens "
-		"this command's form with that track fixed and position 0, length 192 and kind tone as "
-		"the starting values; confirming creates the clip. Agents reach the same command on the "
-		"control socket, through MCP and from a script; the Sample Editor's range operations are "
-		"sample.edit_range (docs/KNOWN-LIMITATIONS.md).");
+		"silence) into a NEW audio clip on a sample track, through the non-destructive clip "
+		"model: a fresh clip is made and the generated audio becomes its source, so an existing "
+		"clip's audio is never overwritten. One undo point is taken before the clip exists, so "
+		"one Undo (or one control.undo from a script) removes the clip and the audio inside it "
+		"together. length is in ticks and position is the clip's start; frequency (Hz) and "
+		"amplitude (0..1) reach the tone and the noise kinds - silence ignores them. In the "
+		"interface, a sample track's More menu - the track header's and the Inspector's - offers "
+		"this as Insert Test Signal..., which opens this form with that track fixed and position "
+		"0, length 192 and kind tone as the starting values; confirming creates the clip. Agents "
+		"reach the same command on the control socket, through MCP and from a script; the Sample "
+		"Editor's range operations are sample.edit_range.");
 	cmd.argsSchema = objectSchema(
 		{
 			{QStringLiteral("track"), stringProperty()},
