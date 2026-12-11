@@ -4430,3 +4430,4 @@ docs/qwen-fixes-2026-10/cluster-new-p16-192.md
 # cluster new-p22-34: a crossfader position that is not a number is refused, not stored (std::clamp passes NaN through).
 tests/src/core/MixerCrossfaderPositionTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p22-34.md
+docs/qwen-fixes-2026-10/cluster-new-p9-238.md
