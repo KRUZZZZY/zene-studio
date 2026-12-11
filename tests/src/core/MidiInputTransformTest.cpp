@@ -348,6 +348,44 @@ private slots:
 			.hasAttribute(QStringLiteral("inputtransform")));  // the identity is not written
 	}
 
+	//! Luna cluster new-p14-125: a full-state element saved while the transform was the identity
+	//! carries no inputtransform attribute (save() writes nothing then), so restoring it into a
+	//! live track that since gained a transform must clear that transform - a journal checkpoint
+	//! restores by re-loading the element. A preset load (presetMode) carries no attribute either
+	//! and must leave the track's transform alone.
+	void aFullStateLoadWithoutTheAttributeClearsTheTransform()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, song));
+		QVERIFY(track != nullptr);
+		const QString id = control::trackIdOf(track);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("root"));
+		const QDomElement identityState = track->saveState(doc, root);
+		const QDomElement identitySettings = identityState.firstChildElement(QStringLiteral("instrumenttrack"));
+		QVERIFY2(!identitySettings.isNull(), "the track saved no settings element");
+		QVERIFY2(!identitySettings.hasAttribute(QStringLiteral("inputtransform")),
+			"the identity transform is not written");
+
+		QVERIFY(run(QStringLiteral("track.input_transform_set"), {{QStringLiteral("track"), id},
+			{QStringLiteral("transpose"), -12}}).ok);
+		QVERIFY(track->inputTransform().active());
+		QCOMPARE(track->inputTransform().toJson().value(QStringLiteral("transpose")).toInt(), -12);
+
+		// Preset mode: absence must not reset what the user set on the track.
+		track->loadTrackSpecificSettings(identitySettings, true);
+		QVERIFY2(track->inputTransform().active(), "a preset load reset the track's transform");
+		QCOMPARE(track->inputTransform().toJson().value(QStringLiteral("transpose")).toInt(), -12);
+
+		// Full state: absence is the identity, restored over the live track.
+		track->restoreState(identityState);
+		QVERIFY2(!track->inputTransform().active(),
+			"a full-state load without inputtransform left the old transform active");
+		QCOMPARE(track->inputTransform().toJson().value(QStringLiteral("transpose")).toInt(), 0);
+	}
+
 	//! Luna cluster 5643: the probe started from the identity transform, not the track's, and the
 	//! real fromJson() result was thrown away - so a partial update that only conflicts with
 	//! what the track ALREADY holds was accepted, refused, and still reported as success with an
