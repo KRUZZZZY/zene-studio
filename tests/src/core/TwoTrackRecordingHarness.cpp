@@ -303,19 +303,39 @@ int main(int argc, char** argv)
 	// Stand-in for the audio thread: push the synthetic two-channel source
 	// through the real audio-thread entry point.
 	std::uint64_t producerAllocations = 0;
+	std::uint64_t maxJournalLag = 0;
 	{
 		std::vector<lmms::SampleFrame> block(BlockFrames);
 		std::thread producer([&] {
 			lmms::test::resetAllocationCount();
 			lmms::test::tlCountAllocations = true;
-			// The real audio thread delivers one period every ~10.7 ms, not two
-			// seconds of audio at once. Pace the stand-in producer to the
-			// real-time rate so the ring/writer pair is exercised under the
-			// backpressure it actually sees in production. (A burst faster than
-			// the writer would overflow any finite ring by design; the ring
-			// counts such drops instead of corrupting data - see
-			// RecordRingBufferTest::Full_DropsNewestAndCountsOverflow.)
-			const auto startTime = std::chrono::steady_clock::now();
+			// The producer is latched on recording, not paced by the wall clock.
+			// The old version slept until an absolute steady_clock deadline
+			// (sleep_until(start + position/rate)): after any scheduling stall
+			// (a loaded promoting bar, a stopped thread) every missed deadline
+			// was already in the past, so the producer burst-pushed the whole
+			// stall's worth of audio into the finite ring faster than the
+			// writer could drain it, the ring dropped frames and the exact
+			// checks failed - while the same run passed alone. That is the
+			// same defect class RecordingCrashLossTest records for its own
+			// sleep_until version. Here, after pushing each block the producer
+			// waits only until BOTH writers have recorded everything pushed
+			// (framesRecorded == framesPushed per route). The writers drain
+			// concurrently in the meantime, so the latch never waits for a
+			// commit, only for the block just pushed to reach the file - the
+			// deterministic surrogate for the device clock. What the latch
+			// deliberately does NOT bound is recorded-but-not-journalled lag:
+			// the writers commit only every journal interval (0.1 s), so at
+			// most samples the journal trail is behind what was recorded by
+			// up to one interval. maxJournalLag below measures exactly that
+			// writer-side lag, and the check after the loop asserts it was
+			// actually observed (> 0 somewhere): with the latch doing its job
+			// the run takes as long as the writers take, its own lag is the
+			// writers', and a latch that degenerated into "wait for everything"
+			// would be caught by that check instead of passing vacuously.
+			// (A burst faster than the writer would overflow any finite ring
+			// by design; the ring counts such drops instead of corrupting data -
+			// see RecordRingBufferTest::Full_DropsNewestAndCountsOverflow.)
 			for (std::uint64_t position = 0; position < TotalFrames; position += BlockFrames)
 			{
 				const auto frames = static_cast<lmms::f_cnt_t>(
@@ -325,10 +345,28 @@ int main(int argc, char** argv)
 					block[i].left() = channelValue(0, position + i);
 					block[i].right() = channelValue(1, position + i);
 				}
-				const auto blockEnd = startTime + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-					std::chrono::duration<double>(static_cast<double>(position) / SampleRate));
-				std::this_thread::sleep_until(blockEnd);
 				recorder.processInput(block.data(), frames);
+				// Latch on recording only, for both routes, with allocation
+				// counting still on the producer thread: the yield loop
+				// allocates nothing, and being descheduled here - however
+				// long - can only leave the writers to drain an at-most-512-
+				// frame backlog, never a burst into a full ring.
+				while (recorder.track(0).framesRecorded() != recorder.track(0).framesPushed()
+					|| recorder.track(1).framesRecorded() != recorder.track(1).framesPushed())
+				{
+					std::this_thread::yield();
+				}
+				// Sample the writers' journal lag while the latch holds: the
+				// writers record ahead of their commits by design, so this is
+				// > 0 at most samples. (The final block can leave it at 0 if a
+				// commit lands in the same instant; the maximum over all
+				// blocks is what the anti-vacuity check reads.)
+				for (int route = 0; route < 2; ++route)
+				{
+					const lmms::TrackRecorder& track = recorder.track(route);
+					const std::uint64_t lag = track.framesRecorded() - track.journalledFrames();
+					if (lag > maxJournalLag) { maxJournalLag = lag; }
+				}
 			}
 			producerAllocations = lmms::test::tlAllocationCount;
 			lmms::test::tlCountAllocations = false;
@@ -339,6 +377,17 @@ int main(int argc, char** argv)
 	std::printf("\nproducer thread allocations during capture loop: %" PRIu64 " (expected 0)\n",
 		producerAllocations);
 	check(producerAllocations == 0, "audio-thread path did not allocate (dynamic probe)");
+
+	// Anti-vacuity for the latch above: the writers commit the take only every
+	// journal interval (0.1 s of audio), so while the producer was latched on
+	// recording the recorded-but-not-journalled lag must have been observed
+	// somewhere above zero. If a future change latched on commits instead,
+	// every sample would read zero lag and this check would fail instead of
+	// letting the exact comparisons below assert a tautology.
+	std::printf("max recorded-but-not-journalled lag during capture: %" PRIu64 " frames\n",
+		maxJournalLag);
+	check(maxJournalLag > 0,
+		"writers lagged their journals during the latched capture (latch is on recording, not commits)");
 
 	// A delivered-width reduction must update route status in bounded audio
 	// thread work; writer and journal teardown stays on the control thread.
