@@ -87,7 +87,14 @@ Commands and EXIT codes (logs in the run's log folder):
   `automation.set_curve` returns `NotFound` when the point is absent;
   `automation.lane_add`/`add_trim` never call `drawShape`;
   `automation.last_touched` is read-only; `automation.lanes_set_collapsed` is
-  unrelated state. None needed a change.
+  unrelated state. The other automation commands the submit check lists
+  (`automation.add_point`, `automation.clear`, `automation.editor_mode`,
+  `automation.get_state`, `automation.latency_compensation`,
+  `automation.mode_set`, `automation.move_point`, `automation.ramp_get`,
+  `automation.ramp_set`, `automation.record_mode_set`) live in other command
+  files, never call `drawShape`, and are untouched by this change - their own
+  refusals (e.g. the non-finite value checks in `add_point`/`move_point`) were
+  already in place and still pass in the same test binary. None needed a change.
 - "No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it."
   Yes: no saved-data format, member or serialisation changed; the 1<<16 cap is the
   pre-existing cap (same constant value, same `wanted` arithmetic, same refusal
