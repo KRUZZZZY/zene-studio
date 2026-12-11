@@ -20,6 +20,7 @@
 #if defined(ASIO_HAS_IO_URING)
 
 #include <liburing.h>
+#include "asio/cancellation_signal.hpp"
 #include "asio/detail/cstdint.hpp"
 #include "asio/detail/operation.hpp"
 
@@ -42,6 +43,11 @@ public:
   // The operation key used for targeted cancellation.
   void* cancellation_key_;
 
+  // The cancellation slot the cancellation handler was installed into, so
+  // that it can be withdrawn when the operation completes. Empty when the
+  // handler had no associated cancellation slot.
+  cancellation_slot cancellation_slot_;
+
   // Prepare the operation.
   void prepare(::io_uring_sqe* sqe)
   {
@@ -52,6 +58,23 @@ public:
   bool perform(bool after_completion)
   {
     return perform_func_(this, after_completion);
+  }
+
+  // Withdraw this operation's cancellation handler from its slot, if the
+  // slot still holds it. Called when the operation leaves its queue for
+  // completion, before the completion handler runs, so a handler re-armed
+  // by that handler for a subsequent operation is not cleared; the key is
+  // nulled so a second call is a no-op. After this returns, emitting the
+  // signal no longer reaches this operation - in particular it cannot
+  // dereference the I/O object's implementation once that is destroyed.
+  void clear_cancellation_slot()
+  {
+    if (cancellation_key_)
+    {
+      cancellation_slot_.clear_if_handler(cancellation_key_);
+      cancellation_key_ = 0;
+      cancellation_slot_ = cancellation_slot();
+    }
   }
 
 protected:
@@ -65,6 +88,7 @@ protected:
       ec_(success_ec),
       bytes_transferred_(0),
       cancellation_key_(0),
+      cancellation_slot_(),
       prepare_func_(prepare_func),
       perform_func_(perform_func)
   {

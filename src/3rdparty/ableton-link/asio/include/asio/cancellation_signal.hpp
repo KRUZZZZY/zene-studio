@@ -34,6 +34,7 @@ class cancellation_handler_base
 public:
   virtual void call(cancellation_type_t) = 0;
   virtual std::pair<void*, std::size_t> destroy() noexcept = 0;
+  virtual void* handler_object() noexcept = 0;
 
 protected:
   ~cancellation_handler_base() {}
@@ -66,6 +67,11 @@ public:
   Handler& handler() noexcept
   {
     return handler_;
+  }
+
+  void* handler_object() noexcept
+  {
+    return &handler_;
   }
 
 private:
@@ -187,6 +193,16 @@ public:
    * Destroys any existing handler in the slot.
    */
   ASIO_DECL void clear();
+
+  /// Clears the slot if it still holds the given handler object.
+  /**
+   * Destroys the handler in the slot only when it is the handler object at
+   * @c handler_object (as returned by <tt>emplace</tt>/<tt>assign</tt>). A
+   * newer handler installed in the slot is left untouched. This lets an
+   * operation withdraw its own cancellation callback on completion without
+   * removing a callback since installed for a subsequent operation.
+   */
+  ASIO_DECL void clear_if_handler(void* handler_object);
 
   /// Returns whether the slot is connected to a signal.
   constexpr bool is_connected() const noexcept

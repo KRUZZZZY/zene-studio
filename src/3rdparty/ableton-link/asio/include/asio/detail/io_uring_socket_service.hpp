@@ -292,7 +292,8 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
-            &impl.io_object_data_, io_uring_service::write_op);
+            impl.io_object_data_, io_uring_service::write_op);
+      p.p->cancellation_slot_ = slot;
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -325,7 +326,8 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
-            &impl.io_object_data_, io_uring_service::write_op);
+            impl.io_object_data_, io_uring_service::write_op);
+      p.p->cancellation_slot_ = slot;
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p, "socket",
@@ -415,7 +417,8 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(
-            &io_uring_service_, &impl.io_object_data_, op_type);
+            &io_uring_service_, impl.io_object_data_, op_type);
+      p.p->cancellation_slot_ = slot;
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -461,7 +464,8 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(
-            &io_uring_service_, &impl.io_object_data_, op_type);
+            &io_uring_service_, impl.io_object_data_, op_type);
+      p.p->cancellation_slot_ = slot;
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p, "socket",
@@ -530,7 +534,8 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
-            &impl.io_object_data_, io_uring_service::read_op);
+            impl.io_object_data_, io_uring_service::read_op);
+      p.p->cancellation_slot_ = slot;
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -566,7 +571,8 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
-            &impl.io_object_data_, io_uring_service::read_op);
+            impl.io_object_data_, io_uring_service::read_op);
+      p.p->cancellation_slot_ = slot;
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -609,7 +615,8 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
-            &impl.io_object_data_, io_uring_service::write_op);
+            impl.io_object_data_, io_uring_service::write_op);
+      p.p->cancellation_slot_ = slot;
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,

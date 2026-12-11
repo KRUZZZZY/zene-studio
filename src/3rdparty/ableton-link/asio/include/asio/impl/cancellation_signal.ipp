@@ -50,6 +50,20 @@ void cancellation_slot::clear()
   }
 }
 
+void cancellation_slot::clear_if_handler(void* handler_object)
+{
+  if (handler_ != 0 && *handler_ != 0
+      && (*handler_)->handler_object() == handler_object)
+  {
+    std::pair<void*, std::size_t> mem = (*handler_)->destroy();
+    detail::thread_info_base::deallocate(
+        detail::thread_info_base::cancellation_signal_tag(),
+        detail::thread_context::top_of_thread_call_stack(),
+        mem.first, mem.second);
+    *handler_ = 0;
+  }
+}
+
 std::pair<void*, std::size_t> cancellation_slot::prepare_memory(
     std::size_t size, std::size_t align)
 {

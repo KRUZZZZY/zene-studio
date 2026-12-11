@@ -134,6 +134,15 @@ void io_uring_service::shutdown()
     {
       if (!io_obj->queues_[i].op_queue_.empty())
       {
+        // The queued operations are abandoned below and never complete;
+        // withdraw their cancellation callbacks so a signal that outlives
+        // this service cannot reach into the freed I/O object.
+        while (io_uring_operation* pending_op =
+            io_obj->queues_[i].op_queue_.front())
+        {
+          io_obj->queues_[i].op_queue_.pop();
+          pending_op->clear_cancellation_slot();
+        }
         ops.push(io_obj->queues_[i].op_queue_);
         std::size_t ring_index = io_obj->queues_[i].first_op_ring_index_;
         mutex::scoped_lock cancel_lock(rings_[ring_index].mutex_);
@@ -379,7 +388,7 @@ void io_uring_service::start_op(int op_type,
     if (op->perform(false))
     {
       io_object_lock.unlock();
-      scheduler_.post_immediate_completion(op, is_continuation);
+      post_immediate_completion(op, is_continuation);
     }
     else
     {
@@ -426,7 +435,7 @@ void io_uring_service::cancel_ops(io_uring_service::per_io_object_data& io_obj)
 }
 
 void io_uring_service::cancel_ops_by_key(
-    io_uring_service::per_io_object_data& io_obj,
+    io_uring_service::per_io_object_data io_obj,
     int op_type, void* cancellation_key)
 {
   if (!io_obj)
@@ -936,9 +945,15 @@ bool io_uring_service::do_cancel_ops(
       {
         op->ec_ = asio::error::operation_aborted;
         io_obj->queues_[i].op_queue_.pop();
+        op->clear_cancellation_slot();
         ops.push(op);
       }
       io_obj->queues_[i].op_queue_.push(first_op);
+      // The first operation is being cancelled below and will complete when
+      // the kernel reports it; withdraw its callback now so that emitting
+      // the signal after the I/O object is destroyed cannot reach it. The
+      // callback itself also holds the pooled I/O object by value.
+      first_op->clear_cancellation_slot();
     }
   }
 
@@ -1180,6 +1195,7 @@ operation* io_uring_service::io_queue::perform_io(int result)
       if (op->perform(io_cleanup.ops_.empty()))
       {
         op_queue_.pop();
+        op->clear_cancellation_slot();
         io_cleanup.ops_.push(op);
       }
       else
@@ -1211,6 +1227,7 @@ operation* io_uring_service::io_queue::perform_io(int result)
       {
         op->ec_ = asio::error::no_buffer_space;
         op_queue_.pop();
+        op->clear_cancellation_slot();
         io_cleanup.ops_.push(op);
       }
     }
