@@ -499,6 +499,32 @@ void ArrangeToolsTest::aScoreRefusesTicksTooLargeToSnap() {
 		QVERIFY2(!QFileInfo::exists(path), qPrintable(what));
 	}
 }
+void ArrangeToolsTest::aNegativeNoteKeepsItsOwnGridLine() {
+	// The score's grid is a 64th (3 ticks). `(ticks + Grid / 2) / Grid` adds the half step BEFORE a division that
+	// truncates TOWARD ZERO, so it rounded a negative tick UP: -3, already on a grid line, came out as 0 and -5 as
+	// -3. A note lying before the clip's tick 0 was then drawn inside the score's first bar, a whole 64th or more
+	// off the line it sits on. The rounding is symmetric now, so the note stays where it is - before the score -
+	// and leaves that bar as rests.
+	for (const tick_t at : {tick_t{-3}, tick_t{-2}})  // on the line, and one tick off it: both round to 0 before the fix
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		clip->addNote(Note(TimePos(3), TimePos(at), 60), false);  // C4, one 64th, ending at or before tick 0
+		const QString xml = musicXmlOf(*clip, 4, 4, QStringLiteral("Negative"));
+		QVERIFY2(!xml.contains(QStringLiteral("<step>")),
+			qPrintable(QStringLiteral("a note at %1 was drawn inside the score: %2").arg(at).arg(xml)));
+		QCOMPARE(xml.count(QStringLiteral("<measure ")), 1);  // one bar of rest
+	}
+	// A note that starts before the score but reaches into it is still drawn from the bar line: the fix must not
+	// drop what the clip can hear.
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+	clip->addNote(Note(TimePos(8), TimePos(-5), 64), false);  // E4 from tick -5, so three of its ticks sound
+	const QString xml = musicXmlOf(*clip, 4, 4, QStringLiteral("Crossing"));
+	QVERIFY2(xml.count(QStringLiteral("<step>")) == 1, qPrintable(xml));
+	QVERIFY2(xml.contains(QStringLiteral("<step>E</step>")), qPrintable(xml));
+	QVERIFY2(xml.contains(QStringLiteral("<duration>3</duration>")), qPrintable(xml));  // from tick 0 to its snapped end
+}
 void ArrangeToolsTest::notesRotateInsideTheClip() {
 	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
 	auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
