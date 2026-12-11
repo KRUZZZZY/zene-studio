@@ -241,6 +241,11 @@ set(LMMS_TESTS
 	# refusals the agent-surface sweep needs, and the A16 undo proof - a tag's
 	# inverse is the paired COMMAND, so control.undo dispatches it.
 	src/core/ControlBrowserCommandsTest.cpp
+	# Cluster 997: undoing a browser tag/category edit whose audio file was
+	# deleted outside the app still restores the tag store (both directions,
+	# both undo steps, direct calls still refusing NotFound). A second binary
+	# because the file-length ratchet is not moved for a bug fix.
+	src/core/ControlBrowserTagUndoTest.cpp
 	# The chain-preset group (the 0.3.0 ladder's "plugin-chain presets", OWNER-31
 	# item 2): the six ids and their schemas, the six contract rows, the store's
 	# name rule and location, and the MEASURED effect of an apply - the second

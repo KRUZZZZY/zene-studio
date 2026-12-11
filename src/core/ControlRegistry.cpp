@@ -52,6 +52,13 @@ namespace lmms
 
 ControlRegistry* ControlRegistry::s_instance = nullptr;
 bool ControlRegistry::s_ready = false;
+int ControlRegistry::s_undoReplayDepth = 0;
+
+ControlRegistry::UndoReplayScope::UndoReplayScope() { ++s_undoReplayDepth; }
+
+ControlRegistry::UndoReplayScope::~UndoReplayScope() { --s_undoReplayDepth; }
+
+bool ControlRegistry::undoReplayActive() { return s_undoReplayDepth > 0; }
 
 constexpr int ControlProtocolVersion = 1;
 

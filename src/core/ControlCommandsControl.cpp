@@ -392,6 +392,14 @@ std::optional<ControlResult> undoByCommand(ControlRegistry& registry, const Cont
 	if (applies != QLatin1String("command") || !registry.hasCommand(op)) { return std::nullopt; }
 	// The inverse command is dispatched like any other call, so its run records its own transaction: a second
 	// control.undo then reverses it (the established contract, AGENTS.md "Verified facts" and docs/UNDO-BOUNDS.md).
+	// Cluster 997: the dispatch runs in an undo-replay scope, so a store-only
+	// inverse (a browser tag/category edit) restores the recorded tag-store
+	// state even when the audio file was deleted outside the app - the reader
+	// needs no file there, while a direct call still refuses NotFound. The
+	// scope is what crosses the handler boundary; the recorded inverse args
+	// stay exactly {path, tag} / {path[, category]}, so the args schema needs
+	// no marker and a second undo re-enters here afresh.
+	const ControlRegistry::UndoReplayScope replay;
 	const ControlResult applied = registry.invoke(op, inverse.value(QStringLiteral("args")).toObject());
 	if (!applied.ok) { return applied; }
 	QJsonObject result;

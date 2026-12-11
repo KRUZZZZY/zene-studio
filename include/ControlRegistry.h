@@ -165,6 +165,25 @@ public:
 	//! interface makes directly (Q050-334.1).
 	static int runningHandlers() { return s_instance != nullptr ? s_instance->m_depth : 0; }
 
+	/*! Cluster 997: an internal undo-replay scope. control.undo dispatches a
+	 *  recorded inverse command through invoke(), so a handler cannot tell a
+	 *  replay from a direct call by its arguments (the args schema forbids an
+	 *  extra marker). While a replay is in flight, undoReplayActive() is true
+	 *  and a store-only inverse (a browser tag/category edit) may address its
+	 *  file by path alone - the tag store never reads the audio file, so the
+	 *  edit restores even after the file was deleted outside the app. Direct
+	 *  calls keep the existence check. Handlers all run on the UI thread
+	 *  (runOnUiThread), so the counter is only touched there; it is a count,
+	 *  not a bool, so nested replays compose. */
+	struct UndoReplayScope
+	{
+		UndoReplayScope();
+		~UndoReplayScope();
+		UndoReplayScope(const UndoReplayScope&) = delete;
+		UndoReplayScope& operator=(const UndoReplayScope&) = delete;
+	};
+	static bool undoReplayActive();
+
 	static ControlResult runOnUiThread(const std::function<ControlResult()>& fn);
 
 	//! Empty string when \p args satisfies \p schema, else a human-readable reason.
@@ -409,6 +428,8 @@ private:
 	static bool s_quitPending;
 	static QuitPromptAnswer s_quitAnswer;
 	static QTimer* s_quitGuard;
+	//! Undo-replay scopes in flight (cluster 997); UI thread only.
+	static int s_undoReplayDepth;
 
 	QHash<QString, ControlCommand> m_commands;
 	QVector<Transaction> m_transactions;
