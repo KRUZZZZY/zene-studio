@@ -267,6 +267,33 @@ Delegation:
 - Earlier rounds: round 1 used one Sonnet investigation; round 2 used Sonnet for the allocation test and Haiku for its
   mutation check.
 
+## Round 4 re-verification (this session, r4 logs)
+
+The product fix above was already on this branch. This round re-ran its proof in the r4 log folder
+(`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1203-session-open-cpu-diagnostics-from-the-he-3b4bd1c257a9.r4/logs`)
+so every claim below was seen in this session:
+
+- Fault attribution re-derived from the round-3 sample summaries into
+  `fault-attribution-rederived.json` (r4 logs, EXIT=0): warm1-warm4 render-thread majflt 0 with no late
+  periods; cold1/cold2/cold3/coldstop1 render-thread majflt 603, 613, 614, 602 in their late-period
+  intervals (8261, 11954, 7585, 7644 us, all stopped); fixcold1-3 render majflt 596, 640, 627 with late
+  periods 0, 1 (8309 us), 0. The 8 MB limit caveat in section 1 still applies.
+- `cmake --build build --target zene RealtimeMemoryTest AudioDeviceDiagnosticsTest CpuDiagnosticsDialogTest
+  NoteStartAllocationTest -j4` EXIT=0 (`build-1.log`); the 7-test family ctest EXIT=0 (`test-1.log`).
+- Red: `git diff 8e48d6bd35 HEAD -- <product files> > logs/fix.patch` EXIT=0 (575 lines);
+  `git apply -R logs/fix.patch` EXIT=0; rebuild EXIT=0 (`build-3-red.log`); ctest EXIT=8
+  (`test-2-red.log`): `reportsTheMemoryLockPolicy` FAILED with "audio_device has no memory_lock" and
+  `theDeviceTableShowsTheCommandsDeviceState` FAILED with "audio_device has no memory_lock summary".
+- Green: `git apply logs/fix.patch` EXIT=0; rebuild EXIT=0 (`build-4-green.log`); the same 7-test
+  family ctest EXIT=0 (`test-3-green.log`).
+- Fresh GUI screenshot: `QT_QPA_PLATFORM=offscreen python3 -I drive2.py` in `logs/shot/` EXIT=0; the
+  live `memory_lock` is render_buffers, limit 8388608, locked 6760448, regions_locked 24
+  (`shot/memory_lock.json`), and `shot/cpu-diagnostics-memory-locked.png` (sha256
+  `f7994bd308d99bf7bb7be5df7914caea192ef002c3608b55060af6f470acf366`) shows "Memory locked | render
+  buffers only (limit 8 MB)" directly above "Engine late periods | 0". I opened the image this session.
+- `feature_check.py` EXIT=0 before this report edit (`gates-1.log`); rerun after the edit is recorded
+  in the same folder.
+
 ## Self-check
 - **Round 2 bounce ("test-proves-nothing"):** addressed.
   - The misses are now attributed by measurement: render-thread major faults after a pageout, against a warm control
