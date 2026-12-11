@@ -57,6 +57,22 @@ at that frame.
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-170` (r2/feature-check-1.log) — EXIT=0, RESULT: PASS (all 8 gates).
 
 ## Self-check
+- Regression test fails without / passes with the fix: negative control above —
+  product fix reverted (`git apply -R`, EXIT=0), rebuild EXIT=0, ctest EXIT=8
+  (r2/test-4.log, the 4 delayed-cancel cases fail); fix reapplied (`git apply`,
+  EXIT=0), rebuild EXIT=0, ctest EXIT=0 (r2/test-5.log).
+- Deterministic, no wall-clock/sleeps/races: the tests drive `process()`/`getBlock()`
+  directly on fixed 64-frame buffers with injected frame delays (32, 16, 48) and
+  assert on the returned samples; the seam is the envelopes' own public API.
+- At the cause and complete: every caller/sibling checked — Voice.cpp:696 →
+  ModMatrix::cancelRelease → Flex/ADSR sources (both already forward `delay`), and
+  both envelope implementations fixed identically; ordering (release-before-cancel,
+  cancel-before-release, tie, zero delay, no-op, retrigger) covered by tests above.
+- No collateral damage: no saved-data/format change (see below); no new limit or
+  check was added — the only guards are the pre-existing ones, so no legitimate
+  caller can be rejected by them.
+- ALREADY-FIXED/FALSE-POSITIVE evidence: not applicable — verdict is FIXED (real bug,
+  `UNUSED(delay)` at pre-fix FlexEnvelope.cpp:115-117).
 - Realtime/audio thread: the fix adds only integer/optional counters in `Impl`
   (`FlexEnvelope.cpp:53`) and `ADSREnvelope` (`ADSREnvelope.h:120`), decremented in
   the existing per-frame loops — no allocation, mutex, logging or Qt calls. Local
