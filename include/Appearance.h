@@ -24,6 +24,8 @@
 #ifndef LMMS_APPEARANCE_H
 #define LMMS_APPEARANCE_H
 
+#include <functional>
+
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -51,8 +53,9 @@ namespace lmms::appearance
  *  - 'workspace' (0.5.0 L14, Q050-235): standard, or touch - the touch workspace holds the launcher's cells,
  *    scene buttons and stop buttons to at least touchTargetSide (44) Qt logical pixels at 100% zoom. It is a
  *    preference of its own: it changes no palette, motion or density, so the old 'density: "touch"' keeps meaning
- *    accessible mode exactly as before. It is kept in ui/workspace and, like the rest, applies from the next start.
- *  Each applies from the next start. */
+ *    accessible mode exactly as before. It is kept in ui/workspace. Unlike the rest it applies AT ONCE: the open
+ *    launcher is re-sized when it changes (addWorkspaceListener), and a restart reads the same saved choice.
+ *  The others apply from the next start. */
 struct Options
 {
 	double scale = 1.0;
@@ -88,8 +91,10 @@ LMMS_EXPORT QString effectivePalette(const Options& options);
 LMMS_EXPORT Options options();
 //! False when the scale file main() reads could not be written (the config values are set either way).
 LMMS_EXPORT bool setOptions(const Options& next);
-//! {scale, palette, accessible, workspace, applies, restart_required, applies_note, restart_pending}, plus the two
-//! old fields: font_scale (always 1 - text follows the zoom) and density (comfortable in accessible mode, standard
+//! {scale, palette, accessible, workspace, workspace_applies ("now"), applies, restart_required, applies_note,
+//! restart_pending}. applies, restart_required and applies_note speak for the other options (the zoom, palette and
+//! accessible mode); restart_pending is true when one of THOSE differs from what this run started with - a workspace
+//! change needs no restart. Plus the two old fields: font_scale (always 1 - text follows the zoom) and density (comfortable in accessible mode, standard
 //! otherwise).
 LMMS_EXPORT QJsonObject toJson(const Options& options);
 
@@ -98,6 +103,12 @@ LMMS_EXPORT QJsonObject toJson(const Options& options);
  *  start (a live switch would leave controls that cached the old colours mixed with new ones), so this is
  *  {applies: "next_start", restart_required: true, applies_note: the sentence a person reads}. */
 LMMS_EXPORT QJsonObject applyTiming();
+/*! The workspace applies at once, so the controls that sized themselves from it must size themselves again: @a listener
+ *  is called, on the thread that called setOptions (the interface's), after setOptions - from window.appearance, its
+ *  undo or its redo - changed the workspace. @a owner keys it for removeWorkspaceListener. */
+LMMS_EXPORT void addWorkspaceListener(const void* owner, std::function<void()> listener);
+//! Drop every listener @a owner added (call it before @a owner is destroyed).
+LMMS_EXPORT void removeWorkspaceListener(const void* owner);
 //! The options this run of the interface draws with: captured the first time anything asks - the palette's first read,
 //! before any change this session can be made - and unchanged after.
 LMMS_EXPORT const Options& startedWith();

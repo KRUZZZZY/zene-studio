@@ -162,6 +162,7 @@ private:
 	void showMediaColumns(bool on);
 	QStringList selectedUnusedPaths() const;
 
+	QVBoxLayout* m_filterRows = nullptr;  //!< the filter rows' layout, inside their scroll area
 	QPushButton* m_unused = nullptr;
 	QPushButton* m_cleanup = nullptr;
 

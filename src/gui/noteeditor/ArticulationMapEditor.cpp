@@ -191,8 +191,9 @@ void ArticulationMapEditor::reload(int selectRow)
 	}
 	m_entries = std::move(entries);
 	fillRows(selectRow >= 0 ? selectRow : m_table->currentRow());
-	m_status->setText(m_message.isEmpty() ? tr("%1 of %2 articulations. A note asks for one by its number (note.edit 'articulation').")
-		.arg(m_entries.size()).arg(NoteConditions::MaxArticulations) : m_message);
+	// A person reads where a note picks its articulation, not the command that carries the number.
+	m_status->setText(m_message.isEmpty() ? tr("%1 of %2 articulations. A note asks for one by its number, from the "
+		"note editor's Articulation menu.").arg(m_entries.size()).arg(NoteConditions::MaxArticulations) : m_message);
 	followRow();
 }
 

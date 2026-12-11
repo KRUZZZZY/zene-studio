@@ -342,8 +342,14 @@ void fileCheck( QString &file )
 
 int usageError(const QString& message)
 {
-	qCritical().noquote() << QString("\n%1.\n\nTry \"%2 --help\" for more information.\n\n")
-				   .arg( message ).arg( qApp->arguments()[0] );
+	// The refusal goes to stderr DIRECTLY, not through qCritical: where the toolchain's Qt
+	// writes its log to the system journal rather than to stderr (stderr is not a console
+	// there), the qCritical is swallowed and the operator is left with a non-zero exit and
+	// no word about the option that caused it - Qt 6.12 on this box printed nothing for
+	// `zene render -o out.wav --channels 9.1`. Every other CLI refusal in this file prints
+	// the same way, and for the same reason.
+	fprintf( stderr, "\n%s.\n\nTry \"%s --help\" for more information.\n\n",
+			message.toUtf8().constData(), qApp->arguments()[0].toUtf8().constData() );
 	return EXIT_FAILURE;
 }
 
@@ -1969,6 +1975,20 @@ int main( int argc, char * * argv )
 	// ... and the safe-start marker with it: a clean exit is exactly what clears
 	// it, so the next launch is a normal one (feature row 77, board task #666).
 	safestart::endSession();
+
+	// Join the audio device thread before anything is torn down. The GUI path never
+	// reaches Engine::destroy() below (destroyEngine stays false for it, so the
+	// engine is deliberately leaked to the process exit), and that left
+	// AudioDummy::run() rendering while `delete app` and then main's return ran the
+	// teardown: exit()'s static destructors freed
+	// AudioEngineWorkerThread::workerThreads while the render thread was iterating
+	// it in drainDeferredPlayHandleEdits() -> SIGSEGV in
+	// QArrayDataPointer::reallocateAndGrow, fault_addr=0, exit status -11 and a
+	// crash report after a clean "Shutting down..." (measured: 2 of 8
+	// ControlAbsentSocket runs, 5 of 5 with MALLOC_PERTURB_=165; gdb showed the
+	// main thread already inside libc exit()).
+	Engine::stopAudioEngine();
+
 	delete app;
 
 	if( destroyEngine )

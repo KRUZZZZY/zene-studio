@@ -31,6 +31,7 @@
 
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QMap>
 #include <QTemporaryDir>
 
@@ -103,6 +104,16 @@ QPair<Row, Row> twoBoundActions()
 	}
 	if (ids.size() != 2) { return {}; }
 	return {binding(ids.at(0).toString()), binding(ids.at(1).toString())};
+}
+
+//! Disables the main window's action named @a text, as an empty undo or redo stack leaves it; false if none.
+bool greyOutEditAction(const QString& text)
+{
+	for (QAction* action : gui::getGUI()->mainWindow()->findChildren<QAction*>())
+	{
+		if (action->text() == text) { action->setEnabled(false); return true; }
+	}
+	return false;
 }
 
 bool listed(QJsonArray array, const QString& id)
@@ -270,6 +281,32 @@ private slots:
 		}
 		QVERIFY(run(QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), QStringLiteral("no-such-map")}}).errorKind
 			== ControlErrorKind::NotFound);
+	}
+
+	//! cluster gui-1203: Edit > Undo and Redo declare control.undo / control.redo, so every shipped map finds
+	//! them: both are mapped, none is reported unknown, and shortcuts.list names the command on their rows.
+	void everyShippedMapFindsUndoAndRedo()
+	{
+		QVERIFY2(greyOutEditAction(QStringLiteral("Undo")) && greyOutEditAction(QStringLiteral("Redo")),
+			"the Edit menu has no Undo / Redo action");  // a fresh project: nothing to undo or redo
+		for (const QString& command : {QStringLiteral("control.undo"), QStringLiteral("control.redo")})
+		{
+			QVERIFY2(!commandBinding(command).id.isEmpty(),
+				qPrintable(QStringLiteral("shortcuts.list has no row for %1").arg(command)));
+		}
+		for (const QString& id : {QStringLiteral("accessibility"), QStringLiteral("ableton-live"),
+			QStringLiteral("fl-studio"), QStringLiteral("logic-pro")})
+		{
+			QVERIFY(run(QStringLiteral("shortcuts.reset")).ok);
+			const ControlResult applied = run(QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), id}});
+			QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+			const QJsonArray unknown = applied.result.value(QStringLiteral("unknown")).toArray();
+			QVERIFY2(unknown.isEmpty(), qPrintable(id + QStringLiteral(" left unknown: ")
+				+ QJsonDocument(unknown).toJson(QJsonDocument::Compact)));
+			const QJsonArray mapped = applied.result.value(QStringLiteral("mapped")).toArray();
+			QVERIFY2(listed(mapped, QStringLiteral("control.undo")) && listed(mapped, QStringLiteral("control.redo")),
+				qPrintable(id + QStringLiteral(" did not map Undo and Redo")));
+		}
 	}
 
 	//! BUG 7 (cluster 4014): an id no menu has is refused, not reported as a reset of nothing.

@@ -26,21 +26,22 @@
 
 #include <algorithm>
 
+#include <QApplication>
 #include <QColor>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QMenu>
+#include <QScrollArea>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include "AccessibleWidgets.h"
+#include "Appearance.h"
 #include "ControlRegistry.h"
 #include "DesignTokens.h"
 #include "SessionGridCells.h"
-#include "SessionGridMenus.h"
 #include "SessionTransportBar.h"
 
 namespace lmms::gui
@@ -92,11 +93,24 @@ SessionGridView::SessionGridView(QWidget* parent) :
 	outer->addLayout(statusRow);
 	// Follow Actions, arrangement record/land, back to arrangement (session.*).
 	outer->addWidget(new SessionTransportBar(this));
-	auto* gridHost = new QWidget(this);
+	// A wide grid scrolls inside the launcher instead of widening the window and pushing the Browser off-screen.
+	auto* scroll = new QScrollArea(this);
+	scroll->setAccessibleName(tr("Clip launcher grid"));
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setWidgetResizable(true);
+	auto* gridHost = new QWidget;
 	m_grid = new QGridLayout(gridHost);
 	m_grid->setSpacing(2);
-	outer->addWidget(gridHost);
-	outer->addStretch();
+	m_grid->setSizeConstraint(QLayout::SetMinimumSize);
+	m_grid->setAlignment(Qt::AlignTop);
+	scroll->setWidget(gridHost);
+	gridHost->setAutoFillBackground(false);
+	scroll->viewport()->setAutoFillBackground(false);
+	outer->addWidget(scroll, 1);
+	// Arrow navigation sets focus directly, so keep the focused cell or scene button inside the viewport.
+	connect(qApp, &QApplication::focusChanged, scroll, [scroll, gridHost](QWidget*, QWidget* focused) {
+		if (focused != nullptr && gridHost->isAncestorOf(focused)) { scroll->ensureWidgetVisible(focused, 0, 0); }
+	});
 	// The grid's own menu (size, launch quantisation, follow actions): a right-click anywhere
 	// that is not a cell or a scene, and the Grid button, which an empty grid needs.
 	setContextMenuPolicy(Qt::CustomContextMenu);
@@ -112,7 +126,32 @@ SessionGridView::SessionGridView(QWidget* parent) :
 	connect(m_stopAll, &QToolButton::clicked, this, [this] { report(run(QStringLiteral("session.stop_all"))); });
 	connect(&m_timer, &QTimer::timeout, this, &SessionGridView::refresh);
 	m_timer.start(RefreshMs);
+	// Q050-235: the workspace applies at once - the buttons built now are sized again when it changes.
+	appearance::addWorkspaceListener(this, [this] { applyTapTargets(); });
 	refresh();
+}
+
+
+SessionGridView::~SessionGridView() { appearance::removeWorkspaceListener(this); }
+
+
+void SessionGridView::sizeButton(QToolButton* button)
+{
+	// 0.5.0 L14 (Q050-235): the real hit rectangle, not only the artwork - 72 x 26 normally, at least 72 x 44 in
+	// the touch workspace, and larger again in accessible mode.
+	const int height = std::max(tokens::targetSize() + tokens::space::xxs, tokens::tapTargetSize());
+	button->setMinimumSize(std::max(CellWidth, height), height);
+}
+
+
+void SessionGridView::applyTapTargets()
+{
+	m_undoReplace->setMinimumHeight(tokens::tapTargetSize());
+	sizeButton(m_stopAll);
+	for (const auto* list : {&m_cells, &m_sceneButtons, &m_stopButtons})
+	{
+		for (QToolButton* button : *list) { sizeButton(button); }
+	}
 }
 
 
@@ -121,10 +160,7 @@ QToolButton* SessionGridView::makeButton(const QString& command)
 	auto* button = new QToolButton(this);
 	button->setProperty("controlCommand", command);
 	button->setFocusPolicy(Qt::StrongFocus);
-	// 0.5.0 L14 (Q050-235): the real hit rectangle, not only the artwork - 72 x 26 normally, at least 72 x 44 in
-	// the touch workspace, and larger again in accessible mode.
-	const int height = std::max(tokens::targetSize() + tokens::space::xxs, tokens::tapTargetSize());
-	button->setMinimumSize(std::max(CellWidth, height), height);
+	sizeButton(button);
 	button->installEventFilter(this);
 	button->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(button, &QWidget::customContextMenuRequested, this,
@@ -229,6 +265,9 @@ void SessionGridView::rebuild(int tracks, int scenes)
 		m_sceneButtons.push_back(launch);
 	}
 	m_grid->addWidget(m_stopAll, HeaderRow + m_scenes, m_tracks);
+	// Resizing the contents also refreshes the scroll range when a rebuilt grid gets smaller.
+	m_grid->activate();
+	m_grid->parentWidget()->adjustSize();
 }
 
 
@@ -505,41 +544,6 @@ bool SessionGridView::eventFilter(QObject* watched, QEvent* event)
 	if (next == nullptr) { return QWidget::eventFilter(watched, event); }
 	next->setFocus(Qt::TabFocusReason);
 	return true;
-}
-
-
-void SessionGridView::showMenu(QToolButton* button, const QPoint& global)
-{
-	QMenu menu(this);
-	populateMenu(&menu, button);
-	if (!menu.isEmpty()) { menu.exec(global); }
-	refresh();
-}
-
-
-void SessionGridView::populateMenu(QMenu* menu, QToolButton* button) const
-{
-	const auto cell = std::find(m_cells.begin(), m_cells.end(), button);
-	const auto scene = std::find(m_sceneButtons.begin(), m_sceneButtons.end(), button);
-	if (button != nullptr && cell != m_cells.end())
-	{
-		const int index = static_cast<int>(cell - m_cells.begin());
-		const int track = index / m_scenes;
-		const int row = index % m_scenes;
-		SessionGridMenus::populateCell(menu, track, row, slotAt(track, row));
-		for (QAction* action : menu->actions())  // WF-055: a take this grid starts, it lands
-		{
-			if (action->property("recordTake").toBool()) { connect(action, &QAction::triggered, this, [this] { m_landTake = true; }); }
-		}
-		SessionGridMenus::populateSubScenes(menu, -1, m_subScenes, selection());  // WF-064
-	}
-	else if (button != nullptr && scene != m_sceneButtons.end())
-	{
-		const int row = static_cast<int>(scene - m_sceneButtons.begin());
-		SessionGridMenus::populateScene(menu, row, m_sceneStates.at(row).toObject());
-		SessionGridMenus::populateSubScenes(menu, row, m_subScenes, selection());  // WF-064
-	}
-	else { SessionGridMenus::populateGrid(menu, m_gridTracks, m_gridScenes); }
 }
 
 

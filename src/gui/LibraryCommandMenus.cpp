@@ -64,13 +64,24 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! Whether the menu entry for @a id names the command in words, so the form it opens leaves the raw id off its
+//! foot (gui-1129's contract, CommandCall::showCommandId). The Sync menu's two MIDI clock forms (gui-1201): the
+//! entries read "Send MIDI Clock..." and "Follow MIDI Clock...", and their instructions are
+//! descriptionWordings() prose. Every other entry keeps its id, as before.
+bool entryNamesCommandInWords(const QString& id)
+{
+	return id == QLatin1String("clock.master_set") || id == QLatin1String("clock.slave_set");
+}
+
 //! An entry running @a id with @a fixed: at once, or through its form (pre-filled by @a defaults(), read when triggered).
 QAction* entry(QMenu* menu, const char* label, const char* id, const QJsonObject& fixed, bool ask,
 	std::function<QJsonObject()> defaults = {}, bool showResult = false)
 {
 	const QString title = tr(label).remove(QStringLiteral("..."));
 	return addCommandAction(menu, tr(label), QLatin1String(id), [id, fixed, ask, defaults, showResult, title] {
-		return CommandCall{QLatin1String(id), fixed, defaults ? defaults() : QJsonObject(), title, ask, showResult};
+		CommandCall call{QLatin1String(id), fixed, defaults ? defaults() : QJsonObject(), title, ask, showResult};
+		call.showCommandId = !entryNamesCommandInWords(call.id);
+		return call;
 	});
 }
 

@@ -338,7 +338,8 @@ private slots:
 		QCOMPARE(set.result.value(QStringLiteral("workspace")).toString(), QStringLiteral("touch"));
 		QCOMPARE(appearance::options().workspace, QStringLiteral("touch"));
 		QCOMPARE(ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("workspace")), QStringLiteral("touch"));
-		QVERIFY(set.result.value(QStringLiteral("restart_pending")).toBool());  // drawn from the next start
+		QCOMPARE(set.result.value(QStringLiteral("workspace_applies")).toString(), QStringLiteral("now"));
+		QVERIFY(!set.result.value(QStringLiteral("restart_pending")).toBool());  // drawn at once: nothing waits for a restart
 		QVERIFY(!set.result.value(QStringLiteral("accessible")).toBool());  // a workspace, not accessible mode
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(appearance::options().workspace, QStringLiteral("standard"));
