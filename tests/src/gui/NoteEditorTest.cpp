@@ -759,6 +759,64 @@ private slots:
 		delete empty;
 	}
 
+	//! gui-1211: a clip opened while the canvas is too small leaves the fit pending; when layout
+	//! later gives the canvas its usable size (the canvas's own resize, with the editor's size
+	//! unchanged), the deferred fit runs then instead of leaving the default rows on screen.
+	void deferredFitRunsWhenTheCanvasGetsAUsableSize()
+	{
+		auto* editor = new NoteEditor;
+		editor->resize(1200, 640);
+		editor->show();
+		QVERIFY(QTest::qWaitForWindowExposed(editor));
+		editor->canvas()->resize(10, 10);  // below the fit's 60 px floor: the fit stays pending
+		MidiClip* narrow = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(narrow != nullptr);
+		narrow->addNote(Note(TimePos(48), TimePos(0), 60, 100), false);
+		narrow->addNote(Note(TimePos(48), TimePos(48), 64, 100), false);
+		narrow->rearrangeAllNotes();
+		narrow->changeLength(TimePos(192));
+		editor->setClip(narrow);
+		QVERIFY2(editor->canvas()->height() < 60 || editor->canvas()->width() < 60,
+			"precondition: the canvas was too small for the fit when the clip opened");
+		editor->canvas()->resize(1000, 500);  // layout gives the canvas its size; the editor does not resize
+		QCoreApplication::processEvents();  // resize events are posted, not delivered by resize()
+		QVERIFY2(editor->canvas()->width() >= 60 && editor->canvas()->height() >= 60,
+			"precondition: the canvas kept its usable size once the resize was delivered");
+		const QJsonObject state = editor->describe();
+		const int top = state.value(QStringLiteral("top_key")).toInt();
+		const int bottom = state.value(QStringLiteral("bottom_key")).toInt();
+		QVERIFY2(top >= 64 && bottom <= 60, "the deferred fit centred the used pitches once the canvas was sized");
+		QVERIFY2(state.value(QStringLiteral("row_height")).toInt() > 14, "the narrow range got the fitted taller rows");
+		delete editor;
+		delete narrow;
+	}
+
+	//! gui-1211 sibling: an explicit zoom before the canvas-sized retry wins - the retry must not
+	//! resurrect the deferred fit that setZoom cancelled (NoteEditor::setZoom clears m_pendingFit).
+	void explicitZoomWinsOverTheDeferredFitOnACanvasResize()
+	{
+		auto* editor = new NoteEditor;
+		editor->resize(1200, 640);
+		editor->show();
+		QVERIFY(QTest::qWaitForWindowExposed(editor));
+		editor->canvas()->resize(10, 10);
+		MidiClip* narrow = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(narrow != nullptr);
+		narrow->addNote(Note(TimePos(48), TimePos(0), 60, 100), false);
+		narrow->addNote(Note(TimePos(48), TimePos(48), 64, 100), false);
+		narrow->rearrangeAllNotes();
+		narrow->changeLength(TimePos(192));
+		editor->setClip(narrow);
+		editor->setZoom(2.5);  // explicit zoom cancels the pending fit
+		editor->canvas()->resize(1000, 500);
+		QCoreApplication::processEvents();
+		QVERIFY2(editor->canvas()->width() >= 60 && editor->canvas()->height() >= 60,
+			"precondition: the canvas kept its usable size once the resize was delivered");
+		QCOMPARE(editor->describe().value(QStringLiteral("zoom")).toDouble(), 2.5);
+		delete editor;
+		delete narrow;
+	}
+
 	void thePaintToolLaysANoteOnEveryCellItCrossesAsOneEdit()
 	{
 		m_editor->setTool(NoteTool::Paint);
