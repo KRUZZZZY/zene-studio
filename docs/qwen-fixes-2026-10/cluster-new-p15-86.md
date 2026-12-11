@@ -52,28 +52,40 @@ Smallest change at the cause, in the vendored asio io_uring layer only
 (no product code, no control commands, nothing on the audio thread):
 
 1. Conditional withdrawal of exactly our own callback.
-   `asio/cancellation_signal.hpp:37,72` adds `handler_object()` to
+   `asio/cancellation_signal.hpp` adds `handler_object()` to
    `cancellation_handler_base`/`cancellation_handler<T>` (the installed
    handler object's address, i.e. the existing `cancellation_key_`), and
-   `asio/cancellation_signal.hpp:205` +
-   `asio/impl/cancellation_signal.ipp:53` add
-   `cancellation_slot::clear_if_handler(void*)`, which destroys the slot's
-   handler only if it is still that object — a newer callback installed in
-   the same slot is never cleared.
-   `asio/detail/io_uring_operation.hpp:43-86`: `io_uring_operation` now
-   carries the `cancellation_slot_` it was registered with, and
-   `clear_cancellation_slot()` withdraws it once (key nulled, so repeat
-   calls are no-ops).
+   `cancellation_slot::clear_if_handler(void*, std::size_t)` at
+   `asio/cancellation_signal.hpp:237` +
+   `asio/impl/cancellation_signal.ipp:53` destroys the slot's handler only
+   if it is still that object **and** carries the same identity id. The id
+   is essential (round-2 review): `slot.emplace` recycles the previous
+   handler's storage for a fitting replacement
+   (`impl/cancellation_signal.ipp`, `prepare_memory`), so a replacement
+   callback can sit at the old callback's exact address. Each handler
+   therefore carries a process-unique `handler_id()` from a monotonic
+   atomic counter in the handler base
+   (`asio/cancellation_signal.hpp:38,56,63`); a replacement at the same
+   address has a different id and is never cleared by the old operation.
+   `asio/detail/io_uring_operation.hpp:43-99`: `io_uring_operation` now
+   carries the `cancellation_slot_` and captured `cancellation_id_` it was
+   registered with, and `clear_cancellation_slot()` withdraws by
+   (address, id) once (key/id/slot nulled, so repeat calls are no-ops).
 2. Withdrawal at every completion transition in
    `asio/detail/impl/io_uring_service.ipp`: `io_queue::perform_io` when an
-   op is popped for completion (`:1198`) and in its ENOBUFS drain
-   (`:1230`); `do_cancel_ops` for the aborted ops and the first op being
-   kernel-cancelled (`:948`, `:956`); `io_uring_service::start_op`'s
-   immediate (`perform(false)`) path now goes through the new overload;
-   and `shutdown()` drains queued ops' callbacks before abandoning them
-   (`:144`). Immediate completions posted by the socket/descriptor
-   wrappers (noop buffers, peer already open, bad descriptor/shutdown)
-   go through `io_uring_service::post_immediate_completion(io_uring_operation*, bool)`
+   op is popped for completion (`:1210`) and in its ENOBUFS drain
+   (`:1242`); `do_cancel_ops` for the aborted ops and the first op being
+   kernel-cancelled (`:960`, `:968`); `cancel_ops_by_key` for a non-front
+   matching op it posts aborted (`:484`, round-2 — see below);
+   `io_uring_service::start_op`'s immediate (`perform(false)`) path goes
+   through the new overload; and `shutdown()` withdraws queued ops'
+   callbacks by walking their queues without removing them (`:149`), so
+   the existing transfer into the abandoned queue still destroys every
+   operation and its handler (`op_queue`'s destructor destroys its
+   operations — popping-and-discarding, as round 1 did, leaked them).
+   Immediate completions posted by the socket/descriptor wrappers (noop
+   buffers, peer already open, bad descriptor/shutdown) go through
+   `io_uring_service::post_immediate_completion(io_uring_operation*, bool)`
    (`asio/detail/impl/io_uring_service.hpp:37`), which withdraws first.
    Withdrawal happens before the completion handler runs, so a handler
    that re-arms the same signal for the next operation keeps its new
@@ -88,32 +100,35 @@ Smallest change at the cause, in the vendored asio io_uring layer only
    a callback that is somehow still installed after its implementation is
    destroyed scans a live, empty queue instead of freed socket storage.
    All 21 `slot.emplace` sites (7 socket-base, 7 socket, 7 descriptor)
-   pass `impl.io_object_data_` by value and store `slot` in the operation
-   (`cancellation_slot_ = slot`, e.g.
-   `io_uring_socket_service_base.hpp:244,311,347,421,471,543,591` and
-   `io_uring_descriptor_service.hpp:251,326,361,433,519,554,623`).
+   pass `impl.io_object_data_` by value and store `slot` plus
+   `slot.handler_id()` in the operation (`cancellation_slot_ = slot;
+   cancellation_id_ = slot.handler_id();` at every site).
 
-Deliberately not cleared in `cancel_ops_by_key`: the ops it aborts there
-are, by construction, matches for the callback currently executing the
-emit; destroying that handler from inside its own `operator()` would end
-its lifetime mid-call. Those ops are the documented-misuse case of several
-pending operations sharing one signal (the overview allows a signal/slot
-pair "at most one operation at a time"); in supported use the set is empty
-(the single matching op stays queued for the kernel cancel and is cleared
-in `perform_io`). The by-value callback (point 3) makes even that misuse
-case memory-safe: the emit scans the pooled queue and finds no live match
-once the op has completed.
+`cancel_ops_by_key`'s non-front aborted ops (round-2 review): with two
+queued ops of the same type and distinct signals, cancelling the second
+takes the aborted branch rather than the kernel-cancel branch. Round 1
+left its callback installed, so it kept referencing the service after the
+op completed. It is now withdrawn there (`:484`), while the service is
+alive. When that op is the emitting one, this destroys its handler object
+while its `operator()` is on the stack inside `cancel_ops_by_key`; that
+operator accesses no member after the call returns
+(`io_uring_op_cancellation` in both service headers), and the slot is left
+holding no handler, so a later emit — even after the service is destroyed
+— is a no-op. The front op's callback is not cleared there: it stays
+queued for the kernel cancel and is withdrawn in `perform_io`, at
+`do_cancel_ops` (socket close/cancel/destroy), or at shutdown.
 
 Residual limits, stated honestly: emitting concurrently with completion
 processing on another thread remains governed by ASIO's documented rule
 that emit thread-safety follows the I/O object's member functions (no new
 race is introduced; local TSan does not run on this box). Two operations
-pending at once on one signal remain unsupported as documented upstream;
-the conditional clear compares handler-object addresses, and the
-thread-local cancellation allocator may reuse an address for a same-size
-handler, so that misuse case can still conflate two callbacks — it cannot
-dangle, and sequential reuse (the supported pattern) is exact because
-clearing precedes the handler that re-arms.
+pending at once on one signal remain unsupported as documented upstream
+(the second `emplace` destroys the first's callback), but callback
+identity is now (address, unique id), so the first op's completion cannot
+clear the replacement's callback even when the replacement recycled its
+storage allocation — covered deterministically below. Queue matching in
+`cancel_ops_by_key` still compares handler addresses (pre-existing ASIO
+semantics, unchanged).
 
 ## Test matrix
 
@@ -139,6 +154,21 @@ RED is a clean failure, not a crash:
   (`operation_aborted`) and leaves the slot empty.
 - `descriptorWaitLeavesNoCancellationHandler`: same as the socket case for
   `posix::stream_descriptor` (io_uring descriptor service).
+- `nonFrontCancelledWaitClearsItsSlot` (round 2): two waits queued on one
+  socket with distinct signals; cancelling the second (non-front) posts it
+  aborted — its slot must be empty afterwards, the first wait's slot must
+  still hold its callback, and cancelling the first then also empties its
+  slot.
+- `replacementCallbackSurvivesOldCompletion` (round 2): a second wait
+  replaces the first's callback in the same slot while the first is
+  pending (same handler type, so `emplace` reuses the storage — same
+  address); when the first completes, the replacement's callback must
+  survive, still cancel op 2, and then leave the slot empty.
+- `shutdownDestroysPendingHandler` (round 2): a pending wait's handler
+  owns a `shared_ptr` token observed via `weak_ptr`; destroying the
+  io_context must destroy the outstanding operation and handler (token
+  expired, handler never invoked), leave the outliving signal's slot
+  empty, and a post-shutdown emit must be a no-op.
 
 ## Commands and EXIT codes (all output in the run log folder)
 
@@ -168,6 +198,22 @@ RED is a clean failure, not a crash:
   `docs/qwen-fixes-2026-10/cluster-3213.md:132` and
   `docs/qwen-fixes-2026-10/cluster-new-p15-163.md:110` (identical stack);
   the other 7 AbletonLink tests passed, including this cluster's new one.
+- Round 2 (reviewer points: non-front cancel, shutdown destruction,
+  address-reuse identity): added the three test cases above first — RED
+  against the round-1 code: build `build-1.log EXIT=0`, ctest
+  `test-red-1.log EXIT=8` with exactly the 3 new cases failing
+  (non-front slot still holds handler; replacement callback cleared by
+  old completion; shutdown leaks the pending handler token). After the
+  round-2 fix: `test-green-1.log EXIT=0`. Round-2 mechanical proof:
+  `git diff -- <7 round-2 product files> > fix.patch` EXIT=0;
+  `git apply -R` EXIT=0; rebuild EXIT=0 (`build-redproof.log`); ctest
+  `test-redproof.log EXIT=8` (same 3 failures, round-1 cases still pass);
+  `git apply` EXIT=0; rebuild EXIT=0 (`build-greenproof.log`); ctest
+  `test-greenproof.log EXIT=0`. `zene` rebuild EXIT=0
+  (`build-zene-2.log`; an earlier attempt from `build/tests` failed on the
+  relative path only, `build-zene-1.log EXIT=1`). Family excluding the
+  known-environment `AbletonLinkSessionTest`: 7/7 passed
+  (`test-family-1.log EXIT=0`).
 - Gates: first `feature_check.py` run `EXIT=1` only on
   fork-sources/all-sources-reproduce because the new test file was not yet
   tracked (`git ls-files` derives the lists); after `git add` of the
@@ -194,7 +240,10 @@ from this session's logs:
   (`build-redproof.log`), ctest `test-redproof.log EXIT=8` with the same
   four `has_handler()` failures; `git apply logs/fix.patch` EXIT=0,
   rebuild EXIT=0 (`build-greenproof.log`), ctest
-  `test-greenproof.log EXIT=0`.
+  `test-greenproof.log EXIT=0`. Round 2 proved the same way against the
+  round-1 code (logs `new-p15-86.r2`): reverting only the round-2 product
+  patch → `test-redproof.log EXIT=8` (exactly the 3 new cases failing);
+  re-applying → `test-greenproof.log EXIT=0`.
 - *The test is deterministic: no wall-clock timing, sleeps or races (name
   the seam).* No sleeps, clocks or polling loops. Each operation is made
   certain to complete (a byte is already in the socketpair, or the socket
@@ -203,7 +252,12 @@ from this session's logs:
   (`tests/src/core/AbletonLinkIoUringCancellationTest.cpp`, `runUntil`
   helper). The asserted state is read from the still-alive signal's slot
   (`has_handler()`), so RED is a clean assertion failure, never a
-  timing-dependent crash.
+  timing-dependent crash. The replacement-identity case is deterministic
+  by construction: both waits install the same handler type on the test
+  thread, and `prepare_memory` reuses the destroyed handler's block when
+  the replacement fits — guaranteeing the same-address replacement the
+  identity check must survive. The shutdown case synchronises on
+  destruction order (socket, then io_context in scope exit), not time.
 - *The fix is at the cause and complete: every caller and sibling checked.*
   Cause: the io_uring leaf services installed `io_uring_op_cancellation`
   holding `&impl.io_object_data_` and never withdrew it. Siblings checked
@@ -218,28 +272,30 @@ from this session's logs:
   `start_op` immediates, `do_cancel_ops` (including the first op),
   `post_immediate_completion` overload covering the socket/descriptor
   wrappers' noop and peer-open paths, fork-restarted ops intentionally
-  not cleared (they remain queued), and `shutdown()` draining.
-  `cancel_ops_by_key`'s own aborted-op set is deliberately not cleared
-  mid-emit (it would destroy the executing callback); in supported use
-  that set is empty and the by-value callback keeps even misuse safe —
-  reasoned in "The fix" above. Non-io_uring leaf services share the
+  not cleared (they remain queued), `shutdown()` walking queues in place
+  so abandonment still destroys every op, and (round 2)
+  `cancel_ops_by_key`'s non-front aborted branch withdrawing before
+  posting. Callback identity is (handler address, unique handler id)
+  captured at all 21 sites, so completion cannot clear a replacement
+  handler recycled at the same address. Non-io_uring leaf services share the
   upstream pattern but are outside this finding's scope (listed under
   Other findings).
 - *No collateral damage: old projects/saved data, added limits.*
   No limits or checks were added, no saved-data format, project loading,
   undo or control-command surface changes; the change is confined to
   vendored asio io_uring internals plus `cancellation_slot` gaining one
-  conditional-clear method, and the product build does not enable
-  io_uring at all (no `ASIO_HAS_IO_URING` in the build), so the shipped
-  `zene` binary's runtime paths are untouched except recompiling the one
-  asio-consuming TU against the additive header change. Evidence:
-  `cmake --build build --target zene -j4` EXIT=0
-  (`build-zene-1.log`); the AbletonLink family (the product path that
-  includes these headers) built EXIT=0 and 7 of 8 tests passed, the one
-  failure being the pre-existing sandbox multicast segfault documented in
-  the report (`test-family-2.log`). Nothing new runs on the audio thread
-  and no control commands were added (the snapshot canary is untouched:
-  `feature-check-2.log` all PASS).
+  conditional-clear method plus a monotonic handler id in the handler
+  base, and the product build does not enable io_uring at all (no
+  `ASIO_HAS_IO_URING` in the build), so the shipped `zene` binary's
+  runtime paths are untouched except recompiling the one asio-consuming
+  TU against the additive header change. Evidence (round 2):
+  `cmake --build build --target zene -j4` EXIT=0 (`build-zene-2.log`);
+  the AbletonLink family built EXIT=0 and the 7 tests excluding the
+  known-environment `AbletonLinkSessionTest` all passed
+  (`test-family-1.log EXIT=0`); that session test's sandbox multicast
+  segfault is pre-existing and documented above. Nothing new runs on the
+  audio thread and no control commands were added (the snapshot canary
+  is untouched: gates all PASS, see Commands).
 - *ALREADY-FIXED / FALSE-POSITIVE evidence (if applicable).* Not
   applicable: verdict is FIXED on a REAL bug; the pre-fix evidence is in
   "Verdict: REAL" above.

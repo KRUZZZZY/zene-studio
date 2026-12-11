@@ -242,6 +242,7 @@ public:
         &slot.template emplace<io_uring_op_cancellation>(
             &io_uring_service_, impl.io_object_data_, op_type);
       p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     start_op(impl, op_type, p.p, is_continuation, op_type == -1);
@@ -309,6 +310,7 @@ public:
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
             impl.io_object_data_, io_uring_service::write_op);
       p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -345,6 +347,7 @@ public:
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
             impl.io_object_data_, io_uring_service::write_op);
       p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -419,6 +422,7 @@ public:
         &slot.template emplace<io_uring_op_cancellation>(
             &io_uring_service_, impl.io_object_data_, op_type);
       p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -469,6 +473,7 @@ public:
         &slot.template emplace<io_uring_op_cancellation>(
             &io_uring_service_, impl.io_object_data_, op_type);
       p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -541,6 +546,7 @@ public:
         &slot.template emplace<io_uring_op_cancellation>(
             &io_uring_service_, impl.io_object_data_, op_type);
       p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -589,6 +595,7 @@ public:
         &slot.template emplace<io_uring_op_cancellation>(
             &io_uring_service_, impl.io_object_data_, op_type);
       p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p, "socket",

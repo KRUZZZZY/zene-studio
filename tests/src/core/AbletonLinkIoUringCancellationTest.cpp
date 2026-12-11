@@ -59,6 +59,8 @@
 #undef emit // Qt's empty emit macro would swallow cancellation_signal::emit()
 
 #include <functional>
+#include <memory>
+#include <utility>
 
 #include <sys/socket.h>
 #include <unistd.h>
@@ -108,6 +110,9 @@ private slots:
 	void immediatelyCompletedWaitLeavesNoCancellationHandler();
 	void completedWaitDoesNotClearRearmedCallback();
 	void descriptorWaitLeavesNoCancellationHandler();
+	void nonFrontCancelledWaitClearsItsSlot();
+	void replacementCallbackSurvivesOldCompletion();
+	void shutdownDestroysPendingHandler();
 };
 
 void AbletonLinkIoUringCancellationTest::completedSocketWaitLeavesNoCancellationHandler()
@@ -232,6 +237,133 @@ void AbletonLinkIoUringCancellationTest::descriptorWaitLeavesNoCancellationHandl
 
 	cancellationSignal.emit(asio::cancellation_type::terminal);
 	QCOMPARE(calls, 1);
+}
+
+void AbletonLinkIoUringCancellationTest::nonFrontCancelledWaitClearsItsSlot()
+{
+	asio::io_context context;
+	asio::cancellation_signal firstSignal;
+	asio::cancellation_signal secondSignal;
+
+	int fds[2];
+	QVERIFY(makeSocketPair(fds));
+	Socket socket = socketFromFd(context, fds[0]);
+
+	// Two waits queued on the same socket (same read queue), each with its
+	// own signal. The second sits behind the first, so cancelling it takes
+	// cancel_ops_by_key's non-front branch: it is posted aborted without
+	// ever reaching the kernel.
+	int firstCalls = 0;
+	int secondCalls = 0;
+	asio::error_code secondError;
+	socket.async_wait(Socket::wait_read,
+		asio::bind_cancellation_slot(firstSignal.slot(),
+			[&](const asio::error_code&) { ++firstCalls; }));
+	socket.async_wait(Socket::wait_read,
+		asio::bind_cancellation_slot(secondSignal.slot(),
+			[&](const asio::error_code& ec) {
+				++secondCalls;
+				secondError = ec;
+			}));
+	QVERIFY(firstSignal.slot().has_handler());
+	QVERIFY(secondSignal.slot().has_handler());
+
+	secondSignal.emit(asio::cancellation_type::terminal);
+	QVERIFY(runUntil(context, [&] { return secondCalls > 0; }));
+	QVERIFY(secondError == asio::error::operation_aborted);
+	QVERIFY(firstCalls == 0);
+	QVERIFY2(!secondSignal.slot().has_handler(),
+		"a non-front cancelled wait must invalidate its cancellation callback");
+	QVERIFY2(firstSignal.slot().has_handler(),
+		"cancelling the queued second wait must not clear the first wait's callback");
+
+	firstSignal.emit(asio::cancellation_type::terminal);
+	QVERIFY(runUntil(context, [&] { return firstCalls > 0; }));
+	QVERIFY(!firstSignal.slot().has_handler());
+
+	secondSignal.emit(asio::cancellation_type::terminal);
+	QCOMPARE(secondCalls, 1);
+	::close(fds[1]);
+}
+
+void AbletonLinkIoUringCancellationTest::replacementCallbackSurvivesOldCompletion()
+{
+	asio::io_context context;
+	asio::cancellation_signal cancellationSignal;
+
+	int fds1[2];
+	int fds2[2];
+	QVERIFY(makeSocketPair(fds1));
+	QVERIFY(makeSocketPair(fds2));
+	Socket socket1 = socketFromFd(context, fds1[0]);
+	Socket socket2 = socketFromFd(context, fds2[0]);
+	QVERIFY(::send(fds1[1], "x", 1, 0) == 1);
+
+	// The second wait replaces the first wait's callback in the same slot
+	// while the first is still pending. Both waits install the same
+	// handler type, and slot.emplace reuses the previous handler's storage
+	// when the replacement fits (cancellation_signal.ipp prepare_memory),
+	// so the replacement callback lives at the first callback's address.
+	// Identity must therefore be more than the address.
+	int firstCalls = 0;
+	int secondCalls = 0;
+	asio::error_code secondError;
+	socket1.async_wait(Socket::wait_read,
+		asio::bind_cancellation_slot(cancellationSignal.slot(),
+			[&](const asio::error_code&) { ++firstCalls; }));
+	socket2.async_wait(Socket::wait_read,
+		asio::bind_cancellation_slot(cancellationSignal.slot(),
+			[&](const asio::error_code& ec) {
+				++secondCalls;
+				secondError = ec;
+			}));
+	QVERIFY(cancellationSignal.slot().has_handler());
+
+	QVERIFY(runUntil(context, [&] { return firstCalls > 0; }));
+	QVERIFY(secondCalls == 0);
+	QVERIFY2(cancellationSignal.slot().has_handler(),
+		"completing the replaced wait must not clear its replacement callback");
+
+	cancellationSignal.emit(asio::cancellation_type::terminal);
+	QVERIFY(runUntil(context, [&] { return secondCalls > 0; }));
+	QVERIFY(secondError == asio::error::operation_aborted);
+	QVERIFY(!cancellationSignal.slot().has_handler());
+
+	::close(fds1[1]);
+	::close(fds2[1]);
+}
+
+void AbletonLinkIoUringCancellationTest::shutdownDestroysPendingHandler()
+{
+	asio::cancellation_signal cancellationSignal;
+	std::weak_ptr<int> handlerToken;
+	int calls = 0;
+	{
+		asio::io_context context;
+		int fds[2];
+		QVERIFY(makeSocketPair(fds));
+		Socket socket = socketFromFd(context, fds[0]);
+
+		// Empty socketpair: the wait stays pending. The handler owns the
+		// token; if service shutdown abandons the operation without
+		// destroying it, the handler (and token) leaks.
+		auto token = std::make_shared<int>(42);
+		handlerToken = token;
+		socket.async_wait(Socket::wait_read,
+			asio::bind_cancellation_slot(cancellationSignal.slot(),
+				[token, &calls](const asio::error_code&) { ++calls; }));
+		QVERIFY(cancellationSignal.slot().has_handler());
+		::close(fds[1]);
+	} // socket, then io_context (service shutdown) are destroyed here
+
+	QVERIFY2(handlerToken.expired(),
+		"shutdown must destroy outstanding operations and their handlers");
+	QVERIFY(!cancellationSignal.slot().has_handler());
+	QCOMPARE(calls, 0);
+
+	// The service is gone; emitting the still-live signal must be a no-op.
+	cancellationSignal.emit(asio::cancellation_type::terminal);
+	QCOMPARE(calls, 0);
 }
 
 QTEST_GUILESS_MAIN(AbletonLinkIoUringCancellationTest)

@@ -48,6 +48,11 @@ public:
   // handler had no associated cancellation slot.
   cancellation_slot cancellation_slot_;
 
+  // The identity of the handler installed in the slot above (0 when none).
+  // The handler object's address alone is not enough: a replacement
+  // handler may be installed at the same recycled address.
+  std::size_t cancellation_id_;
+
   // Prepare the operation.
   void prepare(::io_uring_sqe* sqe)
   {
@@ -71,8 +76,10 @@ public:
   {
     if (cancellation_key_)
     {
-      cancellation_slot_.clear_if_handler(cancellation_key_);
+      cancellation_slot_.clear_if_handler(cancellation_key_,
+          cancellation_id_);
       cancellation_key_ = 0;
+      cancellation_id_ = 0;
       cancellation_slot_ = cancellation_slot();
     }
   }
@@ -89,6 +96,7 @@ protected:
       bytes_transferred_(0),
       cancellation_key_(0),
       cancellation_slot_(),
+      cancellation_id_(0),
       prepare_func_(prepare_func),
       perform_func_(perform_func)
   {

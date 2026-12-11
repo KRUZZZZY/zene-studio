@@ -20,6 +20,7 @@
 #include <new>
 #include <utility>
 #include "asio/cancellation_type.hpp"
+#include "asio/detail/atomic_count.hpp"
 #include "asio/detail/cstddef.hpp"
 #include "asio/detail/type_traits.hpp"
 
@@ -29,6 +30,22 @@ namespace asio {
 ASIO_INLINE_NAMESPACE_BEGIN
 namespace detail {
 
+// Returns a process-unique identity for a newly installed cancellation
+// handler. Handler storage is recycled by cancellation_slot::emplace when
+// a replacement fits, so a handler's address alone cannot distinguish it
+// from a replacement installed at the same address; this monotonically
+// increasing id (never 0) can.
+inline std::size_t next_cancellation_handler_id()
+{
+  static atomic_count counter(0);
+#if defined(ASIO_HAS_THREADS)
+  return static_cast<std::size_t>(
+      counter.fetch_add(1, std::memory_order_relaxed) + 1);
+#else // defined(ASIO_HAS_THREADS)
+  return static_cast<std::size_t>(++counter);
+#endif // defined(ASIO_HAS_THREADS)
+}
+
 class cancellation_handler_base
 {
 public:
@@ -36,8 +53,20 @@ public:
   virtual std::pair<void*, std::size_t> destroy() noexcept = 0;
   virtual void* handler_object() noexcept = 0;
 
+  std::size_t handler_id() const noexcept
+  {
+    return id_;
+  }
+
 protected:
+  cancellation_handler_base()
+    : id_(next_cancellation_handler_id())
+  {
+  }
+
   ~cancellation_handler_base() {}
+
+  std::size_t id_;
 };
 
 template <typename Handler>
@@ -194,15 +223,26 @@ public:
    */
   ASIO_DECL void clear();
 
-  /// Clears the slot if it still holds the given handler object.
+  /// Clears the slot if it still holds the given handler.
   /**
-   * Destroys the handler in the slot only when it is the handler object at
-   * @c handler_object (as returned by <tt>emplace</tt>/<tt>assign</tt>). A
-   * newer handler installed in the slot is left untouched. This lets an
+   * Destroys the handler in the slot only when it is the handler identified
+   * by @c handler_object (as returned by <tt>emplace</tt>/<tt>assign</tt>)
+   * together with @c handler_id (as returned by <tt>handler_id()</tt>). A
+   * newer handler installed in the slot is left untouched — including when
+   * the slot recycled the replaced handler's storage, so the newer handler
+   * sits at the same address but carries a different id. This lets an
    * operation withdraw its own cancellation callback on completion without
    * removing a callback since installed for a subsequent operation.
    */
-  ASIO_DECL void clear_if_handler(void* handler_object);
+  ASIO_DECL void clear_if_handler(void* handler_object,
+      std::size_t handler_id);
+
+  /// Returns the identity of the handler currently installed in the slot,
+  /// or 0 if the slot is disconnected or holds no handler.
+  std::size_t handler_id() const noexcept
+  {
+    return (handler_ != 0 && *handler_ != 0) ? (*handler_)->handler_id() : 0;
+  }
 
   /// Returns whether the slot is connected to a signal.
   constexpr bool is_connected() const noexcept
