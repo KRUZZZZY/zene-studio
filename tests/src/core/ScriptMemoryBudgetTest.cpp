@@ -329,6 +329,41 @@ private slots:
 		QCOMPARE(held.live, quint64(64));
 		ScriptMemoryState::allocate(&held, block, 64, 0);
 	}
+
+	//! The state-creation door misreported the same distinction the run door
+	//! was fixed for: when lua_newstate() failed because the SYSTEM refused
+	//! its one small allocation, stateRefusedMessage() still said the state
+	//! could not be created "within the N-byte memory budget" and pointed at
+	//! script.set_memory_budget - advice that cannot help a machine that
+	//! simply could not allocate. A budget refusal keeps the old wording.
+	void aSystemFailureCreatingAStateIsNotReportedAsBudgetExhaustion()
+	{
+		ScriptMemoryState system;
+		system.budget = OneMiB;
+		QVERIFY(ScriptMemoryState::allocate(&system, nullptr, 0, impossibleSize()) == nullptr);
+		QCOMPARE(system.failed, quint64(1));
+		QCOMPARE(system.refused, quint64(0));
+		const QString systemMessage = system.stateRefusedMessage();
+		QVERIFY2(!systemMessage.contains(QStringLiteral("could not create a Lua state within")),
+			qPrintable(systemMessage));
+		QVERIFY2(systemMessage.contains(QStringLiteral("system allocation failure")),
+			qPrintable(systemMessage));
+
+		// The budget wording a client keys on is unchanged when the budget
+		// really refused the allocation lua_newstate() asked for.
+		ScriptMemoryState budgeted;
+		budgeted.budget = 1024;
+		QVERIFY(ScriptMemoryState::allocate(&budgeted, nullptr, 0,
+			static_cast<std::size_t>(OneMiB) + 1) == nullptr);
+		QCOMPARE(budgeted.refused, quint64(1));
+		QCOMPARE(budgeted.failed, quint64(0));
+		const QString budgetMessage = budgeted.stateRefusedMessage();
+		QVERIFY2(budgetMessage.contains(
+				QStringLiteral("could not create a Lua state within the 1024-byte memory budget")),
+			qPrintable(budgetMessage));
+		QVERIFY2(!budgetMessage.contains(QStringLiteral("system allocation failure")),
+			qPrintable(budgetMessage));
+	}
 };
 
 QTEST_GUILESS_MAIN(ScriptMemoryBudgetTest)
