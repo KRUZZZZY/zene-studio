@@ -34,10 +34,13 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLabel>
+#include <QScrollArea>
 #include <QCoreApplication>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTreeWidget>
 
 #include "BrowserSearchView.h"
 #include "ControlRegistry.h"
@@ -55,6 +58,10 @@ namespace
 constexpr int PanelFloor = 220;
 //! Tall enough that the rows have room however many they need.
 constexpr int PanelHeight = 900;
+//! Shorter than the wrapped rows need at the floor width, with the results list below them.
+constexpr int ShortPanelHeight = 500;
+//! The least the results list may be left: its header and a few rows.
+constexpr int MinResultsHeight = 60;
 
 QString rectText(const QRect& rect)
 {
@@ -124,6 +131,64 @@ bool liesWhole(QWidget* content, QWidget* control, QString& why)
 		why = QStringLiteral("%1 is covered at %2 by %3").arg(nameOf(control)).arg(at.center().y())
 			.arg(hit != nullptr ? nameOf(hit) : QStringLiteral("nothing"));
 		return false;
+	}
+	return true;
+}
+
+//! The part of @a control a person can see, in @a content's coordinates: its rectangle cut to the
+//! viewport of the scroll area it sits in (the filter rows scroll in a short pane).
+QRect visibleRect(QWidget* content, QWidget* control)
+{
+	QRect shown(control->mapTo(content, QPoint(0, 0)), control->size());
+	for (auto* area : content->findChildren<QScrollArea*>())
+	{
+		if (!area->isAncestorOf(control)) { continue; }
+		shown &= QRect(area->viewport()->mapTo(content, QPoint(0, 0)), area->viewport()->size());
+	}
+	return shown;
+}
+
+//! No two of @a controls share a visible pixel (a control and its own child may).
+bool noneOverlap(QWidget* content, const QList<QWidget*>& controls, QString& why)
+{
+	for (int a = 0; a < controls.size(); ++a)
+	{
+		for (int b = a + 1; b < controls.size(); ++b)
+		{
+			const QRect first = visibleRect(content, controls.at(a));
+			const QRect second = visibleRect(content, controls.at(b));
+			if (!first.intersects(second)) { continue; }
+			why = QStringLiteral("%1 %2 overlaps %3 %4").arg(nameOf(controls.at(a)), rectText(first),
+				nameOf(controls.at(b)), rectText(second));
+			return false;
+		}
+	}
+	return true;
+}
+
+//! The results list is on screen in @a view with room for a few rows, and the filter rows scroll to each control whole.
+bool resultsAndRowsReachable(BrowserSearchView& view, QWidget* content, QString& why)
+{
+	const QRect shown = visibleRect(content, view.results());
+	if (!view.results()->isVisibleTo(content) || shown.height() < MinResultsHeight)
+	{
+		why = QStringLiteral("the results list is %1 px high in %2: off the pane").arg(shown.height()).arg(rectText(content->rect()));
+		return false;
+	}
+	for (auto* area : content->findChildren<QScrollArea*>())
+	{
+		for (QWidget* control : rowControls(view, content))
+		{
+			if (!area->isAncestorOf(control)) { continue; }
+			area->ensureWidgetVisible(control, 0, 0);
+			const QRect at = visibleRect(content, control);
+			if (at.size() != control->size())
+			{
+				why = QStringLiteral("%1 cannot be scrolled whole into view (%2 of %3x%4)").arg(nameOf(control), rectText(at))
+					.arg(control->width()).arg(control->height());
+				return false;
+			}
+		}
 	}
 	return true;
 }
@@ -217,6 +282,29 @@ private slots:
 		QVERIFY2(metadata->isChecked(), "'Search file metadata' did not take the click at its place in a 280 px panel");
 		QTest::mouseClick(metadata, Qt::LeftButton);
 		QVERIFY(!metadata->isChecked());
+	}
+
+	//! gui-1201: in a short panel the wrapped rows keep every row of their height (the parent may
+	//! not squeeze them, or the buttons draw over the labels under them) AND the results list stays
+	//! on the pane: what does not fit scrolls, it is not pushed off the bottom.
+	void aShortNarrowPanelKeepsTheRowsWholeAndTheResultsReachable()
+	{
+		BrowserSearchView view(nullptr);
+		view.setChromeless(true);
+		QWidget* content = contentOf(view);
+		QVERIFY(content != nullptr);
+		view.resize(PanelFloor, ShortPanelHeight);
+		view.show();
+		content->layout()->activate();
+		QCoreApplication::processEvents();
+		QList<QWidget*> shown = rowControls(view, content);
+		for (QLabel* label : content->findChildren<QLabel*>())
+		{
+			if (label->isVisibleTo(content) && !label->text().isEmpty()) { shown.append(label); }
+		}
+		QString why;
+		QVERIFY2(noneOverlap(content, shown, why), qPrintable(why));
+		QVERIFY2(resultsAndRowsReachable(view, content, why), qPrintable(why));
 	}
 
 	//! A wide view needs no wrapping: the filters share one row as before, and the search field
