@@ -488,8 +488,11 @@ LMMS_EXPORT void registerTelemetryCommands(ControlRegistry& registry);
  *  telemetry.consent via the dynamic property "controlCommand") and that
  *  command's registry handler. SPEC A11: one action, one implementation.
  *
- *  Refuses, typed, in an unattended run (include/UnattendedRun.h): the screen
- *  is modal, and a dialog nobody can answer is a hang, not a consent.
+ *  Refuses, typed, only where no person can answer it: a platform with no
+ *  display ("requires: display", include/UnattendedRun.h). An agent instance
+ *  (--control-socket) on a visible display must open it from the menu - the
+ *  person clicked - while socket callers are refused in the registry
+ *  (`requires: human`) before this handler runs, so consent stays a human act.
  */
 LMMS_EXPORT ControlResult openTelemetryConsentScreen();
 
