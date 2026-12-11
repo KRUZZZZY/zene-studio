@@ -127,6 +127,19 @@ std::vector<f_cnt_t> frozenPassLengths(AudioEngine* audio, Track* track)
 	return lengths;
 }
 
+//! Turns the overload shed on and drives the profiler's smoothed load to 100%+ without rendering: a
+//! one-frame period at 1 MHz has a 1 us budget, so every finished period reads as overloaded. The loop
+//! ends on the load reaching the shed threshold (the bound only stops a broken profiler from hanging).
+void forceCriticalXRuns(AudioEngine* audio)
+{
+	audio->setOverloadSheddingEnabled(true);
+	audio->profiler().startPeriod();
+	for (int i = 0; i < 1000000 && !audio->criticalXRuns(); ++i)
+	{
+		audio->profiler().finishPeriod(1000000, 1);
+	}
+}
+
 double maxMixDifference(const std::vector<SampleFrame>& left, const std::vector<SampleFrame>& right)
 {
 	if (left.size() != right.size()) { return 1.0; }
@@ -549,6 +562,30 @@ private slots:
 		QVERIFY2(difference <= 1.0e-6, qPrintable(QStringLiteral("overlap mix error %1").arg(difference, 0, 'g', 17)));
 		for (SamplePlayHandle* voice : legacy) { voice->audioBusHandle()->removePlayHandle(voice); delete voice; }
 		QTest::qWait(130);
+	}
+
+	//! Cluster new-p15-226: an engine that refuses the acquired voice (overload shed) must release the pass
+	//! latch, so the next block's pass starts instead of the take staying silent until a stop, seek or mute.
+	void rejectedFrozenVoiceReleasesThePassLatch()
+	{
+		AudioEngine* const audio = Engine::audioEngine();
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		SampleTrack* track = nullptr;
+		const QString error = prepareFrozenTake(scratch, 440.0, &track);
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QVERIFY(frozenPassLengths(audio, track).empty());
+
+		forceCriticalXRuns(audio);
+		QVERIFY(audio->criticalXRuns());
+		QVERIFY(!track->play(TimePos(100), audio->framesPerPeriod(), 0, -1));
+		audio->setOverloadSheddingEnabled(false);
+		QVERIFY(!audio->criticalXRuns());
+		// The retry recomputes sourceIn from the current position (150), not the rejected pass's (100).
+		QVERIFY(track->play(TimePos(150), audio->framesPerPeriod(), 0, -1));
+		renderPeriod();
+		QCOMPARE(frozenPassLengths(audio, track).size(), std::size_t{1});
+		audio->removePlayHandlesOfTypes(track, PlayHandle::Type::SamplePlayHandle);
 	}
 
 };
