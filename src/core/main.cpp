@@ -342,8 +342,14 @@ void fileCheck( QString &file )
 
 int usageError(const QString& message)
 {
-	qCritical().noquote() << QString("\n%1.\n\nTry \"%2 --help\" for more information.\n\n")
-				   .arg( message ).arg( qApp->arguments()[0] );
+	// The refusal goes to stderr DIRECTLY, not through qCritical: where the toolchain's Qt
+	// writes its log to the system journal rather than to stderr (stderr is not a console
+	// there), the qCritical is swallowed and the operator is left with a non-zero exit and
+	// no word about the option that caused it - Qt 6.12 on this box printed nothing for
+	// `zene render -o out.wav --channels 9.1`. Every other CLI refusal in this file prints
+	// the same way, and for the same reason.
+	fprintf( stderr, "\n%s.\n\nTry \"%s --help\" for more information.\n\n",
+			message.toUtf8().constData(), qApp->arguments()[0].toUtf8().constData() );
 	return EXIT_FAILURE;
 }
 
