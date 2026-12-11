@@ -22,11 +22,19 @@
 
 #include <QtTest>
 
+#include <QAction>
+#include <QApplication>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QJsonObject>
+#include <QLineEdit>
+#include <QMenu>
+#include <QSpinBox>
 #include <QStringList>
+#include <QTimer>
 
 #include "Clip.h"
 #include "ClipLinks.h"
@@ -85,6 +93,70 @@ QString keysOf(Track* track)
 		}
 	}
 	return keys.join(QLatin1Char(','));
+}
+
+//! The visible popup menu (the clip's QMenu::exec shows it top-level), or nullptr.
+QMenu* visibleMenu()
+{
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		auto* menu = qobject_cast<QMenu*>(widget);
+		if (menu != nullptr && menu->isVisible()) { return menu; }
+	}
+	return nullptr;
+}
+
+//! What the person's right-click -> Transpose -> type-the-interval path did.
+struct MenuTranspose
+{
+	bool menuOpened = false;    //!< the right-click opened the clip's context menu
+	bool itemFound = false;     //!< the menu carries the Transpose item
+	bool dialogAnswered = false;  //!< the Transpose dialog was filled and accepted
+};
+
+//! The person's path (cluster new-p16-113): right-click \a view, trigger the menu's Transpose
+//! item, and type @a semitones into the QInputDialog it opens, then accept. Both the menu and
+//! the dialog run modal event loops, so the driving timers fire inside those loops (the
+//! ClipMuteRepaintTest seam, 0-delay timers, no sleeps). The result is shared because every
+//! timer outlives the stack frames that queued it.
+std::shared_ptr<MenuTranspose> transposeFromTheContextMenu(ClipView* view, int semitones)
+{
+	auto result = std::make_shared<MenuTranspose>();
+	QTimer::singleShot(0, view, [view, semitones, result] {
+		QMenu* menu = visibleMenu();
+		if (menu == nullptr) { return; }
+		result->menuOpened = true;
+		for (QAction* action : menu->actions())
+		{
+			if (action->text() == QStringLiteral("Transpose"))
+			{
+				result->itemFound = true;
+				// The dialog opens inside the item's handler, nested inside this timer
+				// slot: queue its answer so it fires in the dialog's own event loop.
+				QTimer::singleShot(0, view, [view, semitones, result] {
+					auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+					if (dialog == nullptr) { return; }
+					if (auto* spin = dialog->findChild<QSpinBox*>())
+					{
+						spin->setValue(semitones);
+					}
+					else if (auto* field = dialog->findChild<QLineEdit*>())
+					{
+						field->setText(QString::number(semitones));
+					}
+					dialog->accept();
+					result->dialogAnswered = true;
+				});
+				action->trigger();
+				break;
+			}
+		}
+		menu->close();
+	});
+	const QPoint at = view->rect().center();
+	QContextMenuEvent event(QContextMenuEvent::Mouse, at, view->mapToGlobal(at));
+	QCoreApplication::sendEvent(view, &event);
+	return result;
 }
 
 //! window.screenshot of the main window into the caller's directory (or the temp one); true
@@ -217,10 +289,11 @@ private slots:
 		QCOMPARE(keysOf(m_track), QStringLiteral("60"));
 	}
 
-	//! Selecting BOTH linked peers must transpose the group ONCE per link group, not once per
-	//! selected view: transposeClips transposes the first peer, notesChanged() mirrors +1 onto
-	//! the second, then the loop would transpose the second again and mirror +2 back. Dedup to
-	//! one representative per linkId>0 group before the apply loop (cluster new-p16-113).
+	//! Selecting BOTH linked peers and transposing them through the arranger's context-menu
+	//! Transpose must move the group ONCE per link group, not once per selected view:
+	//! transposeClips transposes the first peer, notesChanged() mirrors +1 onto the second,
+	//! then the loop would transpose the second again and mirror +2 back. Dedup to one
+	//! representative per linkId>0 group before the apply loop (cluster new-p16-113).
 	void transposingBothSelectedLinkedPeersTransposesOncePerGroup()
 	{
 		auto* peerTrack = Track::create(Track::Type::Instrument, Engine::getSong());
@@ -242,8 +315,21 @@ private slots:
 		QCOMPARE(keysOf(m_track), QStringLiteral("60"));
 		QCOMPARE(keysOf(peerTrack), QStringLiteral("60"));
 
+		// The person's path: select BOTH peers in the arranger, right-click the first one,
+		// choose Transpose from its context menu and type one semitone into the dialog
+		// (transposeSelection -> getClickedClips -> transposeClips).
+		m_editor->selectAllClips(false);
+		viewA->setSelected(true);
+		viewB->setSelected(true);
+		QCoreApplication::processEvents();
+		QVERIFY2(viewA->isSelected() && viewB->isSelected(), "both linked peers must be selected");
+		QCOMPARE(viewA->getClickedClips().size(), 2);
+
 		const int undoBefore = Engine::projectJournal()->undoDepth();
-		MidiClipView::transposeClips(QVector<ClipView*>{viewA, viewB}, 1);
+		const std::shared_ptr<MenuTranspose> gesture = transposeFromTheContextMenu(viewA, 1);
+		QVERIFY2(gesture->menuOpened, "the right-click opened no context menu");
+		QVERIFY2(gesture->itemFound, "the clip's context menu has no Transpose item");
+		QVERIFY2(gesture->dialogAnswered, "the Transpose dialog was not answered");
 		QCoreApplication::processEvents();
 		QCOMPARE(keysOf(m_track), QStringLiteral("61"));
 		QCOMPARE(keysOf(peerTrack), QStringLiteral("61"));
