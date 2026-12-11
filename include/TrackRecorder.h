@@ -73,6 +73,14 @@ public:
 #ifdef LMMS_TESTING
 	//! Inject one portable writer-start failure for lifecycle regression tests.
 	static void failNextWriterThreadStartForTesting() noexcept;
+	//! Holds every writer loop at its gate until released: the deterministic
+	//! "stalled writer" the two-track harness needs to prove the producer
+	//! cannot burst past the ring while the writers are stopped. One-shot per
+	//! arm: the gate is armed by this call and disarms itself on release.
+	static void pauseWritersForTesting() noexcept;
+	static void releaseWritersForTesting() noexcept;
+	//! writerLoop() parks here while the gate above is held (test only).
+	static void parkWhileWritersHeldForTesting();
 #endif
 
 	TrackRecorder();

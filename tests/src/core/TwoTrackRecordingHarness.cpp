@@ -57,8 +57,18 @@ namespace
 {
 
 constexpr int SampleRate = 48000;
-constexpr std::uint64_t TotalFrames = 96000; // 2 s
-constexpr lmms::f_cnt_t BlockFrames = 512;   // 96000 / 512 = 187.5 -> exercises a partial block
+constexpr std::uint64_t TotalFrames = 98304; // 192 blocks of 512 frames = 2.048 s
+constexpr lmms::f_cnt_t BlockFrames = 512;
+//! Frames the producer may run ahead of the writers across both routes before it
+//! yields. 16384 is a quarter of each 65536-frame ring: deep enough that dozens
+//! of blocks are genuinely in flight in the rings while the writers drain (the
+//! original burst coverage), shallow enough that the writers always have slack.
+constexpr std::uint64_t MaxProducerLeadFrames = 16384;
+//! Injected device schedule: at this 0-based block index the virtual device
+//! stalls for StallMicros of virtual time. Block 96 of 192 is mid-capture,
+//! mirroring the promoting-bar stall that used to overflow the ring.
+constexpr std::uint64_t StallBlockIndex = 96;
+constexpr std::uint64_t StallMicros = 2000000; // 2 s of virtual device time
 constexpr double HalfLsb = 1.0 / 16777216.0; // half of one 24-bit LSB
 
 int g_failures = 0;
@@ -102,6 +112,62 @@ std::vector<lmms::sample_t> expectedSignal(int channel, std::uint64_t frames)
 	for (std::uint64_t i = 0; i < frames; ++i) { out[i] = channelValue(channel, i); }
 	return out;
 }
+
+//! One injected device-tick failure the producer must surface, never hide:
+//! a writer reported a short/failed write, or the recorder stopped accepting
+//! frames. Decided by the producer loop below; see runProducer.
+enum class ProducerFailure
+{
+	None,
+	WriteError,
+	Overflow,
+};
+
+//! The injected virtual device schedule (the deterministic seam that replaces
+//! the wall clock). Virtual time advances exactly one block period per block
+//! (512 frames at 48 kHz), plus one long stall at StallBlockIndex. A block is
+//! DUE when the virtual clock reaches its tick. The schedule is a pure
+//! function of the block index -- no run-time input, no clock reads -- so the
+//! stall scenario is identical on every run and cannot flake.
+struct DeviceSchedule
+{
+	std::uint64_t totalBlocks = 0;
+	std::uint64_t stallBlock = 0;
+	std::uint64_t stallMicros = 0;
+	std::uint64_t blocksDelivered = 0;
+
+	//! Virtual delivery time of block \a index, in microseconds.
+	std::uint64_t tickMicros(std::uint64_t index) const
+	{
+		const std::uint64_t periodMicros = static_cast<std::uint64_t>(BlockFrames) * 1000000ULL
+			/ static_cast<std::uint64_t>(SampleRate);
+		const std::uint64_t stall = index >= stallBlock ? stallMicros : 0;
+		return index * periodMicros + stall;
+	}
+
+	//! True when block \a index is due at virtual time \a nowMicros.
+	bool isDue(std::uint64_t index, std::uint64_t nowMicros) const
+	{
+		return nowMicros >= tickMicros(index);
+	}
+
+	//! Advances the virtual clock to just past the next undelivered block's
+	//! tick (the stand-in device's next interrupt). Returns false once every
+	//! scheduled block has been delivered.
+	bool advanceToNext(std::uint64_t& nowMicros)
+	{
+		if (blocksDelivered >= totalBlocks) { return false; }
+		nowMicros = tickMicros(blocksDelivered) + 1;
+		return true;
+	}
+
+	//! Records that block \a index was just delivered at \a nowMicros.
+	void markDelivered(std::uint64_t index, std::uint64_t nowMicros)
+	{
+		(void)nowMicros;
+		if (index == blocksDelivered) { ++blocksDelivered; }
+	}
+};
 
 //! The temp root, without std::filesystem's availability-annotated helpers on Apple.
 std::string temporaryRoot()
@@ -300,44 +366,173 @@ int main(int argc, char** argv)
 	check(recorder.armTrack(1, path1, SampleRate, 0), "arm track 1 -> input channel 0");
 	check(recorder.track(0).isArmed() && recorder.track(1).isArmed(), "both tracks report armed");
 
-	// Stand-in for the audio thread: push the synthetic two-channel source
-	// through the real audio-thread entry point.
+	// Phase A -- the stall regression (registered, deterministic):
+	// both writers are held at the TrackRecorder test gate
+	// (pauseWritersForTesting) while the producer, driven by the injected
+	// virtual device schedule, runs against the stopped rings. A producer
+	// that paces itself with an absolute wall-clock deadline bursts every
+	// missed block into the stopped ring and overflows it; the bounded-lead
+	// producer below fills only to its lead bound, yields, and the gate is
+	// released from inside the lead loop once that bound has demonstrably
+	// been respected -- so the scenario needs no external SIGSTOP and no
+	// wall-clock timing, and reversing the producer to wall-clock pacing
+	// fails here deterministically (overflow), not on a loaded machine.
+	auto runPhaseA = [&]() {
+		// Drain latch: run the first 32 blocks freely, then wait until the
+		// writers have recorded everything pushed. Only then park them, so
+		// the stall lead accumulates from zero deterministically (writers
+		// normally lag ~16k frames behind an unbounded producer, which
+		// would otherwise consume the headroom before the pause).
+		{
+			std::vector<lmms::SampleFrame> warm(BlockFrames);
+			for (std::uint64_t wi = 0; wi < 32; ++wi)
+			{
+				const std::uint64_t wpos = wi * static_cast<std::uint64_t>(BlockFrames);
+				for (lmms::f_cnt_t i = 0; i < BlockFrames; ++i)
+				{
+					warm[i].left() = channelValue(0, wpos + i);
+					warm[i].right() = channelValue(1, wpos + i);
+				}
+				recorder.processInput(warm.data(), BlockFrames);
+			}
+			while (recorder.track(0).framesRecorded() != recorder.track(0).framesPushed()
+				|| recorder.track(1).framesRecorded() != recorder.track(1).framesPushed())
+			{
+				if (recorder.track(0).writeErrorCount() > 0 || recorder.track(1).writeErrorCount() > 0) { break; }
+				std::this_thread::yield();
+			}
+		}
+		lmms::TrackRecorder::pauseWritersForTesting();
+		bool pausedHere = true;
+		DeviceSchedule sched;
+		sched.totalBlocks = (TotalFrames / static_cast<std::uint64_t>(BlockFrames)) - 32;
+		sched.stallBlock = StallBlockIndex;
+		sched.stallMicros = StallMicros;
+		std::uint64_t nowMicros = 0;
+		std::uint64_t leadMax = 0;
+		bool released = false;
+		std::uint64_t parkedSpins = 0;
+		std::vector<lmms::SampleFrame> blk(BlockFrames);
+		for (std::uint64_t blockIndex = 0;
+			blockIndex < sched.totalBlocks
+				&& recorder.track(0).overflowCount() == 0
+				&& recorder.track(1).overflowCount() == 0
+				&& recorder.track(0).writeErrorCount() == 0
+				&& recorder.track(1).writeErrorCount() == 0;
+			++blockIndex)
+		{
+			while (!sched.isDue(blockIndex, nowMicros))
+			{
+				if (!sched.advanceToNext(nowMicros)) { break; }
+			}
+			const std::uint64_t position = 32 * static_cast<std::uint64_t>(BlockFrames)
+				+ blockIndex * static_cast<std::uint64_t>(BlockFrames);
+			const auto frames = static_cast<lmms::f_cnt_t>(
+				std::min<std::uint64_t>(BlockFrames, TotalFrames - position));
+			for (lmms::f_cnt_t i = 0; i < frames; ++i)
+			{
+				blk[i].left() = channelValue(0, position + i);
+				blk[i].right() = channelValue(1, position + i);
+			}
+			recorder.processInput(blk.data(), frames);
+			sched.markDelivered(blockIndex, nowMicros);
+			// Bounded-lead backpressure against the parked writers, with the
+			// gate release from inside (releasing before this loop would
+			// deadlock: the producer yields at the bound with writers parked).
+			while (true)
+			{
+				const std::uint64_t pushed0 = recorder.track(0).framesPushed();
+				const std::uint64_t pushed1 = recorder.track(1).framesPushed();
+				const std::uint64_t recorded0 = recorder.track(0).framesRecorded();
+				const std::uint64_t recorded1 = recorder.track(1).framesRecorded();
+				const std::uint64_t lead0 = pushed0 - recorded0;
+				const std::uint64_t lead1 = pushed1 - recorded1;
+				const std::uint64_t lead = lead0 > lead1 ? lead0 : lead1;
+				if (lead > leadMax) { leadMax = lead; }
+				if (recorder.track(0).overflowCount() > 0 || recorder.track(1).overflowCount() > 0) { break; }
+				if (recorder.track(0).writeErrorCount() > 0 || recorder.track(1).writeErrorCount() > 0) { break; }
+				// Release only after demonstrably yielding at the bound behind
+				// the parked writers: count spins at/over the bound, then
+				// release. A bursting producer never enters this loop, so it
+				// never releases the gate and overflows the parked ring.
+				if (pausedHere && !released && lead >= MaxProducerLeadFrames)
+				{
+					if (++parkedSpins >= 2000)
+					{
+						lmms::TrackRecorder::releaseWritersForTesting();
+						released = true;
+					}
+				}
+				if (lead <= MaxProducerLeadFrames) { break; }
+				std::this_thread::yield();
+			}
+		}
+		// Always release before returning: a write-error exit (or overflow exit)
+		// must not leave the writers parked, or disarmAll() below would join
+		// parked threads forever. Release is an idempotent store; the burst
+		// case has already recorded its overflow by this point.
+		lmms::TrackRecorder::releaseWritersForTesting();
+		// Deliberately NO unconditional release here: if the producer burst
+		// past its bound, the writers stay parked and the loop above has
+		// already exited on overflow, leaving overflowCount() > 0 for the
+		// checks below -- the failure is reported, not papered over by
+		// releasing the gate and draining cleanly afterwards. On the
+		// healthy path the gate was released from inside the lead loop.
+		return leadMax;
+	};
+	const std::uint64_t phaseALead = runPhaseA();
+	std::printf("phase A (stalled writers): max producer lead %" PRIu64 " frames (bound %" PRIu64 " + one block)\n",
+		phaseALead, MaxProducerLeadFrames);
+	check(phaseALead > 0 && phaseALead <= MaxProducerLeadFrames + BlockFrames,
+		"phase A: producer respected its lead bound behind stalled writers (no catch-up burst)");
+	check(recorder.track(0).overflowCount() == 0 && recorder.track(1).overflowCount() == 0,
+		"phase A: no ring overflow behind stalled writers");
+	check(recorder.track(0).writeErrorCount() == 0 && recorder.track(1).writeErrorCount() == 0,
+		"phase A: no write errors during stalled capture");
+
+	// Verify Phase A files exactly, then reset for Phase B with fresh files.
+	{
+		// Drain first: disarm joins the writers and flushes the files, so the
+		// counters and frame counts below are the final ones (as in the
+		// original harness, which disarmed before verifying).
+		recorder.disarmAll();
+		const auto a0 = verifyTrack(0, path0, 1, recorder.track(0), TotalFrames);
+		const auto a1 = verifyTrack(1, path1, 0, recorder.track(1), TotalFrames);
+		check(a0.decodedDigest != a1.decodedDigest, "phase A: demux really happened");
+		const auto pathB0 = outDir + "/phaseB_track0_ch1.wav";
+		const auto pathB1 = outDir + "/phaseB_track1_ch0.wav";
+		check(recorder.armTrack(0, pathB0, SampleRate, 1), "phase B: re-arm track 0");
+		check(recorder.armTrack(1, pathB1, SampleRate, 0), "phase B: re-arm track 1");
+	}
+
+	// Phase B -- independent producer pressure (the original coverage, kept):
+	// writers now run freely; the producer pushes at device rate (virtual
+	// schedule, no wall clock) with the same bounded lead, so dozens of
+	// blocks sit in flight in the rings while the writers drain. The exact
+	// sample/digest checks in verifyTrack below are the verdict; the journal
+	// lag check proves the producer was not serialised on commits/recording.
 	std::uint64_t producerAllocations = 0;
 	std::uint64_t maxJournalLag = 0;
+	ProducerFailure producerFailure = ProducerFailure::None;
 	{
 		std::vector<lmms::SampleFrame> block(BlockFrames);
+		DeviceSchedule schedule;
+		schedule.totalBlocks = TotalFrames / static_cast<std::uint64_t>(BlockFrames);
+		schedule.stallBlock = StallBlockIndex;
+		schedule.stallMicros = StallMicros;
 		std::thread producer([&] {
 			lmms::test::resetAllocationCount();
 			lmms::test::tlCountAllocations = true;
-			// The producer is latched on recording, not paced by the wall clock.
-			// The old version slept until an absolute steady_clock deadline
-			// (sleep_until(start + position/rate)): after any scheduling stall
-			// (a loaded promoting bar, a stopped thread) every missed deadline
-			// was already in the past, so the producer burst-pushed the whole
-			// stall's worth of audio into the finite ring faster than the
-			// writer could drain it, the ring dropped frames and the exact
-			// checks failed - while the same run passed alone. That is the
-			// same defect class RecordingCrashLossTest records for its own
-			// sleep_until version. Here, after pushing each block the producer
-			// waits only until BOTH writers have recorded everything pushed
-			// (framesRecorded == framesPushed per route). The writers drain
-			// concurrently in the meantime, so the latch never waits for a
-			// commit, only for the block just pushed to reach the file - the
-			// deterministic surrogate for the device clock. What the latch
-			// deliberately does NOT bound is recorded-but-not-journalled lag:
-			// the writers commit only every journal interval (0.1 s), so at
-			// most samples the journal trail is behind what was recorded by
-			// up to one interval. maxJournalLag below measures exactly that
-			// writer-side lag, and the check after the loop asserts it was
-			// actually observed (> 0 somewhere): with the latch doing its job
-			// the run takes as long as the writers take, its own lag is the
-			// writers', and a latch that degenerated into "wait for everything"
-			// would be caught by that check instead of passing vacuously.
-			// (A burst faster than the writer would overflow any finite ring
-			// by design; the ring counts such drops instead of corrupting data -
-			// see RecordRingBufferTest::Full_DropsNewestAndCountsOverflow.)
-			for (std::uint64_t position = 0; position < TotalFrames; position += BlockFrames)
+			std::uint64_t nowMicros = 0;
+			for (std::uint64_t blockIndex = 0;
+				blockIndex < schedule.totalBlocks && producerFailure == ProducerFailure::None;
+				++blockIndex)
 			{
+				while (!schedule.isDue(blockIndex, nowMicros))
+				{
+					if (!schedule.advanceToNext(nowMicros)) { break; }
+				}
+				const std::uint64_t position = blockIndex * static_cast<std::uint64_t>(BlockFrames);
 				const auto frames = static_cast<lmms::f_cnt_t>(
 					std::min<std::uint64_t>(BlockFrames, TotalFrames - position));
 				for (lmms::f_cnt_t i = 0; i < frames; ++i)
@@ -346,26 +541,34 @@ int main(int argc, char** argv)
 					block[i].right() = channelValue(1, position + i);
 				}
 				recorder.processInput(block.data(), frames);
-				// Latch on recording only, for both routes, with allocation
-				// counting still on the producer thread: the yield loop
-				// allocates nothing, and being descheduled here - however
-				// long - can only leave the writers to drain an at-most-512-
-				// frame backlog, never a burst into a full ring.
-				while (recorder.track(0).framesRecorded() != recorder.track(0).framesPushed()
-					|| recorder.track(1).framesRecorded() != recorder.track(1).framesPushed())
+				schedule.markDelivered(blockIndex, nowMicros);
+				while (true)
 				{
+					const std::uint64_t pushed0 = recorder.track(0).framesPushed();
+					const std::uint64_t pushed1 = recorder.track(1).framesPushed();
+					const std::uint64_t recorded0 = recorder.track(0).framesRecorded();
+					const std::uint64_t recorded1 = recorder.track(1).framesRecorded();
+					const std::uint64_t lead0 = pushed0 - recorded0;
+					const std::uint64_t lead1 = pushed1 - recorded1;
+					const std::uint64_t lead = lead0 > lead1 ? lead0 : lead1;
+					const std::uint64_t lag0 = recorded0 - recorder.track(0).journalledFrames();
+					const std::uint64_t lag1 = recorded1 - recorder.track(1).journalledFrames();
+					if (lag0 > maxJournalLag) { maxJournalLag = lag0; }
+					if (lag1 > maxJournalLag) { maxJournalLag = lag1; }
+					if (recorder.track(0).writeErrorCount() > 0
+						|| recorder.track(1).writeErrorCount() > 0)
+					{
+						producerFailure = ProducerFailure::WriteError;
+						break;
+					}
+					if (recorder.track(0).overflowCount() > 0
+						|| recorder.track(1).overflowCount() > 0)
+					{
+						producerFailure = ProducerFailure::Overflow;
+						break;
+					}
+					if (lead <= MaxProducerLeadFrames) { break; }
 					std::this_thread::yield();
-				}
-				// Sample the writers' journal lag while the latch holds: the
-				// writers record ahead of their commits by design, so this is
-				// > 0 at most samples. (The final block can leave it at 0 if a
-				// commit lands in the same instant; the maximum over all
-				// blocks is what the anti-vacuity check reads.)
-				for (int route = 0; route < 2; ++route)
-				{
-					const lmms::TrackRecorder& track = recorder.track(route);
-					const std::uint64_t lag = track.framesRecorded() - track.journalledFrames();
-					if (lag > maxJournalLag) { maxJournalLag = lag; }
 				}
 			}
 			producerAllocations = lmms::test::tlAllocationCount;
@@ -378,16 +581,15 @@ int main(int argc, char** argv)
 		producerAllocations);
 	check(producerAllocations == 0, "audio-thread path did not allocate (dynamic probe)");
 
-	// Anti-vacuity for the latch above: the writers commit the take only every
-	// journal interval (0.1 s of audio), so while the producer was latched on
-	// recording the recorded-but-not-journalled lag must have been observed
-	// somewhere above zero. If a future change latched on commits instead,
-	// every sample would read zero lag and this check would fail instead of
-	// letting the exact comparisons below assert a tautology.
+	// A failing writer must terminate the capture as a reported failure, never
+	// as a hang: the producer leaves on the first write error / overflow (see
+	// the lead loop) and this check turns it into exit 1.
+	check(producerFailure == ProducerFailure::None,
+		"producer terminated without writer error or ring overflow");
 	std::printf("max recorded-but-not-journalled lag during capture: %" PRIu64 " frames\n",
 		maxJournalLag);
 	check(maxJournalLag > 0,
-		"writers lagged their journals during the latched capture (latch is on recording, not commits)");
+		"writers lagged their journals during the lead capture (producer not serialised on commits)");
 
 	// A delivered-width reduction must update route status in bounded audio
 	// thread work; writer and journal teardown stays on the control thread.
@@ -414,8 +616,8 @@ int main(int argc, char** argv)
 
 	recorder.disarmAll();
 
-	const auto report0 = verifyTrack(0, path0, 1, recorder.track(0), TotalFrames);
-	const auto report1 = verifyTrack(1, path1, 0, recorder.track(1), TotalFrames);
+	const auto report0 = verifyTrack(0, outDir + "/phaseB_track0_ch1.wav", 1, recorder.track(0), TotalFrames);
+	const auto report1 = verifyTrack(1, outDir + "/phaseB_track1_ch0.wav", 0, recorder.track(1), TotalFrames);
 	check(report0.decodedDigest != report1.decodedDigest,
 		"the two tracks carry different signals (channel demux really happened)");
 

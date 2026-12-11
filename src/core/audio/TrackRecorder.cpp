@@ -48,6 +48,11 @@ namespace
 {
 
 std::atomic<bool> s_failNextWriterThreadStart{false};
+//! Test-only writer gate (LMMS_TESTING): when set, writerLoop() parks before
+//! reading the ring. Release clears it, so a stalled writer is a latch the
+//! test controls exactly -- the deterministic stand-in for a stopped disk
+//! writer, with no process signals and no wall-clock waits.
+std::atomic<bool> s_pauseWriters{false};
 
 }
 
@@ -55,7 +60,25 @@ void TrackRecorder::failNextWriterThreadStartForTesting() noexcept
 {
 	s_failNextWriterThreadStart.store(true, std::memory_order_release);
 }
-#endif
+
+void TrackRecorder::pauseWritersForTesting() noexcept
+{
+	s_pauseWriters.store(true, std::memory_order_release);
+}
+
+void TrackRecorder::releaseWritersForTesting() noexcept
+{
+	s_pauseWriters.store(false, std::memory_order_release);
+}
+
+void TrackRecorder::parkWhileWritersHeldForTesting()
+{
+	while (s_pauseWriters.load(std::memory_order_acquire))
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+}
+#endif // LMMS_TESTING
 
 static_assert(TrackRecorder::WriteBatchFrames == recordingjournal::WriterBatchFrames,
 	"the journal's loss bound names the writer batch");
@@ -400,6 +423,13 @@ void TrackRecorder::writerLoop()
 
 	while (!m_stopRequested.load(std::memory_order_acquire) || m_ring->available() > 0)
 	{
+#ifdef LMMS_TESTING
+		// Test-only gate (see pauseWritersForTesting): park here while the
+		// harness holds the writers, so the ring fills exactly as it would
+		// behind a stalled disk writer. The audio thread is unaffected --
+		// it only ever writes the ring, never waits on this.
+		parkWhileWritersHeldForTesting();
+#endif
 		const auto frames = m_ring->read(m_writeScratch.data(), m_writeScratch.size());
 		if (frames == 0)
 		{
