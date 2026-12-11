@@ -332,11 +332,15 @@ inline bool checkLockable(VcaGroup* group, const control::ClipRef& anchor, Contr
 }
 
 /*! Preflight a locked MOVE (\p delta applied to the anchor and every member clip in the span):
- *  true when every planned destination stays at or after tick 0, else false with a typed Refused
- *  naming the member whose clip would cross the song start. The anchor's own destination is
- *  schema-bounded by the caller, but a peer starting before the anchor is not, and
- *  moveLockedClip's clamp would silently park a below-zero destination at tick 0, breaking the
- *  lock's offset. vca.edit_trim preflights its edges the same way (ControlCommandsVcaEditMore.cpp).
+ *  true when every planned destination stays inside [0, tick_t::max()], else false with a typed
+ *  Refused naming the member whose clip would leave the song range. The anchor's own destination
+ *  is schema-bounded by the caller, but a peer is not: a peer before the anchor can be pushed
+ *  before tick 0, and a peer near tick_t's top (the shape a loaded project can carry - both loaders
+ *  guard only the sign) can be pushed past it. Either way moveLockedClip's clamp would silently
+ *  park the clip at the boundary, breaking the lock's offset while reporting success, so the whole
+ *  lock refuses before anything is written - the same whole-lock preflight vca.edit_trim does for
+ *  its edges (ControlCommandsVcaEditMore.cpp) and clip.move for its own destination end
+ *  (ControlCommandsClip.cpp).
  */
 inline bool checkMoveDestinations(VcaGroup* group, const control::ClipRef& anchor, tick_t from,
 	tick_t spanEnd, tick_t delta, tick_t to, ControlResult* error)
@@ -358,6 +362,15 @@ inline bool checkMoveDestinations(VcaGroup* group, const control::ClipRef& ancho
 				*error = ControlResult::failure(ControlErrorKind::Refused,
 					QStringLiteral("moving %1 to %2 would put %3's clip at %4, before the song "
 						"start - so the locked move is refused and nothing moved")
+						.arg(control::trackIdOf(anchor.track), QString::number(to),
+							control::trackIdOf(member), QString::number(destination)));
+				return false;
+			}
+			if (destination > static_cast<qint64>(std::numeric_limits<tick_t>::max()))
+			{
+				*error = ControlResult::failure(ControlErrorKind::Refused,
+					QStringLiteral("moving %1 to %2 would put %3's clip at %4, past the largest tick "
+						"- so the locked move is refused and nothing moved")
 						.arg(control::trackIdOf(anchor.track), QString::number(to),
 							control::trackIdOf(member), QString::number(destination)));
 				return false;

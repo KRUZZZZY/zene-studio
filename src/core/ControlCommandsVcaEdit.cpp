@@ -201,7 +201,8 @@ void registerVcaEditMove(ControlRegistry& registry)
 		"a member with nothing there is reported in unlocked_tracks, and a member whose track is "
 		"gone in skipped_tracks. Refused, typed, when the group's phase lock is off, when the "
 		"anchor's track is not in the edit set, when the set has fewer than two live tracks, or "
-		"when the delta would push any locked clip before the song start (nothing then moves). "
+		"when the delta would push any locked clip outside the song range - before the song start "
+		"or past the largest tick (nothing then moves). "
 		"One control.undo returns every moved clip. Reversible through the ProjectJournal (a "
 		"composite Clip checkpoint covering every clip the lock moved).");
 	cmd.argsSchema = control::objectSchema({
