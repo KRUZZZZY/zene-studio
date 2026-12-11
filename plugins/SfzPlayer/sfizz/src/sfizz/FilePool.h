@@ -133,6 +133,7 @@ public:
     }
     FileDataHolder& operator=(FileDataHolder&& other)
     {
+        reset();
         this->data = other.data;
         other.data = nullptr;
         return *this;
