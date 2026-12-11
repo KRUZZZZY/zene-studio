@@ -22,12 +22,13 @@ Usage (driven by the ctest; the file protocol exists so the test can order
 "the engine attached" BEFORE "the controller plays"):
 
     midi_reconnect_probe.py --name CNAME --port PNAME --ready-file F
-                           [--burst-file F] [--hold-ms MS]
+                           [--burst-file F] [--rename-file F] [--hold-ms MS]
 
   * <ready-file> receives "<client id> <port id>" once the port exists;
   * <burst-file>, when the caller writes "go:<n>[:<velocity>]" into it, is
     answered by sending n note-on events at that velocity (the caller's
     per-burst stamp) to SUBSCRIBERS and then writing "done:<n>:<velocity>";
+  * <rename-file> accepts a new client name and is answered with "done";
   * the process runs until it is KILLED (the test kills it by explicit PID -
     that is the device being unplugged), or until --hold-ms elapses.
 
@@ -148,6 +149,11 @@ class Probe:
             if drained < 0:
                 raise RuntimeError("snd_seq_drain_output failed (rc %d)" % drained)
 
+    def rename(self, name):
+        result = self.lib.snd_seq_set_client_name(self.handle, name.encode("utf-8"))
+        if result < 0:
+            raise RuntimeError("cannot rename the probe client (rc %d)" % result)
+
 
 def write_text(path, text):
     with open(path, "w") as handle:
@@ -162,21 +168,36 @@ def read_text(path):
         return None
 
 
-def serve(probe, burst_file, hold_seconds):
+def serve_rename(probe, rename_file):
+    """Promote a replug candidate once, answering "done" for the caller."""
+    rename = read_text(rename_file) if rename_file else None
+    if rename and rename != "done":
+        probe.rename(rename)
+        write_text(rename_file, "done")
+
+
+def serve_burst(probe, burst_file, answered):
+    """Send one stamped burst when asked; return the new answered marker."""
+    request = read_text(burst_file) if burst_file else None
+    if request and request.startswith("go:") and request != answered:
+        # "go:<count>[:<velocity>]" - the velocity stamp is optional
+        # for older callers and defaults to 100.
+        parts = request[3:].split(":")
+        count = int(parts[0])
+        velocity = int(parts[1]) if len(parts) > 1 else 100
+        probe.send_notes(count, velocity)
+        answered = "done:%d:%d" % (count, velocity)
+        write_text(burst_file, answered)
+    return answered
+
+
+def serve(probe, burst_file, hold_seconds, rename_file=None):
     """Answer burst requests until killed or until the hold budget expires."""
     deadline = None if hold_seconds <= 0 else time.time() + hold_seconds
     answered = None
     while deadline is None or time.time() < deadline:
-        request = read_text(burst_file) if burst_file else None
-        if request and request.startswith("go:") and request != answered:
-            # "go:<count>[:<velocity>]" - the velocity stamp is optional
-            # for older callers and defaults to 100.
-            parts = request[3:].split(":")
-            count = int(parts[0])
-            velocity = int(parts[1]) if len(parts) > 1 else 100
-            probe.send_notes(count, velocity)
-            answered = "done:%d:%d" % (count, velocity)
-            write_text(burst_file, answered)
+        serve_rename(probe, rename_file)
+        answered = serve_burst(probe, burst_file, answered)
         time.sleep(POLL_SECONDS)
 
 
@@ -186,6 +207,7 @@ def main(argv):
     parser.add_argument("--port", default="controller", help="the port name")
     parser.add_argument("--ready-file", required=True)
     parser.add_argument("--burst-file")
+    parser.add_argument("--rename-file")
     parser.add_argument("--hold-ms", type=int, default=0,
                         help="0 (the default) means: run until killed")
     args = parser.parse_args(argv)
@@ -198,7 +220,7 @@ def main(argv):
     write_text(args.ready_file, "%d %d" % (probe.client, probe.port))
     print("PROBE client=%d port=%d name=%r port_name=%r"
           % (probe.client, probe.port, args.name, args.port), flush=True)
-    serve(probe, args.burst_file, args.hold_ms / 1000.0)
+    serve(probe, args.burst_file, args.hold_ms / 1000.0, args.rename_file)
     return 0
 
 
