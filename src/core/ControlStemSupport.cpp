@@ -142,22 +142,24 @@ public:
 
 	const QString& backend() const { return m_backend; }
 
-	/*! True when the backend can run right now. A SUCCESSFUL probe is
-	 *  remembered; a failing one is re-run on every call, so a model that
-	 *  appears on disk between two calls is seen (and a caller polling
-	 *  `stem.get_state` while the model is absent pays one interpreter probe,
-	 *  which is the price of not caching a lie).
+	/*! True when the backend can run right now. The probe is re-run on EVERY
+	 *  call: its inputs (the model file, the interpreter, the CLI script) can
+	 *  all change under a long-lived process, and a cached success would keep
+	 *  reporting `available: true` after the model disappeared - beside a
+	 *  fresh `model_present: false` - while `stem.job_start` skipped the
+	 *  availability gate. The probe is also cheap: model presence is a stat,
+	 *  and interpreter discovery is itself cached (and key-invalidated) by
+	 *  the external backend, so a caller polling `stem.get_state` pays
+	 *  filesystem stats, not a process spawn per call.
 	 */
 	bool available(QString* error)
 	{
-		if (m_available) { return true; }
 		QString local;
 		if (!probe(&local))
 		{
 			if (error != nullptr) { *error = local; }
 			return false;
 		}
-		m_available = true;
 		return true;
 	}
 
@@ -486,7 +488,6 @@ private:
 	StemJobManager m_manager;
 	QHash<int, JobRecord> m_jobs;
 	QString m_backend;
-	bool m_available = false;
 };
 
 //! The process-wide surface. Created on first use, never destroyed (see the

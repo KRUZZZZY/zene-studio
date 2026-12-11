@@ -105,11 +105,14 @@ namespace control
  *  contract's constants (`sample_rate`, `segment_frames`, `lookahead_seconds`,
  *  `stem_order`) and `realtime: false` with the reason no live mode exists.
  *
- *  THE PROBE IS REMEMBERED WHEN IT SUCCEEDS and re-run while it fails: the
- *  discovery and isAvailable helpers read the environment and the filesystem once and
- *  a successful probe cannot go stale in a way that matters, while a caller
- *  that has just placed the model on disk must not be told "absent" by a cached
- *  answer. `stem.job_start` uses the same answer.
+ *  THE PROBE IS RE-RUN ON EVERY CALL: the model file, the interpreter and
+ *  the CLI script can all change under a long-lived process, so a cached
+ *  success would let `available` stay true after the model disappeared -
+ *  beside a fresh `model_present: false` - and `stem.job_start` skipped the
+ *  gate. The probe is cheap and staleness-free either way: the helpers read
+ *  the filesystem per call and interpreter discovery itself is cached (and
+ *  key-invalidated) by the external backend. `stem.job_start` uses the same
+ *  answer.
  */
 LMMS_EXPORT QJsonObject stemState();
 
