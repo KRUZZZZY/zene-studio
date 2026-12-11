@@ -79,7 +79,7 @@ If the finding were real, phase 1/2 would show N success callbacks instead.
 - `cmake --build build --target AbletonLinkInteropTest -j4 > logs/17-interop-build.log 2>&1` — EXIT=0
 - `ctest -R AbletonLinkInteropTest --output-on-failure > logs/18-interop-test.log 2>&1` (from `build/tests`) — EXIT=0 (`1/1 Test #754: AbletonLinkInteropTest Passed 20.16 sec`)
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/19-feature-check.log 2>&1` — EXIT=0 (all PASS)
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-420 > logs/20-submit-check.log 2>&1` — see Self-check below.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-420 > logs/20-submit-check.log 2>&1` — EXIT=0 (`RESULT: PASS - submit`, all items PASS; ASK items answered below).
 
 No product files were changed (`git diff` is empty apart from this report), so
 there is no fix to revert for a red/green cycle; the proof above is the
