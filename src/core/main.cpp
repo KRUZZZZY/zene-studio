@@ -882,7 +882,7 @@ int main( int argc, char * * argv )
 			// and an empty document is not a document: refusing here is what
 			// keeps a corrupt or truncated file from reading as a successful
 			// dump of an empty project.
-			const QString d = qUncompress( stored );
+			const QByteArray d = qUncompress( stored );
 			if( d.isEmpty() )
 			{
 				fprintf( stderr, "dump: %s is not a compressed project document\n",
@@ -890,7 +890,13 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			binaryStdout();
-			printf( "%s\n", d.toUtf8().constData() );
+			// The document IS the output: the bytes are written as they are and
+			// nothing is appended to them. printf("%s\n") added a newline of its
+			// own, so `--compress` then `--dump` returned one byte more than it
+			// was given and the v1 round trip was not the identity (cluster
+			// new-p12-122). A document that ends in '\n' keeps that '\n' because
+			// it is one of the document's bytes, not one the writer adds.
+			fwrite( d.constData(), sizeof( char ), d.size(), stdout );
 
 			return EXIT_SUCCESS;
 		}
