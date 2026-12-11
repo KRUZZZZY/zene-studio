@@ -483,6 +483,7 @@ include/Instrument.h
 include/InstrumentCommandMenus.h
 include/InstrumentFunctionViews.h
 include/InstrumentFunctions.h
+include/InstrumentLayerZoneRemap.h
 include/InstrumentLayers.h
 include/InstrumentMidiIOView.h
 include/InstrumentMidiParts.h
@@ -2118,6 +2119,7 @@ src/core/InputMonitor.cpp
 src/core/InputReadings.cpp
 src/core/Instrument.cpp
 src/core/InstrumentFunctions.cpp
+src/core/InstrumentLayerZoneRemap.cpp
 src/core/InstrumentLayers.cpp
 src/core/InstrumentMidiParts.cpp
 src/core/InstrumentOutputBuses.cpp

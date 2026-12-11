@@ -383,6 +383,47 @@ private slots:
 		QCOMPARE(track->layers().mix(index).level, 1.0f);
 	}
 
+	//! Cluster new-p14-122: a saved layer entry that cannot be created is skipped, and the layers after it
+	//! move up one slot. Their zones must follow: a zone that named chain 2 must route to the layer that was
+	//! saved second (now slot 1), and the zone of the skipped layer must go, not land on its neighbour.
+	void skippedLayerEntryRemapsLaterZones()
+	{
+		QVERIFY2(!m_device.isEmpty(), "no loadable instrument: build the instrument plugins (e.g. the audiofileprocessor target)");
+		const QString fresh = revtest::addInstrumentTrack();
+		InstrumentTrack* track = trackOf(fresh);
+		QVERIFY(track != nullptr);
+		for (int i = 0; i < 2; ++i)
+		{
+			const ControlResult added = revtest::run(QStringLiteral("rack.layer_add"),
+				{{QStringLiteral("target"), fresh}, {QStringLiteral("device"), m_device}});
+			QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		}
+		QCOMPARE(track->layers().layerCount(), 2);
+		const QString secondName = track->layers().layer(2)->name();
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("trackcontainer"));
+		doc.appendChild(root);
+		const QDomElement saved = track->saveState(doc, root);
+		const QDomElement settings = saved.firstChildElement(QStringLiteral("instrumenttrack"));
+		QDomElement layersElement = settings.firstChildElement(QStringLiteral("layers"));
+		QDomElement firstEntry = layersElement.firstChildElement(QStringLiteral("layer"));
+		QVERIFY2(!firstEntry.isNull(), "the track saved no layer entries");
+		// Only the zone of the second layer is left, so nothing but the remap can route it.
+		QDomElement firstZone = layersElement.firstChildElement(QStringLiteral("zone"));
+		QCOMPARE(firstZone.attribute(QStringLiteral("chain")), QStringLiteral("1"));
+		layersElement.removeChild(firstZone);
+		QCOMPARE(layersElement.firstChildElement(QStringLiteral("zone")).attribute(QStringLiteral("chain")), QStringLiteral("2"));
+		firstEntry.firstChildElement(QStringLiteral("track")).setAttribute(QStringLiteral("type"), QStringLiteral("99"));
+
+		track->restoreState(saved);
+		QCOMPARE(track->layers().layerCount(), 1);
+		QCOMPARE(track->layers().layer(1)->name(), secondName);
+		const RackZones& zones = track->layers().zones();
+		QCOMPARE(zones.zoneCount(), 1);
+		QCOMPARE(zones.zone(0)->chain, 1);  // the zone that named chain 2 now names the slot its layer moved to
+	}
+
 	//! MX-114: a track holds at most 128 MIDI parts (one per MIDI key; the audio thread scans them on every
 	//! note-on). At that count plugin.midi_part_add is refused, typed, records no undo step and leaves the list
 	//! alone; removing one part frees its slot for the next add.

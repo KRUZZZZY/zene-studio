@@ -771,6 +771,7 @@ src/core/ControlCommandsNoteRecord.cpp
 src/core/ControlCommandsNoteStepInput.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlStepInput.cpp
+src/core/InstrumentLayerZoneRemap.cpp
 src/gui/noteeditor/NoteStepInput.cpp
 include/ControlPathRules.h
 src/core/ControlPathRules.cpp
@@ -1238,6 +1239,7 @@ include/InputReadings.h
 include/InspectorChannelRouting.h
 include/InspectorPanel.h
 include/InstrumentCommandMenus.h
+include/InstrumentLayerZoneRemap.h
 include/InstrumentLayers.h
 include/InstrumentMidiParts.h
 include/InstrumentOutputBus.h
