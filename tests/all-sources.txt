@@ -3310,6 +3310,7 @@ tests/src/core/RetroMidiCaptureCommandsTest.cpp
 tests/src/core/RetroMidiRingTest.cpp
 tests/src/core/RetroTakeDefaultPathTest.cpp
 tests/src/core/ReversibilityContractTest.cpp
+tests/src/core/ReversibilityRecordBoundsTest.cpp
 tests/src/core/ReversibilityTestSupport.h
 tests/src/core/ReversibilityUndoDeviceTest.cpp
 tests/src/core/ReversibilityUndoTest.cpp
