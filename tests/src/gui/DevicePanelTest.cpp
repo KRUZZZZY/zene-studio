@@ -52,6 +52,7 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QDir>
 #include <QFile>
 #include <QFontMetrics>
 #include <QJsonArray>
@@ -166,6 +167,39 @@ bool namesAnIdentifier(const QString& caption)
 	static const QRegularExpression identifier(
 		QStringLiteral("\\b(?:trk|ch|clip|note|fx|inst)-\\d+\\b|\\b[a-z0-9]+_[a-z0-9_]+\\b"));
 	return identifier.match(caption).hasMatch();
+}
+
+//! (problem) for a form's about line that must read as help: "" when it says the menu route, the undo
+//! and the range editor without a C++ scope, a header path or a design-document path (UX T04, cluster
+//! gui-1202), else what is wrong with @a help.
+QString codeInFormHelp(const QString& help)
+{
+	static const QStringList debris{QStringLiteral("::"), QStringLiteral(".md"), QStringLiteral("design/specs"),
+		QStringLiteral("nullptr")};
+	for (const QString& term : debris)
+	{
+		if (help.contains(term)) { return QStringLiteral("the help carries '%1': %2").arg(term, help); }
+	}
+	static const QStringList kept{QStringLiteral("Insert Test Signal..."), QStringLiteral("Undo"),
+		QStringLiteral("sample.edit_range"), QStringLiteral("sample track")};
+	for (const QString& term : kept)
+	{
+		if (!help.contains(term)) { return QStringLiteral("the help lost '%1': %2").arg(term, help); }
+	}
+	return QString();
+}
+
+//! The product's own window.screenshot of @a form, when ZENE_GUI_PROOF_DIR names a folder; a no-op
+//! otherwise. Evidence for the reviewer, never an assertion: the checks are the test.
+void captureFormProof(QWidget* form, const QString& name)
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+	if (dir.isEmpty() || form == nullptr) { return; }
+	const QString path = QDir(dir).filePath(name);
+	const ControlResult taken = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+	qInfo() << "window.screenshot of the form:" << taken.ok << path;
+	if (!taken.ok && form->grab().save(path)) { qInfo() << "the form's own grab instead:" << path; }
 }
 
 //! @a track selected in a shown Inspector: the caption its track section draws.
@@ -926,6 +960,34 @@ private slots:
 			"an instrument track offered a test signal clip");
 
 		delete instrument;
+		delete sample;
+	}
+
+	/*! gui-1202 (UX T04): the Insert Test Signal form is help, not a note to the developer. The
+	 *  sample track's More menu opens the shared sample.generate form, and its about line is the
+	 *  registered description - the same string control.commands_list and MCP hand an agent - so
+	 *  the sweep read the clip model's own function names and a design-document path there. The
+	 *  form has to say the route, the one-undo promise and the range editor, in words. */
+	void theInsertTestSignalFormReadsWithoutImplementationDetail()
+	{
+		auto* sample = Track::create(Track::Type::Sample, Engine::getSong());
+		QMenu menu;
+		ShellCommandMenus::populateTrack(&menu, sample);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Insert Test Signal...")});
+		QVERIFY2(entry != nullptr, "a sample track's menu offered no Insert Test Signal...");
+		entry->trigger();
+		CommandForm* form = nullptr;
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			if (qobject_cast<CommandForm*>(widget) != nullptr && widget->isVisible()) { form = qobject_cast<CommandForm*>(widget); }
+		}
+		QVERIFY2(form != nullptr, "Insert Test Signal... opened no command form");
+		auto* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+		QVERIFY2(about != nullptr, "the form carries no about line");
+		QCOMPARE(about->text(), ControlRegistry::instance()->command(QStringLiteral("sample.generate"))->description);
+		QVERIFY2(codeInFormHelp(about->text()).isEmpty(), qPrintable(codeInFormHelp(about->text())));
+		captureFormProof(form, QStringLiteral("insert-test-signal-form.png"));
+		form->close();
 		delete sample;
 	}
 
