@@ -126,45 +126,93 @@ Registered in `tests/CMakeLists.txt` (LMMS_TESTS list, next to
 - Family: `cmake --build build --target zene OutOfProcessHostTest
   OutOfProcessHostClientLoopTest -j4` (build-5.log) EXIT=0; `ctest -R
   OutOfProcess --output-on-failure` (test-3.log) EXIT=0, 3/3 passed.
-- 4b proof on the final patch (comment-trimmed to stay under the 500-line
-  ratchet, behaviour identical):
-  `git diff -- src/core/ControlCommandsOutOfProcessEdit.cpp >
+- 4b proof, final cycle on the committed code (an earlier identical cycle
+  ran on the pre-refactor patch, test-4-red.log/test-5-green.log and
+  test-6-red.log/test-7-green.log, all RED EXIT=8 / GREEN EXIT=0):
+  `git diff HEAD~2 -- src/core/ControlCommandsOutOfProcessEdit.cpp >
   .../logs/fix.patch` EXIT=0;
-  `git apply -R .../logs/fix.patch` EXIT=0; rebuild (build-8.log) EXIT=0;
+  `git apply -R .../logs/fix.patch` EXIT=0; rebuild (build-12.log) EXIT=0;
   `ctest -R OutOfProcessRestartStaleDeviceTest --output-on-failure`
-  (test-6-red.log) EXIT=8 (SEGFAULT, same frame);
+  (test-9-red.log) EXIT=8 - SEGFAULT, frames
+  `hasInvokable(Plugin*, ...)` <- `deviceHostingProcessId(HostedDevice const&)`
+  <- `handleRestart`;
   `git apply .../logs/fix.patch` EXIT=0; rebuild incl. `zene`
-  (build-9.log) EXIT=0; `ctest -R OutOfProcess --output-on-failure`
-  (test-7-green.log) EXIT=0, 3/3 passed.
+  (build-13.log) EXIT=0; `ctest -R OutOfProcess --output-on-failure`
+  (test-10-green.log) EXIT=0, 3/3 passed; `git status` clean vs HEAD.
+- Complexity/file-length after the `finishSetMode` extraction:
+  `bash tests/complexity-gate.sh --check` (complexity-1.log) EXIT=0,
+  "PASS (check mode: no regressions)", no `handleSetMode` line;
+  `bash tests/file-length-gate.sh --check` (file-length-1.log) EXIT=0,
+  PASS (file is 498 lines).
 - Gates: `python3
   /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py
   <worktree>` (feature-check-1.log) EXIT=0 - fork-sources,
   all-sources-reproduce, no-upstream-regression, check-namespace,
   no-tautology, doc-figures, complexity and file-length all PASS
-  ("no new item in your files" for the two ratchets).
+  ("no new item in your files" for the two ratchets). The first
+  `submit_check.py` run (submit-check-1.log, EXIT=1) flagged only the
+  inline-branch CCN 11 above; after the extraction the same gates pass
+  directly, and submit_check was re-run for the final tree.
 
 ## Self-check
 
-To be completed against `submit_check.py` output; preliminary answers from
-the evidence above, updated after the check runs:
+Answers to the `submit_check.py` ASK items (first run, submit-check-1.log:
+one FAIL - `handleSetMode` CCN 11 - now fixed by the `finishSetMode`
+extraction and re-run; see Commands above):
 
-- Regression test fails without the fix and passes with it: yes -
-  test-6-red.log EXIT=8 (segfault through the stale snapshot) vs
-  test-7-green.log EXIT=0, same test binary, only the product patch
-  toggled via `git apply -R`/`git apply` of `fix.patch`.
-- No new control command: yes - `fix.patch` touches only
-  `handleSetMode`/`handleRestart` bodies plus one file-local helper.
-- Siblings checked: yes - `oop.set_mode` (the other writer that invokes
-  plugin code then reads through the snapshot) got the same re-resolution
-  and its own test slot; the GUI menu (`src/gui/EffectHostingMenu.cpp`)
-  only passes target/device strings to the commands and holds no device
-  pointer across the call; `oop.get_state` enumerates live devices at read
-  time.
-- No collateral damage: saved projects untouched (no format change);
-  refusal paths before the mutating call unchanged; the only new failure
-  is a typed `NotFound` when a reload leaves no device at the addressed
-  slot, a case that previously read freed memory.
-- Realtime/undo: no audio-thread change; both commands remain single,
-  already-irreversible events.
-- Registration/gates: CMakeLists + fork-sources + all-sources entries in
-  this commit; feature-check EXIT=0 (feature-check-1.log).
+- "The regression test FAILS with your product change reverted and PASSES
+  with it (exit codes)": Final 4b cycle - patch reverted: test-9-red.log
+  EXIT=8 (SEGFAULT, frames `hasInvokable` <- `deviceHostingProcessId` <-
+  `handleRestart`); patch re-applied: test-10-green.log EXIT=0, 3/3
+  OutOfProcess tests pass. Same test binary throughout; only
+  `src/core/ControlCommandsOutOfProcessEdit.cpp` was toggled via
+  `git apply -R`/`git apply` of the logged `fix.patch`.
+- "The test is deterministic: no wall-clock timing, sleeps or races (name
+  the seam or injected values)": No sleeps, timers, threads or real
+  processes. The fake instrument's pid is an injected constructor value
+  (111 -> replacement 222), its descriptor is keyed `zynaddsubfx` only so
+  the family table supplies a client name, and the replacement seam is
+  `InstrumentTrack::setInstrumentForTest()` (the existing `LMMS_TESTING`
+  seam), which synchronously destroys the old instrument on the same
+  thread. Verified by grep: the test file contains no `QSKIP`/`sleep`/
+  `qWait` (count 0 each, this session).
+- "The fix is at the cause and complete: every caller and sibling checked":
+  Cause is the pre-call snapshot read after generic plugin code; both
+  post-call readers are fixed - `handleRestart` (pid/state) and the
+  sibling `handleSetMode` (mode/hosting, via `finishSetMode`), each with
+  its own regression slot. Other callers checked: `reloadHostedDevice`/
+  `chooseDeviceHostingMode` have no other callers (multi_grep this
+  session); the GUI hosting menu
+  (`src/gui/EffectHostingMenu.cpp:123-132`) passes only target/device
+  strings into the commands and keeps no pointer across the call;
+  `oop.get_state` enumerates live chains at read time, so its snapshots
+  are fresh. The mutating calls' own failure messages use only copied
+  strings and needed no change.
+- "No collateral damage: old projects and saved data still load as before,
+  and any limit or check you added does not hit other callers": No project
+  format, schema or wire-shape change (no command added - the
+  ControlCommandsSnapshot canary is untouched; `fix.patch` contains only
+  handler bodies + a file-local helper). No new limit: the re-resolution
+  either finds the same-address device (the wrapper-preserving in-tree
+  plugins, unchanged behaviour, proven by the passing
+  OutOfProcessHostClientLoopTest) or returns the resolve's existing typed
+  `NotFound` for an address the reload left empty - the case that
+  previously read freed memory. All pre-call refusals (no-client,
+  AlwaysSeparate, crash-loop, missing convention) run before the change
+  point and are covered by the unchanged passing `OutOfProcessHostTest`.
+- "If ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or contract":
+  Not applicable - verdict is FIXED (first line). The in-tree contract
+  evidence is recorded above for completeness: ZynAddSubFx
+  (`ZynAddSubFx.cpp:558-569`) and Vestige (`Vestige.cpp:267-271`) keep
+  their wrapper, which is why the defect was latent; the handler's generic
+  invokable drive (`OutOfProcessHosting.h:213-232`,
+  `ControlCommandsOutOfProcessSupport.cpp:191-213`) is what the fix stops
+  trusting.
+- Realtime/undo (brief item 5): no audio-thread code touched; the added
+  work is a control-thread re-resolution in two command handlers, the
+  same operation already done at handler entry. Both commands remain one
+  already-irreversible event each in their `__transaction` blocks.
+- Registration/gates: `tests/CMakeLists.txt`, `tests/fork-sources.txt`
+  and `tests/all-sources.txt` entries are in the first commit;
+  feature-check-1.log EXIT=0, complexity-1.log EXIT=0,
+  file-length-1.log EXIT=0.
