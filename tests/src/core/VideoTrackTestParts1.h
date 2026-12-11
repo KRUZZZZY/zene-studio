@@ -437,6 +437,29 @@ void VideoTrackTest::cancelledDirectExtractionPreservesExistingDestination() {
 	QVERIFY(completed.open(QIODevice::ReadOnly));
 	QCOMPARE(completed.read(4), QByteArray("RIFF", 4));
 }
+void VideoTrackTest::aCancelAfterTheLastFrameCheckStillStopsBeforeTheWavCommits() {
+	if (!needClip()) { return; }  // no FFmpeg in this build (the seam never runs), or the clip could not be made
+	// cluster new-p15-235: the cancel arrives once every per-frame check has passed (the seam runs after the decode, before the commit)
+	const QString out = m_dir.filePath(QStringLiteral("late-cancel.wav"));
+	const QByteArray original = "keep this existing file";
+	QFile existing(out);
+	QVERIFY(existing.open(QIODevice::WriteOnly));
+	QCOMPARE(existing.write(original), qint64(original.size()));
+	existing.close();
+	const QStringList before = QDir(m_dir.path()).entryList(QDir::Files | QDir::NoDotAndDotDot);
+
+	VideoAudio audio;
+	QString error;
+	VideoExtractControl control;
+	control.afterDecode = [&control] { control.cancel.store(true); };
+	QVERIFY2(!extractVideoAudio(m_clip, out, &audio, &error, &control), "a cancel before the commit published the WAV");
+	QVERIFY2(error.contains(QStringLiteral("cancelled")), qPrintable(error));
+
+	QFile preserved(out);
+	QVERIFY(preserved.open(QIODevice::ReadOnly));
+	QCOMPARE(preserved.readAll(), original);
+	QCOMPARE(QDir(m_dir.path()).entryList(QDir::Files | QDir::NoDotAndDotDot), before);  // no temporary output is left behind
+}
 void VideoTrackTest::extractAudioInTheBackgroundLandsWhenItCompletes() {
 	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }
 	Song* song = Engine::getSong();
