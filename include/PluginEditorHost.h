@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 
@@ -75,10 +76,17 @@ public:
 	bool modifyFd(int fd, unsigned flags);
 	bool unregisterFd(int fd);
 
-	//! Run @a callback every @a periodMs (at least 1). The id goes to @a id; ids are never
-	//! reused while this host lives.
+	//! Run @a callback every @a periodMs (at least 1, at most MaxTimerPeriodMs). The id goes to
+	//! @a id; ids are never reused while this host lives. False for a period past
+	//! MaxTimerPeriodMs: Qt's interval is a signed int, so a longer one reaches it negative and
+	//! the timer never runs at the period asked for.
 	bool registerTimer(std::uint32_t periodMs, TimerCallback callback, std::uint32_t* id);
 	bool unregisterTimer(std::uint32_t id);
+
+	//! The longest period a timer can honour: QTimer::interval() is an int, and Qt answers a
+	//! negative interval with a timer that never starts (6.10 and later: a warning and a 1 ms
+	//! timer), so a longer period could only be run short.
+	static constexpr std::uint32_t MaxTimerPeriodMs = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
 
 	int fdCount() const { return static_cast<int>(m_fds.size()); }
 	int timerCount() const { return static_cast<int>(m_timers.size()); }
