@@ -34,6 +34,7 @@
 #include "PatternStore.h"
 #include "Plugin.h"
 #include "PresetPreviewPlayHandle.h"
+#include "RealtimeMemory.h"
 #include "ProjectJournal.h"
 #include "Song.h"
 #include "BandLimitedWave.h"
@@ -60,6 +61,10 @@ void* Engine::s_dndPluginKey = nullptr;
 void Engine::init( bool renderOnly )
 {
 	Engine *engine = inst();
+
+	// gui-1203: pin what the render threads touch before any of them starts - the AudioEngine constructor
+	// below starts the workers, and each locks its stack as it starts (swap-in page faults made periods late).
+	realtimememory::apply(realtimememory::defaultSystem());
 
 	emit engine->initProgress(tr("Generating wavetables"));
 	// generate (load from file) bandlimited wavetables

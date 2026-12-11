@@ -23,6 +23,7 @@
 #include <QtTest>
 
 #include <QDomDocument>
+#include <QStringList>
 
 #include "Track.h"
 #include "../../../src/core/UpgradeExtendedNoteRange.h"
@@ -226,6 +227,90 @@ UpgradedTime upgradeAutomationTime(QString const& value, QString const& outValue
 	return UpgradedTime{time.attribute("value"), time.attribute("outValue")};
 }
 
+// One automation pattern after the upgrade: the ids of the objects it still targets and
+// the value of its first time node.
+struct UpgradedPattern
+{
+	QStringList objectIds;
+	int firstValue;
+};
+
+// Builds a song whose instrument track has an automated base note saved with
+// @p baseNoteId (value 57) and whose automation track holds one pattern per entry of
+// @p objectIdsPerPattern, each carrying those object ids and one time node of value 10.
+// Returns every automation track's patterns after the upgrade in document order, so a
+// track that was split into two leaves two entries.
+QList<QList<UpgradedPattern>> upgradeAutomationSong(QString const& baseNoteId,
+	QList<QStringList> const& objectIdsPerPattern)
+{
+	QDomDocument document;
+	QDomElement root = document.createElement("lmms");
+	document.appendChild(root);
+	QDomElement song = document.createElement("song");
+	root.appendChild(song);
+	QDomElement container = document.createElement("trackcontainer");
+	song.appendChild(container);
+
+	QDomElement instrumentTrackElement = document.createElement("track");
+	instrumentTrackElement.setAttribute("type", static_cast<int>(Track::Type::Instrument));
+	container.appendChild(instrumentTrackElement);
+	QDomElement instrumentTrack = document.createElement("instrumenttrack");
+	instrumentTrackElement.appendChild(instrumentTrack);
+	QDomElement baseNote = document.createElement("basenote");
+	baseNote.setAttribute("id", baseNoteId);
+	baseNote.setAttribute("value", 57);
+	instrumentTrack.appendChild(baseNote);
+	QDomElement instrument = document.createElement("instrument");
+	instrument.setAttribute("name", "test-instrument");
+	instrumentTrack.appendChild(instrument);
+
+	QDomElement automationTrack = document.createElement("track");
+	automationTrack.setAttribute("type", static_cast<int>(Track::Type::Automation));
+	container.appendChild(automationTrack);
+	for (QStringList const& objectIds : objectIdsPerPattern)
+	{
+		QDomElement pattern = document.createElement("automationpattern");
+		automationTrack.appendChild(pattern);
+		for (QString const& objectId : objectIds)
+		{
+			QDomElement object = document.createElement("object");
+			object.setAttribute("id", objectId);
+			pattern.appendChild(object);
+		}
+		QDomElement time = document.createElement("time");
+		time.setAttribute("value", 10);
+		pattern.appendChild(time);
+	}
+
+	UpgradeExtendedNoteRange upgrade(root);
+	upgrade.upgrade();
+
+	QList<QList<UpgradedPattern>> tracks;
+	for (QDomElement track = container.firstChildElement("track"); !track.isNull();
+		track = track.nextSiblingElement("track"))
+	{
+		if (static_cast<Track::Type>(track.attribute("type").toInt()) != Track::Type::Automation)
+		{
+			continue;
+		}
+		QList<UpgradedPattern> patterns;
+		for (QDomElement pattern = track.firstChildElement("automationpattern"); !pattern.isNull();
+			pattern = pattern.nextSiblingElement("automationpattern"))
+		{
+			UpgradedPattern upgraded{};
+			for (QDomElement object = pattern.firstChildElement("object"); !object.isNull();
+				object = object.nextSiblingElement("object"))
+			{
+				upgraded.objectIds.append(object.attribute("id"));
+			}
+			upgraded.firstValue = pattern.firstChildElement("time").attribute("value").toInt();
+			patterns.append(upgraded);
+		}
+		tracks.append(patterns);
+	}
+	return tracks;
+}
+
 // Builds a preset, i.e. a document without a song, whose instrument track has the
 // given "basenote" attribute (a null string leaves it out). Returns the attribute
 // after the upgrade.
@@ -379,6 +464,61 @@ private slots:
 		int upgradedBaseNoteElementValue = 0;
 		upgradeAutomationPatterns(10, 3, upgradedBaseNoteValue, upgradedTargetlessValue, upgradedBaseNoteElementValue);
 		QCOMPARE(upgradedBaseNoteElementValue, 69);
+	}
+
+	void malformedBaseNoteIdDoesNotClaimAnAutomationObjectWithIdZero()
+	{
+		// A base note whose saved id is not a number names no object. 0 is a valid saved
+		// id (ProjectJournal::idToSave clears the top bit), so reading the failed
+		// conversion as 0 must not make an unrelated automation object saved with id 0
+		// look like this base note's target: its value would be shifted from 10 to 22.
+		QList<QList<UpgradedPattern>> const tracks = upgradeAutomationSong(
+			QStringLiteral("bad"), {QStringList{QStringLiteral("0")}});
+		QCOMPARE(tracks.size(), 1);
+		QCOMPARE(tracks.at(0).size(), 1);
+		QCOMPARE(tracks.at(0).at(0).objectIds, QStringList{QStringLiteral("0")});
+		QCOMPARE(tracks.at(0).at(0).firstValue, 10);
+	}
+
+	void overflowingBaseNoteIdDoesNotClaimAnAutomationObjectWithIdZero()
+	{
+		// The same for an id above uint's range: toUInt() fails on it as well, and the
+		// failed conversion must not be recorded as the valid id 0.
+		QList<QList<UpgradedPattern>> const tracks = upgradeAutomationSong(
+			QStringLiteral("4294967296"), {QStringList{QStringLiteral("0")}});
+		QCOMPARE(tracks.size(), 1);
+		QCOMPARE(tracks.at(0).size(), 1);
+		QCOMPARE(tracks.at(0).at(0).firstValue, 10);
+	}
+
+	void malformedAutomationObjectIdDoesNotTargetABaseNoteWithIdZero()
+	{
+		// The base note really is saved with id 0. An automation object whose id is not a
+		// number names no object, so it must not be read as 0 and match that base note.
+		// The pattern is mixed (one real base note target, one malformed object), so the
+		// track splits: the original keeps only the malformed object and its value is not
+		// shifted, the copy keeps only the base note target and its value is shifted.
+		QList<QList<UpgradedPattern>> const tracks = upgradeAutomationSong(QStringLiteral("0"),
+			{QStringList{QStringLiteral("0"), QStringLiteral("bad")}});
+		QCOMPARE(tracks.size(), 2);
+		QCOMPARE(tracks.at(0).size(), 1);
+		QCOMPARE(tracks.at(0).at(0).objectIds, QStringList{QStringLiteral("bad")});
+		QCOMPARE(tracks.at(0).at(0).firstValue, 10);
+		QCOMPARE(tracks.at(1).size(), 1);
+		QCOMPARE(tracks.at(1).at(0).objectIds, QStringList{QStringLiteral("0")});
+		QCOMPARE(tracks.at(1).at(0).firstValue, 22);
+	}
+
+	void baseNoteIdZeroStillMatchesItsAutomationObject()
+	{
+		// The check must not reject the valid id 0: a base note saved with id 0 and an
+		// object saved with id 0 are the same object, so its value is still shifted.
+		QList<QList<UpgradedPattern>> const tracks = upgradeAutomationSong(
+			QStringLiteral("0"), {QStringList{QStringLiteral("0")}});
+		QCOMPARE(tracks.size(), 1);
+		QCOMPARE(tracks.at(0).size(), 1);
+		QCOMPARE(tracks.at(0).at(0).objectIds, QStringList{QStringLiteral("0")});
+		QCOMPARE(tracks.at(0).at(0).firstValue, 22);
 	}
 };
 

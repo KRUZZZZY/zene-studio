@@ -786,6 +786,7 @@ include/RackZoneInputs.h
 include/RackZones.h
 include/RaiiHelpers.h
 include/RealtimeExport.h
+include/RealtimeMemory.h
 include/RealtimeScope.h
 include/RecentProjectsMenu.h
 include/RecordLaunchMenus.h
@@ -2265,6 +2266,7 @@ src/core/RackZoneFeed.cpp
 src/core/RackZoneInputs.cpp
 src/core/RackZones.cpp
 src/core/RealtimeExport.cpp
+src/core/RealtimeMemory.cpp
 src/core/RecordOptions.cpp
 src/core/RecorderTaps.cpp
 src/core/RecordingJournal.cpp
@@ -3278,6 +3280,7 @@ tests/src/core/RackZoneFeedRunTest.cpp
 tests/src/core/RackZoneRoutingTest.cpp
 tests/src/core/RackZonesTest.cpp
 tests/src/core/RangeEditsTest.cpp
+tests/src/core/RealtimeMemoryTest.cpp
 tests/src/core/RealtimeSnapshotTest.cpp
 tests/src/core/ReceiverEffectTest.cpp
 tests/src/core/RecordClipTest.cpp
@@ -3397,6 +3400,7 @@ tests/src/core/SurroundExportTest.cpp
 tests/src/core/SurroundExportTestSupport.h
 tests/src/core/SurroundTest.cpp
 tests/src/core/SystemSemaphoreTest.cpp
+tests/src/core/TakeGroupIdReservationTest.cpp
 tests/src/core/TakeLaneCompTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TakeLaneTestSupport.h

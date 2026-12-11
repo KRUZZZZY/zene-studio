@@ -1102,6 +1102,8 @@ src/core/ControlPathRulesTest.cpp
 	# Q050-074.2: mixer.cpu_load's audio_device - unavailable without a device, the ALSA null PCM's granted
 	# timing and underruns, a private jackd's rate/period/latency and xruns apart from late periods.
 	src/core/AudioDeviceDiagnosticsTest.cpp
+	# gui-1203: the memory-lock policy (mlockall / per-buffer mlock) against a fake operating system.
+	src/core/RealtimeMemoryTest.cpp
 	# 0.5.0 L08 (W3): pan law, swap, sends switched off, returns, find, gang, order, group colours.
 	src/core/MixerToolsTest.cpp
 	# 0.5.0 L09 (Q050-252.1): the External MIDI device - port, channel, bank, program and presets; what reaches the output; save/open; undo.
@@ -1965,6 +1967,10 @@ list(APPEND LMMS_TESTS src/core/SampleDecoderShortReadTest.cpp)
 # cluster new-p17-125: detectNotes() only analysed complete analysis windows, so a clip shorter
 # than one window detected no notes at all; it now ends with a window bounded by the buffer.
 list(APPEND LMMS_TESTS src/core/PitchTrackShortClipTest.cpp)
+# cluster new-p17-251: a take-group id read from a project file is reserved in the project id
+# counter, so a group number that outlives the clip that owned it can never be handed to a new
+# group. Its own target because StableTrackIdsTest.cpp is at Gate 7's 500-code-line limit.
+list(APPEND LMMS_TESTS src/core/TakeGroupIdReservationTest.cpp)
 
 # Offline stem separation tests (on by default, owner decision 14; see doc/STEM-SPLIT.md).
 IF(LMMS_HAVE_STEM_SPLIT)
@@ -3294,6 +3300,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "UnmuteChaseTest"
 		# cluster gui-1201: the note-start allocation test plays a real instrument (tripleoscillator).
 		OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest"
+		# cluster gui-1203: the open CPU diagnostics window is refreshed while a tripleoscillator clip plays.
+		OR LMMS_TEST_NAME STREQUAL "CpuDiagnosticsDialogTest"
 		OR LMMS_TEST_NAME STREQUAL "ClipTransposeTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditingCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditRangeTest"
@@ -3484,7 +3492,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# Q050-040: the unmute-chase tests play a real instrument (tripleoscillator) on their tracks,
 	# so a targeted build has to bring that module up first.
-	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest")
+	if(LMMS_TEST_NAME STREQUAL "UnmuteChaseTest" OR LMMS_TEST_NAME STREQUAL "NoteStartAllocationTest"
+		OR LMMS_TEST_NAME STREQUAL "CpuDiagnosticsDialogTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 	# cluster gui-1201: the reported-session case adds a ReverbSC to the master channel and loads the
