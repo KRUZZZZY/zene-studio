@@ -2696,7 +2696,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			${CMAKE_SOURCE_DIR}/plugins/OpulenZ
 			${CMAKE_BINARY_DIR}/plugins/OpulenZ)
 		target_link_libraries(${LMMS_TEST_NAME} PRIVATE adplug)
-		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=opulenz)
+		# The plug-in's descriptor and entry point are compiled into this binary
+		# (OpulenZLifetimeTest.cpp includes OpulenZ.cpp), so the generated
+		# plugin_export.h must take its static branch: its consumer branch is
+		# __declspec(dllimport) on Windows, and defining those symbols is ill-formed
+		# (cluster ci-37a5915744248d92, hosted windows-arm64 run 46145610160).
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			PLUGIN_NAME=opulenz
+			PLUGIN_STATIC_DEFINE)
 		if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 			# adplug's mididata.h defines a static table the plugin does not
 			# use; the plugin's own build does not treat that as an error.
@@ -10901,7 +10908,45 @@ foreach(ZENE_AUDIT_TARGET IN LISTS ZENE_TEST_DIR_TARGETS)
 		continue()
 	endif()
 	set(ZENE_AUDIT_TARGET_LISTED FALSE)
-	foreach(ZENE_AUDIT_SRC IN LISTS ZENE_AUDIT_SOURCES)
+	# A plug-in source that a test translation unit includes textually
+	# (`#include "../../../plugins/OpulenZ/OpulenZ.cpp"`) is compiled into the
+	# test binary exactly like a listed source, but it never appears in the
+	# target's SOURCES. cluster ci-37a5915744248d92: OpulenZLifetimeTest
+	# compiled the OpulenZ descriptor that way and no listed source put it in
+	# this audit, so the hosted windows-arm64 job stopped on it while this test
+	# stayed green. Every such include is added to the audited set here.
+	set(ZENE_AUDIT_COMPILED_SOURCES "")
+	foreach(ZENE_AUDIT_LISTED_SRC IN LISTS ZENE_AUDIT_SOURCES)
+		if(NOT IS_ABSOLUTE "${ZENE_AUDIT_LISTED_SRC}")
+			set(ZENE_AUDIT_LISTED_SRC "${CMAKE_CURRENT_SOURCE_DIR}/${ZENE_AUDIT_LISTED_SRC}")
+		endif()
+		list(APPEND ZENE_AUDIT_COMPILED_SOURCES "${ZENE_AUDIT_LISTED_SRC}")
+		if(NOT ZENE_AUDIT_LISTED_SRC MATCHES "\\.cpp$" OR NOT EXISTS "${ZENE_AUDIT_LISTED_SRC}")
+			continue()
+		endif()
+		string(FIND "${ZENE_AUDIT_LISTED_SRC}" "${CMAKE_SOURCE_DIR}/plugins/" ZENE_AUDIT_SELF_PLUGIN_POS)
+		if(ZENE_AUDIT_SELF_PLUGIN_POS EQUAL 0)
+			continue()
+		endif()
+		file(READ "${ZENE_AUDIT_LISTED_SRC}" ZENE_AUDIT_INCLUDE_TEXT)
+		string(REGEX MATCHALL "#[ \t]*include[ \t]*\"[^\"]*plugins/[^\"]*\\.cpp\""
+			ZENE_AUDIT_INCLUDED_PLUGINS "${ZENE_AUDIT_INCLUDE_TEXT}")
+		if(NOT ZENE_AUDIT_INCLUDED_PLUGINS)
+			continue()
+		endif()
+		get_filename_component(ZENE_AUDIT_INCLUDER_DIR "${ZENE_AUDIT_LISTED_SRC}" DIRECTORY)
+		foreach(ZENE_AUDIT_INCLUDED_PLUGIN IN LISTS ZENE_AUDIT_INCLUDED_PLUGINS)
+			string(REGEX REPLACE "^#[ \t]*include[ \t]*\"([^\"]*)\"$" "\\1"
+				ZENE_AUDIT_INCLUDED_RELATIVE "${ZENE_AUDIT_INCLUDED_PLUGIN}")
+			get_filename_component(ZENE_AUDIT_INCLUDED_PATH "${ZENE_AUDIT_INCLUDED_RELATIVE}"
+				ABSOLUTE BASE_DIR "${ZENE_AUDIT_INCLUDER_DIR}")
+			string(FIND "${ZENE_AUDIT_INCLUDED_PATH}" "${CMAKE_SOURCE_DIR}/plugins/" ZENE_AUDIT_INCLUDED_POS)
+			if(ZENE_AUDIT_INCLUDED_POS EQUAL 0 AND EXISTS "${ZENE_AUDIT_INCLUDED_PATH}")
+				list(APPEND ZENE_AUDIT_COMPILED_SOURCES "${ZENE_AUDIT_INCLUDED_PATH}")
+			endif()
+		endforeach()
+	endforeach()
+	foreach(ZENE_AUDIT_SRC IN LISTS ZENE_AUDIT_COMPILED_SOURCES)
 		if(NOT IS_ABSOLUTE "${ZENE_AUDIT_SRC}")
 			set(ZENE_AUDIT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/${ZENE_AUDIT_SRC}")
 		endif()
@@ -10973,6 +11018,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/PluginExportBranchTargets.h" C
 #define ZENE_PLUGIN_EXPORT_SITE_COUNT ${ZENE_PLUGIN_EXPORT_SITE_COUNT}
 #define ZENE_PLUGIN_EXPORT_TARGET_COUNT ${ZENE_PLUGIN_EXPORT_TARGET_COUNT}
 #define ZENE_PLUGIN_EXPORT_CANARY_PRESENT $<BOOL:$<IN_LIST:RnnoiseDenoiserEffectTest,${ZENE_PLUGIN_EXPORT_TARGET_LIST}>>
+#define ZENE_PLUGIN_EXPORT_INCLUDE_CANARY_PRESENT $<BOOL:$<IN_LIST:OpulenZLifetimeTest,${ZENE_PLUGIN_EXPORT_TARGET_LIST}>>
 
 // X(index, target, export condition, plug-in source, verdict macro). The rows sit on
 // one line: each X-macro use expands to a single entry, and C++ sees the whole row
