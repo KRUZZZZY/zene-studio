@@ -917,6 +917,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/RemotePluginAudioPortsTest.cpp
 	src/core/RemotePluginClientE2ETest.cpp
 	src/core/RenderJobQueueTest.cpp
+	# cluster new-p12-261: a job whose doProcessing() throws gives its claim back instead of
+	# staying InProgress, which no later process() call can claim.
+	src/core/ThreadableJobStateTest.cpp
 	# Q050-167: the render-side worker wake is a post, not a lock - the legacy macOS path's
 	# allocation and mutex are gone, and every period of a repeated wake delivers its jobs.
 	src/core/AudioWorkerWakeTest.cpp

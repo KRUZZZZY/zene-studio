@@ -70,6 +70,9 @@
 # on a pipe it could not create, then a retried listen() assigned over the joinable std::thread and called
 # std::terminate). It is under include/, so the recipe below derives it with no pathspec change; the entry
 # is emitted in the sorted source list and no other entry changed.
+# 2026-11-29 (cluster new-p12-261): tests/src/core/ThreadableJobStateTest.cpp is fork-NEW - the regression for a
+# job whose doProcessing() threw staying InProgress, where no later process() call can claim it. Emitted in the
+# sorted source list below; no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -3176,6 +3179,7 @@ tests/src/core/TapTempoTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp
 tests/src/core/ThreadPoolTest.cpp
+tests/src/core/ThreadableJobStateTest.cpp
 tests/src/core/TrackFolderNoChannelTestSupport.h
 # 2026-09-22 (040/arch4-s4, ARCH-4 slice S4): tests/src/core/WriteRefusalGateTest.cpp
 # enters the list - the write-refusal gate (SPEC-ARCH-4 1.7 Requirement 6): a text scan
