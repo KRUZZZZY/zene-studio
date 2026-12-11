@@ -51,6 +51,7 @@
 #include "Instrument.h"
 #include "InstrumentTrack.h"
 #include "NotePlayHandle.h"
+#include "RealtimeMemory.h"
 #include "RealtimeScope.h"
 #include "ConfigManager.h"
 #include "SamplePlayHandle.h"
@@ -521,6 +522,7 @@ AudioEngine::AudioEngine(bool renderOnly)
 		m_inputBufferSize[i] = InputStageCapacityFrames;
 		m_inputBuffer[i] = new SampleFrame[ InputStageCapacityFrames ];
 		zeroSampleFrames(m_inputBuffer[i], m_inputBufferSize[i]);
+		realtimememory::addRegion(m_inputBuffer[i], InputStageCapacityFrames * sizeof(SampleFrame));
 	}
 	// The first bus is already sufficient for a full bounded polyphony batch;
 	// addAudioBusHandle() grows this list on the control thread as buses appear.
