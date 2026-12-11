@@ -148,6 +148,29 @@ private:
 	int m_paints = 0;
 };
 
+/*! gui-1211 evidence: the open Groove submenu (listing the named groove) beside the
+ *  editor, written to $ZENE_EVIDENCE_PNG when set - the screenshot a reviewer reads. */
+void saveGrooveEvidence(QMenu* grooveMenu, QWidget* editor)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || grooveMenu == nullptr || editor == nullptr) { return; }
+	grooveMenu->popup(editor->mapToGlobal(QPoint(10, 10)));
+	QCoreApplication::processEvents();
+	const QImage menuImage = grooveMenu->grab().toImage();
+	const QImage editorImage = editor->grab().toImage();
+	grooveMenu->close();
+	if (menuImage.isNull() || editorImage.isNull()) { return; }
+	const int gap = 16;
+	QImage combined(menuImage.width() + editorImage.width() + gap,
+		std::max(menuImage.height(), editorImage.height()), QImage::Format_ARGB32_Premultiplied);
+	combined.fill(Qt::transparent);
+	QPainter painter(&combined);
+	painter.drawImage(0, 0, menuImage);
+	painter.drawImage(menuImage.width() + gap, 0, editorImage);
+	painter.end();
+	combined.save(QString::fromLocal8Bit(path), "PNG");
+}
+
 } // namespace
 
 class NoteEditorTest : public QObject
@@ -983,6 +1006,47 @@ private slots:
 		QCOMPARE(static_cast<int>(noteAt(m_clip, 384, 64)->length().getTicks()), 96);
 		QVERIFY(undo());
 		QVERIFY(noteAt(m_clip, 192, 64) != nullptr);
+	}
+
+	//! gui-1211: a groove extracted by name appears by name in the Notes menu's Groove
+	//! submenu, and choosing it there applies it (one undo step). The source is swung
+	//! (every second 1/16 late by 4 ticks) so the extracted offsets are nonzero - a
+	//! grid-aligned source correctly extracts zero timing offsets and moves nothing.
+	void theNotesGrooveMenuListsNamedGroovesAndAppliesThem()
+	{
+		auto* source = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(source != nullptr);
+		for (int position : {0, 16, 24, 40, 48, 64, 72, 88})
+		{
+			source->addNote(Note(TimePos(6), TimePos(position), 60, 100), false);
+		}
+		source->rearrangeAllNotes();
+		const ControlResult extracted = invoke(QStringLiteral("groove.extract"),
+			{{QStringLiteral("clip"), control::clipIdOf(source)}, {QStringLiteral("name"), QStringLiteral("TestGroove1211")},
+				{QStringLiteral("grid"), 12}});
+		QVERIFY2(extracted.ok, qPrintable(extracted.errorMessage));
+		delete source;
+
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 62, 100), false);
+		m_clip->rearrangeAllNotes();
+		QVERIFY(noteAt(m_clip, 12, 62) != nullptr);
+
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* named = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("TestGroove1211")});
+		QVERIFY2(named != nullptr, "Notes > Groove does not list the extracted groove by name");
+		QCOMPARE(named->property("controlCommand").toString(), QStringLiteral("groove.apply"));
+		QVERIFY2(named->isEnabled(), "the named groove entry is disabled");
+		QAction* grooveEntry = test::menuAction(menu, {QStringLiteral("Groove")});
+		QVERIFY(grooveEntry != nullptr && grooveEntry->menu() != nullptr);
+		saveGrooveEvidence(grooveEntry->menu(), m_editor);
+
+		named->trigger();
+		QVERIFY2(noteAt(m_clip, 16, 62) != nullptr, "applying the named groove did not move the note to the groove tick");
+		QVERIFY(noteAt(m_clip, 12, 62) == nullptr);
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr, "one undo did not restore the note");
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("TestGroove1211")}}).ok);
 	}
 
 	void theMuteToolTogglesTheNoteAndItsSelection()

@@ -263,6 +263,25 @@ void NoteEditor::fillNotesMenu(QMenu* menu)
 	addCommandAction(groove, tr("Apply Groove..."), QStringLiteral("groove.apply"), call(QStringLiteral("groove.apply"), where));
 	addCommandAction(groove, tr("Extract Groove..."), QStringLiteral("groove.extract"), call(QStringLiteral("groove.extract"),
 		where, {{QStringLiteral("grid"), std::max(1, m_state.gridTicks)}}));
+	// gui-1211: the pooled grooves by name, as the piano roll's toolbar Groove menu
+	// offers them (GrooveMenu.cpp) - a groove just extracted here is chosen here in
+	// one click instead of retyping its name into the generic form. The menu is
+	// rebuilt on every aboutToShow, so a newly extracted groove appears next time.
+	const QJsonArray pool = run(QStringLiteral("groove.list"), {}).value(QStringLiteral("templates")).toArray();
+	if (!pool.isEmpty())
+	{
+		groove->addSeparator();
+		for (const QJsonValue& value : pool)
+		{
+			const QString name = value.toObject().value(QStringLiteral("name")).toString();
+			if (name.isEmpty()) { continue; }
+			addCommandAction(groove, name, QStringLiteral("groove.apply"),
+				[where, name]() {
+					return CommandCall{QStringLiteral("groove.apply"),
+						merged(where, {{QStringLiteral("name"), name}}), {}, {}, false};
+				});
+		}
+	}
 	menu->addSeparator();
 	QAction* list = menu->addAction(tr("MIDI Event List..."));
 	list->setProperty("controlCommand", QStringLiteral("note.list"));
