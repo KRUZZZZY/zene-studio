@@ -150,6 +150,30 @@ ProjectIndex parseProjectChannelIndex(const QString& text, int describedChannels
 	return ProjectIndex::Ok;
 }
 
+//! Read the tap point a <sidechain-send> states. A value the file states must
+//! be one of the four modes: toInt() without a success check returns 0 for a
+//! value it could not convert, and 0 IS a mode (PostFader), so a malformed
+//! element silently moved the route's tap point. Everything stated that is not
+//! a mode - a word, a number with trailing junk, a number outside the enum -
+//! takes the fallback an out-of-range number already took: PreFader. An
+//! element that states no mode keeps the value it has always loaded
+//! (PostFader, the enum's first value and createSidechainSend()'s default), so
+//! a project written before the attribute existed loads exactly as before.
+SidechainTapPoint parseSidechainTapPoint(const QDomElement& element)
+{
+	if (!element.hasAttribute(QStringLiteral("mode")))
+	{
+		return SidechainTapPoint::PostFader;
+	}
+	bool ok = false;
+	const int mode = element.attribute(QStringLiteral("mode")).toInt(&ok);
+	if (!ok || mode < 0 || mode > 3)
+	{
+		return SidechainTapPoint::PreFader;
+	}
+	return static_cast<SidechainTapPoint>(mode);
+}
+
 //! Read a project-supplied stable track id. The value is converted as a WIDE
 //! integer first for the same reason as an index: QString::toInt() answers 0
 //! for a missing, empty, non-numeric or overflowing value, and 0 is a REAL
@@ -3176,11 +3200,7 @@ void Mixer::loadSettings( const QDomElement & _this )
 					continue;
 				}
 				allocateChannelsTo( sendTo, describedChannels );
-				const int mode = chDataItem.attribute( "mode" ).toInt();
-				const SidechainTapPoint tap =
-					( mode >= 0 && mode <= 3 )
-						? static_cast<SidechainTapPoint>( mode )
-						: SidechainTapPoint::PreFader;
+				const SidechainTapPoint tap = parseSidechainTapPoint( chDataItem );
 				MixerSidechainRoute * mxr =
 					createSidechainSend( num, sendTo, 1.0f, tap );
 				// Luna cluster 4277: a file that states the route is deferred
