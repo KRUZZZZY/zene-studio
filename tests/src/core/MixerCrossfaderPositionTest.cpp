@@ -72,6 +72,13 @@ int transactionCount()
 	return run(QStringLiteral("control.transactions")).result.value(QStringLiteral("count")).toInt();
 }
 
+//! The newest recorded transaction (the stream a client reads), or empty.
+QJsonObject lastTransaction()
+{
+	const QJsonArray records = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray();
+	return records.isEmpty() ? QJsonObject() : records.last().toObject();
+}
+
 } // namespace
 
 class MixerCrossfaderPositionTest : public QObject
@@ -146,6 +153,58 @@ private slots:
 		QCOMPARE(atTheLowEnd, -1.f);
 		QVERIFY2(report.ok, qPrintable(report.errorMessage));
 		QCOMPARE(report.result.value(QStringLiteral("position")).toDouble(), -1.0);
+	}
+
+	//! Cluster 5715: a mutating crossfader call must return transaction metadata, so a caller can
+	//! read its before-state and reversibility from the response (via control.transactions)
+	//! instead of only the handler's empty fallback record. A report-only call records nothing.
+	void aMutatingCrossfaderCallRecordsItsTransaction()
+	{
+		MixerOptions& options = MixerOptions::instance();
+		options.setCrossfader(0.f);
+		const ControlResult moved = run(QStringLiteral("mixer.crossfader"), crossfaderPosition(0.5));
+		const float atHalf = options.crossfader();
+		const QJsonObject record = lastTransaction();
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(atHalf, 0.5f);
+		QCOMPARE(record.value(QStringLiteral("command")).toString(), QStringLiteral("mixer.crossfader"));
+		QVERIFY2(!record.value(QStringLiteral("before")).toObject().isEmpty(),
+			"a mutating mixer.crossfader must record its before-state (cluster 5715)");
+		QCOMPARE(record.value(QStringLiteral("before")).toObject().value(QStringLiteral("position")).toDouble(), 0.0);
+		QCOMPARE(record.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("op")).toString(),
+			QStringLiteral("control.undo"));
+		QVERIFY(record.value(QStringLiteral("reversible")).toBool());
+		QCOMPARE(record.value(QStringLiteral("mechanism")).toString(),
+			QStringLiteral("action checkpoint: the recorded undo step puts the previous crossfader position back"));
+
+		// A report-only call changes nothing and must leave no new record.
+		const int stepsBefore = transactionCount();
+		QVERIFY(run(QStringLiteral("mixer.crossfader")).ok);
+		QCOMPARE(transactionCount(), stepsBefore);
+		options.setCrossfader(0.f);
+	}
+
+	//! The 'side' half of the same command: naming a channel's side is the same one undo step's
+	//! other branch, and its before-state must say which side the channel was on.
+	void aCrossfaderSideCallRecordsItsTransaction()
+	{
+		channel(2)->m_crossfadeSideModel.setValue(0);
+		const ControlResult sided = run(QStringLiteral("mixer.crossfader"),
+			{{QStringLiteral("channel"), ch(2)}, {QStringLiteral("side"), QStringLiteral("A")}});
+		const int sideAfter = channel(2)->m_crossfadeSideModel.value();
+		const QJsonObject record = lastTransaction();
+		QVERIFY2(sided.ok, qPrintable(sided.errorMessage));
+		QCOMPARE(sideAfter, 1);
+		QCOMPARE(record.value(QStringLiteral("command")).toString(), QStringLiteral("mixer.crossfader"));
+		QCOMPARE(record.value(QStringLiteral("before")).toObject().value(QStringLiteral("channel")).toString(), ch(2));
+		QCOMPARE(record.value(QStringLiteral("before")).toObject().value(QStringLiteral("side")).toString(),
+			QStringLiteral("none"));
+		QCOMPARE(record.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("op")).toString(),
+			QStringLiteral("control.undo"));
+		QVERIFY(record.value(QStringLiteral("reversible")).toBool());
+		QCOMPARE(record.value(QStringLiteral("mechanism")).toString(),
+			QStringLiteral("action checkpoint: the recorded undo step puts the previous crossfader position and side back"));
+		channel(2)->m_crossfadeSideModel.setValue(0);
 	}
 };
 
