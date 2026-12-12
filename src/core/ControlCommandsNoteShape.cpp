@@ -467,6 +467,17 @@ void withGroupMates(const NoteVector& noteList, QVector<int>* positions)
 	}
 }
 
+//! The ids of the notes whose selection flag is set, in the clip's order.
+QJsonArray selectedIds(const NoteVector& noteList)
+{
+	QJsonArray ids;
+	for (const Note* note : noteList)
+	{
+		if (note->selected()) { ids.append(noteIdOf(note)); }
+	}
+	return ids;
+}
+
 //! Selection is view state (note.select's rule): no checkpoint, the previous selection in the reply.
 ControlResult selectWhere(const QJsonObject& args)
 {
@@ -497,10 +508,8 @@ ControlResult selectWhere(const QJsonObject& args)
 	const int matchedCount = static_cast<int>(matched.size());
 	withGroupMates(noteList, &matched);
 	std::sort(matched.begin(), matched.end());
-	QJsonArray selected;
 	for (int index : matched)
 	{
-		selected.append(noteIdOf(noteList.at(index)));
 		noteList.at(index)->setSelected(true);
 		if (!wanted.contains(index)) { wanted.append(index); }
 	}
@@ -508,6 +517,10 @@ ControlResult selectWhere(const QJsonObject& args)
 	// selected notes' ids (control::selectNotes), so its selection follows those
 	// notes if the clip's list is later re-sorted or a note is removed.
 	control::selectNotes(clipId(ref.id), *clip, wanted);
+	// The reply's 'selected' is the RESULTING selection: with 'additive' it also
+	// holds the previously selected notes the filter did not match, so it is read
+	// back from the flags just set (in clip order), not from the filter hits alone.
+	const QJsonArray selected = selectedIds(noteList);
 	emit clip->dataChanged();
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("matched"), matchedCount},
 		{QStringLiteral("selected"), selected}, {QStringLiteral("previous"), previous}});
