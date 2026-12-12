@@ -80,6 +80,8 @@
 #include "SampleFrame.h"
 #include "Song.h"
 #include "Mixer.h"
+#include "Rack.h"
+#include "../core/RackTestSupport.h"
 #include "PluginFactory.h"
 #include "ProjectJournal.h"
 #include "RackZones.h"
@@ -776,6 +778,11 @@ private slots:
 			.result.value(QStringLiteral("parameter")).toObject().value(QStringLiteral("name")).toString();
 		QVERIFY(!parameter.isEmpty());
 
+		// new-p9-197: this track's "Modulators..." list is scoped to modulators bound to it, so the fresh,
+		// unbound modulator is made per-voice on the track (the menu's own command) before the list opens -
+		// as a person does from "Make a Modulator Per-Voice..." - then picked and bound in the list.
+		QVERIFY(run(QStringLiteral("modulator.voice_set"), {{QStringLiteral("modulator"), modulator},
+			{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), track}}).ok);
 		const ListSpec voices = CommandLists::voiceModulators(track);
 		CommandListDialog modulators(voices);
 		const int row = rowWhere(modulators, QStringLiteral("parent_id"), modulator);
@@ -811,6 +818,94 @@ private slots:
 		QVERIFY(modulators.runAction(rowWhere(modulators, QStringLiteral("parent_id"), modulator),
 			actionIndex(voices, QStringLiteral("Not Per-Voice"))).ok);
 		QVERIFY(!modulatorOf(modulator)->source.perVoice);
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! new-p9-197: P, A and B are three instrument tracks (tripleoscillator each) and the song's modulation
+	//! layer holds an unbound modulator, one per-voice-with-route on A, one per-voice-with-route on B and one
+	//! mixer-channel route. Opened from A's menu, "Modulators..." must never show B's modulator or the mixer
+	//! route's source (or the unbound one); "Modulation Assignments..." must show only A's route. The same
+	//! dialog for the third track is empty. Dialogs are opened synchronously, so every assertion is immediate.
+	void modulationListsAreScopedToTheirTrack()
+	{
+		const QString device = builtinDevice(QStringLiteral("tripleoscillator"));
+		if (device.isEmpty()) { QSKIP("this build has no tripleoscillator module"); }
+		const QString trackA = revtest::addTrack();
+		const QString trackB = revtest::addTrack();
+		const QString trackP = revtest::addTrack();
+		QVERIFY(run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), trackA}, {QStringLiteral("device"), device}}).ok);
+		QVERIFY(run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), trackB}, {QStringLiteral("device"), device}}).ok);
+		QVERIFY(run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), trackP}, {QStringLiteral("device"), device}}).ok);
+		const auto instrumentParameter = [](const QString& track) {
+			return run(QStringLiteral("plugin.param_get"), {{QStringLiteral("target"), track},
+				{QStringLiteral("plugin"), QStringLiteral("inst")}, {QStringLiteral("index"), 0}})
+				.result.value(QStringLiteral("parameter")).toObject().value(QStringLiteral("name")).toString();
+		};
+		const QString paramA = instrumentParameter(trackA);
+		const QString paramB = instrumentParameter(trackB);
+		QVERIFY(!paramA.isEmpty() && !paramB.isEmpty());
+		const auto createModulator = [](const QString& name) {
+			return run(QStringLiteral("modulator.create"), {{QStringLiteral("name"), name},
+				{QStringLiteral("shape"), QStringLiteral("sine")}, {QStringLiteral("rate"), 2.0}})
+				.result.value(QStringLiteral("modulator")).toString();
+		};
+		const QString unbound = createModulator(QStringLiteral("unbound"));
+		const QString onA = createModulator(QStringLiteral("on A"));
+		const QString onB = createModulator(QStringLiteral("on B"));
+		const QString mixerRoute = createModulator(QStringLiteral("mixer route"));
+		QVERIFY(!unbound.isEmpty() && !onA.isEmpty() && !onB.isEmpty() && !mixerRoute.isEmpty());
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(0));
+		QVERIFY(!channel.isEmpty());
+		auto* mixerChannel = Engine::mixer()->mixerChannel(0);
+		QVERIFY(mixerChannel != nullptr);
+		QVERIFY(mixerChannel->m_rack.addChain() == 1);
+		mixerChannel->m_rack.chain(1)->appendEffect(new racktest::RackParamEffect(mixerChannel->m_rack.chain(1)));
+		const QString fxId = control::effectIdOf(mixerChannel->m_rack.chain(1)->effects().front());
+		QVERIFY(!fxId.isEmpty());
+		const QString effectParam = QStringLiteral("Gain");
+
+		QVERIFY(run(QStringLiteral("modulator.voice_set"), {{QStringLiteral("modulator"), onA},
+			{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), trackA}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.instrument_target_set"), {{QStringLiteral("modulator"), onA},
+			{QStringLiteral("target"), trackA}, {QStringLiteral("parameter"), paramA},
+			{QStringLiteral("depth"), 0.25}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.voice_set"), {{QStringLiteral("modulator"), onB},
+			{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), trackB}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.instrument_target_set"), {{QStringLiteral("modulator"), onB},
+			{QStringLiteral("target"), trackB}, {QStringLiteral("parameter"), paramB},
+			{QStringLiteral("depth"), 0.25}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"), {{QStringLiteral("modulator"), mixerRoute},
+			{QStringLiteral("channel"), channel}, {QStringLiteral("chain"), 1},
+			{QStringLiteral("effect"), 0},
+			{QStringLiteral("parameter"), effectParam},
+			{QStringLiteral("depth"), 0.25}}).ok);
+
+		CommandListDialog voicesA(CommandLists::voiceModulators(trackA));
+		QCOMPARE(rowWhere(voicesA, QStringLiteral("parent_id"), onA), 0);
+		QVERIFY(rowWhere(voicesA, QStringLiteral("parent_id"), onB) < 0);
+		QVERIFY(rowWhere(voicesA, QStringLiteral("parent_id"), mixerRoute) < 0);
+		QVERIFY(rowWhere(voicesA, QStringLiteral("parent_id"), unbound) < 0);
+		QCOMPARE(voicesA.rowCount(), 1);
+
+		CommandListDialog assignmentsA(CommandLists::modulationAssignments(trackA));
+		bool sawTrackA = false;
+		bool sawTrackB = false;
+		for (int row = 0; row < assignmentsA.rowCount(); ++row)
+		{
+			const QJsonObject item = assignmentsA.row(row);
+			QCOMPARE(item.value(QStringLiteral("track")).toString(), trackA);
+			sawTrackA = sawTrackA || item.value(QStringLiteral("parent_id")).toString() == onA;
+			sawTrackB = sawTrackB || item.value(QStringLiteral("parent_id")).toString() == onB;
+			QVERIFY(item.value(QStringLiteral("parent_id")).toString() != mixerRoute);
+		}
+		QVERIFY(sawTrackA);
+		QVERIFY(!sawTrackB);
+
+		CommandListDialog voicesP(CommandLists::voiceModulators(trackP));
+		QCOMPARE(voicesP.rowCount(), 0);
+		CommandListDialog assignmentsP(CommandLists::modulationAssignments(trackP));
+		QCOMPARE(assignmentsP.rowCount(), 0);
+		captureInteraction(&voicesA, QStringLiteral("new-p9-197-modulators-track-a-only.png"));
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 };

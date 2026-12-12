@@ -126,6 +126,11 @@ ListSpec voiceModulators(const QString& track)
 	out.title = titled("Per-Voice Modulators", track);
 	out.nestedKeys = QStringList{QStringLiteral("source")};  // one row per modulator: its source, with the modulator's id and name
 	out.parentFields = QStringList{QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("target_count")};
+	// new-p9-197: the song's layer has no track argument, so the dialog scopes the rows here - a modulator
+	// is this track's only while its source.trigger names it. An absent trigger names no track.
+	out.rowScopeField = QStringLiteral("trigger");
+	out.rowScopeValue = track;
+	out.parentScopeKeys = QStringList{QStringLiteral("source")};
 	out.summaryKeys = QStringList{QStringLiteral("modulator_count"), QStringLiteral("max_modulators"), QStringLiteral("driving")};
 	const QHash<QString, QString> modulator{{QStringLiteral("modulator"), QStringLiteral("parent_id")}};
 	const QJsonObject onTrack{{QStringLiteral("target"), track}};
@@ -147,6 +152,10 @@ ListSpec modulationAssignments(const QString& track)
 	out.title = titled("Modulation Assignments", track);
 	out.nestedKeys = QStringList{QStringLiteral("targets")};  // one row per route, under its modulator
 	out.parentFields = QStringList{QStringLiteral("id"), QStringLiteral("name")};
+	// new-p9-197: the song's layer has no track argument, so the dialog scopes the routes here - only a
+	// route naming this track shows. A mixer-channel route has no "track" field and names no track.
+	out.rowScopeField = QStringLiteral("track");
+	out.rowScopeValue = track;
 	out.summaryKeys = QStringList{QStringLiteral("driving"), QStringLiteral("max_targets_per_modulator")};
 	const QHash<QString, QString> route{{QStringLiteral("modulator"), QStringLiteral("parent_id")},
 		{QStringLiteral("target"), QStringLiteral("index")}};

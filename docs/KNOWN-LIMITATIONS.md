@@ -2925,13 +2925,15 @@ Fleshed out, because both halves of that sentence hide something real:
   own action, so Enter or a double-click on a row does it) asks for the key and velocity range and writes the
   zone back where it is (rack.layer_zone_set), so it keeps its place in the list and in the first-match order;
   a field left blank keeps its value. Wanting the zone on another layer is remove + add, not an edit.
-- Per-voice modulation has an interface: Instrument Setup > Per-Voice Modulation lists the modulators
-  (make one per-voice on the track's notes or not, bind it to a parameter of the track's instrument,
-  remove it, create one) and the modulation assignments (change a depth, remove one). The modulation
-  layer is the song's, so Modulation Assignments lists every track's assignments with a 'track' column
-  rather than only this track's; the parameter to bind is typed by its display name (plugin.param_get
-  lists them), there is no parameter picker; and a modulator's shape and rate are edited in the
-  Modulators panel, not here.
+- Per-voice modulation has an interface: Instrument Setup > Per-Voice Modulation lists the track's
+  modulators (make one per-voice on the track's notes or not, bind it to a parameter of the track's
+  instrument, remove it, create one) and the track's modulation assignments (change a depth, remove one).
+  The modulation layer is the song's: both lists are scoped to this track (new-p9-197) - a modulator
+  follows a track by its source trigger, while a route names its instrument track; a mixer-channel route
+  shows in neither. An unbound modulator is made per-voice on the track from the menu's "Make a Modulator
+  Per-Voice..." (or the Modulators panel) so it appears here. The parameter to bind is typed by its
+  display name (plugin.param_get lists them), there is no parameter picker; and a modulator's shape and
+  rate are edited in the Modulators panel, not here.
 - Layers receive the track's played notes, not the notes its chord or arpeggio functions add.
 - Each layer is a hidden track with its own bus handle and MIDI port, so under JACK each one has its
   own ports.

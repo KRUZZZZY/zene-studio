@@ -432,6 +432,36 @@ QString CommandListDialog::resultsText() const
 	return m_results->toPlainText();
 }
 
+namespace
+{
+
+/*! Whether @a parent names the owner @a spec is scoped to. Each parentScopeKeys entry names a
+ *  parent field holding an object that carries the scope field (a modulator's "source" object,
+ *  whose "trigger" is the track). An entry whose value is not an object matches nothing. */
+bool parentScoped(const ListSpec& spec, const QJsonObject& parent)
+{
+	if (spec.rowScopeField.isEmpty()) { return false; }  // unscoped: no row is kept by this check
+	for (const QString& key : spec.parentScopeKeys)
+	{
+		const QJsonValue named = parent.value(key);
+		if (!named.isObject()) { continue; }
+		if (named.toObject().value(spec.rowScopeField).toString() == spec.rowScopeValue) { return true; }
+	}
+	return false;
+}
+
+/*! The child scope, twice over: the child's own @a rowScopeField, or its parent's scope keys.
+ *  `modulationAssignments` names the track on the route (parentScopeKeys empty); `voiceModulators`
+ *  names it on the parent's source (the child scope holds the source object itself). */
+bool childScoped(const ListSpec& spec, const QJsonObject& parent, const QJsonObject& child)
+{
+	if (spec.rowScopeField.isEmpty()) { return false; }  // unscoped: no row is kept by this check
+	if (child.value(spec.rowScopeField).toString() == spec.rowScopeValue) { return true; }
+	return parentScoped(spec, parent);
+}
+
+} // namespace
+
 QJsonArray listRows(const ListSpec& spec, const QJsonObject& listed)
 {
 	const QJsonArray top = listed.value(spec.arrayKey).toArray();
@@ -440,6 +470,7 @@ QJsonArray listRows(const ListSpec& spec, const QJsonObject& listed)
 	for (const QJsonValue& parentValue : top)
 	{
 		const QJsonObject parent = parentValue.toObject();
+		const bool scoped = !spec.rowScopeField.isEmpty();
 		for (const QString& key : spec.nestedKeys)
 		{
 			const QJsonValue nested = parent.value(key);
@@ -448,7 +479,7 @@ QJsonArray listRows(const ListSpec& spec, const QJsonObject& listed)
 			{
 				QJsonObject child = childValue.toObject();
 				for (const QString& field : spec.parentFields) { child.insert(QStringLiteral("parent_") + field, parent.value(field)); }
-				rows.append(child);
+				if (!scoped || childScoped(spec, parent, child)) { rows.append(child); }
 			}
 		}
 	}
