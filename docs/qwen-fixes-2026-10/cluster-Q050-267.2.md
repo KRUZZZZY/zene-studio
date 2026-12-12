@@ -55,7 +55,7 @@ Supporting cases in the same suite (all in the same `ctest -R ZeneRackTest` run)
 | --- | --- | --- |
 | `testRejectsUnsupportedHostStateWithoutChangingSettings` | State naming the chain in reverse order, garbage bytes, and state truncated before the drive line are refused with the sentinel settings untouched; out-of-range values (`gain=99`, `bass=-5`) clamp to the documented ends; stage-1 six-decimal `%f` state still parses | **0** |
 | `testRestoresStateAcrossNumericLocales` (round 2) | `gain=2.5`, `gain=2,5` and `gain=2,500000` all recall to 2.5/1.5/3.0 under the current locale; when the host provides a comma-decimal locale (de_DE/fr_FR/... tried by name, restored on exit, no skip when absent) the decimal-point state recalls under it and the writer still emits `gain=2.5`, never `gain=2,5`. Also run green for real under a scratch-generated de_DE.UTF-8 locale whose decimal point is `,` (log `test-4-delocale.log`, exit **0**) | **0** |
-| `testSetStateDuringProcessingResetsFilterSafely` (round 2) | A host thread calls `setState` while a 2,000,000-frame `process()` block is in flight on another thread (instance active and processing, the sequence the VST3 contract permits); each attempt verifies the recall completed while the block was still running (retrying up to 25), so the pass cannot be thread-scheduling luck. The next block renders from a clean filter state at the restored settings (clean-model max abs diff <= 1e-6, both channels); a primed-filter model (caps at the big block's converged 0.45/-0.35) differs by >0.01, so a leftover/host-written filter state is detectable. Repeated green | **0** |
+| `testSetStateDuringProcessingResetsFilterSafely` (round 2) | A host thread calls `setState` while a 2,000,000-frame `process()` block is in flight on another thread (instance active and processing, the sequence the VST3 contract permits); each attempt proves the recall landed in flight with a NaN-sentinel handshake on the output buffers (a channel-0 frame ~1000 deep was already overwritten before `setState`, and the last channel-1 frame was still the sentinel after it; retrying up to 25), so the pass cannot be thread-scheduling luck. The next block renders from a clean filter state at the restored settings (clean-model max abs diff <= 1e-6, both channels); a primed-filter model (caps at the big block's converged 0.45/-0.35) differs by >0.01, so a leftover/host-written filter state is detectable. Repeated green | **0** |
 
 Commands run (builds with the run's pinned environment, `-j4`;
 logs in the run log dir):
@@ -104,6 +104,24 @@ rebuilt (`build-15-final.log`, exit **0**): `ctest -R ZeneRackTest` exit **0**
 (`test-12-repeat3.log`), and the locale case exit **0** under the scratch
 de_DE.UTF-8 locale (`test-16-delocale-final.log`).
 
+### Round 3: sentinel handshake, re-run negative control
+
+The during-processing case's "recall landed in flight" proof was replaced by an
+output-based handshake (test commit `0a294a1fa9`, only `ZeneRackRecallTestParts.h`
+changed; the product is untouched from round 2). The large output buffers are pre-filled
+with a NaN sentinel and read through volatile loads; the host thread waits until the
+channel-0 frame at index 1000 has been overwritten (process() is past its reset check and
+writing), calls `setState`, then requires the last channel-1 frame to still be the
+sentinel (the block has not finished). An attempt is counted only when both hold, with the
+bounded 25-attempt retry kept, and the clean-render and primed-state assertions are
+unchanged.
+
+| Run | Command | Exit |
+| --- | --- | --- |
+| Green (product as committed) | `cmake --build build --target zenerack ZeneRackTest -- -j4` (`build-1.log`) then `ctest -R ZeneRackTest --output-on-failure` (`test-1.log`) | build 0, ctest **0**; the case alone 10/10 exit **0** (`test-1-repeat.log`) |
+| Red: `requestBassFilterReset` temporarily zeroed `mBassCap[0..1]` from the host thread instead of setting the pending flag | same build (`build-2-red.log`) and ctest (`test-2-red.log`) | build 0, ctest **8**; the case alone 5/5 exit **1** (`test-2-red-repeat.log`): `'maxAbsDifference (outLeft, cleanLeft) <= 1.0e-6' returned FALSE`, `ZeneRackRecallTestParts.h:403` |
+| Restored (`git checkout -- plugins/ZeneRack/ZeneRack.cpp`) | rebuilt (`build-3-final.log`, exit 0) and rerun (`test-3-final.log`) | ctest **0**; the case alone 10/10 exit **0** (`test-3-repeat.log`) |
+
 ## Other commands run
 
 | Command | Exit |
@@ -142,6 +160,7 @@ landed while `process()` was still in flight (`recallLandsWhileProcessing`, up t
 attempts); the full red/green cycle was rerun against that hardened test: reverted
 product exit **8** (`test-14-red.log`, same two failures), restored exit **0**
 (`test-15-final.log`), 3/3 back-to-back on the two new cases (`test-12-repeat3.log`).
+Round 3 re-ran the red control against the sentinel-handshake test (host-thread zeroing of `mBassCap` in `requestBassFilterReset`: ctest exit **8**, case alone 5/5 exit **1**, `test-2-red.log`), then restored the product and got exit **0** (`test-3-final.log`), `feature_check.py` exit **0** 8/8 (`gate-3-feature.log`).
 No test was weakened; no skip was added anywhere (the locale case runs its comma-spelling
 assertions unconditionally and only adds the switched-locale assertions when a
 comma-decimal locale exists on the host).
@@ -234,9 +253,8 @@ fork-sources and all-sources-reproduce gates.
 **9. Completion check.** `submit_check.py` result is recorded after this commit; any
 `?` items it raises are answered here with evidence (commands and exits above; logs in
 the run log dir `build-1-red.log` .. `gate-13-feature-hardened.log` / `test-16-delocale-final.log`,
-proof manifest `proof.json` naming commit `2d30e3a3a0a38c8fe79db948e5bc96134991a3f9`,
-which contains the round-2 product fix `5577f76e73e2e406a104a5c439d5ea85ba434229`
-unchanged plus the hardened during-processing test). Fresh verification in this
+proof manifest `proof.json` naming the round-3 head commit, which contains the round-2 product fix
+`5577f76e73e2e406a104a5c439d5ea85ba434229` unchanged plus the sentinel-handshake test). Fresh verification in this
 session: build exit **0** (`build-15-final.log`), `ctest -R ZeneRackTest` exit **0**
 (`test-15-final.log`), de_DE locale case exit **0** (`test-16-delocale-final.log`),
 `feature_check.py` exit **0** 8/8 (`gate-13-feature-hardened.log`).
@@ -249,3 +267,5 @@ session: build exit **0** (`build-15-final.log`), `ctest -R ZeneRackTest` exit *
 - `tests/fork-sources.txt`, `tests/all-sources.txt`
 - `docs/050-features/Q050-267.2.md`
 - `data/manual/index.html`
+
+Delegation: Haiku ran the green build/ctest/10x repeat, the red-control build/ctest/5x repeat, and the final rebuild/ctest/10x repeat/`feature_check.py` run, reporting exit codes and the failing line; I verified the red failure line and the restored product (`git status` clean of product edits) myself.
