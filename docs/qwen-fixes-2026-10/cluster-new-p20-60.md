@@ -80,6 +80,8 @@ verdict). The existing regression for this function was rebuilt and rerun unchan
 | Build existing test | `cmake --build build --target LinkedModelGroupViewLifetimeTest -j4 > .../logs/build-1.log 2>&1; echo EXIT=$?` (from the worktree) | build-1.log | 0 |
 | Run existing test | `ctest -R LinkedModelGroupViewLifetimeTest --output-on-failure > .../logs/test-1.log 2>&1; echo EXIT=$?` (from `build/tests`) | test-1.log | 0 (1/1 passed; also test-existing-1.log, EXIT=0, before the rebuild) |
 | Gates (clean tree, pre-report) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-60 > .../logs/feature-base-1.log 2>&1; echo EXIT=$?` | feature-base-1.log | 0 (all PASS, `RESULT: PASS`, 0 changed files vs base `be86a89e2`) |
+| Gates (report present) | same `feature_check.py` command, log `gates-1.log` | gates-1.log | 0 (all PASS, `RESULT: PASS`) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-60 new-p20-60 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | submit-1.log | 0 (`RESULT: PASS - submit`; `tests added or changed` PASS via claim-only closure) |
 
 ## Self-check
 
