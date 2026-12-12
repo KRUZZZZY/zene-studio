@@ -42,7 +42,7 @@ restores the checkpoint", 2026-11-29), which is an ancestor of HEAD
 (`git merge-base --is-ancestor eed2f07cb0 HEAD` EXIT=0). Its report is
 `docs/qwen-fixes-2026-10/cluster-2761.md`.
 
-Regression coverage already present:
+Regression coverage:
 
 - `tests/src/core/ClipLinkPersistenceTest.cpp:332-350`
   (`aReplayedUnlinkInverseKeepsTheRemovedClipsOwnNotes`) builds a two-member
@@ -51,14 +51,21 @@ Regression coverage already present:
   `replayInverse()` (lines 144-156: copies `lastTransaction()->inverse` and
   invokes `inverse.op` with `inverse.args`), and asserts
   `clipLinkId(scene.a) == scene.group` and `clipLinkId(scene.b) == scene.group`
-  at lines 348-349 — exactly the original-id assertion this finding asks for.
-  `tests/src/core/ClipLinkPersistenceTest.cpp:352-372` covers the
-  `clip.link_make_unique` sibling the same way.
+  at lines 348-349. On the pre-fix tree this slot fails earlier, on the note
+  count (the replayed `clip.link_create` overwrites b's own notes), so two new
+  slots were added by this job to judge the group id directly:
+- `aReplayedDissolvedPairUnlinkInverseRestoresTheOriginalGroupId` (line 356):
+  two-member scene, no notes; `clip.link_remove` dissolves the pair (asserted),
+  the recorded inverse op is asserted to be `control.undo`, the inverse is
+  replayed, and both clips must be back under the ORIGINAL `scene.group`.
+- `aReplayedDissolvedPairMakeUniqueInverseRestoresTheOriginalGroupId`
+  (line 381): the same through `clip.link_make_unique`, the sibling sharing
+  `detachClip()`.
 - `tests/src/core/ClipLinkTest.cpp:750-767` (`makeUniqueIsOneUndoStep`) proves
   the `control.undo` path restores the original id after a two-member dissolve.
 
-No product change was needed; this report (and its `tests/fork-sources.txt`
-registration) is the only commit.
+No product change was needed. This job adds the two slots above (test file
+only) plus this report registration; the product fix is already in HEAD.
 
 ## Proof the existing regression is not vacuous (reverse-apply RED/GREEN)
 
@@ -75,23 +82,29 @@ the suite rerun; then re-applied and rerun. Logs are in the same folder.
 | baseline GREEN (fixed code) | `cd build/tests && ctest -R '^ClipLinkPersistenceTest$' --output-on-failure > .../logs/test-1.log 2>&1` | 0 | test-1.log (1/1 passed) |
 | baseline GREEN sibling | `cd build/tests && ctest -R '^ClipLinkTest$' --output-on-failure > .../logs/test-2.log 2>&1` | 0 | test-2.log (1/1 passed) |
 | save product patch | `git show eed2f07cb0 -- src/core/ControlCommandsClipLink.cpp src/core/ControlCommandsClipLinkState.cpp src/core/ControlReversibilityTableVerbs.cpp > .../logs/fix.patch` | 0 | fix.patch (103 lines) |
-| reverse-apply | `git apply -R .../logs/fix.patch` | 0 | 3 product files modified |
-| RED build | `cmake --build build --target ClipLinkPersistenceTest -j4 > .../logs/build-2-red.log 2>&1` | 0 | build-2-red.log |
-| **RED test (no fix)** | `cd build/tests && ctest -R '^ClipLinkPersistenceTest$' --output-on-failure > .../logs/test-2-red.log 2>&1` | **8** | test-2-red.log: all 4 replay slots FAIL at `noteCount(b)` 1 vs expected 2 (`ClipLinkPersistenceTest.cpp:346,366,391,411`); Totals 4 passed, 4 failed |
-| restore | `git apply .../logs/fix.patch` | 0 | tree clean again |
-| GREEN build | `cmake --build build --target ClipLinkPersistenceTest -j4 > .../logs/build-3-green.log 2>&1` | 0 | build-3-green.log |
-| GREEN test (fix) | `cd build/tests && ctest -R '^ClipLinkPersistenceTest$' --output-on-failure > .../logs/test-3-green.log 2>&1` | 0 | test-3-green.log (1/1 passed) |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/feature-check.log 2>&1` | 0 | feature-check.log: all PASS (run before this report existed; re-run after) |
+| reverse-apply (1st) | `git apply -R .../logs/fix.patch` | 0 | 3 product files modified |
+| RED build (1st) | `cmake --build build --target ClipLinkPersistenceTest -j4 > .../logs/build-2-red.log 2>&1` | 0 | build-2-red.log |
+| RED test (1st, no fix) | `cd build/tests && ctest -R '^ClipLinkPersistenceTest$' --output-on-failure > .../logs/test-2-red.log 2>&1` | 8 | test-2-red.log: 4 replay slots FAIL at `noteCount(b)` 1 vs 2; Totals 4 passed, 4 failed |
+| restore (1st) | `git apply .../logs/fix.patch` | 0 | tree clean again |
+| GREEN build/test (1st) | `cmake --build build --target ClipLinkPersistenceTest -j4 > .../logs/build-3-green.log 2>&1`; `ctest -R '^ClipLinkPersistenceTest$' > .../logs/test-3-green.log 2>&1` | 0; 0 | build-3-green.log; test-3-green.log (1/1 passed) |
+| new-slot GREEN build/test | `cmake --build build --target ClipLinkPersistenceTest -j4 > .../logs/build-4.log 2>&1`; `ctest -R '^ClipLinkPersistenceTest$' > .../logs/test-4.log 2>&1` | 0; 0 | build-4.log; test-4.log |
+| reverse-apply (2nd, with new slots) | `git apply -R .../logs/fix.patch` | 0 | 3 product files + test file modified |
+| RED build (2nd) | `cmake --build build --target ClipLinkPersistenceTest -j4 > .../logs/build-5-red.log 2>&1` | 0 | build-5-red.log |
+| **RED test (2nd, no fix)** | `cd build/tests && ctest -R '^ClipLinkPersistenceTest$' --output-on-failure > .../logs/test-5-red.log 2>&1` | **8** | test-5-red.log: 6 failed — the 2 new slots fail at the group-id assertion itself: Actual inverse op `"clip.link_create"` vs expected `"control.undo"` (`ClipLinkPersistenceTest.cpp:373` and `:398`); Totals 4 passed, 6 failed |
+| restore (2nd) | `git apply .../logs/fix.patch` | 0 | only the test file modified |
+| GREEN build (2nd) | `cmake --build build --target ClipLinkPersistenceTest ClipLinkTest -j4 > .../logs/build-6-green.log 2>&1` | 0 | build-6-green.log |
+| **GREEN test (2nd, fix)** | `cd build/tests && ctest -R '^ClipLinkPersistenceTest$' --output-on-failure > .../logs/test-6-green.log 2>&1` | 0 | test-6-green.log (1/1 passed); sibling `ClipLinkTest` also passed (test-7.log, EXIT=0) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/feature-check-2.log 2>&1` | 0 | feature-check-2.log: all PASS (re-run after the new slots; see session) |
 
-Note on the RED step: with the 2761 fix reverted, replaying the unlink inverse
-adopts the remaining member's notes, so the replay slots fail on note count
-before reaching the group-id assertions (lines 348-349 are only reached if the
-counts pass). The finding's specific symptom — a newly allocated group id —
-is the same code path (`clip.link_create` on an unlinked anchor,
-`ControlCommandsClipLink.cpp:222-224` on the reverted tree): with no surviving
-member carrying the id, `allocateGroupId()` hands out a fresh one. On the
-fixed tree the inverse is `control.undo`, so replay restores the checkpointed
-original id, which the GREEN run proves at lines 348-349.
+Note on the RED steps: with the 2761 fix reverted, the recorded inverse of a
+dissolved-pair unlink is `clip.link_create`. Replaying it on an unlinked anchor
+allocates a fresh group id (`ControlCommandsClipLink.cpp:222-224` on the
+reverted tree: `anchor.clip->linkId() > 0 ? ... : allocateGroupId()`) and makes
+the removed clip adopt the remaining member's notes. The 1st RED therefore
+fails on note counts; the new slots assert the inverse op and the restored
+group id directly, so the 2nd RED fails on exactly this finding's symptom.
+On the fixed tree the inverse is `control.undo`, replay restores the
+checkpointed original id, and both new slots pass.
 
 ## Self-check
 
@@ -103,15 +116,18 @@ original id, which the GREEN run proves at lines 348-349.
   The brief's quoted lines (detachTransaction at :165 building a
   `clip.link_create` inverse) describe the pre-2761 tree; that function no
   longer exists here.
-- **Deterministic regression.** The pre-existing slots
-  `aReplayedUnlinkInverseKeepsTheRemovedClipsOwnNotes` and
-  `aReplayedMakeUniqueInverseKeepsTheClipsOwnNotes` in
-  `tests/src/core/ClipLinkPersistenceTest.cpp` replay the recorded inverse and
-  assert the original group id. No sleeps, threads or wall-clock time: the
-  divergence is made synchronously under `ClipLinks::MirroringSuspension`
-  (helper `makeBDivergent`, lines 121-139) and the replay is a synchronous
-  `ControlRegistry::invoke`. RED (fix reverted) EXIT=8, GREEN (fix applied)
-  EXIT=0, both recorded above from logs seen this session.
+- **Deterministic regression.** Two new slots
+  (`aReplayedDissolvedPairUnlinkInverseRestoresTheOriginalGroupId`,
+  `aReplayedDissolvedPairMakeUniqueInverseRestoresTheOriginalGroupId`) replay
+  the recorded inverse of a dissolved two-member unlink/make-unique and assert
+  the original group id; the older divergent-note slots cover the same path
+  with content. No sleeps, threads or wall-clock time: everything is a
+  synchronous `ControlRegistry::invoke`, and the divergence in the older slots
+  is made under `ClipLinks::MirroringSuspension` (helper `makeBDivergent`,
+  lines 121-139). RED (2761 product fix reverse-applied) EXIT=8 with the new
+  slots failing on the inverse op itself (`clip.link_create` vs
+  `control.undo`); GREEN (fix applied) EXIT=0. Both recorded above from logs
+  seen this session.
 - **Complete / siblings.** All four `clip.link_*` writers record
   `control.undo`: create (`ControlCommandsClipLink.cpp:241`), remove and
   make_unique via the shared `detachClip` (`:288`), sync
@@ -119,17 +135,19 @@ original id, which the GREEN run proves at lines 348-349.
   The A16 mechanism text matches (`ControlReversibilityTableVerbs.cpp:133-136`).
   Because the verdict is ALREADY-FIXED, no product file was changed, so there is
   nothing to keep consistent beyond verifying the existing state — which is done.
-- **No collateral damage.** No product or test source changed in this job (only
-  this report and its fork-sources registration), so saved projects, schemas
-  and behaviour outside the finding are untouched. The ControlCommandsSnapshot
-  canary does not move: no command was added or re-schematised.
+- **No collateral damage.** No product source changed in this job (only two
+  test slots plus this report and its fork-sources registration), so saved
+  projects, schemas and behaviour outside the finding are untouched. The
+  ControlCommandsSnapshot canary does not move: no command was added or
+  re-schematised.
 - **Realtime / undo.** Nothing new runs on the audio thread (no code changed).
   Undo stays one honest journal step per link command; the recorded inverse
   being `control.undo` is the existing grooveClipInverse convention, not a new
   mechanism.
-- **Gates.** `feature_check.py` EXIT=0, all PASS (`feature-check.log`, re-run
-  after registering this report). `submit_check.py` result is recorded in the
-  commit-session log and proof manifest; re-run below after the report lands.
+- **Gates.** `feature_check.py` EXIT=0, all PASS (re-run after the new slots
+  and report; logs `feature-check.log` / `feature-check-2.log` in the run log
+  folder). `submit_check.py` re-run after this commit; result in
+  `submit-check.log` and the proof manifest.
 
 Test matrix: normal path (unlink and make-unique replay on a dissolved pair) and
 the 3+-member path are covered by the two replay slots plus

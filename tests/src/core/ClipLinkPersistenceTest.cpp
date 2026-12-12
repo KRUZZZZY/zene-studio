@@ -349,6 +349,59 @@ private slots:
 		QCOMPARE(clipLinkId(scene.b), scene.group);
 	}
 
+	//! Cluster new-p14-9: replaying the inverse recorded for a dissolved
+	//! two-member unlink must restore the ORIGINAL group id, not allocate a
+	//! fresh one. No notes are involved, so the group-id assertion is the
+	//! first thing the replay is judged on - a clip.link_create inverse on an
+	//! unlinked anchor would allocate a new ProjectIds id != scene.group.
+	void aReplayedDissolvedPairUnlinkInverseRestoresTheOriginalGroupId()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const LinkScene scene = linkedScene(QStringLiteral("inverse dissolved unlink"), false);
+		QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+		QVERIFY(scene.group > 0);
+
+		const ControlResult removed = clipOp(QStringLiteral("clip.link_remove"), scene.b);
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QVERIFY(removed.result.value(QStringLiteral("dissolved")).toBool());
+		QCOMPARE(clipLinkId(scene.a), 0);
+		QCOMPARE(clipLinkId(scene.b), 0);
+
+		const ControlRegistry::Transaction* last = registry->lastTransaction();
+		QVERIFY(last != nullptr);
+		const QJsonObject inverse = last->inverse;
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(clipLinkId(scene.a), scene.group);
+		QCOMPARE(clipLinkId(scene.b), scene.group);
+	}
+
+	//! Cluster new-p14-9 sibling: clip.link_make_unique shares detachClip(), so
+	//! its dissolved-pair inverse must restore the original group id too.
+	void aReplayedDissolvedPairMakeUniqueInverseRestoresTheOriginalGroupId()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const LinkScene scene = linkedScene(QStringLiteral("inverse dissolved unique"), false);
+		QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+		QVERIFY(scene.group > 0);
+
+		const ControlResult unique = clipOp(QStringLiteral("clip.link_make_unique"), scene.b);
+		QVERIFY2(unique.ok, qPrintable(unique.errorMessage));
+		QVERIFY(unique.result.value(QStringLiteral("dissolved")).toBool());
+		QCOMPARE(clipLinkId(scene.a), 0);
+		QCOMPARE(clipLinkId(scene.b), 0);
+
+		const ControlRegistry::Transaction* last = registry->lastTransaction();
+		QVERIFY(last != nullptr);
+		const QJsonObject inverse = last->inverse;
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(clipLinkId(scene.a), scene.group);
+		QCOMPARE(clipLinkId(scene.b), scene.group);
+	}
+
 	void aReplayedMakeUniqueInverseKeepsTheClipsOwnNotes()
 	{
 		ControlRegistry* registry = ControlRegistry::instance();
