@@ -85,14 +85,16 @@ QGroupBox* makeExportQualityControls(QWidget* parent)
 		QStringLiteral("mode"), QGroupBox::tr("Dither"), group);
 	dither->setToolTip(QGroupBox::tr("For the integer formats. Off by default, so a render is byte-for-byte "
 		"reproducible; noise shaping applies to 16-bit output (24-bit gets plain TPDF)."));
-	// Resampling is NOT applied here (cluster gui-1211): choosing a sinc converter used to run
+	// Resampling is only STAGED here (cluster gui-1211): choosing a sinc converter used to run
 	// export.set_src_quality at once, which reconfigures every retained converter (the whole
 	// realtime voice pool) and then stayed resident, because the render captured the new
-	// selection as its pre-render value. The choice is staged in this combo instead and handed
-	// to the render's OutputSettings by ExportProjectDialog::exportSettings(), so the pool is
-	// only rebuilt while the render actually needs it and is put back when the render retires.
-	QComboBox* resampling = choiceBox(settings.value(QStringLiteral("src_quality_choices")).toArray(),
-		settings.value(QStringLiteral("src_quality")).toString(), QGroupBox::tr("Resampling"), group);
+	// selection as its pre-render value. export.stage_src_quality only remembers the choice
+	// (reported as src_quality_staged, which this combo opens on); the dialog hands it to the
+	// render's OutputSettings in ExportProjectDialog::exportSettings(), so the pool is only
+	// rebuilt while the render needs it and ProjectRenderer puts the pre-render quality back.
+	QComboBox* resampling = appliedChoiceBox(settings.value(QStringLiteral("src_quality_choices")).toArray(),
+		settings.value(QStringLiteral("src_quality_staged")).toString(), QStringLiteral("export.stage_src_quality"),
+		QStringLiteral("src_quality"), QGroupBox::tr("Resampling"), group);
 	resampling->setToolTip(QGroupBox::tr("The converter every sample at another rate is resampled with "
 		"during the render. Linear is what the engine has always used."));
 	form->addRow(QGroupBox::tr("Dither:"), dither);

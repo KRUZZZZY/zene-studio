@@ -37,11 +37,12 @@ namespace lmms::gui
 /*! KNOWN-LIMITATIONS "dither ... SRC quality ... there is still no interface for any of it": a
  *  "Render quality" group for the export dialog with two choices - Dither (off / TPDF /
  *  noise-shaped TPDF) and Resampling (linear / the three sinc converters) - read from
- *  export.get_settings. Dither applies at once through export.set_dither. Resampling is staged
- *  in its combo (cluster gui-1211): the caller reads the combo's currentData() and hands that
- *  quality to its OutputSettings, so the retained converter pool is only rebuilt while a render
- *  needs it. export.set_src_quality remains the command an agent uses to set the process-wide
- *  selection a later render inherits. */
+ *  export.get_settings. Dither applies at once through export.set_dither. Resampling is only
+ *  staged (cluster gui-1211): the combo opens on `src_quality_staged` and runs
+ *  export.stage_src_quality, which stores the choice without reconfiguring anything; the caller
+ *  reads the combo's currentData() and hands that quality to its OutputSettings, so the retained
+ *  converter pool is only rebuilt while a render needs it. export.set_src_quality remains the
+ *  command an agent uses to set the process-wide selection a later render inherits. */
 LMMS_EXPORT QGroupBox* makeExportQualityControls(QWidget* parent);
 /*! The staged Resampling combo of a group makeExportQualityControls built, or nullptr. */
 LMMS_EXPORT class QComboBox* exportResamplingCombo(const QGroupBox* group);
