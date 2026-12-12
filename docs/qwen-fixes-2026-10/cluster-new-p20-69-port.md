@@ -100,6 +100,36 @@ Gates:
 
 ## Self-check
 
+Answers to the submit-check ASK items, each with its evidence above:
+
+- "The regression test FAILS with your product change reverted and PASSES
+  with it (exit codes)": RED EXIT=8 (test-01-red.log; also the 4b revert
+  run, test-05-red-reverted.log) and GREEN EXIT=0 (test-02-green.log; also
+  the 4b re-apply run, test-06-green-reapplied.log).
+- "The test is deterministic: no wall-clock timing, sleeps or races (name
+  the seam or injected values it uses)": it drives `MidiClip::cloneSteps()`
+  directly on a headless clip and asserts on the resulting notes — no
+  playback, clock, sleep or thread involved. The injected values are the
+  source step's settings themselves (probability 0.5, velocity jitter 0.25,
+  ratchet repeats 2), read back exactly.
+- "The fix is at the cause and complete: every caller and sibling of what
+  you changed was checked and stays consistent": both callers reach the one
+  fixed function (`src/gui/clips/MidiClipView.cpp:359-360`,
+  `src/gui/editors/PatternEditor.cpp:87-90,298-309`); the sibling whole-note
+  copy paths (`splitNotes`, `splitNotesAlongLine`, the note-repeat tool,
+  `Note`'s copy constructor, the `MidiClip` copy constructor) are listed
+  with file:line in "Fix" above and were left unchanged because they already
+  copy the whole note — `cloneSteps()` was the only cherry-picking path.
+- "No collateral damage: old projects and saved data still load as before,
+  and any limit or check you added does not hit other callers that
+  legitimately exceed it": no format change and no numeric limit added; the
+  one guard added (skip an already-occupied target step,
+  `src/tracks/MidiClip.cpp:648`) only fires on a malformed load and rejects
+  no legitimate caller. MidiProbabilityPersistenceTest PASSes (test-04).
+- "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line)
+  or the intended contract that shows it": not applicable — verdict is
+  FIXED, with the pre-fix evidence at the top of this report.
+
 - Test fails without the fix and passes with it: yes — RED EXIT=8
   (test-01-red.log, probability 1 vs 0.5), GREEN EXIT=0 (test-02-green.log),
   and the 4b revert/re-apply cycle EXIT=8 → EXIT=0
