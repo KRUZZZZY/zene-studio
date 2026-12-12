@@ -166,5 +166,23 @@ already in `tests/fork-sources.txt`, and the gates pass (`gates-1.log`).
 - **Gates:** `feature_check.py` EXIT 0, all eight gates PASS (`gates-1.log`).
 - **Verdict is FIXED**, so the code-or-contract item does not apply; the RED
   assertion and the product evidence above are the reproduction.
-- **Completion check** is run after this report is committed; its result is
-  answered in the session, and any FAIL it reports is fixed before finishing.
+- **Completion check** (`submit_check.py <worktree> new-p9-31-port`, EXIT 0,
+  `submit-check-1.log`): PASS on commits, clean tree, report, tests and gates.
+  Its ASK items are answered here: RED/GREEN above; determinism above (the seam
+  is the injected `start=end=INT_MAX` span on a song whose last bar is at the
+  tick limit); cause-and-complete and no-collateral above; the verdict is FIXED,
+  so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.
+- **Sibling commands in `ControlCommandsArrangerView.cpp`** (the check's list):
+  `arrangement.zoom` is the fixed command. Its zoom-history siblings
+  `arrangement.zoom_back` / `zoom_forward` / `zoom_toggle` (:231, :244, :257)
+  all anchor through `arrangerzoom::keyboardAnchor`, whose view-middle fallback
+  is one of the two saturations, and all three are exercised by the green
+  `ArrangerTimelineTest` walk cases. `arrangement.fit_tracks` (:299) sets track
+  heights and shares no tick arithmetic with the span; `arrangement.nudge`
+  (:398) and `arrangement.select_clip` (:418) move/select clips and were not
+  touched — their arithmetic is clip positions, already pinned by the same
+  suite. `arrangement.set_tool` (:323), `window.tool_menu` (:356) and the
+  remaining handlers named by the check (`get_state`, `modes`,
+  `modifier_tools`, `navigator`, `next_transient`, `ruler_lanes`, `scroll`) are
+  registered from other files or only read the zoom model; none computes a span
+  end from a start tick, so none is affected by this saturation.
