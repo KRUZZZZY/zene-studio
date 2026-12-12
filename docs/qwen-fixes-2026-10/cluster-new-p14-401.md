@@ -43,6 +43,10 @@ while newly introduced duplicates are still refused. GUI proof (screenshot) is b
   beyond one are grandfathered up to the existing count.
 - `fromJson` (strict) is unchanged as the standalone new-map validator; `load`/`indexOf`/editor
   read are unchanged from round 2. No audio-thread code, no new command, undo still one step.
+- Structure note: after the first submit-check the gate flagged `articulationsSet` at CCN 12
+  (feature-check via submit-check-1.log), then 11 after extracting `newlyDuplicatedName`; the
+  validation now lives in `parseArticulationsForSet` (`ControlCommandsNotePlayback.cpp:216-...`)
+  and the gate passes (feature-check-3.log). Behaviour identical - re-proven by the negctl-2 pair.
 
 ## Regression tests
 
@@ -63,14 +67,15 @@ while newly introduced duplicates are still refused. GUI proof (screenshot) is b
 ## GUI proof (screenshot)
 
 Driver: `ZENE_ARTICULATION_SHOT=/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-401.r3/logs/articulation-legacy.png ./ArticulationMapEditorTest aLegacyDuplicateMapStaysEditableInTheEditor`
-from `build/tests` (log gui-shot-2.log, EXIT=0; the process has no shell window, so `saveShotIfAsked`
-fell back to the editor's own `grab()` and said so in the log). I opened the PNG and verified it
-shows: rows `1 Legato Keyswitch 20`, `2 LEGATO Controller 11 Value 91`, `3 Pizzicato Program 5`,
-`4 Staccato` (selected), and the status line `There is already an articulation called "leGato".`
-— i.e. the legacy pair after a move + number edit, a successful add, and the refused new variant.
-sha256 = `12001f408facbcd124c0ee725acbdf8f6fab82c8db66c1204389232211a44739`
-(first capture gui-shot-1.log, sha256 d794b78f…ce1ebd6ac, EXIT=0 was clipped on the right;
-the slot now resizes to 900x420 before capture - gui-shot-2.log is the unclipped proof).
+from `build/tests` (log gui-shot-3.log on the final code, EXIT=0; the process has no shell window,
+so `saveShotIfAsked` fell back to the editor's own `grab()` and said so in the log). I opened the
+PNG (twice - before and after the CCN refactor) and verified it shows: rows `1 Legato Keyswitch 20`,
+`2 LEGATO Controller 11 Value 91`, `3 Pizzicato Program 5`, `4 Staccato` (selected), and the status
+line `There is already an articulation called "leGato".` — i.e. the legacy pair after a move +
+number edit, a successful add, and the refused new variant.
+sha256 = `12001f408facbcd124c0ee725acbdf8f6fab82c8db66c1204389232211a44739` (identical across
+gui-shot-2.log, gui-shot-3.log; first capture gui-shot-1.log, sha256 d794b78f…ce1ebd6ac, EXIT=0
+was clipped on the right; the slot now resizes to 900x420 before capture).
 
 ## Commands and EXIT codes (r3 logs)
 
@@ -84,15 +89,21 @@ the slot now resizes to 900x420 before capture - gui-shot-2.log is the unclipped
 | GREEN2 test | same family ctest | test-green-2.log | 8 |
 | GREEN3 build | `cmake --build build --target NotePlaybackTest ArticulationPlaybackTest ArticulationMapEditorTest -j4` | build-green-3.log | 0 |
 | GREEN3 test | same family ctest | test-green-3.log | 0 |
-| GUI shot | `ZENE_ARTICULATION_SHOT=.../articulation-legacy.png ./ArticulationMapEditorTest aLegacyDuplicateMapStaysEditableInTheEditor` (build/tests) | gui-shot-2.log | 0 |
-| Product build | `cmake --build build --target zene -j4` | build-zene-1.log, build-zene-2.log | 0 |
-| Gates | `python3 .../qwen/feature_check.py <worktree>` | feature-check-1.log | 0 |
-| Negctl save | `git diff -- src/core/ControlCommandsNotePlayback.cpp > .../fix.patch` | - | 0 |
-| Negctl reverse | `git apply -R .../fix.patch` | - | 0 |
-| Negctl build | `cmake --build build --target NotePlaybackTest ArticulationMapEditorTest -j4` | build-negctl-1.log | 0 |
+| GUI shot | `ZENE_ARTICULATION_SHOT=.../articulation-legacy.png ./ArticulationMapEditorTest aLegacyDuplicateMapStaysEditableInTheEditor` (build/tests) | gui-shot-2.log, gui-shot-3.log (final code) | 0 |
+| Product build | `cmake --build build --target zene -j4` | build-zene-1.log, build-zene-2.log, build-green-4/5.log | 0 |
+| Gates 1 | `python3 .../qwen/feature_check.py <worktree>` | feature-check-1.log | 0 |
+| Gates 2 (CCN) | same | feature-check-2.log | 1 |
+| GREEN4/5 (CCN refactor) | family build + ctest | build-green-4.log, build-green-5.log; test-green-4.log, test-green-5.log | 0 |
+| Gates 3 | same | feature-check-3.log | 0 |
+| Negctl save (inline) | `git diff -- src/core/ControlCommandsNotePlayback.cpp > .../fix.patch` | - | 0 |
+| Negctl reverse+build | `git apply -R .../fix.patch`; build above | build-negctl-1.log | 0 |
 | Negctl test (no fix) | `ctest -R "NotePlaybackTest\|ArticulationMapEditorTest" --output-on-failure` (build/tests) | test-negctl-1.log | 8 |
 | Re-apply + build | `git apply .../fix.patch`; same build | build-regreen-1.log | 0 |
 | Re-green test | same negctl ctest | test-regreen-1.log | 0 |
+| Negctl2 (full r3 diff vs r2 base `0239ef33ed`) | `git diff 0239ef33ed HEAD -- src/core/ControlCommandsNotePlayback.cpp > fix.patch`; `git apply -R`; build | build-negctl-2.log | 0 |
+| Negctl2 test | same negctl ctest | test-negctl-2.log | 8 |
+| Negctl2 re-apply | `git apply fix.patch`; build incl. zene | build-regreen-2.log | 0 |
+| Negctl2 re-green | same negctl ctest | test-regreen-2.log | 0 |
 
 RED (test-red-1.log), against round-2 code:
 
@@ -109,10 +120,12 @@ GREEN1 (test-green-1.log) failed everywhere - the literal incoming>current formu
 occurrences; fixed to `max(1, current)` and noted above. GREEN2 (test-green-2.log): one failure,
 my slot's own double-invocation bug (`undoDepth` Actual 3 vs Expected 2 at `Parts2.h:146`) -
 the test invoked the set twice when formatting its failure message; fixed to a single result
-variable. GREEN3: `100% tests passed out of 3` (test-green-3.log). Negative control on final
-code: without the patch both new slots fail (test-negctl-1.log EXIT=8:
-`grandfathered.ok` FALSE / `moveEntry` FALSE); re-applied EXIT=0 (test-regreen-1.log).
-Gates (feature-check-1.log, 8 changed files): all PASS, EXIT=0.
+variable. GREEN3: `100% tests passed out of 3` (test-green-3.log). Negative controls on the final
+code: without the patch both new slots fail (test-negctl-1.log and test-negctl-2.log EXIT=8:
+`grandfathered.ok` FALSE / `moveEntry` FALSE); re-applied EXIT=0 (test-regreen-1/2.log).
+Gates: feature-check-1.log EXIT=0 (pre-CCN-refactor code); submit-check-1.log then flagged
+`articulationsSet` CCN 12, feature-check-2.log CCN 11 after the first extraction; after
+`parseArticulationsForSet` extraction, feature-check-3.log EXIT=0 all PASS (9 changed files).
 
 ## Collateral-damage check
 
@@ -125,8 +138,9 @@ Gates (feature-check-1.log, 8 changed files): all PASS, EXIT=0.
 ## Self-check
 
 - ? Fails-without / passes-with, with exit codes: YES. RED EXIT=8 (test-red-1.log); negative
-  control EXIT=8 without the r3 patch / EXIT=0 with it (test-negctl-1.log / test-regreen-1.log);
-  family GREEN EXIT=0 (test-green-3.log).
+  controls EXIT=8 without the r3 patch / EXIT=0 with it (test-negctl-1.log / test-regreen-1.log,
+  and the full-diff pair test-negctl-2.log / test-regreen-2.log); family GREEN EXIT=0
+  (test-green-3.log, test-green-4.log, test-green-5.log).
 - ? Deterministic, no timing/sleeps/races: YES. Synchronous command/editor calls and value
   assertions only (undo depth via `ProjectJournal::undoDepth()`); no clocks, sleeps or threads.
 - ? At the cause, every caller/sibling checked: YES. `articulationsSet` is the only writer that
@@ -142,7 +156,19 @@ Gates (feature-check-1.log, 8 changed files): all PASS, EXIT=0.
   12001f408facbcd124c0ee725acbdf8f6fab82c8db66c1204389232211a44739, driver command in proof.json
   note and in the GUI proof section). The changed GUI entry point is the editor read-back/commit
   path; the capture shows the driven editor in its post-edit state, verified by opening it.
-- Registration/gates: no new files; feature-check-1.log EXIT=0 all PASS.
+- Registration/gates: no new files; feature-check-3.log EXIT=0 all PASS (submit-check-1.log's
+  CCN FAIL resolved by the `parseArticulationsForSet` extraction; behaviour re-proven by negctl-2,
+  test-negctl-2.log EXIT=8 / test-regreen-2.log EXIT=0).
+- ? Sibling commands in the changed file (`ControlCommandsNotePlayback.cpp`): the file registers
+  exactly 8 commands (`registerNotePlaybackCommands`, `:354-393`): `note.lyrics`, `note.group`,
+  `note.ungroup`, `track.articulations_set`, `track.articulations`, `transport.groove`,
+  `transport.midi_options`. Of the ASK list, only `transport.groove` and `transport.midi_options`
+  live here - both untouched handlers (swing/MIDI preferences, no articulation involvement; their
+  slots pass in the family run, test-green-3/4/5.log). The other ASK names (`transport.play`,
+  `transport.record`, `transport.panic`, `transport.audition_*`, `transport.get_state`,
+  `transport.low_latency`, `transport.metronome_options`, `transport.punch_*`) are registered in
+  other files this change does not touch. The only changed handler is `track.articulations_set`;
+  `track.articulations` (read) is unchanged.
 - Audio thread / undo / commands: no audio-thread code touched; no command added/changed; refused
   sets leave map + undo unchanged (asserted); accepted sets are one undo step (asserted).
 - Skips: none added.
