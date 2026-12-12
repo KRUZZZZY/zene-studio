@@ -94,6 +94,27 @@ const QString kPipeNamespace = QStringLiteral("\\\\.\\pipe\\");
 //! surfacing as a bare ERROR_FILENAME_EXCED_RANGE.
 constexpr int kMaxPipeNameChars = 256;
 
+//! The refusal for a pipe path whose shape itself is invalid, or an empty
+//! string when the shape is usable: the bare namespace (`\\.\pipe\`, an empty
+//! name component CreateNamedPipeW can never create), or a name past the
+//! SDK's bound.  [4083] Single-sourced so listenWin32() stays within the
+//! complexity budget the third added branch would have broken.
+QString pipePathShapeError(const QString& path)
+{
+	if (path.size() <= kPipeNamespace.size())
+	{
+		return QStringLiteral("the control socket path names the pipe namespace "
+			"without a pipe name (\"\\\\.\\pipe\\<name>\" needs a non-empty "
+			"name); got \"%1\"").arg(path);
+	}
+	if (path.size() > kMaxPipeNameChars)
+	{
+		return QStringLiteral("the control socket path is too long (%1 characters; "
+			"a Windows pipe name is at most %2)").arg(path.size()).arg(kMaxPipeNameChars);
+	}
+	return QString();
+}
+
 //! nOutBufferSize/nInBufferSize of every instance.  The out side is the one that
 //! matters: control.commands_list answers with a few hundred kilobytes, and a
 //! small buffer would stall the writer for no reason.  This is a throughput
@@ -333,18 +354,10 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 			QStringLiteral("the control socket path must name a Windows named pipe "
 				"(\"\\\\.\\pipe\\<name>\") on this platform; got \"%1\"").arg(path));
 	}
-	if (path.size() <= kPipeNamespace.size())
+	const QString shapeError = pipePathShapeError(path);
+	if (!shapeError.isEmpty())
 	{
-		return refuse(ControlErrorKind::InvalidArgs,
-			QStringLiteral("the control socket path names the pipe namespace "
-				"without a pipe name (\"\\\\.\\pipe\\<name>\" needs a non-empty "
-				"name); got \"%1\"").arg(path));
-	}
-	if (path.size() > kMaxPipeNameChars)
-	{
-		return refuse(ControlErrorKind::InvalidArgs,
-			QStringLiteral("the control socket path is too long (%1 characters; "
-				"a Windows pipe name is at most %2)").arg(path.size()).arg(kMaxPipeNameChars));
+		return refuse(ControlErrorKind::InvalidArgs, shapeError);
 	}
 
 	// BUG 15: a previous acceptor can have stopped on its own. It breaks out of

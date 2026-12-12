@@ -248,7 +248,7 @@ void ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() {
 		if (lines.at(line).contains(QLatin1String("m_win32Listening.store(true)"))) { stateLine = line; }
 	}
 	QVERIFY2(guardLine >= 0,
-		"listenWin32() has no empty pipe-name guard (kPipeNamespace.size() check)");
+		"the Win32 TU has no empty pipe-name guard (kPipeNamespace.size() check)");
 	QVERIFY2(stateLine >= 0 && guardLine < stateLine,
 		"the empty pipe-name guard is not before the listening state is stored");
 #endif

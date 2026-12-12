@@ -16,17 +16,33 @@ So `listen("\\\\.\\pipe\\", ...)` reported successful startup for a listener tha
 
 ## Fix
 
-`src/core/ControlServerWin32.cpp`, in `listenWin32()` between the prefix check and the length check (before any state is set at `:367-377`):
+`src/core/ControlServerWin32.cpp`: the empty-name and over-length shape
+checks are single-sourced in a new anonymous-namespace helper,
+`pipePathShapeError()` (`:97-115`), and `listenWin32()` refuses on its
+non-empty result right after the prefix check, before any state is set
+(`m_win32Listening`/`m_path`/hook at `:388-399`):
 
 ```cpp
-if (path.size() <= kPipeNamespace.size())
+QString pipePathShapeError(const QString& path)
 {
-	return refuse(ControlErrorKind::InvalidArgs,
-		QStringLiteral("the control socket path names the pipe namespace "
+	if (path.size() <= kPipeNamespace.size())
+	{
+		return QStringLiteral("the control socket path names the pipe namespace "
 			"without a pipe name (\"\\\\.\\pipe\\<name>\" needs a non-empty "
-			"name); got \"%1\"").arg(path));
+			"name); got \"%1\"").arg(path);
+	}
+	if (path.size() > kMaxPipeNameChars) { /* ...unchanged message... */ }
+	return QString();
 }
 ```
+
+The helper exists because the third added branch pushed `listenWin32()`
+to CCN 11, over the gate's limit of 10 (`submit-check-1.log`: `FAIL
+complexity ... listenWin32@314-386 ... (CCN 11)`); factoring the two
+shape branches out keeps the function at CCN 10 and the helper at 3,
+with byte-identical messages. Round 1's inline version is in
+`logs/fix.patch`; the final patch against the base is
+`logs/fix-vs-base-full.patch`.
 
 Returning `InvalidArgs` is sufficient: the sole caller `listen()` (`ControlServerSocket.cpp:386-388`) turns any non-`None` kind into the typed stderr refusal + `false` via its `fail` lambda, so no caller change is needed. The comparison uses `kPipeNamespace.size()`, not a literal offset, so it stays correct for the case-insensitive prefix match at `:330`. Placement before `m_win32Listening`/`m_path`/the shutdown hook means a refusal leaks no thread, hook or state, and the BUG 15 retry contract documented at `:343-354` (close() before re-listen) is untouched.
 
@@ -44,6 +60,7 @@ Regression slot `ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime` 
 | exhaustion | n/a — pure validation; no allocation, thread or handle is taken on the refusal path |
 | audio thread | not involved: `listenWin32()` runs on the server's thread at startup only |
 | platform builds | Linux (local): the slot scans the Win32 TU by the source seam this file already uses for Windows-only cases (`sourceCodeLines`, `QT_TESTCASE_SOURCEDIR`), requiring the `kPipeNamespace.size()` guard before `m_win32Listening.store(true)`. Windows (CI): the slot drives the real `listen()` and the smoke test spawns the real binary with `--control-socket \\\\.\\pipe\\` |
+| complexity gate | `listenWin32()` must stay CCN ≤ 10: the shape branches live in `pipePathShapeError()` (CCN 3), so the function is unchanged in body count (rows 13–14) |
 
 The smoke-test case is Windows-only (`os.name == "nt"` guard): on POSIX the same string is an ordinary relative AF_UNIX path, and `listenWin32()` compiles only under `Q_OS_WIN`. Before the fix the process instead prints `control socket listening on \\.\pipe\` and keeps running, so `wait_for_exit` times out — a deterministic failure with no timing decision. Both tests are deterministic: no sleeps decide any result.
 
@@ -55,6 +72,7 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/4083.r1/logs`. Every li
 |---|---|---|---:|
 | 1 | `cmake --build build --target ControlShutdownHookTest -j4` (test written, fix not applied) | `Built target ControlShutdownHookTest` | 0 (`build-1-red.log`) |
 | 2 | `cd build/tests && ctest -R '^ControlShutdownHookTest$' --output-on-failure` | `FAIL! : ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() 'guardLine >= 0' returned FALSE. (listenWin32() has no empty pipe-name guard (kPipeNamespace.size() check))`, `Totals: 16 passed, 1 failed, 1 skipped` | 8 (`test-1-red.log`) |
+| 2b | `python3 .../qwen/submit_check.py <worktree> 4083` (round-1 inline guard) | `FAIL gates (feature_check.py) - FAIL complexity ... listenWin32@314-386@src/core/ControlServerWin32.cpp (CCN 11)` | 1 (`submit-check-1.log`) |
 | 3 | `cmake --build build --target ControlShutdownHookTest zene -j4` (fix applied) | `Built target ControlShutdownHookTest`, `Built target zene` | 0 (`build-2-green.log`) |
 | 4 | `cd build/tests && ctest -R '^ControlShutdownHookTest$' --output-on-failure` | `100% tests passed out of 1` | 0 (`test-2-green.log`) |
 | 5 | `QT_QPA_PLATFORM=offscreen python3 tests/control-named-pipe-smoke.py build/zene` (POSIX AF_UNIX half; the new case is `nt`-only) | `ControlNamedPipeSmoke: PASS` | 0 (`smoke-posix-1.log`) |
@@ -65,8 +83,19 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/4083.r1/logs`. Every li
 | 10 | `cmake --build build --target ControlShutdownHookTest zene -j4` (restored) | `Built target ControlShutdownHookTest`, `Built target zene` | 0 (`RESTORED_BUILD_EXIT=0`, `build-4-restored.log`) |
 | 11 | `cd build/tests && ctest -R '^ControlShutdownHookTest$' --output-on-failure` (restored) | `100% tests passed out of 1` | 0 (`RESTORED_TEST_EXIT=0`, `test-4-restored.log`) |
 | 12 | `python3 .../qwen/feature_check.py <worktree>` | 8 rows, every one PASS | 0 (`gates-1.log`) |
+| 13 | `cmake --build build --target ControlShutdownHookTest zene -j4` + `ctest -R '^ControlShutdownHookTest$'` (helper refactor of the guard) | `100% tests passed out of 1` | 0 (`build-5-helper-green.log`, `test-5-helper-green.log`) |
+| 14 | `python3 .../qwen/feature_check.py <worktree>` (helper refactor) | 8 rows, every one PASS, `complexity no new item in your files` | 0 (`gates-2.log`) |
+| 15 | `git diff be86a89e2 -- src/core/ControlServerWin32.cpp > logs/fix-vs-base-full.patch`, `git apply -R`, rebuild, ctest (final product change reversed against the base) | `Totals: 16 passed, 1 failed, 1 skipped`, `0% tests passed` | 8 (`REVERSED_TEST_EXIT=8`, `test-8-reversed-final.log`) |
+| 16 | `git apply logs/fix-vs-base-full.patch`, rebuild, ctest (restored) | `100% tests passed out of 1` | 0 (`RESTORED_TEST_EXIT=0`, `test-9-restored-final.log`, `build-9-restored-final.log`) |
 
-Rows 6–11 are the required 4b proof: with the product change reversed the regression fails (ctest exit 8); restored it passes (exit 0). Row 2 is the same failure before the fix existed at all.
+Rows 6–11 are the required 4b proof for round 1; rows 15–16 repeat it
+against the final helper-shaped product change and the base commit
+`be86a89e2`: with the product change reversed the regression fails
+(ctest exit 8); restored it passes (exit 0). Row 2 is the same failure
+before the fix existed at all. (An intermediate reversal against the
+round-1 commit, rows in `test-6-reversed2.log`, passed because that
+state still contained the guard; it was discarded and replaced by
+rows 15–16.)
 
 ## Collateral damage
 
@@ -82,9 +111,9 @@ Rows 6–11 are the required 4b proof: with the product change reversed the regr
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted: rows 6–8, ctest exit 8, `FAIL! : ...anEmptyPipeNameIsRefusedAtListenTime() 'guardLine >= 0' returned FALSE`. Restored: rows 9–11, ctest exit 0. Before the fix existed it also failed the same way (row 2, exit 8).
-- **No test was weakened.** No skip, expected-failure or xfail was added anywhere; the Windows-only smoke case is left out on POSIX by an `os.name` guard (the case cannot run there), and row 5 shows the full POSIX half of that script passing. `feature_check.py` reports `no-tautology: PASS` (row 12).
+- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted (final product change against the base): rows 15, ctest exit 8, `Totals: 16 passed, 1 failed`. Restored: row 16, ctest exit 0. Round 1 showed the same pair (rows 6–11), and before the fix existed it failed the same way (row 2, exit 8).
+- **No test was weakened.** No skip, expected-failure or xfail was added anywhere; the Windows-only smoke case is left out on POSIX by an `os.name` guard (the case cannot run there), and row 5 shows the full POSIX half of that script passing. `feature_check.py` reports `no-tautology: PASS` (rows 12, 14).
 - **The test is deterministic.** On Windows it calls `listen()` and asserts the refusal synchronously; on POSIX it scans the source for the guard and its ordering before the state store. No sleeps, wall-clock reads or races decide any result.
 - **Fix at the cause and complete.** The cause was validation accepting a name `CreateNamedPipeW` can never create. The guard refuses it at the same validation site as the prefix and length refusals, through the same `refuse`/`InvalidArgs` contract the sole caller already turns into the typed startup refusal. The POSIX sibling already refuses its empty case; the async creation-failure path is untouched.
 - **No collateral damage.** See above: POSIX unchanged by construction, `zene` rebuilt, no data/command/undo/realtime surface involved, and the only newly refused string is the bare namespace.
-- **ALREADY-FIXED / FALSE-POSITIVE item:** not applicable — the verdict is FIXED; the missing guard was present in the base (row 2) and is executed by the reversed build (row 8).
+- **ALREADY-FIXED / FALSE-POSITIVE item:** not applicable — the verdict is FIXED; the missing guard was present in the base (row 2) and is executed by the reversed build (rows 8, 15).
