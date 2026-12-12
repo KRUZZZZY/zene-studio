@@ -27,12 +27,16 @@
  *  right-click action - the control the musician uses, triggered, not the handler - opens CPU
  *  diagnostics, whose late-period table shows that mark at its bar.beat and whose synthesis table lists
  *  the instrument track by id, both exactly as the headless mixer.cpu_load read returns them.
- *  Q050-074.2: the same window's audio-device table against mixer.cpu_load's audio_device. */
+ *  Q050-074.2: the same window's audio-device table against mixer.cpu_load's audio_device.
+ *  Cluster gui-1203: with the window open and refreshing while a tripleoscillator clip plays, no rendered period
+ *  allocates or frees (tests/src/core/AllocationProbe.h, armed around the render only), and the window lists the track.
+ *  That is all it shows: it is not a timing oracle. */
 
 #include <QtTest>
 
 #include <QAction>
 #include <QApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QJsonArray>
@@ -41,18 +45,30 @@
 #include <QStyle>
 #include <QTableWidget>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <span>
 
 #include "lmmsconfig.h"
 
+#include "../core/AllocationProbe.h"
+#include "AudioDevice.h"
 #include "AudioDummy.h"
 #include "AudioEngine.h"
+#include "BufferManager.h"
 #include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "CpuDiagnosticsDialog.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
+#include "MidiClip.h"
+#include "MidiPlayback.h"
+#include "Note.h"
+#include "NotePlayHandle.h"
+#include "SampleFrame.h"
 #include "Song.h"
 #include "TransportReadouts.h"
 
@@ -69,10 +85,14 @@ class CpuDiagnosticsDialogTest : public QObject
 
 private:
 	bool m_spin = false;
+	InstrumentTrack* m_track = nullptr;
 
 private slots:
 	void initTestCase()
 	{
+#ifdef LMMS_TEST_PLUGIN_DIR
+		QDir::addSearchPath(QStringLiteral("plugins"), QStringLiteral(LMMS_TEST_PLUGIN_DIR));  // a real instrument
+#endif
 		Engine::init(true);
 		ControlRegistry::setReady(true);
 		connect(Engine::audioEngine(), &AudioEngine::nextAudioBuffer, this, [this] {
@@ -229,6 +249,30 @@ private slots:
 		dialog->close();
 	}
 
+	//! Cluster gui-1203: a session that plays with CPU diagnostics open - the window refreshes (mixer.cpu_load) between
+	//! rendered periods - adds no allocation or free to any rendered period of the clip (only that: it is no timing
+	//! oracle - the late periods themselves were page faults, see RealtimeMemory.h), the notes sounded,
+	//! and the window lists the playing track's synthesis row.
+	void anOpenWindowAddsNoAllocationToTheRenderThread()
+	{
+		prepareRenderOnlyEngine();
+		startTheClip();
+		TransportReadouts readouts;
+		CpuDiagnosticsDialog* dialog = openDialog(readouts);
+		QVERIFY2(dialog != nullptr && dialog->isVisible(), "the action did not open CPU diagnostics");
+
+		WindowRun run;
+		const QString cost = renderWithTheWindowOpen(dialog, periodsToCoverTheNotes(), &run);
+		QVERIFY2(cost.isEmpty(), qPrintable(cost));
+		QVERIFY2(run.sounded, "the clip never sounded: the zero allocations above prove nothing");
+		QVERIFY2(run.refreshesWhilePlaying > 0, "the window never refreshed while the song was playing");
+		dialog->refresh();
+		const QString row = synthesisRowProblem(dialog, control::trackIdOf(m_track));
+		Engine::getSong()->stop();
+		dialog->close();
+		QVERIFY2(row.isEmpty(), qPrintable(row));
+	}
+
 private:
 	//! A device whose input runs at 48 kHz and output at 44.1 kHz - a separate capture interface's case.
 	class SplitRateDevice : public AudioDevice
@@ -252,6 +296,109 @@ private:
 		void startProcessingImpl() override {}
 		void stopProcessingImpl() override {}
 	};
+
+	//! What one rendered period cost on the render thread, and whether it was audible.
+	struct PeriodCost { std::uint64_t allocations = 0; std::uint64_t frees = 0; bool sounded = false; };
+
+	//! What the periods rendered with the window open added up to.
+	struct WindowRun { bool sounded = false; int refreshesWhilePlaying = 0; };
+
+	static bool isSounding(std::span<const SampleFrame> period)
+	{
+		return std::any_of(period.begin(), period.end(), [](const SampleFrame& f) { return std::abs(f.left()) > 0.f || std::abs(f.right()) > 0.f; });
+	}
+
+	//! Enough periods to pass the end of the last note (tick 120) with a margin.
+	static int periodsToCoverTheNotes()
+	{
+		const float framesPerPeriod = static_cast<float>(Engine::audioEngine()->framesPerPeriod());
+		return static_cast<int>(130.f * Engine::framesPerTick() / framesPerPeriod) + 16;
+	}
+
+	//! The engine the way a render-only session drives it: nothing else renders, and notes can start.
+	static void prepareRenderOnlyEngine()
+	{
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		BufferManager::init(Engine::audioEngine()->framesPerPeriod());
+		NotePlayHandleManager::init();
+	}
+
+	//! A fresh project: one tripleoscillator track and a one-bar clip with the keys 60/64/67 at ticks 0/48/96, 24 long.
+	void freshTrack()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		m_track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, song));
+		QVERIFY(m_track != nullptr);
+		QVERIFY(m_track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr);
+		auto* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		const int keys[] = {60, 64, 67};
+		for (int i = 0; i < 3; ++i) { clip->addNote(Note(TimePos(24), TimePos(i * 48), keys[i]), false); }
+	}
+
+	void startTheClip()
+	{
+		freshTrack();
+		Song* song = Engine::getSong();
+		MidiPlayback::instance().stopped();
+		song->setPlayPos(0, Song::PlayMode::Song);
+		song->playSong();
+		QVERIFY(song->isPlaying());
+	}
+
+	//! The window opened the way a musician opens it: the CPU readout's own action.
+	static CpuDiagnosticsDialog* openDialog(TransportReadouts& readouts)
+	{
+		QAction* open = readouts.load()->findChild<QAction*>(QStringLiteral("cpuDiagnosticsAction"));
+		if (open == nullptr) { return nullptr; }
+		open->trigger();
+		return readouts.findChild<CpuDiagnosticsDialog*>(QStringLiteral("cpuDiagnosticsDialog"));
+	}
+
+	//! One period rendered with the probe armed - around the render and nothing else.
+	static PeriodCost renderCounting()
+	{
+		lmms::test::resetAllocationCount();
+		lmms::test::tlCountAllocations = true;
+		const std::span<const SampleFrame> period = Engine::audioEngine()->renderNextPeriod();
+		lmms::test::tlCountAllocations = false;
+		return {lmms::test::tlAllocationCount, lmms::test::tlFreeCount, isSounding(period)};
+	}
+
+	//! Refreshes the window (probe not armed), then renders one counted period, @a periods times. Returns what the
+	//! first costly period cost, or an empty string when none did.
+	static QString renderWithTheWindowOpen(CpuDiagnosticsDialog* dialog, int periods, WindowRun* run)
+	{
+		for (int period = 0; period < periods; ++period)
+		{
+			dialog->refresh();
+			if (Engine::getSong()->isPlaying()) { ++run->refreshesWhilePlaying; }
+			const PeriodCost cost = renderCounting();
+			run->sounded = run->sounded || cost.sounded;
+			if (cost.allocations != 0 || cost.frees != 0)
+			{
+				return QStringLiteral("period %1 of the play with CPU diagnostics open allocated %2 times and freed %3 times")
+					.arg(period).arg(cost.allocations).arg(cost.frees);
+			}
+		}
+		return {};
+	}
+
+	//! Empty when the synthesis table has a row for the track @a trackId, naming the tripleoscillator.
+	static QString synthesisRowProblem(CpuDiagnosticsDialog* dialog, const QString& trackId)
+	{
+		QTableWidget* table = dialog->tracks();
+		for (int row = 0; row < table->rowCount(); ++row)
+		{
+			if (table->item(row, 0)->data(Qt::UserRole).toString() != trackId) { continue; }
+			const QString texts = table->item(row, 0)->text() + QLatin1Char('/') + table->item(row, 1)->text();
+			if (texts.contains(QStringLiteral("triple"), Qt::CaseInsensitive)) { return {}; }  // loading names the track
+			return QStringLiteral("the synthesis row of the playing track reads '%1' / '%2'")
+				.arg(table->item(row, 0)->text(), table->item(row, 1)->text());
+		}
+		return QStringLiteral("the playing instrument track is not in the synthesis table (%1 rows)").arg(table->rowCount());
+	}
 
 	static QString cell(QTableWidget* table, const QString& key)
 	{
@@ -329,6 +476,20 @@ private:
 			QStringLiteral("%1 frames").arg(engine.value(QStringLiteral("period_frames")).toDouble(), 0, 'f', 0));
 		QCOMPARE(cell(table, QStringLiteral("late_periods")), QString::number(
 			load.result.value(QStringLiteral("late_periods")).toObject().value(QStringLiteral("count")).toDouble(), 'f', 0));
+		// gui-1203: the memory-lock row is the command's memory_lock.summary, and it sits before the late-period row.
+		const QString memorySummary =
+			device.value(QStringLiteral("memory_lock")).toObject().value(QStringLiteral("summary")).toString();
+		QVERIFY2(!memorySummary.isEmpty(), "audio_device has no memory_lock summary");
+		QCOMPARE(cell(table, QStringLiteral("memory_lock")), memorySummary);
+		int memoryRow = -1;
+		int lateRow = -1;
+		for (int row = 0; row < table->rowCount(); ++row)
+		{
+			const QString key = table->item(row, 0)->data(Qt::UserRole).toString();
+			if (key == QLatin1String("memory_lock")) { memoryRow = row; }
+			if (key == QLatin1String("late_periods")) { lateRow = row; }
+		}
+		QVERIFY2(memoryRow >= 0 && memoryRow + 1 == lateRow, "the memory-lock row is not right before the late-period row");
 		for (const char* key : {"sample_rate", "period_frames", "buffer_frames", "output_latency", "xruns"})
 		{
 			const QJsonObject reading = device.value(QLatin1String(key)).toObject();

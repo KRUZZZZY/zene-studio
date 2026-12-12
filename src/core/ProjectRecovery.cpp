@@ -51,7 +51,8 @@ const QString ProjectEncodedKey = QStringLiteral("projectPct");
 
 //! A path as it is compared for "same project": absolute, cleaned, with symlinks
 //! NOT resolved (the file may not exist, and a recovery must never be refused
-//! because of a link). The case rule is applied on top of it, by sameUnderRule().
+//! because of a link: pathsResolveToTheSameFile() answers the link question).
+//! The case rule is applied on top of it, by sameUnderRule().
 QString comparablePath(const QString& path)
 {
 	if (path.isEmpty()) { return QString(); }
@@ -122,13 +123,16 @@ bool applyIdentityField(const IdentityField& field, int& version, bool& sawVersi
 }
 
 //! True when the recovery names a project other than the one being opened,
-//! compared under the file system's case rule.
+//! compared under the file system's case rule. The same file reached through a
+//! symlink IS that one project, not another: a link is not a copy, and refusing
+//! its recovery hides the crashed session's unsaved work.
 bool namesAnotherProject(const RecoveryInfo& recovery, const QString& projectBeingOpened,
 						 PathCase rule)
 {
 	const QString wanted = comparablePath(projectBeingOpened);
-	return !wanted.isEmpty()
-			&& !sameUnderRule(wanted, comparablePath(recovery.sourceProject), rule);
+	if (wanted.isEmpty()) { return false; }
+	if (sameUnderRule(wanted, comparablePath(recovery.sourceProject), rule)) { return false; }
+	return !pathsResolveToTheSameFile(projectBeingOpened, recovery.sourceProject);
 }
 
 //! True when both files carry a comparable modification time and the recovery
@@ -314,6 +318,17 @@ bool sameProjectPath(const QString& left, const QString& right, PathCase rule)
 	const QString rightPath = comparablePath(right);
 	if (leftPath.isEmpty() || rightPath.isEmpty()) { return false; }
 	return sameUnderRule(leftPath, rightPath, rule);
+}
+
+//! Both files exist and are ONE file once symlinks are resolved. A path that
+//! does not exist has no canonical form, so it is the same file as nothing here
+//! and the caller's text comparison stays the answer for it.
+bool pathsResolveToTheSameFile(const QString& a, const QString& b)
+{
+	const QString canonicalA = QFileInfo(a).canonicalFilePath();
+	if (canonicalA.isEmpty()) { return false; }
+	const QString canonicalB = QFileInfo(b).canonicalFilePath();
+	return !canonicalB.isEmpty() && sameUnderRule(canonicalA, canonicalB, platformPathCase());
 }
 
 RecoveryDecision decideRecovery(const RecoveryInfo& recovery, const QString& projectBeingOpened)

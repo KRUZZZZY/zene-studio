@@ -237,9 +237,9 @@ Resolved resolveSet(const QList<sm::Binding>& all, const QString& scope, const Q
 	if (!out.clash.isEmpty() && !args.value(QStringLiteral("force")).toBool())
 	{
 		out.error = ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("%1 is already %2's key in %3; pass force: true to move it here")
+			QStringLiteral("%1 is already %2's key in %3; pass force: true to move it to %4")
 				.arg(out.keys, out.clash.join(QStringLiteral(", ")),
-					scope.isEmpty() ? QStringLiteral("the menu map") : scope));
+					scope.isEmpty() ? QStringLiteral("the menu map") : scope, id));
 	}
 	return out;
 }

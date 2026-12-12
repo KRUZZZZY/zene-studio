@@ -744,6 +744,26 @@ void Clip::loadClipEdits(const QDomElement& element)
 	const int takeGroupId = element.attribute("takegroup", clipRestoreDefault("takegroup")).toInt(&takeGroupOk);
 	m_takeGroupId = element.hasAttribute("takegroup") && takeGroupOk && takeGroupId >= 0
 		? takeGroupId : -1;
+	/* A take-group id is an id READ FROM THE FILE, so it is observed here for
+	 * the same reason `link` is below (SPEC-stable-ids.md R3: a number that has
+	 * been handed out is never handed out again). The number comes from this
+	 * same project counter - a recorded take group is named after the clip that
+	 * started it (MidiTakeRecorder::commitLoopTakes), a sample take group after
+	 * its source clip (SampleClip::newLaneClip) - and it outlives that clip:
+	 * delete the armed take clip and the takes remaining still wear its number
+	 * while no clip in the file names it any more. A file does not always carry
+	 * the counter either (an older build drops `next-id`, which it does not
+	 * know, and keeps `takegroup`), so without this reservation the counter is
+	 * only the walk's high-water mark and a NEW take group can be handed the
+	 * number those takes carry - which merges unrelated takes into one comp.
+	 * Only a POSITIVE id is observed, exactly like `link` below: a file that
+	 * writes the group number 0 necessarily holds a clip, and that clip's own
+	 * id has already lifted the counter to 1, so 0 cannot come back anyway and
+	 * observing it would only move a `next-id` the file already wrote. */
+	if (m_takeGroupId > 0)
+	{
+		ProjectIds::observe(m_takeGroupId);
+	}
 	m_activeTakeLane.store(-1, std::memory_order_relaxed); // rebound from TakeLaneModel after load
 	/* An id read from a file is OBSERVED by the project-scoped counter
 	 * (SPEC-stable-ids.md R3), so a group number that a project already uses can

@@ -45,6 +45,7 @@ constexpr int QuietPollMicroseconds = 200;
 
 #ifdef LMMS_TESTING
 std::atomic<int> nextQuietWaitResultForTesting{-1};
+std::atomic<MasterLoudnessFeedHook> feedHookForTesting{nullptr};
 #endif
 
 } // namespace
@@ -53,6 +54,11 @@ std::atomic<int> nextQuietWaitResultForTesting{-1};
 void setMasterLoudnessTapNextQuietWaitResultForTesting(bool quiet) noexcept
 {
 	nextQuietWaitResultForTesting.store(quiet ? 1 : 0, std::memory_order_relaxed);
+}
+
+void setMasterLoudnessTapFeedHookForTesting(MasterLoudnessFeedHook hook) noexcept
+{
+	feedHookForTesting.store(hook, std::memory_order_relaxed);
 }
 #endif
 
@@ -149,6 +155,18 @@ void MasterLoudnessTap::feed(const SampleFrame* frames, f_cnt_t frameCount) noex
 		return;
 	}
 
+	// One writer inside the meter at a time. The claim is a single exchange, never a wait,
+	// so this is realtime-safe; the production audio thread is the only writer and always
+	// wins it uncontended. A second, contract-breaking writer is dropped here, before it
+	// can interleave with the first on the meter's plain state.
+	if (m_writing.exchange(true, std::memory_order_acq_rel))
+	{
+		m_inFlight.fetch_sub(1, std::memory_order_release);
+		return;
+	}
+#ifdef LMMS_TESTING
+	if (MasterLoudnessFeedHook hook = feedHookForTesting.load(std::memory_order_relaxed)) { hook(); }
+#endif
 	// The measurement itself: LufsMeter::processBlock reads the frames and
 	// nothing else (it takes them `const`), allocates nothing and locks
 	// nothing. There is no copy of the audio anywhere in this path.
@@ -158,6 +176,7 @@ void MasterLoudnessTap::feed(const SampleFrame* frames, f_cnt_t frameCount) noex
 	m_framesFed.fetch_add(frameCount, std::memory_order_relaxed);
 	publish();
 
+	m_writing.store(false, std::memory_order_release);
 	m_inFlight.fetch_sub(1, std::memory_order_release);
 }
 

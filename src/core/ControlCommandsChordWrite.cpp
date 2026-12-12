@@ -38,6 +38,8 @@
  */
 
 
+#include <limits>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -99,12 +101,50 @@ bool readPatternArg(const QJsonObject& args, ChordProgression::Pattern* out, Con
 }
 
 
+/*! The origin of the clip's note coordinates in song time: its arrangement start
+ *  plus its slip offset. Both are tick_t and either can sit near the limit, so
+ *  the sum is taken wide - it does not always fit a tick_t. */
+qint64 clipNoteOrigin(const MidiClip& clip)
+{
+	return static_cast<qint64>(clip.startPosition().getTicks())
+		+ static_cast<qint64>(clip.startTimeOffset().getTicks());
+}
+
+//! \a event's position in the clip's note coordinates, taken wide.
+qint64 clipLocalPos(const ChordEvent& event, qint64 origin)
+{
+	return static_cast<qint64>(event.pos) - origin;
+}
+
+/*! Refuses (before anything is touched) a track one of whose sounding chords
+ *  would land at a clip-local position that does not fit a tick_t: such a
+ *  position used to wrap and the notes were written somewhere else entirely. */
+ControlResult checkChordPositions(const ChordTrack& track, qint64 origin)
+{
+	for (int index = 0; index < track.size(); ++index)
+	{
+		const ChordEvent& event = track.at(index);
+		if (eventKeys(event).empty()) { continue; }
+		const qint64 local = clipLocalPos(event, origin);
+		if (local >= std::numeric_limits<tick_t>::min() && local <= std::numeric_limits<tick_t>::max())
+		{
+			continue;
+		}
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("the chord at tick %1 is %2 ticks from this clip's note origin, "
+				"which is more than a tick position can hold").arg(event.pos).arg(local));
+	}
+	return ControlResult::success();
+}
+
+
 /*! Every chord of \a track laid out as notes: the tones of the event, its own
  *  length ("0 means hold" resolved against its neighbours), and the pattern
  *  every generator shares. \a chordsWritten receives how many events produced
- *  notes - an event whose name no longer resolves produces none. */
+ *  notes - an event whose name no longer resolves produces none. The positions
+ *  were vetted by checkChordPositions, so each fits a tick_t. */
 void writeTrackChords(const ChordTrack& track, ChordProgression::Pattern pattern,
-	tick_t clipNoteOrigin, tick_t fallback, int velocity,
+	qint64 origin, tick_t fallback, int velocity,
 	std::vector<ChordProgression::NoteSpec>* specs, int* chordsWritten)
 {
 	for (int index = 0; index < track.size(); ++index)
@@ -113,9 +153,68 @@ void writeTrackChords(const ChordTrack& track, ChordProgression::Pattern pattern
 		const std::vector<int> keys = eventKeys(event);
 		if (keys.empty()) { continue; }
 		const tick_t length = track.effectiveLength(index, fallback);
-		ChordProgression::layOutChord(keys, event.pos - clipNoteOrigin, length, pattern, velocity, specs);
+		ChordProgression::layOutChord(keys, static_cast<tick_t>(clipLocalPos(event, origin)),
+			length, pattern, velocity, specs);
 		++(*chordsWritten);
 	}
+}
+
+
+struct TrackWriteArgs
+{
+	ChordProgression::Pattern pattern = ChordProgression::Pattern::Block;
+	tick_t velocity = DefaultVolume;
+	tick_t fallback = ChordTrack::DefaultEventTicks;
+	bool replace = true;
+	qint64 origin = 0;
+};
+
+bool readTrackWriteArgs(const QJsonObject& args, TrackWriteArgs* out, ControlResult* error)
+{
+	if (!readPatternArg(args, &out->pattern, error)) { return false; }
+	if (args.contains(QStringLiteral("velocity"))
+		&& !readTicks(args, QStringLiteral("velocity"), MinVolume, MaxVolume, &out->velocity, error))
+	{
+		return false;
+	}
+	if (args.contains(QStringLiteral("length"))
+		&& !readTicks(args, QStringLiteral("length"), 1, MaxSchemaInteger, &out->fallback, error))
+	{
+		return false;
+	}
+	out->replace = args.value(QStringLiteral("replace")).toBool(true);
+	return true;
+}
+
+/*! Resolves the destination clip and vets the track against its note origin,
+ *  BEFORE anything is journalled or cleared: a refusal leaves the clip as it was. */
+ControlResult vetTrackWrite(const QJsonObject& args, const ChordTrack& track, TrackWriteArgs* out)
+{
+	ClipRef ref;
+	ControlResult resolved;
+	const MidiClip* target = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref,
+		&resolved);
+	if (target == nullptr) { return resolved; }
+	out->origin = clipNoteOrigin(*target);
+	return checkChordPositions(track, out->origin);
+}
+
+QJsonObject trackWriteResult(const ClipWrite& write, ChordProgression::Pattern pattern,
+	int chordsWritten, int written)
+{
+	QJsonObject result;
+	result.insert(QStringLiteral("clip"), clipId(write.ref.id));
+	result.insert(QStringLiteral("track"), trackIdOf(write.ref.track));
+	result.insert(QStringLiteral("pattern"), ChordProgression::patternName(pattern));
+	result.insert(QStringLiteral("chords_written"), chordsWritten);
+	result.insert(QStringLiteral("notes_written"), written);
+	result.insert(QStringLiteral("notes_replaced"), write.replaced);
+	result.insert(QStringLiteral("note_count"),
+		static_cast<int>(write.clip->notes().size()));
+	result.insert(QStringLiteral("__transaction"), chordClipInverse(write.before,
+		QJsonObject{{QStringLiteral("clip"), clipId(write.ref.id)},
+			{QStringLiteral("command"), QStringLiteral("chord.track_write")}}));
+	return result;
 }
 
 
@@ -134,46 +233,21 @@ ControlResult chordTrackWrite(const QJsonObject& args)
 				"(chord.set or chord.detect_to_track)"));
 	}
 	ControlResult error;
-	ChordProgression::Pattern pattern = ChordProgression::Pattern::Block;
-	if (!readPatternArg(args, &pattern, &error)) { return error; }
-	tick_t velocity = DefaultVolume;
-	if (args.contains(QStringLiteral("velocity"))
-		&& !readTicks(args, QStringLiteral("velocity"), MinVolume, MaxVolume, &velocity, &error))
-	{
-		return error;
-	}
-	tick_t fallback = ChordTrack::DefaultEventTicks;
-	if (args.contains(QStringLiteral("length"))
-		&& !readTicks(args, QStringLiteral("length"), 1, MaxSchemaInteger, &fallback, &error))
-	{
-		return error;
-	}
-	const bool replace = args.value(QStringLiteral("replace")).toBool(true);
+	TrackWriteArgs opts;
+	if (!readTrackWriteArgs(args, &opts, &error)) { return error; }
+	const ControlResult fits = vetTrackWrite(args, *track, &opts);
+	if (!fits.ok) { return fits; }
 
 	ClipWrite write;
-	ControlResult begun = beginClipWrite(args, replace, &write);
+	ControlResult begun = beginClipWrite(args, opts.replace, &write);
 	if (!begun.ok) { return begun; }
 
 	std::vector<ChordProgression::NoteSpec> specs;
 	int chordsWritten = 0;
-	writeTrackChords(*track, pattern, write.clip->startPosition().getTicks()
-		+ write.clip->startTimeOffset().getTicks(), fallback,
-		static_cast<int>(velocity), &specs, &chordsWritten);
+	writeTrackChords(*track, opts.pattern, opts.origin, opts.fallback,
+		static_cast<int>(opts.velocity), &specs, &chordsWritten);
 	const int written = writeNoteSpecs(write.clip, specs);
-
-	QJsonObject result;
-	result.insert(QStringLiteral("clip"), clipId(write.ref.id));
-	result.insert(QStringLiteral("track"), trackIdOf(write.ref.track));
-	result.insert(QStringLiteral("pattern"), ChordProgression::patternName(pattern));
-	result.insert(QStringLiteral("chords_written"), chordsWritten);
-	result.insert(QStringLiteral("notes_written"), written);
-	result.insert(QStringLiteral("notes_replaced"), write.replaced);
-	result.insert(QStringLiteral("note_count"),
-		static_cast<int>(write.clip->notes().size()));
-	result.insert(QStringLiteral("__transaction"), chordClipInverse(write.before,
-		QJsonObject{{QStringLiteral("clip"), clipId(write.ref.id)},
-			{QStringLiteral("command"), QStringLiteral("chord.track_write")}}));
-	return ControlResult::success(result);
+	return ControlResult::success(trackWriteResult(write, opts.pattern, chordsWritten, written));
 }
 
 

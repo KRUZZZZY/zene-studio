@@ -162,15 +162,15 @@ QJsonArray clipIdsOf(const QVector<Clip*>& clips)
 	return ids;
 }
 
-QJsonObject detachTransaction(const QJsonObject& before, Clip* detached, const QVector<Clip*>& remaining)
+/*! The recorded inverse of a link write. The mechanism is the checkpoint, so the
+ *  recorded op is `control.undo` (the convention of ControlCommandsGrooveEdit.cpp's
+ *  grooveClipInverse). It is deliberately NOT the opposite link verb: re-issuing
+ *  clip.link_create for a removed member makes it ADOPT the remaining member's
+ *  notes, overwriting the content clip.link_remove promised to keep, and
+ *  clip.link_remove for a newcomer leaves the notes it adopted (cluster 2761). */
+QJsonObject linkJournalTransaction(const QJsonObject& before)
 {
-	QJsonObject inverseArgs;
-	inverseArgs.insert(QStringLiteral("clip"), cliplink::clipIdOf(remaining.isEmpty()
-		? detached : remaining.first()));
-	QJsonArray inverseClips;
-	inverseClips.append(cliplink::clipIdOf(detached));
-	inverseArgs.insert(QStringLiteral("clips"), inverseClips);
-	return transactionPayload(before, QStringLiteral("clip.link_create"), inverseArgs, true,
+	return transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), true,
 		cliplink::ClauseClipLinkJournalled);
 }
 
@@ -238,12 +238,7 @@ void registerClipLinkCreate(ControlRegistry& registry)
 		QJsonObject result = cliplink::groupState(ClipLinks::group(group));
 		result.insert(QStringLiteral("adopted"), clipIdsOf(newcomers));
 		result.insert(QStringLiteral("mirrored"), mirror.written);
-		QJsonObject inverseArgs;
-		inverseArgs.insert(QStringLiteral("clip"), cliplink::clipIdOf(anchor.clip));
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(before,
-				QStringLiteral("clip.link_remove"), inverseArgs, true,
-				cliplink::ClauseClipLinkJournalled));
+		result.insert(QStringLiteral("__transaction"), linkJournalTransaction(before));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -290,7 +285,7 @@ ControlResult detachClip(const QJsonObject& args, bool makeUniqueVerb)
 	result.insert(QStringLiteral("remaining"), ids);
 	result.insert(QStringLiteral("dissolved"), dissolved);
 	if (makeUniqueVerb) { result.insert(QStringLiteral("made_unique"), true); }
-	result.insert(QStringLiteral("__transaction"), detachTransaction(before, ref.clip, remaining));
+	result.insert(QStringLiteral("__transaction"), linkJournalTransaction(before));
 	return ControlResult::success(result);
 }
 

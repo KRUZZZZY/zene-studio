@@ -420,7 +420,8 @@ PatmanInstrument::LoadError PatmanInstrument::loadPatch(
 		// skip scale frequency, scale factor, reserved space
 		SKIP_BYTES( 2 + 2 + 36 );
 
-		const f_cnt_t frames = data_length / ((modes & MODES_16BIT) ? 2U : 1U);
+		const unsigned bytesPerFrame = (modes & MODES_16BIT) ? 2U : 1U;
+		const f_cnt_t frames = data_length / bytesPerFrame;
 		if (!hasSamplePayload(fd, data_length) ||
 			frames > MaxPatchSampleFrames - patch_frames)
 		{
@@ -470,6 +471,12 @@ PatmanInstrument::LoadError PatmanInstrument::loadPatch(
 				wave_samples[frame] = sample / 127.0f;
 			}
 		}
+
+		// The declared payload is data_length bytes, but the bank keeps whole
+		// frames only: a 16-bit sample with an odd length leaves one byte that
+		// no frame covers. Consume it, so the next sample's header is read
+		// where the file put it instead of one byte early, inside this payload.
+		SKIP_BYTES( data_length - frames * bytesPerFrame );
 
 		auto data = new SampleFrame[frames];
 

@@ -51,6 +51,7 @@
 
 #include <string>
 
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
@@ -68,6 +69,23 @@ namespace control
 {
 
 using namespace lmms::safestart;
+
+namespace
+{
+
+//! The acknowledgement the NEXT launch consumes is a regular FILE this module
+//! wrote: QSaveFile replaces that name in one rename, so a directory (or a
+//! symlink, which it replaces rather than writes through) occupying the name
+//! blocks the write, while QFileInfo::exists() - what acknowledged() answers -
+//! says true for both. The crash group's sibling writer reads its own sentinel
+//! back the same way (src/core/ControlCommandsCrash.cpp, isOfferedMarker).
+bool isAcknowledgementFile(const QString& path)
+{
+	const QFileInfo info(path);
+	return info.isFile() && !info.isSymbolicLink();
+}
+
+} // namespace
 
 /*! safestart.acknowledge - accept the offer of the normal start.
  *  The engine operation is safestart::acknowledge(): it writes the
@@ -91,12 +109,14 @@ ControlResult safeStartHandleAcknowledge()
 
 	const QJsonObject before = safeStartBeforeState(markerPath(), acknowledgedPath());
 	const bool wasSafe = safeStartActive();
-	acknowledge();
-
-	// The engine operation returns void, so the effect is READ BACK rather than
-	// assumed: an acknowledgement that could not be written (a read-only working
-	// directory) must not be reported as a decision that was recorded.
-	if (!acknowledged())
+	// The engine operation answers the WRITE's own result, so a failed write (an
+	// unwritable working directory, a full disk) is not reported as a decision
+	// that was recorded - and the effect is READ BACK on top of that, because the
+	// file the NEXT launch consumes is a regular file and a path that merely
+	// EXISTS is not it: a directory occupying the name blocks the write.
+	const bool written = acknowledge();
+	const bool onDisk = isAcknowledgementFile(QString::fromStdString(acknowledgedPath()));
+	if (!written || !onDisk)
 	{
 		return ControlResult::failure(ControlErrorKind::Busy,
 			QStringLiteral("%1: the acknowledgement at %2 could not be written, so the next launch "

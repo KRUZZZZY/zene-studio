@@ -377,6 +377,15 @@ void InstrumentRoutingTest::midiPartsForgetChannelAfterClear() {
 	QCOMPARE(parts.channelOfKey(60, 9), 9);        // nothing remembered: key pressure keeps its channel
 	QCOMPARE(parts.noteOffChannel(60, 9), 9);      // not channel 1, where the earlier note-on of key 60 went
 }
+//! Cluster new-p18-37: a part zone reads velocity through the track's base velocity (the layer path's rule).
+void InstrumentRoutingTest::midiPartsUseTheTrackBaseVelocity() {
+	InstrumentMidiParts parts;
+	parts.zones().addZone(zoneOf(60, 127, 150, 200, 2));  // loud notes only (note volume 150..200)
+	parts.zones().addZone(zoneOf(60, 127, 0, 200, 4));
+	QCOMPARE(parts.noteOnChannel(70, 100, 0, 100), 4);  // base velocity 100: velocity 100 is volume 100, not loud
+	QCOMPARE(parts.noteOnChannel(70, 100, 0, 50), 2);   // base velocity 50: velocity 100 is volume 200
+	QCOMPARE(parts.noteOnChannel(70, 100, 0), 2);       // the default base velocity keeps volume 158
+}
 void InstrumentRoutingTest::zonesReportEveryMatch() {
 	RackZones zones;
 	zones.addZone(zoneOf(0, 127, 0, 200, 0));

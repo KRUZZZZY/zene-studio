@@ -44,6 +44,7 @@
 #include "ControlRegistry.h"
 #include "DrumRackPanel.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "TrackFolderMenu.h"
 
@@ -330,6 +331,46 @@ private slots:
 		QVERIFY(addMenu != nullptr);
 		QVERIFY2(!addMenu->isEnabled(), "Add Effect is offered on a pad playing straight into the master");
 		panel->close();
+	}
+
+	//! gui-1203: Effects > Add Effect on the kick pad and then on the snare pad, the panel closed, then the call
+	//! Ctrl+Z makes (ProjectJournal::undo): the snare's effect goes, the kick's stays; a second undo takes the kick's.
+	void ctrlZTakesBackThePadEffectsOneAtATime()
+	{
+		const ControlResult made = run(QStringLiteral("track.drum_rack"), {{QStringLiteral("name"), QStringLiteral("Undo")},
+			{QStringLiteral("pads"), QJsonArray{QJsonObject{{QStringLiteral("sample"), sample("bassdrum01.ogg")}},
+				QJsonObject{{QStringLiteral("sample"), sample("snare01.ogg")}}}}});
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		const QString folder = made.result.value(QStringLiteral("folder")).toString();
+		const auto chainSize = [folder](int pad) {
+			return run(QStringLiteral("track.drum_rack_get_state"), {{QStringLiteral("track"), folder}}).result
+				.value(QStringLiteral("pads")).toArray().at(pad).toObject().value(QStringLiteral("chain")).toArray().size();
+		};
+		const QString amplifier = effectDisplayName(QStringLiteral("amplifier"));
+		QVERIFY2(!amplifier.isEmpty(), "the build lists no amplifier module");
+
+		QMenu menu;
+		addTrackFolderMenu(&menu, Engine::getSong()->findTrackById(folder.section(QLatin1Char('-'), 1).toInt()));
+		actionIn(&menu, QObject::tr("Drum Rack Pads..."))->trigger();
+		DrumRackPanel* panel = openPanel();
+		QVERIFY(panel != nullptr);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY2(journal->isJournalling(), "the journal is not recording while the panel is open");
+		const int before = journal->undoDepth();
+		actionIn(panel->effectsButton(0)->menu(), amplifier)->trigger();
+		actionIn(panel->effectsButton(1)->menu(), amplifier)->trigger();
+		QCOMPARE(chainSize(0), 1);
+		QCOMPARE(chainSize(1), 1);
+		QVERIFY2(journal->undoDepth() > before, "the effect adds left no undo step");
+		panel->close();
+
+		journal->undo();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(chainSize(1), 0);
+		QCOMPARE(chainSize(0), 1);
+		journal->undo();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(chainSize(0), 0);
 	}
 
 	//! gui-1202: every success line of this panel reads the control's own action - the sweep saw

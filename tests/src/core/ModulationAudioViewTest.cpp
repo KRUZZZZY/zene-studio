@@ -40,7 +40,9 @@
 //!  * an edit that waits for an active writer neither spins snapshot()
 //!    (the reader-visible version stays even during the wait) nor resets
 //!    the still-published old view's trigger phase (the paired trigger
-//!    state commits with the view, inside the bounded hand-off).
+//!    state commits with the view, inside the bounded hand-off);
+//!  * an edit's restore of its targets is never overwritten by the old view:
+//!    the writer gates close and drain BEFORE the edit's callback.
 
 #include <QtTest>
 
@@ -504,8 +506,8 @@ private slots:
 			audio.join();
 			QVERIFY2(false, "the audio write did not pin slot 0");
 		}
-		// The edit rebinds the target: publishView() closes the slot and waits
-		// for the writer to release its pin.
+		// The edit rebinds the target: retireTargets() closes the slot and
+		// waits for the writer to release its pin.
 		publisher.edit([&model](ModulationLayer&, ModulationRuntime& runtime) {
 			runtime = ModulationRuntime{};
 			ModulationRuntime::Entry entry;
@@ -579,7 +581,7 @@ private slots:
 			pinned.release();
 			if (!tookPin) { return; }
 			const RealtimeScope realtime;
-			// publishView() closes slot 0 BEFORE it waits for this pin, so the
+			// retireTargets() closes slot 0 BEFORE it waits for this pin, so the
 			// moment the slot reads closed the edit is inside that wait - and
 			// it cannot leave the wait until this thread releases the pin.
 			while (publisher.targetAlive(0, slot0Token)) { std::this_thread::yield(); }
@@ -611,6 +613,79 @@ private slots:
 		// the staged view brings would restart the old view's cycle at 0.
 		QCOMPARE(valueDuringWait,
 			modulatedValue(oldView.sources[0], 0.0f, 0.25f, -100.0f, 100.0f, 2.75));
+	}
+
+	/*! cluster new-p12-146: an edit's callback restores every target to its
+	 *  base (rebuildModulationRuntimeRestoring). An audio block still holding
+	 *  the published view must not write a target after that restore: a route
+	 *  the edit removes would stay parked at the modulated value, and a value
+	 *  written over the restore would be re-captured as the new base - the
+	 *  user's own value lost.
+	 *
+	 *  The old view's block runs INSIDE the callback, immediately after the
+	 *  restore, which is exactly where the audio thread can land. The write
+	 *  must land nowhere: neither on the model nor in the base the callback
+	 *  would re-capture (the model's value IS the next base). */
+	void anEditsRestoreIsNotOverwrittenByTheOldView()
+	{
+		ModulationLayerPublisher publisher;
+		FloatModel model(0.0f, -100.0f, 100.0f, 0.01f);
+		publishOne(publisher, &model);
+		const ModulationAudioView oldView = publisher.snapshot();
+		applyModulationBlock(publisher, oldView, 0.25);
+		QCOMPARE(valueOf(model), 50.0f);  // sine at a quarter period: 0 + 0.25 * 1 * 200
+
+		bool oldViewCouldWriteInCallback = true;
+		publisher.edit([&](ModulationLayer&, ModulationRuntime& runtime) {
+			restoreModulationBases(runtime);  // the restore half of restore-and-rebuild
+			oldViewCouldWriteInCallback = publisher.targetAlive(0, oldView.entries[0].token);
+			applyModulationBlock(publisher, oldView, 0.25);  // a block still on the old view
+			return true;
+		});
+		QVERIFY2(!oldViewCouldWriteInCallback,
+			"the old view could still write the target the edit's callback restored");
+		QCOMPARE(valueOf(model), 0.0f);  // the restore stands: no baked base, no parked parameter
+	}
+
+	/*! The in-flight half of the same rule: an audio write that pinned the
+	 *  target before the edit began must land BEFORE the callback restores the
+	 *  base, never after it. No sleeps and no clock: the gate state orders the
+	 *  two threads. The writer waits for slot 0 to read closed, and the edit
+	 *  cannot leave its wait for that pin (nor reach its callback) until the
+	 *  writer releases it. */
+	void anEditsRestoreWaitsForAPinnedWriter()
+	{
+		ModulationLayerPublisher publisher;
+		FloatModel model(0.0f, -100.0f, 100.0f, 0.01f);
+		publishOne(publisher, &model);
+		const std::uint32_t token = publisher.snapshot().entries[0].token;
+
+		testsupport::BinarySemaphore pinned{0};
+		std::atomic<bool> pinTaken{false};
+		std::thread audio([&] {
+			const bool tookPin = publisher.beginTargetWrite(0, token);
+			pinTaken.store(tookPin, std::memory_order_release);
+			pinned.release();
+			if (!tookPin) { return; }
+			// The edit closes this slot and then waits for the pin, so the slot
+			// reads closed while the edit is held up by this write.
+			while (publisher.targetAlive(0, token)) { std::this_thread::yield(); }
+			writeModulationBase(&model, 50.0f);  // the rest of the pinned block's write
+			publisher.endTargetWrite(0);
+		});
+		pinned.acquire();
+		if (!pinTaken.load(std::memory_order_acquire))
+		{
+			audio.join();
+			QVERIFY2(false, "the audio write did not pin slot 0");
+		}
+		publisher.edit([](ModulationLayer&, ModulationRuntime& runtime) {
+			restoreModulationBases(runtime);
+			runtime = ModulationRuntime{};  // the edit removes the route
+			return true;
+		});
+		audio.join();
+		QCOMPARE(valueOf(model), 0.0f);  // the restore landed after the pinned write
 	}
 
 	void theViewWritesWhatTheRuntimeWrites()

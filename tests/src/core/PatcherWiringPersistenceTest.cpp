@@ -10,7 +10,10 @@
  *   * a chain on its derived wiring writes no <patchwiring> child, so old
  *     projects keep their format;
  *   * a malformed <patchwiring> loads without crashing and leaves the chain on
- *     its derived wiring.
+ *     its derived wiring;
+ *   * a wiring with an output and no edge is the AUTHORED bypass, not the
+ *     derived wiring: the chain applies it, writes it as
+ *     <patchwiring output="input"/> and restores it on load.
  *
  * SETUP: the chains are built from a legacy test effect (no audio-ports model),
  * so the routing graph is live. Reloading goes through Effect::instantiate by
@@ -51,6 +54,7 @@
 #include "Engine.h"
 #include "PatchWiring.h"
 #include "Plugin.h"
+#include "RoutingGraph.h"
 
 namespace lmms
 {
@@ -116,6 +120,16 @@ PatchWiring reversedWiring()
 	wiring.addEdge(edge(PatchRef::input(), PatchRef::effect(1)));
 	wiring.addEdge(edge(PatchRef::effect(1), PatchRef::effect(0)));
 	wiring.setOutput(PatchRef::effect(0));
+	return wiring;
+}
+
+//! No cable at all, leaving the block through the chain's own input node: the
+//! chain's input taken straight through, every effect bypassed. A wiring, not
+//! the derivation - its output node is part of it.
+PatchWiring bypassWiring()
+{
+	PatchWiring wiring;
+	wiring.setOutput(PatchRef::input());
 	return wiring;
 }
 
@@ -233,6 +247,61 @@ private slots:
 
 		QVERIFY(loaded.routesThroughGraph());
 		QVERIFY2(!loaded.patchActive(), "a malformed <patchwiring> must leave the chain on its derived wiring");
+	}
+
+	//! "Empty" is the derived wiring, and the output node is PART of a wiring:
+	//! a wiring that names one and wires no edge is an authored bypass, not the
+	//! derivation. Measured before the fix: isEmpty() answered true for it, so
+	//! patchActive() and saveSettings() both discarded the output node.
+	void outputOnlyWiringIsNotTheDerivedWiring()
+	{
+		const PatchWiring bypass = bypassWiring();
+		QCOMPARE(bypass.size(), 0);
+		QVERIFY(bypass.output().isSet());
+		QVERIFY2(!bypass.isEmpty(),
+			"a wiring with an output node and no edge reported itself as the derived wiring");
+
+		// The derivation is still empty at every effect count, so the fix did
+		// not widen "empty" into the case the class documents as the default.
+		QVERIFY(PatchWiring{}.isEmpty());
+		QVERIFY(PatchWiring::linear(0).isEmpty());
+		QVERIFY(!PatchWiring::linear(1).isEmpty());
+	}
+
+	//! The output-only wiring reaches the chain, the graph and the project file:
+	//! the rebuild applies it (the block leaves through the chain's own input
+	//! node, no cable connected), saveSettings writes it, loadSettings restores
+	//! it. Before the fix every one of those steps treated it as the derivation.
+	void outputOnlyWiringIsAppliedSavedAndLoaded()
+	{
+		EffectChain chain{nullptr};
+		fill(chain);
+		QString error;
+		QVERIFY2(chain.setPatchWiring(bypassWiring(), &error), qPrintable(error));
+		QVERIFY2(chain.patchActive(), "the chain reported an output-only wiring as the derived wiring");
+		QVERIFY2(chain.routesThroughGraph(), "the bypassed chain fell off its graph");
+		QVERIFY(!chain.patchDropped());
+		QCOMPARE(chain.routingGraph().connections().size(), std::size_t{0});
+		QCOMPARE(chain.routingGraph().outputNodeId(), chain.patchNodeId(PatchRef::input()));
+
+		QDomDocument doc;
+		const QDomElement element = save(chain, doc);
+		const QDomNodeList wirings = element.elementsByTagName(QStringLiteral("patchwiring"));
+		QVERIFY2(wirings.size() == 1, "an output-only wiring wrote no <patchwiring> element");
+		const QDomElement saved = wirings.at(0).toElement();
+		QCOMPARE(saved.attribute(QStringLiteral("output")), QStringLiteral("input"));
+		QVERIFY2(saved.elementsByTagName(QStringLiteral("edge")).size() == 0,
+			"an output-only wiring was saved with edges");
+
+		EffectChain loaded{nullptr};
+		fill(loaded);
+		loaded.loadSettings(element);
+
+		QVERIFY(loaded.routesThroughGraph());
+		QVERIFY2(loaded.patchActive(), "loadSettings dropped an output-only wiring that was saved");
+		QVERIFY2(loaded.patchWiring().equals(bypassWiring()), "the restored wiring differs from the authored one");
+		QVERIFY(!loaded.patchDropped());
+		QCOMPARE(loaded.routingGraph().outputNodeId(), loaded.patchNodeId(PatchRef::input()));
 	}
 };
 

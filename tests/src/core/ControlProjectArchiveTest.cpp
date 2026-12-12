@@ -55,6 +55,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -174,6 +175,25 @@ QByteArray referenceDocument(const QStringList& paths)
 		"    </instrumenttrack>\n"
 		"  </track></trackcontainer></song>\n"
 		"</zene-project>\n");
+	return xml.toUtf8();
+}
+
+/*! A project whose ONE sample clip carries its media inline: \a src is the path
+ *  the clip stores (empty for an embedded sample - SampleClip::saveSettings
+ *  writes the `data` attribute only then), \a data the stored base64 text. The
+ *  scan hashes that text and never decodes it, so the fixture needs no WAV
+ *  encoding. */
+QByteArray embeddedDocument(const QString& src, const QString& data)
+{
+	QString xml = QStringLiteral(
+		"<?xml version=\"1.0\"?>\n"
+		"<zene-project creator=\"Zene Studio\" version=\"1.0\" type=\"song\" creatorversion=\"0.3.0\">\n"
+		"  <song><trackcontainer type=\"song\"><track name=\"Audio\" type=\"0\">\n"
+		"    <instrumenttrack>\n"
+		"      <sampleclip pos=\"0\" len=\"192\" src=\"%1\" data=\"%2\"/>\n"
+		"    </instrumenttrack>\n"
+		"  </track></trackcontainer></song>\n"
+		"</zene-project>\n").arg(src, data);
 	return xml.toUtf8();
 }
 
@@ -324,6 +344,66 @@ QJsonObject referenceWithRaw(const QJsonArray& references, const QString& raw)
 	return QJsonObject();
 }
 
+/*! Files a test makes unreadable for the length of its scope, with the
+ *  permissions they had put back on the way out - so an early QVERIFY return
+ *  still leaves a tree the temporary directory can remove. This is how the
+ *  product's own "cannot be read" is built everywhere else in the suite
+ *  (an empty permission set), not a mock. */
+class Unreadable
+{
+public:
+	explicit Unreadable(const QStringList& paths) : m_paths(paths)
+	{
+		for (const QString& path : m_paths)
+		{
+			m_permissions.append(QFileInfo(path).permissions());
+			m_allSet = QFile::setPermissions(path, QFileDevice::Permissions()) && m_allSet;
+		}
+	}
+	~Unreadable()
+	{
+		for (qsizetype i = 0; i < m_paths.size(); ++i)
+		{
+			QFile::setPermissions(m_paths.at(i), m_permissions.at(i));
+		}
+	}
+	//! False when even one of the files could not be made unreadable.
+	bool ok() const { return m_allSet; }
+	Unreadable(const Unreadable&) = delete;
+	Unreadable& operator=(const Unreadable&) = delete;
+
+private:
+	QStringList m_paths;
+	QList<QFileDevice::Permissions> m_permissions;
+	bool m_allSet = true;
+};
+
+//! The command's account of a collection that copied nothing and reported the
+//! one reference it could not copy with \a reason in its `why`.
+bool reportedNoCopyAndOneFailure(const ControlResult& result, const QString& reason)
+{
+	const QJsonArray failed = result.result.value(QStringLiteral("failed")).toArray();
+	return result.result.value(QStringLiteral("copied")).toArray().isEmpty() && failed.size() == 1
+		&& failed.first().toObject().value(QStringLiteral("why")).toString().contains(reason);
+}
+
+//! Whether the collection REUSED the one file already in \a folder instead of
+//! writing a second: the folder holds exactly that file, and the command names
+//! it as the copy it made.
+bool reusedTheCopyIn(const ControlResult& result, const QString& folder)
+{
+	const QStringList files = QDir(folder).entryList(QDir::Files, QDir::Name);
+	const QJsonArray copied = result.result.value(QStringLiteral("copied")).toArray();
+	return files.size() == 1 && copied.size() == 1
+		&& copied.first().toObject().value(QStringLiteral("to")).toString()
+			== QDir(folder).filePath(files.first());
+}
+
+//! What the command reported, for a failure message a reader can act on.
+QString reportOf(const ControlResult& result)
+{
+	return QString::fromUtf8(QJsonDocument(result.result).toJson(QJsonDocument::Compact));
+}
 
 } // namespace
 
@@ -553,6 +633,79 @@ private slots:
 		// None of the three names a file, so none is a missing asset either.
 		QCOMPARE(scanned.result.value(QStringLiteral("missing_count")).toInt(), 0);
 		QCOMPARE(scanned.result.value(QStringLiteral("reference_count")).toInt(), 0);
+	}
+	//! Inline media is CONTENT, and the digest has to cover it. `<sampleclip
+	//! src="">` carries the whole sample in its `data` attribute: it names no
+	//! file, so it is never in the reference list, and a digest built only from
+	//! the reference lines gave the same value for two projects whose embedded
+	//! samples differ. `embedded_count` cannot tell them apart either (it is 1
+	//! for both), so only a hash of the inline text can.
+	void embeddedMediaContentIsInTheDigest()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString first = dir.filePath(QStringLiteral("first.mmp"));
+		const QString changed = dir.filePath(QStringLiteral("changed.mmp"));
+		const QString repeated = dir.filePath(QStringLiteral("repeated.mmp"));
+		QVERIFY(writeBytes(first, embeddedDocument(QString(), QStringLiteral("QUJD"))));
+		QVERIFY(writeBytes(changed, embeddedDocument(QString(), QStringLiteral("REVG"))));
+		// The same inline text as `first` under another name: the digest is the
+		// media's, never the project's.
+		QVERIFY(writeBytes(repeated, embeddedDocument(QString(), QStringLiteral("QUJD"))));
+
+		const ControlResult a = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), first}});
+		const ControlResult b = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), changed}});
+		const ControlResult c = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), repeated}});
+		QVERIFY2(a.ok && b.ok && c.ok,
+			qPrintable(a.errorMessage + b.errorMessage + c.errorMessage));
+
+		// The edit moves nothing the surface already measured: no reference, one
+		// inline element and no missing asset - in BOTH projects.
+		for (const ControlResult* scanned : {&a, &b})
+		{
+			QCOMPARE(scanned->result.value(QStringLiteral("reference_count")).toInt(), 0);
+			QCOMPARE(scanned->result.value(QStringLiteral("embedded_count")).toInt(), 1);
+			QCOMPARE(scanned->result.value(QStringLiteral("missing_count")).toInt(), 0);
+		}
+		const QString firstDigest = a.result.value(QStringLiteral("digest")).toString();
+		QCOMPARE(firstDigest, c.result.value(QStringLiteral("digest")).toString());
+		QVERIFY2(firstDigest != b.result.value(QStringLiteral("digest")).toString(),
+			"two projects whose embedded media differ digest the same");
+
+		// The other path into the same digest: project.hash_assets recomputes it
+		// from the same scan, so it must carry the inline media too.
+		const ControlResult hashedA = run(QStringLiteral("project.hash_assets"),
+			QJsonObject{{QStringLiteral("project"), first}});
+		const ControlResult hashedB = run(QStringLiteral("project.hash_assets"),
+			QJsonObject{{QStringLiteral("project"), changed}});
+		QVERIFY2(hashedA.ok && hashedB.ok,
+			qPrintable(hashedA.errorMessage + hashedB.errorMessage));
+		QVERIFY2(hashedA.result.value(QStringLiteral("digest")).toString()
+				!= hashedB.result.value(QStringLiteral("digest")).toString(),
+			"project.hash_assets digests embedded media without its content");
+
+		// The other side of the same gap: a clip that names a file AND embeds
+		// media. That one IS a reference, and an unhashed one, so the digest used
+		// to write the single marker "embedded" whatever the sample was.
+		const QString clip = dir.filePath(QStringLiteral("clip.wav"));
+		QVERIFY(writeBytes(clip, fakeWave(32)));
+		const QString named = dir.filePath(QStringLiteral("named.mmp"));
+		const QString namedChanged = dir.filePath(QStringLiteral("named-changed.mmp"));
+		QVERIFY(writeBytes(named, embeddedDocument(clip, QStringLiteral("QUJD"))));
+		QVERIFY(writeBytes(namedChanged, embeddedDocument(clip, QStringLiteral("REVG"))));
+		const ControlResult namedScan = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), named}});
+		const ControlResult namedChangedScan = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), namedChanged}});
+		QVERIFY2(namedScan.ok && namedChangedScan.ok,
+			qPrintable(namedScan.errorMessage + namedChangedScan.errorMessage));
+		QCOMPARE(namedScan.result.value(QStringLiteral("reference_count")).toInt(), 1);
+		QVERIFY2(namedScan.result.value(QStringLiteral("digest")).toString()
+				!= namedChangedScan.result.value(QStringLiteral("digest")).toString(),
+			"a reference that also embeds media digests without that media");
 	}
 	//! The digest must distinguish "on disk but not hashed" from "not on disk".
 //! `project.missing_assets` does not hash anything, so EVERY present reference is
@@ -1284,6 +1437,76 @@ private slots:
 			{QStringLiteral("from"), QString()}, {QStringLiteral("to"), QStringLiteral("/nonexistent.wav")},
 			{QStringLiteral("dry_run"), true}});
 		QCOMPARE(noFromDry.errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	/*! The reuse half of collect_media, as the contract states it: a copy already
+	 *  in the folder whose CONTENT is the source's is reused, not copied again.
+	 *  It is the negative control of the finding below - a fix that stopped
+	 *  reusing anything at all would fail here. */
+	void collectMediaReusesACopyWhoseContentMatches()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString source = dir.filePath(QStringLiteral("library/clip.wav"));
+		const QString existing = dir.filePath(QStringLiteral("song/media/clip.wav"));
+		const QString media = dir.filePath(QStringLiteral("song/media"));
+		const QString project = dir.filePath(QStringLiteral("song/song.mmp"));
+		const QByteArray bytes = fakeWave(32);
+		QVERIFY(writeBytes(source, bytes));
+		QVERIFY(writeBytes(existing, bytes));  // already beside the project, byte for byte
+		QVERIFY(writeBytes(project, referenceDocument({source})));
+		const QByteArray before = readBytes(project);
+
+		const ControlResult collected = run(QStringLiteral("project.collect_media"),
+			QJsonObject{{QStringLiteral("project"), project}});
+		QVERIFY2(collected.ok, qPrintable(collected.errorMessage));
+		QVERIFY2(reusedTheCopyIn(collected, media),
+			qPrintable(QStringLiteral("the matching copy was not reused: %1").arg(reportOf(collected))));
+
+		// The reuse is still one honest step: the file names the copy, one undo
+		// puts the source's name back.
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(readBytes(project), before);
+	}
+
+	/*! BUG 5 (cluster new-p21-15): destinationFor() decides whether an existing
+	 *  file in the media folder can be REUSED by comparing its sha256 with the
+	 *  source's, and fileSha256() answers with an EMPTY hash for a file it cannot
+	 *  open. Two empty hashes compared equal, so an unreadable source "matched"
+	 *  an existing unreadable file of the same name: no byte of either file was
+	 *  read, nothing was copied, the project was relinked to the file that was
+	 *  already there (different bytes), and the collection reported it as copied.
+	 *  A destination may be reused only when BOTH hashes are known and equal.
+	 *
+	 *  The fixture is the finding's `when` exactly: the source and a same-named
+	 *  candidate, both unreadable, with different bytes behind them. The
+	 *  reference must come back as a failed copy, and the project must still name
+	 *  the source it always named. */
+	void collectMediaDoesNotReuseADestinationItCannotRead()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString source = dir.filePath(QStringLiteral("library/clip.wav"));
+		const QString existing = dir.filePath(QStringLiteral("song/media/clip.wav"));
+		const QString project = dir.filePath(QStringLiteral("song/song.mmp"));
+		QVERIFY(writeBytes(source, fakeWave(32)));
+		QVERIFY(writeBytes(existing, fakeWave(48)));  // the same NAME, other bytes
+		QVERIFY(writeBytes(project, referenceDocument({source})));
+		const QByteArray before = readBytes(project);
+
+		const Unreadable unreadable({source, existing});
+		QVERIFY2(unreadable.ok(), "the fixture could not make the source and the candidate unreadable");
+
+		const ControlResult collected = run(QStringLiteral("project.collect_media"),
+			QJsonObject{{QStringLiteral("project"), project}});
+		QVERIFY2(collected.ok, qPrintable(collected.errorMessage));
+
+		// THE FINDING: the project still names the source - it was not pointed at
+		// a file whose bytes the command never read.
+		QCOMPARE(readBytes(project), before);
+		QVERIFY2(reportedNoCopyAndOneFailure(collected, QStringLiteral("copy failed")),
+			qPrintable(QStringLiteral("the unreadable source was reported as collected: %1")
+				.arg(reportOf(collected))));
 	}
 };
 
