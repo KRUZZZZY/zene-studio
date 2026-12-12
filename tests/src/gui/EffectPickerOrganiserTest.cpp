@@ -50,6 +50,7 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "Mixer.h"
 #include "PluginOrganiser.h"
@@ -87,9 +88,23 @@ QStringList commandsOf(QMenu* menu)
 	return out;
 }
 
-//! Evidence for the review: with ZENE_EFFECT_MENU_SHOT=<dir> set, the dialog and its open context menu are
-//! saved as one PNG (dialog above, menu below); without it nothing is written and the test is unchanged.
-void saveDialogMenuEvidence(QWidget* dialog, QWidget* popup, const QString& label)
+//! Evidence for the review: with ZENE_EFFECT_MENU_SHOT=<dir> set, a before -> after PNG sequence is
+//! saved; without it nothing is written and the test is unchanged. Shot 1 is the dialog with its open
+//! row menu, taken while exec() runs. Shot 2 is the surviving application (the main window) grabbed
+//! after exec() returned — i.e. after the dialog was destroyed inside the menu's nested loop and the
+//! handler unwound cleanly. Shot 2 is the state the fix changes: with the stack menu it never exists,
+//! the process aborts with a double free instead.
+// The two shots have different sizes, so shot 2 is a second file rather than one combined image.
+void saveShot(const QString& name, const QImage& image, const QString& label)
+{
+	const QString dir = qEnvironmentVariable("ZENE_EFFECT_MENU_SHOT");
+	if (dir.isEmpty()) { return; }
+	image.save(dir + QStringLiteral("/") + name);
+	QFile note(dir + QStringLiteral("/effect-menu-states.txt"));
+	if (note.open(QIODevice::WriteOnly | QIODevice::Append)) { note.write(label.toUtf8() + '\n'); }
+}
+
+void saveDialogMenuEvidence(QWidget* dialog, QWidget* popup)
 {
 	const QString dir = qEnvironmentVariable("ZENE_EFFECT_MENU_SHOT");
 	if (dir.isEmpty()) { return; }
@@ -101,20 +116,33 @@ void saveDialogMenuEvidence(QWidget* dialog, QWidget* popup, const QString& labe
 	painter.drawImage(0, 0, top);
 	painter.drawImage(0, top.height() + 4, menu);
 	painter.end();
-	both.save(dir + QStringLiteral("/effect-menu-open.png"));
-	QFile note(dir + QStringLiteral("/effect-menu-states.txt"));
-	if (note.open(QIODevice::WriteOnly | QIODevice::Append)) { note.write(label.toUtf8() + '\n'); }
+	saveShot(QStringLiteral("effect-menu-open.png"), both, QStringLiteral("1. menu open, dialog alive"));
 }
 
-//! The states after the dialog was destroyed inside the menu's loop (see saveDialogMenuEvidence).
-void saveDialogMenuStates(bool menuAliveAfterDelete)
+//! The surviving application after the dialog was destroyed inside the menu's loop (see
+//! saveDialogMenuEvidence): grabs the main window so the resulting state is visible. If there is no
+//! main window yet, the top-level windows are combined instead, so the shot still shows a live app.
+void saveSurvivorEvidence()
 {
 	const QString dir = qEnvironmentVariable("ZENE_EFFECT_MENU_SHOT");
 	if (dir.isEmpty()) { return; }
-	QFile note(dir + QStringLiteral("/effect-menu-states.txt"));
-	if (!note.open(QIODevice::WriteOnly | QIODevice::Append)) { return; }
-	note.write(QByteArray("dialog destroyed inside menu exec; menu alive after delete: ")
-		+ (menuAliveAfterDelete ? "yes" : "no") + "\nexec returned, no double free\n");
+	QWidget* target = getGUI() != nullptr ? static_cast<QWidget*>(getGUI()->mainWindow()) : nullptr;
+	QImage image;
+	if (target != nullptr)
+	{
+		image = target->grab().toImage();
+	}
+	else
+	{
+		QList<QWidget*> tops = QApplication::topLevelWidgets();
+		for (QWidget* w : std::as_const(tops))
+		{
+			if (w->isVisible()) { image = w->grab().toImage(); break; }
+		}
+		if (image.isNull()) { image = QImage(1, 1, QImage::Format_ARGB32); }
+	}
+	saveShot(QStringLiteral("effect-menu-after.png"), image,
+		QStringLiteral("2. dialog destroyed inside menu exec; exec returned, no double free; application alive"));
 }
 
 } // namespace
@@ -274,19 +302,23 @@ private slots:
 		const QModelIndex first = list->model()->index(0, 0);
 		const QPoint at = list->visualRect(first).center();
 		bool sawMenu = false;
-		bool menuAliveAfterDelete = false;
 		QTimer::singleShot(0, [&] {  // runs inside the menu's nested event loop
 			QPointer<QWidget> popup = QApplication::activePopupWidget();
 			sawMenu = !popup.isNull();
 			if (!sawMenu) { return; }
-			saveDialogMenuEvidence(dialog, popup, QStringLiteral("menu open, dialog alive"));
+			saveDialogMenuEvidence(dialog, popup);
 			delete dialog;  // the menu may go with it; the menu handler must not destroy it a second time
-			menuAliveAfterDelete = !popup.isNull();
 			if (!popup.isNull()) { popup->close(); }
 		});
 		emit list->customContextMenuRequested(at);
 		QVERIFY(sawMenu);  // reaching here at all: the old code aborted with a double free
-		saveDialogMenuStates(menuAliveAfterDelete);
+		// Proof of the changed lifecycle: the dialog went away inside exec(), yet this application is
+		// still running — the main window object survives and is captured for the review. (In this
+		// offscreen test harness the main window is created but never shown, so liveness, not
+		// visibility, is the assertion; with the stack menu the process aborts before reaching here.)
+		QPointer<MainWindow> survivor = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+		QVERIFY(!survivor.isNull());
+		saveSurvivorEvidence();
 	}
 
 private:
