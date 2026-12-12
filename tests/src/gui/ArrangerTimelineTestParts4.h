@@ -68,6 +68,96 @@ void ArrangerTimelineTest::aReversedTrimmedClipDrawsTheTransientsOfTheAudioItPla
 	QVERIFY2(first || swapped, qPrintable(QStringLiteral("the transients sit at %1 and %2, expected %3 and %4")
 		.arg(reversed[0]).arg(reversed[1]).arg(expected[0]).arg(expected[1])));
 }
+void ArrangerTimelineTest::reversingASampleIsOneUndoStep() {
+	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+	QVERIFY(track != nullptr);
+	auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+	QVERIFY(clip != nullptr);
+	const int rate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+	// A rising ramp, so the reversed waveform visibly slopes the other way in the capture; the
+	// clip is twice the sample's length, so the mirrored offset lands inside the clip.
+	const std::size_t frameCount = static_cast<std::size_t>(100) * Engine::framesPerTick(rate);
+	std::vector<SampleFrame> data(frameCount);
+	for (std::size_t i = 0; i < data.size(); ++i)
+	{
+		const float v = 0.9f * static_cast<float>(i) / static_cast<float>(data.size());
+		data[i] = SampleFrame(v, v);
+	}
+	clip->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
+	clip->setAutoResize(false);
+	clip->changeLength(TimePos(200));
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 320},
+		{QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok);
+	QCoreApplication::processEvents();
+
+	SampleClipView* view = nullptr;
+	for (SampleClipView* candidate : m_editor->findChildren<SampleClipView*>())
+	{
+		if (candidate->getClip() == clip) { view = candidate; }
+	}
+	QVERIFY2(view != nullptr, "no clip view for the sample clip");
+
+	ProjectJournal* journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	journal->clearJournal();
+	QCOMPARE(journal->undoDepth(), 0);
+	QVERIFY(!clip->sample().reversed());
+
+	// The real menu action: it toggles the flag and mirrors the start offset.
+	view->reverseSample();
+	QCoreApplication::processEvents();
+
+	QVERIFY(clip->sample().reversed());
+	const int lengthTicks = clip->length().getTicks();
+	const int sampleTicks = clip->sampleLength().getTicks();
+	QCOMPARE(clip->startTimeOffset().getTicks(), lengthTicks - sampleTicks);
+	QCOMPARE(journal->undoDepth(), 1);
+
+	// One Ctrl+Z takes the WHOLE reversal back, flag and offset together.
+	journal->undo();
+	QCoreApplication::processEvents();
+	QVERIFY(!clip->sample().reversed());
+	QCOMPARE(clip->startTimeOffset().getTicks(), 0);
+	QCOMPARE(journal->undoDepth(), 0);
+	QVERIFY(journal->canRedo());
+
+	// And the redo puts the same whole reversal back.
+	journal->redo();
+	QCoreApplication::processEvents();
+	QVERIFY(clip->sample().reversed());
+	QCOMPARE(clip->startTimeOffset().getTicks(), lengthTicks - sampleTicks);
+	QCOMPARE(journal->undoDepth(), 1);
+
+	// Optional proof capture (QWEN_CAPTURE_DIR): the product's own window.screenshot of the
+	// arranger after the reversal, so a reviewer sees the driven menu action's resulting state.
+	{
+		const QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (!dir.isEmpty())
+		{
+			QVERIFY(QDir().mkpath(dir));
+			const QString shot = dir + QStringLiteral("/reverse-sample-1652.png");
+			// Show the sample track (init() made an instrument track first) so the reversed
+			// clip is the one in frame, then paint it once before the capture.
+			for (TrackView* row : m_editor->trackViews())
+			{
+				if (row->getTrack() == track) { row->show(); }
+			}
+			m_editor->realignTracks();
+			QCoreApplication::processEvents();
+			view->show();
+			view->repaint();
+			QCOMPARE(clip->startTimeOffset().getTicks(), lengthTicks - sampleTicks);
+			const ControlResult taken = run(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("main")}});
+			QVERIFY2(taken.ok, qPrintable(taken.errorMessage));
+			QVERIFY2(QFileInfo::exists(shot), "window.screenshot wrote no file");
+			// The clip view's own grab: the reversed (descending ramp) waveform at its mirrored offset.
+			const QString clipShot = dir + QStringLiteral("/reverse-sample-1652-clip.png");
+			QVERIFY2(view->grab().save(clipShot, "PNG"), "the clip view grab did not save");
+		}
+	}
+}
 void ArrangerTimelineTest::dragChorus(int bars, Qt::KeyboardModifiers mods) {
 	auto* lanes = m_editor->findChild<ArrangerRulerLanes*>();
 	const int y = lanes->laneRect(ArrangerRulerLanes::Lane::Sections).center().y();

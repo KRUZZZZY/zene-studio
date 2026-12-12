@@ -406,6 +406,11 @@ private slots:
 	 *  the two bursts of the other half, heard backwards. */
 	void aReversedTrimmedClipDrawsTheTransientsOfTheAudioItPlays();
 
+	//! Cluster 1652: "Reverse sample" must be ONE undo step. The action toggles the clip's
+	//! reversed flag and moves its start offset (length - offset - sampleLength); both are
+	//! serialised on the clip element, so one pre-change clip checkpoint restores both.
+	void reversingASampleIsOneUndoStep();
+
 private:
 	//! Q050-219: the song the section-move cases share - a section over bars 4..8, material inside it on one track,
 	//! crossing its start on another, past it on a third, and a second section over bars 9..10.

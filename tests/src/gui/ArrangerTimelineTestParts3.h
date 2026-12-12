@@ -311,7 +311,7 @@ void ArrangerTimelineTest::positionLineZoomRefusesNonFiniteAndClampsOversized() 
 }
 void ArrangerTimelineTest::everyTimelineTestIsAPrivateSlot() {
 	for (const char* name : {"aBurstOfRealNudgesIsOneUndoStep()", "theNavigatorRangeIncludesSongsNearTheTickLimit()",
-		"oversizedScrollPositionsReachTheEndOfTheArranger()"})
+		"oversizedScrollPositionsReachTheEndOfTheArranger()", "reversingASampleIsOneUndoStep()"})
 	{
 		QVERIFY2(staticMetaObject.indexOfSlot(name) >= 0, name);
 	}
