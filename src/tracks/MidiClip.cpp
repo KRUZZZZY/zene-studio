@@ -642,14 +642,21 @@ void MidiClip::cloneSteps()
 	for(int i = 0; i < oldLength; ++i )
 	{
 		Note *toCopy = noteAtStep( i );
-		if( toCopy )
+		// The target half is empty by construction; a note already there (only a
+		// malformed load, with a step count below its highest step note) is left
+		// alone rather than duplicated or clobbered.
+		if( toCopy && !noteAtStep( oldLength + i ) )
 		{
-			setStep( oldLength + i, true );
-			Note *newNote = noteAtStep( oldLength + i );
-			newNote->setKey( toCopy->key() );
-			newNote->setLength( toCopy->length() );
-			newNote->setPanning( toCopy->getPanning() );
-			newNote->setVolume( toCopy->getVolume() );
+			// Clone the whole note, not a cherry-picked subset of its fields:
+			// settings added after that subset was written (the step's chance,
+			// its velocity jitter, its ratchet, ...) were silently reset to
+			// their defaults on every clone.
+			Note copy = *toCopy;
+			copy.forgetTiming(); // a clone at a new position has no pre-quantise timing of its own
+			copy.setSelected( false );
+			copy.setIsPlaying( false );
+			copy.setPos( TimePos::stepPosition( oldLength + i ) );
+			addNote( copy, false );
 		}
 	}
 	updateLength();

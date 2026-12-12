@@ -537,6 +537,85 @@ private slots:
 		}
 	}
 
+	//! Clone Steps (the beat clip's duplicate-the-pattern action) must clone the whole step
+	//! note, chance included: a 50% step cloned at 100% plays every pass instead of every
+	//! other, which is a different pattern wearing the same pitches. The velocity jitter
+	//! and the ratchet (conditions.repeats) are the same class of per-step setting and are
+	//! pinned here beside the chance, so the clone cannot quietly go back to cherry-picking
+	//! the fields that happened to exist when it was written.
+	void cloningStepsPreservesChanceAndTheOtherStepSettings()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		const int stepsPerBar = TimePos::stepsPerBar();
+		QVERIFY(stepsPerBar > 5);
+
+		Note* source = clip->addStepNote(2);
+		QVERIFY(source != nullptr);
+		source->setKey(65);
+		source->setLength(TimePos(36));
+		source->setVolume(static_cast<volume_t>(140));
+		source->setPanning(static_cast<panning_t>(25));
+		source->setProbability(0.5f);
+		source->setVelocityJitter(0.25f);
+		NoteConditions conditions;
+		conditions.repeats = 2;
+		source->setConditions(conditions);
+		source->setMuted(true);
+		source->setSlide(true);
+		source->rememberTiming();
+		source->setSelected(true);
+		source->setIsPlaying(true);
+
+		// An untouched step beside it: the default chance must stay the default.
+		QVERIFY(clip->addStepNote(5) != nullptr);
+
+		clip->cloneSteps();
+
+		const Note* original = clip->noteAtStep(2);
+		const Note* cloned = clip->noteAtStep(2 + stepsPerBar);
+		QVERIFY(original != nullptr);
+		QVERIFY(cloned != nullptr);
+		QVERIFY(cloned->pos() == TimePos::stepPosition(2 + stepsPerBar));
+		QCOMPARE(cloned->key(), 65);
+		QVERIFY(cloned->length() == TimePos(36));
+		QCOMPARE(cloned->getVolume(), static_cast<volume_t>(140));
+		QCOMPARE(cloned->getPanning(), static_cast<panning_t>(25));
+		QCOMPARE(cloned->probability(), 0.5f);
+		QCOMPARE(cloned->velocityJitter(), 0.25f);
+		QCOMPARE(cloned->conditions().repeats, 2);
+		QCOMPARE(cloned->muted(), true);
+		QCOMPARE(cloned->slide(), true);
+		QCOMPARE(cloned->type(), Note::Type::Step);
+		QVERIFY(cloned->id() != original->id());
+		// Transient edit/playback state is not a setting: a fresh clone is not
+		// selected or playing just because its source was, and the source's
+		// pre-quantise timing (kept for the source's position) must not travel
+		// to the clone's new position.
+		QCOMPARE(cloned->selected(), false);
+		QCOMPARE(cloned->isPlaying(), false);
+		QCOMPARE(cloned->hasUnquantisedTiming(), false);
+
+		const Note* defaultClone = clip->noteAtStep(5 + stepsPerBar);
+		QVERIFY(defaultClone != nullptr);
+		QCOMPARE(defaultClone->probability(), 1.f);
+		QCOMPARE(defaultClone->velocityJitter(), 0.f);
+
+		// The source is untouched by being cloned, and no extra notes appear.
+		QCOMPARE(original->probability(), 0.5f);
+		QCOMPARE(clip->notes().size(), std::size_t{4});
+
+		// Cloning the doubled pattern again carries the chance into the next copy too.
+		clip->cloneSteps();
+		const Note* twiceCloned = clip->noteAtStep(2 + 2 * stepsPerBar);
+		QVERIFY(twiceCloned != nullptr);
+		QCOMPARE(twiceCloned->probability(), 0.5f);
+		QCOMPARE(twiceCloned->velocityJitter(), 0.25f);
+		QCOMPARE(twiceCloned->conditions().repeats, 2);
+	}
+
 	//! Cluster new-p10-342: an embedded sample whose stated rate is not positive.
 	//!
 	//! The loader used to hand the parsed `sample_rate` straight to
