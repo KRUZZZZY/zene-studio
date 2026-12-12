@@ -159,11 +159,13 @@ ControlResult unwrapped(Rack& rack, int index, int selectedBefore)
 	return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the undo journal is not recording, so the devices were not wrapped"));
 }
 
-//! Whether the recreation on the new chain was refused wholesale (the journal would not record its step): no
-//! ids, a reason, and devices were named (new-p22-94).
+//! Whether the recreation on the new chain was refused wholesale by the JOURNAL (its step not recorded, so
+//! nothing is on the new chain and nothing needs an inverse): no ids, that one refusal reason, and devices were
+//! named (new-p22-94). An ordinary recreation failure — a device that could not be built — is NOT this: it takes
+//! the documented partial result below, whose recorded removal step stays for control.undo (round 2).
 bool recreationRefused(const QJsonArray& ids, const ControlResult& error, const QStringList& states)
 {
-	return ids.isEmpty() && !error.ok && !states.isEmpty();
+	return ids.isEmpty() && !states.isEmpty() && isJournalRefusal(error);
 }
 
 ControlResult wrap(const QJsonObject& args)
@@ -199,7 +201,8 @@ ControlResult wrap(const QJsonObject& args)
 	{
 		// The journal refused the recreation's step (nothing was recorded, so nothing is on the new chain): the
 		// devices that were taken off the channel chain cannot come back from here (new-p22-94). Drop the new
-		// chain and say so plainly instead of claiming a wrap with no inverse.
+		// chain and say so plainly instead of claiming a wrap with no inverse. Any OTHER empty recreation falls
+		// through to wrapResult's partial result, whose recorded removal step stays for control.undo.
 		return unwrapped(rack, index, selectedBefore);
 	}
 	return ControlResult::success(wrapResult(id, index, ids, selected, static_cast<int>(states.size()), error));

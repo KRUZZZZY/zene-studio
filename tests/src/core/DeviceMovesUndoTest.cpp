@@ -28,6 +28,7 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "AutomatableModel.h"
 #include "ControlDeviceMoves.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
@@ -400,6 +401,50 @@ private slots:
 		journal->setJournalling(wasJournalling);
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY2(!wrapped.ok, "rack.wrap reported success over a recreation with no recorded inverse");
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
+	}
+
+	//! rack.wrap whose recreation fails for an ordinary reason (the audio engine refuses the recreated device's
+	//! model registration — the attach seam in ScriptDawModelRegistrationTest — NOT a journal refusal): the reply
+	//! is the documented partial result ('stopped' + 'not_wrapped'), the recorded removal step stays on the stack,
+	//! and once registration works again control.undo honestly puts the removed device back. A false journal
+	//! refusal here would return failure, so the registry rolls the step back and discards it; with registration
+	//! still failing the rollback's own restore fails too, and the removed device is lost (new-p22-94 round 2).
+	//!
+	//! The deferred-registration scope is held across the call for one reason: with the failure seam on, a model
+	//! constructed outside a deferred scope THROWS (AutomatableModel.cpp:170) — and rack.wrap constructs the new
+	//! chain's models before it recreates. Under deferral construction does not register (and cannot throw); the
+	//! seam then bites only where the recreation explicitly registers the device's models at attach, which is the
+	//! failure under test. The seam is switched off before the undo, so the recovery is real.
+	void rackWrapKeepsThePartialResultWhenRecreationFailsOrdinary()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString target = control::channelIdOf(channel);
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		const int chainsBefore = channel->m_rack.chainCount();
+		AudioEngine* audioEngine = Engine::audioEngine();
+		const uint64_t failuresBefore = audioEngine->automatableModelRegistrationFailures();
+		ControlResult wrapped;
+		{
+			const DeferredModelRegistrationScope deferred;
+			audioEngine->setAutomatableModelRegistrationFailureForTest(true);
+			const auto registrationSeam = qScopeGuard([audioEngine] {
+				 audioEngine->setAutomatableModelRegistrationFailureForTest(false);
+			 });
+			wrapped = run(QStringLiteral("rack.wrap"), {{QStringLiteral("channel"), target}});
+			audioEngine->setAutomatableModelRegistrationFailureForTest(false);
+		}
+		QVERIFY2(audioEngine->automatableModelRegistrationFailures() > failuresBefore,
+			"the recreation never reached the registration failure this case is about");
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(wrapped.ok, qPrintable(wrapped.errorMessage));
+		QVERIFY(wrapped.result.contains(QStringLiteral("stopped")));
+		QCOMPARE(wrapped.result.value(QStringLiteral("not_wrapped")).toInt(), 1);
+		QCOMPARE(names(target), QStringList{});
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore + 1);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
 		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
 	}
 

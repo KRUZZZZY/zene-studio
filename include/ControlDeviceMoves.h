@@ -56,6 +56,11 @@ LMMS_EXPORT QJsonArray recreateDevices(EffectChain* chain, const QStringList& st
 LMMS_EXPORT QJsonArray recreateDevices(const std::function<EffectChain*()>& chainOf, const QStringList& states, int position,
 	ControlResult* error);
 
+//! Whether @a result is recreateDevices' journal-refusal answer (the step was not recorded, so nothing was
+//! recreated and nothing needs an inverse) — as opposed to an ordinary recreation failure (a device could not
+//! be built), whose recorded steps stay and whose partial result the caller reports (new-p22-94 round 2).
+LMMS_EXPORT bool isJournalRefusal(const ControlResult& result);
+
 //! Whether each of @a effects can be recorded for an undo (its settings document is in bounds).
 LMMS_EXPORT bool devicesRecordable(const std::vector<Effect*>& effects);
 

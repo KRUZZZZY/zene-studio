@@ -69,7 +69,9 @@ it (ch-3 never copied). Corrected to the shrinking branch; the whole family then
 
 1. REAL, evidence above (`ControlDeviceMoves.cpp:69` discards; contract at `ControlReversibility.cpp:166-177`).
 2. Deterministic tests, no timing/sleeps: journal journalling flag is forced off (`setJournalling(false)`), the
-   same seam the new-p22-93 tests use. RED EXIT=8 / GREEN EXIT=0 demonstrated in 4b (final logs).
+   same seam the new-p22-93 tests use; round 2's case uses the audio-engine registration-failure seam plus a
+   held deferred-registration scope, toggled synchronously on the test thread. RED EXIT=8 / GREEN EXIT=0
+   demonstrated in 4b (r1 final logs; r2 test-4b-red.log EXIT=8 with only the new case failing, test-4b-green.log EXIT=0).
 3. Every caller and sibling checked: `plugin.copy`, `chain.copy`, `rack.wrap`, `console_apply` (above);
    `removeDevicesRecorded`/`journalChainRemoval` already consistent.
 4. No collateral: no format/limit change; refusal only when the journal is not journalling (load/replay paths
@@ -96,6 +98,36 @@ Sibling commands named by the submit check, each checked against the three helpe
   `rack.remove_chain`, `:230`), which already returns `addStructuralUndoStep`'s answer (new-p14-81 lineage);
   the layer commands build chains through `Rack` directly and record no device recreation. Unaffected.
 - `rack.wrap` (in `ControlCommandsRackWrap.cpp`) — the second caller changed (above).
+
+## Round 2 (reviewer sendback): rack.wrap conflated ordinary recreation failure with journal refusal
+
+The round-1 `recreationRefused()` treated ANY empty recreation (`ids.isEmpty() && !error.ok`) as journal
+refusal. An ordinary failure — e.g. the audio engine refusing the recreated device's model registration
+(`src/core/ControlStructuralSupport.cpp:519`, a Refused error with its own message) — was therefore answered
+with the false "the undo journal is not recording" refusal. The registry then rolled the command's step back
+and discarded it (`ControlRegistry.cpp:419`, `ProjectJournalStructural.cpp:102`); with the same failure still
+preventing restoration, the rollback's own undo could not rebuild the removed device either, and the only
+recorded inverse was gone. The round-1 wrap test could not see this: it disables journalling before the
+removal, so it never reaches the recreation-refusal branch.
+
+Fix: the distinction is now made at the source. `recreateDevices`' refusal message is named once
+(`kJournalRefusalMessage`, `src/core/ControlDeviceMoves.cpp`) and exported through the new predicate
+`control::isJournalRefusal(const ControlResult&)` (`include/ControlDeviceMoves.h` +
+`src/core/ControlDeviceMoves.cpp`). `rack.wrap`'s `recreationRefused()` requires that predicate; every other
+empty recreation falls through to the documented partial result (`wrapResult`'s `stopped`/`not_wrapped` +
+transaction), whose recorded removal step stays for `control.undo`. `plugin.copy`/`chain.copy` never
+conflated (they propagate the recreate's own reason); `mixer.console_apply` counts ids only.
+
+New test `rackWrapKeepsThePartialResultWhenRecreationFailsOrdinary` drives the real command with the
+registration-failure seam ON (the same seam as `ScriptDawModelRegistrationTest`), journalling ON, and asserts
+the partial result, the kept step, and honest recovery by `control.undo` after the seam is switched off. Two
+fixture details matter and are documented in the test: a `DeferredModelRegistrationScope` is held across the
+call because with the seam on, a non-deferred model construction THROWS (`AutomatableModel.cpp:170`) — and
+`rack.wrap` constructs the new chain's models before recreating — and the engine's failure counter is checked
+to prove the failure actually reached the recreation's attach. Logs in r2: test-single-red2.log EXIT=1
+(`'wrapped.ok' returned FALSE. (the undo journal is not recording, ...)` — the false refusal itself);
+test-single-green.log EXIT=0. Formal 4b (r2 fix.patch, reverse → rebuild → test EXIT=8 with ONLY this case
+failing; reapply → rebuild → family EXIT=0): test-4b-red.log / test-4b-green.log.
 
 ## Other findings
 
