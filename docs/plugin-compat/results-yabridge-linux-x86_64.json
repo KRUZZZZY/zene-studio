@@ -1,0 +1,208 @@
+{
+ "rows": [
+  {
+   "binary": "DragonflyRoomReverb.vst3",
+   "binary_sha256": "4542a883bd8c8bc7ce98a3fcf6a19bb6a76a1bcea4be782577e38976e438e93d",
+   "format": "vst3",
+   "host_modules": "vst3effect",
+   "id": "yb-vst3-dragonfly-room",
+   "kind": "effect",
+   "package": "dragonfly-reverb-win64",
+   "steps": {
+    "audio": {
+     "detail": "rendered 151040 frames at 44100 Hz, peak 0.7421, rms 0.2490",
+     "outcome": "pass"
+    },
+    "editor": {
+     "detail": "opened, drew for one second, closed",
+     "outcome": "pass"
+    },
+    "listed": {
+     "detail": "dev id differs per run; file /tmp/zene-yb098/home/.vst3/yabridge/DragonflyRoomReverb.vst3",
+     "outcome": "pass"
+    },
+    "load": {
+     "detail": "plugin.load put it on a track as fx-10",
+     "outcome": "pass"
+    },
+    "state": {
+     "detail": "4 of 4 changed parameters came back after save (1967 bytes), move, load",
+     "outcome": "pass"
+    }
+   },
+   "title": "Dragonfly Room Reverb"
+  },
+  {
+   "binary": "Nekobi.vst3",
+   "binary_sha256": "4bd55a86e398185ae832cf240d9beb100b18bb920c594a736ba529bce6a5c50b",
+   "format": "vst3",
+   "host_modules": "vst3instrument",
+   "id": "yb-vst3-nekobi",
+   "kind": "instrument",
+   "package": "dpf-plugins-win64",
+   "steps": {
+    "audio": {
+     "detail": "rendered 151040 frames at 44100 Hz, peak 0.0631, rms 0.0221",
+     "outcome": "pass"
+    },
+    "editor": {
+     "detail": "opened, drew for one second, closed",
+     "outcome": "pass"
+    },
+    "listed": {
+     "detail": "dev id differs per run; file /tmp/zene-yb098/home/.vst3/yabridge/Nekobi.vst3",
+     "outcome": "pass"
+    },
+    "load": {
+     "detail": "plugin.load put it on a track as inst",
+     "outcome": "pass"
+    },
+    "state": {
+     "detail": "4 of 4 changed parameters came back after save (96470 bytes), move, load",
+     "outcome": "pass"
+    }
+   },
+   "title": "DPF Nekobi"
+  },
+  {
+   "binary": "3BandEQ.vst3",
+   "binary_sha256": "6ee75ed5a854d4e939c3ca1abfcf15ae58889a1682cc1620851ea7c4754f7bbf",
+   "format": "vst3",
+   "host_modules": "vst3effect",
+   "id": "yb-vst3-3bandeq",
+   "kind": "effect",
+   "package": "dpf-plugins-win64",
+   "steps": {
+    "audio": {
+     "detail": "rendered 151040 frames at 44100 Hz, peak 0.7381, rms 0.2861",
+     "outcome": "pass"
+    },
+    "editor": {
+     "detail": "opened, drew for one second, closed",
+     "outcome": "pass"
+    },
+    "listed": {
+     "detail": "dev id differs per run; file /tmp/zene-yb098/home/.vst3/yabridge/3BandEQ.vst3",
+     "outcome": "pass"
+    },
+    "load": {
+     "detail": "plugin.load put it on a track as fx-10",
+     "outcome": "pass"
+    },
+    "state": {
+     "detail": "4 of 4 changed parameters came back after save (1168 bytes), move, load",
+     "outcome": "pass"
+    }
+   },
+   "title": "DPF 3 Band EQ"
+  },
+  {
+   "binary": "DragonflyRoomReverb.clap",
+   "binary_sha256": "1a87b60cdf4d36e583a89ddf91af2fdc6a3f8c5f03c78b46d1e2bf33dca5b8d8",
+   "format": "clap",
+   "host_modules": "clapeffect",
+   "id": "yb-clap-dragonfly-room",
+   "kind": "effect",
+   "package": "dragonfly-reverb-win64",
+   "steps": {
+    "audio": {
+     "detail": "rendered 151040 frames at 44100 Hz, peak 0.7421, rms 0.2490",
+     "outcome": "pass"
+    },
+    "editor": {
+     "detail": "opened, drew for one second, closed",
+     "outcome": "pass"
+    },
+    "listed": {
+     "detail": "dev id differs per run; file /tmp/zene-yb098/home/.clap/yabridge/DragonflyRoomReverb.clap",
+     "outcome": "pass"
+    },
+    "load": {
+     "detail": "plugin.load put it on a track as fx-10",
+     "outcome": "pass"
+    },
+    "state": {
+     "detail": "4 of 4 changed parameters came back after save (1943 bytes), move, load",
+     "outcome": "pass"
+    }
+   },
+   "title": "Dragonfly Room Reverb"
+  },
+  {
+   "binary": "Nekobi.clap",
+   "binary_sha256": "5e4efda444e56c8e0ec1ee2d7719505ce73ca393bad31d5d58f54e8bf3c25889",
+   "format": "clap",
+   "host_modules": "clapinstrument",
+   "id": "yb-clap-nekobi",
+   "kind": "instrument",
+   "package": "dpf-plugins-win64",
+   "steps": {
+    "audio": {
+     "detail": "rendered 151040 frames at 44100 Hz, peak 0.0631, rms 0.0221",
+     "outcome": "pass"
+    },
+    "editor": {
+     "detail": "opened, drew for one second, closed",
+     "outcome": "pass"
+    },
+    "listed": {
+     "detail": "dev id differs per run; file /tmp/zene-yb098/home/.clap/yabridge/Nekobi.clap",
+     "outcome": "pass"
+    },
+    "load": {
+     "detail": "plugin.load put it on a track as inst",
+     "outcome": "pass"
+    },
+    "state": {
+     "detail": "4 of 4 changed parameters came back after save (3974 bytes), move, load",
+     "outcome": "pass"
+    }
+   },
+   "title": "DPF Nekobi"
+  },
+  {
+   "binary": "3BandEQ.clap",
+   "binary_sha256": "9550a06f200f1dff59f11443a815fbd624b4fb0616bf88b97a38700c98345246",
+   "format": "clap",
+   "host_modules": "clapeffect",
+   "id": "yb-clap-3bandeq",
+   "kind": "effect",
+   "package": "dpf-plugins-win64",
+   "steps": {
+    "audio": {
+     "detail": "rendered 151040 frames at 44100 Hz, peak 0.7381, rms 0.2861",
+     "outcome": "pass"
+    },
+    "editor": {
+     "detail": "opened, drew for one second, closed",
+     "outcome": "pass"
+    },
+    "listed": {
+     "detail": "dev id differs per run; file /tmp/zene-yb098/home/.clap/yabridge/3BandEQ.clap",
+     "outcome": "pass"
+    },
+    "load": {
+     "detail": "plugin.load put it on a track as fx-10",
+     "outcome": "pass"
+    },
+    "state": {
+     "detail": "4 of 4 changed parameters came back after save (1171 bytes), move, load",
+     "outcome": "pass"
+    }
+   },
+   "title": "DPF 3 Band EQ"
+  }
+ ],
+ "run": {
+  "date_utc": "2026-12-12T22:59:37Z",
+  "display": "Xvnc :99 1280x800x24 (virtual X server, software rendering)",
+  "kernel": "7.3.4-1-cachyos",
+  "machine": "x86_64",
+  "os": "CachyOS",
+  "wine_version": "wine-11.22",
+  "yabridge_version": "5.1.1",
+  "zene_binary_sha256": "0fc1d64687da864822dac1dd483719452ccb77c82a5dc8b9301f7465370df5ea",
+  "zene_version": "0.4.0-alpha.11124+be86a89"
+ },
+ "schema": 1
+}

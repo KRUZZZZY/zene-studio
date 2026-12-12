@@ -11,9 +11,14 @@ File reads only, no binary. It checks that
      page cannot say anything the results do not;
   4. third-party rows and in-tree fixtures stay apart: no fixture is a row, and the page's fixture section lists only tests
      that exist;
-  5. the README and the limitations page point at the matrix.
+  5. the README and the limitations page point at the matrix;
+  6. the yabridge slice (Q050-098) is held to the same standard, plus its own: docs/plugin-compat/yabridge-subjects.json
+     pins the bridge (a named yabridge version, with its package hash) and every Windows plug-in binary, and
+     results-yabridge-linux-x86_64.json has one row per such subject with the five steps (listed, load, editor, state,
+     audio) valid, a measured level in every audio pass detail, the Wine and yabridge versions named in the run
+     record, and no row the pins do not back - only combinations actually exercised may be published.
 `--self-test` is the gate's own red control: it mutates a result (a failed load recorded as a pass, a stale page, a fixture
-slipped into the rows) and asserts the gate fails.
+slipped into the rows, a yabridge audio pass with no measured level) and asserts the gate fails.
 
 Usage: python3 tests/plugin-compat-matrix-gate.py [--root DIR] [--self-test]
 """
@@ -86,12 +91,47 @@ def check_separation(results, subjects, problems, root):
             problems.append("row %s is not a third-party package binary" % row["id"])
 
 
-def check_page(results, subjects, problems, root):
+def check_page(results, subjects, problems, root, yabridge_results=None, yabridge_subjects=None):
     page = (root / "docs" / "PLUGIN-COMPATIBILITY.md")
     if not page.exists():
         problems.append("docs/PLUGIN-COMPATIBILITY.md is missing")
-    elif page.read_text() != P.render(results, subjects):
+    elif page.read_text() != P.render(results, subjects, yabridge_results, yabridge_subjects):
         problems.append("docs/PLUGIN-COMPATIBILITY.md is not what `plugin_compat_matrix.py --render` produces from the results")
+
+
+def check_yabridge_row(row, subject, display, problems):
+    if row["binary_sha256"] != subject.get("binary_sha256"):
+        problems.append("yabridge row %s: its binary hash differs from the subject's pin" % row["id"])
+    if row["package"] != subject.get("package"):
+        problems.append("yabridge row %s: its package %r is not the subject's pinned package %r"
+                        % (row["id"], row.get("package"), subject.get("package")))
+    for step in L.YB_STEPS:
+        entry = row["steps"].get(step)
+        if entry is None or entry["outcome"] not in L.OUTCOMES:
+            problems.append("yabridge row %s: step %s is missing or has an outcome outside %s" % (row["id"], step, L.OUTCOMES))
+        elif entry["outcome"] != "pass" and not entry["detail"]:
+            problems.append("yabridge row %s: step %s is %s without a detail" % (row["id"], step, entry["outcome"]))
+    audio = row["steps"].get("audio", {})
+    if audio.get("outcome") == "pass" and "peak " not in (audio.get("detail") or ""):
+        problems.append("yabridge row %s: an audio pass without a measured peak level in its detail" % row["id"])
+    if display == "none" and L.outcome_of(row, "editor") == "pass":
+        problems.append("yabridge row %s: an editor pass from a run that had no display" % row["id"])
+
+
+def check_yabridge_results(results, subjects, problems):
+    if "yabridge" not in subjects.get("packages", {}):
+        problems.append("yabridge subjects pin no 'yabridge' package (the bridge version itself must be pinned)")
+    check_subjects(subjects, problems)
+    by_id = {s["id"]: s for s in subjects["subjects"]}
+    ids = [r["id"] for r in results["rows"]]
+    if sorted(ids) != sorted(by_id):
+        problems.append("yabridge results rows %s do not match the yabridge subjects %s" % (sorted(ids), sorted(by_id)))
+    for key in ("zene_version", "os", "date_utc", "zene_binary_sha256", "yabridge_version", "wine_version"):
+        if not results["run"].get(key):
+            problems.append("the yabridge run record has no %s" % key)
+    for row in results["rows"]:
+        if row["id"] in by_id:
+            check_yabridge_row(row, by_id[row["id"]], results["run"].get("display", "none"), problems)
 
 
 def check_docs(problems, root):
@@ -104,21 +144,46 @@ def check_docs(problems, root):
         problems.append("docs/KNOWN-LIMITATIONS.md still carries the blanket 'no third-party plug-in ... tested' claim")
 
 
-def run_gate(root, results=None, subjects=None):
+def load_yabridge(root, problems):
+    """The yabridge subjects and results, or problems naming what is missing (the slice is published, so its
+    absence is a failure, not an optional extra)."""
+    try:
+        return L.load_json(root / "docs/plugin-compat/yabridge-subjects.json"), L.load_json(root / "docs/plugin-compat/results-yabridge-linux-x86_64.json")
+    except (OSError, ValueError) as exc:
+        problems.append("the yabridge matrix files are missing or unreadable: %s" % exc)
+        return None, None
+
+
+def run_gate(root, results=None, subjects=None, yabridge_results=None, yabridge_subjects=None):
     problems = []
     subjects = subjects or L.load_json(root / "docs/plugin-compat/subjects.json")
     results = results or L.load_json(root / "docs/plugin-compat/results-linux-x86_64.json")
+    if yabridge_results is None or yabridge_subjects is None:
+        loaded_subjects, loaded_results = load_yabridge(root, problems)
+        yabridge_subjects = yabridge_subjects or loaded_subjects
+        yabridge_results = yabridge_results or loaded_results
     check_subjects(subjects, problems)
     check_results(results, subjects, problems)
+    if yabridge_results is not None and yabridge_subjects is not None:
+        check_yabridge_results(yabridge_results, yabridge_subjects, problems)
     check_separation(results, subjects, problems, root)
-    check_page(results, subjects, problems, root)
+    check_page(results, subjects, problems, root, yabridge_results, yabridge_subjects)
     check_docs(problems, root)
     return problems
+
+
+def mutated_yabridge_audio(results):
+    """One yabridge audio cell claimed as a pass with no measured level."""
+    changed = copy.deepcopy(results)
+    changed["rows"][0]["steps"]["audio"] = L.cell("pass", "it rendered, trust me")
+    return changed
 
 
 def self_test(root):
     results = L.load_json(root / "docs/plugin-compat/results-linux-x86_64.json")
     subjects = L.load_json(root / "docs/plugin-compat/subjects.json")
+    yabridge_results = L.load_json(root / "docs/plugin-compat/results-yabridge-linux-x86_64.json")
+    yabridge_subjects = L.load_json(root / "docs/plugin-compat/yabridge-subjects.json")
     failed = copy.deepcopy(results)
     failed["rows"][0]["steps"]["load"] = L.cell("pass", "")
     failed["rows"][0]["steps"]["load"]["outcome"] = "maybe"
@@ -126,7 +191,9 @@ def self_test(root):
     fixture_row["rows"].append(dict(fixture_row["rows"][0], id="Vst3InstrumentTest"))
     cases = {"an outcome outside the four": run_gate(root, failed, subjects),
              "a row that is not a subject": run_gate(root, fixture_row, subjects),
-             "a page that no longer matches the results": run_gate(root, mutated_pass(results), subjects)}
+             "a page that no longer matches the results": run_gate(root, mutated_pass(results), subjects),
+             "a yabridge audio pass with no measured level": run_gate(
+                 root, yabridge_results=mutated_yabridge_audio(yabridge_results), yabridge_subjects=yabridge_subjects)}
     bad = [name for name, problems in cases.items() if not problems]
     for name, problems in cases.items():
         print("%s: %s" % ("FAIL" if not problems else "PASS", name))
