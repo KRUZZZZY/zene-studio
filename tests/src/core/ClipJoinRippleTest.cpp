@@ -62,6 +62,16 @@ QList<int> startsOf(const Track* track)
 	return out;
 }
 
+//! The clip-local tick of @a clip's note at @a key, or -1 when the clip has none.
+int notePositionAt(const MidiClip* clip, int key)
+{
+	for (const Note* note : clip->notes())
+	{
+		if (note->key() == key) { return static_cast<int>(note->pos().getTicks()); }
+	}
+	return -1;
+}
+
 } // namespace
 
 class ClipJoinRippleTest : public QObject
@@ -117,6 +127,51 @@ private slots:
 		QCOMPARE(m_track->getClips().size(), std::size_t{2});
 		QCOMPARE(run(QStringLiteral("clip.join"), {{QStringLiteral("clips"), QJsonArray{control::clipIdOf(m_track->getClips().front())}}}).errorKind,
 			ControlErrorKind::InvalidArgs);
+	}
+
+	//! The join's contract is that the EARLIEST clip keeps its id, and the join positions the notes from
+	//! startPosition + startTimeOffset. A slipped clip (position 0, content from 200) is not the earliest
+	//! by that measure, so the clip at 100 survives - sorting by startPosition alone picked the slipped one
+	//! and then refused the join, because the survivor's note would have moved to a negative clip tick.
+	void joiningPicksTheEarliestClipInSongTimeNotInPositionOrder()
+	{
+		MidiClip* slipped = clipAt(0, 96, 60);            // its content starts at song tick 200
+		slipped->setStartTimeOffset(TimePos(200));
+		MidiClip* early = clipAt(100, 96, 64);            // its content starts at song tick 100
+		early->setStartTimeOffset(TimePos(0));
+		const QString earlyId = control::clipIdOf(early);
+
+		const ControlResult joined = run(QStringLiteral("clip.join"), {{QStringLiteral("clips"),
+			QJsonArray{control::clipIdOf(slipped), control::clipIdOf(early)}}});
+		QVERIFY2(joined.ok, qPrintable(joined.errorMessage));
+		QCOMPARE(joined.result.value(QStringLiteral("clip")).toString(), earlyId);  // earliest keeps its id
+		QCOMPARE(m_track->getClips().size(), std::size_t{1});
+		QCOMPARE(dynamic_cast<MidiClip*>(m_track->getClips().front()), early);
+		QCOMPARE(notePositionAt(early, 64), 0);     // its own note at 0, unmoved
+		QCOMPARE(notePositionAt(early, 60), 100);   // at song tick 200, less the origin 100
+		QCOMPARE(static_cast<int>(early->length().getTicks()), 96);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(m_track->getClips().size(), std::size_t{2});  // one undo step
+	}
+
+	//! Two clips at the SAME arrangement position differ only by their start-time offsets: the one whose
+	//! content starts earlier (offset 0) is the earliest, whatever order the clips were named in. Sorting by
+	//! startPosition left them a tie, and the input order decided which id survived.
+	void joiningTwoClipsAtOnePositionPicksTheEarlierOffset()
+	{
+		MidiClip* atZero = clipAt(0, 96, 64);   // its content starts at song tick 0
+		MidiClip* slipped = clipAt(0, 96, 60);  // and this one at song tick 48
+		slipped->setStartTimeOffset(TimePos(48));
+		const QString atZeroId = control::clipIdOf(atZero);
+
+		const ControlResult joined = run(QStringLiteral("clip.join"), {{QStringLiteral("clips"),
+			QJsonArray{control::clipIdOf(slipped), control::clipIdOf(atZero)}}});
+		QVERIFY2(joined.ok, qPrintable(joined.errorMessage));
+		QCOMPARE(joined.result.value(QStringLiteral("clip")).toString(), atZeroId);  // earliest keeps its id
+		QCOMPARE(m_track->getClips().size(), std::size_t{1});
+		QCOMPARE(dynamic_cast<MidiClip*>(m_track->getClips().front()), atZero);
+		QCOMPARE(notePositionAt(atZero, 64), 0);   // its own note at 0, unmoved
+		QCOMPARE(notePositionAt(atZero, 60), 48);  // at song tick 48, less the origin 0
 	}
 
 	//! A MIDI clip's controller lanes are in CLIP time, so a time scale has to move them

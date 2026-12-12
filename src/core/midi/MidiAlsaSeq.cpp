@@ -311,9 +311,10 @@ void MidiAlsaSeq::stopWorker()
 void MidiAlsaSeq::drainOutQueue()
 {
 	MidiOutQueue::Command command;
+	ScheduleAnchor anchor;
 	while( m_outQueue.pop( command ) )
 	{
-		processQueuedOutEvent( command );
+		processQueuedOutEvent( command, &anchor );
 	}
 }
 
@@ -367,8 +368,9 @@ void MidiAlsaSeq::processOutEventAt( const MidiEvent& event, const TimePos& time
 void MidiAlsaSeq::enqueueOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port,
 					std::int64_t dueNs )
 {
-	// This is called from the audio path. The sequencer thread owns all ALSA
-	// calls and the mutex; enqueueing is bounded, lock-free, and allocation-free.
+	// This is called from the audio path for a note, and from the main thread for a patch change
+	// (MidiPort::sendOutputPatch): both only enqueue, and the queue takes both. The sequencer thread
+	// owns all ALSA calls and the mutex; enqueueing is bounded, lock-free, and allocation-free.
 	// Cluster 5129: the sequencer thread sleeps in poll() for up to EventPollTimeOut, so the first
 	// push after each drain writes one byte to the wake pipe. One non-blocking write per drain, not per event.
 	if( m_outQueue.pushAndRequestWake( event, time, port, dueNs ) )
@@ -392,8 +394,9 @@ void MidiAlsaSeq::enqueueOutEvent( const MidiEvent& event, const TimePos& time, 
 
 bool MidiAlsaSeq::processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port )
 {
-	// Not m_outQueue: its single producer is the audio thread (Q050-277). The caller holds MidiClient's off-audio
-	// mutex, so this queue has one producer too; the sequencer thread drains it beside m_outQueue.
+	// Not m_outQueue (Q050-277): the off-audio stream keeps a queue of its own, with its own refusal count, so a
+	// capture-clock burst cannot take the audio path's room for notes. The caller holds MidiClient's off-audio
+	// mutex, so this queue has one producer; the sequencer thread drains it beside m_outQueue.
 	if( !m_nonAudioQueue.push( event, TimePos(), port, 0 ) ) { return false; }
 	// Off the audio thread, so one wake byte per event is affordable (a full pipe already holds a pending wake).
 	if( m_pipe[1] >= 0 )
@@ -406,7 +409,45 @@ bool MidiAlsaSeq::processNonAudioOutEvent( const MidiEvent& event, const MidiPor
 }
 
 
-void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
+std::int64_t MidiAlsaSeq::workerNowNs() const
+{
+#ifdef LMMS_TESTING
+	const std::int64_t injected = m_nowNsForTesting.load(std::memory_order_relaxed);
+	if( injected != 0 ) { return injected; }
+#endif
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+
+
+std::int64_t MidiAlsaSeq::anchoredDeliverNs(const MidiOutQueue::Command& command, std::int64_t nowNs,
+						ScheduleAnchor* anchor)
+{
+	// A due point in the future delivers there, as before. A due point already passed - the worker woke
+	// late - delivers now, and the rest of the batch keeps its spacing from that instant instead of
+	// collapsing onto it: deliver = max(due, now, prevDeliver + (due - prevDue)). Timely events are
+	// unaffected (their due point wins), a single late event still goes out at once, and the anchor is
+	// per drain batch, so a shift never propagates into later, on-time batches.
+	std::int64_t deliverNs = command.dueNs > nowNs ? command.dueNs : nowNs;
+	if( anchor != nullptr && anchor->active )
+	{
+		const std::int64_t spacingNs = command.dueNs > anchor->prevDueNs ? command.dueNs - anchor->prevDueNs : 0;
+		const std::int64_t anchoredNs = anchor->prevDeliverNs + spacingNs;
+		if( anchoredNs > deliverNs ) { deliverNs = anchoredNs; }
+	}
+	if( anchor != nullptr )
+	{
+		anchor->active = true;
+		anchor->prevDueNs = command.dueNs;
+		anchor->prevDeliverNs = deliverNs;
+	}
+	return deliverNs;
+}
+
+
+
+void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command, ScheduleAnchor* anchor)
 {
 	const MidiEvent& event = command.event;
 	const TimePos& time = command.time;
@@ -446,11 +487,11 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 	{
 		// Q050-246: scheduled at its own frame inside the period, in real time relative to now. The
 		// integer tick below loses everything under one tick - at 120 BPM a whole 10 ms - so every event of
-		// a period left at the period's drain instead of at its frame. A due point already passed is
-		// scheduled at 0 on the same queue, which keeps the events' order.
-		const std::int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-			std::chrono::steady_clock::now().time_since_epoch() ).count();
-		const std::int64_t delayNs = command.dueNs > nowNs ? command.dueNs - nowNs : 0;
+		// a period left at the period's drain instead of at its frame. A due point already passed (the
+		// worker woke late) is anchored by anchoredDeliverNs: the batch keeps its spacing from the wake
+		// instant instead of collapsing onto it, on the same queue, which keeps the events' order.
+		const std::int64_t nowNs = workerNowNs();
+		const std::int64_t delayNs = anchoredDeliverNs(command, nowNs, anchor) - nowNs;
 		snd_seq_real_time_t delay;
 		delay.tv_sec = static_cast<unsigned int>( delayNs / 1000000000LL );
 		delay.tv_nsec = static_cast<unsigned int>( delayNs % 1000000000LL );
@@ -892,14 +933,16 @@ void MidiAlsaSeq::run()
 		// Cluster 5129: acknowledge before draining, so a push that lands after this point asks for a wake.
 		m_outQueue.acknowledgeWake();
 		MidiOutQueue::Command command;
+		ScheduleAnchor anchor;
 		while (m_outQueue.pop(command))
 		{
-			processQueuedOutEvent(command);
+			processQueuedOutEvent(command, &anchor);
 		}
 		// Q050-277: the off-audio queue (the clock's capture sender), drained by this same thread - one consumer.
+		ScheduleAnchor nonAudioAnchor;
 		while (m_nonAudioQueue.pop(command))
 		{
-			processQueuedOutEvent(command);
+			processQueuedOutEvent(command, &nonAudioAnchor);
 		}
 
 #ifdef LMMS_TESTING

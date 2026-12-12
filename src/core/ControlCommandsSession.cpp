@@ -516,6 +516,7 @@ void registerSessionSetSlot(ControlRegistry& registry)
 		const int scene = args.value(QStringLiteral("scene")).toInt();
 		if (!gridContains(*model, track, scene, &error)) { return error; }
 		if (!checkSlotPatternExists(args, &error)) { return error; }
+		if (!slotWarpBpmValid(args, model->slot(track, scene), &error)) { return error; }
 		const QString captured = captureSession(*model);
 		const QJsonObject before = gridState(*model, clipSlots(*model));
 		// Parsed BEFORE anything is written, so a refused chain leaves the slot as it was.

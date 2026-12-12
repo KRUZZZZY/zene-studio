@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -40,6 +41,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QMouseEvent>
+#include <QRegularExpression>
 #include <QSignalSpy>
 
 #include "../../../plugins/SlicerT/SlicerTWaveform.h"
@@ -546,7 +548,17 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(Engine::getSong()->tempoMap().map().size(), 0);
 	}
+
+	/*! Cluster new-p15-33 (beat map tick range): the first hit's own tick past the last tick, a
+	 *  later beat offset past it, and a mapping that fits. Defined in AudioEditingTestParts1.h, which
+	 *  keeps this file under the file-length gate. */
+	void aFirstHitPastTheLastTickIsRefused();
+	void aBeatMapPastTheLastTickIsRefused();
+	void aBeatMapThatFitsTheTickRangeIsWritten();
+
 };
+
+#include "AudioEditingTestParts1.h"
 
 QTEST_MAIN(AudioEditingTest)
 #include "AudioEditingTest.moc"

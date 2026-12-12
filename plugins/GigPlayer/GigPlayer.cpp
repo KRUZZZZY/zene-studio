@@ -40,6 +40,7 @@
 #include <QLayout>
 #include <QLabel>
 #include <QDomDocument>
+#include <QMessageBox>
 
 #include "AudioEngine.h"
 #include "ConfigManager.h"
@@ -87,6 +88,22 @@ namespace
 //! The hook that is called while a GIG file is opened, and its context.
 std::atomic<GigInstrument::FileLoadHook> g_fileLoadHook { nullptr };
 std::atomic<void*> g_fileLoadHookContext { nullptr };
+
+//! The message a failed open reports: which file, and libgig's own reason when
+//! it gives one. The name is the file's base name, like the soundfont player
+//! reports a soundfont it could not load.
+QString gigLoadFailureMessage( const QString & _file, const QString & _detail )
+{
+	QString message = GigInstrument::tr( "The GIG file %1 could not be loaded." )
+		.arg( QFileInfo( _file ).baseName() );
+
+	if( !_detail.isEmpty() )
+	{
+		message += QLatin1Char( ' ' ) + _detail;
+	}
+
+	return message;
+}
 
 } // namespace
 
@@ -373,10 +390,17 @@ void GigInstrument::openFile( const QString & _gigFile, bool updateTrackName )
 {
 	emit fileLoading();
 
+	m_loadFailure.clear();
+
 	// The file is opened and the instrument is selected before anything is
 	// published, so the audio thread never sees a half-loaded file and never
 	// waits for the file to be read.
 	GigFileState * state = new GigFileState();
+
+	// libgig reports a file it cannot read by throwing, and its message says
+	// why; keep it so the user is told instead of only seeing an empty player.
+	QString failureDetail;
+	bool opened = false;
 
 	try
 	{
@@ -391,11 +415,32 @@ void GigInstrument::openFile( const QString & _gigFile, bool updateTrackName )
 
 		state->instance = new GigInstance( PathUtil::toAbsolute( _gigFile ) );
 		m_filename = PathUtil::toShortestRelative( _gigFile );
+		opened = true;
+	}
+	catch( const RIFF::Exception & e )
+	{
+		failureDetail = QString::fromStdString( e.Message );
 	}
 	catch( ... )
 	{
+	}
+
+	if( !opened )
+	{
+		// Nothing is left open, as before: a file that could not be read must
+		// not stay published to the audio thread.
+		delete state->instance;
 		state->instance = nullptr;
 		m_filename = "";
+
+		// An instrument that names no file is empty by design, not broken: a
+		// new GIG player has no file, and reporting it would put a line in
+		// every project that creates one.
+		if( !_gigFile.isEmpty() )
+		{
+			m_loadFailure = gigLoadFailureMessage( _gigFile, failureDetail );
+			collectErrorForUI( m_loadFailure );
+		}
 	}
 
 	state->instrument.store( selectInstrument( state->instance ) );
@@ -1366,6 +1411,14 @@ void GigInstrument::loadSample( GigSample& sample, SampleFrame* sampleData, f_cn
 	{
 		for( uint32_t i = 0; i < sample.region->SampleLoops; ++i )
 		{
+			// A loop of zero length holds no frames, and the loop index
+			// helpers take the index modulo the loop length: ignore such a
+			// loop and play the sample straight through instead.
+			if( sample.region->pSampleLoops[i].LoopLength == 0 )
+			{
+				continue;
+			}
+
 			loop = true;
 			loopType = static_cast<gig::loop_type_t>( sample.region->pSampleLoops[i].LoopType );
 			loopStart = sample.region->pSampleLoops[i].LoopStart;
@@ -1888,7 +1941,15 @@ void GigInstrumentView::updateFilename()
 	QString file = i->m_filename.endsWith( ".gig", Qt::CaseInsensitive ) ?
 			i->m_filename.left( i->m_filename.length() - 4 ) :
 			i->m_filename;
+	// A file that could not be opened leaves the player with no name at all, so
+	// say that the load failed and keep the reason in the tooltip instead of
+	// showing a blank name (cluster new-p23-106).
+	if( !i->lastLoadFailure().isEmpty() )
+	{
+		file = tr( "load failed" );
+	}
 	m_filenameLabel->setText( fm.elidedText( file, Qt::ElideLeft, m_filenameLabel->width() ) );
+	m_filenameLabel->setToolTip( i->lastLoadFailure() );
 
 	m_patchDialogButton->setEnabled( !i->m_filename.isEmpty() );
 
@@ -1952,6 +2013,14 @@ void GigInstrumentView::showFileDialog()
 		{
 			k->openFile( f );
 			Engine::getSong()->setModified();
+
+			// The player looks the same whether the file failed or none was
+			// picked, so a file the user chose that cannot be opened is told
+			// to them here, where they asked for it (cluster new-p23-106).
+			if( !k->lastLoadFailure().isEmpty() )
+			{
+				QMessageBox::warning( this, tr( "Open GIG file" ), k->lastLoadFailure() );
+			}
 		}
 	}
 

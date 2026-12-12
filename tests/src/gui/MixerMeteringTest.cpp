@@ -33,8 +33,11 @@
 #include <QtTest>
 
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #include <QAction>
@@ -46,9 +49,14 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
+#include <QHelpEvent>
+#include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QToolTip>
 #include <QWindow>
 
 #include "AccessibleWidgets.h"
@@ -94,6 +102,34 @@ namespace
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
+}
+
+//! The tooltip label Qt built for the last showText (a QTipLabel; the offscreen platform has no active window, so it
+//! is not mapped, but it is the real label with the real text and size), or null if no tip was ever built.
+QWidget* visibleTipLabel()
+{
+	for (QWidget* widget : QApplication::allWidgets())
+	{
+		if (QLatin1String(widget->metaObject()->className()) == QLatin1String("QTipLabel")) { return widget; }
+	}
+	return nullptr;
+}
+
+//! Evidence: with MIXER_PEAK_PROOF_PNG set, the master strip and the tooltip its peak number shows are written side by side.
+bool savePeakTooltipProof(QWidget* strip, QWidget* tip)
+{
+	const QString path = qEnvironmentVariable("MIXER_PEAK_PROOF_PNG");
+	if (path.isEmpty()) { return true; }
+	if (tip == nullptr) { return false; }
+	const QPixmap stripShot = strip->grab();
+	const QPixmap tipShot = tip->grab();
+	QPixmap out(stripShot.width() + tipShot.width() + 8, qMax(stripShot.height(), tipShot.height()));
+	out.fill(Qt::black);
+	QPainter painter(&out);
+	painter.drawPixmap(0, 0, stripShot);
+	painter.drawPixmap(stripShot.width() + 8, 0, tipShot);
+	painter.end();
+	return out.save(path, "PNG");
 }
 
 //! The view's half-second sync, now: a count change rebuilds the strips, the next pass applies the options.
@@ -217,6 +253,18 @@ void feedTheShortTermWindow(MasterLoudnessTap* tap)
 	{
 		tap->feed(signal.data() + at, static_cast<f_cnt_t>(std::min<std::size_t>(512, signal.size() - at)));
 	}
+}
+
+//! Latch for the loudness tap's feed seam (below): the first feed to reach it holds still
+//! until the test lets it go; later arrivals pass straight through. Synchronization only -
+//! no sleeps and no wall-clock values anywhere in the test that uses it.
+std::atomic<bool> s_feedEntered{false};
+std::atomic<bool> s_feedReleased{false};
+
+void holdTheFirstFeedInsideTheTap()
+{
+	if (s_feedEntered.exchange(true, std::memory_order_acq_rel)) { return; }
+	while (!s_feedReleased.load(std::memory_order_acquire)) { std::this_thread::yield(); }
 }
 
 } // namespace
@@ -635,7 +683,19 @@ private slots:
 	{
 		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
 		QVERIFY(tap != nullptr);
-		tap->setEnabled(true);
+		AudioDevice* device = Engine::audioEngine()->audioDev();
+		QVERIFY(device != nullptr);
+		// The tap's contract (MasterLoudnessTap.h): the audio thread is its only writer, and
+		// setEnabled waits a bounded 250 ms for it to go quiet. Feeding the tap from this
+		// thread while the device runs races the audio thread's own feeds on the meter's
+		// plain state (and the arming could time out unnoticed), which is how the
+		// short-term reading intermittently stayed at -inf under load. Stop the device
+		// first - stopProcessing waits out open callbacks - so this thread is the tap's
+		// only writer, and check that the arming took. The guard restarts the device on
+		// every exit path, including a QVERIFY return.
+		device->stopProcessing();
+		const auto restartDevice = qScopeGuard([device] { device->startProcessing(); });
+		QVERIFY(tap->setEnabled(true));
 		const sample_rate_t rate = tap->sampleRate();
 		std::vector<SampleFrame> signal(static_cast<std::size_t>(rate * 3) + 4096);
 		for (std::size_t i = 0; i < signal.size(); ++i)
@@ -651,9 +711,6 @@ private slots:
 		QVERIFY(std::isfinite(expectedLufs));
 		MixerChannel* channel = Engine::mixer()->mixerChannel(m_channel);
 		QVERIFY(channel != nullptr);
-		AudioDevice* device = Engine::audioEngine()->audioDev();
-		QVERIFY(device != nullptr);
-		device->stopProcessing();
 		// A real controlled signal through mixer processing, so the published post-fader peak is the mixer's own.
 		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
 		std::vector<SampleFrame> input(fpp, SampleFrame(0.5f, 0.25f));
@@ -702,8 +759,7 @@ private slots:
 		QTRY_COMPARE(triggered.count(), 1);
 		action->trigger();
 		QTRY_COMPARE(triggered.count(), 2);
-		device->startProcessing();
-		tap->setEnabled(false);
+		tap->setEnabled(false);  // the guard above restarts the device
 	}
 
 	//! Q050-100: one announcement per rising crossing for input and master; staying
@@ -790,8 +846,8 @@ private slots:
 		QVERIFY(run(QStringLiteral("view.announcements"), {{QStringLiteral("level"), QStringLiteral("all")}}).ok);
 		QVERIFY(run(QStringLiteral("meter.set_peak_watch"), {{QStringLiteral("enabled"), true},
 			{QStringLiteral("threshold_dbfs"), -6}}).ok);
-		tap->setEnabled(false);
-		tap->reset();
+		QVERIFY(tap->setEnabled(false));  // device stopped above: the tap is already quiet
+		QVERIFY(tap->reset());
 		float left = 0.f;
 		float right = 0.f;
 		inputmeter::watch(&left, &right);  // drain any input peak from the engine
@@ -820,6 +876,38 @@ private slots:
 		QVERIFY(run(QStringLiteral("meter.set_peak_watch"), {{QStringLiteral("enabled"), false},
 			{QStringLiteral("threshold_dbfs"), -6}}).ok);
 		device->startProcessing();
+	}
+
+	//! The loudness meter is single-writer: a feed that arrives while another feed is inside
+	//! the tap must be refused before it touches the meter, or the two writers interleave on
+	//! the meter's plain state and the short-term window can stay at -inf (the original
+	//! flake). The feed seam holds the first writer inside the tap on a latch while this
+	//! thread feeds a second block, so the interleaving is exact, not timed.
+	void aSecondConcurrentFeedIsDroppedBeforeItTouchesTheMeter()
+	{
+		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
+		QVERIFY(tap != nullptr);
+		AudioDevice* device = Engine::audioEngine()->audioDev();
+		QVERIFY(device != nullptr);
+		device->stopProcessing();
+		const auto restartDevice = qScopeGuard([device] { device->startProcessing(); });
+		QVERIFY(tap->setEnabled(true));
+
+		const std::vector<SampleFrame> block(512, SampleFrame(0.1f, 0.1f));
+		s_feedEntered.store(false, std::memory_order_relaxed);
+		s_feedReleased.store(false, std::memory_order_relaxed);
+		setMasterLoudnessTapFeedHookForTesting(&holdTheFirstFeedInsideTheTap);
+		std::thread feeder([tap, &block] { tap->feed(block.data(), static_cast<f_cnt_t>(block.size())); });
+		while (!s_feedEntered.load(std::memory_order_acquire)) { std::this_thread::yield(); }
+		tap->feed(block.data(), static_cast<f_cnt_t>(block.size()));  // the second writer, refused
+		s_feedReleased.store(true, std::memory_order_release);
+		feeder.join();
+		setMasterLoudnessTapFeedHookForTesting(nullptr);
+
+		QCOMPARE(tap->snapshot().framesFed, std::uint64_t{512});  // only the first block was measured
+		feedTheShortTermWindow(tap);
+		QVERIFY2(std::isfinite(tap->snapshot().shortTermLufs), "the meter was harmed by the refused feed");
+		QVERIFY(tap->setEnabled(false));
 	}
 
 	//! Q050-100: the policy's repeat window drops a re-sent status but not an explicit event.
@@ -897,7 +985,14 @@ private slots:
 		QVERIFY(channel != nullptr);
 		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
 		QVERIFY(tap != nullptr);
-		tap->setEnabled(true);
+		AudioDevice* device = Engine::audioEngine()->audioDev();
+		QVERIFY(device != nullptr);
+		// As in speakMeterReportsTheFocusedChannelAndMasterLufs: feed the tap only with
+		// the device stopped, so this thread is its only writer and the arming cannot
+		// time out unnoticed; the guard restarts the device on every exit path.
+		device->stopProcessing();
+		const auto restartDevice = qScopeGuard([device] { device->startProcessing(); });
+		QVERIFY(tap->setEnabled(true));
 		feedTheShortTermWindow(tap);
 		QVERIFY(std::isfinite(tap->snapshot().shortTermLufs));
 
@@ -1063,6 +1158,45 @@ private slots:
 		QCOMPARE(indicator.text(), QStringLiteral("6.0"));
 	}
 
+	//! D-VAL1 (gui-1201 session-a-mixer-fader-and-meter): the bare number above the fader is the held peak, and it
+	//! was read as the fader's value. Hovering it names the quantity and its unit, for -inf and for a finite peak.
+	void thePeakNumberBesideTheFaderNamesItsUnitOnHover()
+	{
+		PeakIndicator indicator(nullptr);
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("dBFS")), qPrintable(indicator.toolTip()));
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("-inf")), qPrintable(indicator.toolTip()));
+		indicator.updatePeak(2.0f);
+		QCOMPARE(indicator.text(), QStringLiteral("6.0"));  // the visible text is unchanged
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("6.0 dBFS")), qPrintable(indicator.toolTip()));
+		indicator.resetPeakToMinusInf();
+		QVERIFY2(indicator.toolTip().contains(QStringLiteral("-inf dBFS")), qPrintable(indicator.toolTip()));
+	}
+
+	//! D-VAL1 through the real strip: the master strip's peak number, hovered, shows a tooltip naming dBFS. The hover is
+	//! the ToolTip event Qt sends when the pointer rests on the label, delivered to the strip's own PeakIndicator.
+	void hoveringTheMasterStripsPeakNumberShowsItsUnit()
+	{
+		syncMixer();
+		MixerChannelView* master = getGUI()->mixerView()->channelView(0);
+		QVERIFY(master != nullptr);
+		auto* indicator = master->findChild<PeakIndicator*>();
+		QVERIFY(indicator != nullptr);
+		indicator->resetPeakToMinusInf();
+		master->fader()->setPeak_L(2.0f);  // +6.0 dBFS, told apart from the fader's own -x.xx dB
+		QCOMPARE(indicator->text(), QStringLiteral("6.0"));
+		const bool fading = QApplication::isEffectEnabled(Qt::UI_FadeTooltip);
+		QApplication::setEffectEnabled(Qt::UI_FadeTooltip, false);  // no fade animation: the tip appears at once
+		QToolTip::hideText();
+		QHelpEvent help(QEvent::ToolTip, QPoint(4, 4), indicator->mapToGlobal(QPoint(4, 4)));
+		QApplication::sendEvent(indicator, &help);
+		QApplication::processEvents();
+		QVERIFY2(QToolTip::text().contains(QStringLiteral("6.0 dBFS")), qPrintable(QToolTip::text()));
+		const bool saved = savePeakTooltipProof(master, visibleTipLabel());
+		QToolTip::hideText();
+		QApplication::setEffectEnabled(Qt::UI_FadeTooltip, fading);
+		QVERIFY(saved);
+	}
+
 	//! A non-finite channel peak must not latch the strip's meter either: the strip reads on from the next finite peak.
 	void anInfiniteChannelPeakDoesNotLatchTheStripMeter()
 	{
@@ -1125,7 +1259,54 @@ private slots:
 		syncMixer();
 	}
 
+	/*! Cluster gui-1203: the gain readout in the reported path - the Mixer docked in the main window, its Master
+	 *  fader dragged. On the press the readout beside the fader reads the channel's volume in dB, a move reads a
+	 *  new value, and the release takes it away. The number under the meter is the channel's held peak
+	 *  (PeakIndicator), not its gain, and a drag does not touch it. With ZENE_TEXTFLOAT_SHOT_DIR set, the screen
+	 *  is written after the press and after the move (a real display grab: on a real platform, not offscreen). */
+	void draggingTheDockedMixerFaderShowsItsGain()
+	{
+		Fader* masterFader = getGUI()->mixerView()->channelView(0)->fader();
+		QVERIFY(masterFader != nullptr);
+		QVERIFY2(masterFader->window() == getGUI()->mainWindow(), "the Mixer must be docked for this path");
+		// A shallow window clips the strip and leaves the fader a few pixels of travel; the drag needs room to move.
+		masterFader->resize(masterFader->width(), qMax(120, masterFader->height()));
+
+		QTest::mousePress(masterFader, Qt::LeftButton, Qt::NoModifier, faderPoint(masterFader, 1, 4));
+		SimpleTextFloat* readout = readoutShowingFor(masterFader);
+		QVERIFY(readout != nullptr);
+		const QString atPress = readout->findChild<QLabel*>()->text();
+		QVERIFY2(atPress.contains(QStringLiteral("dB")), qPrintable(atPress));
+		writeScreen(QStringLiteral("mixer-docked-fader-drag-1.png"), getGUI()->mainWindow(), readout);
+
+		QTest::mouseMove(masterFader, faderPoint(masterFader, 3, 4));
+		QVERIFY(readoutShowingFor(masterFader) == readout);  // still up, still this fader's
+		const QString afterMove = readout->findChild<QLabel*>()->text();
+		QVERIFY2(afterMove != atPress, qPrintable(atPress + QStringLiteral(" -> ") + afterMove));
+		writeScreen(QStringLiteral("mixer-docked-fader-drag-2.png"), getGUI()->mainWindow(), readout);
+
+		QTest::mouseRelease(masterFader, Qt::LeftButton, Qt::NoModifier, faderPoint(masterFader, 3, 4));
+		QVERIFY(!readout->isVisible());
+	}
+
 private:
+	//! A point on @a fader at @a numerator / @a denominator of its height, the width's centre.
+	static QPoint faderPoint(const QWidget* fader, int numerator, int denominator)
+	{
+		return QPoint(fader->width() / 2, fader->height() * numerator / denominator);
+	}
+
+	//! The shared gain readout, when it is showing for @a source.
+	static SimpleTextFloat* readoutShowingFor(const QObject* source)
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<SimpleTextFloat*>(widget);
+			if (candidate != nullptr && candidate->source() == source && candidate->isVisible()) { return candidate; }
+		}
+		return nullptr;
+	}
+
 	static SimpleTextFloat* visibleReadout()
 	{
 		for (QWidget* widget : QApplication::topLevelWidgets())

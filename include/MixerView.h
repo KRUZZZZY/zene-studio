@@ -173,6 +173,9 @@ private slots:
 
 private:
 	Mixer* getMixer() const;
+	//! gui-1211: the shell (Inspector/Device) selection that belongs to the current strip, without
+	//! routing setCurrentMixerChannel itself through it: only keyboard-selection paths call this.
+	void syncShellSelectionWithCurrent();
 	void updateAllMixerChannels();
 	void connectToSoloAndMute(int channelIndex);
 	void disconnectFromSoloAndMute(int channelIndex);

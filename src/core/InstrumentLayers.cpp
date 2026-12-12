@@ -35,6 +35,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Instrument.h"
+#include "InstrumentLayerZoneRemap.h"
 #include "InstrumentTrack.h"
 #include "MidiEvent.h"
 #include "Mixer.h"
@@ -87,8 +88,8 @@ bool consumePending(std::atomic<std::uint32_t>& count)
 	return false;
 }
 
-//! A MIDI velocity in the zones' velocity space (velocity 64 is note volume 100).
-int volumeOfVelocity(int velocity) { return velocity * DefaultVolume / MidiDefaultVelocity; }
+//! A MIDI velocity in the zones' velocity space (the track's base velocity is note volume 100).
+int volumeOfVelocity(int velocity, int baseVelocity) { return velocity * DefaultVolume / std::max(1, baseVelocity); }
 
 //! @a mask with bit @a removed dropped and every higher bit moved down one.
 std::uint32_t dropBit(std::uint32_t mask, int removed)
@@ -365,17 +366,21 @@ void InstrumentLayers::loadSettings(const QDomElement& parent)
 	if (element.isNull()) { publishMix(); return; }
 	m_mix[0] = readMix(element);
 	int index = 0;
+	std::vector<int> slotOf;  // per saved entry: the slot it loaded into, or 0 when it was skipped
 	for (QDomElement entry = element.firstChildElement(QStringLiteral("layer"));
 		!entry.isNull() && index < MaxLayers; entry = entry.nextSiblingElement(QStringLiteral("layer")))
 	{
 		const QDomElement element = entry.firstChildElement(QStringLiteral("track"));
+		slotOf.push_back(0);
 		if (InstrumentTrack* track = newLayerTrack(&element))
 		{
 			adopt(track, ++index);
+			slotOf.back() = index;
 			m_mix[static_cast<std::size_t>(index)] = readMix(entry);
 		}
 	}
-	m_zones.loadSettings(element, layerCount() + 1);
+	// A skipped entry compacts the slots, so the saved zone chains are renamed to where their layers went.
+	m_zones.loadSettings(zonesWithLoadedChains(element, slotOf).documentElement(), layerCount() + 1);  // the temporary outlives the call
 	publishMix();
 }
 
@@ -441,14 +446,14 @@ auto InstrumentLayers::basePlays(int key, int volume) const -> bool
 	return !zoned || (layerMask(key, volume) & 1u) != 0;
 }
 
-auto InstrumentLayers::baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted) -> bool
+auto InstrumentLayers::baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted, int baseVelocity) -> bool
 {
 	if (!validKey(key))
 	{
 		if (noteAccepted != nullptr) { noteAccepted->store(true, std::memory_order_release); }
 		return true;
 	}
-	const bool plays = basePlays(key, volumeOfVelocity(velocity));
+	const bool plays = basePlays(key, volumeOfVelocity(velocity, baseVelocity));
 	if (noteAccepted != nullptr)
 	{
 		noteAccepted->store(plays, std::memory_order_release);

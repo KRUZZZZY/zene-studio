@@ -303,8 +303,12 @@ auto PatchWiring::loadXml(const QDomElement& parent, PatchWiring* wiring, QStrin
 		if (!readXmlEdge(entry, &edge, error)) { return false; }
 		parsed.addEdge(edge);
 	}
-	if (parsed.isEmpty()) { return true; }  // an element with no edges is the derivation too
-	if (!PatchRef::parse(element.attribute(QStringLiteral("output")), &parsed.m_output, error)) { return false; }
+	// An element with no <edge> and no output attribute is the derivation, the
+	// absence saveXml() writes for one. An output-only element is a real wiring
+	// (the authored bypass), so the edge count alone does not decide.
+	const QString outputText = element.attribute(QStringLiteral("output"));
+	if (parsed.edges().empty() && outputText.isEmpty()) { return true; }
+	if (!PatchRef::parse(outputText, &parsed.m_output, error)) { return false; }
 
 	*wiring = parsed;
 	return true;

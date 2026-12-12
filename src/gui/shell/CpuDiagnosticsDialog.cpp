@@ -193,6 +193,8 @@ void CpuDiagnosticsDialog::showAudioDevice(const QJsonObject& device, double lat
 		{QStringLiteral("input_latency"), {tr("Input latency"), readingText(device.value(QStringLiteral("input_latency")).toObject())}},
 		{QStringLiteral("output_latency"), {tr("Output latency"), readingText(device.value(QStringLiteral("output_latency")).toObject())}},
 		{QStringLiteral("xruns"), {tr("Device xruns"), readingText(device.value(QStringLiteral("xruns")).toObject())}},
+		{QStringLiteral("memory_lock"), {tr("Memory locked"),
+			device.value(QStringLiteral("memory_lock")).toObject().value(QStringLiteral("summary")).toString()}},
 		{QStringLiteral("late_periods"), {tr("Engine late periods"), QString::number(latePeriods, 'f', 0)}}};
 	m_device->setRowCount(static_cast<int>(rows.size()));
 	for (int row = 0; row < rows.size(); ++row)

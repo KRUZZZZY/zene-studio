@@ -59,6 +59,7 @@
 
 #ifdef LMMS_TESTING
 class AudioBusPlayHandleQueueTest;
+class AudioBusEditRefusalTest;
 class ArrangeToolsTest;
 #endif
 
@@ -718,6 +719,12 @@ private:
 	struct SampleVoicePool;
 	void serviceSampleVoicePoolOnControlThread() noexcept;
 	void disposePlayHandle(PlayHandle* handle, bool realtime) noexcept;
+	//! Cluster new-p17-223: the bus refused \a handle's add. Off the realtime thread the handle is disposed now;
+	//! on it, a pooled voice or a handed-over handle is released in place and anything else is parked, still in
+	//! its reserved staging element, on m_refusedPlayHandles for reclaimRefusedPlayHandles(). Cannot fail.
+	void refuseStagedPlayHandle(PlayHandle* handle, LocklessList<PlayHandle*>::Element* staged) noexcept;
+	//! Control thread only: disposes every parked refused handle and frees its staging element.
+	void reclaimRefusedPlayHandles() noexcept;
 	struct AutomatableModelRegistry;
 	//! Cluster 4599: the JACK backend re-reads the device's figures through
 	//! refreshRecordingLatency() when its server renegotiates the period under a running engine. The
@@ -725,6 +732,7 @@ private:
 	friend class AudioJack;
 #ifdef LMMS_TESTING
 	friend class ::AudioBusPlayHandleQueueTest;
+	friend class ::AudioBusEditRefusalTest;
 	// The track-version regression reads the change mutex directly: it is the
 	// lock the audio thread takes, and a test needs to see whether a model
 	// edit runs inside it.
@@ -962,6 +970,10 @@ private:
 	std::unique_ptr<SampleVoicePool> m_sampleVoicePool;
 	// place where new playhandles are added temporarily
 	LocklessList<PlayHandle *> m_newPlayHandles;
+	//! Cluster new-p17-223: handles a realtime producer had refused by their bus, each still in the
+	//! m_newPlayHandles element it reserved (linked through next). Lock-free push; the control thread
+	//! takes the whole stack in reclaimRefusedPlayHandles().
+	std::atomic<LocklessList<PlayHandle*>::Element*> m_refusedPlayHandles{nullptr};
 	ConstPlayHandleList m_playHandlesToRemove;
 
 	float m_masterGain;

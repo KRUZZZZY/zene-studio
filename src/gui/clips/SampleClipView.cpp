@@ -543,8 +543,9 @@ void SampleClipView::mouseReleaseEvent(QMouseEvent *_me)
 
 void SampleClipView::mouseDoubleClickEvent( QMouseEvent * me )
 {
-	if (m_trackView->trackContainerView()->knifeMode()) { return; }
-
+	// gui-1211: enabled warp editing wins over the Knife guard. The guard exists so a knife click does not
+	// also open the sample picker / editor, but it ran first here, so with Knife active a double-click added
+	// and removed nothing even though Edit warp markers was on.
 	if (m_warpEditing)
 	{
 		if (me->button() != Qt::LeftButton) { return; }
@@ -552,6 +553,8 @@ void SampleClipView::mouseDoubleClickEvent( QMouseEvent * me )
 		else { addWarpMarkerAt(me->pos().x()); }
 		return;
 	}
+
+	if (m_trackView->trackContainerView()->knifeMode()) { return; }
 
 	const QString selectedAudioFile = FileDialog::openAudioFile();
 
@@ -663,7 +666,8 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 			.reversed = sample.reversed(),
 			// Q050-125: the drawn amplitude follows the effective gain (clip gain, envelope, fades)
 			// and the polarity sign, so the waveform shows the level the clip renders at.
-			.gainAt = [this](float t) { return gainAtNormalised(t); }
+			.gainAt = [this](float t) { return gainAtNormalised(t); },
+			.envelopeOutline = true  // gui-1201: a steady tone keeps its peak edges instead of one flat slab
 		};
 
 		// Q050-063: a warped clip draws each stretch between markers at its own width (SampleClipWarpEdit.cpp).
@@ -832,7 +836,9 @@ bool SampleClipView::paintWarpedWaveform(QPainter& p, const QRect& viewPortRect,
 			.sampleRect = QRect(left, spacing, static_cast<int>(std::lround(whole)), height() - spacing),
 			.viewportRect = QRect(segment.x0, viewPortRect.y(), segment.x1 - segment.x0, viewPortRect.height()),
 			.amplification = sample.amplification(),
-			.reversed = false
+			.reversed = false,
+			.gainAt = {},
+			.envelopeOutline = true  // gui-1201: the same look as the unwarped waveform
 		};
 		m_sampleThumbnail.visualize(param, p);
 	}

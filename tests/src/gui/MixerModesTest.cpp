@@ -37,6 +37,7 @@
 #include <QComboBox>
 #include <QEvent>
 #include <QContextMenuEvent>
+#include <QDir>
 #include <QAbstractButton>
 #include <QJsonArray>
 #include <QLabel>
@@ -55,6 +56,7 @@
 
 #include "AutomatableButton.h"
 #include "AutomatableModel.h"
+#include "ConfigManager.h"
 #include "ColorChooser.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -75,6 +77,7 @@
 #include "MixerView.h"
 #include "SendButtonIndicator.h"
 #include "MixerViewOptions.h"
+#include "ShellSelection.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -134,6 +137,17 @@ bool activateMainWindow()
 AutomatableButton* muteButtonOf(MixerChannelView* view)
 {
 	return view != nullptr ? view->findChild<AutomatableButton*>(QStringLiteral("btn-mute")) : nullptr;
+}
+
+//! gui-1211 evidence seam (same idiom as MixerSelectionIdentityTest): with ZENE_GUI_CAPTURE_DIR
+//! set, save @a widget's render there. Unset, nothing is written and nothing is asserted.
+void captureWidget(QWidget* widget, const QString& name)
+{
+	const QByteArray dir = qgetenv("ZENE_GUI_CAPTURE_DIR");
+	if (dir.isEmpty() || widget == nullptr) { return; }
+	const QString folder = QString::fromLocal8Bit(dir);
+	QDir().mkpath(folder);
+	widget->grab().save(folder + QLatin1Char('/') + name + QStringLiteral(".png"));
 }
 
 } // namespace
@@ -527,15 +541,23 @@ private slots:
 	{
 		QVERIFY(activateMainWindow());
 		syncMixer();
+		const QString previousFollow = ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("followchannel"));
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), QStringLiteral("0"));
+		ShellSelection::instance()->setChannel(ch(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		MixerView* mixerView = getGUI()->mixerView();
 		MixerChannelView* destination = strip(m_return);
 		mixerView->setCurrentMixerChannel(m_sender);
+		// Re-seed the source after the solo focus below has (correctly) moved the shell selection
+		// to this destination strip: the send-knob exception under test starts from the source.
 		destination->soloButton()->setFocus();
 		QTRY_VERIFY(destination->soloButton()->hasFocus());
 		QCOMPARE(mixerView->currentMixerChannel(), destination);
 
 		// The send belongs to the selected source, so restoring that source shows the knob on its target.
 		mixerView->setCurrentMixerChannel(m_sender);
+		ShellSelection::instance()->setChannel(ch(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		FloatModel* sendModel = Engine::mixer()->channelSendModel(m_sender, m_return);
 		QVERIFY(sendModel != nullptr);
 		const QList<QWidget*> controls = destination->keyboardFocusOrder();
@@ -578,11 +600,15 @@ private slots:
 		QTest::keyClick(sendKnob, Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), adjacentSendKnob);
 		QCOMPARE(mixerView->currentMixerChannel(), strip(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		QTest::keyClick(adjacentSendKnob, Qt::Key_Backtab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), sendKnob);
 		QCOMPARE(mixerView->currentMixerChannel(), strip(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		mixerView->deleteChannel(adjacentIndex);
 		syncMixer();
+		if (previousFollow.isEmpty()) { ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("followchannel")); }
+		else { ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), previousFollow); }
 	}
 
 	//! Acceptance 2: Tab and Shift+Tab walk the strip's controls in order and wrap inside it.
@@ -650,10 +676,18 @@ private slots:
 
 	//! Acceptance 2 and 3: Ctrl+Tab and Ctrl+Shift+Tab reach the same control on the adjacent
 	//! channel, forward and backward, and leave the selection with the focus.
+	//! gui-1211: that selection is the shell selection too - the one the Inspector and Device
+	//! panels follow - not only the mixer's own current strip.
 	void ctrlTabMovesTheSameControlAcrossChannels()
 	{
 		QVERIFY(activateMainWindow());
 		syncMixer();
+		const QString previousFollow = ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("followchannel"));
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), QStringLiteral("0"));
+		const QScopeGuard restoreFollow([previousFollow] {
+			if (previousFollow.isEmpty()) { ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("followchannel")); }
+			else { ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), previousFollow); }
+		});
 		MixerView* mixerView = getGUI()->mixerView();
 		MixerChannelView* first = strip(0);
 		MixerChannelView* second = strip(1);
@@ -664,16 +698,23 @@ private slots:
 		AutomatableButton* secondMute = muteButtonOf(second);
 		QVERIFY(firstMute != nullptr);
 		QVERIFY(secondMute != nullptr);
+		ShellSelection::instance()->setChannel(ch(0));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 		firstMute->setFocus();
 		QTRY_VERIFY(firstMute->hasFocus());
+		QCoreApplication::processEvents();
+		captureWidget(getGUI()->mainWindow(), QStringLiteral("1-before-ctrl-tab"));
 		QTest::keyClick(firstMute, Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), secondMute);
 		QCOMPARE(mixerView->currentMixerChannel(), second);
-		QCOMPARE(announcedName(secondMute), QStringLiteral("Mute %1").arg(secondName));
-
+		QCOMPARE(ShellSelection::instance()->channel(), ch(1));
+		QCoreApplication::processEvents();
+		captureWidget(getGUI()->mainWindow(), QStringLiteral("2-after-ctrl-tab"));
 		QTest::keyClick(secondMute, Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), firstMute);
 		QCOMPARE(mixerView->currentMixerChannel(), first);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
+		QCOMPARE(announcedName(secondMute), QStringLiteral("Mute %1").arg(secondName));
 		QCOMPARE(announcedName(firstMute), QStringLiteral("Mute %1").arg(firstName));
 
 		// A fader is the same fader on the next channel; reverse comes back to this one.
@@ -681,9 +722,13 @@ private slots:
 		QTRY_VERIFY(first->fader()->hasFocus());
 		QTest::keyClick(first->fader(), Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), second->fader());
+		QCOMPARE(mixerView->currentMixerChannel(), second);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(1));
 		QCOMPARE(announcedName(second->fader()), QStringLiteral("Fader %1").arg(secondName));
 		QTest::keyClick(second->fader(), Qt::Key_Backtab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), first->fader());
+		QCOMPARE(mixerView->currentMixerChannel(), first);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 	}
 
 	//! Acceptance 3: at the first and last channel the command keeps the focus and the selection -
@@ -692,36 +737,50 @@ private slots:
 	{
 		QVERIFY(activateMainWindow());
 		syncMixer();
+		const QString previousFollow = ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("followchannel"));
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), QStringLiteral("0"));
+		const QScopeGuard restoreFollow([previousFollow] {
+			if (previousFollow.isEmpty()) { ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("followchannel")); }
+			else { ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), previousFollow); }
+		});
 		MixerView* mixerView = getGUI()->mixerView();
 		MixerChannelView* master = strip(0);
 		MixerChannelView* second = strip(1);
+		ShellSelection::instance()->setChannel(ch(1));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(1));
 		second->soloButton()->setFocus();
 		QTRY_VERIFY(second->soloButton()->hasFocus());
 		QTest::keyClick(second->soloButton(), Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), master->soloButton());
 		QCOMPARE(mixerView->currentMixerChannel(), master);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 		// From the first channel, backwards stays here.
 		master->soloButton()->setFocus();
 		QTRY_VERIFY(master->soloButton()->hasFocus());
 		QTest::keyClick(master->soloButton(), Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
 		QTRY_VERIFY(master->soloButton()->hasFocus());
 		QCOMPARE(mixerView->currentMixerChannel(), master);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 
 		const int last = static_cast<int>(Engine::mixer()->numChannels()) - 1;
 		QVERIFY(last > 1);
 		MixerChannelView* previous = strip(last - 1);
 		MixerChannelView* end = strip(last);
+		ShellSelection::instance()->setChannel(ch(last - 1));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(last - 1));
 		previous->fader()->setFocus();
 		QTRY_VERIFY(previous->fader()->hasFocus());
 		QTest::keyClick(previous->fader(), Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), end->fader());
 		QCOMPARE(mixerView->currentMixerChannel(), end);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(last));
 		// From the last channel, forwards stays here.
 		end->fader()->setFocus();
 		QTRY_VERIFY(end->fader()->hasFocus());
 		QTest::keyClick(end->fader(), Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_VERIFY(end->fader()->hasFocus());
 		QCOMPARE(mixerView->currentMixerChannel(), end);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(last));
 	}
 
 	void ctrlRightClickDoesNotSelectAnotherStrip()

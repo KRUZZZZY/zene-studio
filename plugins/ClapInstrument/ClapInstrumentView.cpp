@@ -87,6 +87,25 @@ ClapInstrumentView::ClapInstrumentView(ClapInstrument* instrument, QWidget* pare
 		setFixedSize(sizeHint());
 	});
 
+	// BUG 11: a plug-in that refused the engine's sample rate or block size is loaded but silent; say so
+	// here, and clear the line when a retry succeeds.
+	auto* prepareStatus = new QLabel(this);
+	prepareStatus->setObjectName(QStringLiteral("clapPrepareStatus"));
+	prepareStatus->setWordWrap(true);
+	auto updatePrepare = [instrument, prepareStatus] {
+		const bool failed = instrument->prepareFailed();
+		prepareStatus->setText(failed ? tr("Not running: the plug-in refused the audio configuration (%1). "
+			"It is not retried until the sample rate or block size changes, or the instrument is reloaded.").arg(instrument->prepareError())
+			: QString());
+		prepareStatus->setHidden(!failed);
+	};
+	updatePrepare();
+	outer->addWidget(prepareStatus);
+	connect(instrument, &ClapInstrument::prepareStateChanged, this, [this, updatePrepare] {
+		updatePrepare();
+		setFixedSize(sizeHint());
+	});
+
 	// R4.3/R4.4: the instrument's own (clap.gui) editor opens in a window of its own; these
 	// knobs stay as the fallback. A plug-in with no embeddable gui says so in place.
 	outer->addWidget(makeNativeEditorButton(instrument, this));

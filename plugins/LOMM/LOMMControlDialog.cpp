@@ -171,19 +171,20 @@ void LOMMControlDialog::paintEvent(QPaintEvent *event)
 
 	QPen inputPen(QColor(200, 200, 200, 80), 1);
 	QPen outputPen(QColor(255, 255, 255, 255), 1);
+	const LommMeterLevels levels = m_controls->m_effect->meterSnapshot();
 	for (int i = 0; i < 3; ++i) {
 		// Draw input lines
 		p.setPen(inputPen);
-		int inL = dbfsToX(m_controls->m_effect->m_displayIn[i][0]);
+		int inL = dbfsToX(levels.in[i][0]);
 		p.drawLine(inL, LOMM_DISPLAY_Y[2 * i] + 4, inL, LOMM_DISPLAY_Y[2 * i] + LOMM_DISPLAY_HEIGHT);
-		int inR = dbfsToX(m_controls->m_effect->m_displayIn[i][1]);
+		int inR = dbfsToX(levels.in[i][1]);
 		p.drawLine(inR, LOMM_DISPLAY_Y[2 * i + 1], inR, LOMM_DISPLAY_Y[2 * i + 1] + LOMM_DISPLAY_HEIGHT - 4);
 
 		// Draw output lines
 		p.setPen(outputPen);
-		int outL = dbfsToX(m_controls->m_effect->m_displayOut[i][0]);
+		int outL = dbfsToX(levels.out[i][0]);
 		p.drawLine(outL, LOMM_DISPLAY_Y[2 * i], outL, LOMM_DISPLAY_Y[2 * i] + LOMM_DISPLAY_HEIGHT);
-		int outR = dbfsToX(m_controls->m_effect->m_displayOut[i][1]);
+		int outR = dbfsToX(levels.out[i][1]);
 		p.drawLine(outR, LOMM_DISPLAY_Y[2 * i + 1], outR, LOMM_DISPLAY_Y[2 * i + 1] + LOMM_DISPLAY_HEIGHT);
 	}
 

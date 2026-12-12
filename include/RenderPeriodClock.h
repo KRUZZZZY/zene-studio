@@ -45,11 +45,20 @@ class RenderPeriodClock
 public:
 	static void markPeriodStart() noexcept
 	{
-		s_renderThread.store(threadKey(), std::memory_order_relaxed);
-		s_startNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
-			std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
-		s_inPeriod.store(true, std::memory_order_release);
+		markStart(std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
 	}
+
+#ifdef LMMS_TESTING
+	//! Test seam (MidiOutTimingTest): mark a period that began at @a start on an injected clock, so a
+	//! test drives successive periods at synthetic instants instead of pacing them to the wall clock.
+	//! Same stores as markPeriodStart(); the production path never calls it.
+	static void markPeriodStartForTesting(std::chrono::steady_clock::time_point start) noexcept
+	{
+		markStart(std::chrono::duration_cast<std::chrono::nanoseconds>(
+			start.time_since_epoch()).count());
+	}
+#endif
 
 	static void markPeriodEnd() noexcept
 	{
@@ -79,6 +88,13 @@ public:
 	}
 
 private:
+	static void markStart(std::int64_t startNs) noexcept
+	{
+		s_renderThread.store(threadKey(), std::memory_order_relaxed);
+		s_startNs.store(startNs, std::memory_order_relaxed);
+		s_inPeriod.store(true, std::memory_order_release);
+	}
+
 	static std::uint64_t threadKey() noexcept
 	{
 		return static_cast<std::uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));

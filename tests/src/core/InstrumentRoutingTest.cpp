@@ -250,10 +250,15 @@ private slots:
 	//! MX-114: a note-on made after the parts were cleared forgets the channel an earlier note-on of its key used,
 	//! so its note-off keeps its own fallback channel; a note that started on a part still ends on that part.
 	void midiPartsForgetChannelAfterClear();
+	void midiPartsUseTheTrackBaseVelocity();
 
 	//! MX-120 with MX-114: a retrigger that lands on another part's channel releases the old channel, so the
 	//! per-voice modulator's voice on that channel ends with it instead of running until the pool is cleared.
 	void retriggerOnAnotherPartEndsThePreviousChannelsVoice();
+
+	//! A project <zone> naming a MIDI channel outside 0..15 is discarded when the parts load, so no note is sent
+	//! on a channel the engine cannot address; the last valid channel (15) still routes, and a reload replaces.
+	void midiPartsRefuseChannelsOutsideTheRange();
 
 	//! MX-112: a layer rack stacks - matchMask reports every matching chain, resolve() still the first zone.
 	void zonesReportEveryMatch();
@@ -331,6 +336,7 @@ void InstrumentRoutingTest::retriggerOnAnotherPartEndsThePreviousChannelsVoice()
 }
 
 #include "InstrumentRoutingTestParts1.h"
+#include "InstrumentRoutingTestParts2.h"
 
 //! A voice read that spans the free and re-claim of its own slot is refused: the slot's state word is
 //! identical in both notes (same pool generation), yet the copied fields belong to two different notes.
