@@ -29,7 +29,9 @@ Usage: python3 midi_reconnect_flows_test.py   (exit 0 only when all pass)
 import os
 import sys
 import tempfile
+import importlib.util
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import midi_reconnect_flows as flows
 import midi_reconnect_probe as probe_module
@@ -280,9 +282,13 @@ def mode_switch_forbidden_before_fence_is_caught():
 class RecordingProbe:
     def __init__(self):
         self.sent = []
+        self.names = []
 
     def send_notes(self, count, velocity=100):
         self.sent.append((count, velocity))
+
+    def rename(self, name):
+        self.names.append(name)
 
 
 def probe_stamp_case(request, expected_sent, expected_file):
@@ -292,13 +298,28 @@ def probe_stamp_case(request, expected_sent, expected_file):
         handle.write(request)
     probe = RecordingProbe()
     try:
-        probe_module.serve(probe, burst_file, 0.2)
+        probe_module.serve_burst(probe, burst_file, None)
     except Exception as error:  # the round-1 probe cannot parse a stamp
         return (False, "%r" % (error,))
     with open(burst_file) as handle:
         done = handle.read().strip()
     return (probe.sent == expected_sent and done == expected_file,
             "sent=%r file=%r" % (probe.sent, done))
+
+
+def probe_burst_exactly_once():
+    # Two synchronous calls with the same request: the second sees the
+    # answered marker the first returned and sends nothing.
+    with tempfile.TemporaryDirectory(prefix="midi-reconnect-burst-") as tmp:
+        burst_file = os.path.join(tmp, "burst")
+        with open(burst_file, "w") as handle:
+            handle.write("go:4:103")
+        probe = RecordingProbe()
+        answered = probe_module.serve_burst(probe, burst_file, None)
+        probe_module.serve_burst(probe, burst_file, answered)
+    return check("the probe sends a burst exactly once per request",
+                 probe.sent == [(4, 103)] and answered == "done:4:103",
+                 "sent=%r answered=%r" % (probe.sent, answered))
 
 
 def probe_parses_velocity_stamps():
@@ -310,13 +331,150 @@ def probe_parses_velocity_stamps():
                  "%s; %s" % (stamped_evidence, legacy_evidence))
 
 
+def load_entry_module():
+    spec = importlib.util.spec_from_file_location(
+        "control_midi_reconnect", os.path.join(os.path.dirname(__file__),
+                                               "control-midi-reconnect.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def entry_wires_restart_to_flow_context():
+    module = load_entry_module()
+    controller = Mock(address="130:0", full_name="controller")
+    instance = Mock(tmp="/unused")
+    observed = []
+
+    def make_restart(_instance, _controllers, context):
+        observed.append(context)
+        return lambda: None
+
+    def step(_description, _flow, context):
+        observed.append(context)
+        return True
+
+    with patch.object(sys, "argv", ["test", "zene"]), patch.multiple(
+            module, host_aconnect=Mock(return_value="aconnect"),
+            Instance=Mock(return_value=instance), connect=Mock(), wait_ready=Mock(),
+            Session=Mock(), start_controller=Mock(return_value=(controller, None)),
+            Controller=Mock(return_value=controller),
+            prepare=Mock(return_value={"client": "engine"}),
+            make_restart=make_restart, step=step, finish=Mock(return_value=0),
+            create=True):
+        result = module.main()
+    return check("entry wires restart to the active flow context",
+                 result == 0 and len(observed) == 9
+                 and all(context is observed[0] for context in observed)
+                 and callable(observed[0]["restart"]), str(observed))
+
+
+def replug_orchestration_promotes_distinct_candidate():
+    # Drive the REAL restart closure the entry installs
+    # (make_restart -> start_distinct_replug), with ALSA replaced by a
+    # candidate factory. The allocator hands the freed number to the
+    # first candidate and a new number to the second - the bar's
+    # interleaving - so the original single-shot restart (start one
+    # client under the controller name and keep it, whatever address)
+    # returns the old-address client and fails the assertions below.
+    module = load_entry_module()
+    allocated = []
+    promoted = []
+    addresses = iter(("130:0", "132:0"))
+
+    def make_candidate(_instance, controllers, _tag, _index):
+        candidate = SimpleNamespace(address=next(addresses),
+                                    name="Zene Replug Candidate", port_name="controller")
+        candidate.full_name = "%s Zene Replug Candidate:controller" % candidate.address
+        def rename(name, candidate=candidate):
+            promoted.append((candidate.address, name))
+            candidate.name = name
+            candidate.full_name = "%s %s:controller" % (candidate.address, name)
+            return True
+        candidate.rename = rename
+        controllers.append(candidate)
+        allocated.append(candidate)
+        return candidate
+
+    original = SimpleNamespace(address="130:0", name=flows.CONTROLLER,
+                               full_name="130:0 %s:controller" % flows.CONTROLLER)
+    context = {"controller": original}
+    controllers = []
+    restart = module.make_restart(SimpleNamespace(tmp="/unused"), controllers,
+                                  context, make_candidate)
+    started = restart()
+    second_promoted = len(allocated) > 1 and started is allocated[1] \
+        and context["controller"] is allocated[1]
+    return check("replug orchestration promotes a different address, holder retained",
+                 second_promoted
+                 and started.address == "132:0" and started.name == flows.CONTROLLER
+                 and started.full_name == "132:0 %s:controller" % flows.CONTROLLER
+                 and allocated[0] in controllers and allocated[0].name != flows.CONTROLLER
+                 and promoted == [("132:0", flows.CONTROLLER)],
+                 "started=%r allocated=%r promoted=%r" % (started, allocated, promoted))
+
+
+def replug_orchestration_exhaustion_and_rename_failure():
+    # The same real closure, driven into its two refusal paths: every
+    # candidate reclaims the old number, and a distinct candidate whose
+    # rename is refused. Either way restart() must refuse (None) and
+    # leave the context's controller untouched - never silently keep an
+    # old-address client under the controller name.
+    module = load_entry_module()
+    original = SimpleNamespace(address="130:0", name=flows.CONTROLLER,
+                               full_name="130:0 %s:controller" % flows.CONTROLLER)
+
+    def old_address_candidate(_instance, _controllers, _tag, _index):
+        return SimpleNamespace(address="130:0", name="Zene Replug Candidate",
+                               full_name="130:0 Zene Replug Candidate:controller",
+                               rename=lambda _name: True)
+
+    def refused_rename_candidate(_instance, _controllers, _tag, _index):
+        return SimpleNamespace(address="134:0", name="Zene Replug Candidate",
+                               full_name="134:0 Zene Replug Candidate:controller",
+                               rename=lambda _name: False)
+
+    exhausted_context = {"controller": original}
+    exhausted = module.make_restart(SimpleNamespace(tmp="/unused"), [],
+                                    exhausted_context, old_address_candidate)()
+    refused_context = {"controller": original}
+    refused = module.make_restart(SimpleNamespace(tmp="/unused"), [],
+                                  refused_context, refused_rename_candidate)()
+    return check("replug orchestration refuses exhaustion and rename failure",
+                 exhausted is None and exhausted_context["controller"] is original
+                 and refused is None and refused_context["controller"] is original,
+                 "exhausted=%r refused=%r" % (exhausted, refused))
+
+
+def probe_renames_candidate():
+    # A direct synchronous call - no serve() loop, no deadline, no clock:
+    # termination is the already-answered file content, and the
+    # exactly-once assertion cannot be raced by scheduling.
+    with tempfile.TemporaryDirectory(prefix="midi-reconnect-rename-") as tmp:
+        rename_file = os.path.join(tmp, "rename")
+        with open(rename_file, "w") as handle:
+            handle.write(flows.CONTROLLER)
+        probe = RecordingProbe()
+        probe_module.serve_rename(probe, rename_file)
+        probe_module.serve_rename(probe, rename_file)
+        with open(rename_file) as handle:
+            answer = handle.read()
+    return check("probe promotes the candidate exactly once",
+                 probe.names == [flows.CONTROLLER] and answer == "done",
+                 "names=%r answer=%r" % (probe.names, answer))
+
+
 def main():
     results = [delayed_delivery_passes(), immediate_delivery_passes(),
                long_delay_still_arrives(),
                forbidden_before_delayed_fence_is_caught(),
                mode_switch_clean_passes(),
                mode_switch_forbidden_before_fence_is_caught(),
-               probe_parses_velocity_stamps()]
+               probe_parses_velocity_stamps(), probe_burst_exactly_once(),
+               entry_wires_restart_to_flow_context(),
+               replug_orchestration_promotes_distinct_candidate(),
+               replug_orchestration_exhaustion_and_rename_failure(),
+               probe_renames_candidate()]
     print("=== %s ===" % ("PASS" if all(results) else "FAIL"))
     return 0 if all(results) else 1
 
