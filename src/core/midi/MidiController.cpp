@@ -179,15 +179,30 @@ void MidiController::setFeedbackEnabled(bool enabled)
 	{
 		// Give back exactly what enabling feedback borrowed, so an input-only
 		// control does not stay exposed as an output on a channel the user
-		// never chose - and does not save those settings.
+		// never chose - and does not save those settings. Only a setting that
+		// still holds the value feedback assigned is feedback's to undo: if
+		// the user retargeted the output channel or changed the mode while
+		// feedback was on, that later edit is the port setting now, and
+		// restoring the enable-time snapshot would silently discard it
+		// (cluster new-p16-117). A moved setting is left untouched and merely
+		// stops being feedback's, so no snapshot of it is saved any more.
+		// setMode() emits no modeChanged and the output-channel model has no
+		// accessor to hook, so this comparison on disable is what covers
+		// every edit path, GUI and programmatic alike.
 		if (m_tookOverPortMode)
 		{
-			m_midiPort.setMode(m_modeBeforeFeedback);
+			if (m_midiPort.mode() == m_modeAssignedByFeedback)
+			{
+				m_midiPort.setMode(m_modeBeforeFeedback);
+			}
 			m_tookOverPortMode = false;
 		}
 		if (m_tookOverPortChannel)
 		{
-			m_midiPort.setOutputChannel(m_outputChannelBeforeFeedback);
+			if (m_midiPort.outputChannel() == m_outputChannelAssignedByFeedback)
+			{
+				m_midiPort.setOutputChannel(m_outputChannelBeforeFeedback);
+			}
 			m_tookOverPortChannel = false;
 		}
 		return;
@@ -204,12 +219,14 @@ void MidiController::setFeedbackEnabled(bool enabled)
 		// Remember it only if feedback is the one doing it: a port the user
 		// already made Duplex is not theirs to have undone.
 		m_modeBeforeFeedback = m_midiPort.mode();
+		m_modeAssignedByFeedback = MidiPort::Mode::Duplex;
 		m_tookOverPortMode = true;
 		m_midiPort.setMode(MidiPort::Mode::Duplex);
 	}
 	if (m_midiPort.inputChannel() > 0 && m_midiPort.outputChannel() != m_midiPort.inputChannel())
 	{
 		m_outputChannelBeforeFeedback = m_midiPort.outputChannel();
+		m_outputChannelAssignedByFeedback = m_midiPort.inputChannel();
 		m_tookOverPortChannel = true;
 		m_midiPort.setOutputChannel(m_midiPort.inputChannel());
 	}
@@ -304,6 +321,14 @@ void MidiController::loadSettings( const QDomElement & _this )
 			&& mode <= static_cast<int>(MidiPort::Mode::Duplex))
 		{
 			m_modeBeforeFeedback = static_cast<MidiPort::Mode>(mode);
+			// The value feedback assigned is not persisted (an older project
+			// has no such attribute either): enabling feedback only ever
+			// assigns Duplex, so it is derivable here. Deriving it - rather
+			// than comparing against the port's current output channel or
+			// mode in the disable path - keeps an edit made between save and
+			// load from being mistaken for feedback's own value (cluster
+			// new-p16-117).
+			m_modeAssignedByFeedback = MidiPort::Mode::Duplex;
 			m_tookOverPortMode = true;
 		}
 	}
@@ -315,6 +340,11 @@ void MidiController::loadSettings( const QDomElement & _this )
 		if (validChannel && channel >= 0 && channel <= MidiChannelCount)
 		{
 			m_outputChannelBeforeFeedback = channel;
+			// As for the mode above: enabling feedback assigns the channel
+			// this control receives on, and m_midiPort has just been loaded
+			// from the same element, so the assigned value is that channel -
+			// for a project saved before this state existed, too.
+			m_outputChannelAssignedByFeedback = m_midiPort.inputChannel();
 			m_tookOverPortChannel = true;
 		}
 	}
