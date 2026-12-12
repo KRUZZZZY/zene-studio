@@ -25,7 +25,9 @@
 #include "ArrangerLandmarks.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <limits>
 
 #include <QObject>
 
@@ -41,9 +43,16 @@ namespace lmms::gui::landmarks
 namespace
 {
 
+//! @a ticks as a tick_t, capped at the largest one: a span computed wider still names a representable end.
+tick_t representableTick(std::int64_t ticks)
+{
+	return static_cast<tick_t>(std::min<std::int64_t>(ticks, std::numeric_limits<tick_t>::max()));
+}
+
 tick_t songEnd()
 {
-	return static_cast<tick_t>(std::max<bar_t>(1, Engine::getSong()->length())) * TimePos::ticksPerBar();
+	return representableTick(static_cast<std::int64_t>(std::max<bar_t>(1, Engine::getSong()->length()))
+		* TimePos::ticksPerBar());
 }
 
 //! The first marker after @a tick, else the song's end (a bar on at least): where a marker's span ends.
@@ -53,7 +62,7 @@ tick_t nextMarkerAfter(tick_t tick)
 	{
 		if (marker.tick > tick) { return marker.tick; }
 	}
-	return std::max(songEnd(), tick + TimePos::ticksPerBar());
+	return std::max(songEnd(), representableTick(static_cast<std::int64_t>(tick) + TimePos::ticksPerBar()));
 }
 
 //! The marker nearest @a tick within @a slack, spanning up to the next marker or the song's end.
