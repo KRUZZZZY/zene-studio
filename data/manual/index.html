@@ -49,7 +49,7 @@ the binding's row takes Set Keys and Unbind like any other, where Unbind removes
 <a href="#projects">Projects</a> <a href="#agents">Scripts and agents</a> <a href="#customise">Customising</a> <a href="#access">Access</a></nav>
 
 <h2 id="quickstart">Quick start</h2>
-<p>Six short guides, in the order most projects need them. Each names the controls and menu paths it uses, links to the
+<p>Eleven short guides, in the order most projects need them. Each names the controls and menu paths it uses, links to the
 area reference below, and points at the command an agent sends for the same job. The Find field searches all of this text.</p>
 
 <h3 id="task-first-beat">Make a first beat</h3>
@@ -88,8 +88,8 @@ area reference below, and points at the command an agent sends for the same job.
 <h3 id="task-record-comp">Record and comp takes</h3>
 <ol>
 <li>Arm a track with the round button in its header (<code>track.set_arm</code>) and choose its input in the track's Record menu.</li>
-<li>Press Record (or R); Record &gt; Count-In and Pre-Roll start early, and Record Mode chooses overdub or replace.</li>
-<li>Looped passes become take lanes in the Inspector. Drag along a lane to comp a range, or double-click to cycle the take there.</li>
+<li>Press Record (or R); Record &gt; Count-In and Pre-Roll start early, and Record Mode (<code>transport.record_options</code>) chooses overdub or replace.</li>
+<li>Looped passes become take lanes in the Inspector. Drag along a lane to comp a range, or double-click to cycle the take there; <code>comp.get_state</code> reads the lanes and the comp.</li>
 <li>Take the recording tour: <a href="tour:recording">Recording</a> (Help &gt; Tours, tour <code>recording</code>).</li>
 </ol>
 <p>Reference: <a href="#record">Recording</a>.</p>
@@ -101,6 +101,46 @@ area reference below, and points at the command an agent sends for the same job.
 <li>Take the mixing tour: <a href="tour:mixing">Mixing</a> (Help &gt; Tours, tour <code>mixing</code>). Projects are ordinary files; the command reference lists the save and render commands.</li>
 </ol>
 <p>Reference: <a href="#mix">Mixing</a>, <a href="#projects">Projects</a>.</p>
+
+<h3 id="task-launch-cells">Launch cells live</h3>
+<ol>
+<li>Show the launcher with the footer's Clip Launcher button, View &gt; Clip Launcher or Alt+L; each column is headed by its track's name.</li>
+<li>Drop a sample on a cell to fill it, or choose the track's pattern for a MIDI cell; click a cell to launch it on the next bar (or its own quantisation), and click its scene row to launch the row.</li>
+<li>Read the grid with <code>session.get_state</code>, list a MIDI cell's patterns with <code>session.pattern_list</code>, and capture what is playing now as a new scene with <code>session.capture_scene</code>.</li>
+</ol>
+<p>Reference: <a href="#launch">The launcher</a>, <a href="#workflows">Patterns, clips and cells</a>.</p>
+
+<h3 id="task-save-share">Save, open and share a project</h3>
+<ol>
+<li>Save with File &gt; Save (<code>project.save</code>); the file being replaced is kept in the keep-3 revisions (<code>revisions.list</code>), and an autosave stays beside it.</li>
+<li>Open a project with File &gt; Open (<code>project.open</code>); Collect Media copies every file it uses beside it, and Project &gt; Hand Off writes a folder someone else can open.</li>
+<li>Restore an earlier state from Project tools &gt; Revisions, and export from File &gt; Export (<code>render.render</code>).</li>
+</ol>
+<p>Reference: <a href="#projects">Projects</a>.</p>
+
+<h3 id="task-agent-script">Drive it from a script or agent</h3>
+<ol>
+<li>Every menu action is a named command: open Help &gt; Command Reference, or ask <code>control.commands_list</code> for every command with its arguments.</li>
+<li>Send the same command over the control socket or from the MCP bridge; an agent opens any section of this manual with <code>app.help</code> (for example topic <code>mix</code>) and any tour with <code>app.tour</code>.</li>
+<li>Show or hide a panel with the footer's switches or View &gt; … (<code>window.toggle</code>); a Lua script does the same work through <code>zene.command</code>.</li>
+</ol>
+<p>Reference: <a href="#agents">Scripts, agents and controllers</a>, <a href="#window">The window</a>.</p>
+
+<h3 id="task-customise-look">Customise the look and keys</h3>
+<ol>
+<li>Project tools &gt; Customise &gt; Theme sets the palette, workspace, interface zoom and accessible mode (from the next start; <code>window.appearance</code>).</li>
+<li>Help &gt; Keyboard Shortcuts lists every shortcut by task; Project tools &gt; Customise &gt; Keyboard Shortcuts changes them, and one key may be scoped to the arranger, note editor, automation editor or Perform.</li>
+<li>Read and change a setting with <code>settings.get</code> and <code>settings.set</code>; undo puts the previous look back in one step.</li>
+</ol>
+<p>Reference: <a href="#customise">Customising and the Window menu</a>.</p>
+
+<h3 id="task-access-keyboard">Work without a mouse</h3>
+<ol>
+<li>Tab and the arrow keys reach every control; F6 moves between panels, and F1 (Help &gt; Help for This) describes the focused control above this manual at its section.</li>
+<li>Every editing canvas has keys and an editable list (Ctrl+Shift+L); the note editor walks notes with Alt+Left/Right and the arranger resizes clips with Ctrl+Alt+Left/Right.</li>
+<li>Turn on accessible mode in Help &gt; Appearance for larger targets, strong focus rings and reduced motion; <code>app.help</code> with <code>context</code> true gives the same help to an agent.</li>
+</ol>
+<p>Reference: <a href="#access">Access</a>, <a href="#customise">Customising and the Window menu</a>.</p>
 
 <h2 id="window">The window</h2>
 <ul>

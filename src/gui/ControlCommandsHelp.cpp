@@ -57,6 +57,16 @@ const QStringList& manualTopics()
 	return gui::help::topics();
 }
 
+//! Q050-323: the manual's quick-start task anchors (its <h3 id="task-...">s), in manual order.
+const QStringList& manualTasks()
+{
+	static const QStringList tasks{QStringLiteral("task-first-beat"), QStringLiteral("task-arrange-clips"),
+		QStringLiteral("task-edit-notes"), QStringLiteral("task-instrument-effect"), QStringLiteral("task-record-comp"),
+		QStringLiteral("task-mix-export"), QStringLiteral("task-launch-cells"), QStringLiteral("task-save-share"),
+		QStringLiteral("task-agent-script"), QStringLiteral("task-customise-look"), QStringLiteral("task-access-keyboard")};
+	return tasks;
+}
+
 //! Design theme 21: help for the control with the keyboard focus, no hovering needed - the manual opened at its
 //! section with what the control is and does above it.
 ControlResult contextHelp()
@@ -76,7 +86,7 @@ ControlResult help(const QJsonObject& args)
 	}
 	const QString topic = args.value(QStringLiteral("topic")).toString();
 	// A misspelt topic would open the manual at its top and still answer "open".
-	if (!topic.isEmpty() && !manualTopics().contains(topic))
+	if (!topic.isEmpty() && !manualTopics().contains(topic) && !manualTasks().contains(topic))
 	{
 		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("the manual has no topic '%1' (%2)")
 			.arg(topic, manualTopics().join(QStringLiteral(", "))));
@@ -156,13 +166,14 @@ void add(ControlRegistry& registry, const char* id, const QString& description, 
 
 void registerHelpCommands(ControlRegistry& registry)
 {
-	add(registry, "app.help", QStringLiteral("Open the manual inside the application - at 'topic' (%1) - or, with 'reference', "
+	add(registry, "app.help", QStringLiteral("Open the manual inside the application - at 'topic' (%1) or at a quick-start task (%2) - or, with 'reference', "
 		"the command reference: every command with "
 		"its description and arguments, built from the registry and grouped by the manual's sections, found by 'query' when "
 		"given (a name, a task, a shortcut or a word) - or, with 'whats_this', "
 		"What's This? mode: the next click on a control shows its full description - or, with 'context' (F1), help for the "
 		"control with the keyboard focus, needing no hover: the manual at its section with what the control is, the "
-		"command it runs by name and its shortcut ('context' in the reply). Interface state.").arg(manualTopics().join(QStringLiteral(", "))),
+		"command it runs by name and its shortcut ('context' in the reply). Interface state.")
+		.arg(manualTopics().join(QStringLiteral(", ")), manualTasks().join(QStringLiteral(", "))),
 		objectSchema({{QStringLiteral("topic"), stringProperty()}, {QStringLiteral("reference"), booleanProperty()},
 			{QStringLiteral("whats_this"), booleanProperty()}, {QStringLiteral("context"), booleanProperty()},
 			{QStringLiteral("query"), stringProperty()}}), false, true, help);

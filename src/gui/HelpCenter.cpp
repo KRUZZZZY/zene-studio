@@ -263,7 +263,7 @@ HelpCenter* HelpCenter::showHelp(const QString& topic, bool reference)
 	s_center->m_shortcuts = help::commandShortcuts(bar);
 	s_center->filterReference(s_center->m_filter->text());
 	s_center->showContext({});
-	if (!topic.isEmpty()) { s_center->m_manual->scrollToAnchor(topic); }
+	if (!topic.isEmpty()) { s_center->scrollManualTo(topic); }
 	s_center->m_tabs->setCurrentIndex(reference ? 1 : 0);
 	s_center->QDialog::show();
 	// Raise AND activate: an already-open centre behind other open windows (About, Keyboard Shortcuts) stays
@@ -272,6 +272,18 @@ HelpCenter* HelpCenter::showHelp(const QString& topic, bool reference)
 	s_center->activateWindow();
 	return s_center;
 }
+
+bool HelpCenter::scrollManualTo(const QString& anchor)
+{
+	if (anchor.isEmpty()) { return false; }
+	m_manual->verticalScrollBar()->setValue(0);
+	m_manual->scrollToAnchor(anchor);
+	m_tabs->setCurrentIndex(0);
+	QCoreApplication::processEvents();
+	return m_manual->verticalScrollBar()->value() != 0;
+}
+
+int HelpCenter::manualScroll() const { return m_manual->verticalScrollBar()->value(); }
 
 QString HelpCenter::referenceText() const { return m_reference->toPlainText(); }
 

@@ -70,6 +70,11 @@ public:
 	QString contextText() const;
 	//! Find @a text in the manual after (or, @a backward, before) the last match, wrapping round; false when absent.
 	bool findInManual(const QString& text, bool backward = false);
+	//! Q050-323: scroll the manual to @a anchor (a task anchor such as "task-mix-export" or an area such
+	//! as "mix") and bring the manual tab forward; false when the anchor is not in the manual.
+	bool scrollManualTo(const QString& anchor);
+	//! Q050-323: the manual's vertical scrollbar value after the last scroll (0 at its top).
+	int manualScroll() const;
 
 protected:
 	//! Shift+Enter in the manual's find field finds backwards.
