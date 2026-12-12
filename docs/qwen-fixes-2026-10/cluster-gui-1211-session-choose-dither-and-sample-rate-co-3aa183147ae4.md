@@ -111,6 +111,15 @@ the control-socket path 144 bytes (limit 107) - an environment fact, not related
 7. **Race reasoning (no local TSan).** The staged value is one relaxed `std::atomic<int>`, written
    on the GUI/control thread and read on control threads; no audio-thread code reads it.
 
+8. **Sibling commands in `ControlCommandsExport.cpp`.** `export.get_settings`: gains the read-only
+   `src_quality_staged` field (schema updated; existing fields unchanged). `export.set_dither`,
+   `export.set_loudness_report`, `export.set_src_quality`: behaviour unchanged, only their result
+   schema lists the extra field they already carried through `exportSettingsJson`; `set_src_quality`'s
+   name parsing moved into the shared `parseSrcQualityArg` with the identical refusal message
+   (covered by `tests/control-export-settings.py`, ctest `ControlExportSettings`, passing). The
+   `export.preset_add/apply/list/remove` commands live in `ControlCommandsExportPresets.cpp`, store
+   rate/depth/stereo only and never touch SRC quality, so they are not affected.
+
 ## Other findings
 
 - `ReversibilityUndoTest` (`firstAutomationPointIsOneUndoableStep`, `theStateLoadInverseIsTheCheckpointItActuallyRecorded`)
