@@ -104,6 +104,27 @@ Registration: no line added - `src/gui/noteeditor/NoteEditorMenus.cpp` is alread
 `tests/upstream-modifications.txt`, and the gates above pass on that. No new file, no header
 change.
 
+## Round-3 proof linkage
+
+- Proof manifest for this round: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-172.r3/logs/proof.json`
+  (written after the in-repo commit carrying this paragraph, naming that commit; the product
+  code it exercised is from `8d78832d3c` in its ancestry and is unchanged since).
+- Screenshot recaptured from HEAD in this round:
+  `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-172.r3/logs/edit-delete-menu.png`, sha256
+  `28cfce00e1349d3cb02dc6be4c865e6b47c5f1830d7462c97090c447925b4e47` - opened this round: the
+  Edit submenu shows Delete (Del) enabled in black beside the editor holding both notes
+  (C5, E5) with nothing selected; the same test then triggers Delete and asserts both
+  notes are gone and one undo restores them.
+- RED/GREEN in this round (r3 logs): without the product change
+  (`git apply -R …/r3/logs/fix.patch`, EXIT 0; rebuild EXIT 0) the three Edit-Delete cases
+  exit **1** (`test-3-red.log`, failing only the no-selection case); with it reapplied
+  (`git apply`, EXIT 0; rebuild EXIT 0) they exit **0** (`test-1-green.log`,
+  `test-4-green.log`), and the NoteEditor ctest family exits **0** (`test-2-family.log`, 4/4).
+- r1 proof copy: copying `proof.json` to
+  `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-172.r1/logs/proof.json` was attempted in
+  round 2 and failed with EXIT 1 ("Read-only file system") - stated here explicitly rather
+  than assumed unnecessary; the r3 manifest above is the current proof record.
+
 ## Self-check
 
 - **The regression test fails without the fix and passes with it.** Without: `test-1-red.log`
