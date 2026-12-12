@@ -418,15 +418,19 @@ constexpr std::uint32_t GrooveRandomVelocitySalt = 0x1A5E7C90;
 
 //! applyGroove's random timing: @a moved offset by a seeded draw in +-@a randomTicks,
 //! never before tick 0 (a position the engine cannot represent is clamped rather than
-//! produced, exactly as quantizeNotes does). @a randomTicks 0 leaves @a moved alone.
-//! @a slotTick - NOT the note's own position - is what the draw is made from, and
-//! that is what makes the call a FIXED POINT: a note already sitting where the
-//! groove put it reads the same slot, rolls the same jitter and stays where it
-//! is. It is humanise's rule for the same reason (NoteTransform.cpp, jitterFor).
+//! produced, exactly as quantizeNotes does). @a randomTicks 0 leaves @a moved where it
+//! is, apart from that same floor. @a slotTick - NOT the note's own position - is what
+//! the draw is made from, and that is what makes the call a FIXED POINT: a note already
+//! sitting where the groove put it reads the same slot, rolls the same jitter and stays
+//! where it is. It is humanise's rule for the same reason (NoteTransform.cpp, jitterFor).
 static tick_t jitteredTick(const Note& note, tick_t slotTick, tick_t moved, tick_t randomTicks,
 	std::uint32_t seed)
 {
-	if (randomTicks <= 0) { return moved; }
+	// The floor holds on BOTH paths, because @a moved is applyGroove's own travel
+	// and a slot whose timing step points EARLY makes it negative by itself: slot 0
+	// at -1 sends a note at tick 0 to tick -1 with no random amount involved. The
+	// early return used to hand that position straight back.
+	if (randomTicks <= 0) { return moved < 0 ? 0 : moved; }
 	const double unit = static_cast<double>(NoteRandom::rollUnit(seed,
 		note.key(), slotTick, note.length().getTicks(), GrooveRandomTickSalt));
 	// The sum is taken in long long: moved + a positive draw past INT32_MAX wraps
