@@ -1452,6 +1452,107 @@ private slots:
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
+	/*! new-p16-55: a panel that cached a hosting warning before a project reload must not hand it to the
+	 *  reloaded document's device: loadProject resets the id counter (ProjectIds::reset, Song.cpp) and
+	 *  re-applies the file's stable channel/effect ids, so the same <target>|fx-<n> key names a fresh -
+	 *  here healthy - device while the app-lifetime panel still holds the previous "crashed" verdict.
+	 *  Deterministic, no timers: the oop.get_state handler is swapped (the handler-copy seam this file
+	 *  already uses) to report a crash for the first device, the panel's first poll caches it, the project
+	 *  is saved and reopened (the real file path), the swap then reports healthy for the reloaded device
+	 *  at the same address, and a synchronous rebuild() - no 500 ms poll advanced - must show no warning. */
+	void aRebuiltCardDoesNotInheritAStaleHostingWarning()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* mixerChannel = Engine::mixer()->mixerChannel(index);
+		QVERIFY(mixerChannel != nullptr);
+		const QString channel = control::channelIdOf(mixerChannel);
+		const QString first = loadAnEffect(channel);
+		QVERIFY2(!first.isEmpty(), "DevicePanelTest must load the amplifier module built for this test");
+
+		// The crashed first device: oop.get_state reports client-exited for exactly this effect.
+		ControlRegistry* registry = ControlRegistry::instance();
+		const ControlCommand* registered = registry->command(QStringLiteral("oop.get_state"));
+		QVERIFY(registered != nullptr);
+		ControlCommand* command = const_cast<ControlCommand*>(registered);
+		const auto originalHandler = command->handler;
+		const QString warningKey = devicestate::hostingKey(channel, first);
+		command->handler = [channel, first](const QJsonObject&) {
+			QJsonObject device{{QStringLiteral("target"), channel}, {QStringLiteral("device"), first},
+				{QStringLiteral("hosting"), QJsonObject{{QStringLiteral("state"), QStringLiteral("client-exited")},
+					{QStringLiteral("refused"), false}}}};
+			QJsonObject chain{{QStringLiteral("id"), channel},
+				{QStringLiteral("devices"), QJsonArray{device}}};
+			return ControlResult::success(QJsonObject{{QStringLiteral("chains"), QJsonArray{chain}}});
+		};
+		QCOMPARE(devicestate::hostingProblems().value(warningKey), QStringLiteral("crashed"));
+
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();  // the first poll (m_polls starts at 0) caches hostingProblems() into the panel
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		QCOMPARE(cards(panel).size(), 1);
+		QCOMPARE(cards(panel).first().toObject().value(QStringLiteral("plugin")).toString(), first);
+		QCOMPARE(cards(panel).first().toObject().value(QStringLiteral("state")).toObject()
+			.value(QStringLiteral("hosting")).toString(), QStringLiteral("crashed"));
+
+		// Save and reopen the project: loadProject resets the id counter and re-applies the file's
+		// stable channel/effect ids, so the reloaded device answers at the same <target>|fx-<n> key.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = dir.filePath(QStringLiteral("stale-hosting.mmp"));
+		const ControlResult wrote = run(QStringLiteral("project.save"), {{QStringLiteral("path"), project}});
+		QVERIFY2(wrote.ok, qPrintable(wrote.errorMessage));
+		command->handler = originalHandler;
+		Engine::getSong()->clearProject();
+		Engine::getSong()->setLoadOnLaunch(false);
+		const ControlResult opened = run(QStringLiteral("project.open"), {{QStringLiteral("path"), project}});
+		QVERIFY2(opened.ok, qPrintable(opened.errorMessage));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCoreApplication::processEvents();
+
+		// The reloaded device: same address as the crashed one (the file's id, re-applied).
+		MixerChannel* freshChannel = nullptr;
+		for (int i = 0; i < Engine::mixer()->numChannels(); ++i)
+		{
+			MixerChannel* candidate = Engine::mixer()->mixerChannel(i);
+			if (candidate != nullptr && control::channelIdOf(candidate) == channel) { freshChannel = candidate; }
+		}
+		QVERIFY(freshChannel != nullptr);
+		QCOMPARE(freshChannel->m_fxChain.effects().size(), size_t{1});
+		const QString fresh = control::effectIdOf(freshChannel->m_fxChain.effects().front());
+		QCOMPARE(devicestate::hostingKey(channel, fresh), warningKey);
+
+		// From now on the live report is healthy for the reloaded device (nothing crashed).
+		const ControlCommand* registeredAgain = registry->command(QStringLiteral("oop.get_state"));
+		QVERIFY(registeredAgain != nullptr);
+		ControlCommand* mutableCommand = const_cast<ControlCommand*>(registeredAgain);
+		const auto healthyHandler = mutableCommand->handler;
+		mutableCommand->handler = [channel, fresh](const QJsonObject&) {
+			QJsonObject device{{QStringLiteral("target"), channel}, {QStringLiteral("device"), fresh},
+				{QStringLiteral("hosting"), QJsonObject{{QStringLiteral("state"), QStringLiteral("in-process")},
+					{QStringLiteral("refused"), false}}}};
+			QJsonObject chain{{QStringLiteral("id"), channel},
+				{QStringLiteral("devices"), QJsonArray{device}}};
+			return ControlResult::success(QJsonObject{{QStringLiteral("chains"), QJsonArray{chain}}});
+		};
+		QVERIFY(!devicestate::hostingProblems().contains(devicestate::hostingKey(channel, fresh)));
+
+		// A rebuild before the next periodic poll must not apply the pre-reload cache.
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		mutableCommand->handler = healthyHandler;
+		QCOMPARE(cards(panel).size(), 1);
+		QCOMPARE(cards(panel).first().toObject().value(QStringLiteral("plugin")).toString(), fresh);
+		const QJsonObject state = cards(panel).first().toObject().value(QStringLiteral("state")).toObject();
+		QCOMPARE(state.value(QStringLiteral("hosting")).toString(), QString());
+		QVERIFY2(!state.value(QStringLiteral("text")).toString().contains(QStringLiteral("Crashed")),
+			"fresh card inherited the crashed device's warning");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
 	//! Theme 12: the card's Actions button and its right-click offer one menu; its first part - bypass, editor,
 	//! presets, A/B, replace, move, remove - names registered commands, and Move Right is plugin.move, one undo step.
 	void theCardsActionMenuOffersEachAction()

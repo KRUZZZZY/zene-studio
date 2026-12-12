@@ -426,6 +426,12 @@ void DevicePanel::collectReusable()
 
 void DevicePanel::rebuild()
 {
+	// A card built below takes its hosting from this cache (place()), and a rebuild can follow a
+	// project reload/reset, which re-applies the file's stable ids - so the key a cached warning sits
+	// under may now name a different device. Read it fresh before any card is placed; the poll's
+	// periodic read stays as it is, and m_polls resets so it does not query twice.
+	m_hosting = devicestate::hostingProblems();
+	m_polls = 0;
 	m_pending.stop();
 	Track* track = ShellSelection::instance()->track();
 	MixerChannel* channel = track != nullptr ? trackChannel(track) : selectedChannel();
