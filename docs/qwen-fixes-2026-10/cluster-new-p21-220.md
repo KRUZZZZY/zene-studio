@@ -94,6 +94,13 @@ the same already-accepted snapshot semantics as every other counter (documented 
   `test-05-restored-single.log`; full family `ctest -R LinkAudioStreamTest` EXIT 0,
   `test-06-final-family.log`. No skip was added to any test; the one pre-existing `QSKIP` in
   `pcmStreamsWhileLinkSyncIsActive` is untouched and not part of this change.
+- **The test is deterministic: no wall-clock timing, sleeps or races.** It primes through the
+  existing seams (`LinkAudioStreamTestAccess::enableReceiver`/`writeRx`) and direct `process()`
+  calls on the test thread, then reads `report()` synchronously between `configure()` calls.
+  `configure()` binds loopback port 0 exactly like the existing tests; the I/O thread it starts
+  never writes `m_primedReport`, so no assertion depends on its scheduling. No `QSKIP` was added.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable — the verdict is FIXED (REAL), with the
+  pre-fix evidence in E2–E4 above and the RED run showing the stale `primed: 1`.
 - **At the cause and complete.** The cause was the report copy not being reset where the
   stream is reset/stopped. Fixed in `resetCounters()` (reconfigure/publish) and
   `stopLocked()` (disable, failed-start, destructor), and paired with every audio-thread
