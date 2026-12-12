@@ -287,14 +287,23 @@ void DevicePanel::watch(Track* track, MixerChannel* channel)
 		for (int c = 1; c < channel->m_rack.chainCount(); ++c) { watchChain(channel->m_rack.chain(c)); }
 	}
 	if (track == nullptr) { return; }
-	m_watch << connect(track, &QObject::destroyed, this, [this] { dropCards(); scheduleRebuild(); });
+	// Retire on the track's own pre-destruction signal, not QObject::destroyed: destroyedTrack() is
+	// emitted from ~Track before its clips are deleted, while the channel cards still drawn for this
+	// track (whose effects live on the mixer channel, not the track) are alive. A track's own devices
+	// go earlier still, on their own pre-destruction signals below and in watchChain(), so by the time
+	// this runs they are already retired and only the channel's cards remain here.
+	m_watch << connect(track, &Track::destroyedTrack, this, [this] { dropCards(); scheduleRebuild(); });
 	watchChain(trackChain(track));
 	if (auto* instrument = dynamic_cast<InstrumentTrack*>(track))
 	{
 		m_watch << connect(instrument, &InstrumentTrack::instrumentChanged, this, [this] { dropInstrumentCards(); scheduleRebuild(); });
 		if (instrument->instrument() != nullptr)
 		{
-			m_watch << connect(instrument->instrument(), &QObject::destroyed, this, [this] { dropInstrumentCards(); scheduleRebuild(); });
+			// destroyInstrument() emits aboutToBeDestroyed() before deleting the instrument (and
+			// ~Instrument() emits it again on the way out), while the instrument and the models its
+			// card draws are still alive. QObject::destroyed fires after the instrument's own members
+			// are gone - too late to close the card's editor against a live device.
+			m_watch << connect(instrument->instrument(), &Instrument::aboutToBeDestroyed, this, [this] { dropInstrumentCards(); scheduleRebuild(); });
 		}
 	}
 	if (IntModel* channel = track->mixerChannelModel())

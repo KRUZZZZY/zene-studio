@@ -138,6 +138,26 @@ QList<T*> shownChildren(QWidget* parent)
 	return shown;
 }
 
+//! The shown instrument card (the one whose spec names a track, not an effect).
+DeviceCard* shownInstrumentCard(QWidget* parent)
+{
+	for (DeviceCard* card : shownChildren<DeviceCard>(parent))
+	{
+		if (card->spec().instrumentTrack != nullptr) { return card; }
+	}
+	return nullptr;
+}
+
+//! The shown effect card (the one whose spec names an effect).
+DeviceCard* shownEffectCard(QWidget* parent)
+{
+	for (DeviceCard* card : shownChildren<DeviceCard>(parent))
+	{
+		if (card->spec().effect != nullptr) { return card; }
+	}
+	return nullptr;
+}
+
 template <class T>
 T* childNamed(QWidget* parent, const QString& accessibleName)
 {
@@ -1870,6 +1890,61 @@ private slots:
 			{QStringLiteral("armed"), false}}).ok);
 		delete armed;
 		delete unarmed;
+	}
+
+	/*! BUG new-p15-54: deleting the selected track must retire its device cards (and so close their
+	 *  editors: retire() closes the editor first) BEFORE the devices are deleted, while the devices
+	 *  and their models are still alive. The probes connect after the panel's own watch, so a panel
+	 *  that retires on the pre-destruction signal has already hidden its card when a probe runs at
+	 *  that signal; a panel that waits for QObject::destroyed still shows the card there. */
+	void deletingATrackRetiresItsCardsBeforeItsDevicesGo()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		QVERIFY2(!loadAnEffect(control::trackIdOf(track)).isEmpty(),
+			"DevicePanelTest must load an effect module built for this test");
+
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		QCOMPARE(cards(panel).size(), 2);
+		const QPointer<DeviceCard> instrumentCard = shownInstrumentCard(&panel);
+		const QPointer<DeviceCard> effectCard = shownEffectCard(&panel);
+		QVERIFY(!instrumentCard.isNull());
+		QVERIFY(!effectCard.isNull());
+
+		bool instrumentGoneWhenAboutToBeDestroyed = false;
+		bool effectGoneWhenAboutToClear = false;
+		int instrumentProbes = 0;
+		int effectProbes = 0;
+		QObject::connect(track->instrument(), &Instrument::aboutToBeDestroyed, &panel, [&] {
+			++instrumentProbes;
+			instrumentGoneWhenAboutToBeDestroyed = instrumentCard.isNull() || !instrumentCard->isVisibleTo(&panel);
+		});
+		QObject::connect(track->audioBusHandle()->effects(), &EffectChain::aboutToClear, &panel, [&] {
+			++effectProbes;
+			effectGoneWhenAboutToClear = effectCard.isNull() || !effectCard->isVisibleTo(&panel);
+		});
+
+		delete track;
+
+		QVERIFY(instrumentProbes >= 1);
+		QVERIFY(effectProbes >= 1);
+		QVERIFY2(instrumentGoneWhenAboutToBeDestroyed,
+			"the instrument card was still shown when its instrument was about to be destroyed");
+		QVERIFY2(effectGoneWhenAboutToClear,
+			"the effect card was still shown when its chain was about to clear");
+		QCoreApplication::processEvents();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY(instrumentCard.isNull());
+		QVERIFY(effectCard.isNull());
+		QVERIFY(cards(panel).isEmpty());
+		ShellSelection::instance()->setTrack(nullptr);
 	}
 };
 
