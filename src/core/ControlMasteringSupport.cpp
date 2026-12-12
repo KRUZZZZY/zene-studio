@@ -451,6 +451,49 @@ QStringList filesCreatedByRun(const QJsonObject& report, const QString& outDir,
 	return created;
 }
 
+/*! The files the run's OWN report says it wrote: its one source render, which
+ *  every run re-renders over the previous one, and each candidate's `file`.
+ *
+ *  This is the record `replaced_count` is counted from, because the directory
+ *  cannot answer that question on its own: a prior revision the run rewrote with
+ *  freshly rendered bytes and one it never touched look the same to a size check,
+ *  and a run that re-renders identical bytes DID replace the file. The report is
+ *  the run's account of what it wrote, and it names every one of them.
+ */
+QStringList filesWrittenBy(const QJsonObject& report)
+{
+	QStringList written;
+	const QString source = report.value(QStringLiteral("source_render_file")).toString();
+	if (!source.isEmpty()) { written.append(QDir::cleanPath(source)); }
+	const QJsonArray candidates = report.value(QStringLiteral("candidates")).toArray();
+	for (const QJsonValue& candidate : candidates)
+	{
+		const QString file = candidate.toObject().value(QStringLiteral("file")).toString();
+		if (!file.isEmpty()) { written.append(QDir::cleanPath(file)); }
+	}
+	return written;
+}
+
+/*! How many revisions the output directory already held that THIS run wrote
+ *  over: the captured files whose path the run reports having written.
+ *
+ *  NOT the size of the capture. The capture holds every .wav the directory held,
+ *  because undo has to be able to write any of them back; a wav the run never
+ *  wrote - a take of somebody else's mix that happened to be in the directory -
+ *  is captured for that reason and is not a revision this run replaced (cluster
+ *  new-p10-74).
+ */
+int replacedCount(const QMap<QString, QByteArray>& before, const QJsonObject& report)
+{
+	const QStringList written = filesWrittenBy(report);
+	int count = 0;
+	for (auto it = before.constBegin(); it != before.constEnd(); ++it)
+	{
+		if (written.contains(it.key())) { ++count; }
+	}
+	return count;
+}
+
 /*! The document the run publishes, and the shape `mastering.get_state`'s
  *  `last_run` has carried since the verb existed: the child's own report
  *  (candidate_count, render_count, the per-candidate measurements) plus the
@@ -497,7 +540,9 @@ QJsonObject runResultDocument(const QJsonObject& report, const QString& outDir,
 	result.insert(QStringLiteral("files"), masteringFileFacts(masteringWavFiles(outDir)));
 	result.insert(QStringLiteral("created"), QJsonArray::fromStringList(created));
 	result.insert(QStringLiteral("created_count"), created.size());
-	result.insert(QStringLiteral("replaced_count"), before.size());
+	// The prior revisions THIS run wrote over - not the whole capture, which also
+	// holds the wavs the run left alone (replacedCount's comment says why).
+	result.insert(QStringLiteral("replaced_count"), replacedCount(before, report));
 	result.insert(QStringLiteral("renderer"),
 		QStringLiteral("zene master (the shipped CLI action, in a child process on a serialised "
 			"copy of the session; the running instance's audio engine is not touched)"));
