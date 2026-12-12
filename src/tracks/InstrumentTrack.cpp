@@ -381,6 +381,19 @@ bool InstrumentTrack::trackMpeInputEvent( const MidiEvent& event )
 			{
 				m_mpeExpression.noteOff( event.channel(), event.key() );
 			}
+			// Cluster new-p9-298: republish the channel's current expression
+			// on its note transitions. After the last note on a channel
+			// ends, MpeExpression is neutral again; republishing that here
+			// (one atomic store, as below) stops the render thread from
+			// resurrecting the previous note's expression onto the next
+			// note's first period via a stale m_mpeLive word. On a note-on
+			// it also keeps the published word equal to the birth stamp
+			// processInEvent is about to apply. Publishing the unchanged
+			// current value while other notes are held is a no-op there.
+			if( m_mpeExpression.isMemberChannel( event.channel() ) )
+			{
+				publishLiveMpeExpression( event.channel() );
+			}
 			return false;
 
 		case MidiNoteOff:
@@ -388,6 +401,10 @@ bool InstrumentTrack::trackMpeInputEvent( const MidiEvent& event )
 			// MidiNoteOff branch stores it on the note it resolves under the engine guard
 			// (captureMpeReleaseVelocity), so this path touches no note handle.
 			m_mpeExpression.noteOff( event.channel(), event.key() );
+			if( m_mpeExpression.isMemberChannel( event.channel() ) )
+			{
+				publishLiveMpeExpression( event.channel() );
+			}
 			return false;
 
 		default:
