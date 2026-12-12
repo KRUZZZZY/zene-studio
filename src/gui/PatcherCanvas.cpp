@@ -74,13 +74,26 @@ void PatcherCanvas::refresh()
 	m_deviceNames.clear();
 	ControlTarget resolved;
 	ControlResult ignored;
-	if (resolveControlTarget(m_target, &resolved, &ignored))
+	const bool targetAlive = resolveControlTarget(m_target, &resolved, &ignored);
+	if (targetAlive)
 	{
 		for (const Effect* effect : resolved.chain->effects()) { m_deviceNames.append(effect->displayName()); }
 	}
 	const ControlResult state = ControlRegistry::instance()->invoke(QStringLiteral("patcher.get_state"),
 		QJsonObject{{QStringLiteral("target"), m_target}});
-	m_graph = state.ok ? PatcherGraph::fromState(state.result, m_deviceNames) : PatcherGraph();
+	if (state.ok)
+	{
+		m_graph = PatcherGraph::fromState(state.result, m_deviceNames);
+	}
+	else if (!targetAlive)
+	{
+		// The target itself is gone: do not keep showing its chain.
+		m_graph = PatcherGraph();
+	}
+	// Otherwise the state could not be read (e.g. Busy during startup) but the target's chain is still
+	// there. Keep the last graph on screen instead of blanking the canvas: while the state is unreadable
+	// every mutating command through dispatch() meets the same readiness gate, so no edit applies and the
+	// kept graph stays accurate; the next successful read replaces it.
 	m_selectedNode = std::min(m_selectedNode, static_cast<int>(m_graph.nodes.size()) - 1);
 	m_selectedEdge = std::min(m_selectedEdge, static_cast<int>(m_graph.edges.size()) - 1);
 	updateGeometry();

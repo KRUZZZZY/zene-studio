@@ -440,10 +440,11 @@ private slots:
 		QCOMPARE(m_chain->effects().size(), std::size_t{3});
 	}
 
-	//! A refused unload leaves the device in the chain and keeps it selected. The refusal is injected with
-	//! ControlRegistry::setReady(false): invoke() then answers Busy for plugin.unload before its handler runs,
-	//! and the refresh inside the failed dispatch also cannot read patcher.get_state. The selection must survive
-	//! both, and must still be there once readiness (and therefore the graph) is restored.
+	//! A refused unload leaves the device in the chain and keeps it selected - visibly, with no recovery
+	//! refresh: the refusal is injected with ControlRegistry::setReady(false), so invoke() answers Busy for
+	//! plugin.unload before its handler runs and the refresh inside the failed dispatch also cannot read
+	//! patcher.get_state. The canvas must keep showing the last graph (input + 3 devices) with node 2
+	//! selected, exactly as it was left by the click; a later refresh (once readiness is back) only resyncs.
 	void aRefusedUnloadKeepsTheDeviceSelected()
 	{
 		freshChain(3);
@@ -453,18 +454,25 @@ private slots:
 		QVERIFY(remove != nullptr);
 		ControlRegistry::setReady(false);
 		remove->click();
+		// Still not ready, and no refresh() has been called: what a person sees now is the visible graph.
+		const int visibleNodes = static_cast<int>(canvas()->graph().nodes.size());
+		const int visibleSelected = canvas()->selectedNode();
+		const bool shotOk = saveShotIfAsked(QStringLiteral("patcher-refused-unload-keeps-selection.png"));
 		ControlRegistry::setReady(true);
 		QCOMPARE(m_chain->effects().size(), std::size_t{3});  // the unload was refused: the device is still there
+		QCOMPARE(visibleNodes, 4);  // the failed state read did not blank the canvas
+		QCOMPARE(visibleSelected, 2);
+		QVERIFY(shotOk);
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
 		QCOMPARE(canvas()->selectedNode(), 2);
-		canvas()->refresh();
+		canvas()->refresh();  // resync only; the graph was already visible and correct
 		QCOMPARE(canvas()->graph().nodes.size(), 4);
 		QCOMPARE(canvas()->selectedNode(), 2);
 		QVERIFY(sameAsAgent());
-		QVERIFY(saveShotIfAsked(QStringLiteral("patcher-refused-unload-keeps-selection.png")));
 	}
 
 	//! A refused move (same Busy injection as the refused unload) leaves the order untouched and the device
-	//! selected where it was.
+	//! selected where it was, visibly and with no recovery refresh.
 	void aRefusedMoveKeepsTheDeviceSelected()
 	{
 		freshChain(3);
@@ -475,14 +483,20 @@ private slots:
 		QVERIFY(right != nullptr);
 		ControlRegistry::setReady(false);
 		right->click();
+		const int visibleNodes = static_cast<int>(canvas()->graph().nodes.size());
+		const int visibleSelected = canvas()->selectedNode();
+		const bool shotOk = saveShotIfAsked(QStringLiteral("patcher-refused-move-keeps-selection.png"));
 		ControlRegistry::setReady(true);
 		QCOMPARE(m_chain->effects()[0], first);  // the move was refused: nothing moved
+		QCOMPARE(visibleNodes, 4);
+		QCOMPARE(visibleSelected, 1);
+		QVERIFY(shotOk);
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
 		QCOMPARE(canvas()->selectedNode(), 1);
 		canvas()->refresh();
 		QCOMPARE(canvas()->graph().nodes.size(), 4);
 		QCOMPARE(canvas()->selectedNode(), 1);
 		QVERIFY(sameAsAgent());
-		QVERIFY(saveShotIfAsked(QStringLiteral("patcher-refused-move-keeps-selection.png")));
 	}
 
 	//! Reset Wiring goes back to the derived, linear wiring.
