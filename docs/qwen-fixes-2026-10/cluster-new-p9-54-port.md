@@ -203,19 +203,29 @@ commit (both files end with a newline). The four product files and
   `src/core/ControlCommandsRackZones.cpp:67` `toInt(0)` under the unbounded
   schema at `:121` (see RED `test-1.log` EXIT=8).
 - **Sibling commands in the command files you changed — confirm each is
-  consistent with your fix (or say why it is not affected).** The touched files
-  register the `rack.*` group (`rack.get_state`, `rack.add_chain`,
-  `rack.remove_chain`, `rack.set_selected`, `rack.macro_add`/`macro_set`/
-  `macro_remove`/`macro_target_add`/`macro_target_remove`, `rack.zone_add`,
-  `rack.zone_remove`, `rack.zone_resolve`, `rack.layer_add`/`layer_remove`/
-  `layer_zone_add`/`layer_zone_remove` and the rest of the group as counted by
-  the snapshot). Only `rack.zone_add` took a numeric `chain` without a bound
-  or an exact read; `rack.remove_chain` and `rack.set_selected` now share the
-  moved `chainArg` with it, the macro commands already use the exact `intArg`
-  with int-bounded schemas, the layer commands take string ids, and the
-  remaining rack verbs take no numeric chain. `rack.zone_remove` and
-  `rack.zone_resolve` take zone ids / key+velocity (schema-bounded ranges) and
-  are unaffected — both are exercised by the passing `RackZonesTest` family.
+  consistent with your fix (or say why it is not affected).** Answered for the
+  exact list `submit_check.py` printed (`submit-1.log`): `rack.add_chain`,
+  `rack.get_state`, `rack.layer_add`, `rack.layer_remove`, `rack.layer_set`,
+  `rack.layer_zone_add`, `rack.layer_zone_remove`, `rack.layer_zone_set`,
+  `rack.layers`, `rack.macro_add`, `rack.macro_remove`, `rack.macro_set`,
+  `rack.macro_set_pair`, `rack.macro_target_add`, `rack.macro_target_remove`.
+  Checked against the committed snapshot's arg schemas
+  (`tools/mcp-zene-control/zene_control/commands_snapshot.json`, parsed this
+  session): among those fifteen, only `rack.macro_target_add` takes a numeric
+  `chain` at all, and it already bounds `chain`/`effect` to the full int range
+  and reads them with the exact `intArg`
+  (`src/core/ControlCommandsRackMacros.cpp:260-263`, `:290-294`) — consistent,
+  untouched. `rack.add_chain` and `rack.get_state` take only `channel`;
+  `rack.macro_add`, `rack.macro_remove`, `rack.macro_set`,
+  `rack.macro_set_pair` and `rack.macro_target_remove` take channel/macro ids
+  and values, no chain; the layer verbs (`rack.layer_add`, `rack.layer_remove`,
+  `rack.layer_set`, `rack.layers`, `rack.layer_zone_add`,
+  `rack.layer_zone_remove`, `rack.layer_zone_set`) take `target`/`layer`/
+  `zone` string ids and bounded key/velocity ranges, no numeric chain — all
+  unaffected. The other numeric-chain verbs in the same files,
+  `rack.remove_chain` and `rack.set_selected`, already bound `chain` to the
+  int range and now share the moved exact `chainArg` with `rack.zone_add`
+  (`src/core/ControlCommandsRack.cpp:246/:262` and `:317/:334`).
 
 ## Other findings
 
