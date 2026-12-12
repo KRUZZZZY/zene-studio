@@ -3507,6 +3507,7 @@ tests/src/gui/ArrangerTimelineTestParts1.h
 tests/src/gui/ArrangerTimelineTestParts2.h
 tests/src/gui/ArrangerTimelineTestParts3.h
 tests/src/gui/ArrangerTimelineTestParts4.h
+tests/src/gui/ArrangerTimelineTestParts5.h
 tests/src/gui/ArrangerZoomBoundTest.cpp
 tests/src/gui/ArticulationMapEditorTest.cpp
 tests/src/gui/AuHostingTest.cpp
