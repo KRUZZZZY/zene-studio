@@ -333,6 +333,13 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 			QStringLiteral("the control socket path must name a Windows named pipe "
 				"(\"\\\\.\\pipe\\<name>\") on this platform; got \"%1\"").arg(path));
 	}
+	if (path.size() <= kPipeNamespace.size())
+	{
+		return refuse(ControlErrorKind::InvalidArgs,
+			QStringLiteral("the control socket path names the pipe namespace "
+				"without a pipe name (\"\\\\.\\pipe\\<name>\" needs a non-empty "
+				"name); got \"%1\"").arg(path));
+	}
 	if (path.size() > kMaxPipeNameChars)
 	{
 		return refuse(ControlErrorKind::InvalidArgs,

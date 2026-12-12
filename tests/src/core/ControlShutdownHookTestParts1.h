@@ -211,6 +211,48 @@ void ControlShutdownHookTest::aTrickledIncompleteNamedPipeRequestDoesNotExtendTh
 		"trickling an incomplete request kept the named-pipe client alive past its deadline");
 }
 #endif
+void ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() {
+#if defined(Q_OS_WIN)
+	ControlRegistry* registry = ControlRegistry::instance();
+	ControlServer server(registry);
+	QString error;
+	QVERIFY2(!server.listen(QStringLiteral("\\\\.\\pipe\\"), &error),
+		"listen() accepted the bare namespace with an empty pipe name");
+	QCOMPARE(server.lastErrorKind(), ControlErrorKind::InvalidArgs);
+	QVERIFY2(!server.isListening(), "the empty pipe name left the server listening");
+	QCOMPARE(registry->shutdownHookCount(), 0);
+	// Reconfiguration: a refusal left no state behind, so a valid name on
+	// the same server still listens.
+	const QString pipeName = QStringLiteral("\\\\.\\pipe\\zene-empty-name-%1-%2")
+		.arg(static_cast<qulonglong>(GetCurrentProcessId()))
+		.arg(static_cast<qulonglong>(GetTickCount64()));
+	QVERIFY2(server.listen(pipeName, &error), qPrintable(error));
+	QVERIFY2(server.isListening(), "listen() refused a valid pipe name after the refusal");
+	QCOMPARE(registry->shutdownHookCount(), 1);
+	server.close();
+	QCOMPARE(registry->shutdownHookCount(), 0);
+#else
+	// This host cannot compile the Win32 TU. Read it through the same
+	// source seam the pipe cases above use and require the shape the
+	// finding names: an empty-component guard among listenWin32()'s
+	// validations, before any listening state is stored.
+	QFile file(QDir(QStringLiteral(QT_TESTCASE_SOURCEDIR))
+		.filePath(QStringLiteral("../src/core/ControlServerWin32.cpp")));
+	QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(file.fileName()));
+	const QStringList lines = sourceCodeLines(QString::fromUtf8(file.readAll()));
+	int guardLine = -1;
+	int stateLine = -1;
+	for (int line = 0; line < lines.size(); ++line)
+	{
+		if (lines.at(line).contains(QLatin1String("kPipeNamespace.size()"))) { guardLine = line; }
+		if (lines.at(line).contains(QLatin1String("m_win32Listening.store(true)"))) { stateLine = line; }
+	}
+	QVERIFY2(guardLine >= 0,
+		"listenWin32() has no empty pipe-name guard (kPipeNamespace.size() check)");
+	QVERIFY2(stateLine >= 0 && guardLine < stateLine,
+		"the empty pipe-name guard is not before the listening state is stored");
+#endif
+}
 void ControlShutdownHookTest::aHookSurvivesTheRegistryInstanceItWasRegisteredOn() {
 	ControlRegistry* registry = ControlRegistry::instance();
 	int ran = 0;

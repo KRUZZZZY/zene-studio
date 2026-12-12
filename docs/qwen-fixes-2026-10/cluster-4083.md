@@ -1,0 +1,90 @@
+FIXED
+
+# Cluster 4083 — an empty Windows pipe name can report successful startup
+
+## Verdict: REAL
+
+The scout's chain is present verbatim in this tree:
+
+1. `src/core/ControlServerWin32.cpp:90` — `kPipeNamespace` is `"\\\\.\\pipe\\"` (9 chars including the trailing backslash); the pipe-name component follows it.
+2. `:330-341` (pre-fix) — `listenWin32()` validated only `startsWith(kPipeNamespace, CaseInsensitive)` and the 256-char maximum. Nothing required a non-empty component, so exactly `\\.\pipe\` passed both checks.
+3. `:372-378` (pre-fix numbering) — success set `m_win32Listening.store(true)`, registered the shutdown hook, started the accept thread and returned `ControlErrorKind::None` without ever calling `CreateNamedPipeW`.
+4. `:416-433` — pipe creation happens later on the accept thread; an empty name fails there asynchronously (`qWarning` + `break`), and `:491` clears `m_win32Listening` only then. The in-code comment at `:343-346` admits this failure "`listen()` cannot report, because it has already returned".
+5. `src/core/ControlServerSocket.cpp:386-388` — `listen()` returns `true` on `None`, and `src/core/main.cpp:1505` prints `control socket listening on %s` and startup continues. argv reaches `listen()` verbatim (`main.cpp:1493` only checks the whole string is non-empty).
+
+So `listen("\\\\.\\pipe\\", ...)` reported successful startup for a listener that could never accept a connection.
+
+## Fix
+
+`src/core/ControlServerWin32.cpp`, in `listenWin32()` between the prefix check and the length check (before any state is set at `:367-377`):
+
+```cpp
+if (path.size() <= kPipeNamespace.size())
+{
+	return refuse(ControlErrorKind::InvalidArgs,
+		QStringLiteral("the control socket path names the pipe namespace "
+			"without a pipe name (\"\\\\.\\pipe\\<name>\" needs a non-empty "
+			"name); got \"%1\"").arg(path));
+}
+```
+
+Returning `InvalidArgs` is sufficient: the sole caller `listen()` (`ControlServerSocket.cpp:386-388`) turns any non-`None` kind into the typed stderr refusal + `false` via its `fail` lambda, so no caller change is needed. The comparison uses `kPipeNamespace.size()`, not a literal offset, so it stays correct for the case-insensitive prefix match at `:330`. Placement before `m_win32Listening`/`m_path`/the shutdown hook means a refusal leaks no thread, hook or state, and the BUG 15 retry contract documented at `:343-354` (close() before re-listen) is untouched.
+
+Siblings checked: `listenWin32()` is reached only from `listen()`; the POSIX parallel `pathValidationError()` (`ControlServerSocket.cpp:356`) already refuses an empty path the same way. No synchronous `CreateNamedPipeW` probe was added — the finding allowed either, and the async creation-failure path (`:416-433`, BUG 15 comment) is unchanged; only the statically-invalid empty name is now refused synchronously.
+
+## Test matrix
+
+Regression slot `ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime` (declared in `tests/src/core/ControlShutdownHookTest.cpp`, defined in `ControlShutdownHookTestParts1.h`), plus the exact `\\.\pipe\` case in `tests/control-named-pipe-smoke.py::check_startup_refusal`:
+
+| path | assertion |
+|---|---|
+| failure (the bug) | `listen("\\\\.\\pipe\\")` returns false, `lastErrorKind()` is `InvalidArgs`, `isListening()` is false, no shutdown hook registered |
+| reconfiguration | after the refusal, the same server `listen()`s a valid `\\\\.\\pipe\\<name>` successfully (exactly one hook), and `close()` drops it to zero |
+| normal path | covered by the existing smoke test (`control-named-pipe-smoke.py` over AF_UNIX on POSIX, real pipe on Windows CI) and the max-length/prefix refusals already there |
+| exhaustion | n/a — pure validation; no allocation, thread or handle is taken on the refusal path |
+| audio thread | not involved: `listenWin32()` runs on the server's thread at startup only |
+| platform builds | Linux (local): the slot scans the Win32 TU by the source seam this file already uses for Windows-only cases (`sourceCodeLines`, `QT_TESTCASE_SOURCEDIR`), requiring the `kPipeNamespace.size()` guard before `m_win32Listening.store(true)`. Windows (CI): the slot drives the real `listen()` and the smoke test spawns the real binary with `--control-socket \\\\.\\pipe\\` |
+
+The smoke-test case is Windows-only (`os.name == "nt"` guard): on POSIX the same string is an ordinary relative AF_UNIX path, and `listenWin32()` compiles only under `Q_OS_WIN`. Before the fix the process instead prints `control socket listening on \\.\pipe\` and keeps running, so `wait_for_exit` times out — a deterministic failure with no timing decision. Both tests are deterministic: no sleeps decide any result.
+
+## Commands and exit codes
+
+Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/4083.r1/logs`. Every line below is copied from those logs; no pipe is reported.
+
+| # | command (cwd) | fragment of the output | EXIT |
+|---|---|---|---:|
+| 1 | `cmake --build build --target ControlShutdownHookTest -j4` (test written, fix not applied) | `Built target ControlShutdownHookTest` | 0 (`build-1-red.log`) |
+| 2 | `cd build/tests && ctest -R '^ControlShutdownHookTest$' --output-on-failure` | `FAIL! : ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() 'guardLine >= 0' returned FALSE. (listenWin32() has no empty pipe-name guard (kPipeNamespace.size() check))`, `Totals: 16 passed, 1 failed, 1 skipped` | 8 (`test-1-red.log`) |
+| 3 | `cmake --build build --target ControlShutdownHookTest zene -j4` (fix applied) | `Built target ControlShutdownHookTest`, `Built target zene` | 0 (`build-2-green.log`) |
+| 4 | `cd build/tests && ctest -R '^ControlShutdownHookTest$' --output-on-failure` | `100% tests passed out of 1` | 0 (`test-2-green.log`) |
+| 5 | `QT_QPA_PLATFORM=offscreen python3 tests/control-named-pipe-smoke.py build/zene` (POSIX AF_UNIX half; the new case is `nt`-only) | `ControlNamedPipeSmoke: PASS` | 0 (`smoke-posix-1.log`) |
+| 6 | `git diff -- src/core/ControlServerWin32.cpp > logs/fix.patch`, `git apply -R logs/fix.patch` | patch written and reversed | 0 (`DIFF_EXIT=0`, `REVERSE_APPLY_EXIT=0`) |
+| 7 | `cmake --build build --target ControlShutdownHookTest -j4` (fix reversed) | `Built target ControlShutdownHookTest` | 0 (`REVERSED_BUILD_EXIT=0`) |
+| 8 | `cd build/tests && ctest -R '^ControlShutdownHookTest$' --output-on-failure` (fix reversed) | `FAIL! : ...anEmptyPipeNameIsRefusedAtListenTime() ...`, `0% tests passed` | 8 (`REVERSED_TEST_EXIT=8`, `test-3-reversed.log`) |
+| 9 | `git apply logs/fix.patch` | fix restored | 0 (`RESTORE_APPLY_EXIT=0`) |
+| 10 | `cmake --build build --target ControlShutdownHookTest zene -j4` (restored) | `Built target ControlShutdownHookTest`, `Built target zene` | 0 (`RESTORED_BUILD_EXIT=0`, `build-4-restored.log`) |
+| 11 | `cd build/tests && ctest -R '^ControlShutdownHookTest$' --output-on-failure` (restored) | `100% tests passed out of 1` | 0 (`RESTORED_TEST_EXIT=0`, `test-4-restored.log`) |
+| 12 | `python3 .../qwen/feature_check.py <worktree>` | 8 rows, every one PASS | 0 (`gates-1.log`) |
+
+Rows 6–11 are the required 4b proof: with the product change reversed the regression fails (ctest exit 8); restored it passes (exit 0). Row 2 is the same failure before the fix existed at all.
+
+## Collateral damage
+
+- The guard sits inside `#if defined(Q_OS_WIN)` in a TU that compiles to nothing on POSIX, so the POSIX token stream is unchanged by construction. No saved data, project file, model, undo step, command or render path is touched; no new control command was added.
+- The only newly-refused input is the bare namespace itself (and, by construction, nothing else: any path longer than the namespace has a non-empty component). Every legitimate `\\.\pipe\<name>` caller is unaffected, including the test pipes in `ControlShutdownHookTest` and the session SDK.
+- `zene` was rebuilt with the final tree (rows 3, 10), so the product target compiles the change, not only the test.
+- No header was changed, so no other target is affected.
+
+## Not verified here (stated, not hidden)
+
+- The Windows half cannot be compiled or executed on this box: no MSVC, no MinGW, no Qt for Windows. `src/core/ControlServerWin32.cpp` is therefore CI-only evidence, exactly as `docs/CONTROL-NAMED-PIPE.md` records for this transport. The guard itself is seven lines of Qt-only code (`QString::size()`, the existing `refuse` lambda) using no Win32 API, so the compile risk is minimal; the runtime behaviour is proved by the Windows branches of both tests on a Windows runner.
+- No local TSan on this box; not applicable here — the change is a pure size comparison on the calling thread before any thread exists.
+
+## Self-check
+
+- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted: rows 6–8, ctest exit 8, `FAIL! : ...anEmptyPipeNameIsRefusedAtListenTime() 'guardLine >= 0' returned FALSE`. Restored: rows 9–11, ctest exit 0. Before the fix existed it also failed the same way (row 2, exit 8).
+- **No test was weakened.** No skip, expected-failure or xfail was added anywhere; the Windows-only smoke case is left out on POSIX by an `os.name` guard (the case cannot run there), and row 5 shows the full POSIX half of that script passing. `feature_check.py` reports `no-tautology: PASS` (row 12).
+- **The test is deterministic.** On Windows it calls `listen()` and asserts the refusal synchronously; on POSIX it scans the source for the guard and its ordering before the state store. No sleeps, wall-clock reads or races decide any result.
+- **Fix at the cause and complete.** The cause was validation accepting a name `CreateNamedPipeW` can never create. The guard refuses it at the same validation site as the prefix and length refusals, through the same `refuse`/`InvalidArgs` contract the sole caller already turns into the typed startup refusal. The POSIX sibling already refuses its empty case; the async creation-failure path is untouched.
+- **No collateral damage.** See above: POSIX unchanged by construction, `zene` rebuilt, no data/command/undo/realtime surface involved, and the only newly refused string is the bare namespace.
+- **ALREADY-FIXED / FALSE-POSITIVE item:** not applicable — the verdict is FIXED; the missing guard was present in the base (row 2) and is executed by the reversed build (row 8).
