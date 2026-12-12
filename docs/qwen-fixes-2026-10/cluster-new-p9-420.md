@@ -75,6 +75,26 @@ same state for the GUI harness screenshot (env unset in normal runs: no-op).
   no-tautology, doc-figures, complexity, file-length). RESULT: PASS.
 - `python3 .../submit_check.py <worktree> new-p9-420` → see Self-check below.
 
+### Round 2 (r2 log folder; reviewer: proof screenshot path did not resolve)
+- Round-1 proof named the screenshot `session-drop-preview.png`; the checker resolved it
+  against the worktree, where it does not exist. Regenerated this session in the r2 log
+  folder and named it by absolute path in `proof.json` (r2).
+- `cmake --build build --target SessionGridViewTest -j4` → EXIT=0 (`logs/build-1.log`)
+- `ctest -R SessionGridViewTest -V` → EXIT=0 (`logs/test-green-1.log`), Totals: 22 passed.
+- `git diff be86a89e2f HEAD -- src/gui/SessionGridDrop.cpp > logs/fix.patch && git apply -R logs/fix.patch` → EXIT=0
+- rebuild → EXIT=0 (`logs/build-2-revert.log`); `ctest -R SessionGridViewTest -V` → EXIT=8
+  (`logs/test-4b-red.log`), same `move.isAccepted()` FAIL, Totals: 21 passed, 1 failed.
+- `git apply logs/fix.patch` → EXIT=0; `cmake --build build --target SessionGridViewTest zene -j4`
+  → EXIT=0 (`logs/build-3-green.log`); `ctest -R SessionGridViewTest -V` → EXIT=0
+  (`logs/test-4b-green.log`), Totals: 22 passed, 0 failed.
+- `QT_QPA_PLATFORM=offscreen ZENE_SESSION_DROP_SHOT=.../new-p9-420.r2/logs/session-drop-preview.png ./SessionGridViewTest aDropOnAFilledCellShowsTheReplacementAndUndoes`
+  → EXIT=0 (`logs/test-shot-run.log`); sha256
+  `01188be0a38e51f2bb2d32d36e82742913b06de493c542d872cacbd7a65447e3`, opened and verified:
+  status line "Drop to replace kick in track 1 (Sample track), scene 1 with snare.wav
+  (undoable)." and the dashed replace-preview outline on the track-1/scene-1 cell.
+- Product code and test code are unchanged from round 1 (commit `ee28f9dac`); only the
+  report and the proof manifest were corrected.
+
 ## Self-check
 - The regression test FAILS with the product change reverted and PASSES with it: 4b above —
   `git apply -R` rebuild + ctest EXIT=8 (`logs/test-4b-red.log`, `move.isAccepted()` FALSE);
