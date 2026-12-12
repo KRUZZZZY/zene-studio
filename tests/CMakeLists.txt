@@ -555,6 +555,10 @@ src/core/ControlPathRulesTest.cpp
 	# file reports it instead of answering "undone" over files that are still
 	# there. The refusal is a permission bit, so it is deterministic.
 	src/core/MasteringUndoFailureTest.cpp
+	# cluster new-p10-74: a completed mastering.run counts the prior .wav files it actually
+	# wrote, not every .wav the output directory held. Deterministic: the report the child
+	# would have written is a JSON file the test lays down, and no child process is started.
+	src/core/MasteringRunReportTest.cpp
 	# Startup and CLI regressions: the selected UI scale, dump/compress refusals,
 	# and session-marker cleanup on failed command startup.
 	src/core/MainCliStartupTest.cpp
@@ -4923,6 +4927,10 @@ set_tests_properties(RevisionRestoreCreatedFileUndoTest PROPERTIES
 # MasteringUndoFailureTest starts a real Engine and unwinds a recorded mastering
 # step, so it needs a Qt platform plugin for the same reason.
 set_tests_properties(MasteringUndoFailureTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# MasteringRunReportTest starts a real Engine and completes a mastering run, so it needs a
+# Qt platform plugin for the same reason.
+set_tests_properties(MasteringRunReportTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The dither and SRC-quality tests build a real Engine and drive the real
