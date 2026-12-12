@@ -135,8 +135,46 @@ registration gate passes (feature_check above).
 
 ## Self-check
 
-Pending the completion-check run; answered after it runs (see below in the
-amended report if the checker raises items).
+Answers to the completion check's ASK items
+(`submit_check.py ... 5138`, logs/submit-1.log, EXIT=0, RESULT: PASS):
+
+- **The regression test FAILS with the product change reverted and PASSES
+  with it (exit codes).** Yes, proven in step 4b above: with `fix.patch`
+  reverse-applied the rebuilt `ClipLinkTest` fails (ctest EXIT=8,
+  logs/test-6-red.log); with it re-applied the same test passes (EXIT=0,
+  logs/test-7-green.log). The first RED run before any product change was
+  also EXIT=8 (logs/test-1.log).
+- **The test is deterministic: no wall-clock timing, sleeps or races.**
+  Yes. The slots drive `setControllerPoints` / `clip.controllers_set` /
+  `adoptTrimmedContent` synchronously on the control thread and assert the
+  peer's lane points immediately; there are no timers, sleeps, threads or
+  playback, and the lane values are fixed literals. `note.randomize`-style
+  seeds are not involved.
+- **The fix is at the cause and complete: every caller and sibling checked.**
+  `setControllerPoints` is the single lane write entry (callers checked:
+  `clip.controllers_set`, `clip.time_scale`'s `scaleControllers`, the GUI
+  merge/trim/split builders in `MidiClipView.cpp`, tests). The mirror it now
+  calls was itself incomplete (notes-only `writeContent`), so
+  `ClipLinks::writeContent` now writes the lane set too — which also repairs
+  `clip.link_create` adoption and `clip.link_sync`. The one other manual
+  peer-copy, `adoptTrimmedContent`, got the same wholesale lane write and has
+  its own slot. Paths that must not mirror (load pass, trim/split clone
+  building under `MirroringSuspension`, the unlinked destructive split) were
+  checked and are unchanged because `mirrorContent` honours the suspension
+  and the `linkId() > 0` guard; their suites pass (logs/test-4.log EXIT=0).
+- **No collateral damage: old projects load as before; no new limit.**
+  No serialisation byte changed — lanes were already written per clip
+  (`MidiClip.cpp` export/load untouched) and members now simply carry the
+  same lanes. No limit or check was added. Unlinked clips take the guard
+  branch and are byte-for-byte the old behaviour; the unlinked
+  controller-user suites pass (logs/test-5.log EXIT=0).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict
+  is FIXED, with the pre-fix evidence at `src/tracks/MidiClip.cpp:498-504`
+  and `src/core/ClipLinks.cpp` `writeContent` cited above.
+
+First completion-check run: `python3 .../submit_check.py <worktree> 5138 >
+logs/submit-1.log 2>&1; echo EXIT=$?` -> EXIT=0, all PASS with the five ASK
+items above.
 
 ## Other findings
 
