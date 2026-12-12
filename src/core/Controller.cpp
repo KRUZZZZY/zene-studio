@@ -255,7 +255,11 @@ f_cnt_t Controller::runningFrames()
 // Get position in seconds
 float Controller::runningTime()
 {
-	return runningFrames() / Engine::audioEngine()->outputSampleRate();
+	// Divide in double: f_cnt_t and sample_rate_t are integral, so dividing the
+	// operands directly rounded the elapsed time down to whole seconds before
+	// the conversion to float (0.0 for the whole first second).
+	return static_cast<float>(static_cast<double>(runningFrames()) /
+		static_cast<double>(Engine::audioEngine()->outputSampleRate()));
 }
 
 
