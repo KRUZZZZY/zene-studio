@@ -258,8 +258,11 @@ ExportProjectDialog::ExportProjectDialog(const QString& path, Mode mode, QWidget
 	mainLayout->addLayout(presetLayout);
 	mainLayout->addWidget(exportSettingsGroupBox);
 	mainLayout->addWidget(m_fileFormatSettingsGroupBox);
-	// Dither and resampling, through export.set_dither / export.set_src_quality.
+	// Dither through export.set_dither; resampling staged in its combo (cluster gui-1211) and
+	// handed to the render by exportSettings(), so choosing it here does not rebuild the
+	// retained converter pool outside a render.
 	m_qualityControls = makeExportQualityControls(this);
+	m_resamplingCombo = exportResamplingCombo(m_qualityControls);
 	mainLayout->addWidget(m_qualityControls);
 	mainLayout->addStretch();
 	mainLayout->addWidget(m_loudnessResultArea);
@@ -392,6 +395,18 @@ OutputSettings ExportProjectDialog::exportSettings() const
 	OutputSettings outputSettings{sampleRate, bitRate, bitDepth, stereoMode};
 	outputSettings.setCompressionLevel(m_compressionLevelComboBox->currentData().toDouble());
 	outputSettings.setLoudnessReport(m_loudnessReportBox->isChecked());
+	// The staged Resampling choice (cluster gui-1211): it reaches the render through this
+	// OutputSettings, which ProjectRenderer publishes for the render's lifetime and retires
+	// afterwards - so the sinc converter pool is only resident while the render runs.
+	if (m_resamplingCombo != nullptr)
+	{
+		SrcQuality quality = SrcQuality::Linear;
+		const QString wire = m_resamplingCombo->currentData().toString();
+		if (srcQualityFromName(wire.toLatin1().constData(), &quality))
+		{
+			outputSettings.setSrcQuality(quality);
+		}
+	}
 	// The channels row is only on the WAV page; every other format exports stereo, as before.
 	if (exportFormat() == ProjectRenderer::ExportFileFormat::Wave)
 	{
