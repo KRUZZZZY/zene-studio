@@ -204,6 +204,9 @@ void AbletonLinkBridge::followStartStop(Song* song, const LinkTimelinePoint& poi
 	if (point.playing == m_lastSessionPlaying) { return; }
 	m_lastSessionPlaying = point.playing;
 	if (!m_startStopSync || song->isPlaying() == point.playing) { return; }
+	// This instance's own queued edge (a stop between a stop and a restart), not a
+	// peer's: the Song has already left that state (LinkAudioFollower::queuedEcho).
+	if (LinkAudioFollower::instance().queuedEcho(point.playing, point.startTimeUs)) { return; }
 	if (point.playing) { song->playSong(); }
 	else { song->stop(); }
 }

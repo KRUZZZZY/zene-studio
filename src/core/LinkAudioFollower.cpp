@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <thread>
 
 #include "AudioDevice.h"
@@ -46,6 +47,35 @@ namespace
 constexpr double TicksPerBeat = DefaultTicksPerBar / 4.0;
 //! A period within this of "now" means the audio thread is running.
 constexpr std::int64_t AudioAliveUs = 200000;
+//! The transport edge log keeps the state of this many most recent edges.
+constexpr std::uint32_t EdgeHistory = 32;
+std::uint32_t edgeCount(std::uint64_t log) { return static_cast<std::uint32_t>(log >> 32); }
+bool edgeState(std::uint64_t log, std::uint32_t edge) { return ((log >> (edge % EdgeHistory)) & 1u) != 0; }
+//! The first two state changes among the edges logged after \a seen.
+struct EdgeScan
+{
+	int changes = 0;               //!< 0, 1 or 2 (the scan stops at the second)
+	std::uint32_t firstChange = 0; //!< the edge number of the first change
+	bool state = false;            //!< the state after the last change scanned
+};
+
+EdgeScan scanEdges(std::uint64_t log, std::uint32_t seen, bool state)
+{
+	const std::uint32_t count = edgeCount(log);
+	// Only the last EdgeHistory edges are in the log; older ones are long past.
+	std::uint32_t edge = count - seen > EdgeHistory ? count - EdgeHistory : seen;
+	EdgeScan scan;
+	scan.state = state;
+	while (edge != count && scan.changes < 2)
+	{
+		++edge;
+		if (edgeState(log, edge) == scan.state) { continue; }
+		scan.state = !scan.state;
+		if (++scan.changes == 1) { scan.firstChange = edge; }
+	}
+	return scan;
+}
+
 //! Constructed during Song setup; render-thread access is a plain pointer read.
 LinkAudioFollower* s_follower = nullptr;
 
@@ -154,6 +184,28 @@ void LinkAudioFollower::endAppCommit()
 	m_appCommit.store(false, std::memory_order_seq_cst);
 }
 
+void LinkAudioFollower::noteTransportEdge()
+{
+	// The state Song::processNextBuffer() passes as `rolling`: the song playing
+	// in Song mode, not exporting.
+	const Song* song = Engine::getSong();
+	noteTransportEdge(song != nullptr && song->isPlaying() && song->playMode() == Song::PlayMode::Song);
+}
+
+void LinkAudioFollower::noteTransportEdge(bool rolling)
+{
+	std::uint64_t log = m_transportLog.load(std::memory_order_relaxed);
+	std::uint64_t next = 0;
+	do
+	{
+		const std::uint32_t edge = edgeCount(log) + 1u;
+		const std::uint64_t bit = std::uint64_t{1} << (edge % EdgeHistory);
+		const std::uint64_t states = (rolling ? (log | bit) : (log & ~bit)) & 0xffffffffu;
+		next = (static_cast<std::uint64_t>(edge) << 32) | states;
+	} while (!m_transportLog.compare_exchange_weak(log, next, std::memory_order_release,
+		std::memory_order_relaxed));
+}
+
 bool LinkAudioFollower::audioRunning(std::int64_t nowUs) const
 {
 	const std::int64_t last = m_lastPeriodUs.load(std::memory_order_relaxed);
@@ -223,20 +275,22 @@ LinkPeriod LinkAudioFollower::engagedPeriod(AbletonLinkSession& session, Song& s
 		// Joining is not a start or a stop: the transport's state when sync is
 		// switched on is not announced (Link.hpp: the local start/stop state
 		// persists when joining), and a song already playing re-locks in place.
-		m_seenEdges = m_transportEdges.load(std::memory_order_acquire);
+		m_seenEdges = edgeCount(m_transportLog.load(std::memory_order_acquire));
 		m_wasRolling = rolling;
 	}
 	const PeriodClock clock = clockFor(session);
-	const std::uint32_t edges = m_transportEdges.load(std::memory_order_acquire);
-	const bool edged = edges != m_seenEdges || rolling != m_wasRolling;
-	m_seenEdges = edges;
-	const LinkAudioChange change = takeChange(song, rolling, edged);
+	const EdgeStep edge = nextEdge(rolling);
+	const LinkAudioChange change = takeChange(song, edge.rolling, edge.edged);
+	// Published BEFORE the commit, so the application thread that sees the
+	// committed state also sees that it is this follower's own (queuedEcho).
+	if (edge.intermediate) { publishQueuedEdge(edge.rolling, clock.hostUs); }
 	const double quantum = m_quantum.load(std::memory_order_relaxed);
 	const LinkTimelinePoint point = session.audioPeriod(clock.hostUs, quantum, change);
 	m_periods.fetch_add(1, std::memory_order_relaxed);
 	m_lastHostUs.store(clock.hostUs, std::memory_order_relaxed);
-	const bool started = rolling && edged;
-	m_wasRolling = rolling;
+	const bool started = rolling && edge.edged;
+	m_wasRolling = edge.rolling;
+	if (edge.intermediate) { return holdForEdge(rolling); }
 	if (!rolling)
 	{
 		m_lock.reset();
@@ -244,6 +298,73 @@ LinkPeriod LinkAudioFollower::engagedPeriod(AbletonLinkSession& session, Song& s
 		return releaseRate();
 	}
 	return lockPeriod(song, point, clock, started);
+}
+
+LinkAudioFollower::EdgeStep LinkAudioFollower::nextEdge(bool rolling) noexcept
+{
+	// Link takes one start/stop state per commit and Zene commits once a period,
+	// so edges queued between two periods go out one change at a time, in order:
+	// a stop and a start inside one period commit the stop now and the start the
+	// next period, instead of collapsing into the "playing" the session already
+	// says (and drops). Edges that do not change the state are passed over.
+	const std::uint64_t log = m_transportLog.load(std::memory_order_acquire);
+	const std::uint32_t count = edgeCount(log);
+	const EdgeScan scan = scanEdges(log, m_seenEdges, m_wasRolling);
+	EdgeStep step;
+	// Only start/stop sync sends an edge to Link: without it there is nothing to
+	// put in order, and the transport's state is all a period follows.
+	step.intermediate = m_startStopSync.load(std::memory_order_relaxed)
+		&& (scan.changes == 2 || (scan.changes == 1 && scan.state != rolling));
+	if (!step.intermediate)
+	{
+		// Nothing queued past what this period sees: commit the transport's state.
+		step.edged = count != m_seenEdges || rolling != m_wasRolling;
+		step.rolling = rolling;
+		m_seenEdges = count;
+		return step;
+	}
+	// The first change goes out now; the edges after it wait for the next period.
+	m_seenEdges = scan.changes == 2 ? scan.firstChange : count;
+	step.edged = true;
+	step.rolling = !m_wasRolling;
+	return step;
+}
+
+void LinkAudioFollower::publishQueuedEdge(bool playing, std::int64_t hostUs) noexcept
+{
+	const std::uint32_t next = m_queuedEchoCount.load(std::memory_order_relaxed);
+	m_queuedEchoes[next % QueuedEchoSlots].store(hostUs * 2 + (playing ? 1 : 0), std::memory_order_relaxed);
+	m_queuedEchoCount.store(next + 1u, std::memory_order_release);
+}
+
+bool LinkAudioFollower::queuedEcho(bool playing, std::int64_t startTimeUs) const
+{
+	// Link may carry a start/stop time through its session's beat grid and ghost
+	// time and back (Controller.hpp, mapStartStopStateFromSessionToClient), which
+	// rounds to whole microseconds at each step: a match is the same moment to
+	// within a few microseconds. Two periods' host times are a period (at least
+	// about a millisecond) apart, and a peer's edge does not land there by chance.
+	constexpr std::int64_t ToleranceUs = 10;
+	const std::uint32_t count = m_queuedEchoCount.load(std::memory_order_acquire);
+	const std::uint32_t filled = std::min<std::uint32_t>(count, QueuedEchoSlots);
+	for (std::uint32_t slot = 0; slot < filled; ++slot)
+	{
+		const std::int64_t entry = m_queuedEchoes[slot].load(std::memory_order_relaxed);
+		const bool same = ((entry & 1) != 0) == playing && std::llabs(entry / 2 - startTimeUs) <= ToleranceUs;
+		if (same) { return true; }
+	}
+	return false;
+}
+
+LinkPeriod LinkAudioFollower::holdForEdge(bool rolling) noexcept
+{
+	// This period announced a state the transport has already left again: the
+	// play head is not locked to that state's session. A song that plays again
+	// renders nothing and stays where it restarted, as it would have stood still
+	// while stopped, and the next period starts the lock from there.
+	m_lock.reset();
+	m_locked.store(false, std::memory_order_relaxed);
+	return rolling ? LinkPeriod::Hold : releaseRate();
 }
 
 LinkAudioFollower::PeriodClock LinkAudioFollower::clockFor(AbletonLinkSession& session) noexcept
