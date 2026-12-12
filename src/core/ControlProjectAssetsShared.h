@@ -103,6 +103,20 @@ void fillReference(const QDomElement& element, const AssetElement& spec, int ind
 //! Hashes a scanned reference, refusing files whose observed size exceeds \a byteCap.
 void hashReference(ProjectAssetReference* ref, qint64 byteCap);
 
+/*! The size bound one project document is held to: MaxProjectAssetDocumentBytes,
+ *  unless the TEST SEAM below lowers it so a few-hundred-byte fixture can sit on
+ *  the same boundary a 256 MiB project does.
+ *
+ *  The READ half measures the stored size and the bytes it inflates against it;
+ *  the WRITE half enforces it on what it is about to produce - expanded and, for
+ *  a .mmpz, as qCompress stores it - because a rewrite is pretty-printed and can
+ *  GROW a compact document past the cap it arrived under, a file these verbs
+ *  would then refuse to read back.
+ *
+ *  TEST SEAM (compiled only under LMMS_TESTING): ZENE_TEST_PROJECT_ASSET_DOCUMENT_BYTES
+ *  lowers the cap for one test scope. Read per call, never set by the product. */
+qint64 documentSizeCap();
+
 //! Reads .mmp (XML) or .mmpz (qCompress'd XML) into \a document. False with a
 //! typed error for a missing, unreadable, mis-inflated or unparseable file.
 bool readProjectDocument(const QString& projectPath, QDomDocument* document, QString* format,
