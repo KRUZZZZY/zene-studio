@@ -3300,6 +3300,7 @@ tests/src/core/RackTestSupport.h
 tests/src/core/RackZoneFeedRunTest.cpp
 tests/src/core/RackZoneRoutingTest.cpp
 tests/src/core/RackZonesTest.cpp
+tests/src/core/RackZonesTestSupport.h
 tests/src/core/RangeEditsTest.cpp
 tests/src/core/RealtimeMemoryTest.cpp
 tests/src/core/RealtimeSnapshotTest.cpp
