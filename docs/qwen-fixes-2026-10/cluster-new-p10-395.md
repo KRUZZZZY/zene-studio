@@ -93,7 +93,42 @@ thread in `loadKeymapFile`/`loadKeymapFromFile` before any table is built.
 
 ## Self-check
 
-To be completed against `submit_check.py` output before finishing.
+Answers to the ASK items from `submit_check.py` (`logs/submit-1.log`, RESULT:
+PASS), each with the evidence above:
+
+1. **The regression test FAILS with the product change reverted and PASSES
+   with it.** 4b pair on the final test source: with `fix.patch` reversed,
+   `test-6.log` EXIT=8 — both sentinel slots failed on
+   `getLastKey(): 0` vs expected 127 (core line 33-34, dialog line 97-98 of
+   that log); with the patch reapplied, `test-7.log` EXIT=0 (2/2 passed).
+2. **Deterministic, no wall-clock timing, sleeps or races.** The core slot
+   loads fixture files through `mts.load_keymap` and asserts the stored
+   `Keymap` synchronously. The dialog slot's seam is the `QTimer::singleShot`
+   armed before the Load click, which runs inside `QFileDialog`'s modal loop
+   (the `AafImportMenuTest` pattern): it names the file in the dialog's
+   `fileNameEdit` field and accepts it, and a second timer dismisses the
+   modal warning so the assertion — not a timeout — reports a failure. No
+   `qWait` and no elapsed-time assertion anywhere; the same slot passed in
+   `test-5`, `test-7`, `test-9` and both screenshot runs, producing a
+   byte-identical screenshot (same sha256 twice).
+3. **Fix at the cause and complete.** Both `.kbm` readers were changed and
+   only they: the core `keyFieldOf()` sentinel translation
+   (`SessionTuningScala.cpp:235,279-280`, before the first > last refusal)
+   and the dialog's `boundKeyOf()` (`MicrotunerConfig.cpp:67,613-614`).
+   `Keymap` storage was deliberately not changed — `getDegree()`
+   (`Keymap.cpp:102`) and `loadSettings()`'s clamp (`Keymap.cpp:175-176`)
+   keep the 0..127 contract, so a raw `-1` never reaches them. Middle/base
+   keys pass sentinel 0, identical to their old clamped `-1`; other negatives
+   keep the clamped path, so the malformed-field refusal slot still passes.
+4. **No collateral damage.** Only an exact `-1` last bound changes behaviour
+   (first `-1` already produced 0); saved projects still store 0/127 through
+   the unchanged `saveSettings()`, which older builds read as before. No new
+   limit or refusal was added — the one load that stops being refused
+   (`first=60, last=-1`) is the bug itself. The whole SessionTuning/Microtuner
+   family passes 4/4 (`test-9.log` EXIT=0).
+5. **Not ALREADY-FIXED / FALSE-POSITIVE:** the verdict is FIXED, evidenced in
+   the section above (pre-fix clamp at old `SessionTuningScala.cpp:232`,
+   RED runs showing `getLastKey() == 0`).
 
 ## Other findings
 
