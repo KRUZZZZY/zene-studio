@@ -118,12 +118,41 @@ void NotePlaybackTest::duplicateArticulationNamesAreRefusedCaseInsensitively() {
 	// Resaved unchanged as data (QJsonObject key order is the writer's, not the map's).
 	QCOMPARE(QJsonDocument::fromJson(saved.attribute(QStringLiteral("articulations")).toUtf8()).array(), legacy.toJson());
 	QCOMPARE(legacy.toJson(), QJsonDocument::fromJson(element.attribute(QStringLiteral("articulations")).toUtf8()).array());
-	// Still: a NEW map with the duplicate is refused by the command, and the legacy map stays put.
+	// Still: a NEW map (this track holds only "legato") with the duplicate is refused by the
+	// command, and the legacy map stays put.
 	QCOMPARE(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
 		{QStringLiteral("articulations"), QJsonArray{
 			QJsonObject{{QStringLiteral("name"), QStringLiteral("Legato")}},
 			QJsonObject{{QStringLiteral("name"), QStringLiteral("LEGATO")}}}}}).errorKind,
 		ControlErrorKind::InvalidArgs);
+	// Round 3 (provenance): on a track whose CURRENT map already holds the pair, an edit that
+	// keeps the same case-folded count grandfathers through (unrelated edits stay possible),
+	// while raising the count is refused with the map and the undo stack unchanged.
+	m_track->articulations().load(element);
+	const QJsonArray legacyMap = m_track->articulations().toJson();
+	ProjectJournal* journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	const int depthBefore = journal->undoDepth();
+	QJsonArray three = legacyMap;
+	QJsonObject moved = three.at(2).toObject();
+	moved.insert(QStringLiteral("value"), 91);  // same names, same count: an unrelated change
+	three.replace(2, moved);
+	const ControlResult grandfathered = run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
+		{QStringLiteral("articulations"), three}});
+	QVERIFY2(grandfathered.ok, qPrintable(grandfathered.errorMessage));
+	QCOMPARE(m_track->articulations().entries().size(), std::size_t{3});
+	QCOMPARE(m_track->articulations().entries().at(2).value, 91);
+	QCOMPARE(journal->undoDepth(), depthBefore + 1);  // one honest undo step
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(m_track->articulations().entries().at(2).value, 90);
+	const int depthAfterUndo = journal->undoDepth();
+	QJsonArray four = m_track->articulations().toJson();
+	four.append(QJsonObject{{QStringLiteral("name"), QStringLiteral("leGato")}});
+	const ControlResult refused = run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
+		{QStringLiteral("articulations"), four}});
+	QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(m_track->articulations().toJson(), legacyMap);
+	QCOMPARE(journal->undoDepth(), depthAfterUndo);
 	// Genuinely different names still load, and indexOf stays case-insensitive for the one it finds.
 	QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
 		{QStringLiteral("articulations"), QJsonArray{

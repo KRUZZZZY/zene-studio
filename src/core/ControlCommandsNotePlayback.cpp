@@ -190,21 +190,45 @@ void announceArticulationEdits(const QString& id, const std::vector<int>& clipId
 	}
 }
 
+//! How many entries of @a entries carry @a name, letters compared without case.
+int countNamed(const std::vector<Articulation>& entries, const QString& name)
+{
+	int count = 0;
+	for (const Articulation& entry : entries)
+	{
+		if (entry.name.compare(name, Qt::CaseInsensitive) == 0) { ++count; }
+	}
+	return count;
+}
+
 ControlResult articulationsSet(const QJsonObject& args)
 {
 	ControlResult error;
 	InstrumentTrack* track = instrumentTrack(args.value(QStringLiteral("track")).toString(), &error);
 	if (track == nullptr) { return error; }
+	const std::vector<Articulation> before = track->articulations().entries();
 	std::vector<Articulation> entries;
 	QString why;
-	if (!ArticulationMap::fromJson(args.value(QStringLiteral("articulations")).toArray(), &entries, &why)
+	// Parse structurally first, then the duplicate rule with provenance: one occurrence of a name
+	// is always allowed; further occurrences only up to what the track's CURRENT map already
+	// holds (a legacy pair grandfathers through unrelated edits). More than that - a newly
+	// introduced duplicate - is refused here, before anything is applied or journaled.
+	if (!ArticulationMap::fromJsonLenient(args.value(QStringLiteral("articulations")).toArray(), &entries, &why)
 		|| static_cast<int>(entries.size()) > NoteConditions::MaxArticulations)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, why.isEmpty() ? QStringLiteral("at most 64 articulations") : why);
 	}
+	for (const Articulation& entry : entries)
+	{
+		if (countNamed(entries, entry.name) > std::max(1, countNamed(before, entry.name)))
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("articulation \"%1\" duplicates the name of an earlier articulation "
+					"(names are not told apart by case)").arg(entry.name));
+		}
+	}
 	// 'from' (optional): where each new entry stood in the old map, so the notes follow their articulation.
 	std::vector<ArticulationNoteChange> moved;
-	const std::vector<Articulation> before = track->articulations().entries();
 	// The map as it stands BEFORE the edit: the before-state the reversibility record names.
 	const QJsonArray beforeMap = track->articulations().toJson();
 	if (args.contains(QStringLiteral("from")))
