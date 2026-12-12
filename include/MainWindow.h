@@ -31,6 +31,9 @@
 #include <QMainWindow>
 #include <QMdiArea>
 
+#include <algorithm>
+#include <limits>
+
 #include "ConfigManager.h"
 
 class QAction;
@@ -122,9 +125,20 @@ public:
 
 	static const int m_autoSaveShortTime = 10 * 1000; // 10s short loop
 
-	void autoSaveTimerReset( int msec = ConfigManager::inst()->
-					value( "ui", "saveinterval" ).toInt()
-						* 60 * 1000 )
+	//! The configured interval in minutes (ui/saveinterval), converted to milliseconds for QTimer.
+	//! Done in 64-bit (and clamped to what QTimer holds) so a huge configured value cannot
+	//! overflow int on the way: past INT_MAX/60000 minutes the product used to wrap negative
+	//! (or to a small positive) and arm the timer at the wrong period.
+	static int autoSaveIntervalMsec()
+	{
+		const qint64 minutes = ConfigManager::inst()->value( "ui", "saveinterval" ).toInt();
+		const qint64 msec = minutes * 60 * 1000;
+		return static_cast<int>(std::clamp(msec,
+			static_cast<qint64>(std::numeric_limits<int>::min()),
+			static_cast<qint64>(std::numeric_limits<int>::max())));
+	}
+
+	void autoSaveTimerReset( int msec = autoSaveIntervalMsec() )
 	{
 		if( msec < m_autoSaveShortTime ) // No 'saveinterval' in .zenestudio.xml
 		{
