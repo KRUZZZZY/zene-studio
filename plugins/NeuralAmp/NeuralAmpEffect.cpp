@@ -81,7 +81,9 @@ NeuralAmpEffect::NeuralAmpEffect(Model* parent,
 	const QByteArray envPath = qgetenv("LMMS_NAM_MODEL");
 	if (!envPath.isEmpty())
 	{
-		setModelPath(QString::fromLocal8Bit(envPath));
+		// Record the default in the controls as well as start the load: modelPath() and project saving
+		// read the controls, so a path kept only as a load request leaves both empty.
+		m_controls.setModelPath(QString::fromLocal8Bit(envPath));
 	}
 	else
 	{
