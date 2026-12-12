@@ -40,6 +40,12 @@ in this lane.
 
 ## The real finding: the capture path is ALSA-only
 
+> **Superseded 2026-11-04 (Q050-336):** this section and "Still open" below record what was true on
+> 2026-09-28. R2.3 (2026-09-29) moved the publisher to `AudioDevice::publishCaptured` and wired JACK, SDL and
+> PortAudio into it, so the capture path is no longer ALSA-only and the modern recorder is fed on all four
+> backends. The two bounds above still hold: **128 capture channels** and **64 record routes**. JACK's capture
+> is proven against a live `jackd -d dummy` by `ControlJackCapture`.
+
 `publishCaptured()` exists in exactly one place — `src/core/audio/AudioAlsa.cpp:545`, called only
 from the ALSA capture thread (`:632`). `AudioInputPath`, the wide-input stage and the record routes
 are all fed from there and nowhere else. JACK registers genuine multichannel input ports

@@ -10523,6 +10523,23 @@ if(PYTHON3_EXECUTABLE)
 			--self-test)
 endif()
 
+# Q050-336 (docs lane): the capture docs must agree with AudioAlsa and the record commands. The
+# ALSA backend HAS a capture thread (openCapture/captureLoop, snd_pcm_readi, publishCaptured into
+# AudioInputPath), the bounds are AudioInputPath::MaxChannels (128 capture channels) and
+# MultiTrackRecorder::MaxRoutes (64 record routes), and JACK's capture is stated separately. The
+# gate reads those code constants, the record.input_set/arm_track/input_get_state sources and the
+# pages, so a moved constant or a reverted sentence fails. AlsaCaptureDocsSelfTest is the gate's
+# own red/green control: the old claim back, the sentence or command dropped, a bound drifted,
+# the JACK case merged, the dated correction removed, or a code anchor renamed each fail it.
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME AlsaCaptureDocs
+		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/alsa-capture-docs-agree.py
+			--root ${CMAKE_SOURCE_DIR})
+	add_test(NAME AlsaCaptureDocsSelfTest
+		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/alsa-capture-docs-agree.py
+			--self-test)
+endif()
+
 # 0.5.0 F1 (MX-040/041/036/061): hardware outputs, interface channels, cue mixes and the hardware
 # insert ping driven end to end on a 4-output Dummy whose loopback carries outputs 3/4.
 if(PYTHON3_EXECUTABLE)

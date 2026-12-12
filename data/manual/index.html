@@ -721,6 +721,22 @@ instrument's window captures a bounded take (click again to stop, or let it reac
 so the waveform and, for SlicerT, the slices are ready to play. The take is a WAV in Recordings; one undo
 puts the sampler's previous sample back. Agents use record.sampler_capture, record.sampler_capture_stop,
 record.sampler_capture_status and record.sampler_capture_land for the same take.</p>
+<p><b>Where an audio track's input comes from, and how many inputs there are.</b> The Record menu picks which
+channel of the open input device a track records (or the master, or a mixer channel, through
+<code>record.route_source</code>). On Linux the ALSA backend captures through a capture thread of its own - a
+second device handle read with <code>snd_pcm_readi</code> and published into the engine's input path - and the JACK
+backend feeds that same input path from its process callback, one port per captured channel; the two are separate
+paths with separate setup. The device, the channel count and the two channels the stereo engine bus carries are the
+<code>audioinput</code> keys: <code>record.input_set</code> writes them (the change takes effect at the next start,
+and the reply says <code>restart_required</code>), and <code>record.input_get_state</code> reports what the device
+actually granted - <code>capture_capable</code>, <code>capture_open</code>, <code>capture_reason</code>, the
+channels and rate, and the staged and dropped frame counters - so a silent take can be traced to the device rather
+than guessed at. The bounds are the engine's own: <b>128 capture channels</b> and <b>64 simultaneous record
+routes</b>; a larger count is refused by <code>record.input_set</code> and a route number at or above the capacity
+is refused by <code>record.arm_track</code>, with a typed error rather than a silent clamp. SDL and PortAudio also
+capture their own input device; OSS, sndio and PulseAudio have no capture path. On JACK the device's real latency is
+reported, so a take is compensated by it; on ALSA, PulseAudio, PortAudio and SDL the device term reads 0, so a take
+can land late by the device's own buffering.</p>
 <p>Recording while a loop plays: every pass is its own take lane in every record mode, so no Split into Loop Passes is needed. Record Mode decides which takes are heard. <b>Overdub</b> keeps the earlier passes audible (the track's Play all takes switches on); <b>Replace</b> and <b>Keep History</b> leave only the newest pass audible, and an earlier pass can be chosen again from the take list or with <code>comp.take_select</code>. The take-lanes panel's take list and <code>comp.get_state</code> (<code>take_groups[].takes[].audible</code>) show which takes are heard. Play all takes can be switched either way afterwards with <code>comp.play_all_takes</code>.</p>
 <p>SlicerT's window has a per-slice bar between the waveform and the sample name. Slice picks one playable slice
 (slice 0 plays on the key above the base note; the base note still plays the whole sample) and the waveform shades it.
