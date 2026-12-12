@@ -90,9 +90,17 @@ the pre-overwrite bytes. Deterministic: no clock, sleep, thread or device depend
 - "Collateral?" Fresh-add behaviour unchanged (still advertises `preset_remove`). No schema,
   file-format or command changes. The pre-existing `ControlChainPresetTest` chain-slot failure in
   this environment is unrelated and also occurs with the fix reverted (test-4.log).
-- "Gates?" feature_check.py RESULT: PASS, EXIT=0 (gate-1.log). submit_check run after commit;
-  any FAIL it reports is addressed in this section's follow-up or is the documented pre-existing
-  chain failure / gate environment issue, with evidence above.
+- "Gates?" feature_check.py RESULT: PASS, EXIT=0 (gate-1.log). submit_check.py (submit-1.log)
+  EXIT=0, RESULT: PASS - submit, no FAILs.
+- "Sibling commands in the changed file?" ControlCommandsExportPresets.cpp registers
+  export.preset_list (read-only; unchanged), export.preset_add (fixed here), export.preset_apply
+  (advertises itself with the previous name/settings — replayable and correct; unchanged),
+  export.preset_remove (advertises export.preset_add with the removed document's values plus a
+  note — genuinely replayable; unchanged). export.get_settings, export.set_dither,
+  export.set_loudness_report and export.set_src_quality live in other files and are not touched
+  by this change; none writes a preset document, so none shares the overwritten-bytes pattern
+  fixed here. The chain.save sibling (ControlCommandsChain.cpp) already branches the same way
+  (commit 975864ac1d) and was used as the model.
 
 ## Other findings
 
