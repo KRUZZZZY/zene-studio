@@ -35,6 +35,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <limits>
+
 #include <QJsonObject>
 
 #include "ControlEdit.h"
@@ -57,14 +59,17 @@ namespace
 //! The zone a set of args describes. The ranges default to the whole space, so
 //! a caller that states only keys gets a key zone and one that states only
 //! velocities gets a velocity zone - the two are one object (see RackZones.h).
-RackZone zoneFromArgs(const QJsonObject& args)
+//! 'chain' is NOT read here: toInt() answers 0 for an out-of-int wire number,
+//! and 0 is a real chain of every rack, so the handler reads it exactly through
+//! chainArg() and passes it in.
+RackZone zoneFromArgs(const QJsonObject& args, int chain)
 {
 	RackZone zone;
 	zone.lowKey = args.value(QStringLiteral("low_key")).toInt(RackZoneMinKey);
 	zone.highKey = args.value(QStringLiteral("high_key")).toInt(RackZoneMaxKey);
 	zone.lowVelocity = args.value(QStringLiteral("low_velocity")).toInt(RackZoneMinVelocity);
 	zone.highVelocity = args.value(QStringLiteral("high_velocity")).toInt(RackZoneMaxVelocity);
-	zone.chain = args.value(QStringLiteral("chain")).toInt(0);
+	zone.chain = chain;
 	zone.sample = args.value(QStringLiteral("sample")).toString();
 	return zone;
 }
@@ -118,7 +123,8 @@ void registerZoneAdd(ControlRegistry& registry)
 		{QStringLiteral("high_key"), integerProperty(RackZoneMinKey, RackZoneMaxKey)},
 		{QStringLiteral("low_velocity"), integerProperty(RackZoneMinVelocity, RackZoneMaxVelocity)},
 		{QStringLiteral("high_velocity"), integerProperty(RackZoneMinVelocity, RackZoneMaxVelocity)},
-		{QStringLiteral("chain"), integerProperty()},
+		{QStringLiteral("chain"), integerProperty(std::numeric_limits<int>::lowest(),
+			std::numeric_limits<int>::max())},
 		{QStringLiteral("sample"), stringProperty()},
 	}, {QStringLiteral("channel"), QStringLiteral("chain")});
 	cmd.resultSchema = objectSchema({
@@ -134,7 +140,16 @@ void registerZoneAdd(ControlRegistry& registry)
 			&error);
 		if (channel == nullptr) { return error; }
 		Rack& rack = channel->m_rack;
-		const RackZone zone = zoneFromArgs(args);
+		// 'chain' as the caller named it: an index outside the int range is a
+		// refusal, never a silent narrowing onto chain 0 (rack.remove_chain and
+		// rack.set_selected read theirs the same way).
+		int chain = 0;
+		if (!chainArg(args, chain))
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("'chain' must fit the supported integer range"));
+		}
+		const RackZone zone = zoneFromArgs(args, chain);
 		if (!isValidRackZone(zone, rack.chainCount())) { return zoneRefusal(zone, rack.chainCount()); }
 
 		const QString channelIdText = channelIdOf(channel);
