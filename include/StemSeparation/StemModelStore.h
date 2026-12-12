@@ -79,8 +79,12 @@ public:
 	// (an explicit path is the operator's, never overwritten) and offline mode
 	// is off. fetchDefaultModelIfMissing(): true at once when the model is
 	// present, otherwise download()s the default spec into defaultModelDir(),
-	// reporting progress in [0, 1]. Blocking: call it from a worker thread
-	// (StemJobManager::setModelProvisioner is the intended caller).
+	// reporting progress in [0, 1]; with LMMS_STEM_MODEL set it refuses instead
+	// and names that path in `error` - a download lands in defaultModelDir()
+	// while defaultModelPath() stays the operator's, so a fetch there could only
+	// report success for a model the separation still cannot find. Blocking:
+	// call it from a worker thread (StemJobManager::setModelProvisioner is the
+	// intended caller).
 	static bool canFetchDefaultModel();
 	static bool fetchDefaultModelIfMissing(const std::atomic<bool>& cancel,
 		const std::function<void(float)>& progress, QString* error);
