@@ -144,6 +144,21 @@ private slots:
 		}
 	}
 
+	//! Cluster new-p16-182: fittedValue() does not clamp NaN (std::clamp passes it through), so a
+	//! NaN denominator can sit in the model - as the numerator test above already allows for
+	//! getNumerator. The denominator divides in ticksPerBar(sig), so it reads as one, exactly
+	//! like the numerator, instead of through an undefined float-to-int conversion.
+	void aNonFiniteDenominatorIsReadAsOne()
+	{
+		MeterModel meter(nullptr);
+		meter.denominatorModel().setValue(std::numeric_limits<float>::quiet_NaN());
+		QCOMPARE(meter.getDenominator(), 1);
+		const TimeSig sig(meter);
+		QVERIFY(TimePos::ticksPerBar(sig) >= 6);
+		meter.denominatorModel().setValue(std::numeric_limits<float>::infinity());
+		QCOMPARE(meter.getDenominator(), 32);
+	}
+
 	//! Cluster new-p15-273: replacing a controller connection gives up the old
 	//! one - disconnected and disposed of, not left alive driving the model -
 	//! and a connection that dies later must not clear the connection that

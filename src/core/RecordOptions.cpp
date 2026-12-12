@@ -221,7 +221,13 @@ tick_t beginPass(Song* song)
 	const int bars = o.countInBars + o.preRollBars;
 	if (bars == 0) { return -1; }
 	const tick_t start = song->getPlayPos(Song::PlayMode::Song).getTicks();
-	const tick_t back = std::max<tick_t>(0, start - static_cast<tick_t>(bars) * song->ticksPerBar());
+	// The product meter clamps ticksPerBar to 6144 and bars to 12, but a tick-extreme play
+	// position can still set the subtraction past the tick range - the arithmetic runs wide
+	// and the seek-back clamps into [0, start], so it never wraps (cluster new-p16-182).
+	const std::int64_t wanted = static_cast<std::int64_t>(start)
+		- static_cast<std::int64_t>(bars) * song->ticksPerBar();
+	const tick_t back = wanted <= 0 ? tick_t{0}
+		: static_cast<tick_t>(std::min<std::int64_t>(wanted, start));
 	// Captured from the play position on: the punch gate opens there, unless a region is armed.
 	if (!song->getTimeline(Song::PlayMode::Song).punchArmed())
 	{
@@ -229,8 +235,14 @@ tick_t beginPass(Song* song)
 		s_gateOpened = true;
 	}
 	s_countInFrom.store(back, std::memory_order_relaxed);
-	s_countInUntil.store(o.countInBars > 0 ? std::min(start, back + static_cast<tick_t>(o.countInBars) * song->ticksPerBar()) : -1,
-		std::memory_order_relaxed);
+	if (o.countInBars > 0)
+	{
+		const std::int64_t until = static_cast<std::int64_t>(back)
+			+ static_cast<std::int64_t>(o.countInBars) * song->ticksPerBar();
+		s_countInUntil.store(static_cast<tick_t>(std::min<std::int64_t>(until, start)),
+			std::memory_order_relaxed);
+	}
+	else { s_countInUntil.store(-1, std::memory_order_relaxed); }
 	song->setPlayPos(back, Song::PlayMode::Song);
 	return start;
 }
