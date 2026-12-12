@@ -88,3 +88,43 @@ channel was allocated. GREEN (test-2.log, test-6.log): pass.
 ## Other findings
 
 None.
+
+## Self-check
+
+- The regression test FAILS with the product change reverted and PASSES
+  with it (exit codes): step 4b — `git diff -- src/core/Mixer.cpp >
+  logs/fix.patch && git apply -R logs/fix.patch` EXIT=0, rebuild
+  (build-5.log) EXIT=0, `ctest -R MixerRoutingBackwardCompatTest`
+  (test-5.log) EXIT=8 with `Actual (mixer->numChannels()): 3 /
+  Expected: 2`; then `git apply logs/fix.patch` EXIT=0, rebuild
+  (build-6.log) EXIT=0, same ctest (test-6.log) EXIT=0. The initial
+  RED/GREEN pair is test-1.log EXIT=8 / test-2.log EXIT=0.
+- Deterministic, no timing/sleeps/races: the test loads fixed XML
+  strings through `Mixer::loadSettings` and compares channel counts,
+  route receivers and collected load errors. No timestamps, sleeps,
+  threads or wall clock are involved; the seam is the existing
+  `RefusedIndexCase` fixture table in
+  `tests/src/core/MixerRoutingBackwardCompatTest.cpp:95-122`.
+- Fix at the cause, complete: both bound sites changed
+  (`isSupportedProjectMixerIndex` `src/core/Mixer.cpp:128` and
+  `parseProjectChannelIndex` `:146`), the error-range message updated
+  to match (`:2980-2984`), and every caller checked — bus pre-pass
+  (`:3003`), channel `num` (`:3039`), `<send>` (`:3121`),
+  `<sidechain-send>` (`:3167`), VCA `<member>` (`:3294`) all route
+  through those two functions; `allocateChannelsTo` (`:2947`) is the
+  only other consumer and already delegates to
+  `isSupportedProjectMixerIndex`. A search for `describedChannels` in
+  `Mixer.cpp` shows no remaining `<=`/`>` bound.
+- No collateral damage: app-saved projects write contiguous indices
+  `0..size-1` (`Mixer.cpp:2778-2804`), inside the corrected bound;
+  the 513-channel round-trip, legacy Phase C fixture, Phase D
+  round-trip, `ControlVcaCommandsTest` (test-3.log EXIT=0) and
+  `MixerBusFreezeTest` (test-4.log EXIT=0) all still pass. The only
+  behaviour change outside the bug paths is the degenerate
+  `describedChannels == 0` VCA-member reporting noted above, which no
+  app-saved project can contain. No product header changed, no new
+  control command, nothing added to the audio thread (comparison-only
+  change on the load path).
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable — verdict
+  is FIXED; the bug was reproduced RED before the fix (test-1.log:
+  `numChannels()` 3 vs expected 2 for a file describing 2 channels).
