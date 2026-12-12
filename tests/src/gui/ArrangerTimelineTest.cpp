@@ -451,6 +451,7 @@ private:
 #include "ArrangerTimelineTestParts2.h"
 #include "ArrangerTimelineTestParts3.h"
 #include "ArrangerTimelineTestParts4.h"
+#include "ArrangerTimelineTestParts5.h"
 
 QTEST_MAIN(ArrangerTimelineTest)
 #include "ArrangerTimelineTest.moc"

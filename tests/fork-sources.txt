@@ -4460,3 +4460,8 @@ docs/qwen-fixes-2026-10/cluster-new-p9-238.md
 # Q050-336 (R-recording-62): the capture docs must agree with AudioAlsa's capture thread and the
 # record commands' bounds - a docs gate that reads the code constants and the record.* sources.
 tests/alsa-capture-docs-agree.py
+
+# Train repair: arranger zoom boundary fixture split without changing its assertions.
+tests/src/gui/ArrangerTimelineTestParts5.h
+# Train 69: evidence for the arranger fixture split.
+docs/qwen-fixes-2026-10/train-69-arranger-file-length.md
