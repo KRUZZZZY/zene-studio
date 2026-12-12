@@ -261,6 +261,60 @@ answered with the evidence of this session.
   so it stays as the defensive second line, and the same-rate replacement path it cannot see is
   covered by the swap tests instead.
 
+## Round 4: re-verification of the round-3 fix on this tree
+
+Round 3's checkpoint was confirmed in code on this branch, then re-proved from scratch in
+round 4 (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/Q050-306-port.r4/logs`):
+
+| Phase | Exact command | Exit | Log |
+|---|---|---:|---|
+| Baseline build (branch tip `88113c7dff`) | `cmake --build build --target HardwareIoTest -j4` | 0 | `build-1-baseline.log` |
+| **Baseline (with fix)** | `ctest -R '^HardwareIoTest$' --output-on-failure` (from `build/tests`) | **0** | `test-1-baseline-green.log` (1/1 passed) |
+| 4b: save the swap-cancel patch | `git diff 34b5e30a24..25c117cc8e -- include/Mixer.h src/core/Mixer.cpp > .../logs/fix-mixer-swap.patch` | 0 | `fix-mixer-swap.patch`, 51 lines |
+| 4b: reverse it | `git apply -R .../logs/fix-mixer-swap.patch` | 0 | — |
+| 4b: rebuild without it | `cmake --build build --target HardwareIoTest -j4` | 0 | `build-2-red.log` |
+| **4b RED** | `ctest -R '^HardwareIoTest$' --output-on-failure` | **8** | `test-2-red.log` |
+| 4b: restore it | `git apply .../logs/fix-mixer-swap.patch` | 0 | — |
+| 4b: rebuild with it | `cmake --build build --target zene HardwareIoTest GranularPitchShifterRealtimeTest HardwareOutputBusTest MixerInsertLatencyTest -j4` | 0 | `build-3-green.log` |
+| **4b GREEN (family)** | `ctest -R '^(HardwareIoTest\|HardwareOutputBusTest\|MixerInsertLatencyTest\|GranularPitchShifterRealtimeTest)$' --output-on-failure` | **0** | `test-3-green-family.log` (4/4) |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` (all 8 PASS) |
+| Pre-submit | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> Q050-306-port` | 0 | `submit-1.log` (RESULT: PASS; 4 WARN, 8 ASK) |
+
+Round-4 RED verbatim (`test-2-red.log`) - the rate guard alone is present, only the swap
+cancel is reverted:
+
+```
+FAIL!  : HardwareIoTest::aDeviceReplacementCancelsARequestedPing() 'insert.pingState() == HardwareInsert::PingState::Idle' returned FALSE. (a ping requested before the device was replaced survived the swap)
+   Loc: [../../tests/src/core/HardwareIoTestParts2.h(346)]
+FAIL!  : HardwareIoTest::aDeviceReplacementCancelsAWaitingPing() 'insert.pingState() == HardwareInsert::PingState::Idle' returned FALSE. (a ping already waiting for its answer survived the swap)
+   Loc: [../../tests/src/core/HardwareIoTestParts2.h(381)]
+Totals: 41 passed, 2 failed, 0 skipped
+```
+
+Checkpoint audit on this tree:
+
+* `Mixer::cancelPendingHardwareInsertPings()` iterates `m_mixerChannels` calling each insert's
+  `cancelPing()` (`src/core/Mixer.cpp:1089-1098`); connected once in `Mixer::Mixer()`
+  (`:1081-1085`) to `AudioEngine::sampleRateChanged` with `Qt::DirectConnection`. Both swap paths
+  stop the device before emitting (`src/core/AudioEngine.cpp:1424` before `:1429`;
+  `:1452` before `:1456`) and restart after (`:1431`, `:1458`); `initDevices()` emits at `:814`
+  with no ping possible yet (the mixer is constructed before it, `src/core/Engine.cpp:74-86`).
+  `ProjectRenderer::startProcessing()` calls `setAudioDevice` on the GUI thread
+  (`src/core/ProjectRenderer.cpp:265-268`), so the direct call lands synchronously.
+* The rate guard in `process()` is untouched (`src/core/HardwareInsert.cpp:238-244`).
+* The shared double is at `tests/src/core/FixedRateAudioDevice.h:39`, used by both tests; the
+  `DeviceReplacement` RAII guard (`tests/src/core/HardwareIoTest.cpp:152-172`) calls
+  `storeAudioDevice()`/`setAudioDevice(new FixedRateAudioDevice(engine, engine->outputSampleRate()), false)`
+  and restores in its destructor, so the shared engine returns to its original device even on an
+  early `QVERIFY` return.
+* The rate test uses the public `requestPingAt()` (`tests/src/core/HardwareIoTestParts2.h:299`,
+  `include/HardwareInsert.h:117`); no test writes `m_pingSampleRate` (that member appears only in
+  the product header/source).
+* `git status --porcelain` is empty and there is no untracked `Testing/` in the worktree root
+  (only the build tree's own `build/Testing`). The tree is byte-identical to the round-3 tip
+  `88113c7dff`: round 3's commits already carry the fix, so round 4 adds only this section and
+  the r4 proof manifest - no product change was needed.
+
 ## Other findings (not fixed here)
 
 * The ping word still has no generation counter, so a `request -> cancel -> request` cycle returns
