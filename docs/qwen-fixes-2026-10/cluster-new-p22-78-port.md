@@ -38,6 +38,18 @@ No product change was made in this job.
   `length == MaxSongLength`. Its sibling for the MIDI path is
   `tests/src/core/RetroMidiCaptureCommandsTest.cpp:753-796`,
   `aWindowStampedPastTheTimelineClampsItsLengthInsteadOfWrapping`.
+- Round 3 (sent-back resubmission; product code left unchanged) added one new slot
+  covering the edge the earlier test did not: `tests/src/core/RecordingPassTest.cpp:459-488`,
+  `aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength`. Here the
+  window itself is tiny (one note at ticks 0..48, flushed by `capture.ring().capacity()`
+  controller events at tick 0), but the published capture edge is held at
+  `std::numeric_limits<tick_t>::max()` via an RAII `qScopeGuard` for the duration of
+  the `session.capture_to_slot` call (`:473-476`), and the slot asserts the reply
+  `length == MaxSongLength`, that the cell points at the new pattern
+  (`numOfPatterns() + 1`, `patternId()`), and that one `control.undo` restores the
+  empty slot. With the pre-fix 32-bit line temporarily restored it fails with
+  length `-2147483584` (EXIT 1, twice); with the shipped 64-bit computation it
+  passes (EXIT 0) — see the commands table.
 
 ### Residual overflow paths checked and found safe
 
@@ -60,39 +72,57 @@ No product change was made in this job.
 
 ## Commands and exit codes
 
-`LOGS` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-78-port.r2/logs`;
-worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-78-port`
-(tests from `build/tests`).
+`LOGS` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-78-port.r3/logs` (the
+round-2 evidence in `new-p22-78-port.r2/logs` is unchanged); worktree
+`/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-78-port`
+(tests from `build/tests`). Round 2 row (ancestry of `87d08f66a2` verified there,
+EXIT 0) is not re-run; round 3 adds the new slot and a RED/GREEN proof against the
+restored pre-fix line.
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| ancestry | `git merge-base --is-ancestor 87d08f66a2 HEAD` | 0 |
-| HEAD | `git rev-parse HEAD` → `be86a89e2f23dfaeef6f3a974ab828d89844673f` | 0 |
-| build both test binaries | `cmake --build build --target RecordingPassTest RetroMidiCaptureCommandsTest -j4 > LOGS/build-1.log 2>&1` | 0 |
-| ctest family | `cd build/tests && ctest -R '^(RecordingPassTest\|RetroMidiCaptureCommandsTest)$' --output-on-failure > LOGS/test-1.log 2>&1` | 0 (2/2 passed) |
-| single regression test | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aWindowStampedPastTheTimelineClampsItsPatternLength > LOGS/test-single-1.log 2>&1` | 0 (`PASS : RecordingPassTest::aWindowStampedPastTheTimelineClampsItsPatternLength()`, 3 passed / 0 failed) |
+| build (new slot on shipped product) | `cmake --build build --target RecordingPassTest -j4 > LOGS/build-1.log 2>&1` | 0 |
+| GREEN (new slot, shipped 64-bit code) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-green-1.log 2>&1` | 0 (`PASS`, 3 passed / 0 failed) |
+| save revert patch | `git diff -- src/core/ControlCommandsSessionCapture.cpp > LOGS/revert.patch` | 0 |
+| RED build (pre-fix 32-bit line restored) | `cmake --build build --target RecordingPassTest zene -j4 > LOGS/build-red-1.log 2>&1` | 0 |
+| RED run 1 (pre-fix line) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-red-1.log 2>&1` | 1 |
+| RED run 2 (pre-fix line) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-red-2.log 2>&1` | 1 (`FAIL! … length … -2147483584 … Expected … 1919808 … RecordingPassTest.cpp(481)`) |
+| restore shipped code | `git apply -R LOGS/revert.patch` | 0 (`git diff` empty afterwards) |
+| GREEN build (restored) | `cmake --build build --target RecordingPassTest zene -j4 > LOGS/build-green-2.log 2>&1` | 0 |
+| GREEN ctest family (restored) | `cd build/tests && ctest -R '^RecordingPassTest$' --output-on-failure > LOGS/test-family-1.log 2>&1` | 0 (`1/1 Test #309: RecordingPassTest … Passed`) |
+| GREEN single (restored) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-green-2.log 2>&1` | 0 |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOGS/gates-1.log 2>&1` | 0 (all 8 rows PASS, `RESULT: PASS`) |
-| status | `git status --short` (clean) | 0 |
 
-No RED/GREEN cycle was run: there is no product change to revert (step 4b needs a
-product diff; the new-p16-11 report,
-`docs/qwen-fixes-2026-10/cluster-new-p16-11.md`, recorded the revert-fail/pass proof
-for this exact computation when it landed: with the fix reverted the session path
-gave length `-2147483584`).
+The RED step is the procedure's 4b proof adapted to an already-fixed branch: the
+"fix" already landed inside `87d08f66a2`, so the saved patch is the inverse of the
+shipped code (restoring the exact pre-fix lines
+`const tick_t span = std::max(end, c->captureEnd) - c->start;` /
+`c->length = bars > 0 ? bars * bar : (span / bar + 1) * bar;` from
+`87d08f66a2^:src/core/ControlCommandsSessionCapture.cpp`), and applying it in
+reverse restores the branch to a byte-clean product tree (`git diff --stat` shows
+only the new test slot). No product bytes differ from the shipped tree in the
+committed state.
 
 ## Self-check
 
 - **Decision with evidence**: ALREADY-FIXED, citing
   `src/core/ControlCommandsSessionCapture.cpp:136-141` (64-bit span and rounding,
-  `MaxSongLength` cap), commit `87d08f66a2` (ancestor of HEAD, verified by
-  `git merge-base --is-ancestor` EXIT 0), and the passing regression test
-  `RecordingPassTest::aWindowStampedPastTheTimelineClampsItsPatternLength`
-  (ctest EXIT 0 in `LOGS/test-1.log`; direct run EXIT 0 in `LOGS/test-single-1.log`).
-- **Regression test**: the existing on-branch test above is deterministic (injected
-  ticks 0 and `INT32_MAX - 16`, injected capture edge via `publishTick(0)`, no
-  sleeps, threads or wall-clock). It asserts the reply `length` equals
-  `MaxSongLength`, which the pre-fix 32-bit computation violated (negative length;
-  see the new-p16-11 report). Both test families pass on this branch (2/2, EXIT 0).
+  `MaxSongLength` cap), commit `87d08f66a2` (ancestor of HEAD), and the passing
+  regression tests `RecordingPassTest::aWindowStampedPastTheTimelineClampsItsPatternLength`
+  (event-side edge, round 2) and
+  `RecordingPassTest::aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength`
+  (capture-edge side, round 3; `tests/src/core/RecordingPassTest.cpp:459-488`).
+- **Regression test FAILS without the fix and PASSES with it**: with the pre-fix
+  32-bit line restored, the round-3 slot fails twice (EXIT 1; `LOGS/test-red-1.log`,
+  `test-red-2.log`: actual length `-2147483584`, expected `1919808`). With the shipped
+  64-bit computation it passes (EXIT 0; `LOGS/test-green-1.log`, `test-green-2.log`,
+  and the full `RecordingPassTest` family green, `LOGS/test-family-1.log`).
+- **Deterministic**: the seam is the public producer `RetroMidiCapture::capture(event, tick)`
+  with fixed ticks (0 and 48), plus `RetroMidiCapture::publishTick(std::numeric_limits<tick_t>::max())`
+  held by an RAII `qScopeGuard` that restores the previous edge on every exit path —
+  the same pattern this file already uses for the meter (line 374). No wall-clock
+  time, sleeps, threads or races; the same RED value reproduced on two consecutive
+  runs.
 - **Cause, callers and siblings**: the landed fix changed the cause in place; the
   callers are the two command handlers (`midi.retro_capture_to_clip` at
   `src/core/ControlCommandsMidi.cpp:458` and `session.capture_to_slot` at
@@ -100,13 +130,15 @@ gave length `-2147483584`).
   agree (64-bit, capped at `MaxSongLength`). The explicit caller-supplied paths
   (`bars` 1..64, `length` 1..`MaxSongLength`) were re-checked for overflow above and
   cannot wrap given the schema bounds and the meter clamp (1..32).
-- **No collateral damage**: no product code, serialization, project loading or undo
-  shape changed in this job (only this report was added). The `MaxSongLength` cap
-  only replaces values that were wrapped/negative or above the command's own
-  published reply bound.
+- **No collateral damage**: product code is byte-identical to the shipped tree
+  (`git diff --stat` shows only the new test slot; the temporary revert was fully
+  reversed). No serialization, project loading or undo shape changed. The
+  `MaxSongLength` cap only replaces values that were wrapped/negative or above the
+  command's own published reply bound.
 - **Realtime / undo / commands**: nothing changed; the computation lives in a
   UI-thread control handler. No control command added or renamed, so the
-  `commands_snapshot.json` canary is untouched.
+  `commands_snapshot.json` canary is untouched. The new test only drives the public
+  command surface and the capture seam from the test thread.
 - **Gates**: `feature_check.py` EXIT 0, all rows PASS (`LOGS/gates-1.log`).
 
 ## Other findings
