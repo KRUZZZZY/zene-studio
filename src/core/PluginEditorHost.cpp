@@ -130,7 +130,10 @@ void PluginEditorHost::fire(int fd, unsigned flag)
 
 bool PluginEditorHost::registerTimer(std::uint32_t periodMs, TimerCallback callback, std::uint32_t* id)
 {
-	if (!callback || id == nullptr) { return false; }
+	// A period past Qt's signed interval would reach QTimer negative, and Qt runs a negative one as
+	// no timer at all (6.10 and later: a warning and a 1 ms timer). Refuse it: a timer that never
+	// runs at the period asked for is not the timer the plugin registered.
+	if (!callback || id == nullptr || periodMs > MaxTimerPeriodMs) { return false; }
 	const std::uint32_t timerId = m_nextTimerId++;
 	auto entry = std::make_unique<TimerEntry>();
 	entry->callback = std::move(callback);

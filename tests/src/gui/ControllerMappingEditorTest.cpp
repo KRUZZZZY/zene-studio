@@ -33,6 +33,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDir>
 #include <QFile>
 #include <QMenu>
 #include <QPushButton>
@@ -180,6 +181,7 @@ private slots:
 
 	void theScriptMenuStartsReadsAndStopsAScript()
 	{
+		// The form is driven with a path relative to the entry working directory, as the sweep enters it.
 		const QString path = m_dir.filePath(QStringLiteral("menu.lua"));
 		QFile file(path);
 		QVERIFY(file.open(QIODevice::WriteOnly));
@@ -195,12 +197,15 @@ private slots:
 		QVERIFY(start != nullptr && state != nullptr && stop != nullptr);
 		QCOMPARE(start->property("controlCommand").toString(), QStringLiteral("controller.script_start"));
 
+		const QString previous = QDir::currentPath();
+		QVERIFY(QDir::setCurrent(m_dir.path()));
 		start->trigger();
 		CommandForm* form = nullptr;
 		QTRY_VERIFY_WITH_TIMEOUT((form = visible<CommandForm>()) != nullptr, 3000);
 		QVERIFY(form->setField(QStringLiteral("name"), QStringLiteral("menu")));
-		QVERIFY(form->setField(QStringLiteral("path"), path));
+		QVERIFY(form->setField(QStringLiteral("path"), QStringLiteral("menu.lua")));
 		clickRun(form);
+		QVERIFY(QDir::setCurrent(previous));
 		QTRY_VERIFY_WITH_TIMEOUT(ControllerScript::find(QStringLiteral("menu")) != nullptr, 3000);
 		form->close();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

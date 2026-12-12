@@ -28,6 +28,8 @@
 
 
 #include <QMutex>
+#include <atomic>
+#include <cstdint>
 
 #include "AudioPlugin.h"
 #include "InstrumentView.h"
@@ -115,6 +117,15 @@ private:
 	void processUnlock() override;
 
 	void closePlugin();
+	//! Drops the queued MIDI and the cuts owed for refused events. The caller holds m_pluginMutex.
+	void discardPendingMidi();
+	//! The single producer entry of the MIDI hand-off: drops the event unless a plug-in is published. Realtime-safe.
+	void produceMidi(const HandoffMidiEvent& event);
+	//! GUI thread: stops the producers, waits for the ones in flight, then discards pending MIDI. The caller holds
+	//! m_pluginMutex.
+	void closeMidiGate();
+	//! The caller holds m_pluginMutex and the plug-in is loaded: discards pending MIDI (backstop), opens the gate.
+	void publishLoadedPlugin();
 
 
 	VstPlugin * m_plugin;
@@ -126,6 +137,10 @@ private:
 	MidiHandoffQueue<256> m_midiHandoff;
 	//! Channels whose events the full queue refused; sent all-notes-off once the queue has drained.
 	MidiChannelOverflow m_midiOverflow;
+	//! Open only while a successfully loaded plug-in is published; MIDI produced while it is closed is dropped.
+	std::atomic<bool> m_midiAccepting{false};
+	//! Producers count themselves in flight, so that closing the gate can wait for them.
+	std::atomic<std::uint32_t> m_midiProducersInFlight{0};
 
 	QString m_pluginDLL;
 	gui::SubWindow* m_subWindow;

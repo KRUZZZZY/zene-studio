@@ -149,8 +149,15 @@ public:
 	void process(AudioBuffer& channelBuffer);
 
 	// --- serialization ---
-	//! Appends a <routinggraph> element to @a parent
-	void save(QDomElement& parent) const;
+	/**
+	 * Appends a <routinggraph> element to @a parent.
+	 * @returns false, appending nothing, when the graph holds a node type that
+	 * createNode() cannot rebuild (chain_input, effect, rack_chain, rack_sum:
+	 * they wrap host buffers, effects or chains owned elsewhere), because load()
+	 * would refuse the document. Such a graph is derived state its owner re-wires,
+	 * not a saved format.
+	 */
+	auto save(QDomElement& parent) const -> bool;
 	/**
 	 * Replaces this graph with the first <routinggraph> child of @a parent.
 	 * @returns false (leaving the graph unchanged) on malformed or unknown

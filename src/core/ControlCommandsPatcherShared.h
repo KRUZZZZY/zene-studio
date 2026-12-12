@@ -71,7 +71,9 @@ bool validateWiring(const EffectChain& chain, const PatchWiring& wiring, QString
 
 /*! The wiring a command's arguments ask for: its edges (`edges`, empty or absent
  *  meaning the derived wiring) and its output node (`output`, the last effect by
- *  default). @returns false with the typed error in @a error.
+ *  default). An empty `edges` WITH an `output` is not the derived wiring but an
+ *  authored output-only one (@see PatchWiring::isEmpty). @returns false with the
+ *  typed error in @a error.
  */
 bool wiringFromArgs(const QJsonObject& args, const EffectChain& chain, PatchWiring* wanted,
 	ControlResult* error);

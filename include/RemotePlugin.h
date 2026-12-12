@@ -208,10 +208,16 @@ public:
 	void updateSampleRate( sample_rate_t _sr );
 
 
+	//! Toggles the client's editor. The client answers no toggle - it flips its own window and returns
+	//! (RemoteVstPlugin::processMessage()) - so the last known visibility is flipped here, under the lock the
+	//! send takes: a save reads it (cachedUIVisible()) and would otherwise write the state from before the
+	//! toggle. An unknown visibility (-1) has nothing to flip and stays unknown, so a save still omits it.
 	virtual void toggleUI()
 	{
 		lock();
 		sendMessage( IdToggleUI );
+		const int visible = m_uiVisible;
+		if( visible >= 0 ) { m_uiVisible = visible == 1 ? 0 : 1; }
 		unlock();
 	}
 
@@ -396,7 +402,8 @@ private:
 	MidiChannelOverflow m_midiOverflow;
 	//! Refusals already reported on the main thread (main thread only).
 	std::uint64_t m_reportedDrops = 0;
-	//! Editor visibility as last known: from a query, a show or a hide, or a late reply read by any wait. -1: unknown.
+	//! Editor visibility as last known: from a query, a show, a hide or a toggle, or a late reply read by any
+	//! wait. -1: unknown.
 	//! Written by the main thread and by processMessage() (which the audio thread can run), so atomic.
 	std::atomic<int> m_uiVisible{-1};
 	//! Queries abandoned at their timeout, per reply id: their replies still arrive, and are not the answers to later

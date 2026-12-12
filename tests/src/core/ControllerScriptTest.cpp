@@ -185,14 +185,31 @@ private slots:
 		QVERIFY(state.value(QStringLiteral("log")).toArray().contains(QStringLiteral("controller-surface ready")));
 	}
 
-	//! Criterion 1, agent side: the same lifecycle through the registered commands.
+	//! Criterion 1, agent side: the same lifecycle through the registered commands. A relative 'path'
+	//! resolves against the working directory at start time (the sweep enters
+	//! 'data/scripts/controller-surface.lua'); an empty path is still refused, and a missing relative
+	//! file is reported by the loader, not by the argument check.
 	void theCommandsStartReadAndStopAScript()
 	{
 		const QString path = writeScript(QStringLiteral("idle.lua"), "function on_midi(e) end\n");
 		ControlRegistry* registry = ControlRegistry::instance();
+		const QString previous = QDir::currentPath();
+		QVERIFY(QDir::setCurrent(m_dir.path()));
 		const ControlResult relative = registry->invoke(QStringLiteral("controller.script_start"),
 			{{QStringLiteral("name"), QStringLiteral("a")}, {QStringLiteral("path"), QStringLiteral("idle.lua")}});
-		QCOMPARE(relative.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(QDir::setCurrent(previous));
+		QVERIFY2(relative.ok, qPrintable(relative.errorMessage));
+		QCOMPARE(relative.result.value(QStringLiteral("path")).toString(), path);
+		QVERIFY(ControllerScript::find(QStringLiteral("a")) != nullptr);
+		QVERIFY(registry->invoke(QStringLiteral("controller.script_stop"), {{QStringLiteral("name"), QStringLiteral("a")}}).ok);
+		QCOMPARE(ControllerScript::find(QStringLiteral("a")), nullptr);
+		const ControlResult empty = registry->invoke(QStringLiteral("controller.script_start"),
+			{{QStringLiteral("name"), QStringLiteral("a")}, {QStringLiteral("path"), QStringLiteral("")}});
+		QCOMPARE(empty.errorKind, ControlErrorKind::InvalidArgs);
+		const ControlResult missing = registry->invoke(QStringLiteral("controller.script_start"),
+			{{QStringLiteral("name"), QStringLiteral("a")}, {QStringLiteral("path"), QStringLiteral("no-such-script-xyz.lua")}});
+		QCOMPARE(missing.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(missing.errorMessage.contains(QStringLiteral("cannot read")), qPrintable(missing.errorMessage));
 		const ControlResult started = registry->invoke(QStringLiteral("controller.script_start"),
 			{{QStringLiteral("name"), QStringLiteral("a")}, {QStringLiteral("path"), path}});
 		QVERIFY2(started.ok, qPrintable(started.errorMessage));

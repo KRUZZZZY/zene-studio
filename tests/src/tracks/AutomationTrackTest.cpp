@@ -352,6 +352,65 @@ private slots:
 		QVERIFY(!copied.hasAutomation());
 	}
 
+	//! Cluster new-p9-183: an inline automation model loaded from an element that carries no
+	//! <automationclip> must DROP the curve it had (reset on absence). The clip object itself is
+	//! kept - an editor or a play handle holds it - and the model stays its registered target, so
+	//! the load leaves no automation behind and a re-save writes none.
+	void testLoadAbsentAutomationClearsInlineAutomation()
+	{
+		using namespace lmms;
+
+		DetuningHelper helper;
+		AutomationClip* clip = helper.automationClip();
+		clip->putValue(TimePos(0), 0.0, false);
+		clip->putValue(TimePos(48), 1.0, false);
+		QVERIFY(helper.hasAutomation());
+		QCOMPARE(clip->objects().size(), std::size_t{1});
+
+		// The element of a control without inline automation: its own attributes, no child.
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("note"));
+		doc.appendChild(element);
+		helper.loadSettings(element);
+
+		QVERIFY2(!helper.hasAutomation(), "the load kept automation the element does not carry");
+		QVERIFY(clip->getTimeMap().isEmpty());
+		QCOMPARE(helper.automationClip(), clip);                              // the clip object is kept
+		QCOMPARE(clip->objects().size(), std::size_t{1});                     // and still targets this model
+		QCOMPARE(clip->objects().front().data(), static_cast<AutomatableModel*>(&helper));
+
+		QDomElement saved = doc.createElement(QStringLiteral("note"));
+		doc.appendChild(saved);
+		helper.saveSettings(doc, saved);
+		QVERIFY2(!doc.toString().contains(QStringLiteral("automationclip")), "the stale curve was saved again");
+	}
+
+	//! The other path is unchanged: an element that DOES carry the curve still loads it, and a model
+	//! that never had a clip gains none from a load that carries no automation.
+	void testLoadPresentAutomationKeepsInlineAutomation()
+	{
+		using namespace lmms;
+
+		DetuningHelper helper;
+		helper.automationClip()->putValue(TimePos(0), 0.0, false);
+		helper.automationClip()->putValue(TimePos(48), 1.0, false);
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("note"));
+		doc.appendChild(element);
+		helper.saveSettings(doc, element);
+
+		DetuningHelper loaded;
+		loaded.loadSettings(element);
+		QVERIFY(loaded.hasAutomation());
+		QCOMPARE(loaded.automationClip()->getTimeMap().size(), 2);
+
+		DetuningHelper plain;
+		QDomElement empty = doc.createElement(QStringLiteral("note"));
+		doc.appendChild(empty);
+		plain.loadSettings(empty);
+		QVERIFY(!plain.hasAutomation());
+	}
+
 	void testPatternTrack()
 	{
 		using namespace lmms;
@@ -451,6 +510,57 @@ private slots:
 		doc.appendChild(bare);
 		track.loadTrackSpecificSettings(bare);
 		QCOMPARE(track.followsTrack(), -1);
+	}
+
+	// Track ids start at 0 and -1 is the no-track sentinel, so a NEGATIVE `follows`
+	// is not a track id either. It used to load verbatim (-2), but saveTrackSpecificSettings
+	// only writes non-negative ids, so the value vanished on save and the lane came back
+	// as -1: the same project meant two different things before and after a save.
+	void testNegativeFollowsIdIsNoTrack()
+	{
+		using namespace lmms;
+
+		auto song = Engine::getSong();
+		AutomationTrack track(song);
+
+		QDomDocument doc;
+		QDomElement elem = doc.createElement("automationtrack");
+		doc.appendChild(elem);
+
+		// The reported case and the negative extremes: all below the sentinel.
+		elem.setAttribute("follows", "-2");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		elem.setAttribute("follows", "-1");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		elem.setAttribute("follows", "-2147483648");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		// Track 0 is a real track, not the sentinel, so the check must keep it.
+		elem.setAttribute("follows", "0");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), 0);
+
+		// A numeric value that does not fit an int is not an id either.
+		elem.setAttribute("follows", "2147483648");
+		track.loadTrackSpecificSettings(elem);
+		QCOMPARE(track.followsTrack(), -1);
+
+		// Save/reload must not change what the load decided: the saver omits negative
+		// ids, so reloading the saved element has to agree with the loaded value.
+		elem.setAttribute("follows", "-2");
+		track.loadTrackSpecificSettings(elem);
+		QDomElement saved = doc.createElement("automationtrack");
+		doc.appendChild(saved);
+		track.saveTrackSpecificSettings(doc, saved, false);
+		QVERIFY(!saved.hasAttribute("follows"));
+		AutomationTrack reloaded(song);
+		reloaded.loadTrackSpecificSettings(saved);
+		QCOMPARE(reloaded.followsTrack(), track.followsTrack());
 	}
 
 	void testGlobalAutomation()

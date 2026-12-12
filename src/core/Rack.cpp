@@ -25,6 +25,8 @@
 #include "Rack.h"
 
 #include <algorithm>
+#include <optional>
+#include <vector>
 
 #include <QDomDocument>
 
@@ -58,6 +60,46 @@ constexpr int kSelectionNamingNoChain = Rack::Parallel - 1;
 bool isOnPath(int chains, int zones)
 {
 	return chains >= 2 || zones > 0;
+}
+
+//! The 1-based position a <chain> element's "index" attribute names in a rack of @a count chains,
+//! or 0 when the attribute is absent, not an int, or outside 1..count.
+int savedChainPosition(const QDomElement& chainElement, int count)
+{
+	bool ok = false;
+	const int position = chainElement.attribute(QStringLiteral("index")).toInt(&ok);
+	return ok && position >= 1 && position <= count ? position : 0;
+}
+
+//! The <chain> elements of @a rack in the order they are positions. Macro targets, zones and the
+//! selection name a chain by that position, and the writer saves it as each element's "index", so a
+//! document whose elements were reordered must still load every chain at its own index. A rack that
+//! carries no index at all (an older project) keeps document order. An index that is missing on some
+//! chains, repeated, or outside 1..N names no consistent layout: the result is empty, and the caller
+//! keeps the element opaque rather than guess which chain a target meant.
+std::optional<std::vector<QDomElement>> chainsInPositionOrder(const QDomElement& rack)
+{
+	std::vector<QDomElement> inDocument;
+	for (QDomElement e = rack.firstChildElement(QStringLiteral("chain")); !e.isNull();
+		e = e.nextSiblingElement(QStringLiteral("chain")))
+	{
+		inDocument.push_back(e);
+	}
+
+	const int count = static_cast<int>(inDocument.size());
+	const auto indexed = std::count_if(inDocument.begin(), inDocument.end(),
+		[](const QDomElement& e) { return e.hasAttribute(QStringLiteral("index")); });
+	if (indexed == 0) { return inDocument; }
+	if (indexed != count) { return std::nullopt; }
+
+	std::vector<QDomElement> placed(inDocument.size());
+	for (const QDomElement& e : inDocument)
+	{
+		const int position = savedChainPosition(e, count);
+		if (position == 0 || !placed[position - 1].isNull()) { return std::nullopt; }
+		placed[position - 1] = e;
+	}
+	return placed;
 }
 
 } // namespace
@@ -419,8 +461,15 @@ void Rack::loadSettings(const QDomElement& element)
 		return;
 	}
 
-	for (QDomElement chainElement = rack.firstChildElement(QStringLiteral("chain"));
-		!chainElement.isNull(); chainElement = chainElement.nextSiblingElement(QStringLiteral("chain")))
+	const auto chainElements = chainsInPositionOrder(rack);
+	if (!chainElements)
+	{
+		m_macros.clear();
+		m_unsupportedSettings = rack;
+		return;
+	}
+
+	for (const QDomElement& chainElement : *chainElements)
 	{
 		auto chain = std::make_unique<EffectChain>(nullptr);
 		const QDomElement chainState = chainElement.firstChildElement(chain->nodeName());

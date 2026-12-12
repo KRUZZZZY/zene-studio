@@ -168,10 +168,12 @@ void HardwareInsert::setSettings(const Settings& settings, f_cnt_t frames)
 int HardwareInsert::latencyFrames() const
 {
 	if (!m_settings.enabled) { return 0; }
-	if (m_settings.latencyOverride >= 0) { return m_settings.latencyOverride; }
+	// Bounded by what the dry delay line can hold: PDC sums this figure in an int, so a hand-edited
+	// project's latency="2147483647" must not reach it as it is.
+	if (m_settings.latencyOverride >= 0) { return std::min(m_settings.latencyOverride, LatencyCompensation::MaxFrames); }
 	const int measured = measuredFrames();
 	return measured >= 0 && m_measurementRate.load(std::memory_order_acquire) == currentOutputSampleRate()
-		? measured : 0;
+		? std::min(measured, LatencyCompensation::MaxFrames) : 0;
 }
 
 void HardwareInsert::requestPing()
@@ -419,7 +421,7 @@ void HardwareInsert::load(const QDomElement& channelElement, f_cnt_t frames)
 		loaded.mix = mixOk && std::isfinite(mix) ? std::clamp(mix, 0.f, 1.f) : Settings{}.mix;  // unparsable or non-finite: the default
 		bool latencyOk = false;
 		const int latency = element.attribute(QStringLiteral("latency"), QStringLiteral("-1")).toInt(&latencyOk);
-		if (latencyOk) { loaded.latencyOverride = latency; }
+		if (latencyOk) { loaded.latencyOverride = std::min(latency, LatencyCompensation::MaxFrames); }
 		loadMeasurement(element, rate, loaded);
 		loaded.measuredSend = loaded.send;
 		loaded.measuredReturn = loaded.ret;

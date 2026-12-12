@@ -70,6 +70,9 @@
 # on a pipe it could not create, then a retried listen() assigned over the joinable std::thread and called
 # std::terminate). It is under include/, so the recipe below derives it with no pathspec change; the entry
 # is emitted in the sorted source list and no other entry changed.
+# 2026-11-29 (cluster new-p12-261): tests/src/core/ThreadableJobStateTest.cpp is fork-NEW - the regression for a
+# job whose doProcessing() threw staying InProgress, where no later process() call can claim it. Emitted in the
+# sorted source list below; no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -771,6 +774,7 @@ src/core/ControlCommandsNoteRecord.cpp
 src/core/ControlCommandsNoteStepInput.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlStepInput.cpp
+src/core/InstrumentLayerZoneRemap.cpp
 src/gui/noteeditor/NoteStepInput.cpp
 include/ControlPathRules.h
 src/core/ControlPathRules.cpp
@@ -823,9 +827,12 @@ tests/src/core/DrumSynthTestParts1.h
 tests/src/core/HardwareIoTestParts1.h
 tests/src/core/HardwareIoTestParts2.h
 tests/src/core/InstrumentRoutingTestParts1.h
+tests/src/core/InstrumentRoutingTestParts2.h
 tests/src/core/LinkAudioStreamTestParts1.h
 tests/src/core/LinkAudioStreamTestParts2.h
 tests/src/core/LinkAudioStreamTestParts3.h
+# cluster 5701: meter.measure_file refuses a short file read.
+tests/src/core/MeterMeasureFileShortReadTest.cpp
 tests/src/core/NotePlaybackTestParts1.h
 tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/ProjectContainerSaveTestParts1.h
@@ -1238,6 +1245,7 @@ include/InputReadings.h
 include/InspectorChannelRouting.h
 include/InspectorPanel.h
 include/InstrumentCommandMenus.h
+include/InstrumentLayerZoneRemap.h
 include/InstrumentLayers.h
 include/InstrumentMidiParts.h
 include/InstrumentOutputBus.h
@@ -2291,6 +2299,7 @@ src/core/ScriptDawBindings.cpp
 src/core/ScriptDawEdit.cpp
 src/core/ScriptDawEffects.cpp
 src/core/ScriptEngine.cpp
+src/core/ScriptEngineAsync.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
 src/core/ScriptPackage.cpp
@@ -2472,6 +2481,7 @@ src/gui/SampleSelectionView.cpp
 src/gui/ScriptBudgetAction.cpp
 src/gui/SessionGridCells.cpp
 src/gui/SessionGridDrop.cpp
+src/gui/SessionGridKeys.cpp
 src/gui/SessionGridMenus.cpp
 src/gui/SessionGridSelect.cpp
 src/gui/SessionGridView.cpp
@@ -2782,6 +2792,7 @@ tests/src/gui/DrumRackPanelTest.cpp
 tests/src/gui/ExternalDeviceCardTest.cpp
 tests/src/plugins/AuParameterHandoffTest.cpp
 tests/stem-availability-docs-gate.py
+tests/src/core/AafImportOverflowTest.cpp
 tests/src/core/AafImportTest.cpp
 tests/src/core/AbletonLinkAllocatorTest.cpp
 tests/src/core/AbletonLinkContextStopTest.cpp
@@ -2805,15 +2816,18 @@ tests/src/core/AudioAlsaSuspendShutdownTest.cpp
 tests/src/core/AudioAlsaWriteTest.cpp
 tests/src/core/AudioAnalysisTest.cpp
 tests/src/core/PeakJobsTest.cpp
+tests/src/core/StemModelDownloadTaskTest.cpp
 tests/src/core/PitchTrackCmndBoundary.h
 tests/src/core/PitchTrackShortClipTest.cpp
 tests/src/core/AudioAutomationToolsTest.cpp
 tests/src/core/AudioBusHandleTest.cpp
 tests/src/core/AudioBurstSupport.h
 tests/src/core/AudioBusPlayHandleQueueTest.cpp
+tests/src/core/AudioBusEditRefusalTest.cpp
 tests/src/core/AudioClipLoopTest.cpp
 tests/src/core/AudioEditingTest.cpp
 tests/src/core/AudioPortAudioInputPathTest.cpp
+tests/src/core/AudioEditingTestParts1.h
 tests/src/core/AudioTestToneTest.cpp
 tests/src/core/AudioOssWriteTest.cpp
 tests/src/core/AudioJackPortRestartTest.cpp
@@ -2886,6 +2900,7 @@ tests/src/core/ControlRoomTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlSuccessPathsTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
+tests/src/core/ControlSessionRecordLandPatternTest.cpp
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
@@ -2929,6 +2944,7 @@ tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
+tests/src/core/FrozenTakeWindowBoundsTest.cpp
 tests/src/core/HardwareIoTest.cpp
 tests/src/core/HardwareOutputBusTest.cpp
 tests/src/core/HydrogenImportTest.cpp
@@ -2950,6 +2966,7 @@ tests/src/core/LadspaManagerTest.cpp
 tests/src/core/LadspaPortCountFixture.cpp
 tests/src/core/LibraryBrowserTest.cpp
 tests/src/core/LibraryProjectsTest.cpp
+tests/src/core/LibraryProjectsTestParts1.h
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/MidiWorkflowBindingsTest.cpp
 tests/src/core/PluginScanWorkerTest.cpp
@@ -2989,6 +3006,7 @@ tests/src/core/MidiCommandBindingsTest.cpp
 tests/src/core/MidiLearnTest.cpp
 tests/src/core/MidiLearnThreadTest.cpp
 tests/src/core/MidiSurfaceInputTest.cpp
+tests/src/core/MidiOutQueueProducersTest.cpp
 tests/src/core/MidiOutQueueTest.cpp
 tests/src/core/MidiProbabilityPersistenceTest.cpp
 tests/src/core/MidiEventToByteSeqTest.cpp
@@ -3021,6 +3039,7 @@ tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
 tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
+tests/src/core/NoteToolsTimingTest.cpp
 tests/src/core/NoteToolsValidationTest.cpp
 tests/src/core/OutOfProcessHostClientLoopTest.cpp
 tests/src/core/OutOfProcessHostSupport.h
@@ -3080,6 +3099,7 @@ tests/src/core/RemotePluginShmFifoTest.cpp
 tests/src/core/RetroMidiRingTest.cpp
 tests/src/core/RetroTakeDefaultPathTest.cpp
 tests/src/core/ReversibilityContractTest.cpp
+tests/src/core/ReversibilityRecordBoundsTest.cpp
 tests/src/core/ReversibilityTestSupport.h
 tests/src/core/ReversibilityUndoDeviceTest.cpp
 tests/src/core/ReversibilityUndoTest.cpp
@@ -3091,6 +3111,7 @@ tests/src/core/SampleBufferResampleTest.cpp
 tests/src/core/SampleClipRecordTeardownTest.cpp
 tests/src/core/SaSpectrumViewTest.cpp
 tests/src/core/ScaleIntervalOverflowTest.cpp
+tests/src/core/ScriptClockPollBudgetTest.cpp
 tests/src/core/ScriptClockTest.cpp
 tests/src/core/ScriptCommandBridgeTest.cpp
 tests/src/core/ScriptDawBindingTest.cpp
@@ -3159,6 +3180,7 @@ tests/src/core/TapTempoTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp
 tests/src/core/ThreadPoolTest.cpp
+tests/src/core/ThreadableJobStateTest.cpp
 tests/src/core/TrackFolderNoChannelTestSupport.h
 # 2026-09-22 (040/arch4-s4, ARCH-4 slice S4): tests/src/core/WriteRefusalGateTest.cpp
 # enters the list - the write-refusal gate (SPEC-ARCH-4 1.7 Requirement 6): a text scan
@@ -3239,6 +3261,8 @@ tests/src/gui/PianoViewFocusTest.cpp
 # 2026-10-16 (cluster Q050-179): the Rec left readout's regression test is a fork-new GUI test,
 # named by hand as its neighbour above (the current core-test keep-list does not cover tests/src/gui).
 tests/src/gui/RecordRemainingTest.cpp
+# gui-1211: the header tempo readout follows the active tempo map's tempo at the play head.
+tests/src/gui/TransportTempoReadoutTest.cpp
 # cluster new-p14-48-port-port: deterministic recovery redo failure and exact undo-depth tests.
 tests/src/gui/RecordingRecoveryMenuTest.cpp
 # 2026-10-23 (cluster Q050-146, unit Q050-094): the Record Mode menu and Rec mode readout test - a fork-new GUI test,
@@ -3358,6 +3382,7 @@ tests/src/core/InputChannelRingTest.cpp
 tests/src/core/ControllerConversionTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
 tests/src/gui/ArrangerFileDropTest.cpp
+tests/src/gui/ArrangerFileDropTestParts1.h
 tests/src/gui/MidiClipLinkedEditTest.cpp
 tests/src/gui/MidiClipLinkedTransposeTest.cpp
 tests/src/gui/MidiClipStepMenuTest.cpp
@@ -3378,6 +3403,7 @@ tests/src/gui/MixerPinnedStripsTest.cpp
 tests/src/gui/MixerInsertLatencyTest.cpp
 tests/src/gui/RealtimeExportMenuTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp
+tests/src/gui/ChannelDelayFormLifetimeTest.cpp
 tests/src/gui/InputChannelMetersTest.cpp
 tests/src/gui/PinConnectorTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
@@ -4219,6 +4245,8 @@ tests/src/plugins/SfzCompressorStereoLinkTest.cpp
 # cluster new-p9-240 (2026-10): LOMM sample-rate change regression - the lookahead ring cursor and contents are re-anchored when the rings are resized (fork-NEW test).
 tests/src/plugins/LommSampleRateTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-240.md
+# cluster new-p9-239 (2026-11): LOMM control dialog paints one coherent set of meter levels - single-writer/single-reader triple buffer (fork-NEW test).
+tests/src/plugins/LommMeterSnapshotTest.cpp
 # cluster new-p15-64 (2026-11): the external stem backend defers interpreter discovery out of its constructor and bounds the whole probe sequence (fork-NEW test).
 tests/src/core/StemPythonDiscoveryTest.cpp
 tests/src/core/StemPythonDiscoveryServiceTest.cpp
@@ -4405,3 +4433,17 @@ tests/control_socket_path_logging.py
 docs/qwen-fixes-2026-10/cluster-testfix-ControlSocketPathSafety.md
 # Train 63: evidence for the socket shutdown notice repair and its regression.
 docs/qwen-fixes-2026-10/train-63-socket-shutdown-notice.md
+# cluster new-p15-29 (2026-11): a MIDI launch whose pattern the PatternStore no longer holds is
+# refused before the recorder ring is consumed instead of landing an empty clip - this report; the
+# regression source is listed with the other session-record tests above.
+docs/qwen-fixes-2026-10/cluster-new-p15-29.md
+# cluster new-p12-110: the Hydrogen BOM regression report; its test file is registered above (cluster new-p10-224).
+docs/qwen-fixes-2026-10/cluster-new-p12-110.md
+# cluster new-p16-192: a parameter whose limits or value are NaN or infinite no longer has its
+# feedback byte rounded from a non-representable value - the regression test and its report (fork-NEW).
+tests/src/core/RemoteFeedbackRangeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-192.md
+# cluster new-p22-34: a crossfader position that is not a number is refused, not stored (std::clamp passes NaN through).
+tests/src/core/MixerCrossfaderPositionTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p22-34.md
+docs/qwen-fixes-2026-10/cluster-new-p9-238.md

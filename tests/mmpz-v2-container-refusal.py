@@ -28,6 +28,11 @@ What the fix pins, and what this test exists to keep pinned:
     document, and `--compress` still frames an `.mmp`. Those two cases are the
     controls, and a guard that refused everything would fail them - which is the
     only thing that makes this suite evidence rather than a description.
+  * `--dump`'s stdout IS the document: the control below compares the bytes it
+    wrote against the bytes that were compressed, with nothing appended. That
+    is the v1 round trip's identity (src/core/main.cpp:149-157) - the dump path
+    used to print the document with `printf("%s\n")` and so always returned one
+    byte more than it was given (cluster new-p12-122).
   * `--tail-bars` is accepted only by `exportstems`; the whole-project `render`
     action refuses it before writing an output file, while `exportstems` keeps
     accepting it (the control that the option was scoped, not removed).
@@ -112,7 +117,7 @@ def dump_cases(zene, v1, v2, env, cases):
     """`--dump`: the verb that printed a bare newline and called it success."""
     control = run(zene, ["--dump", v1], env)
     check(cases, "CONTROL: --dump still prints a v1 document",
-          control.returncode == 0 and control.stdout == DOCUMENT + b"\n",
+          control.returncode == 0 and control.stdout == DOCUMENT,
           "exit %d, stdout %d bytes" % (control.returncode, len(control.stdout)))
 
     refused = run(zene, ["--dump", v2], env)

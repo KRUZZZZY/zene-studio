@@ -46,6 +46,7 @@
 #include "Engine.h"
 #include "ReversibilityTestSupport.h"
 #include "Song.h"
+#include "TimePos.h"
 #include "Track.h"
 
 using namespace lmms;
@@ -405,6 +406,15 @@ private slots:
 			ControlErrorKind::InvalidArgs);
 	}
 
+	//! HANDOFF.json's length is the song's length in BARS, taken from Song::length() - a bar_t,
+	//! an int32 bar count (include/LmmsTypes.h) - and never a tick count. The longest song there
+	//! can be (MaxSongLength, include/Song.h:81) is a clip ending on tick 1919808 = bar 9999, and
+	//! the manifest must say 9999: not 1919808, and not a value a cast from bar_t could wrap,
+	//! since bar_t cannot hold a bar count an int cannot (both are 32 bits on every supported
+	//! platform). Pins the contract for docs/qwen-fixes-2026-10/cluster-new-p22-23.md; its body
+	//! is in LibraryProjectsTestParts1.h, which keeps this file under the 500-code-line gate.
+	void aHandOffManifestReportsTheSongLengthInBars();
+
 	//! A dangling link where the session copy or the manifest goes is refused, not replaced: the link stays.
 	void aHandOffNeverReplacesADanglingLink()
 	{
@@ -635,6 +645,8 @@ private slots:
 private:
 	QTemporaryDir m_dir;
 };
+
+#include "LibraryProjectsTestParts1.h"
 
 QTEST_MAIN(LibraryProjectsTest)
 #include "LibraryProjectsTest.moc"

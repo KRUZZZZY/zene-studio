@@ -314,11 +314,25 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 namespace
 {
 
+//! Whether a snapshot-class reply says the change did NOT happen, in one of the two words a handler uses for it:
+//! `changed: false` (the general one, BUG 12) or `removed: false` (a delete's own word - controller.template_delete
+//! answers it for a name the store does not hold, Luna cluster 2772). A non-boolean `removed` is a name or a count,
+//! not a no-op report, so it is ignored.
+bool snapshotReportsNoChange(const QJsonObject& reply)
+{
+	const QJsonValue changed = reply.value(QStringLiteral("changed"));
+	if (changed.isBool() && !changed.toBool()) { return true; }
+	const QJsonValue removed = reply.value(QStringLiteral("removed"));
+	return removed.isBool() && !removed.toBool();
+}
+
 //! A true-inverse command leaves a journal step - or, for one with its own mechanism, a transaction payload - whenever it
 //! changes something, so a call that left neither changed nothing (a report-only call, a value it already had) and is
 //! no transaction and no macro step (review W3-batchA #4, #8).
 //! A snapshot command that replies changed:false is the same case (BUG 12): a value it already has leaves nothing to
-//! snapshot, and a record for it would be a reversible no-op on top of the last real change.
+//! snapshot, and a record for it would be a reversible no-op on top of the last real change. A snapshot DELETE that
+//! replies removed:false is that same case in the delete family's own word (Luna cluster 2772): no file or event was
+//! removed, so there is nothing to snapshot either.
 bool changedNothing(bool journalled, quint64 step, const QString& commandId, const ControlResult& result)
 {
 	if (step != 0 || result.result.contains(QStringLiteral("__transaction"))) { return false; }
@@ -326,8 +340,7 @@ bool changedNothing(bool journalled, quint64 step, const QString& commandId, con
 	if (row == nullptr) { return false; }
 	if (row->cls == control::ReversibilityClass::Snapshot)
 	{
-		const QJsonValue changed = result.result.value(QStringLiteral("changed"));
-		return changed.isBool() && !changed.toBool();
+		return snapshotReportsNoChange(result.result);
 	}
 	return journalled && row->cls == control::ReversibilityClass::TrueInverse;
 }

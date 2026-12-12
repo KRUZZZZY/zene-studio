@@ -110,8 +110,10 @@ private slots:
 		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
 		clip->addNote(Note(TimePos(48), TimePos(0), 60), false);
 		clip->addNote(Note(TimePos(48), TimePos(48), 64), false);
+		// Regression (gui-1211): the name already ends in ".mid" (a clip named "riff.mid"); the save
+		// must keep exactly that name, not write "riff.mid.mid". Plain names keep gaining one below.
 		const QJsonObject args{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("dir"), m_dir.path()},
-			{QStringLiteral("name"), QStringLiteral("riff")}};
+			{QStringLiteral("name"), QStringLiteral("riff.mid")}};
 		const ControlResult saved = run(QStringLiteral("browser.save_clip"), args);
 		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
 		const QString path = saved.result.value(QStringLiteral("path")).toString();
@@ -125,6 +127,12 @@ private slots:
 		QCOMPARE(run(QStringLiteral("browser.save_clip"), args).errorKind, ControlErrorKind::Refused);  // it exists
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!QFileInfo::exists(path));
+		QVERIFY(!QFileInfo::exists(QDir(m_dir.path()).filePath(QStringLiteral("riff.mid.mid"))));
+		const ControlResult upper = run(QStringLiteral("browser.save_clip"), {{QStringLiteral("clip"), control::clipIdOf(clip)},
+			{QStringLiteral("dir"), m_dir.path()}, {QStringLiteral("name"), QStringLiteral("Lead.MID")}});
+		QVERIFY2(upper.ok, qPrintable(upper.errorMessage));
+		QCOMPARE(QFileInfo(upper.result.value(QStringLiteral("path")).toString()).fileName(), QStringLiteral("Lead.MID"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QJsonObject relative = args;
 		relative.insert(QStringLiteral("dir"), QStringLiteral("not/absolute"));
 		QCOMPARE(run(QStringLiteral("browser.save_clip"), relative).errorKind, ControlErrorKind::InvalidArgs);

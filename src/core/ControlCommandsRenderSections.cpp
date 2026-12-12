@@ -241,6 +241,34 @@ QString parseSectionArgs(const QJsonObject& args, QString* directory, QString* f
 	return QString();
 }
 
+//! The reply entry for one section that rendered.
+QJsonObject sectionFileEntry(const ArrangementSection& section, const ControlResult& rendered)
+{
+	QJsonObject entry;
+	entry.insert(QStringLiteral("section"), QStringLiteral("sec-%1").arg(section.id));
+	entry.insert(QStringLiteral("name"), section.name);
+	entry.insert(QStringLiteral("start_ticks"), static_cast<int>(section.start));
+	entry.insert(QStringLiteral("end_ticks"), static_cast<int>(section.end));
+	entry.insert(QStringLiteral("path"), rendered.result.value(QStringLiteral("path")));
+	entry.insert(QStringLiteral("frames"), rendered.result.value(QStringLiteral("frames")));
+	entry.insert(QStringLiteral("sha256"), rendered.result.value(QStringLiteral("sha256")));
+	return entry;
+}
+
+//! What a failed batch appends to its error: the files earlier sections already wrote (they stay on
+//! disk; an error reply carries only a message, so the paths go there). Empty when nothing was written.
+QString writtenFilesNote(const QJsonArray& files)
+{
+	if (files.isEmpty()) { return QString(); }
+	QStringList paths;
+	for (const QJsonValue& file : files)
+	{
+		paths.append(file.toObject().value(QStringLiteral("path")).toString());
+	}
+	return QStringLiteral("; %1 earlier section file(s) were already written and stay on disk: %2")
+		.arg(files.size()).arg(paths.join(QStringLiteral(", ")));
+}
+
 ControlResult renderSections(const QJsonObject& args)
 {
 	QString directory;
@@ -298,17 +326,9 @@ ControlResult renderSections(const QJsonObject& args)
 			return ControlResult::failure(rendered.errorKind,
 				QStringLiteral("section '%1' (sec-%2, ticks %3..%4) failed to render: %5")
 					.arg(section.name).arg(section.id).arg(section.start).arg(section.end)
-					.arg(rendered.errorMessage));
+					.arg(rendered.errorMessage) + writtenFilesNote(files));
 		}
-		QJsonObject entry;
-		entry.insert(QStringLiteral("section"), QStringLiteral("sec-%1").arg(section.id));
-		entry.insert(QStringLiteral("name"), section.name);
-		entry.insert(QStringLiteral("start_ticks"), static_cast<int>(section.start));
-		entry.insert(QStringLiteral("end_ticks"), static_cast<int>(section.end));
-		entry.insert(QStringLiteral("path"), rendered.result.value(QStringLiteral("path")));
-		entry.insert(QStringLiteral("frames"), rendered.result.value(QStringLiteral("frames")));
-		entry.insert(QStringLiteral("sha256"), rendered.result.value(QStringLiteral("sha256")));
-		files.append(entry);
+		files.append(sectionFileEntry(section, rendered));
 	}
 
 	const ControlExportPreset settings = ControlExportPresetSettings::effective();

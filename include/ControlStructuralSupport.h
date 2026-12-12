@@ -145,8 +145,13 @@ LMMS_EXPORT bool journalTrackRemovalWithLanes(Track* owner, int maxChars = Struc
  *  is not a serialized property of any track, so there is no object checkpoint
  *  for it - the recorded pair IS the mechanism.
  *
- *  False when no step was recorded (no journal, or a journal that is not
- *  journalling): a reorder nobody recorded has no inverse.
+ *  False when no step was recorded: no journal, a journal that is not
+ *  journalling, or a source/destination index the song does not have. The last
+ *  one is refused because the step's replay asks moveTrackToIndex(), which
+ *  refuses an index past the end - such a step could never do its work, yet it
+ *  would still sit on the undo stack and the next control.undo would consume it
+ *  and take back no edit (new-p23-69). A reorder nobody recorded has no
+ *  inverse.
  */
 LMMS_EXPORT bool journalTrackMove(Track* track, int fromIndex, int toIndex);
 

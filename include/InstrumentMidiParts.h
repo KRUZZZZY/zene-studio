@@ -29,6 +29,7 @@
 #include <atomic>
 #include <cstdint>
 
+#include "Midi.h"
 #include "Note.h"
 #include "RackZones.h"
 #include "lmms_export.h"
@@ -69,7 +70,8 @@ public:
 	auto active() const -> bool { return m_zones.zoneCount() > 0; }
 
 	//! The channel a note-on of @a key at MIDI velocity @a velocity is sent on; remembered for its note-off.
-	auto noteOnChannel(int key, int velocity, int fallback) -> int;
+	//! @a baseVelocity is the track's MIDI base velocity: the MIDI velocity that is note volume 100.
+	auto noteOnChannel(int key, int velocity, int fallback, int baseVelocity = MidiDefaultVelocity) -> int;
 	//! The channel the note-on of @a key went to (and forgets it), or @a fallback.
 	auto noteOffChannel(int key, int fallback) -> int;
 	//! The channel the sounding note on @a key went to (key pressure), or @a fallback.

@@ -126,6 +126,27 @@ const QStringList& crossfadeSides()
 	return sides;
 }
 
+/*! MX-172 / cluster new-p22-34: the crossfader's position from 'position', with its one undo step.
+ *  std::clamp passes NaN straight through (both of its comparisons are false), so a NaN request used to
+ *  be stored as the position; an infinity is not a place on the fader either. A request that is not a
+ *  number is therefore refused before the clamp, and only a finite one - at or beyond the end of travel
+ *  alike - is clamped and set. A call without 'position' is a report and changes nothing. */
+ControlResult setCrossfaderPosition(const QJsonObject& args, float before)
+{
+	if (!args.contains(QStringLiteral("position"))) { return ControlResult::success(); }
+	const double requested = args.value(QStringLiteral("position")).toDouble();
+	if (!std::isfinite(requested))
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'position' is the crossfader's place between -1 (side A only) and 1 (side B only): "
+				"%1 is not a finite number, so it is refused rather than stored as the position").arg(requested));
+	}
+	const auto after = static_cast<float>(std::clamp(requested, -1.0, 1.0));
+	MixerOptions::instance().setCrossfader(after);
+	addUndoStep([before]() { MixerOptions::instance().setCrossfader(before); }, [after]() { MixerOptions::instance().setCrossfader(after); });
+	return ControlResult::success();
+}
+
 //! MX-172: the crossfader's position, and which side a channel is on. One undo step.
 ControlResult crossfader(const QJsonObject& args)
 {
@@ -138,12 +159,8 @@ ControlResult crossfader(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'side' puts a 'channel' on a side: name the channel"));
 	}
-	if (args.contains(QStringLiteral("position")))
-	{
-		const auto after = static_cast<float>(std::clamp(args.value(QStringLiteral("position")).toDouble(), -1.0, 1.0));
-		MixerOptions::instance().setCrossfader(after);
-		addUndoStep([before]() { MixerOptions::instance().setCrossfader(before); }, [after]() { MixerOptions::instance().setCrossfader(after); });
-	}
+	const ControlResult moved = setCrossfaderPosition(args, before);
+	if (!moved.ok) { return moved; }
 	if (sided)
 	{
 		addUndoStep(QVector<JournallingObject*>{&channel->m_crossfadeSideModel});
@@ -175,6 +192,19 @@ QJsonObject controlRoomReport(const controlroom::State& s)
 		{QStringLiteral("dim"), s.dim}, {QStringLiteral("dim_db"), s.dimDb}, {QStringLiteral("mono"), s.mono}, {QStringLiteral("cut"), s.cut}};
 }
 
+//! One dB argument as the state holds it: clamped into @a low..@a high, or false when it is not a
+//! finite number. std::clamp returns a NaN unchanged, and the state then replaces the non-finite
+//! value with 0 (ControlRoom.cpp:76-77) - one bad number wipes a speaker's calibration while the
+//! reply still carries the NaN. A value that is absent keeps what the state has.
+bool dbArgument(const QJsonObject& args, const QString& name, double low, double high, float* out)
+{
+	if (!args.contains(name)) { return true; }
+	const double db = args.value(name).toDouble();
+	if (!std::isfinite(db)) { return false; }
+	*out = static_cast<float>(std::clamp(db, low, high));
+	return true;
+}
+
 //! MX-038 / MX-039: the monitor section on the live output.
 ControlResult controlRoom(const QJsonObject& args)
 {
@@ -185,9 +215,13 @@ ControlResult controlRoom(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'speaker' is A, B or C"));
 	}
 	s.speaker = speaker[0].unicode() - 'A';
-	if (args.contains(QStringLiteral("trim_db"))) { s.trimsDb[s.speaker] = static_cast<float>(std::clamp(args.value(QStringLiteral("trim_db")).toDouble(), -24.0, 12.0)); }
+	if (!dbArgument(args, QStringLiteral("trim_db"), -24.0, 12.0, &s.trimsDb[s.speaker])
+		|| !dbArgument(args, QStringLiteral("dim_db"), -60.0, 0.0, &s.dimDb))
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'trim_db' (-24..12) and 'dim_db' (-60..0) are finite numbers in dB"));
+	}
 	s.dim = args.value(QStringLiteral("dim")).toBool(s.dim);
-	s.dimDb = static_cast<float>(std::clamp(args.value(QStringLiteral("dim_db")).toDouble(s.dimDb), -60.0, 0.0));
 	s.mono = args.value(QStringLiteral("mono")).toBool(s.mono);
 	s.cut = args.value(QStringLiteral("cut")).toBool(s.cut);
 	controlroom::setState(s);

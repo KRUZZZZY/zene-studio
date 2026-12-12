@@ -390,6 +390,33 @@ private slots:
 			{QStringLiteral("replace"), true}}).ok);
 		QVERIFY2(panelKeys() == chosen, "the preset's safety copy did not restore the panel binding");
 	}
+
+	//! cluster gui-1211: a same-scope clash refusal names BOTH commands - the one that already
+	//! holds the key and the destination the user tried to bind - so the conflict can be resolved
+	//! from the message alone. The forced move still lands on the destination only.
+	void aClashRefusalNamesBothCommands()
+	{
+		const QPair<Row, Row> two = twoBoundActions();
+		QVERIFY(!two.first.id.isEmpty() && !two.second.id.isEmpty());
+		const QString key = QStringLiteral("Ctrl+Alt+F9");
+		QVERIFY(run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), two.first.id}, {QStringLiteral("keys"), key}}).ok);
+		const ControlResult refused = run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), two.second.id}, {QStringLiteral("keys"), key}});
+		QVERIFY2(!refused.ok, "the same-scope clash was accepted without being resolved");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(refused.errorMessage.contains(two.first.id),
+			qPrintable(QStringLiteral("the refusal does not name the existing holder '%1': %2").arg(two.first.id, refused.errorMessage)));
+		QVERIFY2(refused.errorMessage.contains(two.second.id),
+			qPrintable(QStringLiteral("the refusal does not name the destination '%1': %2").arg(two.second.id, refused.errorMessage)));
+		QVERIFY2(refused.errorMessage.contains(key),
+			qPrintable(QStringLiteral("the refusal does not name the key: %1").arg(refused.errorMessage)));
+		QCOMPARE(binding(two.first.id).keys, key);
+		QVERIFY(binding(two.second.id).keys != key);
+		const ControlResult forced = run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), two.second.id},
+			{QStringLiteral("keys"), key}, {QStringLiteral("force"), true}});
+		QVERIFY2(forced.ok, qPrintable(forced.errorMessage));
+		QCOMPARE(binding(two.second.id).keys, key);
+		QVERIFY(binding(two.first.id).keys != key);
+	}
 };
 
 QTEST_MAIN(ShortcutsCommandsTest)

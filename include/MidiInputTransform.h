@@ -66,6 +66,14 @@ public:
 	void save(QDomElement& trackElement) const;
 	void load(const QDomElement& trackElement);
 
+	//! Test seam: @a probe is called with @a context after each setting fromJson(), reset() or load()
+	//! stores - between one store and the next, where the MIDI input thread may run apply().
+	void setStoreProbeForTest(void (*probe)(void*), void* context)
+	{
+		m_storeProbe = probe;
+		m_storeProbeContext = context;
+	}
+
 private:
 	//! One integer setting: its JSON key, its range and its identity value.
 	struct Setting
@@ -86,6 +94,8 @@ private:
 	int clampedVelocity(int velocity) const;
 	int snapped(int key) const;
 	void updateActive();
+	//! Store one setting (on the UI thread), then call the test probe if one is set.
+	void store(std::atomic<int> MidiInputTransform::*field, int value);
 
 	std::atomic<int> m_channel{0};         //!< 0 any, 1..16 only that channel
 	std::atomic<int> m_keyLow{0};
@@ -95,9 +105,16 @@ private:
 	std::atomic<int> m_velocityScale{100}; //!< percent, 1..400
 	std::atomic<int> m_velocityOffset{0};  //!< -127..127
 	std::atomic<int> m_fixedVelocity{0};   //!< 0 off, 1..127
+	//! key_low | key_high << 8: the range noteOn() reads, in ONE load. The two ends are separate
+	//! settings, stored one after the other; read one by one, a range moving from 0..20 to 30..40 was
+	//! seen as 30..20 in between, dropping every note. updateActive() publishes the pair once every
+	//! store is done, so the input thread sees the whole old range or the whole new one.
+	std::atomic<int> m_keyRange{0 | 127 << 8};
 	std::atomic<bool> m_active{false};
 	//! Incoming channel * 128 + key -> the key its note-on became: -1 dropped, -2 not held through the transform.
 	std::array<std::atomic<int>, 16 * 128> m_heldAs;
+	void (*m_storeProbe)(void*) = nullptr;
+	void* m_storeProbeContext = nullptr;
 };
 
 } // namespace lmms

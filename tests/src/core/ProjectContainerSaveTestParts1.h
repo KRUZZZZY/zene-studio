@@ -132,6 +132,67 @@ void ProjectContainerSaveTest::aContainerIsRefusedForAPathThatIsNotMmpz() {
 	QVERIFY( file.writeFile( dir.filePath( QStringLiteral( "asked.mmp" ) ) ) );
 	QVERIFY( !file.containerV2Written() );
 }
+void ProjectContainerSaveTest::aContainerWriteLeavesTheIndexRequestAsItFoundIt() {
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	buildSession();
+
+	// ONE document, written twice: first as a v2 container - whose entries are cut
+	// along the <z:index>, so that write turns an index on for itself - then as a
+	// plain .mmp nobody asked an index for. The index is opt-in per write, so the
+	// second file must carry none.
+	DataFile document( DataFile::Type::SongProject );
+	Engine::getSong()->buildProjectDocument( document );
+	document.setContainerV2( true );
+	QVERIFY( document.writeFile( dir.filePath( QStringLiteral( "container.mmpz" ) ) ) );
+	QVERIFY( document.containerV2Written() );
+	QByteArray containerDocument;
+	QString error;
+	QVERIFY2( projectcontainer::readDocumentContainer( dir.filePath( QStringLiteral( "container.mmpz" ) ),
+		QStringLiteral( "song" ), &containerDocument, &error ), qPrintable( error ) );
+	QVERIFY2( containerDocument.contains( "<z:index" ),
+		"the container write did not carry the index its own entries are cut along" );
+
+	QVERIFY( document.writeFile( dir.filePath( QStringLiteral( "plain.mmp" ) ) ) );
+	QVERIFY( !document.containerV2Written() );
+	const QByteArray plain = readBytes( dir.filePath( QStringLiteral( "plain.mmp" ) ) );
+	QVERIFY( !plain.isEmpty() );
+	QVERIFY2( !plain.contains( "<z:index" ),
+		"the container write left the index on: this plain save carries one nobody asked for" );
+
+	// The opposite direction, which is what makes the flag a RESTORED request and
+	// not one the writer clears: a caller that asked for an index keeps it across
+	// the container write, exactly once.
+	DataFile asked( DataFile::Type::SongProject );
+	Engine::getSong()->buildProjectDocument( asked );
+	asked.setDocumentIndexEnabled( true );
+	asked.setContainerV2( true );
+	QVERIFY( asked.writeFile( dir.filePath( QStringLiteral( "asked.mmpz" ) ) ) );
+	QVERIFY( asked.containerV2Written() );
+	QVERIFY( asked.writeFile( dir.filePath( QStringLiteral( "asked.mmp" ) ) ) );
+	QCOMPARE( readBytes( dir.filePath( QStringLiteral( "asked.mmp" ) ) ).count( "<z:index>" ), 1 );
+}
+void ProjectContainerSaveTest::indexedWritePreservesExistingIndexElements() {
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	buildSession();
+	DataFile document( DataFile::Type::SongProject );
+	Engine::getSong()->buildProjectDocument( document );
+	QDomElement root = document.documentElement();
+	QDomElement first = document.createElement( QStringLiteral( "z:index" ) );
+	QDomElement second = document.createElement( QStringLiteral( "z:index" ) );
+	root.appendChild( first );
+	root.appendChild( second );
+	document.setDocumentIndexEnabled( true );
+	QVERIFY( document.writeFile( dir.filePath( QStringLiteral( "indexed.mmp" ) ) ) );
+	QVERIFY( first.parentNode() == root );
+	QVERIFY( second.parentNode() == root );
+	QCOMPARE( root.elementsByTagName( QStringLiteral( "z:index" ) ).count(), 2 );
+	// ...and the write really did insert one: three `<z:index` in the bytes (the
+	// two empty ones render self-closing) against two left in the document.
+	// Without this the slot would also pass for a writer that renders no index.
+	QCOMPARE( readBytes( dir.filePath( QStringLiteral( "indexed.mmp" ) ) ).count( "<z:index" ), 3 );
+}
 void ProjectContainerSaveTest::theGlobalSettingMakesBareSavesContainersForMmpzOnly() {
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );

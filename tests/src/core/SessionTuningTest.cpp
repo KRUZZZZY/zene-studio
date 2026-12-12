@@ -221,6 +221,27 @@ void installNegativeDegreeFixture(Song* song, const std::vector<int>& degrees)
 		0, 127, 69, 69, 440.0f));
 }
 
+//! A keymap element in the shape Song::saveKeymapStates() writes: a 12-entry
+//! 1:1 map whose middle and base key are both 69, so its base key's own pitch
+//! is the reference frequency itself and no interval ratio can hide a zero one.
+QDomElement twelveDegreeKeymapElement(QDomDocument& document)
+{
+	QDomElement element = document.createElement(QStringLiteral("keymap"));
+	document.appendChild(element);
+	element.setAttribute(QStringLiteral("description"), QStringLiteral("unusable base"));
+	element.setAttribute(QStringLiteral("first_key"), 0);
+	element.setAttribute(QStringLiteral("last_key"), 127);
+	element.setAttribute(QStringLiteral("middle_key"), 69);
+	element.setAttribute(QStringLiteral("base_key"), 69);
+	for (int degree = 0; degree < 12; ++degree)
+	{
+		QDomElement degreeElement = document.createElement(QStringLiteral("degree"));
+		degreeElement.setAttribute(QStringLiteral("value"), degree);
+		element.appendChild(degreeElement);
+	}
+	return element;
+}
+
 struct RefusalCase
 {
 	QString id;
@@ -1433,6 +1454,84 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 			0, 127, std::numeric_limits<int>::min(), 0, 440.0f);
 		QCOMPARE(directlyConstructed.getDegree(60), 8);
 		QCOMPARE(directlyConstructed.getOctave(60), 178956975);
+	}
+
+	//! A keymap's persisted base_freq is the reference pitch every keymap-derived
+	//! frequency starts from: Microtuner::keyToFreq() divides it by the base
+	//! degree and multiplies by the interval ratios (Microtuner.cpp). The XML
+	//! attribute went through QString::toDouble(), whose 0.0 answer for a missing
+	//! or malformed value overwrote the constructor's 440 Hz default, so every
+	//! key of such a keymap read 0 Hz. The loader now keeps the default unless
+	//! the attribute is a positive frequency the render path can carry - the rule
+	//! the .kbm loader already applies to its field 6 (SessionTuningScala.cpp).
+	void aKeymapWithAnUnusableBaseFrequencyKeepsTheReferencePitch()
+	{
+		// A QStringList cannot hold "attribute absent", and an absent attribute
+		// and an empty one mean the same "no frequency here": the empty string
+		// stands for the absent case.
+		const QStringList unusableValues{QString(), QStringLiteral("not-a-frequency"),
+			QStringLiteral("0"), QStringLiteral("-440"), QStringLiteral("inf"),
+			QStringLiteral("nan"), QStringLiteral("1e-320")};
+		for (const QString& value : unusableValues)
+		{
+			checkUnusableBaseFrequencyKeepsTheDefault(value);
+		}
+	}
+
+	//! The other half of the contract: a frequency that IS usable is loaded
+	//! exactly as written, and the fallback does not stick to the object.
+	void aUsableBaseFrequencyIsLoadedAsWritten()
+	{
+		QDomDocument document;
+		QDomElement element = twelveDegreeKeymapElement(document);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("432.5"));
+		Keymap loaded;
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), 432.5f);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("not-a-frequency"));
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), DefaultBaseFreq);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("415"));
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), 415.0f);
+	}
+
+	//! \a value is the base_freq attribute text; empty means the attribute is
+	//! absent. Both the stored reference frequency and the pitch it produces
+	//! must stay usable.
+	void checkUnusableBaseFrequencyKeepsTheDefault(const QString& value)
+	{
+		QDomDocument document;
+		QDomElement element = twelveDegreeKeymapElement(document);
+		if (!value.isEmpty()) { element.setAttribute(QStringLiteral("base_freq"), value); }
+
+		Keymap loaded;
+		loaded.loadSettings(element);
+		const QString shown = value.isEmpty() ? QStringLiteral("(absent)") : value;
+		QVERIFY2(loaded.getBaseFreq() == DefaultBaseFreq,
+			qPrintable(QStringLiteral("base_freq %1 loaded as %2 Hz, not the %3 Hz default")
+				.arg(shown).arg(loaded.getBaseFreq()).arg(DefaultBaseFreq)));
+
+		// The consequence on the pitch side: this keymap's own base key, through
+		// the same Microtuner a track reads its frequencies from.
+		Song* song = Engine::getSong();
+		song->clearProject();
+		installNegativeDegreeFixture(song, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+		song->setKeymap(0, std::make_shared<Keymap>(loaded.getDescription(), loaded.getMap(),
+			loaded.getFirstKey(), loaded.getLastKey(), loaded.getMiddleKey(),
+			loaded.getBaseKey(), loaded.getBaseFreq()));
+		float pitch = 0.0f;
+		{
+			Microtuner microtuner;
+			pitch = microtuner.keyToFreq(69, 69);
+		}
+		song->clearProject();
+		QVERIFY2(closeTo(pitch, DefaultBaseFreq),
+			qPrintable(QStringLiteral("base_freq %1 makes the keymap's base key %2 Hz")
+				.arg(shown).arg(pitch)));
 	}
 
 	//! The recorded undo step restores the Scale/Keymap the table was BUILT from,

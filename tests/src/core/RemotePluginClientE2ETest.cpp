@@ -1286,6 +1286,65 @@ private slots:
 		QCOMPARE(plugin.cachedUIVisible(), 1);
 	}
 
+#ifdef REMOTE_PLUGIN_E2E_FAKE_CLIENT
+	/*!
+	 * Toggling the editor keeps the visibility a save reads current (cluster new-p17-142).
+	 *
+	 * A save reads the cached visibility instead of asking the client (VstPlugin::saveSettings() writes
+	 * "guivisible" from cachedUIVisible()), and a toggle is never answered: the client flips its own editor and
+	 * returns (RemoteVstPlugin::processMessage()). So the value the host last knew has to be flipped with it, or
+	 * a save after a query and a toggle writes the state from before the toggle. The stand-in client flips its
+	 * answer on the same message, so what is pinned is that the cache and the client agree after each toggle.
+	 */
+	void togglingTheEditorKeepsTheSavedVisibilityCurrent()
+	{
+		const QString client = fakeClientExecutable();
+		QVERIFY2(!client.isEmpty() && QFile::exists(client), "the deterministic fake client was not built");
+
+		DynamicPlanarPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		QVERIFY2(startClient(plugin, client), "could not start/connect the fake client");
+		QVERIFY(!plugin.failed());
+
+		const ScopedQueryReplyBudget queryInTime;
+		QCOMPARE(plugin.isUIVisible(), 1);
+		QCOMPARE(plugin.cachedUIVisible(), 1);
+
+		// No second query before the cache is read: this is the save's path.
+		plugin.toggleUI();
+		QCOMPARE(plugin.cachedUIVisible(), 0);
+		QCOMPARE(plugin.isUIVisible(), 0);
+
+		plugin.toggleUI();
+		QCOMPARE(plugin.cachedUIVisible(), 1);
+		QCOMPARE(plugin.isUIVisible(), 1);
+	}
+
+	/*!
+	 * A toggle of an editor whose visibility was never known leaves it unknown (cluster new-p17-142).
+	 *
+	 * With no answer to flip (-1) a save keeps omitting "guivisible" instead of writing a state the host never
+	 * saw. The "deafquery" client answers no visibility query at all.
+	 */
+	void togglingAnUnknownVisibilityStaysUnknown()
+	{
+		const QString client = fakeClientExecutable();
+		QVERIFY2(!client.isEmpty() && QFile::exists(client), "the deterministic fake client was not built");
+
+		DynamicPlanarPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		QVERIFY2(startClient(plugin, client, {QStringLiteral("deafquery")}),
+			"could not start/connect the deaf fake client");
+		QVERIFY(!plugin.failed());
+
+		QCOMPARE(plugin.isUIVisible(), -1);
+		QCOMPARE(plugin.cachedUIVisible(), -1);
+
+		plugin.toggleUI();
+		QCOMPARE(plugin.cachedUIVisible(), -1);
+	}
+#endif
+
 	/*!
 	 * A handshake completes without any main-thread wait: the deferred timer reads the client's messages while no
 	 * shared block exists. The "halfhandshake" client finishes its start-up after two seconds.

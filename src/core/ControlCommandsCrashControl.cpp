@@ -105,6 +105,31 @@ std::string clean(const std::string& path)
 	return QDir::cleanPath(QString::fromStdString(path)).toStdString();
 }
 
+/*! clean() PLUS absolutisation: the one form every directory decision in this
+ *  file is made in.
+ *
+ *  clean() alone is not enough, and the difference is a real refusal: the
+ *  remembered directory is absolute (main() hands install() ConfigManager::
+ *  workingDir()) while a caller standing in it may name it ".", and "." cleaned
+ *  is still ".". One directory, two spellings - so the move check below refused
+ *  a call that named the very directory the reporter already pointed at. The
+ *  relative form is resolved against the process's working directory, which is
+ *  where open() would have resolved it; symlinks are KEPT (clean() keeps them
+ *  too), so the reporter's own directory is never renamed to its target.
+ *
+ *  Absolutising here also keeps what install() REMEMBERS honest: it stores the
+ *  string it is handed (src/core/CrashReporter.cpp, setReportDirectory), so an
+ *  arm accepted as "." would be remembered as "." and the recorded inverse
+ *  (crash.enable with no directory) would re-arm wherever a later call happened
+ *  to stand.
+ */
+std::string absoluteClean(const std::string& path)
+{
+	const std::string cleaned = clean(path);
+	if (cleaned.empty() || QDir::isAbsolutePath(QString::fromStdString(cleaned))) { return cleaned; }
+	return clean(QDir::currentPath().toStdString() + "/" + cleaned);
+}
+
 /*! The directory a call actually arms, in this order:
  *    1. the caller's explicit `directory` (install()'s own argument);
  *    2. the directory the reporter REMEMBERS (reportDirectory()), which is what
@@ -113,16 +138,20 @@ std::string clean(const std::string& path)
  *       caller that has never seen a report directory still gets the real one
  *       rather than a refusal it cannot act on.
  *
+ *  Every branch is returned in absoluteClean() form: that is the form the move
+ *  check compares in, the form install() remembers, and the form the result
+ *  publishes, so a caller's spelling of a directory cannot decide any of them.
+ *
  *  Never creates the directory: install() opens it and fails when it is not
  *  there, and the refusal below says which directory that was.
  */
 std::string armDirectory(const QJsonObject& args)
 {
 	const QString explicitDir = args.value(QStringLiteral("directory")).toString();
-	if (!explicitDir.isEmpty()) { return clean(explicitDir.toStdString()); }
+	if (!explicitDir.isEmpty()) { return absoluteClean(explicitDir.toStdString()); }
 	const std::string remembered = crashreporter::reportDirectory();
-	if (!remembered.empty()) { return clean(remembered); }
-	return clean(ConfigManager::inst()->workingDir().toStdString());
+	if (!remembered.empty()) { return absoluteClean(remembered); }
+	return absoluteClean(ConfigManager::inst()->workingDir().toStdString());
 }
 
 /*! The directory the result's `report_directory` publishes: the REPORT directory
@@ -210,10 +239,13 @@ ControlResult handleEnable(const QJsonObject& args)
 	// handler already refuses "already armed". The remembered directory is named
 	// in the refusal so the caller can see where the reporter still points.
 	const std::string remembered = crashreporter::reportDirectory();
-	// Compared CLEANED: main() hands the reporter a path with a trailing slash,
-	// and clean() is what armDirectory() puts both sides through, so comparing
-	// the raw string would refuse the very directory that is already remembered.
-	if (!remembered.empty() && clean(remembered) != directory)
+	// Compared in ONE form - absolute and cleaned, which is what armDirectory()
+	// returns and what the remembered side is put through here. clean() alone
+	// was not enough: main() hands the reporter a path with a trailing slash,
+	// and a caller that names the remembered root RELATIVELY (".", while the
+	// process stands in it) names the same directory, which this comparison
+	// used to refuse as a move it is not.
+	if (!remembered.empty() && absoluteClean(remembered) != directory)
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("%1: the crash reporter is pointed at %2, and crash.enable cannot move it - "

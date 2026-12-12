@@ -211,10 +211,12 @@ void registerClipLinkSync(ControlRegistry& registry)
 		result.insert(QStringLiteral("divergent_before"), before);
 		result.insert(QStringLiteral("written_count"), mirror.written);
 		result.insert(QStringLiteral("content"), QStringLiteral("notes"));
+		// The recorded inverse is control.undo, not clip.link_sync: re-issuing the
+		// sync is a no-op that cannot give a divergent member back the notes it
+		// just overwrote; the checkpoint can (cluster 2761).
 		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(cliplink::membershipState(ref.clip), QStringLiteral("clip.link_sync"),
-				QJsonObject{{QStringLiteral("clip"), cliplink::clipIdOf(ref.clip)}}, true,
-				cliplink::ClauseClipLinkJournalled));
+			transactionPayload(cliplink::membershipState(ref.clip), QStringLiteral("control.undo"),
+				QJsonObject(), true, cliplink::ClauseClipLinkJournalled));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

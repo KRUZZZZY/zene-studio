@@ -148,6 +148,12 @@ private slots:
 
 	void aContainerIsRefusedForAPathThatIsNotMmpz();
 
+	//! The index a container write needs belongs to THAT write: the next write
+	//! from the same document, which asks for none, carries none - and a caller
+	//! that did ask keeps what it asked for.
+	void aContainerWriteLeavesTheIndexRequestAsItFoundIt();
+	void indexedWritePreservesExistingIndexElements();
+
 	// -- Acceptance 1 (setting half): the global opt-in ----------------------
 
 	void theGlobalSettingMakesBareSavesContainersForMmpzOnly();

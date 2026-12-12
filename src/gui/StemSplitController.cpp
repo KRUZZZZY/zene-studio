@@ -43,7 +43,6 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "MainWindow.h"
-#include "PathUtil.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "Song.h"
@@ -294,20 +293,10 @@ bool StemSplitController::resolveSourceFile(const ClipSnapshot& snapshot, QStrin
 		*error = tr("This clip has no audio.");
 		return false;
 	}
-	// The common case: the clip was loaded from a file, and the engine decodes
-	// that same file and resamples it to the model's rate, both on its own worker.
-	const QString stored = buffer->audioFile();
-	if (!stored.isEmpty())
-	{
-		bool pathError = false;
-		const QString absolute = PathUtil::toAbsolute(stored, &pathError);
-		if (!pathError && QFileInfo(absolute).isFile())
-		{
-			*path = absolute;
-			return true;
-		}
-	}
-	// An in-memory clip (recorded, pasted, generated) has no file: an empty path sends it to beginPreparation().
+	// The split must separate the audio the clip holds now. The buffer's audioFile() is only where it was
+	// loaded from: the file may since have been replaced or the buffer edited, so its path is never handed to
+	// the job. An empty path sends every clip, file-backed or in-memory, to beginPreparation(), which writes
+	// the captured buffer on a pool worker.
 	path->clear();
 	return true;
 }

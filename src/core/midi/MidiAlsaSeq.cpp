@@ -368,8 +368,9 @@ void MidiAlsaSeq::processOutEventAt( const MidiEvent& event, const TimePos& time
 void MidiAlsaSeq::enqueueOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port,
 					std::int64_t dueNs )
 {
-	// This is called from the audio path. The sequencer thread owns all ALSA
-	// calls and the mutex; enqueueing is bounded, lock-free, and allocation-free.
+	// This is called from the audio path for a note, and from the main thread for a patch change
+	// (MidiPort::sendOutputPatch): both only enqueue, and the queue takes both. The sequencer thread
+	// owns all ALSA calls and the mutex; enqueueing is bounded, lock-free, and allocation-free.
 	// Cluster 5129: the sequencer thread sleeps in poll() for up to EventPollTimeOut, so the first
 	// push after each drain writes one byte to the wake pipe. One non-blocking write per drain, not per event.
 	if( m_outQueue.pushAndRequestWake( event, time, port, dueNs ) )
@@ -393,8 +394,9 @@ void MidiAlsaSeq::enqueueOutEvent( const MidiEvent& event, const TimePos& time, 
 
 bool MidiAlsaSeq::processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port )
 {
-	// Not m_outQueue: its single producer is the audio thread (Q050-277). The caller holds MidiClient's off-audio
-	// mutex, so this queue has one producer too; the sequencer thread drains it beside m_outQueue.
+	// Not m_outQueue (Q050-277): the off-audio stream keeps a queue of its own, with its own refusal count, so a
+	// capture-clock burst cannot take the audio path's room for notes. The caller holds MidiClient's off-audio
+	// mutex, so this queue has one producer; the sequencer thread drains it beside m_outQueue.
 	if( !m_nonAudioQueue.push( event, TimePos(), port, 0 ) ) { return false; }
 	// Off the audio thread, so one wake byte per event is affordable (a full pipe already holds a pending wake).
 	if( m_pipe[1] >= 0 )

@@ -324,6 +324,26 @@ private slots:
 		delete orphan;
 	}
 
+	//! The complement of the case above: a dead-quiet shared channel must not silence the track's own output either.
+	void aTrackWhoseChannelIsSilentStillShowsItsOwnOutput()
+	{
+		while (Engine::mixer()->numChannels() < 3) { Engine::mixer()->createChannel(); }
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QCoreApplication::processEvents();
+		// The track shares channel 2, which carries nothing; the track's own bus carries a peak.
+		track->mixerChannelModel()->setValue(2);
+		Engine::mixer()->mixerChannel(2)->m_rmsLeft.set(0.f);
+		Engine::mixer()->mixerChannel(2)->m_rmsRight.set(0.f);
+		track->audioBusHandle()->recordPeak(0.9f);
+		LevelBar* bar = trackLevelBar(track, nullptr);
+		QCOMPARE(bar->accessibleName(), QStringLiteral("The track's level"));
+		bar->show();
+		const tokens::Palette& pal = tokens::palette();
+		QTRY_COMPARE(pixelOf(*bar, 3, 21), pal.meterHigh);
+		delete bar;
+	}
+
 private:
 	QTemporaryDir m_home;
 };

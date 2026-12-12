@@ -156,6 +156,24 @@ private slots:
 		QCOMPARE(later->clipEdits().fadeOutTicks, 0);
 	}
 
+	//! A clip moved across several clips crossfades with every one of them, and its own fades cover its
+	//! LONGEST overlap on each side - not whichever overlap happened to be processed last.
+	void aClipMovedAcrossSeveralClipsCrossfadesWithAllOfThem()
+	{
+		Clip* a = clipAt(m_track, 0, 300);                // [0, 300): overlaps the moved clip by 100 at its start
+		Clip* b = clipAt(m_track, 0, 250);                // [0, 250): overlaps it by 50 at its start
+		Clip* c = clipAt(m_track, 450, 350);              // [450, 800): overlaps it by 150 at its end
+		Clip* d = clipAt(m_track, 550, 350);              // [550, 900): overlaps it by 50 at its end
+		Clip* moved = clipAt(m_track, 200, 400);          // [200, 600)
+		QCOMPARE(arrangement::applyOverlap(moved, arrangement::Overlap::Crossfade), 4);
+		QCOMPARE(moved->clipEdits().fadeInTicks, 100);
+		QCOMPARE(moved->clipEdits().fadeOutTicks, 150);
+		QCOMPARE(a->clipEdits().fadeOutTicks, 100);
+		QCOMPARE(b->clipEdits().fadeOutTicks, 50);
+		QCOMPARE(c->clipEdits().fadeInTicks, 150);
+		QCOMPARE(d->clipEdits().fadeInTicks, 50);
+	}
+
 	//! The V shape on a contained pair is still available, but only explicitly (Alt at drop, or mode "container"):
 	//! the outer clip ducks under the inner one over its authored fade-in and comes back over its fade-out.
 	void anExplicitContainerCrossfadeStillMakesTheV()

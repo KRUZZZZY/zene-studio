@@ -53,6 +53,38 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! The furthest tick any note in @a clip reaches (its position plus its length),
+//! summed in 64 bits as the note-limit checks elsewhere do.
+qint64 largestNoteEnd(const MidiClip* clip)
+{
+	qint64 end = 0;
+	for (const Note* note : clip->notes())
+	{
+		const qint64 noteEnd = static_cast<qint64>(note->pos().getTicks())
+			+ static_cast<qint64>(note->length().getTicks());
+		if (noteEnd > end) { end = noteEnd; }
+	}
+	return end;
+}
+
+//! The largest grid note.generate's schema takes (steps 128, step 3072 ticks), with
+//! every step a pulse so that the FIRST and the LAST step each get a note.
+QJsonObject largestGenerateArgs()
+{
+	return {{QStringLiteral("steps"), 128}, {QStringLiteral("step"), 3072},
+		{QStringLiteral("pulses"), 128}, {QStringLiteral("key"), 60}};
+}
+
+//! The largestGenerateArgs() grid aimed at @a clip, with 'kind' when it is not empty.
+QJsonObject largestGenerateRequest(const MidiClip* clip, const QString& kind = QString())
+{
+	QJsonObject args{{QStringLiteral("clip"), control::clipIdOf(clip)}};
+	const QJsonObject grid = largestGenerateArgs();
+	for (auto it = grid.constBegin(); it != grid.constEnd(); ++it) { args.insert(it.key(), it.value()); }
+	if (!kind.isEmpty()) { args.insert(QStringLiteral("kind"), kind); }
+	return args;
+}
+
 } // namespace
 
 class NoteToolsValidationTest : public QObject
@@ -207,6 +239,59 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(undone->notes().size(), std::size_t{1});
 		QCOMPARE(undone->notes()[0]->getVolume(), volume_t{1});
+	}
+
+	//! Luna cluster new-p8-25 reports that note.generate writes past MaxSongLength
+	//! ("steps: 128, step: 3072 ends at 393216, past the song limit in builds where
+	//! that limit is lower"). It cannot: generate() writes absolute ticks from the
+	//! clip's start only - every note sits at i * step for i < steps, and each is
+	//! `step` ticks long (src/core/ControlCommandsNoteTools.cpp:453-463) - while both
+	//! numbers are bounded by the command's own schema, steps 1..128 and step 1..3072
+	//! (src/core/ControlCommandsNoteTools.cpp:506,508), and the song limit is the
+	//! compile-time constant 9999 * 192 = 1919808 (include/Song.h:81,
+	//! include/TimePos.h:39). The largest legal request therefore ends at
+	//! 128 * 3072 = 393216 ticks, 1526592 ticks inside the song. This test pins that
+	//! bound: widening either schema number without a limit check fails it.
+	void theLargestGenerateRequestEndsInsideTheSongLimit()
+	{
+		QCOMPARE(static_cast<qint64>(MaxSongLength), qint64{9999} * 192);
+		MidiClip* euclid = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		const ControlResult made = run(QStringLiteral("note.generate"), largestGenerateRequest(euclid));
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		QCOMPARE(euclid->notes().size(), std::size_t{128});  // every step carries a pulse
+		QCOMPARE(largestNoteEnd(euclid), qint64{128} * 3072);
+		QVERIFY2(largestNoteEnd(euclid) <= static_cast<qint64>(MaxSongLength),
+			"the largest legal note.generate must end inside the song limit");
+		qInfo("note.generate's largest grid ends at %s ticks; the song limit is %s ticks",
+			qPrintable(QString::number(largestNoteEnd(euclid))), qPrintable(QString::number(MaxSongLength)));
+	}
+
+	//! The other branch of the same grid: 'kind' random draws one of the same `steps`
+	//! positions, so with every step a pulse it reaches the same last tick whatever
+	//! the seed - and stays inside the song for the same reason.
+	void theLargestRandomGenerateRequestEndsInsideTheSongLimit()
+	{
+		MidiClip* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		const ControlResult made = run(QStringLiteral("note.generate"),
+			largestGenerateRequest(clip, QStringLiteral("random")));
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		QCOMPARE(clip->notes().size(), std::size_t{128});
+		QCOMPARE(largestNoteEnd(clip), qint64{128} * 3072);
+		QVERIFY(largestNoteEnd(clip) <= static_cast<qint64>(MaxSongLength));
+	}
+
+	//! One step past either grid number is refused by the schema before generate()
+	//! runs, so 128 * 3072 really is the furthest note the command can place.
+	void aGenerateGridBeyondTheSchemaIsRefused()
+	{
+		MidiClip* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QJsonObject args = largestGenerateRequest(clip);
+		args.insert(QStringLiteral("steps"), 129);
+		QCOMPARE(run(QStringLiteral("note.generate"), args).errorKind, ControlErrorKind::InvalidArgs);
+		args.insert(QStringLiteral("steps"), 128);
+		args.insert(QStringLiteral("step"), 3073);
+		QCOMPARE(run(QStringLiteral("note.generate"), args).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(clip->notes().size(), std::size_t{0});  // neither request touched the clip
 	}
 
 };
