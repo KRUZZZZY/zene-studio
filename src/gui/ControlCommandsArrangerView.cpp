@@ -107,7 +107,11 @@ bool fitRange(gui::SongEditor* editor, const QString& fit, tick_t* begin, tick_t
 void fitSpan(gui::SongEditor* editor, tick_t begin, tick_t end)
 {
 	const int width = gui::arrangerzoom::visibleWidth(editor);
-	const double bars = static_cast<double>(end - begin) / TimePos::ticksPerBar();
+	// A zero-width span (a span at the maximum tick, whose end cannot pass its start) fits at
+	// the smallest width a tick can take, not a division by zero. The span in qint64 keeps the
+	// subtraction honest for the widest possible span too.
+	const qint64 span = static_cast<qint64>(end) - begin;
+	const double bars = std::max<qint64>(span, 1) / static_cast<double>(TimePos::ticksPerBar());
 	editor->zoomingModel()->setValue(editor->zoomValueFor(static_cast<int>(std::max(1.0, std::floor(width / bars)))));
 	editor->horizontalScroll()->setValue(static_cast<int>(begin));
 }
@@ -134,7 +138,11 @@ tick_t zoomAnchor(gui::SongEditor* editor, const QJsonObject& args)
 	const QString anchor = args.value(QStringLiteral("anchor")).toString(QStringLiteral("auto"));
 	const tick_t start = editor->currentPosition().getTicks();
 	if (anchor == QStringLiteral("start")) { return start; }
-	if (anchor == QStringLiteral("view")) { return start + gui::arrangerzoom::visibleTicks(editor) / 2; }
+	if (anchor == QStringLiteral("view"))
+	{
+		const qint64 middle = static_cast<qint64>(start) + gui::arrangerzoom::visibleTicks(editor) / 2;
+		return static_cast<tick_t>(std::min<qint64>(middle, std::numeric_limits<tick_t>::max()));
+	}
 	if (anchor == QStringLiteral("playhead")) { return gui::arrangerzoom::playhead(editor); }
 	tick_t begin = 0;
 	tick_t end = 0;
@@ -184,7 +192,10 @@ ControlResult zoom(const QJsonObject& args)
 	{
 		// ED-008: the zoom tool's span fills the width.
 		const tick_t begin = args.value(QStringLiteral("start")).toInt();
-		const tick_t end = std::max(begin + 1, args.value(QStringLiteral("end")).toInt());
+		// A span at the maximum tick has no tick past its start: the one-tick floor saturates
+		// there instead of wrapping negative (begin + 1 overflowed signed tick_t).
+		const tick_t end = std::max(static_cast<tick_t>(std::min<qint64>(static_cast<qint64>(begin) + 1,
+			std::numeric_limits<tick_t>::max())), args.value(QStringLiteral("end")).toInt());
 		fitSpan(editor, begin, end);
 	}
 	else if (args.contains(QStringLiteral("fit")))

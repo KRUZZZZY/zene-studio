@@ -394,6 +394,11 @@ private slots:
 	 *  wrapped negative, so the hit test named no tick and a click on the chord in that very bar did nothing. */
 	void aRulerLaneClickAtTheTickLimitNamesTheChordThere();
 
+	/*! Cluster new-p9-31-port: a zoom span that starts at the maximum tick. The span's end is
+	 *  forced past its start with begin + 1, which wraps negative at INT_MAX, so the fit went to
+	 *  the song's start instead of staying at the span. */
+	void aZoomSpanAtTheMaximumTickDoesNotWrap();
+
 	/*! ED-150: the transient overlay of a sample clip shows the transients of the audio the clip
 	 *  PLAYS. A reversed clip sounds the MIRROR of its window (Sample::render reverses the whole
 	 *  buffer), so the overlay's analysed range moves with the direction - and the overlay's cache
