@@ -142,6 +142,54 @@ recorded proof. An earlier green attempt (`test-7-4b-green-final.log`,
 EXIT 8) failed only because the C++ test binaries had not been built
 yet; after `build-1.log` the same family passed (EXIT 0).
 
+## Round 3 (diagnostic checkpoint: test-only, no product or fixture change)
+
+Reviewer points: (a) restoring the original restart left the suite green;
+(b) the rename case depended on a 0.2 s wall-clock loop. State at round 3
+start: the orchestration cases (`replug_orchestration_promotes_distinct_candidate`,
+`..._exhaustion_and_rename_failure`) and the direct `serve_rename` call
+were already in HEAD; the one remaining clock dependence was
+`probe_stamp_case`, which still looped `serve(..., 0.2)`. Changes
+(`tests/midi_reconnect_flows_test.py` only):
+
+- `probe_stamp_case` now calls `probe_module.serve_burst(probe, burst_file, None)`
+  once, synchronously; the `sent == expected` and `done:<n>:<velocity>`
+  assertions for `go:4:103` and legacy `go:4` are unchanged.
+- New `probe_burst_exactly_once`: two `serve_burst` calls on the same
+  request (second passes the first's answered marker) send exactly
+  `[(4, 103)]`.
+
+Red/green with the helper PRESENT (so the failure is an observed wrong
+result, not a missing attribute): the mutation
+(`logs/revert-restart.patch`, one line in `make_restart.restart()`:
+`start_distinct_replug(...)` -> `candidate(0)`, i.e. the original
+single-shot "keep whatever address it got") was applied/reverted with
+`git apply` / `git apply -R`.
+
+| Step | Command | EXIT | Log (r3 logs) |
+| --- | --- | --- | --- |
+| GREEN family | `ctest -R '^(MidiReconnectFlowsTest\|MidiReconnectTest\|ControlMidiReconnectSharedTest\|ControlMidiReconnect)$'` (build/tests) | 0 (real `ControlMidiReconnect` Skipped: no `/dev/snd/seq`) | test-1-green-family.log |
+| GREEN unit | `python3 tests/midi_reconnect_flows_test.py` | 0 | test-2-green-unit.log |
+| RED (original restart restored) | `git apply logs/revert-restart.patch && ctest -R '^MidiReconnectFlowsTest$'` | **8** | test-3-red-ctest.log |
+| RED unit | `python3 tests/midi_reconnect_flows_test.py` | **1** | test-4-red-unit.log |
+| GREEN (restored) | `git apply -R logs/revert-restart.patch && ctest -R '^MidiReconnectFlowsTest$'` | 0 | test-5-green-after-restore.log |
+| repeat | `ctest -R '^MidiReconnectFlowsTest$' --repeat until-fail:3` | 0 | test-6-repeat3.log |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 PASS | gate-1-feature-check.log |
+
+RED output (observed wrong result): `started=namespace(address='130:0',
+name='Zene Replug Candidate', ... ) allocated=[<that same 130:0 candidate>]
+promoted=[]` - the old-address client returned under its candidate name,
+nothing promoted; the exhaustion case also returned the old-address
+candidate instead of refusing.
+
+Unverified: the real `ControlMidiReconnect` end-to-end run (no ALSA
+sequencer on this host); the C++ rebuild was not needed (Python-only
+change; no header touched).
+
+Delegation: Haiku ran the green family, the red mutation, the restore and
+the repeat runs and reported exit codes; I checked the logs and
+`git status` myself.
+
 ## Self-check
 
 1. **Regression FAILS reverted / PASSES applied.** `git apply -R

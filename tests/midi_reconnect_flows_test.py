@@ -298,13 +298,28 @@ def probe_stamp_case(request, expected_sent, expected_file):
         handle.write(request)
     probe = RecordingProbe()
     try:
-        probe_module.serve(probe, burst_file, 0.2)
+        probe_module.serve_burst(probe, burst_file, None)
     except Exception as error:  # the round-1 probe cannot parse a stamp
         return (False, "%r" % (error,))
     with open(burst_file) as handle:
         done = handle.read().strip()
     return (probe.sent == expected_sent and done == expected_file,
             "sent=%r file=%r" % (probe.sent, done))
+
+
+def probe_burst_exactly_once():
+    # Two synchronous calls with the same request: the second sees the
+    # answered marker the first returned and sends nothing.
+    with tempfile.TemporaryDirectory(prefix="midi-reconnect-burst-") as tmp:
+        burst_file = os.path.join(tmp, "burst")
+        with open(burst_file, "w") as handle:
+            handle.write("go:4:103")
+        probe = RecordingProbe()
+        answered = probe_module.serve_burst(probe, burst_file, None)
+        probe_module.serve_burst(probe, burst_file, answered)
+    return check("the probe sends a burst exactly once per request",
+                 probe.sent == [(4, 103)] and answered == "done:4:103",
+                 "sent=%r answered=%r" % (probe.sent, answered))
 
 
 def probe_parses_velocity_stamps():
@@ -455,7 +470,7 @@ def main():
                forbidden_before_delayed_fence_is_caught(),
                mode_switch_clean_passes(),
                mode_switch_forbidden_before_fence_is_caught(),
-               probe_parses_velocity_stamps(),
+               probe_parses_velocity_stamps(), probe_burst_exactly_once(),
                entry_wires_restart_to_flow_context(),
                replug_orchestration_promotes_distinct_candidate(),
                replug_orchestration_exhaustion_and_rename_failure(),
