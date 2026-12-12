@@ -3097,6 +3097,7 @@ tests/src/core/GrooveTestSupport.h
 tests/src/core/HardwareIoTest.cpp
 tests/src/core/HardwareIoTestParts1.h
 tests/src/core/HardwareIoTestParts2.h
+tests/src/core/HardwareIoTestParts3.h
 tests/src/core/HardwareOutputBusTest.cpp
 tests/src/core/HybridTrackInstrumentRoleTest.cpp
 tests/src/core/HybridTrackRoundTripTest.cpp
