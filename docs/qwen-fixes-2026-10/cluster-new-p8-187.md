@@ -67,7 +67,36 @@ Driven on the real `PluginBrowser` the main window shows (tripleoscillator), thr
 
 ## Self-check
 
-- RED/GREEN: yes, above (`test-red-1.log` EXIT=8 before the product change; `test-green-4b.log` EXIT=0 with it; 4b `test-red-4b.log` EXIT=8 without it).
-- Test catches the bug, not a tautology: the assertions fail on the unmodified product code (current item is null after the rebuild) and pass with the fix; no assertion was weakened.
-- Siblings checked: `EffectSelectDialog` and `DevicePicker` (see Fix). No control commands added; no audio-thread code touched; undo unchanged.
-- Unverified: Qt 5 / MSVC builds were not run here (only this box's Qt 6 build); the fix uses no Qt-6-only API (`QTreeWidgetItemIterator`, `QSet`, `setCurrentItem` are in both).
+- The regression test FAILS with the product change reverted and PASSES with it: 4b reverted only
+  `src/gui/PluginBrowser.cpp` + `include/PluginBrowser.h` (`fix.patch`, `git apply -R` EXIT=0),
+  rebuilt (`build-red-4b.log` EXIT=0), ran `ctest -R '^PluginBrowserRowTest$'` -> `test-red-4b.log`
+  EXIT=8 (4 failures: the favourite, favourite-copy, folder and root cases, each "the rebuild
+  dropped the current row"; single-case run `test-red-4b-one.log` EXIT=1). Re-applied
+  (`git apply` EXIT=0), rebuilt (`build-green-4b.log` EXIT=0), ran again -> `test-green-4b.log`
+  EXIT=0. The pre-fix RED run is `test-red-1.log` EXIT=8.
+- Deterministic, no wall-clock timing, sleeps or races: the rebuild is queued with
+  `QTimer::singleShot(0)`; the test's seam is `settleRebuild()`, which drains posted events and
+  processes events four times (synchronisation on the event queue, no sleep and no timeout), and
+  `waitForTheLoaders()` joins the loader threads the row started. The filter case types into the
+  browser's own search field with `QTest::keyClicks` (the real `textEdited` path) and asserts the
+  filter text before the organiser change queues the rebuild.
+- Fix at the cause, complete: the cause is `rebuildKeepingView()` clearing the tree without
+  saving the current item (`src/gui/PluginBrowser.cpp:222` originally, `addPlugins()`'s
+  `m_descTree->clear()`); the fix saves and restores it there, the single rebuild entry point
+  (both callers - the organiser notifier at `src/gui/PluginBrowser.cpp:98` and the row's
+  `organised` signal at `:256` - go through it). Siblings have no clear-and-rebuild:
+  `EffectSelectDialog::refreshOrganisation()` re-marks rows in place
+  (`src/gui/modals/EffectPickerOrganiser.cpp`/`EffectSelectDialog.cpp:272`) and
+  `DevicePicker` builds once and only filters (`applyFilter()` retargets a hidden current row,
+  `src/gui/shell/DevicePicker.cpp:194`). No control commands added; no audio-thread code touched;
+  undo unchanged (the organiser change itself is the existing `plugin.organise` command).
+- No collateral damage: the change is GUI view state only - it reads the tree's current item and
+  row keys and calls `setCurrentItem`; no project or config data is written, read differently or
+  limited, so old projects and saved organiser data load exactly as before. The one behavioural
+  edge it adds is clearing a stale current item when the saved plugin is no longer visible
+  (hidden/filtered), which previously was an auto-picked first row - Enter then loads nothing
+  instead of an arbitrary plugin, matching `BrowserPanel`'s "nothing highlighted yet" contract.
+- Verdict is FIXED (not ALREADY-FIXED/FALSE-POSITIVE), so no such citation is owed; the REAL
+  evidence is the RED run above.
+- Unverified: Qt 5 / MSVC builds were not run here (only this box's Qt 6 build); the fix uses no
+  Qt-6-only API (`QTreeWidgetItemIterator`, `setCurrentItem` are in both).
