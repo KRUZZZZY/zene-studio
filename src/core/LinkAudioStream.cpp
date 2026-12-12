@@ -216,6 +216,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 	{
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
+		m_primedReport.store(false, std::memory_order_relaxed);
 		m_seenEpoch = epoch;
 	}
 	const std::size_t wanted = static_cast<std::size_t>(m_latencyMs.load(std::memory_order_relaxed))
@@ -240,6 +241,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 		m_rx.skip(m_rx.fill());
 		m_rxDrainedEpoch = m_rxRateEpoch;
 		m_primed = false;
+		m_primedReport.store(false, std::memory_order_relaxed);
 	}
 	// At least two periods (so a trim never leaves less than one), at most a quarter of the ring.
 	const JitterBounds bounds = jitterBounds(period, m_rx.capacity());
@@ -261,6 +263,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 		// below then shows the emptied ring.
 		m_rx.skip(fill);
 		m_primed = false;
+		m_primedReport.store(false, std::memory_order_relaxed);
 	}
 	if (m_primed) { addFromRing(frames, period); }
 	const std::size_t left = m_rx.fill();
@@ -290,6 +293,7 @@ void LinkAudioStream::onRateChanged(std::uint32_t rate) noexcept
 		// what the ring holds and stays silent until the I/O thread has drained the old rate.
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
+		m_primedReport.store(false, std::memory_order_relaxed);
 	}
 	else
 	{
@@ -448,6 +452,7 @@ void LinkAudioStream::resetCounters()
 	}
 	m_latencyFrames.store(0, std::memory_order_relaxed);
 	m_latencyMaxFrames.store(0, std::memory_order_relaxed);
+	m_primedReport.store(false, std::memory_order_relaxed);
 }
 
 void LinkAudioStream::publish(const AudioStreamConfig& cfg)

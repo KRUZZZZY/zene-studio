@@ -179,3 +179,53 @@ void LinkAudioStreamTest::theStreamLeavesLinkSyncAlone() {
 	run(QStringLiteral("link.set_quantum"), {{QStringLiteral("quantum"), before.value(QStringLiteral("quantum")).toInt()}});
 	run(QStringLiteral("link.audio_set_enabled"), {{QStringLiteral("enabled"), false}});
 }
+void LinkAudioStreamTest::reconfigureAndDisableClearThePrimedReportBeforeTheNextPeriod() {
+	// Deterministic, no sleep and no race: prime through the receive seams, then reconfigure
+	// or disable and read report() before any further process() period.
+	constexpr std::size_t Period = 480;   // 10 ms at 48 kHz; the jitter target at 5 ms is two periods
+	LinkAudioStream stream;
+	std::string why;
+	LinkAudioStreamTestAccess::enableReceiver(stream, 5);
+	std::vector<SampleFrame> mix(Period, SampleFrame(0.f, 0.f));
+	stream.process(mix.data(), mix.size(), Rate);   // the epoch bump of enableReceiver is taken here
+	std::vector<float> incoming(960 * AudioChannels, 1.f);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+	std::fill(mix.begin(), mix.end(), SampleFrame(0.f, 0.f));
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, true);
+
+	// Reconfigure path (publish -> resetCounters): no period has run on the new configuration,
+	// so the report must already say unprimed; the period counter proves the reset ran.
+	QVERIFY2(stream.configure(receiver(5), &why), why.c_str());
+	QVERIFY(stream.report().running);
+	QCOMPARE(stream.report().periods, std::uint64_t{0});
+	QCOMPARE(stream.report().primed, false);
+
+	// The normal path still works after that: an empty period stays unprimed, fresh audio primes.
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, false);
+	std::fill(incoming.begin(), incoming.end(), 1.f);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, true);
+
+	// Disable path: configure() stops the stream and no publish/resetCounters runs, so the
+	// stopped report must say unprimed at once.
+	QVERIFY2(stream.configure(AudioStreamConfig{}, &why), why.c_str());
+	QVERIFY(!stream.report().running);
+	QCOMPARE(stream.report().primed, false);
+
+	// Prime once more, then reconfigure to send-only: receivePeriod never runs again there,
+	// so a stale primed flag cleared only by a receive period would survive forever.
+	QVERIFY2(stream.configure(receiver(5), &why), why.c_str());
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, true);
+	QVERIFY2(stream.configure(senderTo(9), &why), why.c_str());
+	QCOMPARE(stream.report().primed, false);
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, false);
+	QVERIFY2(stream.configure(AudioStreamConfig{}, &why), why.c_str());
+	QCOMPARE(stream.report().primed, false);
+}

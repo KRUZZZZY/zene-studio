@@ -164,6 +164,12 @@ private slots:
 	 *  (writeRx + enableReceiver), no thread, no sleep. */
 	void anUnderrunDiscardsTheStalePartialFrames();
 
+	/*! resetCounters()/publish() and disabling must clear the reported primed flag at once:
+	 *  report() read before the next audio period after a reconfigure or a disable must not
+	 *  still claim the jitter buffer is primed. Deterministic: the receive seams only for
+	 *  priming, and no process() period between the reconfigure/disable and the report. */
+	void reconfigureAndDisableClearThePrimedReportBeforeTheNextPeriod();
+
 	void loopbackExchangeIsSampleExact();
 
 	void audioThreadAllocatesNothing();

@@ -257,6 +257,7 @@ void LinkAudioStream::stopLocked()
 	if (s_active.load(std::memory_order_relaxed) == this) { s_active.store(nullptr, std::memory_order_release); }
 	m_sendOn.store(false, std::memory_order_relaxed);
 	m_receiveOn.store(false, std::memory_order_relaxed);
+	m_primedReport.store(false, std::memory_order_relaxed);
 	m_stop.store(true, std::memory_order_release);
 	if (m_thread.joinable()) { m_thread.join(); }
 	if (m_socket != NoStoredSocket)
