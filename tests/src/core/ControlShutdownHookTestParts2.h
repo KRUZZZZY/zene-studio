@@ -135,6 +135,11 @@ void ControlShutdownHookTest::aClientDeadlineIsAnchoredToTheMonotonicClock() {
 		"the stored deadline is not anchored to the monotonic clock");
 	QVERIFY2(std::llabs(deadline - wallBase) > 1000000000LL,
 		"the stored deadline is anchored to the adjustable wall clock");
+
+	// An accept at the client cap must not count as activity on idle peers.
+	server.m_clients.begin()->deadlineMs = 1;
+	server.reapHungUpClients();
+	QCOMPARE(server.m_clients.constBegin()->deadlineMs, qint64{1});
 #endif
 }
 

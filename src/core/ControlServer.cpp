@@ -204,7 +204,13 @@ void ControlServer::reapHungUpClients()
 	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it) { fds.append(it.key()); }
 	for (const int fd : fds)
 	{
-		if (m_clients.contains(fd)) { onClientReadable(fd); }
+		if (!m_clients.contains(fd)) { continue; }
+		char byte = 0;
+		const ssize_t n = ::recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+		// Do not turn an idle connection's EAGAIN into activity: the normal
+		// readable handler refreshes its idle deadline when its buffer is empty.
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) { continue; }
+		onClientReadable(fd);
 	}
 #endif
 }
