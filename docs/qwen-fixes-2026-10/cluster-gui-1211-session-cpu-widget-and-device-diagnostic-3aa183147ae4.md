@@ -1,182 +1,121 @@
 FIXED
 
-# gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4: "Dummy playback missed two render deadlines" (round 3)
+# gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4: "Dummy playback missed two render deadlines" (round 4)
 
 ## Verdict
 
-REAL. Rounds 1 and 2 attributed the late periods to the Dummy render thread's own scheduling
-class. Round 3 measured first, as the diagnostic checkpoint asked, and the cause is a different
-thread: **the engine's pool workers**. In every late period the render thread's own jobs took
-under 100 us (once 1.4 ms); the rest of the 10-67 ms was the render thread spinning in
-`AudioEngineWorkerThread::JobQueue::wait()` (`src/core/AudioEngineWorkerThread.cpp`, a pure
-busy-wait) for a worker that held a job. The workers ran as ordinary timesharing threads
-(`start(QThread::TimeCriticalPriority)` records a request and changes nothing on Linux, as
-rounds 1-2 measured), so a loaded host could take a core away from a worker mid-job and the
-whole period waited for it. The fix raises each pool worker into the realtime class, and the
-late mark now says which of these happened.
+REAL. The cause (measured in round 3, unchanged): the late periods are the render thread spinning in
+`AudioEngineWorkerThread::JobQueue::wait()` (`src/core/AudioEngineWorkerThread.cpp`, a pure busy-wait) for a
+pool worker that holds a job. The workers were timesharing threads (`start(QThread::TimeCriticalPriority)`
+records a request and changes nothing on Linux), so a loaded host could take a core from a worker mid-job
+and the whole period waited. The fix raises each pool worker into the realtime class one level above the
+render thread (`src/core/AudioEngineWorkerThread.cpp`, `run()`, via `realtimememory::raiseCurrentThreadToRealtime`,
+`src/core/RealtimeMemory.cpp`).
 
-## 1. Measure first: the diagnostic (mixer.cpu_load)
+## What round 4 changes (review points)
 
-Each `LatePeriodLog` mark now carries, for the render thread over that period:
-`thread_cpu_us` (CLOCK_THREAD_CPUTIME_ID), `involuntary_switches`, `major_faults`,
-`minor_faults` (getrusage RUSAGE_THREAD), `worker_wait_us` (time spent in the job-queue spin),
-and `cause` (`worker-wait`, `cpu-bound`, `memory`, `off-cpu`, `unknown`). Exposed through the
-existing `mixer.cpu_load` reply (`src/core/ControlCommandsTrackLooks.cpp`); no control command
-added. Sampled at period start and read only when a period turns out late
-(`src/core/AudioEngine.cpp`, `sampleRenderThreadUsage`): two clock reads and two getrusage
-calls per period, no allocation, lock or wait.
+1. **No locking system call on the render path any more.** Round 3 sampled `getrusage(RUSAGE_THREAD)` and
+   `CLOCK_THREAD_CPUTIME_ID` at the start of every period and at the end of a late one. Both take kernel
+   locks (task / runqueue) on the audio thread. They are gone: `getrusage`, `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`
+   and `RUSAGE_THREAD` no longer appear anywhere in `src/core` or `include` (only in a comment saying so,
+   `include/RenderDiagnostics.h:169`). What the render thread does per period now is read thread-local
+   counters (`AudioEngineWorkerThread::renderOwnNanos/renderSpinNanos`) and, in `startAndWaitForJobs()`, three
+   `steady_clock::now()` reads (vDSO, no system call) that feed them. The kernel thread id is looked up once
+   per thread (`gettid`, no lock), in a `thread_local` initialiser.
+2. **The useful diagnostics are kept, read off the audio thread.**
+   - Each late mark carries `own_job_us` (time the render thread ran pool jobs itself), `worker_wait_us` (time it
+     spun waiting for the pool) and a `cause`: `worker-wait`, `own-jobs`, `outside-pool` (neither: work outside
+     the pool, or the thread off the CPU) or `unknown`.
+   - `mixer.cpu_load` gains `render_thread`: the render thread's kernel totals - `cpu_us`, `runnable_wait_us`
+     (runnable but not running, i.e. preempted), `involuntary_switches`, `major_faults`, `minor_faults` - read from
+     `/proc/self/task/<tid>/{schedstat,stat,status}` by the control thread that asks
+     (`readRenderThreadTotals`, `src/core/RenderDiagnostics.cpp`; flags say which figures the host reports). A
+     poller subtracts two readings to see a window. Live check on this host
+     (`render-thread-live.log`): two readings 1 s apart gave cpu 64.7 ms -> 94.3 ms, runnable wait 3.7 -> 5.0 ms,
+     involuntary switches 1615 -> 2203, major faults 1 -> 1. No control command added (extra fields on the existing reply).
+3. **The worker regression no longer depends on host privileges.** `DummyPacingTest::thePoolWorkersAskForTheRealtimeClass`
+   defines `sched_setscheduler` in the test executable (interposition: the engine's calls resolve to it, it records
+   thread id, policy and priority, then forwards to the real one). It asserts every pool worker (found by thread
+   name) asked for `SCHED_FIFO` at a priority >= the render thread's. What a thread ASKS for is the same with or
+   without `RLIMIT_RTPRIO`; round 3's read-back of the granted class could not tell the fix from its absence
+   when the grant was refused. The test uses only code on the pre-round-1 base, so it builds and fails on its
+   behaviour with the whole product change reversed.
 
-A thread-CPU-time reading alone is misleading here, and the first run showed it: a spinning
-render thread has CPU time equal to wall time, so every late mark classified as "cpu-bound".
-The spin time had to be separated out (`worker_wait_us`) before the marks meant anything.
+## Evidence (log folder `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4.r4/logs`)
 
-## 2. Reproduction and classification
+All from `cycle.sh` (output `cycle.out`); the product patch is the FULL product change since before round 1:
+`git diff 956872bb3d -- include src > fix.patch`.
 
-Seeded (`random.Random(1211)`) session over the control socket, driven by
-`repro_session.py` (log folder): six instrument tracks (tripleoscillator, the only instrument
-loadable in this build tree), four clips each at bars 1, 5, 9, 13, notes every bar; played from
-1.1 through bar 5, repeated; run with 100 busy-loop processes on the 20-core host
-(load average 100-130).
-
-| mark (this session) | took | thread CPU | render thread's own jobs | spin for workers | class |
-|---|---|---|---|---|---|
-| tick 263 | 10.0 ms | 10.0 ms | 11 us | 9.9 ms | worker held a job |
-| tick 324 | 52.0 ms | 51.8 ms | 6 us | 51.9 ms | worker held a job |
-| tick 503 | 66.8 ms | 66.6 ms | 35 us | 66.6 ms | worker held a job |
-| tick 401 | 21.9 ms | 20.4 ms | 1.4 ms | 20.3 ms | worker held a job |
-| tick 603 | 22.2 ms | 22.1 ms | 77 us | 22.0 ms | worker held a job |
-
-(`lateprobe-2.txt`, from a temporary probe that is not in the tree.) Marks also fell at 4.1,
-4.3 (tick 702-704, the finding's position) and, in later runs, 1.1. Even without added load one
-period at 4.3 took 9.4 ms with 9.16 ms of thread CPU. So the render *work* at first note-on or
-clip start is not the cost: the pre-allocation / pre-warm branch of the checkpoint does not
-apply, and no CPU-time budget assertion at the first note-on is added (the measured work is
-under 100 us). The thread is not preempted either (the spin is on the CPU), so the
-checkpoint's "far below wall time" branch does not apply to these marks; the closest match is
-its preemption branch, applied one thread over: the preempted thread is the worker.
-
-## 3. Fix
-
-- `include/RealtimeMemory.h`, `src/core/RealtimeMemory.cpp`: new `realtimePriorityFor()` (pure
-  priority choice: middle of the SCHED_FIFO range plus a level offset, clamped to the range and
-  to a finite non-zero RLIMIT_RTPRIO) and `raiseCurrentThreadToRealtime(levels)` (SCHED_FIFO,
-  else SCHED_RR, else the thread keeps its class; no-op off Linux). The round-2 code in
-  `AudioDummy.h` moved here unchanged in behaviour.
-- `src/core/AudioEngineWorkerThread.cpp` `run()`: each worker calls
-  `raiseCurrentThreadToRealtime(1)` once at thread start, one level above the render thread so
-  the thread that spins on a job can never keep that job's holder off a core.
-  `startAndWaitForJobs()` totals the spin (`renderSpinNanos()`, a thread-local).
-- `include/AudioDummy.h`: calls the shared helper (round-2 behaviour, `QThread::HighPriority`
-  request kept for other platforms).
-
-Where RLIMIT_RTPRIO is 0 and the process is unprivileged the raise cannot happen and the
-threads keep their class; the fix gives nothing there, and the new marks will say `worker-wait`
-or `off-cpu` rather than leave it guessed. This box: `ulimit -r` = 99.
-
-Siblings: the other QThread backends (Alsa/Oss/Pulse/Sndio) still only request a priority; the
-pool workers they share are now raised (every backend gets the fix). Their own device threads are
-outside this finding and unchanged (follow-up below).
-
-## 4. Result under the finding's load (A/B, not a unit test)
-
-Same host, same load (100 busy loops), interleaved by round, 4 rounds x 20 plays of the seeded
-session per arm; the "before" arm is the same binary with the 19 workers set back to SCHED_OTHER
-through `os.sched_setscheduler` right after start (the round-2 state).
-
-| arm | plays | late periods | causes |
+| step | command | EXIT | log |
 |---|---|---|---|
-| workers timesharing (round 2) | 80 | 28 | worker-wait 24, off-cpu 4 |
-| workers realtime (this fix) | 80 | 4 | off-cpu 3, memory 1 |
+| green build | `cmake --build build --target zene DummyPacingTest RealtimeMemoryTest TrackSynthesisLoadTest CpuDiagnosticsDialogTest -j4` | 0 | `build-1.log` |
+| green tests | `ctest -R 'DummyPacingTest\|RealtimeMemoryTest\|TrackSynthesisLoadTest\|CpuDiagnosticsDialogTest'` (build/tests) | 0, 4/4 | `test-1.log` |
+| green, no RT privilege | `ulimit -r 0 && ./DummyPacingTest thePoolWorkersAskForTheRealtimeClass` (`ulimit -r` printed 0) | 0, PASS | `test-2-green-ulimit0.log` |
+| full reversal | `git apply -R fix.patch`; `cmake --build build --target DummyPacingTest -j4` | 0 / 0 | `build-2-reverted.log` |
+| red | `ctest -R DummyPacingTest` | **8** | `test-3-reverted.log` |
+| red, no RT privilege | `ulimit -r 0 && ./DummyPacingTest thePoolWorkersAskForTheRealtimeClass` | **1** | `test-4-reverted-ulimit0.log` |
+| restore | `git apply fix.patch`; rebuild the five targets | 0 / 0 | `build-3-reapplied.log` |
+| restored tests | the same ctest | 0, 4/4 | `test-5-reapplied.log` |
+| restored, no RT privilege | the same `ulimit -r 0` run | 0, PASS | `test-6-reapplied-ulimit0.log` |
 
-(`ab-*.log`, `summ.py`.) The worker-wait class went from 24 to 0. **It is not claimed that all
-late periods are gone.** What is left, under a load average above 100, is two other classes:
-`memory` (a major fault, tens to thousands of ms: the swap stall gui-1203 already documented and
-which RLIMIT_MEMLOCK of 8 MB cannot pin) and `off-cpu` (render thread descheduled, 200 us of
-CPU in 6-10 ms, 2 involuntary switches; cause not established - the cause of those is not
-identified here). The earlier single heavy run was 8 lates vs 5 with different load; the
-interleaved A/B above is the comparison that holds the load fixed. That the 24 spins were
-specifically descheduled workers is inferred from the A/B effect, not observed per event.
+The failing assertion with the product reversed, with and without privilege:
+`FAIL! : DummyPacingTest::thePoolWorkersAskForTheRealtimeClass() 'waitForRequests(workers)' returned FALSE.
+(every pool worker asked for a scheduling class)  Loc: DummyPacingTest.cpp(280)`. (With the whole change reversed
+the round-1/2 Dummy assertions fail as well, `theRenderThreadStartsAtHighPriority` and
+`theRenderThreadReallyRunsFifo`; they are untouched here.)
 
-## 5. Regression tests
+Other checks: `python3 tests/control-cpu-diagnostics.py build/zene` EXIT=0 (`control-cpu-diag.log`);
+`feature_check.py <worktree>` EXIT=0, 8/8 PASS (`feature-check-1.log`). A second, unmodified run of the
+DummyPacingTest binary twice: 7/7 pass, 2.6-2.9 s (`test-7-timing-*.log`; the ctest run inside the cycle took
+70 s under a host load average of 42, not a regression).
 
-- `tests/src/core/DummyPacingTest.cpp` `thePoolWorkersReallyRunFifo` (Linux): finds the pool
-  workers by thread name (`/proc/self/task/*/comm`) and reads `sched_getscheduler(tid)` back
-  from the kernel: SCHED_FIFO where RLIMIT_RTPRIO permits, SCHED_OTHER where not. It uses only
-  API on the branch base, so it builds and fails on behaviour with the product change
-  reversed. Round 1-2 assertions (`theRenderThreadStartsAtHighPriority`,
-  `theRenderThreadReallyRunsFifo`) are untouched and still pass.
-- `tests/src/core/RealtimeMemoryTest.cpp`
-  `theRealtimePriorityIsTheMiddleOfTheRangeBoundedByTheLimit`: the priority arithmetic, no kernel.
-- `tests/src/core/TrackSynthesisLoadTest.cpp` `aLateMarkClassifiesWhereTheRenderThreadSpentTheTime`:
-  the five causes by injected figures (a spin-inflated CPU time classifies as worker-wait, not
-  cpu-bound), the ring keeps every figure, and a forced late period reads back through
-  `mixer.cpu_load` with the new fields.
-
-No wall-clock timing is asserted. The kernel read-back polls for a state (the worker applies its
-class as the first thing `run()` does); it asserts no duration.
-
-## 6. Commands and exit codes (log folder
-`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1211-session-cpu-widget-and-device-diagnostic-3aa183147ae4.r3/logs`)
-
-- Diagnostic build: `cmake --build build --target zene -j4` EXIT=0 (`build-2.log`; `build-1.log`
-  EXIT=2 was a default-member-initialiser compile error, fixed by an overload).
-- Probe builds (temporary, removed before the fix): `build-4-probe.log`, `build-5-probe.log` EXIT=0.
-- Reproduction: `repro_session.py <zene> N burners [mode]`: `repro-1..11.log`, `ab-*.log`.
-- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, 8/8 PASS (`feature-check-1.log`).
-- Green: `cmake --build build --target zene DummyPacingTest RealtimeMemoryTest TrackSynthesisLoadTest CpuDiagnosticsDialogTest -j4`
-  EXIT=0 (`build-6.log`); `ctest -R 'DummyPacingTest|RealtimeMemoryTest|TrackSynthesisLoadTest|CpuDiagnosticsDialogTest'`
-  from `build/tests` EXIT=0, 4/4 (`test-1.log`).
-- 4b (`cycle.sh`, `cycle.out`; product patch `fix.patch` = `git diff -- include src`):
-  `git apply -R fix.patch` EXIT=0; `cmake --build build --target DummyPacingTest -j4` EXIT=0
-  (`build-7-reverted.log`); `ctest -R DummyPacingTest` EXIT=8 (`test-2-reverted.log`):
-  `thePoolWorkersReallyRunFifo ... Actual (sched_getscheduler(tid)): 0  Expected (expected): 1`
-  (Loc DummyPacingTest.cpp:232), the other six slots passed. `git apply fix.patch` EXIT=0;
-  rebuild of the five targets EXIT=0 (`build-8-reapplied.log`); the four tests EXIT=0
-  (`test-3-reapplied.log`).
-- Socket regression: `python3 tests/control-cpu-diagnostics.py build/zene` EXIT=0
-  (`control-cpu-diag.log`).
+Round-3 measurements that justify the fix (not repeated this round, still the evidence): five late periods with
+the render thread's own jobs 1-77 us (once 1.4 ms) and 10-67 ms in the spin; interleaved A/B, 100 busy loops,
+80 plays of the seeded six-track session each: workers timesharing 28 late periods (24 worker-wait), workers
+realtime 4 (none worker-wait). Those marks were classified with the round-3 diagnostics; the round-4 diagnostics
+carry the same worker-wait figure (same counter, same clock) and were not re-run under load this round.
 
 ## Self-check
 
-- Regression fails without the fix, passes with it? Yes: EXIT=8 reversed (`test-2-reverted.log`),
-  EXIT=0 reapplied (`test-3-reapplied.log`); the failing assertion is kernel state.
-- Deterministic (no wall-clock, sleeps, races)? The causes are tested with injected figures and
-  pure arithmetic; the worker class is read from the kernel after a bounded state poll. The
-  forced late period in the TrackSynthesisLoadTest slot reuses that file's existing `LateMaker`
-  and asserts only keys and bounds, no timing.
-- Cause fixed, siblings checked? The measured cause (workers in the timesharing class) is fixed
-  for the whole pool, which every backend shares; the Dummy's own thread keeps its round-2 raise.
-  Alsa/Oss/Pulse/Sndio device threads still only request a priority (follow-up).
-- Collateral damage? No format or saved data touched. A thread that is not permitted a realtime
-  class keeps its class. Risk of FIFO workers: they run only after a wake and return to a futex
-  wait; priority is capped by RLIMIT_RTPRIO and the kernel's RT throttling still applies.
-- Realtime? Nothing allocates, locks, waits or logs on the audio path: per period two
-  `steady_clock` reads around the job-queue spin, one `clock_gettime` + `getrusage` at period
-  start, the same at the end only when the period was late. The raise runs once at thread start.
-  No control command added (only extra fields on `mixer.cpu_load`).
-- Registration: `include/AudioDummy.h`, `include/AudioEngine.h`, `include/AudioEngineWorkerThread.h`,
-  `src/core/AudioEngine.cpp`, `src/core/AudioEngineWorkerThread.cpp` have round-3 lines in
-  `tests/upstream-modifications.txt`; `feature_check.py` 8/8 PASS.
-- State-sequence for `src/core/AudioEngine*`: the changed engine code is diagnostics only;
-  `aLateMarkClassifiesWhereTheRenderThreadSpentTheTime` drives stopped -> playing from tick 0 ->
-  forced late period rendered -> stopped -> mark read through `mixer.cpu_load` (recorded in the
-  proof manifest).
-- GUI screenshot: not applicable; no `src/gui` file changed.
-- Races: no TSan on this box (not run). Reasoning: the new per-slot atomics follow the existing
-  sequence-number protocol (one writer, the render thread); `renderSpinNanos` is thread-local;
-  `m_periodStartUsage` is written and read on the render thread only.
-- Delegation: Haiku ran the first `zene` build (EXIT=2, reported the compile error) and the
-  build-6/test-1 build-and-test run; everything else (measurement, design, edits, the 4b cycle) I
-  did myself because it needed judgement or state-changing git steps.
+- Regression fails with the whole product change reversed and passes with it? Yes, with and without realtime
+  privilege (table above): reversed EXIT=8 (ctest) and EXIT=1 (`ulimit -r 0`); restored EXIT=0 / EXIT=0.
+- Deterministic (no wall-clock, sleeps, races)? The seam is the interposed `sched_setscheduler`, which records
+  what each thread asked for; nothing asserts a duration or the kernel's grant. The only waiting is a bounded
+  poll for a state (a worker applies its class as the first thing `run()` does).
+- Fix at the cause, siblings checked? The cause is the pool workers' scheduling class; all workers (every
+  backend shares the pool) are raised. The Dummy keeps its round-2 raise (same shared helper). Alsa/Oss/Pulse/Sndio
+  device threads still only request a priority: follow-up below. Diagnostics: no remaining per-period system call.
+- Collateral damage? No saved data or format touched. A thread not permitted a realtime class keeps its class
+  (`raiseCurrentThreadToRealtime` returns false). The old mark fields `thread_cpu_us`, `involuntary_switches`,
+  `major_faults`, `minor_faults` (round 3 only, never released) are replaced by the new ones; `control-cpu-diagnostics.py` passes.
+- Realtime? Nothing on the render path allocates, locks, waits, logs or makes a system call per period: thread-local
+  loads, `steady_clock` reads (vDSO), relaxed atomic stores in the late-mark ring. `gettid` runs once per thread.
+  The `/proc` reads happen only in the control thread's `mixer.cpu_load`. No control command added.
+- Registration: round-4 lines in `tests/upstream-modifications.txt` for `include/AudioEngine.h`,
+  `include/AudioEngineWorkerThread.h`, `src/core/AudioEngine.cpp`, `src/core/AudioEngineWorkerThread.cpp`
+  (the round-3 lines for them were replaced); `feature_check.py` 8/8 PASS.
+- State-sequence (`src/core/AudioEngine*` changed): in the proof manifest, test
+  `aLatePeriodReadsBackItsCostAndTheRenderThreadTotals`.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED).
+- Races: no TSan on this box (not run). Reasoning: the new counters are thread-local to the render thread;
+  `m_periodStartOwnNanos/m_periodStartSpinNanos` are touched by the render thread only; `m_renderThreadId` is a
+  relaxed atomic written by the render thread and read by the control thread (a stale value only misreports
+  which thread's totals are read); the ring slots keep their existing single-writer sequence protocol.
+- Not verified: that the remaining (non worker-wait) late periods have one cause; the per-event claim that a
+  spin was a descheduled worker is inferred from the A/B effect.
+
+Delegation: Haiku ran `cycle.sh` (the green build/tests, the full-reversal red cycle and the restore); I wrote the
+design, code, tests and report, and checked every log it produced myself.
 
 ## Other findings
 
-- Late periods that remain in the A/B (4 of 80 plays) are `memory` (swap-in stalls) and
-  `off-cpu` (render thread idle 6-10 ms with 2 involuntary switches). The `off-cpu` cause is not
-  established; the new marks make it measurable (add voluntary switches / wait channel next).
-- Alsa/Oss/Pulse/Sndio device threads share the "priority request does nothing on Linux" gap
-  (`src/core/audio/AudioAlsa.cpp:308` and siblings): follow-up, reuse
-  `raiseCurrentThreadToRealtime()` with a kernel read-back test.
-- `JobQueue::wait()` is a pure busy-wait; with workers at one level above the render thread this
-  is safe, but a bounded spin-then-yield would stop a host without realtime permission from
-  burning a core for a whole stalled period. Not changed here.
+- The render thread shows ~590 involuntary context switches per second in the live reading above (3-4 per
+  period), with little runnable wait (1.3 ms/s). The workers now run one priority above the render thread, so
+  their wake-ups may preempt it; the new `render_thread` totals make this measurable. Not changed here.
+- Late periods in round 3's A/B that were not worker-wait: swap-in stalls (major faults, gui-1203's RLIMIT_MEMLOCK
+  limit) and periods with the thread idle for 6-10 ms; their cause is not established.
+- Alsa/Oss/Pulse/Sndio device threads share the "priority request changes nothing on Linux" gap
+  (`src/core/audio/AudioAlsa.cpp:308` and siblings): follow-up, reuse `raiseCurrentThreadToRealtime()` with a
+  test that interposes `sched_setscheduler` like this one.
+- `JobQueue::wait()` is a pure busy-wait; a bounded spin-then-yield would stop a host without realtime
+  permission from burning a core during a stalled period. Not changed here.

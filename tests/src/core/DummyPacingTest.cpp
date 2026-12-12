@@ -36,8 +36,14 @@
 #ifdef Q_OS_LINUX
 #include <QDir>
 #include <QFile>
+#include <dlfcn.h>
 #include <sched.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include <mutex>
+#include <vector>
 #endif
 
 #include "AudioDevice.h"
@@ -47,6 +53,47 @@
 #include "Song.h"
 
 using namespace lmms;
+
+#ifdef Q_OS_LINUX
+namespace
+{
+//! One sched_setscheduler() call a thread of this process made.
+struct SchedRequest
+{
+	int tid = 0;
+	int policy = 0;
+	int priority = 0;
+};
+
+std::mutex g_requestsMutex;
+std::vector<SchedRequest> g_requests;
+
+//! The first request thread @a tid made (SCHED_FIFO is asked for before any fallback), or tid 0 when it made none.
+SchedRequest requestOf(int tid)
+{
+	const std::lock_guard<std::mutex> lock(g_requestsMutex);
+	SchedRequest found;
+	for (const SchedRequest& request : g_requests) { if (request.tid == tid) { return request; } }
+	return found;
+}
+} // namespace
+
+/*! The seam for "which scheduling class does a thread ask for": this test executable defines
+ *  sched_setscheduler itself, so the calls the engine's threads make resolve to it, it records them and
+ *  passes them on to the real one. What a thread ASKS for is then independent of what the host lets it
+ *  have (RLIMIT_RTPRIO, privileges), which the kernel read-back below cannot be. */
+extern "C" int sched_setscheduler(pid_t pid, int policy, const struct sched_param* param) noexcept
+{
+	using Real = int (*)(pid_t, int, const struct sched_param*);
+	static const Real real = reinterpret_cast<Real>(dlsym(RTLD_NEXT, "sched_setscheduler"));
+	{
+		const std::lock_guard<std::mutex> lock(g_requestsMutex);
+		g_requests.push_back({pid == 0 ? static_cast<int>(syscall(SYS_gettid)) : static_cast<int>(pid), policy,
+			param != nullptr ? param->sched_priority : 0});
+	}
+	return real(pid, policy, param);
+}
+#endif
 
 class DummyPacingTest : public QObject
 {
@@ -205,31 +252,59 @@ private slots:
 		return tids;
 	}
 
-	//! Whether every thread in @a tids runs in @a policy now.
-	static bool allRunIn(const QList<int>& tids, int policy)
+	//! Polls (the threads apply their class as the first thing run() does) until every tid has made a request.
+	bool waitForRequests(const QList<int>& tids) const
 	{
-		for (const int tid : tids) { if (sched_getscheduler(tid) != policy) { return false; } }
-		return true;
+		for (int attempt = 0; attempt < 400; ++attempt) {
+			bool all = true;
+			for (const int tid : tids) { all = all && requestOf(tid).tid == tid; }
+			if (all) { return true; }
+			QTest::qWait(5);
+		}
+		return false;
 	}
 
 	/*! gui-1211 (round 3), the measured cause: every late period in the seeded session (bar 1 to 5, six
 	 *  instrument tracks) had the render thread's own jobs done in under 100 us while it spun 10-67 ms in
 	 *  JobQueue::wait() for a pool worker that held a job and was descheduled - a timesharing thread, because
-	 *  QThread::TimeCriticalPriority changes nothing on Linux. The pool workers must therefore run in the
-	 *  realtime class too, read back from the kernel: SCHED_FIFO where RLIMIT_RTPRIO permits it, the untouched
-	 *  SCHED_OTHER where not. The workers apply it as the first thing run() does after the engine starts them,
-	 *  so polling the kernel state is the synchronisation. */
-	void thePoolWorkersReallyRunFifo()
+	 *  QThread::TimeCriticalPriority changes nothing on Linux. Every pool worker must therefore ask the kernel
+	 *  for the realtime class itself, at least as high as the render thread. This reads what each thread ASKED
+	 *  for through the interposed sched_setscheduler above - the same on a host with realtime privileges and
+	 *  on one without (ulimit -r 0), where a read-back of the granted class could not tell the fix from its
+	 *  absence. */
+	void thePoolWorkersAskForTheRealtimeClass()
 	{
-		if (QThread::idealThreadCount() < 2) { return; }  // no pool on a one-core host: nothing to read back
-		const int expected = realtimePermitted() ? SCHED_FIFO : SCHED_OTHER;
-		QList<int> tids = workerTids();
-		for (int attempt = 0; attempt < 400 && (tids.isEmpty() || !allRunIn(tids, expected)); ++attempt) {
-			QTest::qWait(5);
-			tids = workerTids();
+		if (QThread::idealThreadCount() < 2) { return; }  // no pool on a one-core host: nothing to ask
+		const QList<int> workers = workerTids();
+		QVERIFY2(!workers.isEmpty(), "the engine's pool has worker threads");
+		QVERIFY2(waitForRequests(workers), "every pool worker asked for a scheduling class");
+
+		AudioEngine* engine = Engine::audioEngine();
+		bool success = false;
+		AudioDummy device(success, engine);
+		QVERIFY(success);
+		AudioDevice* engineDevice = engine->audioDev();
+		const bool wasRunning = engineDevice != nullptr && engineDevice->isRunning();
+		if( engineDevice != nullptr ) { engineDevice->stopProcessing(); }
+		device.startProcessing();
+		int renderTid = -1;
+		for (int attempt = 0; attempt < 400 && renderTid < 0; ++attempt) {
+			renderTid = dummyRenderTid();
+			if (renderTid < 0) { QTest::qWait(5); }
 		}
-		QVERIFY2(!tids.isEmpty(), "the engine's pool has worker threads");
-		for (const int tid : tids) { QCOMPARE(sched_getscheduler(tid), expected); }
+		QVERIFY(renderTid > 0 && waitForRequests({renderTid}));
+		const SchedRequest render = requestOf(renderTid);
+		device.stopProcessing();
+		if( wasRunning ) { engineDevice->startProcessing(); }
+
+		QCOMPARE(render.policy, SCHED_FIFO);
+		for (const int tid : workers) {
+			const SchedRequest worker = requestOf(tid);
+			QCOMPARE(worker.policy, SCHED_FIFO);
+			QVERIFY2(worker.priority >= render.priority && worker.priority >= 1,
+				qPrintable(QStringLiteral("worker %1 asked for priority %2, the render thread for %3")
+					.arg(tid).arg(worker.priority).arg(render.priority)));
+		}
 	}
 #endif
 };

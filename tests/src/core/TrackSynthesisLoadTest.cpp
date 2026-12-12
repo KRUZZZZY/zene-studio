@@ -52,6 +52,7 @@
 #include "Mixer.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
+#include "RenderDiagnostics.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -261,55 +262,76 @@ private slots:
 	}
 
 	/*! gui-1211: a late mark says where the render thread's time went. The render thread spins in
-	 *  JobQueue::wait() for a worker that holds a job, and a spin is CPU time, so a mark with the thread's CPU
-	 *  time alone would call a worker the host descheduled "cpu-bound": the mark also carries the spin. */
+	 *  JobQueue::wait() for a worker that holds a job, and a spin is CPU time, so the mark carries the spin and
+	 *  the time spent in jobs the thread ran itself - both from the monotonic clock, no system call on the
+	 *  render thread. Injected figures, no timing. */
 	void aLateMarkClassifiesWhereTheRenderThreadSpentTheTime()
 	{
-		const auto cause = [](const LatePeriodLog::ThreadCost& cost) {
+		const auto cause = [](const LatePeriodLog::PeriodCost& cost) {
 			LatePeriodLog log;
 			log.record(0, true, 10000, 5804, cost);
 			return log.recent().back().cause();
 		};
 		using Cause = LatePeriodLog::Cause;
-		// {cpu, involuntary switches, major faults, minor faults, spin for workers}, all in a 10 ms period
-		QCOMPARE(cause({9500, 0, 0, 0, 9000}), Cause::WorkerWait);  // CPU time is high BECAUSE it spun
-		QCOMPARE(cause({9800, 2, 0, 0, 100}), Cause::CpuBound);
-		QCOMPARE(cause({1000, 0, 3, 0, 0}), Cause::Memory);
-		QCOMPARE(cause({1000, 2, 0, 0, 0}), Cause::OffCpu);
-		QCOMPARE(cause({0, 0, 0, 0, 0}), Cause::Unknown);
+		// {measured, own jobs, spin for workers} in microseconds, all in a 10 ms period
+		QCOMPARE(cause({true, 100, 9000}), Cause::WorkerWait);
+		QCOMPARE(cause({true, 9000, 100}), Cause::OwnJobs);
+		QCOMPARE(cause({true, 1000, 1000}), Cause::OutsidePool);
+		QCOMPARE(cause({false, 0, 0}), Cause::Unknown);
 
 		LatePeriodLog log;
-		log.record(7, true, 10000, 5804, {9500, 4, 1, 2, 9000});
+		log.record(7, true, 10000, 5804, {true, 600, 9000});
 		const LatePeriodLog::Mark mark = log.recent().back();
-		QCOMPARE(mark.cost.cpuMicros, std::uint32_t{9500});
-		QCOMPARE(mark.cost.involuntarySwitches, std::uint32_t{4});
-		QCOMPARE(mark.cost.majorFaults, std::uint32_t{1});
-		QCOMPARE(mark.cost.minorFaults, std::uint32_t{2});
+		QCOMPARE(mark.cost.ownJobMicros, std::uint32_t{600});
 		QCOMPARE(mark.cost.workerWaitMicros, std::uint32_t{9000});
+		QVERIFY(mark.cost.measured);
 		QCOMPARE(QString::fromLatin1(LatePeriodLog::causeName(mark.cause())), QStringLiteral("worker-wait"));
+	}
 
-		// A period made late on purpose is read back through mixer.cpu_load with the same figures.
+	//! gui-1211: a period made late on purpose is read back through mixer.cpu_load with the new fields, and
+	//! the reply carries the render thread's kernel totals, read on this (the control) thread.
+	void aLatePeriodReadsBackItsCostAndTheRenderThreadTotals()
+	{
 		playFrom(0);
 		const std::uint64_t before = Engine::audioEngine()->latePeriods().count();
 		m_late.armed = true;
 		render(1);
 		Engine::getSong()->stop();
-		const QJsonArray marks = run(QStringLiteral("mixer.cpu_load")).result.value(QStringLiteral("late_periods"))
-			.toObject().value(QStringLiteral("marks")).toArray();
+		const QJsonObject load = run(QStringLiteral("mixer.cpu_load")).result;
 		QJsonObject last;
-		for (const QJsonValue& value : marks)
+		for (const QJsonValue& value : load.value(QStringLiteral("late_periods")).toObject().value(QStringLiteral("marks")).toArray())
 		{
 			if (value.toObject().value(QStringLiteral("serial")).toDouble() > static_cast<double>(before)) { last = value.toObject(); }
 		}
 		QVERIFY2(!last.isEmpty(), "the forced late period has a mark");
-		for (const char* key : {"thread_cpu_us", "involuntary_switches", "major_faults", "minor_faults", "worker_wait_us", "cause"})
-		{
-			QVERIFY2(last.contains(QLatin1String(key)), key);
-		}
+		for (const char* key : {"own_job_us", "worker_wait_us", "cause"}) { QVERIFY2(last.contains(QLatin1String(key)), key); }
+		QVERIFY(!last.contains(QStringLiteral("thread_cpu_us")));  // nothing the render thread needs a system call for
 		QVERIFY(last.value(QStringLiteral("worker_wait_us")).toDouble() <= last.value(QStringLiteral("took_us")).toDouble());
-		const QStringList causes{QStringLiteral("worker-wait"), QStringLiteral("cpu-bound"), QStringLiteral("memory"),
-			QStringLiteral("off-cpu"), QStringLiteral("unknown")};
-		QVERIFY2(causes.contains(last.value(QStringLiteral("cause")).toString()), "a known cause");
+		const QStringList causes{QStringLiteral("worker-wait"), QStringLiteral("own-jobs"), QStringLiteral("outside-pool")};
+		QVERIFY2(causes.contains(last.value(QStringLiteral("cause")).toString()), "a measured cause");
+		const QJsonObject thread = load.value(QStringLiteral("render_thread")).toObject();
+		for (const char* key : {"tid", "schedstat_available", "counters_available", "cpu_us", "runnable_wait_us",
+				"involuntary_switches", "major_faults", "minor_faults"}) { QVERIFY2(thread.contains(QLatin1String(key)), key); }
+		QCOMPARE(thread.value(QStringLiteral("tid")).toInt(), Engine::audioEngine()->renderThreadId());
+	}
+
+	//! gui-1211: the /proc texts the control thread reads, parsed from injected text.
+	void theRenderThreadTotalsParseTheProcFiles()
+	{
+		const std::string stat = "4242 (lmms::AudioDumm y) S 1 2 3 0 -1 4194368 150 0 7 0 90 30 0 0 20 0 5 0 1 2 3";
+		const std::string status = "Name:\tx\nvoluntary_ctxt_switches:\t11\nnonvoluntary_ctxt_switches:\t6\n";
+		const RenderThreadTotals totals = parseRenderThreadTotals("123456 7890 12\n", stat, status);
+		QVERIFY(totals.schedstat);
+		QVERIFY(totals.counters);
+		QCOMPARE(totals.cpuNanos, std::uint64_t{123456});
+		QCOMPARE(totals.runnableWaitNanos, std::uint64_t{7890});
+		QCOMPARE(totals.involuntarySwitches, std::uint64_t{6});  // nonvoluntary, not the voluntary line before it
+		QCOMPARE(totals.minorFaults, std::uint64_t{150});
+		QCOMPARE(totals.majorFaults, std::uint64_t{7});
+		const RenderThreadTotals none = parseRenderThreadTotals("", "", "");
+		QVERIFY(!none.schedstat);
+		QVERIFY(!none.counters);
+		QCOMPARE(none.cpuNanos, std::uint64_t{0});
 	}
 
 	void aSteadyPeriodWithTheMetersAllocatesNothing()

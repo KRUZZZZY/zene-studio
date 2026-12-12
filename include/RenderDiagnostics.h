@@ -29,6 +29,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "LmmsTypes.h"
@@ -104,39 +105,24 @@ class LMMS_EXPORT LatePeriodLog
 public:
 	static constexpr std::size_t Capacity = 64;
 
-	/*! gui-1211: what the render thread itself spent during a late period, so a mark says WHY it was late.
-	 *  cpuMicros close to tookMicros: the render WORK ran that long (first-note or clip-start cost);
-	 *  far below it: the thread was off the CPU - preempted (involuntarySwitches) or waiting on memory
-	 *  (majorFaults). All zero where the platform cannot report them. */
-	struct ThreadCost
+	/*! gui-1211: where the render thread's time went in a late period, so a mark says WHY it was late. Both
+	 *  figures come from the monotonic clock the render thread already reads (no system call, no lock): the
+	 *  time it spent running pool jobs itself, and the time it spent spinning in JobQueue::wait() for jobs a
+	 *  pool worker holds (a busy wait, so it also shows as CPU time). What the kernel says about the thread -
+	 *  CPU time, involuntary switches, faults - is read off the audio thread, see RenderThreadTotals. */
+	struct PeriodCost
 	{
-		std::uint32_t cpuMicros = 0;
-		std::uint32_t involuntarySwitches = 0;
-		std::uint32_t majorFaults = 0;
-		std::uint32_t minorFaults = 0;  //!< first-touch faults: fresh heap or stack pages the render work reached
-		//! Of cpuMicros, the time spent spinning for the worker pool's jobs (JobQueue::wait is a busy wait, so
-		//! it counts as CPU): near tookMicros, the render thread did little itself and a worker held it up.
+		bool measured = false;  //!< set by the engine; false for a mark recorded without a cost
+		std::uint32_t ownJobMicros = 0;
 		std::uint32_t workerWaitMicros = 0;
 	};
 
-	//! The calling thread's running totals; subtract two samples for a ThreadCost. No allocation, no lock.
-	struct ThreadUsage
-	{
-		std::uint64_t cpuNanos = 0;
-		std::uint64_t involuntarySwitches = 0;
-		std::uint64_t majorFaults = 0;
-		std::uint64_t minorFaults = 0;
-		std::uint64_t workerWaitNanos = 0;  //!< AudioEngineWorkerThread::renderSpinNanos(), read by sample()
-		static ThreadUsage sample() noexcept;
-		ThreadCost since(const ThreadUsage& earlier) const noexcept;
-	};
-
-	/*! The mark's reading of its cost, off the audio thread: "worker-wait" (at least half the period's wall time
-	 *  went into spinning for the worker pool: a worker holding a job was off its core), "cpu-bound" (the thread
-	 *  was on the CPU for at least half the wall time, doing the work itself), "memory" (it was mostly off the CPU and faulted pages in),
-	 *  "off-cpu" (mostly off the CPU without a major fault: preempted, or waiting on a worker or a lock),
-	 *  or "unknown" (no reading). */
-	enum class Cause { Unknown, WorkerWait, CpuBound, Memory, OffCpu };
+	/*! The mark's reading, made off the audio thread: "worker-wait" (at least half the period's wall time went
+	 *  into spinning for the pool: a worker holding a job was off its core), "own-jobs" (at least half went into
+	 *  jobs the render thread ran itself), "outside-pool" (neither: work the render thread does outside the pool,
+	 *  or the thread was off the CPU - preempted, blocked or faulting; render_thread in mixer.cpu_load tells
+	 *  which), or "unknown" (recorded without a cost). */
+	enum class Cause { Unknown, WorkerWait, OwnJobs, OutsidePool };
 	static const char* causeName(Cause cause) noexcept;
 
 	struct Mark
@@ -146,14 +132,14 @@ public:
 		bool playing = false;      //!< the transport was rolling (otherwise tick is where it stood)
 		std::uint32_t tookMicros = 0;
 		std::uint32_t periodMicros = 0;
-		ThreadCost cost;
+		PeriodCost cost;
 		Cause cause() const noexcept;
 	};
 
 	//! One late period. Render thread only (a single writer).
 	void record(tick_t tick, bool playing, std::uint32_t tookMicros, std::uint32_t periodMicros) noexcept;
 	void record(tick_t tick, bool playing, std::uint32_t tookMicros, std::uint32_t periodMicros,
-		const ThreadCost& cost) noexcept;
+		const PeriodCost& cost) noexcept;
 
 	//! Every late period since the engine started, including those the ring no longer holds. Any thread.
 	std::uint64_t count() const noexcept { return m_count.load(std::memory_order_acquire); }
@@ -169,16 +155,37 @@ private:
 		std::atomic<bool> playing{false};
 		std::atomic<std::uint32_t> tookMicros{0};
 		std::atomic<std::uint32_t> periodMicros{0};
-		std::atomic<std::uint32_t> cpuMicros{0};
-		std::atomic<std::uint32_t> involuntarySwitches{0};
-		std::atomic<std::uint32_t> majorFaults{0};
-		std::atomic<std::uint32_t> minorFaults{0};
+		std::atomic<std::uint32_t> ownJobMicros{0};
 		std::atomic<std::uint32_t> workerWaitMicros{0};
+		std::atomic<bool> measured{false};
 	};
 
 	std::array<Slot, Capacity> m_slots;
 	std::atomic<std::uint64_t> m_count{0};
 };
+
+/*! gui-1211: the kernel's running totals for one thread - the render thread - read from /proc OFF the audio
+ *  thread (the control thread, when mixer.cpu_load is asked): the render thread itself never makes the
+ *  getrusage / thread-CPU-clock calls that take scheduler or task locks. A reader that polls twice and
+ *  subtracts gets a window's CPU time, time spent runnable but not running (preempted), involuntary
+ *  switches and faults. Fields the host does not report are left at 0 with their flag false. */
+struct RenderThreadTotals
+{
+	bool schedstat = false;     //!< cpuNanos and runnableWaitNanos are real (/proc/<tid>/schedstat)
+	bool counters = false;      //!< the switch and fault counts are real (/proc/<tid>/stat and status)
+	std::uint64_t cpuNanos = 0;
+	std::uint64_t runnableWaitNanos = 0;  //!< time the thread was runnable and waiting for a core
+	std::uint64_t involuntarySwitches = 0;
+	std::uint64_t majorFaults = 0;
+	std::uint64_t minorFaults = 0;
+};
+
+//! Pure parser of the three /proc texts (any may be empty); tested on injected text.
+LMMS_EXPORT RenderThreadTotals parseRenderThreadTotals(const std::string& schedstat, const std::string& stat,
+	const std::string& status);
+
+//! Reads /proc/self/task/<tid>/{schedstat,stat,status}. Not for the audio thread. All-false off Linux.
+LMMS_EXPORT RenderThreadTotals readRenderThreadTotals(int tid);
 
 } // namespace lmms
 

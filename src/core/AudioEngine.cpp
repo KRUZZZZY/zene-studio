@@ -25,6 +25,11 @@
 #include "AudioEngine.h"
 #include <stdexcept>
 
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #include "AutomatableModel.h"
 #include "ControlRoom.h"
 #include "RenderPeriodClock.h"
@@ -1139,12 +1144,15 @@ void AudioEngine::foldSynthesisLoads(std::uint64_t period) noexcept
 
 namespace
 {
-//! gui-1211: the render thread's totals - its CPU time and faults, and how much of that was the job-queue spin.
-LatePeriodLog::ThreadUsage sampleRenderThreadUsage() noexcept
+//! gui-1211: the calling thread's kernel id (0 where there is no /proc to read it back from). A plain
+//! gettid, taking no lock; the render path asks once per thread.
+int currentThreadId() noexcept
 {
-	LatePeriodLog::ThreadUsage usage = LatePeriodLog::ThreadUsage::sample();
-	usage.workerWaitNanos = AudioEngineWorkerThread::renderSpinNanos();
-	return usage;
+#ifdef __linux__
+	return static_cast<int>(::syscall(SYS_gettid));
+#else
+	return 0;
+#endif
 }
 } // namespace
 
@@ -1158,7 +1166,11 @@ void AudioEngine::noteLatePeriod() noexcept
 	const std::uint32_t tookMicros = m_profiler.lastPeriodMicros();
 	if (tookMicros > periodMicros)
 	{
-		const LatePeriodLog::ThreadCost cost = sampleRenderThreadUsage().since(m_periodStartUsage);
+		// gui-1211: monotonic-clock figures only - no system call on the render thread (see RenderThreadTotals).
+		LatePeriodLog::PeriodCost cost;
+		cost.measured = true;
+		cost.ownJobMicros = static_cast<std::uint32_t>((AudioEngineWorkerThread::renderOwnNanos() - m_periodStartOwnNanos) / 1000);
+		cost.workerWaitMicros = static_cast<std::uint32_t>((AudioEngineWorkerThread::renderSpinNanos() - m_periodStartSpinNanos) / 1000);
 		m_latePeriods.record(m_periodStartTick, m_periodSongPlaying, tookMicros, periodMicros, cost);
 	}
 }
@@ -1251,7 +1263,12 @@ std::span<const SampleFrame> AudioEngine::renderNextPeriod()
 		~PeriodEnd() { RenderPeriodClock::markPeriodEnd(); }
 	} periodEnd;
 	m_profiler.startPeriod();
-	m_periodStartUsage = sampleRenderThreadUsage();  // gui-1211: what a late period's mark compares against
+	// gui-1211: what a late period's mark compares against (thread-local reads, no system call) ...
+	m_periodStartOwnNanos = AudioEngineWorkerThread::renderOwnNanos();
+	m_periodStartSpinNanos = AudioEngineWorkerThread::renderSpinNanos();
+	// ... and which thread renders, for the off-thread /proc reading (a thread's id is looked up once per thread).
+	static thread_local const int tid = currentThreadId();
+	if (m_renderThreadId.load(std::memory_order_relaxed) != tid) { m_renderThreadId.store(tid, std::memory_order_relaxed); }
 	s_renderingThread = true;
 	// Q050-074.1: this thread is the only writer, so a load and a store number the period.
 	const std::uint64_t period = m_renderedPeriods.load(std::memory_order_relaxed) + 1;

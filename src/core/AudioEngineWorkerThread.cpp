@@ -55,6 +55,7 @@ thread_local int AudioEngineWorkerThread::s_renderSlot = -1;
 int AudioEngineWorkerThread::s_inlineRenderSlot = 0;
 //! gui-1211: this thread's running total of nanoseconds spent in JobQueue::wait() (startAndWaitForJobs).
 static thread_local std::uint64_t s_renderSpinNanos = 0;
+static thread_local std::uint64_t s_renderOwnNanos = 0;  //!< likewise for the jobs this thread ran itself
 
 //! Off when the engine starts: live playback keeps the pool (see the header).
 static std::atomic<bool> s_deterministicProcessing{false};
@@ -436,13 +437,15 @@ void AudioEngineWorkerThread::startAndWaitForJobs()
 	// The last worker-thread is never started. Instead it's processed "inline"
 	// i.e. within the global AudioEngine thread. This way we can reduce latencies
 	// that otherwise would be caused by synchronizing with another thread.
+	// gui-1211: the monotonic clock (no system call) splits this thread's time into the jobs it runs itself and
+	// the spin below, which waits for jobs a worker holds and is CPU time too (renderOwnNanos/renderSpinNanos).
+	const auto runStart = std::chrono::steady_clock::now();
 	globalJobQueue.run();
-	// gui-1211: the spin below is time this thread burns waiting for a worker that holds a job - it counts as CPU
-	// time on this thread, so it is told apart from the jobs' own work (renderSpinNanos()).
 	const auto spinStart = std::chrono::steady_clock::now();
 	globalJobQueue.wait();
-	s_renderSpinNanos += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now() - spinStart).count());
+	const auto spinEnd = std::chrono::steady_clock::now();
+	s_renderOwnNanos += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(spinStart - runStart).count());
+	s_renderSpinNanos += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(spinEnd - spinStart).count());
 	s_currentDeferredPlayHandleEdits = previousPending;
 	drainDeferredPlayHandleEdits();
 	s_renderSlot = previousRenderSlot;
@@ -451,6 +454,11 @@ void AudioEngineWorkerThread::startAndWaitForJobs()
 std::uint64_t AudioEngineWorkerThread::renderSpinNanos() noexcept
 {
 	return s_renderSpinNanos;
+}
+
+std::uint64_t AudioEngineWorkerThread::renderOwnNanos() noexcept
+{
+	return s_renderOwnNanos;
 }
 
 
