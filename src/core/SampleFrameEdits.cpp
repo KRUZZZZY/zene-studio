@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "ArrangementEdits.h"
 #include "AudioEngine.h"
@@ -63,6 +64,12 @@ HeadPlace headPlace(const SampleClip& clip, f_cnt_t frame)
 {
 	const double at = tickOfFrame(clip, frame);
 	const double framesPerTick = clip.clipFramesPerTick();
+	// A frame far outside the clip's audio maps to a tick outside tick_t, and converting that is
+	// undefined behaviour: take the nearest end of the range, which no caller accepts.
+	const double firstTick = static_cast<double>(std::numeric_limits<tick_t>::min());
+	const double lastTick = static_cast<double>(std::numeric_limits<tick_t>::max());
+	if (!(at < lastTick)) { return {std::numeric_limits<tick_t>::max(), 0}; }
+	if (!(at >= firstTick)) { return {std::numeric_limits<tick_t>::min(), 0}; }
 	HeadPlace place{static_cast<tick_t>(std::floor(at + TickEpsilon)), 0};
 	const auto lead = std::max(0LL, std::llround((at - place.tick) * framesPerTick));
 	if (lead >= std::llround(framesPerTick)) { ++place.tick; }  // rounds up onto the next tick
@@ -104,6 +111,13 @@ void applyTail(SampleClip* clip, f_cnt_t frame, tick_t tail)
 void say(QString* why, const QString& text)
 {
 	if (why != nullptr) { *why = text; }
+}
+
+//! Why a start at @a frame that is not inside the clip's audio and before its end (tick @a end) is refused.
+void sayHead(QString* why, f_cnt_t frame, tick_t end)
+{
+	say(why, QStringLiteral("a start at frame %1 would not be inside the clip's audio and before its end (tick %2)")
+		.arg(frame).arg(end));
 }
 
 //! Whether a split at @a frame leaves audio on both sides, inside the clip's ticks.
@@ -215,12 +229,14 @@ SampleClip* splitAtFrame(SampleClip* clip, f_cnt_t frame, QString* why)
 bool trimHeadToFrame(SampleClip* clip, f_cnt_t frame, QString* why, bool checkOnly)
 {
 	if (!frameEditable(*clip, why)) { return false; }
-	const HeadPlace head = headPlace(*clip, frame);
 	const tick_t end = clip->endPosition().getTicks();
-	if (frame >= clip->sampleWindow().sourceOut || head.tick < 0 || head.tick >= end)
+	// The source range is checked before the head is placed: a frame past the clip's audio sounds at a
+	// tick outside tick_t, and converting that tick is undefined for a start this call refuses anyway.
+	if (frame >= clip->sampleWindow().sourceOut) { sayHead(why, frame, end); return false; }
+	const HeadPlace head = headPlace(*clip, frame);
+	if (head.tick < 0 || head.tick >= end)
 	{
-		say(why, QStringLiteral("a start at frame %1 would not be inside the clip's audio and before its end (tick %2)")
-			.arg(frame).arg(end));
+		sayHead(why, frame, end);
 		return false;
 	}
 	if (!checkOnly) { applyHead(clip, frame, head, end); }
