@@ -348,6 +348,9 @@ private slots:
 					qPrintable(id + QStringLiteral(" cites unregistered ") + command));
 			}
 			const QStringList refs = areaRefsOf(body);
+			// r2: the save/share guide names the real menu (Project tools, ShellChrome.cpp), not "Project >".
+			QVERIFY2(!body.contains(QStringLiteral("Project > Hand Off")),
+				qPrintable(id + QStringLiteral(" names the wrong Hand Off menu (Project tools > Hand Off)")));
 			QVERIFY2(!refs.isEmpty(), qPrintable(id + QStringLiteral(" links no area reference")));
 			for (const QString& ref : refs)
 			{
@@ -373,30 +376,46 @@ private slots:
 		centre->close();
 	}
 
-	//! Q050-323: drive the manual itself - click a task's reference link in the real Help window and the
-	//! manual scrolls to that area; the same task opens through app.help's 'topic' (the agent route),
-	//! and a task that does not exist is refused, not opened at the top.
-	void aTaskLinkAndAppHelpReachTheirSection()
+	//! Q050-323 r2: drive the manual itself and read where the view actually is - never by searching.
+	//! Every task anchor scrolls the real Help window to that task (read back as the anchor at the top
+	//! of the viewport), and clicking a task's reference link lands on that area's heading, captured
+	//! immediately after the click and before any find. app.help at a task is checked the same way:
+	//! the anchor at the view after the command returns, with findInManual never called.
+	void everyTaskAndReferenceIsReachedInTheRenderedManual()
 	{
 		HelpCenter* centre = HelpCenter::showHelp(QStringLiteral("quickstart"), false);
 		QVERIFY(centre != nullptr);
 		QTextBrowser* manual = manualBrowser(*centre);
 		QVERIFY2(manual != nullptr, "the Help window has no manual tab");
 		QCoreApplication::processEvents();
+		QVERIFY2(manual->verticalScrollBar()->maximum() > 0, "the manual did not load (no scrollable content)");
+		// Every rendered destination is reachable: each task anchor and each area anchor scrolls the
+		// view there, and the anchor at the top of the viewport afterwards is that destination.
+		for (const auto& [taskId, taskTitle] : quickStartTasks())
+		{
+			QVERIFY2(centre->scrollManualTo(taskId), qPrintable(taskId + QStringLiteral(" does not scroll")));
+			QCOMPARE(centre->manualAnchorAtView(), taskId);
+			QCOMPARE(centre->manualAnchorAtCursor(), taskId);
+			QVERIFY2(centre->scrollManualToTitle(taskTitle) == taskId,
+				qPrintable(taskId + QStringLiteral(" is not reached by its heading '") + taskTitle + QStringLiteral("'")));
+		}
+		for (const QString& topic : help::topics())
+		{
+			QVERIFY2(centre->scrollManualTo(topic), qPrintable(topic + QStringLiteral(" does not scroll")));
+			QCOMPARE(centre->manualAnchorAtView(), topic);
+			QVERIFY2(centre->scrollManualToTitle(help::topicTitle(topic)) == topic,
+				qPrintable(topic + QStringLiteral(" is not reached by its heading '") + help::topicTitle(topic) + QStringLiteral("'")));
+		}
+		// One driven click, checked at the destination heading before any find moves the view.
 		QVERIFY(centre->scrollManualTo(QStringLiteral("task-launch-cells")));
-		QCoreApplication::processEvents();
-		const int atTask = centre->manualScroll();
-		QVERIFY2(atTask > 0, "scrolling to a task anchor did not move the manual");
+		QCOMPARE(centre->manualAnchorAtView(), QStringLiteral("task-launch-cells"));
 		const QPoint link = linkPoint(manual, QStringLiteral("The launcher"), QStringLiteral("#launch"));
 		QVERIFY2(link != QPoint(-1, -1), "the launch task's reference link is not clickable");
 		QVERIFY2(capture(*centre, QStringLiteral("manual-quickstart-task-link.png"), true), qPrintable(m_captureDir));
 		QTest::mouseClick(manual->viewport(), Qt::LeftButton, Qt::NoModifier, link);
 		QCoreApplication::processEvents();
-		QVERIFY2(centre->manualScroll() != atTask, "clicking a task's reference link did not move the manual");
-		for (const QString& word : {QStringLiteral("Clip Launcher"), QStringLiteral("quantisation")})
-		{
-			QVERIFY2(centre->findInManual(word), qPrintable(QStringLiteral("the manual did not reach '") + word + QStringLiteral("' after the click")));
-		}
+		QCOMPARE(centre->manualAnchorAtView(), QStringLiteral("launch"));
+		QCOMPARE(centre->manualAnchorAtCursor(), QStringLiteral("launch"));
 		QVERIFY2(capture(*centre, QStringLiteral("manual-launcher-reference.png"), true), qPrintable(m_captureDir));
 
 		ControlRegistry* registry = ControlRegistry::instance();
@@ -409,8 +428,9 @@ private slots:
 		registry->setHeadless(headless);
 		QVERIFY2(opened.ok, qPrintable(opened.errorMessage));
 		QCoreApplication::processEvents();
-		QVERIFY2(centre->findInManual(QStringLiteral("Mix, export and hand off")),
-			"app.help at a task did not open the manual at that task");
+		// The agent route, verified without findInManual: the view is at the requested task right after.
+		QCOMPARE(centre->manualAnchorAtView(), QStringLiteral("task-mix-export"));
+		QCOMPARE(centre->manualAnchorAtCursor(), QStringLiteral("task-mix-export"));
 		QCOMPARE(refused.errorKind, ControlErrorKind::NotFound);
 		centre->close();
 	}

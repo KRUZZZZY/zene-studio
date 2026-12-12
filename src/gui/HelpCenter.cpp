@@ -47,8 +47,12 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTabWidget>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTextDocumentFragment>
+#include <QTextFragment>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -284,6 +288,67 @@ bool HelpCenter::scrollManualTo(const QString& anchor)
 }
 
 int HelpCenter::manualScroll() const { return m_manual->verticalScrollBar()->value(); }
+
+//! Q050-323 (r2): the named anchor a rendered block carries, if any - Qt keeps an <a name="..."> (and the
+//! id of an <h2>/<h3> rendered as an anchor) as a char format on the block's fragments.
+QString anchorOfBlock(const QTextBlock& block)
+{
+	for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+	{
+		const QTextFragment fragment = it.fragment();
+		if (!fragment.isValid()) { continue; }
+		const QStringList anchors = fragment.charFormat().anchorNames();
+		if (!anchors.isEmpty()) { return anchors.first(); }
+	}
+	return QString();
+}
+
+//! Q050-323 (r2): the anchor of the nearest named block at or before @a position, walking rendered blocks.
+QString anchorAtPosition(const QTextDocument* doc, int position)
+{
+	QString found;
+	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
+	{
+		if (block.position() > position) { break; }
+		const QString anchor = anchorOfBlock(block);
+		if (!anchor.isEmpty()) { found = anchor; }
+	}
+	return found;
+}
+
+QString HelpCenter::manualAnchorAtView() const
+{
+	// The visible top, not the (stale) text cursor: the first block whose rendered rectangle reaches the
+	// viewport's top edge, then back to its heading anchor. scrollToAnchor need not move the cursor, so
+	// the cursor cannot be trusted to say where the view is.
+	const QRect view = m_manual->viewport()->rect();
+	const QTextDocument* doc = m_manual->document();
+	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
+	{
+		const QRect rect = m_manual->cursorRect(QTextCursor(block));
+		if (rect.bottom() < view.top()) { continue; }
+		return anchorAtPosition(doc, block.position());
+	}
+	return QString();
+}
+
+QString HelpCenter::manualAnchorAtCursor() const { return manualAnchorAtView(); }
+
+QString HelpCenter::scrollManualToTitle(const QString& title)
+{
+	const QTextDocument* doc = m_manual->document();
+	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
+	{
+		if (block.text().trimmed() != title) { continue; }
+		const QString anchor = anchorOfBlock(block);
+		if (anchor.isEmpty()) { continue; }
+		m_manual->scrollToAnchor(anchor);
+		m_tabs->setCurrentIndex(0);
+		QCoreApplication::processEvents();
+		return manualAnchorAtView();
+	}
+	return QString();
+}
 
 QString HelpCenter::referenceText() const { return m_reference->toPlainText(); }
 

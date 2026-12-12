@@ -1,67 +1,70 @@
 IMPLEMENTED
 
-Task-indexed quick-start and area reference (Q050-323).
+Task-indexed quick-start and area reference (Q050-323). Round 2 addresses the round-1 review: the Hand Off
+menu path is corrected, and navigation is now proven in the rendered manual by reading where the view lands —
+never by searching for the destination text.
 
 ## Acceptance
 
 | Criterion | Test | Exit |
 |---|---|---|
-| Add a searchable quick-start organized around common tasks and a reference section for each major area. | `HelpAccessTest::theQuickStartIsSearchableAndReachesEveryArea` — eleven task headings (`task-first-beat` … `task-access-keyboard`) present and each found through the real Find field (`findInManual`); the twelve `<h2>` area references remain. | `0` (`ctest -R '^HelpAccessTest$'`, logs/test-9-final.log) |
-| Verify the in-app manual navigation reaches every task and reference section and links to relevant commands and tours. | `HelpAccessTest::everyTaskCitesRealCommandsAndLinksItsArea` + `aTaskLinkAndAppHelpReachTheirSection` — every cited command registered live, every task links a real area, the eleven together reach all twelve areas, the reference finds the launcher by "launch cells" and the quick start by `task-launch-cells`; a clicked task reference link moves the real Help window to the launcher section (`manual-launcher-reference.png`), `app.help` at `task-mix-export` opens there, unknown task refused `NotFound`; tour links (`tour:first-beat` etc.) covered by the existing `theQuickStartToursAreLinksThatStartTheirTour`. | `0` (logs/test-9-final.log; captures logs/capture/) |
-| Review task steps against the merged UI and command surface before shipping the manual. | Same tests check every `<code>` command a task cites against the live `ControlRegistry::hasCommand` (not the snapshot file); steps were verified against the merged manual sections and `ControlCommandsSnapshot` (exit `0`, logs/test-snapshot.log) holds the committed snapshot against the live binary. | `0` |
+| Add a searchable quick-start organized around common tasks and a reference section for each major area. | `HelpAccessTest::theQuickStartIsSearchableAndReachesEveryArea` — eleven task headings (`task-first-beat` … `task-access-keyboard`) present and each found through the real Find field (`findInManual`); the twelve `<h2>` area references remain. | `0` (r2 logs/test-6-green.log) |
+| Verify the in-app manual navigation reaches every task and reference section and links to relevant commands and tours. | `HelpAccessTest::everyTaskAndReferenceIsReachedInTheRenderedManual` — for **every** task anchor and **every** area anchor: `scrollManualTo` in the real Help window, then `manualAnchorAtView()`/`manualAnchorAtCursor()` (the named anchor at the top of the viewport, read from the rendered blocks) equals the requested anchor, and `scrollManualToTitle(heading)` lands on the same anchor. A task's "The launcher" reference link is then **clicked** (`QTest::mouseClick` on the manual viewport) and the view is at `launch` before any find; the after-click capture is taken immediately after the click. `app.help` with `topic=task-mix-export` is verified the same way — anchor at the view right after the command, `findInManual` never called — and an unknown task is refused `NotFound`. Tour links (`tour:first-beat` etc.) remain covered by `theQuickStartToursAreLinksThatStartTheirTour`. | `0` (r2 logs/test-6-green.log; captures logs/capture/) |
+| Review task steps against the merged UI and command surface before shipping the manual. | `HelpAccessTest::everyTaskCitesRealCommandsAndLinksItsArea` checks every `<code>` command a task cites against the live `ControlRegistry::hasCommand` (not the snapshot file) and rejects the wrong `Project > Hand Off` path (the real entry is Project tools > Hand Off, `ShellChrome.cpp:247` populates it from `ShellCommandMenus.cpp:504`); `ControlCommandsSnapshot` (r1 logs/test-snapshot.log, exit `0`) holds the committed snapshot against the live binary. | `0` |
 
-Red/green proof: with `data/manual/index.html` reverted to the six-task version (product code kept),
-`ctest -R '^HelpAccessTest$'` exits `8` (logs/test-5-red.log); restored, exit `0`
-(logs/test-6-green.log). With the product-code hunks reverted (`include/HelpCenter.h`,
-`src/gui/ControlCommandsHelp.cpp`, `src/gui/HelpCenter.cpp`, `src/gui/HelpTasks.cpp`) the build exits `2`
-(logs/build-5-red.log, new `HelpCenter` members absent); restored, build and test exit `0`
-(logs/build-6-green.log, logs/test-7-final-green.log, logs/test-9-final.log).
+Negative controls (each run individually, then restored): (A) `scrollManualTo` made to return false without
+scrolling → `everyTaskAndReferenceIsReachedInTheRenderedManual` fails (`task-first-beat does not scroll`),
+exit `8` (r2 logs/test-3-negA.log); (B) `app.help`'s task-anchor acceptance removed → the agent assertion
+fails (`the manual has no topic 'task-mix-export'`), exit `8` (r2 logs/test-4-negB.log); (C) the internal-link
+scroll in `followManualLink` removed → the clicked-link destination check fails (`Compared values are not the
+same`, view stays at the task) and the pre-existing internal-link test fails, exit `8`
+(r2 logs/test-5-negC.log). Restored: build exit `0`, `ctest -R '^HelpAccessTest$'` exit `0`
+(r2 logs/build-6-green.log, logs/test-6-green.log). Round 1's manual-revert red (exit `8`) is superseded by
+these three navigation-specific controls.
 
 ## Self-check
 
-- Each new test FAILS with the product change reverted, then PASSES restored? Yes — manual-only revert:
-  `ctest -R '^HelpAccessTest$'` exit `8` (test-5-red.log), restored exit `0` (test-6-green.log). Product-code
-  revert fails to build (exit `2`, build-5-red.log) because the test drives new `HelpCenter::scrollManualTo` /
-  `manualScroll`; restored exit `0` (build-6-green.log). Note the manual test reads the source-tree manual via
-  the search path, so the manual revert alone is a true runtime red.
-- Every acceptance criterion proven by a test you ran? Yes — the three tests above, all in
-  `HelpAccessTest`, exit `0` (29→31 tests passing, logs/test-8-verbose.log). Per-criterion mapping is in
-  `docs/050-features/Q050-323.md`.
+- Each new test FAILS with the product change reverted, then PASSES restored? Yes — three independent
+  behaviour removals above (scroll, agent acceptance, clicked-link scroll), each exit `8` with the test naming
+  the destination it expected, each restored to exit `0`. The destination is read from the rendered document's
+  anchor at the viewport top (`HelpCenter::manualAnchorAtView`, walking `QTextBlock` anchor names), so a
+  search through the document cannot fake it: `findInManual` is not called in the navigation test at all.
+- Every acceptance criterion proven by a test you ran? Yes — the three tests in the table, all in
+  `HelpAccessTest`, exit `0` (31 tests passing). Per-criterion mapping in `docs/050-features/Q050-323.md`.
 - One undo step per edit; honest reversibility? No new command and no mutating change: `app.help` stays
   `not_mutating` (its handler only opens/scrolls the Help window). `ReversibilityContractTest` exit `0`
-  (logs/test-rev.log); the A16 histogram line is unchanged because no command row was added or removed.
+  (r1 logs/test-rev.log); the A16 histogram line is unchanged because no command row was added or removed.
 - Nothing on the audio thread? Yes — changes are in `HelpCenter`/`HelpTasks`/`ControlCommandsHelp` (GUI-thread
   help window) and static HTML. No allocation, lock, I/O or signal on any audio path; `feature_check.py`
   realtime scan passes.
 - Old projects load/render; new data round-trips? No project format, song, or data change at all — only the
   bundled manual HTML, help-window navigation, and `app.help`'s topic acceptance. Old projects are untouched
   by construction; there is no new persisted data.
-- Completeness / real paths and edge cases? GUI path: the test clicks a task's "The launcher" reference link in
-  the real Help window (`QTest::mouseClick` on the manual viewport) and checks the scroll moved and
-  `findInManual` reaches the launcher text; screenshots `manual-quickstart-task-link.png` (before click: the
-  new tasks) and `manual-launcher-reference.png` (after: "The launcher" section, "quantisation" highlighted).
-  Agent path: `app.help` with `topic=task-mix-export` returns ok and the manual is at that task; unknown
-  `task-no-such-task` is refused `NotFound`. Edge cases tried: the snapshot/live `hasCommand` check caught one
-  bogus citation (`zene.command`, the Lua bridge name, now the one documented exception), the phrase search
-  ("launch cells") and the anchor search (`task-launch-cells` matching a group-less quick-start section), and
-  a repeated link text ("The launcher" also in the nav) handled by scanning for the anchor with the right href.
+- Completeness / real paths and edge cases? GUI path: every task and area anchor is scrolled to in the real
+  Help window and the anchor at the viewport top is compared after each scroll and after its heading jump;
+  one reference link is clicked and the destination heading is checked before any find. Screenshots:
+  `manual-quickstart-task-link.png` (the launch task with its Reference links, before the click) and
+  `manual-launcher-reference.png` (immediately after the click: "The launcher" heading at the top, no search
+  highlight — the round-1 capture was taken after a find and is replaced). Agent path: `app.help` with
+  `topic=task-mix-export` verified by the anchor at the view, unknown `task-no-such-task` refused `NotFound`.
+  Edge cases: the repeated "The launcher" text (nav and task) is disambiguated by href in `linkPoint`; the
+  bogus `zene.command` citation (Lua bridge name) is the one documented exception to the live-registry check;
+  the wrong `Project > Hand Off` path (both occurrences) is corrected to Project tools and pinned by the test.
 - GUI test drives the visible control and the same registered command? The click drives the manual's own link
   widget through `followManualLink` → `scrollToAnchor` (the same code the nav links use), and the agent half
   drives the registered `app.help` command through `ControlRegistry::invoke`. Undo depth does not apply:
   opening help is `not_mutating` interface state, so there is no undo step to count; the test instead asserts
-  the visible scroll position and the typed `NotFound` refusal.
-- Qt 5.15 / MSVC / macOS < 10.15 portability? No Qt-6-only API: the one `Qt::SkipEmptyParts` use is guarded
-  (`#if QT_VERSION >= QT_VERSION_CHECK(6,0,0)` with `QString::SkipEmptyParts` for Qt 5); `std::all_of` needs
-  `<algorithm>` (added). No Windows-macro identifiers, no `std::filesystem`, no POSIX-only calls. (Originating
-  fixed: `scrollManualTo`'s anchor check was first written against `QTextDocument::find` of the anchor text —
-  anchors are not text — and now measures the actual scroll, which is also the user-visible behaviour.)
+  the rendered anchor at the view and the typed `NotFound` refusal.
+- Qt 5.15 / MSVC / macOS < 10.15 portability? No Qt-6-only API: uses `QTextCharFormat::anchorNames()`,
+  `QTextCursor::block()` and `QTextBlock` iteration (all Qt 5.15); the one `Qt::SkipEmptyParts` use from round 1
+  stays guarded (`#if QT_VERSION >= QT_VERSION_CHECK(6,0,0)`), `<algorithm>` added for `std::all_of`. No
+  Windows-macro identifiers, no `std::filesystem`, no POSIX-only calls.
 
-Snapshot: the brief's `snapshot_live.py` path under `research/` does not exist on this box (exit `2`,
-logs/snapshot.log), so the surface was captured from a live `build/zene` over the control socket with the
-shared `tests/control_socket_harness.py` (940 commands, `wasm.*` out, logs/capture.log) and
-`tools/mcp-zene-control/snapshot_commands.py --from-file`. Only the `app.help` entry was updated
-(1 line) rather than the whole regenerated file, because the committed snapshot is stale in 21 unrelated
-entries from the merged train; a full rewrite would smuggle other lanes' drift into this unit. Ids and counts
-are unchanged (940 / 78), so `tests/doc-figures-gate.py` passes (exit `0`, logs/docfigures.log) and the README
-canary needs no update. `ControlCommandsSnapshot` passes on ids (exit `0`); the 21 stale entries remain a
-train-level regeneration task, recorded in `docs/050-features/Q050-323.md` Known limits.
+Snapshot: unchanged from round 1 — the brief's `snapshot_live.py` path under `research/` does not exist on
+this box (r1 logs/snapshot.log, exit `2`), so the surface was captured from a live `build/zene` over the
+control socket with the shared `tests/control_socket_harness.py` (940 commands, `wasm.*` out) and
+`tools/mcp-zene-control/snapshot_commands.py --from-file`. Only the `app.help` entry was updated (1 line)
+because the committed snapshot is stale in 21 unrelated entries from the merged train; ids and counts are
+unchanged (940 / 78), so `tests/doc-figures-gate.py` passes and the README canary needs no update. Round 2
+changes no command metadata (only tests, manual text, and viewport-anchor readers), so no regeneration was
+needed this round.

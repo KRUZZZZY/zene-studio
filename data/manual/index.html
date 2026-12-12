@@ -113,7 +113,7 @@ area reference below, and points at the command an agent sends for the same job.
 <h3 id="task-save-share">Save, open and share a project</h3>
 <ol>
 <li>Save with File &gt; Save (<code>project.save</code>); the file being replaced is kept in the keep-3 revisions (<code>revisions.list</code>), and an autosave stays beside it.</li>
-<li>Open a project with File &gt; Open (<code>project.open</code>); Collect Media copies every file it uses beside it, and Project &gt; Hand Off writes a folder someone else can open.</li>
+<li>Open a project with File &gt; Open (<code>project.open</code>); Collect Media copies every file it uses beside it, and Project tools &gt; Hand Off writes a folder someone else can open.</li>
 <li>Restore an earlier state from Project tools &gt; Revisions, and export from File &gt; Export (<code>render.render</code>).</li>
 </ol>
 <p>Reference: <a href="#projects">Projects</a>.</p>
@@ -978,7 +978,7 @@ this list. An agent gets the same ids from <code>revisions.list</code> and runs 
 disk and does not reload the session, so the agent reopens the project with <code>project.open</code> - or
 passes <code>reload: true</code>, which is what the Restore button does - and <code>include_current: true</code>
 to <code>revisions.list</code> adds the <code>live</code> row the list shows.</p>
-<p>Collect Media copies every file a project uses beside it; Project &gt; Hand Off writes a folder someone
+<p>Collect Media copies every file a project uses beside it; Project tools &gt; Hand Off writes a folder someone
 else can open with a list of the devices to install first. Collect Media also repoints the project you
 have open at those copies, so saving afterwards keeps the collection (it asks you to save first if the
 project has unsaved changes); Import Tracks copies tracks from another project;

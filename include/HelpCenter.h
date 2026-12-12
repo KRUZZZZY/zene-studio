@@ -73,6 +73,17 @@ public:
 	//! Q050-323: scroll the manual to @a anchor (a task anchor such as "task-mix-export" or an area such
 	//! as "mix") and bring the manual tab forward; false when the anchor is not in the manual.
 	bool scrollManualTo(const QString& anchor);
+	//! Q050-323 (r2): the anchor the manual is currently scrolled to - the named anchor whose rendered
+	//! position is at (or just above) the top of the viewport - or empty when none is named there. This
+	//! is what a navigation check reads instead of searching: it names where the view actually is.
+	QString manualAnchorAtView() const;
+	//! Q050-323 (r2): scroll the manual to the heading whose text is @a title (an <h2>/<h3>), then return
+	//! the anchor the view is at; empty when no heading carries that title. Test support for checking a
+	//! destination without searching for its body text.
+	QString scrollManualToTitle(const QString& title);
+	//! Q050-323 (r2): the anchor of the block that holds the text cursor's position in the manual, by
+	//! walking back through the rendered blocks to the nearest heading anchor; empty at the top.
+	QString manualAnchorAtCursor() const;
 	//! Q050-323: the manual's vertical scrollbar value after the last scroll (0 at its top).
 	int manualScroll() const;
 
