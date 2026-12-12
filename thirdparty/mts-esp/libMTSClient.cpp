@@ -421,6 +421,13 @@ struct MTSClient
         if (!global.isOnline())
             return false;
         
+        // cluster new-p14-143: a filter set with MTS_FilterNote applies to the
+        // queried channel, and its -1 form to every channel, whether or not
+        // that channel is part of the multi-channel tuning system. Consulting
+        // the multi-channel table INSTEAD of this one dropped such a filter.
+        if (global.ShouldFilterNote && global.ShouldFilterNote(midinote & 127, midichannel))
+            return true;
+        
         if (supportsMultiChannelNoteFiltering &&
             supportsMultiChannelTuning &&
             global.UseMultiChannelTuning &&
@@ -429,7 +436,7 @@ struct MTSClient
             return global.ShouldFilterNoteMultiChannel ? global.ShouldFilterNoteMultiChannel(midinote & 127, midichannel) : false;
         }
         
-        return global.ShouldFilterNote ? global.ShouldFilterNote(midinote & 127, midichannel) : false;
+        return false;
     }
     
     inline char freqToNote(double freq, signed char midichannel)
@@ -460,16 +467,18 @@ struct MTSClient
         {
             if (online)
             {
-                if (multiChannel && 
-                    global.ShouldFilterNoteMultiChannel &&
-                    global.ShouldFilterNoteMultiChannel(static_cast<char>(i), midichannel))
+                // cluster new-p14-143: both filter sets exclude notes from the
+                // search - the general one is not the multi-channel one's
+                // fallback, it applies to every channel it names.
+                if (global.ShouldFilterNote &&
+                    global.ShouldFilterNote(static_cast<char>(i), midichannel))
                 {
                     continue;
                 }
                 
-                if (!multiChannel &&
-                    global.ShouldFilterNote &&
-                    global.ShouldFilterNote(static_cast<char>(i), midichannel))
+                if (multiChannel &&
+                    global.ShouldFilterNoteMultiChannel &&
+                    global.ShouldFilterNoteMultiChannel(static_cast<char>(i), midichannel))
                 {
                     continue;
                 }
@@ -539,6 +548,15 @@ struct MTSClient
                 {
                     channel = channelsInUse[i >> 7];
                     note = i & 127;
+                    
+                    // cluster new-p14-143: the pair is excluded by either
+                    // filter set; the general one is queried for that pair's
+                    // own channel, which is how a -1 filter reaches it.
+                    if (global.ShouldFilterNote &&
+                        global.ShouldFilterNote(static_cast<char>(note), static_cast<signed char>(channel)))
+                    {
+                        continue;
+                    }
                     
                     if (global.ShouldFilterNoteMultiChannel &&
                         global.ShouldFilterNoteMultiChannel(static_cast<char>(note), static_cast<signed char>(channel)))
