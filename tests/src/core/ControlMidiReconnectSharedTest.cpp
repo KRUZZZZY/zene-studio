@@ -180,6 +180,35 @@ private slots:
 		QCOMPARE(error.errorKind, ControlErrorKind::InvalidArgs);
 	}
 
+	//! Cluster new-p15-13 end-to-end proof of the scrub invariant: an instrument track remembers a
+	//! controller assignment through its own port (the production remember path into the live client's
+	//! memory), the track is deleted, and midi.reconnect_status must report no assignment - the port
+	//! destructor forgets its assignments from its own client's memory, so reporting never dereferences
+	//! the destroyed port. A second track is created before the subscription and left holding the
+	//! auto-assigned device, so the deleted track is NOT the auto-assign holder and its destructor
+	//! cannot mask a missing MidiPort-destructor scrub.
+	void aDeletedTracksAssignmentIsNeverReported()
+	{
+		Song* song = Engine::getSong();
+		auto* track = qobject_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, song));
+		QVERIFY(track != nullptr);
+		auto* other = qobject_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, song));
+		QVERIFY(other != nullptr);
+
+		track->midiPort()->subscribeReadablePort(KeysName);
+		QVERIFY(liveReconnect()->assignments().size() == 1);
+
+		delete track;
+		QVERIFY(liveReconnect()->assignments().size() == 0);
+
+		const ControlResult status = run(QStringLiteral("midi.reconnect_status"));
+		QVERIFY2(status.ok, qPrintable(status.errorMessage));
+		QCOMPARE(status.result.value(QStringLiteral("assignment_count")).toInt(), 0);
+		QCOMPARE(status.result.value(QStringLiteral("assignments")).toArray().size(), 0);
+
+		delete other;
+	}
+
 	//! A fresh engine on a fresh home: re-connection is on (the product's default), nothing is remembered, and the
 	//! dummy client lists no port. The expected values are written down here, not read back from the object under test.
 	void theReadCommandsReportTheDummyClientsEmptyMemory()
