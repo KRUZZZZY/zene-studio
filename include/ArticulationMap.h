@@ -62,15 +62,21 @@ public:
 	bool empty() const { return m_entries.empty(); }
 	//! Articulation @a index (1-based), or nullptr.
 	const Articulation* at(int index) const;
-	//! The 1-based index of the articulation called @a name (letters only: case is ignored), or 0.
-	//! Names are unique ignoring case - fromJson refuses a duplicate - so the first match is the only one.
+	//! The 1-based index of the articulation called @a name, or 0. An exactly-spelled name names
+	//! its own entry (a legacy map may hold the same name in another case); with no exact match,
+	//! the first entry whose name agrees ignoring case. New maps refuse such a duplicate
+	//! (fromJson), so in one the fallback is the only match there is.
 	int indexOf(const QString& name) const;
 	void set(std::vector<Articulation> entries) { m_entries = std::move(entries); }
 
 	QJsonArray toJson() const;
-	//! @a array read into @a out; false (and @a error says why) for an entry that is not one, or for
-	//! two entries whose names are the same ignoring case (indexOf could not tell them apart).
+	//! @a array read into @a out, for a NEW map: false (and @a error says why) for an entry that
+	//! is not one, or for two entries whose names are the same ignoring case.
 	static bool fromJson(const QJsonArray& array, std::vector<Articulation>* out, QString* error);
+	//! @a array read as saved, duplicate names kept: false for an entry that is not one. For
+	//! reading what is already stored (a project load, the editor's view of a legacy map), where
+	//! dropping the map over a duplicate would lose entries, order and note references.
+	static bool fromJsonLenient(const QJsonArray& array, std::vector<Articulation>* out, QString* error);
 
 	void save(QDomElement& trackElement) const;
 	void load(const QDomElement& trackElement);

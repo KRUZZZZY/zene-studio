@@ -87,17 +87,43 @@ void NotePlaybackTest::duplicateArticulationNamesAreRefusedCaseInsensitively() {
 		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(m_track->articulations().toJson(), before);
 	}
-	// A project file carrying the duplicate loads with none (and says so), never with both:
-	// indexOf("LEGATO") would otherwise answer the first entry and the second could not be found.
+	// A legacy project file carrying the duplicate is preserved whole (round-2 review): every
+	// entry, its order and its MIDI settings survive load, a note's 1-based reference still lands
+	// on the same entry, and a save writes the map back unchanged instead of erasing it.
 	QDomDocument doc;
 	QDomElement element = doc.createElement(QStringLiteral("track"));
 	element.setAttribute(QStringLiteral("articulations"),
-		QStringLiteral("[{\"name\":\"Legato\"},{\"name\":\"LEGATO\"}]"));
+		QStringLiteral("[{\"name\":\"Legato\",\"keyswitch\":20},{\"name\":\"Pizzicato\",\"program\":5},"
+			"{\"name\":\"LEGATO\",\"controller\":11,\"value\":90}]"));
 	WarningCapture warnings;
-	m_track->articulations().load(element);
-	QVERIFY(m_track->articulations().empty());
-	QVERIFY2(warnings.texts().join(QLatin1Char('\n')).contains(QStringLiteral("could not be read")),
+	ArticulationMap legacy;
+	legacy.load(element);
+	QCOMPARE(legacy.entries().size(), std::size_t{3});
+	QCOMPARE(legacy.entries().at(0).name, QStringLiteral("Legato"));
+	QCOMPARE(legacy.entries().at(0).keyswitch, 20);
+	QCOMPARE(legacy.entries().at(1).name, QStringLiteral("Pizzicato"));
+	QCOMPARE(legacy.entries().at(1).program, 5);
+	QCOMPARE(legacy.entries().at(2).name, QStringLiteral("LEGATO"));
+	QCOMPARE(legacy.entries().at(2).controller, 11);
+	QCOMPARE(legacy.entries().at(2).value, 90);
+	QVERIFY2(warnings.texts().join(QLatin1Char('\n')).contains(QStringLiteral("duplicate")),
 		qPrintable(warnings.texts().join(QLatin1Char('\n'))));
+	QVERIFY(legacy.at(3) != nullptr);
+	QCOMPARE(legacy.at(3)->controller, 11);  // a note asking for entry 3 still gets its CC
+	QCOMPARE(legacy.indexOf(QStringLiteral("LEGATO")), 3);  // exact spelling finds its own entry
+	QCOMPARE(legacy.indexOf(QStringLiteral("legato")), 1);  // no exact match: first ignoring case
+	QCOMPARE(legacy.indexOf(QStringLiteral("Pizzicato")), 2);
+	QDomElement saved = doc.createElement(QStringLiteral("track"));
+	legacy.save(saved);
+	// Resaved unchanged as data (QJsonObject key order is the writer's, not the map's).
+	QCOMPARE(QJsonDocument::fromJson(saved.attribute(QStringLiteral("articulations")).toUtf8()).array(), legacy.toJson());
+	QCOMPARE(legacy.toJson(), QJsonDocument::fromJson(element.attribute(QStringLiteral("articulations")).toUtf8()).array());
+	// Still: a NEW map with the duplicate is refused by the command, and the legacy map stays put.
+	QCOMPARE(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
+		{QStringLiteral("articulations"), QJsonArray{
+			QJsonObject{{QStringLiteral("name"), QStringLiteral("Legato")}},
+			QJsonObject{{QStringLiteral("name"), QStringLiteral("LEGATO")}}}}}).errorKind,
+		ControlErrorKind::InvalidArgs);
 	// Genuinely different names still load, and indexOf stays case-insensitive for the one it finds.
 	QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
 		{QStringLiteral("articulations"), QJsonArray{
@@ -105,6 +131,7 @@ void NotePlaybackTest::duplicateArticulationNamesAreRefusedCaseInsensitively() {
 			QJsonObject{{QStringLiteral("name"), QStringLiteral("Staccato")}}}}}).ok);
 	QCOMPARE(m_track->articulations().indexOf(QStringLiteral("LEGATO")), 1);
 	QCOMPARE(m_track->articulations().indexOf(QStringLiteral("staccato")), 2);
+	QCOMPARE(m_track->articulations().indexOf(QStringLiteral("Missing")), 0);
 }
 void NotePlaybackTest::anInvalidArticulationLeavesNoPrefixLoaded() {
 	oneNote();

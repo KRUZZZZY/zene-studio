@@ -36,6 +36,7 @@
 #include <QDir>
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -506,11 +507,10 @@ private slots:
 
 	void anInvalidArticulationLeavesNoPrefixLoaded();
 
-	//! Cluster new-p14-401: names are looked up case-insensitively (indexOf), so two entries
-	//! whose names differ only in case cannot both be found by name - the later one is
-	//! unreachable. fromJson must refuse the duplicate (any spelling) at the JSON boundary,
-	//! which is the path both track.articulations_set and a project load take; the editor's
-	//! own case-insensitive refusal is its front end for the same rule.
+	//! Cluster new-p14-401: a NEW map must not hold the same name twice ignoring case (names are
+	//! looked up ignoring case, so the later entry would be unreachable) - track.articulations_set
+	//! refuses it. A LEGACY saved map that already holds the duplicate loads whole (entries,
+	//! order, MIDI, note references) and resaves unchanged; only new maps are refused.
 	void duplicateArticulationNamesAreRefusedCaseInsensitively();
 
 	void aLoopedClipPlaysItsStartAgain();

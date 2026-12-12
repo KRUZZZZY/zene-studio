@@ -181,7 +181,10 @@ void ArticulationMapEditor::reload(int selectRow)
 	const ControlResult listed = run("track.articulations", {{QStringLiteral("track"), m_track}});
 	QString why;
 	std::vector<Articulation> entries;
-	if (!listed.ok || !ArticulationMap::fromJson(listed.result.value(QStringLiteral("articulations")).toArray(), &entries, &why))
+	// A lenient read: a legacy map with a duplicate name must still show whole here (load keeps it,
+	// and saving it back must not erase it). Edits still go through track.articulations_set, which
+	// refuses a new duplicate, and nameTaken below keeps add/rename from creating one.
+	if (!listed.ok || !ArticulationMap::fromJsonLenient(listed.result.value(QStringLiteral("articulations")).toArray(), &entries, &why))
 	{
 		m_entries.clear();
 		m_table->setRowCount(0);
