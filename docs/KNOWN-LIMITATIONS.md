@@ -2930,10 +2930,12 @@ Fleshed out, because both halves of that sentence hide something real:
   instrument, remove it, create one) and the track's modulation assignments (change a depth, remove one).
   The modulation layer is the song's: both lists are scoped to this track (new-p9-197) - a modulator
   follows a track by its source trigger, while a route names its instrument track; a mixer-channel route
-  shows in neither. An unbound modulator is made per-voice on the track from the menu's "Make a Modulator
-  Per-Voice..." (or the Modulators panel) so it appears here. The parameter to bind is typed by its
-  display name (plugin.param_get lists them), there is no parameter picker; and a modulator's shape and
-  rate are edited in the Modulators panel, not here.
+  shows in neither. "New Modulator..." here is born per-voice on this track (new-p9-197 r3:
+  modulator.create's optional 'trigger'/'per_voice'), so it is actionable in the same dialog; an unbound
+  one made in the Modulators panel is made per-voice on the track from the menu's "Make a Modulator
+  Per-Voice..." to appear here. The parameter to bind is typed by its display name (plugin.param_get
+  lists them), there is no parameter picker; and a modulator's shape and rate are edited in the
+  Modulators panel, not here.
 - Layers receive the track's played notes, not the notes its chord or arpeggio functions add.
 - Each layer is a hidden track with its own bus handle and MIDI port, so under JACK each one has its
   own ports.

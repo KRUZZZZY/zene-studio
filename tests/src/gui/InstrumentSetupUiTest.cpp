@@ -770,23 +770,26 @@ private slots:
 		QMenu* card = cardMenu(&devices, track);
 		QVERIFY(card != nullptr && menuAction(card, setupPath(QStringLiteral("Per-Voice Modulation"),
 			QStringLiteral("Modulation Assignments..."))) != nullptr);
-		const QString modulator = run(QStringLiteral("modulator.create"), {{QStringLiteral("name"), QStringLiteral("per note")},
-			{QStringLiteral("shape"), QStringLiteral("sine")}, {QStringLiteral("rate"), 2.0}}).result.value(QStringLiteral("modulator")).toString();
-		QVERIFY(!modulator.isEmpty());
 		const QString parameter = run(QStringLiteral("plugin.param_get"), {{QStringLiteral("target"), track},
 			{QStringLiteral("plugin"), QStringLiteral("inst")}, {QStringLiteral("index"), 0}})
 			.result.value(QStringLiteral("parameter")).toObject().value(QStringLiteral("name")).toString();
 		QVERIFY(!parameter.isEmpty());
 
-		// new-p9-197: this track's "Modulators..." list is scoped to modulators bound to it, so the fresh,
-		// unbound modulator is made per-voice on the track (the menu's own command) before the list opens -
-		// as a person does from "Make a Modulator Per-Voice..." - then picked and bound in the list.
-		QVERIFY(run(QStringLiteral("modulator.voice_set"), {{QStringLiteral("modulator"), modulator},
-			{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), track}}).ok);
+		// new-p9-197 r3: the create-then-act flow, through the list's own "New Modulator..." extra (which
+		// fixes trigger/per_voice for this track): the created modulator must survive the refresh and be
+		// row-actionable in the same dialog - one undo step for the create, as for every list action.
 		const ListSpec voices = CommandLists::voiceModulators(track);
 		CommandListDialog modulators(voices);
+		QCOMPARE(modulators.runExtra(0).errorKind, ControlErrorKind::Busy);  // New Modulator... asks
+		const ControlResult created = fillAndRun(&modulators, {{QStringLiteral("name"), QStringLiteral("per note")},
+			{QStringLiteral("shape"), QStringLiteral("sine")}, {QStringLiteral("rate"), 2.0}});
+		QVERIFY2(created.ok, qPrintable(created.errorMessage));
+		const QString modulator = created.result.value(QStringLiteral("modulator")).toString();
+		QVERIFY(!modulator.isEmpty());
+		QCOMPARE(modulatorOf(modulator)->source.triggerTrack, trackOf(track)->id());
+		QVERIFY(modulatorOf(modulator)->source.perVoice);
 		const int row = rowWhere(modulators, QStringLiteral("parent_id"), modulator);
-		QVERIFY(row >= 0);
+		QVERIFY2(row >= 0, "created modulator vanished from its own dialog after refresh");
 		QVERIFY(modulators.runAction(row, actionIndex(voices, QStringLiteral("Per-Voice on This Track"))).ok);
 		QVERIFY(modulatorOf(modulator)->source.perVoice);
 		QCOMPARE(control::trackId(modulatorOf(modulator)->source.triggerTrack), track);
@@ -880,7 +883,19 @@ private slots:
 			{QStringLiteral("parameter"), effectParam},
 			{QStringLiteral("depth"), 0.25}}).ok);
 
+		// The summary above a scoped list must not read the whole layer's totals (new-p9-197 r3).
+		const auto summaryTextOf = [](const CommandListDialog& dialog) -> QString {
+			auto* label = dialog.findChild<QLabel*>(QStringLiteral("commandListSummary"));
+			return label != nullptr ? label->text() : QString();
+		};
 		CommandListDialog voicesA(CommandLists::voiceModulators(trackA));
+		{
+			const QString summary = summaryTextOf(voicesA);
+			QVERIFY2(!summary.contains(QStringLiteral("Modulator count")),
+				qPrintable(QStringLiteral("scoped list still reads the global total: %1").arg(summary)));
+			QVERIFY2(!summary.contains(QStringLiteral("Driving")),
+				qPrintable(QStringLiteral("scoped list still reads the global driving count: %1").arg(summary)));
+		}
 		QCOMPARE(rowWhere(voicesA, QStringLiteral("parent_id"), onA), 0);
 		QVERIFY(rowWhere(voicesA, QStringLiteral("parent_id"), onB) < 0);
 		QVERIFY(rowWhere(voicesA, QStringLiteral("parent_id"), mixerRoute) < 0);

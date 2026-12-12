@@ -94,7 +94,9 @@ struct ListExtra
  *  and re-reads the list as it is typed in - the clip list's name, the settings' words.
  *  With `rowScopeField`/`rowScopeValue` (new-p9-197) a child row is shown only while it, or its
  *  parent (by key), names the value - for a per-track list over the song's modulation layer,
- *  whose command has no track argument. `parentScopeKeys` are the parent's own keys naming it. */
+ *  whose command has no track argument. `parentScopeKeys` are the parent's own keys naming it.
+ *  A scoped list's `summaryKeys` are read from the unfiltered result, so declare only caps and
+ *  constants there - never a whole-layer total (new-p9-197 r3). */
 struct ListSpec
 {
 	QString title;

@@ -418,6 +418,34 @@ private slots:
 		QCOMPARE(layer().modulator(0)->source.rateHz, 1.0f);
 	}
 
+	//! new-p9-197 r3: create may be born per-voice on a track ('trigger' + 'per_voice'), refused
+	//! exactly as voice_set refuses a triggerless per-voice modulator, and one undo step.
+	void createCanBeBornPerVoiceOnATrack()
+	{
+		const ControlResult refused = run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Orphan")}, {QStringLiteral("per_voice"), true}});
+		QVERIFY(!refused.ok);
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(layer().modulatorCount(), 0);
+
+		const ControlResult track = run(QStringLiteral("track.add"),
+			{{QStringLiteral("type"), QStringLiteral("instrument")}});
+		QVERIFY2(track.ok, qPrintable(track.errorMessage));
+		const QString trackId = track.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!trackId.isEmpty());
+
+		const ControlResult created = run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Born")},
+				{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), trackId}});
+		QVERIFY2(created.ok, qPrintable(created.errorMessage));
+		QCOMPARE(layer().modulatorCount(), 1);
+		QVERIFY(layer().modulator(0)->source.perVoice);
+		QVERIFY(layer().modulator(0)->source.triggerTrack >= 0);
+
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "control.undo refused the create");
+		QCOMPARE(layer().modulatorCount(), 0);
+	}
+
 	//! The voice_set sibling must leave the preceding trigger change as one undo.
 	void identicalVoiceSetDoesNotShadowUndo()
 	{
