@@ -530,6 +530,10 @@ tresult PLUGIN_API ZeneRack::process (ProcessData& data)
 	{
 		return kResultOk;
 	}
+	// The reset check comes first: a request that arrives after it (even one
+	// issued while the host's parameter-change list is being read) belongs to
+	// the next block, never to this one.
+	applyPendingBassFilterReset ();
 	if (data.inputParameterChanges != nullptr)
 	{
 		applyParameterChanges (*data.inputParameterChanges);
@@ -538,7 +542,6 @@ tresult PLUGIN_API ZeneRack::process (ProcessData& data)
 	{
 		return kResultOk;
 	}
-	applyPendingBassFilterReset ();
 
 	processAllBuses (data,
 	                 plainValue (mGain, mGainNormalized),

@@ -236,49 +236,89 @@ void ZeneRackTest::testRestoresStateAcrossNumericLocales ()
 
 namespace
 {
-//! True when frame \a index of \a buffer has been overwritten by the audio
-//! thread, i.e. no longer holds the NaN sentinel the buffer was filled with.
-//! The read is volatile: the audio thread is writing the same buffer, and the
-//! host thread only ever asks "has this frame left the sentinel yet".
-bool frameWritten (const std::vector<float>& buffer, std::size_t index)
+//! A host-side IParameterChanges that holds the audio thread inside process()
+//! until the host thread lets it go. The Rack calls getParameterCount() once
+//! per block, after it has consumed any pending filter reset and before it
+//! renders a sample, so while this call is held process() is demonstrably in
+//! flight with its reset check already behind it. Both sides synchronise only
+//! through the two atomics (release stores, acquire loads); no audio buffer is
+//! shared between the threads while the block is held, and the blocking is
+//! test code, not product code.
+class HeldParameterChanges final : public IParameterChanges
 {
-	const float value = static_cast<const volatile float*> (buffer.data ())[index];
-	return !std::isnan (value);
-}
-
-//! The sentinel-based handshake of recallLandsWhileProcessing: waits until the
-//! audio thread has written a channel-0 frame deep in the block (process() has
-//! passed its filter-reset check and is writing samples) or has finished.
-//! Returns false when the block finished without that frame ever being seen.
-bool waitForDeepFrame (const std::vector<float>& channelZero, std::size_t index,
-                       const std::atomic<bool>& processFinished)
-{
-	while (!frameWritten (channelZero, index))
+public:
+	tresult PLUGIN_API queryInterface (const TUID, void** object) override
 	{
-		if (processFinished.load (std::memory_order_acquire))
-		{
-			return false;
-		}
-		std::this_thread::yield ();
+		*object = nullptr;
+		return kNoInterface;
 	}
-	return true;
-}
+	uint32 PLUGIN_API addRef () override { return 1; }
+	uint32 PLUGIN_API release () override { return 1; }
 
-//! One attempt at the host sequence the VST3 contract permits: setState on
-//! the host thread while a very large process() block is in flight on the
-//! audio thread. The output buffers start as a NaN sentinel and the attempt
-//! lands only when both hold: a channel-0 frame deep in the block was already
-//! overwritten before setState (so process() is past its reset check and is
-//! writing samples), and the block's last channel-1 frame was still the
-//! sentinel after setState returned (so the whole block had not finished,
-//! channel 1 being rendered after channel 0). A recall that lands after the
-//! block ends would leave a clean filter state even in a build that writes the
-//! filter state from the host thread, so such an attempt is not counted.
-bool recallLandsWhileProcessing (Instance& instance,
-                                 const VST3::Hosting::PluginFactory& factory,
-                                 const VST3::UID& id, QString& error)
+	int32 PLUGIN_API getParameterCount () override
+	{
+		entered.store (true, std::memory_order_release);
+		while (!released.load (std::memory_order_acquire))
+		{
+			std::this_thread::yield ();
+		}
+		return 0;
+	}
+	IParamValueQueue* PLUGIN_API getParameterData (int32) override { return nullptr; }
+	IParamValueQueue* PLUGIN_API addParameterData (const ParamID&, int32&) override
+	{
+		return nullptr;
+	}
+
+	std::atomic<bool> entered {false};
+	std::atomic<bool> released {false};
+};
+
+//! The buffers and ProcessData of one very large block: constant input, so the
+//! BassBooster filter states converge to the (gained) input by its end.
+struct LargeBlock
 {
-	// Release any previous attempt's component before recreating it.
+	static constexpr int32 kFrames = 2000000;
+
+	LargeBlock ()
+	: inLeft (static_cast<std::size_t> (kFrames), 0.45f)
+	, inRight (static_cast<std::size_t> (kFrames), -0.35f)
+	, outLeft (static_cast<std::size_t> (kFrames), 0.0f)
+	, outRight (static_cast<std::size_t> (kFrames), 0.0f)
+	{
+		inputs[0] = inLeft.data ();
+		inputs[1] = inRight.data ();
+		outputs[0] = outLeft.data ();
+		outputs[1] = outRight.data ();
+		inputBus.numChannels = 2;
+		inputBus.channelBuffers32 = inputs;
+		outputBus.numChannels = 2;
+		outputBus.channelBuffers32 = outputs;
+		data.symbolicSampleSize = kSample32;
+		data.numSamples = kFrames;
+		data.numInputs = 1;
+		data.inputs = &inputBus;
+		data.numOutputs = 1;
+		data.outputs = &outputBus;
+	}
+
+	std::vector<float> inLeft;
+	std::vector<float> inRight;
+	std::vector<float> outLeft;
+	std::vector<float> outRight;
+	float* inputs[2] = {nullptr, nullptr};
+	float* outputs[2] = {nullptr, nullptr};
+	AudioBusBuffers inputBus;
+	AudioBusBuffers outputBus;
+	ProcessData data;
+};
+
+//! Creates \a instance fresh and leaves it active and processing, set up for
+//! LargeBlock-sized blocks.
+bool startLargeBlockInstance (Instance& instance, const VST3::Hosting::PluginFactory& factory,
+                              const VST3::UID& id, QString& error)
+{
+	// Release any previous component before recreating it.
 	instance.component = nullptr;
 	instance.processor = nullptr;
 	instance.controller = nullptr;
@@ -293,15 +333,10 @@ bool recallLandsWhileProcessing (Instance& instance,
 	{
 		return false;
 	}
-	// One very large block, declared up front so the host may deliver it: it
-	// gives the host thread a wide window in which to call setState while a
-	// process() call is in flight. The block runs at the defaults; its
-	// constant input drives both BassBooster filter states to the input.
-	constexpr int32 kLargeFrames = 2000000;
 	ProcessSetup setup {};
 	setup.processMode = kRealtime;
 	setup.symbolicSampleSize = kSample32;
-	setup.maxSamplesPerBlock = kLargeFrames;
+	setup.maxSamplesPerBlock = LargeBlock::kFrames;
 	setup.sampleRate = kSampleRate;
 	if (instance.processor->setupProcessing (setup) != kResultOk
 	    || instance.component->setActive (true) != kResultOk
@@ -310,52 +345,59 @@ bool recallLandsWhileProcessing (Instance& instance,
 		return false;
 	}
 	instance.prepared = true;
+	return true;
+}
 
-	std::vector<float> bigLeft (static_cast<std::size_t> (kLargeFrames), 0.45f);
-	std::vector<float> bigRight (static_cast<std::size_t> (kLargeFrames), -0.35f);
-	const float sentinel = std::nanf ("");
-	std::vector<float> bigOutLeft (static_cast<std::size_t> (kLargeFrames), sentinel);
-	std::vector<float> bigOutRight (static_cast<std::size_t> (kLargeFrames), sentinel);
-	float* bigInputs[2] = {bigLeft.data (), bigRight.data ()};
-	float* bigOutputs[2] = {bigOutLeft.data (), bigOutRight.data ()};
-	AudioBusBuffers bigInputBus;
-	bigInputBus.numChannels = 2;
-	bigInputBus.channelBuffers32 = bigInputs;
-	AudioBusBuffers bigOutputBus;
-	bigOutputBus.numChannels = 2;
-	bigOutputBus.channelBuffers32 = bigOutputs;
-	ProcessData bigData;
-	bigData.symbolicSampleSize = kSample32;
-	bigData.numSamples = kLargeFrames;
-	bigData.numInputs = 1;
-	bigData.inputs = &bigInputBus;
-	bigData.numOutputs = 1;
-	bigData.outputs = &bigOutputBus;
+//! Waits until the audio thread is inside the held callback, or has finished
+//! without ever reaching it (a process() that never calls the host's
+//! parameter-change list), so the host thread can never hang.
+bool waitUntilHeld (const HeldParameterChanges& held, const std::atomic<bool>& processFinished)
+{
+	while (!held.entered.load (std::memory_order_acquire))
+	{
+		if (processFinished.load (std::memory_order_acquire))
+		{
+			return false;
+		}
+		std::this_thread::yield ();
+	}
+	return true;
+}
+
+//! The host sequence the VST3 contract permits: setState on the host thread
+//! while a process() call is in flight on the audio thread. The call is held
+//! inside the host's parameter-change list (see HeldParameterChanges), so the
+//! overlap is guaranteed by construction, not by scheduling: the recall is
+//! issued after process() has passed its reset check and before it renders a
+//! sample. Returns true when the block was held, the recall succeeded and the
+//! block then completed.
+bool recallDuringProcess (Instance& instance, const VST3::Hosting::PluginFactory& factory,
+                          const VST3::UID& id, QString& error)
+{
+	if (!startLargeBlockInstance (instance, factory, id, error))
+	{
+		return false;
+	}
+	LargeBlock block;
+	HeldParameterChanges held;
+	block.data.inputParameterChanges = &held;
 
 	std::atomic<bool> processFinished {false};
 	std::atomic<int> processResult {0};
 	std::thread audioThread ([&] {
-		const tresult result = instance.processor->process (bigData);
+		const tresult result = instance.processor->process (block.data);
 		processResult.store (static_cast<int> (result), std::memory_order_release);
 		processFinished.store (true, std::memory_order_release);
 	});
-	// Handshake on the output, not on thread start: a frame ~1000 deep in
-	// channel 0 only leaves the sentinel once process() is writing samples.
-	const bool writing = waitForDeepFrame (bigOutLeft, 1000, processFinished);
+	const bool inFlight = waitUntilHeld (held, processFinished);
 
-	// The host recall, issued while that process() call is in flight.
 	const QByteArray saved ("ZENERACK-STATE 1\n"
 	                        "chain=Amplifier > BassBooster > WaveShaper\n"
 	                        "gain=2.5\nbass=1.5\ndrive=3\n");
 	const tresult stateResult = instance.setStateFromBytes (saved);
-	const bool blockUnfinished =
-		!frameWritten (bigOutRight, static_cast<std::size_t> (kLargeFrames) - 1);
-	while (!processFinished.load (std::memory_order_acquire))
-	{
-		std::this_thread::yield ();
-	}
+	held.released.store (true, std::memory_order_release);
 	audioThread.join ();
-	return writing && blockUnfinished && stateResult == kResultOk
+	return inFlight && stateResult == kResultOk
 	       && processResult.load (std::memory_order_acquire) == static_cast<int> (kResultOk);
 }
 } // namespace
@@ -366,19 +408,11 @@ void ZeneRackTest::testSetStateDuringProcessingResetsFilterSafely ()
 	const VST3::UID id = rackClass (factory).ID ();
 	QString error;
 
-	// Retry until a recall demonstrably lands while process() is in flight
-	// (sentinel handshake: block started writing, block not yet finished):
-	// each attempt verifies that itself, so the assertions below are about
-	// the mid-processing sequence, not about whichever side of the block
-	// boundary the host thread happened to be scheduled on.
+	// The recall is issued while process() is held in flight by the host's
+	// parameter-change list: deterministic, one attempt, no retry.
 	Instance instance;
-	bool landedWhileProcessing = false;
-	for (int attempt = 0; attempt < 25 && !landedWhileProcessing; ++attempt)
-	{
-		landedWhileProcessing = recallLandsWhileProcessing (instance, factory, id, error);
-	}
-	QVERIFY2 (landedWhileProcessing,
-	          "setState never landed while a process() block was in flight");
+	QVERIFY2 (recallDuringProcess (instance, factory, id, error),
+	          "setState did not land while a process() block was in flight");
 	QVERIFY (settingsAre (instance, 2.5, 1.5, 3.0));
 
 	// The next block is the first after the mid-processing recall: it must
