@@ -71,13 +71,30 @@ bool isOurEnvelope(const QJsonObject& object)
 			== QString::fromLatin1(link::SyncModelName);
 }
 
+/*! A beat is REQUIRED and must be a number. Beat zero is a legitimate
+ *  announcement - a peer that has just joined is at the start of the timeline -
+ *  so `toDouble(0.0)` cannot tell an absent or mistyped field from a real
+ *  zero. The field's JSON type is checked BEFORE the conversion, then the
+ *  value: a beat this model cannot read makes the whole packet unusable. */
+bool readBeat(const QJsonObject& object, double* beat)
+{
+	const QJsonValue value = object.value(QStringLiteral("beat"));
+	if (!value.isDouble())
+	{
+		return false;
+	}
+	*beat = value.toDouble(0.0);
+	return std::isfinite(*beat);
+}
+
 /*! The payload, or false when it could not have been produced by this model.
  *  A missing id, a tempo outside [MinSessionTempo, MaxSessionTempo], a send
  *  time that is not a positive integer in the signed clock range, a beat that
- *  is not finite, or a quantum outside the range this model accepts all make
- *  an announcement UNUSABLE rather than partially read: a peer that
- *  half-announces is not half in the session. (The tempo range also refuses
- *  NaN and infinity, and the send-time bound keeps transit arithmetic defined.) */
+ *  is missing, is not a number, or is not finite, or a quantum outside the
+ *  range this model accepts all make an announcement UNUSABLE rather than
+ *  partially read: a peer that half-announces is not half in the session. (The
+ *  tempo range also refuses NaN and infinity, and the send-time bound keeps
+ *  transit arithmetic defined.) */
 bool readPacketFields(const QJsonObject& object, LinkPeerPacket* packet)
 {
 	LinkPeerPacket parsed;
@@ -88,7 +105,10 @@ bool readPacketFields(const QJsonObject& object, LinkPeerPacket* packet)
 		std::max(0, object.value(QStringLiteral("revision")).toInt(0)));
 	parsed.revisionOwner = object.value(QStringLiteral("revision_owner")).toString();
 	parsed.tempo = object.value(QStringLiteral("tempo")).toDouble(0.0);
-	parsed.beat = object.value(QStringLiteral("beat")).toDouble(0.0);
+	if (!readBeat(object, &parsed.beat))
+	{
+		return false;
+	}
 	// A microsecond stamp is an exact integer in a double until a process has
 	// been up for 285 years, so this round trip is lossless in practice.
 	const double sentUs = object.value(QStringLiteral("sent_us")).toDouble(0.0);
@@ -100,7 +120,6 @@ bool readPacketFields(const QJsonObject& object, LinkPeerPacket* packet)
 	const bool usable = !parsed.id.isEmpty()
 		&& parsed.tempo >= link::MinSessionTempo && parsed.tempo <= link::MaxSessionTempo
 		&& sentUs > 0.0 && sentUs < SignedSentUsLimit && std::trunc(sentUs) == sentUs
-		&& std::isfinite(parsed.beat)
 		&& parsed.quantum >= link::MinQuantum && parsed.quantum <= link::MaxQuantum;
 	if (!usable)
 	{
