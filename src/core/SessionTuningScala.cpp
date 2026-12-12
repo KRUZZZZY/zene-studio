@@ -224,11 +224,20 @@ bool mappingOf(const QStringList& fields, std::vector<int>* map, QString* error)
 //! then passed it on as a real key. A field that does not convert is refused
 //! (*ok false); a whole number out of keyboard range is still clamped, the way
 //! the dialog's spin boxes clamp it.
-int keyFieldOf(const QString& field, bool* ok)
+//!
+//! new-p10-395: -1 is the .kbm sentinel for an unbounded range side. It is
+//! translated HERE, at the parse boundary, to the field's own endpoint -
+//! \a sentinelKey, 0 for the first key and NumKeys-1 for the last - before
+//! the first > last refusal in keyBoundsOf(), so the sentinel never reaches
+//! Keymap (whose getDegree() and 0..127 contract would misread a raw -1).
+//! Only the exact value -1 is a sentinel: every other negative keeps the
+//! clamped path above, and middle/base also pass 0, their clamped -1.
+int keyFieldOf(const QString& field, bool* ok, int sentinelKey)
 {
 	int key = 0;
 	*ok = false;
 	key = field.toInt(ok);
+	if (*ok && key == -1) { return sentinelKey; }
 	return std::clamp(key, 0, NumKeys - 1);
 }
 
@@ -267,10 +276,10 @@ bool keyBoundsOf(const QStringList& fields, KeyBounds* bounds, QString* error)
 	bool lastOk = false;
 	bool middleOk = false;
 	bool baseKeyOk = false;
-	bounds->first = keyFieldOf(fields.at(1), &firstOk);
-	bounds->last = keyFieldOf(fields.at(2), &lastOk);
-	bounds->middle = keyFieldOf(fields.at(3), &middleOk);
-	bounds->baseKey = keyFieldOf(fields.at(4), &baseKeyOk);
+	bounds->first = keyFieldOf(fields.at(1), &firstOk, 0);
+	bounds->last = keyFieldOf(fields.at(2), &lastOk, NumKeys - 1);
+	bounds->middle = keyFieldOf(fields.at(3), &middleOk, 0);
+	bounds->baseKey = keyFieldOf(fields.at(4), &baseKeyOk, 0);
 	if (!firstOk || !lastOk || !middleOk || !baseKeyOk)
 	{
 		*error = QStringLiteral("the first / last / middle / base key fields must all be "

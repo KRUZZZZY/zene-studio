@@ -39,6 +39,8 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileDialog>
+#include <QJsonObject>
 #include <QGridLayout>
 #include <QLayout>
 #include <QLineEdit>
@@ -48,10 +50,12 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include "ControlRegistry.h"
 #include "DesignTokens.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "Keymap.h"
 #include "LcdFloatSpinBox.h"
 #include "LcdSpinBox.h"
 #include "MainWindow.h"
@@ -129,6 +133,102 @@ void dismissValidationMessage(bool* dismissed)
 			message->accept();
 		}
 	});
+}
+
+//! The keymap column's Load button, named by the tooltip only it carries (both
+//! columns have a button whose text is "Load").
+QPushButton* keymapLoadButton(QWidget* parent)
+{
+	for (QPushButton* button : parent->findChildren<QPushButton*>())
+	{
+		if (button->toolTip() == QStringLiteral("Load key mapping definition from a file."))
+		{
+			return button;
+		}
+	}
+	return nullptr;
+}
+
+//! Answers the next file dialog with @a path, naming it in the dialog's own
+//! file-name field the way a person does (AafImportMenuTest's pattern): the
+//! answer is armed before the click, so it runs inside the dialog's modal loop.
+void answerNextFileDialog(const QString& path, int* answered, int triesLeft = 100)
+{
+	QTimer::singleShot(10, [path, answered, triesLeft] {
+		if (auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+		{
+			// applyKeymap() warns modally when the base key is unmapped - which is
+			// exactly the pre-fix state this slot must FAIL in, not hang in.
+			message->accept();
+			answerNextFileDialog(path, answered, triesLeft);
+			return;
+		}
+		auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+		if (dialog == nullptr)
+		{
+			if (triesLeft > 0) { answerNextFileDialog(path, answered, triesLeft - 1); }
+			return;
+		}
+		if (auto* field = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit")))
+		{
+			field->setText(path);
+		}
+		else
+		{
+			dialog->selectFile(path);
+		}
+		static_cast<QDialog*>(dialog)->accept();
+		if (dialog->isVisible())
+		{
+			// accept() left the dialog open because no file was named: close it so the
+			// caller fails on the count instead of waiting in the modal loop for ever.
+			static_cast<QDialog*>(dialog)->done(QDialog::Rejected);
+			return;
+		}
+		++*answered;
+	});
+}
+
+//! Dismisses the modal warning applyKeymap() raises when the base key is
+//! unmapped - the pre-fix state, where this slot must FAIL, not hang. Polled
+//! on its own timer because that warning opens after the file dialog closes,
+//! when the file-answering timer has already spent itself.
+void dismissNextMessageBox(int triesLeft = 300)
+{
+	QTimer::singleShot(10, [triesLeft] {
+		if (auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+		{
+			message->accept();
+		}
+		if (triesLeft > 0) { dismissNextMessageBox(triesLeft - 1); }
+	});
+}
+
+//! new-p10-395 evidence: ZENE_KBM_SENTINEL_SHOT=<png> renders @a config after
+//! the load, through the product's own window.screenshot where this platform
+//! names it active, else the widget's own grab() (offscreen keeps no active
+//! window). Nothing is written unless the variable names a path.
+bool saveKbmShotIfAsked(QWidget* config)
+{
+	const QString path = qEnvironmentVariable("ZENE_KBM_SENTINEL_SHOT");
+	if (path.isEmpty()) { return true; }
+	config->show();
+	config->raise();
+	config->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == config)
+	{
+		const ControlResult taken = ControlRegistry::instance()->invoke(
+			QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok)
+		{
+			qInfo().noquote() << "captured the Microtuner dialog with window.screenshot window=active:" << path;
+			return true;
+		}
+	}
+	qInfo().noquote() << "captured the Microtuner dialog with its own grab() (no active window here):" << path;
+	return config->grab().save(path, "PNG");
 }
 
 } // namespace
@@ -323,6 +423,42 @@ private slots:
 			}
 		}
 		QVERIFY2(clipped.isEmpty(), qPrintable(clipped.join(QStringLiteral("; "))));
+	}
+
+	//! new-p10-395 (dialog sibling): the Microtuner dialog's own .kbm loader fed
+	//! the -1 bounds straight into spin models ranged 0..127, so a -1 last key
+	//! collapsed to 0 and the applied keymap mapped only key 0. Driven the way
+	//! a person drives it: the keymap Load button, the file dialog answered
+	//! with a file whose first and last bounds are both -1.
+	void aKeymapFileWithSentinelBoundsLoadsAsTheFullRange()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		QStringList lines{QStringLiteral("! sentinel bounds"), QStringLiteral("12"),
+			QStringLiteral("-1"), QStringLiteral("-1"), QStringLiteral("60"),
+			QStringLiteral("69"), QStringLiteral("440.0"), QStringLiteral("12")};
+		for (int degree = 0; degree < 12; ++degree)
+		{
+			lines.append(QString::number(degree));
+		}
+		const QString path = dir.filePath(QStringLiteral("sentinel-bounds.kbm"));
+		QVERIFY(writeScl(path, lines));
+
+		QPushButton* load = keymapLoadButton(m_config);
+		QVERIFY(load != nullptr);
+		int answered = 0;
+		dismissNextMessageBox();
+		answerNextFileDialog(path, &answered);
+		load->click();
+		QCOMPARE(answered, 1);
+
+		const auto keymap = Engine::getSong()->getKeymap(0);
+		QVERIFY(keymap != nullptr);
+		QCOMPARE(keymap->getFirstKey(), 0);
+		QCOMPARE(keymap->getLastKey(), NumKeys - 1);
+		QVERIFY2(keymap->getDegree(NumKeys - 1) != -1,
+			"the top key is unmapped: the -1 last bound collapsed to key 0");
+		QVERIFY2(saveKbmShotIfAsked(m_config), "the sentinel screenshot could not be written");
 	}
 
 	void zLoadingScaleWithoutSongReportsFailureAndPreservesForm()
