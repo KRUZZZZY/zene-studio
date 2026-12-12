@@ -187,9 +187,9 @@ ControlResult listNotes(const QJsonObject& args)
 		{QStringLiteral("count"), notes.size()}});
 }
 
-//! The new note's END, which is the sum note.edit's checkEndPosition() also sums in
-//! qint64 (src/core/ControlCommandsNoteEdit.cpp): position and length are each a legal
-//! int on their own, so their sum is where the signed 32-bit tick range can be left.
+//! The new note's END, which is the sum note.edit's final-shape check also makes in qint64
+//! (src/core/ControlCommandsNoteEdit.cpp, checkFinalShapes): position and length are each a
+//! legal int on their own, so their sum is where the signed 32-bit tick range can be left.
 bool checkNewEndPosition(int position, int length, int index, ControlResult* error)
 {
 	const qint64 end = static_cast<qint64>(position) + static_cast<qint64>(length);

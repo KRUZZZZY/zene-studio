@@ -190,6 +190,45 @@ private slots:
 		QCOMPARE(note->length().getTicks(), 1);
 	}
 
+	//! new-p14-30: the rows for ONE note are checked as the shape they leave behind, not one row at
+	//! a time against the note's ORIGINAL position and length. A note that ends at the song limit is
+	//! moved to tick 0 by one row and given the limit's length by another: the batch's end is exactly
+	//! the limit, yet the length row alone, read against the note's old position, ends past it.
+	void aBatchWhoseFinalShapeFitsIsAccepted()
+	{
+		QVERIFY(setCoalescing(0));
+		freshClip();
+		const int limit = static_cast<int>(MaxSongLength);
+		const int originalPosition = limit - 48;
+		m_clip->notes()[0]->setPos(TimePos(originalPosition));
+		QCOMPARE(m_clip->notes()[0]->pos().getTicks() + m_clip->notes()[0]->length().getTicks(), limit);
+		const QString id = control::noteIdOf(m_clip->notes()[0]);
+
+		QJsonArray rows{QJsonObject{{QStringLiteral("note"), id}, {QStringLiteral("position"), 0}}};
+		rows.append(QJsonObject{{QStringLiteral("note"), id}, {QStringLiteral("length"), limit}});
+		const ControlResult moved = run(QStringLiteral("note.edit"),
+			{{QStringLiteral("clip"), clip()}, {QStringLiteral("edits"), rows}});
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(moved.result.value(QStringLiteral("edited")).toInt(), 2);
+		QCOMPARE(m_clip->notes()[0]->pos().getTicks(), 0);
+		QCOMPARE(m_clip->notes()[0]->length().getTicks(), limit);
+
+		// ...and ONE undo step restores both halves of the shape.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(m_clip->notes()[0]->pos().getTicks(), originalPosition);
+		QCOMPARE(m_clip->notes()[0]->length().getTicks(), 48);
+
+		// The end stays the limit: one tick further is refused and writes nothing.
+		QJsonArray pastRows{QJsonObject{{QStringLiteral("note"), id}, {QStringLiteral("position"), 1}}};
+		pastRows.append(QJsonObject{{QStringLiteral("note"), id}, {QStringLiteral("length"), limit}});
+		const ControlResult past = run(QStringLiteral("note.edit"),
+			{{QStringLiteral("clip"), clip()}, {QStringLiteral("edits"), pastRows}});
+		QCOMPARE(past.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(m_clip->notes()[0]->pos().getTicks(), originalPosition);
+		QCOMPARE(m_clip->notes()[0]->length().getTicks(), 48);
+		QVERIFY(setCoalescing(control::UndoCoalesceWindowMs));
+	}
+
 	//! new-p12-152: a saved quantise position with no quantise length was read as a one-tick
 	//! length (qlen defaulted to "1"), so note.restore_timing moved the note to that position
 	//! and shortened it to one tick. Both halves are required; a lone qpos restores nothing.
