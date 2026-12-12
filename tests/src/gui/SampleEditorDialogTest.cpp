@@ -29,6 +29,7 @@
 #include <QtTest>
 
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <QImage>
 #include <QLineEdit>
@@ -147,6 +148,26 @@ void sendMouse(Graph& graph, QEvent::Type type, QPoint pos,
 std::vector<float> samplesOf(Graph& graph)
 {
 	return std::vector<float>(graph.model()->samples(), graph.model()->samples() + graph.model()->length());
+}
+
+//! The pixels the waveform paints at @a x, @a y, so a test reads the state a person would see.
+QColor waveformPixelAt(SampleSelectionView* view, int x, int y)
+{
+	return view->grab().toImage().pixelColor(x, y);
+}
+
+//! Save the whole editor as this run's GUI evidence; ctest runs in the build tree, so it lands there.
+bool saveEditorShot(QWidget* dialog, const QString& name)
+{
+	return dialog->grab().save(QDir::current().filePath(name));
+}
+
+//! The whole source as the selection's end: ten percent of it, so the band is easy to see at a glance.
+void selectTheEndOfTheLargestSource(SampleSelectionView* view)
+{
+	const int frames = std::numeric_limits<int>::max();
+	view->setSourceFrames(frames);
+	view->setRange(frames - frames / 10, frames);
 }
 
 } // namespace
@@ -620,6 +641,100 @@ private slots:
 		QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, QPoint(endX + 80, view->height() / 2));
 		QCOMPARE(view->from(), Rate / 4);
 		QVERIFY(view->to() > Rate / 2);
+	}
+
+	//! cluster new-p14-280: a source near INT_MAX frames. A zoom that asks for more frames than an int can
+	//! hold must show the whole source, not narrow to a negative span and jump to a frame a pixel.
+	void zoomSpansOfTheLargestSourceStayInsideIt()
+	{
+		const int frames = std::numeric_limits<int>::max();
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 0.8), static_cast<qint64>(frames));  // a notch out of all of it
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 1e-9), static_cast<qint64>(frames));  // far past all of it
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 2.0), qint64{1073741824});  // half, rounded up
+		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.5), qint64{88200});  // an ordinary zoom out: not clamped here
+		QCOMPARE(sampleeditor::detail::zoomedSpan(0, 0.5), qint64{0});
+		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.0), qint64{0});
+	}
+
+	//! The same through the waveform's own zoom entry point (Ctrl+wheel, Ctrl+Minus and Zoom Out all call
+	//! zoomBy): a factor asking for one frame more than an int holds keeps the whole source, and an
+	//! ordinary zoom in and out still halves and doubles the view.
+	void zoomingOutPastTheSourceKeepsTheWholeView()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		const double pastIntMax = static_cast<double>(view->frames()) / (static_cast<double>(std::numeric_limits<int>::max()) + 1.0);
+		view->zoomBy(pastIntMax, view->width() / 2);
+		QCOMPARE(view->viewFrom(), 0);
+		QCOMPARE(view->viewFrames(), view->frames());
+
+		view->zoomBy(2.0, view->width() / 2);
+		QVERIFY(view->viewFrames() < view->frames());
+		view->zoomBy(0.5, view->width() / 2);
+		QCOMPARE(view->viewFrames(), view->frames());
+	}
+
+	//! Ctrl+A then Zoom to Selection on the largest source: the padded span is wider than an int, so it is
+	//! summed in a wider type; on an ordinary source the pad is still a twentieth either side.
+	void zoomToSelectionPadsInAWiderType()
+	{
+		const int frames = std::numeric_limits<int>::max();
+		const qint64 pad = sampleeditor::detail::selectionPad(0, frames);
+		QCOMPARE(pad, static_cast<qint64>(frames) / 20);
+		const qint64 span = sampleeditor::detail::selectionViewSpan(0, frames);
+		QCOMPARE(span, static_cast<qint64>(frames) + 2 * pad);
+		QVERIFY(span > std::numeric_limits<int>::max());  // the int sum this replaced wrapped negative
+		QCOMPARE(sampleeditor::detail::selectionViewSpan(100, 300), qint64{220});
+		QCOMPARE(sampleeditor::detail::selectionPad(100, 300), qint64{10});
+		QCOMPARE(sampleeditor::detail::selectionViewSpan(7, 7), qint64{0});  // nothing selected: the view stays
+	}
+
+	//! cluster new-p14-280 (GUI, keyboard): the fixture is the largest source the editor accepts - INT_MAX
+	//! frames is 16 GB of stereo, so the count is stated through the view's fixture seam instead of
+	//! allocated - and the zoom goes through the waveform's own Ctrl+Minus. Zooming out of the whole source
+	//! keeps showing all of it, and the view is painted that way: the selection tints only its right tenth.
+	void zoomingOutTheLargestSourceWithTheKeyboardKeepsAllOfItVisible()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		selectTheEndOfTheLargestSource(view);
+		view->setFocus();
+		QVERIFY(view->hasFocus());
+		QTest::keyClick(view, Qt::Key_Minus, Qt::ControlModifier);
+		QVERIFY(saveEditorShot(m_dialog, QStringLiteral("sample-editor-boundary-keyboard.png")));
+		QCOMPARE(view->viewFrom(), 0);
+		QCOMPARE(view->viewFrames(), std::numeric_limits<int>::max());
+		QVERIFY2(a11y::canvasValue(view).contains(QStringLiteral("showing 2147483647 frames from 0")),
+			qPrintable(a11y::canvasValue(view)));
+		QVERIFY(waveformPixelAt(view, view->width() / 4, 1) != waveformPixelAt(view, view->width() - 2, 1));
+	}
+
+	//! The same boundary through the editor's own Zoom Out button.
+	void zoomingOutTheLargestSourceWithTheButtonKeepsAllOfItVisible()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		selectTheEndOfTheLargestSource(view);
+		QPushButton* zoomOut = button(m_dialog, QStringLiteral("Zoom &Out"));
+		QVERIFY(zoomOut != nullptr);
+		zoomOut->click();
+		QVERIFY(saveEditorShot(m_dialog, QStringLiteral("sample-editor-boundary-button.png")));
+		QCOMPARE(view->viewFrom(), 0);
+		QCOMPARE(view->viewFrames(), std::numeric_limits<int>::max());
+	}
+
+	//! Ctrl+A then Zoom to Selection on the largest source: the padded span is wider than an int, and the
+	//! view still fits the whole source rather than a frame-a-pixel sliver.
+	void zoomingToTheWholeLargestSelectionKeepsAllOfItVisible()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		view->setSourceFrames(std::numeric_limits<int>::max());
+		view->setFocus();
+		QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);
+		QCOMPARE(view->to(), std::numeric_limits<int>::max());
+		QPushButton* zoomToSelection = button(m_dialog, QStringLiteral("Zoom to Selectio&n"));
+		QVERIFY(zoomToSelection != nullptr);
+		zoomToSelection->click();
+		QVERIFY(saveEditorShot(m_dialog, QStringLiteral("sample-editor-boundary-selection.png")));
+		QCOMPARE(view->viewFrom(), 0);
+		QCOMPARE(view->viewFrames(), std::numeric_limits<int>::max());
 	}
 
 	//! Q050-099: the waveform is a focusable canvas with a cursor, range selection and
