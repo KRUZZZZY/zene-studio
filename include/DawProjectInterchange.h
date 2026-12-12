@@ -462,7 +462,7 @@ LMMS_EXPORT QJsonArray dawProjectDeviationsJson(const std::vector<DawProjectDevi
 //! \a deviations as one sentence-per-deviation text, for a refusal message or a dialog.
 LMMS_EXPORT QString dawProjectDeviationText(const std::vector<DawProjectDeviation>& deviations);
 
-//! What one successful read produced.
+//! What one read produced: the document it carried, or the refusal it left.
 struct DawProjectReadReport
 {
 	bool ok = false;
@@ -535,7 +535,8 @@ LMMS_EXPORT bool dawProjectXmlFromModel(const DawProjectModel& model, QByteArray
 /*! The model the container's project.xml bytes describe. False - with \\a error
  *  set and \\a model untouched - when the document is not a DAWproject
  *  document, declares another MAJOR version, or holds a value the engine will
- *  not accept. */
+ *  not accept; \\a report then describes THAT refusal (`ok` false, `error` set,
+ *  the deviations collected so far), never a read before it. */
 LMMS_EXPORT bool dawProjectModelFromXml(const QByteArray& xml, DawProjectModel* model,
 	DawProjectReadReport* report, QString* error);
 
@@ -549,7 +550,8 @@ LMMS_EXPORT bool writeDawProject(const QString& path, const DawProjectModel& mod
 
 /*! Read the container at \\a path. False - with \\a error set - when the file
  *  is not a ZIP, has no project.xml entry, or holds a document this module
- *  refuses. */
+ *  refuses; \\a report then describes THAT refusal (`ok` false, `error` set,
+ *  the deviations collected so far), never a read before it. */
 LMMS_EXPORT bool readDawProject(const QString& path, DawProjectModel* model,
 	DawProjectReadReport* report, QString* error);
 
