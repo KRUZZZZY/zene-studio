@@ -12,6 +12,11 @@
  * (a JSON object: format, name, kind, vst3_dirs, clap_dirs); without it the case skips. It is NOT part of the fixture
  * suite and proves nothing about a plug-in until the matrix driver runs it against a pinned third-party binary.
  *
+ * ZENE_COMPAT_PROBE_HOME (Q050-098) is the home a bridged (yabridge/Wine) subject was synced into: the wrapper
+ * libraries resolve their host binaries and Wine prefix under HOME / XDG_DATA_HOME, so pointing those at the
+ * throwaway home would hide a working bridge ("Could not find 'libyabridge-vst3.so'"). When it is set the probe
+ * keeps its throwaway CONFIG and working directory but presents that home to the plug-in loaders instead.
+ *
  * This file is part of Zene Studio, derived from LMMS - https://lmms.io
  *
  * This program is free software; you can redistribute it and/or
@@ -25,6 +30,7 @@
 #include <QApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QDir>
 #include <QJsonObject>
 #include <QTemporaryDir>
 
@@ -105,7 +111,20 @@ private:
 	//! on a real display the main window asks it as a modal dialog, which nobody is there to close.
 	void startGui()
 	{
-		for (const char* name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"}) { qputenv(name, m_home.path().toLocal8Bit()); }
+		// ZENE_COMPAT_PROBE_HOME: the home a bridged subject resolves its host binaries under (see the header);
+		// empty keeps the throwaway home for every variable, as before.
+		const QString probeHome = QString::fromLocal8Bit(qgetenv("ZENE_COMPAT_PROBE_HOME"));
+		if (probeHome.isEmpty())
+		{
+			for (const char* name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"}) { qputenv(name, m_home.path().toLocal8Bit()); }
+		}
+		else
+		{
+			qputenv("HOME", probeHome.toLocal8Bit());
+			qputenv("XDG_CONFIG_HOME", QDir(probeHome).filePath(QStringLiteral(".config")).toLocal8Bit());
+			qputenv("XDG_DATA_HOME", QDir(probeHome).filePath(QStringLiteral(".local/share")).toLocal8Bit());
+			qputenv("XDG_CACHE_HOME", QDir(probeHome).filePath(QStringLiteral(".cache")).toLocal8Bit());
+		}
 		ConfigManager* config = ConfigManager::inst();
 		config->loadConfigFile(m_home.filePath(QStringLiteral("zene.xml")));
 		config->setValue(QStringLiteral("app"), QStringLiteral("configured"), QStringLiteral("1"));
