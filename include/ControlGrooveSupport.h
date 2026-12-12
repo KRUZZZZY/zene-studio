@@ -141,9 +141,15 @@ MidiClip* resolveGrooveClip(const QJsonObject& args, ClipRef* ref, ControlResult
 
 /*! The position and velocity of every note of \a clip, taken BEFORE an edit so
  *  the result can report what really moved (a handler that reported "done"
- *  would be the shape the no-tautology rule exists against). */
+ *  would be the shape the no-tautology rule exists against).
+ *
+ *  Entries are keyed by Note::id(), not by position in the clip's list: every
+ *  caller rearranges the notes after its edit, so an index is not a stable
+ *  identity. A null entry carries its own placeholder so the vector still has
+ *  one entry per clip slot and cannot shift the following notes' alignments. */
 struct NoteSnapshot
 {
+	std::vector<int> ids;
 	std::vector<tick_t> positions;
 	std::vector<int> velocities;
 };

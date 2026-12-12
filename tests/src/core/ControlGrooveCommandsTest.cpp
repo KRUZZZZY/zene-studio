@@ -47,11 +47,14 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include "ControlEdit.h"
+#include "ControlGrooveSupport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
 #include "GroovePool.h"
 #include "GrooveTemplate.h"
+#include "MidiClip.h"
 #include "GrooveTestSupport.h"
 #include "Song.h"
 
@@ -76,6 +79,33 @@ private slots:
 	{
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	lmms::MidiClip* resolveClipForSnapshotTest(const QString& clipId)
+	{
+		lmms::control::ClipRef ref;
+		lmms::ControlResult error;
+		return lmms::control::resolveMidiClip(clipId, &ref, &error);
+	}
+
+	bool injectNullNote(lmms::MidiClip* clip)
+	{
+		// The product gates reject an empty clip only. Null entries cannot occur
+		// through the public note writers, but are inserted here to exercise
+		// the snapshot/count helper contract directly.
+		if (clip == nullptr) { return false; }
+		lmms::NoteVector& notes = const_cast<lmms::NoteVector&>(clip->notes());
+		notes.insert(notes.begin() + 1, nullptr);
+		return true;
+	}
+
+	void removeInjectedNullNote(lmms::MidiClip* clip)
+	{
+		if (clip == nullptr) { return; }
+		lmms::NoteVector& notes = const_cast<lmms::NoteVector&>(clip->notes());
+		const auto it = std::find(notes.begin(), notes.end(), nullptr);
+		if (it != notes.end()) { notes.erase(it); }
+		if (clip->notes().size() == 3) { clip->rearrangeAllNotes(); }
 	}
 
 	//! Every command of the group declares the contract's parts.
@@ -585,6 +615,80 @@ private slots:
 		QVERIFY2((takeOf(clip) == QVector<NoteAt>{{5, 100}}), qPrintable(describe(takeOf(clip))));
 		QCOMPARE(namesInPool().size(), poolSize);
 		QVERIFY(projectPool().find(QStringLiteral("bad")) == nullptr);
+	}
+
+	/*! A null entry must not shift the snapshot of the following notes.
+	 *
+	 *  The clip is ordered before the Groove, then only its second real note is
+	 *  changed. With the old compaction, that note compared against the first
+	 *  note's before-state and both counts became wrong. */
+	void nullNoteDoesNotShiftSnapshotCounts()
+	{
+		const QString clipId = makeClip();
+		QVERIFY2(!clipId.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clipId, 60, 0, 100));
+		QVERIFY(addNote(clipId, 62, 12, 100));
+		QVERIFY(addNote(clipId, 64, 24, 100));
+		lmms::MidiClip* clip = resolveClipForSnapshotTest(clipId);
+		QVERIFY(clip != nullptr);
+		QVERIFY(injectNullNote(clip));
+
+		const lmms::control::NoteSnapshot before =
+			lmms::control::snapshotNotes(*clip);
+		QCOMPARE(static_cast<int>(before.positions.size()), 4);
+		QCOMPARE(static_cast<int>(before.velocities.size()), 4);
+		if (!before.positions.empty()) {
+			QCOMPARE(before.positions[2], static_cast<tick_t>(12));
+			QCOMPARE(before.velocities[2], 100);
+		}
+		if (before.positions.size() > 3) {
+			QCOMPARE(before.positions[3], static_cast<tick_t>(24));
+			QCOMPARE(before.velocities[3], 100);
+		}
+
+		const lmms::Note* moved = clip->notes()[2];
+		QVERIFY(moved != nullptr);
+		if (moved != nullptr) {
+			const_cast<lmms::Note*>(moved)->setPos(lmms::TimePos(13));
+			const_cast<lmms::Note*>(moved)->setVolume(90);
+		}
+		QJsonObject result;
+		lmms::control::addMoveCounts(before, *clip, &result);
+		QCOMPARE(result.value(QStringLiteral("positions_moved")).toInt(), 1);
+		QCOMPARE(result.value(QStringLiteral("velocities_moved")).toInt(), 1);
+		QCOMPARE(result.value(QStringLiteral("notes_moved")).toInt(), 1);
+		removeInjectedNullNote(clip);
+	}
+
+	/*! After rearrangeAllNotes(), a reversed note order must still compare
+	 *  each note with its own before-state, not with the note now at its old
+	 *  index. The notes cross positions without any position itself changing,
+	 *  so all six move counts must remain zero. */
+	void reorderedNotesStillCompareByIdentity()
+	{
+		const QString clipId = makeClip();
+		QVERIFY2(!clipId.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clipId, 60, 0, 100));
+		QVERIFY(addNote(clipId, 62, 12, 110));
+		QVERIFY(addNote(clipId, 64, 24, 120));
+		lmms::MidiClip* clip = resolveClipForSnapshotTest(clipId);
+		QVERIFY(clip != nullptr);
+
+		const lmms::control::NoteSnapshot before =
+			lmms::control::snapshotNotes(*clip);
+		QCOMPARE(static_cast<int>(before.positions.size()), 3);
+		QCOMPARE(static_cast<int>(before.velocities.size()), 3);
+		if (clip != nullptr && clip->notes().size() == 3) {
+			lmms::NoteVector& notes = const_cast<lmms::NoteVector&>(clip->notes());
+			std::swap(notes[0], notes[2]);
+		}
+
+		QJsonObject result;
+		lmms::control::addMoveCounts(before, *clip, &result);
+		QCOMPARE(result.value(QStringLiteral("positions_moved")).toInt(), 0);
+		QCOMPARE(result.value(QStringLiteral("velocities_moved")).toInt(), 0);
+		QCOMPARE(result.value(QStringLiteral("notes_moved")).toInt(), 0);
+		if (clip != nullptr) { clip->rearrangeAllNotes(); }
 	}
 
 	/*! THE PROJECT FILE, and the rule that makes an absence meaningful: the pool
