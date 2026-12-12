@@ -2171,6 +2171,10 @@ ENDIF()
 	# the stored chain, a cell address needs both coordinates - and the session
 	# model edit that marks the project unsaved.
 	src/core/SessionCommandArgsTest.cpp
+	# Cluster new-p11-50-port: a <session> edit that changes no block is no edit -
+	# no undo step, no inverse claimed, no dirty project. Its own file, because
+	# SessionCommandArgsTest.cpp sits at 393 of the file-length ratchet's 500.
+	src/core/SessionNoOpUndoStepTest.cpp
 	# A MALFORMED session attribute must not become a valid target: a jump
 	# target, a legacy scene index and a legacy clip coordinate that cannot be
 	# converted are refused instead of silently addressing scene 0 / track 0,

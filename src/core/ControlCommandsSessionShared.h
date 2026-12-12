@@ -498,10 +498,17 @@ inline void restoreSessionBlockAndSync(Song& song, const QString& xml)
 
 /*! Record an edit of the <session> block as one undo step: the block before (@a before, from sessionBlockXml) and
  *  after. @a rearm runs after the block is put back either way (what the scheduler must be told again). Shared by
- *  the perform verbs and the sub-scene verbs (0.5.0 L02). The launcher is synced each way (Q050-489). */
+ *  the perform verbs and the sub-scene verbs (0.5.0 L02). The launcher is synced each way (Q050-489).
+ *
+ *  An edit whose two blocks are IDENTICAL is no edit, and records nothing (cluster new-p11-50-port): a step that puts
+ *  back what is already there sits ON TOP of the last real change, so the next control.undo spends itself on it
+ *  while the edit the caller meant to take back stays applied - and the song is marked unsaved although nothing
+ *  was touched. The model half's recordSessionEdit (ControlCommandsSession.cpp) answers the same question the same
+ *  way. Nothing needs the launcher's sync either: the grid it would be told about is the one it already has. */
 inline void recordSessionEdit(const QString& before, const SessionModel& model, const std::function<void()>& rearm = {})
 {
 	const QString after = sessionBlockXml(model);
+	if (before == after) { return; }
 	control::addUndoStep(
 		[before, rearm]() { if (Song* song = Engine::getSong()) { restoreSessionBlockAndSync(*song, before); if (rearm) { rearm(); } } },
 		[after, rearm]() { if (Song* song = Engine::getSong()) { restoreSessionBlockAndSync(*song, after); if (rearm) { rearm(); } } });
