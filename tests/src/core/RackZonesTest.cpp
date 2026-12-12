@@ -215,6 +215,8 @@ private slots:
 			QStringLiteral("zone_remove -> control.undo -> the zone is back at its index"));
 	}
 
+	void anOversizedChainIndexIsRefusedNotNarrowed();
+
 	//! Luna 5746: rack.zone_remove advertises rack.zone_add as its inverse, and that
 	//! inverse must be REPLAYABLE. It used to carry only {"channel", "zone"}: no
 	//! "chain" (which rack.zone_add requires), and none of the dropped zone's
@@ -666,6 +668,8 @@ private slots:
 		}
 	}
 };
+
+#include "RackZonesTestSupport.h"
 
 QTEST_GUILESS_MAIN(RackZonesTest)
 #include "RackZonesTest.moc"
