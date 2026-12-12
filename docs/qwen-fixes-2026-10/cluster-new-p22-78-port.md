@@ -39,17 +39,23 @@ No product change was made in this job.
   `tests/src/core/RetroMidiCaptureCommandsTest.cpp:753-796`,
   `aWindowStampedPastTheTimelineClampsItsLengthInsteadOfWrapping`.
 - Round 3 (sent-back resubmission; product code left unchanged) added one new slot
-  covering the edge the earlier test did not: `tests/src/core/RecordingPassTest.cpp:459-488`,
+  covering the edge the earlier test did not: `tests/src/core/RecordingPassTest.cpp:451-483`,
   `aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength`. Here the
   window itself is tiny (one note at ticks 0..48, flushed by `capture.ring().capacity()`
   controller events at tick 0), but the published capture edge is held at
   `std::numeric_limits<tick_t>::max()` via an RAII `qScopeGuard` for the duration of
-  the `session.capture_to_slot` call (`:473-476`), and the slot asserts the reply
-  `length == MaxSongLength`, that the cell points at the new pattern
+  the `session.capture_to_slot` call (`:470-472`), and the slot asserts the reply
+  `length == MaxSongLength` (`:476`), that the cell points at the new pattern
   (`numOfPatterns() + 1`, `patternId()`), and that one `control.undo` restores the
   empty slot. With the pre-fix 32-bit line temporarily restored it fails with
-  length `-2147483584` (EXIT 1, twice); with the shipped 64-bit computation it
-  passes (EXIT 0) — see the commands table.
+  length `-2147483584` (EXIT 1); with the shipped 64-bit computation it passes
+  (EXIT 0) — see the commands table.
+- Round 4: the slot's formatting was compressed by `bf1bae6ce0`
+  ("qa-fix(new-p22-78-port): keep regression test within file-length gate") so
+  `tests/src/core/RecordingPassTest.cpp` is back at 500 code lines; all assertions
+  are kept (`bash tests/file-length-gate.sh --check` EXIT 0 in round 4, and the
+  RED/GREEN proof below was re-run on this final text). Line numbers in this report
+  are those after that formatting change.
 
 ### Residual overflow paths checked and found safe
 
@@ -72,23 +78,23 @@ No product change was made in this job.
 
 ## Commands and exit codes
 
-`LOGS` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-78-port.r3/logs` (the
-round-2 evidence in `new-p22-78-port.r2/logs` is unchanged); worktree
-`/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-78-port`
-(tests from `build/tests`). Round 2 row (ancestry of `87d08f66a2` verified there,
-EXIT 0) is not re-run; round 3 adds the new slot and a RED/GREEN proof against the
-restored pre-fix line.
+`LOGS` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-78-port.r4/logs` (the
+round-2 and round-3 evidence in `new-p22-78-port.r2/logs` / `.r3/logs` is unchanged);
+worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-78-port`
+(tests from `build/tests`). Round 4 re-proves the regression on the final,
+gate-formatted test text: file-length gate, GREEN on the shipped code, RED with the
+pre-fix line restored, restore, GREEN family.
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| build (new slot on shipped product) | `cmake --build build --target RecordingPassTest -j4 > LOGS/build-1.log 2>&1` | 0 |
-| GREEN (new slot, shipped 64-bit code) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-green-1.log 2>&1` | 0 (`PASS`, 3 passed / 0 failed) |
+| file-length gate | `bash tests/file-length-gate.sh --check > LOGS/gate-filelength-1.log 2>&1` | 0 (`PASS (check mode: no regressions; baseline not written)`; `RecordingPassTest.cpp` no longer listed over 500) |
+| build (final text, shipped product) | `cmake --build build --target RecordingPassTest -j4 > LOGS/build-1.log 2>&1` | 0 |
+| GREEN (final text, shipped 64-bit code) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-green-1.log 2>&1` | 0 (`PASS`, 3 passed / 0 failed) |
 | save revert patch | `git diff -- src/core/ControlCommandsSessionCapture.cpp > LOGS/revert.patch` | 0 |
-| RED build (pre-fix 32-bit line restored) | `cmake --build build --target RecordingPassTest zene -j4 > LOGS/build-red-1.log 2>&1` | 0 |
-| RED run 1 (pre-fix line) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-red-1.log 2>&1` | 1 |
-| RED run 2 (pre-fix line) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-red-2.log 2>&1` | 1 (`FAIL! … length … -2147483584 … Expected … 1919808 … RecordingPassTest.cpp(481)`) |
-| restore shipped code | `git apply -R LOGS/revert.patch` | 0 (`git diff` empty afterwards) |
-| GREEN build (restored) | `cmake --build build --target RecordingPassTest zene -j4 > LOGS/build-green-2.log 2>&1` | 0 |
+| RED build (pre-fix 32-bit line restored) | `cmake --build build --target RecordingPassTest -j4 > LOGS/build-red-1.log 2>&1` | 0 |
+| RED run (pre-fix line) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-red-1.log 2>&1` | 1 (`FAIL! … length … -2147483584 … Expected … 1919808 … RecordingPassTest.cpp(476)`) |
+| restore shipped code | `git apply -R LOGS/revert.patch` | 0 (`git diff` on the product file empty afterwards; tree clean) |
+| GREEN build (restored) | `cmake --build build --target RecordingPassTest zene -j4 > LOGS/build-green-1.log 2>&1` | 0 |
 | GREEN ctest family (restored) | `cd build/tests && ctest -R '^RecordingPassTest$' --output-on-failure > LOGS/test-family-1.log 2>&1` | 0 (`1/1 Test #309: RecordingPassTest … Passed`) |
 | GREEN single (restored) | `QT_QPA_PLATFORM=offscreen ./build/tests/RecordingPassTest aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength > LOGS/test-green-2.log 2>&1` | 0 |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOGS/gates-1.log 2>&1` | 0 (all 8 rows PASS, `RESULT: PASS`) |
@@ -99,9 +105,11 @@ shipped code (restoring the exact pre-fix lines
 `const tick_t span = std::max(end, c->captureEnd) - c->start;` /
 `c->length = bars > 0 ? bars * bar : (span / bar + 1) * bar;` from
 `87d08f66a2^:src/core/ControlCommandsSessionCapture.cpp`), and applying it in
-reverse restores the branch to a byte-clean product tree (`git diff --stat` shows
-only the new test slot). No product bytes differ from the shipped tree in the
-committed state.
+reverse restores the branch to a byte-clean product tree (`git diff` on the product
+file empty). No product bytes differ from the shipped tree in the committed state.
+Round 3 recorded the same RED twice on the pre-formatting text (EXIT 1,
+`new-p22-78-port.r3/logs/test-red-1.log` / `test-red-2.log`); round 4 re-runs it on
+the final text.
 
 ## Self-check
 
@@ -111,18 +119,20 @@ committed state.
   regression tests `RecordingPassTest::aWindowStampedPastTheTimelineClampsItsPatternLength`
   (event-side edge, round 2) and
   `RecordingPassTest::aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength`
-  (capture-edge side, round 3; `tests/src/core/RecordingPassTest.cpp:459-488`).
+  (capture-edge side, round 3; `tests/src/core/RecordingPassTest.cpp:451-483` after
+  the round-4 formatting pass).
 - **Regression test FAILS without the fix and PASSES with it**: with the pre-fix
-  32-bit line restored, the round-3 slot fails twice (EXIT 1; `LOGS/test-red-1.log`,
-  `test-red-2.log`: actual length `-2147483584`, expected `1919808`). With the shipped
-  64-bit computation it passes (EXIT 0; `LOGS/test-green-1.log`, `test-green-2.log`,
-  and the full `RecordingPassTest` family green, `LOGS/test-family-1.log`).
+  32-bit line restored on the final test text, the slot fails (EXIT 1;
+  `LOGS/test-red-1.log`: actual length `-2147483584`, expected `1919808`, at
+  `RecordingPassTest.cpp(476)`). With the shipped 64-bit computation it passes
+  (EXIT 0; `LOGS/test-green-1.log`, `test-green-2.log`, and the full
+  `RecordingPassTest` family green, `LOGS/test-family-1.log`). Round 3 recorded the
+  same RED value twice on the pre-formatting text.
 - **Deterministic**: the seam is the public producer `RetroMidiCapture::capture(event, tick)`
   with fixed ticks (0 and 48), plus `RetroMidiCapture::publishTick(std::numeric_limits<tick_t>::max())`
   held by an RAII `qScopeGuard` that restores the previous edge on every exit path —
   the same pattern this file already uses for the meter (line 374). No wall-clock
-  time, sleeps, threads or races; the same RED value reproduced on two consecutive
-  runs.
+  time, sleeps, threads or races; the same RED value reproduced across rounds.
 - **Cause, callers and siblings**: the landed fix changed the cause in place; the
   callers are the two command handlers (`midi.retro_capture_to_clip` at
   `src/core/ControlCommandsMidi.cpp:458` and `session.capture_to_slot` at
@@ -131,15 +141,19 @@ committed state.
   (`bars` 1..64, `length` 1..`MaxSongLength`) were re-checked for overflow above and
   cannot wrap given the schema bounds and the meter clamp (1..32).
 - **No collateral damage**: product code is byte-identical to the shipped tree
-  (`git diff --stat` shows only the new test slot; the temporary revert was fully
-  reversed). No serialization, project loading or undo shape changed. The
+  (the temporary revert was fully reversed; `git diff` on the product file is
+  empty). No serialization, project loading or undo shape changed. The
   `MaxSongLength` cap only replaces values that were wrapped/negative or above the
   command's own published reply bound.
 - **Realtime / undo / commands**: nothing changed; the computation lives in a
   UI-thread control handler. No control command added or renamed, so the
   `commands_snapshot.json` canary is untouched. The new test only drives the public
   command surface and the capture seam from the test thread.
-- **Gates**: `feature_check.py` EXIT 0, all rows PASS (`LOGS/gates-1.log`).
+- **Gates**: `feature_check.py` EXIT 0, all rows PASS (`LOGS/gates-1.log`), including
+  `file-length` — `tests/src/core/RecordingPassTest.cpp` is back within the gate
+  after the round-4 formatting pass (`LOGS/gate-filelength-1.log` EXIT 0; the file
+  no longer appears in the over-500 list). Linux was tested this session; other CI
+  platforms were not run.
 
 ## Other findings
 
