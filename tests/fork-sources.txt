@@ -3920,6 +3920,8 @@ tests/control-cpu-diagnostics.py
 tests/control-update-check.py
 tests/src/core/TrackSynthesisLoadTest.cpp
 tests/src/gui/CpuDiagnosticsDialogTest.cpp
+# Train 69: record the CPU diagnostics fixture race and its verification (fork-NEW report).
+docs/qwen-fixes-2026-10/cluster-testfix-CpuDiagnosticsDialogTest.md
 # Q050-331 (2026-10): controller bindings saved with track and chain presets - the manifest, the restore scope, tests (fork-NEW).
 include/ConnectionRestoreScope.h
 include/PresetBindings.h

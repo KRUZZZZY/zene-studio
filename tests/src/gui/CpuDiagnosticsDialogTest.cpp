@@ -114,6 +114,10 @@ private slots:
 
 	void theCpuReadoutOpensTheMarksAgentsRead()
 	{
+		// This test drives the render itself. Join the Dummy thread before arming the
+		// one-shot delay so it cannot consume it in a period at the old position.
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		QVERIFY(!Engine::audioEngine()->audioDev()->isRunning());
 		Song* song = Engine::getSong();
 		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, song));
 		QVERIFY(track != nullptr);
