@@ -462,21 +462,16 @@ private slots:
 		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
 		QVERIFY(run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), true}}).ok);
 		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
-		for (std::size_t i = 0; i < capture.ring().capacity(); ++i)
-		{
-			capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
-		}
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i) { capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0); }
 		capture.capture(MidiEvent(MidiNoteOn, 0, 60, 100), 0);
 		capture.capture(MidiEvent(MidiNoteOff, 0, 60, 0), 48);
 		// The published capture edge, held at the top of tick_t for the duration of the capture_to_slot
 		// call. The RAII guard restores the previous edge even if a check below fails.
 		const tick_t previousPublishedTick = RetroMidiCapture::publishedTick();  // the capture edge, made deterministic
-		const auto restorePublishedTick = qScopeGuard(
-			[previousPublishedTick] { RetroMidiCapture::publishTick(previousPublishedTick); });
+		const auto restorePublishedTick = qScopeGuard([previousPublishedTick] { RetroMidiCapture::publishTick(previousPublishedTick); });
 		RetroMidiCapture::publishTick(std::numeric_limits<tick_t>::max());
 		const int patternsBefore = Engine::patternStore()->numOfPatterns();
-		const ControlResult captured = run(QStringLiteral("session.capture_to_slot"), {{QStringLiteral("track"), 1},
-			{QStringLiteral("scene"), 1}});
+		const ControlResult captured = run(QStringLiteral("session.capture_to_slot"), {{QStringLiteral("track"), 1}, {QStringLiteral("scene"), 1}});
 		QVERIFY2(captured.ok, qPrintable(captured.errorMessage));
 		QCOMPARE(captured.result.value(QStringLiteral("length")).toInt(), static_cast<int>(MaxSongLength));
 		QCOMPARE(Engine::patternStore()->numOfPatterns(), patternsBefore + 1);
