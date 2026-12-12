@@ -183,6 +183,33 @@ VolumeNaming platformVolumeNaming();
  */
 QString filesystemIdentityKey(const QString& path, VolumeNaming naming, const QString& deviceId,
 	const QString& mountPoint);
+
+/*! One place's volume as record.remaining reads it.
+ *
+ * Valid is not measurable: a mount that exists but cannot be worked on - an ejected volume, a stale
+ * network mount - is valid and NOT ready, and such a volume reports -1 free bytes.
+ */
+struct VolumeReading
+{
+	//! QStorageInfo::isValid(): the mount exists.
+	bool valid = false;
+	//! QStorageInfo::isReady(): the volume is ready to work, so the sizes below are real.
+	bool ready = false;
+	//! QStorageInfo::bytesAvailable(): the bytes free for this user, -1 when it cannot be measured.
+	qint64 freeBytes = -1;
+	//! QStorageInfo::device(): the volume's GUID (Windows) or its device label (POSIX).
+	QString deviceId;
+	//! QStorageInfo::rootPath(): the mount point.
+	QString mountPoint;
+};
+
+//! The reading of the volume @a path sits on.
+VolumeReading readVolume(const QString& path);
+
+/*! TEST SEAM. While set, readVolume() reports @a ready and @a freeBytes for every place instead of the
+ *  platform's reading: a storage entry that is valid but not ready (an ejected volume, a stale mount)
+ *  reports -1 free bytes, and no loadable build reaches that on its own. A production path never sets it. */
+LMMS_EXPORT void setVolumeReadingForTest(bool active, bool ready, qint64 freeBytes);
 /*! TEST SEAM. While set, record.recovery_place's placement of a recovered take reports that no sample track could be
  *  created - the failure Track::create never gives for a Sample track, so no loadable build reaches it on its own. A
  *  production path never sets it. */

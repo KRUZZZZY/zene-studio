@@ -217,6 +217,12 @@ private slots:
 	//! filesystem - so the answer must be the directory the armed routes actually write.
 	void theRemainingTimeMeasuresWhereTheArmedRoutesWrite();
 
+	//! Luna new-p17-26 (BUG 11): a volume that is VALID but cannot be measured - not ready (an ejected
+	//! volume, a stale mount), or reporting the -1 free bytes QStorageInfo answers when it cannot size a
+	//! volume - has no budget to divide. The answer quoted those -1 bytes and the negative seconds they
+	//! give as a success, because only isValid() was checked.
+	void anUnmeasurableVolumeIsRefused();
+
 	//! Luna 4900 (review): routes on ONE volume share its free space. Two armed directories on the same
 	//! volume must divide the volume's free bytes by both routes' writing rate, not by one route each.
 	void armedRoutesOnOneVolumeShareItsFreeSpace();

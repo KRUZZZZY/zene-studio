@@ -25,11 +25,13 @@
 #include "ControlRecordingSupport.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QStorageInfo>
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -383,6 +385,40 @@ QString filesystemIdentityKey(const QString& path, VolumeNaming naming, const QS
 	Q_UNUSED(path);
 #endif
 	return QStringLiteral("path:") + mountPoint;
+}
+
+namespace
+{
+//! The test seam's reading (setVolumeReadingForTest) and whether it is in force.
+std::atomic<bool> g_volumeReadingForTest{false};
+std::atomic<bool> g_volumeReadyForTest{true};
+std::atomic<qint64> g_volumeFreeBytesForTest{0};
+} // namespace
+
+VolumeReading readVolume(const QString& path)
+{
+	const QStorageInfo storage(path);
+	VolumeReading reading;
+	reading.valid = storage.isValid();
+	reading.ready = storage.isReady();
+	reading.freeBytes = storage.bytesAvailable();
+	reading.deviceId = QString::fromUtf8(storage.device());
+	reading.mountPoint = storage.rootPath();
+	if (g_volumeReadingForTest.load(std::memory_order_relaxed))
+	{
+		// The seam stands in for the platform's reading: a volume can be mounted and still not be
+		// measurable, which is what the handler must refuse.
+		reading.ready = g_volumeReadyForTest.load(std::memory_order_relaxed);
+		reading.freeBytes = g_volumeFreeBytesForTest.load(std::memory_order_relaxed);
+	}
+	return reading;
+}
+
+void setVolumeReadingForTest(bool active, bool ready, qint64 freeBytes)
+{
+	g_volumeReadyForTest.store(ready, std::memory_order_relaxed);
+	g_volumeFreeBytesForTest.store(freeBytes, std::memory_order_relaxed);
+	g_volumeReadingForTest.store(active, std::memory_order_relaxed);
 }
 
 } // namespace control

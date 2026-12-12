@@ -425,6 +425,53 @@ void RecordToolsTest::theRemainingTimeMeasuresWhereTheArmedRoutesWrite() {
 	QVERIFY2(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok,
 		"record.disarm_track refused");
 }
+void RecordToolsTest::anUnmeasurableVolumeIsRefused() {
+	QTemporaryDir takes;
+	QVERIFY2(takes.isValid(), "could not make a take directory");
+	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 0},
+		{QStringLiteral("file"), takes.filePath(QStringLiteral("route0.wav"))}}).ok, "record.arm_track refused");
+	// The seam goes off again even when an assertion below fails, so the reading of this host's own
+	// volume is what the next test asks for.
+	const auto clearSeam = qScopeGuard([] { control::setVolumeReadingForTest(false, true, 0); });
+	const double rate = static_cast<double>(Engine::audioEngine()->outputSampleRate());
+
+	// State 1: the volume is VALID - its mount exists - but it is not ready to work (an ejected
+	// volume, a stale network mount): the platform reports -1 free bytes for it.
+	control::setVolumeReadingForTest(true, false, -1);
+	const ControlResult notReady = run(QStringLiteral("record.remaining"));
+	QCOMPARE(notReady.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(notReady.errorMessage.contains(takes.path()), qPrintable(notReady.errorMessage));
+	QVERIFY2(notReady.result.value(QStringLiteral("seconds")).toDouble() >= 0.0, "a refusal reported negative seconds");
+
+	// State 2: ready, but the free-space reading itself is the -1 that means "cannot measure": the
+	// same refusal, and again no negative time in the reply.
+	control::setVolumeReadingForTest(true, true, -1);
+	const ControlResult negative = run(QStringLiteral("record.remaining"));
+	QCOMPARE(negative.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(negative.result.value(QStringLiteral("free_bytes")).toDouble() >= 0.0,
+		qPrintable(QStringLiteral("a refusal reported %1 free bytes")
+			.arg(negative.result.value(QStringLiteral("free_bytes")).toDouble())));
+
+	// State 3: a full volume is measurable - zero bytes is a reading, not a failure - so it is
+	// answered, with no time left on it.
+	control::setVolumeReadingForTest(true, true, 0);
+	const ControlResult full = run(QStringLiteral("record.remaining"));
+	QVERIFY2(full.ok, qPrintable(full.errorMessage));
+	QCOMPARE(full.result.value(QStringLiteral("free_bytes")).toDouble(), 0.0);
+	QCOMPARE(full.result.value(QStringLiteral("seconds")).toDouble(), 0.0);
+
+	// State 4: the seam off - the take directory's own volume is measured and answered as before.
+	control::setVolumeReadingForTest(false, true, 0);
+	const ControlResult measured = run(QStringLiteral("record.remaining"));
+	QVERIFY2(measured.ok, qPrintable(measured.errorMessage));
+	QCOMPARE(measured.result.value(QStringLiteral("directory")).toString(), takes.path());
+	const double free = measured.result.value(QStringLiteral("free_bytes")).toDouble();
+	const double expected = free / (rate * 3.0);
+	QVERIFY(free > 0.0);
+	QVERIFY2(qAbs(measured.result.value(QStringLiteral("seconds")).toDouble() - expected) <= 1e-9 * qMax(1.0, expected),
+		qPrintable(QStringLiteral("one armed route writes at its own rate, expected %1 seconds").arg(expected)));
+	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok);
+}
 void RecordToolsTest::armedRoutesOnOneVolumeShareItsFreeSpace() {
 	QTemporaryDir takes;
 	QVERIFY2(takes.isValid(), "could not make a take directory");
