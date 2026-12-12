@@ -59,15 +59,24 @@ int adoptTrimmedContent(MidiClip* trimmed)
 	{
 		const bool autoResize = peer->getAutoResize();
 		peer->setAutoResize(false);
-		peer->clearNotes();
-		for (const Note* note : trimmed->notes())
+		// Channel by channel, as in ClipLinks::writeContent (cluster 5138
+		// round 2): a channel that already matches is not rewritten, so its
+		// peer objects (notes and their stable ids, lane send caches) survive.
+		if (ClipLinks::notesFingerprint(peer) != ClipLinks::notesFingerprint(trimmed))
 		{
-			if (note != nullptr) { peer->addNote(*note, false); }
+			peer->clearNotes();
+			for (const Note* note : trimmed->notes())
+			{
+				if (note != nullptr) { peer->addNote(*note, false); }
+			}
 		}
 		// The trimmed lanes (already cropped/rebased onto \p trimmed by the caller)
 		// are shared content like the trimmed notes; copying only the notes would
 		// leave every peer's lanes stale and the group divergent (cluster 5138).
-		peer->replaceControllerLanes(trimmed->controllers());
+		if (ClipLinks::lanesFingerprint(peer) != ClipLinks::lanesFingerprint(trimmed))
+		{
+			peer->replaceControllerLanes(trimmed->controllers());
+		}
 		peer->setAutoResize(autoResize);
 		peer->dataChanged();
 		++written;

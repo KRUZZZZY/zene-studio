@@ -129,6 +129,29 @@ void MidiClipControllers::setPoints(ControllerKind kind, int controller, std::ve
 	m_lanes.push_back(std::move(lane));
 }
 
+void MidiClipControllers::syncFrom(const MidiClipControllers& other)
+{
+	if (this == &other) { return; }
+	std::vector<ControllerLane> synced;
+	synced.reserve(other.m_lanes.size());
+	for (const ControllerLane& lane : other.m_lanes)
+	{
+		const auto existing = std::find_if(m_lanes.begin(), m_lanes.end(),
+			[&lane](const ControllerLane& each) { return each.kind == lane.kind && each.controller == lane.controller; });
+		// Unchanged points: move the lane itself, keeping its send cache. A move
+		// (unlike the copy below) preserves lastSent/lastTick (the defaulted move).
+		if (existing != m_lanes.end() && existing->points == lane.points)
+		{
+			synced.push_back(std::move(*existing));
+		}
+		else
+		{
+			synced.push_back(lane);  // a copy: new to the audio thread, cache reset
+		}
+	}
+	m_lanes = std::move(synced);
+}
+
 void MidiClipControllers::save(QDomDocument& doc, QDomElement& clipElement) const
 {
 	if (m_lanes.empty()) { return; }

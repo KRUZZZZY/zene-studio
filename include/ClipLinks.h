@@ -100,6 +100,13 @@ LMMS_EXPORT QVector<MidiClip*> contentMembersOf(const Clip* clip);
 //! the project file uses). Empty string for a clip with no note list.
 LMMS_EXPORT QString contentFingerprint(Clip* clip);
 
+//! The note-list section of contentFingerprint() (the <note> elements only).
+LMMS_EXPORT QString notesFingerprint(Clip* clip);
+
+//! The controller-lane section of contentFingerprint() (the <controllers>
+//! element only; empty when the clip has no lanes).
+LMMS_EXPORT QString lanesFingerprint(Clip* clip);
+
 //! What mirrorContent() did.
 struct MirrorReport
 {

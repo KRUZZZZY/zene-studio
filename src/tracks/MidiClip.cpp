@@ -510,7 +510,7 @@ void MidiClip::setControllerPoints(ControllerKind kind, int controller, std::vec
 void MidiClip::replaceControllerLanes(const MidiClipControllers& controllers)
 {
 	instrumentTrack()->lock();
-	m_controllers = controllers;
+	m_controllers.syncFrom(controllers);
 	instrumentTrack()->unlock();
 	emit dataChanged();
 }

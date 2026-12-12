@@ -78,6 +78,48 @@ QVector<Clip*> clipsOfTrack(Track* track)
 	return clips;
 }
 
+struct ContentSections
+{
+	QString notes;
+	QString lanes;
+	QString combined;
+};
+
+/*! The fingerprint of \p midi split by channel, through the exporter the
+ *  project file uses. Split (cluster 5138 round 2) so a mirror can rewrite
+ *  only the channel that actually differs: rewriting notes for a lane-only
+ *  edit recreated every peer note under a fresh stable id. */
+ContentSections fingerprintSections(MidiClip* midi)
+{
+	ContentSections sections;
+	if (midi == nullptr) { return sections; }
+	QDomDocument doc;
+	QDomElement holder = doc.createElement(QStringLiteral("linkfingerprint"));
+	doc.appendChild(holder);
+	midi->exportToXML(doc, holder);
+
+	QStringList notes;
+	QStringList lanes;
+	for (QDomElement child = holder.firstChildElement(); !child.isNull();
+			child = child.nextSiblingElement())
+	{
+		const bool isLanes = child.tagName() == QStringLiteral("controllers");
+		// The note's IDENTITY is not part of its content (see
+		// contentFingerprint): a copied note carries a fresh id by design.
+		if (!isLanes) { child.removeAttribute(QStringLiteral("id")); }
+		QString text;
+		QTextStream stream(&text);
+		child.save(stream, 0);
+		(isLanes ? lanes : notes).append(text);
+	}
+	sections.notes = notes.join(QLatin1Char('\n'));
+	sections.lanes = lanes.join(QLatin1Char('\n'));
+	QStringList combined = notes;
+	combined += lanes;
+	sections.combined = combined.join(QLatin1Char('\n'));
+	return sections;
+}
+
 } // namespace
 
 QVector<Clip*> group(int linkId)
@@ -127,36 +169,28 @@ QString contentFingerprint(Clip* clip)
 	auto* midi = dynamic_cast<MidiClip*>(clip);
 	if (midi == nullptr) { return QString(); }
 
-	// The clip's own note serialisation, through the exporter the project file
+	// The clip's own serialisation, through the exporter the project file
 	// uses: two members compare equal exactly when a save would write the same
-	// <note> elements for them. The element holding them is thrown away, so the
-	// clip's placement (pos/len/off/name/...) cannot make two in-sync members
-	// look different.
-	QDomDocument doc;
-	QDomElement holder = doc.createElement(QStringLiteral("linkfingerprint"));
-	doc.appendChild(holder);
-	midi->exportToXML(doc, holder);
+	// <note> elements (and the same <controllers> element) for them. The
+	// element holding them is thrown away, so the clip's placement
+	// (pos/len/off/name/...) cannot make two in-sync members look different.
+	// A note's IDENTITY is not part of its content: every note element carries
+	// `id` (SPEC-stable-ids.md slice 2) and R4 makes a copy a NEW object, so a
+	// member writeContent() just filled from the source carries the same
+	// notes under DIFFERENT ids (fingerprintSections strips the attribute).
+	return fingerprintSections(midi).combined;
+}
 
-	QStringList notes;
-	for (QDomElement note = holder.firstChildElement(); !note.isNull();
-			note = note.nextSiblingElement())
-	{
-		// The note's IDENTITY is not part of its content. Every note element
-		// carries `id` since SPEC-stable-ids.md slice 2 (Note::saveSettings
-		// writes it unconditionally), and R4 makes a copy a NEW object - so a
-		// member that writeContent() just filled from the source carries the
-		// same notes under DIFFERENT ids. Fingerprinting those ids reported
-		// every synced member as `divergent` forever (measured: a group of two
-		// in-sync members came back with one entry in `divergent` after a
-		// save/reload), while the ids themselves are exactly what the contract
-		// requires them to be. What is compared here is the content channel.
-		note.removeAttribute(QStringLiteral("id"));
-		QString text;
-		QTextStream stream(&text);
-		note.save(stream, 0);
-		notes.append(text);
-	}
-	return notes.join(QLatin1Char('\n'));
+QString notesFingerprint(Clip* clip)
+{
+	auto* midi = dynamic_cast<MidiClip*>(clip);
+	return midi == nullptr ? QString() : fingerprintSections(midi).notes;
+}
+
+QString lanesFingerprint(Clip* clip)
+{
+	auto* midi = dynamic_cast<MidiClip*>(clip);
+	return midi == nullptr ? QString() : fingerprintSections(midi).lanes;
 }
 
 namespace
@@ -184,21 +218,28 @@ bool collectStaleMembers(MidiClip* sourceMidi, const QVector<Clip*>& members,
 	return true;
 }
 
-/*! Copies \p source's shared note list and controller lanes without changing the
- *  member's independent position, length, offset or auto-resize setting. The lanes
- *  travel with the notes: they are saved inside the clip element the fingerprint
- *  serialises, so a member whose notes were copied but whose lanes were not would
- *  stay divergent forever. */
+/*! Copies \p source's shared content onto \p member without changing the member's
+ *  independent position, length, offset or auto-resize setting - channel by
+ *  channel (cluster 5138 round 2): the note list is rewritten only when the
+ *  notes section differs, and the lanes are synced only when the lanes section
+ *  differs. A controller-only edit therefore never recreates the peer's notes
+ *  (a copied note is a new object with a fresh stable id), and a note-only
+ *  edit never touches the peer's lanes or their send caches. */
 void writeContent(MidiClip* source, MidiClip* member)
 {
+	const ContentSections wanted = fingerprintSections(source);
+	const ContentSections current = fingerprintSections(member);
 	const bool autoResize = member->getAutoResize();
 	member->setAutoResize(false);
-	member->clearNotes();
-	for (const Note* note : source->notes())
+	if (wanted.notes != current.notes)
 	{
-		if (note != nullptr) { member->addNote(*note, false); }
+		member->clearNotes();
+		for (const Note* note : source->notes())
+		{
+			if (note != nullptr) { member->addNote(*note, false); }
+		}
 	}
-	member->replaceControllerLanes(source->controllers());
+	if (wanted.lanes != current.lanes) { member->replaceControllerLanes(source->controllers()); }
 	member->setAutoResize(autoResize);
 	member->dataChanged();
 }
