@@ -79,6 +79,24 @@ it (ch-3 never copied). Corrected to the shrinking branch; the whole family then
    refusal, so undo remains one honest step; no control command added (snapshot canary untouched).
 6. Registration/gates: no new product file, header+definition changed together, family + gates pass (above).
 
+Sibling commands named by the submit check, each checked against the three helpers in `ControlDeviceMoves`:
+
+- `chain.copy` — changed (above): stopped reason now falls back when the refusal carries none.
+- `chain.clean` (`ControlCommandsMixerTools.cpp:491`) — uses `removeDevicesRecorded`, which already refuses
+  per-device and returns the count actually removed; it reports that count, so a refused removal is already
+  honest here. Unaffected by this fix.
+- `chain.bypass_all` (`:463`) — records via `addUndoStep` (action step), never recreates a device. Unaffected.
+- `chain.apply`, `chain.get_state`, `chain.list`, `chain.receive`, `chain.remove`, `chain.rename`,
+  `chain.save` — none is registered in the two files this cluster touched
+  (`ControlCommandsDeviceCopy.cpp`, `ControlCommandsRackWrap.cpp`) and none calls `recreateDevices`,
+  `removeDevicesRecorded` or `journalChainRemoval` (verified by a targeted multi-pattern search over
+  `src/core/ControlCommands*.cpp`): state reporting, rename and preset save/read paths. Unaffected.
+- `rack.add_chain`, `rack.get_state`, `rack.layer_add`, `rack.layer_remove`, `rack.layer_set`
+  (`src/core/ControlCommandsRack.cpp`) — the only helper among them reached is `journalChainRemoval` (for
+  `rack.remove_chain`, `:230`), which already returns `addStructuralUndoStep`'s answer (new-p14-81 lineage);
+  the layer commands build chains through `Rack` directly and record no device recreation. Unaffected.
+- `rack.wrap` (in `ControlCommandsRackWrap.cpp`) — the second caller changed (above).
+
 ## Other findings
 
 - During the investigation, the second `chain.copy` destination's device instantiation printed JO-ID
