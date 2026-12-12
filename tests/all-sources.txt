@@ -674,6 +674,7 @@ include/MpscQueue.h
 include/MultiTrackRecorder.h
 include/MusicalTime.h
 include/NStateButton.h
+include/NamedPipeWrite.h
 include/NamespaceRegistry.h
 include/NeutralTrack.h
 include/NeutralTrackView.h
