@@ -93,9 +93,39 @@ the fail-before/pass-after proof above uses the corrected test.
 
 ## Self-check
 
-- Completion check (`submit_check.py ... new-p8-293`): run after this
-  report is committed; FAIL items fixed and any "?" answered here with
-  evidence before finishing. (Filled in after the run — see below.)
+Completion check `python3 .../submit_check.py <worktree> new-p8-293` →
+RESULT: PASS (`submit-check-1.log`, EXIT=0); all five items PASS, nothing
+left to fix. The "?" items, answered with evidence:
+
+- **Red/green (exit codes).** Without the product change the test fails:
+  `test-red.log` EXIT=8 and the step-4b pair `test-red2.log` EXIT=8
+  (`'hasPathLikeArgument(deepPath)' returned FALSE`, CollabPolicyTest.cpp:152).
+  With it: `test-green2.log` / `test-green3.log` EXIT=0. The 4b commands were
+  `git apply -R fix.patch` → rebuild EXIT=0 → ctest EXIT=8; `git apply
+  fix.patch` → rebuild EXIT=0 → ctest EXIT=0 (logs in the run folder).
+- **Deterministic.** The test builds fixed `QJsonObject` shapes with a
+  `nest()` helper and asserts pure policy functions
+  (`hasPathLikeArgument`, `peerRoute`, `hostBroadcast`, `hostRefusal`) —
+  no clocks, sleeps, threads, files or engine. Same inputs, same verdict.
+- **At the cause, complete.** The only fail-open site is the `depth > 4`
+  early return in `pathLike()` (`src/core/CollabPolicy.cpp:146`); all five
+  callers of `hasPathLikeArgument` were checked — `peerRoute` (:220),
+  `hostBroadcast` (:238), `editorRefusal` (:267) in this file, plus OSC
+  (`src/core/OscBridge.cpp:370`) and controller scripts
+  (`src/core/ControllerScript.cpp:444`) — and all benefit unchanged from
+  the one-line fix. Sibling nested-replay paths (`workflow.save` steps,
+  `browser.browse` forwards, `session.set_slot` follow actions) were
+  audited and already re-validate per command (see audit above).
+- **No collateral damage.** No files, formats or saved data are read or
+  written; the change is one branch in an in-memory JSON walk.
+  `ControlCollab` (full socket round-trip), `CollabTransportTest`,
+  `ControlOscServerTest` and `ControllerScriptTest` all pass with the fix
+  (`test-siblings2.log` EXIT=0), and `zene` rebuilds clean
+  (`build-zene.log` EXIT=0). Shallow path-free arguments still forward —
+  asserted in the test (`shallowClean` → `PeerRoute::Forward`); only
+  shapes past the four-level inspection bound change, by design.
+- **Verdict items.** Not ALREADY-FIXED/FALSE-POSITIVE — the bug is real at
+  `src/core/CollabPolicy.cpp:143` (fail-open) pre-fix, fixed at :146.
 
 ## Other findings
 
