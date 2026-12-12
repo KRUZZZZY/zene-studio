@@ -77,11 +77,10 @@ verdict). The existing regression for this function was rebuilt and rerun unchan
 
 | Step | Command | Log | EXIT |
 | --- | --- | --- | --- |
-| Build existing test | `cmake --build build --target LinkedModelGroupViewLifetimeTest -j4 > .../logs/build-1.log 2>&1; echo EXIT=$?` (from the worktree) | build-1.log | 0 |
-| Run existing test | `ctest -R LinkedModelGroupViewLifetimeTest --output-on-failure > .../logs/test-1.log 2>&1; echo EXIT=$?` (from `build/tests`) | test-1.log | 0 (1/1 passed; also test-existing-1.log, EXIT=0, before the rebuild) |
-| Gates (clean tree, pre-report) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-60 > .../logs/feature-base-1.log 2>&1; echo EXIT=$?` | feature-base-1.log | 0 (all PASS, `RESULT: PASS`, 0 changed files vs base `be86a89e2`) |
-| Gates (report present) | same `feature_check.py` command, log `gates-1.log` | gates-1.log | 0 (all PASS, `RESULT: PASS`) |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-60 new-p20-60 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | submit-1.log | 0 (`RESULT: PASS - submit`; `tests added or changed` PASS via claim-only closure) |
+| Build existing test | `cmake --build build --target LinkedModelGroupViewLifetimeTest -j4 > .../logs/build-2.log 2>&1; echo EXIT=$?` (from the worktree) | build-2.log | 0 |
+| Run existing test | `ctest -R LinkedModelGroupViewLifetimeTest --output-on-failure > .../logs/test-2.log 2>&1; echo EXIT=$?` (from `build/tests`) | test-2.log | 0 (1/1 passed, test 540) |
+| Gates (report present, clean tree) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-60 > .../logs/gates-3.log 2>&1; echo EXIT=$?` | gates-3.log | 0 (all PASS, `RESULT: PASS`, 1 changed file vs base `be86a89e2`) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-60 new-p20-60 > .../logs/submit-3.log 2>&1; echo EXIT=$?` | submit-3.log | 0 (`RESULT: PASS - submit`; `tests added or changed` PASS via claim-only closure) |
 
 ## Self-check
 
@@ -89,7 +88,7 @@ verdict). The existing regression for this function was rebuilt and rerun unchan
   Not applicable: the verdict is FALSE-POSITIVE and no product change was made, so there is no patch to
   revert. As empirical support, the pre-existing `LinkedModelGroupViewLifetimeTest` — which already drives
   `removeControl()` under allocation tracking (`tests/src/gui/LinkedModelGroupViewLifetimeTest.cpp:164-181`)
-  — was rebuilt and passed on the unchanged code (`build-1.log` EXIT=0, `test-1.log` EXIT=0).
+  — was rebuilt and passed on the unchanged code (`build-2.log` EXIT=0, `test-2.log` EXIT=0).
 - **The test is deterministic: no wall-clock timing, sleeps or races.** The existing test uses fixed
   id/display strings and the operator-delete addressed-recording probe (`:38-76`); no sleeps, timers or
   threads. No new test was added.
