@@ -49,6 +49,7 @@
 
 #include "AllocationProbe.h"
 #include "AudioBus.h"
+#include "AudioInputPath.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "AudioIoSetup.h"
@@ -277,7 +278,10 @@ private slots:
 	 *  start - every backend that never pushes input, and the Dummy with its loopback
 	 *  off - must answer no_capture / available false; once frames have been pushed
 	 *  and rendered (the Dummy loopback's path), it is stereo_bus / available true
-	 *  again. An open capture device still answers ok. */
+	 *  again. An open capture device still answers ok. Round 2: the same for a capture
+	 *  that opened and fed, then failed unrecoverably (AudioAlsa's markCaptureFailed):
+	 *  the return must go back to no_capture / available false, and recover once the
+	 *  backend publishes the closure and the bus is fed again. */
 	void anInputReturnIsAvailableOnlyWhenTheStereoBusIsFed();
 
 private:

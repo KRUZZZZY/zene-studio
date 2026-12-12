@@ -53,4 +53,50 @@ void HardwareIoTest::anInputReturnIsAvailableOnlyWhenTheStereoBusIsFed() {
 	QCOMPARE(fedReturn.value(QStringLiteral("status")).toString(), QStringLiteral("stereo_bus"));
 	QCOMPARE(fedReturn.value(QStringLiteral("available")).toBool(), true);
 	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the insert, again
+
+	// Round 2 (cluster new-p8-78): an ALSA capture that opened and fed the bus, then
+	// stopped on an unrecoverable error. markCaptureFailed is the capture thread's
+	// one-atomic publication (AudioAlsa.cpp:727); live() then reports the capture
+	// closed. The latched inputStreamStarted stays true from the fed frames, so the
+	// return must not stay stereo_bus/available: no more frames arrive.
+	AudioInputPath::Plan plan;
+	plan.channels = 2;
+	plan.left = 0;
+	plan.right = 1;
+	AudioInputPath::publishOpen(plan, 2, 48000, QStringLiteral("float"));
+	QVERIFY(AudioInputPath::live().open);
+	const QJsonObject open = run(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(1)},
+		{QStringLiteral("enabled"), true}, {QStringLiteral("send"), QStringLiteral("1/2")},
+		{QStringLiteral("return"), QStringLiteral("1/2")}}).result;
+	const QJsonObject openReturn = open.value(QStringLiteral("return")).toObject();
+	QCOMPARE(openReturn.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+	QCOMPARE(openReturn.value(QStringLiteral("available")).toBool(), true);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the insert
+
+	AudioInputPath::markCaptureFailed(-19);
+	QVERIFY(!AudioInputPath::live().open);  // the failure overlay closes it (cluster 5489)
+	const QJsonObject failed = run(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(1)},
+		{QStringLiteral("enabled"), true}, {QStringLiteral("send"), QStringLiteral("1/2")},
+		{QStringLiteral("return"), QStringLiteral("1/2")}}).result;
+	const QJsonObject failedReturn = failed.value(QStringLiteral("return")).toObject();
+	QCOMPARE(failedReturn.value(QStringLiteral("status")).toString(), QStringLiteral("no_capture"));
+	QCOMPARE(failedReturn.value(QStringLiteral("available")).toBool(), false);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the insert
+
+	// The backend's closeCapture publishes the closure, which clears the failure
+	// (AudioAlsa.cpp:561); the bus is fed again by the restart's first frames, and
+	// the stereo-only path is available once more. The global capture state is left
+	// closed, as the Dummy engine found it.
+	AudioInputPath::publishClosed(QStringLiteral("closed"));
+	QVERIFY(!AudioInputPath::live().open);
+	engine->pushInputFrames(cable.data(), fpp);
+	engine->renderNextPeriod();
+	QVERIFY(engine->inputStreamStarted());
+	const QJsonObject recovered = run(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(1)},
+		{QStringLiteral("enabled"), true}, {QStringLiteral("send"), QStringLiteral("1/2")},
+		{QStringLiteral("return"), QStringLiteral("1/2")}}).result;
+	const QJsonObject recoveredReturn = recovered.value(QStringLiteral("return")).toObject();
+	QCOMPARE(recoveredReturn.value(QStringLiteral("status")).toString(), QStringLiteral("stereo_bus"));
+	QCOMPARE(recoveredReturn.value(QStringLiteral("available")).toBool(), true);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the insert, last time
 }

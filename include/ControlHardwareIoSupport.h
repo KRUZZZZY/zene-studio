@@ -75,8 +75,10 @@ struct DeviceChannels
 	//! device start (AudioEngine::inputStreamStarted): frames were pushed and a
 	//! period rendered them - the Dummy loopback path, or a backend that feeds
 	//! the bus without publishing a capture. False on every backend that never
-	//! pushes input: its bus carries silence, so an input route on it is not
-	//! available (cluster new-p8-78).
+	//! pushes input (its bus carries silence) and after a capture that fed it
+	//! stopped on an unrecoverable error (AudioInputPath::Live::captureFailed):
+	//! neither receives signal, so an input route on it is not available
+	//! (cluster new-p8-78).
 	bool stereoBus = false;
 };
 
