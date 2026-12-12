@@ -38,18 +38,19 @@ binds a fresh modulator to the track so it then appears in "Modulators..."; the 
 - Reworked `perVoiceModulationIsAssignedEditedAndRemoved()`: binds the fresh modulator per-voice on the
   track (the menu's own command) before opening the list, then the existing list-driven flow runs.
 
-## Commands and EXIT codes (logs in .../new-p9-197.r1/logs/)
-- Build test+plugin targets: `cmake --build build --target InstrumentSetupUiTest tripleoscillator amplifier -j4` EXIT=0 (`build-1.log`, `build-plugin.log`, `build-amp.log`)
-- RED (build before fix, exit 1): `QT_QPA_PLATFORM=offscreen ./InstrumentSetupUiTest modulationListsAreScopedToTheirTrack` EXIT=1, FAIL at line 884 (`test-4b-red.log`). This build lacked the two plugin modules initially (test SKIPPED); after building `tripleoscillator`+`amplifier` the failure was the real scoping assertion (`test-red7.log`).
-- GREEN (with fix): same command EXIT=0 (`test-4b-green.log`); existing per-voice test EXIT=0 (`test-existing2.log`).
-- Family: `ctest -R InstrumentSetupUiTest --output-on-failure` from `build/tests` EXIT=0 (`test-family2.log`).
-- 4b reversal proof: `git diff -- include/CommandListDialog.h include/CommandLists.h src/gui/CommandListDialog.cpp src/gui/InstrumentCommandMenus.cpp > fix.patch` EXIT=0; `git apply -R fix.patch` EXIT=0, rebuild EXIT=0, test EXIT=1; `git apply fix.patch` EXIT=0, rebuild EXIT=0, test EXIT=0.
+## Commands and EXIT codes (round 2 logs in .../new-p9-197.r2/logs/)
+Round 1 was sent back by the external check: it flagged the QSKIP added to the new test and truncated
+sha256 values in proof.json. Round 2 removes that skip (hard `QVERIFY2` - the module is built here) and
+re-proves RED/GREEN with full hashes. All commands below are round 2.
+- Build: `cmake --build build --target InstrumentSetupUiTest zene -j4` EXIT=0 (`build-1.log`), final rebuild EXIT=0 (`build-4b-green.log`).
+- 4b reversal proof: `git diff be86a89e2f HEAD -- include/CommandListDialog.h include/CommandLists.h src/gui/CommandListDialog.cpp src/gui/InstrumentCommandMenus.cpp > fix-base.patch` EXIT=0; `git apply -R fix-base.patch` EXIT=0, rebuild EXIT=0, `QT_QPA_PLATFORM=offscreen ./InstrumentSetupUiTest modulationListsAreScopedToTheirTrack` EXIT=1, FAIL at line 884 (`test-4b-red.log`); `git apply fix-base.patch` EXIT=0, rebuild EXIT=0, same test EXIT=0 (`test-4b-green.log`).
+- Family: `ctest -R InstrumentSetupUiTest --output-on-failure` from `build/tests` EXIT=0 (`test-family.log`).
+- Screenshot: `ZENE_UI_SHOT_DIR=.../logs/shots ./InstrumentSetupUiTest modulationListsAreScopedToTheirTrack` EXIT=0 (`test-shot.log`); opened the PNG - A's list shows 1 row ("on A", trigger trk-3). sha256 a066aed5ce6e8a0dc11d235f269ebf2f73c94ab2066151cfa30c3ede5a809ec3.
 - Gates: `python3 feature_check.py <worktree>` EXIT=0, RESULT: PASS (`feature-check.log`).
-- Screenshot: `ZENE_UI_SHOT_DIR=.../logs/shots ./InstrumentSetupUiTest modulationListsAreScopedToTheirTrack` EXIT=0; opened the PNG - A's list shows 1 row ("on A", trigger trk-3). sha256 a066aed5ce6e8a0dc11d235f269ebf2f73c94ab2066151cfa30c3ede5a809ec3.
-- Commit: `ac6d905c7b24c8a579948b8b17ea581b29dd4b87` ("new-p9-197: scope per-track modulation lists to their track").
+- Commit: fix in `ac6d905c7b24c8a579948b8b17ea581b29dd4b87`; round-2 report/test fix committed after this update (hash in proof.json).
 
 ## Self-check
-- ? Regression test FAILS reverted / PASSES with fix: 4b above - reverted EXIT=1 (`test-4b-red.log`), applied EXIT=0 (`test-4b-green.log`), both rebuilds EXIT=0.
+- ? Regression test FAILS reverted / PASSES with fix: 4b above - reverted EXIT=1 (`test-4b-red.log`), applied EXIT=0 (`test-4b-green.log`), both rebuilds EXIT=0. The new test contains no QSKIP/QEXPECT_FAIL/skip of any kind (hard `QVERIFY2` on the module); the pre-existing skips at lines 346-438 and 763 are base code, untouched.
 - ? Deterministic, no timing/sleeps/races: dialogs are constructed synchronously and read synchronously; the layer is built by direct command invokes. No sleeps, no clock, no thread. The only seam is the synchronous `CommandListDialog` construction the existing tests already use.
 - ? Fix at the cause, every caller/sibling checked: the two specs are the only funnel (`ShellCommandMenus.cpp:269`, `DeviceActionMenu.cpp:139` -> `InstrumentCommandMenus::populate`), so both surfaces are fixed with no caller changes. Siblings `outputBuses`/`midiParts`/`layerZones` already scoped via `listArgs` and are untouched. The song-global `ModulatorPanel.cpp:97` and `DevicePanel.cpp:380,479` `get_state` reads are untouched. `modulationLayerJson` untouched, so undo/journal snapshots stay complete.
 - ? No collateral damage: no command gained/lost arguments (no snapshot move), no project data changed; filtering is GUI-visibility only - an unscoped spec's rows are byte-identical to before. The one behavioural change is the documented one: an unbound modulator no longer appears in a track's list until bound to that track (via the menu's existing "Make a Modulator Per-Voice..." entry).

@@ -829,7 +829,7 @@ private slots:
 	void modulationListsAreScopedToTheirTrack()
 	{
 		const QString device = builtinDevice(QStringLiteral("tripleoscillator"));
-		if (device.isEmpty()) { QSKIP("this build has no tripleoscillator module"); }
+		QVERIFY2(!device.isEmpty(), "this build has no tripleoscillator module");
 		const QString trackA = revtest::addTrack();
 		const QString trackB = revtest::addTrack();
 		const QString trackP = revtest::addTrack();
