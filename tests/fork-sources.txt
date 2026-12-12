@@ -3004,6 +3004,9 @@ tests/src/core/MasteringTestSourceMix.cpp
 # cluster 4056 (BUG 8): the mastering undo reports a removal or write-back it could not
 # complete, instead of answering "undone" over the files it left on disk.
 tests/src/core/MasteringUndoFailureTest.cpp
+# cluster new-p10-74 (2026-11): a completed mastering.run's replaced_count counts the prior .wav
+# files the run actually wrote, not every .wav the output directory held (fork-NEW regression).
+tests/src/core/MasteringRunReportTest.cpp
 tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
