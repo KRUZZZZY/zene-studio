@@ -1367,6 +1367,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ProvenanceSectionTest.cpp
 	# The <z:provenance> version (v="2" only with nested ids) and a file holding two provenance sections.
 	src/core/ProvenanceVersionTest.cpp
+	# Cluster new-p20-102: the loader's required-VALUE check - an entry the writer cannot
+	# produce (empty `at`/`actor`/`instance`/`command`) is refused and preserved, never
+	# claimed as recorded history.
+	src/core/ProvenanceValueShapeTest.cpp
 	src/core/StemExportTest.cpp
 	# Clusters 3953/4875/1234: the render.stems verb through a stand-in export child - what a
 	# failed export says, what it reports as written, and what it leaves on disk. Registered
@@ -9877,6 +9881,10 @@ set_tests_properties(ProjectRevIdsTest PROPERTIES
 set_tests_properties(ProvenanceSectionTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ProvenanceVersionTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# ProvenanceValueShapeTest (cluster new-p20-102) is the same shape: a full Engine,
+# save/load/save through Song, no window.
+set_tests_properties(ProvenanceValueShapeTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 IF(LMMS_HAVE_JACK)
 	set_tests_properties(AudioJackPortRestartTest PROPERTIES
