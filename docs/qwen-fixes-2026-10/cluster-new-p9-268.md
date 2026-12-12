@@ -126,8 +126,54 @@ unchanged; see the header READERS paragraph.
 
 ## Self-check
 
-Filled after running `submit_check.py`; see the final section appended by the
-completion check loop if any item was revised there.
+Answers to the `submit_check.py` ASK items, each with the evidence above:
+
+- **The regression test FAILS with the product change reverted and PASSES with
+  it.** With the seqlock logic reverted (`git apply -R logs/fix.patch`, seam
+  kept), `ctest -R '^MeterTapTest$'` exits 8 with both new tests failing on
+  mixed values (`blocks=188 integrated=-inf`; `blocks=188 frames=96000
+  integrated=-17.2454`) — `test-5-negative.log`, same as the original RED in
+  `test-2-red.log` (EXIT=8). With the patch applied and rebuilt, the same
+  command exits 0 (`test-6-positive.log`, and `test-3-green.log`).
+- **The test is deterministic: no wall-clock timing, sleeps or races.** Both
+  tests are single-threaded. The interleaving is produced by the test seam
+  `setMasterLoudnessTapSnapshotHookForTesting`
+  (`include/MasterLoudnessTap.h`, invoked in `snapshot()` at
+  `src/core/MasterLoudnessTap.cpp` between the counter loads and the loudness
+  loads): the hook runs one whole `reset()` (or one whole `feed()` of an
+  injected 100 ms burst) synchronously on the reading thread, between the two
+  halves of the very snapshot being asserted. No thread, sleep, or clock is
+  involved; the hook is one-shot and disarmed before the read ends.
+- **The fix is at the cause and complete: every caller and sibling checked.**
+  Cause: unsynchronised multi-field publication in `clearMeasurement()` vs
+  `snapshot()`. `clearMeasurement()` has exactly two callers — `reset()`
+  (`src/core/MasterLoudnessTap.cpp:113`) and re-arm via `setEnabled(true)`
+  (`:95`) — and bracketing it inside the function covers both. Sibling writer
+  checked and fixed the same way: `feed()`'s counters + `publish()` stores
+  (`:190,194`), covered by the publish-straddle test. Sibling pattern: the
+  same seqlock idiom already exists at `plugins/Eq/EqSpectrumView.cpp`
+  (`m_publishSequence`). Readers checked: every `snapshot()` caller is on a
+  control/GUI thread (`src/core/ControlCommandsMeter.cpp:122`,
+  `src/core/ControlCommandsMeterSpeech.cpp:72`), so the retry/yield loop never
+  runs on the audio thread; the audio-side cost is two lock-free seq_cst
+  increments per enabled period (no allocation/lock/wait/log, and
+  `feedingAnArmedTapAllocatesNothing` still passes). The one field deliberately
+  left outside the batches, `m_samplePeak` (disarmed-feed update +
+  `takeSamplePeak()` consumption), is documented in the header.
+- **No collateral damage.** No project/save format, command, schema or undo
+  surface changes; no new limit or rejection was added anywhere (the snapshot
+  retry accepts the same values as before, just from one side of a batch).
+  An uncontended snapshot returns identical values. Evidence: full
+  `MeterTapTest` suite passes (19 tests incl. the pre-existing arm/reset/
+  silence/level/passivity/allocation tests), `MixerMeteringTest` passes
+  (EXIT=0, `test-7-mixer.log`), and the socket-level `ControlMeterCommands`
+  passes against the rebuilt `zene` (EXIT=0, `test-9-controlmeter.log`;
+  its first EXIT=8 was the missing `audiofileprocessor` plugin in this build
+  tree, built and rerun — unrelated to this change).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is
+  FIXED and the bug was REAL, shown by the mixed snapshot reproduced before
+  the fix (`blocks=188 integrated=-inf`, `test-2-red.log`) from the pre-fix
+  code at `clearMeasurement()`/`snapshot()` (see Verdict evidence).
 
 ## Other findings
 
