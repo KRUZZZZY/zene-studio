@@ -86,10 +86,12 @@ randomness:
   the test part file, fixed by trimming the new slot's assertions; see `gates-1.log`..`gates-3.log`).
 
 ## Self-check
-- **Regression test fails with the product change reverted and passes with it.** Reverted (fix.patch reverse
-  applied, rebuild EXIT=0): `ctest` EXIT=8 (`test-8-4b-red.log`, the same dangling-tie assertion). Restored
-  (fix.patch applied, rebuild EXIT=0): `ctest` EXIT=0 (`test-9-4b-green.log`). The first RED run, before any
-  product change existed, was also EXIT=8 (`test-1-red.log`).
+- **Regression test fails with the product change reverted and passes with it.** Round 2 re-proved it in this
+  session (logs in .../runs/new-p16-208.r2/logs): patch generated against base `be86a89e2` and reverse applied
+  (EXIT=0), rebuild EXIT=0, `ctest` EXIT=8 (`test-2-4b-red.log`, the same dangling-tie assertion); patch restored
+  (EXIT=0), rebuild EXIT=0, `ctest` EXIT=0 (`test-3-4b-green.log`, `test-1-green-current.log`). Round 1 showed
+  the same exits (`test-8-4b-red.log` EXIT=8, `test-9-4b-green.log` EXIT=0, and the first RED `test-1-red.log`
+  EXIT=8 before any product change existed).
 - **The test is deterministic.** It builds `MidiClip`s in memory with fixed `TimePos` values and compares the
   string `musicXmlOf` returns. No timestamps, sleeps, threads, seeds or file-system reads.
 - **The fix is at the cause and complete.** `writeSpan` is the only place tie-in is computed
