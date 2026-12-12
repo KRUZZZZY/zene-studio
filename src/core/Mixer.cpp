@@ -115,7 +115,9 @@ int countDescribedChannels( const QDomElement & _this )
 	return indices.size();
 }
 
-//! True when the index is one the project file backs up: 0..describedChannels.
+//! True when the index is one the project file backs up: 0..describedChannels-1.
+//! describedChannels is a COUNT of distinct indices, so the first index past
+//! them (index == describedChannels) names a channel the file does not hold.
 //! The bound is the FILE's own distinct channel indices, not a fixed number, so a
 //! project the application created and saved loads however many channels it
 //! has - while an index the file does not describe (which is what a hostile
@@ -123,7 +125,7 @@ int countDescribedChannels( const QDomElement & _this )
 //! how much memory the load takes.
 bool isSupportedProjectMixerIndex(int index, int describedChannels)
 {
-	return index >= 0 && index <= describedChannels;
+	return index >= 0 && index < describedChannels;
 }
 
 //! Read a project-supplied channel index. The value is converted as a WIDE
@@ -141,7 +143,7 @@ ProjectIndex parseProjectChannelIndex(const QString& text, int describedChannels
 		index = 0;
 		return looksLikeDecimalInteger(text) ? ProjectIndex::OutOfRange : ProjectIndex::NotANumber;
 	}
-	if (value < 0 || value > describedChannels)
+	if (value < 0 || value >= describedChannels)
 	{
 		index = 0;
 		return ProjectIndex::OutOfRange;
@@ -2977,7 +2979,9 @@ void Mixer::loadSettings( const QDomElement & _this )
 		{
 			song->collectError(QObject::tr(
 				"Project mixer %1 index '%2' is outside the range this project describes (0-%3); item ignored.")
-				.arg(item, value, QString::number(describedChannels)));
+				// The highest VALID index is describedChannels-1 (a count, not a
+				// max); clamped so a file describing no channels still prints 0-0.
+				.arg(item, value, QString::number(qMax(describedChannels - 1, 0))));
 		}
 	};
 

@@ -97,19 +97,32 @@ static const RefusedIndexCase kRefusedIndexCases[] = {
 	{"<mixer><mixerchannel num=\"2147483648\" muted=\"0\" volume=\"1\" name=\"Over\"><bus/></mixerchannel></mixer>", 1, "2147483648", true, -1},
 	{"<mixer><mixerchannel num=\" 99999999999999999999999 \" muted=\"0\" volume=\"1\" name=\"Padded\"><bus/></mixerchannel></mixer>", 1, " 99999999999999999999999 ", true, -1},
 	{"<mixer><mixerchannel num=\"abc\" muted=\"0\" volume=\"1\" name=\"Word\"><bus/></mixerchannel></mixer>", 1, "abc", false, -1},
-	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\"512\" amount=\"1\"/></mixerchannel></mixer>", 2, "512", true, -1},
-	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\"2147483648\" amount=\"1\"/></mixerchannel></mixer>", 2, "2147483648", true, -1},
-	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\" 99999999999999999999999 \" amount=\"1\"/></mixerchannel></mixer>", 2, " 99999999999999999999999 ", true, -1},
-	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\"abc\" amount=\"1\"/></mixerchannel></mixer>", 2, "abc", false, -1},
-	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><sidechain-send channel=\"512\"/></mixerchannel></mixer>", 2, "512", true, -1},
-	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><sidechain-send channel=\"2147483648\"/></mixerchannel></mixer>", 2, "2147483648", true, -1},
-	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><sidechain-send channel=\"abc\"/></mixerchannel></mixer>", 2, "abc", false, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\"512\" amount=\"1\"/></mixerchannel></mixer>", 2, "512", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\"2147483648\" amount=\"1\"/></mixerchannel></mixer>", 2, "2147483648", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\" 99999999999999999999999 \" amount=\"1\"/></mixerchannel></mixer>", 2, " 99999999999999999999999 ", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\"abc\" amount=\"1\"/></mixerchannel></mixer>", 2, "abc", false, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><sidechain-send channel=\"512\"/></mixerchannel></mixer>", 2, "512", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><sidechain-send channel=\"2147483648\"/></mixerchannel></mixer>", 2, "2147483648", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><sidechain-send channel=\"abc\"/></mixerchannel></mixer>", 2, "abc", false, -1},
 	{"<mixer><vcagroup name=\"Group\"><member channel=\"512\"/></vcagroup></mixer>", 1, "512", true, 0},
 	{"<mixer><vcagroup name=\"Group\"><member channel=\"2147483648\"/></vcagroup></mixer>", 1, "2147483648", true, 0},
 	{"<mixer><vcagroup name=\"Group\"><member channel=\"abc\"/></vcagroup></mixer>", 1, "abc", false, 0},
 	// A file that describes two channels and names a third one that is not
 	// there: the two it describes must load, the third must be refused.
 	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Kick\"/><mixerchannel num=\"2147483647\" muted=\"0\" volume=\"1\" name=\"Ghost\"/></mixer>", 2, "2147483647", true, -1},
+	// The first index PAST the described ones: index == describedChannels (the
+	// count of distinct indices the file holds) is not described either, so
+	// valid indices are 0..describedChannels-1. Every path below used to
+	// accept that index, allocating or indexing one channel no element of
+	// the file describes. (The sender fixtures above carry the master the
+	// application always writes, so their described count is 2 and channel 1
+	// is inside it.)
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><send channel=\"2\" amount=\"1\"/></mixerchannel></mixer>", 2, "2", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\"><sidechain-send channel=\"2\"/></mixerchannel></mixer>", 2, "2", true, -1},
+	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Only\"/></mixer>", 1, "1", true, -1},
+	{"<mixer><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Bus\"><bus/></mixerchannel></mixer>", 1, "1", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"2\" muted=\"0\" volume=\"1\" name=\"Sparse\"/></mixer>", 1, "2", true, -1},
+	{"<mixer><mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\"/><mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Kick\"/><vcagroup name=\"Group\"><member channel=\"2\"/></vcagroup></mixer>", 2, "2", true, 0},
 };
 
 } // namespace
