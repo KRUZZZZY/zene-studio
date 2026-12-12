@@ -49,11 +49,13 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
+#include "DeviceOptions.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "LatencyCompensation.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 #include "PlayHandle.h"
 #include "Plugin.h"
 #include "SampleFrame.h"
@@ -875,6 +877,94 @@ private slots:
 				.arg(nonSilentFrames(firstAfterUnmute))));
 		QVERIFY2(levelDb(secondAfterUnmute) > -20.0,
 			"the compensated send did not resume after the mute");
+	}
+
+	//! Cluster new-p15-35-port: latency compensation undo and redo must refresh
+	//! the chain's cached latency. An in-place device-state restore (what the
+	//! ProjectJournal undo of a device-state checkpoint runs, and what a
+	//! structural undo of a device edit drives through addUndoStep) goes
+	//! through Effect::loadSettings, which restores the enabled flag and the
+	//! device options (latency override) without announcing the change to the
+	//! chain: the enabled model's load path reaches setInitValue, not
+	//! setValue, so no dataChanged fires, and the options load has no signal
+	//! at all. The chain's cached frames then describe the state BEFORE the
+	//! undo, so the mixer's per-period PDC graph compensates against the
+	//! wrong latency until something else happens to refresh it.
+	//!
+	//! The case drives the real journal: a checkpoint of the device is taken,
+	//! the override is changed (through the same assignment applyOptions
+	//! makes, plus its refresh), then undo and redo must each leave
+	//! chain->latencyFrames() describing the device in front of them. The
+	//! no-op control (the new value equals the old) pins that a refresh that
+	//! changes nothing still reads the device's own latency.
+	void latencyRefreshesOnDeviceStateUndoAndRedo()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 2) { mixer->createChannel(); }
+		EffectChain* chain = chainOf(mixer, 1);
+		auto* effect = new LatentDelayEffect(chain, kLatency);
+		chain->appendEffect(effect);
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const auto scopeGuard = qScopeGuard([journal] { journal->clearJournal(); });
+		journal->clearJournal();
+		journal->addJournalCheckPoint(effect);
+
+		QCOMPARE(effect->compensatedLatencyFrames(), kLatency);
+		effect->deviceOptions().latencyOverride = 64;
+		chain->refreshLatency();
+		QCOMPARE(chain->latencyFrames(), 64);
+
+		journal->undo();
+		QCOMPARE(effect->compensatedLatencyFrames(), kLatency);
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		journal->redo();
+		QCOMPARE(effect->compensatedLatencyFrames(), 64);
+		QCOMPARE(chain->latencyFrames(), 64);
+
+		journal->clearJournal();
+		chain->removeEffect(effect);
+		delete effect;
+	}
+
+	//! The bypass leg of the same defect: undoing a bypass restores the
+	//! enabled flag in place. SetValue would announce it (Effect.cpp connects
+	//! the model's dataChanged to refreshLatency); a load does not, because
+	//! the attribute form lands in setInitValue. The chain must still follow.
+	void latencyRefreshesOnBypassStateUndo()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 2) { mixer->createChannel(); }
+		EffectChain* chain = chainOf(mixer, 1);
+		auto* effect = new LatentDelayEffect(chain, kLatency);
+		chain->appendEffect(effect);
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const auto scopeGuard = qScopeGuard([journal] { journal->clearJournal(); });
+		journal->clearJournal();
+		journal->addJournalCheckPoint(effect);
+
+		effect->setEnabled(false);
+		QCOMPARE(chain->latencyFrames(), 0);
+
+		journal->undo();
+		QVERIFY(effect->isEnabled());
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		journal->redo();
+		QVERIFY(!effect->isEnabled());
+		QCOMPARE(chain->latencyFrames(), 0);
+
+		journal->clearJournal();
+		chain->removeEffect(effect);
+		delete effect;
 	}
 };
 
