@@ -40,6 +40,7 @@
 #include "ControlVcaTestSupport.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectIds.h"
 #include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
@@ -246,6 +247,36 @@ private slots:
 		for (Clip* clip : pa->getTrack()->getClips()) { if (clip->startPosition().getTicks() == 200) { tail = clip; } }
 		QVERIFY(tail != nullptr);
 		QCOMPARE(tail->linkId(), group);
+	}
+
+	//! Link ID 0 is the unlinked sentinel, never a valid first group: group(0) is
+	//! empty, a fresh clip reports 0, and allocateGroupId() remaps a raw 0 to 1.
+	//! (Regression for new-p12-48: the reporter mistook ProjectIds::allocate()
+	//! starting at 0 for link IDs starting at 0; link groups go through
+	//! allocateGroupId(), and vca.edit_split splits per locked instance by
+	//! design, so no clip can be "in the first linked group" with ID 0.)
+	void linkIdZeroIsTheUnlinkedSentinelNeverAValidFirstGroup()
+	{
+		QCOMPARE(ClipLinks::group(0).size(), 0);
+		QCOMPARE(ClipLinks::group(-1).size(), 0);
+		const auto [trackA, a] = clipAt(0, 384);
+		const QString b = clipAt(768, 384).second;
+		QVERIFY(link({a, b}));
+		Clip* pa = clipOf(a);
+		Clip* pb = clipOf(b);
+		QVERIFY(pa->linkId() > 0);
+		QCOMPARE(ClipLinks::group(pa->linkId()).size(), 2);
+		QCOMPARE(ClipLinks::group(0).size(), 0);
+		QCOMPARE(ClipLinks::groupOf(pb).size(), 2);
+		// The discriminating case: the counter at 0 (a brand-new document),
+		// where the raw allocation is 0 and allocateGroupId() must remap it.
+		// Restore the counter before asserting, so a failure cannot strand it.
+		const int savedNext = ProjectIds::next();
+		ProjectIds::reset();
+		const int first = ClipLinks::allocateGroupId();
+		ProjectIds::observeNext(savedNext);
+		QVERIFY2(first > 0, "allocateGroupId() handed out the 0 sentinel");
+		(void)trackA;
 	}
 
 	//! A locked split cuts clips explicitly in the lock; linked members outside it keep their windows.
