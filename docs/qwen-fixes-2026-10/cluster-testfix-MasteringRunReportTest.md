@@ -113,6 +113,7 @@ carried verbatim; no test line was changed by this fix.
 | determinism | `ctest -R '^MasteringRunReportTest$' --repeat until-fail:5` | 0 (5/5) | `test-8-repeat5.log` |
 | gates | `python3 …/feature_check.py <worktree>` | 0, RESULT: PASS (all 8 gates; complexity/file-length: no new item) | `feature-check-1.log` |
 | submit check (pre-report) | `python3 …/submit_check.py <worktree> testfix-MasteringRunReportTest` | 1 — only the missing report (this file) | `submit-check-1.log` |
+| submit check (final, after this report was committed) | same command | 0 — `RESULT: PASS - submit` (the five ASK items are answered in Self-check below) | `submit-check-2.log` |
 
 ## Self-check
 
