@@ -125,6 +125,34 @@ QString projectWithUnparseableSetId(const QString& version)
 		"</lmms-project>\n").arg(version);
 }
 
+/*! A current project of three plain tracks that carry the schema's integer
+ *  attributes with text that is NOT a number beside text that is: one track with
+ *  none of them, one the file HID (`visible="0"`), and one whose `visible` and
+ *  `mixlink` are unreadable ("bad") while its `autolanes` is a real 1 - the shape
+ *  a corrupted or hand-edited project carries. */
+QString projectWithUnreadableTrackAttributes(const QString& version)
+{
+	return QString(
+		"<?xml version=\"1.0\"?>\n"
+		"<lmms-project version=\"%1\" type=\"song\" creator=\"LMMS\">\n"
+		"  <head/>\n"
+		"  <song>\n"
+		"    <trackcontainer type=\"song\">\n"
+		"      <track type=\"0\" name=\"Defaulted\" muted=\"0\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Hidden\" muted=\"0\" visible=\"0\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Unreadable\" muted=\"0\" visible=\"bad\""
+		" autolanes=\"1\" mixlink=\"bad\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"    </trackcontainer>\n"
+		"  </song>\n"
+		"</lmms-project>\n").arg(version);
+}
+
 } // namespace
 
 
@@ -1591,6 +1619,42 @@ private slots:
 		removeAll(name);
 	}
 
+	//! (n) Text that is NOT a number takes the DECLARED DEFAULT of the schema
+	//! table, never the 0 a silent toInt() answers: 0 is a value this vocabulary
+	//! already MEANS (the file HID the track), so reading `visible="bad"` as 0 hid
+	//! a track the file never hid (cluster new-p14-347). The siblings of that read
+	//! in the same schema block are read the same way - a `mixlink` that is not an
+	//! id must not become channel 0, the master - while a numeric one still parses.
+	void unreadableAttributeTextTakesTheDeclaredDefault()
+	{
+		const QString path = m_dir.filePath(QStringLiteral("unreadable-text.mmp"));
+		writeFile(path, projectWithUnreadableTrackAttributes(projectVersion()));
+		loadProject(path);
+
+		Track* defaulted = trackNamed(QStringLiteral("Defaulted"));
+		Track* hidden = trackNamed(QStringLiteral("Hidden"));
+		Track* unreadable = trackNamed(QStringLiteral("Unreadable"));
+		QVERIFY2(defaulted != nullptr, "the fixture's default track did not load");
+		QVERIFY2(hidden != nullptr, "the fixture's hidden track did not load");
+		QVERIFY2(unreadable != nullptr, "the fixture's unreadable track did not load");
+		QVERIFY2(defaulted->isVisible(), "a track element with no visible attribute is visible");
+		QVERIFY2(!hidden->isVisible(), "visible=\"0\" is a track the file hid, and it stays hid");
+		QVERIFY2(unreadable->isVisible(),
+			"visible=\"bad\" is not the value 0: it takes the declared default (visible)");
+		QVERIFY2(unreadable->automationLanesCollapsed(), "a numeric autolanes still folds the lanes");
+		QVERIFY2(unreadable->linkedChannelId() < 0,
+			"mixlink=\"bad\" is not channel id 0: it takes the declared default (no link)");
+
+		// The re-save states the state the LOAD produced: exactly one hidden track,
+		// and no link adopted from text that named no channel.
+		const QString saved = m_dir.filePath(QStringLiteral("unreadable-text-resaved.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(saved, false));
+		const QString text = readFile(saved);
+		QVERIFY(!text.isEmpty());
+		QCOMPARE(static_cast<int>(text.count(QStringLiteral("visible=\"0\""))), 1);
+		QVERIFY2(!text.contains(QStringLiteral("mixlink")), qPrintable(text));
+	}
+
 private:
 	//! The state the visibility-set commands change: the active name, every set
 	//! with its members, and every track's visible flag. One string so a replay can
@@ -1651,6 +1715,16 @@ private:
 			if (track->name() == name) { doomed.push_back(track); }
 		}
 		for (Track* track : doomed) { control::removeTrack(track); }
+	}
+
+	//! The track the song container holds under \a name, or nullptr.
+	Track* trackNamed(const QString& name)
+	{
+		for (Track* track : Engine::getSong()->tracks())
+		{
+			if (track->name() == name) { return track; }
+		}
+		return nullptr;
 	}
 
 	//! A no-op track.set_routing answers with a transaction deliberately (the comment at

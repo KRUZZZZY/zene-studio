@@ -30,6 +30,7 @@
 #include "InstrumentSoundShaping.h"
 #include "InstrumentTrack.h"
 #include "Instrument.h"
+#include "MidiClip.h"
 #include "MpeExpression.h"
 #include "RealtimeMemory.h"
 #include "SessionTuning.h"
@@ -181,6 +182,23 @@ NotePlayHandle::~NotePlayHandle()
 	retireMpeStreamDeferred();
 
 	unlock();
+}
+
+
+
+
+void NotePlayHandle::setClip(const MidiClip* clip)
+{
+	m_clip = clip;
+	m_clipSerial = clip != nullptr ? clip->playbackSerial() : 0;
+}
+
+
+
+
+bool NotePlayHandle::originatesFrom(const MidiClip* clip) const
+{
+	return clip != nullptr && m_clip == clip && m_clipSerial == clip->playbackSerial();
 }
 
 

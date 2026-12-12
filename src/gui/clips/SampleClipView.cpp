@@ -543,8 +543,9 @@ void SampleClipView::mouseReleaseEvent(QMouseEvent *_me)
 
 void SampleClipView::mouseDoubleClickEvent( QMouseEvent * me )
 {
-	if (m_trackView->trackContainerView()->knifeMode()) { return; }
-
+	// gui-1211: enabled warp editing wins over the Knife guard. The guard exists so a knife click does not
+	// also open the sample picker / editor, but it ran first here, so with Knife active a double-click added
+	// and removed nothing even though Edit warp markers was on.
 	if (m_warpEditing)
 	{
 		if (me->button() != Qt::LeftButton) { return; }
@@ -552,6 +553,8 @@ void SampleClipView::mouseDoubleClickEvent( QMouseEvent * me )
 		else { addWarpMarkerAt(me->pos().x()); }
 		return;
 	}
+
+	if (m_trackView->trackContainerView()->knifeMode()) { return; }
 
 	const QString selectedAudioFile = FileDialog::openAudioFile();
 

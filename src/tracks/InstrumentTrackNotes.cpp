@@ -200,14 +200,16 @@ bool InstrumentTrack::noteIsAlreadySounding(const Note& note, const MidiClip* cl
 {
 	// The handle's originating clip and the originating note's id (Note::id(), stable while the note
 	// lives): a same-key note in another overlapping clip is not this note (r2), and neither is a twin
-	// of the same key and position in this clip, which the model permits (r4). Audio thread, under
-	// play()'s tryLock: reads the handle list, allocates nothing.
+	// of the same key and position in this clip, which the model permits (r4). A clip instance is
+	// identified by its serial, since an address can be reused after the clip is deleted and note ids
+	// repeat once ProjectIds saturates (new-p15-139). Audio thread, under play()'s tryLock: reads the
+	// handle list, allocates nothing.
 	const int id = note.id();
 	for (PlayHandle* handle : Engine::audioEngine()->playHandles())
 	{
 		auto* noteHandle = dynamic_cast<NotePlayHandle*>(handle);
 		if (noteHandle == nullptr || noteHandle->instrumentTrack() != this) { continue; }
-		if (noteHandle->clip() != clip || noteHandle->sourceNoteId() != id) { continue; }
+		if (!noteHandle->originatesFrom(clip) || noteHandle->sourceNoteId() != id) { continue; }
 		// A released handle is a release tail, not the note: a loop may sound the note again over it.
 		if (noteHandle->isReleased()) { continue; }
 		return true;

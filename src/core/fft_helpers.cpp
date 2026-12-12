@@ -100,7 +100,9 @@ int notEmpty(const std::vector<float> &spectrum)
 
 /* Precompute an FFT window function for later real-time use.
  *
- * return -1 on error
+ * return -1 on error, and also when normalized is set for a window whose samples sum
+ * to zero (a two-sample Hann window is {0, 0} in exact arithmetic), because there is
+ * no gain to correct with
  */
 int precomputeWindow(float *window, unsigned int length, FFTWindow type, bool normalized)
 {
@@ -157,7 +159,13 @@ int precomputeWindow(float *window, unsigned int length, FFTWindow type, bool no
 
 	if (normalized)
 	{
-		// apply amplitude correction
+		// apply amplitude correction. A window that sums to zero has no mean gain to
+		// correct with: a two-sample Hann window is {0, 0}, and rounding leaves its sum
+		// at 8e-15, so dividing by that mean would write NaNs or amplify the residue to
+		// full scale. The smallest mean gain a window here legitimately has is a
+		// two-sample Blackman-Harris one, 6e-5, so anything at or below 1e-6 is rounding
+		// noise around zero rather than a window shape.
+		if (!(gain > (float) length * 1.0e-6f)) {return -1;}
 		gain /= (float) length;
 		for (unsigned int i = 0; i < length; i++) {window[i] /= gain;}
 	}

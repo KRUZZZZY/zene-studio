@@ -256,6 +256,9 @@ private:
 	//! and a held audition key is released on the instrument it sounds on.
 	void cancelGestures();
 	void fitIfPending();
+	//! gui-1211: the canvas retries the deferred fit from its own resize, when layout gives it
+	//! a usable size after this editor's resize check ran (the canvas is sized after its parent).
+	friend class NoteCanvas;
 
 	NoteEditorState m_state;
 	NoteRuler* m_ruler = nullptr;

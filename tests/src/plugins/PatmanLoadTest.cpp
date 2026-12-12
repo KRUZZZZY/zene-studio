@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
@@ -68,6 +69,89 @@ namespace lmms
 
 using namespace patman_test;
 
+namespace
+{
+
+//! Writes a patch built byte for byte in memory, so a regression can place a
+//! sample header exactly where the file's own declared lengths put it.
+auto writePatchBytes(const QByteArray& patch, const QString& filename) -> bool
+{
+	QFile file(filename);
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	if (file.write(patch) != static_cast<qint64>(patch.size())) { return false; }
+	file.close();
+	return true;
+}
+
+//! A patch whose first sample declares an ODD byte length for 16-bit data:
+//! three bytes are one whole frame plus one byte that no frame covers. With
+//! withFollowingSample the file continues with a second, well-formed sample
+//! that starts right after those three declared bytes.
+auto makePatchWithOddSixteenBitPayload(int sampleRate, bool withFollowingSample) -> QByteArray
+{
+	constexpr int FirstPayloadBytes = 3;
+	constexpr int SecondPayloadBytes = 4;
+	const int firstSample = static_cast<int>(PatchHeaderSize);
+	const int firstPayload = firstSample + static_cast<int>(PatchSampleHeaderSize);
+	const int secondSample = firstPayload + FirstPayloadBytes;
+	const int secondPayload = secondSample + static_cast<int>(PatchSampleHeaderSize);
+
+	auto patch = QByteArray(secondPayload + SecondPayloadBytes, '\0');
+	std::memcpy(patch.data(), "GF1PATCH110\0ID#000002", 22);
+	patch[198] = static_cast<char>(withFollowingSample ? 2 : 1);
+
+	// First sample: 16-bit, three declared bytes and 220 Hz.
+	writeLittleEndian32(patch, firstSample + 8, static_cast<std::uint32_t>(FirstPayloadBytes));
+	writeLittleEndian16(patch, firstSample + 20, static_cast<std::uint16_t>(sampleRate));
+	writeLittleEndian32(patch, firstSample + 30, 220000);
+	patch[firstSample + 55] = static_cast<char>(MODES_16BIT);
+	writeLittleEndian16(patch, firstPayload, 0x4000);
+	patch[firstPayload + 2] = static_cast<char>(0x2a);
+
+	if (!withFollowingSample)
+	{
+		// The only sample's declared payload ends the file.
+		patch.truncate(firstPayload + FirstPayloadBytes);
+		return patch;
+	}
+
+	// Second sample: 16-bit, two frames, at the engine's own rate and at the
+	// 440 Hz base note, so Patman's tuned voice plays it back frame for frame.
+	writeLittleEndian32(patch, secondSample + 8, static_cast<std::uint32_t>(SecondPayloadBytes));
+	writeLittleEndian16(patch, secondSample + 20, static_cast<std::uint16_t>(sampleRate));
+	writeLittleEndian32(patch, secondSample + 30, 440000);
+	patch[secondSample + 55] = static_cast<char>(MODES_16BIT);
+	writeLittleEndian16(patch, secondPayload, 0xc000);
+	writeLittleEndian16(patch, secondPayload + 2, 0x2000);
+	return patch;
+}
+
+//! Renders one period of a note through the instrument. Patman's voice is
+//! tuned, so a note on the selected sample's own frequency plays at ratio 1.0
+//! and Sample::play writes that sample's frames themselves.
+auto renderNote(PatmanInstrument& instrument, InstrumentTrack& track, int key)
+	-> std::vector<SampleFrame>
+{
+	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+	NotePlayHandle* const note = NotePlayHandleManager::acquire(&track, 0, frames * 8,
+		Note(TimePos(), TimePos(), key, 100));
+	std::vector<SampleFrame> output(static_cast<std::size_t>(frames));
+	instrument.playNote(note, std::span<SampleFrame>(output.data(), output.size()));
+	instrument.deleteNotePluginData(note);
+	note->m_pluginData = nullptr;
+	NotePlayHandleManager::release(note);
+	return output;
+}
+
+void requireSampleFrame(const std::vector<SampleFrame>& output, std::size_t index, float expected)
+{
+	QVERIFY2(std::abs(output.at(index)[0] - expected) < 1e-4f,
+		qPrintable(QStringLiteral("frame %1 played %2, expected %3")
+			.arg(index).arg(output.at(index)[0]).arg(expected)));
+}
+
+} // namespace
+
 class PatmanLoadTest : public QObject
 {
 	Q_OBJECT
@@ -86,6 +170,10 @@ private slots:
 	}
 
 	void patmanPatchLoadWaitsForTheRenderPeriodToReleaseTheModel();
+
+	void oddSixteenBitSampleLengthKeepsTheNextSampleHeaderAligned();
+
+	void trailingOddSixteenBitSampleStillLoads();
 
 	void qualityChangeKeepsHeldPatmanSlotsAtTheNewMode();
 
@@ -216,6 +304,60 @@ void PatmanLoadTest::patmanPatchLoadWaitsForTheRenderPeriodToReleaseTheModel()
 		"the patch was replaced while the render period owned the model state");
 	// The deferred load still lands once the render period is over.
 	QCOMPARE(patmanSource(instrument), PathUtil::toShortestRelative(secondPatch));
+}
+
+//! A 16-bit sample's declared length can be odd: three bytes are one whole
+//! frame plus one byte that no frame covers. That byte is still part of the
+//! sample's payload, so the next sample's header starts after it - not one
+//! byte early, in the middle of it.
+void PatmanLoadTest::oddSixteenBitSampleLengthKeepsTheNextSampleHeaderAligned()
+{
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+	const int sampleRate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+	const QString patchPath = directory.filePath(QStringLiteral("odd-then-aligned.pat"));
+	QVERIFY(writePatchBytes(makePatchWithOddSixteenBitPayload(sampleRate, true), patchPath));
+
+	InstrumentTrack track{Engine::getSong()};
+	PatmanInstrument instrument{&track};
+	instrument.loadFile(patchPath);
+	// The linear converter is the engine default: at ratio 1.0 Sample::play
+	// writes the source frames themselves, so the assertion is on the patch's
+	// own data and not on an interpolation.
+	QVERIFY(switchQuality(SrcQuality::Linear));
+
+	// The second sample sits at the 440 Hz base note, the odd-length first one
+	// an octave below it, so each note renders the sample it names.
+	const int baseNote = track.baseNoteModel()->value();
+	const auto baseNoteBlock = renderNote(instrument, track, baseNote);
+	requireSampleFrame(baseNoteBlock, 0, -16384.0f / 32767.0f);
+	requireSampleFrame(baseNoteBlock, 1, 8192.0f / 32767.0f);
+
+	// The odd-length sample still keeps its one whole frame and drops the
+	// stray byte.
+	const auto octaveBelow = renderNote(instrument, track, baseNote - 12);
+	requireSampleFrame(octaveBelow, 0, 16384.0f / 32767.0f);
+}
+
+//! A patch whose only sample declares an odd byte length for 16-bit data
+//! loaded before this fix, and nothing about the alignment fix may reject it:
+//! the declared payload ends the file.
+void PatmanLoadTest::trailingOddSixteenBitSampleStillLoads()
+{
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+	const int sampleRate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+	const QString patchPath = directory.filePath(QStringLiteral("odd-trailing.pat"));
+	QVERIFY(writePatchBytes(makePatchWithOddSixteenBitPayload(sampleRate, false), patchPath));
+
+	InstrumentTrack track{Engine::getSong()};
+	PatmanInstrument instrument{&track};
+	instrument.loadFile(patchPath);
+	QVERIFY(switchQuality(SrcQuality::Linear));
+
+	const int baseNote = track.baseNoteModel()->value();
+	const auto octaveBelow = renderNote(instrument, track, baseNote - 12);
+	requireSampleFrame(octaveBelow, 0, 16384.0f / 32767.0f);
 }
 
 //! A quality change runs through AudioEngine::applyConverterModeToRetainedStates,

@@ -59,6 +59,9 @@ public:
 	// mix: stereo source at sampleRate. On success `out` holds one buffer per
 	// stem, all at sampleRate and of the same length as `mix`. On cancellation
 	// `out` may hold partial stems (implementation defined, see each backend).
+	// On any status other than Success `out` holds only what THIS call wrote: a
+	// backend clears it before returning, so a caller that reuses a StemSet
+	// never sees the stems of an earlier run through a call that did not succeed.
 	// `quality` sets the segment overlap (stemHopFrames(), StemTypes.h).
 	virtual Status separate(const SampleBuffer& mix,
 		int sampleRate,

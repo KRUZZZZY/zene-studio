@@ -78,10 +78,13 @@ namespace lmms
 namespace
 {
 
-//! The largest announcement this transport reads. A packet is ~250 bytes of
-//! JSON; anything larger is not one of ours and is read into the same bounded
-//! buffer and rejected by the model's decoder.
-constexpr int DatagramBufferBytes = 2048;
+//! The largest announcement this transport reads. It IS the model's publish
+//! budget (include/LinkSync.h, MaxDatagramBytes): the packet the model produces
+//! and the datagram this socket keeps are one number, so a packet the model
+//! considers publishable is one this transport can read back whole. A packet is
+//! ~250 bytes of JSON; anything larger than the budget is not one of ours and is
+//! read into the same bounded buffer and rejected by the model's decoder.
+constexpr int DatagramBufferBytes = link::MaxDatagramBytes;
 
 /*! How long the loopback probe may take to come back before this host is
  *  declared unable to RECEIVE an announcement. A host that can deliver one

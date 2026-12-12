@@ -29,6 +29,12 @@
 
 #include <atomic>
 
+extern "C"
+{
+#include <lua.h>
+#include <lauxlib.h>
+}
+
 #include "ScriptEngine.h"
 
 namespace lmms
@@ -104,6 +110,51 @@ void streamLine(const QString& line)
 	// Same shape as the loop MainWindow::runScript used to print, so the output
 	// a user sees does not change when the printing moves in here.
 	qInfo().noquote() << QStringLiteral("lua:") << line;
+}
+
+namespace
+{
+
+//! Body of the protected conversion: the value's `__tostring`, or its default
+//! text. Trivially destructible locals only, because it runs under lua_pcall -
+//! a raise from a script `__tostring` unwinds to that pcall and skips no C++
+//! destructor here.
+int tostringArgument(lua_State* L)
+{
+	luaL_tolstring(L, 1, nullptr);
+	return 1;
+}
+
+} // namespace
+
+int appendPrintArguments(lua_State* L, QString& message, int count)
+{
+	const qsizetype limit = CaptureBuffer::characterLimit();
+	for (int i = 1; i <= count; ++i)
+	{
+		if (message.size() >= limit)
+		{
+			break;
+		}
+		lua_pushcfunction(L, &tostringArgument);
+		lua_pushvalue(L, i);
+		const int status = lua_pcall(L, 1, 1, 0);
+		if (status != LUA_OK)
+		{
+			return status;
+		}
+		std::size_t length = 0;
+		const char* text = lua_tolstring(L, -1, &length);
+		if (i > 1 && message.size() < limit)
+		{
+			message += QLatin1Char('\t');
+		}
+		const auto room = static_cast<std::size_t>(limit - message.size());
+		message += QString::fromUtf8(text,
+			static_cast<int>(qMin<std::size_t>(length, room)));
+		lua_pop(L, 1);
+	}
+	return LUA_OK;
 }
 
 } // namespace ScriptConsole
