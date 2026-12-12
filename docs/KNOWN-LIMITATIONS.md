@@ -182,8 +182,14 @@ library to work.
   (`tests/data/vst3-test-instrument/` and the CLAP test modules) and those matrix rows, **no other third-party
   plug-in has been tested by us**. A file the scan finds and loads may still behave differently — that is
   untested, not claimed.
-- **No verified bridge for Windows plug-ins.** There is no tested Wine/`yabridge` path: a Windows-only
-  VST that needs a bridge has not been run here and is not supported.
+- **Windows plug-ins through yabridge are verified only for the combinations in the matrix.** The yabridge
+  section of `docs/PLUGIN-COMPATIBILITY.md` (Q050-098) measures six Windows builds - Dragonfly Room Reverb,
+  DPF Nekobi and DPF 3 Band EQ, each as VST3 and as CLAP - through yabridge 5.1.1 under Wine 11.22 on Linux:
+  listed in the default folders, loaded with `plugin.load`, editor opened, state round-tripped and audio rendered,
+  all passing. Any other Windows plug-in, yabridge version or Wine version through a bridge is untested, not
+  supported. The wrappers live in `~/.vst3/yabridge` and `~/.clap/yabridge` after `yabridgectl sync` and are found
+  by the default search; they resolve their host binaries under `~/.local/share/yabridge` and need a session
+  `XDG_RUNTIME_DIR`.
 - **Kontakt-scale libraries are external.** **SoundFont2** is a supported sampled-instrument format and
   is what a Linux user can rely on from this build; a **Kontakt** library is not. Kontakt needs Native
   Instruments' own installer and authorization, which live outside this project, and this build ships
