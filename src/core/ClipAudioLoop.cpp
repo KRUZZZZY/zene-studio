@@ -115,11 +115,13 @@ SampleWindow window(const SampleClip& clip, TimePos at)
 
 bool withLoop(const SampleClip& clip, int startTicks, int lengthTicks, ClipEdits* edits, QString* error)
 {
-	edits->audioLoopOffset = 0;  // a new loop (or none) plays from the in-point again
+	ClipEdits after = *edits;
+	after.audioLoopOffset = 0;  // a new loop (or none) plays from the in-point again
 	if (lengthTicks <= 0)
 	{
-		edits->audioLoopStart = 0;
-		edits->audioLoopFrames = 0;
+		after.audioLoopStart = 0;
+		after.audioLoopFrames = 0;
+		*edits = after;
 		return true;
 	}
 	const SampleWindow own = clip.sampleWindow();
@@ -136,8 +138,9 @@ bool withLoop(const SampleClip& clip, int startTicks, int lengthTicks, ClipEdits
 			"(%3 source frames)").arg(lengthTicks).arg(startTicks).arg(own.sourceOut);
 		return false;
 	}
-	edits->audioLoopStart = start;
-	edits->audioLoopFrames = frames;
+	after.audioLoopStart = start;
+	after.audioLoopFrames = frames;
+	*edits = after;
 	return true;
 }
 
