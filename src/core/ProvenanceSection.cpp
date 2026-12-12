@@ -176,14 +176,21 @@ int serialisedBytes(const provenance::Change& change)
 const char* const s_supportedAttributes[] = {
 	"seq", "at", "actor", "instance", "command", "target", "before", "after", "nested"};
 
-//! The attributes whose absence means the entry is not one writeTo produced:
-//! seq (checked separately, as a positive number), and the four it sets
-//! unconditionally - `at`, `actor`, `instance`, `command`.
+//! The attributes that make the entry one writeTo produced: seq (checked
+//! separately, as a positive number), and the four it sets unconditionally -
+//! `at`, `actor`, `instance`, `command` - each carrying a NONEMPTY value.
+//! writeTo puts all four on the element, but it is recordChange that fills
+//! them, and it always fills them with a value: an ISO instant, "human" or
+//! "agent", ProjectIds::writerInstance() and a registered command id. So an
+//! EMPTY one is a shape this writer cannot have produced, exactly as an absent
+//! one is - QDom answers an absent attribute with an empty string, so one
+//! check covers both - and claiming it would report an empty command as
+//! recorded history and re-emit it on the next save.
 bool hasRequiredAttributes(const QDomElement& element)
 {
 	for (const char* required : {"at", "actor", "instance", "command"})
 	{
-		if (!element.hasAttribute(QLatin1String(required))) { return false; }
+		if (element.attribute(QLatin1String(required)).isEmpty()) { return false; }
 	}
 	return true;
 }
@@ -208,9 +215,9 @@ bool hasOnlySupportedAttributes(const QDomElement& element)
 
 //! One <z:change> child as the loader accepts it: an empty element named
 //! exactly `z:change`, carrying a positive decimal seq, carrying every
-//! attribute the writer always writes and nothing it does not. Anything else
-//! is a refusal, not a guess. Returns false for a child this writer could not
-//! have written.
+//! attribute the writer always writes - each with the value it always gives it,
+//! never an empty one - and nothing it does not. Anything else is a refusal,
+//! not a guess. Returns false for a child this writer could not have written.
 bool parseChange(const QDomNode& node, provenance::Change& change, quint64& highest)
 {
 	if (!node.isElement() || node.nodeName() != QLatin1String("z:change")) { return false; }
