@@ -1215,6 +1215,8 @@ private slots:
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 1 : 2);
 		const QJsonObject card = cards(panel).first().toObject();
 		QCOMPARE(card.value(QStringLiteral("plugin")).toString(), first);
+		// new-p21-135: identity is the live device, not the renumbering fx-<n> id.
+		const QPointer<DeviceCard> removedCard = shownChildren<DeviceCard>(&panel).first();
 		QVERIFY(card.value(QStringLiteral("parameters")).toInt() > 0);
 		QVERIFY(card.value(QStringLiteral("parameters")).toInt() <= parameters.size());
 		QVERIFY(card.value(QStringLiteral("shown")).toInt() <= DeviceCard::MaxParameters);
@@ -1230,6 +1232,9 @@ private slots:
 
 		// Removed over the socket: its card goes with it at once - before the device is deleted - and (theme 12) only
 		// its card: the other device's card stays, the same widget, through the redraw.
+		// new-p21-135: the removed device is watched as a live object, not by its fx-<n> id
+		// (fx ids renumber after a removal, by design).
+		const QPointer<Effect> removedDevice = effect;
 		const QPointer<DeviceCard> other = second.isEmpty() ? nullptr : shownChildren<DeviceCard>(&panel).last();
 		QVERIFY(run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), first}}).ok);
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 0 : 1);
@@ -1237,9 +1242,84 @@ private slots:
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 0 : 1);
 		if (!second.isEmpty()) { QVERIFY(!other.isNull() && other->isVisibleTo(&panel)); }
+		QVERIFY2(removedCard.isNull() && removedDevice.isNull(),
+			"new-p21-135: the removed device's card and device are both gone before control.undo runs");
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCoreApplication::processEvents();
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 1 : 2);
+		// The device the chain holds again is the undo's re-instantiation: a live device in the
+		// chain, drawn by a card that is not the retired one. The freed device is never matched
+		// by address - the allocator may reuse it - it is matched by having been destroyed.
+		MixerChannel* rawChannel = Engine::mixer()->mixerChannel(index);
+		QVERIFY(rawChannel != nullptr);
+		const auto& restored = rawChannel->m_fxChain.effects();
+		QVERIFY(!restored.empty());
+		Effect* restoredDevice = restored.front();
+		QCOMPARE(control::effectIdOf(restoredDevice),
+			cards(panel).first().toObject().value(QStringLiteral("plugin")).toString());
+		QVERIFY2(removedCard.isNull(), "new-p21-135: the retired card came back for the re-created device");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*!
+	 * new-p21-135: a card retires synchronously when its device leaves the chain, and an undo
+	 * that re-instantiates the device gets a fresh card for the new device - never the old card
+	 * pointing at the freed effect. Holds the old card and the old device by QPointer/pointer
+	 * identity only; the freed device is compared as an address, never dereferenced.
+	 */
+	void undoRecreatingADeviceGetsAFreshCardNotTheOldOne()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		const QString plugin = loadAnEffect(channel);
+		QVERIFY2(!plugin.isEmpty(), "DevicePanelTest must load the amplifier module built for this test");
+
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+
+		QCOMPARE(cards(panel).size(), 1);
+		const QPointer<DeviceCard> oldCard = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(!oldCard.isNull());
+		Effect* oldEffect = oldCard->spec().effect;
+		QVERIFY(oldEffect != nullptr);
+		const QPointer<Effect> oldDevice = oldEffect;
+		const bool hadSecond = cards(panel).size() > 1;
+
+		QVERIFY(run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), plugin}}).ok);
+		QCOMPARE(cards(panel).size(), 0);  // gone at once, before the device is deleted
+		QCoreApplication::processEvents();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(oldCard.isNull(), "the card of the removed device was not retired and deleted");
+		// (If QPointer hardening made the card keep spec().effect instead of deleting it, this
+		// same liveness assertion would fail while the size check still passed - that is why the
+		// card's liveness, not only the row count, is the regression here.)
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // re-instantiates the device
+		QCoreApplication::processEvents();
+		QCOMPARE(cards(panel).size(), 1);
+		DeviceCard* newCard = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY2(static_cast<QObject*>(newCard) != static_cast<QObject*>(oldCard.data()),
+			"undo kept the old card for a device re-created at a new address");
+		Effect* redone = newCard->spec().effect;
+		// Identity is the live device, not the address: the re-instantiated device may sit at
+		// the freed device's address. What proves freshness is that the old device is gone
+		// (oldDevice null above) and the chain holds redone.
+		QVERIFY2(redone != nullptr,
+			"undo's fresh card points at no device");
+		const auto& devices = Engine::mixer()->mixerChannel(index)->m_fxChain.effects();
+		QVERIFY2(!devices.empty() && devices.front() == redone,
+			"the fresh card does not draw the device the chain now holds");
+		QVERIFY2(oldDevice.isNull(), "the old device is still alive: identity was never re-established");
+		// describe() dereferences the new card's device (enabled/processing) - the row is consistent.
+		// The fx-<n> id renumbers after a removal (by design); compare against the live chain.
+		QCOMPARE(cards(panel).first().toObject().value(QStringLiteral("plugin")).toString(),
+			control::effectIdOf(redone));
+		QVERIFY2(oldCard.isNull(), "the retired card came back for the re-created device");
+		Q_UNUSED(hadSecond);
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
