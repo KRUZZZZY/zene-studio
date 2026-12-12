@@ -201,6 +201,40 @@ int countNamed(const std::vector<Articulation>& entries, const QString& name)
 	return count;
 }
 
+//! The first entry of @a entries whose name appears more often than @a before already holds it -
+//! one occurrence always allowed, further only up to the existing count (a legacy duplicate pair
+//! grandfathers through unrelated edits; a newly introduced duplicate does not). Empty if none.
+QString newlyDuplicatedName(const std::vector<Articulation>& entries, const std::vector<Articulation>& before)
+{
+	for (const Articulation& entry : entries)
+	{
+		if (countNamed(entries, entry.name) > std::max(1, countNamed(before, entry.name))) { return entry.name; }
+	}
+	return {};
+}
+
+//! @a array read for a set against the track's CURRENT map @a before: structural parse, the size
+//! limit, and the provenance duplicate rule (see newlyDuplicatedName). False (and @a error) on refusal.
+bool parseArticulationsForSet(const QJsonArray& array, const std::vector<Articulation>& before,
+	std::vector<Articulation>* entries, ControlResult* error)
+{
+	QString why;
+	if (!ArticulationMap::fromJsonLenient(array, entries, &why)
+		|| static_cast<int>(entries->size()) > NoteConditions::MaxArticulations)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, why.isEmpty() ? QStringLiteral("at most 64 articulations") : why);
+		return false;
+	}
+	if (const QString duplicate = newlyDuplicatedName(*entries, before); !duplicate.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("articulation \"%1\" duplicates the name of an earlier articulation "
+				"(names are not told apart by case)").arg(duplicate));
+		return false;
+	}
+	return true;
+}
+
 ControlResult articulationsSet(const QJsonObject& args)
 {
 	ControlResult error;
@@ -209,23 +243,12 @@ ControlResult articulationsSet(const QJsonObject& args)
 	const std::vector<Articulation> before = track->articulations().entries();
 	std::vector<Articulation> entries;
 	QString why;
-	// Parse structurally first, then the duplicate rule with provenance: one occurrence of a name
-	// is always allowed; further occurrences only up to what the track's CURRENT map already
-	// holds (a legacy pair grandfathers through unrelated edits). More than that - a newly
-	// introduced duplicate - is refused here, before anything is applied or journaled.
-	if (!ArticulationMap::fromJsonLenient(args.value(QStringLiteral("articulations")).toArray(), &entries, &why)
-		|| static_cast<int>(entries.size()) > NoteConditions::MaxArticulations)
+	// Structural parse, size limit and the provenance duplicate rule, all before anything is
+	// applied or journaled (parseArticulationsForSet).
+	ControlResult refused;
+	if (!parseArticulationsForSet(args.value(QStringLiteral("articulations")).toArray(), before, &entries, &refused))
 	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, why.isEmpty() ? QStringLiteral("at most 64 articulations") : why);
-	}
-	for (const Articulation& entry : entries)
-	{
-		if (countNamed(entries, entry.name) > std::max(1, countNamed(before, entry.name)))
-		{
-			return ControlResult::failure(ControlErrorKind::InvalidArgs,
-				QStringLiteral("articulation \"%1\" duplicates the name of an earlier articulation "
-					"(names are not told apart by case)").arg(entry.name));
-		}
+		return refused;
 	}
 	// 'from' (optional): where each new entry stood in the old map, so the notes follow their articulation.
 	std::vector<ArticulationNoteChange> moved;
