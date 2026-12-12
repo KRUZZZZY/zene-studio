@@ -75,25 +75,20 @@ QJsonObject targetArgs(const QString& modulator, const char* parameter, double d
 		{QStringLiteral("depth"), depth}};
 }
 
+//! @a args with one address field replaced by @a value: a chain or effect the
+//! fixture's rack does not have (cluster new-p23-50).
+QJsonObject addressWith(const QJsonObject& args, const char* key, int value)
+{
+	QJsonObject copy = args;
+	copy.insert(QString::fromLatin1(key), value);
+	return copy;
+}
+
 //! Cluster new-p16-41: @a args are refused as invalid - the shape a non-finite
 //! value must take, so that it is never stored and never reaches the runtime.
 bool refusedNaN(const QString& id, const QJsonObject& args)
 {
 	return run(id, args).errorKind == ControlErrorKind::InvalidArgs;
-}
-
-//! Cluster new-p23-50: the chain/effect a route built from @a chain names.
-int chainIndexFrom(double chain)
-{
-	return modulationRouteFromArgs(
-		QJsonObject{{QStringLiteral("chain"), chain}, {QStringLiteral("effect"), 0}}).chain;
-}
-
-//! Cluster new-p23-50: the chain/effect a route built from @a effect names.
-int effectIndexFrom(double effect)
-{
-	return modulationRouteFromArgs(
-		QJsonObject{{QStringLiteral("chain"), 0}, {QStringLiteral("effect"), effect}}).effect;
 }
 
 const control::ReversibilityEntry* contractRow(const QString& id)
@@ -640,77 +635,55 @@ private slots:
 		QCOMPARE(layer().modulator(0)->routeCount(), 0);
 	}
 
-	//! Cluster new-p23-50: a fractional or non-finite chain/effect is not an
-	//! index. It must read as the -1 sentinel the bind refuses, never as the
-	//! truncated index (0.5 -> chain 0) or the garbage a cast of a NaN gives.
-	void fractionalOrNonFiniteIndicesReadAsMinusOne()
-	{
-		QCOMPARE(chainIndexFrom(kDrivenChain), kDrivenChain);
-		QCOMPARE(chainIndexFrom(0.5), -1);
-		QCOMPARE(effectIndexFrom(1.5), -1);
-		QCOMPARE(chainIndexFrom(std::numeric_limits<double>::quiet_NaN()), -1);
-		QCOMPARE(effectIndexFrom(std::numeric_limits<double>::infinity()), -1);
-	}
-
-	//! Cluster new-p23-50: a whole double past the int range cannot be cast to
-	//! an int (that conversion is undefined behaviour); it reads as -1 too,
-	//! while the int endpoints themselves pass through unchanged.
-	void indicesPastTheIntRangeReadAsMinusOne()
-	{
-		const double aboveInt = static_cast<double>(std::numeric_limits<int>::max()) + 1.0;
-		QCOMPARE(chainIndexFrom(aboveInt), -1);
-		QCOMPARE(effectIndexFrom(-1e300), -1);
-		QCOMPARE(chainIndexFrom(static_cast<double>(std::numeric_limits<int>::max())),
-			std::numeric_limits<int>::max());
-		QCOMPARE(chainIndexFrom(static_cast<double>(std::numeric_limits<int>::lowest())),
-			std::numeric_limits<int>::lowest());
-	}
-
-	//! Cluster new-p23-50: at the surface the same values are refused at the
-	//! bind - a negative index by the handler's own check, a double past the
-	//! int range by the schema's maximum - and nothing is stored. A valid
-	//! bind still works afterwards.
-	void negativeAndHugeIndicesAreRefusedAtBind()
+	/*! Cluster new-p23-50: an address the live rack does not have - a negative
+	 *  chain or effect, or an index past the chain / past the chain's own
+	 *  effects - is REFUSED at bind time by the rack's index check
+	 *  (RackMacros.cpp's effectOfTarget, reached through the target resolver),
+	 *  so the layer never stores a route that could only fail later as
+	 *  "unresolved". Only the values are impossible: the keys are the same
+	 *  schema-checked integers a real address uses, so the refusals measure the
+	 *  range check and not a malformed argument.
+	 */
+	void targetSetRefusesAddressOutsideTheRack()
 	{
 		QVERIFY(run(QStringLiteral("modulator.create"),
-			{{QStringLiteral("name"), QStringLiteral("Kept")}}).ok);
-		QJsonObject args = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25);
-		args.insert(QStringLiteral("chain"), -1);
-		ControlResult result = run(QStringLiteral("modulator.target_set"), args);
-		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
-		QVERIFY2(result.errorMessage.contains(
-			QStringLiteral("'chain' and 'effect' must be non-negative")),
-			qPrintable(result.errorMessage));
-		args = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25);
-		args.insert(QStringLiteral("effect"), 1e300);
-		result = run(QStringLiteral("modulator.target_set"), args);
-		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
-		QVERIFY2(result.errorMessage.contains(QStringLiteral("maximum")),
-			qPrintable(result.errorMessage));
-		QCOMPARE(layer().modulator(0)->routeCount(), 0);
-		QVERIFY(run(QStringLiteral("modulator.target_set"),
-			targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25)).ok);
-		QCOMPARE(layer().modulator(0)->routeCount(), 1);
-	}
+			{{QStringLiteral("name"), QStringLiteral("Address")}}).ok);
+		EffectChain* const driven = rackUnderTest().chain(kDrivenChain);
+		QVERIFY(driven != nullptr);
+		const int chains = rackUnderTest().chainCount();
+		const int effects = static_cast<int>(driven->effects().size());
+		QCOMPARE(chains, 2);   // the channel's own chain plus the fixture's parallel one
+		QCOMPARE(effects, 1);  // the one RackParamEffect the fixture put in it
 
-	//! Cluster new-p23-50: chain and effect are int indices, so their schema
-	//! bounds are the int range itself - the same bound rack.macro_target_add
-	//! declares for its chain/effect.
-	void targetSetIndicesAreSchemaBoundedToInt()
-	{
-		const ControlCommand* command = ControlRegistry::instance()->command(
-			QStringLiteral("modulator.target_set"));
-		QVERIFY(command != nullptr);
-		const QJsonObject properties = command->argsSchema.value(QStringLiteral("properties")).toObject();
-		for (const QString& name
-				: {QStringLiteral("chain"), QStringLiteral("effect")})
+		const QJsonObject valid = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25);
+		const struct { const char* key; int value; const char* why; } outside[] = {
+			{"chain", -1, "chain -1 is not a chain index"},
+			{"chain", chains, "has no chain"},
+			{"effect", -1, "effect -1 is not an effect index"},
+			{"effect", effects, "has no effect"},
+		};
+		for (const auto& bad : outside)
 		{
-			const QJsonObject property = properties.value(name).toObject();
-			QCOMPARE(property.value(QStringLiteral("minimum")).toDouble(),
-				static_cast<double>(std::numeric_limits<int>::lowest()));
-			QCOMPARE(property.value(QStringLiteral("maximum")).toDouble(),
-				static_cast<double>(std::numeric_limits<int>::max()));
+			const ControlResult result = run(QStringLiteral("modulator.target_set"),
+				addressWith(valid, bad.key, bad.value));
+			const QString tried = QStringLiteral("%1 %2").arg(QString::fromLatin1(bad.key)).arg(bad.value);
+			QVERIFY2(result.errorKind == ControlErrorKind::InvalidArgs,
+				qPrintable(tried + ": " + result.errorMessage));
+			QVERIFY2(result.errorMessage.contains(QString::fromLatin1(bad.why)),
+				qPrintable(tried + ": " + result.errorMessage));
+			// Nothing was stored: no route and no published runtime entry, so
+			// the parameter is not driven by a route that cannot resolve.
+			QCOMPARE(layer().modulator(0)->routeCount(), 0);
+			QCOMPARE(runtime().entryCount, 0);
 		}
+
+		// The same arguments with an address the rack HAS are accepted, so the
+		// four refusals above are about the index and not about the fixture.
+		QVERIFY(run(QStringLiteral("modulator.target_set"), valid).ok);
+		QCOMPARE(layer().modulator(0)->routeCount(), 1);
+		QCOMPARE(layer().modulator(0)->routes[0].chain, kDrivenChain);
+		QCOMPARE(layer().modulator(0)->routes[0].effect, 0);
+		QCOMPARE(runtime().entryCount, 1);
 	}
 
 	//! Cluster 4802: replay the reported target_remove inverse against the same

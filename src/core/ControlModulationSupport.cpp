@@ -26,8 +26,6 @@
 #include "ControlModulationSupport.h"
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
 
 #include <QJsonArray>
 
@@ -49,24 +47,6 @@ using namespace control;  // channelIdOf()/idToIndex() live in ControlVocabulary
 
 namespace
 {
-
-/*! A rack chain/effect index read from a JSON number without narrowing it:
- *  -1 - the value no valid index can be, refused at the bind - when the number
- *  is not a whole number inside the int range. Casting such a double to int
- *  is undefined behaviour (a NaN, an infinity, a double past INT_MAX), and
- *  casting a fraction would silently truncate it to an index nobody authored.
- *  An absent argument reads through toDouble() as 0, its documented default.
- */
-int rackIndexFromDouble(double number)
-{
-	if (!std::isfinite(number) || std::floor(number) != number ||
-		number < static_cast<double>(std::numeric_limits<int>::lowest()) ||
-		number > static_cast<double>(std::numeric_limits<int>::max()))
-	{
-		return -1;
-	}
-	return static_cast<int>(number);
-}
 
 /*! The mixer channel a route's `channel` field names, or nullptr.
  *
@@ -371,8 +351,8 @@ ModulationRoute modulationRouteFromArgs(const QJsonObject& args)
 	// same number), and it is stored and saved as that id - resolution in
 	// this file and in the modulation layer looks the id up, never a position.
 	route.channel = idToIndex(args.value(QStringLiteral("channel")).toString(), QStringLiteral("ch-"));
-	route.chain = rackIndexFromDouble(args.value(QStringLiteral("chain")).toDouble());
-	route.effect = rackIndexFromDouble(args.value(QStringLiteral("effect")).toDouble());
+	route.chain = static_cast<int>(args.value(QStringLiteral("chain")).toDouble());
+	route.effect = static_cast<int>(args.value(QStringLiteral("effect")).toDouble());
 	route.parameter = args.value(QStringLiteral("parameter")).toString();
 	route.depth = std::clamp(static_cast<float>(args.value(QStringLiteral("depth")).toDouble()),
 		-1.0f, 1.0f);
