@@ -2891,6 +2891,8 @@ tests/src/core/ControlDeviceCatalogueTest.cpp
 tests/src/core/ControlEditCommandsTest.cpp
 tests/src/core/ControlHostedDeviceCatalogueTest.cpp
 tests/src/core/ControlLinkCommandsTest.cpp
+# Link command fixture methods split to preserve the length ratchet and Qt test slots.
+tests/src/core/ControlLinkCommandsTestParts.h
 tests/src/core/ControlMidiReconnectSharedTest.cpp
 tests/src/core/ControlPluginBusesTest.cpp
 # Template save undo/redo coverage for default, named, and new templates.

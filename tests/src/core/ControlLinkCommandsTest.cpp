@@ -538,29 +538,7 @@ private slots:
 	 *  the plausible mistake for a publisher built by hand - is the same
 	 *  defect. The field is part of what makes a packet readable, like `id` and
 	 *  `sent_us`: announce a number, or do not announce at all. */
-	void aPacketWithoutAUsableBeatIsIgnored()
-	{
-		const QByteArray ours = LinkSyncEngine::encodePacket(
-			packetFrom(QStringLiteral("peer-beatless"), 9, 128.0));
-		link::LinkPeerPacket decoded;
-		QVERIFY2(!LinkSyncEngine::decodePacket(
-			packetWith(ours, QStringLiteral("beat"), QJsonValue(QJsonValue::Undefined)), &decoded),
-			"an announcement with no beat was read as beat zero");
-		QVERIFY2(!LinkSyncEngine::decodePacket(
-			packetWith(ours, QStringLiteral("beat"), QJsonValue(QJsonValue::Null)), &decoded),
-			"an announcement with a null beat was read as beat zero");
-		QVERIFY2(!LinkSyncEngine::decodePacket(
-			packetWith(ours, QStringLiteral("beat"), QStringLiteral("7.5")), &decoded),
-			"an announcement whose beat is a string was read as beat zero");
-		QVERIFY2(!LinkSyncEngine::decodePacket(
-			packetWith(ours, QStringLiteral("beat"), true), &decoded),
-			"an announcement whose beat is a boolean was read as beat zero");
-		// The same packet with a number in that field is read, so the refusal
-		// is about the missing value and not about a codec that refuses all.
-		QVERIFY(LinkSyncEngine::decodePacket(
-			packetWith(ours, QStringLiteral("beat"), 7.5), &decoded));
-		QCOMPARE(decoded.beat, 7.5);
-	}
+	void aPacketWithoutAUsableBeatIsIgnored();
 
 	/*! A non-finite session tempo is refused at the model's own door.
 	 *  `std::clamp` cannot constrain NaN - both of its comparisons are false,
@@ -723,32 +701,7 @@ private slots:
 	 *  name is what this test drives: a runaway one, then a name a person would
 	 *  write, then a second one that has to replace it.
 	 */
-	void longInstanceNameStillAnnouncesReadablePacket()
-	{
-		LinkSyncEngine* engine = LinkSyncEngine::instance();
-		const QString before = engine->instanceName();
-		engine->setSessionTempo(120.0);   // a tempo every reader accepts
-		const QString runaway(PeerReceiveBytes * 2, QLatin1Char('x'));
-		engine->setInstanceName(runaway);
-		const QByteArray payload = announcementFrom(engine);
-		QVERIFY2(payload.size() <= PeerReceiveBytes,
-			qPrintable(QStringLiteral("the announcement is %1 bytes, so a peer's %2-byte "
-				"receive buffer truncates it into unparseable JSON")
-				.arg(payload.size()).arg(PeerReceiveBytes)));
-		QVERIFY2(!engine->instanceName().isEmpty(), "the label was dropped, not bounded");
-		QCOMPARE(announcedName(engine), engine->instanceName());
-
-		// The normal path, and reconfiguration: a name a person would write is
-		// carried verbatim by the announcement and by link.get_state, and a
-		// second one replaces it.
-		engine->setInstanceName(QStringLiteral("Studio Mac#7"));
-		QCOMPARE(announcedName(engine), QStringLiteral("Studio Mac#7"));
-		QCOMPARE(state().value(QStringLiteral("instance")).toString(),
-			QStringLiteral("Studio Mac#7"));
-		engine->setInstanceName(QStringLiteral("Studio Mac#8"));
-		QCOMPARE(announcedName(engine), QStringLiteral("Studio Mac#8"));
-		engine->setInstanceName(before);
-	}
+	void longInstanceNameStillAnnouncesReadablePacket();
 
 private:
 	//! Enabled for the length of one model test, so the peer table is this
@@ -765,6 +718,8 @@ private:
 			receivedUs == 0 ? LinkSyncEngine::monotonicMicros() : receivedUs);
 	}
 };
+
+#include "ControlLinkCommandsTestParts.h"
 
 QTEST_GUILESS_MAIN(ControlLinkCommandsTest)
 #include "ControlLinkCommandsTest.moc"
